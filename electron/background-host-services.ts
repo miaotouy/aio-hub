@@ -9,7 +9,7 @@ import type {
   HostServiceHandler,
 } from "./background-host-protocol";
 
-/** Both Renderer and utility process use these exact Main-owned transaction owners. */
+/** Host-owned capabilities; configuration consumers forward to the Worker transaction owner. */
 export function createBackgroundHostServices(owners: {
   environment: BackgroundHostServices["host.initialize"]["result"];
   resolveProxy?: (url: string) => Promise<string>;

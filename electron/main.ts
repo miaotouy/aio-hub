@@ -110,7 +110,7 @@ import { gitNetworkOptions } from "./git-network";
 import { searchMediaGeneratorData } from "./media-search";
 import { LlmKeyState } from "./llm-key-state";
 import { LLM_KEY_STATE_EVENT } from "../src/llm-apis/configuration/keyProtocol";
-import { LlmConfiguration } from "./llm-configuration";
+import type { LlmConfiguration } from "../src/llm-apis/configuration/configurationRuntime";
 import { LlmChatPersistence } from "./llm-chat-persistence";
 
 import { PluginPackages } from "./plugin-packages";
@@ -252,7 +252,10 @@ const agentAssets = new AgentAssets({
   inspectMedia: inspectAssetMedia,
 });
 const llmKeyState = new LlmKeyState(app.getPath("userData"), snapshot => publish(LLM_KEY_STATE_EVENT, snapshot));
-const llmConfiguration = new LlmConfiguration(app.getPath("userData"));
+const llmConfiguration: Pick<LlmConfiguration, "load" | "save"> = {
+  load: () => backgroundRuntime.call(0, "configuration.load", null) as ReturnType<LlmConfiguration["load"]>,
+  save: (profiles, expectedRevision) => backgroundRuntime.call(0, "configuration.save", { profiles, expectedRevision }) as ReturnType<LlmConfiguration["save"]>,
+};
 const llmChatPersistence = new LlmChatPersistence(app.getPath("userData"));
 const llmSearch = new LlmSearch(app.getPath("userData"));
 const directoryTrees = new DirectoryTrees();
@@ -1027,7 +1030,6 @@ async function shutdownBackgroundOwners() {
   } finally {
     const results = await Promise.allSettled([
       llmKeyState.shutdown(),
-      llmConfiguration.shutdown(),
     ]);
     const failures = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : []

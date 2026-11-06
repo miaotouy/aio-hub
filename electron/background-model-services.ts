@@ -19,6 +19,9 @@ import {
 import type { LlmRequestOptions } from "../src/llm-apis/types";
 import type { EmbeddingRequestOptions } from "../src/llm-apis/embedding-types";
 
+import { waitForOwnerOperation } from "../src/utils/waitForOwnerOperation";
+import type { LlmProfilesSnapshot } from "../src/llm-apis/configuration/profiles";
+
 type ScopeOptions = {
   signal?: AbortSignal;
   headers: HeaderTemplateContext;
@@ -34,7 +37,8 @@ export class BackgroundModelServices {
   private stopping?: Promise<void>;
   constructor(
     private host: BackgroundHostClient,
-    private diagnostics: Diagnostics
+    private diagnostics: Diagnostics,
+    private configuration?: { load(): Promise<LlmProfilesSnapshot> }
   ) {}
   createScope(options: ScopeOptions) {
     if (this.closing) return Promise.reject(new Error("后台模型服务已关闭"));
@@ -64,11 +68,12 @@ export class BackgroundModelServices {
     this.scopes.add(dispose);
     const operation = (async () => {
       try {
-        const snapshot = await this.host.call(
-          "llm.configuration.load",
-          undefined,
-          signal
-        );
+        const snapshot = this.configuration
+          ? await waitForOwnerOperation(
+              () => this.configuration!.load(),
+              signal
+            )
+          : await this.host.call("llm.configuration.load", undefined, signal);
         signal.throwIfAborted();
         const profiles = structuredClone(snapshot.profiles);
         const contexts = new Map<

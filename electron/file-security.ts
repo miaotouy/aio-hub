@@ -14,7 +14,7 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { filePath } from "./filesystem";
+import { canonicalPath } from "../src/background-runtime/host/application-files";
 
 export function withinPath(target: string, root: string): boolean {
   const relative = path.relative(root, target);
@@ -24,30 +24,7 @@ export function withinPath(target: string, root: string): boolean {
     !path.isAbsolute(relative)
   );
 }
-/** Resolve existing ancestors too, so a new target cannot escape through a junction. */
-export async function canonicalPath(filename: string): Promise<string> {
-  let current = filePath(filename, undefined, {});
-  const suffix: string[] = [];
-  for (;;) {
-    try {
-      return path.join(await fs.realpath(current), ...suffix.reverse());
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      const entry = await fs
-        .lstat(current)
-        .catch((failure: NodeJS.ErrnoException) => {
-          if (failure.code !== "ENOENT") throw failure;
-          return undefined;
-        });
-      if (entry?.isSymbolicLink())
-        throw new Error("路径包含无法解析的符号链接");
-      const parent = path.dirname(current);
-      if (parent === current) throw error;
-      suffix.push(path.basename(current));
-      current = parent;
-    }
-  }
-}
+export { canonicalPath } from "../src/background-runtime/host/application-files";
 export interface AgentFileSecurity {
   allowedDirectories: string[];
   blackListRules: { path: string; type: "block" | "approve" }[];

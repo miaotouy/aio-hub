@@ -15,7 +15,11 @@
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import {
+  absoluteFilePath,
+  writeAtomic,
+} from "../src/background-runtime/host/application-files";
+export { writeAtomic } from "../src/background-runtime/host/application-files";
 import { scopedPath } from "./security";
 export type BasePaths = Record<number, string>;
 export function filePath(
@@ -30,23 +34,7 @@ export function filePath(
     if (!bases[base]) throw new Error("当前系统未提供该基目录");
     return scopedPath(bases[base], value);
   }
-  if (value.startsWith("file:")) value = fileURLToPath(value);
-  if (!path.isAbsolute(value as string))
-    throw new Error("文件路径必须为绝对路径或指定基目录");
-  return path.normalize(value as string);
-}
-export async function writeAtomic(
-  target: string,
-  content: string | Uint8Array
-): Promise<void> {
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  const temp = target + "." + crypto.randomUUID() + ".tmp";
-  try {
-    await fs.writeFile(temp, content);
-    await fs.rename(temp, target);
-  } finally {
-    await fs.rm(temp, { force: true }).catch(() => {});
-  }
+  return absoluteFilePath(value);
 }
 export async function fileOperation(
   method: string,

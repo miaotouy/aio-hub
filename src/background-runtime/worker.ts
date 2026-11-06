@@ -1,10 +1,10 @@
-import { dispatchBackgroundRuntimeRequest } from "./dispatch";
+import { BackgroundRuntimeServices } from "./services";
 import {
   BACKGROUND_RUNTIME_PROTOCOL_VERSION,
   type BackgroundJsRuntimeRequest,
 } from "./protocol";
 
-const RUNTIME_VERSION = "0.4.0-bun-worker";
+const RUNTIME_VERSION = "0.5.0-bun-worker";
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const write = (message: unknown) =>
   process.stdout.write(JSON.stringify(message) + "\n");
@@ -19,6 +19,9 @@ const runtimeInfo = {
   pid: process.pid,
 };
 
+const services = new BackgroundRuntimeServices(
+  process.env.AIO_BACKGROUND_DATA_DIR
+);
 write({ type: "ready", runtimeVersion: RUNTIME_VERSION });
 const heartbeat = setInterval(
   () => write({ type: "heartbeat", at: Date.now() }),
@@ -55,10 +58,9 @@ process.stdin.on("data", (chunk: string) => {
           typeof request.method !== "string"
         )
           throw new TypeError("Invalid worker request");
-        write({
-          type: "response",
-          response: dispatchBackgroundRuntimeRequest(request, runtimeInfo),
-        });
+        void services
+          .dispatch(request, runtimeInfo)
+          .then((response) => write({ type: "response", response }));
       } catch (error) {
         write({
           type: "protocol-error",
@@ -74,5 +76,5 @@ process.stdin.on("data", (chunk: string) => {
   }
 });
 process.stdin.on("end", () => {
-  clearInterval(heartbeat);
+  void services.shutdown().finally(() => clearInterval(heartbeat));
 });

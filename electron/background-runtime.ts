@@ -318,7 +318,7 @@ export class BackgroundRuntime {
         failure("RUNTIME_STOPPED", "后台运行时已停止")
       );
       if (instance.exited) return;
-      const wait = async () => {
+      const wait = async (gracefulWait = false) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           return await Promise.race([
@@ -326,7 +326,7 @@ export class BackgroundRuntime {
             new Promise<false>((resolve) => {
               timer = setTimeout(
                 () => resolve(false),
-                this.host.shutdownTimeoutMs ?? 2_000
+                this.host.shutdownTimeoutMs ?? (gracefulWait ? 10_000 : 2_000)
               );
             }),
           ]);
@@ -337,7 +337,7 @@ export class BackgroundRuntime {
       if (requestShutdown) {
         try {
           instance.worker.postMessage({ type: "shutdown" });
-          if (await wait()) return;
+          if (await wait(true)) return;
         } catch {
           /* Fall through to process termination. */
         }
@@ -395,6 +395,8 @@ export class BackgroundRuntime {
         "runtime.ping",
         "runtime.getInfo",
         "channels.resolveCandidates",
+        "configuration.load",
+        "configuration.save",
       ].includes(method)
     )
       throw failure("METHOD_NOT_IMPLEMENTED", "后台运行时方法未实现");

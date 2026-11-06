@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1 路由契约已完成，推进配置与凭据交接；2026-11-07 更新
+> 状态：阶段 1.1 与配置写入权交接已完成，继续迁移 Key 状态与执行入口；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -44,10 +44,12 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 
 #### 1.2 配置、凭据与宿主能力
 
-- [ ] 由 Bun 渠道服务持有配置业务写入口和 revision，通过存储适配器兼容现有持久化格式；交接旧写入者。
+- [x] 由 Bun 渠道服务持有配置业务写入口和 revision，通过存储适配器兼容现有持久化格式；交接旧写入者。
 - [ ] 把 Key 选择、轮询状态和熔断状态接入后台渠道服务；凭据通过受控宿主能力读取，运行日志和普通请求快照不包含明文。
 - [ ] 为 Worker 定义最小宿主能力接口，覆盖凭据、持久化和网络传输；按操作授权并返回可分类错误。
 - [ ] 保留 Renderer 当前业务调用门面，通过平台适配器切换后台实现。
+
+配置业务服务位于 `src/llm-apis/configuration/configurationRuntime.ts`，经受限存储端口兼容原 profiles / secrets 文件、凭据 revision 配对、备份恢复和并发保存冲突。Tauri Bun 与 Electron Node Worker 共用该所有者；桌面 `useLlmProfiles` 门面及 Electron 兼容入口转发 `configuration.load/save`。宿主注入应用数据根，正常退出等待已接受配置事务排空。Key 状态和网络能力继续按下列任务交接。
 
 #### 1.3 请求执行与回退
 
@@ -98,6 +100,12 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 共享核心、后台 RPC、Renderer 桥和 Electron 模型执行的相关测试通过；并发 HTTP 用例验证旧请求固定原端点、模型、凭据和请求头，新请求读取更新配置，成功与失败记录保留路由版本。
 - 真实 Tauri Bun 1.4.4 与 Electron Node utility process 均通过物理/虚拟候选解析、配置错误结构化传回、旧协议客户端拒绝及错误后的继续调用。验证使用 Dev Control 独立数据目录和显式样例配置。
 - 前端、Electron 与 LLM Core 类型检查、Rust 编译检查、平台隔离检查及 Vite 生产构建通过。
+
+## 阶段 1.2 配置交接验证（2026-11-07，Windows x64）
+
+- 真实 Tauri Bun 1.4.4 与 Electron Node utility process 均通过门面保存、后台读取、并发旧 revision 冲突和凭据配对检查；Renderer 刷新后保持原 Worker，配置重新加载一致。
+- 在隔离样例目录延迟文件锁，保存已接受后正常退出；两端均完成结构文件写入并回收 Worker。后台服务关闭入口后拒绝新增 RPC，已接受事务继续排空。
+- 配置、文件边界、模型服务、宿主和运行时相关测试 59 项通过；配置门面与凭据既有用例通过。前端与 Electron 类型检查、平台隔离检查、Rust 编译检查及 Vite 生产构建通过。
 
 ## Bun / Node 对照验证（2026-11-06，Windows x64）
 

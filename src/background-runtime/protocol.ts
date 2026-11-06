@@ -26,6 +26,13 @@ export type BackgroundJsRuntimeCandidateRequest = {
 
 export type BackgroundJsRuntimeCandidateResponse = ChannelCandidateResolution;
 
+export type BackgroundConfigurationSaveRequest = {
+  profiles: import("../types/llm-profiles").LlmProfile[];
+  expectedRevision: string;
+};
+export type BackgroundConfigurationSnapshot =
+  import("../llm-apis/configuration/profiles").LlmProfilesSnapshot;
+
 export type BackgroundJsRuntimeError = {
   code: string;
   message: string;

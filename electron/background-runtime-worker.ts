@@ -18,7 +18,8 @@ import {
   type BackgroundHostMessage,
   type BackgroundWorkerMessage,
 } from "./background-runtime-protocol";
-import { dispatchBackgroundRuntimeRequest } from "../src/background-runtime/dispatch";
+import { BackgroundRuntimeServices } from "../src/background-runtime/services";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../src/background-runtime/protocol";
 
 import { BackgroundContextServices } from "./background-context-services";
 import { BackgroundModelServices } from "./background-model-services";
@@ -38,6 +39,7 @@ const send = (message: BackgroundWorkerMessage) => parent.postMessage(message);
 const host = new BackgroundHostClient((message) => send(message));
 let contexts: BackgroundContextServices | undefined;
 let models: BackgroundModelServices | undefined;
+let services: BackgroundRuntimeServices | undefined;
 // Log static diagnostic messages; credential-bearing provider details stay within the task.
 const log = (message: string) => console.warn("[background-model]", message);
 const modelDiagnostics = {
@@ -55,7 +57,11 @@ async function shutdown() {
   clearInterval(heartbeat);
   host.close();
   try {
-    await Promise.all([contexts?.shutdown(), models?.shutdown()]);
+    await Promise.all([
+      contexts?.shutdown(),
+      models?.shutdown(),
+      services?.shutdown(),
+    ]);
     process.exit(0);
   } catch {
     process.exit(1);
@@ -73,16 +79,38 @@ parent.on("message", ({ data }: { data: BackgroundHostMessage }) => {
     return;
   }
   if (data?.type !== "request") return;
-  const response = dispatchBackgroundRuntimeRequest(data.request, runtimeInfo);
-  send({ type: "response", response });
+  if (!services) {
+    send({
+      type: "response",
+      response: {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+        id: data.request.id,
+        ok: false,
+        error: {
+          code: "RUNTIME_NOT_READY",
+          message: "后台服务尚未就绪，请稍后重试",
+          retryable: true,
+        },
+      },
+    });
+    return;
+  }
+  void services
+    .dispatch(data.request, runtimeInfo)
+    .then((response) => send({ type: "response", response }));
 });
 // Startup uses only nonsecret environment metadata. Credentials load lazily for execution.
 void host
   .call("host.initialize", undefined)
   .then((environment) => {
     if (closing) return;
+    services = new BackgroundRuntimeServices(environment.root);
     contexts = new BackgroundContextServices(host, environment);
-    models = new BackgroundModelServices(host, modelDiagnostics);
+    models = new BackgroundModelServices(
+      host,
+      modelDiagnostics,
+      services.configuration
+    );
     send({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
   })
   .catch(() => {

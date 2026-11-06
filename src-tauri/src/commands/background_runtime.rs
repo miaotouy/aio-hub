@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
-const RUNTIME_VERSION: &str = "0.4.0-bun-worker";
+const RUNTIME_VERSION: &str = "0.5.0-bun-worker";
 const PROTOCOL_VERSION: u32 = 1;
 const READY_TIMEOUT_MS: u64 = 15_000;
 const DEFAULT_CALL_TIMEOUT_MS: u64 = 30_000;
@@ -39,10 +39,53 @@ struct RuntimeInner {
     generation: AtomicU64,
     request_id: AtomicU64,
     last_heartbeat_at: AtomicU64,
+    closing: AtomicBool,
+    shutdown_complete: AtomicBool,
 }
 
 #[derive(Clone, Default)]
 pub struct BackgroundJsRuntimeState(Arc<RuntimeInner>);
+
+impl BackgroundJsRuntimeState {
+    /// Keep the host alive until accepted configuration transactions release their files.
+    pub fn defer_exit(&self, app: AppHandle, code: i32) -> bool {
+        if self.0.shutdown_complete.load(Ordering::SeqCst) {
+            return false;
+        }
+        if !self.0.closing.swap(true, Ordering::SeqCst) {
+            let state = self.clone();
+            tauri::async_runtime::spawn(async move {
+                if tokio::time::timeout(std::time::Duration::from_secs(10), state.shutdown())
+                    .await
+                    .is_err()
+                {
+                    log::warn!("[BACKGROUND_JS_RUNTIME] 后台退出等待超时，回收进程");
+                }
+                state.0.shutdown_complete.store(true, Ordering::SeqCst);
+                app.exit(code);
+            });
+        }
+        true
+    }
+
+    async fn shutdown(&self) {
+        let mut process = self.0.process.lock().await;
+        if let Some(current) = process.take() {
+            let WorkerProcess {
+                mut child,
+                stdin,
+                mut stdout,
+                ..
+            } = current;
+            drop(stdin);
+            let drain = async { while let Ok(Some(_)) = stdout.next_line().await {} };
+            let (result, _) = tokio::join!(child.wait(), drain);
+            if let Err(error) = result {
+                log::warn!("[BACKGROUND_JS_RUNTIME] 等待后台退出失败: {error}");
+            }
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(
@@ -125,6 +168,9 @@ async fn start_locked(
     state: &BackgroundJsRuntimeState,
     process: &mut Option<WorkerProcess>,
 ) -> Result<(), String> {
+    if state.0.closing.load(Ordering::SeqCst) {
+        return Err("后台服务正在退出".into());
+    }
     if let Some(current) = process.as_mut() {
         match current.child.try_wait() {
             Ok(None) => return Ok(()),
@@ -146,6 +192,10 @@ async fn start_locked(
     let mut command = Command::new(&bun);
     command
         .env_clear()
+        .env(
+            "AIO_BACKGROUND_DATA_DIR",
+            crate::utils::get_app_data_dir(app.config()),
+        )
         .arg(&worker)
         .current_dir(&directory)
         .stdin(Stdio::piped())
@@ -285,7 +335,11 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "runtime.ping" | "runtime.getInfo" | "channels.resolveCandidates"
+        "runtime.ping"
+            | "runtime.getInfo"
+            | "channels.resolveCandidates"
+            | "configuration.load"
+            | "configuration.save"
     ) {
         return Err(WorkerError {
             code: "METHOD_NOT_IMPLEMENTED".into(),

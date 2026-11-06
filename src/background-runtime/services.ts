@@ -1,0 +1,138 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { LlmConfiguration } from "../llm-apis/configuration/configurationRuntime";
+import { NodeConfigurationStorage } from "./host/configuration-storage";
+import { dispatchBackgroundRuntimeRequest } from "./dispatch";
+import {
+  BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+  type BackgroundJsRuntimeRequest,
+  type BackgroundJsRuntimeResponse,
+} from "./protocol";
+
+/** One business owner per Worker. Host capabilities are assembled before ready. */
+export class BackgroundRuntimeServices {
+  readonly configuration?: LlmConfiguration;
+  private pending = new Set<Promise<BackgroundJsRuntimeResponse>>();
+  private stopping?: Promise<void>;
+  constructor(root?: string) {
+    if (root)
+      this.configuration = new LlmConfiguration(
+        new NodeConfigurationStorage(root)
+      );
+  }
+  private failure(
+    request: BackgroundJsRuntimeRequest,
+    code: string,
+    message: string
+  ): BackgroundJsRuntimeResponse {
+    return {
+      protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+      id: request.id,
+      ok: false,
+      error: { code, message, retryable: false },
+    };
+  }
+  dispatch(
+    request: BackgroundJsRuntimeRequest,
+    runtimeInfo: object
+  ): Promise<BackgroundJsRuntimeResponse> {
+    if (this.stopping)
+      return Promise.resolve(
+        this.failure(request, "RUNTIME_STOPPED", "后台服务正在退出，请稍后重试")
+      );
+    const task = this.respond(request, runtimeInfo);
+    this.pending.add(task);
+    const settled = () => {
+      this.pending.delete(task);
+    };
+    void task.then(settled, settled);
+    return task;
+  }
+  private async respond(
+    request: BackgroundJsRuntimeRequest,
+    runtimeInfo: object
+  ): Promise<BackgroundJsRuntimeResponse> {
+    if (
+      request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION ||
+      !request.method.startsWith("configuration.")
+    )
+      return dispatchBackgroundRuntimeRequest(request, runtimeInfo);
+    if (!["configuration.load", "configuration.save"].includes(request.method))
+      return this.failure(request, "METHOD_NOT_IMPLEMENTED", "后台方法未实现");
+    if (!this.configuration)
+      return this.failure(
+        request,
+        "CONFIGURATION_UNAVAILABLE",
+        "渠道存储尚未连接，请重新启动应用"
+      );
+    try {
+      let result;
+      if (request.method === "configuration.load")
+        result = await this.configuration.load();
+      else {
+        const input = request.payload as {
+          profiles?: unknown;
+          expectedRevision?: unknown;
+        } | null;
+        if (
+          !input ||
+          !Array.isArray(input.profiles) ||
+          typeof input.expectedRevision !== "string" ||
+          !input.expectedRevision
+        )
+          return this.failure(
+            request,
+            "INVALID_REQUEST",
+            "渠道配置保存请求格式无效"
+          );
+        result = await this.configuration.save(
+          input.profiles,
+          input.expectedRevision
+        );
+      }
+      return {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+        id: request.id,
+        ok: true,
+        result,
+      };
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "LLM_CONFIG_CONFLICT"
+      )
+        return this.failure(
+          request,
+          "LLM_CONFIG_CONFLICT",
+          "渠道配置已更新，请刷新窗口后重新保存"
+        );
+      if (
+        request.method === "configuration.save" &&
+        (error instanceof TypeError ||
+          (error &&
+            typeof error === "object" &&
+            "code" in error &&
+            error.code === "LLM_CONFIG_INVALID"))
+      )
+        return this.failure(
+          request,
+          "INVALID_REQUEST",
+          "渠道配置格式无效，请检查模型与渠道标识后重试"
+        );
+      // Storage/validation failures may contain credential-bearing data. Keep their causes local.
+      return this.failure(
+        request,
+        "LLM_CONFIG_STORAGE_FAILED",
+        "渠道配置无法读取或保存，请检查配置文件、备份和目录权限后重试"
+      );
+    }
+  }
+  shutdown(): Promise<void> {
+    return (this.stopping ??= (async () => {
+      await Promise.allSettled([...this.pending]);
+      await this.configuration?.shutdown();
+    })());
+  }
+}

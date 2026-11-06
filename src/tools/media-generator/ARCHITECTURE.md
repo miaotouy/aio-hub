@@ -81,6 +81,10 @@ Root (system)
 
 ### 2.1. 生成提交流程
 
+桌面同步图片与语音生成通过 `useLlmRequest → background-channel-client → ChannelTaskRuntime` 执行，由应用级 Worker 持有渠道快照、凭据选择、请求、回退与取消。Blob 参考图/遮罩按需分块交接，文件引用由宿主读取；终态媒体通过任务资源引用分块取回，并恢复原 Base64 / ArrayBuffer 契约。刷新提交窗口后，已接受的模型请求继续执行。
+
+本工具的会话树、全局任务池、排队、结果资产导入与持久化仍由现有 `useMediaTaskManager` 等消费者管理；异步视频/音乐协议随后迁移。后台渠道任务和媒体工具任务池具有各自生命周期。
+
 当用户在工作台点击"生成"时：
 
 ```

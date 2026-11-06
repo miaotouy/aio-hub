@@ -1,8 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChannelInputAssets } from "./channel-input-assets";
 import { ChannelOutputAssets } from "./channel-output-assets";
 import { CHANNEL_OUTPUT_MAX_BYTES } from "./channel-output-protocol";
 import { ModelPreferencesError } from "../llm-apis/execution/modelPreferences";
+import { validateMediaTaskInput } from "../llm-apis/adapters/media-input";
 import { getDecisionInput } from "../llm-apis/decision-input";
 import { getTranscriptionInput } from "../llm-apis/transcription-input";
 import { getRerankInput } from "../llm-apis/adapters/rerank-executor";
@@ -47,6 +49,8 @@ type Limits = {
   requestBytes: number;
   retentionMs: number;
   admissionWindowMs: number;
+  inputBytes: number;
+  inputTotalBytes: number;
   outputBytes: number;
   outputTotalBytes: number;
 };
@@ -61,6 +65,8 @@ const defaults: Limits = {
   requestBytes: 1024 * 1024,
   retentionMs: 10 * 60_000,
   admissionWindowMs: 60_000,
+  inputBytes: CHANNEL_OUTPUT_MAX_BYTES,
+  inputTotalBytes: 256 * 1024 * 1024,
   outputBytes: CHANNEL_OUTPUT_MAX_BYTES,
   outputTotalBytes: 256 * 1024 * 1024,
 };
@@ -131,6 +137,12 @@ function submitInput(
   const input = JSON.parse(json) as ChannelTaskSubmit;
   identity(input);
   if (
+    input.inputId !== undefined &&
+    (typeof input.inputId !== "string" ||
+      !/^[a-zA-Z0-9-]{36}$/.test(input.inputId))
+  )
+    throw invalid();
+  if (
     (input.captureDiagnostics !== undefined &&
       typeof input.captureDiagnostics !== "boolean") ||
     (input.probeId !== undefined &&
@@ -199,15 +211,16 @@ function submitInput(
     throw invalid();
   if (
     request.kind === "chat" &&
-    [
-      "embeddingInput",
-      "prompt",
-      "inputAttachments",
-      "mask",
-      "attachments",
-    ].some((key) => key in options)
+    ["embeddingInput", "attachments"].some((key) => key in options)
   )
     throw invalid();
+  if (request.kind === "chat") {
+    try {
+      validateMediaTaskInput(options);
+    } catch {
+      throw invalid();
+    }
+  }
   if (
     request.kind === "chat" &&
     ["rerankQuery", "rerankDocuments", "rerankTopN"].some(
@@ -288,12 +301,19 @@ export class ChannelTaskRuntime {
   private closing = false;
   private limits: Limits;
   private outputs: ChannelOutputAssets;
+  private inputs: ChannelInputAssets;
   constructor(
     private ports: Ports,
     limits: Partial<Limits> = {},
     private now = Date.now
   ) {
     this.limits = { ...defaults, ...limits };
+    this.inputs = new ChannelInputAssets(
+      this.limits.inputBytes,
+      this.limits.inputTotalBytes,
+      this.limits.maxActive,
+      now
+    );
     this.outputs = new ChannelOutputAssets(
       this.limits.outputBytes,
       this.limits.outputTotalBytes
@@ -318,6 +338,7 @@ export class ChannelTaskRuntime {
       );
   }
   private prune() {
+    this.inputs.prune();
     for (const [id, task] of this.tasks)
       if (
         !active(task) &&
@@ -375,6 +396,28 @@ export class ChannelTaskRuntime {
         "TASK_CAPACITY_REACHED",
         "后台请求数量已达上限，请稍后重试或释放已完成记录"
       );
+    let executionInput = input;
+    if (input.inputId) {
+      if (
+        input.request.kind !== "chat" ||
+        Object.keys(input.request.options).some(
+          (key) => !["profileId", "modelId"].includes(key)
+        )
+      )
+        throw invalid();
+      const options = this.inputs.take(input, input.inputId);
+      executionInput = submitInput(
+        { ...input, inputId: undefined, request: { kind: "chat", options } },
+        this.limits.inputBytes
+      ).input;
+      if (
+        executionInput.request.kind !== "chat" ||
+        executionInput.request.options.profileId !==
+          input.request.options.profileId ||
+        executionInput.request.options.modelId !== input.request.options.modelId
+      )
+        throw invalid();
+    }
     const metadata: ChannelTaskMetadata = {
       ownerId: this.ownerId,
       requestId: input.requestId,
@@ -405,7 +448,7 @@ export class ChannelTaskRuntime {
       }),
     };
     this.tasks.set(input.requestId, task);
-    task.done = this.execute(task, input);
+    task.done = this.execute(task, executionInput);
     this.pending.add(task.done);
     void task.done.then(
       () => this.pending.delete(task.done!),
@@ -818,6 +861,36 @@ export class ChannelTaskRuntime {
       error: task.error,
     });
   }
+  prepareInput(value: unknown) {
+    if (this.closing)
+      throw new ChannelTaskError(
+        "RUNTIME_STOPPED",
+        "后台服务正在退出，请稍后重试"
+      );
+    const ref = identity(value);
+    this.assertOwner(ref);
+    const time = Number(ref.requestId.split(":")[0]);
+    if (
+      time < this.now() - this.limits.admissionWindowMs ||
+      time > this.now() + 5000
+    )
+      throw new ChannelTaskError(
+        "TASK_SUBMISSION_EXPIRED",
+        "请求提交时间已过期，请重新发起请求"
+      );
+    return this.inputs.prepare(ref, record(value).byteLength);
+  }
+  writeInput(value: unknown) {
+    const ref = identity(value);
+    this.assertOwner(ref);
+    const input = record(value);
+    return this.inputs.write(ref, input.inputId, input.offset, input.base64);
+  }
+  releaseInput(value: unknown) {
+    const ref = identity(value);
+    this.assertOwner(ref);
+    return this.inputs.release(ref, record(value).inputId);
+  }
   readOutput(value: unknown) {
     const task = this.task(value),
       input = record(value);
@@ -898,6 +971,7 @@ export class ChannelTaskRuntime {
       if (active(task))
         task.abort.abort(new DOMException("应用正在退出", "AbortError"));
     return (this.stopping = Promise.allSettled([...this.pending]).then(() => {
+      this.inputs.clear();
       this.outputs.clear();
     }));
   }

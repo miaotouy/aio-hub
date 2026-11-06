@@ -445,3 +445,44 @@ it.each(["typesafe-system-one", "openrouter-decisions"] as const)(
     expect(source.models[0].routing).toBeDefined();
   }
 );
+
+// Protect costly probe consent and keep desktop media requests in the isolated draft.
+it.each(["image", "audio"] as const)(
+  "requires consent and executes the %s probe through a background draft",
+  async (capability) => {
+    const source = profile(["media-model"]);
+    source.models[0].capabilities = {
+      imageGeneration: capability === "image",
+      audioGeneration: capability === "audio",
+    };
+    const sendProbeRequest = vi.fn(async () =>
+      capability === "image"
+        ? { content: "", images: [{ b64_json: "cGljdHVyZQ==" }] }
+        : { content: "", audioData: new ArrayBuffer(8) }
+    );
+    const local = vi.fn();
+    const service = createChannelProbeService({
+      background: { sendProbeRequest, sendProbeEmbedding: vi.fn() },
+      adapters: { openai: { chat: local, image: local, audio: local } },
+    });
+    const request = {
+      kind: "inference" as const,
+      profile: source,
+      modelId: "media-model",
+      capability,
+      apiKey: "draft-media-key",
+    };
+    const refused = await service.probe(request);
+    expect(refused.success).toBe(false);
+    expect(sendProbeRequest).not.toHaveBeenCalled();
+    const result = await service.probe({ ...request, allowCostlyMedia: true });
+    expect(result).toMatchObject({ success: true, capability });
+    expect(sendProbeRequest).toHaveBeenCalledOnce();
+    const [draft, input] = sendProbeRequest.mock.calls[0] as unknown as [LlmProfile, { prompt: string; modelId: string }];
+    expect(draft.apiKeys).toEqual(["draft-media-key"]);
+    expect(input.modelId).toBe("media-model");
+    expect(input.prompt.length).toBeGreaterThan(0);
+    expect(local).not.toHaveBeenCalled();
+    expect(source.apiKeys).toEqual(["profile-key"]);
+  }
+);

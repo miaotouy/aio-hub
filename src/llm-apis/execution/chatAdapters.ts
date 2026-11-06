@@ -13,6 +13,10 @@
 // limitations under the License.
 
 import { executeOpenAiTranscription } from "../adapters/openai/transcription-executor";
+import { executeOpenAiImage } from "../adapters/openai/image-executor";
+import { executeOpenAiAudio } from "../adapters/openai/audio-executor";
+import { executeGeminiImage } from "../adapters/gemini/image-executor";
+import { executeSiliconFlowImage } from "../adapters/siliconflow/image-executor";
 import { executeDecision } from "../adapters/decision-executor";
 import { executeRerank } from "../adapters/rerank-executor";
 import type { LlmAdapter } from "../adapters/types";
@@ -37,6 +41,8 @@ export function createChatAdapters(
   const decision: NonNullable<LlmAdapter["decision"]> = (profile, options) =>
     executeDecision(profile, options, ports);
   const openai: LlmAdapter = {
+    image: (profile, options) => executeOpenAiImage(profile, options, ports),
+    audio: (profile, options) => executeOpenAiAudio(profile, options, ports),
     transcribe: (profile, options) =>
       executeOpenAiTranscription(profile, options, ports),
     rerank,
@@ -77,6 +83,20 @@ export function createChatAdapters(
       "opencode-go",
     ].map((provider) => [provider, openai])
   );
+  adapters.siliconflow = {
+    ...openai,
+    image: (profile, options) =>
+      executeSiliconFlowImage(profile, options, ports),
+  };
+  adapters.xai = {
+    ...openai,
+    image: (profile, options) =>
+      executeOpenAiImage(
+        profile,
+        { ...options, quality: undefined, size: undefined, style: undefined },
+        ports
+      ),
+  };
   adapters.openrouter = { ...openai, decision };
   adapters.typesafe = {
     decision,
@@ -85,9 +105,23 @@ export function createChatAdapters(
     },
   };
   adapters["openai-responses"] = {
+    ...openai,
+    image: (profile, options) =>
+      executeOpenAiResponses(
+        profile,
+        options as import("../types").LlmRequestOptions,
+        ports
+      ),
     chat: (profile, options) => executeOpenAiResponses(profile, options, ports),
   };
   adapters.gemini = {
+    image: (profile, options) => executeGeminiImage(profile, options, ports),
+    audio: (profile, options) =>
+      executeGeminiChat(
+        profile,
+        options as import("../types").LlmRequestOptions,
+        ports
+      ),
     chat: (profile, options) => executeGeminiChat(profile, options, ports),
   };
   adapters.claude = {

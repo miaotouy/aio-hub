@@ -74,16 +74,19 @@ export function useLlmRequest() {
       const profile = profiles.value.find(
         (item) => item.id === options.profileId
       );
-      const hasPrompt = "prompt" in options && options.prompt !== undefined;
       if (
         !getHostCapability("backgroundJsRuntime").available ||
-        hasPrompt ||
-        !["chat", "rerank", "transcription", "decision"].includes(
-          getRequestOperation(options, profile)
-        )
+        ![
+          "chat",
+          "rerank",
+          "transcription",
+          "decision",
+          "image",
+          "audio",
+        ].includes(getRequestOperation(options, profile))
       )
         return getLegacy().sendRequest(options);
-      return background.sendRequest(options as LlmRequestOptions);
+      return background.sendRequest(options);
     },
     getNetworkStrategy: (profileId: string) =>
       profiles.value.find((item) => item.id === profileId)?.networkStrategy ??

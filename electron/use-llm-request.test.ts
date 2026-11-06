@@ -18,7 +18,18 @@ vi.mock("../src/services/desktop-channel-client", () => ({
 vi.mock("../src/composables/useLlmProfiles", () => ({
   useLlmProfiles: () => ({
     profiles: {
-      value: [{ id: "p", type: "openai-compatible", models: [{ id: "m" }] }],
+      value: [
+        {
+          id: "p",
+          type: "openai-compatible",
+          models: [
+            { id: "m" },
+            { id: "image", capabilities: { imageGeneration: true } },
+            { id: "audio", capabilities: { audioGeneration: true } },
+            { id: "video", capabilities: { videoGeneration: true } },
+          ],
+        },
+      ],
     },
   }),
 }));
@@ -69,12 +80,12 @@ it("routes desktop chat through the owner without initializing renderer executio
   expect(mocks.keys).not.toHaveBeenCalled();
 });
 
-it("keeps staged media and browser consumers on their existing adapter", async () => {
+it("keeps asynchronous video and browser consumers on their existing adapter", async () => {
   const facade = useLlmRequest();
   await facade.sendRequest({
     ...request,
     prompt: "draw",
-    imageGeneration: true,
+    modelId: "video",
   });
   mocks.available = false;
   await facade.sendRequest(request);
@@ -82,6 +93,21 @@ it("keeps staged media and browser consumers on their existing adapter", async (
   expect(mocks.createLegacy).toHaveBeenCalledOnce();
   expect(mocks.background).not.toHaveBeenCalled();
 });
+
+it.each(["image", "audio"])(
+  "routes desktop %s generation and references through the task owner",
+  async (modelId) => {
+    const options = {
+      ...request,
+      modelId,
+      prompt: "generate",
+      inputAttachments: [{ type: "image" as const, b64: "aW1hZ2U=" }],
+    };
+    await useLlmRequest().sendRequest(options);
+    expect(mocks.background).toHaveBeenCalledWith(options);
+    expect(mocks.createLegacy).not.toHaveBeenCalled();
+  }
+);
 
 it("routes desktop rerank through the same task client as chat", async () => {
   const facade = useLlmRequest(),

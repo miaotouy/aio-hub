@@ -191,7 +191,9 @@ export function createChannelProbeService(
 
       let background: ProbeBackgroundClient | undefined;
       if (
-        ["chat", "embedding", "rerank", "decision"].includes(plan.capability)
+        ["chat", "embedding", "rerank", "decision", "image", "audio"].includes(
+          plan.capability
+        )
       ) {
         if (dependencies.background !== undefined)
           background = dependencies.background ?? undefined;
@@ -545,12 +547,15 @@ async function executePlan(options: ExecutePlanOptions) {
     case "image": {
       if (!adapter.image)
         throw new Error("当前 Provider Adapter 不支持图片生成能力");
-      const response = await adapter.image(profile, {
+      const imageOptions: MediaGenerationOptions = {
         ...baseOptions,
         prompt: plan.media!.prompt,
         size: "1024x1024",
         n: 1,
-      } as MediaGenerationOptions);
+      };
+      const response = await (options.background
+        ? options.background.sendProbeRequest(profile, imageOptions)
+        : adapter.image(profile, imageOptions));
       return {
         response,
         validation: { capability: plan.capability, response },
@@ -559,14 +564,17 @@ async function executePlan(options: ExecutePlanOptions) {
     case "audio": {
       if (!adapter.audio)
         throw new Error("当前 Provider Adapter 不支持音频生成能力");
-      const response = await adapter.audio(profile, {
+      const audioOptions: MediaGenerationOptions = {
         ...baseOptions,
         prompt: plan.media!.prompt,
         audioConfig: {
           voice: isOpenRouterProfile(profile) ? undefined : "alloy",
           responseFormat: "mp3",
         },
-      } as MediaGenerationOptions);
+      };
+      const response = await (options.background
+        ? options.background.sendProbeRequest(profile, audioOptions)
+        : adapter.audio(profile, audioOptions));
       return {
         response,
         validation: { capability: plan.capability, response },

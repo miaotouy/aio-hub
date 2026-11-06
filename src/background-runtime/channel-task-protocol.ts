@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ChannelExecution, LlmResponseChunk } from "@aiohub/llm-core";
 import type {
-  LlmRequestOptions,
+  MediaGenerationOptions,
   LlmResponse,
   MediaProgressUpdate,
 } from "../llm-apis/types";
@@ -15,7 +15,7 @@ import type { BackgroundJsRuntimeError } from "./protocol";
 
 /** Local desktop channel tasks. Credentials and diagnostic callbacks use separate capabilities. */
 export type ChannelTaskChatOptions = Omit<
-  LlmRequestOptions,
+  MediaGenerationOptions,
   | "apiKey"
   | "signal"
   | "onStream"
@@ -39,6 +39,8 @@ export type ChannelTaskSubmit = {
   /** Single-use sensitive draft reference obtained through configuration.prepareProbe. */
   probeId?: string;
   captureDiagnostics?: boolean;
+  /** Single-use, task-bound reference for a large normalized request body. */
+  inputId?: string;
   /** Client presentation identity only; network and VCP preferences are Worker-owned. */
   scope: Pick<ModelScopeOptions, "headers">;
   request:

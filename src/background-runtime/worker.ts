@@ -10,7 +10,7 @@ import {
   type BackgroundJsRuntimeRequest,
 } from "./protocol";
 
-const RUNTIME_VERSION = "0.17.0-bun-worker";
+const RUNTIME_VERSION = "0.18.0-bun-worker";
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const write = (message: unknown) =>
   process.stdout.write(JSON.stringify(message) + "\n");

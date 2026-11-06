@@ -73,7 +73,15 @@ export function diagnosticError(value: ChannelDiagnosticError) {
 }
 /** Replays opt-in backend capture into existing snapshots, transport observers and Inspector hooks. */
 export function createChannelDiagnosticReceiver(
-  options: LlmRequestOptions,
+  options: Pick<
+    LlmRequestOptions,
+    | "transportObserver"
+    | "requestCapture"
+    | "inspectorContext"
+    | "profileId"
+    | "modelId"
+    | "requestId"
+  >,
   inspector?: InspectorHooks,
   warn: (error: unknown) => void = () => {},
   makeToolDiagnostics: (

@@ -41,7 +41,7 @@
 
 #### 当前渠道任务入口（阶段 1.3）
 
-`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat、Rerank、专用 STT 与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 与待迁移媒体入口沿用现有适配。
+`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat、Rerank、专用 STT、同步图片/语音生成与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 与异步视频/音乐入口沿用现有适配。
 
 | 方法                       | 行为                                                                                                   |
 | -------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -49,6 +49,9 @@
 | `channels.submit`          | 校验逻辑绑定与输入，启动独立 scope，立即返回任务回执；相同标识与相同正文返回原回执，正文变化返回冲突。 |
 | `channels.read`            | 按所有者、请求标识和事件 cursor 返回状态、增量、尝试投影及终态结果；读取始终是短 RPC。                 |
 | `channels.readOutput`      | 按任务引用、资源 ID 与字节位置读取已完成媒体，单次最多 192 KiB 原数据。                                 |
+| `channels.prepareInput`    | 为单个请求预留大业务输入容量，返回一分钟有效的单次 inputId。                                          |
+| `channels.writeInput`      | 按连续字节位置写入 Base64 分块，单块最多 192 KiB；相同内容的重复写可对账。                             |
+| `channels.releaseInput`    | 释放尚未提交的输入；已消费或已释放的引用按幂等方式处理。                                               |
 | `channels.readDiagnostics` | 按任务引用与独立 cursor 读取显式启用的脱敏诊断，普通 read 返回诊断水位。                               |
 | `channels.cancel`          | 中止任务自己的控制器，客户端继续读取取消终态与尝试记录。                                               |
 | `channels.list`            | 枚举当前所有者保留的任务元数据，供新窗口重新发现任务。                                                 |
@@ -58,13 +61,17 @@
 
 任务经历 `preparing → running → succeeded/failed/cancelled`，释放后为 `released`。配置由 Worker 读取并固定到 scope；回执里的 `configurationRevision` 标识该配置快照。共享模型服务完成候选、凭据选择、协议分派和回退，调度每次尝试结束后发布归因投影。后台错误投影保留渠道、模型、协议和决策，尝试错误使用固定展示文本。
 
-事件包含递增 sequence，覆盖正文、推理、响应 chunk、预览图片和媒体进度。缓冲保留最近 256 条且最多 512 KiB；cursor 落后于缓冲时返回 `resetRequired` 与当前文本/推理及响应分段快照，客户端以返回 cursor 继续读取。完整响应保留最终工具调用等结构化字段。Rerank 沿用模型请求 DTO 的 `kind: "chat"`，以 `rerankQuery/rerankDocuments/rerankTopN` 识别和校验；结果位于 `LlmResponse.rerank`，包含文档索引、相关性分数与用量，执行归因的 operation 为 `rerank`。后台通过共享协议处理物理和虚拟主备，结果公开前的传输诊断字节保持非流式语义。设置页直接 Chat / Embedding / Rerank / Decision 探测先经 `configuration.prepareProbe` 交接敏感草稿，普通任务以单次 `probeId` 引用；后台固定草稿和已保存网络偏好，沿用共享模型执行器。草稿可测试禁用/未保存渠道及显式端点，独立于正式配置和常规 Key 状态；逐 Key 检查的人工健康结果沿用原设置页门面写回。待使用引用保留一分钟，最多 32 份、每份最多 1 MiB，使用时取走，客户端结束后调用 `configuration.releaseProbe` 释放剩余引用。结构化决策的 `callDecisionApi` 与统一模型请求通过 `decisionInput` 进入后台，返回 `LlmResponse.decision` 及执行归因；TypeSafe / OpenRouter 共用既有协议核心，同协议主备按现有错误分类回退。显式协议/Key 的兼容调用使用同一草稿入口。仲裁状态机与审批授权仍由消费者持有。模型列表门面 `fetchModelsFromApi` 与设置页列表探测使用独立 `kind: "models"` 任务，输入为渠道 ID、单次草稿引用、请求标识及超时；允许空模型渠道草稿，后台固定网络策略并执行 Provider 列表协议，结果位于 `LlmResponse.modelList`。前端继续物化模型身份与能力。首个/显式 Key 用于物理渠道发现，常规 Key 状态保持原样；媒体探测随后交接。客户端补齐每个响应 ID 的未消费后缀，保留 VCP 多响应边界；仅上报正文的协议继续使用文本回调。专用 STT 同样沿用模型任务 DTO，以 `transcriptionInput` 携带音频、语言及提示；执行归因 operation 为 `transcription`，端点由独立 `openai-audio-transcriptions` 路由解析。正文保留在 `content`，结构化结果位于 `LlmResponse.transcription`。客户端将字节音频规范化为 Base64，桌面转写引擎优先提交文件引用，由既有宿主网络能力流式读取，文件内容沿用上传边界。虚拟转写验证成员 ASR 能力，非流式响应诊断按结果前回退处理。单任务输入与流式快照各限 1 MiB，快照预算包括响应分段内的文本副本，终态 JSON 回执限 4 MiB；大图片及二进制媒体采用任务内引用，通过 `channels.readOutput` 分块读取。含媒体且超过回执预算的完整响应采用 JSON 引用，保留 Provider 重放数据与媒体字段；客户端恢复原 Base64 / ArrayBuffer 契约后释放任务。单任务资源最多 64 MiB，Worker 合计最多 256 MiB，单次读取最多 192 KiB；释放、过期、失败和退出均归还容量。取回中断保留原成功任务供重新读取。输入、预览快照或媒体总量超限返回可行动错误。默认最多同时执行 8 个任务、保留 32 份任务内容和 4096 个短期去重标识，释放结果可归还内容槽位。普通终态结果保留十分钟，到期后在后续访问中回收。
+事件包含递增 sequence，覆盖正文、推理、响应 chunk、预览图片和媒体进度。缓冲保留最近 256 条且最多 512 KiB；cursor 落后于缓冲时返回 `resetRequired` 与当前文本/推理及响应分段快照，客户端以返回 cursor 继续读取。完整响应保留最终工具调用等结构化字段。Rerank 沿用模型请求 DTO 的 `kind: "chat"`，以 `rerankQuery/rerankDocuments/rerankTopN` 识别和校验；结果位于 `LlmResponse.rerank`，包含文档索引、相关性分数与用量，执行归因的 operation 为 `rerank`。后台通过共享协议处理物理和虚拟主备，结果公开前的传输诊断字节保持非流式语义。设置页直接 Chat / Embedding / Rerank / Decision / Image / Audio 探测先经 `configuration.prepareProbe` 交接敏感草稿，普通任务以单次 `probeId` 引用；后台固定草稿和已保存网络偏好，沿用共享模型执行器。草稿可测试禁用/未保存渠道及显式端点，独立于正式配置和常规 Key 状态；逐 Key 检查的人工健康结果沿用原设置页门面写回。待使用引用保留一分钟，最多 32 份、每份最多 1 MiB，使用时取走，客户端结束后调用 `configuration.releaseProbe` 释放剩余引用。结构化决策的 `callDecisionApi` 与统一模型请求通过 `decisionInput` 进入后台，返回 `LlmResponse.decision` 及执行归因；TypeSafe / OpenRouter 共用既有协议核心，同协议主备按现有错误分类回退。显式协议/Key 的兼容调用使用同一草稿入口。仲裁状态机与审批授权仍由消费者持有。模型列表门面 `fetchModelsFromApi` 与设置页列表探测使用独立 `kind: "models"` 任务，输入为渠道 ID、单次草稿引用、请求标识及超时；允许空模型渠道草稿，后台固定网络策略并执行 Provider 列表协议，结果位于 `LlmResponse.modelList`。前端继续物化模型身份与能力。首个/显式 Key 用于物理渠道发现，常规 Key 状态保持原样。同步媒体探测使用同一隔离草稿并保留显式费用确认。客户端补齐每个响应 ID 的未消费后缀，保留 VCP 多响应边界；仅上报正文的协议继续使用文本回调。专用 STT 同样沿用模型任务 DTO，以 `transcriptionInput` 携带音频、语言及提示；执行归因 operation 为 `transcription`，端点由独立 `openai-audio-transcriptions` 路由解析。正文保留在 `content`，结构化结果位于 `LlmResponse.transcription`。客户端将字节音频规范化为 Base64，桌面转写引擎优先提交文件引用，由既有宿主网络能力流式读取，文件内容沿用上传边界。虚拟转写验证成员 ASR 能力，非流式响应诊断按结果前回退处理。普通提交 DTO 与流式快照各限 1 MiB，快照预算包括响应分段内的文本副本，终态 JSON 回执限 4 MiB；大图片及二进制媒体采用任务内引用，通过 `channels.readOutput` 分块读取。含媒体且超过回执预算的完整响应采用 JSON 引用，保留 Provider 重放数据与媒体字段；客户端恢复原 Base64 / ArrayBuffer 契约后释放任务。单任务资源最多 64 MiB，Worker 合计最多 256 MiB，单次读取最多 192 KiB；释放、过期、失败和退出均归还容量。取回中断保留原成功任务供重新读取。输入、预览快照或媒体总量超限返回可行动错误。默认最多同时执行 8 个任务、保留 32 份任务内容和 4096 个短期去重标识，释放结果可归还内容槽位。普通终态结果保留十分钟，到期后在后续访问中回收。
 
 任务 scope 仅提交请求头模板所需的窗口呈现身份（应用版本、浏览器 UA / Client Hints 和语言）。Worker 在准备请求时，从宿主指定数据根的 `app-settings/settings.json` 和 `vcp-connector/config.json` 投影代理策略及 VCP 地址，保存后用于新 scope，在途 scope 保持副本。偏好文件缺失时沿用系统代理和空 VCP 地址；读取或格式错误通过 `MODEL_PREFERENCES_INVALID` 提示重新保存。网络 capability 与持久化根由宿主提供。协议版本 2 拒绝旧版本及调用方注入的网络策略。显式逐 Key 探测传递已保存 Key 的哈希引用；后台仅接受物理模型任务绑定中唯一匹配的 Key，过期引用在请求发送前失败。普通任务 DTO 与诊断回调分离。
 
 `captureDiagnostics` 显式启用单任务最多 4 MiB 的诊断日志，`readDiagnostics` 返回按尝试划分的实际 route、编译后的 WireRequest、响应头、网络正文、usage 与完成/错误事件。后台遮罩非白名单头、敏感 URL 参数与已知凭据，并跨响应网络分块保留脱敏重叠区。诊断日志超限后停止采集；模型执行继续。客户端按普通 read 的诊断水位回放到 transport observer、请求快照和 Inspector，并在业务流回调送达后执行完成回调。诊断异常单独处理。
 
-客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。媒体生成、设置页直接探测消费者及应用偏好的后台读取继续交接。统一模型请求 Rerank 已接入同一后台任务客户端，查询与文档在虚拟主备间保持原样，结构化终态与诊断按任务水位交付。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
+客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。同步图片/语音生成及设置页探测已交给后台任务；异步视频/音乐继续交接。统一模型请求 Rerank 已接入同一后台任务客户端，查询与文档在虚拟主备间保持原样，结构化终态与诊断按任务水位交付。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
+
+同步媒体模型调用复用 OpenAI、OpenRouter、Gemini、SiliconFlow、xAI 协议执行器及既有参数映射；图片编辑、mask、二进制音频与实际响应格式保持原契约。image/audio 虚拟渠道沿用既有候选策略，非流式响应的诊断字节允许结果前回退。任务队列、会话状态和媒体资产导入由现有消费者持有。
+
+模型 options 超过 512 KiB 时使用 `prepareInput → writeInput → submit(inputId)`。Blob 图片/遮罩在 JSON 序列化前转为规范 Base64，文件引用继续交给宿主读取。单份准备输入最多 64 MiB，Worker 合计 256 MiB、默认最多 8 份，一分钟后在后续访问中回收。分块连续写入，相同 offset/内容重试幂等；完整上传后才允许同一 owner/request 消费一次。展开输入重新执行 admission 并核对外层绑定，敏感草稿仍使用专门配置入口。提交按原引用 DTO 去重；取消/失败释放待提交容量，退出清空。普通 DTO 独立受 1 MiB 限制，展开校验允许输入预算加 DTO 包络开销。大预览帧的流中交接继续实施。
 
 ### 1.2 借鉴 Minecraft 的架构关系
 

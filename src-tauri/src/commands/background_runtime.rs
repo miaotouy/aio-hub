@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
-const RUNTIME_VERSION: &str = "0.17.0-bun-worker";
+const RUNTIME_VERSION: &str = "0.18.0-bun-worker";
 const PROTOCOL_VERSION: u32 = 2;
 const READY_TIMEOUT_MS: u64 = 15_000;
 const DEFAULT_CALL_TIMEOUT_MS: u64 = 30_000;
@@ -360,6 +360,9 @@ pub async fn background_runtime_call(
             | "channels.read"
             | "channels.readDiagnostics"
             | "channels.readOutput"
+            | "channels.prepareInput"
+            | "channels.writeInput"
+            | "channels.releaseInput"
             | "channels.cancel"
             | "channels.release"
             | "channels.list"

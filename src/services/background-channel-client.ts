@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  sendChannelInput,
+  serializeMediaReferences,
+} from "./channel-input-sender";
 import { receiveChannelOutputs } from "./channel-output-receiver";
 import { serializeTranscriptionInput } from "../llm-apis/transcription-input";
 import type {
@@ -15,7 +19,11 @@ import type {
   EmbeddingRequestOptions,
   EmbeddingResponse,
 } from "../llm-apis/embedding-types";
-import type { LlmRequestOptions, LlmResponse } from "../llm-apis/types";
+import type {
+  LlmRequestOptions,
+  MediaGenerationOptions,
+  LlmResponse,
+} from "../llm-apis/types";
 import {
   appendResponseFrame,
   type ChannelResponseFrame,
@@ -63,7 +71,7 @@ export function createBackgroundChannelClient(
 ) {
   const tasks = {
     async execute(
-      options: LlmRequestOptions,
+      options: LlmRequestOptions | MediaGenerationOptions,
       embedding?: EmbeddingRequestOptions,
       probeId?: string,
       modelList = false
@@ -89,7 +97,7 @@ export function createBackgroundChannelClient(
       // Persisted message/options data may be Vue proxies. JSON unwraps them without serializing callbacks.
       const data = JSON.parse(
         JSON.stringify({
-          ...request,
+          ...(await serializeMediaReferences(request)),
           ...(request.transcriptionInput
             ? { transcriptionInput: serializeTranscriptionInput(request) }
             : {}),
@@ -242,7 +250,13 @@ export function createBackgroundChannelClient(
           );
         if (snapshot.mediaProgress) onMediaProgress?.(snapshot.mediaProgress);
       };
+      let inputId: string | undefined;
       try {
+        inputId = await sendChannelInput(
+          (method, payload) => ports.call(method, payload),
+          input,
+          signal
+        );
         try {
           await ports.call("channels.submit", input);
         } catch (submitError) {
@@ -384,6 +398,10 @@ export function createBackgroundChannelClient(
         diagnostics.close(failure);
         throw failure;
       } finally {
+        if (inputId)
+          void ports
+            .call("channels.releaseInput", { ...ref, inputId })
+            .catch(warn);
         if (terminal)
           void Promise.resolve()
             .then(() => ports.call("channels.release", ref))
@@ -432,7 +450,10 @@ export function createBackgroundChannelClient(
         if (!result.modelList) throw Error("模型列表服务未返回有效结果");
         return result.modelList;
       }),
-    sendProbeRequest: (profile: LlmProfile, options: LlmRequestOptions) =>
+    sendProbeRequest: (
+      profile: LlmProfile,
+      options: LlmRequestOptions | MediaGenerationOptions
+    ) =>
       withProbe(
         options.apiKey ? { ...profile, apiKeys: [options.apiKey] } : profile,
         options.signal,
@@ -463,7 +484,7 @@ export function createBackgroundChannelClient(
             id
           ) as Promise<EmbeddingResponse>
       ),
-    sendRequest: (options: LlmRequestOptions) =>
+    sendRequest: (options: LlmRequestOptions | MediaGenerationOptions) =>
       tasks.execute(options) as Promise<LlmResponse>,
     sendEmbedding: (profileId: string, options: EmbeddingRequestOptions) =>
       tasks.execute(

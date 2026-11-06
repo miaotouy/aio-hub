@@ -19,7 +19,7 @@ import {
   resolveHeaderTemplates,
   type HeaderTemplateContext,
 } from "./headerTemplates";
-import type { LlmRequestOptions } from "../types";
+import type { LlmRequestOptions, MediaGenerationOptions } from "../types";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type { EmbeddingRequestOptions } from "../embedding-types";
 
@@ -260,7 +260,9 @@ export class ChannelModelServices {
         return {
           revision: snapshot.revision,
           getProfiles: () => structuredClone(profiles),
-          sendRequest: (request: LlmRequestOptions) => {
+          sendRequest: (
+            request: LlmRequestOptions | MediaGenerationOptions
+          ) => {
             if (disposed)
               return Promise.reject(
                 new DOMException("后台任务已释放", "AbortError")

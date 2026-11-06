@@ -5,6 +5,7 @@ import os from "node:os";
 import { BackgroundRuntimeServices } from "../../src/background-runtime/services";
 import { createNodeLlmTransport } from "../../src/background-runtime/host/network/node-transport";
 import { createRustProxyLlmTransport } from "../../src/background-runtime/host/network/rust-proxy-transport";
+import { createBackgroundChannelClient } from "../../src/services/background-channel-client";
 import { randomUUID } from "node:crypto";
 import type {
   ChannelTaskSubmit,
@@ -358,6 +359,42 @@ try {
       "released",
     "task release failed"
   );
+  const observerEvents: string[] = [];
+  const embeddingClient = createBackgroundChannelClient({
+    call,
+    getScope: () => submit("unused").scope,
+  });
+  const clientResult = await embeddingClient.sendEmbedding("primary", {
+    modelId: "unlisted-embedding",
+    input: "dimension probe",
+    requestId: "embedding-business-id",
+    transportObserver: {
+      onRequest: (event) => {
+        ensure(
+          event.requestId === "embedding-business-id",
+          "embedding caller request id lost"
+        );
+        ensure(
+          !JSON.stringify(event).includes("fixture-primary"),
+          "embedding trace exposed key"
+        );
+        observerEvents.push("request");
+      },
+      onResponseStart: () => observerEvents.push("response"),
+      onResponseChunk: () => observerEvents.push("chunk"),
+    },
+  });
+  ensure(
+    clientResult.data[0].embedding[0] === 0.25 &&
+      clientResult.channelExecution?.actual.modelId === "unlisted-embedding",
+    "embedding facade lost result or dynamic route"
+  );
+  ensure(
+    observerEvents.includes("request") &&
+      observerEvents.includes("response") &&
+      observerEvents.includes("chunk"),
+    "embedding facade lost transport diagnostics"
+  );
   console.log(
     JSON.stringify({
       engine: "bun",
@@ -369,6 +406,7 @@ try {
       timedOut: true,
       proxyErrorClassified: true,
       channelTasks: true,
+      embeddingClient: true,
     })
   );
 } finally {

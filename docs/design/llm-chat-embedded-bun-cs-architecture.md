@@ -41,7 +41,7 @@
 
 #### 当前渠道任务入口（阶段 1.3）
 
-`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat 已交给后台客户端，Browser/Test 与待迁移媒体入口沿用现有适配；该任务入口支持 Chat 与独立 Embedding。
+`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat 与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 与待迁移媒体入口沿用现有适配。
 
 | 方法                       | 行为                                                                                                   |
 | -------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -63,7 +63,7 @@
 
 `captureDiagnostics` 显式启用单任务最多 4 MiB 的诊断日志，`readDiagnostics` 返回按尝试划分的实际 route、编译后的 WireRequest、响应头、网络正文、usage 与完成/错误事件。后台遮罩非白名单头、敏感 URL 参数与已知凭据，并跨响应网络分块保留脱敏重叠区。诊断日志超限后停止采集；模型执行继续。客户端按普通 read 的诊断水位回放到 transport observer、请求快照和 Inspector，并在业务流回调送达后执行完成回调。诊断异常单独处理。
 
-客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。媒体/转写/Rerank、独立 Embedding 门面，以及应用偏好的后台读取随后交接。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
+客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。媒体/转写/Rerank、直接探测消费者，以及应用偏好的后台读取随后交接。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
 
 ### 1.2 借鉴 Minecraft 的架构关系
 

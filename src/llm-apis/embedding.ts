@@ -12,15 +12,28 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { LlmProfile } from "../types/llm-profiles";
+import type { EmbeddingRequestOptions } from "./embedding-types";
+import { getHostCapability } from "../platform/core/capabilities";
+import { createDesktopChannelClient } from "../services/desktop-channel-client";
 import { executeConfiguredChannel } from "./channel-execution";
 import { adapters } from "./adapters";
 import { createEmbeddingRequestExecutor } from "./execution/embeddingRequestExecutor";
 
 /** Unified Embedding entry point over shared model and channel routing. */
-export const callEmbeddingApi = createEmbeddingRequestExecutor({
+const sendLegacyEmbedding = createEmbeddingRequestExecutor({
   executeChannel: executeConfiguredChannel,
   getAdapter: (provider) => adapters[provider]?.embedding,
 });
+
+export function callEmbeddingApi(
+  profile: LlmProfile,
+  options: EmbeddingRequestOptions
+) {
+  return getHostCapability("backgroundJsRuntime").available
+    ? createDesktopChannelClient().sendEmbedding(profile.id, options)
+    : sendLegacyEmbedding(profile, options);
+}
 
 // 导出类型
 export type {

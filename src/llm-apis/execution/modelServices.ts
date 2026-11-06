@@ -8,7 +8,10 @@ import {
   type ModelRequestPorts,
 } from "./modelRequestExecutor";
 import { createChatAdapters } from "./chatAdapters";
-import { createEmbeddingRequestExecutor } from "./embeddingRequestExecutor";
+import {
+  createEmbeddingRequestExecutor,
+  type EmbeddingCaptureFactory,
+} from "./embeddingRequestExecutor";
 import { executeConfiguredChannelRequest } from "./configuredChannelExecutor";
 import { createEmbeddingAdapters } from "./embeddingAdapters";
 import {
@@ -24,6 +27,7 @@ import type { LlmProfilesSnapshot } from "../configuration/profiles";
 export type ModelScopeOptions = {
   signal?: AbortSignal;
   onChannelExecution?: ModelRequestPorts["onChannelExecution"];
+  onEmbeddingCapture?: EmbeddingCaptureFactory;
   headers: HeaderTemplateContext;
   proxy: LlmProxySettings;
   vcpWsUrl: string;
@@ -176,15 +180,39 @@ export class ChannelModelServices {
             resolveHeaderTemplates(headers, input.headers),
         });
         const sendEmbedding = createEmbeddingRequestExecutor({
-          // Task scopes record physical embeddings through the channel/key owner. Direct scopes retain dynamic model probes.
+          capture: input.onEmbeddingCapture,
+          warn: (error) =>
+            this.ports.diagnostics.logger.warn("向量请求诊断失败", error),
+          // Task scopes route physical embeddings through the same channel/key owner.
           executePhysicalChannel: !!input.onChannelExecution,
-          executeChannel: (request) =>
-            executeConfiguredChannelRequest(request, {
-              getProfiles: () => profiles,
-              keys: this.ports.keys,
-              onChannelExecution: input.onChannelExecution,
-              resolveChannelCandidates: resolveCandidates,
-            }),
+          executeChannel: (request) => {
+            // Dynamic probes use the saved physical channel with a scope-local model, preserving key ownership and attribution.
+            const profile =
+              request.profile.type !== "virtual" &&
+              !request.profile.models.some(
+                (model) => model.id === request.modelId
+              )
+                ? {
+                    ...request.profile,
+                    models: [
+                      ...request.profile.models,
+                      { id: request.modelId, name: request.modelId },
+                    ],
+                  }
+                : request.profile;
+            const routingProfiles = profiles.map((item) =>
+              item.id === profile.id ? profile : item
+            );
+            return executeConfiguredChannelRequest(
+              { ...request, profile },
+              {
+                getProfiles: () => routingProfiles,
+                keys: this.ports.keys,
+                onChannelExecution: input.onChannelExecution,
+                resolveChannelCandidates: resolveCandidates,
+              }
+            );
+          },
           getAdapter: (provider) =>
             (
               embeddingAdapters as Record<

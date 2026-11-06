@@ -698,3 +698,98 @@ it("cancels a physical embedding after dispatch without penalizing its selected 
     })
   );
 });
+
+// Dynamic dimension probes stay on the saved physical channel and still use its authoritative key and execution record.
+it("executes unlisted physical embedding probes through the owner without changing saved models", async () => {
+  const member = profile("openai-compatible", "saved-model");
+  profiles = [member];
+  selectedKey = "owner-selected-key";
+  const request = vi.fn(),
+    responseStart = vi.fn(),
+    chunk = vi.fn(),
+    complete = vi.fn(),
+    failed = vi.fn(),
+    execution = vi.fn(),
+    capture = vi.fn(() => ({
+      observer: {
+        onRequest: request,
+        onResponseStart: responseStart,
+        onResponseChunk: chunk,
+      },
+      complete,
+      error: failed,
+    }));
+  const scope = await service.createScope({
+    ...options(),
+    onChannelExecution: execution,
+    onEmbeddingCapture: capture,
+  });
+  const direct = vi.fn();
+  const result = await scope.sendEmbedding(member.id, {
+    modelId: "unlisted-vector",
+    input: "dimension probe",
+    requestId: "probe-business-id",
+    transportObserver: { onRequest: direct },
+  });
+  expect(result.channelExecution).toMatchObject({
+    requested: { profileId: member.id, modelId: "unlisted-vector" },
+    actual: { profileId: member.id, modelId: "unlisted-vector" },
+    attempts: [{ status: "success" }],
+  });
+  expect(seen[0].body.model).toBe("unlisted-vector");
+  expect(seen[0].headers.authorization).toBe("Bearer owner-selected-key");
+  expect(scope.getProfiles()[0].models.map((model) => model.id)).toEqual([
+    "saved-model",
+  ]);
+  expect(capture).toHaveBeenCalledWith(
+    expect.objectContaining({
+      actualProfileId: member.id,
+      actualModelId: "unlisted-vector",
+    })
+  );
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({ requestId: "probe-business-id" })
+  );
+  expect(responseStart).toHaveBeenCalledOnce();
+  expect(chunk).toHaveBeenCalled();
+  expect(direct).toHaveBeenCalledOnce();
+  expect(complete).toHaveBeenCalledWith(
+    expect.objectContaining({
+      data: [{ object: "embedding", index: 0, embedding: [0.25, 0.75] }],
+    })
+  );
+  expect(failed).not.toHaveBeenCalled();
+  expect(execution).toHaveBeenCalled();
+});
+
+it("isolates embedding diagnostic exceptions and preserves explicit virtual model bindings", async () => {
+  const member = profile("openai-compatible", "physical-vector"),
+    virtual = embeddingChannel(member);
+  member.models[0].capabilities!.embedding = true;
+  profiles = [virtual, member];
+  const scope = await service.createScope({
+    ...options(),
+    onChannelExecution: vi.fn(),
+    onEmbeddingCapture: () => {
+      throw Error("trace failed");
+    },
+  });
+  await expect(
+    scope.sendEmbedding(member.id, {
+      modelId: "unlisted-vector",
+      input: "works",
+      transportObserver: {
+        onResponseStart: () => {
+          throw Error("observer failed");
+        },
+      },
+    })
+  ).resolves.toMatchObject({ data: [{ embedding: [0.25, 0.75] }] });
+  await expect(
+    scope.sendEmbedding(virtual.id, {
+      modelId: "unlisted-logical",
+      input: "invalid",
+    })
+  ).rejects.toThrow();
+  expect(seen).toHaveLength(1);
+});

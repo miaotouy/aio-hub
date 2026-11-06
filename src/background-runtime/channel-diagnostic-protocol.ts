@@ -7,6 +7,8 @@ import type {
   WireRequest,
 } from "@aiohub/llm-core";
 import type { LlmRequestOptions, LlmResponse } from "../llm-apis/types";
+import type { EmbeddingResponse } from "../llm-apis/embedding-types";
+export type ChannelCapturedResponse = LlmResponse | EmbeddingResponse;
 export type ChannelCaptureRoute = Parameters<
   NonNullable<LlmRequestOptions["requestCapture"]>
 >[0];
@@ -40,7 +42,7 @@ export type ChannelDiagnosticPayload =
         occurredAt: number;
       };
     }
-  | { type: "capture-complete"; response: LlmResponse }
+  | { type: "capture-complete"; response: ChannelCapturedResponse }
   | { type: "capture-error"; error: ChannelDiagnosticError };
 export type ChannelDiagnosticEvent = ChannelDiagnosticPayload & {
   captureId: string;

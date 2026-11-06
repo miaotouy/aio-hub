@@ -184,27 +184,27 @@ preload 使用 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: fa
 
 当前 Worker RPC 使用版本 1；主进程校验响应版本，渠道配置错误按稳定错误码返回。`channels.resolveCandidates` 接收逻辑绑定与路由快照，返回候选引用和路由配置版本；模型请求固定使用请求入口处的配置副本。
 
-当前公开方法为宿主诊断用的 `runtime.ping`、`runtime.getInfo`，渠道候选解析用的 `channels.resolveCandidates`，配置读写用的 `configuration.load/save`，Key 管理用的 `keys.call`，以及渠道任务用的 `channels.getTaskInfo/submit/read/cancel/release/list`。任务由 Worker 持有，窗口刷新或销毁只释放 RPC 等待，模型请求继续执行；新客户端可枚举任务并按游标读取结果。任务协议与缓存边界见 [C/S 设计](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。Tauri 与 Electron 共用请求分派器，配置异常以单次 RPC 错误返回。现有 Agent 多轮循环已提取为 [`runChatOrchestration`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts)，真实聊天入口通过 Renderer 适配器调用它；Node 可复用同一循环并注入自己的生命周期控制、模型、工具、审批和保存端口。单节点路径同样已提取为 [`executeSingleNode`](../../src/tools/llm-chat/core/execution/singleNodeExecutor.ts)，负责上下文组装、续写/快照归因、VCP 分段、可取消重试与回复收尾；原入口注入现有管道、渠道发送、流式缓冲、节点和快照服务。模型中间件与虚拟渠道调度已共用，Node OpenAI 兼容传输见下节；全部 11 个上下文处理器与三阶段宏内核已共享，`createContextProcessors` 按同一注册清单装配；Renderer 保留原日志、响应式宏注册表和宿主服务。Node 已用显式夹具服务验证完整管道到真实 HTTP 请求，桌面渠道结构与凭据事务已由共享后台 `LlmConfiguration` 接管，沿用原文件格式、revision 快照链及共享规范化；密钥轮询/熔断内核由 Renderer 与 Node 共用，桌面端 Key 状态、轮询位置和持久化也已由共享后台统一持有，窗口通过增量操作和单向状态投影同步。Node 文本分词及图片/音视频计费服务已复用生产引擎，按上下文固定注册表与模型快照；图片解码/缩放/编码及长图原生像素分析已接入任务级服务，切片计划与预算共用，真实 gzip/图片资产和完整管道到 HTTP 已验证。Worker 到 Main 的内部服务通道已接通，渠道加载与执行期 Key 操作复用窗口侧同一所有者，生产 Worker 就绪前完成轻量初始化；已接收事务跨进程退出排空。配置/Key 往返由独立真实 utility process 验证。正式 Worker 现已持有附件/图片/Token 上下文资源池，通过 Main 获取当前持久文件策略和现有资产根，正常退出先释放 scope 与原生队列；资源实例保持按需加载。真实 utility fixture 已验证跨进程策略变更、缓存读取撤销、资产根切换及精确图片预算到 HTTP。生产 Worker 当前公开诊断、渠道候选解析、配置读写、Key 增量操作及 Chat/Embedding 渠道任务协议；桌面普通 messages Chat 的 Renderer 门面已交给后台任务客户端，媒体、转写、Rerank 与独立 Embedding 门面继续迁移。PDF/Office、转写、检索与任务生产服务继续接线。Worker 接管仍需实现其他协议、审批授权、其余上下文/响应/存储适配，以及真实会话/工具所有权，随后接入会话状态机、持久 `SessionEvent` 和订阅游标。任务完成通知和窗口全部销毁后的任务存续随该阶段实施。实现与验收记录见[功能缺口补齐待办](../Plan/electron-feature-gap-execution.md#6-后台与正式分发)。
+当前公开方法为宿主诊断用的 `runtime.ping`、`runtime.getInfo`，渠道候选解析用的 `channels.resolveCandidates`，配置读写用的 `configuration.load/save`，Key 管理用的 `keys.call`，以及渠道任务用的 `channels.getTaskInfo/submit/read/cancel/release/list`。任务由 Worker 持有，窗口刷新或销毁只释放 RPC 等待，模型请求继续执行；新客户端可枚举任务并按游标读取结果。任务协议与缓存边界见 [C/S 设计](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。Tauri 与 Electron 共用请求分派器，配置异常以单次 RPC 错误返回。现有 Agent 多轮循环已提取为 [`runChatOrchestration`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts)，真实聊天入口通过 Renderer 适配器调用它；Node 可复用同一循环并注入自己的生命周期控制、模型、工具、审批和保存端口。单节点路径同样已提取为 [`executeSingleNode`](../../src/tools/llm-chat/core/execution/singleNodeExecutor.ts)，负责上下文组装、续写/快照归因、VCP 分段、可取消重试与回复收尾；原入口注入现有管道、渠道发送、流式缓冲、节点和快照服务。模型中间件与虚拟渠道调度已共用，Node OpenAI 兼容传输见下节；全部 11 个上下文处理器与三阶段宏内核已共享，`createContextProcessors` 按同一注册清单装配；Renderer 保留原日志、响应式宏注册表和宿主服务。Node 已用显式夹具服务验证完整管道到真实 HTTP 请求，桌面渠道结构与凭据事务已由共享后台 `LlmConfiguration` 接管，沿用原文件格式、revision 快照链及共享规范化；密钥轮询/熔断内核由 Renderer 与 Node 共用，桌面端 Key 状态、轮询位置和持久化也已由共享后台统一持有，窗口通过增量操作和单向状态投影同步。Node 文本分词及图片/音视频计费服务已复用生产引擎，按上下文固定注册表与模型快照；图片解码/缩放/编码及长图原生像素分析已接入任务级服务，切片计划与预算共用，真实 gzip/图片资产和完整管道到 HTTP 已验证。Worker 到 Main 的内部服务通道已接通，渠道加载与执行期 Key 操作复用窗口侧同一所有者，生产 Worker 就绪前完成轻量初始化；已接收事务跨进程退出排空。配置/Key 往返由独立真实 utility process 验证。正式 Worker 现已持有附件/图片/Token 上下文资源池，通过 Main 获取当前持久文件策略和现有资产根，正常退出先释放 scope 与原生队列；资源实例保持按需加载。真实 utility fixture 已验证跨进程策略变更、缓存读取撤销、资产根切换及精确图片预算到 HTTP。生产 Worker 当前公开诊断、渠道候选解析、配置读写、Key 增量操作及 Chat/Embedding 渠道任务协议；桌面普通 messages Chat 与独立 Embedding 门面已交给后台任务客户端，媒体、转写、Rerank 与直接探测消费者继续迁移。PDF/Office、转写、检索与任务生产服务继续接线。Worker 接管仍需实现其他协议、审批授权、其余上下文/响应/存储适配，以及真实会话/工具所有权，随后接入会话状态机、持久 `SessionEvent` 和订阅游标。任务完成通知和窗口全部销毁后的任务存续随该阶段实施。实现与验收记录见[功能缺口补齐待办](../Plan/electron-feature-gap-execution.md#6-后台与正式分发)。
 
 ## Worker 与 Main 内部服务
 
 `electron/background-host-protocol.ts` 定义独立于页面 RPC 的内部消息。`BackgroundHostClient` 经 utility process 的父通道调用 `host.initialize`、`llm.configuration.load`、`llm.keys.execute`、`context.files.policy`、`context.assets.root` 和 `llm.proxy.resolve`。生产共享 `ChannelModelServices` 直接访问 Worker 内的配置与 Key 所有者；Main 的兼容配置和 Key 入口转发同一 Worker，`createBackgroundHostServices` 保留兼容转发能力；执行端 Key 端口可直接交给共享模型中间件。渠道快照按调用加载，初始化只返回应用数据根与运行目录。
 
-运行时版本为 `0.11.0-node`。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
+运行时版本为 `0.12.0-node`。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
 
 两端各限制 32 个在途服务请求；Main 限额包括旧代次仍在收尾的操作。请求编号单调递增，Worker 代次和物理通道共同隔离回复。调用取消、超时和进程退出释放等待者，已接收的持久化事务继续完成。应用退出先关闭 Worker 请求入口，对已就绪实例发送 `shutdown`，等待 scope 与原生队列释放；默认 10 秒后仍未退出则终止进程，继续超时则清理进程树。初始化中或失联的实例直接进入进程回收。内部已接收事务全部收尾后，再关闭渠道与 Key 所有者。宿主异常通过固定错误包络回复，避免异常正文携带凭据。
 
-独立真实 utility process 已覆盖配置读取、共享 Key 轮询/熔断、进程退出后的事务完成与重新加载。正式生产资源已覆盖初始化、多窗口、刷新、心跳和崩溃重连。普通 messages Chat 由 `useLlmRequest` 提交后台任务；聊天会话、工具/审批所有权及其余上下文服务随后装入 Worker。
+独立真实 utility process 已覆盖配置读取、共享 Key 轮询/熔断、进程退出后的事务完成与重新加载。正式生产资源已覆盖初始化、多窗口、刷新、心跳和崩溃重连。普通 messages Chat 与独立 Embedding 分别由 `useLlmRequest` 和 `callEmbeddingApi` 提交后台任务；聊天会话、工具/审批所有权及其余上下文服务随后装入 Worker。
 
 ## 模型请求传输
 
-桌面普通 messages Chat 由 Worker 任务持有，通过共享 Node HTTP/1.1 transport 发出。其余阶段性消费者仍由平台门面送入 Electron 主进程，通过同一网络实现发出。tagged LocalFileRef、兼容 data URL、原始文件上传及 multipart manifest 在宿主解析；文件上传保留流式读取。普通平台 HTTP 继续使用 Chromium 网络栈。
+桌面普通 messages Chat 与独立 Embedding 由 Worker 任务持有，通过共享 Node HTTP/1.1 transport 发出。其余阶段性消费者仍由平台门面送入 Electron 主进程，通过同一网络实现发出。tagged LocalFileRef、兼容 data URL、原始文件上传及 multipart manifest 在宿主解析；文件上传保留流式读取。普通平台 HTTP 继续使用 Chromium 网络栈。
 
 模型请求支持系统代理解析、直连、自定义 HTTP(S)/SOCKS 代理和 loopback 绕过；证书校验设置只作用于当前请求。SSE 与普通响应共用按窗口归属的拉取式 IPC，支持响应头后的外部取消和窗口销毁清理。详细进度见[功能缺口补齐待办](../Plan/electron-feature-gap-execution.md)。
 
 `src/llm-apis/execution/modelRequestExecutor.ts` 与 `channelRequestExecutor.ts` 承接原模型中间件和虚拟渠道调度，Renderer 入口注入现有配置、Key 管理、适配器与 Inspector 服务。`adapters/openai/chat-executor.ts` 复用原 DTO 映射和共享 Provider Core，通过端口选择 Transport 和请求头模板解析。
 
-`src/background-runtime/host/network/node-transport.ts` 由执行所有者独立持有，复用共用的 HTTP 重定向、代理与文件展开服务；`electron/llm-transport.ts` 保留兼容重导出，整条响应流保持取消和期限控制；`dispose()` 释放所属在途请求。共享响应 reader 在提前结束解码时关闭连接。Node 行为测试使用真实本地 HTTP/SSE 和附件字节。Bun 子进程也已通过同一模型服务的流式、回退、取消、超时及代理错误检查；Tauri Bun 通过私有宿主初始化取得 Rust 代理 capability，共用请求映射与期限控制。生产 Worker 已开放渠道任务提交/事件与独立诊断读取；`useLlmRequest` 普通 messages Chat 已接入。诊断在后台脱敏后回放到 Inspector 与请求快照，普通轮询使用水位保持业务回调先于快照完成。Agent 服务接线继续实施。
+`src/background-runtime/host/network/node-transport.ts` 由执行所有者独立持有，复用共用的 HTTP 重定向、代理与文件展开服务；`electron/llm-transport.ts` 保留兼容重导出，整条响应流保持取消和期限控制；`dispose()` 释放所属在途请求。共享响应 reader 在提前结束解码时关闭连接。Node 行为测试使用真实本地 HTTP/SSE 和附件字节。Bun 子进程也已通过同一模型服务的流式、回退、取消、超时及代理错误检查；Tauri Bun 通过私有宿主初始化取得 Rust 代理 capability，共用请求映射与期限控制。生产 Worker 已开放渠道任务提交/事件与独立诊断读取；`useLlmRequest` 普通 messages Chat 与 `callEmbeddingApi` 独立 Embedding 已接入。诊断在后台脱敏后回放到 Inspector 与请求快照，普通轮询使用水位保持业务回调先于快照完成。Agent 服务接线继续实施。
 
 ## Worker 多协议模型服务
 
@@ -216,7 +216,7 @@ preload 使用 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: fa
 
 每个模型 scope 持有自己的 Node HTTP/SSE 传输。系统代理解析通过内部 `llm.proxy.resolve` 调用 Main 的 Chromium 服务；该能力校验 HTTP(S) 地址及凭据字段，页面 RPC 继续使用诊断方法白名单。释放 scope 或关闭 Worker 会取消准备和在途请求，等待对应操作退出。共享中间件发出的上游中断请求由 scope 记录并收尾。
 
-Windows 独立 utility process 已完成 9 条本地 HTTP 协议路径，另覆盖 Main 配置/共享密钥轮询、模板请求头、代理服务、按需读取与在途 SSE 的正常退出。正式生产 Worker 已验证启动、跨窗口共享、刷新、心跳及崩溃重连。真实会话与工具/审批、持久事件及媒体/ASR 的 Worker 执行装配继续实施；独立 Embedding 已有任务入口，消费门面随后交接。
+Windows 独立 utility process 已完成 9 条本地 HTTP 协议路径，另覆盖 Main 配置/共享密钥轮询、模板请求头、代理服务、按需读取与在途 SSE 的正常退出。正式生产 Worker 已验证启动、跨窗口共享、刷新、心跳及崩溃重连。真实会话与工具/审批、持久事件及媒体/ASR 的 Worker 执行装配继续实施；独立 Embedding 的消费门面已交给渠道任务。物理渠道支持未录入模型的 scope 内探测，沿用后台凭据选择与执行归因；传输观察器和 Inspector 通过独立诊断读取接回。
 
 ## Worker 上下文资源与当前文件策略
 

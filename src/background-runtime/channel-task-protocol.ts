@@ -38,7 +38,10 @@ export type ChannelTaskSubmit = {
   keyId?: string;
   captureDiagnostics?: boolean;
   /** Transitional, validated desktop preferences; network/storage capabilities stay host-owned. */
-  scope: Omit<ModelScopeOptions, "signal" | "onChannelExecution">;
+  scope: Omit<
+    ModelScopeOptions,
+    "signal" | "onChannelExecution" | "onEmbeddingCapture"
+  >;
   request:
     | { kind: "chat"; options: ChannelTaskChatOptions }
     | {

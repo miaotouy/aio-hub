@@ -134,9 +134,10 @@ it.each(["node", "rust"])(
         timedOut: true,
         proxyErrorClassified: true,
         channelTasks: true,
+        embeddingClient: true,
       });
       expect(seen.filter((r) => !r.target.endsWith("/interrupt"))).toHaveLength(
-        14
+        15
       );
       expect(seen.every((r) => r.capability)).toBe(true);
       expect(

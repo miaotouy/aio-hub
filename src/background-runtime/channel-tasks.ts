@@ -431,6 +431,7 @@ export class ChannelTaskRuntime {
     try {
       const preparing = this.ports.createScope({
         ...input.scope,
+        onEmbeddingCapture: (route) => task.diagnostics?.capture(route),
         signal,
         onChannelExecution: (execution) => {
           task.execution = structuredClone(execution);
@@ -458,7 +459,8 @@ export class ChannelTaskRuntime {
         input.request.options.allowDisabledProfile === true;
       if (
         !profile ||
-        !profile.models.some((model) => model.id === task.metadata.modelId) ||
+        (!profile.models.some((model) => model.id === task.metadata.modelId) &&
+          (input.request.kind !== "embedding" || profile.type === "virtual")) ||
         (!profile.enabled && !allowDisabled)
       )
         throw new ChannelTaskError(

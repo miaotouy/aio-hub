@@ -1,9 +1,14 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { WireBody, TransportChunkEvent } from "@aiohub/llm-core";
-import type { LlmRequestOptions } from "../llm-apis/types";
+import type {
+  WireBody,
+  TransportChunkEvent,
+  TransportObserver,
+} from "@aiohub/llm-core";
 import type {
   ChannelDiagnosticError,
+  ChannelCaptureRoute,
+  ChannelCapturedResponse,
   ChannelDiagnosticEvent,
   ChannelDiagnosticPayload,
   ChannelDiagnosticRead,
@@ -101,9 +106,13 @@ export class ChannelDiagnosticJournal {
       status: typeof value?.status === "number" ? value.status : undefined,
     };
   }
-  readonly capture: NonNullable<LlmRequestOptions["requestCapture"]> = (
-    route
-  ) => {
+  readonly capture = (
+    route: ChannelCaptureRoute
+  ): {
+    observer: TransportObserver;
+    complete(response: ChannelCapturedResponse): void;
+    error(error: unknown): void;
+  } => {
     const captureId = String(++this.captures);
     this.append(captureId, { type: "capture-start", route });
     const decoder = new TextDecoder();
@@ -217,7 +226,7 @@ export class ChannelDiagnosticJournal {
           });
         },
       },
-      complete: (response) => {
+      complete: (response: ChannelCapturedResponse) => {
         finish();
         this.append(captureId, { type: "capture-complete", response });
       },

@@ -269,11 +269,14 @@ export function createChannelDiagnosticReceiver(
             completions.push(() => {
               if (state.finished) return;
               state.finished = true;
-              Object.assign(
-                state.metadata.toolDiagnostics!,
-                buildDecodedToolDiagnostics(item.response)
-              );
-              safe(() => state.capture?.complete(item.response));
+              const response = item.response;
+              if ("content" in response) {
+                Object.assign(
+                  state.metadata.toolDiagnostics!,
+                  buildDecodedToolDiagnostics(response)
+                );
+                safe(() => state.capture?.complete(response));
+              }
               finishInspector(state);
             });
             break;

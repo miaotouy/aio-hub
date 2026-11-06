@@ -9,6 +9,10 @@ import type {
   ChannelTaskSnapshot,
 } from "../background-runtime/channel-task-protocol";
 import type { ChannelDiagnosticRead } from "../background-runtime/channel-diagnostic-protocol";
+import type {
+  EmbeddingRequestOptions,
+  EmbeddingResponse,
+} from "../llm-apis/embedding-types";
 import type { LlmRequestOptions, LlmResponse } from "../llm-apis/types";
 import {
   appendResponseFrame,
@@ -54,8 +58,11 @@ const code = (error: unknown) =>
 export function createBackgroundChannelClient(
   ports: BackgroundChannelClientPorts
 ) {
-  return {
-    async sendRequest(options: LlmRequestOptions): Promise<LlmResponse> {
+  const tasks = {
+    async execute(
+      options: LlmRequestOptions,
+      embedding?: EmbeddingRequestOptions
+    ): Promise<LlmResponse | EmbeddingResponse> {
       options.signal?.throwIfAborted();
       const [info, scope] = await Promise.all([
         ports.call<ChannelTaskInfo>("channels.getTaskInfo", null),
@@ -86,7 +93,19 @@ export function createBackgroundChannelClient(
           requestCapture ||
           ports.inspector?.enabled()
         ),
-        request: { kind: "chat", options: data },
+        request: embedding
+          ? {
+              kind: "embedding",
+              profileId: options.profileId,
+              options: JSON.parse(
+                JSON.stringify({
+                  ...embedding,
+                  signal: undefined,
+                  transportObserver: undefined,
+                })
+              ),
+            }
+          : { kind: "chat", options: data },
       };
       const ref: ChannelTaskRef = {
         ownerId: input.ownerId,
@@ -314,7 +333,9 @@ export function createBackgroundChannelClient(
             if (
               state.task.status !== "succeeded" ||
               !state.result ||
-              !("content" in state.result)
+              (embedding
+                ? !("data" in state.result)
+                : !("content" in state.result))
             )
               throw Error("后台请求结果已释放或格式无效，请重新查询请求记录");
             return state.result;
@@ -332,5 +353,20 @@ export function createBackgroundChannelClient(
             .catch(warn);
       }
     },
+  };
+  return {
+    sendRequest: (options: LlmRequestOptions) =>
+      tasks.execute(options) as Promise<LlmResponse>,
+    sendEmbedding: (profileId: string, options: EmbeddingRequestOptions) =>
+      tasks.execute(
+        {
+          profileId,
+          modelId: options.modelId,
+          signal: options.signal,
+          requestId: options.requestId,
+          transportObserver: options.transportObserver,
+        },
+        options
+      ) as Promise<EmbeddingResponse>,
   };
 }

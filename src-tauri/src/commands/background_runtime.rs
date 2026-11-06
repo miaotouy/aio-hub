@@ -11,7 +11,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
-const RUNTIME_VERSION: &str = "0.3.0-bun-worker";
+const RUNTIME_VERSION: &str = "0.4.0-bun-worker";
+const PROTOCOL_VERSION: u32 = 1;
 const READY_TIMEOUT_MS: u64 = 15_000;
 const DEFAULT_CALL_TIMEOUT_MS: u64 = 30_000;
 
@@ -44,7 +45,11 @@ struct RuntimeInner {
 pub struct BackgroundJsRuntimeState(Arc<RuntimeInner>);
 
 #[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
 enum WorkerFrame {
     Ready { runtime_version: String },
     Heartbeat { at: Option<u64> },
@@ -55,17 +60,37 @@ enum WorkerFrame {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WorkerResponse {
+    #[serde(default)]
+    protocol_version: u32,
     id: String,
     ok: bool,
     result: Option<Value>,
     error: Option<WorkerError>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct WorkerError {
+pub struct WorkerError {
     code: String,
     message: String,
+    #[serde(default)]
+    retryable: bool,
+}
+
+impl From<String> for WorkerError {
+    fn from(message: String) -> Self {
+        Self {
+            code: "RUNTIME_TRANSPORT_FAILED".into(),
+            message,
+            retryable: true,
+        }
+    }
+}
+
+impl From<&str> for WorkerError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
 }
 
 fn now_millis() -> u64 {
@@ -203,12 +228,7 @@ async fn start_locked(
         }
     };
 
-    match tokio::time::timeout(
-        std::time::Duration::from_millis(READY_TIMEOUT_MS),
-        ready,
-    )
-    .await
-    {
+    match tokio::time::timeout(std::time::Duration::from_millis(READY_TIMEOUT_MS), ready).await {
         Ok(Ok(())) => Ok(()),
         Ok(Err(error)) => {
             if let Some(mut failed) = process.take() {
@@ -254,23 +274,44 @@ pub async fn background_runtime_call(
     method: String,
     payload: Value,
     timeout_ms: Option<u64>,
-) -> Result<Value, String> {
+    protocol_version: Option<u32>,
+) -> Result<Value, WorkerError> {
+    if protocol_version != Some(PROTOCOL_VERSION) {
+        return Err(WorkerError {
+            code: "PROTOCOL_VERSION_MISMATCH".into(),
+            message: "后台通信版本不匹配，请重启应用".into(),
+            retryable: false,
+        });
+    }
     if !matches!(
         method.as_str(),
         "runtime.ping" | "runtime.getInfo" | "channels.resolveCandidates"
     ) {
-        return Err("后台 Worker 方法不可用".into());
+        return Err(WorkerError {
+            code: "METHOD_NOT_IMPLEMENTED".into(),
+            message: "后台 Worker 方法不可用".into(),
+            retryable: false,
+        });
     }
     let timeout_ms = timeout_ms.unwrap_or(DEFAULT_CALL_TIMEOUT_MS);
     if timeout_ms == 0 || timeout_ms > 120_000 {
-        return Err("后台 Worker 请求超时参数无效".into());
+        return Err(WorkerError {
+            code: "INVALID_ARGUMENT".into(),
+            message: "后台 Worker 请求超时参数无效".into(),
+            retryable: false,
+        });
     }
 
     let mut process = state.0.process.lock().await;
     start_locked(&app, &state, &mut process).await?;
     let current = process.as_mut().ok_or("后台 Worker 未运行")?;
-    let id = state.0.request_id.fetch_add(1, Ordering::Relaxed).to_string();
+    let id = state
+        .0
+        .request_id
+        .fetch_add(1, Ordering::Relaxed)
+        .to_string();
     let request = serde_json::json!({
+        "protocolVersion": PROTOCOL_VERSION,
         "id": id,
         "method": method,
         "payload": payload,
@@ -287,48 +328,57 @@ pub async fn background_runtime_call(
         .await
         .map_err(|error| format!("刷新后台 Worker 请求失败: {error}"))?;
 
-    tokio::time::timeout(
-        std::time::Duration::from_millis(timeout_ms),
-        async {
-            loop {
-                let line = current
-                    .stdout
-                    .next_line()
-                    .await
-                    .map_err(|error| format!("读取后台 Worker 响应失败: {error}"))?
-                    .ok_or_else(|| "后台 Worker 已退出".to_string())?;
-                let frame: WorkerFrame = serde_json::from_str(&line)
-                    .map_err(|error| format!("后台 Worker 响应协议无效: {error}"))?;
-                match frame {
-                    WorkerFrame::Heartbeat { at } => {
-                        state
-                            .0
-                            .last_heartbeat_at
-                            .store(at.unwrap_or_else(now_millis), Ordering::SeqCst);
-                    }
-                    WorkerFrame::Response { response } if response.id == id => {
-                        return if response.ok {
-                            response
-                                .result
-                                .ok_or_else(|| "后台 Worker 响应缺少结果".to_string())
-                        } else {
-                            let error = response.error.unwrap_or(WorkerError {
-                                code: "RUNTIME_CALL_FAILED".into(),
-                                message: "后台 Worker 请求失败".into(),
-                            });
-                            Err(format!("{}: {}", error.code, error.message))
-                        };
-                    }
-                    WorkerFrame::ProtocolError { error } => {
-                        return Err(format!("{}: {}", error.code, error.message));
-                    }
-                    WorkerFrame::Ready { .. } | WorkerFrame::Response { .. } => {}
+    tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), async {
+        loop {
+            let line = current
+                .stdout
+                .next_line()
+                .await
+                .map_err(|error| format!("读取后台 Worker 响应失败: {error}"))?
+                .ok_or_else(|| "后台 Worker 已退出".to_string())?;
+            let frame: WorkerFrame = serde_json::from_str(&line)
+                .map_err(|error| format!("后台 Worker 响应协议无效: {error}"))?;
+            match frame {
+                WorkerFrame::Heartbeat { at } => {
+                    state
+                        .0
+                        .last_heartbeat_at
+                        .store(at.unwrap_or_else(now_millis), Ordering::SeqCst);
                 }
+                WorkerFrame::Response { response } if response.id == id => {
+                    if response.protocol_version != PROTOCOL_VERSION {
+                        return Err(WorkerError {
+                            code: "PROTOCOL_VERSION_MISMATCH".into(),
+                            message: "后台通信版本不匹配，请重启应用".into(),
+                            retryable: false,
+                        });
+                    }
+                    return if response.ok {
+                        response
+                            .result
+                            .ok_or_else(|| WorkerError::from("后台 Worker 响应缺少结果"))
+                    } else {
+                        let error = response.error.unwrap_or(WorkerError {
+                            code: "RUNTIME_CALL_FAILED".into(),
+                            message: "后台 Worker 请求失败".into(),
+                            retryable: false,
+                        });
+                        Err(error)
+                    };
+                }
+                WorkerFrame::ProtocolError { error } => {
+                    return Err(error);
+                }
+                WorkerFrame::Ready { .. } | WorkerFrame::Response { .. } => {}
             }
-        },
-    )
+        }
+    })
     .await
-    .map_err(|_| "后台 Worker 请求超时".to_string())?
+    .map_err(|_| WorkerError {
+        code: "RUNTIME_CALL_TIMEOUT".into(),
+        message: "后台 Worker 请求超时".into(),
+        retryable: true,
+    })?
 }
 
 #[tauri::command]

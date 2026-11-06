@@ -2,9 +2,10 @@ import { requireHostCapability } from "@/platform/core/capabilities";
 import { getBackgroundRuntimeHost } from "@/platform/modules/background-runtime";
 import { invoke } from "@/platform/native/core";
 import {
+  BACKGROUND_RUNTIME_PROTOCOL_VERSION,
   type BackgroundJsRuntimeResponse,
   type BackgroundJsRuntimeStatus,
-  type BackgroundJsRuntimeCandidate,
+  type BackgroundJsRuntimeCandidateResponse,
   type BackgroundJsRuntimeCandidateRequest,
 } from "@/background-runtime/protocol";
 
@@ -74,21 +75,38 @@ export class BackgroundJsRuntimeBridge {
       try {
         if (host) {
           const value = await host.call(method, payload, timeoutMs);
-          this.handleResponse({ id, ok: true, result: value });
+          this.handleResponse({
+            protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+            id,
+            ok: true,
+            result: value,
+          });
         } else {
           const value = await invoke<T>("background_runtime_call", {
+            protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
             method,
             payload,
             timeoutMs,
           });
-          this.handleResponse({ id, ok: true, result: value });
+          this.handleResponse({
+            protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+            id,
+            ok: true,
+            result: value,
+          });
         }
       } catch (error) {
         const pending = this.pending.get(id);
         if (!pending) return;
         window.clearTimeout(pending.timer);
         this.pending.delete(id);
-        pending.reject(error);
+        pending.reject(
+          error instanceof Error
+            ? error
+            : error && typeof error === "object" && "message" in error
+              ? Object.assign(new Error(String(error.message)), error)
+              : new Error(String(error))
+        );
       }
     })();
     return result;
@@ -129,11 +147,8 @@ export class BackgroundJsRuntimeBridge {
 
 export function resolveBackgroundChannelCandidates(
   input: BackgroundJsRuntimeCandidateRequest
-): Promise<BackgroundJsRuntimeCandidate[]> {
-  return backgroundJsRuntimeBridge.call(
-    "channels.resolveCandidates",
-    input
-  );
+): Promise<BackgroundJsRuntimeCandidateResponse> {
+  return backgroundJsRuntimeBridge.call("channels.resolveCandidates", input);
 }
 
 export const backgroundJsRuntimeBridge = new BackgroundJsRuntimeBridge();

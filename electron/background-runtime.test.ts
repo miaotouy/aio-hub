@@ -16,6 +16,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackgroundRuntime } from "./background-runtime";
 import { BACKGROUND_RUNTIME_VERSION } from "./background-runtime-protocol";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../src/background-runtime/protocol";
 class Worker extends EventEmitter {
   pid = 1234;
   postMessage = vi.fn((message: any) => {
@@ -35,7 +36,12 @@ class Worker extends EventEmitter {
     const { request } = this.postMessage.mock.calls[index]![0];
     this.emit("message", {
       type: "response",
-      response: { id: request.id, ok: true, result },
+      response: {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+        id: request.id,
+        ok: true,
+        result,
+      },
     });
   }
 }
@@ -77,6 +83,31 @@ async function flush() {
 }
 
 describe("application-owned background runtime", () => {
+  it("rejects incompatible Worker replies while subsequent versioned requests remain available", async () => {
+    await start();
+    await expect(
+      runtime.call(10, "runtime.ping", null, 30000, 99)
+    ).rejects.toMatchObject({
+      code: "PROTOCOL_VERSION_MISMATCH",
+      retryable: false,
+    });
+    const pending = runtime.call(10, "runtime.ping", null);
+    const rejected = expect(pending).rejects.toMatchObject({
+      code: "PROTOCOL_VERSION_MISMATCH",
+    });
+    await flush();
+    const { request } = workers[0]!.postMessage.mock.calls[0]![0];
+    workers[0]!.emit("message", {
+      type: "response",
+      response: { protocolVersion: 99, id: request.id, ok: true, result: {} },
+    });
+    await rejected;
+    const next = runtime.call(10, "runtime.ping", null);
+    await flush();
+    workers[0]!.reply(1);
+    await expect(next).resolves.toEqual({ pong: true });
+  });
+
   it("shares startup and preserves the worker across document detach/reconnect", async () => {
     const first = runtime.start(),
       second = runtime.start();
@@ -173,6 +204,7 @@ describe("application-owned background runtime", () => {
     workers[0]!.emit("message", {
       type: "response",
       response: {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
         id: request.id,
         ok: false,
         error: { code: "METHOD_NOT_IMPLEMENTED", message: "unknown method" },

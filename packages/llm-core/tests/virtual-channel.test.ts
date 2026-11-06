@@ -51,6 +51,39 @@ const http = (status: number) =>
 afterEach(() => vi.useRealTimers());
 
 describe("virtual channel request contract", () => {
+  it("retains the resolver configuration revision on success and terminal failure records", async () => {
+    const input = fixture();
+    const resolveCandidates = async () => ({
+      configurationRevision: "routing-revision",
+      candidates: resolveChannelCandidates({
+        ...input,
+        profiles: input.profiles,
+      }).map(({ profile, model, adapterId }) => ({
+        profileId: profile.id,
+        modelId: model.id,
+        adapterId,
+      })),
+    });
+    const success = await executeChannelRequest({
+      ...input,
+      resolveCandidates,
+      execute: async () => "ok",
+    });
+    expect(success.execution.configurationRevision).toBe("routing-revision");
+    await expect(
+      executeChannelRequest({
+        ...input,
+        resolveCandidates,
+        execute: async () => {
+          throw http(401);
+        },
+      })
+    ).rejects.toMatchObject({
+      configurationRevision: "routing-revision",
+      attempts: [{ status: "error", decision: { action: "stop" } }],
+    });
+  });
+
   it("uses only configured candidates, preserves the logical binding and records the physical result", async () => {
     const input = fixture();
     input.profiles.unshift({

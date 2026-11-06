@@ -22,7 +22,7 @@ import { TimeoutError, isAbortError, isTimeoutError } from "../errors";
 import {
   resolveModelExecution,
   decorateLlmError,
-  type ChannelCandidateRef,
+  type ChannelCandidateResolution,
   type LlmOperation,
 } from "@aiohub/llm-core";
 import {
@@ -52,7 +52,7 @@ export interface ModelRequestPorts {
     profiles: readonly LlmProfile[];
     requiredCapabilities?: readonly string[];
     allowDisabledProfile?: boolean;
-  }): Promise<readonly ChannelCandidateRef[]>;
+  }): Promise<ChannelCandidateResolution>;
   getVcpWsUrl(): string;
   keys: {
     pickKey(
@@ -134,9 +134,12 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
    * 发送 LLM 请求
    */
   const sendPhysicalRequest = async (
-    options: LlmRequestOptions | MediaGenerationOptions
+    options: LlmRequestOptions | MediaGenerationOptions,
+    profiles: readonly LlmProfile[]
   ): Promise<LlmResponse> => {
     options.signal?.throwIfAborted();
+    const getProfileById = (id: string) =>
+      profiles.find((profile) => profile.id === id);
     let selectedApiKey: string | undefined;
     let requestDispatched = false;
     let dispatchedTarget:
@@ -873,14 +876,23 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
     }
   };
 
-  const sendRequest = (options: LlmRequestOptions | MediaGenerationOptions) =>
-    sendChannelRequest(
+  const sendRequest = async (
+    options: LlmRequestOptions | MediaGenerationOptions
+  ) => {
+    options.signal?.throwIfAborted();
+    // Persisted profile DTOs are JSON data; this also unwraps Renderer reactive proxies.
+    // Keep credentials, endpoints and model metadata on the same request-local snapshot.
+    const profiles = JSON.parse(
+      JSON.stringify(ports.getProfiles())
+    ) as LlmProfile[];
+    return sendChannelRequest(
       options,
-      ports.getProfiles,
-      sendPhysicalRequest,
+      () => profiles,
+      (request) => sendPhysicalRequest(request, profiles),
       ports.getVcpWsUrl,
       ports.resolveChannelCandidates
     );
+  };
 
   return {
     sendRequest,

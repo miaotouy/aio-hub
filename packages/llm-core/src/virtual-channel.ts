@@ -46,6 +46,8 @@ export interface ChannelAttempt extends ChannelTarget {
   };
 }
 export interface ChannelExecution {
+  /** Revision of the immutable routing snapshot used for this execution. */
+  configurationRevision?: string;
   requested: ChannelTarget;
   actual: ChannelTarget;
   operation: LlmOperation;
@@ -55,6 +57,10 @@ export interface ChannelCandidateRef {
   profileId: string;
   modelId: string;
   adapterId: string;
+}
+export interface ChannelCandidateResolution {
+  configurationRevision: string;
+  candidates: readonly ChannelCandidateRef[];
 }
 export class ChannelConfigurationError extends Error {
   readonly retryable = false;
@@ -68,7 +74,8 @@ export class ChannelExecutionError extends Error {
   constructor(
     message: string,
     readonly attempts: ChannelAttempt[],
-    readonly cause: unknown
+    readonly cause: unknown,
+    readonly configurationRevision?: string
   ) {
     super(cause instanceof Error ? message + "：" + cause.message : message);
     this.name = "ChannelExecutionError";
@@ -253,7 +260,7 @@ export async function executeChannelRequest<
     profiles: readonly P[];
     requiredCapabilities?: readonly string[];
     allowDisabledProfile?: boolean;
-  }) => Promise<readonly ChannelCandidateRef[]>;
+  }) => Promise<ChannelCandidateResolution>;
   execute: (target: {
     profile: P;
     model: P["models"][number];
@@ -266,16 +273,22 @@ export async function executeChannelRequest<
   if (input.signal?.aborted)
     throw input.signal.reason ?? new DOMException("已取消", "AbortError");
   const profiles = input.getProfiles();
-  let candidates = input.resolveCandidates
-    ? (await input.resolveCandidates({
+  const resolution = input.resolveCandidates
+    ? await input.resolveCandidates({
         profile: input.profile,
         modelId: input.modelId,
         operation: input.operation,
         profiles,
         requiredCapabilities: input.requiredCapabilities,
         allowDisabledProfile: input.allowDisabledProfile,
-      })).map((candidate) => {
-        const profile = profiles.find((item) => item.id === candidate.profileId);
+      })
+    : undefined;
+  const configurationRevision = resolution?.configurationRevision;
+  let candidates = resolution
+    ? resolution.candidates.map((candidate) => {
+        const profile = profiles.find(
+          (item) => item.id === candidate.profileId
+        );
         const model = profile?.models.find(
           (item) => item.id === candidate.modelId
         );
@@ -405,6 +418,7 @@ export async function executeChannelRequest<
       return {
         response,
         execution: {
+          ...(configurationRevision ? { configurationRevision } : {}),
           requested: { profileId: input.profile.id, modelId: input.modelId },
           actual: target,
           operation: input.operation,
@@ -438,7 +452,8 @@ export async function executeChannelRequest<
         throw new ChannelExecutionError(
           "渠道执行中断，请检查请求记录后重试",
           attempts,
-          error
+          error,
+          configurationRevision
         );
     } finally {
       if (timeout !== undefined) clearTimeout(timeout);
@@ -451,7 +466,8 @@ export async function executeChannelRequest<
   throw new ChannelExecutionError(
     "候选渠道均未完成请求，请检查渠道状态",
     attempts,
-    lastError
+    lastError,
+    configurationRevision
   );
 }
 

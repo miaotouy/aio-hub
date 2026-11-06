@@ -1,7 +1,7 @@
 import {
   executeChannelRequest,
   resolveChannelReplayTarget,
-  type ChannelCandidateRef,
+  type ChannelCandidateResolution,
   type LlmOperation,
 } from "@aiohub/llm-core";
 import { validateVirtualChatTools } from "../../utils/llm-virtual-profile";
@@ -78,7 +78,7 @@ export async function sendChannelRequest(
     profiles: readonly LlmProfile[];
     requiredCapabilities?: readonly string[];
     allowDisabledProfile?: boolean;
-  }) => Promise<readonly ChannelCandidateRef[]>
+  }) => Promise<ChannelCandidateResolution>
 ): Promise<LlmResponse> {
   const profile = getProfiles().find((p) => p.id === options.profileId);
   if (!profile || profile.type !== "virtual") return sendPhysical(options);

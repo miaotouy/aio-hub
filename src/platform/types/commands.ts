@@ -116,7 +116,12 @@ export interface CommandMap {
     }
   >;
   background_runtime_call: CommandDefinition<
-    { method: string; payload: unknown; timeoutMs: number },
+    {
+      protocolVersion: number;
+      method: string;
+      payload: unknown;
+      timeoutMs: number;
+    },
     unknown
   >;
   background_runtime_get_status: CommandDefinition<

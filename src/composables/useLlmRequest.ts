@@ -41,7 +41,7 @@ export function useLlmRequest() {
       );
       if (!profile) throw new Error("渠道配置已变化，请重试");
       return resolveBackgroundChannelCandidates({
-        profile,
+        profileId: profile.id,
         profiles: [...routingProfiles],
         modelId: input.modelId,
         operation: input.operation,

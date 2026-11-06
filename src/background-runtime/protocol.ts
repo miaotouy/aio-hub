@@ -1,33 +1,43 @@
+import type {
+  ChannelCandidateResolution,
+  ChannelProfile,
+  LlmOperation,
+} from "@aiohub/llm-core";
+
+export const BACKGROUND_RUNTIME_PROTOCOL_VERSION = 1;
+
 export type BackgroundJsRuntimeRequest = {
+  protocolVersion: number;
   id: string;
   method: string;
   payload: unknown;
   timeoutMs?: number;
 };
 
+/** A logical binding against one credential-free routing snapshot. */
 export type BackgroundJsRuntimeCandidateRequest = {
-  profile: unknown;
+  profileId: string;
   modelId: string;
-  operation: string;
-  profiles: unknown[];
+  operation: LlmOperation;
+  profiles: ChannelProfile[];
   requiredCapabilities?: string[];
   allowDisabledProfile?: boolean;
 };
 
-export type BackgroundJsRuntimeCandidate = {
-  profileId: string;
-  modelId: string;
-  adapterId: string;
+export type BackgroundJsRuntimeCandidateResponse = ChannelCandidateResolution;
+
+export type BackgroundJsRuntimeError = {
+  code: string;
+  message: string;
+  retryable: boolean;
 };
 
 export type BackgroundJsRuntimeResponse = {
+  protocolVersion: number;
   id: string;
   ok: boolean;
   result?: unknown;
-  error?: {
-    code: string;
-    message: string;
-  };
+  error?: BackgroundJsRuntimeError;
 };
 
 export type BackgroundJsRuntimeStatus = {

@@ -18,12 +18,14 @@ beforeEach(() => {
   bus.runtime = "tauri";
   vi.mocked(getBackgroundRuntimeHost).mockReturnValue(null);
   vi.clearAllMocks();
-  vi.mocked(invoke).mockReset().mockImplementation(async (command) => {
-    if (command === "background_runtime_start")
-      return { available: true, ready: true, generation: 1 };
-    if (command === "background_runtime_call") return { pong: true };
-    throw new Error(`unexpected command: ${command}`);
-  });
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (command) => {
+      if (command === "background_runtime_start")
+        return { available: true, ready: true, generation: 1 };
+      if (command === "background_runtime_call") return { pong: true };
+      throw new Error(`unexpected command: ${command}`);
+    });
   bridge = new BackgroundJsRuntimeBridge();
 });
 afterEach(async () => {
@@ -32,6 +34,26 @@ afterEach(async () => {
 });
 
 describe("background JavaScript runtime bridge", () => {
+  it("preserves native structured configuration errors for retry classification", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "background_runtime_start")
+        return { available: true, ready: true, generation: 1 };
+      throw {
+        code: "CHANNEL_CONFIGURATION_INVALID",
+        message: "渠道已停用",
+        retryable: false,
+      };
+    });
+    await expect(
+      bridge.call("channels.resolveCandidates", null)
+    ).rejects.toMatchObject({
+      name: "Error",
+      code: "CHANNEL_CONFIGURATION_INVALID",
+      message: "渠道已停用",
+      retryable: false,
+    });
+  });
+
   it("starts one Tauri Worker and dispatches calls through the native host", async () => {
     await Promise.all([bridge.start(), bridge.start()]);
     expect(invoke).toHaveBeenCalledTimes(1);
@@ -40,6 +62,7 @@ describe("background JavaScript runtime bridge", () => {
       pong: true,
     });
     expect(invoke).toHaveBeenLastCalledWith("background_runtime_call", {
+      protocolVersion: 1,
       method: "runtime.ping",
       payload: null,
       timeoutMs: 30_000,

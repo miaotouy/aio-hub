@@ -1651,7 +1651,9 @@ async function operation(
     case "background.start":
       return backgroundRuntime.start();
     case "background.call":
-      return backgroundRuntime.call(event.sender.id, args.method, args.payload, args.timeoutMs);
+      return backgroundRuntime.call(
+        event.sender.id, args.method, args.payload, args.timeoutMs, args.protocolVersion ?? null
+      );
     case "plugin.resourceUrl":
       return pluginResources.url(
         tokens.get(event.sender.id)!,
@@ -1840,6 +1842,10 @@ ipcMain.handle(
               : "HOST_ERROR",
           message: error instanceof Error ? error.message : String(error),
           capability: (error as { capability?: string })?.capability,
+          retryable:
+            typeof (error as { retryable?: unknown })?.retryable === "boolean"
+              ? (error as { retryable: boolean }).retryable
+              : undefined,
         },
       };
     }

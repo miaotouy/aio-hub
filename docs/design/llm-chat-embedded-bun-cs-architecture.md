@@ -1,6 +1,6 @@
 # LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台设计
 
-> **状态**：目标架构已确定，迁移进行中；2026-11-06 对照源码更新。Tauri 与 Electron 最终托管同一套 Bun 独立后台，桌面内置与无头部署共享业务核心和服务契约。下文分别标明当前实现、迁移目标与待验证能力；包名、客户端接口和服务协议示例仍为设计草案。
+> **状态**：目标架构已确定，迁移进行中；2026-11-07 对照源码更新。Tauri 与 Electron 最终托管同一套 Bun 独立后台，桌面内置与无头部署共享业务核心和服务契约。下文分别标明当前实现、迁移目标与待验证能力；包名、客户端接口和服务协议示例仍为设计草案。
 > **关联文档**：
 >
 > - [LLM Chat 当前架构](../../src/tools/llm-chat/ARCHITECTURE.md)
@@ -36,6 +36,8 @@
 | Tauri 已通过 Rust 启动随包 Bun 子进程，JSON Lines Worker 支持 ready、心跳、运行时查询和 `channels.resolveCandidates`；Windows x64 已有安装包启动验证记录。 | 当前交付为 `bun + worker.cjs`；完整渠道请求执行、聊天任务迁移和其他平台验证继续按迁移清单推进。                      |
 | Electron 的 Node utility process 已接入 `BackgroundContextServices`、`BackgroundModelServices` 及宿主能力通信。                                            | 作为过渡实现保留现有上下文和模型能力；先抽离 `process.parentPort` 等宿主依赖，再交接到共用 Bun 后台。                |
 | 现有共享包包含 `@aiohub/llm-core`、`@aiohub/agent-preset-core` 等；当前尚无 `packages/chat-server`。                                                       | 优先扩展共享核心；本文的 `ChatBackend`、`BunRuntimeManager`、`ServerHostBridge` 与 `ChatTaskRunner` 均为拟新增抽象。 |
+
+当前路由 RPC 为版本 1，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；后台配置写入口及凭据、Key 状态仍按阶段 1.2 迁移。
 
 ### 1.2 借鉴 Minecraft 的架构关系
 

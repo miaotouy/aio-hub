@@ -87,7 +87,12 @@ export type HostReply =
   | { ok: true; value: unknown }
   | {
       ok: false;
-      error: { code: string; message: string; capability?: string };
+      error: {
+        code: string;
+        message: string;
+        capability?: string;
+        retryable?: boolean;
+      };
     };
 
 export interface LlmHttpOptions {

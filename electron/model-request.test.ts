@@ -16,6 +16,12 @@ import { executeOpenAiChat } from "../src/llm-apis/adapters/openai/chat-executor
 import { createOpenAiHeaders } from "../src/llm-apis/adapters/openai/headers";
 import type { LlmProfile } from "../src/types/llm-profiles";
 import type { LlmRequestOptions } from "../src/llm-apis/common";
+import { dispatchBackgroundRuntimeRequest } from "../src/background-runtime/dispatch";
+import {
+  BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+  type BackgroundJsRuntimeCandidateResponse,
+} from "../src/background-runtime/protocol";
+import { createChannelRoutingSnapshot } from "../src/llm-apis/execution/channelRoutingSnapshot";
 import { TimeoutError, LlmApiError } from "../src/llm-apis/errors";
 
 interface Seen {
@@ -180,6 +186,101 @@ function fixture(virtual = false) {
 // Real Node sockets exercise the production scheduler, middleware, serializer,
 // shared provider decoder and Electron's existing HTTP/file service together.
 describe("host-owned model execution over Node HTTP", () => {
+  it("pins routing, member credentials and request settings while concurrent requests observe newer configuration", async () => {
+    const f = fixture(true);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const resolutions: BackgroundJsRuntimeCandidateResponse[] = [];
+    const ports: ModelRequestPorts = f.ports;
+    ports.resolveChannelCandidates = async (input) => {
+      const response = dispatchBackgroundRuntimeRequest(
+        {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: input.modelId,
+          method: "channels.resolveCandidates",
+          payload: {
+            ...input,
+            profile: undefined,
+            profileId: input.profile.id,
+            profiles: createChannelRoutingSnapshot(input.profiles),
+          },
+        },
+        {}
+      );
+      if (!response.ok) throw response.error;
+      const resolution =
+        response.result as BackgroundJsRuntimeCandidateResponse;
+      resolutions.push(resolution);
+      if (++calls === 1) await gate;
+      return resolution;
+    };
+    handler = (request, response) => {
+      if (request.path.includes("/primary/")) {
+        response.writeHead(503, { "content-type": "application/json" });
+        response.end('{"error":{"message":"retry"}}');
+      } else {
+        response.setHeader("content-type", "application/json");
+        response.end(
+          JSON.stringify({
+            choices: [
+              { message: { content: request.path }, finish_reason: "stop" },
+            ],
+          })
+        );
+      }
+    };
+    const first = f.send({ requestId: "first" });
+    await vi.waitFor(() => expect(calls).toBe(1));
+    const member = f.profiles.find((profile) => profile.id === "backup")!;
+    member.baseUrl = origin + "/backup-updated/v1";
+    member.apiKeys = ["fixture-updated"];
+    member.customHeaders = { "X-Fixture": "updated" };
+    member.models[0].id = "updated-model";
+    f.profiles[0].models[0].virtualBindings!.chat![1].modelId = "updated-model";
+    const second = await f.send({ requestId: "second" });
+    release();
+    const original = await first;
+    expect(second.channelExecution?.configurationRevision).toBe(
+      resolutions[1].configurationRevision
+    );
+    expect(original.channelExecution?.configurationRevision).toBe(
+      resolutions[0].configurationRevision
+    );
+    expect(resolutions[1].configurationRevision).not.toBe(
+      resolutions[0].configurationRevision
+    );
+    const backups = seen.filter(
+      (request) => !request.path.includes("/primary/")
+    );
+    expect(
+      backups.map((request) => [
+        request.path,
+        request.body.model,
+        request.headers.authorization,
+        request.headers["x-fixture"],
+      ])
+    ).toEqual([
+      [
+        "/backup-updated/v1/chat/completions",
+        "updated-model",
+        "Bearer fixture-updated",
+        "updated",
+      ],
+      [
+        "/backup/v1/chat/completions",
+        "backup-model",
+        "Bearer fixture-backup",
+        "backup",
+      ],
+    ]);
+    expect(
+      original.channelExecution?.attempts.map((attempt) => attempt.status)
+    ).toEqual(["error", "success"]);
+  });
+
   it("fails over before output, preserving member authentication and request-capture attribution", async () => {
     const f = fixture(true);
     handler = (request, response) => {

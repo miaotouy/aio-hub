@@ -1,13 +1,17 @@
 import { dispatchBackgroundRuntimeRequest } from "./dispatch";
-import type { BackgroundJsRuntimeRequest } from "./protocol";
+import {
+  BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+  type BackgroundJsRuntimeRequest,
+} from "./protocol";
 
-const RUNTIME_VERSION = "0.3.0-bun-worker";
+const RUNTIME_VERSION = "0.4.0-bun-worker";
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const write = (message: unknown) =>
   process.stdout.write(JSON.stringify(message) + "\n");
 
 const runtimeInfo = {
   runtimeVersion: RUNTIME_VERSION,
+  protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
   engine: "bun",
   bunVersion:
     (globalThis as typeof globalThis & { Bun?: { version: string } }).Bun
@@ -30,6 +34,7 @@ process.stdin.on("data", (chunk: string) => {
       type: "protocol-error",
       error: {
         code: "FRAME_TOO_LARGE",
+        retryable: false,
         message: "Worker request is too large",
       },
     });
@@ -59,7 +64,8 @@ process.stdin.on("data", (chunk: string) => {
           type: "protocol-error",
           error: {
             code: "INVALID_REQUEST",
-            message: error instanceof Error ? error.message : String(error),
+            retryable: false,
+            message: "后台请求格式无效",
           },
         });
       }

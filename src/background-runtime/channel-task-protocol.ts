@@ -58,7 +58,13 @@ export type ChannelTaskSubmit = {
 };
 export type ChannelTaskRef = { ownerId: string; requestId: string };
 export type ChannelTaskStatus =
-  "preparing" | "running" | "succeeded" | "failed" | "cancelled" | "released";
+  | "preparing"
+  | "running"
+  | "interrupted"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "released";
 export type ChannelTaskMetadata = ChannelTaskRef & {
   kind: "chat" | "embedding" | "models";
   profileId: string;
@@ -67,6 +73,8 @@ export type ChannelTaskMetadata = ChannelTaskRef & {
   createdAt: number;
   finishedAt?: number;
   configurationRevision?: string;
+  /** Persisted metadata may outlive the in-memory result cache. */
+  resultAvailable?: boolean;
 };
 export type ChannelTaskPartialImage = { index: number } & (
   | { base64: string; outputRef?: never }
@@ -113,6 +121,7 @@ export type ChannelTaskRead = {
   cursor: number;
   result?: LlmResponse | EmbeddingResponse;
   error?: ChannelTaskFailure;
+  recordWarning?: BackgroundJsRuntimeError;
 };
 export type ChannelTaskInfo = {
   ownerId: string;

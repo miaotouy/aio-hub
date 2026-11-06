@@ -577,3 +577,86 @@ it("normalizes binary transcription audio for task admission and preserves struc
   });
   expect(f.runtime.list()).toEqual([]);
 });
+
+// Recovery leaves displayed output and the original durable record available for reconciliation.
+it("keeps partial output and the original task when a restarted owner reports interruption", async () => {
+  const f = fixture(),
+    chunks: string[] = [];
+  let delivered = false;
+  const call = f.ports.call;
+  const pending = createBackgroundChannelClient({
+    ...f.ports,
+    call: async (method, payload) => {
+      const result = await call(method, payload);
+      if (method === "channels.read") {
+        const state =
+          result as import("../src/background-runtime/channel-task-protocol").ChannelTaskRead;
+        if (delivered)
+          return {
+            ...state,
+            task: {
+              ...state.task,
+              status: "interrupted",
+              resultAvailable: false,
+            },
+            resetRequired: false,
+            events: [],
+            cursor: (payload as { cursor: number }).cursor,
+            error: {
+              code: "TASK_INTERRUPTED",
+              message: "后台执行已中断",
+              retryable: false,
+            },
+          } as never;
+        if (state.events.some((event) => event.type === "content"))
+          delivered = true;
+      }
+      return result;
+    },
+  }).sendRequest({ ...f.options, onStream: (chunk) => chunks.push(chunk) });
+  const upstream = await f.ready();
+  upstream.onStream!("partial");
+  await expect(pending).rejects.toMatchObject({
+    code: "TASK_INTERRUPTED",
+    retryable: false,
+    taskRef: { ownerId: f.runtime.ownerId },
+  });
+  expect(chunks).toEqual(["partial"]);
+  expect(
+    f.calls.filter((value) => value.method === "channels.submit")
+  ).toHaveLength(1);
+  expect(
+    f.calls.filter((value) => value.method === "channels.release")
+  ).toHaveLength(0);
+});
+it("warns about a terminal record failure while returning the successful model result", async () => {
+  const f = fixture(),
+    warn = vi.fn(),
+    call = f.ports.call;
+  const pending = createBackgroundChannelClient({
+    ...f.ports,
+    warn,
+    call: async (method, payload) => {
+      const result = await call(method, payload);
+      if (
+        method === "channels.read" &&
+        (result as { task: { status: string } }).task.status === "succeeded"
+      )
+        return {
+          ...(result as object),
+          recordWarning: {
+            code: "TASK_RECORD_STORAGE_FAILED",
+            message: "任务记录暂未保存",
+            retryable: false,
+          },
+        } as never;
+      return result;
+    },
+  }).sendRequest(f.options);
+  await f.ready();
+  f.resolve({ content: "saved in caller" });
+  await expect(pending).resolves.toMatchObject({ content: "saved in caller" });
+  expect(warn).toHaveBeenCalledWith(
+    expect.objectContaining({ code: "TASK_RECORD_STORAGE_FAILED" })
+  );
+});

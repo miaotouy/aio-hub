@@ -121,7 +121,7 @@ const {
 } = useLlmProfiles();
 ```
 
-桌面渠道加载和保存通过 `configuration.load/save` 交由共享后台 [LlmConfiguration](/src/llm-apis/configuration/configurationRuntime.ts) 持有，Tauri Bun 与 Electron Node Worker 装配同一服务。普通结构文件与混淆仓库沿用既有版本；共享 [vault 内核](/src/utils/llm-secret/vault.ts) 负责 revision 配对、历史回退和 v1 兼容。受限存储端口、串行事务与目录锁保护多窗口写入，旧 revision 保存返回冲突；退出等待已接受事务完成。Renderer 为编辑门面，浏览器保留原存储适配。
+桌面渠道加载和保存通过 `configuration.load/save` 交由共享后台 [LlmConfiguration](/src/llm-apis/configuration/configurationRuntime.ts) 持有，Tauri 与 Electron Bun Worker 装配同一服务。普通结构文件与混淆仓库沿用既有版本；共享 [vault 内核](/src/utils/llm-secret/vault.ts) 负责 revision 配对、历史回退和 v1 兼容。受限存储端口、串行事务与目录锁保护多窗口写入，旧 revision 保存返回冲突；退出等待已接受事务完成。Renderer 为编辑门面，浏览器保留原存储适配。
 
 ### 2.2 多 Key 管理与熔断防御 — [`useLlmKeyManager`](/src/composables/useLlmKeyManager.ts)
 
@@ -228,13 +228,14 @@ sendRequest(options)
 
 ---
 
-### 2.5 Node 执行与传输边界
+### 2.5 桌面后台执行与传输边界
 
-- `adapters/openai/chat-executor.ts` 承接生产 OpenAI 兼容聊天的 DTO 映射、参数语义、流事件和响应映射。原 `chat.ts` 注入桌面 Transport 与请求头模板解析；后台共享 `ChannelModelServices` 通过传输端口装配：Node 使用 `src/background-runtime/host/network/node-transport.ts`，Tauri Bun 使用私有宿主注入的 Rust capability 适配器，保持同一 Provider Core 编码/解码。
+- `adapters/openai/chat-executor.ts` 承接生产 OpenAI 兼容聊天的 DTO 映射、参数语义、流事件和响应映射。原 `chat.ts` 注入桌面 Transport 与请求头模板解析；后台共享 `ChannelModelServices` 通过传输端口装配：Electron Bun 使用 `src/background-runtime/host/network/node-transport.ts`，Tauri Bun 使用私有宿主注入的 Rust capability 适配器，保持同一 Provider Core 编码/解码。
 - `transports/transport.ts` 负责共享 JSON、文件引用、multipart 编码、观察器和响应 reader；`desktop.ts` 注入现有桌面 fetch/序列化并保留旧导出。响应解码提前退出时关闭 reader，释放在途连接。
 - Node Transport 复用 Electron HTTP 的重定向、代理和文件展开服务，按执行所有者持有请求。整条响应流受取消、超时和 `dispose()` 控制；预取消请求在密钥选择前结束，取消后的流事件和最终结果丢弃。
 - 错误构造器与分类器位于 `errors.ts`，`common.ts` 保留重导出和平台 fetch。`TimeoutError`、`LlmApiError` 等跨宿主维持同一类型身份。
-- 当前生产聊天仍由 Renderer 服务适配器执行。其他协议、配置/密钥状态所有者以及 Agent 的上下文、状态、工具与审批继续迁入 Worker；持久事件及重放进度见 Electron 迁移执行记录。
+- 桌面模型请求由共享 Bun 的 `ChannelTaskRuntime` 执行，Renderer 负责调用与事件呈现。任务元数据在应用数据根 `llm-runtime/task-records.json` 持久化；Worker 重建后原在途记录为 interrupted，原引用可查询且结果缓存状态显式返回。确认消费的 release 删除持久记录。协议、保留期和错误语义见 [当前渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
+- 聊天单节点和多轮编排内核已共享，生产会话状态、上下文接线、Agent 工具循环与审批仍由 Renderer 适配器持有，按 [后台迁移计划](../Plan/llm-channel-backend-runtime-plan.md) 继续交接。
 
 ## 3. 适配器层 (Adapter Layer)
 

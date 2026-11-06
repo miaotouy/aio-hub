@@ -347,7 +347,13 @@ export function createBackgroundChannelClient(
             );
           }
           if (!["preparing", "running"].includes(state.task.status)) {
-            terminal = true;
+            terminal = state.task.resultAvailable !== false;
+            if (state.recordWarning)
+              warn(
+                Object.assign(Error(state.recordWarning.message), {
+                  code: state.recordWarning.code,
+                })
+              );
             if (state.error) {
               const error =
                 state.error.code === "TASK_CANCELLED"

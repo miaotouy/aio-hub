@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文与 Windows 双桌面 Bun 入口交接；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口与持久任务中断记录；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -66,18 +66,18 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 
 超过 512 KiB 的模型 options 通过 `prepareInput/writeInput/releaseInput` 交接单次任务引用，每块最多 192 KiB；普通提交仅带绑定与 inputId。Blob 参考图和遮罩先规范化，文件引用沿用宿主读取。单份输入最多 64 MiB、Worker 待传输输入合计 256 MiB，默认最多 8 份、一分钟期限；半截、跨任务、冲突写及不合规输入在执行前拒绝，重复写可对账，取消和失败释放准备容量。刷新后的终态输出仍按原引用取回。双桌面隔离实例已验证大参考图/遮罩、文件引用、五类图片协议、图片/音频主备、草稿探测、取消/超时及刷新中途继续执行；使用本地 HTTP 对端和样例凭据。大预览帧已通过任务资源引用交接；双桌面代理/TLS 和公开上游模型列表已对照，带鉴权真实上游的流式、取消与 Inspector 继续验证。
 
-代理策略与 VCP 地址已由 Worker 从宿主指定数据根读取，并固定到请求 scope；设置保存后用于新请求，在途请求沿用原副本。Renderer 仅提交请求头模板所需的窗口呈现身份。任务记录当前保存在 Worker 内存，崩溃后的可见中断记录按阶段 2 完善。阶段 1.3 的前三项已完成；本地网络边界与公开模型接口已有双桌面证据，带鉴权真实上游的流式对照待获得可用测试凭据。
+代理策略与 VCP 地址已由 Worker 从宿主指定数据根读取，并固定到请求 scope；设置保存后用于新请求，在途请求沿用原副本。Renderer 仅提交请求头模板所需的窗口呈现身份。任务元数据保存在应用数据根的 `llm-runtime/task-records.json`；Worker 重建后将原在途记录转为 `interrupted`，旧任务引用可查询。结果、事件与媒体缓存由当前 Worker 持有。阶段 1.3 的前三项已完成；本地网络边界与公开模型接口已有双桌面证据，带鉴权真实上游的流式对照待获得可用测试凭据。
 
 ### 2. 双桌面统一 Bun 后台
 
 共享上下文实现已迁入 `src/background-runtime/context/`，附件文件策略、安全路径和宿主请求/响应客户端位于 `host/`。`BackgroundRuntimeServices` 按宿主能力装配上下文、模型与渠道任务，统一负责退出回收；Electron 原路径保留兼容导出，正式 Electron Bun 进程已使用共享所有者。上下文业务只依赖资产根和当前文件策略端口。
 
-Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。两端均已接入共享 Bun `0.25.0-bun-worker`。Electron 开发态准备本地 gzip 资产，分发包将 Bun/Worker 放入 `resources/background-runtime/`，图片扩展与 tokenizer 从 `app.asar.unpacked` 读取；Windows 真实目录分发包已完成启动、模型流式与退出验证。
+Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。两端均已接入共享 Bun `0.26.0-bun-worker`。Electron 开发态准备本地 gzip 资产，分发包将 Bun/Worker 放入 `resources/background-runtime/`，图片扩展与 tokenizer 从 `app.asar.unpacked` 读取；Windows 真实目录分发包已完成启动、模型流式与退出验证。
 
 - [x] 复用 Electron 已有 `BackgroundContextServices`、`BackgroundModelServices` 及共享核心，将业务实现迁入可共享模块；保留现有上下文与模型能力。
 - [x] 抽离 `process.parentPort`、utility process 消息封装和宿主服务依赖，为 Tauri / Electron 分别提供生命周期与平台能力适配器。
 - [x] 两端接入同一 Bun 业务运行时和业务协议；完成既有能力交接后再切换 Electron 启动入口，收敛被替代的 Node Worker 路径。
-- [ ] 验证 Worker 异常退出后的请求失败表现、中断状态、下一次启动恢复可见记录及应用退出回收；任务执行恢复按专门策略处理。
+- [x] 验证 Worker 异常退出后的请求失败表现、中断状态、下一次启动恢复可见记录及应用退出回收；任务执行恢复按专门策略处理。
 - [ ] 补齐 macOS / Linux 的启动、就绪、退出和资源布局验证，核对两端上下文、模型、流式与取消链路；沿用 Bun 加 JS bundle 的交付方式。
 - [ ] 清理已迁入的 Renderer 路由与执行所有权，保留移动端原有适配；同步渠道架构和 Electron/Tauri 开发文档的实际实现范围。
 
@@ -290,3 +290,12 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 相关后台 6 文件 / 32 项通过，tokenizer 资产 4 项通过；Electron/前端类型检查、Vite 构建、平台隔离、Rust 实际启动编译及 `electron:package:dir` 通过。真实 Bun 子进程覆盖模型流式与取消、崩溃后重新连接与配置保留，以及随包运行时缺失时的结构化启动失败。
 - 真实隔离 Tauri 与 Electron 窗口均报告 Bun 1.4.4，完成本地 HTTP 流式、取消及窗口刷新后进程保持；正常退出后对应后台进程已回收。真实 Electron 目录分发包完成启动、保存配置、模型流式与正常退出；使用随包 Bun、实际解包图片模块和 tokenizer 再次通过四片长图、三种图片编码和精确 1022 Token 计费。
 - 后续交接 Worker 异常退出后的任务可见记录与中断状态，补齐 macOS/Linux 验证并继续清理桌面 Renderer 执行所有权。
+
+## 阶段 2 持久任务记录与中断对账（2026-11-07，Windows x64）
+
+- 共享运行时更新为 `0.26.0-bun-worker`，RPC 保持版本 2。应用级记录存储以原子文件维护任务引用、类型、渠道/模型绑定、状态、时间和配置 revision，最多 256 条，终态保留 7 天。提交回执等待记录写入，物理执行前再次保存运行状态；读写失败返回可行动的 `TASK_RECORD_STORAGE_FAILED`。
+- 新 Worker 在接受渠道操作前，将旧 preparing/running 记录保存为 interrupted。read/list/cancel 支持旧任务引用，旧 owner 的 submit 继续拒绝；恢复读取保留调用方游标和已显示的部分输出，原请求由用户核对后决定后续操作。
+- 恢复记录通过 `resultAvailable: false` 明示结果缓存已释放；已成功但未消费的记录保留 succeeded。客户端消费当前结果后，release 同时删除持久元数据；中断记录保留供查询。终态写盘失败时，当前结果照常交付并单独告警；缓存到期后的旧运行记录呈现为中断。退出等待任务及记录队列收尾，记录错误也会完成其余所有者回收。
+- 相关 7 文件 / 62 项通过，覆盖落盘前零上游调用、提交失败、跨 owner 中断查询、成功记录恢复、释放后重启、记录损坏/修复、路径重定向、容量/保留期、终态写盘失败与退出。真实随包形式 Bun 经过三代进程，核对流中崩溃、已完成记录、原引用拒绝重发、持久删除和正常退出。
+- 真实隔离 Tauri / Electron 均报告 Bun 1.4.4 与新运行时版本。流式期间强制结束 Worker 后，新代次正确查询中断与成功记录，并保留原 cursor；本地上游每端各收到一次原请求。确认消费删除记录后，应用正常退出将新增在途请求保存为 cancelled，两个后台进程均已回收。前端/Electron 类型检查、Vite 生产构建、平台隔离及 Rust 实际启动编译通过。
+- 后续继续清理桌面 Renderer 旧执行所有权，补齐 macOS/Linux 与安装升级验证；带鉴权真实上游流式对照仍需可用测试凭据。聊天/Agent 任务所有权和无头交付继续按后续阶段推进。

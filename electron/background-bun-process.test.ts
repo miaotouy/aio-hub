@@ -7,13 +7,18 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { spawnBackgroundBun } from "./background-bun-process";
 import { BackgroundRuntime } from "./background-runtime";
 import { createBackgroundHostServices } from "./background-host-services";
 import { createBackgroundChannelClient } from "../src/services/background-channel-client";
 import type { NativeWorker } from "./native-plugins";
 import type { LlmProfile } from "../src/types/llm-profiles";
+import type {
+  ChannelTaskInfo,
+  ChannelTaskRead,
+  ChannelTaskSubmit,
+} from "../src/background-runtime/channel-task-protocol";
 
 // Public lifecycle across an actual private pipe: ready, model events/cancel,
 // crash classification, restart with durable configuration and graceful exit.
@@ -24,6 +29,7 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
   const exits: (number | null)[] = [];
   const wireMethods: string[] = [];
   let authorized = true;
+  const requests: string[] = [];
   let runtime: BackgroundRuntime | undefined;
   const server = createServer(async (req, res) => {
     let raw = "";
@@ -34,7 +40,8 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
       return;
     }
     const input = JSON.parse(raw);
-    const held = input.messages[0].content === "cancel";
+    requests.push(input.messages[0].content);
+    const held = ["cancel", "crash"].includes(input.messages[0].content);
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.write(
       "data: " +
@@ -168,6 +175,52 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
         timeout: 3000,
       })
     ).rejects.toMatchObject({ name: "AbortError" });
+    const taskInfo = await call<ChannelTaskInfo>("channels.getTaskInfo", null);
+    const submit = async (message: string) => {
+      const input: ChannelTaskSubmit = {
+        ownerId: taskInfo.ownerId,
+        requestId: Date.now() + ":" + crypto.randomUUID(),
+        scope: {
+          headers: {
+            appName: "fixture",
+            appVersion: "1",
+            userAgent: "fixture",
+            secChUa: "",
+            secChUaPlatform: "Windows",
+            acceptLanguage: "en",
+          },
+        },
+        request: {
+          kind: "chat",
+          options: {
+            profileId: "fixture",
+            modelId: "m",
+            messages: [{ role: "user", content: message }],
+            stream: true,
+            timeout: 30_000,
+          },
+        },
+      };
+      await call("channels.submit", input);
+      return input;
+    };
+    const completed = await submit("unconsumed");
+    await vi.waitFor(async () =>
+      expect(
+        (await call<ChannelTaskRead>("channels.read", completed)).task.status
+      ).toBe("succeeded")
+    );
+    const interrupted = await submit("crash");
+    let cursor = 0;
+    await vi.waitFor(async () => {
+      const state = await call<ChannelTaskRead>("channels.read", interrupted);
+      expect(state.events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "content", value: "from-bun" }),
+        ])
+      );
+      cursor = state.cursor;
+    });
     const exited = once(workers[0], "exit");
     workers[0].kill();
     await exited;
@@ -182,11 +235,54 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
         expect.objectContaining({ id: "fixture", apiKeys: ["fixture-key"] }),
       ],
     });
-    expect(wireMethods).toEqual(["host.initialize", "host.initialize"]);
+    expect(
+      await call("channels.read", { ...interrupted, cursor })
+    ).toMatchObject({
+      task: { status: "interrupted", resultAvailable: false },
+      error: { code: "TASK_INTERRUPTED" },
+      cursor,
+      events: [],
+      resetRequired: false,
+    });
+    expect(await call("channels.read", completed)).toMatchObject({
+      task: { status: "succeeded", resultAvailable: false },
+      error: { code: "TASK_RESULT_UNAVAILABLE" },
+    });
+    expect(await call("channels.list", null)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          requestId: interrupted.requestId,
+          status: "interrupted",
+        }),
+        expect.objectContaining({
+          requestId: completed.requestId,
+          status: "succeeded",
+        }),
+      ])
+    );
+    await expect(call("channels.submit", interrupted)).rejects.toMatchObject({
+      code: "TASK_OWNER_CHANGED",
+    });
+    await call("channels.release", interrupted);
+    await call("channels.release", completed);
+    const secondExit = once(workers[1], "exit");
+    workers[1].kill();
+    await secondExit;
+    await call("runtime.getInfo", null);
+    expect(await call("channels.list", null)).toEqual([]);
+    expect(requests.filter((message) => message === "crash")).toHaveLength(1);
+    expect(requests.filter((message) => message === "unconsumed")).toHaveLength(
+      1
+    );
+    expect(wireMethods).toEqual([
+      "host.initialize",
+      "host.initialize",
+      "host.initialize",
+    ]);
     expect(authorized).toBe(true);
     await runtime.shutdown();
-    expect(exits).toHaveLength(2);
-    expect(exits[1]).toBe(0);
+    expect(exits).toHaveLength(3);
+    expect(exits[2]).toBe(0);
   } finally {
     await runtime?.shutdown();
     server.closeAllConnections();

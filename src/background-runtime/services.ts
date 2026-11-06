@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChannelTaskRecords } from "./channel-task-records";
+import { NodeTaskRecordStorage } from "./host/task-record-storage";
 import { ChannelProbeDrafts } from "./probe-drafts";
 import { NodeModelPreferences } from "./host/model-preferences";
 import { ChannelTaskError, ChannelTaskRuntime } from "./channel-tasks";
@@ -62,6 +64,7 @@ export class BackgroundRuntimeServices {
           },
         });
         this.tasks = new ChannelTaskRuntime({
+          records: new ChannelTaskRecords(new NodeTaskRecordStorage(root)),
           createScope: (options) => this.models!.createScope(options),
           createProbeScope: (id, options) =>
             this.models!.createProbeScope(options, this.probeDrafts.take(id)),
@@ -128,13 +131,14 @@ export class BackgroundRuntimeServices {
           "后台模型能力尚未连接，请重新启动应用"
         );
       try {
+        await this.tasks.ready();
         let result;
         switch (request.method) {
           case "channels.getTaskInfo":
             result = this.tasks.info();
             break;
           case "channels.submit":
-            result = this.tasks.submit(request.payload);
+            result = await this.tasks.admit(request.payload);
             break;
           case "channels.read":
             result = this.tasks.read(request.payload);
@@ -158,7 +162,7 @@ export class BackgroundRuntimeServices {
             result = this.tasks.cancel(request.payload);
             break;
           case "channels.release":
-            result = this.tasks.release(request.payload);
+            result = await this.tasks.releasePersisted(request.payload);
             break;
           case "channels.list":
             result = this.tasks.list();

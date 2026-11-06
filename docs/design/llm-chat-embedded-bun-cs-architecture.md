@@ -49,21 +49,21 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 
 `src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri 与 Electron Bun Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat、Rerank、专用 STT、同步图片/语音生成、视频/音乐任务与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 沿用现有适配。
 
-| 方法                       | 行为                                                                                                   |
-| -------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `channels.getTaskInfo`     | 返回任务所有者、服务时间、提交窗口与缓存限额。                                                         |
-| `channels.submit`          | 校验逻辑绑定与输入，启动独立 scope，立即返回任务回执；相同标识与相同正文返回原回执，正文变化返回冲突。 |
-| `channels.read`            | 按所有者、请求标识和事件 cursor 返回状态、增量、尝试投影及终态结果；读取始终是短 RPC。                 |
-| `channels.readOutput`      | 按任务引用、资源 ID 与字节位置读取运行中的预览或已完成媒体，单次最多 192 KiB 原数据。                  |
-| `channels.prepareInput`    | 为单个请求预留大业务输入容量，返回一分钟有效的单次 inputId。                                           |
-| `channels.writeInput`      | 按连续字节位置写入 Base64 分块，单块最多 192 KiB；相同内容的重复写可对账。                             |
-| `channels.releaseInput`    | 释放尚未提交的输入；已消费或已释放的引用按幂等方式处理。                                               |
-| `channels.readDiagnostics` | 按任务引用与独立 cursor 读取显式启用的脱敏诊断，普通 read 返回诊断水位。                               |
-| `channels.cancel`          | 中止任务自己的控制器，客户端继续读取取消终态与尝试记录。                                               |
-| `channels.list`            | 枚举当前所有者保留的任务元数据，供新窗口重新发现任务。                                                 |
-| `channels.release`         | 终态后释放结果和事件，保留提交窗口内的去重回执。                                                       |
+| 方法                       | 行为                                                                                                            |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `channels.getTaskInfo`     | 返回任务所有者、服务时间、提交窗口与缓存限额。                                                                  |
+| `channels.submit`          | 校验绑定与输入，持久化接受记录后返回回执，独立 scope 执行请求；相同标识与相同正文返回原回执，正文变化返回冲突。 |
+| `channels.read`            | 按所有者、请求标识和事件 cursor 返回状态、增量、尝试投影及终态结果；读取始终是短 RPC。                          |
+| `channels.readOutput`      | 按任务引用、资源 ID 与字节位置读取运行中的预览或已完成媒体，单次最多 192 KiB 原数据。                           |
+| `channels.prepareInput`    | 为单个请求预留大业务输入容量，返回一分钟有效的单次 inputId。                                                    |
+| `channels.writeInput`      | 按连续字节位置写入 Base64 分块，单块最多 192 KiB；相同内容的重复写可对账。                                      |
+| `channels.releaseInput`    | 释放尚未提交的输入；已消费或已释放的引用按幂等方式处理。                                                        |
+| `channels.readDiagnostics` | 按任务引用与独立 cursor 读取显式启用的脱敏诊断，普通 read 返回诊断水位。                                        |
+| `channels.cancel`          | 中止任务自己的控制器，客户端继续读取取消终态与尝试记录。                                                        |
+| `channels.list`            | 枚举当前缓存及持久恢复的任务元数据，供新窗口发现和核对原任务。                                                  |
+| `channels.release`         | 确认消费后删除持久记录并释放结果/事件，保留提交窗口内的去重回执。                                               |
 
-请求标识采用 `${serverTime}:${randomUUID}`，客户端重试时复用原标识及正文。首次提交接受一分钟内的标识；已有任务直接返回原回执，短期去重回执到期后，原标识随提交窗口过期。Worker 重建会更换任务 `ownerId`，旧所有者收到 `TASK_OWNER_CHANGED`，客户端提示结果待确认并停止自动重发。
+请求标识采用 `${serverTime}:${randomUUID}`，客户端重试时复用原标识及正文。首次提交接受一分钟内的标识；已有任务直接返回原回执，短期去重回执到期后，原标识随提交窗口过期。Worker 重建会更换任务 `ownerId`。旧引用继续用于查询、取消确认和释放元数据；以旧 owner 提交返回 `TASK_OWNER_CHANGED`，客户端保留 taskRef 供对账。
 
 任务经历 `preparing → running → succeeded/failed/cancelled`，释放后为 `released`。配置由 Worker 读取并固定到 scope；回执里的 `configurationRevision` 标识该配置快照。共享模型服务完成候选、凭据选择、协议分派和回退，调度每次尝试结束后发布归因投影。后台错误投影保留渠道、模型、协议和决策，尝试错误使用固定展示文本。
 
@@ -73,7 +73,9 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 
 `captureDiagnostics` 显式启用单任务最多 4 MiB 的诊断日志，`readDiagnostics` 返回按尝试划分的实际 route、编译后的 WireRequest、响应头、网络正文、usage 与完成/错误事件。后台遮罩非白名单头、敏感 URL 参数与已知凭据，并跨响应网络分块保留脱敏重叠区。诊断日志超限后停止采集；模型执行继续。客户端按普通 read 的诊断水位回放到 transport observer、请求快照和 Inspector，并在业务流回调送达后执行完成回调。诊断异常单独处理。
 
-客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。同步图片/语音生成及设置页探测已交给后台任务；Suno / MiniMax 音乐生成与 MiniMax 翻唱预处理已交给同一后台任务。统一模型请求 Rerank 已接入同一后台任务客户端，查询与文档在虚拟主备间保持原样，结构化终态与诊断按任务水位交付。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
+客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。同步图片/语音生成及设置页探测已交给后台任务；Suno / MiniMax 音乐生成与 MiniMax 翻唱预处理已交给同一后台任务。统一模型请求 Rerank 已接入同一后台任务客户端，查询与文档在虚拟主备间保持原样，结构化终态与诊断按任务水位交付。任务元数据由共享 `ChannelTaskRecords` 持有，存于宿主指定数据根的 `llm-runtime/task-records.json`，最多 256 条、终态保留 7 天。接受回执和物理执行分别等待 preparing/running 元数据保存。新 Worker 在开放渠道操作前把旧在途记录转为 interrupted 并原子保存，read/list 可查询原引用；读写失败保留原文件并返回 `TASK_RECORD_STORAGE_FAILED`，修复文件或权限后可重试。
+
+恢复记录通过 `resultAvailable: false` 标识结果缓存已释放，终态成功记录仍保留 succeeded。恢复 read 保留客户端 cursor、返回空事件和 `resetRequired: false`，已有输出继续留在消费方。当前 Worker 的结果、媒体、诊断与事件缓存沿用原有内存预算；消费完成的 release 同步删除持久元数据，中断及未消费记录继续可查。终态保存失败时返回当前真实结果和独立 recordWarning；缓存到期后，缺少活跃执行的旧运行记录按 interrupted 呈现。退出等待记录队列结束，并继续回收其他服务。
 
 同步媒体模型调用复用 OpenAI、OpenRouter、Gemini、SiliconFlow、xAI 协议执行器及既有参数映射；图片编辑、mask、二进制音频与实际响应格式保持原契约。image/audio 虚拟渠道沿用既有候选策略，非流式响应的诊断字节允许结果前回退。任务队列、会话状态和媒体资产导入由现有消费者持有。
 

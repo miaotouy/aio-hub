@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { ChannelTaskRecords } from "./channel-task-records";
 import { ChannelPreviewAssets } from "./channel-preview-assets";
 import { ChannelInputAssets } from "./channel-input-assets";
 import { ChannelOutputAssets } from "./channel-output-assets";
@@ -34,6 +35,7 @@ import type {
 
 type Scope = Awaited<ReturnType<ChannelModelServices["createScope"]>>;
 type Ports = Pick<ChannelModelServices, "createScope"> & {
+  records?: ChannelTaskRecords;
   createProbeScope?(
     id: string,
     options: Parameters<ChannelModelServices["createScope"]>[0]
@@ -296,6 +298,8 @@ type Task = {
   error?: ChannelTaskFailure;
   expiresAt?: number;
   done?: Promise<void>;
+  admitted?: Promise<void>;
+  recordWarning?: ChannelTaskRead["recordWarning"];
 };
 
 /** Application-owned requests. RPC reads never wait on a model, window or event subscriber. */
@@ -330,6 +334,51 @@ export class ChannelTaskRuntime {
       this.limits.outputBytes,
       this.limits.outputTotalBytes
     );
+  }
+  private recordFailure() {
+    return new ChannelTaskError(
+      "TASK_RECORD_STORAGE_FAILED",
+      "请求记录无法读取或保存，请检查应用数据目录中的任务记录文件与权限后重试或重启应用"
+    );
+  }
+  async ready(): Promise<void> {
+    try {
+      await this.ports.records?.ready();
+    } catch {
+      throw this.recordFailure();
+    }
+  }
+  private record(metadata: ChannelTaskMetadata): Promise<void> {
+    return (this.ports.records?.put(metadata) ?? Promise.resolve()).catch(
+      () => {
+        throw this.recordFailure();
+      }
+    );
+  }
+  async admit(value: unknown): Promise<ChannelTaskMetadata> {
+    await this.ready();
+    const metadata = this.submit(value);
+    await this.tasks.get(metadata.requestId)?.admitted;
+    return metadata;
+  }
+  private archived(value: unknown) {
+    const ref = identity(value);
+    this.prune();
+    if (ref.ownerId === this.ownerId && this.tasks.has(ref.requestId))
+      return undefined;
+    const metadata = this.ports.records?.get(ref);
+    return metadata && this.archivedMetadata(metadata);
+  }
+  private archivedMetadata(metadata: ChannelTaskMetadata): ChannelTaskMetadata {
+    // A failed terminal write can outlive the live cache in this same generation.
+    // Once the owner has no task, a stale running journal cannot promise ongoing execution.
+    return ["preparing", "running"].includes(metadata.status)
+      ? {
+          ...metadata,
+          status: "interrupted",
+          finishedAt: Math.max(this.now(), metadata.createdAt),
+        }
+      : metadata;
   }
   info(): ChannelTaskInfo {
     return {
@@ -462,6 +511,7 @@ export class ChannelTaskRuntime {
       }),
     };
     this.tasks.set(input.requestId, task);
+    if (this.ports.records) task.admitted = this.record(metadata);
     task.done = this.execute(task, executionInput);
     this.pending.add(task.done);
     void task.done.then(
@@ -565,6 +615,8 @@ export class ChannelTaskRuntime {
     let operation: Promise<NonNullable<ChannelTaskRead["result"]>> | undefined;
     let status: "succeeded" | "cancelled" | "failed" = "succeeded";
     try {
+      if (task.admitted) await task.admitted;
+      signal.throwIfAborted();
       const scopeOptions: ModelScopeOptions = {
         ...input.scope,
         onEmbeddingCapture: (route) => task.diagnostics?.capture(route),
@@ -639,6 +691,8 @@ export class ChannelTaskRuntime {
           this.now
         );
       task.metadata.status = "running";
+      if (this.ports.records) await this.record(task.metadata);
+      signal.throwIfAborted();
       operation = Promise.resolve().then<
         NonNullable<ChannelTaskRead["result"]>
       >(() =>
@@ -846,8 +900,24 @@ export class ChannelTaskRuntime {
         );
         this.sanitizeExecution(task.error.channelExecution);
       }
-      task.metadata.status = status;
-      task.metadata.finishedAt = this.now();
+      const finished: ChannelTaskMetadata = {
+        ...task.metadata,
+        status,
+        finishedAt: Math.max(this.now(), task.metadata.createdAt),
+      };
+      if (this.ports.records) {
+        try {
+          await this.record(finished);
+        } catch {
+          task.recordWarning = {
+            code: "TASK_RECORD_STORAGE_FAILED",
+            message:
+              "请求已结束，任务记录暂未保存，请保留当前结果并检查应用数据目录权限",
+            retryable: false,
+          };
+        }
+      }
+      task.metadata = finished;
       task.expiresAt = Math.max(
         this.now() + this.limits.retentionMs,
         Number(input.requestId.split(":")[0]) +
@@ -861,6 +931,40 @@ export class ChannelTaskRuntime {
       if (attempt.error) attempt.error = "上游请求失败";
   }
   read(value: unknown): ChannelTaskRead {
+    const archived = this.archived(value);
+    if (archived) {
+      const cursor = record(value).cursor ?? 0;
+      if (
+        typeof cursor !== "number" ||
+        !Number.isSafeInteger(cursor) ||
+        cursor < 0
+      )
+        throw invalid();
+      const errors = {
+        interrupted: [
+          "TASK_INTERRUPTED",
+          "后台执行已中断，上游结果待确认，请先检查原请求后再手动提交",
+        ],
+        succeeded: [
+          "TASK_RESULT_UNAVAILABLE",
+          "请求已完成，结果缓存已释放，请检查原工具保存的内容",
+        ],
+        failed: [
+          "TASK_PREVIOUSLY_FAILED",
+          "该请求先前已失败，请检查渠道配置和执行结果后再手动提交",
+        ],
+        cancelled: ["TASK_CANCELLED", "请求已取消"],
+      };
+      const failure =
+        errors[archived.status as keyof typeof errors] ?? errors.interrupted;
+      return {
+        task: archived,
+        resetRequired: false,
+        events: [],
+        cursor,
+        error: { code: failure[0], message: failure[1], retryable: false },
+      };
+    }
     const task = this.task(value),
       input = record(value);
     const cursor = input.cursor ?? 0;
@@ -898,6 +1002,7 @@ export class ChannelTaskRuntime {
       cursor: task.sequence,
       result: task.result,
       error: task.error,
+      recordWarning: task.recordWarning,
     });
   }
   prepareInput(value: unknown) {
@@ -931,6 +1036,11 @@ export class ChannelTaskRuntime {
     return this.inputs.release(ref, record(value).inputId);
   }
   readOutput(value: unknown) {
+    if (this.archived(value))
+      throw new ChannelTaskError(
+        "TASK_RESULT_UNAVAILABLE",
+        "结果缓存已释放，请检查原工具保存的内容"
+      );
     const task = this.task(value),
       input = record(value);
     if (task.metadata.status !== "released") {
@@ -953,6 +1063,11 @@ export class ChannelTaskRuntime {
     );
   }
   readDiagnostics(value: unknown) {
+    if (this.archived(value))
+      throw new ChannelTaskError(
+        "TASK_DIAGNOSTICS_EXPIRED",
+        "请求诊断缓存已释放"
+      );
     const task = this.task(value),
       cursor = record(value).cursor ?? 0;
     if (
@@ -976,15 +1091,41 @@ export class ChannelTaskRuntime {
   }
   list(): ChannelTaskMetadata[] {
     this.prune();
-    return [...this.tasks.values()]
+    const live = [...this.tasks.values()]
       .filter((task) => task.metadata.status !== "released")
       .map((task) => structuredClone(task.metadata));
+    const archived = (this.ports.records?.list() ?? []).filter(
+      (metadata) =>
+        metadata.ownerId !== this.ownerId || !this.tasks.has(metadata.requestId)
+    );
+    return [
+      ...live,
+      ...archived.map((metadata) => this.archivedMetadata(metadata)),
+    ];
   }
   cancel(value: unknown): ChannelTaskMetadata {
+    const archived = this.archived(value);
+    if (archived) return archived;
     const task = this.task(value);
     if (active(task))
       task.abort.abort(new DOMException("请求已取消", "AbortError"));
     return structuredClone(task.metadata);
+  }
+  async releasePersisted(value: unknown): Promise<ChannelTaskMetadata> {
+    await this.ready();
+    const archived = this.archived(value);
+    const metadata = archived ?? this.task(value).metadata;
+    if (["preparing", "running"].includes(metadata.status))
+      throw new ChannelTaskError(
+        "TASK_STILL_RUNNING",
+        "请先取消请求并等待结束后释放记录"
+      );
+    try {
+      await this.ports.records?.remove(metadata);
+    } catch {
+      throw this.recordFailure();
+    }
+    return archived ? { ...archived, status: "released" } : this.release(value);
   }
   release(value: unknown): ChannelTaskMetadata {
     const task = this.task(value);
@@ -1018,10 +1159,14 @@ export class ChannelTaskRuntime {
     for (const task of this.tasks.values())
       if (active(task))
         task.abort.abort(new DOMException("应用正在退出", "AbortError"));
-    return (this.stopping = Promise.allSettled([...this.pending]).then(() => {
-      this.inputs.clear();
-      this.outputs.clear();
-      this.previews.clear();
-    }));
+    return (this.stopping = Promise.allSettled([...this.pending]).then(
+      async () => {
+        this.inputs.clear();
+        this.outputs.clear();
+        this.previews.clear();
+        // Admission/read already report journal failures. Exit must still drain the other owners.
+        await Promise.allSettled([this.ports.records?.flush()]);
+      }
+    ));
   }
 }

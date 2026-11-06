@@ -13,6 +13,8 @@
 // limitations under the License.
 
 import { executeOpenAiTranscription } from "../adapters/openai/transcription-executor";
+import { executeOpenAiVideo } from "../adapters/openai/video-executor";
+import { executeGeminiVideo } from "../adapters/gemini/video-executor";
 import { executeOpenAiImage } from "../adapters/openai/image-executor";
 import { executeOpenAiAudio } from "../adapters/openai/audio-executor";
 import { executeGeminiImage } from "../adapters/gemini/image-executor";
@@ -41,6 +43,7 @@ export function createChatAdapters(
   const decision: NonNullable<LlmAdapter["decision"]> = (profile, options) =>
     executeDecision(profile, options, ports);
   const openai: LlmAdapter = {
+    video: (profile, options) => executeOpenAiVideo(profile, options, ports),
     image: (profile, options) => executeOpenAiImage(profile, options, ports),
     audio: (profile, options) => executeOpenAiAudio(profile, options, ports),
     transcribe: (profile, options) =>
@@ -115,6 +118,7 @@ export function createChatAdapters(
     chat: (profile, options) => executeOpenAiResponses(profile, options, ports),
   };
   adapters.gemini = {
+    video: (profile, options) => executeGeminiVideo(profile, options, ports),
     image: (profile, options) => executeGeminiImage(profile, options, ports),
     audio: (profile, options) =>
       executeGeminiChat(

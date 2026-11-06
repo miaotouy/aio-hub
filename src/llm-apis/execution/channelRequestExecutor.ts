@@ -141,6 +141,7 @@ export async function sendChannelRequest(
       "decision",
       "image",
       "audio",
+      "video",
     ].includes(operation)
   )
     throw new Error("该用途的虚拟渠道执行尚未开放，请选择对应的物理渠道");

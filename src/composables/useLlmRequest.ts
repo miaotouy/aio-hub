@@ -83,6 +83,7 @@ export function useLlmRequest() {
           "decision",
           "image",
           "audio",
+          "video",
         ].includes(getRequestOperation(options, profile))
       )
         return getLegacy().sendRequest(options);

@@ -27,6 +27,7 @@ vi.mock("../src/composables/useLlmProfiles", () => ({
             { id: "image", capabilities: { imageGeneration: true } },
             { id: "audio", capabilities: { audioGeneration: true } },
             { id: "video", capabilities: { videoGeneration: true } },
+            { id: "music", capabilities: { musicGeneration: true } },
           ],
         },
       ],
@@ -80,12 +81,12 @@ it("routes desktop chat through the owner without initializing renderer executio
   expect(mocks.keys).not.toHaveBeenCalled();
 });
 
-it("keeps asynchronous video and browser consumers on their existing adapter", async () => {
+it("keeps music and browser consumers on their existing adapter", async () => {
   const facade = useLlmRequest();
   await facade.sendRequest({
     ...request,
     prompt: "draw",
-    modelId: "video",
+    modelId: "music",
   });
   mocks.available = false;
   await facade.sendRequest(request);
@@ -94,7 +95,7 @@ it("keeps asynchronous video and browser consumers on their existing adapter", a
   expect(mocks.background).not.toHaveBeenCalled();
 });
 
-it.each(["image", "audio"])(
+it.each(["image", "audio", "video"])(
   "routes desktop %s generation and references through the task owner",
   async (modelId) => {
     const options = {

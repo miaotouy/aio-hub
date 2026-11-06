@@ -131,9 +131,8 @@ export async function sendChannelRequest(
     throw new Error("虚拟渠道使用各成员自身的密钥，请在成员渠道中配置");
   const operation = getRequestOperation(options, profile);
   if (
-    !["chat", "embedding"].includes(operation) ||
-    options.transcriptionInput ||
-    options.rerankQuery !== undefined
+    !["chat", "embedding", "rerank"].includes(operation) ||
+    options.transcriptionInput
   )
     throw new Error("该用途的虚拟渠道执行尚未开放，请选择对应的物理渠道");
   if (operation === "chat") {
@@ -199,7 +198,7 @@ export async function sendChannelRequest(
           ...options.transportObserver,
           onResponseChunk: (event) => {
             if (active()) {
-              markOutput();
+              if (operation === "chat") markOutput();
               options.transportObserver?.onResponseChunk?.(event);
             }
           },

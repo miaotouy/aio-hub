@@ -57,7 +57,13 @@ try {
         : `https://fixture.invalid/${id}/v1`,
     apiKeys: [`fixture-${id}`],
     customHeaders: { "X-Fixture": "{{appName}}" },
-    models: [{ id: `${id}-model`, name: id, capabilities: { toolUse: true } }],
+    models: [
+      {
+        id: `${id}-model`,
+        name: id,
+        capabilities: { toolUse: true, rerank: true },
+      },
+    ],
   }));
   const virtual: LlmProfile = {
     id: "logical",
@@ -77,6 +83,10 @@ try {
         id: "logical-model",
         name: "logical",
         virtualBindings: {
+          rerank: profiles.map((p) => ({
+            profileId: p.id,
+            modelId: p.models[0].id,
+          })),
           chat: profiles.map((p) => ({
             profileId: p.id,
             modelId: p.models[0].id,
@@ -395,6 +405,48 @@ try {
       observerEvents.includes("chunk"),
     "embedding facade lost transport diagnostics"
   );
+  let rerankCaptured = false;
+  const ranked = await embeddingClient.sendRequest({
+    profileId: "primary",
+    modelId: "primary-model",
+    apiKey: "fixture-primary",
+    rerankQuery: "rank",
+    rerankDocuments: ["first", "second"],
+    rerankTopN: 1,
+    requestId: "rerank-business-id",
+    requestCapture: () => ({
+      observer: {
+        onRequest: (event) =>
+          ensure(
+            event.requestId === "rerank-business-id" &&
+              !JSON.stringify(event).includes("fixture-primary"),
+            "rerank trace lost id or exposed key"
+          ),
+      },
+      complete: (response) => {
+        rerankCaptured = response.rerank?.results[0].index === 1;
+      },
+      error: () => {},
+    }),
+  });
+  ensure(
+    ranked.rerank?.results[0].index === 1 &&
+      ranked.channelExecution?.operation === "rerank" &&
+      rerankCaptured,
+    "physical rerank client failed"
+  );
+  const rankedFallback = await embeddingClient.sendRequest({
+    profileId: "logical",
+    modelId: "logical-model",
+    rerankQuery: "failover",
+    rerankDocuments: ["first", "second"],
+  });
+  ensure(
+    rankedFallback.rerank?.results[0].index === 1 &&
+      rankedFallback.channelExecution?.actual.profileId === "backup" &&
+      rankedFallback.channelExecution.attempts.length === 2,
+    "virtual rerank client failed"
+  );
   console.log(
     JSON.stringify({
       engine: "bun",
@@ -407,6 +459,7 @@ try {
       proxyErrorClassified: true,
       channelTasks: true,
       embeddingClient: true,
+      rerankClient: true,
     })
   );
 } finally {

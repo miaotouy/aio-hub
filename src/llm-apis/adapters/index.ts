@@ -89,7 +89,7 @@ const chatAdapters = createChatAdapters({
 });
 for (const [provider, adapter] of Object.entries(chatAdapters)) {
   if (adapters[provider] && adapter)
-    adapters[provider] = { ...adapters[provider], chat: adapter.chat };
+    adapters[provider] = { ...adapters[provider], ...adapter };
 }
 
 export type ProviderType = keyof typeof adapters;

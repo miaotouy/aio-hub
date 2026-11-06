@@ -35,7 +35,7 @@ import { resolveBackgroundChannelCandidates } from "../services/background-js-ru
 const logger = createModuleLogger("LlmRequest");
 const errorHandler = createModuleErrorHandler("LlmRequest");
 
-/** Desktop chat requests execute in the application Worker; staged consumers keep their current adapter. */
+/** Desktop chat and rerank requests execute in the application Worker; staged consumers keep their current adapter. */
 export function useLlmRequest() {
   const { profiles } = useLlmProfiles();
   const background = createDesktopChannelClient();
@@ -78,7 +78,7 @@ export function useLlmRequest() {
       if (
         !getHostCapability("backgroundJsRuntime").available ||
         hasPrompt ||
-        getRequestOperation(options, profile) !== "chat" ||
+        !["chat", "rerank"].includes(getRequestOperation(options, profile)) ||
         options.transcriptionInput
       )
         return getLegacy().sendRequest(options);

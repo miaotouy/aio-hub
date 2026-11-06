@@ -43,6 +43,12 @@ export interface LlmAdapter {
     options: EmbeddingRequestOptions
   ): Promise<EmbeddingResponse>;
 
+  /** 归一化的文档重排执行。 */
+  rerank?(
+    profile: LlmProfile,
+    options: LlmRequestOptions
+  ): Promise<LlmResponse>;
+
   /**
    * 图片生成
    */

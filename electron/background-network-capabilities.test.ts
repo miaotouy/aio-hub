@@ -51,6 +51,23 @@ it.each(["node", "rust"])(
         res.end();
         return;
       }
+      if (target.endsWith("/rerank")) {
+        if (request.query === "failover" && member === "primary") {
+          res.writeHead(503).end("fixture unavailable");
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            results: [
+              { index: 1, relevance_score: 0.9 },
+              { index: 0, relevance_score: 0.2 },
+            ].slice(0, request.top_n),
+            usage: { total_tokens: 4 },
+          })
+        );
+        return;
+      }
       if (target.endsWith("/embeddings")) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
@@ -135,9 +152,10 @@ it.each(["node", "rust"])(
         proxyErrorClassified: true,
         channelTasks: true,
         embeddingClient: true,
+        rerankClient: true,
       });
       expect(seen.filter((r) => !r.target.endsWith("/interrupt"))).toHaveLength(
-        15
+        18
       );
       expect(seen.every((r) => r.capability)).toBe(true);
       expect(

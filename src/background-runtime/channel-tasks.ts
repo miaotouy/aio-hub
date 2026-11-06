@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getRerankInput } from "../llm-apis/adapters/rerank-executor";
 import { appendResponseFrame } from "./channel-response-frames";
 import { ChannelDiagnosticJournal } from "./channel-diagnostics";
 import { hashApiKey, isApiKeyHash } from "../utils/llm-secret/apiKeyHash";
@@ -176,8 +177,6 @@ function submitInput(
     request.kind === "chat" &&
     [
       "embeddingInput",
-      "rerankQuery",
-      "rerankDocuments",
       "transcriptionInput",
       "prompt",
       "inputAttachments",
@@ -186,6 +185,20 @@ function submitInput(
     ].some((key) => key in options)
   )
     throw invalid();
+  if (
+    request.kind === "chat" &&
+    ["rerankQuery", "rerankDocuments", "rerankTopN"].some(
+      (key) => key in options
+    )
+  ) {
+    try {
+      getRerankInput(
+        options as unknown as import("../llm-apis/types").LlmRequestOptions
+      );
+    } catch {
+      throw invalid();
+    }
+  }
   if (
     request.kind === "embedding" &&
     !(

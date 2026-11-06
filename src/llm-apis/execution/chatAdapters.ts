@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { executeRerank } from "../adapters/rerank-executor";
 import type { LlmAdapter } from "../adapters/types";
 import type { ChatAdapterPorts } from "./chatAdapterPorts";
 import { executeOpenAiChat } from "../adapters/openai/chat-executor";
@@ -29,7 +30,10 @@ import { createOpenAiHeaders } from "../adapters/openai/headers";
 export function createChatAdapters(
   ports: ChatAdapterPorts
 ): Record<string, LlmAdapter | undefined> {
+  const rerank: NonNullable<LlmAdapter["rerank"]> = (profile, options) =>
+    executeRerank(profile, options, ports);
   const openai: LlmAdapter = {
+    rerank,
     chat: (profile, options) =>
       executeOpenAiChat(profile, options, {
         transport: ports.transport,
@@ -77,6 +81,7 @@ export function createChatAdapters(
     chat: (profile, options) => executeClaudeChat(profile, options, ports),
   };
   adapters.cohere = {
+    rerank,
     chat: (profile, options) => executeCohereChat(profile, options, ports),
   };
   adapters.azure = {

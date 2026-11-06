@@ -1129,6 +1129,7 @@ export const KNOWN_NON_MODEL_OPTIONS_KEYS = new Set([
   "embeddingInput",
   "rerankQuery",
   "rerankDocuments",
+  "rerankTopN",
 ]);
 
 /**

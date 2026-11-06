@@ -50,7 +50,15 @@ beforeEach(async () => {
   respond = (request, response) => {
     response.setHeader("content-type", "application/json");
     let body: unknown;
-    if (
+    if (request.url.endsWith("/rerank"))
+      body = {
+        results: [
+          { index: 1, relevance_score: 0.9 },
+          { index: 0, relevance_score: 0.2 },
+        ].slice(0, request.body.top_n ?? 2),
+        usage: { total_tokens: 4 },
+      };
+    else if (
       request.url.includes("embedContent") ||
       request.url.includes("batchEmbedContents")
     )
@@ -792,4 +800,168 @@ it("isolates embedding diagnostic exceptions and preserves explicit virtual mode
     })
   ).rejects.toThrow();
   expect(seen).toHaveLength(1);
+});
+
+// Public rerank calls must issue a real non-chat request and return scored document indices using the owner's credentials.
+it.each(["openai", "cohere"] as const)(
+  "executes %s rerank through shared routing, diagnostics and key ownership",
+  async (type) => {
+    const member = profile(type, "ranker");
+    member.models[0].capabilities!.rerank = true;
+    profiles = [member];
+    selectedKey = "owner-rerank-key";
+    const complete = vi.fn(),
+      captured = vi.fn(),
+      execution = vi.fn();
+    const scope = await service.createScope({
+      ...options(),
+      onChannelExecution: execution,
+    });
+    const result = await scope.sendRequest({
+      profileId: member.id,
+      modelId: "ranker",
+      rerankQuery: "question",
+      rerankDocuments: [{ text: "first" }, { text: "second" }],
+      rerankTopN: 1,
+      requestId: "rerank-business-id",
+      requestCapture: () => ({
+        observer: { onRequest: captured },
+        complete,
+        error: vi.fn(),
+      }),
+    });
+    expect(result.rerank).toMatchObject({
+      results: [{ index: 1, relevanceScore: 0.9 }],
+    });
+    expect(result.usage?.totalTokens).toBe(4);
+    expect(result.channelExecution).toMatchObject({
+      operation: "rerank",
+      attempts: [{ adapterId: "jina-rerank", status: "success" }],
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url).toBe(
+      type === "cohere" ? "/cohere/v2/rerank" : "/openai/v1/rerank"
+    );
+    expect(seen[0].headers.authorization).toBe("Bearer owner-rerank-key");
+    expect(seen[0].body).toEqual({
+      model: "ranker",
+      query: "question",
+      documents: ["first", "second"],
+      top_n: 1,
+    });
+    expect(captured).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: "rerank-business-id" })
+    );
+    expect(complete).toHaveBeenCalledWith(
+      expect.objectContaining({ rerank: result.rerank })
+    );
+    expect(
+      calls
+        .filter((call) => call.method === "llm.keys.execute")
+        .map((call) => call.params.method)
+    ).toEqual(["pick", "success"]);
+  }
+);
+
+it("fails malformed rerank requests/results instead of returning a synthetic success or dispatching chat", async () => {
+  const member = profile("openai", "ranker");
+  member.models[0].capabilities!.rerank = true;
+  profiles = [member];
+  const scope = await service.createScope(options());
+  await expect(
+    scope.sendRequest({
+      profileId: member.id,
+      modelId: "ranker",
+      rerankQuery: "question",
+      rerankDocuments: [],
+    })
+  ).rejects.toThrow("文档");
+  expect(seen).toHaveLength(0);
+  respond = (_, response) =>
+    response.end(
+      JSON.stringify({ results: [{ index: 5, relevance_score: 0.9 }] })
+    );
+  await expect(
+    scope.sendRequest({
+      profileId: member.id,
+      modelId: "ranker",
+      rerankQuery: "question",
+      rerankDocuments: ["only"],
+    })
+  ).rejects.toThrow("无效的排序");
+  expect(seen).toHaveLength(1);
+  expect(seen[0].url).toContain("/rerank");
+});
+
+it("falls back a virtual rerank in configured order and attributes the actual result", async () => {
+  const first = profile("openai-compatible", "ranker");
+  first.models[0].capabilities!.rerank = true;
+  const backup = {
+    ...structuredClone(first),
+    id: "backup",
+    baseUrl: origin + "/backup/v1",
+    apiKeys: ["backup-key"],
+  };
+  const logical: LlmProfile = {
+    id: "logical-rank",
+    name: "logical",
+    enabled: true,
+    type: "virtual",
+    baseUrl: "",
+    apiKeys: [],
+    virtualChannel: {
+      mode: "failover",
+      members: [first.id, backup.id],
+      maxAttempts: 2,
+      totalTimeoutMs: 3000,
+    },
+    models: [
+      {
+        id: "logical-ranker",
+        name: "logical",
+        capabilities: { rerank: true },
+        virtualBindings: {
+          rerank: [first, backup].map((member) => ({
+            profileId: member.id,
+            modelId: "ranker",
+          })),
+        },
+      },
+    ],
+  };
+  profiles = [logical, first, backup];
+  respond = (request, response) => {
+    if (request.url.startsWith("/openai-compatible/"))
+      response.writeHead(503).end("fixture unavailable");
+    else
+      response.end(
+        JSON.stringify({ results: [{ index: 1, relevance_score: 0.95 }] })
+      );
+  };
+  const scope = await service.createScope({
+    ...options(),
+    onChannelExecution: vi.fn(),
+  });
+  const result = await scope.sendRequest({
+    profileId: logical.id,
+    modelId: "logical-ranker",
+    rerankQuery: "question",
+    rerankDocuments: ["first", "second"],
+  });
+  expect(result.rerank?.results).toMatchObject([
+    { index: 1, relevanceScore: 0.95 },
+  ]);
+  expect(result.channelExecution).toMatchObject({
+    operation: "rerank",
+    actual: { profileId: backup.id },
+    attempts: [
+      { profileId: first.id, status: "error" },
+      { profileId: backup.id, status: "success" },
+    ],
+  });
+  expect(seen.map((request) => request.body.query)).toEqual([
+    "question",
+    "question",
+  ]);
+  expect(seen[1].headers.authorization).toBe("Bearer backup-key");
 });

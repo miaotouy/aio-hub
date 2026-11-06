@@ -21,6 +21,7 @@ import type {
 import { TimeoutError, isAbortError, isTimeoutError } from "../errors";
 import {
   resolveModelExecution,
+  listAdaptersForOperation,
   decorateLlmError,
   type ChannelCandidateResolution,
   type LlmOperation,
@@ -323,22 +324,6 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         }
       }
 
-      // 自动分发特种请求 (Rerank)
-      // Rerank 比较特殊，通常是自定义端点或者特定的 Provider (如 Cohere)
-      // 如果是 OpenAI 类型的 Provider 但显式标记了 Rerank 且提供了 rerankQuery
-      if (
-        model.capabilities?.rerank &&
-        options.rerankQuery &&
-        profile.type === "openai"
-      ) {
-        // 这里我们可以透传给 callOpenAiCompatibleApi，但需要注意它内部默认拼接了 chat/completions
-        // 更好的做法是增加一个 callOpenAiRerankApi 或者让 openAiUrlHandler 处理
-        // 鉴于目前是测试用途，我们暂且返回一个模拟成功，或者之后在 adapter 里完善
-        return {
-          content: `[Rerank] 模型验证通过。查询: "${options.rerankQuery.substring(0, 20)}..."`,
-        };
-      }
-
       // 自动分发特种请求 (语音转写 ASR/STT)
       // 模型具备 asr 能力时，音频走专用 /v1/audio/transcriptions 端点，
       // 而不是多模态 chat 的 input_audio。适配器按执行路由的协议适配器查找。
@@ -398,7 +383,11 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         model.capabilities?.audioGeneration ||
         model.capabilities?.musicGeneration;
 
-      if (!options.messages && !isMediaGeneration) {
+      if (
+        !options.messages &&
+        !isMediaGeneration &&
+        options.rerankQuery === undefined
+      ) {
         throw new Error("聊天请求缺少 messages 参数");
       }
 
@@ -429,17 +418,20 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       const forceChatMode =
         (options as any)._forceChatMode === true ||
         model.capabilities?.preferChat === true;
-      const operation: LlmOperation = forceChatMode
-        ? "chat"
-        : model.capabilities?.videoGeneration
-          ? "video"
-          : model.capabilities?.imageGeneration
-            ? "image"
-            : model.capabilities?.musicGeneration
-              ? "music"
-              : model.capabilities?.audioGeneration
-                ? "audio"
-                : "chat";
+      const operation: LlmOperation =
+        options.rerankQuery !== undefined
+          ? "rerank"
+          : forceChatMode
+            ? "chat"
+            : model.capabilities?.videoGeneration
+              ? "video"
+              : model.capabilities?.imageGeneration
+                ? "image"
+                : model.capabilities?.musicGeneration
+                  ? "music"
+                  : model.capabilities?.audioGeneration
+                    ? "audio"
+                    : "chat";
       const execution = resolveModelExecution({
         profile: keyProfile,
         model,
@@ -518,6 +510,12 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           }
         : options.transportObserver;
       filteredOptions.transportObserver = combinedObserver;
+      if (operation === "rerank") {
+        filteredOptions.rerankQuery = options.rerankQuery;
+        filteredOptions.rerankDocuments = options.rerankDocuments;
+        if (options.rerankTopN !== undefined)
+          filteredOptions.rerankTopN = options.rerankTopN;
+      }
       filteredOptions.onPartialImage = options.onPartialImage;
 
       // 透传异步媒体任务进度回调，filterParametersByCapabilities 不会复制函数字段
@@ -619,7 +617,15 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         hasPrompt: !!(filteredOptions as any).prompt,
       });
 
-      if (
+      if (operation === "rerank") {
+        if (
+          !adapter.rerank ||
+          !listAdaptersForOperation("rerank").includes(execution.adapterId)
+        )
+          throw new Error("该模型尚未配置重排协议，请检查模型路由");
+        markDispatched(effectiveProfile, filteredOptions);
+        response = await adapter.rerank(effectiveProfile, filteredOptions);
+      } else if (
         !forceChatMode &&
         model.capabilities?.videoGeneration &&
         adapter.video

@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立 Embedding 门面与诊断链路，继续迁移其余消费者；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立 Embedding、统一模型请求 Rerank 与诊断链路，继续迁移其余消费者；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -60,9 +60,9 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - [ ] 贯通取消、超时和流式生命周期；窗口刷新或关闭不丢失应用级请求状态，客户端重新连接后可查询后台状态。
 - [ ] 对照真实上游请求核对流式结果、流中取消、代理/TLS 与 Inspector，并验证回退顺序和执行记录；按消费者交接旧 proxy。
 
-**1.3 当前进展**：双桌面 Worker 已接入 `ChannelTaskRuntime`，开放 `channels.getTaskInfo/submit/read/readDiagnostics/cancel/release/list`。Chat 与独立 Embedding 可通过该入口执行，后台持有配置快照、Key、尝试记录和取消控制器；短 RPC 提交后立即返回回执，流式结果按游标读取。任务归应用所有，刷新或关闭提交窗口后继续执行。事件缺口返回文本/推理与响应分段快照，终态结果保留十分钟；释放结果后保留短期去重回执，过期请求标识与旧 Worker 所有者均拒绝重新执行。当前协议和缓存边界见 [C/S 设计的渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
+**1.3 当前进展**：双桌面 Worker 已接入 `ChannelTaskRuntime`，开放 `channels.getTaskInfo/submit/read/readDiagnostics/cancel/release/list`。Chat、独立 Embedding 与统一模型请求 Rerank 可通过该入口执行，后台持有配置快照、Key、尝试记录和取消控制器；短 RPC 提交后立即返回回执，流式结果按游标读取。任务归应用所有，刷新或关闭提交窗口后继续执行。事件缺口返回文本/推理与响应分段快照，终态结果保留十分钟；释放结果后保留短期去重回执，过期请求标识与旧 Worker 所有者均拒绝重新执行。当前协议和缓存边界见 [C/S 设计的渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
 
-`useLlmRequest` 的桌面普通 messages Chat 已切换到后台任务客户端，接回流式、推理与响应分段回调；Inspector 与请求快照通过独立的有界脱敏诊断链路回放。显式逐 Key 探测提交已保存 Key 的哈希引用，由后台校验并选取。提交回执不确定时使用原标识对账，连接中断保留任务引用，Worker 更换后停止自动重发。独立 Embedding 的 `callEmbeddingApi` 门面也已交给后台任务客户端，物理渠道维度探测可使用尚未录入的模型 ID，后台在固定配置快照内创建临时路由；渠道配置保持原样。媒体、转写和 Rerank 继续交接。提交中的代理偏好、请求头模板上下文和 VCP 地址暂由调用方提供并校验，应用偏好的后台读取仍需接线。任务记录当前保存在 Worker 内存，崩溃后的可见中断记录按阶段 2 完善。上述四项继续保持进行中。
+`useLlmRequest` 的桌面普通 messages Chat 已切换到后台任务客户端，接回流式、推理与响应分段回调；Inspector 与请求快照通过独立的有界脱敏诊断链路回放。显式逐 Key 探测提交已保存 Key 的哈希引用，由后台校验并选取。提交回执不确定时使用原标识对账，连接中断保留任务引用，Worker 更换后停止自动重发。独立 Embedding 的 `callEmbeddingApi` 门面也已交给后台任务客户端，物理渠道维度探测可使用尚未录入的模型 ID，后台在固定配置快照内创建临时路由；渠道配置保持原样。统一模型请求的 Rerank 也已接入后台，通过共享协议发出真实 HTTP 请求，返回结构化排序、原文档索引及尝试归因；支持物理渠道与虚拟主备。设置页的直接 Rerank 探测仍使用原入口，临时配置及端点覆盖语义继续交接。媒体和转写继续迁移。提交中的代理偏好、请求头模板上下文和 VCP 地址暂由调用方提供并校验，应用偏好的后台读取仍需接线。任务记录当前保存在 Worker 内存，崩溃后的可见中断记录按阶段 2 完善。上述四项继续保持进行中。
 
 ### 2. 双桌面统一 Bun 后台
 
@@ -163,3 +163,12 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - Chat 与独立 Embedding 复用提交去重、连接中断后的任务引用、取消确认、错误分类和终态释放逻辑。Embedding 的后台诊断按实际物理尝试采集，通过同一脱敏、水位与回放协议交给调用方。
 - 相关测试 14 文件 / 103 项通过；Browser Embedding 既有用例 2 项通过；正式 Bun 子进程的两种网络适配器验证独立客户端、动态路由及脱敏观察事件。前端与 Electron 类型检查、平台隔离、Rust 实际启动编译和 Vite 生产构建通过。
 - 阶段 1.3 继续推进媒体、转写、Rerank、直接探测消费者、后台偏好读取及真实上游与代理/TLS 对照。
+
+## 阶段 1.3 统一模型 Rerank 执行验证（2026-11-07，Windows x64）
+
+- 删除旧 OpenAI 重排分支的模拟成功响应。统一模型请求通过共享 Rerank 协议实际发送请求，OpenAI 兼容与 Cohere 共用执行器，返回 `LlmResponse.rerank`；校验文档、topN、结果索引、重复项和有限分数。
+- 桌面 `useLlmRequest` 的 Rerank 复用现有模型任务 DTO、凭据选择、主备回退及诊断链路；查询和文档在回退中保持原样，诊断响应字节沿用非流式业务语义，结果公开前仍可按策略回退。
+- 真实 Tauri Bun `0.11.0-bun-worker` 与 Electron Node `0.13.0-node` 使用隔离数据和本地 HTTP 样例上游，通过物理重排、已保存 Key 引用、业务 requestId、topN、虚拟 primary 503 → backup、读取中取消、等待响应头超时及无效结果拒绝。Inspector 和请求快照收到脱敏诊断与结构化终态。
+- 主窗口提交重排后刷新，两端均保持 Worker 和任务所有者；原引用读到完整排序结果及 rerank 归因。正式 Bun 子进程的两种网络适配器也通过物理与主备重排客户端验证。
+- 后台相关测试 15 文件 / 121 项、LLM Core 3 文件 / 47 项、Browser Embedding/Rerank 2 文件 / 3 项通过；前端、Electron 和 LLM Core 类型检查、平台隔离、Rust 实际启动编译及 Vite 生产构建通过。
+- 设置页直接重排探测、媒体、转写、后台偏好读取与真实外部上游/代理 TLS 对照继续推进；阶段 1.3 保持进行中。

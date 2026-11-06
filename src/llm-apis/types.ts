@@ -262,6 +262,8 @@ export interface LlmRequestOptions {
   embeddingInput?: string | string[];
   /** 重排 (Rerank) 查询内容 */
   rerankQuery?: string;
+  /** 重排最多返回的文档数量，默认覆盖全部输入。 */
+  rerankTopN?: number;
   /** 重排 (Rerank) 待排序文档列表 */
   rerankDocuments?: string[] | Array<{ text: string; [key: string]: any }>;
   /**
@@ -551,6 +553,8 @@ export type Annotation = UrlCitation | FileCitation;
 export interface LlmResponse {
   channelExecution?: import("@aiohub/llm-core").ChannelExecution;
   content: string;
+  /** 归一化的重排分数与原文档索引。 */
+  rerank?: import("@aiohub/llm-core").RerankResponse;
   usage?: import("@aiohub/llm-core").TokenUsage;
   providerUsage?: import("@aiohub/llm-core").TokenUsage;
   estimatedUsage?: import("@aiohub/llm-core").TokenUsage;

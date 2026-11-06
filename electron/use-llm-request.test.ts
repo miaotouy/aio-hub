@@ -88,3 +88,20 @@ it("keeps staged media/transcription and browser consumers on their existing ada
   expect(mocks.createLegacy).toHaveBeenCalledOnce();
   expect(mocks.background).not.toHaveBeenCalled();
 });
+
+it("routes desktop rerank through the same task client as chat", async () => {
+  const facade = useLlmRequest(),
+    response = {
+      content: "ranked",
+      rerank: { results: [{ index: 0, relevanceScore: 0.8 }] },
+    };
+  mocks.background.mockResolvedValueOnce(response);
+  const options = {
+    ...request,
+    rerankQuery: "query",
+    rerankDocuments: ["document"],
+  };
+  await expect(facade.sendRequest(options)).resolves.toBe(response);
+  expect(mocks.background).toHaveBeenCalledWith(options);
+  expect(mocks.createLegacy).not.toHaveBeenCalled();
+});

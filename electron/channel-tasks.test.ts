@@ -364,3 +364,46 @@ it("rejects stale profile/model bindings from the authoritative scope before mod
   }
   expect(f.sendRequest).not.toHaveBeenCalled();
 });
+
+// Protects the public DTO boundary: malformed rerank input cannot allocate a model scope.
+it("validates rerank input at admission and accepts requests without chat messages", async () => {
+  const f = fixture();
+  const input = f.input();
+  input.request = {
+    kind: "chat",
+    options: {
+      profileId: "p",
+      modelId: "m",
+      rerankQuery: "question",
+      rerankDocuments: ["first", { text: "second" }],
+      rerankTopN: 1,
+    },
+  };
+  for (const patch of [
+    { rerankQuery: " " },
+    { rerankDocuments: [] },
+    { rerankDocuments: [null] },
+    { rerankTopN: 3 },
+  ]) {
+    expect(() =>
+      f.runtime.submit({
+        ...input,
+        request: {
+          ...input.request,
+          options: { ...input.request.options, ...patch },
+        },
+      })
+    ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+  }
+  expect(f.createScope).not.toHaveBeenCalled();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
+  expect(f.options()).toMatchObject(input.request.options);
+  f.output.resolve({
+    content: "ranked",
+    rerank: { results: [{ index: 1, relevanceScore: 0.9 }] },
+  });
+  expect((await terminal(f.runtime, input)).result).toMatchObject({
+    rerank: { results: [{ index: 1, relevanceScore: 0.9 }] },
+  });
+});

@@ -100,8 +100,12 @@ export async function llmHttpFetch(
     if (["http:", "https:"].includes(parsed.protocol)) {
       agent =
         url.protocol === "https:"
-          ? new HttpsProxyAgent(parsed)
-          : new HttpProxyAgent(parsed);
+          ? new HttpsProxyAgent(parsed, {
+              rejectUnauthorized: !options.relaxIdCerts,
+            })
+          : new HttpProxyAgent(parsed, {
+              rejectUnauthorized: !options.relaxIdCerts,
+            });
     } else if (
       ["socks:", "socks4:", "socks4a:", "socks5:", "socks5h:"].includes(
         parsed.protocol

@@ -933,8 +933,11 @@ fn get_proxy_client(
     let bypass_proxy = reqwest::Url::parse(target_url)
         .ok()
         .and_then(|url| {
-            url.host_str()
-                .map(|host| host.parse::<std::net::IpAddr>().is_ok())
+            url.host().map(|host| match host {
+                url::Host::Domain(name) => name == "localhost",
+                url::Host::Ipv4(address) => address.is_loopback(),
+                url::Host::Ipv6(address) => address.is_loopback(),
+            })
         })
         .unwrap_or(false)
         || proxy_mode == "none";
@@ -986,6 +989,59 @@ fn get_header_str<'a>(headers: &'a AxumHeaderMap, name: &str) -> Option<&'a str>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn one_http_request() -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            while !request.windows(4).any(|part| part == b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).await.unwrap();
+                assert!(read > 0 && request.len() + read <= 8192);
+                request.extend_from_slice(&buffer[..read]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+            String::from_utf8(request)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .to_string()
+        });
+        (format!("http://{address}"), server)
+    }
+
+    #[tokio::test]
+    async fn honors_custom_proxy_for_non_loopback_ip_targets() {
+        for target in ["http://192.0.2.42/models", "http://[2001:db8::42]/models"] {
+            let (proxy, server) = one_http_request().await;
+            let client = get_proxy_client(target, "custom", Some(&proxy), false, true).unwrap();
+            let response =
+                tokio::time::timeout(std::time::Duration::from_secs(2), client.get(target).send())
+                    .await;
+            if response.is_err() {
+                server.abort();
+            }
+            assert_eq!(response.unwrap().unwrap().text().await.unwrap(), "ok");
+            assert_eq!(server.await.unwrap(), format!("GET {target} HTTP/1.1"));
+        }
+    }
+
+    #[tokio::test]
+    async fn bypasses_custom_proxy_for_localhost_targets() {
+        let (origin, server) = one_http_request().await;
+        let target = format!("{}/models", origin.replace("127.0.0.1", "localhost"));
+        let client = get_proxy_client(&target, "custom", Some(&origin), false, true).unwrap();
+        let response = client.get(target).send().await.unwrap();
+        assert_eq!(response.text().await.unwrap(), "ok");
+        assert_eq!(server.await.unwrap(), "GET /models HTTP/1.1");
+    }
 
     #[test]
     fn only_allows_tauri_and_loopback_origins() {

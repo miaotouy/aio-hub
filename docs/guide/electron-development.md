@@ -190,7 +190,7 @@ preload 使用 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: fa
 
 `electron/background-host-protocol.ts` 定义独立于页面 RPC 的内部消息。`BackgroundHostClient` 经 utility process 的父通道调用 `host.initialize`、`llm.configuration.load`、`llm.keys.execute`、`context.files.policy`、`context.assets.root` 和 `llm.proxy.resolve`。生产共享 `ChannelModelServices` 直接访问 Worker 内的配置与 Key 所有者；Main 的兼容配置和 Key 入口转发同一 Worker，`createBackgroundHostServices` 保留兼容转发能力；执行端 Key 端口可直接交给共享模型中间件。渠道快照按调用加载，初始化只返回应用数据根与运行目录。设置页的 Chat / Embedding / Rerank / Decision 探测通过 `configuration.prepareProbe/releaseProbe` 交接有期限的敏感草稿；普通 `channels.submit` 只携带 `probeId`。模型列表与列表探测同样通过草稿引用进入 `models` 任务，返回 Provider 模型投影及原始列表，前端继续物化导入元数据。草稿复用正式任务调度与模型执行器，保持原保存配置及常规 Key 状态，支持禁用渠道、显式 Key 和端点覆盖。生产模型服务还通过 `NodeModelPreferences` 读取该数据根内的代理与 VCP 偏好，并在 scope 内固定投影；新 scope 使用最新已保存值。Renderer 提交的 scope 只含请求头呈现身份，代理/VCP 策略字段在任务入口拒绝。文件损坏时返回可行动的 `MODEL_PREFERENCES_INVALID`，重新保存配置后可重试。
 
-运行时版本为 `0.23.0-node`，共享 RPC 协议为版本 2。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
+运行时版本为 `0.24.0-node`，共享 RPC 协议为版本 2。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
 
 同步媒体调用保留图片编辑/遮罩、虚拟 image/audio 主备和实际音频格式。大输入由 `channels.prepareInput/writeInput/releaseInput` 交接，单份最多 64 MiB、待传输合计 256 MiB；超过 512 KiB 的 options 以 192 KiB 分块上传，submit 仅带任务引用与模型绑定。Windows 隔离实例已验证大 Blob/文件引用、五类图片协议、语音二进制、草稿探测、取消/超时，以及刷新后用原引用取回后台完成的图片。媒体任务队列与资产持久化沿用现有消费者。
 
@@ -208,7 +208,7 @@ preload 使用 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: fa
 
 桌面普通 messages Chat 与独立 Embedding 由 Worker 任务持有，通过共享 Node HTTP/1.1 transport 发出。其余阶段性消费者仍由平台门面送入 Electron 主进程，通过同一网络实现发出。tagged LocalFileRef、兼容 data URL、原始文件上传及 multipart manifest 在宿主解析；文件上传保留流式读取。普通平台 HTTP 继续使用 Chromium 网络栈。
 
-模型请求支持系统代理解析、直连、自定义 HTTP(S)/SOCKS 代理和 loopback 绕过；证书校验设置只作用于当前请求。SSE 与普通响应共用按窗口归属的拉取式 IPC，支持响应头后的外部取消和窗口销毁清理。详细进度见[功能缺口补齐待办](../Plan/electron-feature-gap-execution.md)。
+模型请求支持系统代理解析、直连、自定义 HTTP(S)/SOCKS 代理。双桌面对 localhost、IPv4/IPv6 回环地址采用直接访问，其余 IP 和域名遵循当前请求的代理模式；证书校验设置作用于当前请求的代理 TLS 和目标 TLS；放宽请求结束后，严格请求继续执行独立校验。接受前的原生连接重置、拒绝、DNS 及超时错误按共享渠道预算转备，流式输出后沿用原成员。SSE 与普通响应共用按窗口归属的拉取式 IPC，支持响应头后的外部取消和窗口销毁清理。详细进度见[功能缺口补齐待办](../Plan/electron-feature-gap-execution.md)。
 
 `src/llm-apis/execution/modelRequestExecutor.ts` 与 `channelRequestExecutor.ts` 承接原模型中间件和虚拟渠道调度，Renderer 入口注入现有配置、Key 管理、适配器与 Inspector 服务。`adapters/openai/chat-executor.ts` 复用原 DTO 映射和共享 Provider Core，通过端口选择 Transport 和请求头模板解析。
 

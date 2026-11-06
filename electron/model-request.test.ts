@@ -603,4 +603,34 @@ describe("host-owned model execution over Node HTTP", () => {
     await vi.waitFor(() => expect(closed).toBe(1));
     await expect(f.send()).rejects.toThrow("模型传输已关闭");
   });
+
+  it("falls back after a native socket closes before headers and preserves attempt attribution", async () => {
+    const f = fixture(true);
+    handler = (request, response) => {
+      if (request.path.startsWith("/primary/")) {
+        response.destroy();
+        return;
+      }
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(chunk("backup after network error") + "data: [DONE]\n\n");
+    };
+    const text: string[] = [];
+    const response = await f.send({
+      stream: true,
+      onStream: (delta) => text.push(delta),
+    });
+    expect(response.content).toBe("backup after network error");
+    expect(text.join("")).toBe(response.content);
+    expect(response.channelExecution).toMatchObject({
+      actual: { profileId: "backup" },
+      attempts: [
+        { profileId: "primary", status: "error" },
+        { profileId: "backup", status: "success" },
+      ],
+    });
+    expect(seen.map((request) => request.path)).toEqual([
+      "/primary/v1/chat/completions",
+      "/backup/v1/chat/completions",
+    ]);
+  });
 });

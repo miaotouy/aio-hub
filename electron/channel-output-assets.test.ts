@@ -11,17 +11,22 @@ import type {
 } from "../src/background-runtime/channel-task-protocol";
 import type { ChannelOutputChunk } from "../src/background-runtime/channel-output-protocol";
 import type { ChannelModelServices } from "../src/llm-apis/execution/modelServices";
-import type { LlmResponse } from "../src/llm-apis/types";
+import type { LlmRequestOptions, LlmResponse } from "../src/llm-apis/types";
 const runtimes: ChannelTaskRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.shutdown()));
 });
 function fixture(
-  results: LlmResponse[],
+  results: (
+    LlmResponse | ((options: LlmRequestOptions) => Promise<LlmResponse>)
+  )[],
   limits: ConstructorParameters<typeof ChannelTaskRuntime>[1] = {},
   now = () => Date.now()
 ) {
-  const send = vi.fn(async () => results.shift()!);
+  const send = vi.fn(async (options: LlmRequestOptions) => {
+    const next = results.shift()!;
+    return typeof next === "function" ? next(options) : next;
+  });
   const scope: Awaited<ReturnType<ChannelModelServices["createScope"]>> = {
     revision: "fixture",
     getProfiles: () => [
@@ -333,4 +338,361 @@ it("rejects non-advancing chunks and cancellation during output delivery", async
     receiveChannelOutputs(response, read, controller.signal)
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(read).toHaveBeenCalledOnce();
+});
+
+it("retains leased previews across replacement and terminal projection, with compact gap recovery", async () => {
+  let stream!: LlmRequestOptions;
+  let complete!: (response: LlmResponse) => void;
+  const f = fixture(
+    [
+      async (options) => {
+        stream = options;
+        return new Promise((resolve) => {
+          complete = resolve;
+        });
+      },
+    ],
+    { outputBytes: 8, outputTotalBytes: 8 }
+  );
+  const input = f.input();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(stream).toBeDefined());
+  const first = "YQ==".repeat(300_000),
+    second = "Yg==".repeat(300_000);
+  stream.onStream!("before");
+  stream.onPartialImage!(first, 0);
+  const initial = f.runtime.read(input);
+  const old = initial.events.find((event) => event.type === "partial-image")!;
+  if (old.type !== "partial-image") throw Error("preview missing");
+  expect(old.value.base64).toBeUndefined();
+  stream.onStream!("after");
+  stream.onPartialImage!(second, 1);
+  const refreshed = f.runtime.read(input);
+  expect(refreshed).toMatchObject({
+    task: { status: "running" },
+    resetRequired: true,
+    snapshot: { content: "beforeafter", partialImage: { index: 1 } },
+  });
+  expect(JSON.stringify(refreshed).length).toBeLessThan(2000);
+  expect(
+    f.runtime.read({ ...input, cursor: initial.cursor }).resetRequired
+  ).toBe(false);
+  const { receiveChannelPartialImage } =
+    await import("../src/services/channel-output-receiver");
+  expect(
+    await receiveChannelPartialImage(old.value, async (assetId, offset) =>
+      f.runtime.readOutput({ ...input, assetId, offset })
+    )
+  ).toBe(first);
+  complete({ content: "done", audios: [{ b64_json: new ArrayBuffer(8) }] });
+  const done = await f.finish(input);
+  expect(done.task.status).toBe("succeeded");
+  expect(
+    await receiveChannelPartialImage(
+      refreshed.snapshot!.partialImage!,
+      async (assetId, offset) =>
+        f.runtime.readOutput({ ...input, assetId, offset })
+    )
+  ).toBe(second);
+  expect(
+    (await receiveChannelOutputs(done.result!, async (assetId, offset) =>
+      f.runtime.readOutput({ ...input, assetId, offset })
+    )) as LlmResponse
+  ).toMatchObject({ content: "done" });
+  const other = f.input();
+  expect(() =>
+    f.runtime.readOutput({
+      ...other,
+      assetId: old.value.outputRef!.id,
+      offset: 0,
+    })
+  ).toThrow(/不存在/);
+  expect(() =>
+    f.runtime.readOutput({
+      ...input,
+      ownerId: crypto.randomUUID(),
+      assetId: old.value.outputRef!.id,
+      offset: 0,
+    })
+  ).toThrow(/后台已重启/);
+  f.runtime.release(input);
+  expect(() =>
+    f.runtime.readOutput({
+      ...input,
+      assetId: old.value.outputRef!.id,
+      offset: 0,
+    })
+  ).toThrow(/已释放/);
+});
+
+it("skips previews under reader pressure, reclaims expired leases and keeps generation successful", async () => {
+  let clock = Date.now(),
+    stream!: LlmRequestOptions;
+  let complete!: (response: LlmResponse) => void;
+  const image = "YQ==".repeat(20_000);
+  const f = fixture(
+    [
+      async (options) => {
+        stream = options;
+        return new Promise((resolve) => {
+          complete = resolve;
+        });
+      },
+    ],
+    { previewBytes: image.length, previewTotalBytes: image.length },
+    () => clock
+  );
+  const input = f.input();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(stream).toBeDefined());
+  stream.onPartialImage!(image, 0);
+  const first = f.runtime.read(input);
+  const event = first.events[0];
+  if (event.type !== "partial-image") throw Error("preview missing");
+  stream.onPartialImage!(image, 1);
+  expect(f.runtime.read(input).cursor).toBe(first.cursor);
+  clock += 30_001;
+  stream.onPartialImage!(image, 2);
+  expect(f.runtime.read(input)).toMatchObject({
+    resetRequired: true,
+    snapshot: { partialImage: { index: 2 } },
+  });
+  expect(() =>
+    f.runtime.readOutput({
+      ...input,
+      assetId: event.value.outputRef!.id,
+      offset: 0,
+    })
+  ).toThrow(/尚未就绪/);
+  // Oversized optional previews retain the usable current image.
+  stream.onPartialImage!(image.repeat(2), 3);
+  complete({ content: "successful final generation" });
+  expect(await f.finish(input)).toMatchObject({
+    task: { status: "succeeded" },
+    snapshot: { partialImage: { index: 2 } },
+  });
+});
+
+it("reclaims unread replacement previews and expires cancelled task previews", async () => {
+  let clock = Date.now(),
+    stream!: LlmRequestOptions;
+  const image = "YQ==".repeat(20_000);
+  const f = fixture(
+    [
+      async (options) => {
+        stream = options;
+        return new Promise((_resolve, reject) =>
+          options.signal!.addEventListener(
+            "abort",
+            () => reject(options.signal!.reason),
+            { once: true }
+          )
+        );
+      },
+      { content: "next" },
+    ],
+    {
+      previewBytes: image.length,
+      previewTotalBytes: image.length,
+      retentionMs: 1,
+    },
+    () => clock
+  );
+  const input = f.input();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(stream).toBeDefined());
+  for (let index = 0; index < 12; index++) stream.onPartialImage!(image, index);
+  const before = f.runtime.read(input);
+  expect(before).toMatchObject({
+    resetRequired: true,
+    snapshot: { partialImage: { index: 11 } },
+  });
+  f.runtime.cancel(input);
+  expect(await f.finish(input)).toMatchObject({
+    task: { status: "cancelled" },
+  });
+  const assetId = before.snapshot!.partialImage!.outputRef!.id;
+  expect(
+    f.runtime.readOutput({ ...input, assetId, offset: 0 }).nextOffset
+  ).toBe(image.length);
+  clock += 60_002;
+  const next = f.input();
+  f.runtime.submit(next);
+  expect(await f.finish(next)).toMatchObject({ task: { status: "succeeded" } });
+  expect(() => f.runtime.readOutput({ ...input, assetId, offset: 0 })).toThrow(
+    /已过期/
+  );
+});
+
+it("awaits chunked preview callbacks before task release and keeps the public callback contract", async () => {
+  const first = "YQ==".repeat(300_000),
+    latest = "Yg==".repeat(300_000);
+  const f = fixture([
+    async (options) => {
+      options.onStream!("kept");
+      options.onPartialImage!(first, 0);
+      options.onPartialImage!(latest, 1);
+      return { content: "done" };
+    },
+  ]);
+  const onPartialImage = vi.fn((base64: string, index: number) => {
+    expect(base64).toBe(latest);
+    expect(index).toBe(1);
+    expect(f.calls.some((call) => call.method === "channels.release")).toBe(
+      false
+    );
+  });
+  expect(
+    await f.client().sendRequest({ ...f.options, onPartialImage })
+  ).toMatchObject({ content: "done" });
+  expect(onPartialImage).toHaveBeenCalledOnce();
+  const reads = f.calls.filter((call) => call.method === "channels.readOutput");
+  expect(reads.length).toBeGreaterThan(1);
+  expect(
+    reads.every((call) => JSON.stringify(call.result).length < 270_000)
+  ).toBe(true);
+  expect(f.send).toHaveBeenCalledOnce();
+  await vi.waitFor(() =>
+    expect(f.calls.some((call) => call.method === "channels.release")).toBe(
+      true
+    )
+  );
+});
+
+it("continues the accepted generation after a preview transfer failure", async () => {
+  const f = fixture([
+    async (options) => {
+      options.onPartialImage!("YQ==".repeat(20_000), 0);
+      return { content: "done" };
+    },
+  ]);
+  const warn = vi.fn(),
+    onPartialImage = vi.fn();
+  const client = createBackgroundChannelClient({
+    getScope: () => ({ headers: f.headers }),
+    warn,
+    call: async <T>(method: string, payload: unknown): Promise<T> => {
+      if (method === "channels.readOutput")
+        throw Error("preview connection lost");
+      return f.call<T>(method, payload);
+    },
+  });
+  expect(
+    await client.sendRequest({ ...f.options, onPartialImage })
+  ).toMatchObject({ content: "done" });
+  expect(onPartialImage).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledOnce();
+  expect(f.send).toHaveBeenCalledOnce();
+});
+
+it("bounds shared preview capacity and renews a replaced preview lease during chunk delivery", async () => {
+  const { ChannelPreviewAssets } =
+    await import("../src/background-runtime/channel-preview-assets");
+  let clock = 1;
+  const image = "YQ==".repeat(100_000),
+    assets = new ChannelPreviewAssets(
+      image.length * 2,
+      image.length * 2,
+      () => clock
+    );
+  const first = assets.project("a", image, 0)!;
+  assets.lease("a", first);
+  assets.project("a", image, 1);
+  expect(assets.project("b", image, 0)).toBeUndefined();
+  clock += 29_000;
+  const start = assets.read("a", first.outputRef!.id, 0)!;
+  expect(start.nextOffset).toBeLessThan(image.length);
+  expect(assets.read("b", first.outputRef!.id, 0)).toBeUndefined();
+  clock += 2_000;
+  expect(
+    assets.read("a", first.outputRef!.id, start.nextOffset)?.totalBytes
+  ).toBe(image.length);
+  expect(assets.project("b", image, 0)).toBeUndefined();
+  clock += 30_001;
+  const second = assets.project("b", image, 0)!;
+  expect(second.outputRef).toBeDefined();
+  expect(assets.read("a", first.outputRef!.id, 0)).toBeUndefined();
+  assets.release("a");
+  expect(assets.project("c", image, 0)?.outputRef).toBeDefined();
+  assets.clear();
+  expect(assets.read("b", second.outputRef!.id, 0)).toBeUndefined();
+  expect(assets.project("d", image.repeat(2), 0)?.outputRef).toBeDefined();
+});
+
+it("cancels during preview delivery without publishing a partial transfer or resending generation", async () => {
+  const controller = new AbortController();
+  const f = fixture([
+    async (options) => {
+      options.onPartialImage!("YQ==".repeat(100_000), 0);
+      return new Promise((_resolve, reject) =>
+        options.signal!.addEventListener(
+          "abort",
+          () => reject(options.signal!.reason),
+          { once: true }
+        )
+      );
+    },
+  ]);
+  const onPartialImage = vi.fn(),
+    warn = vi.fn();
+  const client = createBackgroundChannelClient({
+    getScope: () => ({ headers: f.headers }),
+    warn,
+    delay: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    },
+    call: async <T>(method: string, payload: unknown): Promise<T> => {
+      const result = await f.call<T>(method, payload);
+      if (method === "channels.readOutput") controller.abort();
+      return result;
+    },
+  });
+  await expect(
+    client.sendRequest({
+      ...f.options,
+      signal: controller.signal,
+      onPartialImage,
+    })
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(onPartialImage).not.toHaveBeenCalled();
+  expect(warn).not.toHaveBeenCalled();
+  expect(f.send).toHaveBeenCalledOnce();
+  expect(
+    f.calls.filter((call) => call.method === "channels.readOutput")
+  ).toHaveLength(1);
+  await vi.waitFor(() =>
+    expect(f.calls.some((call) => call.method === "channels.release")).toBe(
+      true
+    )
+  );
+});
+
+it("keeps the previous preview when the control snapshot cannot admit its replacement", async () => {
+  let stream!: LlmRequestOptions;
+  let complete!: (response: LlmResponse) => void;
+  const f = fixture(
+    [
+      async (options) => {
+        stream = options;
+        return new Promise((resolve) => {
+          complete = resolve;
+        });
+      },
+    ],
+    { snapshotBytes: 140, eventBytes: 256 }
+  );
+  const input = f.input();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(stream).toBeDefined());
+  stream.onPartialImage!("YQ==", 0);
+  const before = f.runtime.read(input);
+  stream.onPartialImage!("YQ==".repeat(100_000), 1);
+  expect(f.runtime.read(input)).toMatchObject({
+    cursor: before.cursor,
+    task: { status: "running" },
+  });
+  complete({ content: "done" });
+  expect(await f.finish(input)).toMatchObject({
+    task: { status: "succeeded" },
+  });
 });

@@ -190,11 +190,13 @@ preload 使用 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: fa
 
 `electron/background-host-protocol.ts` 定义独立于页面 RPC 的内部消息。`BackgroundHostClient` 经 utility process 的父通道调用 `host.initialize`、`llm.configuration.load`、`llm.keys.execute`、`context.files.policy`、`context.assets.root` 和 `llm.proxy.resolve`。生产共享 `ChannelModelServices` 直接访问 Worker 内的配置与 Key 所有者；Main 的兼容配置和 Key 入口转发同一 Worker，`createBackgroundHostServices` 保留兼容转发能力；执行端 Key 端口可直接交给共享模型中间件。渠道快照按调用加载，初始化只返回应用数据根与运行目录。设置页的 Chat / Embedding / Rerank / Decision 探测通过 `configuration.prepareProbe/releaseProbe` 交接有期限的敏感草稿；普通 `channels.submit` 只携带 `probeId`。模型列表与列表探测同样通过草稿引用进入 `models` 任务，返回 Provider 模型投影及原始列表，前端继续物化导入元数据。草稿复用正式任务调度与模型执行器，保持原保存配置及常规 Key 状态，支持禁用渠道、显式 Key 和端点覆盖。生产模型服务还通过 `NodeModelPreferences` 读取该数据根内的代理与 VCP 偏好，并在 scope 内固定投影；新 scope 使用最新已保存值。Renderer 提交的 scope 只含请求头呈现身份，代理/VCP 策略字段在任务入口拒绝。文件损坏时返回可行动的 `MODEL_PREFERENCES_INVALID`，重新保存配置后可重试。
 
-运行时版本为 `0.22.0-node`，共享 RPC 协议为版本 2。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
+运行时版本为 `0.23.0-node`，共享 RPC 协议为版本 2。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
 
 同步媒体调用保留图片编辑/遮罩、虚拟 image/audio 主备和实际音频格式。大输入由 `channels.prepareInput/writeInput/releaseInput` 交接，单份最多 64 MiB、待传输合计 256 MiB；超过 512 KiB 的 options 以 192 KiB 分块上传，submit 仅带任务引用与模型绑定。Windows 隔离实例已验证大 Blob/文件引用、五类图片协议、语音二进制、草稿探测、取消/超时，以及刷新后用原引用取回后台完成的图片。媒体任务队列与资产持久化沿用现有消费者。
 
-视频任务通过共享执行器持有创建、轮询与结果下载，支持 OpenAI、OpenRouter、Ark、Agnes、Gemini。上游接受任务后固定原渠道，创建前的明确可重试失败可转备；进度与上游 ID 经任务事件交付。Windows 双桌面隔离实例已验证视频二进制、接受后失败停止、取消/期限及真实刷新后按原引用读取进度和结果。大预览帧继续迁移。
+视频任务通过共享执行器持有创建、轮询与结果下载，支持 OpenAI、OpenRouter、Ark、Agnes、Gemini。上游接受任务后固定原渠道，创建前的明确可重试失败可转备；进度与上游 ID 经任务事件交付。Windows 双桌面隔离实例已验证视频二进制、接受后失败停止、取消/期限及真实刷新后按原引用读取进度和结果。大预览帧通过独立任务资源分块交接；连续帧合并、缺口快照和读取期限保持刷新及在途读取可用。
+
+预览单任务预算 16 MiB、Worker 合计 64 MiB，与终态媒体预算独立。任务 read 为已交付的预览引用保留 30 秒读取期限，分块读取续期；替换后到期的旧帧及时回收，最新帧随任务保留。容量紧张时沿用上一帧，预览读取异常单独告警。Windows 双桌面已验证大预览的字节一致性、读取中替换、取消/期限及真实刷新后按原引用恢复预览和最终图片。
 
 音乐任务保留 Suno 的全部音频/视频/封面，以及 MiniMax 歌词、器乐、翻唱和音频格式/时长。Suno 回执或 MiniMax 歌词成功后固定成员；显式翻唱预处理使用相同任务入口和大输入分块。Windows 双桌面隔离实例已验证实际工具预处理、特征回填和后续翻唱，刷新后可用原引用分别取回 Suno 多资产及 MiniMax 原字节音频。
 
@@ -222,7 +224,7 @@ preload 使用 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: fa
 
 每个模型 scope 持有自己的 Node HTTP/SSE 传输。系统代理解析通过内部 `llm.proxy.resolve` 调用 Main 的 Chromium 服务；该能力校验 HTTP(S) 地址及凭据字段，页面 RPC 继续使用诊断方法白名单。释放 scope 或关闭 Worker 会取消准备和在途请求，等待对应操作退出。共享中间件发出的上游中断请求由 scope 记录并收尾。
 
-Windows 独立 utility process 已完成 9 条本地 HTTP 协议路径，另覆盖 Main 配置/共享密钥轮询、模板请求头、代理服务、按需读取与在途 SSE 的正常退出。正式生产 Worker 已验证启动、跨窗口共享、刷新、心跳及崩溃重连。真实会话与工具/审批、持久事件及大预览帧的 Worker 交接继续实施；独立 Embedding 的消费门面已交给渠道任务。物理渠道支持未录入模型的 scope 内探测，沿用后台凭据选择与执行归因；传输观察器和 Inspector 通过独立诊断读取接回。
+Windows 独立 utility process 已完成 9 条本地 HTTP 协议路径，另覆盖 Main 配置/共享密钥轮询、模板请求头、代理服务、按需读取与在途 SSE 的正常退出。正式生产 Worker 已验证启动、跨窗口共享、刷新、心跳及崩溃重连。真实会话与工具/审批、持久事件的 Worker 交接继续实施；独立 Embedding 的消费门面已交给渠道任务。物理渠道支持未录入模型的 scope 内探测，沿用后台凭据选择与执行归因；传输观察器和 Inspector 通过独立诊断读取接回。
 
 ## Worker 上下文资源与当前文件策略
 

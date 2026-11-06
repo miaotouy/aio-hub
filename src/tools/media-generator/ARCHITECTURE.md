@@ -1,6 +1,6 @@
 # Media Generator: 架构与开发者指南 (v1)
 
-> 最后更新：2026-08-01
+> 最后更新：2026-11-07
 
 本文档旨在深入解析 `media-generator` 工具的内部架构、设计理念和数据流，为后续的开发和维护提供清晰的指引。
 
@@ -81,7 +81,7 @@ Root (system)
 
 ### 2.1. 生成提交流程
 
-桌面同步图片、语音生成及视频/音乐任务通过 `useLlmRequest → background-channel-client → ChannelTaskRuntime` 执行，由应用级 Worker 持有渠道快照、凭据选择、请求、回退与取消。Blob 参考图/遮罩按需分块交接，文件引用由宿主读取；终态媒体通过任务资源引用分块取回，并恢复原 Base64 / ArrayBuffer 契约。刷新提交窗口后，已接受的模型请求继续执行。
+桌面同步图片、语音生成及视频/音乐任务通过 `useLlmRequest → background-channel-client → ChannelTaskRuntime` 执行，由应用级 Worker 持有渠道快照、凭据选择、请求、回退与取消。Blob 参考图/遮罩按需分块交接，文件引用由宿主读取；较大预览通过独立任务资源分块恢复后交给原预览回调；连续帧合并为最新预览，缓存紧张时沿用上一帧。终态媒体通过任务资源引用分块取回，并恢复原 Base64 / ArrayBuffer 契约。刷新提交窗口后，已接受的模型请求继续执行。
 
 本工具的会话树、全局任务池、排队、结果资产导入与持久化仍由现有 `useMediaTaskManager` 等消费者管理。后台渠道任务和媒体工具任务池具有各自生命周期。
 

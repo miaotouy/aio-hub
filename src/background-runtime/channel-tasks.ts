@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChannelPreviewAssets } from "./channel-preview-assets";
 import { ChannelInputAssets } from "./channel-input-assets";
 import { ChannelOutputAssets } from "./channel-output-assets";
 import { CHANNEL_OUTPUT_MAX_BYTES } from "./channel-output-protocol";
@@ -53,6 +54,8 @@ type Limits = {
   inputTotalBytes: number;
   outputBytes: number;
   outputTotalBytes: number;
+  previewBytes: number;
+  previewTotalBytes: number;
 };
 const defaults: Limits = {
   maxTasks: 32,
@@ -69,6 +72,8 @@ const defaults: Limits = {
   inputTotalBytes: 256 * 1024 * 1024,
   outputBytes: CHANNEL_OUTPUT_MAX_BYTES,
   outputTotalBytes: 256 * 1024 * 1024,
+  previewBytes: 16 * 1024 * 1024,
+  previewTotalBytes: 64 * 1024 * 1024,
 };
 export class ChannelTaskError extends Error {
   readonly retryable = false;
@@ -280,6 +285,7 @@ type Task = {
   fingerprint: string;
   abort: AbortController;
   sequence: number;
+  resetBefore: number;
   events: Array<{ event: ChannelTaskEvent; bytes: number }>;
   eventBytes: number;
   snapshot: ChannelTaskSnapshot;
@@ -301,6 +307,7 @@ export class ChannelTaskRuntime {
   private closing = false;
   private limits: Limits;
   private outputs: ChannelOutputAssets;
+  private previews: ChannelPreviewAssets;
   private inputs: ChannelInputAssets;
   constructor(
     private ports: Ports,
@@ -308,6 +315,11 @@ export class ChannelTaskRuntime {
     private now = Date.now
   ) {
     this.limits = { ...defaults, ...limits };
+    this.previews = new ChannelPreviewAssets(
+      this.limits.previewBytes,
+      this.limits.previewTotalBytes,
+      now
+    );
     this.inputs = new ChannelInputAssets(
       this.limits.inputBytes,
       this.limits.inputTotalBytes,
@@ -346,6 +358,7 @@ export class ChannelTaskRuntime {
         task.expiresAt <= this.now()
       ) {
         this.outputs.release(id);
+        this.previews.release(id);
         this.tasks.delete(id);
       }
   }
@@ -436,6 +449,7 @@ export class ChannelTaskRuntime {
       fingerprint,
       abort: new AbortController(),
       sequence: 0,
+      resetBefore: 0,
       events: [],
       eventBytes: 0,
       snapshot: { content: "", reasoningContent: "" },
@@ -457,7 +471,7 @@ export class ChannelTaskRuntime {
     return structuredClone(metadata);
   }
   private event(task: Task, payload: ChannelTaskEventPayload) {
-    if (!active(task) || task.abort.signal.aborted) return;
+    if (!active(task) || task.abort.signal.aborted) return false;
     const snapshot = { ...task.snapshot };
     let snapshotBytes = task.snapshotBytes;
     if (payload.type === "content") {
@@ -506,13 +520,14 @@ export class ChannelTaskRuntime {
       snapshotBytes > this.limits.snapshotBytes ||
       bytes(payload) > this.limits.eventBytes
     ) {
+      if (payload.type === "partial-image") return false;
       task.abort.abort(
         new ChannelTaskError(
           "TASK_OUTPUT_TOO_LARGE",
           "响应内容超过后台缓冲上限，请缩小生成范围"
         )
       );
-      return;
+      return false;
     }
     task.snapshot = snapshot;
     task.snapshotBytes = snapshotBytes;
@@ -522,6 +537,14 @@ export class ChannelTaskRuntime {
       at: this.now(),
     });
     const eventSize = bytes(event);
+    if (payload.type === "partial-image") {
+      task.events = task.events.filter((item) => {
+        if (item.event.type !== "partial-image") return true;
+        task.resetBefore = Math.max(task.resetBefore, item.event.sequence);
+        task.eventBytes -= item.bytes;
+        return false;
+      });
+    }
     task.events.push({ event, bytes: eventSize });
     task.eventBytes += eventSize;
     while (
@@ -529,6 +552,7 @@ export class ChannelTaskRuntime {
       task.eventBytes > this.limits.eventBytes
     )
       task.eventBytes -= task.events.shift()!.bytes;
+    return true;
   }
   private async execute(task: Task, input: ChannelTaskSubmit) {
     const { signal } = task.abort;
@@ -638,11 +662,16 @@ export class ChannelTaskRuntime {
                   this.event(task, { type: "reasoning", value }),
                 onResponseChunk: (value) =>
                   this.event(task, { type: "response-chunk", value }),
-                onPartialImage: (base64, index) =>
-                  this.event(task, {
-                    type: "partial-image",
-                    value: { base64, index },
-                  }),
+                onPartialImage: (base64, index) => {
+                  if (!active(task) || signal.aborted) return;
+                  this.previews.project(
+                    task.metadata.requestId,
+                    base64,
+                    index,
+                    (value) =>
+                      this.event(task, { type: "partial-image", value })
+                  );
+                },
                 onMediaProgress: (value) =>
                   this.event(task, { type: "media-progress", value }),
               })
@@ -843,12 +872,22 @@ export class ChannelTaskRuntime {
     )
       throw invalid();
     const resetRequired =
-      cursor < (task.events[0]?.event.sequence ?? task.sequence + 1) - 1;
+      cursor <
+      Math.max(
+        task.resetBefore,
+        (task.events[0]?.event.sequence ?? task.sequence + 1) - 1
+      );
     const events = resetRequired
       ? []
       : task.events
           .filter((item) => item.event.sequence > cursor)
           .map((item) => item.event);
+    if (resetRequired)
+      this.previews.lease(task.metadata.requestId, task.snapshot.partialImage);
+    else
+      for (const event of events)
+        if (event.type === "partial-image")
+          this.previews.lease(task.metadata.requestId, event.value);
     return structuredClone({
       task: task.metadata,
       execution: task.execution,
@@ -894,6 +933,14 @@ export class ChannelTaskRuntime {
   readOutput(value: unknown) {
     const task = this.task(value),
       input = record(value);
+    if (task.metadata.status !== "released") {
+      const preview = this.previews.read(
+        task.metadata.requestId,
+        input.assetId,
+        input.offset
+      );
+      if (preview) return preview;
+    }
     if (task.metadata.status !== "succeeded")
       throw new ChannelTaskError(
         "TASK_OUTPUT_NOT_FOUND",
@@ -947,6 +994,7 @@ export class ChannelTaskRuntime {
         "请先取消请求并等待结束后释放记录"
       );
     this.outputs.release(task.metadata.requestId);
+    this.previews.release(task.metadata.requestId);
     task.metadata.status = "released";
     task.events = [];
     task.eventBytes = 0;
@@ -973,6 +1021,7 @@ export class ChannelTaskRuntime {
     return (this.stopping = Promise.allSettled([...this.pending]).then(() => {
       this.inputs.clear();
       this.outputs.clear();
+      this.previews.clear();
     }));
   }
 }

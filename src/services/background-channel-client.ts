@@ -4,7 +4,10 @@ import {
   sendChannelInput,
   serializeMediaReferences,
 } from "./channel-input-sender";
-import { receiveChannelOutputs } from "./channel-output-receiver";
+import {
+  receiveChannelOutputs,
+  receiveChannelPartialImage,
+} from "./channel-output-receiver";
 import { serializeTranscriptionInput } from "../llm-apis/transcription-input";
 import type {
   ChannelTaskInfo,
@@ -170,7 +173,26 @@ export function createBackgroundChannelClient(
             : Error("后台请求结果待确认，请查询请求记录"),
           { taskRef: ref }
         );
-      const event = (item: ChannelTaskEvent) => {
+      const preview = async (
+        image: NonNullable<ChannelTaskSnapshot["partialImage"]>
+      ) => {
+        if (!onPartialImage || signal?.aborted) return;
+        let base64: string;
+        try {
+          base64 = await receiveChannelPartialImage(
+            image,
+            (assetId, offset) =>
+              ports.call("channels.readOutput", { ...ref, assetId, offset }),
+            signal
+          );
+        } catch (error) {
+          // A stale/failed optional preview never interrupts the accepted generation task.
+          if (!signal?.aborted) warn(error);
+          return;
+        }
+        if (!signal?.aborted) onPartialImage(base64, image.index);
+      };
+      const event = async (item: ChannelTaskEvent) => {
         switch (item.type) {
           case "content":
             content += item.value;
@@ -185,14 +207,14 @@ export function createBackgroundChannelClient(
             onResponseChunk?.(item.value);
             break;
           case "partial-image":
-            onPartialImage?.(item.value.base64, item.value.index);
+            await preview(item.value);
             break;
           case "media-progress":
             onMediaProgress?.(item.value);
             break;
         }
       };
-      const reset = (snapshot: ChannelTaskSnapshot) => {
+      const reset = async (snapshot: ChannelTaskSnapshot) => {
         if (
           !snapshot.content.startsWith(content) ||
           !snapshot.reasoningContent.startsWith(reasoning)
@@ -243,11 +265,7 @@ export function createBackgroundChannelClient(
           reasoning += thought;
           onReasoningStream?.(thought);
         }
-        if (snapshot.partialImage)
-          onPartialImage?.(
-            snapshot.partialImage.base64,
-            snapshot.partialImage.index
-          );
+        if (snapshot.partialImage) await preview(snapshot.partialImage);
         if (snapshot.mediaProgress) onMediaProgress?.(snapshot.mediaProgress);
       };
       let inputId: string | undefined;
@@ -313,11 +331,11 @@ export function createBackgroundChannelClient(
           }
           if (state.resetRequired) {
             if (!state.snapshot) throw Error("后台流式快照缺失");
-            reset(state.snapshot);
+            await reset(state.snapshot);
           } else
             for (const item of state.events)
               if (item.sequence > cursor) {
-                event(item);
+                await event(item);
                 cursor = item.sequence;
               }
           cursor = state.cursor;

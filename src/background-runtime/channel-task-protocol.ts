@@ -68,11 +68,18 @@ export type ChannelTaskMetadata = ChannelTaskRef & {
   finishedAt?: number;
   configurationRevision?: string;
 };
+export type ChannelTaskPartialImage = { index: number } & (
+  | { base64: string; outputRef?: never }
+  | {
+      outputRef: import("./channel-output-protocol").ChannelOutputRef;
+      base64?: never;
+    }
+);
 export type ChannelTaskEventPayload =
   | { type: "content"; value: string }
   | { type: "reasoning"; value: string }
   | { type: "response-chunk"; value: LlmResponseChunk }
-  | { type: "partial-image"; value: { base64: string; index: number } }
+  | { type: "partial-image"; value: ChannelTaskPartialImage }
   | { type: "media-progress"; value: MediaProgressUpdate };
 export type ChannelTaskEvent = ChannelTaskEventPayload & {
   sequence: number;
@@ -82,7 +89,7 @@ export type ChannelTaskSnapshot = {
   content: string;
   reasoningContent: string;
   responseFrames?: import("./channel-response-frames").ChannelResponseFrame[];
-  partialImage?: { base64: string; index: number };
+  partialImage?: ChannelTaskPartialImage;
   mediaProgress?: MediaProgressUpdate;
 };
 export type ChannelTaskFailure = BackgroundJsRuntimeError & {

@@ -17,6 +17,61 @@ export async function receiveChannelOutputs<
   signal?: AbortSignal
 ): Promise<T> {
   if (!("content" in response)) return response;
+  const load = createChannelOutputLoader(read, signal);
+  if (response.outputEnvelopeRef) {
+    const json = await load(response.outputEnvelopeRef);
+    if (typeof json !== "string") throw Error("后台媒体结果格式无效");
+    const expanded = JSON.parse(json) as LlmResponse;
+    if (
+      !expanded ||
+      typeof expanded.content !== "string" ||
+      expanded.outputEnvelopeRef
+    )
+      throw Error("后台媒体结果格式无效");
+    return receiveChannelOutputs(expanded, read, signal) as Promise<T>;
+  }
+  const items = async <
+    TItem extends {
+      outputRef?: ChannelOutputRef;
+      b64_json?: string | ArrayBuffer;
+    },
+  >(
+    values: TItem[] | undefined
+  ) => {
+    if (!values) return undefined;
+    const result: TItem[] = [];
+    // Sequential delivery keeps temporary transport allocations bounded for multi-image batches.
+    for (const item of values) {
+      if (!item.outputRef) result.push(item);
+      else {
+        const { outputRef, ...metadata } = item;
+        result.push({ ...metadata, b64_json: await load(outputRef) } as TItem);
+      }
+    }
+    return result;
+  };
+  const result: LlmResponse = { ...response };
+  if (response.images) result.images = await items(response.images);
+  if (response.videos) result.videos = await items(response.videos);
+  if (response.audios) result.audios = await items(response.audios);
+  if (response.audioDataRef) {
+    result.audioData = await load(response.audioDataRef);
+    delete result.audioDataRef;
+  }
+  if (response.chatAudioDataRef && response.audio) {
+    result.audio = {
+      ...response.audio,
+      data: await load(response.chatAudioDataRef),
+    };
+    delete result.chatAudioDataRef;
+  }
+  return result as T;
+}
+
+function createChannelOutputLoader(
+  read: (assetId: string, offset: number) => Promise<ChannelOutputChunk>,
+  signal?: AbortSignal
+) {
   const pending = new Map<string, Promise<string | ArrayBuffer>>();
   const load = (ref: ChannelOutputRef): Promise<string | ArrayBuffer> => {
     if (
@@ -68,52 +123,20 @@ export async function receiveChannelOutputs<
     pending.set(key, operation);
     return operation;
   };
-  if (response.outputEnvelopeRef) {
-    const json = await load(response.outputEnvelopeRef);
-    if (typeof json !== "string") throw Error("后台媒体结果格式无效");
-    const expanded = JSON.parse(json) as LlmResponse;
-    if (
-      !expanded ||
-      typeof expanded.content !== "string" ||
-      expanded.outputEnvelopeRef
-    )
-      throw Error("后台媒体结果格式无效");
-    return receiveChannelOutputs(expanded, read, signal) as Promise<T>;
-  }
-  const items = async <
-    TItem extends {
-      outputRef?: ChannelOutputRef;
-      b64_json?: string | ArrayBuffer;
-    },
-  >(
-    values: TItem[] | undefined
-  ) => {
-    if (!values) return undefined;
-    const result: TItem[] = [];
-    // Sequential delivery keeps temporary transport allocations bounded for multi-image batches.
-    for (const item of values) {
-      if (!item.outputRef) result.push(item);
-      else {
-        const { outputRef, ...metadata } = item;
-        result.push({ ...metadata, b64_json: await load(outputRef) } as TItem);
-      }
-    }
-    return result;
-  };
-  const result: LlmResponse = { ...response };
-  if (response.images) result.images = await items(response.images);
-  if (response.videos) result.videos = await items(response.videos);
-  if (response.audios) result.audios = await items(response.audios);
-  if (response.audioDataRef) {
-    result.audioData = await load(response.audioDataRef);
-    delete result.audioDataRef;
-  }
-  if (response.chatAudioDataRef && response.audio) {
-    result.audio = {
-      ...response.audio,
-      data: await load(response.chatAudioDataRef),
-    };
-    delete result.chatAudioDataRef;
-  }
-  return result as T;
+  return load;
+}
+
+export async function receiveChannelPartialImage(
+  image: import("../background-runtime/channel-task-protocol").ChannelTaskPartialImage,
+  read: (assetId: string, offset: number) => Promise<ChannelOutputChunk>,
+  signal?: AbortSignal
+): Promise<string> {
+  signal?.throwIfAborted();
+  if (typeof image.base64 === "string") return image.base64;
+  if (image.outputRef.encoding !== "base64")
+    throw Error("后台预览图片格式无效");
+  return (await createChannelOutputLoader(
+    read,
+    signal
+  )(image.outputRef)) as string;
 }

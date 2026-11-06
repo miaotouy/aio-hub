@@ -80,6 +80,7 @@ import { ImageCapture } from "./image-capture";
 import { WindowAutomation } from "./window-automation";
 import { CodeFormatter } from "./code-formatter";
 import { BackgroundRuntime } from "./background-runtime";
+import { spawnBackgroundBun } from "./background-bun-process";
 import { AssetManager } from "./asset-manager";
 import { DocumentConverter } from "./document-converter";
 import { SkillManager } from "./skill-manager";
@@ -269,7 +270,7 @@ const imageCapture = new ImageCapture(app.getAppPath());
 const backgroundRuntime = new BackgroundRuntime({
   services: createBackgroundHostServices({
     environment: {
-      root: app.getPath("userData"), runtimeRoot: hostRoot,
+      root: app.getPath("userData"), runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked") : hostRoot,
     },
     files: new ContextFilePolicyReader(app.getPath("userData"), async () =>
       ["desktop", "documents", "downloads"].flatMap(name => {
@@ -287,10 +288,7 @@ const backgroundRuntime = new BackgroundRuntime({
     keys: llmKeyState,
   }),
   onKeyState: snapshot => publish(LLM_KEY_STATE_EVENT, snapshot),
-  spawnWorker: () => utilityProcess.fork(
-    path.join(hostRoot, "background-runtime-worker.cjs"), [],
-    { stdio: "pipe", execArgv: [], serviceName: "AIO Hub Background Runtime" }
-  ),
+  spawnWorker: () => spawnBackgroundBun(path.join(app.isPackaged ? process.resourcesPath : hostRoot, "background-runtime")),
 });
 const codeFormatter = new CodeFormatter({
   root: app.getPath("userData"),

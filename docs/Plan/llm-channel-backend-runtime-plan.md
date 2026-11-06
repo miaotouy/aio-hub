@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文抽取和 Windows Bun 原生能力验证；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文与 Windows 双桌面 Bun 入口交接；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -17,15 +17,15 @@
 - [x] Windows x64 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证，并完成 release 安装包启动检查。
 - [ ] macOS、Linux 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证。
 - [x] Worker 候选解析接入聊天请求；前端发送的路由快照不含 API Key、自定义请求头或请求设置。
-- [x] 删除 Tauri 隐藏 WebView 入口，Electron 保留现有 Node utility process，移动端路径不变。
+- [x] 删除 Tauri 隐藏 WebView 入口，Electron 已切换共享 Bun 后台，移动端路径不变。
 - [x] 运行时准备直接读取 ZIP 中的目标 Bun 可执行文件，静态开发启动同步准备资源；Windows 便携版携带 `background-runtime/bun.exe` 与 `worker.cjs`。
 - [x] Tauri / Electron 共用请求分派与错误响应，渠道配置错误按单次 RPC 返回。
 - [ ] macOS、Linux 桌面包完成 Bun 资源选择、启动与退出验证。
 - [ ] 验证正式安装包中的 Bun/Worker 资源布局与升级覆盖行为。
 
-Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，当前交付为 `bun + worker.cjs`。Electron Node utility process 是过渡实现，已接入上下文、模型服务及宿主能力通信；这些能力交接到共用 Bun 后台后，再切换运行时入口。
+Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，当前交付为 `bun + worker.cjs`。Electron 复用相同入口与 JS bundle，由主进程管理独立 Bun 子进程，并通过私有宿主通道装配上下文、网络和资产策略能力。
 
-当前 Worker 请求/响应与候选解析 DTO 见 `src/background-runtime/protocol.ts`，Tauri 使用 JSON Lines，Electron 保留 utility process 消息封装。C/S 设计中的客户端命令、事件和远端协议为后续目标接口。
+当前 Worker 请求/响应与候选解析 DTO 见 `src/background-runtime/protocol.ts`，两端均使用 JSON Lines；Electron 进程适配器保持现有应用级生命周期与页面 RPC 门面。C/S 设计中的客户端命令、事件和远端协议为后续目标接口。
 
 ## 迁移阶段
 
@@ -49,7 +49,7 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - [x] 为 Worker 定义最小宿主能力接口，覆盖凭据、持久化和网络传输；按操作授权并返回可分类错误。
 - [x] 保留 Renderer 配置与 Key 管理调用门面，通过平台适配器切换后台实现。
 
-配置业务服务位于 `src/llm-apis/configuration/configurationRuntime.ts`，经受限存储端口兼容原 profiles / secrets 文件、凭据 revision 配对、备份恢复和并发保存冲突。Tauri Bun 与 Electron Node Worker 共用该所有者；桌面 `useLlmProfiles` 门面及 Electron 兼容入口转发 `configuration.load/save`。宿主注入应用数据根，正常退出等待已接受配置事务排空。Key 选择、健康状态与轮询位置由共享 `keyStateRuntime` 持有，`keys.call` 承载增量操作，宿主广播哈希状态投影；模型执行端直接访问同一所有者。状态投影带 Worker 所有者标识与单调 revision，客户端可在后台重启后继续对账。配置与 Key 的桌面旧写入者均已交接。
+配置业务服务位于 `src/llm-apis/configuration/configurationRuntime.ts`，经受限存储端口兼容原 profiles / secrets 文件、凭据 revision 配对、备份恢复和并发保存冲突。Tauri 与 Electron Bun Worker 共用该所有者；桌面 `useLlmProfiles` 门面及 Electron 兼容入口转发 `configuration.load/save`。宿主注入应用数据根，正常退出等待已接受配置事务排空。Key 选择、健康状态与轮询位置由共享 `keyStateRuntime` 持有，`keys.call` 承载增量操作，宿主广播哈希状态投影；模型执行端直接访问同一所有者。状态投影带 Worker 所有者标识与单调 revision，客户端可在后台重启后继续对账。配置与 Key 的桌面旧写入者均已交接。
 
 共享 `ChannelModelServices` 通过配置、Key 和传输端口装配模型中间件，沿用协议适配、虚拟回退与 Embedding 分派。宿主网络能力见 `src/background-runtime/host/capabilities.ts`：Electron 注入共用 Node HTTP 适配器及 OS/PAC 解析，Tauri 在私有 stdin 初始化中注入 Rust 代理 capability，Bun 经该适配器保留系统/自定义代理、TLS 和本地文件处理。能力初始化完成后报告 ready；普通 RPC 无法替换网络 capability，运行时诊断保持脱敏。两端生产 Worker 已装配共享模型服务；面向 Renderer 的完整请求提交、事件与重连接口在 1.3 接线。
 
@@ -70,13 +70,13 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 
 ### 2. 双桌面统一 Bun 后台
 
-共享上下文实现已迁入 `src/background-runtime/context/`，附件文件策略、安全路径和宿主请求/响应客户端位于 `host/`。`BackgroundRuntimeServices` 按宿主能力装配上下文、模型与渠道任务，统一负责退出回收；Electron 原路径保留兼容导出，正式 utility process 已使用共享所有者。上下文业务只依赖资产根和当前文件策略端口。
+共享上下文实现已迁入 `src/background-runtime/context/`，附件文件策略、安全路径和宿主请求/响应客户端位于 `host/`。`BackgroundRuntimeServices` 按宿主能力装配上下文、模型与渠道任务，统一负责退出回收；Electron 原路径保留兼容导出，正式 Electron Bun 进程已使用共享所有者。上下文业务只依赖资产根和当前文件策略端口。
 
-Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。Electron 继续使用 Node utility process；两端 Bun 的宿主通信接线与图片/tokenizer 资源布局交接随后推进。
+Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。两端均已接入共享 Bun `0.25.0-bun-worker`。Electron 开发态准备本地 gzip 资产，分发包将 Bun/Worker 放入 `resources/background-runtime/`，图片扩展与 tokenizer 从 `app.asar.unpacked` 读取；Windows 真实目录分发包已完成启动、模型流式与退出验证。
 
 - [x] 复用 Electron 已有 `BackgroundContextServices`、`BackgroundModelServices` 及共享核心，将业务实现迁入可共享模块；保留现有上下文与模型能力。
-- [ ] 抽离 `process.parentPort`、utility process 消息封装和宿主服务依赖，为 Tauri / Electron 分别提供生命周期与平台能力适配器。
-- [ ] 两端接入同一 Bun 业务运行时和业务协议；完成既有能力交接后再切换 Electron 启动入口，收敛被替代的 Node Worker 路径。
+- [x] 抽离 `process.parentPort`、utility process 消息封装和宿主服务依赖，为 Tauri / Electron 分别提供生命周期与平台能力适配器。
+- [x] 两端接入同一 Bun 业务运行时和业务协议；完成既有能力交接后再切换 Electron 启动入口，收敛被替代的 Node Worker 路径。
 - [ ] 验证 Worker 异常退出后的请求失败表现、中断状态、下一次启动恢复可见记录及应用退出回收；任务执行恢复按专门策略处理。
 - [ ] 补齐 macOS / Linux 的启动、就绪、退出和资源布局验证，核对两端上下文、模型、流式与取消链路；沿用 Bun 加 JS bundle 的交付方式。
 - [ ] 清理已迁入的 Renderer 路由与执行所有权，保留移动端原有适配；同步渠道架构和 Electron/Tauri 开发文档的实际实现范围。
@@ -282,3 +282,11 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 真实 Bun 1.4.4 CJS 子进程通过现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片与真实 tokenizer 资产验证，计费为精确文本 2 + 图片 1020 Token；同时验证字节快照、动态撤权、独立 scope 释放、准备中取消和应用级关闭。
 - 上下文、宿主、模型、生命周期及资产路径相关 12 文件 / 116 项通过；补充的 Bun 网络适配与文件命令检查通过。前端及 Electron 类型检查、Vite 生产构建、平台隔离通过；正式 Tauri Bun bundle 的 ready、ping、候选解析和退出通过。
 - 真实隔离 Electron `0.24.0-node` 通过共享所有者启动、本地 HTTP 流式请求和取消；窗口刷新后沿用同一后台进程，正常退出后后台进程已回收。接着交接两端 Bun 宿主通信与上下文资源布局。
+
+## 阶段 2 双桌面 Bun 入口与 Electron 分发资源交接（2026-11-07，Windows x64）
+
+- Tauri 与 Electron 使用同一 `src/background-runtime/worker.ts`、业务所有者、JSON Lines 和运行时版本 `0.25.0-bun-worker`。Electron Main 通过 `background-bun-process.ts` 管理私有管道，保留初始化授权、宿主方法白名单、版本检查、心跳、异常代次隔离与退出排空；旧 Node Worker 源文件和构建入口已移除。
+- `prepare-background-runtime.ts` 复用官方归档与 SHA-256 校验，从根 `packageManager` 读取版本，为两端生成相同 Worker。Electron 开发态生成文件系统可读的 gzip tokenizer，目录分发包将 Bun/Worker 放入独立 resources，图片扩展与 tokenizer 使用明确的 ASAR 解包路径。
+- 相关后台 6 文件 / 32 项通过，tokenizer 资产 4 项通过；Electron/前端类型检查、Vite 构建、平台隔离、Rust 实际启动编译及 `electron:package:dir` 通过。真实 Bun 子进程覆盖模型流式与取消、崩溃后重新连接与配置保留，以及随包运行时缺失时的结构化启动失败。
+- 真实隔离 Tauri 与 Electron 窗口均报告 Bun 1.4.4，完成本地 HTTP 流式、取消及窗口刷新后进程保持；正常退出后对应后台进程已回收。真实 Electron 目录分发包完成启动、保存配置、模型流式与正常退出；使用随包 Bun、实际解包图片模块和 tokenizer 再次通过四片长图、三种图片编码和精确 1022 Token 计费。
+- 后续交接 Worker 异常退出后的任务可见记录与中断状态，补齐 macOS/Linux 验证并继续清理桌面 Renderer 执行所有权。

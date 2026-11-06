@@ -34,20 +34,20 @@
 | `llm_proxy.rs` 被共享的 `src/llm-apis/common.ts` 调用；`llm_inspector` 有独立的代理服务入口。                                                                                                                  | 渠道与共享请求层迁移时统一评估网络实现，逐项交接消费者和抓包能力；旧代理的去留随该迁移确定。                         |
 | 桌面渠道配置由共享后台 `LlmConfiguration` 持有，`useLlmProfiles.ts` 为客户端门面；Key 选择、轮询与健康状态由共享后台 `LlmKeyState` 持有；`useLlmRequest.ts`、`llmChannelExecution.ts` 将前端状态接到共享核心。 | 渠道管理纳入后台迁移，覆盖权威配置、Key 状态、候选与预算及执行记录；配置 UI 保留为客户端。                           |
 | Tauri 已通过 Rust 启动随包 Bun 子进程，JSON Lines Worker 支持 ready、心跳、运行时查询和 `channels.resolveCandidates`；Windows x64 已有安装包启动验证记录。                                                     | 当前交付为 `bun + worker.cjs`；完整渠道请求执行、聊天任务迁移和其他平台验证继续按迁移清单推进。                      |
-| 共享 `ChannelModelServices` 已装入双桌面 Worker；上下文服务、附件/图片/tokenizer、安全策略和宿主客户端已迁入 `src/background-runtime/`，Electron utility process 使用共享业务所有者。                          | Windows Bun CJS 已验证真实 N-API 图片与 tokenizer；继续交接宿主通信及资源布局，再切换 Electron 启动入口。            |
+| 共享 `ChannelModelServices` 已装入双桌面 Worker；上下文服务、附件/图片/tokenizer、安全策略和宿主客户端已迁入 `src/background-runtime/`，Electron Bun 子进程使用共享业务所有者。                                | 双桌面已接入同一 Bun 入口和 JSON Lines；Windows 已验证真实 N-API 图片、tokenizer 及 Electron 目录分发包。            |
 | 现有共享包包含 `@aiohub/llm-core`、`@aiohub/agent-preset-core` 等；当前尚无 `packages/chat-server`。                                                                                                           | 优先扩展共享核心；本文的 `ChatBackend`、`BunRuntimeManager`、`ServerHostBridge` 与 `ChatTaskRunner` 均为拟新增抽象。 |
 
-当前路由 RPC 为版本 2，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri Bun / Electron Node 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：Tauri 私有管道注入 Rust 代理 capability，Electron 注入共享 Node HTTP 实现与 OS/PAC 解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；Renderer 请求门面与其余消费者继续按阶段 1.3 迁移。
+当前路由 RPC 为版本 2，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri / Electron Bun 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：Tauri 私有管道注入 Rust 代理 capability，Electron 注入共享 Node HTTP 实现与 OS/PAC 解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；Renderer 请求门面与其余消费者继续按阶段 1.3 迁移。
 
 #### 共享上下文所有者（阶段 2）
 
-`BackgroundRuntimeServices` 通过可选 `BackgroundContextHostCapabilities` 装配共享 `context/services.ts`，统一持有与关闭上下文 scope；宿主提供资源根、当前资产根与文件策略。`host/client.ts` 和 `host/protocol.ts` 保持内部请求/响应、取消等待及超时契约，Electron 的 `process.parentPort` 只留在进程适配入口。原 `electron/` 实现路径保留兼容导出。
+`BackgroundRuntimeServices` 通过可选 `BackgroundContextHostCapabilities` 装配共享 `context/services.ts`，统一持有与关闭上下文 scope；宿主提供资源根、当前资产根与文件策略。`host/client.ts` 和 `host/protocol.ts` 保持内部请求/响应、取消等待及超时契约，两端共享 `worker.ts` 的 JSON Lines 入口；Electron 的 `background-bun-process.ts` 适配子进程消息，原 Node Worker 入口已移除。原 `electron/` 实现路径保留兼容导出。
 
-Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 和 gzip tokenizer 资产，验证图片编码/切片、精确 Token 计费、文件撤权复检、scope 快照、取消与所有者退出。当前 Tauri 仍仅装配渠道模型能力；其上下文资源与宿主策略端口待交接，Electron 的正式 Bun 启动入口随该能力接线推进。
+Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 和 gzip tokenizer 资产，验证图片编码/切片、精确 Token 计费、文件撤权复检、scope 快照、取消与所有者退出。Electron 正式 Bun 入口通过内部 `host.initialize` 取得独立数据根和上下文资源根，内部请求仍受 Main 方法白名单、代次及限额约束。Tauri 当前装配渠道模型能力，上下文所有者随聊天任务接线交接。
 
 #### 当前渠道任务入口（阶段 1.3）
 
-`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat、Rerank、专用 STT、同步图片/语音生成、视频/音乐任务与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 沿用现有适配。
+`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri 与 Electron Bun Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat、Rerank、专用 STT、同步图片/语音生成、视频/音乐任务与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 沿用现有适配。
 
 | 方法                       | 行为                                                                                                   |
 | -------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -136,7 +136,7 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 
 ### 2.3 Bun 运行时基线与待验证能力
 
-运行时采用 Bun 1.4.4。当前 Tauri Worker 已验证候选解析；Electron Node 后台的既有服务按能力交接到 Bun。以下能力随对应迁移阶段验证：
+运行时采用 Bun 1.4.4。当前双桌面已使用相同 Bun Worker 入口，Windows 渠道执行、Electron 上下文资源及目录分发包已通过实际验证。以下能力随对应迁移阶段验证：
 
 | 关注点          | 实施条件                                                                                                                 |
 | :-------------- | :----------------------------------------------------------------------------------------------------------------------- |
@@ -198,7 +198,7 @@ flowchart TB
 
 客户端业务网关、后台领域调用与平台特权接口分别定义权限和调用范围。Bun 内部领域调用沿用普通接口；跨进程平台能力通过受控桥接访问。
 
-当前 `src/background-runtime/protocol.ts` 定义的是 Worker 请求/响应和候选解析 DTO，Tauri 使用 JSON Lines，Electron 仍有 utility process 消息封装。本文后续的 `ChatBackend`、命令、事件与远端连接协议为目标接口，随业务迁移逐步实现。
+当前 `src/background-runtime/protocol.ts` 定义的是 Worker 请求/响应和候选解析 DTO，两端使用相同 JSON Lines；Electron 适配器保留宿主现有生命周期事件门面。本文后续的 `ChatBackend`、命令、事件与远端连接协议为目标接口，随业务迁移逐步实现。
 
 ---
 
@@ -350,7 +350,7 @@ export interface ChatBackend {
 
 ## 7. 宿主、进程协作与分发
 
-目标为双桌面托管同一 Bun 后台。当前 Tauri 已管理 Bun Worker，Electron Node utility process 继续承载既有服务；以下生命周期与服务就绪约定随统一后台迁移落实，当前实现范围见第 1.1 节。
+目标为双桌面托管同一 Bun 后台。Tauri 与 Electron 已管理同一 Bun Worker 入口和业务协议，当前运行时为 `0.25.0-bun-worker`。Electron 分发包的 Bun/Worker 位于 `resources/background-runtime/`；原生图片模块与 tokenizer 资产从明确的 ASAR 解包目录访问。以下服务网关与跨平台进程保护约定继续按阶段落实，当前实现范围见第 1.1 节。
 
 ### 7.1 Bun 独立后台的生命周期
 
@@ -365,7 +365,7 @@ export interface ChatBackend {
 
 ### 7.2 领域调用与平台能力接口
 
-Bun 内部业务服务通过普通接口调用，平台特权能力通过宿主桥接。Bun 无法直接调用 WebView 的 `invoke`，现有 Electron Worker 的 `process.parentPort` 也需改为宿主通信适配器；跨进程接口明确方法范围、数据大小、超时、取消和并发上限。
+Bun 内部业务服务通过普通接口调用，平台特权能力通过宿主桥接。Bun 无法直接调用 WebView 的 `invoke`，Electron 已通过私有 JSON Lines 适配器与 Main 通信；跨进程接口明确方法范围、数据大小、超时、取消和并发上限。
 
 - **渠道执行**：Bun 渠道服务统一任务标识、预算和流式结果，供聊天与其他消费者按完整逻辑调用接入。原生 transport 持有连接时，通过适配器关联取消与终态；凭据按最小访问范围交付，重试由渠道服务管理。
 

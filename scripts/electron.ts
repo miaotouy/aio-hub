@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { prepareBackgroundRuntime } from "./prepare-background-runtime";
+import { writeBundledTokenizerAssets } from "./vite/tokenizerAssetPlugin";
 import { mkdir, copyFile, cp, rm } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -85,6 +87,15 @@ if (isLocal && mode === "package") {
 }
 async function buildHost() {
   await mkdir(output, { recursive: true });
+  await prepareBackgroundRuntime({
+    output: path.join(output, "background-runtime"),
+  });
+  await rm(path.join(output, "background-runtime-worker.cjs"), { force: true });
+  await rm(path.join(output, "background-runtime-worker.cjs.map"), {
+    force: true,
+  });
+  if (mode === "dev")
+    await writeBundledTokenizerAssets(path.join(output, "renderer"));
   await run([
     "cargo",
     "build",
@@ -110,7 +121,13 @@ async function buildHost() {
     throw new Error("内置技能输出目录无效");
   await rm(skillsOutput, { recursive: true, force: true });
   await cp(path.join(root, "public/skills"), skillsOutput, { recursive: true });
-  for (const name of ["main", "preload", "native-worker", "window-automation-worker", "code-formatter-worker", "background-runtime-worker"]) {
+  for (const name of [
+    "main",
+    "preload",
+    "native-worker",
+    "window-automation-worker",
+    "code-formatter-worker",
+  ]) {
     const result = await Bun.build({
       entrypoints: [path.join(root, "electron", name + ".ts")],
       outdir: output,

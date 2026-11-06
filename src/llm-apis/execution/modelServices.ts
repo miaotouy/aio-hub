@@ -7,6 +7,7 @@ import {
   createModelRequestExecutor,
   type ModelRequestPorts,
 } from "./modelRequestExecutor";
+import { executeModelList } from "./modelListExecutor";
 import { createChatAdapters } from "./chatAdapters";
 import {
   createEmbeddingRequestExecutor,
@@ -269,6 +270,32 @@ export class ChannelModelServices {
               : signal;
             return track(
               executor.sendRequest({ ...request, signal: combined })
+            );
+          },
+          sendModelList: (
+            profileId: string,
+            request: import("./modelListExecutor").ModelListExecutionOptions
+          ) => {
+            if (disposed)
+              return Promise.reject(
+                new DOMException("后台任务已释放", "AbortError")
+              );
+            const profile = profiles.find((item) => item.id === profileId);
+            if (!profile)
+              return Promise.reject(Error(`模型渠道不存在: ${profileId}`));
+            const combined = request.signal
+              ? AbortSignal.any([signal, request.signal])
+              : signal;
+            return track(
+              executeModelList(
+                profile,
+                { ...request, signal: combined },
+                {
+                  transport: native,
+                  resolveCustomHeaders: (headers) =>
+                    resolveHeaderTemplates(headers, input.headers),
+                }
+              )
             );
           },
           sendEmbedding: (

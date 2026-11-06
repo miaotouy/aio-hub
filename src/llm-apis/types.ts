@@ -556,6 +556,8 @@ export type Annotation = UrlCitation | FileCitation;
  * LLM 响应结果
  */
 export interface LlmResponse {
+  /** Provider discovery response owned by a channel task. */
+  modelList?: import("@aiohub/llm-core").ModelListResponse;
   /** Structured decision response alongside the common execution attribution. */
   decision?: import("@aiohub/llm-core").SystemOneResponse;
   /** 专用语音转写结果，与 content 中的正文一同保留。 */

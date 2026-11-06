@@ -64,7 +64,8 @@ export function createBackgroundChannelClient(
     async execute(
       options: LlmRequestOptions,
       embedding?: EmbeddingRequestOptions,
-      probeId?: string
+      probeId?: string,
+      modelList = false
     ): Promise<LlmResponse | EmbeddingResponse> {
       options.signal?.throwIfAborted();
       const [info, scope] = await Promise.all([
@@ -104,19 +105,28 @@ export function createBackgroundChannelClient(
           requestCapture ||
           ports.inspector?.enabled()
         ),
-        request: embedding
+        request: modelList
           ? {
-              kind: "embedding",
+              kind: "models",
               profileId: options.profileId,
-              options: JSON.parse(
-                JSON.stringify({
-                  ...embedding,
-                  signal: undefined,
-                  transportObserver: undefined,
-                })
-              ),
+              options: {
+                requestId: options.requestId,
+                timeout: options.timeout,
+              },
             }
-          : { kind: "chat", options: data },
+          : embedding
+            ? {
+                kind: "embedding",
+                profileId: options.profileId,
+                options: JSON.parse(
+                  JSON.stringify({
+                    ...embedding,
+                    signal: undefined,
+                    transportObserver: undefined,
+                  })
+                ),
+              }
+            : { kind: "chat", options: data },
       };
       const ref: ChannelTaskRef = {
         ownerId: input.ownerId,
@@ -389,6 +399,23 @@ export function createBackgroundChannelClient(
     }
   }
   return {
+    sendProbeModelList: (
+      profile: LlmProfile,
+      options: Pick<
+        LlmRequestOptions,
+        "requestId" | "timeout" | "signal" | "transportObserver"
+      > = {}
+    ) =>
+      withProbe(profile, options.signal, async (id) => {
+        const result = (await tasks.execute(
+          { ...options, profileId: profile.id, modelId: "" },
+          undefined,
+          id,
+          true
+        )) as LlmResponse;
+        if (!result.modelList) throw Error("模型列表服务未返回有效结果");
+        return result.modelList;
+      }),
     sendProbeRequest: (profile: LlmProfile, options: LlmRequestOptions) =>
       withProbe(
         options.apiKey ? { ...profile, apiKeys: [options.apiKey] } : profile,

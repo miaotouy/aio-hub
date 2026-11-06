@@ -15,8 +15,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { LlmProfile } from "@/types/llm-profiles";
 
-const { loggerInfo } = vi.hoisted(() => ({
+const { loggerInfo, backend, list } = vi.hoisted(() => ({
   loggerInfo: vi.fn(),
+  backend: { available: false },
+  list: vi.fn(),
 }));
 
 vi.mock("@/utils/logger", () => ({
@@ -38,12 +40,76 @@ vi.mock("@/platform/native/core", () => ({
   invoke: vi.fn(),
 }));
 
+vi.mock("../../platform/core/capabilities", () => ({
+  getHostCapability: () => backend,
+}));
+vi.mock("../../services/desktop-channel-client", () => ({
+  createDesktopChannelClient: () => ({ sendProbeModelList: list }),
+}));
+
 import { fetchModelsFromApi, toDesktopModelInfo } from "../model-fetcher";
 import { fetchWithTimeout } from "@/llm-apis/common";
 
 describe("ModelFetcher", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    backend.available = false;
+  });
+
+  it("hands an unsaved channel and explicit key to the backend and materializes discovery metadata", async () => {
+    backend.available = true;
+    const profile: LlmProfile = {
+      id: "draft",
+      name: "Draft",
+      type: "openrouter",
+      baseUrl: "https://draft.invalid",
+      enabled: false,
+      apiKeys: ["first"],
+      models: [],
+      customEndpoints: { models: "/catalog" },
+    };
+    const observer = { onResponseStart: vi.fn() };
+    const signal = new AbortController().signal;
+    list.mockResolvedValue({
+      models: [
+        {
+          id: "decision",
+          name: "Decision",
+          provider: "openrouter",
+          outputModalities: ["decisions"],
+          supportedEndpointTypes: ["openrouter-decisions"],
+        },
+      ],
+      raw: { data: [{ id: "decision" }] },
+    });
+    const result = await fetchModelsFromApi(profile, {
+      apiKey: "explicit",
+      requestId: "discovery",
+      timeoutMs: 800,
+      signal,
+      observer,
+    });
+    expect(list).toHaveBeenCalledWith(
+      { ...profile, apiKeys: ["explicit"] },
+      expect.objectContaining({
+        requestId: "discovery",
+        timeout: 800,
+        signal,
+        transportObserver: expect.any(Object),
+      })
+    );
+    expect(profile.apiKeys).toEqual(["first"]);
+    expect(result).toMatchObject({
+      models: [
+        {
+          id: "decision",
+          capabilities: { decision: true },
+          routing: { supportedEndpointTypes: ["openrouter-decisions"] },
+        },
+      ],
+      rawResponse: { data: [{ id: "decision" }] },
+    });
+    expect(fetchWithTimeout).not.toHaveBeenCalled();
   });
 
   it("keeps declared Decisions and image capabilities when importing OpenRouter models", () => {

@@ -35,7 +35,6 @@ export class ChannelProbeDrafts {
         typeof input.type !== "string" ||
         input.type === "virtual" ||
         !Array.isArray(input.models) ||
-        !input.models.length ||
         input.models.some(
           (m: { id?: unknown } | null) =>
             !m || typeof m.id !== "string" || !m.id

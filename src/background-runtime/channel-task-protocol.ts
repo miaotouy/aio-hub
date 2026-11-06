@@ -44,6 +44,11 @@ export type ChannelTaskSubmit = {
   request:
     | { kind: "chat"; options: ChannelTaskChatOptions }
     | {
+        kind: "models";
+        profileId: string;
+        options: { requestId?: string; timeout?: number };
+      }
+    | {
         kind: "embedding";
         profileId: string;
         options: ChannelTaskEmbeddingOptions;
@@ -53,7 +58,7 @@ export type ChannelTaskRef = { ownerId: string; requestId: string };
 export type ChannelTaskStatus =
   "preparing" | "running" | "succeeded" | "failed" | "cancelled" | "released";
 export type ChannelTaskMetadata = ChannelTaskRef & {
-  kind: "chat" | "embedding";
+  kind: "chat" | "embedding" | "models";
   profileId: string;
   modelId: string;
   status: ChannelTaskStatus;

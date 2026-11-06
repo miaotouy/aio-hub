@@ -16,7 +16,7 @@ import type {
 const sensitive =
   /authorization|api[-_]?key|access[-_]?token|refresh[-_]?token|password|secret|cookie/i;
 const visibleHeaders =
-  /^(?:content-type|accept|user-agent|sec-ch-ua(?:-platform|-mobile)?|accept-language|x-request-id|request-id|retry-after|date|content-length)$/i;
+  /^(?:content-type|accept|user-agent|sec-ch-ua(?:-platform|-mobile)?|accept-language|x-request-id|request-id|retry-after|date|content-length|age|cache-control|cf-cache-status|cf-ray|etag|server|vary|via|x-cache)$/i;
 function bodyDto(body: WireBody | undefined): unknown {
   if (body?.kind === "bytes") return { ...body, value: Array.from(body.value) };
   if (body?.kind === "multipart")

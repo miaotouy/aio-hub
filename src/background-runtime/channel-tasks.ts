@@ -138,10 +138,11 @@ function submitInput(
     options = record(request.options),
     scope = record(input.scope);
   if (
-    !["chat", "embedding"].includes(String(request.kind)) ||
-    typeof options.modelId !== "string" ||
-    !options.modelId ||
-    options.modelId.length > 512 ||
+    !["chat", "embedding", "models"].includes(String(request.kind)) ||
+    (request.kind !== "models" &&
+      (typeof options.modelId !== "string" ||
+        !options.modelId ||
+        options.modelId.length > 512)) ||
     typeof (request.kind === "chat" ? options.profileId : request.profileId) !==
       "string" ||
     !(request.kind === "chat" ? options.profileId : request.profileId) ||
@@ -150,6 +151,11 @@ function submitInput(
         !Number.isFinite(options.timeout) ||
         options.timeout <= 0 ||
         options.timeout > 3_600_000))
+  )
+    throw invalid();
+  if (
+    request.kind === "models" &&
+    Object.keys(options).some((key) => !["requestId", "timeout"].includes(key))
   )
     throw invalid();
   const profileId =
@@ -364,7 +370,8 @@ export class ChannelTaskRuntime {
         input.request.kind === "chat"
           ? input.request.options.profileId
           : input.request.profileId,
-      modelId: input.request.options.modelId,
+      modelId:
+        input.request.kind === "models" ? "" : input.request.options.modelId,
       createdAt: this.now(),
       status: "preparing",
     };
@@ -516,7 +523,9 @@ export class ChannelTaskRuntime {
         input.request.options.allowDisabledProfile === true;
       if (
         !profile ||
-        (!profile.models.some((model) => model.id === task.metadata.modelId) &&
+        (input.request.kind === "models" && profile.type === "virtual") ||
+        (input.request.kind !== "models" &&
+          !profile.models.some((model) => model.id === task.metadata.modelId) &&
           (input.request.kind !== "embedding" || profile.type === "virtual")) ||
         (!profile.enabled && !allowDisabled && !input.probeId)
       )
@@ -553,31 +562,39 @@ export class ChannelTaskRuntime {
       operation = Promise.resolve().then<
         NonNullable<ChannelTaskRead["result"]>
       >(() =>
-        input.request.kind === "chat"
-          ? scope!.sendRequest({
+        input.request.kind === "models"
+          ? scope!.sendModelList(input.request.profileId, {
               ...input.request.options,
               requestId: input.request.options.requestId ?? input.requestId,
-              apiKey: explicitKey,
+              signal,
               requestCapture: task.diagnostics?.capture,
-              signal,
-              onStream: (value) => this.event(task, { type: "content", value }),
-              onReasoningStream: (value) =>
-                this.event(task, { type: "reasoning", value }),
-              onResponseChunk: (value) =>
-                this.event(task, { type: "response-chunk", value }),
-              onPartialImage: (base64, index) =>
-                this.event(task, {
-                  type: "partial-image",
-                  value: { base64, index },
-                }),
-              onMediaProgress: (value) =>
-                this.event(task, { type: "media-progress", value }),
             })
-          : scope!.sendEmbedding(input.request.profileId, {
-              ...input.request.options,
-              requestId: input.request.options.requestId ?? input.requestId,
-              signal,
-            })
+          : input.request.kind === "chat"
+            ? scope!.sendRequest({
+                ...input.request.options,
+                requestId: input.request.options.requestId ?? input.requestId,
+                apiKey: explicitKey,
+                requestCapture: task.diagnostics?.capture,
+                signal,
+                onStream: (value) =>
+                  this.event(task, { type: "content", value }),
+                onReasoningStream: (value) =>
+                  this.event(task, { type: "reasoning", value }),
+                onResponseChunk: (value) =>
+                  this.event(task, { type: "response-chunk", value }),
+                onPartialImage: (base64, index) =>
+                  this.event(task, {
+                    type: "partial-image",
+                    value: { base64, index },
+                  }),
+                onMediaProgress: (value) =>
+                  this.event(task, { type: "media-progress", value }),
+              })
+            : scope!.sendEmbedding(input.request.profileId, {
+                ...input.request.options,
+                requestId: input.request.options.requestId ?? input.requestId,
+                signal,
+              })
       );
       void operation.catch((error) => {
         executionError = error;

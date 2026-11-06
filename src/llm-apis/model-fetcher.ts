@@ -7,10 +7,11 @@ import {
   modelListAdapter,
   suggestModelIdentityFromProvider,
   type ProviderModelInfo,
-  type ProviderProfile,
   type TransportObserver,
 } from "@aiohub/llm-core";
-import { getProviderTypeInfo } from "@/config/llm-providers";
+import { getProviderTypeInfo } from "../config/llm-providers";
+import { getHostCapability } from "../platform/core/capabilities";
+import { createDesktopChannelClient } from "../services/desktop-channel-client";
 import { desktopLlmTransport } from "@/llm-apis/transports/desktop";
 import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -53,38 +54,49 @@ export async function fetchModelsFromApi(
     requestId,
   });
   try {
-    const providerProfile: ProviderProfile = {
-      provider: profile.type,
-      baseUrl: profile.baseUrl,
-      apiKey: options.apiKey ?? profile.apiKeys?.[0],
-      headers: resolveCustomHeaders(profile.customHeaders),
-      endpoints: profile.customEndpoints?.models
-        ? { models: profile.customEndpoints.models }
-        : undefined,
-    };
-    const result = await executeModelListRequest({
-      adapter: modelListAdapter,
-      profile: providerProfile,
-      request: {
-        provider: profile.type,
-        endpoint: providerInfo.modelListEndpoint,
-        includeAllOutputModalities:
-          profile.type === "openrouter" ||
-          profile.baseUrl.includes("openrouter.ai"),
-      },
-      transport: desktopLlmTransport,
-      transportOptions: {
-        requestId,
-        timeoutMs: options.timeoutMs ?? 60_000,
-        signal: options.signal,
-        observer: diagnostics.observer,
-        network: {
-          strategy: "proxy",
-          relaxInvalidCerts: profile.relaxIdCerts,
-          http1Only: profile.http1Only,
-        },
-      },
-    });
+    const result = getHostCapability("backgroundJsRuntime").available
+      ? await createDesktopChannelClient().sendProbeModelList(
+          options.apiKey !== undefined
+            ? { ...profile, apiKeys: [options.apiKey] }
+            : profile,
+          {
+            requestId,
+            timeout: options.timeoutMs ?? 60_000,
+            signal: options.signal,
+            transportObserver: diagnostics.observer,
+          }
+        )
+      : await executeModelListRequest({
+          adapter: modelListAdapter,
+          profile: {
+            provider: profile.type,
+            baseUrl: profile.baseUrl,
+            apiKey: options.apiKey ?? profile.apiKeys?.[0],
+            headers: resolveCustomHeaders(profile.customHeaders),
+            endpoints: profile.customEndpoints?.models
+              ? { models: profile.customEndpoints.models }
+              : undefined,
+          },
+          request: {
+            provider: profile.type,
+            endpoint: providerInfo.modelListEndpoint,
+            includeAllOutputModalities:
+              profile.type === "openrouter" ||
+              profile.baseUrl.includes("openrouter.ai"),
+          },
+          transport: desktopLlmTransport,
+          transportOptions: {
+            requestId,
+            timeoutMs: options.timeoutMs ?? 60_000,
+            signal: options.signal,
+            observer: diagnostics.observer,
+            network: {
+              strategy: "proxy",
+              relaxInvalidCerts: profile.relaxIdCerts,
+              http1Only: profile.http1Only,
+            },
+          },
+        });
     const models = result.models.map((model) =>
       toDesktopModelInfo(model, profile.type)
     );

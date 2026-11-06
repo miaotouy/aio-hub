@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChannelProbeDrafts } from "./probe-drafts";
 import { NodeModelPreferences } from "./host/model-preferences";
 import { ChannelTaskError, ChannelTaskRuntime } from "./channel-tasks";
 import { ChannelModelServices } from "../llm-apis/execution/modelServices";
@@ -25,6 +26,7 @@ export class BackgroundRuntimeServices {
   readonly keys?: LlmKeyState;
   readonly models?: ChannelModelServices;
   readonly tasks?: ChannelTaskRuntime;
+  private probeDrafts = new ChannelProbeDrafts();
   private pending = new Set<Promise<BackgroundJsRuntimeResponse>>();
   private stopping?: Promise<void>;
   constructor(
@@ -52,7 +54,11 @@ export class BackgroundRuntimeServices {
             errors: { error() {}, warn() {} },
           },
         });
-        this.tasks = new ChannelTaskRuntime(this.models);
+        this.tasks = new ChannelTaskRuntime({
+          createScope: (options) => this.models!.createScope(options),
+          createProbeScope: (id, options) =>
+            this.models!.createProbeScope(options, this.probeDrafts.take(id)),
+        });
       }
     }
   }
@@ -182,6 +188,47 @@ export class BackgroundRuntimeServices {
         );
       }
     }
+    if (
+      ["configuration.prepareProbe", "configuration.releaseProbe"].includes(
+        request.method
+      )
+    ) {
+      if (!this.models)
+        return this.failure(
+          request,
+          "MODEL_SERVICE_UNAVAILABLE",
+          "后台检查能力尚未连接，请重启应用"
+        );
+      try {
+        const input = request.payload as {
+          profile?: unknown;
+          probeId?: unknown;
+        } | null;
+        if (
+          request.method === "configuration.releaseProbe" &&
+          typeof input?.probeId !== "string"
+        )
+          throw new ChannelTaskError("INVALID_REQUEST", "检查引用格式无效");
+        const result =
+          request.method === "configuration.prepareProbe"
+            ? this.probeDrafts.prepare(input?.profile)
+            : (this.probeDrafts.release(input!.probeId as string) ?? null);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ChannelTaskError ? error.code : "INVALID_REQUEST",
+          error instanceof ChannelTaskError
+            ? error.message
+            : "检查配置无法读取，请重新发起检查"
+        );
+      }
+    }
     if (!["configuration.load", "configuration.save"].includes(request.method))
       return this.failure(request, "METHOD_NOT_IMPLEMENTED", "后台方法未实现");
     if (!this.configuration)
@@ -256,6 +303,7 @@ export class BackgroundRuntimeServices {
   }
   shutdown(): Promise<void> {
     return (this.stopping ??= (async () => {
+      this.probeDrafts.clear();
       await this.tasks?.shutdown();
       await this.models?.shutdown();
       await Promise.allSettled([...this.pending]);

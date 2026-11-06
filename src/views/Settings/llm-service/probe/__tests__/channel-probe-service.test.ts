@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SystemOneResponse } from "@aiohub/llm-core";
+import type { EmbeddingRequestOptions } from "@/llm-apis/embedding-types";
 import type { LlmAdapter } from "@/llm-apis/adapters";
 import type { LlmProfile } from "@/types/llm-profiles";
 import { createChannelProbeService } from "../channel-probe-service";
+vi.mock("@/platform/core/capabilities", () => ({
+  getHostCapability: () => ({ available: false }),
+}));
 
 function profile(modelIds = ["chat-model"]): LlmProfile {
   return {
@@ -308,4 +312,72 @@ describe("createChannelProbeService", () => {
     expect(callSystemOne).toHaveBeenCalledOnce();
     expect(chat).not.toHaveBeenCalled();
   });
+});
+
+it("uses background drafts for endpoint-overridden chat, embedding and rerank probes", async () => {
+  for (const endpointType of [
+    "openai-chat",
+    "embeddings",
+    "jina-rerank",
+  ] as const) {
+    const source = profile(["probe-model"]);
+    source.models[0].routing = {
+      bindings: {
+        chat: { adapterId: "anthropic-messages", endpoint: "/wrong-anthropic" },
+      },
+    };
+    source.customEndpoints = {
+      chatCompletions: "/draft/chat",
+      embeddings: "/draft/embedding",
+      rerank: "/draft/rerank",
+    };
+    const sendProbeRequest = vi.fn(async (_profile, options) => {
+      options.onStream?.("Hello");
+      return endpointType === "jina-rerank"
+        ? {
+            content: "ranked",
+            rerank: { results: [{ index: 0, relevanceScore: 0.8 }] },
+          }
+        : { content: "Hello" };
+    });
+    const sendProbeEmbedding = vi.fn(
+      async (_profile: LlmProfile, _options: EmbeddingRequestOptions) => ({
+        object: "list" as const,
+        model: "probe-model",
+        data: [
+          { object: "embedding" as const, index: 0, embedding: [0.1, 0.2] },
+        ],
+        usage: { promptTokens: 1, totalTokens: 1 },
+      })
+    );
+    const legacyChat = vi.fn(),
+      legacyEmbedding = vi.fn();
+    const service = createChannelProbeService({
+      background: { sendProbeRequest, sendProbeEmbedding },
+      adapters: {
+        "openai-compatible": { chat: legacyChat, embedding: legacyEmbedding },
+      },
+    });
+    const result = await service.probe({
+      kind: "inference",
+      profile: source,
+      modelId: "probe-model",
+      apiKey: "explicit-draft-key",
+      endpointType,
+      stream: true,
+    });
+    expect(result.success).toBe(true);
+    const received = (
+      endpointType === "embeddings" ? sendProbeEmbedding : sendProbeRequest
+    ).mock.calls[0][0];
+    expect(received.apiKeys).toEqual(["explicit-draft-key"]);
+    if (endpointType === "embeddings")
+      expect(sendProbeEmbedding.mock.calls[0][1]).not.toHaveProperty("apiKey");
+    expect(received.models[0].routing).toBeUndefined();
+    expect(received.customEndpoints).toEqual(source.customEndpoints);
+    expect(legacyChat).not.toHaveBeenCalled();
+    expect(legacyEmbedding).not.toHaveBeenCalled();
+    expect(source.apiKeys).toEqual(["profile-key"]);
+    expect(source.models[0].routing).toBeDefined();
+  }
 });

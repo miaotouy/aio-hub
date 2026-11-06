@@ -8,7 +8,10 @@ import { ChannelDiagnosticJournal } from "./channel-diagnostics";
 import { hashApiKey, isApiKeyHash } from "../utils/llm-secret/apiKeyHash";
 import { createHash, randomUUID } from "node:crypto";
 import type { ChannelExecution } from "@aiohub/llm-core";
-import type { ChannelModelServices } from "../llm-apis/execution/modelServices";
+import type {
+  ModelScopeOptions,
+  ChannelModelServices,
+} from "../llm-apis/execution/modelServices";
 import { isAbortError, isTimeoutError } from "../llm-apis/errors";
 import { waitForOwnerOperation } from "../utils/waitForOwnerOperation";
 import type {
@@ -24,7 +27,12 @@ import type {
 } from "./channel-task-protocol";
 
 type Scope = Awaited<ReturnType<ChannelModelServices["createScope"]>>;
-type Ports = Pick<ChannelModelServices, "createScope">;
+type Ports = Pick<ChannelModelServices, "createScope"> & {
+  createProbeScope?(
+    id: string,
+    options: Parameters<ChannelModelServices["createScope"]>[0]
+  ): ReturnType<ChannelModelServices["createScope"]>;
+};
 type Limits = {
   maxTasks: number;
   maxRetainedIds: number;
@@ -118,6 +126,9 @@ function submitInput(
   if (
     (input.captureDiagnostics !== undefined &&
       typeof input.captureDiagnostics !== "boolean") ||
+    (input.probeId !== undefined &&
+      (typeof input.probeId !== "string" ||
+        !/^[a-zA-Z0-9-]{36}$/.test(input.probeId))) ||
     (input.keyId !== undefined &&
       (typeof input.keyId !== "string" || !isApiKeyHash(input.keyId)))
   )
@@ -452,7 +463,7 @@ export class ChannelTaskRuntime {
     let operation: Promise<NonNullable<ChannelTaskRead["result"]>> | undefined;
     let status: "succeeded" | "cancelled" | "failed" = "succeeded";
     try {
-      const preparing = this.ports.createScope({
+      const scopeOptions: ModelScopeOptions = {
         ...input.scope,
         onEmbeddingCapture: (route) => task.diagnostics?.capture(route),
         signal,
@@ -462,7 +473,15 @@ export class ChannelTaskRuntime {
             task.metadata.configurationRevision;
           this.sanitizeExecution(task.execution);
         },
-      });
+      };
+      if (input.probeId && !this.ports.createProbeScope)
+        throw new ChannelTaskError(
+          "MODEL_SERVICE_UNAVAILABLE",
+          "后台检查能力尚未连接，请重启应用"
+        );
+      const preparing = input.probeId
+        ? this.ports.createProbeScope!(input.probeId, scopeOptions)
+        : this.ports.createScope(scopeOptions);
       // A cancellation can win after createScope resolves but before the waiter observes its value.
       void preparing.then(
         (value) => {
@@ -484,7 +503,7 @@ export class ChannelTaskRuntime {
         !profile ||
         (!profile.models.some((model) => model.id === task.metadata.modelId) &&
           (input.request.kind !== "embedding" || profile.type === "virtual")) ||
-        (!profile.enabled && !allowDisabled)
+        (!profile.enabled && !allowDisabled && !input.probeId)
       )
         throw new ChannelTaskError(
           "CHANNEL_BINDING_INVALID",

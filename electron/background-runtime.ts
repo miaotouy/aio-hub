@@ -417,6 +417,8 @@ export class BackgroundRuntime {
         "channels.list",
         "configuration.load",
         "configuration.save",
+        "configuration.prepareProbe",
+        "configuration.releaseProbe",
         "keys.call",
       ].includes(method)
     )

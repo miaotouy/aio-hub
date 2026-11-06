@@ -36,6 +36,8 @@ export type ChannelTaskSubmit = {
   requestId: string;
   /** Hash reference to a credential already present in the authoritative profile. */
   keyId?: string;
+  /** Single-use sensitive draft reference obtained through configuration.prepareProbe. */
+  probeId?: string;
   captureDiagnostics?: boolean;
   /** Client presentation identity only; network and VCP preferences are Worker-owned. */
   scope: Pick<ModelScopeOptions, "headers">;

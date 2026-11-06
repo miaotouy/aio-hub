@@ -11,6 +11,8 @@ import {
   type ProbePlan,
   type TransportObserver,
 } from "@aiohub/llm-core";
+import { getHostCapability } from "@/platform/core/capabilities";
+import type { createDesktopChannelClient } from "@/services/desktop-channel-client";
 import { adapters, type LlmAdapter } from "@/llm-apis/adapters";
 import type {
   LlmRequestOptions,
@@ -38,7 +40,12 @@ import type {
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_CONCURRENCY = 8;
 
+type ProbeBackgroundClient = Pick<
+  ReturnType<typeof createDesktopChannelClient>,
+  "sendProbeRequest" | "sendProbeEmbedding"
+>;
 export interface ChannelProbeServiceDependencies {
+  background?: ProbeBackgroundClient | null;
   adapters?: Record<string, LlmAdapter>;
   fetchModels?: typeof fetchModelsFromApi;
   callSystemOne?: typeof callDecisionApi;
@@ -182,13 +189,32 @@ export function createChannelProbeService(
         });
       }
 
+      let background: ProbeBackgroundClient | undefined;
+      if (["chat", "embedding", "rerank"].includes(plan.capability)) {
+        if (dependencies.background !== undefined)
+          background = dependencies.background ?? undefined;
+        else if (getHostCapability("backgroundJsRuntime").available)
+          background = (
+            await import("@/services/desktop-channel-client")
+          ).createDesktopChannelClient();
+      }
+      const executionProfile =
+        background && request.endpointType && request.endpointType !== "auto"
+          ? {
+              ...route.effectiveProfile,
+              models: route.effectiveProfile.models.map((item) =>
+                item.id === model.id ? { ...item, routing: undefined } : item
+              ),
+            }
+          : route.effectiveProfile;
       const execution = await executePlan({
+        background,
         adapter,
         adapterId: route.adapterId,
         callSystemOne,
         model,
         plan,
-        profile: route.effectiveProfile,
+        profile: executionProfile,
         request,
         requestId,
         observer,
@@ -334,6 +360,7 @@ export function createChannelProbeService(
 }
 
 interface ExecutePlanOptions {
+  background?: ProbeBackgroundClient;
   adapter?: LlmAdapter;
   adapterId: LlmAdapterId;
   callSystemOne: typeof callDecisionApi;
@@ -402,7 +429,7 @@ async function executePlan(options: ExecutePlanOptions) {
   switch (plan.capability) {
     case "chat": {
       let streamDeltaReceived = false;
-      const response = await adapter.chat(profile, {
+      const chatOptions: LlmRequestOptions = {
         ...baseOptions,
         messages: [{ role: "user", content: plan.chat!.prompt }],
         maxTokens: plan.chat!.maxTokens,
@@ -410,7 +437,10 @@ async function executePlan(options: ExecutePlanOptions) {
         onStream: (chunk) => {
           if (chunk.length > 0) streamDeltaReceived = true;
         },
-      } as LlmRequestOptions);
+      };
+      const response = await (options.background
+        ? options.background.sendProbeRequest(profile, chatOptions)
+        : adapter.chat(profile, chatOptions));
       return {
         response,
         validation: {
@@ -424,57 +454,74 @@ async function executePlan(options: ExecutePlanOptions) {
     case "embedding": {
       if (!adapter.embedding)
         throw new Error("当前 Provider Adapter 不支持嵌入能力");
-      const embedding = await adapter.embedding(profile, {
-        ...baseOptions,
+      // Authentication belongs to the prepared profile, never to the ordinary embedding DTO.
+      const { apiKey: _apiKey, ...embeddingBaseOptions } = baseOptions;
+      const embeddingOptions = {
+        ...embeddingBaseOptions,
         input: plan.embedding!.input,
-      });
+      };
+      const embedding = await (options.background
+        ? options.background.sendProbeEmbedding(profile, embeddingOptions)
+        : adapter.embedding(profile, embeddingOptions));
       return {
         response: embeddingToResponse(embedding),
         validation: { capability: plan.capability, embedding },
       };
     }
     case "rerank": {
-      const rerank = await executeRerankRequest({
-        adapter: rerankAdapter,
-        profile: {
-          provider: profile.type,
-          baseUrl: profile.baseUrl,
-          apiKey: profile.apiKeys[0],
-          headers: resolveCustomHeaders(profile.customHeaders),
-          endpoints: profile.customEndpoints,
-          options:
-            profile.options as import("@aiohub/llm-core").ProviderProfile["options"],
-        },
-        request: {
-          model: model.id,
-          query: plan.rerank!.query,
-          documents: plan.rerank!.documents,
-          requestId,
-        },
-        transport: desktopLlmTransport,
-        transportOptions: {
-          requestId,
-          signal: request.signal,
-          timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-          observer,
-          network: {
-            strategy: profile.networkStrategy,
-            relaxInvalidCerts: profile.relaxIdCerts,
-            http1Only: profile.http1Only,
-          },
-        },
-      });
+      const probeResponse = options.background
+        ? await options.background.sendProbeRequest(profile, {
+            ...baseOptions,
+            rerankQuery: plan.rerank!.query,
+            rerankDocuments: plan.rerank!.documents,
+          })
+        : undefined;
+      const rerank = options.background
+        ? probeResponse!.rerank!
+        : await executeRerankRequest({
+            adapter: rerankAdapter,
+            profile: {
+              provider: profile.type,
+              baseUrl: profile.baseUrl,
+              apiKey: profile.apiKeys[0],
+              headers: resolveCustomHeaders(profile.customHeaders),
+              endpoints: profile.customEndpoints,
+              options:
+                profile.options as import("@aiohub/llm-core").ProviderProfile["options"],
+            },
+            request: {
+              model: model.id,
+              query: plan.rerank!.query,
+              documents: plan.rerank!.documents,
+              requestId,
+            },
+            transport: desktopLlmTransport,
+            transportOptions: {
+              requestId,
+              signal: request.signal,
+              timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+              observer,
+              network: {
+                strategy: profile.networkStrategy,
+                relaxInvalidCerts: profile.relaxIdCerts,
+                http1Only: profile.http1Only,
+              },
+            },
+          });
+      if (!rerank) throw new Error("重排服务未返回排序结果");
       return {
-        response: {
-          content: `返回 ${rerank.results.length} 条排序结果`,
-          usage: rerank.usage?.totalTokens
-            ? {
-                promptTokens: rerank.usage.totalTokens,
-                completionTokens: 0,
-                totalTokens: rerank.usage.totalTokens,
-              }
-            : undefined,
-        } satisfies LlmResponse,
+        response:
+          probeResponse ??
+          ({
+            content: `返回 ${rerank.results.length} 条排序结果`,
+            usage: rerank.usage?.totalTokens
+              ? {
+                  promptTokens: rerank.usage.totalTokens,
+                  completionTokens: 0,
+                  totalTokens: rerank.usage.totalTokens,
+                }
+              : undefined,
+          } satisfies LlmResponse),
         validation: {
           capability: plan.capability,
           rerank,

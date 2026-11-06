@@ -19,6 +19,7 @@ import {
   type HeaderTemplateContext,
 } from "./headerTemplates";
 import type { LlmRequestOptions } from "../types";
+import type { LlmProfile } from "../../types/llm-profiles";
 import type { EmbeddingRequestOptions } from "../embedding-types";
 
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
@@ -53,6 +54,16 @@ export class ChannelModelServices {
   private stopping?: Promise<void>;
   constructor(private ports: ModelServicePorts) {}
   createScope(options: ModelScopeOptions) {
+    return this.prepareScope(options);
+  }
+  /** A read-only physical draft has isolated key selection; the settings caller applies probe health results. */
+  createProbeScope(options: ModelScopeOptions, profile: LlmProfile) {
+    return this.prepareScope(
+      options,
+      structuredClone({ ...profile, enabled: true })
+    );
+  }
+  private prepareScope(options: ModelScopeOptions, draft?: LlmProfile) {
     if (this.closing) return Promise.reject(new Error("后台模型服务已关闭"));
     const input = {
       ...options,
@@ -84,7 +95,12 @@ export class ChannelModelServices {
         const [snapshot, preferences] = await waitForOwnerOperation(
           () =>
             Promise.all([
-              this.ports.loadConfiguration(signal),
+              draft
+                ? Promise.resolve({
+                    profiles: [draft],
+                    revision: "probe:" + crypto.randomUUID(),
+                  })
+                : this.ports.loadConfiguration(signal),
               this.ports.loadPreferences?.(signal),
             ]),
           signal
@@ -95,6 +111,13 @@ export class ChannelModelServices {
         }
         signal.throwIfAborted();
         const profiles = structuredClone(snapshot.profiles);
+        const keys = draft
+          ? {
+              pickKey: (profile: LlmProfile) => profile.apiKeys[0],
+              reportSuccess() {},
+              reportFailure() {},
+            }
+          : this.ports.keys;
         const contexts = new Map<
           string,
           ReturnType<ModelRequestPorts["inspector"]["getContext"]>
@@ -129,7 +152,7 @@ export class ChannelModelServices {
           ...this.ports.diagnostics,
           getProfiles: () => profiles,
           getVcpWsUrl: () => input.vcpWsUrl,
-          keys: this.ports.keys,
+          keys,
           adapters: createChatAdapters({
             transport: native,
             resolveCustomHeaders: (headers) =>
@@ -219,7 +242,7 @@ export class ChannelModelServices {
               { ...request, profile },
               {
                 getProfiles: () => routingProfiles,
-                keys: this.ports.keys,
+                keys,
                 onChannelExecution: input.onChannelExecution,
                 resolveChannelCandidates: resolveCandidates,
               }

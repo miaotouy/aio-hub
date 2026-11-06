@@ -24,6 +24,7 @@ import type {
   InspectorHooks,
   InspectorToolDiagnostics,
 } from "../tools/llm-inspector/types/hooks";
+import type { LlmProfile } from "../types/llm-profiles";
 import { hashApiKey } from "../utils/llm-secret/apiKeyHash";
 import { createChannelDiagnosticReceiver } from "./channel-diagnostic-receiver";
 export interface BackgroundChannelClientPorts {
@@ -40,7 +41,7 @@ export interface BackgroundChannelClientPorts {
   delay?(signal?: AbortSignal): Promise<void>;
 }
 function delay(signal?: AbortSignal) {
-  if (signal?.aborted) return Promise.resolve();
+  // Cancellation still polls for the terminal receipt; yield to transport cleanup even after abort.
   return new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(timer);
@@ -62,7 +63,8 @@ export function createBackgroundChannelClient(
   const tasks = {
     async execute(
       options: LlmRequestOptions,
-      embedding?: EmbeddingRequestOptions
+      embedding?: EmbeddingRequestOptions,
+      probeId?: string
     ): Promise<LlmResponse | EmbeddingResponse> {
       options.signal?.throwIfAborted();
       const [info, scope] = await Promise.all([
@@ -96,6 +98,7 @@ export function createBackgroundChannelClient(
         requestId: `${info.serverTime}:${crypto.randomUUID()}`,
         scope: JSON.parse(JSON.stringify(scope)),
         keyId: apiKey ? hashApiKey(apiKey) : undefined,
+        ...(probeId ? { probeId } : {}),
         captureDiagnostics: !!(
           transportObserver ||
           requestCapture ||
@@ -362,7 +365,61 @@ export function createBackgroundChannelClient(
       }
     },
   };
+  async function withProbe<T>(
+    profile: LlmProfile,
+    signal: AbortSignal | undefined,
+    run: (id: string) => Promise<T>
+  ) {
+    signal?.throwIfAborted();
+    const draft = await ports.call<{ probeId: string }>(
+      "configuration.prepareProbe",
+      { profile: JSON.parse(JSON.stringify(profile)) }
+    );
+    try {
+      signal?.throwIfAborted();
+      return await run(draft.probeId);
+    } finally {
+      void ports
+        .call("configuration.releaseProbe", { probeId: draft.probeId })
+        .catch((error) => {
+          try {
+            ports.warn?.(error);
+          } catch {}
+        });
+    }
+  }
   return {
+    sendProbeRequest: (profile: LlmProfile, options: LlmRequestOptions) =>
+      withProbe(
+        options.apiKey ? { ...profile, apiKeys: [options.apiKey] } : profile,
+        options.signal,
+        (id) =>
+          tasks.execute(
+            { ...options, apiKey: undefined, allowDisabledProfile: true },
+            undefined,
+            id
+          ) as Promise<LlmResponse>
+      ),
+    sendProbeEmbedding: (
+      profile: LlmProfile,
+      options: EmbeddingRequestOptions
+    ) =>
+      withProbe(
+        profile,
+        options.signal,
+        (id) =>
+          tasks.execute(
+            {
+              profileId: profile.id,
+              modelId: options.modelId,
+              signal: options.signal,
+              requestId: options.requestId,
+              transportObserver: options.transportObserver,
+            },
+            options,
+            id
+          ) as Promise<EmbeddingResponse>
+      ),
     sendRequest: (options: LlmRequestOptions) =>
       tasks.execute(options) as Promise<LlmResponse>,
     sendEmbedding: (profileId: string, options: EmbeddingRequestOptions) =>

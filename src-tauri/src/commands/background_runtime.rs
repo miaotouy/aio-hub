@@ -1,38 +1,21 @@
-// Copyright 2025-2026 miaotouy(Github@miaotouy)
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{AppHandle, Manager, State};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::Mutex;
 
-#[cfg(desktop)]
-use tauri::utils::config::BackgroundThrottlingPolicy;
+const RUNTIME_VERSION: &str = "0.3.0-bun-worker";
+const READY_TIMEOUT_MS: u64 = 15_000;
+const DEFAULT_CALL_TIMEOUT_MS: u64 = 30_000;
 
-pub const BACKGROUND_JS_RUNTIME_WINDOW_LABEL: &str = "background-js";
-const BACKGROUND_JS_RUNTIME_URL: &str = "background-js.html";
-const BACKGROUND_JS_RUNTIME_VERSION: &str = "0.1.0-poc";
-
-#[derive(Default)]
-pub struct BackgroundJsRuntimeState {
-    ready: AtomicBool,
-    generation: AtomicU64,
-    last_heartbeat_at: AtomicU64,
-}
-
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackgroundJsRuntimeStatus {
     pub available: bool,
@@ -42,6 +25,49 @@ pub struct BackgroundJsRuntimeStatus {
     pub last_heartbeat_at: Option<u64>,
 }
 
+struct WorkerProcess {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: Lines<BufReader<ChildStdout>>,
+    generation: u64,
+}
+
+#[derive(Default)]
+struct RuntimeInner {
+    process: Mutex<Option<WorkerProcess>>,
+    generation: AtomicU64,
+    request_id: AtomicU64,
+    last_heartbeat_at: AtomicU64,
+}
+
+#[derive(Clone, Default)]
+pub struct BackgroundJsRuntimeState(Arc<RuntimeInner>);
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+enum WorkerFrame {
+    Ready { runtime_version: String },
+    Heartbeat { at: Option<u64> },
+    Response { response: WorkerResponse },
+    ProtocolError { error: WorkerError },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerResponse {
+    id: String,
+    ok: bool,
+    result: Option<Value>,
+    error: Option<WorkerError>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerError {
+    code: String,
+    message: String,
+}
+
 fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -49,96 +75,286 @@ fn now_millis() -> u64 {
         .unwrap_or_default()
 }
 
-fn status_snapshot(
+fn runtime_directory(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("AIO_BACKGROUND_RUNTIME_DIR") {
+        return Ok(PathBuf::from(path));
+    }
+    if cfg!(debug_assertions) {
+        return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(".tmp")
+            .join("tauri-js-runtime"));
+    }
+    app.path()
+        .resource_dir()
+        .map(|path| path.join("background-runtime"))
+        .map_err(|error| format!("无法解析后台运行时资源目录: {error}"))
+}
+
+fn bun_executable(directory: &std::path::Path) -> PathBuf {
+    directory.join(if cfg!(windows) { "bun.exe" } else { "bun" })
+}
+
+async fn start_locked(
+    app: &AppHandle,
     state: &BackgroundJsRuntimeState,
-    runtime_version: Option<String>,
-) -> BackgroundJsRuntimeStatus {
-    let heartbeat = state.last_heartbeat_at.load(Ordering::SeqCst);
-    BackgroundJsRuntimeStatus {
-        available: true,
-        ready: state.ready.load(Ordering::SeqCst),
-        generation: state.generation.load(Ordering::SeqCst),
-        runtime_version,
-        last_heartbeat_at: (heartbeat > 0).then_some(heartbeat),
+    process: &mut Option<WorkerProcess>,
+) -> Result<(), String> {
+    if let Some(current) = process.as_mut() {
+        match current.child.try_wait() {
+            Ok(None) => return Ok(()),
+            Ok(Some(_)) => *process = None,
+            Err(error) => return Err(format!("检查后台运行时状态失败: {error}")),
+        }
+    }
+
+    let directory = runtime_directory(app)?;
+    let bun = bun_executable(&directory);
+    let worker = directory.join("worker.cjs");
+    if !bun.is_file() || !worker.is_file() {
+        return Err(format!(
+            "后台 JavaScript Worker 资源不完整: {}",
+            directory.display()
+        ));
+    }
+
+    let mut command = Command::new(&bun);
+    command
+        .env_clear()
+        .arg(&worker)
+        .current_dir(&directory)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true);
+    if let Some(path) = std::env::var_os("PATH") {
+        command.env("PATH", path);
+    }
+    for key in ["HOME", "USERPROFILE", "TEMP", "TMP"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    #[cfg(windows)]
+    {
+        for key in ["SystemRoot", "WINDIR"] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        use std::os::windows::process::CommandExt;
+        command.as_std_mut().creation_flags(0x08000000);
+    }
+
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("启动后台 JavaScript Worker 失败: {error}"))?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "后台 Worker 标准输入不可用".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "后台 Worker 标准输出不可用".to_string())?;
+    let generation = state.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    *process = Some(WorkerProcess {
+        child,
+        stdin,
+        stdout: BufReader::new(stdout).lines(),
+        generation,
+    });
+
+    let ready = async {
+        let current = process.as_mut().expect("worker inserted");
+        loop {
+            let line = current
+                .stdout
+                .next_line()
+                .await
+                .map_err(|error| format!("读取后台 Worker 启动状态失败: {error}"))?
+                .ok_or_else(|| "后台 Worker 启动时退出".to_string())?;
+            let frame: WorkerFrame = serde_json::from_str(&line)
+                .map_err(|error| format!("后台 Worker 启动协议无效: {error}"))?;
+            match frame {
+                WorkerFrame::Ready { runtime_version } if runtime_version == RUNTIME_VERSION => {
+                    state
+                        .0
+                        .last_heartbeat_at
+                        .store(now_millis(), Ordering::SeqCst);
+                    return Ok(());
+                }
+                WorkerFrame::Ready { runtime_version } => {
+                    return Err(format!("后台 Worker 版本不匹配: {runtime_version}"));
+                }
+                WorkerFrame::Heartbeat { at } => {
+                    state
+                        .0
+                        .last_heartbeat_at
+                        .store(at.unwrap_or_else(now_millis), Ordering::SeqCst);
+                }
+                WorkerFrame::ProtocolError { error } => {
+                    return Err(format!("{}: {}", error.code, error.message));
+                }
+                WorkerFrame::Response { .. } => {
+                    return Err("后台 Worker 在就绪前返回了请求结果".into());
+                }
+            }
+        }
+    };
+
+    match tokio::time::timeout(
+        std::time::Duration::from_millis(READY_TIMEOUT_MS),
+        ready,
+    )
+    .await
+    {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            if let Some(mut failed) = process.take() {
+                let _ = failed.child.start_kill();
+            }
+            Err(error)
+        }
+        Err(_) => {
+            if let Some(mut failed) = process.take() {
+                let _ = failed.child.start_kill();
+            }
+            Err("后台 Worker 启动超时".into())
+        }
     }
 }
 
 #[tauri::command]
-pub fn background_runtime_ready(
-    state: State<'_, BackgroundJsRuntimeState>,
-    runtime_version: Option<String>,
-) -> BackgroundJsRuntimeStatus {
-    state.ready.store(true, Ordering::SeqCst);
-    state.generation.fetch_add(1, Ordering::SeqCst);
-    state
-        .last_heartbeat_at
-        .store(now_millis(), Ordering::SeqCst);
-
-    let status = status_snapshot(
-        &state,
-        runtime_version.or_else(|| Some(BACKGROUND_JS_RUNTIME_VERSION.into())),
-    );
-    log::info!(
-        "[BACKGROUND_JS_RUNTIME] ready, generation={}, version={:?}",
-        status.generation,
-        status.runtime_version
-    );
-    status
-}
-
-#[tauri::command]
-pub fn background_runtime_heartbeat(
-    state: State<'_, BackgroundJsRuntimeState>,
-) -> BackgroundJsRuntimeStatus {
-    state
-        .last_heartbeat_at
-        .store(now_millis(), Ordering::SeqCst);
-    status_snapshot(&state, Some(BACKGROUND_JS_RUNTIME_VERSION.into()))
-}
-
-#[tauri::command]
-pub fn background_runtime_get_status(
+pub async fn background_runtime_start(
     app: AppHandle,
     state: State<'_, BackgroundJsRuntimeState>,
-) -> BackgroundJsRuntimeStatus {
-    let available = app
-        .get_webview_window(BACKGROUND_JS_RUNTIME_WINDOW_LABEL)
-        .is_some();
-    let mut status = status_snapshot(&state, Some(BACKGROUND_JS_RUNTIME_VERSION.into()));
-    status.available = available;
-    status
+) -> Result<BackgroundJsRuntimeStatus, String> {
+    let mut process = state.0.process.lock().await;
+    start_locked(&app, &state, &mut process).await?;
+    let current = process.as_mut().ok_or("后台 Worker 未运行")?;
+    let alive = current
+        .child
+        .try_wait()
+        .map_err(|error| format!("检查后台 Worker 状态失败: {error}"))?
+        .is_none();
+    Ok(BackgroundJsRuntimeStatus {
+        available: true,
+        ready: alive,
+        generation: current.generation,
+        runtime_version: Some(RUNTIME_VERSION.into()),
+        last_heartbeat_at: Some(state.0.last_heartbeat_at.load(Ordering::SeqCst)),
+    })
 }
 
-/// 创建仅承载 Background JS Runtime 的隐藏窗口。
-///
-/// 该窗口不加载主 Vue 应用，第一阶段只用于验证 Renderer 与 Background JS Runtime
-/// 的生命周期解耦。移动端暂不创建额外窗口，由对应 runtime adapter 负责降级。
-#[cfg(desktop)]
-pub fn create_background_runtime_window(app: &AppHandle) -> tauri::Result<()> {
-    if app
-        .get_webview_window(BACKGROUND_JS_RUNTIME_WINDOW_LABEL)
-        .is_some()
-    {
-        return Ok(());
+#[tauri::command]
+pub async fn background_runtime_call(
+    app: AppHandle,
+    state: State<'_, BackgroundJsRuntimeState>,
+    method: String,
+    payload: Value,
+    timeout_ms: Option<u64>,
+) -> Result<Value, String> {
+    if !matches!(
+        method.as_str(),
+        "runtime.ping" | "runtime.getInfo" | "channels.resolveCandidates"
+    ) {
+        return Err("后台 Worker 方法不可用".into());
+    }
+    let timeout_ms = timeout_ms.unwrap_or(DEFAULT_CALL_TIMEOUT_MS);
+    if timeout_ms == 0 || timeout_ms > 120_000 {
+        return Err("后台 Worker 请求超时参数无效".into());
     }
 
-    crate::commands::dev_control::configure_webview(
-        WebviewWindowBuilder::new(
-            app,
-            BACKGROUND_JS_RUNTIME_WINDOW_LABEL,
-            WebviewUrl::App(BACKGROUND_JS_RUNTIME_URL.into()),
-        )
-        .title("AIO Hub Background JS Runtime")
-        .inner_size(1.0, 1.0)
-        .visible(false)
-        .focused(false)
-        .skip_taskbar(true)
-        .resizable(false)
-        .decorations(false)
-        .background_throttling(BackgroundThrottlingPolicy::Disabled),
-    )
-    .build()?;
+    let mut process = state.0.process.lock().await;
+    start_locked(&app, &state, &mut process).await?;
+    let current = process.as_mut().ok_or("后台 Worker 未运行")?;
+    let id = state.0.request_id.fetch_add(1, Ordering::Relaxed).to_string();
+    let request = serde_json::json!({
+        "id": id,
+        "method": method,
+        "payload": payload,
+        "timeoutMs": timeout_ms,
+    });
+    current
+        .stdin
+        .write_all(format!("{}\n", request).as_bytes())
+        .await
+        .map_err(|error| format!("发送后台 Worker 请求失败: {error}"))?;
+    current
+        .stdin
+        .flush()
+        .await
+        .map_err(|error| format!("刷新后台 Worker 请求失败: {error}"))?;
 
-    log::info!("[BACKGROUND_JS_RUNTIME] hidden WebView created");
-    Ok(())
+    tokio::time::timeout(
+        std::time::Duration::from_millis(timeout_ms),
+        async {
+            loop {
+                let line = current
+                    .stdout
+                    .next_line()
+                    .await
+                    .map_err(|error| format!("读取后台 Worker 响应失败: {error}"))?
+                    .ok_or_else(|| "后台 Worker 已退出".to_string())?;
+                let frame: WorkerFrame = serde_json::from_str(&line)
+                    .map_err(|error| format!("后台 Worker 响应协议无效: {error}"))?;
+                match frame {
+                    WorkerFrame::Heartbeat { at } => {
+                        state
+                            .0
+                            .last_heartbeat_at
+                            .store(at.unwrap_or_else(now_millis), Ordering::SeqCst);
+                    }
+                    WorkerFrame::Response { response } if response.id == id => {
+                        return if response.ok {
+                            response
+                                .result
+                                .ok_or_else(|| "后台 Worker 响应缺少结果".to_string())
+                        } else {
+                            let error = response.error.unwrap_or(WorkerError {
+                                code: "RUNTIME_CALL_FAILED".into(),
+                                message: "后台 Worker 请求失败".into(),
+                            });
+                            Err(format!("{}: {}", error.code, error.message))
+                        };
+                    }
+                    WorkerFrame::ProtocolError { error } => {
+                        return Err(format!("{}: {}", error.code, error.message));
+                    }
+                    WorkerFrame::Ready { .. } | WorkerFrame::Response { .. } => {}
+                }
+            }
+        },
+    )
+    .await
+    .map_err(|_| "后台 Worker 请求超时".to_string())?
+}
+
+#[tauri::command]
+pub async fn background_runtime_get_status(
+    app: AppHandle,
+    state: State<'_, BackgroundJsRuntimeState>,
+) -> Result<BackgroundJsRuntimeStatus, String> {
+    let mut process = state.0.process.lock().await;
+    let runtime_version = Some(RUNTIME_VERSION.to_string());
+    let Some(current) = process.as_mut() else {
+        return Ok(BackgroundJsRuntimeStatus {
+            available: runtime_directory(&app).is_ok(),
+            runtime_version,
+            ..Default::default()
+        });
+    };
+    let ready = current
+        .child
+        .try_wait()
+        .map_err(|error| format!("检查后台 Worker 状态失败: {error}"))?
+        .is_none();
+    Ok(BackgroundJsRuntimeStatus {
+        available: true,
+        ready,
+        generation: current.generation,
+        runtime_version,
+        last_heartbeat_at: Some(state.0.last_heartbeat_at.load(Ordering::SeqCst)),
+    })
 }

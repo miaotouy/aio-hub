@@ -22,6 +22,7 @@ import { TimeoutError, isAbortError, isTimeoutError } from "../errors";
 import {
   resolveModelExecution,
   decorateLlmError,
+  type ChannelCandidateRef,
   type LlmOperation,
 } from "@aiohub/llm-core";
 import {
@@ -44,6 +45,14 @@ import {
 
 export interface ModelRequestPorts {
   getProfiles(): LlmProfile[];
+  resolveChannelCandidates?(input: {
+    profile: LlmProfile;
+    modelId: string;
+    operation: LlmOperation;
+    profiles: readonly LlmProfile[];
+    requiredCapabilities?: readonly string[];
+    allowDisabledProfile?: boolean;
+  }): Promise<readonly ChannelCandidateRef[]>;
   getVcpWsUrl(): string;
   keys: {
     pickKey(
@@ -130,6 +139,28 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
     options.signal?.throwIfAborted();
     let selectedApiKey: string | undefined;
     let requestDispatched = false;
+    let dispatchedTarget:
+      | {
+          baseUrl: string;
+          forceProxy?: boolean;
+          relaxIdCerts?: boolean;
+          http1Only?: boolean;
+          networkStrategy?: "auto" | "native" | "proxy";
+        }
+      | undefined;
+    const markDispatched = (
+      profile: LlmProfile,
+      network: LlmRequestOptions | MediaGenerationOptions
+    ) => {
+      requestDispatched = true;
+      dispatchedTarget = {
+        baseUrl: profile.baseUrl,
+        forceProxy: network.forceProxy,
+        relaxIdCerts: network.relaxIdCerts ?? profile.relaxIdCerts,
+        http1Only: network.http1Only ?? profile.http1Only,
+        networkStrategy: network.networkStrategy ?? profile.networkStrategy,
+      };
+    };
     let capture:
       ReturnType<NonNullable<LlmRequestOptions["requestCapture"]>> | undefined;
 
@@ -268,7 +299,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
             effectiveAdapterId: execution.adapterId,
             routeSource: execution.routeSource,
           });
-          requestDispatched = true;
+          markDispatched(execution.effectiveProfile, options);
           const result = await adapter.embedding(execution.effectiveProfile, {
             modelId: options.modelId,
             input: options.embeddingInput,
@@ -318,7 +349,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
             effectiveAdapterId: execution.adapterId,
             routeSource: execution.routeSource,
           });
-          requestDispatched = true;
+          markDispatched(execution.effectiveProfile, options);
           const transcription = await adapter.transcribe(
             execution.effectiveProfile,
             {
@@ -587,7 +618,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         model.capabilities?.videoGeneration &&
         adapter.video
       ) {
-        requestDispatched = true;
+        markDispatched(effectiveProfile, filteredOptions);
         response = await adapter.video(
           effectiveProfile,
           filteredOptions as MediaGenerationOptions
@@ -597,7 +628,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         model.capabilities?.imageGeneration &&
         adapter.image
       ) {
-        requestDispatched = true;
+        markDispatched(effectiveProfile, filteredOptions);
         response = await adapter.image(
           effectiveProfile,
           filteredOptions as MediaGenerationOptions
@@ -608,7 +639,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           model.capabilities?.musicGeneration) &&
         adapter.audio
       ) {
-        requestDispatched = true;
+        markDispatched(effectiveProfile, filteredOptions);
         response = await adapter.audio(
           effectiveProfile,
           filteredOptions as MediaGenerationOptions
@@ -632,7 +663,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           model,
           options.continuation
         );
-        requestDispatched = true;
+        markDispatched(effectiveProfile, filteredOptions);
         response = await adapter.chat(
           effectiveProfile,
           filteredOptions as LlmRequestOptions
@@ -761,14 +792,13 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           options.requestId &&
           !isTimeoutError(error, options.signal)
         ) {
-          const profile = getProfileById(options.profileId);
-          if (profile?.baseUrl) {
+          if (dispatchedTarget?.baseUrl) {
             // 构造停止端点：/v1/interrupt
             // 需要与 openAiUrlHandler.buildUrl 保持一致的智能路径处理，
             // 避免 baseUrl 已包含 /v1 时产生 /v1/v1/interrupt 的重复路径
-            const baseHost = profile.baseUrl.endsWith("/")
-              ? profile.baseUrl
-              : `${profile.baseUrl}/`;
+            const baseHost = dispatchedTarget.baseUrl.endsWith("/")
+              ? dispatchedTarget.baseUrl
+              : `${dispatchedTarget.baseUrl}/`;
             const hasVersionPath =
               baseHost.includes("/v1") ||
               baseHost.includes("/v2") ||
@@ -799,10 +829,10 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
                 body: JSON.stringify({
                   requestId: options.requestId,
                 }),
-                forceProxy: options.forceProxy,
-                relaxIdCerts: options.relaxIdCerts,
-                http1Only: options.http1Only,
-                networkStrategy: options.networkStrategy,
+                forceProxy: dispatchedTarget.forceProxy,
+                relaxIdCerts: dispatchedTarget.relaxIdCerts,
+                http1Only: dispatchedTarget.http1Only,
+                networkStrategy: dispatchedTarget.networkStrategy,
               },
               5000 // 5 秒超时，interrupt 不应该等太久
             ).catch((e) => {
@@ -848,7 +878,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       options,
       ports.getProfiles,
       sendPhysicalRequest,
-      ports.getVcpWsUrl
+      ports.getVcpWsUrl,
+      ports.resolveChannelCandidates
     );
 
   return {

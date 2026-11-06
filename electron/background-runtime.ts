@@ -376,7 +376,13 @@ export class BackgroundRuntime {
       timeoutMs > 120_000
     )
       throw failure("INVALID_ARGUMENT", "后台运行时请求参数无效");
-    if (!["runtime.ping", "runtime.getInfo"].includes(method))
+    if (
+      ![
+        "runtime.ping",
+        "runtime.getInfo",
+        "channels.resolveCandidates",
+      ].includes(method)
+    )
       throw failure("METHOD_NOT_IMPLEMENTED", "后台运行时方法未实现");
     const token = this.owners.get(owner) ?? {};
     this.owners.set(owner, token);

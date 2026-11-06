@@ -51,6 +51,11 @@ export interface ChannelExecution {
   operation: LlmOperation;
   attempts: ChannelAttempt[];
 }
+export interface ChannelCandidateRef {
+  profileId: string;
+  modelId: string;
+  adapterId: string;
+}
 export class ChannelConfigurationError extends Error {
   readonly retryable = false;
   constructor(message: string) {
@@ -241,6 +246,14 @@ export async function executeChannelRequest<
   requiredCapabilities?: readonly string[];
   allowDisabledProfile?: boolean;
   pinnedTarget?: ChannelTarget;
+  resolveCandidates?: (input: {
+    profile: P;
+    modelId: string;
+    operation: LlmOperation;
+    profiles: readonly P[];
+    requiredCapabilities?: readonly string[];
+    allowDisabledProfile?: boolean;
+  }) => Promise<readonly ChannelCandidateRef[]>;
   execute: (target: {
     profile: P;
     model: P["models"][number];
@@ -252,10 +265,30 @@ export async function executeChannelRequest<
 }): Promise<{ response: R; execution: ChannelExecution }> {
   if (input.signal?.aborted)
     throw input.signal.reason ?? new DOMException("已取消", "AbortError");
-  let candidates = resolveChannelCandidates({
-    ...input,
-    profiles: input.getProfiles(),
-  });
+  const profiles = input.getProfiles();
+  let candidates = input.resolveCandidates
+    ? (await input.resolveCandidates({
+        profile: input.profile,
+        modelId: input.modelId,
+        operation: input.operation,
+        profiles,
+        requiredCapabilities: input.requiredCapabilities,
+        allowDisabledProfile: input.allowDisabledProfile,
+      })).map((candidate) => {
+        const profile = profiles.find((item) => item.id === candidate.profileId);
+        const model = profile?.models.find(
+          (item) => item.id === candidate.modelId
+        );
+        if (!profile || !model || typeof candidate.adapterId !== "string")
+          throw new ChannelConfigurationError(
+            "后台渠道解析结果与当前配置不匹配，请重试"
+          );
+        return { profile, model, adapterId: candidate.adapterId };
+      })
+    : resolveChannelCandidates({
+        ...input,
+        profiles,
+      });
   if (input.pinnedTarget) {
     candidates = candidates.filter(
       (candidate) =>

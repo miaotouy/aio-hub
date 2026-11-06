@@ -18,7 +18,7 @@ import {
   type BackgroundHostMessage,
   type BackgroundWorkerMessage,
 } from "./background-runtime-protocol";
-import type { BackgroundJsRuntimeResponse } from "../src/background-runtime/protocol";
+import { dispatchBackgroundRuntimeRequest } from "../src/background-runtime/dispatch";
 
 import { BackgroundContextServices } from "./background-context-services";
 import { BackgroundModelServices } from "./background-model-services";
@@ -73,29 +73,7 @@ parent.on("message", ({ data }: { data: BackgroundHostMessage }) => {
     return;
   }
   if (data?.type !== "request") return;
-  const { id, method } = data.request;
-  let response: BackgroundJsRuntimeResponse;
-  switch (method) {
-    case "runtime.ping":
-      response = {
-        id,
-        ok: true,
-        result: { pong: true, respondedAt: new Date().toISOString() },
-      };
-      break;
-    case "runtime.getInfo":
-      response = { id, ok: true, result: runtimeInfo };
-      break;
-    default:
-      response = {
-        id,
-        ok: false,
-        error: {
-          code: "METHOD_NOT_IMPLEMENTED",
-          message: `Background JS Runtime method is not implemented: ${method}`,
-        },
-      };
-  }
+  const response = dispatchBackgroundRuntimeRequest(data.request, runtimeInfo);
   send({ type: "response", response });
 });
 // Startup uses only nonsecret environment metadata. Credentials load lazily for execution.

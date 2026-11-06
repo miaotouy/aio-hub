@@ -171,6 +171,6 @@ created ──► running ──► completed
 
 位于 `src/background-runtime/`：
 
-- **无头窗口生命周期**：由 Tauri 后台以 `background-js-runtime` 独立窗口启动，脱离前台主视窗的关闭与最小化影响。
-- **IPC 通信协议**：定义 `BACKGROUND_JS_RUNTIME_EVENTS`（`request`, `response`, `ready`），通过心跳机制（`background_runtime_heartbeat`）与健康探测（`runtime.ping`）确保后台服务高可用。
+- **独立进程生命周期**：由 Tauri 后台管理 Bun 子进程，脱离前台主视窗的关闭与最小化影响。
+- **IPC 通信协议**：Tauri 桌面端使用 Rust 命令与随包分发的 Bun Worker 通信，Worker 侧通过 stdin/stdout JSON Lines 传输就绪、心跳和请求/响应；Electron 使用主进程 Worker 通道。`runtime.ping` 用于健康探测。
 - **演进目标**：逐步将重型长效任务、爬虫、定时工作流下沉至后台运行时独立执行。

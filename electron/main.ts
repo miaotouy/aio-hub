@@ -1923,7 +1923,6 @@ void app
     if (!devOrigin) {
       for (const name of [
         "index.html",
-        "background-js.html",
         "danmaku-overlay.html",
       ]) {
         const html = await fs.readFile(path.join(rendererRoot, name), "utf8");

@@ -453,6 +453,43 @@ describe("host-owned model execution over Node HTTP", () => {
     expect(f.contexts.size).toBe(0);
   });
 
+  it("interrupts the dispatched endpoint with its network settings after the profile changes", async () => {
+    const f = fixture();
+    const profile = f.profiles[0];
+    const dispatchedBaseUrl = profile.baseUrl;
+    profile.networkStrategy = "native";
+    profile.relaxIdCerts = true;
+    profile.http1Only = true;
+    const controller = new AbortController();
+    handler = (_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(chunk("partial"));
+    };
+    await expect(
+      f.send({
+        stream: true,
+        signal: controller.signal,
+        onStream: () => {
+          profile.baseUrl = "https://changed.invalid/v2";
+          profile.networkStrategy = "proxy";
+          profile.relaxIdCerts = false;
+          profile.http1Only = false;
+          controller.abort();
+        },
+      })
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(f.ports.interruptFetch).toHaveBeenCalledWith(
+      `${dispatchedBaseUrl}/interrupt`,
+      expect.objectContaining({
+        forceProxy: true,
+        networkStrategy: "native",
+        relaxIdCerts: true,
+        http1Only: true,
+      }),
+      5000
+    );
+  });
+
   it("disposes Worker-owned streams and rejects requests after transport shutdown", async () => {
     const f = fixture();
     handler = (_request, response) => {

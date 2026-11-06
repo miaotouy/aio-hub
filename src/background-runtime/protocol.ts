@@ -1,20 +1,23 @@
-export const BACKGROUND_JS_RUNTIME_WINDOW_LABEL = "background-js" as const;
-
-export const BACKGROUND_JS_RUNTIME_EVENTS = {
-  ready: "background-js:ready",
-  request: "background-js:request",
-  response: "background-js:response",
-} as const;
-
-export type BackgroundJsRuntimeReadyPayload = {
-  runtimeVersion: string;
-  generation: number;
-};
-
 export type BackgroundJsRuntimeRequest = {
   id: string;
   method: string;
   payload: unknown;
+  timeoutMs?: number;
+};
+
+export type BackgroundJsRuntimeCandidateRequest = {
+  profile: unknown;
+  modelId: string;
+  operation: string;
+  profiles: unknown[];
+  requiredCapabilities?: string[];
+  allowDisabledProfile?: boolean;
+};
+
+export type BackgroundJsRuntimeCandidate = {
+  profileId: string;
+  modelId: string;
+  adapterId: string;
 };
 
 export type BackgroundJsRuntimeResponse = {

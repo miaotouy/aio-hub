@@ -1,6 +1,7 @@
 import {
   executeChannelRequest,
   resolveChannelReplayTarget,
+  type ChannelCandidateRef,
   type LlmOperation,
 } from "@aiohub/llm-core";
 import { validateVirtualChatTools } from "../../utils/llm-virtual-profile";
@@ -69,7 +70,15 @@ export async function sendChannelRequest(
   sendPhysical: (
     options: LlmRequestOptions | MediaGenerationOptions
   ) => Promise<LlmResponse>,
-  getVcpWsUrl: () => string
+  getVcpWsUrl: () => string,
+  resolveCandidates?: (input: {
+    profile: LlmProfile;
+    modelId: string;
+    operation: LlmOperation;
+    profiles: readonly LlmProfile[];
+    requiredCapabilities?: readonly string[];
+    allowDisabledProfile?: boolean;
+  }) => Promise<readonly ChannelCandidateRef[]>
 ): Promise<LlmResponse> {
   const profile = getProfiles().find((p) => p.id === options.profileId);
   if (!profile || profile.type !== "virtual") return sendPhysical(options);
@@ -109,6 +118,7 @@ export async function sendChannelRequest(
     timeoutMs: options.timeout,
     allowDisabledProfile: options.allowDisabledProfile,
     requiredCapabilities: getRequestCapabilities(options),
+    resolveCandidates,
     execute: ({
       profile: member,
       model,

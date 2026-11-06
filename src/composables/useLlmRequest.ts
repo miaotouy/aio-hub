@@ -22,6 +22,8 @@ import { adapters } from "../llm-apis/adapters";
 import { inspectorHookRegistry } from "../tools/llm-inspector/core/hookRegistry";
 import { useVcpStore } from "../tools/vcp-connector/stores/vcpConnectorStore";
 import { createModelRequestExecutor } from "../llm-apis/execution/modelRequestExecutor";
+import { createChannelRoutingSnapshot } from "../llm-apis/execution/channelRoutingSnapshot";
+import { resolveBackgroundChannelCandidates } from "../services/background-js-runtime-bridge";
 
 const logger = createModuleLogger("LlmRequest");
 const errorHandler = createModuleErrorHandler("LlmRequest");
@@ -32,6 +34,23 @@ export function useLlmRequest() {
   const keys = useLlmKeyManager();
   return createModelRequestExecutor({
     getProfiles: () => profiles.value,
+    resolveChannelCandidates: async (input) => {
+      const routingProfiles = createChannelRoutingSnapshot(input.profiles);
+      const profile = routingProfiles.find(
+        (candidate) => candidate.id === input.profile.id
+      );
+      if (!profile) throw new Error("渠道配置已变化，请重试");
+      return resolveBackgroundChannelCandidates({
+        profile,
+        profiles: [...routingProfiles],
+        modelId: input.modelId,
+        operation: input.operation,
+        requiredCapabilities: input.requiredCapabilities
+          ? [...input.requiredCapabilities]
+          : undefined,
+        allowDisabledProfile: input.allowDisabledProfile,
+      });
+    },
     getVcpWsUrl: () => useVcpStore().config.wsUrl,
     keys,
     adapters,

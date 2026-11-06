@@ -1,0 +1,102 @@
+# LLM 渠道后台运行时迁移待办
+
+> 状态：迁移验证中；2026-11-06 更新路线
+> 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
+> 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
+> 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
+
+## 目标
+
+把渠道配置解析、凭据选择、请求执行、失败回退与执行记录从 Renderer 生命周期中迁出，由共用 Bun 后台持有。Renderer 继续负责绑定选择、流式呈现、审批和人工干预。Tauri 与 Electron 复用 `@aiohub/llm-core` 的渠道策略和业务服务，通过各自宿主适配器访问持久化、密钥和网络能力。
+
+本轮先完成渠道执行，再完成双桌面 Bun 运行时交接。聊天与 Agent 任务在渠道服务稳定后迁移，自包含产物和无头交付随后完善；桌面内置与无头模式共享后台入口、业务模块和服务契约。
+
+## 当前基线
+
+- [x] Tauri 由 Rust 管理应用随包分发的 Bun 子进程，JSON Lines 传递 Worker 请求和响应。
+- [x] Windows x64 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证，并完成 release 安装包启动检查。
+- [ ] macOS、Linux 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证。
+- [x] Worker 候选解析接入聊天请求；前端发送的路由快照不含 API Key、自定义请求头或请求设置。
+- [x] 删除 Tauri 隐藏 WebView 入口，Electron 保留现有 Node utility process，移动端路径不变。
+- [x] 运行时准备直接读取 ZIP 中的目标 Bun 可执行文件，静态开发启动同步准备资源；Windows 便携版携带 `background-runtime/bun.exe` 与 `worker.cjs`。
+- [x] Tauri / Electron 共用请求分派与错误响应，渠道配置错误按单次 RPC 返回。
+- [ ] macOS、Linux 桌面包完成 Bun 资源选择、启动与退出验证。
+- [ ] 验证正式安装包中的 Bun/Worker 资源布局与升级覆盖行为。
+
+Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，当前交付为 `bun + worker.cjs`。Electron Node utility process 是过渡实现，已接入上下文、模型服务及宿主能力通信；这些能力交接到共用 Bun 后台后，再切换运行时入口。
+
+当前 Worker 请求/响应与候选解析 DTO 见 `src/background-runtime/protocol.ts`，Tauri 使用 JSON Lines，Electron 保留 utility process 消息封装。C/S 设计中的客户端命令、事件和远端协议为后续目标接口。
+
+## 迁移阶段
+
+### 1. 渠道后台完整执行
+
+#### 1.1 渠道路由服务
+
+- [x] 将共享候选解析函数接入后台 Worker。
+- [ ] 明确 Renderer 与后台之间的逻辑绑定请求、候选响应和执行记录契约；协议带版本，并统一结构化错误。
+- [ ] 渠道配置变更后由后台使用最新快照；并发请求使用一致的配置版本，避免候选解析与实际执行读取到不同配置。
+- [ ] 补充覆盖物理渠道、虚拟绑定、禁用配置及无效绑定的少量契约测试。
+
+#### 1.2 配置、凭据与宿主能力
+
+- [ ] 由 Bun 渠道服务持有配置业务写入口和 revision，通过存储适配器兼容现有持久化格式；交接旧写入者。
+- [ ] 把 Key 选择、轮询状态和熔断状态接入后台渠道服务；凭据通过受控宿主能力读取，运行日志和普通请求快照不包含明文。
+- [ ] 为 Worker 定义最小宿主能力接口，覆盖凭据、持久化和网络传输；按操作授权并返回可分类错误。
+- [ ] 保留 Renderer 当前业务调用门面，通过平台适配器切换后台实现。
+
+#### 1.3 请求执行与回退
+
+- [ ] 将模型执行路由、适配器分派、虚拟渠道回退和重试预算组合成后台服务入口，复用 `@aiohub/llm-core`。
+- [ ] 让后台拥有单次请求中的候选、Key 选择和尝试记录；Renderer 接收流式增量、终态和可展示错误。
+- [ ] 贯通取消、超时和流式生命周期；窗口刷新或关闭不丢失应用级请求状态，客户端重新连接后可查询后台状态。
+- [ ] 对照真实上游请求核对流式结果、流中取消、代理/TLS 与 Inspector，并验证回退顺序和执行记录；按消费者交接旧 proxy。
+
+### 2. 双桌面统一 Bun 后台
+
+- [ ] 复用 Electron 已有 `BackgroundContextServices`、`BackgroundModelServices` 及共享核心，将业务实现迁入可共享模块；保留现有上下文与模型能力。
+- [ ] 抽离 `process.parentPort`、utility process 消息封装和宿主服务依赖，为 Tauri / Electron 分别提供生命周期与平台能力适配器。
+- [ ] 两端接入同一 Bun 业务运行时和业务协议；完成既有能力交接后再切换 Electron 启动入口，收敛被替代的 Node Worker 路径。
+- [ ] 验证 Worker 异常退出后的请求失败表现、中断状态、下一次启动恢复可见记录及应用退出回收；任务执行恢复按专门策略处理。
+- [ ] 补齐 macOS / Linux 的启动、就绪、退出和资源布局验证，核对两端上下文、模型、流式与取消链路；沿用 Bun 加 JS bundle 的交付方式。
+- [ ] 清理已迁入的 Renderer 路由与执行所有权，保留移动端原有适配；同步渠道架构和 Electron/Tauri 开发文档的实际实现范围。
+
+### 3. 聊天与 Agent 任务迁移（后续阶段）
+
+依赖阶段 1、2 的渠道执行入口和共用运行时。后续迁移会话权威状态、上下文管道和 Agent/工具编排，补齐任务记录、事件缓冲、快照与重连对账。窗口断开后任务由后台持有；后台退出后先恢复可见记录及中断状态，再按具体任务能力恢复执行。
+
+详细约束见 [C/S 设计第 4—6 节及 Phase 3](../design/llm-chat-embedded-bun-cs-architecture.md#phase-3-聊天与-agent-任务迁移)，施工任务在对应阶段另立清单。
+
+### 4. 自包含交付、无头部署与远程接入（后续阶段）
+
+业务迁移后完善 Bun compile 自包含产物，桌面托管与无头启动装配同一后台入口、业务模块及各自宿主适配器。先明确原生组件依赖、平台能力组合和 Dedicated 数据根目录，完成无 GUI 启动，再接远程鉴权、设备授权与多客户端。
+
+详细约束见 [C/S 设计第 7—9 节及 Phase 4](../design/llm-chat-embedded-bun-cs-architecture.md#phase-4-自包含交付、无头部署与远程接入)。原生扩展、共享库、辅助进程和静态 Web UI 按实际交付需求列明。
+
+## 迁移边界
+
+- Bun 渠道服务承担模型候选、凭据选择、物理请求执行、失败回退与执行归因；Rust / 原生 transport 按能力契约接入。
+- LLM Core 保持宿主无关，包含候选解析、执行策略与可复用数据契约。
+- 宿主适配器提供最小化的密钥、网络和持久化能力；Worker 凭据通过受控通道传递，命令行和日志保持脱敏。
+- Renderer 继续处理用户绑定、流式视图、审批交互和人工控制。
+- 现有持久化格式保持兼容；SQLite 或其他事务存储改造另行评估和规划。
+- 本清单维护渠道执行与双桌面统一运行时的实施任务，聊天、无头和远端阶段仅记录依赖与架构入口。
+
+## 推进规则
+
+- 按阶段迁移，每阶段保持 Tauri 与 Electron 可运行；完成一项后更新本清单和对应架构文档。
+- 验证围绕公共行为与真实运行链路，优先测试路由/执行契约和对应桌面宿主，不增加重复的实现细节测试。
+- Bun 当前基线为 1.4.4，运行时版本与根 `packageManager` 对齐，后续随项目配置维护；打包脚本校验官方发布资产 SHA-256。
+- 单文件可执行交付在业务迁移后完善；运行时、原生扩展与共享库按平台/架构验证并记录实际依赖。
+
+## Bun / Node 对照验证（2026-11-06，Windows x64）
+
+本地对照版本为 Bun 1.4.4、Node 22.17.0、Node 26.13.0。临时脚本与原始报告保存在仓库内 `.tmp/bun-node-features/`。
+
+- 当前 `target: "bun"`、CommonJS 产物在 Bun 下正常响应；Node 两版均退出码 0 且没有输出，不能把该产物直接交给 Node 作为回退。
+- 为同一 Worker 源码生成临时 `target: "node"`、CommonJS 产物后，三版运行时均通过 ready、ping、候选顺序、禁用成员错误、未知方法错误、无效 JSON 错误码、心跳及 stdin EOF 退出检查。比较时排除时间戳、PID 等动态字段。
+- 独立本地能力探针在三版均通过：分块 UTF-8 SSE 读取、等待响应头期间的 AbortController 取消、自定义请求头、中文路径二进制读写与重命名、SHA-256、子进程 UTF-8 标准输入输出。这些探针与真实上游请求链分别记录。
+- 直接执行 `src/background-runtime/worker.ts`：Bun 成功；Node 22.17.0 默认命令报 `ERR_UNKNOWN_FILE_EXTENSION`；Node 26.13.0 在 llm-core 无扩展名导入处报 `ERR_MODULE_NOT_FOUND`。
+- 无效 JSON 的稳定错误码同为 `INVALID_REQUEST`，解析器错误文字有差异。错误处理应使用错误码。
+- 当前 Worker 的 `runtime.getInfo.engine` 固定为 bun；对照版本身份由实际可执行文件与独立探针确认。后续若支持多运行时，需要调整该诊断字段。
+- 真实上游流式执行、流传输中途取消、代理/TLS、原生扩展、资源占用和跨平台差异仍待对应迁移阶段验证。

@@ -112,7 +112,7 @@ const devConf = {
     devUrl: process.env.TAURI_DEV_URL,
     ...(staticFrontend
       ? {
-          beforeDevCommand: `bun scripts/dev-static.ts serve${watch ? " --watch" : ""}`,
+          beforeDevCommand: `bun run runtime:prepare && bun scripts/dev-static.ts serve${watch ? " --watch" : ""}`,
         }
       : {}),
   },

@@ -60,6 +60,20 @@ try {
     throw new Error(`找不到构建出的 exe: ${sourceExe}`);
   }
 
+  const runtimeSource = path.join(releaseDir, "background-runtime");
+  const runtimeFiles = ["bun.exe", "worker.cjs"];
+  for (const name of runtimeFiles) {
+    if (
+      !fs
+        .statSync(path.join(runtimeSource, name), { throwIfNoEntry: false })
+        ?.isFile()
+    ) {
+      throw new Error(
+        `便携版后台运行时资源缺失: ${path.join(runtimeSource, name)}`
+      );
+    }
+  }
+
   // 4. 准备输出目录 (放在 target/release/portable 下，避免被 Git 追踪)
   const outDir = path.join(releaseDir, "portable");
   if (!fs.existsSync(outDir)) {
@@ -71,6 +85,14 @@ try {
   const targetPath = path.join(outDir, targetName);
 
   console.log(`🚚 正在导出便携版到: ${targetPath}`);
+  const runtimeTarget = path.join(outDir, "background-runtime");
+  fs.mkdirSync(runtimeTarget, { recursive: true });
+  for (const name of runtimeFiles) {
+    fs.copyFileSync(
+      path.join(runtimeSource, name),
+      path.join(runtimeTarget, name)
+    );
+  }
   fs.copyFileSync(sourceExe, targetPath);
 
   // 6. 创建标识文件 (可选，但为了双重保险)
@@ -82,7 +104,7 @@ try {
   console.log("\n✨ 便携版构建完成！");
   console.log(`📂 发布包位置: ${outDir}`);
   console.log(
-    `💡 提示: 直接运行 ${targetName} 即可，它会自动在同级创建 data 目录。`
+    `💡 提示: 请一并复制整个便携版目录，运行 ${targetName} 后会在同级创建 data 目录。`
   );
 } catch (error) {
   console.error("❌ 构建失败:", error);

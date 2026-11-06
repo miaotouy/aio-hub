@@ -106,8 +106,8 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         #[cfg(target_os = "linux")]
         crate::commands::media_stream::release_media_stream,
         crate::commands::dev_control::dev_control_identity,
-        background_runtime_ready,
-        background_runtime_heartbeat,
+        background_runtime_start,
+        background_runtime_call,
         background_runtime_get_status,
         crate::frontend_monitor::frontend_probe_ready,
         crate::frontend_monitor::frontend_probe_heartbeat,

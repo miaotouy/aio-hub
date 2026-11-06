@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { executeSunoMusic } from "../adapters/suno-newapi/executor";
+import { executeMinimaxMusic } from "../adapters/minimax-music/executor";
 import { executeOpenAiTranscription } from "../adapters/openai/transcription-executor";
 import { executeOpenAiVideo } from "../adapters/openai/video-executor";
 import { executeGeminiVideo } from "../adapters/gemini/video-executor";
@@ -101,6 +103,14 @@ export function createChatAdapters(
       ),
   };
   adapters.openrouter = { ...openai, decision };
+  adapters["suno-newapi"] = {
+    chat: async () => ({content:"Suno 仅支持音乐生成，请在媒体工具中使用。"}),
+    audio: (profile,options) => executeSunoMusic(profile,options,ports),
+  };
+  adapters["minimax-music"] = {
+    chat: async () => ({content:"MiniMax Music 仅支持音乐和歌词生成，请在媒体工具中使用。"}),
+    audio: (profile,options) => executeMinimaxMusic(profile,options,ports),
+  };
   adapters.typesafe = {
     decision,
     chat: async () => {

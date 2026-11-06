@@ -209,6 +209,8 @@ export function toMediaProgressUpdate(task: {
  * LLM 请求参数
  */
 export interface LlmRequestOptions {
+  /** MiniMax cover preparation shares the selected music channel task. */
+  musicAction?: "cover-preprocess";
   /** 渠道执行已确定用途时保留聊天协议。 */
   _forceChatMode?: boolean;
   profileId: string;
@@ -556,6 +558,7 @@ export type Annotation = UrlCitation | FileCitation;
  * LLM 响应结果
  */
 export interface LlmResponse {
+  musicCoverPreprocess?: import("./adapters/minimax-music/types").CoverPreprocessResponse;
   /** Provider discovery response owned by a channel task. */
   modelList?: import("@aiohub/llm-core").ModelListResponse;
   /** Structured decision response alongside the common execution attribution. */

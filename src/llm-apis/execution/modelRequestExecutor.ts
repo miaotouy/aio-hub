@@ -337,7 +337,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         !isMediaGeneration &&
         options.rerankQuery === undefined &&
         options.transcriptionInput === undefined &&
-        options.decisionInput === undefined
+        options.decisionInput === undefined &&
+        options.musicAction === undefined
       ) {
         throw new Error("聊天请求缺少 messages 参数");
       }
@@ -370,23 +371,25 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         (options as any)._forceChatMode === true ||
         model.capabilities?.preferChat === true;
       const operation: LlmOperation =
-        options.decisionInput !== undefined
-          ? "decision"
-          : options.transcriptionInput !== undefined
-            ? "transcription"
-            : options.rerankQuery !== undefined
-              ? "rerank"
-              : forceChatMode
-                ? "chat"
-                : model.capabilities?.videoGeneration
-                  ? "video"
-                  : model.capabilities?.imageGeneration
-                    ? "image"
-                    : model.capabilities?.musicGeneration
-                      ? "music"
-                      : model.capabilities?.audioGeneration
-                        ? "audio"
-                        : "chat";
+        options.musicAction !== undefined
+          ? "music"
+          : options.decisionInput !== undefined
+            ? "decision"
+            : options.transcriptionInput !== undefined
+              ? "transcription"
+              : options.rerankQuery !== undefined
+                ? "rerank"
+                : forceChatMode
+                  ? "chat"
+                  : model.capabilities?.videoGeneration
+                    ? "video"
+                    : model.capabilities?.imageGeneration
+                      ? "image"
+                      : model.capabilities?.musicGeneration
+                        ? "music"
+                        : model.capabilities?.audioGeneration
+                          ? "audio"
+                          : "chat";
       const execution = resolveModelExecution({
         profile: keyProfile,
         model,
@@ -465,6 +468,11 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           }
         : options.transportObserver;
       filteredOptions.transportObserver = combinedObserver;
+      if (options.musicAction !== undefined) {
+        if (effectiveProfile.type !== "minimax-music")
+          throw new Error("翻唱预处理需要选择 MiniMax Music 模型");
+        filteredOptions.musicAction = options.musicAction;
+      }
       if (operation === "rerank") {
         filteredOptions.rerankQuery = options.rerankQuery;
         filteredOptions.rerankDocuments = options.rerankDocuments;
@@ -609,6 +617,13 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           throw new Error("该模型尚未配置重排协议，请检查模型路由");
         markDispatched(effectiveProfile, filteredOptions);
         response = await adapter.rerank(effectiveProfile, filteredOptions);
+      } else if (options.musicAction !== undefined) {
+        if (!adapter.audio) throw new Error("当前渠道不支持翻唱预处理");
+        markDispatched(effectiveProfile, filteredOptions);
+        response = await adapter.audio(
+          effectiveProfile,
+          filteredOptions as MediaGenerationOptions
+        );
       } else if (
         !forceChatMode &&
         model.capabilities?.videoGeneration &&

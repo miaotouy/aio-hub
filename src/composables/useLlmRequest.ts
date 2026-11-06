@@ -84,6 +84,7 @@ export function useLlmRequest() {
           "image",
           "audio",
           "video",
+          "music",
         ].includes(getRequestOperation(options, profile))
       )
         return getLegacy().sendRequest(options);

@@ -20,6 +20,7 @@ export function getRequestOperation(
   profile?: LlmProfile
 ): LlmOperation {
   const model = profile?.models.find((m) => m.id === options.modelId);
+  if (options.musicAction !== undefined) return "music";
   if (options.decisionInput !== undefined) return "decision";
   if (options.transcriptionInput !== undefined) return "transcription";
   if (options.embeddingInput !== undefined) return "embedding";
@@ -142,6 +143,7 @@ export async function sendChannelRequest(
       "image",
       "audio",
       "video",
+      "music",
     ].includes(operation)
   )
     throw new Error("该用途的虚拟渠道执行尚未开放，请选择对应的物理渠道");

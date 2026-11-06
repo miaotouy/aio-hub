@@ -25,30 +25,19 @@ import type {
 } from "./types";
 import { resolveCustomHeaders } from "@/views/Settings/llm-service/config/customHeadersPresets";
 
-export const MINIMAX_MUSIC_PATHS = {
-  lyricsGeneration: "/v1/lyrics_generation",
-  musicGeneration: "/v1/music_generation",
-  coverPreprocess: "/v1/music_cover_preprocess",
-} as const;
-
-export const MINIMAX_MUSIC_DEFAULTS = {
-  timeout: 600_000,
-  baseUrl: "https://api.minimaxi.com",
-} as const;
-
-export function buildMinimaxMusicUrl(baseUrl: string, path: string): string {
-  const cleanBase = (baseUrl || MINIMAX_MUSIC_DEFAULTS.baseUrl).replace(
-    /\/+$/,
-    ""
-  );
-  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-
-  if (/\/v1$/i.test(cleanBase) && normalizedPath.startsWith("/v1/")) {
-    return `${cleanBase}${normalizedPath.slice(3)}`;
-  }
-
-  return `${cleanBase}${normalizedPath}`;
-}
+import {
+  MINIMAX_MUSIC_PATHS,
+  MINIMAX_MUSIC_DEFAULTS,
+  buildMinimaxMusicUrl,
+  ensureMinimaxSuccess,
+} from "./protocol";
+export {
+  MINIMAX_MUSIC_PATHS,
+  MINIMAX_MUSIC_DEFAULTS,
+  buildMinimaxMusicUrl,
+  ensureMinimaxSuccess,
+  stripBase64DataUrl,
+} from "./protocol";
 
 export function buildMinimaxMusicHeaders(
   config: MinimaxClientConfig
@@ -88,25 +77,6 @@ export async function minimaxMusicFetch<T>(
 
   await ensureResponseOk(response);
   return (await response.json()) as T;
-}
-
-export function ensureMinimaxSuccess(
-  response: { base_resp?: { status_code?: number; status_msg?: string } },
-  fallback: string
-): void {
-  const statusCode = response.base_resp?.status_code;
-  if (statusCode !== undefined && statusCode !== 0) {
-    throw new Error(
-      `MiniMax Music API error ${statusCode}: ${
-        response.base_resp?.status_msg || fallback
-      }`
-    );
-  }
-}
-
-export function stripBase64DataUrl(input: string): string {
-  const match = input.match(/^data:[^;]+;base64,(.+)$/s);
-  return match ? match[1] : input;
 }
 
 export function hexToBase64(hex: string): string {

@@ -19,9 +19,8 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { parseModelCombo } from "@/utils/modelIdUtils";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { createModuleLogger } from "@/utils/logger";
-import { MinimaxMusicClient } from "@/llm-apis/adapters/minimax-music/client";
-import { MINIMAX_MUSIC_DEFAULTS } from "@/llm-apis/adapters/minimax-music/utils";
+import { useLlmRequest } from "@/composables/useLlmRequest";
+import { MINIMAX_MUSIC_DEFAULTS } from "@/llm-apis/adapters/minimax-music/protocol";
 import {
   getSingleAudioAttachment,
   getSingleAudioAttachmentBase64,
@@ -44,13 +43,13 @@ export interface MiniMaxCoverSegment {
   label: string;
 }
 
-const logger = createModuleLogger("media-generator/minimax-cover-workflow");
 const errorHandler = createModuleErrorHandler(
   "media-generator/minimax-cover-workflow"
 );
 
 export function useMiniMaxCoverWorkflow() {
   const store = useMediaGenStore();
+  const { sendRequest } = useLlmRequest();
   const { getAssetBinary } = useAssetManager();
   const { getProfileById } = useLlmProfiles();
   const isPreprocessing = ref(false);
@@ -190,18 +189,18 @@ export function useMiniMaxCoverWorkflow() {
         throw new Error("无法读取参考音频，请重新添加附件");
       }
 
-      const client = new MinimaxMusicClient({
-        baseUrl: profile.baseUrl || MINIMAX_MUSIC_DEFAULTS.baseUrl,
-        apiKey: profile.apiKeys?.[0] || "",
-        customHeaders: profile.customHeaders,
-        forceProxy:
-          profile.networkStrategy === "proxy" ||
-          isLocalOrIp(profile.baseUrl || ""),
-        relaxIdCerts: profile.relaxIdCerts,
-        http1Only: profile.http1Only,
+      const responseEnvelope = await sendRequest({
+        profileId: profile.id,
+        modelId: request.model,
+        musicAction: "cover-preprocess",
+        params: {
+          audio_url: request.audio_url,
+          audio_base64: request.audio_base64,
+        },
+        timeout: MINIMAX_MUSIC_DEFAULTS.timeout,
       });
-
-      const response = await client.coverPreprocess(request);
+      const response = responseEnvelope.musicCoverPreprocess;
+      if (!response) throw new Error("MiniMax 未返回翻唱预处理结果");
       const coverFeatureId = normalizeString(response.cover_feature_id);
       if (!coverFeatureId) {
         throw new Error("MiniMax 前处理响应缺少 cover_feature_id");
@@ -233,7 +232,6 @@ export function useMiniMaxCoverWorkflow() {
         userMessage: message || "参考音频预处理失败",
         showToUser: true,
       });
-      logger.warn("MiniMax 翻唱预处理失败", { error: message });
     } finally {
       isPreprocessing.value = false;
     }
@@ -316,13 +314,4 @@ function normalizeString(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
-}
-
-function isLocalOrIp(url: string): boolean {
-  const lowerUrl = url.toLowerCase();
-  return (
-    lowerUrl.includes("localhost") ||
-    lowerUrl.includes("127.0.0.1") ||
-    /\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(url)
-  );
 }

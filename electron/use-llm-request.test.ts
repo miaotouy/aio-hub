@@ -81,8 +81,9 @@ it("routes desktop chat through the owner without initializing renderer executio
   expect(mocks.keys).not.toHaveBeenCalled();
 });
 
-it("keeps music and browser consumers on their existing adapter", async () => {
+it("keeps browser consumers on their existing adapter", async () => {
   const facade = useLlmRequest();
+  mocks.available = false;
   await facade.sendRequest({
     ...request,
     prompt: "draw",
@@ -95,7 +96,7 @@ it("keeps music and browser consumers on their existing adapter", async () => {
   expect(mocks.background).not.toHaveBeenCalled();
 });
 
-it.each(["image", "audio", "video"])(
+it.each(["image", "audio", "video", "music"])(
   "routes desktop %s generation and references through the task owner",
   async (modelId) => {
     const options = {

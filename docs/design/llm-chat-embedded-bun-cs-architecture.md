@@ -41,7 +41,7 @@
 
 #### 当前渠道任务入口（阶段 1.3）
 
-`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat、Rerank、专用 STT、同步图片/语音生成、视频任务与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 与音乐入口沿用现有适配。
+`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat、Rerank、专用 STT、同步图片/语音生成、视频/音乐任务与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 沿用现有适配。
 
 | 方法                       | 行为                                                                                                   |
 | -------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -67,11 +67,13 @@
 
 `captureDiagnostics` 显式启用单任务最多 4 MiB 的诊断日志，`readDiagnostics` 返回按尝试划分的实际 route、编译后的 WireRequest、响应头、网络正文、usage 与完成/错误事件。后台遮罩非白名单头、敏感 URL 参数与已知凭据，并跨响应网络分块保留脱敏重叠区。诊断日志超限后停止采集；模型执行继续。客户端按普通 read 的诊断水位回放到 transport observer、请求快照和 Inspector，并在业务流回调送达后执行完成回调。诊断异常单独处理。
 
-客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。同步图片/语音生成及设置页探测已交给后台任务；音乐生成继续交接。统一模型请求 Rerank 已接入同一后台任务客户端，查询与文档在虚拟主备间保持原样，结构化终态与诊断按任务水位交付。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
+客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。同步图片/语音生成及设置页探测已交给后台任务；Suno / MiniMax 音乐生成与 MiniMax 翻唱预处理已交给同一后台任务。统一模型请求 Rerank 已接入同一后台任务客户端，查询与文档在虚拟主备间保持原样，结构化终态与诊断按任务水位交付。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
 
 同步媒体模型调用复用 OpenAI、OpenRouter、Gemini、SiliconFlow、xAI 协议执行器及既有参数映射；图片编辑、mask、二进制音频与实际响应格式保持原契约。image/audio 虚拟渠道沿用既有候选策略，非流式响应的诊断字节允许结果前回退。任务队列、会话状态和媒体资产导入由现有消费者持有。
 
 视频创建、轮询与结果下载同样由后台任务持有，覆盖 OpenAI、OpenRouter、Ark、Agnes 与 Gemini，进度通过既有事件及缺口快照交接。创建前的明确可重试失败可转备；第一次上游任务快照固定物理渠道，后续轮询/下载失败停止并保留尝试归因。后台期限覆盖等待和下载，取消作用于本地轮询及在途传输；远端作业终止遵循 Provider 协议。视频 URL 和二进制 ArrayBuffer 保持原契约。刷新后的客户端可凭原引用查询进度和分块取回结果。
+
+音乐请求复用 Suno / MiniMax 的协议和参数映射，Suno 回执及 MiniMax 成功生成的歌词会固定当前成员，后续失败停止并保留归因。MiniMax 的歌词和合成共用任务取消、期限及诊断，Suno 的音频、视频和封面完整保留。翻唱预处理沿用 `kind: "chat"`，以显式 `musicAction: "cover-preprocess"` 和 params 中唯一的音频 URL / Base64 来源识别，结果位于 `LlmResponse.musicCoverPreprocess`；后台读取选定成员的凭据，客户端继续负责源标识、有效期与表单回填。实际 Provider 和翻唱模型由执行器校验；显式预处理可用于能力元数据尚未填充的已保存模型。
 
 模型 options 超过 512 KiB 时使用 `prepareInput → writeInput → submit(inputId)`。Blob 图片/遮罩在 JSON 序列化前转为规范 Base64，文件引用继续交给宿主读取。单份准备输入最多 64 MiB，Worker 合计 256 MiB、默认最多 8 份，一分钟后在后续访问中回收。分块连续写入，相同 offset/内容重试幂等；完整上传后才允许同一 owner/request 消费一次。展开输入重新执行 admission 并核对外层绑定，敏感草稿仍使用专门配置入口。提交按原引用 DTO 去重；取消/失败释放待提交容量，退出清空。普通 DTO 独立受 1 MiB 限制，展开校验允许输入预算加 DTO 包络开销。大预览帧的流中交接继续实施。
 

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { validateCoverInput } from "./minimax-music/protocol";
 import type {
   JsonValue,
   MediaInput,
@@ -195,7 +196,18 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 
 /** Task admission rejects malformed references rather than silently dropping a paid generation input. */
 export function validateMediaTaskInput(options: Record<string, unknown>) {
-  const media = ["prompt", "inputAttachments", "mask"].some(
+  if (options.musicAction !== undefined) {
+    if (
+      options.musicAction !== "cover-preprocess" ||
+      options.inputAttachments !== undefined ||
+      options.mask !== undefined
+    )
+      throw new TypeError("音乐处理用途或参考输入无效");
+    validateCoverInput(
+      options as unknown as Pick<MediaGenerationOptions, "params">
+    );
+  }
+  const media = ["prompt", "inputAttachments", "mask", "musicAction"].some(
     (key) => options[key] !== undefined
   );
   if (!media) return;

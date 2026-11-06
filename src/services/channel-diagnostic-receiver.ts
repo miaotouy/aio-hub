@@ -171,6 +171,18 @@ export function createChannelDiagnosticReceiver(
             requestId: "",
             metadata: {
               ...options.inspectorContext,
+              ...(item.route.adapterId
+                ? { effectiveAdapterId: item.route.adapterId }
+                : {}),
+              ...(item.route.channelType
+                ? { channelType: item.route.channelType }
+                : {}),
+              ...(item.route.executionOperation
+                ? { executionOperation: item.route.executionOperation }
+                : {}),
+              ...(item.route.routeSource
+                ? { routeSource: item.route.routeSource }
+                : {}),
               profileId: item.route.actualProfileId,
               modelId: item.route.actualModelId,
               ...(options.profileId !== item.route.actualProfileId

@@ -847,6 +847,9 @@ export class ChannelTaskRuntime {
           ].includes(current.name)
         )
           errorFields.name = current.name;
+        // Preserve actionable model-routing failures through execution wrappers.
+        if (current.name === "UnresolvedModelRouteError")
+          errorFields.name = current.name;
         if (
           errorFields.status === undefined &&
           typeof current.status === "number"

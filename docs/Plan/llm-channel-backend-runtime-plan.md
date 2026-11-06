@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口与持久任务中断记录；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -72,14 +72,14 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 
 共享上下文实现已迁入 `src/background-runtime/context/`，附件文件策略、安全路径和宿主请求/响应客户端位于 `host/`。`BackgroundRuntimeServices` 按宿主能力装配上下文、模型与渠道任务，统一负责退出回收；Electron 原路径保留兼容导出，正式 Electron Bun 进程已使用共享所有者。上下文业务只依赖资产根和当前文件策略端口。
 
-Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。两端均已接入共享 Bun `0.27.0-bun-worker`。Electron 开发态准备本地 gzip 资产，分发包将 Bun/Worker 放入 `resources/background-runtime/`，图片扩展与 tokenizer 从 `app.asar.unpacked` 读取；Windows 真实目录分发包已完成启动、模型流式与退出验证。
+Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。两端均已接入共享 Bun `0.28.0-bun-worker`。Electron 开发态准备本地 gzip 资产，分发包将 Bun/Worker 放入 `resources/background-runtime/`，图片扩展与 tokenizer 从 `app.asar.unpacked` 读取；Windows 真实目录分发包已完成启动、模型流式与退出验证。
 
 - [x] 复用 Electron 已有 `BackgroundContextServices`、`BackgroundModelServices` 及共享核心，将业务实现迁入可共享模块；保留现有上下文与模型能力。
 - [x] 抽离 `process.parentPort`、utility process 消息封装和宿主服务依赖，为 Tauri / Electron 分别提供生命周期与平台能力适配器。
 - [x] 两端接入同一 Bun 业务运行时和业务协议；完成既有能力交接后再切换 Electron 启动入口，收敛被替代的 Node Worker 路径。
 - [x] 验证 Worker 异常退出后的请求失败表现、中断状态、下一次启动恢复可见记录及应用退出回收；任务执行恢复按专门策略处理。
 - [ ] 补齐 macOS / Linux 的启动、就绪、退出和资源布局验证，核对两端上下文、模型、流式与取消链路；沿用 Bun 加 JS bundle 的交付方式。
-- [ ] 清理已迁入的 Renderer 路由与执行所有权，保留移动端原有适配；同步渠道架构和 Electron/Tauri 开发文档的实际实现范围。
+- [x] 清理已迁入的 Renderer 路由与执行所有权，保留移动端原有适配；同步渠道架构和 Electron/Tauri 开发文档的实际实现范围。
 
 ### 3. 聊天与 Agent 任务迁移（后续阶段）
 
@@ -308,3 +308,12 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 运行时更新为 `0.27.0-bun-worker`，RPC 保持版本 2。后台/门面及决策、同步媒体、音乐、视频 11 文件 / 122 项、Recall 和浏览器 Embedding 3 文件 / 15 项通过；真实随包形式 Bun 覆盖统一向量请求。前端/Electron 类型、Vite 生产构建、平台隔离与 Rust 实际启动编译通过。
 - 真实隔离 Tauri 与 Electron 各通过虚拟绑定统一向量请求及诊断、独立向量请求、Recall 缓存未命中及二次命中、Chat 流式和取消；上游每端各收到一次 Recall 请求。刷新保持原后台进程，正常退出后两端 Bun 均已回收。
 - Renderer 清理继续处理设置探测的执行前置解析及模型列表/决策门面的浏览器传输分支，阶段 2 的清理总项继续保留。跨平台、安装升级和带鉴权真实上游验证按原范围接续。
+
+## 设置探测与操作门面执行边界收尾（2026-11-07，Windows x64）
+
+- 设置探测将自动路由草稿直接交给后台，端点覆盖只表达本次检查意图；后台解析模型绑定、实际协议与请求归因。桌面检查沿用费用确认、流式与响应语义校验，自动决策端点标签读取后台尝试记录。
+- 浏览器模型列表、决策与设置探测执行器移至惰性加载模块；桌面门面直接提交后台。删除已失去生产调用的 Renderer 调度包装，将其回归用例迁至共享调度器入口。移动端适配保持原样。
+- 缺少模型协议时保留跨进程错误分类，设置页继续提供模型路由修正入口。Inspector 从后台 capture 接收渠道类型、实际协议、用途与路由来源，并保留设置检查上下文和脱敏边界。
+- 运行时更新为 `0.28.0-bun-worker`，RPC 保持版本 2。真实隔离 Tauri / Electron 各通过六类设置探测、显式端点覆盖、未配置路由提示、模型列表、普通决策和显式协议草稿、取消及 Inspector 对照。探测保持已保存配置和源草稿，刷新保留原 Worker。
+- 后台相关 7 文件 / 86 项、模型列表/决策/设置探测与共享调度器 4 文件 / 41 项通过。前端/Electron 类型检查、Vite 生产构建、平台隔离与 Rust 实际启动编译通过；应用正常退出后两个 Bun Worker 均已回收。
+- 阶段 2 的 Renderer 清理项完成。macOS/Linux 实机、正式安装升级及带鉴权真实上游流式对照继续按原范围验证；聊天与 Agent 所有权、会话状态和无头交付按后续阶段推进。

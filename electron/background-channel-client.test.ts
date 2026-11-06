@@ -487,6 +487,7 @@ it("updates Inspector tool metadata reactively and gives replayed stream chunks 
   const { reactive, watchSyncEffect } = await import("vue");
   const f = fixture(),
     timestamps: number[] = [];
+  let requestMetadata: unknown;
   let decoded = 0,
     stop = () => {};
   f.ports.inspector = {
@@ -494,6 +495,7 @@ it("updates Inspector tool metadata reactively and gives replayed stream chunks 
     makeToolDiagnostics: (value) => reactive(value),
     hooks: {
       onRequest: (event) => {
+        requestMetadata = event.metadata;
         stop = watchSyncEffect(() => {
           decoded =
             event.metadata?.toolDiagnostics?.decodedToolCalls?.length ?? 0;
@@ -502,13 +504,20 @@ it("updates Inspector tool metadata reactively and gives replayed stream chunks 
       onStream: (event) => timestamps.push(event.timestamp),
     },
   };
+  f.options.inspectorContext = {
+    purpose: "system-probe",
+    probeKind: "inference",
+  };
   const pending = createBackgroundChannelClient(f.ports).sendRequest(f.options);
   const upstream = await f.ready();
   const capture = upstream.requestCapture!({
     actualProfileId: "p",
     actualModelId: "m",
     providerType: "openai-compatible",
-    adapterId: "openai",
+    adapterId: "openai-chat-completions",
+    channelType: "aggregate-compatible",
+    executionOperation: "chat",
+    routeSource: "manual",
   });
   capture.observer!.onRequest!({
     requestId: "wire",
@@ -539,6 +548,14 @@ it("updates Inspector tool metadata reactively and gives replayed stream chunks 
   capture.complete(response);
   f.resolve(response);
   await pending;
+  expect(requestMetadata).toMatchObject({
+    purpose: "system-probe",
+    probeKind: "inference",
+    effectiveAdapterId: "openai-chat-completions",
+    channelType: "aggregate-compatible",
+    executionOperation: "chat",
+    routeSource: "manual",
+  });
   expect(decoded).toBe(1);
   expect(timestamps.length).toBeGreaterThanOrEqual(3);
   expect(new Set(timestamps).size).toBe(timestamps.length);

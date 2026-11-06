@@ -253,6 +253,9 @@ export interface LlmRequestOptions {
     actualModelId: string;
     providerType: string;
     adapterId?: string;
+    channelType?: string;
+    executionOperation?: import("@aiohub/llm-core").LlmOperation;
+    routeSource?: import("@aiohub/llm-core").ModelRouteSource;
   }) => {
     observer: import("@aiohub/llm-core").TransportObserver;
     complete(response: LlmResponse): void;

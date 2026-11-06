@@ -24,18 +24,18 @@
 
 ### 1.1 源码核对结论
 
-| 当前事实                                                                                                                                                                                                       | 对设计的影响                                                                                                         |
-| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- |
-| `llm-chat` 的编排、状态与交互服务仍主要位于 WebView；部分网络、存储与计算能力由 Rust 承担。                                                                                                                    | 需要迁出任务所有权及其依赖，单独更换网络请求实现无法达到后台运行目标。                                               |
-| `core/pipeline/defaultProcessors.ts` 当前注册 11 个顶层处理器；`contextPipelineStore` 按启用状态与 `priority` 排序，且支持用户调整顺序。                                                                       | “11 级”只描述当前默认注册规模，执行顺序与步骤数量应以配置为准。                                                      |
-| 处理器仍引用聊天设置、异步任务 Pinia store、转写 composable、图片/PDF 工具与 UI 错误处理器。                                                                                                                   | 运行环境抽象是迁移主体工作，现有目录无法直接整体搬入 Bun。                                                           |
-| 当前检索处理器是 `recall-processor.ts`，通过 `src/tools/recall/services/api.ts` 访问思绪集；该门面仍依赖 Pinia 与 Tauri。                                                                                      | 迁移应围绕现有检索服务契约，保留检索策略与缓存语义。                                                                 |
-| `ChatStreamReceiver` 已处理 UTF-16 offset、请求起始标识和快照对账。                                                                                                                                            | 可以复用客户端对账算法；网络游标、鉴权、版本检查与重放日志需要新增。                                                 |
-| `llm_proxy.rs` 被共享的 `src/llm-apis/common.ts` 调用；`llm_inspector` 有独立的代理服务入口。                                                                                                                  | 渠道与共享请求层迁移时统一评估网络实现，逐项交接消费者和抓包能力；旧代理的去留随该迁移确定。                         |
-| 桌面渠道配置由共享后台 `LlmConfiguration` 持有，`useLlmProfiles.ts` 为客户端门面；Key 选择、轮询与健康状态由共享后台 `LlmKeyState` 持有；`useLlmRequest.ts`、`llmChannelExecution.ts` 将前端状态接到共享核心。 | 渠道管理纳入后台迁移，覆盖权威配置、Key 状态、候选与预算及执行记录；配置 UI 保留为客户端。                           |
-| Tauri 已通过 Rust 启动随包 Bun 子进程，JSON Lines Worker 支持 ready、心跳、运行时查询和 `channels.resolveCandidates`；Windows x64 已有安装包启动验证记录。                                                     | 当前交付为 `bun + worker.cjs`；完整渠道请求执行、聊天任务迁移和其他平台验证继续按迁移清单推进。                      |
-| 共享 `ChannelModelServices` 已装入双桌面 Worker；上下文服务、附件/图片/tokenizer、安全策略和宿主客户端已迁入 `src/background-runtime/`，Electron Bun 子进程使用共享业务所有者。                                | 双桌面已接入同一 Bun 入口和 JSON Lines；Windows 已验证真实 N-API 图片、tokenizer 及 Electron 目录分发包。            |
-| 现有共享包包含 `@aiohub/llm-core`、`@aiohub/agent-preset-core` 等；当前尚无 `packages/chat-server`。                                                                                                           | 优先扩展共享核心；本文的 `ChatBackend`、`BunRuntimeManager`、`ServerHostBridge` 与 `ChatTaskRunner` 均为拟新增抽象。 |
+| 当前事实                                                                                                                                                                                           | 对设计的影响                                                                                                         |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- |
+| `llm-chat` 的编排、状态与交互服务仍主要位于 WebView；部分网络、存储与计算能力由 Rust 承担。                                                                                                        | 需要迁出任务所有权及其依赖，单独更换网络请求实现无法达到后台运行目标。                                               |
+| `core/pipeline/defaultProcessors.ts` 当前注册 11 个顶层处理器；`contextPipelineStore` 按启用状态与 `priority` 排序，且支持用户调整顺序。                                                           | “11 级”只描述当前默认注册规模，执行顺序与步骤数量应以配置为准。                                                      |
+| 处理器仍引用聊天设置、异步任务 Pinia store、转写 composable、图片/PDF 工具与 UI 错误处理器。                                                                                                       | 运行环境抽象是迁移主体工作，现有目录无法直接整体搬入 Bun。                                                           |
+| 当前检索处理器是 `recall-processor.ts`，通过 `src/tools/recall/services/api.ts` 访问思绪集；该门面仍依赖 Pinia 与 Tauri。                                                                          | 迁移应围绕现有检索服务契约，保留检索策略与缓存语义。                                                                 |
+| `ChatStreamReceiver` 已处理 UTF-16 offset、请求起始标识和快照对账。                                                                                                                                | 可以复用客户端对账算法；网络游标、鉴权、版本检查与重放日志需要新增。                                                 |
+| `llm_proxy.rs` 被共享的 `src/llm-apis/common.ts` 调用；`llm_inspector` 有独立的代理服务入口。                                                                                                      | 渠道与共享请求层迁移时统一评估网络实现，逐项交接消费者和抓包能力；旧代理的去留随该迁移确定。                         |
+| 桌面渠道配置由共享后台 `LlmConfiguration` 持有，`useLlmProfiles.ts` 为客户端门面；Key 选择、轮询与健康状态由共享后台 `LlmKeyState` 持有；`useLlmRequest.ts` 与专用操作门面通过任务客户端提交后台。 | 渠道管理纳入后台迁移，覆盖权威配置、Key 状态、候选与预算及执行记录；配置 UI 保留为客户端。                           |
+| Tauri 已通过 Rust 启动随包 Bun 子进程，JSON Lines Worker 支持 ready、心跳、运行时查询和 `channels.resolveCandidates`；Windows x64 已有安装包启动验证记录。                                         | 当前交付为 `bun + worker.cjs`；完整渠道请求执行、聊天任务迁移和其他平台验证继续按迁移清单推进。                      |
+| 共享 `ChannelModelServices` 已装入双桌面 Worker；上下文服务、附件/图片/tokenizer、安全策略和宿主客户端已迁入 `src/background-runtime/`，Electron Bun 子进程使用共享业务所有者。                    | 双桌面已接入同一 Bun 入口和 JSON Lines；Windows 已验证真实 N-API 图片、tokenizer 及 Electron 目录分发包。            |
+| 现有共享包包含 `@aiohub/llm-core`、`@aiohub/agent-preset-core` 等；当前尚无 `packages/chat-server`。                                                                                               | 优先扩展共享核心；本文的 `ChatBackend`、`BunRuntimeManager`、`ServerHostBridge` 与 `ChatTaskRunner` 均为拟新增抽象。 |
 
 当前路由 RPC 为版本 2，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri / Electron Bun 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：Tauri 私有管道注入 Rust 代理 capability，Electron 注入共享 Node HTTP 实现与 OS/PAC 解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；Renderer 请求门面与其余消费者继续按阶段 1.3 迁移。
 
@@ -225,13 +225,13 @@ flowchart TB
 
 下列源码路径相对仓库根目录。迁移覆盖配置与实际执行链路，配置编辑界面继续作为客户端保留。
 
-| 当前入口                                                                             | 后台迁移职责                                                        | 客户端与调用边界                                                                                         |
-| :----------------------------------------------------------------------------------- | :------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------- |
-| `src/composables/useLlmProfiles.ts`、`src/types/llm-profiles.ts`                     | 渠道/模型/虚拟组合的权威配置、版本、导入导出与引用维护              | 表单读取配置投影，经命令更新；模型元数据在创建、导入、刷新或显式应用预设时固化，执行端读取模型已保存值。 |
-| `src/composables/useLlmKeyManager.ts` 及凭据存取适配                                 | Key 选择、健康状态、冷却/恢复与持久化，凭据按授权交给实际请求执行者 | 常规界面接收掩码与状态，凭据维护使用独立授权接口；Rust / JS 间是否传递 Key 随执行边界确定。              |
-| `src/composables/llmChannelExecution.ts`、`packages/llm-core/src/virtual-channel.ts` | 虚拟候选、回放目标、预算、取消、输出后成员固定与尝试记录            | 聊天、Recall、媒体等提交逻辑绑定与用途；各 operation 的支持范围按现有契约逐项迁移。                      |
-| `src/composables/useLlmRequest.ts`、`packages/llm-core`、`src/llm-apis/`             | 模型路由、Provider 参数构建、请求/响应与流解析、错误分类            | 共享核心复用于 Bun 渠道服务；前端 facade 改为后台调用适配，原生 transport 按整轮请求边界接入。           |
-| `src/llm-apis/common.ts`、Rust LLM proxy 与 Inspector 接入                           | 网络策略、上游连接、取消及诊断采集                                  | 业务消费者使用统一执行入口，Inspector 接收按权限脱敏的执行记录。旧路径按消费者迁移进度交接。             |
+| 当前入口                                                                                       | 后台迁移职责                                                        | 客户端与调用边界                                                                                         |
+| :--------------------------------------------------------------------------------------------- | :------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------- |
+| `src/composables/useLlmProfiles.ts`、`src/types/llm-profiles.ts`                               | 渠道/模型/虚拟组合的权威配置、版本、导入导出与引用维护              | 表单读取配置投影，经命令更新；模型元数据在创建、导入、刷新或显式应用预设时固化，执行端读取模型已保存值。 |
+| `src/composables/useLlmKeyManager.ts` 及凭据存取适配                                           | Key 选择、健康状态、冷却/恢复与持久化，凭据按授权交给实际请求执行者 | 常规界面接收掩码与状态，凭据维护使用独立授权接口；Rust / JS 间是否传递 Key 随执行边界确定。              |
+| `src/llm-apis/execution/channelRequestExecutor.ts`、`packages/llm-core/src/virtual-channel.ts` | 虚拟候选、回放目标、预算、取消、输出后成员固定与尝试记录            | 聊天、Recall、媒体等提交逻辑绑定与用途；各 operation 的支持范围按现有契约逐项迁移。                      |
+| `src/composables/useLlmRequest.ts`、`packages/llm-core`、`src/llm-apis/`                       | 模型路由、Provider 参数构建、请求/响应与流解析、错误分类            | 共享核心复用于 Bun 渠道服务；前端 facade 改为后台调用适配，原生 transport 按整轮请求边界接入。           |
+| `src/llm-apis/common.ts`、Rust LLM proxy 与 Inspector 接入                                     | 网络策略、上游连接、取消及诊断采集                                  | 业务消费者使用统一执行入口，Inspector 接收按权限脱敏的执行记录。旧路径按消费者迁移进度交接。             |
 
 渠道域为每次逻辑请求关联绑定、配置版本、任务来源、取消标识和执行预算，输出规范化增量、结果、错误及实际执行信息。具体 DTO 优先沿用共享核心；客户端与 Bun 后台之间补充流式协议和取消确认，候选与预算在后台统一管理。
 

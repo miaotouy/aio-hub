@@ -235,6 +235,7 @@ sendRequest(options)
 - Node Transport 复用 Electron HTTP 的重定向、代理和文件展开服务，按执行所有者持有请求。整条响应流受取消、超时和 `dispose()` 控制；预取消请求在密钥选择前结束，取消后的流事件和最终结果丢弃。
 - 错误构造器与分类器位于 `errors.ts`，`common.ts` 保留重导出和平台 fetch。`TimeoutError`、`LlmApiError` 等跨宿主维持同一类型身份。
 - 桌面模型请求由共享 Bun 的 `ChannelTaskRuntime` 执行，Renderer 负责调用与事件呈现。`useLlmRequest` 的全部用途统一提交后台，浏览器适配器通过 `browser-channel-client.ts` 惰性加载；独立向量入口通过 `browser-embedding-client.ts` 保留浏览器适配。统一 `embeddingInput` 由同一模型中间件处理 Key 状态、诊断和取消，返回维度摘要与 usage；Recall 查询向量缓存未命中也通过独立 Embedding 门面提交逻辑绑定。任务元数据在应用数据根 `llm-runtime/task-records.json` 持久化；Worker 重建后原在途记录为 interrupted，原引用可查询且结果缓存状态显式返回。确认消费的 release 删除持久记录。协议、保留期和错误语义见 [当前渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
+- 设置检查提交自动路由草稿或显式端点意图，由后台解析实际协议；UI 保留费用确认、流式和响应语义校验。模型列表与决策门面的浏览器执行分支分别位于 `browser-model-list-client.ts`、`browser-decision-client.ts`，设置检查的浏览器执行器位于 `browser-probe-executor.ts`，均按宿主能力惰性加载。Inspector 的实际协议、渠道类型、用途与路由来源由后台 capture 返回，设置检查上下文随客户端回放保留。
 - 聊天单节点和多轮编排内核已共享，生产会话状态、上下文接线、Agent 工具循环与审批仍由 Renderer 适配器持有，按 [后台迁移计划](../Plan/llm-channel-backend-runtime-plan.md) 继续交接。
 
 ## 3. 适配器层 (Adapter Layer)
@@ -341,7 +342,7 @@ export interface LlmAdapter {
 
 > **重要**：大部分国产/聚合平台通过 `openai-compatible` 协议走 `openAiAdapter`，无需编写独立适配器。只要 API 格式与 OpenAI Chat Completions 一致，只需在 `adapters/index.ts` 添加映射并可在 `llm-presets/` 添加预设即可。
 > Azure 渠道使用 deployment 风格的 Chat Completions / Embeddings；`azureOpenAiAdapter` 复用 OpenAI wire format，同时负责 `{resource}` / `{deployment}`、`api-version` 与 `api-key` 鉴权转换。
-> 结构化决策通过 `system-one-core` 的 `callDecisionApi` 调用，按模型路由选择 `openrouter-decisions` 或 `typesafe-system-one`，共用桌面 Transport 与答案校验。
+> 结构化决策通过 `system-one-core` 的 `callDecisionApi` 调用，桌面请求由后台按模型路由选择 `openrouter-decisions` 或 `typesafe-system-one` 并执行；浏览器适配复用共享协议与答案校验。
 
 #### Jev 1.14 决策接口（2026-10-16 核实）
 

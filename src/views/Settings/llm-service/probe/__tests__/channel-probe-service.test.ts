@@ -350,13 +350,9 @@ it("uses background drafts for endpoint-overridden chat, embedding and rerank pr
         usage: { promptTokens: 1, totalTokens: 1 },
       })
     );
-    const legacyChat = vi.fn(),
-      legacyEmbedding = vi.fn();
     const service = createChannelProbeService({
       background: { sendProbeRequest, sendProbeEmbedding },
-      adapters: {
-        "openai-compatible": { chat: legacyChat, embedding: legacyEmbedding },
-      },
+      adapters: {},
     });
     const result = await service.probe({
       kind: "inference",
@@ -375,8 +371,6 @@ it("uses background drafts for endpoint-overridden chat, embedding and rerank pr
       expect(sendProbeEmbedding.mock.calls[0][1]).not.toHaveProperty("apiKey");
     expect(received.models[0].routing).toBeUndefined();
     expect(received.customEndpoints).toEqual(source.customEndpoints);
-    expect(legacyChat).not.toHaveBeenCalled();
-    expect(legacyEmbedding).not.toHaveBeenCalled();
     expect(source.apiKeys).toEqual(["profile-key"]);
     expect(source.models[0].routing).toBeDefined();
   }
@@ -460,10 +454,9 @@ it.each(["image", "audio"] as const)(
         ? { content: "", images: [{ b64_json: "cGljdHVyZQ==" }] }
         : { content: "", audioData: new ArrayBuffer(8) }
     );
-    const local = vi.fn();
     const service = createChannelProbeService({
       background: { sendProbeRequest, sendProbeEmbedding: vi.fn() },
-      adapters: { openai: { chat: local, image: local, audio: local } },
+      adapters: {},
     });
     const request = {
       kind: "inference" as const,
@@ -478,11 +471,82 @@ it.each(["image", "audio"] as const)(
     const result = await service.probe({ ...request, allowCostlyMedia: true });
     expect(result).toMatchObject({ success: true, capability });
     expect(sendProbeRequest).toHaveBeenCalledOnce();
-    const [draft, input] = sendProbeRequest.mock.calls[0] as unknown as [LlmProfile, { prompt: string; modelId: string }];
+    const [draft, input] = sendProbeRequest.mock.calls[0] as unknown as [
+      LlmProfile,
+      { prompt: string; modelId: string },
+    ];
     expect(draft.apiKeys).toEqual(["draft-media-key"]);
     expect(input.modelId).toBe("media-model");
     expect(input.prompt.length).toBeGreaterThan(0);
-    expect(local).not.toHaveBeenCalled();
     expect(source.apiKeys).toEqual(["profile-key"]);
   }
 );
+
+// Auto probes hand unresolved draft bindings to the owner; the returned attempt labels the actual protocol.
+it("uses the owner's decision route and never falls back after an owner error", async () => {
+  const source = profile(["decision-model"]);
+  source.type = "aggregate-compatible";
+  source.models[0].capabilities = { decision: true };
+  const callSystemOne = vi.fn();
+  const sendProbeRequest = vi.fn(
+    async (_profile: LlmProfile, _options: unknown) => ({
+      content: "decided",
+      decision: {
+        model: "decision-model",
+        answers: {
+          reachable: {
+            type: "choice" as const,
+            choice: "yes",
+            probabilities: { yes: 1 },
+            confidence: 0.9,
+          },
+        },
+        usage: { inputTokens: 3, outputTokens: 2 },
+      },
+      channelExecution: {
+        requested: { profileId: source.id, modelId: "decision-model" },
+        actual: { profileId: source.id, modelId: "decision-model" },
+        operation: "decision" as const,
+        attempts: [
+          {
+            profileId: source.id,
+            modelId: "decision-model",
+            adapterId: "typesafe-system-one",
+            startedAt: 1,
+            durationMs: 1,
+            status: "success" as const,
+          },
+        ],
+      },
+    })
+  );
+  const service = createChannelProbeService({
+    background: { sendProbeRequest, sendProbeEmbedding: vi.fn() },
+    adapters: {},
+    callSystemOne,
+  });
+  const request = {
+    kind: "inference" as const,
+    profile: source,
+    modelId: "decision-model",
+  };
+  expect(await service.probe(request)).toMatchObject({
+    success: true,
+    endpointType: "typesafe-system-one",
+  });
+  expect(sendProbeRequest.mock.calls[0][0]).toMatchObject({
+    type: "aggregate-compatible",
+    models: source.models,
+  });
+  sendProbeRequest.mockRejectedValueOnce(
+    Object.assign(new Error("Choose a protocol"), {
+      name: "UnresolvedModelRouteError",
+    })
+  );
+  expect(await service.probe(request)).toMatchObject({
+    success: false,
+    category: "configuration",
+    phase: "prepare",
+  });
+  expect(callSystemOne).not.toHaveBeenCalled();
+});

@@ -1,19 +1,14 @@
 import {
   classifyProbeError,
   isOpenRouterProfile,
-  executeRerankRequest,
-  rerankAdapter,
   resolveProbePlan,
   validateProbeResponse,
-  resolveModelExecution,
-  UnresolvedModelRouteError,
-  type LlmAdapterId,
   type ProbePlan,
   type TransportObserver,
 } from "@aiohub/llm-core";
 import { getHostCapability } from "@/platform/core/capabilities";
 import type { createDesktopChannelClient } from "@/services/desktop-channel-client";
-import { adapters, type LlmAdapter } from "@/llm-apis/adapters";
+import type { LlmAdapter } from "@/llm-apis/adapters";
 import type {
   LlmRequestOptions,
   LlmResponse,
@@ -21,11 +16,9 @@ import type {
 } from "@/llm-apis/common";
 import type { EmbeddingResponse } from "@/llm-apis/embedding-types";
 import { fetchModelsFromApi } from "@/llm-apis/model-fetcher";
-import { callDecisionApi } from "@/llm-apis/system-one-core";
-import { desktopLlmTransport } from "@/llm-apis/transports/desktop";
+import type { callDecisionApi } from "@/llm-apis/system-one-core";
 import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import { inspectorHookRegistry } from "@/tools/llm-inspector/core/hookRegistry";
-import { resolveCustomHeaders } from "../config/customHeadersPresets";
 import {
   resolveEffectiveProbeEndpointType,
   resolveProbeTarget,
@@ -40,7 +33,7 @@ import type {
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_CONCURRENCY = 8;
 
-type ProbeBackgroundClient = Pick<
+export type ProbeBackgroundClient = Pick<
   ReturnType<typeof createDesktopChannelClient>,
   "sendProbeRequest" | "sendProbeEmbedding"
 >;
@@ -56,9 +49,7 @@ export interface ChannelProbeServiceDependencies {
 export function createChannelProbeService(
   dependencies: ChannelProbeServiceDependencies = {}
 ) {
-  const adapterMap = dependencies.adapters ?? adapters;
   const fetchModels = dependencies.fetchModels ?? fetchModelsFromApi;
-  const callSystemOne = dependencies.callSystemOne ?? callDecisionApi;
   const now = dependencies.now ?? Date.now;
   const monotonicNow =
     dependencies.monotonicNow ??
@@ -150,72 +141,48 @@ export function createChannelProbeService(
         });
       }
 
-      const keyedProfile = withExplicitKey(target.profile, request.apiKey);
-      const route = resolveModelExecution({
-        profile: keyedProfile,
-        // Explicit endpoint checks are a probe override, not a persisted model
-        // binding. Auto checks use the model's normal execution routing.
-        model:
-          request.endpointType && request.endpointType !== "auto"
-            ? { ...model, routing: undefined }
-            : model,
-        operation: plan.capability,
-      });
-      if (
-        plan.capability === "decision" &&
-        (!request.endpointType || request.endpointType === "auto")
-      ) {
-        if (
-          route.adapterId === "openrouter-decisions" ||
-          route.adapterId === "typesafe-system-one"
-        ) {
-          resultEndpointType = route.adapterId;
+      // An explicit endpoint is an isolated draft; auto probes retain model bindings
+      // so the owner can resolve the actual protocol from the submitted snapshot.
+      let executionProfile = withExplicitKey(target.profile, request.apiKey);
+      if (request.endpointType && request.endpointType !== "auto") {
+        executionProfile.models = executionProfile.models.map((item) =>
+          item.id === model.id ? { ...item, routing: undefined } : item
+        );
+      }
+      let executor: ProbeBackgroundClient | undefined;
+      let browserAdapterId: string | undefined;
+      if (dependencies.background !== undefined)
+        executor = dependencies.background ?? undefined;
+      else if (getHostCapability("backgroundJsRuntime").available)
+        executor = (
+          await import("@/services/desktop-channel-client")
+        ).createDesktopChannelClient();
+      if (!executor) {
+        const browser = await (
+          await import("./browser-probe-executor")
+        ).prepareBrowserProbe({
+          profile: executionProfile,
+          model,
+          plan,
+          request,
+          adapters: dependencies.adapters,
+          callSystemOne: dependencies.callSystemOne,
+        });
+        executor = browser.executor;
+        browserAdapterId = browser.route.adapterId;
+        executionProfile = browser.route.effectiveProfile;
+        if (inspectorHookRegistry.shouldCaptureInternal()) {
+          inspectorHookRegistry.setContext(requestId, {
+            ...inspectorHookRegistry.getContext(requestId),
+            channelType: profile.type,
+            effectiveAdapterId: browser.route.adapterId,
+            executionOperation: browser.route.operation,
+            routeSource: browser.route.routeSource,
+          });
         }
       }
-      const adapter =
-        plan.capability === "decision"
-          ? undefined
-          : adapterMap[route.effectiveProfile.type];
-      if (!adapter && plan.capability !== "decision") {
-        throw new Error(`不支持的提供商类型: ${route.effectiveProfile.type}`);
-      }
-      if (inspectorHookRegistry.shouldCaptureInternal()) {
-        inspectorHookRegistry.setContext(requestId, {
-          ...inspectorHookRegistry.getContext(requestId),
-          channelType: profile.type,
-          effectiveAdapterId: route.adapterId,
-          executionOperation: route.operation,
-          routeSource: route.routeSource,
-        });
-      }
-
-      let background: ProbeBackgroundClient | undefined;
-      if (
-        ["chat", "embedding", "rerank", "decision", "image", "audio"].includes(
-          plan.capability
-        )
-      ) {
-        if (dependencies.background !== undefined)
-          background = dependencies.background ?? undefined;
-        else if (getHostCapability("backgroundJsRuntime").available)
-          background = (
-            await import("@/services/desktop-channel-client")
-          ).createDesktopChannelClient();
-      }
-      const executionProfile =
-        background && request.endpointType && request.endpointType !== "auto"
-          ? {
-              ...route.effectiveProfile,
-              models: route.effectiveProfile.models.map((item) =>
-                item.id === model.id ? { ...item, routing: undefined } : item
-              ),
-            }
-          : route.effectiveProfile;
       const execution = await executePlan({
-        background,
-        adapter,
-        adapterId: route.adapterId,
-        callSystemOne,
+        executor,
         model,
         plan,
         profile: executionProfile,
@@ -223,6 +190,17 @@ export function createChannelProbeService(
         requestId,
         observer,
       });
+      const attempts = execution.response.channelExecution?.attempts;
+      const adapterId =
+        attempts?.[attempts.length - 1]?.adapterId ?? browserAdapterId;
+      if (
+        plan.capability === "decision" &&
+        (!request.endpointType || request.endpointType === "auto") &&
+        (adapterId === "openrouter-decisions" ||
+          adapterId === "typesafe-system-one")
+      ) {
+        resultEndpointType = adapterId;
+      }
       const validation = validateProbeResponse(execution.validation);
       if (!validation.valid) {
         return failureResult(request, startedAt, {
@@ -241,12 +219,17 @@ export function createChannelProbeService(
         usage: execution.response?.usage,
       });
     } catch (error) {
-      if (error instanceof UnresolvedModelRouteError) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "name" in error &&
+        error.name === "UnresolvedModelRouteError"
+      ) {
         return failureResult(request, startedAt, {
           category: "configuration",
           phase: "prepare",
           message: `该模型尚未选择${capabilityLabel(resultCapability ?? request.capability ?? "chat")}协议：请在模型编辑器中设置协议，或选择具体端点后重试`,
-          detail: error.message,
+          detail: error instanceof Error ? error.message : String(error),
           capability: resultCapability,
           endpointType: resultEndpointType,
           firstByteMs,
@@ -364,10 +347,7 @@ export function createChannelProbeService(
 }
 
 interface ExecutePlanOptions {
-  background?: ProbeBackgroundClient;
-  adapter?: LlmAdapter;
-  adapterId: LlmAdapterId;
-  callSystemOne: typeof callDecisionApi;
+  executor: ProbeBackgroundClient;
   model: LlmModelInfo;
   plan: ProbePlan;
   profile: LlmProfile;
@@ -377,7 +357,7 @@ interface ExecutePlanOptions {
 }
 
 async function executePlan(options: ExecutePlanOptions) {
-  const { callSystemOne, model, plan, profile, request, requestId, observer } =
+  const { executor, model, plan, profile, request, requestId, observer } =
     options;
   const baseOptions = {
     ...(model.customParameters ?? {}),
@@ -389,42 +369,33 @@ async function executePlan(options: ExecutePlanOptions) {
     requestId,
     allowDisabledProfile: true,
     suppressErrorLog: true,
+    inspectorContext: inspectorHookRegistry.shouldCaptureInternal()
+      ? {
+          ...inspectorHookRegistry.getContext(requestId),
+          channelType: profile.type,
+          executionOperation: plan.capability,
+        }
+      : undefined,
     transportObserver: observer,
     networkStrategy: profile.networkStrategy,
     relaxIdCerts: profile.relaxIdCerts,
     http1Only: profile.http1Only,
   };
 
-  // 结构化决策按解析后的协议直接调用对应端点。
   if (plan.capability === "decision") {
-    const response = options.background
-      ? (
-          await options.background.sendProbeRequest(profile, {
-            ...baseOptions,
-            decisionInput: {
-              state: plan.decision!.state,
-              questions: plan.decision!.questions,
-            },
-          })
-        ).decision
-      : await callSystemOne(profile, {
-          adapterId: options.adapterId,
-          model: model.id,
-          state: plan.decision!.state,
-          questions: plan.decision!.questions,
-          apiKey: request.apiKey,
-          timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-          signal: request.signal,
-          requestId,
-          transportObserver: observer,
-          networkStrategy: profile.networkStrategy,
-          relaxInvalidCerts: profile.relaxIdCerts,
-          http1Only: profile.http1Only,
-        });
+    const probeResponse = await executor.sendProbeRequest(profile, {
+      ...baseOptions,
+      decisionInput: {
+        state: plan.decision!.state,
+        questions: plan.decision!.questions,
+      },
+    });
+    const response = probeResponse.decision;
     if (!response) throw new Error("决策服务未返回结构化结果");
     const answerCount = Object.keys(response.answers).length;
     return {
       response: {
+        ...probeResponse,
         content: `返回 ${answerCount} 项结构化决策`,
         usage: {
           promptTokens: response.usage.inputTokens,
@@ -434,11 +405,6 @@ async function executePlan(options: ExecutePlanOptions) {
       } satisfies LlmResponse,
       validation: { capability: plan.capability, decision: response },
     };
-  }
-
-  const adapter = options.adapter;
-  if (!adapter) {
-    throw new Error(`不支持的提供商类型: ${profile.type}`);
   }
 
   switch (plan.capability) {
@@ -453,9 +419,7 @@ async function executePlan(options: ExecutePlanOptions) {
           if (chunk.length > 0) streamDeltaReceived = true;
         },
       };
-      const response = await (options.background
-        ? options.background.sendProbeRequest(profile, chatOptions)
-        : adapter.chat(profile, chatOptions));
+      const response = await executor.sendProbeRequest(profile, chatOptions);
       return {
         response,
         validation: {
@@ -467,76 +431,31 @@ async function executePlan(options: ExecutePlanOptions) {
       };
     }
     case "embedding": {
-      if (!adapter.embedding)
-        throw new Error("当前 Provider Adapter 不支持嵌入能力");
       // Authentication belongs to the prepared profile, never to the ordinary embedding DTO.
       const { apiKey: _apiKey, ...embeddingBaseOptions } = baseOptions;
       const embeddingOptions = {
         ...embeddingBaseOptions,
         input: plan.embedding!.input,
       };
-      const embedding = await (options.background
-        ? options.background.sendProbeEmbedding(profile, embeddingOptions)
-        : adapter.embedding(profile, embeddingOptions));
+      const embedding = await executor.sendProbeEmbedding(
+        profile,
+        embeddingOptions
+      );
       return {
         response: embeddingToResponse(embedding),
         validation: { capability: plan.capability, embedding },
       };
     }
     case "rerank": {
-      const probeResponse = options.background
-        ? await options.background.sendProbeRequest(profile, {
-            ...baseOptions,
-            rerankQuery: plan.rerank!.query,
-            rerankDocuments: plan.rerank!.documents,
-          })
-        : undefined;
-      const rerank = options.background
-        ? probeResponse!.rerank!
-        : await executeRerankRequest({
-            adapter: rerankAdapter,
-            profile: {
-              provider: profile.type,
-              baseUrl: profile.baseUrl,
-              apiKey: profile.apiKeys[0],
-              headers: resolveCustomHeaders(profile.customHeaders),
-              endpoints: profile.customEndpoints,
-              options:
-                profile.options as import("@aiohub/llm-core").ProviderProfile["options"],
-            },
-            request: {
-              model: model.id,
-              query: plan.rerank!.query,
-              documents: plan.rerank!.documents,
-              requestId,
-            },
-            transport: desktopLlmTransport,
-            transportOptions: {
-              requestId,
-              signal: request.signal,
-              timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-              observer,
-              network: {
-                strategy: profile.networkStrategy,
-                relaxInvalidCerts: profile.relaxIdCerts,
-                http1Only: profile.http1Only,
-              },
-            },
-          });
+      const probeResponse = await executor.sendProbeRequest(profile, {
+        ...baseOptions,
+        rerankQuery: plan.rerank!.query,
+        rerankDocuments: plan.rerank!.documents,
+      });
+      const rerank = probeResponse.rerank;
       if (!rerank) throw new Error("重排服务未返回排序结果");
       return {
-        response:
-          probeResponse ??
-          ({
-            content: `返回 ${rerank.results.length} 条排序结果`,
-            usage: rerank.usage?.totalTokens
-              ? {
-                  promptTokens: rerank.usage.totalTokens,
-                  completionTokens: 0,
-                  totalTokens: rerank.usage.totalTokens,
-                }
-              : undefined,
-          } satisfies LlmResponse),
+        response: probeResponse,
         validation: {
           capability: plan.capability,
           rerank,
@@ -545,25 +464,19 @@ async function executePlan(options: ExecutePlanOptions) {
       };
     }
     case "image": {
-      if (!adapter.image)
-        throw new Error("当前 Provider Adapter 不支持图片生成能力");
       const imageOptions: MediaGenerationOptions = {
         ...baseOptions,
         prompt: plan.media!.prompt,
         size: "1024x1024",
         n: 1,
       };
-      const response = await (options.background
-        ? options.background.sendProbeRequest(profile, imageOptions)
-        : adapter.image(profile, imageOptions));
+      const response = await executor.sendProbeRequest(profile, imageOptions);
       return {
         response,
         validation: { capability: plan.capability, response },
       };
     }
     case "audio": {
-      if (!adapter.audio)
-        throw new Error("当前 Provider Adapter 不支持音频生成能力");
       const audioOptions: MediaGenerationOptions = {
         ...baseOptions,
         prompt: plan.media!.prompt,
@@ -572,9 +485,7 @@ async function executePlan(options: ExecutePlanOptions) {
           responseFormat: "mp3",
         },
       };
-      const response = await (options.background
-        ? options.background.sendProbeRequest(profile, audioOptions)
-        : adapter.audio(profile, audioOptions));
+      const response = await executor.sendProbeRequest(profile, audioOptions);
       return {
         response,
         validation: { capability: plan.capability, response },
@@ -593,7 +504,10 @@ function requireModel(profile: LlmProfile, modelId?: string): LlmModelInfo {
 }
 
 function withExplicitKey(profile: LlmProfile, apiKey?: string): LlmProfile {
-  return { ...profile, apiKeys: apiKey ? [apiKey] : [...profile.apiKeys] };
+  return {
+    ...profile,
+    apiKeys: apiKey !== undefined ? [apiKey] : [...profile.apiKeys],
+  };
 }
 
 function cloneProfile(profile: LlmProfile): LlmProfile {

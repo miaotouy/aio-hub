@@ -390,6 +390,9 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           actualModelId: options.modelId,
           providerType: effectiveProfile.type,
           adapterId: execution.adapterId,
+          channelType: profile.type,
+          executionOperation: operation,
+          routeSource: execution.routeSource,
         });
       } catch (error) {
         logger.warn("请求诊断初始化失败", error);

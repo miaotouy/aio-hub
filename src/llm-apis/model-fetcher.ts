@@ -2,9 +2,7 @@
 // Licensed under the Apache License, Version 2.0.
 
 import {
-  executeModelListRequest,
   materializeModelIdentity,
-  modelListAdapter,
   suggestModelIdentityFromProvider,
   type ProviderModelInfo,
   type TransportObserver,
@@ -12,11 +10,9 @@ import {
 import { getProviderTypeInfo } from "../config/llm-providers";
 import { getHostCapability } from "../platform/core/capabilities";
 import { createDesktopChannelClient } from "../services/desktop-channel-client";
-import { desktopLlmTransport } from "@/llm-apis/transports/desktop";
 import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
-import { resolveCustomHeaders } from "@/views/Settings/llm-service/config/customHeadersPresets";
 
 const logger = createModuleLogger("ModelFetcher");
 const errorHandler = createModuleErrorHandler("ModelFetcher");
@@ -66,36 +62,12 @@ export async function fetchModelsFromApi(
             transportObserver: diagnostics.observer,
           }
         )
-      : await executeModelListRequest({
-          adapter: modelListAdapter,
-          profile: {
-            provider: profile.type,
-            baseUrl: profile.baseUrl,
-            apiKey: options.apiKey ?? profile.apiKeys?.[0],
-            headers: resolveCustomHeaders(profile.customHeaders),
-            endpoints: profile.customEndpoints?.models
-              ? { models: profile.customEndpoints.models }
-              : undefined,
-          },
-          request: {
-            provider: profile.type,
-            endpoint: providerInfo.modelListEndpoint,
-            includeAllOutputModalities:
-              profile.type === "openrouter" ||
-              profile.baseUrl.includes("openrouter.ai"),
-          },
-          transport: desktopLlmTransport,
-          transportOptions: {
-            requestId,
-            timeoutMs: options.timeoutMs ?? 60_000,
-            signal: options.signal,
-            observer: diagnostics.observer,
-            network: {
-              strategy: "proxy",
-              relaxInvalidCerts: profile.relaxIdCerts,
-              http1Only: profile.http1Only,
-            },
-          },
+      : await (
+          await import("../services/browser-model-list-client")
+        ).fetchBrowserModels(profile, {
+          ...options,
+          requestId,
+          observer: diagnostics.observer,
         });
     const models = result.models.map((model) =>
       toDesktopModelInfo(model, profile.type)

@@ -5,10 +5,7 @@ import type {
   MediaGenerationOptions,
   LlmResponse,
 } from "@/llm-apis/common";
-vi.mock("@/tools/vcp-connector/stores/vcpConnectorStore", () => ({
-  useVcpStore: () => ({ config: { wsUrl: "" } }),
-}));
-import { sendChannelRequest } from "../llmChannelExecution";
+import { sendChannelRequest } from "../channelRequestExecutor";
 
 function fixture() {
   const members: LlmProfile[] = ["primary", "backup"].map((id) => ({
@@ -67,7 +64,7 @@ function fixture() {
 }
 const unavailable = () =>
   Object.assign(new Error("temporarily unavailable"), { status: 503 });
-describe("desktop channel boundary", () => {
+describe("shared channel scheduling boundary", () => {
   it("dispatches physical model IDs with member policy and retains the logical identity", async () => {
     const input = fixture();
     const send = vi.fn(
@@ -87,7 +84,8 @@ describe("desktop channel boundary", () => {
         inspectorContext: { sessionId: "session" },
       },
       input.getProfiles,
-      send
+      send,
+      () => ""
     );
     expect(send.mock.calls.map(([o]) => [o.profileId, o.modelId])).toEqual([
       ["primary", "primary-model"],
@@ -124,7 +122,8 @@ describe("desktop channel boundary", () => {
     await sendChannelRequest(
       { ...input.options, onStream: seen },
       input.getProfiles,
-      send
+      send,
+      () => ""
     );
     expect(seen.mock.calls).toEqual([["backup"]]);
   });
@@ -141,7 +140,7 @@ describe("desktop channel boundary", () => {
       }
     );
     await expect(
-      sendChannelRequest(input.options, input.getProfiles, send)
+      sendChannelRequest(input.options, input.getProfiles, send, () => "")
     ).rejects.toMatchObject({
       retryable: false,
       attempts: [{ decision: { reason: "output_started" } }],
@@ -164,7 +163,8 @@ describe("desktop channel boundary", () => {
           ],
         },
         input.getProfiles,
-        send
+        send,
+        () => ""
       )
     ).rejects.toThrow("能力不足");
     input.members[1].toolHandling = {
@@ -172,7 +172,7 @@ describe("desktop channel boundary", () => {
       upstreamProtocol: "vcp-text",
     };
     await expect(
-      sendChannelRequest(input.options, input.getProfiles, send)
+      sendChannelRequest(input.options, input.getProfiles, send, () => "")
     ).rejects.toThrow("工具处理方式");
     expect(send).toHaveBeenCalledTimes(0);
   });
@@ -202,7 +202,8 @@ describe("desktop channel boundary", () => {
           ],
         },
         input.getProfiles,
-        send
+        send,
+        () => ""
       )
     ).rejects.toThrow("能力不足");
     expect(send).not.toHaveBeenCalled();
@@ -231,7 +232,8 @@ describe("desktop channel boundary", () => {
     const first = await sendChannelRequest(
       input.options,
       input.getProfiles,
-      send
+      send,
+      () => ""
     );
     expect(first.reasoningArtifacts?.[0].payload).toBe(payload);
     expect(first.reasoningArtifacts?.[0].channelTarget).toEqual({
@@ -251,7 +253,8 @@ describe("desktop channel boundary", () => {
         ],
       },
       input.getProfiles,
-      send
+      send,
+      () => ""
     );
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0].profileId).toBe("backup");

@@ -366,3 +366,21 @@ it("rejects malformed or conflicting decisions before allocating a model scope",
   expect(createScope).not.toHaveBeenCalled();
   expect(seen).toEqual([]);
 });
+
+// Protect the configuration classification across the actual task/client projection.
+it("retains an unresolved draft route for actionable probe feedback", async () => {
+  const draft = profile("unresolved");
+  draft.type = "aggregate-compatible";
+  draft.models[0].routing = undefined;
+  await expect(
+    client().sendProbeRequest(draft, {
+      profileId: draft.id,
+      modelId: draft.models[0].id,
+      decisionInput,
+    })
+  ).rejects.toMatchObject({
+    name: "UnresolvedModelRouteError",
+    code: "CHANNEL_REQUEST_FAILED",
+  });
+  expect(seen).toHaveLength(0);
+});

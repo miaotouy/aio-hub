@@ -1,0 +1,97 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { ChannelExecution, LlmResponseChunk } from "@aiohub/llm-core";
+import type {
+  LlmRequestOptions,
+  LlmResponse,
+  MediaProgressUpdate,
+} from "../llm-apis/types";
+import type {
+  EmbeddingRequestOptions,
+  EmbeddingResponse,
+} from "../llm-apis/embedding-types";
+import type { ModelScopeOptions } from "../llm-apis/execution/modelServices";
+import type { BackgroundJsRuntimeError } from "./protocol";
+
+/** Local desktop channel tasks. Credentials and diagnostic callbacks use separate capabilities. */
+export type ChannelTaskChatOptions = Omit<
+  LlmRequestOptions,
+  | "apiKey"
+  | "signal"
+  | "onStream"
+  | "onResponseChunk"
+  | "onReasoningStream"
+  | "onPartialImage"
+  | "onMediaProgress"
+  | "transportObserver"
+  | "requestCapture"
+>;
+export type ChannelTaskEmbeddingOptions = Omit<
+  EmbeddingRequestOptions,
+  "signal" | "transportObserver"
+>;
+export type ChannelTaskSubmit = {
+  ownerId: string;
+  /** `${serverTime}:${randomUUID}`. Admission expires after one minute; retries reuse the entire body. */
+  requestId: string;
+  /** Transitional, validated desktop preferences; network/storage capabilities stay host-owned. */
+  scope: Omit<ModelScopeOptions, "signal" | "onChannelExecution">;
+  request:
+    | { kind: "chat"; options: ChannelTaskChatOptions }
+    | {
+        kind: "embedding";
+        profileId: string;
+        options: ChannelTaskEmbeddingOptions;
+      };
+};
+export type ChannelTaskRef = { ownerId: string; requestId: string };
+export type ChannelTaskStatus =
+  "preparing" | "running" | "succeeded" | "failed" | "cancelled" | "released";
+export type ChannelTaskMetadata = ChannelTaskRef & {
+  kind: "chat" | "embedding";
+  profileId: string;
+  modelId: string;
+  status: ChannelTaskStatus;
+  createdAt: number;
+  finishedAt?: number;
+  configurationRevision?: string;
+};
+export type ChannelTaskEventPayload =
+  | { type: "content"; value: string }
+  | { type: "reasoning"; value: string }
+  | { type: "response-chunk"; value: LlmResponseChunk }
+  | { type: "partial-image"; value: { base64: string; index: number } }
+  | { type: "media-progress"; value: MediaProgressUpdate };
+export type ChannelTaskEvent = ChannelTaskEventPayload & {
+  sequence: number;
+  at: number;
+};
+export type ChannelTaskSnapshot = {
+  content: string;
+  reasoningContent: string;
+  partialImage?: { base64: string; index: number };
+  mediaProgress?: MediaProgressUpdate;
+};
+export type ChannelTaskFailure = BackgroundJsRuntimeError & {
+  channelExecution?: ChannelExecution;
+};
+export type ChannelTaskRead = {
+  task: ChannelTaskMetadata;
+  execution?: ChannelExecution;
+  /** A gap replaces the client's accumulated stream with this snapshot at cursor. */
+  resetRequired: boolean;
+  snapshot?: ChannelTaskSnapshot;
+  events: ChannelTaskEvent[];
+  cursor: number;
+  result?: LlmResponse | EmbeddingResponse;
+  error?: ChannelTaskFailure;
+};
+export type ChannelTaskInfo = {
+  ownerId: string;
+  serverTime: number;
+  admissionWindowMs: number;
+  retentionMs: number;
+  maxTasks: number;
+  maxRetainedIds: number;
+  maxActive: number;
+};

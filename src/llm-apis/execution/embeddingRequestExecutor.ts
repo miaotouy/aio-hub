@@ -17,13 +17,18 @@ export type EmbeddingAdapter = (
 /** Shared model routing and channel policy; hosts supply adapters and key ownership. */
 export function createEmbeddingRequestExecutor(ports: {
   executeChannel: ConfiguredChannelExecutor;
+  executePhysicalChannel?: boolean;
   getAdapter(provider: string): EmbeddingAdapter | undefined;
 }) {
   async function sendEmbedding(
     profile: LlmProfile,
-    options: EmbeddingRequestOptions
+    options: EmbeddingRequestOptions,
+    physical = false
   ): Promise<EmbeddingResponse> {
-    if (profile.type === "virtual")
+    if (
+      profile.type === "virtual" ||
+      (ports.executePhysicalChannel && !physical)
+    )
       return ports.executeChannel({
         profile,
         modelId: options.modelId,
@@ -31,15 +36,19 @@ export function createEmbeddingRequestExecutor(ports: {
         signal: options.signal,
         timeoutMs: options.timeout,
         execute: (member, modelId, signal, timeout) =>
-          sendEmbedding(member, {
-            ...options,
-            modelId,
-            signal,
-            timeout,
-            forceProxy: undefined,
-            relaxIdCerts: member.relaxIdCerts,
-            http1Only: member.http1Only,
-          }),
+          sendEmbedding(
+            member,
+            {
+              ...options,
+              modelId,
+              signal,
+              timeout,
+              forceProxy: undefined,
+              relaxIdCerts: member.relaxIdCerts,
+              http1Only: member.http1Only,
+            },
+            true
+          ),
       });
     const model = profile.models.find(
       (item) => item.id === options.modelId

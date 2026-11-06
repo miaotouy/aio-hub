@@ -253,6 +253,8 @@ export async function executeChannelRequest<
   requiredCapabilities?: readonly string[];
   allowDisabledProfile?: boolean;
   pinnedTarget?: ChannelTarget;
+  /** Diagnostics/progress observers cannot alter request execution. */
+  onExecution?: (execution: ChannelExecution) => void;
   resolveCandidates?: (input: {
     profile: P;
     modelId: string;
@@ -323,6 +325,24 @@ export async function executeChannelRequest<
   );
   const deadline = Date.now() + budget;
   const attempts: ChannelAttempt[] = [];
+  const publish = () => {
+    const actual = attempts[attempts.length - 1];
+    if (!actual || !input.onExecution) return;
+    try {
+      input.onExecution({
+        ...(configurationRevision ? { configurationRevision } : {}),
+        requested: { profileId: input.profile.id, modelId: input.modelId },
+        actual: { profileId: actual.profileId, modelId: actual.modelId },
+        operation: input.operation,
+        attempts: attempts.map((attempt) => ({
+          ...attempt,
+          decision: attempt.decision ? { ...attempt.decision } : undefined,
+        })),
+      });
+    } catch {
+      /* An observer failure cannot retry or fail an upstream request. */
+    }
+  };
   let lastError: unknown;
   const count = virtual ? Math.min(config!.maxAttempts, candidates.length) : 1;
   for (const candidate of candidates.slice(0, count)) {
@@ -415,6 +435,7 @@ export async function executeChannelRequest<
         durationMs: Date.now() - startedAt,
         status: "success",
       });
+      publish();
       return {
         response,
         execution: {
@@ -446,6 +467,7 @@ export async function executeChannelRequest<
           reason,
         },
       });
+      publish();
       if (input.signal?.aborted) throw input.signal.reason ?? error;
       if (!virtual) throw error;
       if (hasOutput || !isChannelRetryableError(error))

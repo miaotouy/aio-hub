@@ -96,7 +96,17 @@ describe("virtual channel request contract", () => {
       .fn()
       .mockRejectedValueOnce(http(429))
       .mockResolvedValueOnce("ok");
-    const result = await executeChannelRequest({ ...input, execute });
+    const onExecution = vi.fn((execution) => {
+      // Observer mutation/failure must not affect attempts, failover or the completed response.
+      execution.attempts[0].status = "success";
+      throw Error("fixture observer failure");
+    });
+    const result = await executeChannelRequest({
+      ...input,
+      execute,
+      onExecution,
+    });
+    expect(onExecution).toHaveBeenCalledTimes(2);
     expect(execute.mock.calls.map(([t]) => t.profile.id)).toEqual([
       "primary",
       "backup",
@@ -138,6 +148,7 @@ describe("virtual channel request contract", () => {
   it("cancellation terminates the active attempt without trying backup", async () => {
     const controller = new AbortController();
     const aborted = vi.fn();
+    const onExecution = vi.fn();
     const execute = vi.fn(
       async ({ signal }) =>
         new Promise<string>((_, reject) => {
@@ -152,11 +163,19 @@ describe("virtual channel request contract", () => {
       executeChannelRequest({
         ...fixture(),
         signal: controller.signal,
+        onExecution,
         execute,
       })
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(execute).toHaveBeenCalledTimes(1);
     expect(aborted).toHaveBeenCalledTimes(1);
+    expect(onExecution).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attempts: [
+          expect.objectContaining({ profileId: "primary", status: "error" }),
+        ],
+      })
+    );
   });
   it("times out a stalled member, aborts it and passes the remaining budget to backup", async () => {
     vi.useFakeTimers();

@@ -1,6 +1,8 @@
 import {
   executeChannelRequest,
   resolveChannelReplayTarget,
+  resolveModelExecution,
+  type ChannelExecution,
   type ChannelCandidateResolution,
   type LlmOperation,
 } from "@aiohub/llm-core";
@@ -78,10 +80,53 @@ export async function sendChannelRequest(
     profiles: readonly LlmProfile[];
     requiredCapabilities?: readonly string[];
     allowDisabledProfile?: boolean;
-  }) => Promise<ChannelCandidateResolution>
+  }) => Promise<ChannelCandidateResolution>,
+  onExecution?: (execution: ChannelExecution) => void
 ): Promise<LlmResponse> {
   const profile = getProfiles().find((p) => p.id === options.profileId);
-  if (!profile || profile.type !== "virtual") return sendPhysical(options);
+  if (!profile || profile.type !== "virtual") {
+    if (!profile || !onExecution) return sendPhysical(options);
+    const operation = getRequestOperation(options, profile);
+    const model = profile.models.find(
+      (item) => item.id === options.modelId
+    ) ?? { id: options.modelId };
+    const adapter = resolveModelExecution({ profile, model, operation });
+    const startedAt = Date.now();
+    const target = { profileId: profile.id, modelId: options.modelId };
+    const execution: ChannelExecution = {
+      requested: target,
+      actual: target,
+      operation,
+      attempts: [],
+    };
+    const publish = (status: "success" | "error", error?: unknown) => {
+      execution.attempts = [
+        {
+          ...target,
+          adapterId: adapter.adapterId,
+          startedAt,
+          durationMs: Date.now() - startedAt,
+          status,
+          ...(error
+            ? { error: error instanceof Error ? error.message : String(error) }
+            : {}),
+        },
+      ];
+      try {
+        onExecution(structuredClone(execution));
+      } catch {
+        /* Keep diagnostics independent. */
+      }
+    };
+    try {
+      const response = await sendPhysical(options);
+      publish("success");
+      return { ...response, channelExecution: execution };
+    } catch (error) {
+      publish("error", error);
+      throw error;
+    }
+  }
   if (options.apiKey)
     throw new Error("虚拟渠道使用各成员自身的密钥，请在成员渠道中配置");
   const operation = getRequestOperation(options, profile);
@@ -110,6 +155,7 @@ export async function sendChannelRequest(
   const logicalRequestId = options.requestId ?? crypto.randomUUID();
   const result = await executeChannelRequest({
     pinnedTarget,
+    onExecution,
     profile,
     modelId: options.modelId,
     operation,

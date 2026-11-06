@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import type { LlmTransport } from "@aiohub/llm-core";
+import { resolveChannelCandidates, type LlmTransport } from "@aiohub/llm-core";
 import type { LlmProxySettings } from "../transports/capabilities";
 import {
   createModelRequestExecutor,
@@ -23,6 +23,7 @@ import type { LlmProfilesSnapshot } from "../configuration/profiles";
 
 export type ModelScopeOptions = {
   signal?: AbortSignal;
+  onChannelExecution?: ModelRequestPorts["onChannelExecution"];
   headers: HeaderTemplateContext;
   proxy: LlmProxySettings;
   vcpWsUrl: string;
@@ -94,7 +95,21 @@ export class ChannelModelServices {
           );
           return task;
         };
+        const resolveCandidates: NonNullable<
+          ModelRequestPorts["resolveChannelCandidates"]
+        > = async (request) => ({
+          configurationRevision: snapshot.revision,
+          candidates: resolveChannelCandidates(request).map(
+            ({ profile, model, adapterId }) => ({
+              profileId: profile.id,
+              modelId: model.id,
+              adapterId,
+            })
+          ),
+        });
         const executor = createModelRequestExecutor({
+          onChannelExecution: input.onChannelExecution,
+          resolveChannelCandidates: resolveCandidates,
           ...this.ports.diagnostics,
           getProfiles: () => profiles,
           getVcpWsUrl: () => input.vcpWsUrl,
@@ -161,10 +176,14 @@ export class ChannelModelServices {
             resolveHeaderTemplates(headers, input.headers),
         });
         const sendEmbedding = createEmbeddingRequestExecutor({
+          // Task scopes record physical embeddings through the channel/key owner. Direct scopes retain dynamic model probes.
+          executePhysicalChannel: !!input.onChannelExecution,
           executeChannel: (request) =>
             executeConfiguredChannelRequest(request, {
               getProfiles: () => profiles,
               keys: this.ports.keys,
+              onChannelExecution: input.onChannelExecution,
+              resolveChannelCandidates: resolveCandidates,
             }),
           getAdapter: (provider) =>
             (

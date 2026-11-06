@@ -5,6 +5,13 @@ import os from "node:os";
 import { BackgroundRuntimeServices } from "../../src/background-runtime/services";
 import { createNodeLlmTransport } from "../../src/background-runtime/host/network/node-transport";
 import { createRustProxyLlmTransport } from "../../src/background-runtime/host/network/rust-proxy-transport";
+import { randomUUID } from "node:crypto";
+import type {
+  ChannelTaskSubmit,
+  ChannelTaskRead,
+  ChannelTaskMetadata,
+} from "../../src/background-runtime/channel-task-protocol";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../src/background-runtime/protocol";
 import type { LlmProfile } from "../../src/types/llm-profiles";
 import {
   isAbortError,
@@ -164,6 +171,166 @@ try {
     "proxy error classification failed"
   );
   await scope.dispose();
+  // Exercise the production RPC task owner over both host-selected transports.
+  await runtime.keys!.run({ method: "reset", profileId: "primary" });
+  const call = async <T>(method: string, payload: unknown): Promise<T> => {
+    const reply = await runtime.dispatch(
+      {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+        id: randomUUID(),
+        method,
+        payload,
+      },
+      {}
+    );
+    if (!reply.ok)
+      throw Object.assign(Error(reply.error!.message), reply.error);
+    return reply.result as T;
+  };
+  const info = await call<{ ownerId: string; serverTime: number }>(
+    "channels.getTaskInfo",
+    null
+  );
+  const submit = (action: string, logical = false): ChannelTaskSubmit => ({
+    ownerId: info.ownerId,
+    requestId: `${Date.now()}:${randomUUID()}`,
+    scope: {
+      proxy: { mode: "none" },
+      vcpWsUrl: "",
+      headers: {
+        appName: "FixtureApp",
+        appVersion: "fixture",
+        userAgent: "fixture",
+        secChUa: "",
+        secChUaPlatform: "Windows",
+        acceptLanguage: "zh-CN",
+      },
+    },
+    request: {
+      kind: "chat",
+      options: {
+        profileId: logical ? "logical" : "primary",
+        modelId: logical ? "logical-model" : "primary-model",
+        messages: [{ role: "user", content: action }],
+        stream: ["stream", "cancel"].includes(action),
+      },
+    },
+  });
+  const readUntil = async (
+    input: ChannelTaskSubmit,
+    predicate: (value: ChannelTaskRead) => boolean
+  ) => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const value = await call<ChannelTaskRead>("channels.read", input);
+      if (predicate(value)) return value;
+      await Bun.sleep(5);
+    }
+    throw Error("task read timed out");
+  };
+  const terminal = (input: ChannelTaskSubmit) =>
+    readUntil(
+      input,
+      (value) => !["preparing", "running"].includes(value.task.status)
+    );
+  const streamedTask = submit("stream");
+  const receipts = await Promise.all([
+    call<ChannelTaskMetadata>("channels.submit", streamedTask),
+    call<ChannelTaskMetadata>("channels.submit", streamedTask),
+  ]);
+  ensure(
+    receipts.every((receipt) => receipt.requestId === streamedTask.requestId),
+    "task deduplication failed"
+  );
+  const streamedResult = await terminal(streamedTask);
+  ensure(
+    streamedResult.task.status === "succeeded" &&
+      streamedResult.result &&
+      "content" in streamedResult.result &&
+      streamedResult.result.content === "你好" &&
+      streamedResult.result.channelExecution?.attempts.length === 1 &&
+      streamedResult.events
+        .filter((event) => event.type === "content")
+        .map((event) => event.value)
+        .join("") === "你好",
+    "task streaming failed"
+  );
+  const fallbackTask = submit("failover", true);
+  await call("channels.submit", fallbackTask);
+  const fallbackResult = await terminal(fallbackTask);
+  ensure(
+    fallbackResult.task.status === "succeeded" &&
+      fallbackResult.result?.channelExecution?.attempts.length === 2 &&
+      fallbackResult.result.channelExecution.actual.profileId === "backup",
+    "task failover failed"
+  );
+  const cancelTask = submit("cancel");
+  await call("channels.submit", cancelTask);
+  await readUntil(cancelTask, (value) =>
+    value.events.some(
+      (event) => event.type === "content" && event.value === "partial"
+    )
+  );
+  await call("channels.cancel", cancelTask);
+  const cancelledTask = await terminal(cancelTask);
+  ensure(
+    cancelledTask.task.status === "cancelled" &&
+      cancelledTask.error?.code === "TASK_CANCELLED" &&
+      cancelledTask.error.channelExecution?.attempts.length === 1,
+    "task cancellation failed"
+  );
+  const virtualCancel = submit("cancel", true);
+  await call("channels.submit", virtualCancel);
+  await readUntil(virtualCancel, (value) =>
+    value.events.some((event) => event.type === "content")
+  );
+  await call("channels.cancel", virtualCancel);
+  const virtualCancelled = await terminal(virtualCancel);
+  ensure(
+    virtualCancelled.error?.channelExecution?.attempts.length === 1 &&
+      virtualCancelled.error.channelExecution.attempts[0].decision?.reason ===
+        "output_started",
+    "virtual cancellation lost attempt attribution"
+  );
+  const failedTask = submit("all-fail", true);
+  await call("channels.submit", failedTask);
+  const failed = await terminal(failedTask);
+  ensure(
+    failed.task.status === "failed" &&
+      failed.error?.channelExecution?.attempts.length === 2 &&
+      !JSON.stringify(failed).includes("fixture-primary"),
+    "failed task lost or exposed attempt attribution"
+  );
+  const embeddingTask: ChannelTaskSubmit = {
+    ...submit("unused"),
+    request: {
+      kind: "embedding",
+      profileId: "primary",
+      options: { modelId: "primary-model", input: "fixture input" },
+    },
+  };
+  await call("channels.submit", embeddingTask);
+  const embeddingResult = await terminal(embeddingTask);
+  ensure(
+    embeddingResult.task.status === "succeeded" &&
+      embeddingResult.result &&
+      "data" in embeddingResult.result &&
+      embeddingResult.result.data[0].embedding[0] === 0.25 &&
+      embeddingResult.result.channelExecution?.attempts.length === 1,
+    "task embedding failed"
+  );
+  const records = await call<ChannelTaskMetadata[]>("channels.list", null);
+  ensure(
+    records.length === 6 &&
+      records.every((record) => record.ownerId === info.ownerId),
+    "task reconnect listing failed"
+  );
+  await call("channels.release", streamedTask);
+  ensure(
+    (await call<ChannelTaskRead>("channels.read", streamedTask)).task.status ===
+      "released",
+    "task release failed"
+  );
   console.log(
     JSON.stringify({
       engine: "bun",
@@ -174,6 +341,7 @@ try {
       cancelled: true,
       timedOut: true,
       proxyErrorClassified: true,
+      channelTasks: true,
     })
   );
 } finally {

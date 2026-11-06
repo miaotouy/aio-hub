@@ -44,6 +44,9 @@ import {
 } from "../continuation";
 
 export interface ModelRequestPorts {
+  onChannelExecution?: (
+    execution: import("@aiohub/llm-core").ChannelExecution
+  ) => void;
   getProfiles(): LlmProfile[];
   resolveChannelCandidates?(input: {
     profile: LlmProfile;
@@ -890,7 +893,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       () => profiles,
       (request) => sendPhysicalRequest(request, profiles),
       ports.getVcpWsUrl,
-      ports.resolveChannelCandidates
+      ports.resolveChannelCandidates,
+      ports.onChannelExecution
     );
   };
 

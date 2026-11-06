@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，推进后台请求入口与生命周期；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已接入后台任务入口，推进调用门面交接；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -59,6 +59,10 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - [ ] 让后台拥有单次请求中的候选、Key 选择和尝试记录；Renderer 接收流式增量、终态和可展示错误。
 - [ ] 贯通取消、超时和流式生命周期；窗口刷新或关闭不丢失应用级请求状态，客户端重新连接后可查询后台状态。
 - [ ] 对照真实上游请求核对流式结果、流中取消、代理/TLS 与 Inspector，并验证回退顺序和执行记录；按消费者交接旧 proxy。
+
+**1.3 当前进展**：双桌面 Worker 已接入 `ChannelTaskRuntime`，开放 `channels.getTaskInfo/submit/read/cancel/release/list`。Chat 与独立 Embedding 可通过该入口执行，后台持有配置快照、Key、尝试记录和取消控制器；短 RPC 提交后立即返回回执，流式结果按游标读取。任务归应用所有，刷新或关闭提交窗口后继续执行。事件缺口返回文本/推理快照，终态结果保留十分钟；释放结果后保留短期去重回执，过期请求标识与旧 Worker 所有者均拒绝重新执行。当前协议和缓存边界见 [C/S 设计的渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
+
+接下来交接 `useLlmRequest` 及直接消费者：恢复回调、Inspector 与显式逐 Key 探测，补齐媒体、转写和 Rerank。提交中的代理偏好、请求头模板上下文和 VCP 地址暂由调用方提供并校验，应用偏好的后台读取仍需接线。任务记录当前保存在 Worker 内存，崩溃后的可见中断记录按阶段 2 完善。上述四项继续保持进行中。
 
 ### 2. 双桌面统一 Bun 后台
 
@@ -134,3 +138,11 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 无效 JSON 的稳定错误码同为 `INVALID_REQUEST`，解析器错误文字有差异。错误处理应使用错误码。
 - 当前 Worker 的 `runtime.getInfo.engine` 固定为 bun；对照版本身份由实际可执行文件与独立探针确认。后续若支持多运行时，需要调整该诊断字段。
 - 真实上游流式执行、流传输中途取消、代理/TLS、原生扩展、资源占用和跨平台差异仍待对应迁移阶段验证。
+
+## 阶段 1.3 后台任务入口验证（2026-11-07，Windows x64）
+
+- Tauri Bun `0.8.0-bun-worker` 与 Electron Node `0.10.0-node` 已接入同一任务协议。真实双桌面隔离实例使用本地 HTTP 假上游，验证重复提交只发送一次上游请求、SSE 游标读取、虚拟渠道按 primary → backup 回退、流中取消、等待响应头超时及独立 Embedding。
+- 刷新真实主窗口后 Worker 与任务所有者保持，按原游标读取剩余输出；请求在途编辑配置时，旧任务沿用原 revision，新任务读取更新 revision。真实分离窗口提交后关闭，主窗口仍可查询任务并读取成功结果。
+- 共享调度在成功、失败和取消时发布尝试投影；后台保留实际渠道与模型归因，错误消息通过固定投影脱敏。物理 Embedding 任务经共享 Key 选择与健康策略，取消后保留所选 Key 的健康状态。
+- 相关后台测试 10 文件 / 90 项、共享核心渠道测试 19 项通过；两种 Bun 网络适配器均覆盖任务协议、失败尝试与流中取消。前端 / Electron / LLM Core 类型检查、Rust 编译检查、平台隔离检查及 Vite 生产构建通过。
+- 真实外部上游、代理/TLS、Inspector 和现有消费者交接继续按本节实施。

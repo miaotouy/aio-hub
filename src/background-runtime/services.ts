@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChannelTaskError, ChannelTaskRuntime } from "./channel-tasks";
 import { ChannelModelServices } from "../llm-apis/execution/modelServices";
 import type { BackgroundModelHostCapabilities } from "./host/capabilities";
 import { createKeyExecutionPort } from "../llm-apis/configuration/keyExecutionPort";
@@ -22,6 +23,7 @@ export class BackgroundRuntimeServices {
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
   readonly models?: ChannelModelServices;
+  readonly tasks?: ChannelTaskRuntime;
   private pending = new Set<Promise<BackgroundJsRuntimeResponse>>();
   private stopping?: Promise<void>;
   constructor(
@@ -37,7 +39,7 @@ export class BackgroundRuntimeServices {
       this.configuration = new LlmConfiguration(
         new NodeConfigurationStorage(root)
       );
-      if (network)
+      if (network) {
         this.models = new ChannelModelServices({
           loadConfiguration: () => this.configuration!.load(),
           keys: createKeyExecutionPort((command) => this.keys!.run(command)),
@@ -47,6 +49,8 @@ export class BackgroundRuntimeServices {
             errors: { error() {}, warn() {} },
           },
         });
+        this.tasks = new ChannelTaskRuntime(this.models);
+      }
     }
   }
   private failure(
@@ -84,9 +88,64 @@ export class BackgroundRuntimeServices {
     if (
       request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION ||
       (!request.method.startsWith("configuration.") &&
-        request.method !== "keys.call")
+        request.method !== "keys.call" &&
+        ![
+          "channels.getTaskInfo",
+          "channels.submit",
+          "channels.read",
+          "channels.cancel",
+          "channels.release",
+          "channels.list",
+        ].includes(request.method))
     )
       return dispatchBackgroundRuntimeRequest(request, runtimeInfo);
+    if (request.method.startsWith("channels.")) {
+      if (!this.tasks)
+        return this.failure(
+          request,
+          "MODEL_SERVICE_UNAVAILABLE",
+          "后台模型能力尚未连接，请重新启动应用"
+        );
+      try {
+        let result;
+        switch (request.method) {
+          case "channels.getTaskInfo":
+            result = this.tasks.info();
+            break;
+          case "channels.submit":
+            result = this.tasks.submit(request.payload);
+            break;
+          case "channels.read":
+            result = this.tasks.read(request.payload);
+            break;
+          case "channels.cancel":
+            result = this.tasks.cancel(request.payload);
+            break;
+          case "channels.release":
+            result = this.tasks.release(request.payload);
+            break;
+          case "channels.list":
+            result = this.tasks.list();
+            break;
+        }
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ChannelTaskError
+            ? error.code
+            : "CHANNEL_TASK_FAILED",
+          error instanceof ChannelTaskError
+            ? error.message
+            : "渠道任务操作失败，请稍后重试"
+        );
+      }
+    }
     if (request.method === "keys.call") {
       if (!this.keys)
         return this.failure(
@@ -190,6 +249,7 @@ export class BackgroundRuntimeServices {
   }
   shutdown(): Promise<void> {
     return (this.stopping ??= (async () => {
+      await this.tasks?.shutdown();
       await this.models?.shutdown();
       await Promise.allSettled([...this.pending]);
       await Promise.all([

@@ -659,3 +659,42 @@ it("cancels virtual embeddings while Main key selection is pending and ignores a
   await key.promise;
   expect(seen).toHaveLength(0);
 });
+
+// Cancellation must leave the selected embedding credential healthy while preserving the attempt record.
+it("cancels a physical embedding after dispatch without penalizing its selected key", async () => {
+  const member = profile("openai-compatible", "physical-vector");
+  member.models[0].capabilities!.embedding = true;
+  profiles = [member];
+  selectedKey = "selected-embedding-key";
+  const observed = Promise.withResolvers<void>();
+  requestObserved = observed.resolve;
+  respond = () => {};
+  const onChannelExecution = vi.fn();
+  const scope = await service.createScope({ ...options(), onChannelExecution });
+  const abort = new AbortController();
+  const pending = scope.sendEmbedding(member.id, {
+    modelId: "physical-vector",
+    input: "cancel",
+    signal: abort.signal,
+  });
+  const rejected = expect(pending).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  await observed.promise;
+  abort.abort(new DOMException("fixture cancellation", "AbortError"));
+  await rejected;
+  await scope.dispose();
+  expect(seen[0].headers.authorization).toBe("Bearer selected-embedding-key");
+  expect(
+    calls
+      .filter((call) => call.method === "llm.keys.execute")
+      .map((call) => call.params.method)
+  ).toEqual(["pick"]);
+  expect(onChannelExecution).toHaveBeenCalledWith(
+    expect.objectContaining({
+      attempts: [
+        expect.objectContaining({ profileId: member.id, status: "error" }),
+      ],
+    })
+  );
+});

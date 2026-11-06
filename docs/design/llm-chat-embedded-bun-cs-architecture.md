@@ -37,7 +37,28 @@
 | 共享 `ChannelModelServices` 已装入双桌面 Worker；Electron 保留 `BackgroundContextServices` 及 Node utility process 宿主通信。                                                                                  | 作为过渡实现保留现有上下文和模型能力；先抽离 `process.parentPort` 等宿主依赖，再交接到共用 Bun 后台。                |
 | 现有共享包包含 `@aiohub/llm-core`、`@aiohub/agent-preset-core` 等；当前尚无 `packages/chat-server`。                                                                                                           | 优先扩展共享核心；本文的 `ChatBackend`、`BunRuntimeManager`、`ServerHostBridge` 与 `ChatTaskRunner` 均为拟新增抽象。 |
 
-当前路由 RPC 为版本 1，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri Bun / Electron Node 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：Tauri 私有管道注入 Rust 代理 capability，Electron 注入共享 Node HTTP 实现与 OS/PAC 解析。共享业务服务可在 Bun / Node 执行；Renderer 请求入口与完整生命周期继续按阶段 1.3 迁移。
+当前路由 RPC 为版本 1，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri Bun / Electron Node 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：Tauri 私有管道注入 Rust 代理 capability，Electron 注入共享 Node HTTP 实现与 OS/PAC 解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；Renderer 请求门面与其余消费者继续按阶段 1.3 迁移。
+
+#### 当前渠道任务入口（阶段 1.3）
+
+`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。现有 Renderer 请求门面仍按消费者逐项交接；该入口已支持 Chat 与独立 Embedding。
+
+| 方法                   | 行为                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| `channels.getTaskInfo` | 返回任务所有者、服务时间、提交窗口与缓存限额。                                                         |
+| `channels.submit`      | 校验逻辑绑定与输入，启动独立 scope，立即返回任务回执；相同标识与相同正文返回原回执，正文变化返回冲突。 |
+| `channels.read`        | 按所有者、请求标识和事件 cursor 返回状态、增量、尝试投影及终态结果；读取始终是短 RPC。                 |
+| `channels.cancel`      | 中止任务自己的控制器，客户端继续读取取消终态与尝试记录。                                               |
+| `channels.list`        | 枚举当前所有者保留的任务元数据，供新窗口重新发现任务。                                                 |
+| `channels.release`     | 终态后释放结果和事件，保留提交窗口内的去重回执。                                                       |
+
+请求标识采用 `${serverTime}:${randomUUID}`，客户端重试时复用原标识及正文。首次提交接受一分钟内的标识；已有任务直接返回原回执，短期去重回执到期后，原标识随提交窗口过期。Worker 重建会更换任务 `ownerId`，旧所有者收到 `TASK_OWNER_CHANGED`，客户端提示结果待确认并停止自动重发。
+
+任务经历 `preparing → running → succeeded/failed/cancelled`，释放后为 `released`。配置由 Worker 读取并固定到 scope；回执里的 `configurationRevision` 标识该配置快照。共享模型服务完成候选、凭据选择、协议分派和回退，调度每次尝试结束后发布归因投影。后台错误投影保留渠道、模型、协议和决策，尝试错误使用固定展示文本。
+
+事件包含递增 sequence，覆盖正文、推理、响应 chunk、预览图片和媒体进度。缓冲保留最近 256 条且最多 512 KiB；cursor 落后于缓冲时返回 `resetRequired` 与当前文本/推理快照，客户端以返回 cursor 继续读取。完整响应保留最终工具调用等结构化字段。单任务输入与流式快照各限 1 MiB，终态响应限 4 MiB；超限取消任务并返回可行动错误。默认最多同时执行 8 个任务、保留 32 份任务内容和 4096 个短期去重标识，释放结果可归还内容槽位。普通终态结果保留十分钟，到期后在后续访问中回收。
+
+提交暂时携带已校验的代理偏好、请求头模板上下文和 VCP 地址；网络 capability 与持久化根仍由宿主提供。普通任务 DTO 与诊断回调分离，显式逐 Key 探测待专用凭据接口接入。Inspector、媒体/转写/Rerank 消费者，以及应用偏好的后台读取随后交接。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
 
 ### 1.2 借鉴 Minecraft 的架构关系
 

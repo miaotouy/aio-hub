@@ -51,8 +51,25 @@ it.each(["node", "rust"])(
         res.end();
         return;
       }
+      if (target.endsWith("/embeddings")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            object: "list",
+            data: [{ object: "embedding", index: 0, embedding: [0.25, 0.75] }],
+            model: "primary-model",
+            usage: { prompt_tokens: 1, total_tokens: 1 },
+          })
+        );
+        return;
+      }
       const action = request.messages.at(-1).content;
       if (action === "timeout") return;
+      if (action === "all-fail") {
+        res.writeHead(503);
+        res.end("Bearer fixture-primary");
+        return;
+      }
       if (action === "proxy-error") {
         res.writeHead(502, { "x-aio-proxy-origin": "aiohub" });
         res.end("fixture connection failed");
@@ -116,9 +133,10 @@ it.each(["node", "rust"])(
         cancelled: true,
         timedOut: true,
         proxyErrorClassified: true,
+        channelTasks: true,
       });
       expect(seen.filter((r) => !r.target.endsWith("/interrupt"))).toHaveLength(
-        6
+        14
       );
       expect(seen.every((r) => r.capability)).toBe(true);
       expect(

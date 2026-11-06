@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { receiveChannelOutputs } from "./channel-output-receiver";
 import { serializeTranscriptionInput } from "../llm-apis/transcription-input";
 import type {
   ChannelTaskInfo,
@@ -359,7 +360,22 @@ export function createBackgroundChannelClient(
                 : !("content" in state.result))
             )
               throw Error("后台请求结果已释放或格式无效，请重新查询请求记录");
-            return state.result;
+            try {
+              return await receiveChannelOutputs(
+                state.result,
+                (assetId, offset) =>
+                  ports.call("channels.readOutput", {
+                    ...ref,
+                    assetId,
+                    offset,
+                  }),
+                signal
+              );
+            } catch (error) {
+              // A failed transfer keeps the original successful task available for reconciliation.
+              terminal = false;
+              throw error;
+            }
           }
           await (ports.delay ?? delay)(signal);
         }

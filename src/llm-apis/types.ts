@@ -650,6 +650,7 @@ export interface LlmResponse {
   timings?: Record<string, any>;
   /** 生成的图片列表 */
   images?: Array<{
+    outputRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
     url?: string;
     b64_json?: string | ArrayBuffer;
     revisedPrompt?: string;
@@ -657,6 +658,7 @@ export interface LlmResponse {
   }>;
   /** 生成的视频列表 */
   videos?: Array<{
+    outputRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
     url?: string;
     b64_json?: string | ArrayBuffer;
     id?: string;
@@ -665,6 +667,7 @@ export interface LlmResponse {
   }>;
   /** 生成的音频列表 */
   audios?: Array<{
+    outputRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
     url?: string;
     b64_json?: string | ArrayBuffer;
     format?: string;
@@ -672,4 +675,8 @@ export interface LlmResponse {
   }>;
   /** 降级兼容：生成的音频数据 (Base64 或二进制) */
   audioData?: string | ArrayBuffer;
+  /** Internal task transport references; desktop consumers receive materialized media. */
+  outputEnvelopeRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
+  chatAudioDataRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
+  audioDataRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
 }

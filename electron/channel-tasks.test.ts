@@ -307,7 +307,7 @@ it("stops oversized stream snapshots and final results with a bounded, actionabl
   binary.runtime.submit(binaryInput);
   binary.output.resolve({
     content: "",
-    audio: { id: "fixture", data: new ArrayBuffer(64), transcript: "" },
+    toolCalls: new ArrayBuffer(64) as never,
   });
   expect(await terminal(binary.runtime, binaryInput)).toMatchObject({
     result: undefined,

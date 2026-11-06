@@ -412,6 +412,7 @@ export class BackgroundRuntime {
         "channels.submit",
         "channels.read",
         "channels.readDiagnostics",
+        "channels.readOutput",
         "channels.cancel",
         "channels.release",
         "channels.list",

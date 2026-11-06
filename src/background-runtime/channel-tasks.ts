@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChannelOutputAssets } from "./channel-output-assets";
+import { CHANNEL_OUTPUT_MAX_BYTES } from "./channel-output-protocol";
 import { ModelPreferencesError } from "../llm-apis/execution/modelPreferences";
 import { getDecisionInput } from "../llm-apis/decision-input";
 import { getTranscriptionInput } from "../llm-apis/transcription-input";
@@ -45,6 +47,8 @@ type Limits = {
   requestBytes: number;
   retentionMs: number;
   admissionWindowMs: number;
+  outputBytes: number;
+  outputTotalBytes: number;
 };
 const defaults: Limits = {
   maxTasks: 32,
@@ -57,6 +61,8 @@ const defaults: Limits = {
   requestBytes: 1024 * 1024,
   retentionMs: 10 * 60_000,
   admissionWindowMs: 60_000,
+  outputBytes: CHANNEL_OUTPUT_MAX_BYTES,
+  outputTotalBytes: 256 * 1024 * 1024,
 };
 export class ChannelTaskError extends Error {
   readonly retryable = false;
@@ -281,12 +287,17 @@ export class ChannelTaskRuntime {
   private stopping?: Promise<void>;
   private closing = false;
   private limits: Limits;
+  private outputs: ChannelOutputAssets;
   constructor(
     private ports: Ports,
     limits: Partial<Limits> = {},
     private now = Date.now
   ) {
     this.limits = { ...defaults, ...limits };
+    this.outputs = new ChannelOutputAssets(
+      this.limits.outputBytes,
+      this.limits.outputTotalBytes
+    );
   }
   info(): ChannelTaskInfo {
     return {
@@ -312,8 +323,10 @@ export class ChannelTaskRuntime {
         !active(task) &&
         task.expiresAt !== undefined &&
         task.expiresAt <= this.now()
-      )
+      ) {
+        this.outputs.release(id);
         this.tasks.delete(id);
+      }
   }
   private task(value: unknown) {
     const ref = identity(value);
@@ -603,15 +616,35 @@ export class ChannelTaskRuntime {
         NonNullable<ChannelTaskRead["result"]>
       >(() => operation!, signal);
       signal.throwIfAborted();
+      const projected = this.outputs.project(task.metadata.requestId, result);
+      const execution = projected.channelExecution ?? task.execution;
+      if (execution) {
+        projected.channelExecution = structuredClone(execution);
+        projected.channelExecution.configurationRevision ??=
+          task.metadata.configurationRevision;
+        this.sanitizeExecution(projected.channelExecution);
+      }
       let serialized: string;
       try {
-        serialized = canonical(result);
+        serialized = canonical(projected);
       } catch {
         throw new ChannelTaskError(
           "TASK_RESPONSE_UNSUPPORTED",
           "模型响应格式暂未接入后台传输，请调整输出设置"
         );
       }
+      if (
+        Buffer.byteLength(serialized, "utf8") > this.limits.resultBytes &&
+        "content" in result &&
+        (result.images?.length ||
+          result.videos?.length ||
+          result.audios?.length ||
+          result.audio ||
+          result.audioData)
+      )
+        serialized = canonical(
+          this.outputs.envelope(task.metadata.requestId, serialized)
+        );
       if (Buffer.byteLength(serialized, "utf8") > this.limits.resultBytes)
         throw new ChannelTaskError(
           "TASK_OUTPUT_TOO_LARGE",
@@ -631,6 +664,7 @@ export class ChannelTaskRuntime {
           "响应内容超过后台缓冲上限，请缩小生成范围"
         );
     } catch (error) {
+      this.outputs.release(task.metadata.requestId);
       delete task.result;
       const cause = signal.aborted ? signal.reason : error;
       status =
@@ -784,6 +818,20 @@ export class ChannelTaskRuntime {
       error: task.error,
     });
   }
+  readOutput(value: unknown) {
+    const task = this.task(value),
+      input = record(value);
+    if (task.metadata.status !== "succeeded")
+      throw new ChannelTaskError(
+        "TASK_OUTPUT_NOT_FOUND",
+        "媒体结果尚未就绪或已释放，请查询原请求记录"
+      );
+    return this.outputs.read(
+      task.metadata.requestId,
+      input.assetId,
+      input.offset
+    );
+  }
   readDiagnostics(value: unknown) {
     const task = this.task(value),
       cursor = record(value).cursor ?? 0;
@@ -825,6 +873,7 @@ export class ChannelTaskRuntime {
         "TASK_STILL_RUNNING",
         "请先取消请求并等待结束后释放记录"
       );
+    this.outputs.release(task.metadata.requestId);
     task.metadata.status = "released";
     task.events = [];
     task.eventBytes = 0;
@@ -848,8 +897,8 @@ export class ChannelTaskRuntime {
     for (const task of this.tasks.values())
       if (active(task))
         task.abort.abort(new DOMException("应用正在退出", "AbortError"));
-    return (this.stopping = Promise.allSettled([...this.pending]).then(
-      () => {}
-    ));
+    return (this.stopping = Promise.allSettled([...this.pending]).then(() => {
+      this.outputs.clear();
+    }));
   }
 }

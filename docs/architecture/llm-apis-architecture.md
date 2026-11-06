@@ -121,7 +121,7 @@ const {
 } = useLlmProfiles();
 ```
 
-Electron 渠道加载和保存通过 `llm.config.load` / `llm.config.save` 交由主进程 [LlmConfiguration](/electron/llm-configuration.ts) 持有。普通结构文件与混淆仓库沿用既有版本；共享 [vault 内核](/src/utils/llm-secret/vault.ts) 负责 revision 配对、历史回退和 v1 兼容。宿主串行事务与目录锁保护多窗口写入，旧 revision 保存返回冲突；退出等待已接收的事务完成。Tauri 与浏览器继续沿用现有存储适配。
+桌面渠道加载和保存通过 `configuration.load/save` 交由共享后台 [LlmConfiguration](/src/llm-apis/configuration/configurationRuntime.ts) 持有，Tauri Bun 与 Electron Node Worker 装配同一服务。普通结构文件与混淆仓库沿用既有版本；共享 [vault 内核](/src/utils/llm-secret/vault.ts) 负责 revision 配对、历史回退和 v1 兼容。受限存储端口、串行事务与目录锁保护多窗口写入，旧 revision 保存返回冲突；退出等待已接受事务完成。Renderer 为编辑门面，浏览器保留原存储适配。
 
 ### 2.2 多 Key 管理与熔断防御 — [`useLlmKeyManager`](/src/composables/useLlmKeyManager.ts)
 
@@ -133,7 +133,7 @@ Electron 渠道加载和保存通过 `llm.config.load` / `llm.config.save` 交�
 - 历史明文索引在加载时由 `normalizeKeyStatesStorage()` 自动识别并迁移为哈希键，触发即刻回写清洗。
 - 错误信息脱敏：持久化前自动将历史错误与上游返回中的当前明文 Key 替换为 `[redacted-key]`，防止凭据在错误日志或持久化状态中回显泄露。
 
-完整轮询、熔断和恢复策略位于 [共享密钥内核](/src/llm-apis/configuration/keyManager.ts)。Renderer 入口注入响应式状态与原配置存储；Node 按相同服务端口装配。日志中的 Key 标识使用哈希。Electron 的生产 Key 状态由主进程 [LlmKeyState](/electron/llm-key-state.ts) 持有，Renderer 使用 [Key 状态客户端](/src/llm-apis/configuration/keyClient.ts) 保持响应式投影。选 Key 通过异步端口完成；主进程增量更新、原子落盘并广播哈希状态，多窗口共享同一轮询位置与熔断策略。Tauri/浏览器继续注入原配置存储。
+完整轮询、熔断和恢复策略位于 [共享密钥内核](/src/llm-apis/configuration/keyManager.ts)。桌面生产 Key 状态由 Worker 内的 [LlmKeyState](/src/llm-apis/configuration/keyStateRuntime.ts) 持有，Renderer 使用 [Key 状态客户端](/src/llm-apis/configuration/keyClient.ts) 保持响应式投影，模型执行端访问同一所有者。`keys.call` 提交选钥与增量操作，后台原子落盘后经宿主广播哈希状态，多窗口共享轮询位置与熔断策略。投影的所有者标识与 revision 支持 Worker 重建后的客户端对账。正常退出排空已接受事务，浏览器保留原配置存储。
 
 **轮询策略**（[`pickKey()`](/src/llm-apis/configuration/keyManager.ts)）：
 

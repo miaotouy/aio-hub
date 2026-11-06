@@ -9,7 +9,7 @@ import type {
   HostServiceHandler,
 } from "./background-host-protocol";
 
-/** Host-owned capabilities; configuration consumers forward to the Worker transaction owner. */
+/** Host capabilities and compatibility forwarding to Worker-owned configuration and key state. */
 export function createBackgroundHostServices(owners: {
   environment: BackgroundHostServices["host.initialize"]["result"];
   resolveProxy?: (url: string) => Promise<string>;

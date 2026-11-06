@@ -4,15 +4,12 @@
 import type { ContextFilePolicy } from "./context-file-policy";
 import type { LlmProfilesSnapshot } from "../src/llm-apis/configuration/profiles";
 import type {
-  KeyCommand,
+  ExecutionKeyCommand,
   KeyCommandReply,
 } from "../src/llm-apis/configuration/keyProtocol";
 
 /** Internal utility-process capabilities. Never accept these through page RPC. */
-export type ExecutionKeyCommand = Extract<
-  KeyCommand,
-  { method: "pick" | "sync" | "success" | "failure" }
->;
+export type { ExecutionKeyCommand } from "../src/llm-apis/configuration/keyProtocol";
 export interface BackgroundHostServices {
   "host.initialize": {
     params: undefined;

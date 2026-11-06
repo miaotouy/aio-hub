@@ -38,7 +38,8 @@ export class BackgroundModelServices {
   constructor(
     private host: BackgroundHostClient,
     private diagnostics: Diagnostics,
-    private configuration?: { load(): Promise<LlmProfilesSnapshot> }
+    private configuration?: { load(): Promise<LlmProfilesSnapshot> },
+    private keys: ModelRequestPorts["keys"] = host.keys
   ) {}
   createScope(options: ScopeOptions) {
     if (this.closing) return Promise.reject(new Error("后台模型服务已关闭"));
@@ -97,7 +98,7 @@ export class BackgroundModelServices {
           ...this.diagnostics,
           getProfiles: () => profiles,
           getVcpWsUrl: () => input.vcpWsUrl,
-          keys: this.host.keys,
+          keys: this.keys,
           adapters: createChatAdapters({
             transport: native,
             resolveCustomHeaders: (headers) =>
@@ -163,7 +164,7 @@ export class BackgroundModelServices {
           executeChannel: (request) =>
             executeConfiguredChannelRequest(request, {
               getProfiles: () => profiles,
-              keys: this.host.keys,
+              keys: this.keys,
             }),
           getAdapter: (provider) =>
             (

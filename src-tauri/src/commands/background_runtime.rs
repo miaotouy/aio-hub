@@ -6,12 +6,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
-const RUNTIME_VERSION: &str = "0.5.0-bun-worker";
+const RUNTIME_VERSION: &str = "0.6.0-bun-worker";
 const PROTOCOL_VERSION: u32 = 1;
 const READY_TIMEOUT_MS: u64 = 15_000;
 const DEFAULT_CALL_TIMEOUT_MS: u64 = 30_000;
@@ -97,6 +97,7 @@ enum WorkerFrame {
     Ready { runtime_version: String },
     Heartbeat { at: Option<u64> },
     Response { response: WorkerResponse },
+    KeyState { snapshot: Value },
     ProtocolError { error: WorkerError },
 }
 
@@ -271,7 +272,7 @@ async fn start_locked(
                 WorkerFrame::ProtocolError { error } => {
                     return Err(format!("{}: {}", error.code, error.message));
                 }
-                WorkerFrame::Response { .. } => {
+                WorkerFrame::Response { .. } | WorkerFrame::KeyState { .. } => {
                     return Err("后台 Worker 在就绪前返回了请求结果".into());
                 }
             }
@@ -340,6 +341,7 @@ pub async fn background_runtime_call(
             | "channels.resolveCandidates"
             | "configuration.load"
             | "configuration.save"
+            | "keys.call"
     ) {
         return Err(WorkerError {
             code: "METHOD_NOT_IMPLEMENTED".into(),
@@ -419,6 +421,9 @@ pub async fn background_runtime_call(
                         });
                         Err(error)
                     };
+                }
+                WorkerFrame::KeyState { snapshot } => {
+                    let _ = app.emit("llm://key-state", snapshot);
                 }
                 WorkerFrame::ProtocolError { error } => {
                     return Err(error);

@@ -7,11 +7,7 @@ import type {
   HostServiceRequest,
   HostServiceResponse,
 } from "./background-host-protocol";
-import { ApiKeyUnavailableError } from "../src/llm-apis/configuration/keyManager";
-import type {
-  KeySelectionProfile,
-  KeyFailureOptions,
-} from "../src/llm-apis/configuration/keyProtocol";
+import { createKeyExecutionPort } from "../src/llm-apis/configuration/keyExecutionPort";
 
 const failure = (code: string, message: string) =>
   Object.assign(new Error(message), { code });
@@ -94,65 +90,8 @@ export class BackgroundHostClient {
     }
     this.pending.clear();
   }
-  /** Shared physical-model middleware port; health writes always go through Main. */
-  readonly keys = {
-    pickKey: async (profile: KeySelectionProfile) => {
-      const reply = await this.call("llm.keys.execute", {
-        method: "pick",
-        profile: {
-          id: profile.id,
-          name: profile.name,
-          apiKeys: profile.apiKeys,
-          enabled: profile.enabled,
-        },
-      });
-      if (reply.unavailable) {
-        const error = reply.unavailable;
-        throw new ApiKeyUnavailableError(
-          error.message,
-          error.reason,
-          error.profileId,
-          error.retryAt
-        );
-      }
-      return reply.key;
-    },
-    reportSuccess: async (profileId: string, key: string) => {
-      await this.call("llm.keys.execute", {
-        method: "success",
-        profileId,
-        key,
-      });
-    },
-    reportFailure: async (
-      profileId: string,
-      key: string,
-      error: unknown,
-      options?: KeyFailureOptions
-    ) => {
-      const detail = error as {
-        message?: unknown;
-        status?: unknown;
-        statusCode?: unknown;
-      } | null;
-      await this.call("llm.keys.execute", {
-        method: "failure",
-        profileId,
-        key,
-        error: {
-          message:
-            typeof detail?.message === "string"
-              ? detail.message
-              : "模型请求失败",
-          status:
-            typeof detail?.status === "number" ? detail.status : undefined,
-          statusCode:
-            typeof detail?.statusCode === "number"
-              ? detail.statusCode
-              : undefined,
-        },
-        options,
-      });
-    },
-  };
+  /** Compatibility host port for fixtures; production execution uses the Worker owner. */
+  readonly keys = createKeyExecutionPort((command) =>
+    this.call("llm.keys.execute", command)
+  );
 }

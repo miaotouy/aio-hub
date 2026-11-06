@@ -108,7 +108,7 @@ import { FFmpegProcesses } from "./ffmpeg";
 import { GitCommands } from "./git";
 import { gitNetworkOptions } from "./git-network";
 import { searchMediaGeneratorData } from "./media-search";
-import { LlmKeyState } from "./llm-key-state";
+import type { LlmKeyState } from "../src/llm-apis/configuration/keyStateRuntime";
 import { LLM_KEY_STATE_EVENT } from "../src/llm-apis/configuration/keyProtocol";
 import type { LlmConfiguration } from "../src/llm-apis/configuration/configurationRuntime";
 import { LlmChatPersistence } from "./llm-chat-persistence";
@@ -251,7 +251,9 @@ const agentAssets = new AgentAssets({
   trashItem: (value) => shell.trashItem(value),
   inspectMedia: inspectAssetMedia,
 });
-const llmKeyState = new LlmKeyState(app.getPath("userData"), snapshot => publish(LLM_KEY_STATE_EVENT, snapshot));
+const llmKeyState: Pick<LlmKeyState, "run"> = {
+  run: command => backgroundRuntime.call(0, "keys.call", command) as ReturnType<LlmKeyState["run"]>,
+};
 const llmConfiguration: Pick<LlmConfiguration, "load" | "save"> = {
   load: () => backgroundRuntime.call(0, "configuration.load", null) as ReturnType<LlmConfiguration["load"]>,
   save: (profiles, expectedRevision) => backgroundRuntime.call(0, "configuration.save", { profiles, expectedRevision }) as ReturnType<LlmConfiguration["save"]>,
@@ -284,6 +286,7 @@ const backgroundRuntime = new BackgroundRuntime({
     configuration: llmConfiguration,
     keys: llmKeyState,
   }),
+  onKeyState: snapshot => publish(LLM_KEY_STATE_EVENT, snapshot),
   spawnWorker: () => utilityProcess.fork(
     path.join(hostRoot, "background-runtime-worker.cjs"), [],
     { stdio: "pipe", execArgv: [], serviceName: "AIO Hub Background Runtime" }
@@ -1024,19 +1027,6 @@ function emitMainEvent(event: string, payload?: unknown): boolean {
   if (listening) publish(event, payload, "main");
   return listening;
 }
-async function shutdownBackgroundOwners() {
-  try {
-    await backgroundRuntime.shutdown();
-  } finally {
-    const results = await Promise.allSettled([
-      llmKeyState.shutdown(),
-    ]);
-    const failures = results.flatMap((result) =>
-      result.status === "rejected" ? [result.reason] : []
-    );
-    if (failures.length) throw new AggregateError(failures, "后台配置保存失败");
-  }
-}
 const hostShutdown = new HostShutdown({
   snapshot: snapshotWindows,
   stop: () => {
@@ -1050,7 +1040,7 @@ const hostShutdown = new HostShutdown({
       () => directorySearch.shutdown(), () => symlinkMover.shutdown(),
       () => systemPulse.shutdown(), () => webDistillery.shutdown(),
       () => imageCapture.shutdown(), () => windowAutomation.shutdown(),
-      () => codeFormatter.shutdown(), () => shutdownBackgroundOwners(),
+      () => codeFormatter.shutdown(), () => backgroundRuntime.shutdown(),
       () => skillManager.shutdown(), () => llmChatPersistence.shutdown(),
       async () => { try { await recallBackup.shutdown(); } finally { await recall.shutdown(); } },
       () => knowledge.shutdown(), () => pluginPackages.shutdown(),

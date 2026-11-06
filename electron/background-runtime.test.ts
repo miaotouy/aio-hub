@@ -276,3 +276,36 @@ describe("application-owned background runtime", () => {
     expect(runtime.hasPendingOperations).toBe(false);
   });
 });
+it("forwards current Worker key projections and ignores an exited owner", async () => {
+  await runtime.shutdown();
+  const projections = vi.fn();
+  runtime = new BackgroundRuntime({
+    spawnWorker: () => {
+      const worker = new Worker();
+      workers.push(worker);
+      return worker;
+    },
+    onKeyState: projections,
+    shutdownTimeoutMs: 10,
+  });
+  await start();
+  const first = workers.at(-1)!;
+  const snapshot = {
+    ownerId: "first",
+    revision: 1,
+    storage: { states: {}, lastUsedIndices: {}, profileSettings: {} },
+  };
+  const request = runtime.call(1, "keys.call", { method: "load" });
+  await vi.waitFor(() => expect(first.postMessage).toHaveBeenCalledTimes(1));
+  first.emit("message", { type: "key-state", snapshot });
+  first.reply(0, { snapshot });
+  expect(await request).toEqual({ snapshot });
+  expect(projections).toHaveBeenCalledExactlyOnceWith(snapshot);
+  first.emit("exit", 1);
+  await start();
+  first.emit("message", {
+    type: "key-state",
+    snapshot: { ...snapshot, revision: 2 },
+  });
+  expect(projections).toHaveBeenCalledTimes(1);
+});

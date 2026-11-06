@@ -54,3 +54,9 @@ export type BackgroundJsRuntimeStatus = {
   runtimeVersion?: string;
   lastHeartbeatAt?: number;
 };
+
+/** Unidirectional projection: key identifiers are hashed, selection stays in its RPC reply. */
+export type BackgroundKeyStateEvent = {
+  type: "key-state";
+  snapshot: import("../llm-apis/configuration/keyProtocol").KeyStateSnapshot;
+};

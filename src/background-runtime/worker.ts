@@ -4,7 +4,7 @@ import {
   type BackgroundJsRuntimeRequest,
 } from "./protocol";
 
-const RUNTIME_VERSION = "0.5.0-bun-worker";
+const RUNTIME_VERSION = "0.6.0-bun-worker";
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const write = (message: unknown) =>
   process.stdout.write(JSON.stringify(message) + "\n");
@@ -20,7 +20,8 @@ const runtimeInfo = {
 };
 
 const services = new BackgroundRuntimeServices(
-  process.env.AIO_BACKGROUND_DATA_DIR
+  process.env.AIO_BACKGROUND_DATA_DIR,
+  (snapshot) => write({ type: "key-state", snapshot })
 );
 write({ type: "ready", runtimeVersion: RUNTIME_VERSION });
 const heartbeat = setInterval(

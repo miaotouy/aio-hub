@@ -1,7 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { LlmKeyState } from "../llm-apis/configuration/keyStateRuntime";
+import type { KeyStateSnapshot } from "../llm-apis/configuration/keyProtocol";
 import { LlmConfiguration } from "../llm-apis/configuration/configurationRuntime";
-import { NodeConfigurationStorage } from "./host/configuration-storage";
+import {
+  NodeConfigurationStorage,
+  NodeKeyStateStorage,
+} from "./host/configuration-storage";
 import { dispatchBackgroundRuntimeRequest } from "./dispatch";
 import {
   BACKGROUND_RUNTIME_PROTOCOL_VERSION,
@@ -12,13 +17,22 @@ import {
 /** One business owner per Worker. Host capabilities are assembled before ready. */
 export class BackgroundRuntimeServices {
   readonly configuration?: LlmConfiguration;
+  readonly keys?: LlmKeyState;
   private pending = new Set<Promise<BackgroundJsRuntimeResponse>>();
   private stopping?: Promise<void>;
-  constructor(root?: string) {
-    if (root)
+  constructor(
+    root?: string,
+    publishKeyState?: (snapshot: KeyStateSnapshot) => void
+  ) {
+    if (root) {
+      this.keys = new LlmKeyState(
+        new NodeKeyStateStorage(root),
+        publishKeyState
+      );
       this.configuration = new LlmConfiguration(
         new NodeConfigurationStorage(root)
       );
+    }
   }
   private failure(
     request: BackgroundJsRuntimeRequest,
@@ -54,9 +68,39 @@ export class BackgroundRuntimeServices {
   ): Promise<BackgroundJsRuntimeResponse> {
     if (
       request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION ||
-      !request.method.startsWith("configuration.")
+      (!request.method.startsWith("configuration.") &&
+        request.method !== "keys.call")
     )
       return dispatchBackgroundRuntimeRequest(request, runtimeInfo);
+    if (request.method === "keys.call") {
+      if (!this.keys)
+        return this.failure(
+          request,
+          "CONFIGURATION_UNAVAILABLE",
+          "渠道存储尚未连接，请重新启动应用"
+        );
+      try {
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: await this.keys.run(request.payload),
+        };
+      } catch (error) {
+        const invalid =
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          error.code === "KEY_STATE_INVALID_REQUEST";
+        return this.failure(
+          request,
+          invalid ? "INVALID_REQUEST" : "KEY_STATE_STORAGE_FAILED",
+          invalid
+            ? "密钥状态操作格式无效"
+            : "密钥状态无法读取或保存，请检查配置文件和目录权限后重试"
+        );
+      }
+    }
     if (!["configuration.load", "configuration.save"].includes(request.method))
       return this.failure(request, "METHOD_NOT_IMPLEMENTED", "后台方法未实现");
     if (!this.configuration)
@@ -132,7 +176,10 @@ export class BackgroundRuntimeServices {
   shutdown(): Promise<void> {
     return (this.stopping ??= (async () => {
       await Promise.allSettled([...this.pending]);
-      await this.configuration?.shutdown();
+      await Promise.all([
+        this.configuration?.shutdown(),
+        this.keys?.shutdown(),
+      ]);
     })());
   }
 }

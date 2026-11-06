@@ -18,6 +18,7 @@ import {
   type BackgroundHostMessage,
   type BackgroundWorkerMessage,
 } from "./background-runtime-protocol";
+import { createKeyExecutionPort } from "../src/llm-apis/configuration/keyExecutionPort";
 import { BackgroundRuntimeServices } from "../src/background-runtime/services";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../src/background-runtime/protocol";
 
@@ -57,11 +58,8 @@ async function shutdown() {
   clearInterval(heartbeat);
   host.close();
   try {
-    await Promise.all([
-      contexts?.shutdown(),
-      models?.shutdown(),
-      services?.shutdown(),
-    ]);
+    await Promise.all([contexts?.shutdown(), models?.shutdown()]);
+    await services?.shutdown();
     process.exit(0);
   } catch {
     process.exit(1);
@@ -104,12 +102,15 @@ void host
   .call("host.initialize", undefined)
   .then((environment) => {
     if (closing) return;
-    services = new BackgroundRuntimeServices(environment.root);
+    services = new BackgroundRuntimeServices(environment.root, (snapshot) =>
+      send({ type: "key-state", snapshot })
+    );
     contexts = new BackgroundContextServices(host, environment);
     models = new BackgroundModelServices(
       host,
       modelDiagnostics,
-      services.configuration
+      services.configuration,
+      createKeyExecutionPort((command) => services!.keys!.run(command))
     );
     send({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
   })

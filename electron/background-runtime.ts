@@ -30,6 +30,9 @@ import {
 
 interface Host {
   spawnWorker(): NativeWorker;
+  onKeyState?(
+    snapshot: import("../src/llm-apis/configuration/keyProtocol").KeyStateSnapshot
+  ): void;
   services?: HostServiceHandler;
   readyTimeoutMs?: number;
   heartbeatTimeoutMs?: number;
@@ -172,6 +175,16 @@ export class BackgroundRuntime {
       } else if (message?.type === "heartbeat" && instance.ready) {
         instance.lastHeartbeat = performance.now();
         instance.lastHeartbeatAt = Date.now();
+      } else if (
+        message?.type === "key-state" &&
+        instance.ready &&
+        !instance.stopping
+      ) {
+        try {
+          this.host.onKeyState?.(message.snapshot);
+        } catch {
+          /* A detached view cannot invalidate a committed key transaction. */
+        }
       } else if (message?.type === "response") {
         const response = message.response;
         const pending = this.pending.get(response.id);
@@ -397,6 +410,7 @@ export class BackgroundRuntime {
         "channels.resolveCandidates",
         "configuration.load",
         "configuration.save",
+        "keys.call",
       ].includes(method)
     )
       throw failure("METHOD_NOT_IMPLEMENTED", "后台运行时方法未实现");

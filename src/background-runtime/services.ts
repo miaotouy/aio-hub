@@ -4,7 +4,11 @@ import { ChannelProbeDrafts } from "./probe-drafts";
 import { NodeModelPreferences } from "./host/model-preferences";
 import { ChannelTaskError, ChannelTaskRuntime } from "./channel-tasks";
 import { ChannelModelServices } from "../llm-apis/execution/modelServices";
-import type { BackgroundModelHostCapabilities } from "./host/capabilities";
+import type {
+  BackgroundModelHostCapabilities,
+  BackgroundContextHostCapabilities,
+} from "./host/capabilities";
+import { BackgroundContextServices } from "./context/services";
 import { createKeyExecutionPort } from "../llm-apis/configuration/keyExecutionPort";
 import { LlmKeyState } from "../llm-apis/configuration/keyStateRuntime";
 import type { KeyStateSnapshot } from "../llm-apis/configuration/keyProtocol";
@@ -22,6 +26,7 @@ import {
 
 /** One business owner per Worker. Host capabilities are assembled before ready. */
 export class BackgroundRuntimeServices {
+  readonly contexts?: BackgroundContextServices;
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
   readonly models?: ChannelModelServices;
@@ -32,9 +37,11 @@ export class BackgroundRuntimeServices {
   constructor(
     root?: string,
     publishKeyState?: (snapshot: KeyStateSnapshot) => void,
-    network?: BackgroundModelHostCapabilities
+    network?: BackgroundModelHostCapabilities,
+    context?: BackgroundContextHostCapabilities
   ) {
     if (root) {
+      if (context) this.contexts = new BackgroundContextServices(root, context);
       this.keys = new LlmKeyState(
         new NodeKeyStateStorage(root),
         publishKeyState
@@ -320,7 +327,7 @@ export class BackgroundRuntimeServices {
   shutdown(): Promise<void> {
     return (this.stopping ??= (async () => {
       this.probeDrafts.clear();
-      await this.tasks?.shutdown();
+      await Promise.all([this.tasks?.shutdown(), this.contexts?.shutdown()]);
       await this.models?.shutdown();
       await Promise.allSettled([...this.pending]);
       await Promise.all([

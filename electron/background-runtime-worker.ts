@@ -19,12 +19,10 @@ import {
   type BackgroundWorkerMessage,
 } from "./background-runtime-protocol";
 import { createNodeLlmTransport } from "../src/background-runtime/host/network/node-transport";
-import type { ChannelModelServices } from "../src/llm-apis/execution/modelServices";
 import { BackgroundRuntimeServices } from "../src/background-runtime/services";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../src/background-runtime/protocol";
 
-import { BackgroundContextServices } from "./background-context-services";
-import { BackgroundHostClient } from "./background-host-client";
+import { BackgroundHostClient } from "../src/background-runtime/host/client";
 
 const parent = process.parentPort;
 if (!parent)
@@ -38,8 +36,6 @@ const runtimeInfo = {
 };
 const send = (message: BackgroundWorkerMessage) => parent.postMessage(message);
 const host = new BackgroundHostClient((message) => send(message));
-let contexts: BackgroundContextServices | undefined;
-let models: ChannelModelServices | undefined;
 let services: BackgroundRuntimeServices | undefined;
 // Log static diagnostic messages; credential-bearing provider details stay within the task.
 const log = (message: string) => console.warn("[background-model]", message);
@@ -58,7 +54,6 @@ async function shutdown() {
   clearInterval(heartbeat);
   host.close();
   try {
-    await Promise.all([contexts?.shutdown(), models?.shutdown()]);
     await services?.shutdown();
     process.exit(0);
   } catch {
@@ -113,10 +108,15 @@ void host
             resolveProxy: (url) =>
               host.call("llm.proxy.resolve", { url }, scope.signal),
           }),
+      },
+      {
+        runtimeRoot: environment.runtimeRoot,
+        getAssetRoot: (signal) =>
+          host.call("context.assets.root", undefined, signal),
+        getLocalSecurity: (signal) =>
+          host.call("context.files.policy", undefined, signal),
       }
     );
-    contexts = new BackgroundContextServices(host, environment);
-    models = services.models;
     send({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
   })
   .catch(() => {

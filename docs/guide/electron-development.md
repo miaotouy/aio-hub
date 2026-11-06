@@ -228,7 +228,7 @@ Windows 独立 utility process 已完成 9 条本地 HTTP 协议路径，另覆�
 
 ## Worker 上下文资源与当前文件策略
 
-`electron/background-context-services.ts` 的 `BackgroundContextServices` 在正式 Worker 初始化后创建，统一持有 Node 图片原生队列及 Token 引擎。构造阶段保持轻量；`createScope` 固定已解析模型、长图配置及 Token 注册表，返回附件读取、图片变换/切片和统一计费端口。每个 scope 拥有取消与字节快照，`dispose()` 释放自身资源；服务 `shutdown()` 取消准备中的 scope、关闭全部 scope 并等待原生队列。
+`src/background-runtime/context/services.ts` 的 `BackgroundContextServices` 由正式 Worker 的共享 `BackgroundRuntimeServices` 装配，统一持有图片原生队列及 Token 引擎。宿主通过 `BackgroundContextHostCapabilities` 提供资源根、资产根和当前文件策略；`electron/background-context-services.ts` 保留兼容导出。构造阶段保持轻量；`createScope` 固定已解析模型、长图配置及 Token 注册表，返回附件读取、图片变换/切片和统一计费端口。每个 scope 拥有取消与字节快照，`dispose()` 释放自身资源；服务 `shutdown()` 取消准备中的 scope、关闭全部 scope 并等待原生队列。
 
 本地附件每次访问通过内部服务读取 `ContextFilePolicyReader` 的当前持久策略。读取沿用 `aio-file-operator/config.json`，只投影沙箱、目录、规则与大小；默认目录由 Electron 系统路径提供，应用 `workspace` 沿用文件工具约定。配置上限 1 MiB，检查应用路径重定向、JSON/UTF-8 与字段格式；损坏配置保留原文件并拒绝读取。默认大小限制与 Renderer 从同一个纯模块导入。命中字节缓存后仍复检路径、审批及当前大小限制。
 
@@ -236,21 +236,23 @@ Windows 独立 utility process 已完成 9 条本地 HTTP 协议路径，另覆�
 
 本地媒体的审批标记沿用工具执行结果契约。正式任务接入时，授权仍需由 Worker 的工具/审批所有者生成并与实际调用关联。当前生产聊天入口继续由 Renderer 持有；正式 Worker 已装配资源对象，scope 与模型发送的跨进程验证使用独立 utility fixture。该 fixture 使用最终 gzip 分词资产与原生模块，通过共享限流/资产处理器和 OpenAI 映射向真实本地 HTTP 发送 4 张 PNG，计费为精确文本 2 + 图片 1020 Token，并覆盖缓存撤权与正常退出释放。
 
-## Node 上下文 Token 服务
+共享宿主客户端与协议位于 `src/background-runtime/host/client.ts` 和 `host/protocol.ts`；文件策略、真实路径和资产路径也在 `host/` 复用，Electron 旧路径保留兼容导出。Windows Bun 1.4.4 已以真实 CJS 子进程验证现有 N-API 模块、三种图片编码、4 张长图切片及精确 1022 Token 计费，并覆盖动态撤权、快照、取消和关闭。正式 Electron 暂沿用 Node utility process，资源布局与宿主接线完成后切换 Bun。
 
-`electron/token-calculator.ts` 提供执行所有者可直接持有的 `NodeTokenCalculator`。`createScope(models, signal)` 接受上层已解析的模型快照，加载应用目录中原有 `tokenizer-registry/profiles.json`、`rules.json` 与内置覆盖，返回共享管道所需的文本/消息计算端口。创建 scope 时固定模型和注册表，后续上下文读取新的持久配置；引擎按注册表内容保留有界缓存，并发冷加载共用原引擎的实例化任务。
+## 共享上下文 Token 服务
+
+`src/background-runtime/context/token-calculator.ts` 提供执行所有者可直接持有的 `NodeTokenCalculator`。`createScope(models, signal)` 接受上层已解析的模型快照，加载应用目录中原有 `tokenizer-registry/profiles.json`、`rules.json` 与内置覆盖，返回共享管道所需的文本/消息计算端口。创建 scope 时固定模型和注册表，后续上下文读取新的持久配置；引擎按注册表内容保留有界缓存，并发冷加载共用原引擎的实例化任务。
 
 内置资产从调用方明确指定的 `bundledAssetsDir` 读取 `<id>/tokenizer.json.gz` 与 `tokenizer_config.json.gz`，直接消费 Vite 原有构建产物。本地导入和远端安装读取应用 `tokenizer-assets` 中的已安装数据，沿用应用路径重定向保护；远端按缓存读取。损坏注册表保留原文件并返回错误，资产不可用沿用现有引擎带估算标记的回退。
 
-`core/messageTokenCalculator.ts` 与 Renderer 服务共享媒体计费、发送前尺寸缩放、默认视觉规则和估算标记；`core/registrySnapshot.ts` 共用内置覆盖语义。取消及时释放调用等待，已启动的共享资产加载可继续服务其他上下文。CPU 编码执行期间的中断仍受 Node 事件循环调度约束。
+`core/messageTokenCalculator.ts` 与 Renderer 服务共享媒体计费、发送前尺寸缩放、默认视觉规则和估算标记；`core/registrySnapshot.ts` 共用内置覆盖语义。取消及时释放调用等待，已启动的共享资产加载可继续服务其他上下文。CPU 编码执行期间的中断仍受运行时事件循环调度约束。
 
 该服务已在 Node 集成中用于全部 11 个处理器到真实 HTTP 的链路，图片部分使用下述原生服务；生产普通 messages Chat 由 Worker 渠道任务执行，聊天上下文与会话编排仍由 Renderer 调度。
 
-## Node 上下文附件与图片服务
+## 共享上下文附件与图片服务
 
-`electron/context-attachments.ts` 的 `NodeContextAttachments` 接受应用根、当前资产根和本地文件安全策略端口，支持正文、inline、资产库、本地文件与智能体私有附件。任务第一次读取时固定字节快照；预算和发送复用同一份内容。本地路径每次访问都重新检查当前沙箱、死区与审批，外部策略更新可撤销后续读取。应用与资产路径继续使用现有真实祖先路径校验，单文件和任务字节快照总量上限为 64 MiB。生命周期结束后调用 `dispose()`。
+`src/background-runtime/context/attachments.ts` 的 `NodeContextAttachments` 接受应用根、当前资产根和本地文件安全策略端口，支持正文、inline、资产库、本地文件与智能体私有附件。任务第一次读取时固定字节快照；预算和发送复用同一份内容。本地路径每次访问都重新检查当前沙箱、死区与审批，外部策略更新可撤销后续读取。应用与资产路径继续使用现有真实祖先路径校验，单文件和任务字节快照总量上限为 64 MiB。生命周期结束后调用 `dispose()`。
 
-`electron/context-images.ts` 的 `NodeContextImages` 由执行所有者持有，加载 `native-runtime/knowledge-addon.node` 的 `RasterImageRuntime`。解码、EXIF 方向归一化、像素方差分析、裁剪、缩放与编码在原生后台线程执行；同时只保留一个活动解码组，队列上限 32。输入和输出单张上限 64 MiB，解码像素上限 32 Mi；支持 PNG/JPEG/WebP/GIF/BMP/TIFF/ICO/PNM 解码，动图按静态首帧处理。输出支持 PNG、白底 JPEG 与按质量编码 WebP。SVG、AVIF 与 PDF/Office 转图继续在专门服务中适配。
+`src/background-runtime/context/images.ts` 的 `NodeContextImages` 由执行所有者持有，加载 `native-runtime/knowledge-addon.node` 的 `RasterImageRuntime`。解码、EXIF 方向归一化、像素方差分析、裁剪、缩放与编码在原生后台线程执行；同时只保留一个活动解码组，队列上限 32。输入和输出单张上限 64 MiB，解码像素上限 32 Mi；支持 PNG/JPEG/WebP/GIF/BMP/TIFF/ICO/PNM 解码，动图按静态首帧处理。输出支持 PNG、白底 JPEG 与按质量编码 WebP。SVG、AVIF 与 PDF/Office 转图继续在专门服务中适配。
 
 长图切点与有效参数复用 `smart-ocr/utils/imageSlicePlan.ts`；Renderer 原 Canvas 入口继续导出同一契约。`createScope()` 持有任务切片计划，`wrapTokenCalculator()` 根据各切片尺寸计算预算，`processImageSlices()` 再消费相同字节及计划。整组编码成功后才向后续处理公开切片；失败沿用原图回退，取消直接结束当前调用。统计预览保持惰性读取并标记估算。透明图缩放使用关联 alpha，JPEG 先铺白底，以保留透明边缘的视觉语义。
 

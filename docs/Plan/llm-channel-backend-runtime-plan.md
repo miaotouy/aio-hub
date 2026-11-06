@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文抽取和 Windows Bun 原生能力验证；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -70,7 +70,11 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 
 ### 2. 双桌面统一 Bun 后台
 
-- [ ] 复用 Electron 已有 `BackgroundContextServices`、`BackgroundModelServices` 及共享核心，将业务实现迁入可共享模块；保留现有上下文与模型能力。
+共享上下文实现已迁入 `src/background-runtime/context/`，附件文件策略、安全路径和宿主请求/响应客户端位于 `host/`。`BackgroundRuntimeServices` 按宿主能力装配上下文、模型与渠道任务，统一负责退出回收；Electron 原路径保留兼容导出，正式 utility process 已使用共享所有者。上下文业务只依赖资产根和当前文件策略端口。
+
+Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。Electron 继续使用 Node utility process；两端 Bun 的宿主通信接线与图片/tokenizer 资源布局交接随后推进。
+
+- [x] 复用 Electron 已有 `BackgroundContextServices`、`BackgroundModelServices` 及共享核心，将业务实现迁入可共享模块；保留现有上下文与模型能力。
 - [ ] 抽离 `process.parentPort`、utility process 消息封装和宿主服务依赖，为 Tauri / Electron 分别提供生命周期与平台能力适配器。
 - [ ] 两端接入同一 Bun 业务运行时和业务协议；完成既有能力交接后再切换 Electron 启动入口，收敛被替代的 Node Worker 路径。
 - [ ] 验证 Worker 异常退出后的请求失败表现、中断状态、下一次启动恢复可见记录及应用退出回收；任务执行恢复按专门策略处理。
@@ -204,7 +208,6 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 草稿取消集成验证发现取消信号后的轮询可形成忙循环，已调整为持续让出事件循环，确保网络清理与终态查询能够完成。后台相关 8 文件 / 92 项、设置页及桥接相关 5 文件 / 44 项通过；前端与 Electron 类型检查、平台隔离、Rust 实际启动编译及 Vite 生产构建通过。
 - 后续继续交接模型列表、结构化决策与媒体执行/探测，并完成真实外部上游及代理 TLS 对照；阶段 1.3 保持进行中。
 
-
 ## 阶段 1.3 结构化决策与协议探测交接验证（2026-11-07，Windows x64）
 
 - `callDecisionApi` 和统一模型请求通过 `decisionInput` 进入后台任务，复用共享 TypeSafe System One / OpenRouter Decisions 协议、配置快照、Key 选择、请求头模板及网络策略。结构化答案位于 `LlmResponse.decision`，执行归因随结果返回；普通调用仅提交保存绑定及业务输入。
@@ -212,7 +215,6 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 同协议虚拟主备在 HTTP 503 时转备，缺少必答项等语义错误按 `non_retryable_error` 停止。候选协议一致性与现有 fail-closed 策略保持一致。仲裁状态机、审批授权和工具执行的所有权按后续阶段迁移。
 - 真实 Tauri Bun `0.15.0-bun-worker` 与 Electron Node `0.17.0-node` 使用隔离样例与本地 HTTP 假上游，通过两种协议、保存配置优先、资产/请求头、503 主备、语义错误停止、草稿探测、取消、超时及诊断脱敏。刷新后确认窗口 timeOrigin 更新、原任务仍在途且所有者保持，随后按原引用读取结构化答案。
 - 后台相关 8 文件 / 86 项、Browser/设置页/仲裁器 4 文件 / 53 项、Core 4 文件 / 63 项通过；前端、Electron 与 Core 类型检查、平台隔离、Rust 实际启动编译及 Vite 生产构建通过。阶段 1.3 继续交接模型列表、媒体请求与探测，并补充真实外部上游及代理 TLS 对照。
-
 
 ## 阶段 1.3 模型列表与列表探测交接验证（2026-11-07，Windows x64）
 
@@ -222,7 +224,6 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 真实 Tauri Bun `0.16.0-bun-worker` 与 Electron Node `0.18.0-node` 使用隔离数据和本地 HTTP 假上游，通过空模型草稿、自定义端点、显式 Key、请求头模板、OpenRouter / Ollama、设置页列表探测、取消及超时。窗口刷新后确认 timeOrigin 更新、原所有者和在途请求保持，按原引用读取模型列表；保存配置与草稿源对象保持原样。
 - 后台相关 7 文件 / 82 项、Browser 模型列表与设置页探测 2 文件 / 25 项通过；前端与 Electron 类型检查、平台隔离、Rust 实际启动编译及 Vite 生产构建通过。阶段 1.3 剩余媒体请求与探测、真实外部上游及代理 TLS 对照；双桌面 Bun 统一仍按阶段 2 推进。
 
-
 ## 阶段 1.3 媒体终态结果分块交接验证（2026-11-07，Windows x64）
 
 - 后台任务增加 `channels.readOutput`，媒体二进制及超过 64 KiB 的 Base64 通过任务内不透明引用交接，读取按所有者与任务校验，单次最多 192 KiB 原数据。终态 JSON 回执继续限制 4 MiB；含媒体的较大回执连同完整 Provider 重放数据转为 JSON 引用，客户端取回后恢复原响应结构。
@@ -230,7 +231,6 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 通用客户端保持现有 Base64 / ArrayBuffer 类型与响应字段，取回全部数据后释放任务；传输中断保留原成功任务和引用供对账。任务 DTO 与媒体 JSON 封装中的执行归因统一完成 revision 补全及错误脱敏。
 - 真实 Tauri Bun `0.17.0-bun-worker` 与 Electron Node `0.19.0-node` 使用隔离配置及本地 HTTP 对端，通过 Responses 返回约 4 MiB 的有效 PNG（Base64 约 5.3 MiB），取回字节与原图一致，完整重放条目保持原样。普通任务 read 最大约 1.1 KiB，媒体分块约 256 KiB。取回第二个分块前刷新窗口，确认 timeOrigin 更新后按原引用重新取回，释放后原媒体引用失效。
 - 后台相关 7 文件 / 81 项通过，覆盖大图片与重放数据、二进制音频共享、跨任务引用隔离、容量释放/过期/失败回收、传输中断及取消。前端与 Electron 类型检查、平台隔离、Rust 实际启动编译及 Vite 生产构建通过。本批完成媒体终态传输基础，专用生成协议、附件输入、大预览帧及媒体探测继续推进。
-
 
 ## 阶段 1.3 同步媒体执行与大输入交接验证（2026-11-07，Windows x64）
 
@@ -240,7 +240,6 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 两端在图片请求执行中真实刷新窗口，核对 timeOrigin 已变化、原任务仍在执行；原引用取回终态的 4,196,671 字节 PNG 与原图一致。后台相关 10 文件 / 104 项、Browser/设置页 2 文件 / 23 项、Core 媒体/虚拟渠道 4 文件 / 46 项通过；前端与 Electron 类型检查、平台隔离、Rust 实际启动编译及 Vite 生产构建通过。
 - 阶段 1.3 继续处理异步视频/音乐、大预览帧和真实外部上游及代理/TLS 对照；阶段 2 的双桌面 Bun 统一尚未完成。
 
-
 ## 阶段 1.3 视频任务交接验证（2026-11-07，Windows x64）
 
 - 桌面视频请求由 ports 注入的共享执行器负责创建、轮询和结果下载，沿用 OpenAI、OpenRouter、Ark、Agnes 与 Gemini 协议、参考帧与 Provider 参数。进度与上游任务 ID 经已有事件/缺口快照交付；终态视频恢复原 URL / ArrayBuffer 契约，较大二进制使用任务资源分块。
@@ -248,7 +247,6 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 真实 Tauri Bun `0.19.0-bun-worker` 与 Electron Node `0.21.0-node` 使用隔离数据和本地 HTTP 对端，通过五类视频协议、进度、创建 503 转备、接受后轮询 503 停止、取消及超时。有效样例 MP4 为 822,631 字节，分块取回后与源文件一致；submit 小于 1 KiB，普通任务 read 最大约 1.8 KiB。
 - 两端在视频轮询中真实刷新，核对 timeOrigin 更新与原任务/进度保留，再按原引用取回结果。后台相关 7 文件 / 61 项、Browser 视频 1 文件 / 9 项、Core 异步媒体/虚拟渠道 3 文件 / 38 项通过；前端与 Electron 类型检查、平台隔离、Rust 实际启动编译和 Vite 生产构建通过。
 - 音乐消费者、大预览帧、真实外部上游及代理/TLS 继续推进；视频设置页自动探测仍沿用原有范围，媒体队列与会话/资产持久化保持现有消费者所有权。
-
 
 ## 阶段 1.3 音乐与翻唱预处理交接验证（2026-11-07，Windows x64）
 
@@ -259,7 +257,6 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 两端同时保持 Suno 轮询与 MiniMax 合成请求，在真实刷新后核对新 timeOrigin、原引用与在途状态，再按原引用读取终态；Suno 资产保持完整，MiniMax 音频与源样例一致。后台相关 10 文件 / 88 项、Browser MiniMax 3 文件 / 11 项、Core 异步媒体/虚拟渠道 2 文件 / 26 项通过；前端、Electron 与 Core 类型检查、平台隔离、Rust 实际启动编译和 Vite 生产构建通过。
 - 阶段 1.3 继续处理大预览帧、真实外部上游及代理/TLS 对照；双桌面 Bun 统一、崩溃中断记录和会话任务迁移按后续阶段推进。
 
-
 ## 阶段 1.3 大预览帧交接验证（2026-11-07，Windows x64）
 
 - 超过 64 KiB 的预览字符串存入独立任务资源，事件与缺口快照仅携带引用，`channels.readOutput` 可在任务运行期间分块读取。客户端恢复原 data URL / Base64 与 index 回调，小预览沿用内联交付。终态媒体与预览各自持有容量。
@@ -268,7 +265,6 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 真实 Tauri Bun `0.21.0-bun-worker` 与 Electron Node `0.23.0-node` 使用独立数据根、本地 HTTP SSE 和样例凭据，通过 4,196,671 字节有效 PNG 的连续预览、旧帧读取中替换、小预览、取消与期限。两端各在后台流仍运行时真实刷新窗口，再用原引用恢复最新预览、读取最终图片并释放记录；预览与终态均与源字节一致。普通 read 最大约 1.3 KiB，单块回复约 256 KiB，全部上游请求的授权和自定义头校验通过。
 - 后台相关 7 文件 / 74 项通过，覆盖预览合并、读取续期、跨任务隔离、共享容量、取消、到期与终态预算独立性；Browser Responses 回归、前端与 Electron 类型检查、平台隔离、Rust 实际启动编译及 Vite 生产构建通过。
 - 阶段 1.3 剩余真实外部上游及代理/TLS 对照；阶段 2 继续交接 Electron 上下文和宿主通信、统一 Bun，并完善崩溃中断可见记录与其他平台验证。
-
 
 ## 阶段 1.3 代理/TLS 与公开上游对照（2026-11-07，Windows x64）
 
@@ -279,3 +275,10 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 两端分别在严格证书校验下，通过直连与本机显式 HTTP 代理访问 OpenRouter 公开模型列表；四条真实上游路径均成功返回规范化模型记录，验证未使用用户 Key。模型发现成功与 Inspector 的本地流式证据分别记录。
 - 后台相关 7 文件 / 60 项、Core 虚拟渠道 23 项、Rust 代理 8 项通过；前端、Electron 与 Core 类型检查、平台隔离、Rust 实际启动编译及 Vite 生产构建通过。新增 TLS 用例保护代理认证边界、请求级校验、流中取消/期限/退出，真实连接重置回归保护接受前主备切换。
 - 阶段 1.3 最后一项继续保留：带鉴权真实上游的 Chat 流式、取消和 Inspector 对照需要可用测试凭据。后续继续阶段 2 的共享 Bun 与宿主通信交接，同时保留这项验收记录。
+
+## 阶段 2 共享上下文与 Bun 原生能力验证（2026-11-07，Windows x64）
+
+- 上下文、附件、图片、Token 计算与文件安全实现迁入共享后台；`BackgroundRuntimeServices` 统一持有服务并回收 scope，宿主通过资源根和文件策略端口接入。内部宿主客户端和请求/响应契约一并迁入，Electron 原入口保留兼容导出。
+- 真实 Bun 1.4.4 CJS 子进程通过现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片与真实 tokenizer 资产验证，计费为精确文本 2 + 图片 1020 Token；同时验证字节快照、动态撤权、独立 scope 释放、准备中取消和应用级关闭。
+- 上下文、宿主、模型、生命周期及资产路径相关 12 文件 / 116 项通过；补充的 Bun 网络适配与文件命令检查通过。前端及 Electron 类型检查、Vite 生产构建、平台隔离通过；正式 Tauri Bun bundle 的 ready、ping、候选解析和退出通过。
+- 真实隔离 Electron `0.24.0-node` 通过共享所有者启动、本地 HTTP 流式请求和取消；窗口刷新后沿用同一后台进程，正常退出后后台进程已回收。接着交接两端 Bun 宿主通信与上下文资源布局。

@@ -34,10 +34,16 @@
 | `llm_proxy.rs` 被共享的 `src/llm-apis/common.ts` 调用；`llm_inspector` 有独立的代理服务入口。                                                                                                                  | 渠道与共享请求层迁移时统一评估网络实现，逐项交接消费者和抓包能力；旧代理的去留随该迁移确定。                         |
 | 桌面渠道配置由共享后台 `LlmConfiguration` 持有，`useLlmProfiles.ts` 为客户端门面；Key 选择、轮询与健康状态由共享后台 `LlmKeyState` 持有；`useLlmRequest.ts`、`llmChannelExecution.ts` 将前端状态接到共享核心。 | 渠道管理纳入后台迁移，覆盖权威配置、Key 状态、候选与预算及执行记录；配置 UI 保留为客户端。                           |
 | Tauri 已通过 Rust 启动随包 Bun 子进程，JSON Lines Worker 支持 ready、心跳、运行时查询和 `channels.resolveCandidates`；Windows x64 已有安装包启动验证记录。                                                     | 当前交付为 `bun + worker.cjs`；完整渠道请求执行、聊天任务迁移和其他平台验证继续按迁移清单推进。                      |
-| 共享 `ChannelModelServices` 已装入双桌面 Worker；Electron 保留 `BackgroundContextServices` 及 Node utility process 宿主通信。                                                                                  | 作为过渡实现保留现有上下文和模型能力；先抽离 `process.parentPort` 等宿主依赖，再交接到共用 Bun 后台。                |
+| 共享 `ChannelModelServices` 已装入双桌面 Worker；上下文服务、附件/图片/tokenizer、安全策略和宿主客户端已迁入 `src/background-runtime/`，Electron utility process 使用共享业务所有者。                          | Windows Bun CJS 已验证真实 N-API 图片与 tokenizer；继续交接宿主通信及资源布局，再切换 Electron 启动入口。            |
 | 现有共享包包含 `@aiohub/llm-core`、`@aiohub/agent-preset-core` 等；当前尚无 `packages/chat-server`。                                                                                                           | 优先扩展共享核心；本文的 `ChatBackend`、`BunRuntimeManager`、`ServerHostBridge` 与 `ChatTaskRunner` 均为拟新增抽象。 |
 
 当前路由 RPC 为版本 2，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri Bun / Electron Node 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：Tauri 私有管道注入 Rust 代理 capability，Electron 注入共享 Node HTTP 实现与 OS/PAC 解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；Renderer 请求门面与其余消费者继续按阶段 1.3 迁移。
+
+#### 共享上下文所有者（阶段 2）
+
+`BackgroundRuntimeServices` 通过可选 `BackgroundContextHostCapabilities` 装配共享 `context/services.ts`，统一持有与关闭上下文 scope；宿主提供资源根、当前资产根与文件策略。`host/client.ts` 和 `host/protocol.ts` 保持内部请求/响应、取消等待及超时契约，Electron 的 `process.parentPort` 只留在进程适配入口。原 `electron/` 实现路径保留兼容导出。
+
+Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 和 gzip tokenizer 资产，验证图片编码/切片、精确 Token 计费、文件撤权复检、scope 快照、取消与所有者退出。当前 Tauri 仍仅装配渠道模型能力；其上下文资源与宿主策略端口待交接，Electron 的正式 Bun 启动入口随该能力接线推进。
 
 #### 当前渠道任务入口（阶段 1.3）
 
@@ -48,8 +54,8 @@
 | `channels.getTaskInfo`     | 返回任务所有者、服务时间、提交窗口与缓存限额。                                                         |
 | `channels.submit`          | 校验逻辑绑定与输入，启动独立 scope，立即返回任务回执；相同标识与相同正文返回原回执，正文变化返回冲突。 |
 | `channels.read`            | 按所有者、请求标识和事件 cursor 返回状态、增量、尝试投影及终态结果；读取始终是短 RPC。                 |
-| `channels.readOutput`      | 按任务引用、资源 ID 与字节位置读取运行中的预览或已完成媒体，单次最多 192 KiB 原数据。                                 |
-| `channels.prepareInput`    | 为单个请求预留大业务输入容量，返回一分钟有效的单次 inputId。                                          |
+| `channels.readOutput`      | 按任务引用、资源 ID 与字节位置读取运行中的预览或已完成媒体，单次最多 192 KiB 原数据。                  |
+| `channels.prepareInput`    | 为单个请求预留大业务输入容量，返回一分钟有效的单次 inputId。                                           |
 | `channels.writeInput`      | 按连续字节位置写入 Base64 分块，单块最多 192 KiB；相同内容的重复写可对账。                             |
 | `channels.releaseInput`    | 释放尚未提交的输入；已消费或已释放的引用按幂等方式处理。                                               |
 | `channels.readDiagnostics` | 按任务引用与独立 cursor 读取显式启用的脱敏诊断，普通 read 返回诊断水位。                               |

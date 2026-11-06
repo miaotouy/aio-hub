@@ -45,14 +45,7 @@ export function rendererFile(root: string, pathname: string): string {
     throw new Error("资源路径超出应用目录");
   return full;
 }
-export function scopedPath(root: string, relative: string): string {
-  if (path.isAbsolute(relative)) throw new Error("基目录路径必须为相对路径");
-  const full = path.resolve(root, relative);
-  const rel = path.relative(root, full);
-  if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel))
-    throw new Error("路径超出基目录");
-  return full;
-}
+export { scopedPath } from "../src/background-runtime/host/asset-path";
 export function externalUrl(value: string): string {
   const url = new URL(value);
   if (!["https:", "http:", "mailto:"].includes(url.protocol))

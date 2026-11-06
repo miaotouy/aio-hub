@@ -16,8 +16,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
-import { canonicalPath, withinPath } from "./file-security";
-import { scopedPath } from "./security";
+import { assetPath } from "../src/background-runtime/host/asset-path";
+export { assetPath } from "../src/background-runtime/host/asset-path";
 import { filePath, writeAtomic } from "./filesystem";
 import type {
   Asset,
@@ -95,20 +95,6 @@ export async function exists(filename: string): Promise<boolean> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
   }
-}
-/** Both lexical and real ancestor checks apply to every resource, index and derived-data path. */
-export async function assetPath(
-  root: string,
-  relative: unknown
-): Promise<string> {
-  const input = text(relative, "资产相对路径").replaceAll("\\", "/");
-  if (!input || input.includes(":")) throw new Error("资产相对路径无效");
-  const target = scopedPath(root, input);
-  const resolved = await canonicalPath(target),
-    realRoot = await canonicalPath(root);
-  if (resolved === realRoot || !withinPath(resolved, realRoot))
-    throw new Error("资产路径超出存储目录");
-  return target;
 }
 export async function hashFile(filename: string): Promise<string> {
   const hash = createHash("sha256");

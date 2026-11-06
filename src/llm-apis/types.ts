@@ -551,6 +551,8 @@ export type Annotation = UrlCitation | FileCitation;
  * LLM 响应结果
  */
 export interface LlmResponse {
+  /** 专用语音转写结果，与 content 中的正文一同保留。 */
+  transcription?: import("./transcription-types").TranscriptionResponse;
   channelExecution?: import("@aiohub/llm-core").ChannelExecution;
   content: string;
   /** 归一化的重排分数与原文档索引。 */

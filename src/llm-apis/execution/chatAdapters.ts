@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { executeOpenAiTranscription } from "../adapters/openai/transcription-executor";
 import { executeRerank } from "../adapters/rerank-executor";
 import type { LlmAdapter } from "../adapters/types";
 import type { ChatAdapterPorts } from "./chatAdapterPorts";
@@ -33,6 +34,8 @@ export function createChatAdapters(
   const rerank: NonNullable<LlmAdapter["rerank"]> = (profile, options) =>
     executeRerank(profile, options, ports);
   const openai: LlmAdapter = {
+    transcribe: (profile, options) =>
+      executeOpenAiTranscription(profile, options, ports),
     rerank,
     chat: (profile, options) =>
       executeOpenAiChat(profile, options, {

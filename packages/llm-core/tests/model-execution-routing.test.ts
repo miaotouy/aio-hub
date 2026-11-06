@@ -516,3 +516,32 @@ describe("resolveAdapterIdForEndpointType", () => {
     );
   });
 });
+
+it("resolves dedicated transcription independently of chat and retains endpoint overrides", () => {
+  const result = resolveModelExecution({
+    profile: {
+      type: "audiocpp",
+      customEndpoints: { audioTranscriptions: "/legacy" },
+    },
+    model: {
+      id: "asr",
+      routing: {
+        bindings: {
+          transcription: {
+            adapterId: "openai-audio-transcriptions",
+            endpoint: "/custom/transcriptions",
+          },
+        },
+      },
+    },
+    operation: "transcription",
+  });
+  expect(result).toMatchObject({
+    adapterId: "openai-audio-transcriptions",
+    operation: "transcription",
+    effectiveProfile: {
+      type: "openai-compatible",
+      customEndpoints: { audioTranscriptions: "/custom/transcriptions" },
+    },
+  });
+});

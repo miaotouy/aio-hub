@@ -20,7 +20,10 @@ it.each(["node", "rust"])(
     const server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c);
-      const request = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const request = req.headers["content-type"]?.startsWith("multipart/")
+        ? raw
+        : JSON.parse(raw);
       const proxied = req.url?.startsWith("/proxy/");
       const target = proxied
         ? String(req.headers["x-aio-target-url"])
@@ -49,6 +52,45 @@ it.each(["node", "rust"])(
       if (target.endsWith("/interrupt")) {
         res.writeHead(204);
         res.end();
+        return;
+      }
+      if (target.endsWith("/audio/transcriptions")) {
+        const file =
+          typeof request === "string"
+            ? undefined
+            : request.parts?.find((part: any) => part.name === "file");
+        const audio =
+          typeof request === "string"
+            ? request
+            : file?.body?.kind === "file-ref"
+              ? await fs.readFile(file.body.ref.path, "utf8")
+              : "";
+        if (
+          !audio.includes("RIFF fixture audio") ||
+          (file && path.dirname(file.body.ref.path) !== root)
+        ) {
+          res.writeHead(400).end("fixture audio mismatch");
+          return;
+        }
+        const failover =
+          typeof request === "string"
+            ? request.includes("fallback-stt")
+            : request.parts.some(
+                (part: any) =>
+                  part.name === "prompt" && part.body.value === "fallback-stt"
+              );
+        if (failover && member === "primary") {
+          res.writeHead(503).end("fixture unavailable");
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            text: "fixture transcript",
+            language: "zh",
+            duration: 2,
+          })
+        );
         return;
       }
       if (target.endsWith("/rerank")) {
@@ -153,9 +195,10 @@ it.each(["node", "rust"])(
         channelTasks: true,
         embeddingClient: true,
         rerankClient: true,
+        transcriptionClient: true,
       });
       expect(seen.filter((r) => !r.target.endsWith("/interrupt"))).toHaveLength(
-        18
+        22
       );
       expect(seen.every((r) => r.capability)).toBe(true);
       expect(

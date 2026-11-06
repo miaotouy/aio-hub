@@ -69,22 +69,16 @@ it("routes desktop chat through the owner without initializing renderer executio
   expect(mocks.keys).not.toHaveBeenCalled();
 });
 
-it("keeps staged media/transcription and browser consumers on their existing adapter", async () => {
+it("keeps staged media and browser consumers on their existing adapter", async () => {
   const facade = useLlmRequest();
   await facade.sendRequest({
     ...request,
     prompt: "draw",
     imageGeneration: true,
   });
-  await facade.sendRequest({
-    ...request,
-    transcriptionInput: {
-      audio: { kind: "base64", data: "Zml4dHVyZQ==", mediaType: "audio/wav" },
-    },
-  });
   mocks.available = false;
   await facade.sendRequest(request);
-  expect(mocks.legacy).toHaveBeenCalledTimes(3);
+  expect(mocks.legacy).toHaveBeenCalledTimes(2);
   expect(mocks.createLegacy).toHaveBeenCalledOnce();
   expect(mocks.background).not.toHaveBeenCalled();
 });
@@ -102,6 +96,20 @@ it("routes desktop rerank through the same task client as chat", async () => {
     rerankDocuments: ["document"],
   };
   await expect(facade.sendRequest(options)).resolves.toBe(response);
+  expect(mocks.background).toHaveBeenCalledWith(options);
+  expect(mocks.createLegacy).not.toHaveBeenCalled();
+});
+
+it("routes dedicated transcription to the desktop owner", async () => {
+  const facade = useLlmRequest();
+  const options = {
+    profileId: "p",
+    modelId: "m",
+    transcriptionInput: {
+      audio: { kind: "base64" as const, data: "UklGRg==" },
+    },
+  };
+  await facade.sendRequest(options);
   expect(mocks.background).toHaveBeenCalledWith(options);
   expect(mocks.createLegacy).not.toHaveBeenCalled();
 });

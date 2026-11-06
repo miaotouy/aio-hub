@@ -58,6 +58,13 @@ beforeEach(async () => {
         ].slice(0, request.body.top_n ?? 2),
         usage: { total_tokens: 4 },
       };
+    else if (request.url.includes("transcriptions"))
+      body = {
+        text: "fixture transcript",
+        language: "zh",
+        duration: 1.5,
+        segments: [{ start: 0, end: 1.5, text: "fixture transcript" }],
+      };
     else if (
       request.url.includes("embedContent") ||
       request.url.includes("batchEmbedContents")
@@ -144,7 +151,11 @@ beforeEach(async () => {
     const body = Buffer.concat(chunks).toString();
     const entry = {
       url: request.url!,
-      body: body ? JSON.parse(body) : undefined,
+      body: request.headers["content-type"]?.startsWith("multipart/")
+        ? body
+        : body
+          ? JSON.parse(body)
+          : undefined,
       headers: request.headers,
     };
     seen.push(entry);
@@ -964,4 +975,175 @@ it("falls back a virtual rerank in configured order and attributes the actual re
     "question",
   ]);
   expect(seen[1].headers.authorization).toBe("Bearer backup-key");
+});
+
+// Protects the dedicated STT public contract and successful key/capture lifecycle previously bypassed by early return.
+it("executes transcription multipart via the shared owner with an explicit model endpoint and structured result", async () => {
+  const member = profile("audiocpp", "asr");
+  member.models[0].capabilities = { asr: true };
+  member.models[0].routing = {
+    bindings: {
+      transcription: {
+        adapterId: "openai-audio-transcriptions",
+        endpoint: "/custom/transcriptions",
+        source: "manual",
+      },
+    },
+  };
+  profiles = [member];
+  selectedKey = "owner-stt-key";
+  const complete = vi.fn(),
+    captured = vi.fn(),
+    execution = vi.fn();
+  const scope = await service.createScope({
+    ...options(),
+    onChannelExecution: execution,
+  });
+  const result = await scope.sendRequest({
+    profileId: member.id,
+    modelId: "asr",
+    transcriptionInput: {
+      audio: {
+        kind: "base64",
+        data: "data:audio/wav;base64,UklGRg==",
+        mediaType: "audio/wav",
+        filename: "clip.wav",
+      },
+      language: "zh",
+      prompt: "terms",
+    },
+    requestId: "stt-business",
+    requestCapture: () => ({
+      observer: { onRequest: captured },
+      complete,
+      error: vi.fn(),
+    }),
+  });
+  expect(result).toMatchObject({
+    content: "fixture transcript",
+    transcription: {
+      text: "fixture transcript",
+      language: "zh",
+      duration: 1.5,
+      segments: [{ text: "fixture transcript" }],
+    },
+    channelExecution: {
+      operation: "transcription",
+      attempts: [
+        { adapterId: "openai-audio-transcriptions", status: "success" },
+      ],
+    },
+  });
+  expect(seen).toHaveLength(1);
+  expect(seen[0].url).toBe("/audiocpp/v1/custom/transcriptions");
+  expect(seen[0].headers.authorization).toBe("Bearer owner-stt-key");
+  for (const field of [
+    'name="model"',
+    "asr",
+    'name="file"; filename="clip.wav"',
+    "RIFF",
+    'name="language"',
+    "zh",
+    'name="prompt"',
+    "terms",
+  ])
+    expect(seen[0].body).toContain(field);
+  expect(captured).toHaveBeenCalledWith(
+    expect.objectContaining({ requestId: "stt-business" })
+  );
+  expect(complete).toHaveBeenCalledWith(
+    expect.objectContaining({ transcription: result.transcription })
+  );
+  expect(
+    calls
+      .filter((c) => c.method === "llm.keys.execute")
+      .map((c) => c.params.method)
+  ).toEqual(["pick", "success"]);
+});
+it("replays the same audio and hints on virtual transcription failover and attributes both physical keys", async () => {
+  const primary = profile("openai-compatible", "asr");
+  primary.models[0].capabilities = { asr: true };
+  const backup = {
+    ...structuredClone(primary),
+    id: "backup",
+    baseUrl: origin + "/backup/v1",
+    apiKeys: ["backup-stt-key"],
+  };
+  const logical: LlmProfile = {
+    id: "logical-stt",
+    name: "logical",
+    type: "virtual",
+    baseUrl: "",
+    apiKeys: [],
+    enabled: true,
+    virtualChannel: {
+      mode: "failover",
+      members: [primary.id, backup.id],
+      maxAttempts: 2,
+      totalTimeoutMs: 3000,
+    },
+    models: [
+      {
+        id: "logical-asr",
+        name: "asr",
+        capabilities: { asr: true },
+        virtualBindings: {
+          transcription: [primary, backup].map((p) => ({
+            profileId: p.id,
+            modelId: "asr",
+          })),
+        },
+      },
+    ],
+  };
+  profiles = [logical, primary, backup];
+  const original = respond;
+  respond = (req, res) => {
+    if (!req.url.includes("backup")) {
+      res.writeHead(503).end("fixture unavailable");
+      return;
+    }
+    original(req, res);
+  };
+  const scope = await service.createScope({
+    ...options(),
+    onChannelExecution: vi.fn(),
+  });
+  const result = await scope.sendRequest({
+    profileId: logical.id,
+    modelId: "logical-asr",
+    transcriptionInput: {
+      audio: {
+        kind: "bytes",
+        data: new TextEncoder().encode("RIFF"),
+        filename: "clip.wav",
+      },
+      language: "zh",
+      prompt: "same hint",
+    },
+  });
+  expect(result.content).toBe("fixture transcript");
+  expect(result.channelExecution).toMatchObject({
+    operation: "transcription",
+    actual: { profileId: "backup", modelId: "asr" },
+    attempts: [
+      { profileId: primary.id, status: "error" },
+      { profileId: "backup", status: "success" },
+    ],
+  });
+  expect(seen).toHaveLength(2);
+  for (const req of seen) {
+    expect(req.url.endsWith("/audio/transcriptions")).toBe(true);
+    for (const value of ["RIFF", "same hint", "zh"])
+      expect(req.body).toContain(value);
+  }
+  expect(seen.map((req) => req.headers.authorization)).toEqual([
+    "Bearer fixture-key",
+    "Bearer backup-stt-key",
+  ]);
+  expect(
+    calls
+      .filter((c) => c.method === "llm.keys.execute")
+      .map((c) => c.params.method)
+  ).toEqual(["pick", "failure", "pick", "success"]);
 });

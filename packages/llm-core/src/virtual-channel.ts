@@ -199,6 +199,7 @@ export function resolveChannelCandidates<P extends ChannelProfile>(input: {
     const operationCapability = {
       embedding: "embedding",
       rerank: "rerank",
+      transcription: "asr",
       decision: "decision",
       image: "imageGeneration",
       video: "videoGeneration",

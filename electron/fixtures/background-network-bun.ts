@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import path from "node:path";
+import fs from "node:fs/promises";
 import os from "node:os";
 import { BackgroundRuntimeServices } from "../../src/background-runtime/services";
 import { createNodeLlmTransport } from "../../src/background-runtime/host/network/node-transport";
@@ -61,7 +62,7 @@ try {
       {
         id: `${id}-model`,
         name: id,
-        capabilities: { toolUse: true, rerank: true },
+        capabilities: { toolUse: true, rerank: true, asr: true },
       },
     ],
   }));
@@ -83,6 +84,10 @@ try {
         id: "logical-model",
         name: "logical",
         virtualBindings: {
+          transcription: profiles.map((p) => ({
+            profileId: p.id,
+            modelId: p.models[0].id,
+          })),
           rerank: profiles.map((p) => ({
             profileId: p.id,
             modelId: p.models[0].id,
@@ -447,6 +452,73 @@ try {
       rankedFallback.channelExecution.attempts.length === 2,
     "virtual rerank client failed"
   );
+  const audioPath = path.join(root, "audio.wav");
+  await fs.writeFile(audioPath, "RIFF fixture audio".repeat(128 * 1024));
+  const transcribed = await embeddingClient.sendRequest({
+    profileId: "primary",
+    modelId: "primary-model",
+    transcriptionInput: {
+      audio: {
+        kind: "local-file",
+        path: audioPath,
+        mediaType: "audio/wav",
+        filename: "clip.wav",
+      },
+      language: "zh",
+    },
+    requestId: "transcription-business-id",
+    requestCapture: () => ({
+      observer: {
+        onRequest: (event) =>
+          ensure(
+            event.requestId === "transcription-business-id" &&
+              !JSON.stringify(event).includes("fixture-primary"),
+            "transcription diagnostic mismatch"
+          ),
+      },
+      complete: (response) =>
+        ensure(
+          response.transcription?.text === "fixture transcript",
+          "transcription capture result mismatch"
+        ),
+      error: () => {},
+    }),
+  });
+  ensure(
+    transcribed.content === "fixture transcript" &&
+      transcribed.transcription?.duration === 2 &&
+      transcribed.channelExecution?.operation === "transcription",
+    "local file transcription client failed"
+  );
+  const byteTranscript = await embeddingClient.sendRequest({
+    profileId: "primary",
+    modelId: "primary-model",
+    transcriptionInput: {
+      audio: {
+        kind: "bytes",
+        data: new TextEncoder().encode("RIFF fixture audio"),
+        filename: "bytes.wav",
+      },
+    },
+  });
+  ensure(
+    byteTranscript.content === "fixture transcript",
+    "byte audio normalization failed"
+  );
+  const recoveredTranscript = await embeddingClient.sendRequest({
+    profileId: "logical",
+    modelId: "logical-model",
+    transcriptionInput: {
+      audio: { kind: "local-file", path: audioPath, filename: "clip.wav" },
+      prompt: "fallback-stt",
+    },
+  });
+  ensure(
+    recoveredTranscript.content === "fixture transcript" &&
+      recoveredTranscript.channelExecution?.actual.profileId === "backup" &&
+      recoveredTranscript.channelExecution.attempts.length === 2,
+    "virtual transcription client failed"
+  );
   console.log(
     JSON.stringify({
       engine: "bun",
@@ -460,6 +532,7 @@ try {
       channelTasks: true,
       embeddingClient: true,
       rerankClient: true,
+      transcriptionClient: true,
     })
   );
 } finally {

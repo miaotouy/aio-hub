@@ -407,6 +407,7 @@ const routingOperations = computed<LlmOperation[]>(() => {
   if (capabilities?.decision) operations.push("decision");
   if (capabilities?.embedding) operations.push("embedding");
   if (capabilities?.rerank) operations.push("rerank");
+  if (capabilities?.asr) operations.push("transcription");
   if (capabilities?.imageGeneration) operations.push("image");
   if (capabilities?.audioGeneration) operations.push("audio");
   if (capabilities?.videoGeneration) operations.push("video");

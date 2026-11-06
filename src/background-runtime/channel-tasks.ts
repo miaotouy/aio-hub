@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getTranscriptionInput } from "../llm-apis/transcription-input";
 import { getRerankInput } from "../llm-apis/adapters/rerank-executor";
 import { appendResponseFrame } from "./channel-response-frames";
 import { ChannelDiagnosticJournal } from "./channel-diagnostics";
@@ -177,7 +178,6 @@ function submitInput(
     request.kind === "chat" &&
     [
       "embeddingInput",
-      "transcriptionInput",
       "prompt",
       "inputAttachments",
       "mask",
@@ -195,6 +195,17 @@ function submitInput(
       getRerankInput(
         options as unknown as import("../llm-apis/types").LlmRequestOptions
       );
+    } catch {
+      throw invalid();
+    }
+  }
+  if (request.kind === "chat" && options.transcriptionInput !== undefined) {
+    try {
+      const { audio } = getTranscriptionInput(
+        options as unknown as import("../llm-apis/types").LlmRequestOptions
+      );
+      if (audio.kind === "bytes" || options.rerankQuery !== undefined)
+        throw invalid();
     } catch {
       throw invalid();
     }

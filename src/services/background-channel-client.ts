@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { serializeTranscriptionInput } from "../llm-apis/transcription-input";
 import type {
   ChannelTaskInfo,
   ChannelTaskRef,
@@ -82,7 +83,14 @@ export function createBackgroundChannelClient(
         ...request
       } = options;
       // Persisted message/options data may be Vue proxies. JSON unwraps them without serializing callbacks.
-      const data = JSON.parse(JSON.stringify(request)) as typeof request;
+      const data = JSON.parse(
+        JSON.stringify({
+          ...request,
+          ...(request.transcriptionInput
+            ? { transcriptionInput: serializeTranscriptionInput(request) }
+            : {}),
+        })
+      ) as typeof request;
       const input: ChannelTaskSubmit = {
         ownerId: info.ownerId,
         requestId: `${info.serverTime}:${crypto.randomUUID()}`,

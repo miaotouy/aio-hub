@@ -34,6 +34,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       rerank: "jina-rerank",
       image: "openai-image-generation",
@@ -43,6 +44,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       rerank: "jina-rerank",
       image: "openai-image-generation",
@@ -63,6 +65,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       image: "openai-image-generation",
     },
@@ -70,6 +73,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
   groq: {
     aggregate: true,
     defaultAdapterId: "openai-chat-completions",
+    operationAdapters: { transcription: "openai-audio-transcriptions" },
     defaultOperation: "chat",
   },
   fireworks: {
@@ -77,6 +81,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       image: "openai-image-generation",
     },
@@ -86,6 +91,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       image: "openai-image-generation",
     },
@@ -95,6 +101,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       image: "openai-image-generation",
     },
@@ -104,6 +111,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       image: "openai-image-generation",
     },
@@ -113,6 +121,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       image: "openai-image-generation",
     },
@@ -120,10 +129,12 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
   // Direct-provider and legacy aliases present in the desktop adapter registry.
   mistral: {
     defaultAdapterId: "openai-chat-completions",
+    operationAdapters: { transcription: "openai-audio-transcriptions" },
     defaultOperation: "chat",
   },
   perplexity: {
     defaultAdapterId: "openai-chat-completions",
+    operationAdapters: { transcription: "openai-audio-transcriptions" },
     defaultOperation: "chat",
   },
   together: {
@@ -131,6 +142,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       image: "openai-image-generation",
     },
@@ -140,38 +152,48 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       image: "openai-image-generation",
     },
   },
   vllm: {
     defaultAdapterId: "openai-chat-completions",
+    operationAdapters: { transcription: "openai-audio-transcriptions" },
     defaultOperation: "chat",
   },
   volcengine: {
     defaultAdapterId: "openai-chat-completions",
+    operationAdapters: { transcription: "openai-audio-transcriptions" },
     defaultOperation: "chat",
   },
   dashscope: {
     defaultAdapterId: "openai-chat-completions",
+    operationAdapters: { transcription: "openai-audio-transcriptions" },
     defaultOperation: "chat",
   },
   zhipu: {
     defaultAdapterId: "openai-chat-completions",
+    operationAdapters: { transcription: "openai-audio-transcriptions" },
     defaultOperation: "chat",
   },
   moonshot: {
     defaultAdapterId: "openai-chat-completions",
+    operationAdapters: { transcription: "openai-audio-transcriptions" },
     defaultOperation: "chat",
   },
   ollama: {
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
-    operationAdapters: { embedding: "openai-embeddings" },
+    operationAdapters: {
+      transcription: "openai-audio-transcriptions",
+      embedding: "openai-embeddings",
+    },
   },
   // Local audio.cpp inference server. OpenAI-compatible TTS/ASR endpoints.
   audiocpp: {
     defaultAdapterId: "openai-chat-completions",
+    operationAdapters: { transcription: "openai-audio-transcriptions" },
     defaultOperation: "chat",
   },
   openrouter: {
@@ -179,6 +201,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       decision: "openrouter-decisions",
       image: "openai-image-generation",
@@ -223,7 +246,10 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
   xai: {
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
-    operationAdapters: { image: "openai-image-generation" },
+    operationAdapters: {
+      transcription: "openai-audio-transcriptions",
+      image: "openai-image-generation",
+    },
   },
   "suno-newapi": {
     defaultAdapterId: "suno-newapi",
@@ -242,6 +268,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       rerank: "jina-rerank",
       image: "openai-image-generation",
@@ -252,6 +279,7 @@ export const PROVIDER_EXECUTION_DEFAULTS: Readonly<
     defaultAdapterId: "openai-chat-completions",
     defaultOperation: "chat",
     operationAdapters: {
+      transcription: "openai-audio-transcriptions",
       embedding: "openai-embeddings",
       rerank: "jina-rerank",
       image: "openai-image-generation",
@@ -304,6 +332,7 @@ export const ADAPTER_PROFILE_TYPES: Readonly<Record<LlmAdapterId, string>> = {
   "cohere-chat": "cohere",
   "vertex-google": "vertexai",
   "vertex-anthropic": "vertexai",
+  "openai-audio-transcriptions": "openai-compatible",
   "openai-embeddings": "openai-compatible",
   "jina-rerank": "openai-compatible",
   "typesafe-system-one": "typesafe",
@@ -318,6 +347,7 @@ const ADAPTER_ENDPOINT_KEYS: Readonly<Partial<Record<LlmAdapterId, string>>> = {
   "openai-responses": "responses",
   "anthropic-messages": "anthropicMessages",
   "gemini-generate-content": "geminiGenerateContent",
+  "openai-audio-transcriptions": "audioTranscriptions",
   "openai-embeddings": "embeddings",
   "jina-rerank": "rerank",
   "typesafe-system-one": "systemOne",
@@ -335,6 +365,8 @@ const ENDPOINT_TYPE_ADAPTERS: Readonly<Record<string, LlmAdapterId>> = {
   "anthropic-messages": "anthropic-messages",
   gemini: "gemini-generate-content",
   "gemini-generate-content": "gemini-generate-content",
+  "audio-transcriptions": "openai-audio-transcriptions",
+  "openai-audio-transcriptions": "openai-audio-transcriptions",
   embeddings: "openai-embeddings",
   "openai-embeddings": "openai-embeddings",
   rerank: "jina-rerank",
@@ -358,6 +390,7 @@ const ADAPTER_OPERATIONS: Readonly<
   "cohere-chat": ["chat", "embedding"],
   "vertex-google": ["chat", "embedding"],
   "vertex-anthropic": ["chat"],
+  "openai-audio-transcriptions": ["transcription"],
   "openai-embeddings": ["embedding"],
   "jina-rerank": ["rerank"],
   "typesafe-system-one": ["decision"],

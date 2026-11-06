@@ -14,6 +14,7 @@ const operations = new Set([
   "chat",
   "embedding",
   "rerank",
+  "transcription",
   "decision",
   "image",
   "audio",

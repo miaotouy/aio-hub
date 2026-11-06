@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { waitForKeyOperation } from "../configuration/keyOperation";
+import { getTranscriptionInput } from "../transcription-input";
 import type {
   LlmRequestOptions,
   LlmResponse,
@@ -324,58 +325,6 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         }
       }
 
-      // 自动分发特种请求 (语音转写 ASR/STT)
-      // 模型具备 asr 能力时，音频走专用 /v1/audio/transcriptions 端点，
-      // 而不是多模态 chat 的 input_audio。适配器按执行路由的协议适配器查找。
-      if (model.capabilities?.asr && options.transcriptionInput) {
-        const execution = resolveModelExecution({
-          profile: keyProfile,
-          model,
-          operation: "chat",
-        });
-        const adapter = adapters[execution.effectiveProfile.type];
-        if (adapter && adapter.transcribe) {
-          logger.debug("解析语音转写执行路由", {
-            channelType: profile.type,
-            effectiveAdapterId: execution.adapterId,
-            routeSource: execution.routeSource,
-          });
-          markDispatched(execution.effectiveProfile, options);
-          const transcription = await adapter.transcribe(
-            execution.effectiveProfile,
-            {
-              modelId: options.modelId,
-              audio: options.transcriptionInput.audio,
-              language: options.transcriptionInput.language,
-              prompt: options.transcriptionInput.prompt,
-              hasLocalFile: options.hasLocalFile,
-              timeout: options.timeout,
-              signal: options.signal,
-              requestId: options.requestId,
-              allowDisabledProfile: options.allowDisabledProfile,
-              networkStrategy:
-                options.networkStrategy ?? profile.networkStrategy,
-              forceProxy: options.forceProxy,
-              relaxIdCerts: options.relaxIdCerts ?? profile.relaxIdCerts,
-              http1Only: options.http1Only ?? profile.http1Only,
-              transportObserver: options.transportObserver,
-            }
-          );
-          return { content: transcription.text };
-        }
-        const error = new Error(
-          `模型 "${options.modelId}" 标记了语音转写能力，但渠道适配器未实现 transcribe`
-        );
-        errorHandler.error(error, "语音转写适配器缺失", {
-          context: {
-            profileId: options.profileId,
-            modelId: options.modelId,
-            channelType: profile.type,
-          },
-        });
-        throw error;
-      }
-
       // 补全请求检查：如果不是特种请求，且不是媒体生成请求，必须有 messages
       const isMediaGeneration =
         model.capabilities?.imageGeneration ||
@@ -386,7 +335,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       if (
         !options.messages &&
         !isMediaGeneration &&
-        options.rerankQuery === undefined
+        options.rerankQuery === undefined &&
+        options.transcriptionInput === undefined
       ) {
         throw new Error("聊天请求缺少 messages 参数");
       }
@@ -419,19 +369,21 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         (options as any)._forceChatMode === true ||
         model.capabilities?.preferChat === true;
       const operation: LlmOperation =
-        options.rerankQuery !== undefined
-          ? "rerank"
-          : forceChatMode
-            ? "chat"
-            : model.capabilities?.videoGeneration
-              ? "video"
-              : model.capabilities?.imageGeneration
-                ? "image"
-                : model.capabilities?.musicGeneration
-                  ? "music"
-                  : model.capabilities?.audioGeneration
-                    ? "audio"
-                    : "chat";
+        options.transcriptionInput !== undefined
+          ? "transcription"
+          : options.rerankQuery !== undefined
+            ? "rerank"
+            : forceChatMode
+              ? "chat"
+              : model.capabilities?.videoGeneration
+                ? "video"
+                : model.capabilities?.imageGeneration
+                  ? "image"
+                  : model.capabilities?.musicGeneration
+                    ? "music"
+                    : model.capabilities?.audioGeneration
+                      ? "audio"
+                      : "chat";
       const execution = resolveModelExecution({
         profile: keyProfile,
         model,
@@ -516,6 +468,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         if (options.rerankTopN !== undefined)
           filteredOptions.rerankTopN = options.rerankTopN;
       }
+      if (operation === "transcription")
+        filteredOptions.transcriptionInput = options.transcriptionInput;
       filteredOptions.onPartialImage = options.onPartialImage;
 
       // 透传异步媒体任务进度回调，filterParametersByCapabilities 不会复制函数字段
@@ -617,7 +571,24 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         hasPrompt: !!(filteredOptions as any).prompt,
       });
 
-      if (operation === "rerank") {
+      if (operation === "transcription") {
+        if (
+          !model.capabilities?.asr ||
+          !adapter.transcribe ||
+          !listAdaptersForOperation("transcription").includes(
+            execution.adapterId
+          )
+        )
+          throw new Error("该模型尚未配置语音转写协议，请检查模型能力与路由");
+        const input = getTranscriptionInput(filteredOptions);
+        markDispatched(effectiveProfile, filteredOptions);
+        const transcription = await adapter.transcribe(effectiveProfile, {
+          ...filteredOptions,
+          ...input,
+          modelId: options.modelId,
+        });
+        response = { content: transcription.text, transcription };
+      } else if (operation === "rerank") {
         if (
           !adapter.rerank ||
           !listAdaptersForOperation("rerank").includes(execution.adapterId)

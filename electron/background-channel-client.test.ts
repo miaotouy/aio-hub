@@ -546,3 +546,36 @@ it("updates Inspector tool metadata reactively and gives replayed stream chunks 
   expect(new Set(timestamps).size).toBe(timestamps.length);
   stop();
 });
+
+// Typed audio bytes must cross JSON RPC intact; task result consumption remains identical to Chat.
+it("normalizes binary transcription audio for task admission and preserves structured transcripts", async () => {
+  const f = fixture();
+  const pending = createBackgroundChannelClient(f.ports).sendRequest({
+    profileId: "p",
+    modelId: "m",
+    transcriptionInput: {
+      audio: {
+        kind: "bytes",
+        data: new Uint8Array([0, 255, 128, 82, 73, 70, 70]),
+        filename: "audio.wav",
+      },
+      language: "zh",
+    },
+  });
+  const upstream = await f.ready();
+  expect(upstream.transcriptionInput).toMatchObject({
+    audio: { kind: "base64", data: "AP+AUklGRg==", filename: "audio.wav" },
+    language: "zh",
+  });
+  f.resolve({
+    content: "transcript",
+    transcription: {
+      text: "transcript",
+      segments: [{ start: 0, end: 1, text: "transcript" }],
+    },
+  });
+  await expect(pending).resolves.toMatchObject({
+    transcription: { text: "transcript", segments: [{ end: 1 }] },
+  });
+  expect(f.runtime.list()).toEqual([]);
+});

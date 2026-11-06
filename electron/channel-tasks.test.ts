@@ -407,3 +407,24 @@ it("validates rerank input at admission and accepts requests without chat messag
     rerank: { results: [{ index: 1, relevanceScore: 0.9 }] },
   });
 });
+
+// Malformed audio must fail before configuration/key allocation at the public task boundary.
+it("rejects malformed transcription audio before allocating a model scope", () => {
+  const f = fixture();
+  for (const audio of [
+    { kind: "bytes", data: { 0: 82 } },
+    { kind: "base64", data: "" },
+    { kind: "local-file", path: 12 },
+    { kind: "url", url: "https://fixture.invalid/audio" },
+  ]) {
+    const input = f.input();
+    input.request = {
+      kind: "chat",
+      options: { profileId: "p", modelId: "m", transcriptionInput: { audio } },
+    } as never;
+    expect(() => f.runtime.submit(input)).toThrow(
+      expect.objectContaining({ code: "INVALID_REQUEST" })
+    );
+  }
+  expect(f.createScope).not.toHaveBeenCalled();
+});

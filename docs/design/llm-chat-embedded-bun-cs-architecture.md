@@ -41,7 +41,7 @@
 
 #### 当前渠道任务入口（阶段 1.3）
 
-`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat、Rerank 与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 与待迁移媒体入口沿用现有适配。
+`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat、Rerank、专用 STT 与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 与待迁移媒体入口沿用现有适配。
 
 | 方法                       | 行为                                                                                                   |
 | -------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -57,13 +57,13 @@
 
 任务经历 `preparing → running → succeeded/failed/cancelled`，释放后为 `released`。配置由 Worker 读取并固定到 scope；回执里的 `configurationRevision` 标识该配置快照。共享模型服务完成候选、凭据选择、协议分派和回退，调度每次尝试结束后发布归因投影。后台错误投影保留渠道、模型、协议和决策，尝试错误使用固定展示文本。
 
-事件包含递增 sequence，覆盖正文、推理、响应 chunk、预览图片和媒体进度。缓冲保留最近 256 条且最多 512 KiB；cursor 落后于缓冲时返回 `resetRequired` 与当前文本/推理及响应分段快照，客户端以返回 cursor 继续读取。完整响应保留最终工具调用等结构化字段。Rerank 沿用模型请求 DTO 的 `kind: "chat"`，以 `rerankQuery/rerankDocuments/rerankTopN` 识别和校验；结果位于 `LlmResponse.rerank`，包含文档索引、相关性分数与用量，执行归因的 operation 为 `rerank`。后台通过共享协议处理物理和虚拟主备，结果公开前的传输诊断字节保持非流式语义。设置页直接探测入口的临时 profile 与显式端点覆盖仍待迁移。客户端补齐每个响应 ID 的未消费后缀，保留 VCP 多响应边界；仅上报正文的协议继续使用文本回调。单任务输入与流式快照各限 1 MiB，快照预算包括响应分段内的文本副本，终态响应限 4 MiB；超限取消任务并返回可行动错误。默认最多同时执行 8 个任务、保留 32 份任务内容和 4096 个短期去重标识，释放结果可归还内容槽位。普通终态结果保留十分钟，到期后在后续访问中回收。
+事件包含递增 sequence，覆盖正文、推理、响应 chunk、预览图片和媒体进度。缓冲保留最近 256 条且最多 512 KiB；cursor 落后于缓冲时返回 `resetRequired` 与当前文本/推理及响应分段快照，客户端以返回 cursor 继续读取。完整响应保留最终工具调用等结构化字段。Rerank 沿用模型请求 DTO 的 `kind: "chat"`，以 `rerankQuery/rerankDocuments/rerankTopN` 识别和校验；结果位于 `LlmResponse.rerank`，包含文档索引、相关性分数与用量，执行归因的 operation 为 `rerank`。后台通过共享协议处理物理和虚拟主备，结果公开前的传输诊断字节保持非流式语义。设置页直接探测入口的临时 profile 与显式端点覆盖仍待迁移。客户端补齐每个响应 ID 的未消费后缀，保留 VCP 多响应边界；仅上报正文的协议继续使用文本回调。专用 STT 同样沿用模型任务 DTO，以 `transcriptionInput` 携带音频、语言及提示；执行归因 operation 为 `transcription`，端点由独立 `openai-audio-transcriptions` 路由解析。正文保留在 `content`，结构化结果位于 `LlmResponse.transcription`。客户端将字节音频规范化为 Base64，桌面转写引擎优先提交文件引用，由既有宿主网络能力流式读取，文件内容沿用上传边界。虚拟转写验证成员 ASR 能力，非流式响应诊断按结果前回退处理。单任务输入与流式快照各限 1 MiB，快照预算包括响应分段内的文本副本，终态响应限 4 MiB；超限取消任务并返回可行动错误。默认最多同时执行 8 个任务、保留 32 份任务内容和 4096 个短期去重标识，释放结果可归还内容槽位。普通终态结果保留十分钟，到期后在后续访问中回收。
 
 提交暂时携带已校验的代理偏好、请求头模板上下文和 VCP 地址；网络 capability 与持久化根仍由宿主提供。显式逐 Key 探测传递已保存 Key 的哈希引用；后台仅接受物理模型任务绑定中唯一匹配的 Key，过期引用在请求发送前失败。普通任务 DTO 与诊断回调分离。
 
 `captureDiagnostics` 显式启用单任务最多 4 MiB 的诊断日志，`readDiagnostics` 返回按尝试划分的实际 route、编译后的 WireRequest、响应头、网络正文、usage 与完成/错误事件。后台遮罩非白名单头、敏感 URL 参数与已知凭据，并跨响应网络分块保留脱敏重叠区。诊断日志超限后停止采集；模型执行继续。客户端按普通 read 的诊断水位回放到 transport observer、请求快照和 Inspector，并在业务流回调送达后执行完成回调。诊断异常单独处理。
 
-客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。媒体、转写、设置页直接探测消费者及应用偏好的后台读取继续交接。统一模型请求 Rerank 已接入同一后台任务客户端，查询与文档在虚拟主备间保持原样，结构化终态与诊断按任务水位交付。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
+客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。媒体生成、设置页直接探测消费者及应用偏好的后台读取继续交接。统一模型请求 Rerank 已接入同一后台任务客户端，查询与文档在虚拟主备间保持原样，结构化终态与诊断按任务水位交付。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
 
 ### 1.2 借鉴 Minecraft 的架构关系
 

@@ -78,7 +78,7 @@ export function useLlmRequest() {
       if (
         !getHostCapability("backgroundJsRuntime").available ||
         hasPrompt ||
-        !["chat", "rerank", "transcription"].includes(
+        !["chat", "rerank", "transcription", "decision"].includes(
           getRequestOperation(options, profile)
         )
       )

@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { ModelPreferencesError } from "../llm-apis/execution/modelPreferences";
+import { getDecisionInput } from "../llm-apis/decision-input";
 import { getTranscriptionInput } from "../llm-apis/transcription-input";
 import { getRerankInput } from "../llm-apis/adapters/rerank-executor";
 import { appendResponseFrame } from "./channel-response-frames";
@@ -205,6 +206,20 @@ function submitInput(
       getRerankInput(
         options as unknown as import("../llm-apis/types").LlmRequestOptions
       );
+    } catch {
+      throw invalid();
+    }
+  }
+  if (request.kind === "chat" && options.decisionInput !== undefined) {
+    try {
+      getDecisionInput(
+        options as unknown as import("../llm-apis/types").LlmRequestOptions
+      );
+      if (
+        options.rerankQuery !== undefined ||
+        options.transcriptionInput !== undefined
+      )
+        throw invalid();
     } catch {
       throw invalid();
     }

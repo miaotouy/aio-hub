@@ -113,3 +113,20 @@ it("routes dedicated transcription to the desktop owner", async () => {
   expect(mocks.background).toHaveBeenCalledWith(options);
   expect(mocks.createLegacy).not.toHaveBeenCalled();
 });
+
+it("routes message-free structured decisions to the desktop owner", async () => {
+  const facade = useLlmRequest();
+  const options = {
+    profileId: "p",
+    modelId: "m",
+    decisionInput: {
+      state: "fixture",
+      questions: {
+        reachable: { type: "noul" as const, instructions: "Reachable?" },
+      },
+    },
+  };
+  await facade.sendRequest(options);
+  expect(mocks.background).toHaveBeenCalledWith(options);
+  expect(mocks.createLegacy).not.toHaveBeenCalled();
+});

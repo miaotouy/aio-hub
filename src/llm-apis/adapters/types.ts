@@ -43,6 +43,12 @@ export interface LlmAdapter {
     options: EmbeddingRequestOptions
   ): Promise<EmbeddingResponse>;
 
+  /** Normalized structured decisions. */
+  decision?(
+    profile: LlmProfile,
+    options: LlmRequestOptions
+  ): Promise<LlmResponse>;
+
   /** 归一化的文档重排执行。 */
   rerank?(
     profile: LlmProfile,

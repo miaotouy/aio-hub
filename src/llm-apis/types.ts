@@ -258,6 +258,11 @@ export interface LlmRequestOptions {
   };
 
   // --- 特种模型参数 ---
+  /** Structured decision state and questionnaire; model identity comes from the channel binding. */
+  decisionInput?: Omit<
+    import("@aiohub/llm-core").SystemOneRequest,
+    "model" | "requestId"
+  >;
   /** 嵌入 (Embedding) 输入内容 */
   embeddingInput?: string | string[];
   /** 重排 (Rerank) 查询内容 */
@@ -551,6 +556,8 @@ export type Annotation = UrlCitation | FileCitation;
  * LLM 响应结果
  */
 export interface LlmResponse {
+  /** Structured decision response alongside the common execution attribution. */
+  decision?: import("@aiohub/llm-core").SystemOneResponse;
   /** 专用语音转写结果，与 content 中的正文一同保留。 */
   transcription?: import("./transcription-types").TranscriptionResponse;
   channelExecution?: import("@aiohub/llm-core").ChannelExecution;

@@ -90,6 +90,8 @@ export type SystemOneAnswer =
   | SystemOneBoxAnswer;
 
 export interface SystemOneResponse {
+  /** Present when executed through the channel task owner. */
+  channelExecution?: import("../virtual-channel").ChannelExecution;
   id?: string;
   provider?: string;
   model: string;

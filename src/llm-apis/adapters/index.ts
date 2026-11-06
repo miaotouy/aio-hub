@@ -50,6 +50,11 @@ export const adapters: Record<string, LlmAdapter | undefined> = defineAdapters({
   deepseek: deepSeekAdapter,
   together: openAiAdapter,
   openrouter: openAiAdapter,
+  typesafe: {
+    chat: async () => {
+      throw new Error("该模型使用结构化决策协议，请配置决策用途");
+    },
+  },
   ollama: openAiAdapter,
   lmstudio: openAiAdapter,
   vllm: openAiAdapter,

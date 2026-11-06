@@ -381,3 +381,67 @@ it("uses background drafts for endpoint-overridden chat, embedding and rerank pr
     expect(source.models[0].routing).toBeDefined();
   }
 });
+
+it.each(["typesafe-system-one", "openrouter-decisions"] as const)(
+  "executes the %s probe through an isolated background draft",
+  async (endpointType) => {
+    const source = profile(["decision-model"]);
+    source.models[0].capabilities = { decision: true };
+    source.models[0].routing = {
+      bindings: {
+        decision: {
+          adapterId:
+            endpointType === "typesafe-system-one"
+              ? "openrouter-decisions"
+              : "typesafe-system-one",
+          endpoint: "/stale",
+        },
+      },
+    };
+    source.customEndpoints = {
+      systemOne: "/draft/systemone",
+      decisions: "/draft/decisions",
+    };
+    const sendProbeRequest = vi.fn(async (_profile, _options) => ({
+      content: "decided",
+      decision: {
+        model: "decision-model",
+        answers: {
+          reachable: {
+            type: "choice" as const,
+            choice: "yes",
+            probabilities: { yes: 1 },
+            confidence: 0.9,
+          },
+        },
+        usage: { inputTokens: 3, outputTokens: 2 },
+      },
+    }));
+    const callSystemOne = vi.fn();
+    const service = createChannelProbeService({
+      background: { sendProbeRequest, sendProbeEmbedding: vi.fn() },
+      callSystemOne,
+    });
+    const result = await service.probe({
+      kind: "inference",
+      profile: source,
+      modelId: "decision-model",
+      endpointType,
+      apiKey: "explicit-draft-key",
+    });
+    expect(result).toMatchObject({
+      success: true,
+      capability: "decision",
+      endpointType,
+      usage: { promptTokens: 3, completionTokens: 2, totalTokens: 5 },
+    });
+    const [draft, input] = sendProbeRequest.mock.calls[0];
+    expect(draft.apiKeys).toEqual(["explicit-draft-key"]);
+    expect(draft.models[0].routing).toBeUndefined();
+    expect(draft.customEndpoints).toEqual(source.customEndpoints);
+    expect(input.decisionInput.questions).toHaveProperty("reachable");
+    expect(input.decisionInput.state).toEqual({ probe: "connectivity-check" });
+    expect(callSystemOne).not.toHaveBeenCalled();
+    expect(source.models[0].routing).toBeDefined();
+  }
+);

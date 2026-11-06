@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { executeOpenAiTranscription } from "../adapters/openai/transcription-executor";
+import { executeDecision } from "../adapters/decision-executor";
 import { executeRerank } from "../adapters/rerank-executor";
 import type { LlmAdapter } from "../adapters/types";
 import type { ChatAdapterPorts } from "./chatAdapterPorts";
@@ -33,6 +34,8 @@ export function createChatAdapters(
 ): Record<string, LlmAdapter | undefined> {
   const rerank: NonNullable<LlmAdapter["rerank"]> = (profile, options) =>
     executeRerank(profile, options, ports);
+  const decision: NonNullable<LlmAdapter["decision"]> = (profile, options) =>
+    executeDecision(profile, options, ports);
   const openai: LlmAdapter = {
     transcribe: (profile, options) =>
       executeOpenAiTranscription(profile, options, ports),
@@ -74,6 +77,13 @@ export function createChatAdapters(
       "opencode-go",
     ].map((provider) => [provider, openai])
   );
+  adapters.openrouter = { ...openai, decision };
+  adapters.typesafe = {
+    decision,
+    chat: async () => {
+      throw new Error("该模型使用结构化决策协议，请配置决策用途");
+    },
+  };
   adapters["openai-responses"] = {
     chat: (profile, options) => executeOpenAiResponses(profile, options, ports),
   };

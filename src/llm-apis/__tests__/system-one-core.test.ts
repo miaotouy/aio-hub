@@ -3,6 +3,7 @@ import type { LlmProfile } from "@/types/llm-profiles";
 import { callDecisionApi, callTypeSafeSystemOneApi } from "../system-one-core";
 import { desktopLlmTransport } from "../transports/desktop";
 
+vi.mock("@/platform/core/capabilities", () => ({ getHostCapability: () => ({ available: false }) }));
 afterEach(() => vi.restoreAllMocks());
 
 describe("desktop TypeSafe System One facade", () => {

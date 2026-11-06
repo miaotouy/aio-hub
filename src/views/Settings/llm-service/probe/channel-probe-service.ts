@@ -190,7 +190,9 @@ export function createChannelProbeService(
       }
 
       let background: ProbeBackgroundClient | undefined;
-      if (["chat", "embedding", "rerank"].includes(plan.capability)) {
+      if (
+        ["chat", "embedding", "rerank", "decision"].includes(plan.capability)
+      ) {
         if (dependencies.background !== undefined)
           background = dependencies.background ?? undefined;
         else if (getHostCapability("backgroundJsRuntime").available)
@@ -393,20 +395,31 @@ async function executePlan(options: ExecutePlanOptions) {
 
   // 结构化决策按解析后的协议直接调用对应端点。
   if (plan.capability === "decision") {
-    const response = await callSystemOne(profile, {
-      adapterId: options.adapterId,
-      model: model.id,
-      state: plan.decision!.state,
-      questions: plan.decision!.questions,
-      apiKey: request.apiKey,
-      timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      signal: request.signal,
-      requestId,
-      transportObserver: observer,
-      networkStrategy: profile.networkStrategy,
-      relaxInvalidCerts: profile.relaxIdCerts,
-      http1Only: profile.http1Only,
-    });
+    const response = options.background
+      ? (
+          await options.background.sendProbeRequest(profile, {
+            ...baseOptions,
+            decisionInput: {
+              state: plan.decision!.state,
+              questions: plan.decision!.questions,
+            },
+          })
+        ).decision
+      : await callSystemOne(profile, {
+          adapterId: options.adapterId,
+          model: model.id,
+          state: plan.decision!.state,
+          questions: plan.decision!.questions,
+          apiKey: request.apiKey,
+          timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          signal: request.signal,
+          requestId,
+          transportObserver: observer,
+          networkStrategy: profile.networkStrategy,
+          relaxInvalidCerts: profile.relaxIdCerts,
+          http1Only: profile.http1Only,
+        });
+    if (!response) throw new Error("决策服务未返回结构化结果");
     const answerCount = Object.keys(response.answers).length;
     return {
       response: {

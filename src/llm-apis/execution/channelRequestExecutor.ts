@@ -20,6 +20,7 @@ export function getRequestOperation(
   profile?: LlmProfile
 ): LlmOperation {
   const model = profile?.models.find((m) => m.id === options.modelId);
+  if (options.decisionInput !== undefined) return "decision";
   if (options.transcriptionInput !== undefined) return "transcription";
   if (options.embeddingInput !== undefined) return "embedding";
   if (options.rerankQuery !== undefined) return "rerank";
@@ -131,7 +132,11 @@ export async function sendChannelRequest(
   if (options.apiKey)
     throw new Error("虚拟渠道使用各成员自身的密钥，请在成员渠道中配置");
   const operation = getRequestOperation(options, profile);
-  if (!["chat", "embedding", "rerank", "transcription"].includes(operation))
+  if (
+    !["chat", "embedding", "rerank", "transcription", "decision"].includes(
+      operation
+    )
+  )
     throw new Error("该用途的虚拟渠道执行尚未开放，请选择对应的物理渠道");
   if (operation === "chat") {
     const wsUrl = getVcpWsUrl();

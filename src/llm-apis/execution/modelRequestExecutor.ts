@@ -336,7 +336,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         !options.messages &&
         !isMediaGeneration &&
         options.rerankQuery === undefined &&
-        options.transcriptionInput === undefined
+        options.transcriptionInput === undefined &&
+        options.decisionInput === undefined
       ) {
         throw new Error("聊天请求缺少 messages 参数");
       }
@@ -369,21 +370,23 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         (options as any)._forceChatMode === true ||
         model.capabilities?.preferChat === true;
       const operation: LlmOperation =
-        options.transcriptionInput !== undefined
-          ? "transcription"
-          : options.rerankQuery !== undefined
-            ? "rerank"
-            : forceChatMode
-              ? "chat"
-              : model.capabilities?.videoGeneration
-                ? "video"
-                : model.capabilities?.imageGeneration
-                  ? "image"
-                  : model.capabilities?.musicGeneration
-                    ? "music"
-                    : model.capabilities?.audioGeneration
-                      ? "audio"
-                      : "chat";
+        options.decisionInput !== undefined
+          ? "decision"
+          : options.transcriptionInput !== undefined
+            ? "transcription"
+            : options.rerankQuery !== undefined
+              ? "rerank"
+              : forceChatMode
+                ? "chat"
+                : model.capabilities?.videoGeneration
+                  ? "video"
+                  : model.capabilities?.imageGeneration
+                    ? "image"
+                    : model.capabilities?.musicGeneration
+                      ? "music"
+                      : model.capabilities?.audioGeneration
+                        ? "audio"
+                        : "chat";
       const execution = resolveModelExecution({
         profile: keyProfile,
         model,
@@ -468,6 +471,8 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         if (options.rerankTopN !== undefined)
           filteredOptions.rerankTopN = options.rerankTopN;
       }
+      if (operation === "decision")
+        filteredOptions.decisionInput = options.decisionInput;
       if (operation === "transcription")
         filteredOptions.transcriptionInput = options.transcriptionInput;
       filteredOptions.onPartialImage = options.onPartialImage;
@@ -588,6 +593,14 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           modelId: options.modelId,
         });
         response = { content: transcription.text, transcription };
+      } else if (operation === "decision") {
+        if (
+          !adapter.decision ||
+          !listAdaptersForOperation("decision").includes(execution.adapterId)
+        )
+          throw new Error("该模型尚未配置结构化决策协议，请检查模型路由");
+        markDispatched(effectiveProfile, filteredOptions);
+        response = await adapter.decision(effectiveProfile, filteredOptions);
       } else if (operation === "rerank") {
         if (
           !adapter.rerank ||

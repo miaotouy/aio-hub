@@ -1,10 +1,16 @@
+import type {
+  BackgroundModelHostCapabilities,
+  BunHostInitialization,
+} from "./host/capabilities";
+import { createRustProxyLlmTransport } from "./host/network/rust-proxy-transport";
+import { assertRustProxyCapability } from "../llm-apis/transports/rustProxyRequest";
 import { BackgroundRuntimeServices } from "./services";
 import {
   BACKGROUND_RUNTIME_PROTOCOL_VERSION,
   type BackgroundJsRuntimeRequest,
 } from "./protocol";
 
-const RUNTIME_VERSION = "0.6.0-bun-worker";
+const RUNTIME_VERSION = "0.7.0-bun-worker";
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const write = (message: unknown) =>
   process.stdout.write(JSON.stringify(message) + "\n");
@@ -19,11 +25,17 @@ const runtimeInfo = {
   pid: process.pid,
 };
 
-const services = new BackgroundRuntimeServices(
-  process.env.AIO_BACKGROUND_DATA_DIR,
-  (snapshot) => write({ type: "key-state", snapshot })
-);
-write({ type: "ready", runtimeVersion: RUNTIME_VERSION });
+let services: BackgroundRuntimeServices | undefined;
+const initialize = (network?: BackgroundModelHostCapabilities) => {
+  if (services) throw new Error("后台能力已初始化");
+  services = new BackgroundRuntimeServices(
+    process.env.AIO_BACKGROUND_DATA_DIR,
+    (snapshot) => write({ type: "key-state", snapshot }),
+    network
+  );
+  write({ type: "ready", runtimeVersion: RUNTIME_VERSION });
+};
+if (process.env.AIO_BACKGROUND_INITIALIZE !== "1") initialize();
 const heartbeat = setInterval(
   () => write({ type: "heartbeat", at: Date.now() }),
   HEARTBEAT_INTERVAL_MS
@@ -53,12 +65,33 @@ process.stdin.on("data", (chunk: string) => {
     input = input.slice(newline + 1);
     if (frame) {
       try {
-        const request = JSON.parse(frame) as BackgroundJsRuntimeRequest;
+        const message = JSON.parse(frame);
+        if (message?.type === "host-initialize") {
+          if (
+            process.env.AIO_BACKGROUND_INITIALIZE !== "1" ||
+            message.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION
+          )
+            throw new Error("后台初始化协议无效");
+          const initialization = message as BunHostInitialization;
+          assertRustProxyCapability(initialization.network);
+          const capability = {
+            port: initialization.network.port,
+            token: initialization.network.token,
+          };
+          initialize({
+            createTransport: (scope) =>
+              createRustProxyLlmTransport(capability, scope.proxy),
+          });
+          newline = input.indexOf("\n");
+          continue;
+        }
+        const request = message as BackgroundJsRuntimeRequest;
         if (
           typeof request.id !== "string" ||
           typeof request.method !== "string"
         )
           throw new TypeError("Invalid worker request");
+        if (!services) throw new Error("后台宿主能力尚未初始化");
         void services
           .dispatch(request, runtimeInfo)
           .then((response) => write({ type: "response", response }));
@@ -77,5 +110,7 @@ process.stdin.on("data", (chunk: string) => {
   }
 });
 process.stdin.on("end", () => {
-  void services.shutdown().finally(() => clearInterval(heartbeat));
+  void (services?.shutdown() ?? Promise.resolve()).finally(() =>
+    clearInterval(heartbeat)
+  );
 });

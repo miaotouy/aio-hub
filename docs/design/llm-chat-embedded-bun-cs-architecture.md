@@ -34,10 +34,10 @@
 | `llm_proxy.rs` 被共享的 `src/llm-apis/common.ts` 调用；`llm_inspector` 有独立的代理服务入口。                                                                                                                  | 渠道与共享请求层迁移时统一评估网络实现，逐项交接消费者和抓包能力；旧代理的去留随该迁移确定。                         |
 | 桌面渠道配置由共享后台 `LlmConfiguration` 持有，`useLlmProfiles.ts` 为客户端门面；Key 选择、轮询与健康状态由共享后台 `LlmKeyState` 持有；`useLlmRequest.ts`、`llmChannelExecution.ts` 将前端状态接到共享核心。 | 渠道管理纳入后台迁移，覆盖权威配置、Key 状态、候选与预算及执行记录；配置 UI 保留为客户端。                           |
 | Tauri 已通过 Rust 启动随包 Bun 子进程，JSON Lines Worker 支持 ready、心跳、运行时查询和 `channels.resolveCandidates`；Windows x64 已有安装包启动验证记录。                                                     | 当前交付为 `bun + worker.cjs`；完整渠道请求执行、聊天任务迁移和其他平台验证继续按迁移清单推进。                      |
-| Electron 的 Node utility process 已接入 `BackgroundContextServices`、`BackgroundModelServices` 及宿主能力通信。                                                                                                | 作为过渡实现保留现有上下文和模型能力；先抽离 `process.parentPort` 等宿主依赖，再交接到共用 Bun 后台。                |
+| 共享 `ChannelModelServices` 已装入双桌面 Worker；Electron 保留 `BackgroundContextServices` 及 Node utility process 宿主通信。                                                                                  | 作为过渡实现保留现有上下文和模型能力；先抽离 `process.parentPort` 等宿主依赖，再交接到共用 Bun 后台。                |
 | 现有共享包包含 `@aiohub/llm-core`、`@aiohub/agent-preset-core` 等；当前尚无 `packages/chat-server`。                                                                                                           | 优先扩展共享核心；本文的 `ChatBackend`、`BunRuntimeManager`、`ServerHostBridge` 与 `ChatTaskRunner` 均为拟新增抽象。 |
 
-当前路由 RPC 为版本 1，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri Bun / Electron Node 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。网络能力与完整请求执行继续按阶段 1.2—1.3 迁移。
+当前路由 RPC 为版本 1，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri Bun / Electron Node 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：Tauri 私有管道注入 Rust 代理 capability，Electron 注入共享 Node HTTP 实现与 OS/PAC 解析。共享业务服务可在 Bun / Node 执行；Renderer 请求入口与完整生命周期继续按阶段 1.3 迁移。
 
 ### 1.2 借鉴 Minecraft 的架构关系
 

@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1、配置与 Key 状态交接已完成，继续迁移网络能力与执行入口；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，推进后台请求入口与生命周期；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -46,10 +46,12 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 
 - [x] 由 Bun 渠道服务持有配置业务写入口和 revision，通过存储适配器兼容现有持久化格式；交接旧写入者。
 - [x] 把 Key 选择、轮询状态和熔断状态接入后台渠道服务；凭据通过受控宿主能力读取，运行日志和普通请求快照不包含明文。
-- [ ] 为 Worker 定义最小宿主能力接口，覆盖凭据、持久化和网络传输；按操作授权并返回可分类错误。
+- [x] 为 Worker 定义最小宿主能力接口，覆盖凭据、持久化和网络传输；按操作授权并返回可分类错误。
 - [x] 保留 Renderer 配置与 Key 管理调用门面，通过平台适配器切换后台实现。
 
-配置业务服务位于 `src/llm-apis/configuration/configurationRuntime.ts`，经受限存储端口兼容原 profiles / secrets 文件、凭据 revision 配对、备份恢复和并发保存冲突。Tauri Bun 与 Electron Node Worker 共用该所有者；桌面 `useLlmProfiles` 门面及 Electron 兼容入口转发 `configuration.load/save`。宿主注入应用数据根，正常退出等待已接受配置事务排空。Key 选择、健康状态与轮询位置由共享 `keyStateRuntime` 持有，`keys.call` 承载增量操作，宿主广播哈希状态投影；模型执行端直接访问同一所有者。状态投影带 Worker 所有者标识与单调 revision，客户端可在后台重启后继续对账。配置与 Key 的桌面旧写入者均已交接；最小网络能力接口继续推进。
+配置业务服务位于 `src/llm-apis/configuration/configurationRuntime.ts`，经受限存储端口兼容原 profiles / secrets 文件、凭据 revision 配对、备份恢复和并发保存冲突。Tauri Bun 与 Electron Node Worker 共用该所有者；桌面 `useLlmProfiles` 门面及 Electron 兼容入口转发 `configuration.load/save`。宿主注入应用数据根，正常退出等待已接受配置事务排空。Key 选择、健康状态与轮询位置由共享 `keyStateRuntime` 持有，`keys.call` 承载增量操作，宿主广播哈希状态投影；模型执行端直接访问同一所有者。状态投影带 Worker 所有者标识与单调 revision，客户端可在后台重启后继续对账。配置与 Key 的桌面旧写入者均已交接。
+
+共享 `ChannelModelServices` 通过配置、Key 和传输端口装配模型中间件，沿用协议适配、虚拟回退与 Embedding 分派。宿主网络能力见 `src/background-runtime/host/capabilities.ts`：Electron 注入共用 Node HTTP 适配器及 OS/PAC 解析，Tauri 在私有 stdin 初始化中注入 Rust 代理 capability，Bun 经该适配器保留系统/自定义代理、TLS 和本地文件处理。能力初始化完成后报告 ready；普通 RPC 无法替换网络 capability，运行时诊断保持脱敏。两端生产 Worker 已装配共享模型服务；面向 Renderer 的完整请求提交、事件与重连接口在 1.3 接线。
 
 #### 1.3 请求执行与回退
 
@@ -113,6 +115,13 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - Renderer 刷新沿用同一 Worker，Key 禁用和熔断状态保持；终止隔离 Worker 后，下一次调用重建所有者，加载持久状态，原客户端接受新所有者较低的 revision。
 - 延迟隔离实例的 Key 文件锁，增量操作已接受后正常退出；两端均完成状态写入并回收 Worker。
 - 配置、Key 所有者、后台 RPC、模型、宿主、文件及生命周期相关测试 69 项通过，既有前端 Key 行为测试 8 项通过。前端与 Electron 类型检查、平台隔离检查、Rust 编译检查及 Vite 生产构建通过。
+
+## 阶段 1.2 网络能力交接验证（2026-11-07，Windows x64）
+
+- 原 Node HTTP、协议执行与后台模型相关测试持续通过。正式 Bun 1.4.4 子进程分别使用共用 Node 网络适配器和 Rust capability HTTP 适配器，完成共享模型服务的 SSE、虚拟回退、流中取消、请求超时及本地代理错误分类；HTTP 对端使用显式样例服务。
+- 私有初始化测试验证：宿主初始化前拒绝调用，同一 Worker 只接受一次网络能力注入，普通 RPC 响应保留诊断信息且未带入 capability token。
+- 真实 Windows Tauri / Electron 均通过更新后的 ready 与配置 RPC 验证，运行时版本分别为 0.7.0-bun-worker / 0.9.0-node。完整 Renderer 后台请求链与真实上游验证继续按 1.3 实施。
+- 相关后台测试 81 项、前端传输测试 16 项通过；前端与 Electron 类型检查、平台隔离检查、Rust 编译检查及 Vite 生产构建通过。
 
 ## Bun / Node 对照验证（2026-11-06，Windows x64）
 

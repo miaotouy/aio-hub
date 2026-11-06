@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
-const RUNTIME_VERSION: &str = "0.6.0-bun-worker";
+const RUNTIME_VERSION: &str = "0.7.0-bun-worker";
 const PROTOCOL_VERSION: u32 = 1;
 const READY_TIMEOUT_MS: u64 = 15_000;
 const DEFAULT_CALL_TIMEOUT_MS: u64 = 30_000;
@@ -190,9 +190,13 @@ async fn start_locked(
         ));
     }
 
+    let network = super::llm_proxy::start_llm_proxy_server(0)
+        .await
+        .map_err(|_| "初始化后台网络能力失败，请重新启动应用".to_string())?;
     let mut command = Command::new(&bun);
     command
         .env_clear()
+        .env("AIO_BACKGROUND_INITIALIZE", "1")
         .env(
             "AIO_BACKGROUND_DATA_DIR",
             crate::utils::get_app_data_dir(app.config()),
@@ -225,7 +229,7 @@ async fn start_locked(
     let mut child = command
         .spawn()
         .map_err(|error| format!("启动后台 JavaScript Worker 失败: {error}"))?;
-    let stdin = child
+    let mut stdin = child
         .stdin
         .take()
         .ok_or_else(|| "后台 Worker 标准输入不可用".to_string())?;
@@ -233,6 +237,18 @@ async fn start_locked(
         .stdout
         .take()
         .ok_or_else(|| "后台 Worker 标准输出不可用".to_string())?;
+    let initialization = serde_json::json!({
+        "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION,
+        "network": {"port": network.port, "token": network.token}
+    });
+    stdin
+        .write_all(format!("{}\n", initialization).as_bytes())
+        .await
+        .map_err(|_| "发送后台能力初始化失败".to_string())?;
+    stdin
+        .flush()
+        .await
+        .map_err(|_| "发送后台能力初始化失败".to_string())?;
     let generation = state.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
     *process = Some(WorkerProcess {
         child,

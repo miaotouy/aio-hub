@@ -1,5 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChannelModelServices } from "../llm-apis/execution/modelServices";
+import type { BackgroundModelHostCapabilities } from "./host/capabilities";
+import { createKeyExecutionPort } from "../llm-apis/configuration/keyExecutionPort";
 import { LlmKeyState } from "../llm-apis/configuration/keyStateRuntime";
 import type { KeyStateSnapshot } from "../llm-apis/configuration/keyProtocol";
 import { LlmConfiguration } from "../llm-apis/configuration/configurationRuntime";
@@ -18,11 +21,13 @@ import {
 export class BackgroundRuntimeServices {
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
+  readonly models?: ChannelModelServices;
   private pending = new Set<Promise<BackgroundJsRuntimeResponse>>();
   private stopping?: Promise<void>;
   constructor(
     root?: string,
-    publishKeyState?: (snapshot: KeyStateSnapshot) => void
+    publishKeyState?: (snapshot: KeyStateSnapshot) => void,
+    network?: BackgroundModelHostCapabilities
   ) {
     if (root) {
       this.keys = new LlmKeyState(
@@ -32,6 +37,16 @@ export class BackgroundRuntimeServices {
       this.configuration = new LlmConfiguration(
         new NodeConfigurationStorage(root)
       );
+      if (network)
+        this.models = new ChannelModelServices({
+          loadConfiguration: () => this.configuration!.load(),
+          keys: createKeyExecutionPort((command) => this.keys!.run(command)),
+          createTransport: network.createTransport,
+          diagnostics: network.diagnostics ?? {
+            logger: { debug() {}, info() {}, warn() {} },
+            errors: { error() {}, warn() {} },
+          },
+        });
     }
   }
   private failure(
@@ -175,6 +190,7 @@ export class BackgroundRuntimeServices {
   }
   shutdown(): Promise<void> {
     return (this.stopping ??= (async () => {
+      await this.models?.shutdown();
       await Promise.allSettled([...this.pending]);
       await Promise.all([
         this.configuration?.shutdown(),

@@ -18,12 +18,12 @@ import {
   type BackgroundHostMessage,
   type BackgroundWorkerMessage,
 } from "./background-runtime-protocol";
-import { createKeyExecutionPort } from "../src/llm-apis/configuration/keyExecutionPort";
+import { createNodeLlmTransport } from "../src/background-runtime/host/network/node-transport";
+import type { ChannelModelServices } from "../src/llm-apis/execution/modelServices";
 import { BackgroundRuntimeServices } from "../src/background-runtime/services";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../src/background-runtime/protocol";
 
 import { BackgroundContextServices } from "./background-context-services";
-import { BackgroundModelServices } from "./background-model-services";
 import { BackgroundHostClient } from "./background-host-client";
 
 const parent = process.parentPort;
@@ -39,7 +39,7 @@ const runtimeInfo = {
 const send = (message: BackgroundWorkerMessage) => parent.postMessage(message);
 const host = new BackgroundHostClient((message) => send(message));
 let contexts: BackgroundContextServices | undefined;
-let models: BackgroundModelServices | undefined;
+let models: ChannelModelServices | undefined;
 let services: BackgroundRuntimeServices | undefined;
 // Log static diagnostic messages; credential-bearing provider details stay within the task.
 const log = (message: string) => console.warn("[background-model]", message);
@@ -102,16 +102,21 @@ void host
   .call("host.initialize", undefined)
   .then((environment) => {
     if (closing) return;
-    services = new BackgroundRuntimeServices(environment.root, (snapshot) =>
-      send({ type: "key-state", snapshot })
+    services = new BackgroundRuntimeServices(
+      environment.root,
+      (snapshot) => send({ type: "key-state", snapshot }),
+      {
+        diagnostics: modelDiagnostics,
+        createTransport: (scope) =>
+          createNodeLlmTransport({
+            getProxy: () => scope.proxy,
+            resolveProxy: (url) =>
+              host.call("llm.proxy.resolve", { url }, scope.signal),
+          }),
+      }
     );
     contexts = new BackgroundContextServices(host, environment);
-    models = new BackgroundModelServices(
-      host,
-      modelDiagnostics,
-      services.configuration,
-      createKeyExecutionPort((command) => services!.keys!.run(command))
-    );
+    models = services.models;
     send({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
   })
   .catch(() => {

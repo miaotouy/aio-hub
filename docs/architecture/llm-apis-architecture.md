@@ -230,7 +230,7 @@ sendRequest(options)
 
 ### 2.5 Node 执行与传输边界
 
-- `adapters/openai/chat-executor.ts` 承接生产 OpenAI 兼容聊天的 DTO 映射、参数语义、流事件和响应映射。原 `chat.ts` 注入桌面 Transport 与请求头模板解析；Node 可注入 `electron/llm-transport.ts`，保持同一 Provider Core 编码/解码。
+- `adapters/openai/chat-executor.ts` 承接生产 OpenAI 兼容聊天的 DTO 映射、参数语义、流事件和响应映射。原 `chat.ts` 注入桌面 Transport 与请求头模板解析；后台共享 `ChannelModelServices` 通过传输端口装配：Node 使用 `src/background-runtime/host/network/node-transport.ts`，Tauri Bun 使用私有宿主注入的 Rust capability 适配器，保持同一 Provider Core 编码/解码。
 - `transports/transport.ts` 负责共享 JSON、文件引用、multipart 编码、观察器和响应 reader；`desktop.ts` 注入现有桌面 fetch/序列化并保留旧导出。响应解码提前退出时关闭 reader，释放在途连接。
 - Node Transport 复用 Electron HTTP 的重定向、代理和文件展开服务，按执行所有者持有请求。整条响应流受取消、超时和 `dispose()` 控制；预取消请求在密钥选择前结束，取消后的流事件和最终结果丢弃。
 - 错误构造器与分类器位于 `errors.ts`，`common.ts` 保留重导出和平台 fetch。`TimeoutError`、`LlmApiError` 等跨宿主维持同一类型身份。

@@ -443,3 +443,45 @@ it("rejects renderer network policy before allocating a task scope", () => {
   }
   expect(f.createScope).not.toHaveBeenCalled();
 });
+
+// Unified embeddings must cross the same task boundary; malformed or mixed-purpose DTOs fail before scope/key allocation.
+it("admits message-free unified embeddings and rejects malformed or conflicting input", async () => {
+  const f = fixture(),
+    input = f.input();
+  input.request = {
+    kind: "chat",
+    options: {
+      profileId: "p",
+      modelId: "m",
+      embeddingInput: ["first", "second"],
+    },
+  };
+  for (const patch of [
+    { embeddingInput: [] },
+    { embeddingInput: [1] },
+    { embeddingInput: null },
+    { rerankQuery: "mixed", rerankDocuments: ["doc"] },
+    { decisionInput: { state: "mixed", questions: {} } },
+  ]) {
+    expect(() =>
+      f.runtime.submit({
+        ...input,
+        request: {
+          kind: "chat",
+          options: { ...input.request.options, ...patch },
+        },
+      })
+    ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+  }
+  expect(f.createScope).not.toHaveBeenCalled();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
+  expect(f.options()).toMatchObject(input.request.options);
+  f.output.resolve({
+    content: "[Embedding] 已成功生成向量，维度: 2",
+    usage: { promptTokens: 2, completionTokens: 0, totalTokens: 2 },
+  });
+  expect((await terminal(f.runtime, input)).result?.usage).toMatchObject({
+    totalTokens: 2,
+  });
+});

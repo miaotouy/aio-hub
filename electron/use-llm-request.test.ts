@@ -5,9 +5,8 @@ import type { LlmRequestOptions } from "../src/llm-apis/types";
 const mocks = vi.hoisted(() => ({
   available: true,
   background: vi.fn(),
-  legacy: vi.fn(),
-  createLegacy: vi.fn(),
-  keys: vi.fn(),
+  browserSend: vi.fn(),
+  createBrowser: vi.fn(),
 }));
 vi.mock("../src/platform/core/capabilities", () => ({
   getHostCapability: () => ({ available: mocks.available }),
@@ -34,26 +33,8 @@ vi.mock("../src/composables/useLlmProfiles", () => ({
     },
   }),
 }));
-vi.mock("../src/composables/useLlmKeyManager", () => ({
-  useLlmKeyManager: mocks.keys,
-}));
-vi.mock("../src/utils/logger", () => ({ createModuleLogger: () => ({}) }));
-vi.mock("../src/utils/errorHandler", () => ({
-  createModuleErrorHandler: () => ({}),
-}));
-vi.mock("../src/llm-apis/common", () => ({ fetchWithTimeout: vi.fn() }));
-vi.mock("../src/llm-apis/adapters", () => ({ adapters: {} }));
-vi.mock("../src/tools/llm-inspector/core/hookRegistry", () => ({
-  inspectorHookRegistry: { shouldCaptureInternal: () => true },
-}));
-vi.mock("../src/tools/vcp-connector/stores/vcpConnectorStore", () => ({
-  useVcpStore: () => ({ config: { wsUrl: "" } }),
-}));
-vi.mock("../src/llm-apis/execution/modelRequestExecutor", () => ({
-  createModelRequestExecutor: mocks.createLegacy,
-}));
-vi.mock("../src/services/background-js-runtime-bridge", () => ({
-  resolveBackgroundChannelCandidates: vi.fn(),
+vi.mock("../src/services/browser-channel-client", () => ({
+  createBrowserChannelClient: mocks.createBrowser,
 }));
 import { useLlmRequest } from "../src/composables/useLlmRequest";
 const request: LlmRequestOptions = {
@@ -64,7 +45,7 @@ const request: LlmRequestOptions = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.available = true;
-  mocks.createLegacy.mockReturnValue({ sendRequest: mocks.legacy });
+  mocks.createBrowser.mockReturnValue({ sendRequest: mocks.browserSend });
 });
 
 // Desktop routing must use the owner even with explicit keys/capture enabled, and propagate owner failures as-is.
@@ -77,8 +58,7 @@ it("routes desktop chat through the owner without initializing renderer executio
   const options = { ...request, apiKey: "fixture", requestCapture: vi.fn() };
   await expect(facade.sendRequest(options)).rejects.toBe(failure);
   expect(mocks.background).toHaveBeenCalledWith(options);
-  expect(mocks.createLegacy).not.toHaveBeenCalled();
-  expect(mocks.keys).not.toHaveBeenCalled();
+  expect(mocks.createBrowser).not.toHaveBeenCalled();
 });
 
 it("keeps browser consumers on their existing adapter", async () => {
@@ -91,8 +71,8 @@ it("keeps browser consumers on their existing adapter", async () => {
   });
   mocks.available = false;
   await facade.sendRequest(request);
-  expect(mocks.legacy).toHaveBeenCalledTimes(2);
-  expect(mocks.createLegacy).toHaveBeenCalledOnce();
+  expect(mocks.browserSend).toHaveBeenCalledTimes(2);
+  expect(mocks.createBrowser).toHaveBeenCalledOnce();
   expect(mocks.background).not.toHaveBeenCalled();
 });
 
@@ -107,7 +87,7 @@ it.each(["image", "audio", "video", "music"])(
     };
     await useLlmRequest().sendRequest(options);
     expect(mocks.background).toHaveBeenCalledWith(options);
-    expect(mocks.createLegacy).not.toHaveBeenCalled();
+    expect(mocks.createBrowser).not.toHaveBeenCalled();
   }
 );
 
@@ -125,7 +105,7 @@ it("routes desktop rerank through the same task client as chat", async () => {
   };
   await expect(facade.sendRequest(options)).resolves.toBe(response);
   expect(mocks.background).toHaveBeenCalledWith(options);
-  expect(mocks.createLegacy).not.toHaveBeenCalled();
+  expect(mocks.createBrowser).not.toHaveBeenCalled();
 });
 
 it("routes dedicated transcription to the desktop owner", async () => {
@@ -139,7 +119,7 @@ it("routes dedicated transcription to the desktop owner", async () => {
   };
   await facade.sendRequest(options);
   expect(mocks.background).toHaveBeenCalledWith(options);
-  expect(mocks.createLegacy).not.toHaveBeenCalled();
+  expect(mocks.createBrowser).not.toHaveBeenCalled();
 });
 
 it("routes message-free structured decisions to the desktop owner", async () => {
@@ -156,5 +136,16 @@ it("routes message-free structured decisions to the desktop owner", async () => 
   };
   await facade.sendRequest(options);
   expect(mocks.background).toHaveBeenCalledWith(options);
-  expect(mocks.createLegacy).not.toHaveBeenCalled();
+  expect(mocks.createBrowser).not.toHaveBeenCalled();
+});
+
+it("delegates unified embeddings and stale bindings to the desktop owner", async () => {
+  const options = {
+    profileId: "saved-profile",
+    modelId: "embedding",
+    embeddingInput: ["first", "second"],
+  };
+  await useLlmRequest().sendRequest(options);
+  expect(mocks.background).toHaveBeenCalledWith(options);
+  expect(mocks.createBrowser).not.toHaveBeenCalled();
 });

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { waitForKeyOperation } from "../configuration/keyOperation";
+import { getEmbeddingInput } from "../embedding-input";
 import { getTranscriptionInput } from "../transcription-input";
 import type {
   LlmRequestOptions,
@@ -39,7 +40,10 @@ import type {
   InspectorContextMetadata,
   InspectorToolDiagnostics,
 } from "../../tools/llm-inspector/types/hooks";
-import { sendChannelRequest } from "./channelRequestExecutor";
+import {
+  getRequestOperation,
+  sendChannelRequest,
+} from "./channelRequestExecutor";
 import {
   getContinuationThinkingOptions,
   prepareContinuationMessages,
@@ -278,6 +282,11 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         modelId: options.modelId,
       });
 
+      const embeddingInput =
+        options.embeddingInput !== undefined
+          ? getEmbeddingInput(options)
+          : undefined;
+
       // 获取 API Key：优先使用 options 中显式指定的，否则调用 pickKey
       selectedApiKey =
         options.apiKey ||
@@ -293,38 +302,6 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         apiKeys: selectedApiKey ? [selectedApiKey] : profile.apiKeys || [],
       };
 
-      // 自动分发特种请求 (Embedding)
-      if (model.capabilities?.embedding && options.embeddingInput) {
-        const execution = resolveModelExecution({
-          profile: keyProfile,
-          model,
-          operation: "embedding",
-        });
-        const adapter = adapters[execution.effectiveProfile.type];
-        if (adapter && adapter.embedding) {
-          logger.debug("解析 Embedding 执行路由", {
-            channelType: profile.type,
-            effectiveAdapterId: execution.adapterId,
-            routeSource: execution.routeSource,
-          });
-          markDispatched(execution.effectiveProfile, options);
-          const result = await adapter.embedding(execution.effectiveProfile, {
-            modelId: options.modelId,
-            input: options.embeddingInput,
-            timeout: options.timeout,
-            signal: options.signal,
-          });
-          return {
-            content: `[Embedding] 已成功生成向量，维度: ${result.data?.[0]?.embedding?.length || "未知"}`,
-            usage: {
-              promptTokens: result.usage.promptTokens,
-              completionTokens: 0,
-              totalTokens: result.usage.totalTokens,
-            },
-          };
-        }
-      }
-
       // 补全请求检查：如果不是特种请求，且不是媒体生成请求，必须有 messages
       const isMediaGeneration =
         model.capabilities?.imageGeneration ||
@@ -335,6 +312,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       if (
         !options.messages &&
         !isMediaGeneration &&
+        options.embeddingInput === undefined &&
         options.rerankQuery === undefined &&
         options.transcriptionInput === undefined &&
         options.decisionInput === undefined &&
@@ -370,26 +348,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       const forceChatMode =
         (options as any)._forceChatMode === true ||
         model.capabilities?.preferChat === true;
-      const operation: LlmOperation =
-        options.musicAction !== undefined
-          ? "music"
-          : options.decisionInput !== undefined
-            ? "decision"
-            : options.transcriptionInput !== undefined
-              ? "transcription"
-              : options.rerankQuery !== undefined
-                ? "rerank"
-                : forceChatMode
-                  ? "chat"
-                  : model.capabilities?.videoGeneration
-                    ? "video"
-                    : model.capabilities?.imageGeneration
-                      ? "image"
-                      : model.capabilities?.musicGeneration
-                        ? "music"
-                        : model.capabilities?.audioGeneration
-                          ? "audio"
-                          : "chat";
+      const operation = getRequestOperation(options, profile);
       const execution = resolveModelExecution({
         profile: keyProfile,
         model,
@@ -584,7 +543,34 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         hasPrompt: !!(filteredOptions as any).prompt,
       });
 
-      if (operation === "transcription") {
+      if (operation === "embedding") {
+        if (
+          !adapter.embedding ||
+          embeddingInput === undefined ||
+          !listAdaptersForOperation("embedding").includes(execution.adapterId)
+        )
+          throw new Error("该模型尚未配置向量协议，请检查模型路由");
+        markDispatched(effectiveProfile, filteredOptions);
+        const result = await adapter.embedding(effectiveProfile, {
+          modelId: options.modelId,
+          input: embeddingInput,
+          requestId: options.requestId,
+          timeout: options.timeout,
+          signal: options.signal,
+          transportObserver: combinedObserver,
+          forceProxy: filteredOptions.forceProxy,
+          relaxIdCerts: filteredOptions.relaxIdCerts,
+          http1Only: filteredOptions.http1Only,
+        });
+        response = {
+          content: `[Embedding] 已成功生成向量，维度: ${result.data?.[0]?.embedding?.length || "未知"}`,
+          usage: {
+            promptTokens: result.usage.promptTokens,
+            completionTokens: 0,
+            totalTokens: result.usage.totalTokens,
+          },
+        };
+      } else if (operation === "transcription") {
         if (
           !model.capabilities?.asr ||
           !adapter.transcribe ||

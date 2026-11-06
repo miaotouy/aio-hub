@@ -182,7 +182,9 @@ preload 使用 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: fa
 - 同时在途 RPC 上限 64，默认 30 秒，调用方可设置至 120 秒。错误保留结构化 code。请求归属页面，刷新、渲染进程退出及窗口销毁释放其等待；Worker 生命周期持续到应用退出。
 - 应用退出先回收 Worker，超时升级到进程树清理；清理结束前阻止创建替代进程。关闭到托盘沿用桌面工作区策略。
 
-共享 Bun `0.26.0-bun-worker` 将渠道任务元数据保存到本次应用数据根的 `llm-runtime/task-records.json`，最多 256 条、终态保留 7 天。Worker 异常退出后，下次渠道连接将原在途记录转为 interrupted；旧 taskRef 可通过 read/list 核对。恢复记录标记 `resultAvailable: false`，已有成功状态与调用方已显示内容保留，结果缓存沿用当前 Worker 生命周期。消费结果后的 release 同时删除持久记录；存储错误会提示检查记录文件与目录权限，修复后可重新连接。Windows 已验证流中强制结束、同根重启查询、消费释放及退出时取消在途任务并落盘。
+共享 Bun `0.27.0-bun-worker` 将渠道任务元数据保存到本次应用数据根的 `llm-runtime/task-records.json`，最多 256 条、终态保留 7 天。Worker 异常退出后，下次渠道连接将原在途记录转为 interrupted；旧 taskRef 可通过 read/list 核对。恢复记录标记 `resultAvailable: false`，已有成功状态与调用方已显示内容保留，结果缓存沿用当前 Worker 生命周期。消费结果后的 release 同时删除持久记录；存储错误会提示检查记录文件与目录权限，修复后可重新连接。Windows 已验证流中强制结束、同根重启查询、消费释放及退出时取消在途任务并落盘。
+
+桌面通用请求门面统一交给 Worker，浏览器模型/向量执行适配通过独立模块惰性加载。统一 `embeddingInput` 与独立向量请求均已接入后台；Recall 查询向量缓存未命中时提交逻辑绑定，由后台选择实际成员和凭据，命中缓存时沿用已有向量。Windows 已验证两类向量请求、传输诊断、Recall 二次命中、Chat 流式与取消及刷新后后台保持。
 
 当前 Worker RPC 使用版本 2；主进程校验响应版本，渠道配置错误按稳定错误码返回。`channels.resolveCandidates` 接收逻辑绑定与路由快照，返回候选引用和路由配置版本；模型请求固定使用请求入口处的配置副本。
 

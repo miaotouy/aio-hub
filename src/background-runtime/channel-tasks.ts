@@ -7,6 +7,7 @@ import { ChannelOutputAssets } from "./channel-output-assets";
 import { CHANNEL_OUTPUT_MAX_BYTES } from "./channel-output-protocol";
 import { ModelPreferencesError } from "../llm-apis/execution/modelPreferences";
 import { validateMediaTaskInput } from "../llm-apis/adapters/media-input";
+import { getEmbeddingInput } from "../llm-apis/embedding-input";
 import { getDecisionInput } from "../llm-apis/decision-input";
 import { getTranscriptionInput } from "../llm-apis/transcription-input";
 import { getRerankInput } from "../llm-apis/adapters/rerank-executor";
@@ -216,11 +217,26 @@ function submitInput(
     ].some((key) => typeof headers[key] !== "string")
   )
     throw invalid();
-  if (
-    request.kind === "chat" &&
-    ["embeddingInput", "attachments"].some((key) => key in options)
-  )
-    throw invalid();
+  if (request.kind === "chat" && "attachments" in options) throw invalid();
+  if (request.kind === "chat" && options.embeddingInput !== undefined) {
+    try {
+      getEmbeddingInput(
+        options as unknown as import("../llm-apis/types").LlmRequestOptions
+      );
+      if (
+        [
+          "decisionInput",
+          "transcriptionInput",
+          "rerankQuery",
+          "rerankDocuments",
+          "rerankTopN",
+        ].some((key) => options[key] !== undefined)
+      )
+        throw invalid();
+    } catch {
+      throw invalid();
+    }
+  }
   if (request.kind === "chat") {
     try {
       validateMediaTaskInput(options);

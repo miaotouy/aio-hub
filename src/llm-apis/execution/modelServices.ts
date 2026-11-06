@@ -147,6 +147,17 @@ export class ChannelModelServices {
             })
           ),
         });
+        const adapterPorts = {
+          transport: native,
+          resolveCustomHeaders: (headers: LlmProfile["customHeaders"]) =>
+            resolveHeaderTemplates(headers, input.headers),
+        };
+        const embeddingAdapters = createEmbeddingAdapters(adapterPorts);
+        const adapters = createChatAdapters(adapterPorts);
+        for (const [provider, embedding] of Object.entries(embeddingAdapters)) {
+          const adapter = adapters[provider];
+          if (adapter) adapters[provider] = { ...adapter, embedding };
+        }
         const executor = createModelRequestExecutor({
           onChannelExecution: input.onChannelExecution,
           resolveChannelCandidates: resolveCandidates,
@@ -154,11 +165,7 @@ export class ChannelModelServices {
           getProfiles: () => profiles,
           getVcpWsUrl: () => input.vcpWsUrl,
           keys,
-          adapters: createChatAdapters({
-            transport: native,
-            resolveCustomHeaders: (headers) =>
-              resolveHeaderTemplates(headers, input.headers),
-          }),
+          adapters,
           inspector: {
             shouldCaptureInternal: () => false,
             setContext: (id, value) => contexts.set(id, value),
@@ -210,11 +217,7 @@ export class ChannelModelServices {
               })()
             ),
         });
-        const embeddingAdapters = createEmbeddingAdapters({
-          transport: native,
-          resolveCustomHeaders: (headers) =>
-            resolveHeaderTemplates(headers, input.headers),
-        });
+
         const sendEmbedding = createEmbeddingRequestExecutor({
           capture: input.onEmbeddingCapture,
           warn: (error) =>

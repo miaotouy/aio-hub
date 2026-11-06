@@ -40,6 +40,20 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
       return;
     }
     const input = JSON.parse(raw);
+    if (req.url?.endsWith("/embeddings")) {
+      requests.push("embedding");
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(
+          JSON.stringify({
+            object: "list",
+            data: [{ object: "embedding", index: 0, embedding: [0.25, 0.75] }],
+            model: input.model,
+            usage: { prompt_tokens: 2, total_tokens: 2 },
+          })
+        );
+      return;
+    }
     requests.push(input.messages[0].content);
     const held = ["cancel", "crash"].includes(input.messages[0].content);
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -163,6 +177,19 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     });
     expect(result.content).toBe("from-bun");
     expect(chunks.join("")).toBe("from-bun");
+    await expect(
+      client.sendRequest({
+        profileId: "fixture",
+        modelId: "m",
+        embeddingInput: ["first", "second"],
+        timeout: 3000,
+      })
+    ).resolves.toMatchObject({
+      content: "[Embedding] 已成功生成向量，维度: 2",
+      usage: { promptTokens: 2, totalTokens: 2 },
+      channelExecution: { operation: "embedding" },
+    });
+    expect(requests.filter((value) => value === "embedding")).toHaveLength(1);
     const abort = new AbortController();
     await expect(
       client.sendRequest({

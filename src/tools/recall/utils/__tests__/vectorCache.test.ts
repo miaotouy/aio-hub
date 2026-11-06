@@ -3,6 +3,7 @@
 // Licensed under the Apache License, Version 2.0 (the "License");
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { LlmProfile } from "@/types/llm-profiles";
 import { VectorCacheManager } from "../vectorCache";
 
 const mocks = vi.hoisted(() => ({
@@ -20,11 +21,7 @@ vi.mock("@/platform/native/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@/utils/configManager", () => ({
   createConfigManager: () => ({ load: mocks.load }),
 }));
-vi.mock("@/llm-apis/adapters", () => ({
-  adapters: {
-    "openai-compatible": { embedding: mocks.embedding },
-  },
-}));
+vi.mock("@/llm-apis/embedding", () => ({ callEmbeddingApi: mocks.embedding }));
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => mocks.logger,
 }));
@@ -34,7 +31,15 @@ vi.mock("../../stores/recallCollectionStore", () => ({
   }),
 }));
 
-const profile = { type: "openai-compatible" };
+const profile: LlmProfile = {
+  id: "saved-embedding",
+  name: "fixture",
+  enabled: true,
+  type: "openai-compatible",
+  baseUrl: "https://fixture.invalid",
+  apiKeys: [],
+  models: [],
+};
 
 describe("Recall vector cache", () => {
   beforeEach(() => {
@@ -119,11 +124,25 @@ describe("Recall vector cache", () => {
     expect(mocks.embedding).toHaveBeenCalledOnce();
   });
 
-  it("rejects unsupported embedding providers", async () => {
-    const cache = new VectorCacheManager();
-    await expect(
-      cache.getVector("query", { type: "missing" }, "model-a")
-    ).rejects.toThrow("不支持 Embedding");
+  it("delegates virtual bindings to the channel facade and preserves actionable owner failures", async () => {
+    const cache = new VectorCacheManager(),
+      logical: LlmProfile = { ...profile, id: "logical", type: "virtual" };
+    const failure = Object.assign(Error("binding unavailable"), {
+      code: "CHANNEL_BINDING_INVALID",
+    });
+    mocks.embedding.mockRejectedValueOnce(failure);
+    await expect(cache.getVector("query", logical, "model-a")).rejects.toBe(
+      failure
+    );
+    expect(mocks.embedding).toHaveBeenCalledWith(logical, {
+      modelId: "model-a",
+      input: "query",
+    });
+    expect(cache.size).toBe(0);
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      "recall_set_embedding_cache",
+      expect.anything()
+    );
   });
 
   it("rejects empty vectors returned by the provider", async () => {

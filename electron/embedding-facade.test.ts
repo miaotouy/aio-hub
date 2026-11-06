@@ -12,11 +12,8 @@ vi.mock("../src/platform/core/capabilities", () => ({
 vi.mock("../src/services/desktop-channel-client", () => ({
   createDesktopChannelClient: () => ({ sendEmbedding: mocks.background }),
 }));
-vi.mock("../src/llm-apis/channel-execution", () => ({
-  executeConfiguredChannel: vi.fn(),
-}));
-vi.mock("../src/llm-apis/adapters", () => ({
-  adapters: { "openai-compatible": { embedding: mocks.renderer } },
+vi.mock("../src/services/browser-embedding-client", () => ({
+  sendBrowserEmbedding: mocks.renderer,
 }));
 import { callEmbeddingApi } from "../src/llm-apis/embedding";
 import type { LlmProfile } from "../src/types/llm-profiles";

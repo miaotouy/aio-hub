@@ -1147,3 +1147,136 @@ it("replays the same audio and hints on virtual transcription failover and attri
       .map((c) => c.params.method)
   ).toEqual(["pick", "failure", "pick", "success"]);
 });
+
+// Unified embeddings now share middleware dispatch, key success and request-capture lifecycle with Chat.
+it.each(["openai-compatible", "gemini"] as const)(
+  "executes unified %s embeddings with owner keys and diagnostics",
+  async (type) => {
+    const member = profile(type, "embedder");
+    member.models[0].capabilities = { embedding: true };
+    profiles = [member];
+    selectedKey = "owner-embedding-key";
+    const scope = await service.createScope({
+      ...options(),
+      onChannelExecution: vi.fn(),
+    });
+    const complete = vi.fn(),
+      requestSeen = vi.fn();
+    const result = await scope.sendRequest({
+      profileId: member.id,
+      modelId: "embedder",
+      embeddingInput: "fixture text",
+      requestId: "unified-embedding",
+      requestCapture: () => ({
+        observer: { onRequest: requestSeen },
+        complete,
+        error: vi.fn(),
+      }),
+    });
+    expect(result).toMatchObject({
+      content: "[Embedding] 已成功生成向量，维度: 2",
+      usage: { completionTokens: 0 },
+      channelExecution: {
+        operation: "embedding",
+        actual: { profileId: member.id },
+      },
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url).toMatch(
+      type === "gemini" ? /embedContent/ : /embeddings/
+    );
+    expect(JSON.stringify(seen[0].body)).toContain("fixture text");
+    if (type === "gemini")
+      expect(seen[0].headers["x-goog-api-key"]).toBe("owner-embedding-key");
+    else
+      expect(seen[0].headers.authorization).toBe("Bearer owner-embedding-key");
+    expect(requestSeen).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledWith(
+      expect.objectContaining({ content: result.content })
+    );
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        method: "llm.keys.execute",
+        params: expect.objectContaining({
+          method: "success",
+          profileId: member.id,
+        }),
+      })
+    );
+  }
+);
+it("routes unified virtual embeddings through their bound member and rejects incompatible multi-target requests", async () => {
+  const member = profile("openai-compatible", "physical-vector");
+  member.models[0].capabilities!.embedding = true;
+  const logical = embeddingChannel(member);
+  profiles = [logical, member];
+  const scope = await service.createScope({
+    ...options(),
+    onChannelExecution: vi.fn(),
+  });
+  const request = {
+    profileId: logical.id,
+    modelId: "logical-embedding",
+    embeddingInput: ["first", "second"],
+  };
+  const result = await scope.sendRequest(request);
+  expect(result.channelExecution).toMatchObject({
+    operation: "embedding",
+    requested: { profileId: logical.id },
+    actual: { profileId: member.id },
+    attempts: [{ profileId: member.id, status: "success" }],
+  });
+  expect(seen.map((value) => value.body.input)).toEqual([["first", "second"]]);
+  const backup = { ...structuredClone(member), id: "backup" };
+  logical.virtualChannel!.members.push(backup.id);
+  logical.models[0].virtualBindings!.embedding!.push({
+    profileId: backup.id,
+    modelId: "physical-vector",
+  });
+  profiles.push(backup);
+  const next = await service.createScope({
+    ...options(),
+    onChannelExecution: vi.fn(),
+  });
+  await expect(next.sendRequest(request)).rejects.toMatchObject({
+    name: "ChannelConfigurationError",
+  });
+  expect(seen).toHaveLength(1);
+});
+it("cancels a unified embedding after dispatch without reporting key failure", async () => {
+  profiles = [profile("openai-compatible", "embedder")];
+  profiles[0].models[0].capabilities = { embedding: true };
+  respond = (_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.write('{"data":[');
+  };
+  const scope = await service.createScope({
+    ...options(),
+    onChannelExecution: vi.fn(),
+  });
+  const abort = new AbortController();
+  let observed!: () => void;
+  const started = new Promise<void>((resolve) => {
+    observed = resolve;
+  });
+  requestObserved = observed;
+  const pending = scope.sendRequest({
+    profileId: profiles[0].id,
+    modelId: "embedder",
+    embeddingInput: "cancel",
+    signal: abort.signal,
+  });
+  const rejected = expect(pending).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  await started;
+  abort.abort(new DOMException("fixture cancellation", "AbortError"));
+  await rejected;
+  expect(seen).toHaveLength(1);
+  expect(
+    calls.filter(
+      (call) =>
+        call.method === "llm.keys.execute" && call.params.method === "failure"
+    )
+  ).toEqual([]);
+});

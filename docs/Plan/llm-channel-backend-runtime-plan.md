@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口与持久任务中断记录；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口与持久任务中断记录；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -16,7 +16,7 @@
 - [x] Tauri 由 Rust 管理应用随包分发的 Bun 子进程，JSON Lines 传递 Worker 请求和响应。
 - [x] Windows x64 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证，并完成 release 安装包启动检查。
 - [ ] macOS、Linux 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证。
-- [x] Worker 候选解析接入聊天请求；前端发送的路由快照不含 API Key、自定义请求头或请求设置。
+- [x] 桌面请求按逻辑绑定提交后台，由后台固定配置并解析候选、选择 Key 和执行请求。
 - [x] 删除 Tauri 隐藏 WebView 入口，Electron 已切换共享 Bun 后台，移动端路径不变。
 - [x] 运行时准备直接读取 ZIP 中的目标 Bun 可执行文件，静态开发启动同步准备资源；Windows 便携版携带 `background-runtime/bun.exe` 与 `worker.cjs`。
 - [x] Tauri / Electron 共用请求分派与错误响应，渠道配置错误按单次 RPC 返回。
@@ -35,12 +35,12 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 
 - [x] 将共享候选解析函数接入后台 Worker。
 - [x] 明确 Renderer 与后台之间的逻辑绑定请求、候选响应和执行记录契约；协议带版本，并统一结构化错误。
-- [x] 渠道配置变更后，新请求提交最新路由快照；每次请求固定配置快照及其路由版本，候选解析与实际执行使用同一份配置。
+- [x] 渠道配置变更后，后台为新请求读取最新配置；每次请求固定配置快照及其版本，候选解析与实际执行使用同一份配置。
 - [x] 补充覆盖物理渠道、虚拟绑定、禁用配置及无效绑定的少量契约测试。
 
 当前路由 RPC 使用协议版本 2：请求以 `profileId + modelId + operation` 指定逻辑绑定，响应返回 `configurationRevision` 与候选引用。错误保留 `code/message/retryable`，Tauri 原生桥与 Electron 宿主均校验 Worker 响应版本。共享执行记录在成功和终止失败时携带路由版本。
 
-过渡期在模型请求入口复制完整配置，后台解析接收裁剪后的路由元数据；候选解析等待、成员回退与物理请求均使用该请求的配置副本。配置编辑后的新请求读取新副本，在途请求沿用原配置。这里的 `configurationRevision` 标识路由快照；配置业务写入、凭据及 Key 状态的权威 revision 在 1.2 交接。
+桌面请求通过任务客户端提交逻辑绑定和用途输入；后台 scope 读取完整配置、凭据及已保存的网络策略，候选解析、Key 选择、成员回退与物理执行共用同一副本。配置编辑后的新请求读取新副本，在途请求沿用原配置；执行归因携带该副本的 revision。`channels.resolveCandidates` 保留显式诊断入口，通用请求门面已移除过渡期候选 RPC。
 
 #### 1.2 配置、凭据与宿主能力
 
@@ -72,7 +72,7 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 
 共享上下文实现已迁入 `src/background-runtime/context/`，附件文件策略、安全路径和宿主请求/响应客户端位于 `host/`。`BackgroundRuntimeServices` 按宿主能力装配上下文、模型与渠道任务，统一负责退出回收；Electron 原路径保留兼容导出，正式 Electron Bun 进程已使用共享所有者。上下文业务只依赖资产根和当前文件策略端口。
 
-Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。两端均已接入共享 Bun `0.26.0-bun-worker`。Electron 开发态准备本地 gzip 资产，分发包将 Bun/Worker 放入 `resources/background-runtime/`，图片扩展与 tokenizer 从 `app.asar.unpacked` 读取；Windows 真实目录分发包已完成启动、模型流式与退出验证。
+Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。两端均已接入共享 Bun `0.27.0-bun-worker`。Electron 开发态准备本地 gzip 资产，分发包将 Bun/Worker 放入 `resources/background-runtime/`，图片扩展与 tokenizer 从 `app.asar.unpacked` 读取；Windows 真实目录分发包已完成启动、模型流式与退出验证。
 
 - [x] 复用 Electron 已有 `BackgroundContextServices`、`BackgroundModelServices` 及共享核心，将业务实现迁入可共享模块；保留现有上下文与模型能力。
 - [x] 抽离 `process.parentPort`、utility process 消息封装和宿主服务依赖，为 Tauri / Electron 分别提供生命周期与平台能力适配器。
@@ -299,3 +299,12 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 相关 7 文件 / 62 项通过，覆盖落盘前零上游调用、提交失败、跨 owner 中断查询、成功记录恢复、释放后重启、记录损坏/修复、路径重定向、容量/保留期、终态写盘失败与退出。真实随包形式 Bun 经过三代进程，核对流中崩溃、已完成记录、原引用拒绝重发、持久删除和正常退出。
 - 真实隔离 Tauri / Electron 均报告 Bun 1.4.4 与新运行时版本。流式期间强制结束 Worker 后，新代次正确查询中断与成功记录，并保留原 cursor；本地上游每端各收到一次原请求。确认消费删除记录后，应用正常退出将新增在途请求保存为 cancelled，两个后台进程均已回收。前端/Electron 类型检查、Vite 生产构建、平台隔离及 Rust 实际启动编译通过。
 - 后续继续清理桌面 Renderer 旧执行所有权，补齐 macOS/Linux 与安装升级验证；带鉴权真实上游流式对照仍需可用测试凭据。聊天/Agent 任务所有权和无头交付继续按后续阶段推进。
+
+## Renderer 执行边界清理与统一向量请求（2026-11-07，Windows x64）
+
+- 通用 `useLlmRequest` 按宿主能力选择后台或浏览器客户端，桌面用途分类和绑定校验交给后台。浏览器模型执行器、Key 适配和 Provider 注册表移至惰性加载的专用模块；浏览器虚拟 Chat 使用共享本地候选解析。桌面 Worker 错误沿原调用返回，原任务引用继续用于对账。
+- 补齐统一模型请求 `embeddingInput` 的后台执行：保存任务、固定配置、按实际成员选 Key、传输诊断、成功/失败回报和取消均走共用中间件。返回既有向量维度摘要与 usage；独立 Embedding 继续返回向量数据。虚拟向量绑定保留现有空间兼容约束，单成员可执行，多成员在派发前提示修复配置。
+- Recall 查询向量缓存未命中时通过 `callEmbeddingApi` 提交逻辑绑定；内存缓存和共享后端缓存继续复用结果。统一请求与 Recall 原有 Renderer 直连路径已交接，渠道错误保持原结构返回。
+- 运行时更新为 `0.27.0-bun-worker`，RPC 保持版本 2。后台/门面及决策、同步媒体、音乐、视频 11 文件 / 122 项、Recall 和浏览器 Embedding 3 文件 / 15 项通过；真实随包形式 Bun 覆盖统一向量请求。前端/Electron 类型、Vite 生产构建、平台隔离与 Rust 实际启动编译通过。
+- 真实隔离 Tauri 与 Electron 各通过虚拟绑定统一向量请求及诊断、独立向量请求、Recall 缓存未命中及二次命中、Chat 流式和取消；上游每端各收到一次 Recall 请求。刷新保持原后台进程，正常退出后两端 Bun 均已回收。
+- Renderer 清理继续处理设置探测的执行前置解析及模型列表/决策门面的浏览器传输分支，阶段 2 的清理总项继续保留。跨平台、安装升级和带鉴权真实上游验证按原范围接续。

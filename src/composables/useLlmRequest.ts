@@ -14,81 +14,36 @@
 
 import { getHostCapability } from "../platform/core/capabilities";
 import { createDesktopChannelClient } from "../services/desktop-channel-client";
-import { getRequestOperation } from "../llm-apis/execution/channelRequestExecutor";
 import type {
   LlmRequestOptions,
   MediaGenerationOptions,
 } from "../llm-apis/types";
-import { reactive } from "vue";
 import { useLlmProfiles } from "./useLlmProfiles";
-import { useLlmKeyManager } from "./useLlmKeyManager";
-import { createModuleLogger } from "../utils/logger";
-import { createModuleErrorHandler } from "../utils/errorHandler";
-import { fetchWithTimeout } from "../llm-apis/common";
-import { adapters } from "../llm-apis/adapters";
-import { inspectorHookRegistry } from "../tools/llm-inspector/core/hookRegistry";
-import { useVcpStore } from "../tools/vcp-connector/stores/vcpConnectorStore";
-import { createModelRequestExecutor } from "../llm-apis/execution/modelRequestExecutor";
-import { createChannelRoutingSnapshot } from "../llm-apis/execution/channelRoutingSnapshot";
-import { resolveBackgroundChannelCandidates } from "../services/background-js-runtime-bridge";
 
-const logger = createModuleLogger("LlmRequest");
-const errorHandler = createModuleErrorHandler("LlmRequest");
-
-/** Desktop chat, rerank and transcription requests execute in the application Worker; staged consumers keep their current adapter. */
+/** Desktop requests belong to the application Worker. Browser execution loads on demand. */
 export function useLlmRequest() {
   const { profiles } = useLlmProfiles();
   const background = createDesktopChannelClient();
-  let legacy: ReturnType<typeof createModelRequestExecutor> | undefined;
-  const getLegacy = () =>
-    (legacy ??= createModelRequestExecutor({
-      getProfiles: () => profiles.value,
-      resolveChannelCandidates: async (input) => {
-        const routingProfiles = createChannelRoutingSnapshot(input.profiles);
-        const profile = routingProfiles.find(
-          (candidate) => candidate.id === input.profile.id
-        );
-        if (!profile) throw new Error("渠道配置已变化，请重试");
-        return resolveBackgroundChannelCandidates({
-          profileId: profile.id,
-          profiles: [...routingProfiles],
-          modelId: input.modelId,
-          operation: input.operation,
-          requiredCapabilities: input.requiredCapabilities
-            ? [...input.requiredCapabilities]
-            : undefined,
-          allowDisabledProfile: input.allowDisabledProfile,
-        });
-      },
-      getVcpWsUrl: () => useVcpStore().config.wsUrl,
-      keys: useLlmKeyManager(),
-      adapters,
-      inspector: inspectorHookRegistry,
-      makeToolDiagnostics: (value) => reactive(value),
-      interruptFetch: fetchWithTimeout,
-      logger,
-      errors: errorHandler,
-    }));
+  let browser:
+    | Promise<
+        ReturnType<
+          typeof import("../services/browser-channel-client").createBrowserChannelClient
+        >
+      >
+    | undefined;
+  const getBrowser = () =>
+    (browser ??= import("../services/browser-channel-client")
+      .then((module) => module.createBrowserChannelClient())
+      .catch((error) => {
+        browser = undefined;
+        throw error;
+      }));
   return {
-    sendRequest(options: LlmRequestOptions | MediaGenerationOptions) {
-      const profile = profiles.value.find(
-        (item) => item.id === options.profileId
-      );
-      if (
-        !getHostCapability("backgroundJsRuntime").available ||
-        ![
-          "chat",
-          "rerank",
-          "transcription",
-          "decision",
-          "image",
-          "audio",
-          "video",
-          "music",
-        ].includes(getRequestOperation(options, profile))
-      )
-        return getLegacy().sendRequest(options);
-      return background.sendRequest(options);
+    async sendRequest(options: LlmRequestOptions | MediaGenerationOptions) {
+      options.signal?.throwIfAborted();
+      if (getHostCapability("backgroundJsRuntime").available)
+        return background.sendRequest(options);
+      return (await getBrowser()).sendRequest(options);
     },
     getNetworkStrategy: (profileId: string) =>
       profiles.value.find((item) => item.id === profileId)?.networkStrategy ??

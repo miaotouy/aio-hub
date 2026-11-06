@@ -16,23 +16,17 @@ import type { LlmProfile } from "../types/llm-profiles";
 import type { EmbeddingRequestOptions } from "./embedding-types";
 import { getHostCapability } from "../platform/core/capabilities";
 import { createDesktopChannelClient } from "../services/desktop-channel-client";
-import { executeConfiguredChannel } from "./channel-execution";
-import { adapters } from "./adapters";
-import { createEmbeddingRequestExecutor } from "./execution/embeddingRequestExecutor";
 
 /** Unified Embedding entry point over shared model and channel routing. */
-const sendLegacyEmbedding = createEmbeddingRequestExecutor({
-  executeChannel: executeConfiguredChannel,
-  getAdapter: (provider) => adapters[provider]?.embedding,
-});
-
-export function callEmbeddingApi(
+export async function callEmbeddingApi(
   profile: LlmProfile,
   options: EmbeddingRequestOptions
 ) {
   return getHostCapability("backgroundJsRuntime").available
     ? createDesktopChannelClient().sendEmbedding(profile.id, options)
-    : sendLegacyEmbedding(profile, options);
+    : (
+        await import("../services/browser-embedding-client")
+      ).sendBrowserEmbedding(profile, options);
 }
 
 // 导出类型

@@ -5,8 +5,6 @@ import {
   BACKGROUND_RUNTIME_PROTOCOL_VERSION,
   type BackgroundJsRuntimeResponse,
   type BackgroundJsRuntimeStatus,
-  type BackgroundJsRuntimeCandidateResponse,
-  type BackgroundJsRuntimeCandidateRequest,
 } from "@/background-runtime/protocol";
 
 type PendingRequest = {
@@ -143,12 +141,6 @@ export class BackgroundJsRuntimeBridge {
         )
       );
   }
-}
-
-export function resolveBackgroundChannelCandidates(
-  input: BackgroundJsRuntimeCandidateRequest
-): Promise<BackgroundJsRuntimeCandidateResponse> {
-  return backgroundJsRuntimeBridge.call("channels.resolveCandidates", input);
 }
 
 export const backgroundJsRuntimeBridge = new BackgroundJsRuntimeBridge();

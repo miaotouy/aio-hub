@@ -47,7 +47,7 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 
 #### 当前渠道任务入口（阶段 1.3）
 
-`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri 与 Electron Bun Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat、Rerank、专用 STT、同步图片/语音生成、视频/音乐任务与 `callEmbeddingApi` 的独立 Embedding 已交给同一后台任务客户端，Browser/Test 沿用现有适配。
+`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri 与 Electron Bun Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 按宿主能力统一提交后台，普通 messages Chat、统一 Embedding/Rerank、专用 STT、同步图片/语音生成、视频/音乐任务与 `callEmbeddingApi` 的独立 Embedding 使用同一后台任务客户端。Browser/Test 的模型执行与向量适配按需加载，虚拟候选由共享内核本地解析。
 
 | 方法                       | 行为                                                                                                            |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -73,7 +73,7 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 
 `captureDiagnostics` 显式启用单任务最多 4 MiB 的诊断日志，`readDiagnostics` 返回按尝试划分的实际 route、编译后的 WireRequest、响应头、网络正文、usage 与完成/错误事件。后台遮罩非白名单头、敏感 URL 参数与已知凭据，并跨响应网络分块保留脱敏重叠区。诊断日志超限后停止采集；模型执行继续。客户端按普通 read 的诊断水位回放到 transport observer、请求快照和 Inspector，并在业务流回调送达后执行完成回调。诊断异常单独处理。
 
-客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。同步图片/语音生成及设置页探测已交给后台任务；Suno / MiniMax 音乐生成与 MiniMax 翻唱预处理已交给同一后台任务。统一模型请求 Rerank 已接入同一后台任务客户端，查询与文档在虚拟主备间保持原样，结构化终态与诊断按任务水位交付。任务元数据由共享 `ChannelTaskRecords` 持有，存于宿主指定数据根的 `llm-runtime/task-records.json`，最多 256 条、终态保留 7 天。接受回执和物理执行分别等待 preparing/running 元数据保存。新 Worker 在开放渠道操作前把旧在途记录转为 interrupted 并原子保存，read/list 可查询原引用；读写失败保留原文件并返回 `TASK_RECORD_STORAGE_FAILED`，修复文件或权限后可重试。
+客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。独立 Embedding 与 Chat 共用提交对账、取消确认、诊断水位及终态释放。Embedding 按实际成员与协议采集诊断，传输事件回放到原观察器和 Inspector。`callEmbeddingApi` 的 profile 参数在桌面端用于引用已保存渠道；物理渠道允许未录入模型 ID 的维度/协议探测，后台在 scope 内补入临时模型并执行共享 Key 选择和归因，保存配置保持原样。虚拟模型继续按显式绑定解析。同步图片/语音生成及设置页探测已交给后台任务；Suno / MiniMax 音乐生成与 MiniMax 翻唱预处理已交给同一后台任务。统一模型请求 Rerank 已接入同一后台任务客户端，查询与文档在虚拟主备间保持原样，结构化终态与诊断按任务水位交付。统一 Embedding 同样走模型中间件，维度摘要与 usage 保持原契约，完成时回报所选 Key 成功状态；独立 Embedding 返回向量数据。虚拟向量组合沿用单成员绑定与空间兼容约束。Recall 查询向量缓存未命中通过独立向量门面执行，缓存命中继续直接返回既有向量。任务元数据由共享 `ChannelTaskRecords` 持有，存于宿主指定数据根的 `llm-runtime/task-records.json`，最多 256 条、终态保留 7 天。接受回执和物理执行分别等待 preparing/running 元数据保存。新 Worker 在开放渠道操作前把旧在途记录转为 interrupted 并原子保存，read/list 可查询原引用；读写失败保留原文件并返回 `TASK_RECORD_STORAGE_FAILED`，修复文件或权限后可重试。
 
 恢复记录通过 `resultAvailable: false` 标识结果缓存已释放，终态成功记录仍保留 succeeded。恢复 read 保留客户端 cursor、返回空事件和 `resetRequired: false`，已有输出继续留在消费方。当前 Worker 的结果、媒体、诊断与事件缓存沿用原有内存预算；消费完成的 release 同步删除持久元数据，中断及未消费记录继续可查。终态保存失败时返回当前真实结果和独立 recordWarning；缓存到期后，缺少活跃执行的旧运行记录按 interrupted 呈现。退出等待记录队列结束，并继续回收其他服务。
 

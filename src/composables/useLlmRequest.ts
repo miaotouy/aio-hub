@@ -12,6 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getHostCapability } from "../platform/core/capabilities";
+import { createDesktopChannelClient } from "../services/desktop-channel-client";
+import { getRequestOperation } from "../llm-apis/execution/channelRequestExecutor";
+import type {
+  LlmRequestOptions,
+  MediaGenerationOptions,
+} from "../llm-apis/types";
 import { reactive } from "vue";
 import { useLlmProfiles } from "./useLlmProfiles";
 import { useLlmKeyManager } from "./useLlmKeyManager";
@@ -28,36 +35,57 @@ import { resolveBackgroundChannelCandidates } from "../services/background-js-ru
 const logger = createModuleLogger("LlmRequest");
 const errorHandler = createModuleErrorHandler("LlmRequest");
 
-/** Renderer host services for the shared model request middleware. */
+/** Desktop chat requests execute in the application Worker; staged consumers keep their current adapter. */
 export function useLlmRequest() {
   const { profiles } = useLlmProfiles();
-  const keys = useLlmKeyManager();
-  return createModelRequestExecutor({
-    getProfiles: () => profiles.value,
-    resolveChannelCandidates: async (input) => {
-      const routingProfiles = createChannelRoutingSnapshot(input.profiles);
-      const profile = routingProfiles.find(
-        (candidate) => candidate.id === input.profile.id
+  const background = createDesktopChannelClient();
+  let legacy: ReturnType<typeof createModelRequestExecutor> | undefined;
+  const getLegacy = () =>
+    (legacy ??= createModelRequestExecutor({
+      getProfiles: () => profiles.value,
+      resolveChannelCandidates: async (input) => {
+        const routingProfiles = createChannelRoutingSnapshot(input.profiles);
+        const profile = routingProfiles.find(
+          (candidate) => candidate.id === input.profile.id
+        );
+        if (!profile) throw new Error("渠道配置已变化，请重试");
+        return resolveBackgroundChannelCandidates({
+          profileId: profile.id,
+          profiles: [...routingProfiles],
+          modelId: input.modelId,
+          operation: input.operation,
+          requiredCapabilities: input.requiredCapabilities
+            ? [...input.requiredCapabilities]
+            : undefined,
+          allowDisabledProfile: input.allowDisabledProfile,
+        });
+      },
+      getVcpWsUrl: () => useVcpStore().config.wsUrl,
+      keys: useLlmKeyManager(),
+      adapters,
+      inspector: inspectorHookRegistry,
+      makeToolDiagnostics: (value) => reactive(value),
+      interruptFetch: fetchWithTimeout,
+      logger,
+      errors: errorHandler,
+    }));
+  return {
+    sendRequest(options: LlmRequestOptions | MediaGenerationOptions) {
+      const profile = profiles.value.find(
+        (item) => item.id === options.profileId
       );
-      if (!profile) throw new Error("渠道配置已变化，请重试");
-      return resolveBackgroundChannelCandidates({
-        profileId: profile.id,
-        profiles: [...routingProfiles],
-        modelId: input.modelId,
-        operation: input.operation,
-        requiredCapabilities: input.requiredCapabilities
-          ? [...input.requiredCapabilities]
-          : undefined,
-        allowDisabledProfile: input.allowDisabledProfile,
-      });
+      const hasPrompt = "prompt" in options && options.prompt !== undefined;
+      if (
+        !getHostCapability("backgroundJsRuntime").available ||
+        hasPrompt ||
+        getRequestOperation(options, profile) !== "chat" ||
+        options.transcriptionInput
+      )
+        return getLegacy().sendRequest(options);
+      return background.sendRequest(options as LlmRequestOptions);
     },
-    getVcpWsUrl: () => useVcpStore().config.wsUrl,
-    keys,
-    adapters,
-    inspector: inspectorHookRegistry,
-    makeToolDiagnostics: (value) => reactive(value),
-    interruptFetch: fetchWithTimeout,
-    logger,
-    errors: errorHandler,
-  });
+    getNetworkStrategy: (profileId: string) =>
+      profiles.value.find((item) => item.id === profileId)?.networkStrategy ??
+      "auto",
+  };
 }

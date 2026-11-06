@@ -93,6 +93,7 @@ export class BackgroundRuntimeServices {
           "channels.getTaskInfo",
           "channels.submit",
           "channels.read",
+          "channels.readDiagnostics",
           "channels.cancel",
           "channels.release",
           "channels.list",
@@ -117,6 +118,9 @@ export class BackgroundRuntimeServices {
             break;
           case "channels.read":
             result = this.tasks.read(request.payload);
+            break;
+          case "channels.readDiagnostics":
+            result = this.tasks.readDiagnostics(request.payload);
             break;
           case "channels.cancel":
             result = this.tasks.cancel(request.payload);

@@ -34,6 +34,9 @@ export type ChannelTaskSubmit = {
   ownerId: string;
   /** `${serverTime}:${randomUUID}`. Admission expires after one minute; retries reuse the entire body. */
   requestId: string;
+  /** Hash reference to a credential already present in the authoritative profile. */
+  keyId?: string;
+  captureDiagnostics?: boolean;
   /** Transitional, validated desktop preferences; network/storage capabilities stay host-owned. */
   scope: Omit<ModelScopeOptions, "signal" | "onChannelExecution">;
   request:
@@ -69,15 +72,24 @@ export type ChannelTaskEvent = ChannelTaskEventPayload & {
 export type ChannelTaskSnapshot = {
   content: string;
   reasoningContent: string;
+  responseFrames?: import("./channel-response-frames").ChannelResponseFrame[];
   partialImage?: { base64: string; index: number };
   mediaProgress?: MediaProgressUpdate;
 };
 export type ChannelTaskFailure = BackgroundJsRuntimeError & {
   channelExecution?: ChannelExecution;
+  name?: string;
+  status?: number;
+  proxyGenerated?: boolean;
+  reason?: "all-disabled" | "all-enabled-circuit-broken";
+  profileId?: string;
+  retryAt?: number;
 };
 export type ChannelTaskRead = {
   task: ChannelTaskMetadata;
   execution?: ChannelExecution;
+  /** Diagnostic watermark captured atomically with the model event cursor. */
+  diagnosticCursor?: number;
   /** A gap replaces the client's accumulated stream with this snapshot at cursor. */
   resetRequired: boolean;
   snapshot?: ChannelTaskSnapshot;

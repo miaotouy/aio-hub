@@ -411,6 +411,7 @@ export class BackgroundRuntime {
         "channels.getTaskInfo",
         "channels.submit",
         "channels.read",
+        "channels.readDiagnostics",
         "channels.cancel",
         "channels.release",
         "channels.list",

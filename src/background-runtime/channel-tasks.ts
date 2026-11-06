@@ -1,5 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { appendResponseFrame } from "./channel-response-frames";
+import { ChannelDiagnosticJournal } from "./channel-diagnostics";
+import { hashApiKey, isApiKeyHash } from "../utils/llm-secret/apiKeyHash";
 import { createHash, randomUUID } from "node:crypto";
 import type { ChannelExecution } from "@aiohub/llm-core";
 import type { ChannelModelServices } from "../llm-apis/execution/modelServices";
@@ -109,6 +112,13 @@ function submitInput(
     );
   const input = JSON.parse(json) as ChannelTaskSubmit;
   identity(input);
+  if (
+    (input.captureDiagnostics !== undefined &&
+      typeof input.captureDiagnostics !== "boolean") ||
+    (input.keyId !== undefined &&
+      (typeof input.keyId !== "string" || !isApiKeyHash(input.keyId)))
+  )
+    throw invalid();
   const request = record(input.request),
     options = record(request.options),
     scope = record(input.scope);
@@ -200,6 +210,7 @@ type Task = {
   eventBytes: number;
   snapshot: ChannelTaskSnapshot;
   snapshotBytes: number;
+  diagnostics?: ChannelDiagnosticJournal;
   execution?: ChannelExecution;
   result?: ChannelTaskRead["result"];
   error?: ChannelTaskFailure;
@@ -321,6 +332,7 @@ export class ChannelTaskRuntime {
         reasoningContent: "",
         partialImage: null,
         mediaProgress: null,
+        responseFrames: [],
       }),
     };
     this.tasks.set(input.requestId, task);
@@ -343,6 +355,29 @@ export class ChannelTaskRuntime {
     if (payload.type === "reasoning") {
       snapshot.reasoningContent += payload.value;
       snapshotBytes += bytes(payload.value) - 2;
+    }
+    if (payload.type === "response-chunk") {
+      const previous = snapshot.responseFrames ?? [];
+      const frames = appendResponseFrame(
+        previous,
+        payload.value,
+        task.sequence + 1
+      );
+      const old = previous[previous.length - 1],
+        current = frames[frames.length - 1];
+      const meta = (frame: typeof current) => ({
+        ...frame,
+        chunk: { ...frame.chunk, content: "", reasoningContent: "" },
+      });
+      const same = old?.firstSequence === current.firstSequence;
+      snapshotBytes +=
+        bytes(meta(current)) -
+        (same ? bytes(meta(old)) : -1) +
+        bytes(payload.value.content ?? "") -
+        2 +
+        bytes(payload.value.reasoningContent ?? "") -
+        2;
+      snapshot.responseFrames = frames;
     }
     if (payload.type === "partial-image") {
       snapshotBytes +=
@@ -414,9 +449,10 @@ export class ChannelTaskRuntime {
       scope = await waitForOwnerOperation(() => preparing, signal);
       signal.throwIfAborted();
       task.metadata.configurationRevision = scope.revision;
-      const profile = scope
-        .getProfiles()
-        .find((item) => item.id === task.metadata.profileId);
+      const profiles = scope.getProfiles();
+      const profile = profiles.find(
+        (item) => item.id === task.metadata.profileId
+      );
       const allowDisabled =
         input.request.kind === "chat" &&
         input.request.options.allowDisabledProfile === true;
@@ -429,6 +465,31 @@ export class ChannelTaskRuntime {
           "CHANNEL_BINDING_INVALID",
           "渠道或模型绑定已失效，请重新选择可用模型"
         );
+      let explicitKey: string | undefined;
+      if (input.keyId) {
+        const matching = profile.apiKeys.filter(
+          (key) => hashApiKey(key) === input.keyId
+        );
+        if (
+          input.request.kind !== "chat" ||
+          profile.type === "virtual" ||
+          matching.length !== 1
+        )
+          throw new ChannelTaskError(
+            "TASK_KEY_REFERENCE_INVALID",
+            "所选 Key 已变化，请保存渠道配置后重新检查"
+          );
+        explicitKey = matching[0];
+      }
+      if (input.captureDiagnostics)
+        task.diagnostics = new ChannelDiagnosticJournal(
+          profiles.flatMap((value) => [
+            ...value.apiKeys,
+            ...Object.values(value.customHeaders ?? {}),
+          ]),
+          undefined,
+          this.now
+        );
       task.metadata.status = "running";
       operation = Promise.resolve().then<
         NonNullable<ChannelTaskRead["result"]>
@@ -436,7 +497,9 @@ export class ChannelTaskRuntime {
         input.request.kind === "chat"
           ? scope!.sendRequest({
               ...input.request.options,
-              requestId: input.requestId,
+              requestId: input.request.options.requestId ?? input.requestId,
+              apiKey: explicitKey,
+              requestCapture: task.diagnostics?.capture,
               signal,
               onStream: (value) => this.event(task, { type: "content", value }),
               onReasoningStream: (value) =>
@@ -453,7 +516,7 @@ export class ChannelTaskRuntime {
             })
           : scope!.sendEmbedding(input.request.profileId, {
               ...input.request.options,
-              requestId: input.requestId,
+              requestId: input.request.options.requestId ?? input.requestId,
               signal,
             })
       );
@@ -500,7 +563,59 @@ export class ChannelTaskRuntime {
         !(cause instanceof ChannelTaskError)
           ? "cancelled"
           : "failed";
+      const errorFields: Partial<ChannelTaskFailure> = {};
+      let detail: unknown = error;
+      for (
+        let depth = 0;
+        depth < 8 && detail && typeof detail === "object";
+        depth++
+      ) {
+        const current = detail as {
+          name?: unknown;
+          status?: unknown;
+          proxyGenerated?: unknown;
+          reason?: unknown;
+          profileId?: unknown;
+          retryAt?: unknown;
+          cause?: unknown;
+        };
+        if (
+          !errorFields.name &&
+          typeof current.name === "string" &&
+          [
+            "Error",
+            "TypeError",
+            "AbortError",
+            "TimeoutError",
+            "LlmApiError",
+            "LlmProxyError",
+            "ChannelExecutionError",
+            "ChannelConfigurationError",
+            "ApiKeyUnavailableError",
+          ].includes(current.name)
+        )
+          errorFields.name = current.name;
+        if (
+          errorFields.status === undefined &&
+          typeof current.status === "number"
+        )
+          errorFields.status = current.status;
+        if (current.proxyGenerated === true) errorFields.proxyGenerated = true;
+        if (
+          ["all-disabled", "all-enabled-circuit-broken"].includes(
+            String(current.reason)
+          )
+        ) {
+          errorFields.reason = current.reason as ChannelTaskFailure["reason"];
+          if (typeof current.profileId === "string")
+            errorFields.profileId = current.profileId;
+          if (typeof current.retryAt === "number")
+            errorFields.retryAt = current.retryAt;
+        }
+        detail = current.cause;
+      }
       task.error = {
+        ...errorFields,
         code:
           cause instanceof ChannelTaskError
             ? cause.code
@@ -582,6 +697,7 @@ export class ChannelTaskRuntime {
     return structuredClone({
       task: task.metadata,
       execution: task.execution,
+      diagnosticCursor: task.diagnostics?.cursor ?? 0,
       resetRequired,
       snapshot: resetRequired ? task.snapshot : undefined,
       events,
@@ -589,6 +705,28 @@ export class ChannelTaskRuntime {
       result: task.result,
       error: task.error,
     });
+  }
+  readDiagnostics(value: unknown) {
+    const task = this.task(value),
+      cursor = record(value).cursor ?? 0;
+    if (
+      typeof cursor !== "number" ||
+      !Number.isSafeInteger(cursor) ||
+      cursor < 0
+    )
+      throw invalid();
+    if (!task.diagnostics && cursor !== 0) throw invalid();
+    try {
+      return (
+        task.diagnostics?.read(cursor) ?? {
+          events: [],
+          cursor: 0,
+          truncated: false,
+        }
+      );
+    } catch {
+      throw invalid();
+    }
   }
   list(): ChannelTaskMetadata[] {
     this.prune();
@@ -614,6 +752,7 @@ export class ChannelTaskRuntime {
     task.eventBytes = 0;
     task.snapshot = { content: "", reasoningContent: "" };
     task.snapshotBytes = 0;
+    delete task.diagnostics;
     delete task.execution;
     delete task.result;
     delete task.error;

@@ -41,24 +41,29 @@
 
 #### 当前渠道任务入口（阶段 1.3）
 
-`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。现有 Renderer 请求门面仍按消费者逐项交接；该入口已支持 Chat 与独立 Embedding。
+`src/background-runtime/channel-tasks.ts` 由应用级 `BackgroundRuntimeServices` 持有，Tauri Bun 与 Electron Node Worker 使用同一实现。DTO 位于 `channel-task-protocol.ts`。桌面 `useLlmRequest` 的普通 messages Chat 已交给后台客户端，Browser/Test 与待迁移媒体入口沿用现有适配；该任务入口支持 Chat 与独立 Embedding。
 
-| 方法                   | 行为                                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ |
-| `channels.getTaskInfo` | 返回任务所有者、服务时间、提交窗口与缓存限额。                                                         |
-| `channels.submit`      | 校验逻辑绑定与输入，启动独立 scope，立即返回任务回执；相同标识与相同正文返回原回执，正文变化返回冲突。 |
-| `channels.read`        | 按所有者、请求标识和事件 cursor 返回状态、增量、尝试投影及终态结果；读取始终是短 RPC。                 |
-| `channels.cancel`      | 中止任务自己的控制器，客户端继续读取取消终态与尝试记录。                                               |
-| `channels.list`        | 枚举当前所有者保留的任务元数据，供新窗口重新发现任务。                                                 |
-| `channels.release`     | 终态后释放结果和事件，保留提交窗口内的去重回执。                                                       |
+| 方法                       | 行为                                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `channels.getTaskInfo`     | 返回任务所有者、服务时间、提交窗口与缓存限额。                                                         |
+| `channels.submit`          | 校验逻辑绑定与输入，启动独立 scope，立即返回任务回执；相同标识与相同正文返回原回执，正文变化返回冲突。 |
+| `channels.read`            | 按所有者、请求标识和事件 cursor 返回状态、增量、尝试投影及终态结果；读取始终是短 RPC。                 |
+| `channels.readDiagnostics` | 按任务引用与独立 cursor 读取显式启用的脱敏诊断，普通 read 返回诊断水位。                               |
+| `channels.cancel`          | 中止任务自己的控制器，客户端继续读取取消终态与尝试记录。                                               |
+| `channels.list`            | 枚举当前所有者保留的任务元数据，供新窗口重新发现任务。                                                 |
+| `channels.release`         | 终态后释放结果和事件，保留提交窗口内的去重回执。                                                       |
 
 请求标识采用 `${serverTime}:${randomUUID}`，客户端重试时复用原标识及正文。首次提交接受一分钟内的标识；已有任务直接返回原回执，短期去重回执到期后，原标识随提交窗口过期。Worker 重建会更换任务 `ownerId`，旧所有者收到 `TASK_OWNER_CHANGED`，客户端提示结果待确认并停止自动重发。
 
 任务经历 `preparing → running → succeeded/failed/cancelled`，释放后为 `released`。配置由 Worker 读取并固定到 scope；回执里的 `configurationRevision` 标识该配置快照。共享模型服务完成候选、凭据选择、协议分派和回退，调度每次尝试结束后发布归因投影。后台错误投影保留渠道、模型、协议和决策，尝试错误使用固定展示文本。
 
-事件包含递增 sequence，覆盖正文、推理、响应 chunk、预览图片和媒体进度。缓冲保留最近 256 条且最多 512 KiB；cursor 落后于缓冲时返回 `resetRequired` 与当前文本/推理快照，客户端以返回 cursor 继续读取。完整响应保留最终工具调用等结构化字段。单任务输入与流式快照各限 1 MiB，终态响应限 4 MiB；超限取消任务并返回可行动错误。默认最多同时执行 8 个任务、保留 32 份任务内容和 4096 个短期去重标识，释放结果可归还内容槽位。普通终态结果保留十分钟，到期后在后续访问中回收。
+事件包含递增 sequence，覆盖正文、推理、响应 chunk、预览图片和媒体进度。缓冲保留最近 256 条且最多 512 KiB；cursor 落后于缓冲时返回 `resetRequired` 与当前文本/推理及响应分段快照，客户端以返回 cursor 继续读取。完整响应保留最终工具调用等结构化字段。客户端补齐每个响应 ID 的未消费后缀，保留 VCP 多响应边界；仅上报正文的协议继续使用文本回调。单任务输入与流式快照各限 1 MiB，快照预算包括响应分段内的文本副本，终态响应限 4 MiB；超限取消任务并返回可行动错误。默认最多同时执行 8 个任务、保留 32 份任务内容和 4096 个短期去重标识，释放结果可归还内容槽位。普通终态结果保留十分钟，到期后在后续访问中回收。
 
-提交暂时携带已校验的代理偏好、请求头模板上下文和 VCP 地址；网络 capability 与持久化根仍由宿主提供。普通任务 DTO 与诊断回调分离，显式逐 Key 探测待专用凭据接口接入。Inspector、媒体/转写/Rerank 消费者，以及应用偏好的后台读取随后交接。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
+提交暂时携带已校验的代理偏好、请求头模板上下文和 VCP 地址；网络 capability 与持久化根仍由宿主提供。显式逐 Key 探测传递已保存 Key 的哈希引用；后台仅接受物理 Chat 绑定中唯一匹配的 Key，过期引用在请求发送前失败。普通任务 DTO 与诊断回调分离。
+
+`captureDiagnostics` 显式启用单任务最多 4 MiB 的诊断日志，`readDiagnostics` 返回按尝试划分的实际 route、编译后的 WireRequest、响应头、网络正文、usage 与完成/错误事件。后台遮罩非白名单头、敏感 URL 参数与已知凭据，并跨响应网络分块保留脱敏重叠区。诊断日志超限后停止采集；模型执行继续。客户端按普通 read 的诊断水位回放到 transport observer、请求快照和 Inspector，并在业务流回调送达后执行完成回调。诊断异常单独处理。
+
+客户端在提交回执不确定时先查同一任务，确认未接受后才以原标识、原正文重试；轮询失联保留 taskRef，继续由后台持有已接受请求。显式取消发送后台 cancel 并等候终态。媒体/转写/Rerank、独立 Embedding 门面，以及应用偏好的后台读取随后交接。任务记录目前保存在内存，跨 Worker 崩溃的可见记录和中断恢复按阶段 2 推进。
 
 ### 1.2 借鉴 Minecraft 的架构关系
 

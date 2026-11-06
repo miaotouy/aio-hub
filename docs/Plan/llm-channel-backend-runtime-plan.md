@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已接入后台任务入口，推进调用门面交接；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat 门面与诊断链路，继续迁移其余消费者；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -60,9 +60,9 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - [ ] 贯通取消、超时和流式生命周期；窗口刷新或关闭不丢失应用级请求状态，客户端重新连接后可查询后台状态。
 - [ ] 对照真实上游请求核对流式结果、流中取消、代理/TLS 与 Inspector，并验证回退顺序和执行记录；按消费者交接旧 proxy。
 
-**1.3 当前进展**：双桌面 Worker 已接入 `ChannelTaskRuntime`，开放 `channels.getTaskInfo/submit/read/cancel/release/list`。Chat 与独立 Embedding 可通过该入口执行，后台持有配置快照、Key、尝试记录和取消控制器；短 RPC 提交后立即返回回执，流式结果按游标读取。任务归应用所有，刷新或关闭提交窗口后继续执行。事件缺口返回文本/推理快照，终态结果保留十分钟；释放结果后保留短期去重回执，过期请求标识与旧 Worker 所有者均拒绝重新执行。当前协议和缓存边界见 [C/S 设计的渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
+**1.3 当前进展**：双桌面 Worker 已接入 `ChannelTaskRuntime`，开放 `channels.getTaskInfo/submit/read/readDiagnostics/cancel/release/list`。Chat 与独立 Embedding 可通过该入口执行，后台持有配置快照、Key、尝试记录和取消控制器；短 RPC 提交后立即返回回执，流式结果按游标读取。任务归应用所有，刷新或关闭提交窗口后继续执行。事件缺口返回文本/推理与响应分段快照，终态结果保留十分钟；释放结果后保留短期去重回执，过期请求标识与旧 Worker 所有者均拒绝重新执行。当前协议和缓存边界见 [C/S 设计的渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
 
-接下来交接 `useLlmRequest` 及直接消费者：恢复回调、Inspector 与显式逐 Key 探测，补齐媒体、转写和 Rerank。提交中的代理偏好、请求头模板上下文和 VCP 地址暂由调用方提供并校验，应用偏好的后台读取仍需接线。任务记录当前保存在 Worker 内存，崩溃后的可见中断记录按阶段 2 完善。上述四项继续保持进行中。
+`useLlmRequest` 的桌面普通 messages Chat 已切换到后台任务客户端，接回流式、推理与响应分段回调；Inspector 与请求快照通过独立的有界脱敏诊断链路回放。显式逐 Key 探测提交已保存 Key 的哈希引用，由后台校验并选取。提交回执不确定时使用原标识对账，连接中断保留任务引用，Worker 更换后停止自动重发。独立 Embedding 门面、媒体、转写和 Rerank 继续交接。提交中的代理偏好、请求头模板上下文和 VCP 地址暂由调用方提供并校验，应用偏好的后台读取仍需接线。任务记录当前保存在 Worker 内存，崩溃后的可见中断记录按阶段 2 完善。上述四项继续保持进行中。
 
 ### 2. 双桌面统一 Bun 后台
 
@@ -146,3 +146,11 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - 共享调度在成功、失败和取消时发布尝试投影；后台保留实际渠道与模型归因，错误消息通过固定投影脱敏。物理 Embedding 任务经共享 Key 选择与健康策略，取消后保留所选 Key 的健康状态。
 - 相关后台测试 10 文件 / 90 项、共享核心渠道测试 19 项通过；两种 Bun 网络适配器均覆盖任务协议、失败尝试与流中取消。前端 / Electron / LLM Core 类型检查、Rust 编译检查、平台隔离检查及 Vite 生产构建通过。
 - 真实外部上游、代理/TLS、Inspector 和现有消费者交接继续按本节实施。
+
+## 阶段 1.3 桌面 Chat 门面与诊断交接验证（2026-11-07，Windows x64）
+
+- Tauri Bun `0.9.0-bun-worker` 与 Electron Node `0.11.0-node` 的实际 `useLlmRequest` 门面均通过本地 HTTP 样例上游验证：SSE、保存 Key 的显式探测、流中取消、等待响应头超时、primary → backup 回退、Inspector 响应与请求快照完成回调。快照完成在响应分段回调之后送达。
+- 真实主窗口提交在途请求后刷新，两端沿用原 Worker 和任务所有者；通过原任务引用和 cursor 取得后续输出及完整终态。会话与聊天 UI 的自动重连对账仍按后续聊天迁移实施。
+- 诊断按需采集，与普通任务投影分开读取；请求头、敏感 URL 参数及已知凭据脱敏，响应网络分块之间拆开的凭据也会遮罩。诊断超限、读取失败及消费回调异常保持模型结果正常返回。
+- 本批相关测试 13 文件 / 99 项通过，正式 Bun 子进程的 Node 与 Rust 两种 transport 均验证业务请求标识、诊断正文与完成水位。前端与 Electron 类型检查、平台隔离检查、Rust 实际启动编译及 Vite 生产构建通过。
+- 普通 messages Chat 已迁移；媒体、转写、Rerank、独立 Embedding 门面和后台偏好读取继续推进。真实外部上游及代理/TLS 对照继续保留在阶段 1.3。

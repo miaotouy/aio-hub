@@ -234,6 +234,8 @@ try {
       (value) => !["preparing", "running"].includes(value.task.status)
     );
   const streamedTask = submit("stream");
+  streamedTask.captureDiagnostics = true;
+  streamedTask.request.options.requestId = "fixture-business-request";
   const receipts = await Promise.all([
     call<ChannelTaskMetadata>("channels.submit", streamedTask),
     call<ChannelTaskMetadata>("channels.submit", streamedTask),
@@ -254,6 +256,31 @@ try {
         .map((event) => event.value)
         .join("") === "你好",
     "task streaming failed"
+  );
+  const trace = await call<
+    import("../../src/background-runtime/channel-diagnostic-protocol").ChannelDiagnosticRead
+  >("channels.readDiagnostics", streamedTask);
+  const wireRequest = trace.events.find((event) => event.type === "request");
+  const wireText = trace.events
+    .flatMap((event) =>
+      event.type === "chunk"
+        ? [Buffer.from(event.event.base64, "base64").toString("utf8")]
+        : []
+    )
+    .join("");
+  ensure(
+    wireRequest?.event.requestId === "fixture-business-request",
+    "diagnostics lost caller request id"
+  );
+  ensure(
+    wireText.includes("你好") &&
+      !JSON.stringify(trace).includes("fixture-primary"),
+    "diagnostics lost wire body or exposed credentials"
+  );
+  ensure(
+    streamedResult.diagnosticCursor === trace.cursor &&
+      trace.events.some((event) => event.type === "capture-complete"),
+    "diagnostic watermark or completion missing"
   );
   const fallbackTask = submit("failover", true);
   await call("channels.submit", fallbackTask);

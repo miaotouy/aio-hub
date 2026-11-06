@@ -1,0 +1,90 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { beforeEach, expect, it, vi } from "vitest";
+import type { LlmRequestOptions } from "../src/llm-apis/types";
+const mocks = vi.hoisted(() => ({
+  available: true,
+  background: vi.fn(),
+  legacy: vi.fn(),
+  createLegacy: vi.fn(),
+  keys: vi.fn(),
+}));
+vi.mock("../src/platform/core/capabilities", () => ({
+  getHostCapability: () => ({ available: mocks.available }),
+}));
+vi.mock("../src/services/desktop-channel-client", () => ({
+  createDesktopChannelClient: () => ({ sendRequest: mocks.background }),
+}));
+vi.mock("../src/composables/useLlmProfiles", () => ({
+  useLlmProfiles: () => ({
+    profiles: {
+      value: [{ id: "p", type: "openai-compatible", models: [{ id: "m" }] }],
+    },
+  }),
+}));
+vi.mock("../src/composables/useLlmKeyManager", () => ({
+  useLlmKeyManager: mocks.keys,
+}));
+vi.mock("../src/utils/logger", () => ({ createModuleLogger: () => ({}) }));
+vi.mock("../src/utils/errorHandler", () => ({
+  createModuleErrorHandler: () => ({}),
+}));
+vi.mock("../src/llm-apis/common", () => ({ fetchWithTimeout: vi.fn() }));
+vi.mock("../src/llm-apis/adapters", () => ({ adapters: {} }));
+vi.mock("../src/tools/llm-inspector/core/hookRegistry", () => ({
+  inspectorHookRegistry: { shouldCaptureInternal: () => true },
+}));
+vi.mock("../src/tools/vcp-connector/stores/vcpConnectorStore", () => ({
+  useVcpStore: () => ({ config: { wsUrl: "" } }),
+}));
+vi.mock("../src/llm-apis/execution/modelRequestExecutor", () => ({
+  createModelRequestExecutor: mocks.createLegacy,
+}));
+vi.mock("../src/services/background-js-runtime-bridge", () => ({
+  resolveBackgroundChannelCandidates: vi.fn(),
+}));
+import { useLlmRequest } from "../src/composables/useLlmRequest";
+const request: LlmRequestOptions = {
+  profileId: "p",
+  modelId: "m",
+  messages: [{ role: "user", content: "hello" }],
+};
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.available = true;
+  mocks.createLegacy.mockReturnValue({ sendRequest: mocks.legacy });
+});
+
+// Desktop routing must use the owner even with explicit keys/capture enabled, and propagate owner failures as-is.
+it("routes desktop chat through the owner without initializing renderer execution", async () => {
+  const facade = useLlmRequest(),
+    failure = Object.assign(Error("worker changed"), {
+      code: "TASK_OWNER_CHANGED",
+    });
+  mocks.background.mockRejectedValueOnce(failure);
+  const options = { ...request, apiKey: "fixture", requestCapture: vi.fn() };
+  await expect(facade.sendRequest(options)).rejects.toBe(failure);
+  expect(mocks.background).toHaveBeenCalledWith(options);
+  expect(mocks.createLegacy).not.toHaveBeenCalled();
+  expect(mocks.keys).not.toHaveBeenCalled();
+});
+
+it("keeps staged media/transcription and browser consumers on their existing adapter", async () => {
+  const facade = useLlmRequest();
+  await facade.sendRequest({
+    ...request,
+    prompt: "draw",
+    imageGeneration: true,
+  });
+  await facade.sendRequest({
+    ...request,
+    transcriptionInput: {
+      audio: { kind: "base64", data: "Zml4dHVyZQ==", mediaType: "audio/wav" },
+    },
+  });
+  mocks.available = false;
+  await facade.sendRequest(request);
+  expect(mocks.legacy).toHaveBeenCalledTimes(3);
+  expect(mocks.createLegacy).toHaveBeenCalledOnce();
+  expect(mocks.background).not.toHaveBeenCalled();
+});

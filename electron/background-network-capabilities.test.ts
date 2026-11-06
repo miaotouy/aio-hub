@@ -248,14 +248,14 @@ it("initializes Bun network capability only from its private host frame and keep
     });
     const init = {
       type: "host-initialize",
-      protocolVersion: 1,
+      protocolVersion: 2,
       network: { port: 9, token },
     };
     child.stdin.end(
       [
         {
           id: "before-init",
-          protocolVersion: 1,
+          protocolVersion: 2,
           method: "runtime.ping",
           payload: null,
         },
@@ -266,7 +266,7 @@ it("initializes Bun network capability only from its private host frame and keep
         },
         {
           id: "info",
-          protocolVersion: 1,
+          protocolVersion: 2,
           method: "runtime.getInfo",
           payload: null,
         },

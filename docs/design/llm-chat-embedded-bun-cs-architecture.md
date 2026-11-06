@@ -37,7 +37,7 @@
 | 共享 `ChannelModelServices` 已装入双桌面 Worker；Electron 保留 `BackgroundContextServices` 及 Node utility process 宿主通信。                                                                                  | 作为过渡实现保留现有上下文和模型能力；先抽离 `process.parentPort` 等宿主依赖，再交接到共用 Bun 后台。                |
 | 现有共享包包含 `@aiohub/llm-core`、`@aiohub/agent-preset-core` 等；当前尚无 `packages/chat-server`。                                                                                                           | 优先扩展共享核心；本文的 `ChatBackend`、`BunRuntimeManager`、`ServerHostBridge` 与 `ChatTaskRunner` 均为拟新增抽象。 |
 
-当前路由 RPC 为版本 1，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri Bun / Electron Node 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：Tauri 私有管道注入 Rust 代理 capability，Electron 注入共享 Node HTTP 实现与 OS/PAC 解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；Renderer 请求门面与其余消费者继续按阶段 1.3 迁移。
+当前路由 RPC 为版本 2，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri Bun / Electron Node 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：Tauri 私有管道注入 Rust 代理 capability，Electron 注入共享 Node HTTP 实现与 OS/PAC 解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；Renderer 请求门面与其余消费者继续按阶段 1.3 迁移。
 
 #### 当前渠道任务入口（阶段 1.3）
 
@@ -59,7 +59,7 @@
 
 事件包含递增 sequence，覆盖正文、推理、响应 chunk、预览图片和媒体进度。缓冲保留最近 256 条且最多 512 KiB；cursor 落后于缓冲时返回 `resetRequired` 与当前文本/推理及响应分段快照，客户端以返回 cursor 继续读取。完整响应保留最终工具调用等结构化字段。Rerank 沿用模型请求 DTO 的 `kind: "chat"`，以 `rerankQuery/rerankDocuments/rerankTopN` 识别和校验；结果位于 `LlmResponse.rerank`，包含文档索引、相关性分数与用量，执行归因的 operation 为 `rerank`。后台通过共享协议处理物理和虚拟主备，结果公开前的传输诊断字节保持非流式语义。设置页直接探测入口的临时 profile 与显式端点覆盖仍待迁移。客户端补齐每个响应 ID 的未消费后缀，保留 VCP 多响应边界；仅上报正文的协议继续使用文本回调。专用 STT 同样沿用模型任务 DTO，以 `transcriptionInput` 携带音频、语言及提示；执行归因 operation 为 `transcription`，端点由独立 `openai-audio-transcriptions` 路由解析。正文保留在 `content`，结构化结果位于 `LlmResponse.transcription`。客户端将字节音频规范化为 Base64，桌面转写引擎优先提交文件引用，由既有宿主网络能力流式读取，文件内容沿用上传边界。虚拟转写验证成员 ASR 能力，非流式响应诊断按结果前回退处理。单任务输入与流式快照各限 1 MiB，快照预算包括响应分段内的文本副本，终态响应限 4 MiB；超限取消任务并返回可行动错误。默认最多同时执行 8 个任务、保留 32 份任务内容和 4096 个短期去重标识，释放结果可归还内容槽位。普通终态结果保留十分钟，到期后在后续访问中回收。
 
-提交暂时携带已校验的代理偏好、请求头模板上下文和 VCP 地址；网络 capability 与持久化根仍由宿主提供。显式逐 Key 探测传递已保存 Key 的哈希引用；后台仅接受物理模型任务绑定中唯一匹配的 Key，过期引用在请求发送前失败。普通任务 DTO 与诊断回调分离。
+任务 scope 仅提交请求头模板所需的窗口呈现身份（应用版本、浏览器 UA / Client Hints 和语言）。Worker 在准备请求时，从宿主指定数据根的 `app-settings/settings.json` 和 `vcp-connector/config.json` 投影代理策略及 VCP 地址，保存后用于新 scope，在途 scope 保持副本。偏好文件缺失时沿用系统代理和空 VCP 地址；读取或格式错误通过 `MODEL_PREFERENCES_INVALID` 提示重新保存。网络 capability 与持久化根由宿主提供。协议版本 2 拒绝旧版本及调用方注入的网络策略。显式逐 Key 探测传递已保存 Key 的哈希引用；后台仅接受物理模型任务绑定中唯一匹配的 Key，过期引用在请求发送前失败。普通任务 DTO 与诊断回调分离。
 
 `captureDiagnostics` 显式启用单任务最多 4 MiB 的诊断日志，`readDiagnostics` 返回按尝试划分的实际 route、编译后的 WireRequest、响应头、网络正文、usage 与完成/错误事件。后台遮罩非白名单头、敏感 URL 参数与已知凭据，并跨响应网络分块保留脱敏重叠区。诊断日志超限后停止采集；模型执行继续。客户端按普通 read 的诊断水位回放到 transport observer、请求快照和 Inspector，并在业务流回调送达后执行完成回调。诊断异常单独处理。
 

@@ -22,6 +22,7 @@ import type { LlmRequestOptions } from "../types";
 import type { EmbeddingRequestOptions } from "../embedding-types";
 
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import type { ModelPreferences } from "./modelPreferences";
 import type { LlmProfilesSnapshot } from "../configuration/profiles";
 
 export type ModelScopeOptions = {
@@ -29,13 +30,15 @@ export type ModelScopeOptions = {
   onChannelExecution?: ModelRequestPorts["onChannelExecution"];
   onEmbeddingCapture?: EmbeddingCaptureFactory;
   headers: HeaderTemplateContext;
-  proxy: LlmProxySettings;
-  vcpWsUrl: string;
+  proxy?: LlmProxySettings;
+  vcpWsUrl?: string;
 };
 type Diagnostics = Pick<ModelRequestPorts, "logger" | "errors">;
 /** Task-scoped channel/header/network snapshots over the shared production model middleware. */
 export interface ModelServicePorts {
   loadConfiguration(signal?: AbortSignal): Promise<LlmProfilesSnapshot>;
+  /** Production hosts load persisted policy per scope; internal callers can inject explicit snapshots. */
+  loadPreferences?(signal?: AbortSignal): Promise<ModelPreferences>;
   keys: ModelRequestPorts["keys"];
   createTransport(scope: {
     proxy: LlmProxySettings;
@@ -54,7 +57,8 @@ export class ChannelModelServices {
     const input = {
       ...options,
       headers: { ...options.headers },
-      proxy: { ...options.proxy },
+      proxy: { ...(options.proxy ?? { mode: "system" as const }) },
+      vcpWsUrl: options.vcpWsUrl ?? "",
     };
     const lifetime = new AbortController();
     const signal = input.signal
@@ -77,10 +81,18 @@ export class ChannelModelServices {
     this.scopes.add(dispose);
     const operation = (async () => {
       try {
-        const snapshot = await waitForOwnerOperation(
-          () => this.ports.loadConfiguration(signal),
+        const [snapshot, preferences] = await waitForOwnerOperation(
+          () =>
+            Promise.all([
+              this.ports.loadConfiguration(signal),
+              this.ports.loadPreferences?.(signal),
+            ]),
           signal
         );
+        if (preferences) {
+          input.proxy = { ...preferences.proxy };
+          input.vcpWsUrl = preferences.vcpWsUrl;
+        }
         signal.throwIfAborted();
         const profiles = structuredClone(snapshot.profiles);
         const contexts = new Map<

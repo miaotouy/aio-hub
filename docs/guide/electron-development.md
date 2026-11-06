@@ -188,9 +188,9 @@ preload 使用 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: fa
 
 ## Worker 与 Main 内部服务
 
-`electron/background-host-protocol.ts` 定义独立于页面 RPC 的内部消息。`BackgroundHostClient` 经 utility process 的父通道调用 `host.initialize`、`llm.configuration.load`、`llm.keys.execute`、`context.files.policy`、`context.assets.root` 和 `llm.proxy.resolve`。生产共享 `ChannelModelServices` 直接访问 Worker 内的配置与 Key 所有者；Main 的兼容配置和 Key 入口转发同一 Worker，`createBackgroundHostServices` 保留兼容转发能力；执行端 Key 端口可直接交给共享模型中间件。渠道快照按调用加载，初始化只返回应用数据根与运行目录。
+`electron/background-host-protocol.ts` 定义独立于页面 RPC 的内部消息。`BackgroundHostClient` 经 utility process 的父通道调用 `host.initialize`、`llm.configuration.load`、`llm.keys.execute`、`context.files.policy`、`context.assets.root` 和 `llm.proxy.resolve`。生产共享 `ChannelModelServices` 直接访问 Worker 内的配置与 Key 所有者；Main 的兼容配置和 Key 入口转发同一 Worker，`createBackgroundHostServices` 保留兼容转发能力；执行端 Key 端口可直接交给共享模型中间件。渠道快照按调用加载，初始化只返回应用数据根与运行目录。生产模型服务还通过 `NodeModelPreferences` 读取该数据根内的代理与 VCP 偏好，并在 scope 内固定投影；新 scope 使用最新已保存值。Renderer 提交的 scope 只含请求头呈现身份，代理/VCP 策略字段在任务入口拒绝。文件损坏时返回可行动的 `MODEL_PREFERENCES_INVALID`，重新保存配置后可重试。
 
-运行时版本为 `0.14.0-node`。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
+运行时版本为 `0.15.0-node`，共享 RPC 协议为版本 2。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
 
 两端各限制 32 个在途服务请求；Main 限额包括旧代次仍在收尾的操作。请求编号单调递增，Worker 代次和物理通道共同隔离回复。调用取消、超时和进程退出释放等待者，已接收的持久化事务继续完成。应用退出先关闭 Worker 请求入口，对已就绪实例发送 `shutdown`，等待 scope 与原生队列释放；默认 10 秒后仍未退出则终止进程，继续超时则清理进程树。初始化中或失联的实例直接进入进程回收。内部已接收事务全部收尾后，再关闭渠道与 Key 所有者。宿主异常通过固定错误包络回复，避免异常正文携带凭据。
 

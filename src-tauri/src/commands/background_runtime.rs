@@ -11,8 +11,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
-const RUNTIME_VERSION: &str = "0.12.0-bun-worker";
-const PROTOCOL_VERSION: u32 = 1;
+const RUNTIME_VERSION: &str = "0.13.0-bun-worker";
+const PROTOCOL_VERSION: u32 = 2;
 const READY_TIMEOUT_MS: u64 = 15_000;
 const DEFAULT_CALL_TIMEOUT_MS: u64 = 30_000;
 

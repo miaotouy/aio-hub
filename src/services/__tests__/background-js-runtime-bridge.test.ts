@@ -62,7 +62,7 @@ describe("background JavaScript runtime bridge", () => {
       pong: true,
     });
     expect(invoke).toHaveBeenLastCalledWith("background_runtime_call", {
-      protocolVersion: 1,
+      protocolVersion: 2,
       method: "runtime.ping",
       payload: null,
       timeoutMs: 30_000,

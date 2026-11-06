@@ -4,7 +4,7 @@ import type {
   LlmOperation,
 } from "@aiohub/llm-core";
 
-export const BACKGROUND_RUNTIME_PROTOCOL_VERSION = 1;
+export const BACKGROUND_RUNTIME_PROTOCOL_VERSION = 2;
 
 export type BackgroundJsRuntimeRequest = {
   protocolVersion: number;

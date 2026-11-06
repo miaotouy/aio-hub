@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ModelPreferencesError } from "../llm-apis/execution/modelPreferences";
 import { getTranscriptionInput } from "../llm-apis/transcription-input";
 import { getRerankInput } from "../llm-apis/adapters/rerank-executor";
 import { appendResponseFrame } from "./channel-response-frames";
@@ -155,11 +156,12 @@ function submitInput(
       "requestCapture",
     ].some((key) => key in options) ||
     "signal" in scope ||
-    "onChannelExecution" in scope
+    "onChannelExecution" in scope ||
+    "proxy" in scope ||
+    "vcpWsUrl" in scope
   )
     throw invalid();
-  const headers = record(scope.headers),
-    proxy = record(scope.proxy);
+  const headers = record(scope.headers);
   if (
     [
       "appName",
@@ -168,10 +170,7 @@ function submitInput(
       "secChUa",
       "secChUaPlatform",
       "acceptLanguage",
-    ].some((key) => typeof headers[key] !== "string") ||
-    typeof scope.vcpWsUrl !== "string" ||
-    !["none", "system", "custom"].includes(String(proxy.mode)) ||
-    (proxy.customUrl !== undefined && typeof proxy.customUrl !== "string")
+    ].some((key) => typeof headers[key] !== "string")
   )
     throw invalid();
   if (
@@ -643,7 +642,8 @@ export class ChannelTaskRuntime {
       task.error = {
         ...errorFields,
         code:
-          cause instanceof ChannelTaskError
+          cause instanceof ChannelTaskError ||
+          cause instanceof ModelPreferencesError
             ? cause.code
             : status === "cancelled"
               ? "TASK_CANCELLED"
@@ -651,7 +651,8 @@ export class ChannelTaskRuntime {
                 ? "TASK_TIMEOUT"
                 : "CHANNEL_REQUEST_FAILED",
         message:
-          cause instanceof ChannelTaskError
+          cause instanceof ChannelTaskError ||
+          cause instanceof ModelPreferencesError
             ? cause.message
             : status === "cancelled"
               ? "请求已取消"

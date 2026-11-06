@@ -4,24 +4,14 @@ import { reactive } from "vue";
 import { createBackgroundChannelClient } from "./background-channel-client";
 import { backgroundJsRuntimeBridge } from "./background-js-runtime-bridge";
 import { getAppContext } from "../config/appContext";
-import { useAppSettingsStore } from "../stores/appSettingsStore";
-import { useVcpStore } from "../tools/vcp-connector/stores/vcpConnectorStore";
 import { inspectorHookRegistry } from "../tools/llm-inspector/core/hookRegistry";
 import { createModuleLogger } from "../utils/logger";
 const logger = createModuleLogger("BackgroundChannelClient");
-/** Thin desktop preference/diagnostics adapter; candidates and credentials stay Worker-owned. */
+/** Renderer supplies presentation identity and diagnostics; policy and credentials stay Worker-owned. */
 export function createDesktopChannelClient() {
   return createBackgroundChannelClient({
     call: (method, payload) => backgroundJsRuntimeBridge.call(method, payload),
-    getScope: async () => {
-      const settings = useAppSettingsStore();
-      if (!settings.isLoaded) await settings.load();
-      return {
-        headers: { ...getAppContext() },
-        proxy: { ...(settings.settings.proxy ?? { mode: "system" as const }) },
-        vcpWsUrl: useVcpStore().config.wsUrl,
-      };
-    },
+    getScope: () => ({ headers: { ...getAppContext() } }),
     inspector: {
       makeToolDiagnostics: (value) => reactive(value),
       enabled: () => inspectorHookRegistry.shouldCaptureInternal(),

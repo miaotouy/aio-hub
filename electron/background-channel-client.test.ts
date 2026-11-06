@@ -62,8 +62,6 @@ function fixture(
       secChUaPlatform: "Windows",
       acceptLanguage: "zh-CN",
     },
-    proxy: { mode: "none" },
-    vcpWsUrl: "",
   };
   const options: LlmRequestOptions = {
     profileId: "p",

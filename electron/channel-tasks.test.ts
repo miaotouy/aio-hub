@@ -98,8 +98,6 @@ function fixture(
         secChUaPlatform: "Windows",
         acceptLanguage: "zh-CN",
       },
-      proxy: { mode: "none" },
-      vcpWsUrl: "",
     },
     request: {
       kind: "chat",
@@ -425,6 +423,23 @@ it("rejects malformed transcription audio before allocating a model scope", () =
     expect(() => f.runtime.submit(input)).toThrow(
       expect.objectContaining({ code: "INVALID_REQUEST" })
     );
+  }
+  expect(f.createScope).not.toHaveBeenCalled();
+});
+// The task boundary accepts presentation context, never caller-selected network policy.
+it("rejects renderer network policy before allocating a task scope", () => {
+  const f = fixture();
+  for (const policy of [
+    { proxy: { mode: "none" } },
+    { vcpWsUrl: "ws://caller.invalid" },
+  ]) {
+    const input = f.input();
+    expect(() =>
+      f.runtime.submit({
+        ...input,
+        scope: { ...input.scope, ...policy },
+      } as ChannelTaskSubmit)
+    ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
   }
   expect(f.createScope).not.toHaveBeenCalled();
 });

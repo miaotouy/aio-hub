@@ -46,6 +46,11 @@ const ensure = (ok: unknown, message: string) => {
   if (!ok) throw Error(message);
 };
 try {
+  await fs.mkdir(path.join(root, "app-settings"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "app-settings/settings.json"),
+    JSON.stringify({ proxy: { mode: "none" } })
+  );
   const initial = await runtime.configuration!.load();
   const profiles: LlmProfile[] = ["primary", "backup"].map((id) => ({
     id,
@@ -211,8 +216,6 @@ try {
     ownerId: info.ownerId,
     requestId: `${Date.now()}:${randomUUID()}`,
     scope: {
-      proxy: { mode: "none" },
-      vcpWsUrl: "",
       headers: {
         appName: "FixtureApp",
         appVersion: "fixture",

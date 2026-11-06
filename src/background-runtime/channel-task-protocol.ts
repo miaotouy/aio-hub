@@ -37,11 +37,8 @@ export type ChannelTaskSubmit = {
   /** Hash reference to a credential already present in the authoritative profile. */
   keyId?: string;
   captureDiagnostics?: boolean;
-  /** Transitional, validated desktop preferences; network/storage capabilities stay host-owned. */
-  scope: Omit<
-    ModelScopeOptions,
-    "signal" | "onChannelExecution" | "onEmbeddingCapture"
-  >;
+  /** Client presentation identity only; network and VCP preferences are Worker-owned. */
+  scope: Pick<ModelScopeOptions, "headers">;
   request:
     | { kind: "chat"; options: ChannelTaskChatOptions }
     | {

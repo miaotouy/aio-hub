@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { NodeModelPreferences } from "./host/model-preferences";
 import { ChannelTaskError, ChannelTaskRuntime } from "./channel-tasks";
 import { ChannelModelServices } from "../llm-apis/execution/modelServices";
 import type { BackgroundModelHostCapabilities } from "./host/capabilities";
@@ -42,6 +43,8 @@ export class BackgroundRuntimeServices {
       if (network) {
         this.models = new ChannelModelServices({
           loadConfiguration: () => this.configuration!.load(),
+          loadPreferences: (signal) =>
+            new NodeModelPreferences(root).load(signal),
           keys: createKeyExecutionPort((command) => this.keys!.run(command)),
           createTransport: network.createTransport,
           diagnostics: network.diagnostics ?? {

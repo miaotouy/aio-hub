@@ -1,0 +1,286 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { beforeEach, it, expect, vi } from "vitest";
+import { ref } from "vue";
+import { createSessionAccessManager } from "../sessionAccessManager";
+import { createSessionGenerationManager } from "../sessionGenerationManager";
+import type {
+  ChatSessionIndex,
+  ChatSessionDetail,
+} from "../../../types/session";
+import type {
+  ChatGenerationCommand,
+  ChatGenerationReceipt,
+  ChatGenerationSnapshot,
+} from "@/shared/runtime/chat-generation";
+const draft = vi.hoisted(() => ({
+  ready: Promise.resolve(),
+  getDraftSnapshot: vi.fn(),
+  clearSubmittedDraft: vi.fn(),
+  flushDrafts: vi.fn(async () => {}),
+  addContent: vi.fn(),
+}));
+vi.mock("../../../composables/input/useChatInputManager", () => ({
+  useChatInputManager: () => draft,
+}));
+vi.mock("../../../services/inputCompletion", () => ({
+  completeChatInput: vi.fn(),
+}));
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+const completed = { status: "completed" } as ChatGenerationSnapshot;
+function fixture() {
+  const node = (
+    id: string,
+    parentId: string | null,
+    role: "system" | "user" | "assistant" | "tool"
+  ) => ({
+    id,
+    parentId,
+    childrenIds: [] as string[],
+    role,
+    content: id,
+    status: "complete" as const,
+  });
+  const index = {
+    id: "session",
+    name: "Session",
+    createdAt: "2026-11-08",
+    updatedAt: "2026-11-08",
+    messageCount: 1,
+    repositoryRevision: 2,
+  } satisfies ChatSessionIndex;
+  const detail = {
+    id: "session",
+    updatedAt: "2026-11-08",
+    rootNodeId: "root",
+    activeLeafId: "user",
+    nodes: {
+      root: node("root", null, "system"),
+      user: node("user", "root", "user"),
+    },
+    history: [],
+    historyIndex: -1,
+    repositoryRevision: 2,
+  } satisfies ChatSessionDetail;
+  const state = {
+    sessionIndexMap: ref(new Map([[index.id, index]])),
+    sessionDetailMap: ref<Map<string, ChatSessionDetail>>(
+      new Map([[detail.id, detail]])
+    ),
+    currentSessionId: ref<string | null>(detail.id),
+  };
+  let entries: any[] = [];
+  const submissions = {
+    load: async () => entries,
+    save: vi.fn(async (next: any[]) => {
+      entries = structuredClone(next);
+    }),
+  };
+  const receipt: ChatGenerationReceipt = {
+    id: "run",
+    operationId: "op",
+    sessionId: detail.id,
+    assistantNodeId: "answer",
+    userNodeId: "new-user",
+    acceptedSessionRevision: 3,
+    acceptedAt: 1,
+  };
+  const client = {
+    submit: vi.fn(async (_command: ChatGenerationCommand) => receipt),
+    read: vi.fn(async () => ({ snapshot: completed }) as any),
+    list: vi.fn(async () => [] as ChatGenerationSnapshot[]),
+    start: vi.fn(async () => completed),
+    cancel: vi.fn(async () => completed),
+  };
+  const storage = {
+    persistSession: vi.fn(async () => {}),
+    applyRuntimeSession: vi.fn(async () => true),
+  };
+  const observer = {
+    attach: vi.fn(async () => new Set<string>()),
+    watch: vi.fn(async () => completed),
+  };
+  const sessions = {
+    get: vi.fn(async () => ({
+      index: { ...index, repositoryRevision: 3 },
+      detail: structuredClone(detail),
+    })),
+  };
+  const manager = createSessionGenerationManager(state, {
+    access: createSessionAccessManager(state),
+    client,
+    storage: storage as any,
+    observer,
+    submissions,
+    sessions: sessions as any,
+    getAgentId: () => "selected-agent",
+    executeOrProxy: async (_action, _params, local) => local(),
+  });
+  return {
+    manager,
+    state,
+    detail: state.sessionDetailMap.value.get(detail.id)!,
+    client,
+    observer,
+    storage,
+    receipt,
+    submissions,
+    sessions,
+    node,
+  };
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  draft.getDraftSnapshot.mockReturnValue({
+    text: "question",
+    attachments: [],
+    virtualAttachments: [],
+    knowledgeReference: null,
+    timestamp: 1,
+  });
+});
+it("clears only the captured submitted draft after acceptance and waits for backend observation without writing generated trees", async () => {
+  const f = fixture(),
+    accepted = deferred<ChatGenerationReceipt>(),
+    finished = deferred<ChatGenerationSnapshot>();
+  f.client.submit.mockReturnValueOnce(accepted.promise);
+  f.observer.watch.mockReturnValue(finished.promise);
+  const sending = f.manager.sendMessage("question");
+  await vi.waitFor(() => expect(f.client.submit).toHaveBeenCalledOnce());
+  expect(draft.clearSubmittedDraft).not.toHaveBeenCalled();
+  expect(f.detail.nodes).not.toHaveProperty("answer");
+  const original = draft.getDraftSnapshot.mock.results[0].value;
+  draft.getDraftSnapshot.mockReturnValue({
+    ...original,
+    text: "new input",
+    timestamp: 2,
+  });
+  accepted.resolve(f.receipt);
+  await vi.waitFor(() =>
+    expect(draft.clearSubmittedDraft).toHaveBeenCalledWith("session", original)
+  );
+  expect(f.storage.persistSession).toHaveBeenCalledTimes(1);
+  expect(draft.flushDrafts).toHaveBeenCalledOnce();
+  finished.resolve(completed);
+  await sending;
+  expect(f.detail.activeLeafId).toBe("answer");
+});
+it("sends an explicit non-current target with asset identities, reference and model without using another session's path", async () => {
+  const f = fixture();
+  f.state.currentSessionId.value = "another";
+  const reference = {
+    schemaVersion: 1 as const,
+    type: "knowledge" as const,
+    mode: "search" as const,
+    libraryIds: ["library"],
+    libraries: [
+      { id: "library", name: "Guide", availability: "available" as const },
+    ],
+  };
+  await f.manager.sendMessage("question", {
+    sessionId: "session",
+    parentId: "root",
+    agentId: "explicit-agent",
+    attachments: [{ id: "asset" } as any],
+    knowledgeReference: reference,
+    temporaryModel: { profileId: "profile", modelId: "model" },
+    disableMacroParsing: true,
+    delegationDepth: 2,
+  });
+  expect(f.client.submit.mock.calls[0][0]).toMatchObject({
+    mode: "send",
+    sessionId: "session",
+    expectedSessionRevision: 2,
+    targetNodeId: "root",
+    agent: { id: "explicit-agent" },
+    input: {
+      text: "question",
+      attachmentIds: ["asset"],
+      knowledgeReference: reference,
+      enableMacroParsing: false,
+    },
+    modelOverride: { profileId: "profile", modelId: "model" },
+    delegationDepth: 2,
+  });
+  expect(f.state.currentSessionId.value).toBe("another");
+  expect(draft.clearSubmittedDraft).not.toHaveBeenCalled();
+});
+it("retries the original uncertain send after the local leaf and revision change and retains the draft on transport failure", async () => {
+  const f = fixture();
+  f.client.submit.mockRejectedValueOnce(new Error("transport lost"));
+  await expect(f.manager.sendMessage("question")).rejects.toThrow(
+    "transport lost"
+  );
+  expect(draft.clearSubmittedDraft).not.toHaveBeenCalled();
+  const original = structuredClone(f.client.submit.mock.calls[0][0]);
+  f.detail.activeLeafId = "new-reading-leaf";
+  f.state.sessionIndexMap.value.get("session")!.repositoryRevision = 9;
+  await f.manager.sendMessage("question");
+  expect(f.client.submit.mock.calls[1][0]).toEqual(original);
+  expect(f.storage.persistSession).toHaveBeenCalledOnce();
+  expect(f.detail.activeLeafId).toBe("new-reading-leaf");
+});
+it("preserves a concurrent reading selection and declines to overwrite an unconfirmed edit", async () => {
+  const f = fixture(),
+    gate = deferred<ChatGenerationReceipt>();
+  f.client.submit.mockReturnValueOnce(gate.promise);
+  const sending = f.manager.sendMessage("question");
+  await vi.waitFor(() => expect(f.client.submit).toHaveBeenCalledOnce());
+  f.detail.activeLeafId = "root";
+  f.detail.nodes.user.content = "new edit";
+  f.storage.applyRuntimeSession.mockResolvedValue(false);
+  gate.resolve(f.receipt);
+  await sending;
+  expect(f.detail.activeLeafId).toBe("root");
+  expect(f.detail.nodes.user.content).toBe("new edit");
+  expect(f.observer.attach).toHaveBeenCalledWith("session");
+  expect(f.observer.watch).toHaveBeenCalledWith("run");
+});
+it("regenerates after the actual tool result and maps user continuation and reparse to explicit backend operations", async () => {
+  const f = fixture();
+  f.detail.nodes.tool = f.node("tool", "user", "tool");
+  f.detail.nodes.failed = f.node("failed", "tool", "assistant");
+  f.detail.activeLeafId = "failed";
+  await f.manager.regenerateLastMessage();
+  expect(f.client.submit.mock.calls[0][0]).toMatchObject({
+    mode: "reply",
+    targetNodeId: "tool",
+  });
+  await f.manager.continueGeneration("user");
+  expect(f.client.submit.mock.calls[1][0]).toMatchObject({
+    mode: "reply",
+    targetNodeId: "user",
+  });
+  await f.manager.reparseNodeTools("failed", {
+    profileId: "other",
+    modelId: "model",
+  });
+  expect(f.client.submit.mock.calls[2][0]).toMatchObject({
+    mode: "reparse",
+    targetNodeId: "failed",
+    modelOverride: { profileId: "other", modelId: "model" },
+  });
+});
+it("starts a queued reply by its original task and returns promptly for a manually parked send", async () => {
+  const f = fixture();
+  const parked = {
+    ...completed,
+    id: "queued",
+    status: "queued" as const,
+    nodeIds: ["answer"],
+    awaitingStart: true,
+  };
+  f.client.read.mockResolvedValue({ snapshot: parked });
+  await f.manager.sendMessage("question");
+  f.detail.nodes.answer = f.node("answer", "user", "assistant");
+  f.client.list.mockResolvedValue([parked]);
+  await f.manager.regenerateFromNode("answer", { sessionId: "session" });
+  expect(f.client.start).toHaveBeenCalledWith("queued");
+  expect(f.client.submit).toHaveBeenCalledOnce();
+});

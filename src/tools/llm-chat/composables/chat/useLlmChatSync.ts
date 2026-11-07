@@ -317,6 +317,22 @@ export function useLlmChatSync() {
           ...params.options,
           sessionId: params.options?.sessionId || params.sessionId,
         });
+      case "continue-generation":
+        return store.continueGeneration(params.nodeId, params.options);
+      case "reparse-tools":
+        return store.reparseNodeToolsInSession(
+          params.nodeId,
+          params.options?.sessionId || store.currentSessionId!,
+          {
+            temporaryModel:
+              params.options?.profileId && params.options.modelId
+                ? {
+                    profileId: params.options.profileId,
+                    modelId: params.options.modelId,
+                  }
+                : undefined,
+          }
+        );
       case "delete-message":
         return (store as any).deleteMessage(params.messageId, params.sessionId);
       case "switch-sibling":

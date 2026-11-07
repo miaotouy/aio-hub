@@ -68,11 +68,8 @@ export class ChatGenerationRuntime {
         if (
           !target ||
           target.isEnabled === false ||
-          (command.mode === "send"
-            ? false
-            : command.mode === "reply"
-              ? target.role !== "user"
-              : target.role !== "assistant")
+          (["continue", "reparse"].includes(command.mode) &&
+            target.role !== "assistant")
         )
           fail(
             "INVALID_CHAT_GENERATION_TARGET",
@@ -134,6 +131,7 @@ export class ChatGenerationRuntime {
         const queueKey =
           queueMode === "combined"
             ? fingerprint({
+                delegationDepth: command.delegationDepth ?? 0,
                 agent: pipeline.agent,
                 profile: pipeline.profile,
                 userProfile: pipeline.userProfile ?? null,
@@ -200,7 +198,11 @@ export class ChatGenerationRuntime {
           modelDisplayName: model.name || modelId,
           modelIcon: model.icon,
         };
-        const source = user ?? (command.mode === "reply" ? target : undefined);
+        const source =
+          user ??
+          (command.mode === "reply" && target.role === "user"
+            ? target
+            : undefined);
         const reference =
           command.mode === "send"
             ? command.input?.knowledgeReference
@@ -225,6 +227,8 @@ export class ChatGenerationRuntime {
           session,
           assistantNodeId: assistant.id,
           preparationNodeIds,
+          autoStartQueued:
+            pipeline.settings.uiPreferences.autoTriggerGenerationAfterQueue,
           ...(user ? { userNodeId: user.id, queueMode, queueKey } : {}),
           binding: {
             agentId: pipeline.agent.id,
@@ -278,6 +282,7 @@ export class ChatGenerationRuntime {
         this.jobs.delete(id);
         continue;
       }
+      if (job.owner.snapshot.awaitingStart) continue;
       if (
         job.owner.snapshot.blockedBy?.some((id) => {
           const status = statuses.get(id);
@@ -354,6 +359,7 @@ export class ChatGenerationRuntime {
           command.mode === "reparse" ||
           handling.handling.callConsumer === "aio",
         splitVcpResponses: handling.isVcpTextChannel,
+        delegationDepth: owner.snapshot.delegationDepth,
       });
     } catch (error) {
       if (!terminal(owner.snapshot.status))
@@ -395,6 +401,11 @@ export class ChatGenerationRuntime {
       )
     )
       fail("INVALID_CHAT_GENERATION", "生成任务参数无效");
+    if (method === "chat.startGeneration") {
+      const run = await this.backend.chatSessions.start(value.id);
+      this.wake();
+      return run;
+    }
     if (method === "chat.cancelGeneration") {
       await this.backend.chatSessions.cancel(value.id);
       this.wake();

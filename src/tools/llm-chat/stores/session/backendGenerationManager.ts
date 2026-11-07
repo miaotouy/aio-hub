@@ -42,8 +42,11 @@ export function createBackendGenerationManager(state: {
         )
       ),
     ownership: (run) => {
-      if (generationIsActive(run))
-        for (const id of run.nodeIds) state.generatingNodes.value.add(id);
+      for (const id of run.nodeIds) {
+        if (generationIsActive(run) && !run.awaitingStart)
+          state.generatingNodes.value.add(id);
+        else state.generatingNodes.value.delete(id);
+      }
     },
     async project(run, output, signal) {
       signal.throwIfAborted();

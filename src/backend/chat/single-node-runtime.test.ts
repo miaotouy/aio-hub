@@ -2082,3 +2082,99 @@ it("rejects a changed queued Knowledge mode before it can acquire additional res
     held.release.resolve();
   }
 });
+it("holds a saved manual queue through ancestor completion and explicitly starts the same accepted generation", async () => {
+  await fs.mkdir(path.join(root, "llm-chat"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "llm-chat/chat-settings.json"),
+    JSON.stringify({
+      uiPreferences: {
+        autoTriggerGenerationAfterQueue: false,
+        queueReplyMode: "combined",
+      },
+    })
+  );
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const first = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: parent.assistantNodeId,
+        input: { text: "Manual first" },
+      })
+    );
+    const second = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: first.assistantNodeId,
+        input: { text: "Manual second" },
+      })
+    );
+    expect(second.id).toBe(first.id);
+    expect((await generations.read(first.id)).snapshot.awaitingStart).toBe(
+      true
+    );
+    held.release.resolve();
+    await completed(parent.id);
+    // The manual flag is a persisted scheduling decision, independent of ancestor status.
+    expect((await generations.read(first.id)).snapshot).toMatchObject({
+      status: "queued",
+      awaitingStart: true,
+    });
+    expect(requests).toHaveLength(1);
+    await generations.start(first.id);
+    const final = await completed(first.id);
+    expect(final.awaitingStart).toBeUndefined();
+    expect(final.inputNodeIds).toEqual([first.userNodeId, second.userNodeId]);
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[1].body)).toContain("Manual second");
+    expect(await generations.start(first.id)).toEqual(final);
+  } finally {
+    held.release.resolve();
+  }
+});
+it("replies from an explicit tool result without replaying the failed assistant and preserves its tool-chain context", async () => {
+  await editSession((saved) => {
+    saved.nodes.user.childrenIds.push("call");
+    saved.nodes.call = {
+      id: "call",
+      parentId: "user",
+      childrenIds: ["result"],
+      role: "assistant",
+      content: "Tool request history",
+      status: "complete",
+    };
+    saved.nodes.result = {
+      id: "result",
+      parentId: "call",
+      childrenIds: ["failed"],
+      role: "tool",
+      content: "Persisted tool evidence",
+      status: "complete",
+    };
+    saved.nodes.failed = {
+      id: "failed",
+      parentId: "result",
+      childrenIds: [],
+      role: "assistant",
+      content: "",
+      status: "error",
+    };
+    saved.activeLeafId = "failed";
+  });
+  const receipt = await generations.submit(
+    await generationCommand({ targetNodeId: "result", delegationDepth: 2 })
+  );
+  const run = await completed(receipt.id);
+  expect(run.delegationDepth).toBe(2);
+  const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+  expect(saved.nodes[receipt.assistantNodeId].parentId).toBe("result");
+  expect(saved.nodes.failed).toMatchObject({
+    parentId: "result",
+    content: "",
+    status: "error",
+  });
+  expect(JSON.stringify(requests[0].body)).toContain("Persisted tool evidence");
+  expect(requests).toHaveLength(1);
+});

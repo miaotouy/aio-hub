@@ -21,7 +21,7 @@ import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiS
 import { onScopeDispose, ref, watch, type Ref } from "vue";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { useChatHandler } from "../chat/useChatHandler";
+import { createChatContextPreview } from "../../services/contextPreview";
 import { useChatInputManager } from "../input/useChatInputManager";
 import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
 import type { ContextPreviewData } from "../../types/context";
@@ -35,6 +35,7 @@ export function useChatContextStats(
   currentSessionId: Ref<string | null>
 ) {
   const { currentAgentId } = useLlmChatUiState();
+  const getLlmContextForPreview = createChatContextPreview();
   const contextStats = ref<ContextPreviewData["statistics"] | null>(null);
   const isLoadingContextStats = ref(false);
 
@@ -72,7 +73,7 @@ export function useChatContextStats(
         }
         try {
           const { temporaryModel } = useChatInputManager();
-          const { getLlmContextForPreview } = useChatHandler();
+
           const previewData = await getLlmContextForPreview(
             detail,
             leafId,

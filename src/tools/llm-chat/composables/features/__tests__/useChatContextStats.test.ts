@@ -26,8 +26,8 @@ const probe = vi.hoisted(() => ({
 vi.mock("@/tools/llm-chat/composables/ui/useLlmChatUiState", () => ({
   useLlmChatUiState: () => ({ currentAgentId: { value: "agent" } }),
 }));
-vi.mock("@/tools/llm-chat/composables/chat/useChatHandler", () => ({
-  useChatHandler: () => ({ getLlmContextForPreview: probe.preview }),
+vi.mock("@/tools/llm-chat/services/contextPreview", () => ({
+  createChatContextPreview: () => probe.preview,
 }));
 vi.mock("@/tools/llm-chat/stores/llmChatStore", () => ({
   useLlmChatStore: () => probe.chat,

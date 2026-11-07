@@ -1,0 +1,54 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { backendChatContextClient } from "@/services/backend-chat-context-client";
+import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
+import { useChatStorageSeparated } from "../composables/storage/useChatStorageSeparated";
+import type { ChatSessionDetail } from "../types/session";
+import type {
+  ContextPreviewData,
+  GetContextPreviewOptions,
+} from "../types/context";
+/** Independent preview consumer; this factory never creates a conversation executor. */
+export function createChatContextPreview() {
+  let active: string | undefined;
+  return async function getLlmContextForPreview(
+    session: ChatSessionDetail,
+    targetNodeId: string,
+    agentId?: string,
+    options?: GetContextPreviewOptions
+  ): Promise<ContextPreviewData | null> {
+    const requestId = crypto.randomUUID(),
+      previous = active;
+    active = requestId;
+    if (previous)
+      void backendChatContextClient.cancel(previous).catch(() => {});
+    try {
+      await useChatStorageSeparated().flushSession(session.id);
+      if (active !== requestId) return null;
+      const selected =
+        agentId ||
+        session.nodes[targetNodeId]?.metadata?.agentId ||
+        useLlmChatUiState().currentAgentId.value;
+      if (!selected) return null;
+      const agent = useAgentStore().getAgentById(selected);
+      const result = await backendChatContextClient.preview({
+        requestId,
+        sessionId: session.id,
+        targetNodeId,
+        expectedSessionRevision: session.repositoryRevision,
+        agent: { id: selected, expectedRevision: agent?.repositoryRevision },
+        parameterOverrides: options?.parameterOverrides,
+        pendingInput: options?.pendingInput,
+        purpose: options?.purpose,
+      });
+      return active === requestId ? result : null;
+    } catch (error) {
+      if ((error as { code?: string })?.code === "CONTEXT_PREVIEW_CANCELED")
+        return null;
+      throw error;
+    } finally {
+      if (active === requestId) active = undefined;
+    }
+  };
+}

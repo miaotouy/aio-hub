@@ -23,6 +23,7 @@ export interface ChatGenerationCommand {
   /** Send queue policy; omitted uses the saved chat preference. */
   queueMode?: "combined" | "chained";
   agent: ToolAgentReference;
+  delegationDepth?: number;
   modelOverride?: { profileId: string; modelId: string };
 }
 export type ChatGenerationStatus =
@@ -68,6 +69,9 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
   /** Accepted ancestor runs must release their resources before this lane starts. */
   blockedBy?: string[];
   queueMode?: "combined" | "chained";
+  /** Queued input waits for explicit user start when automatic queue execution is disabled. */
+  awaitingStart?: boolean;
+  delegationDepth?: number;
   /** User messages sharing one queued reply, in accepted order. */
   inputNodeIds?: string[];
   /** Accepted explicit Knowledge tools preceding the initial assistant. */
@@ -114,6 +118,10 @@ export interface ChatGenerationRpc {
     params: { sessionId?: string; activeOnly?: boolean };
     result: ChatGenerationSnapshot[];
   };
+  "chat.startGeneration": {
+    params: { id: string };
+    result: ChatGenerationSnapshot;
+  };
   "chat.cancelGeneration": {
     params: { id: string };
     result: ChatGenerationSnapshot;
@@ -124,6 +132,7 @@ export const CHAT_GENERATION_METHODS = [
   "chat.readGeneration",
   "chat.listGenerations",
   "chat.cancelGeneration",
+  "chat.startGeneration",
 ] as const satisfies readonly (keyof ChatGenerationRpc)[];
 export function createChatGenerationClient(transport: {
   call<M extends keyof ChatGenerationRpc>(
@@ -144,6 +153,7 @@ export function createChatGenerationClient(transport: {
         ...(sessionId === undefined ? {} : { sessionId }),
         ...(activeOnly ? { activeOnly: true } : {}),
       }),
+    start: (id: string) => transport.call("chat.startGeneration", { id }),
     cancel: (id: string) => transport.call("chat.cancelGeneration", { id }),
   };
 }

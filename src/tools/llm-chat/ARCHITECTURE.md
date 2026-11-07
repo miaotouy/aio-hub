@@ -1,6 +1,6 @@
 # LLM Chat: 架构与开发者指南
 
-> 最后更新：2026-11-05
+> 最后更新：2026-11-08
 
 本文档是 `llm-chat` 工具的**架构概览**。每个章节只保留核心理念与定位，详细实现请参考 [`docs/architecture/`](./docs/architecture/) 下的专题文档。
 
@@ -505,7 +505,9 @@ graph LR
 - **State (Pinia Stores & Singletons)**:
   - `useLlmChatStore`: 核心业务状态 Facade，内部挂载并展开多个子管理器：
     - `sessionAccess`: 会话标识解析与 active path 计算。
-    - `sessionRuntime`: 生成节点、`AbortController` 与发送队列管理。
+    - `sessionRuntime`: 窗口运行态及停止路由；后台节点的停止交给生成客户端。
+    - `sessionGeneration`: 命令准备、持久发送箱和草稿确认。
+    - `backendGenerations`: 后台所有权、重连观察与生成投影。
     - `sessionHistory`: 会话级撤销/重做历史栈。
     - `sessionLifecycle`: 会话创建、删除、切换、收藏等生命周期管理。
   - `isCurrentSessionGenerating`: 确保生成状态指示器仅对当前会话生效，不受后台其他会话生成任务干扰。
@@ -516,7 +518,7 @@ graph LR
 - **Logic (Composables)**:
   - `composables/` 目录下封装了通用的核心业务逻辑。
   - 遵循**逻辑物理聚合**原则，特定组件的复杂逻辑（如树图）封装在组件目录下的 `composables/` 中。
-  - **[`useStreamingMessageSources`](./composables/chat/useStreamingMessageSources.ts)**：管理独立的流式消息源，将流式内容的实时渲染通道与降频持久化通道解耦（详见第 5 节数据流）。
+  - **[`useStreamingMessageSources`](./composables/chat/useStreamingMessageSources.ts)**：管理窗口流式消息源；后台观察器将快照与流式正文投影到消息渲染。
 - **View (Vue Components)**:
   - `components/` 目录下负责 UI 渲染。
   - `src/tools/rich-text-renderer/` 负责消息内容的富文本渲染。
@@ -527,65 +529,30 @@ graph LR
 
 ## 5. 数据流：发送一条新消息
 
+主聊天 Store 负责输入和命令提交，Bun 后台持有已接受生成的树、队列、模型请求、工具与持久化。
+
 ```mermaid
 graph TD
-    subgraph A [用户交互层]
-        direction LR
-        A1(用户输入文本/附件) --> A2(点击发送)
-    end
-
-    subgraph B [useChatHandler - 指挥中心]
-        B1(创建消息节点) --> B2(写入有效用户档案元数据快照)
-        B2 --> B3(清空输入框)
-        B3 --> B4(清空撤销栈)
-        B4 --> B5(调用执行器 `executeRequest`)
-    end
-
-    subgraph C [useChatExecutor - 执行器]
-        C1(从 agent-manager 获取完整配置) --> C2(生成本次请求的执行 Agent 快照)
-        C2 --> C3(从 user-profile-manager 解析有效档案)
-        C3 --> C4(创建 PipelineContext) --> C5(调用统一管道)
-    end
-
-    subgraph D [UnifiedPipeline - 统一上下文管道]
-        direction TB
-        D1[1. 会话加载器 100]
-        D2[2. 异步任务处理器 110]
-        D3[3. 正则处理器 200]
-        D4[4. 转写与文本提取器 250]
-        D5[5. 世界书处理器 300]
-        D6[6. 注入组装器 400]
-        D7[7. 思绪处理器 450]
-        D8[8. 会话变量处理器 500]
-        D9[9. Token 限制器 600]
-        D10[10. 消息格式化 800]
-        D11[11. 资源解析器 10000]
-
-        D1 --> D2 --> D3 --> D4 --> D5 --> D6 --> D7 --> D8 --> D9 --> D10 --> D11
-    end
-
-    subgraph E [LlmAPI - 请求发送]
-        E1(发送流式/非流式请求)
-    end
-
-    subgraph F [useChatResponseHandler - 响应处理]
-        F1(处理流式数据) --> F2{是否为流式输出?}
-        F2 -- 是 --> F3[\"实时渲染通道\n→ 写入 StreamSource 订阅器\"]
-        F2 -- 是 --> F4[\"降频持久化通道\n→ 定时刷新到节点内容\"]
-        F2 -- 否 --> F5[直接更新节点内容]
-        F3 --> F6(最终化节点状态)
-        F4 --> F6
-        F5 --> F6
-        F6 --> F7(完成并释放 StreamSource)
-        F7 --> F8(异步触发上下文压缩)
-    end
-
-    A2 --> B1
-    B5 --> C1
-    C5 --> D
-    D11 --> E1
-    E1 --> F1
+    A[用户输入文本与附件] --> B[sessionGenerationManager 捕获目标与草稿]
+    B --> C[保存编辑基线与窗口持久发送箱]
+    C --> D[chat.submitGeneration]
+    D --> E[后台读取保存态 Agent 与权限]
+    E --> F[原子接受用户节点、准备工具、助手和持久任务]
+    F --> G[分支依赖与手动排队调度]
+    G --> H[Knowledge 与附件准备、上下文管道]
+    H --> I[模型请求、工具循环与审批]
+    I --> J[持久快照、事件和流式正文]
+    F --> K[回执确认并按原快照清理草稿]
+    J --> L[backendGenerationObserver 重连与投影]
+    L --> M[会话树及流式消息渲染]
+    C --> N[刷新后重放同一操作身份]
+    N --> D
 ```
+
+- 命令包含显式会话、上下文末节点、Agent 引用及会话版本；后台解析保存配置并冻结执行绑定。生成回执确认前保留草稿，期间的新输入按快照比较后继续保留。
+- 同一窗口的受理按发送箱串行，已接受生成按后台分支依赖并行。自动接续关闭时，依赖活动祖先的任务持久停放；chat.startGeneration 按原任务身份启动。
+- 续写、重新生成及工具重新解析使用同一后台命令链。重新生成助手时以真实父节点为上下文末尾，保留工具证据。
+- 窗口重连先发现后台所有权，再应用权威树与流式投影；阅读状态和未确认编辑沿用各自保护。已接受任务持续到完成、取消或宿主退出。
 
 ---
 
@@ -593,11 +560,11 @@ graph TD
 
 `llm-chat` 把核心业务逻辑封装在多个 Composables 中，遵循单一职责原则。主要职责域：
 
-- **树形对话管理**: `useGraphActions`（命令提交）/ `shared/chat/treeMutations.ts`（共享纯操作）/ Bun 会话仓储（权威接受）；`useBranchManager` 维护窗口阅读分支，`useNodeManager` 继续供待迁移的生成链路使用。
-- **对话处理核心**: `useChatHandler`（协调者）/ `useChatExecutor`（执行器入口）/ `useSingleNodeExecutor`（单次请求）/ `useToolCallOrchestrator`（工具调用编排）/ `useChatResponseHandler`（响应处理）/ `useStreamingMessageSources`（流式消息源管理，将实时渲染与持久化写入解耦）。
-- **智能体消费与切换**: `useLlmChatUiState` 维护选择及会话绑定；`useChatExecutor` / `useSingleNodeExecutor` 获取 `agent-manager` 的完整配置并构造执行 Agent；`sessionLifecycleManager` 在会话切换或展示智能体切换时按需加载配置、刷新 live greeting。
-- **用户档案消费**: `useChatHandler` 在用户节点上保存有效档案快照；`useChatExecutor` 将有效档案传入 `PipelineContext` 并更新最后使用时间；`useChatAreaContext` 负责聊天区域的有效档案展示和对外部编辑器的就地调用。
-- **上下文构建**: `useContextPipelineStore`（管道管理）/ `useContextCompressor`（压缩器）/ `buildPreviewDataFromContext`（预览构建）。
+- **树形对话管理**: `useGraphActions`（命令提交）/ `shared/chat/treeMutations.ts`（共享纯操作）/ Bun 会话仓储（权威接受）；`useBranchManager` 维护窗口阅读分支；后台生成仓储发布生产生成的树变化。
+- **对话处理核心**: `sessionGenerationManager` 和 `GenerationSubmissionQueue` 提交并恢复命令；`src/backend/chat/` 装配单节点执行、完整工具编排、生成持久任务及分支调度；`backendGenerationObserver` / `backendGenerationManager` 管理窗口观察与流式投影。
+- **智能体消费与切换**: `useLlmChatUiState` 维护选择及会话绑定；后台按 Agent 引用读取保存配置并冻结执行快照；`sessionLifecycleManager` 在会话切换或展示智能体切换时按需加载配置、刷新 live greeting。
+- **用户档案消费**: 后台在接受用户消息时保存有效档案快照，管道执行读取冻结的档案并更新使用时间；`useChatAreaContext` 负责聊天区域的有效档案展示和对外部编辑器的就地调用。
+- **上下文构建**: 后台装配共享管道与宏服务；`createChatContextPreview` 向后台提交独立预览，统计、分析及导出共用保存态预览契约。
 - **附件与输入**: `useAttachmentManager` / `useChatInputManager` / `useTranscriptionManager`。
 - **会话、工具与同步**: `useSessionManager` / `useLlmChatSync` / `useTopicNamer` / `useModelSelectDialog` / `useAnchorRegistry`。
 - **宏处理引擎**: `MacroProcessor` / `MacroRegistry` / `initializeMacroEngine` / `createMacroContext` / `extractContextFromSession`（**注意：宏引擎以纯类形式提供，不存在 `useMacroProcessor` composable**）。
@@ -612,20 +579,20 @@ graph TD
 
 ### 6.1. 共享 Agent 执行核心
 
-[`runChatOrchestration`](./core/execution/chatOrchestrator.ts) 承接原 `useToolCallOrchestrator` 的多轮执行逻辑。前端 composable 现在负责注入现有模型执行、工具协议与审批服务、会话树更新、持久化、错误处理和 UI 调度；核心仅依赖领域类型及可取消的标准计时器，可由 Node 宿主直接调用。请求与单节点执行参数统一位于 [`core/execution/types.ts`](./core/execution/types.ts)，原 composable 保留类型导出。
+[`runChatOrchestration`](./core/execution/chatOrchestrator.ts) 承接原 `useToolCallOrchestrator` 的多轮执行逻辑。Bun 后台负责注入生产模型执行、工具协议与审批服务、会话树更新及持久化；共享核心仅依赖领域类型及可取消的标准计时器。旧前端 composable 保留适配与历史测试，主聊天入口已经切到后台。请求与单节点执行参数统一位于 [`core/execution/types.ts`](./core/execution/types.ts)，原 composable 保留类型导出。
 
 - 一次运行共用一个 `AbortController`，可由执行所有者提供。初始响应、工具节点和后续响应均进入同一运行的清理集合；取消会释放限速计时器，异步调度返回后再次检查信号。
 - 工具请求先挂载并保存等待审批的节点，再进入执行。安全上下文、Agent 权限、派发深度和模型绑定沿现有审批/工具链透传；异步状态保存串行完成后才进入下一轮模型请求。
 - 工具输出、本地媒体和会话分支沿既有格式保存。拒绝、静默或轮次耗尽在工具结果处结束；新一轮响应清空上一轮的推理、token 和请求时间元数据。
 - 核心返回完成、取消或错误结果。审批取消即使以拒绝结果结算，仍按运行信号标记为取消，并保留工具审计。
 
-`executeSingleNode`（[`core/execution/singleNodeExecutor.ts`](./core/execution/singleNodeExecutor.ts)）承接现有单节点请求路径，负责上下文组装、转写回退、续写定位、VCP 分段与分支、快照归因、可取消重试及回复收尾。`useSingleNodeExecutor` 注入现有管道、世界书/转写、参数过滤和渠道发送、节点树、响应缓冲、快照仓库与压缩服务。流式回调按请求尝试隔离，已结束或取消的请求丢弃迟到正文、推理、图片及 VCP 更新；普通与分段回复统一使用执行 Agent 归属。VCP 展示解析器位于共享 `src/utils/vcpToolBatchDisplay.ts`，原渲染器入口保留重导出。
+`executeSingleNode`（[`core/execution/singleNodeExecutor.ts`](./core/execution/singleNodeExecutor.ts)）承接现有单节点请求路径，负责上下文组装、转写回退、续写定位、VCP 分段与分支、快照归因、可取消重试及回复收尾。后台单节点适配器注入管道、世界书/转写、参数过滤和渠道发送、节点树、响应缓冲、快照仓库与压缩服务；`useSingleNodeExecutor` 保留旧适配入口。流式回调按请求尝试隔离，已结束或取消的请求丢弃迟到正文、推理、图片及 VCP 更新；普通与分段回复统一使用执行 Agent 归属。VCP 展示解析器位于共享 `src/utils/vcpToolBatchDisplay.ts`，原渲染器入口保留重导出。
 
 `core/pipeline/executeContextPipeline.ts` 执行同一份有序处理器列表，日志和错误呈现由宿主注入。`core/pipeline/processors/` 包含全部 11 个生产处理器工厂，`createContextProcessors` 接收每个处理器所需的显式服务；Renderer 默认注册和 Node 装配共用 `processor-list.ts`。原 `context-processors/` 入口注入现有日志、检索、任务、转写、媒体与 Token 服务，并保留原公开导出。全局正则配置来自当前 `PipelineContext.settings`；单节点执行将同一 `AbortSignal` 交给管道，外部服务异步返回后检查取消，拦住迟到的宏、检索、转写和媒体结果。
 
-`macro-engine/runtime/` 复用原宏注册、三阶段处理、静态校验和上下文构建。注册表工厂按执行所有者隔离实例；Renderer 传入原 Vue 响应式 Map 和诊断服务，并通过原入口注册完整内置宏。核心、时间、变量和函数宏的元数据依赖纯定义模块；工具、资产、系统、Recall/Knowledge、CSS 宏的 Node 宿主服务仍需接入。Node 完整管道测试已覆盖预设宏、世界书、Recall、任务、文本及真实本地音频字节到 Node HTTP 的实际映射；Token、检索和文档服务使用显式测试夹具，生产服务装配仍在实施。详见[上下文管道架构](./docs/architecture/context-pipeline.md#23-执行所有者与共享处理器)。
+`macro-engine/runtime/` 复用宏注册、三阶段处理、静态校验和上下文构建。后台按执行作用域装配配置、Recall/Knowledge、资产及所需宿主端口，共享处理器接收显式服务。详见[上下文管道架构](./docs/architecture/context-pipeline.md#23-执行所有者与共享处理器)。
 
-当前聊天由 Renderer 适配器调用上述核心，保存仍复用现有排队持久化。模型请求与虚拟渠道调度已提取到 `src/llm-apis/execution/`；OpenAI 兼容协议通过注入 Transport 复用原 DTO 映射，Node 原生 HTTP/SSE、主备和文件展开已验证。Electron Worker 的真实任务接管还需接入其他协议、渠道配置/密钥状态所有者、上下文/响应/存储，并迁移会话状态与真实工具/审批所有权，接入持久 `SessionEvent`、窗口投影和审批重连。详见 [Electron 迁移执行记录](../../../docs/Plan/electron-feature-gap-execution.md#6-后台与正式分发)。
+Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台持久保存任务、工具审计与审批，前端通过命令客户端和观察投影交互。输入补全当前仍为独立前端临时请求；子 Agent、伴生视图和插件生命周期等剩余交接见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
 ## 7. 数据持久化
 
@@ -663,4 +630,4 @@ graph TD
 
 聊天设置中的「VCP 消息拆分」默认关闭；开启后，VCP 文本渠道的流式回复按模型生成与工具结果阶段实时追加消息节点，逐段保存用量，并共享一次请求的取消与错误生命周期。事件契约、历史回传与协议边界见 [VCP 上游响应分段](docs/architecture/vcp-response-segmentation.md)。
 
-> 2026-11-07 施工更新：展示配置、分离视图、设置表单和资产菜单已拆到各工具的 `.presentation.ts`，通过 `src/presentation/tools.ts` 注册。业务默认值独立于表单；工具发现和执行已读后台目录并提交持久任务，Agent 配置及工具调用权限已由后台仓储提供，聊天按当前已保存权限准入；会话仓储与用户树命令已接后台，聊天循环和剩余服务继续交接。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+> 2026-11-07 施工更新：展示配置、分离视图、设置表单和资产菜单已拆到各工具的 `.presentation.ts`，通过 `src/presentation/tools.ts` 注册。业务默认值独立于表单；工具发现和执行已读后台目录并提交持久任务，Agent 配置及工具调用权限已由后台仓储提供，聊天按当前已保存权限准入；会话仓储与用户树命令已接后台，聊天主生成已接后台持久任务与窗口发送箱，剩余服务继续交接。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。

@@ -21,6 +21,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
           "queueMode",
           "agent",
           "modelOverride",
+          "delegationDepth",
         ].includes(key)
     ) ||
     typeof input.operationId !== "string" ||
@@ -31,6 +32,13 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
     input.expectedSessionRevision < 1
   )
     fail("INVALID_CHAT_GENERATION", "生成请求格式无效，请重新发送");
+  if (
+    input.delegationDepth !== undefined &&
+    (!Number.isSafeInteger(input.delegationDepth) ||
+      input.delegationDepth < 0 ||
+      input.delegationDepth > 32)
+  )
+    fail("INVALID_CHAT_GENERATION", "子智能体派发深度无效");
   identity(input.sessionId);
   identity(input.targetNodeId);
   assertArguments(input.agent);

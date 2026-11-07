@@ -133,7 +133,7 @@ import {
   type ExportOptions,
 } from "../../composables/features/useExportManager";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { useChatExecutor } from "../../composables/chat/useChatExecutor";
+import { createChatContextPreview } from "../../services/contextPreview";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
 import { save } from "@/platform/native/dialog";
@@ -203,7 +203,7 @@ const pipelineResult = ref<ContextPreviewData | null>(null);
 
 const logger = createModuleLogger("ExportBranchDialog");
 const agentStore = useAgentStore();
-const { getContextForPreview } = useChatExecutor();
+const getContextForPreview = createChatContextPreview();
 const { exportBranchAsMarkdown, exportBranchAsJson, exportBranchAsRaw } =
   useExportManager();
 
@@ -320,16 +320,7 @@ const refreshPipelinePreview = async () => {
   isPipelineLoading.value = true;
   try {
     // 管道预览总是基于当前选中的节点（作为路径终点）
-    const result = await getContextForPreview(
-      props.session,
-      props.messageId,
-      undefined,
-      undefined,
-      {
-        // 如果有范围限制，管道可能需要特殊处理，但目前 getContextForPreview 主要是基于路径的
-        // 这里我们先获取完整路径的处理结果
-      }
-    );
+    const result = await getContextForPreview(props.session, props.messageId);
     pipelineResult.value = result;
   } catch (error) {
     logger.error("获取管道预览失败", error);

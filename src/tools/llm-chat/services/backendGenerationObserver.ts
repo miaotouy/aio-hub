@@ -196,7 +196,8 @@ export class BackendGenerationObserver {
           this.ports.settled(read.snapshot);
           return read.snapshot;
         }
-        if (!read.hasMore) await this.pause(this.interval);
+        if (!read.hasMore)
+          await this.pause(read.snapshot.awaitingStart ? 1200 : this.interval);
       } catch (error) {
         this.lifetime.signal.throwIfAborted();
         this.ports.error(error);

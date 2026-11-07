@@ -88,15 +88,14 @@ import RawRequestView from "./RawRequestView.vue";
 import AnalysisChartView from "./AnalysisChartView.vue";
 import MacroDebugView from "./MacroDebugView.vue";
 import VariablesView from "./VariablesView.vue";
-import {
-  useChatHandler,
-  type ContextPreviewData,
-} from "../../composables/chat/useChatHandler";
+import { createChatContextPreview } from "../../services/contextPreview";
+import type { ContextPreviewData } from "../../types/context";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
+const getLlmContextForPreview = createChatContextPreview();
 const logger = createModuleLogger("llm-chat/context-analyzer-dialog");
 const errorHandler = createModuleErrorHandler(
   "llm-chat/context-analyzer-dialog"
@@ -168,7 +167,7 @@ async function analyzeContext() {
 
   try {
     const chatStore = useLlmChatStore();
-    const { getLlmContextForPreview } = useChatHandler();
+
     const node = props.sessionDetail.nodes?.[props.nodeId];
     const historicalAgentId = node?.metadata?.agentId;
 

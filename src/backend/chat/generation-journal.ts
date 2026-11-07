@@ -71,6 +71,7 @@ export interface ChatGenerationSeed {
   preparationNodeIds?: string[];
   queueMode?: "combined" | "chained";
   queueKey?: string;
+  autoStartQueued?: boolean;
   binding: ChatGenerationBinding;
 }
 export const GENERATION_SCHEMA = `
@@ -412,6 +413,12 @@ export class ChatGenerationJournal {
           ...(preparation.length ? { preparationNodeIds: preparation } : {}),
           streamBytes: 0,
           ...(blockedBy.length ? { blockedBy } : {}),
+          ...(blockedBy.length && frozen.autoStartQueued === false
+            ? { awaitingStart: true }
+            : {}),
+          ...(command.delegationDepth === undefined
+            ? {}
+            : { delegationDepth: command.delegationDepth }),
           ...(user
             ? {
                 inputNodeIds: [user.id],
@@ -635,7 +642,10 @@ export class ChatGenerationJournal {
           this.checkpointHashes(record, document);
           acceptedSession = document;
         } else record.sessionRevision = current.revision;
-        if (command.status) record.status = command.status;
+        if (command.status) {
+          record.status = command.status;
+          if (terminal(command.status)) delete record.awaitingStart;
+        }
         if (command.error !== undefined) record.error = command.error;
         record.revision++;
         this.write(record, { type: command.session ? "checkpoint" : "status" });
@@ -832,6 +842,7 @@ export class ChatGenerationJournal {
       }
     }
     record.status = status;
+    delete record.awaitingStart;
     record.error = reason;
     record.revision++;
     this.write(record, { type: "status" });
@@ -859,6 +870,20 @@ export class ChatGenerationJournal {
           if (record.ownerId !== ownerId)
             fail("CHAT_GENERATION_CONFLICT", "生成任务所属后台已变化");
           this.settle(record, status, reason, false);
+        }
+        return clone(record);
+      });
+    });
+  }
+  start(id: string): Promise<ChatGenerationSnapshot> {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const record = this.stored(id);
+        if (record.status === "queued" && record.awaitingStart) {
+          delete record.awaitingStart;
+          record.revision++;
+          this.write(record, { type: "status" });
         }
         return clone(record);
       });

@@ -33,8 +33,8 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { tokenCalculatorService } from "@/tools/token-calculator/token-calculator.registry";
-import { backendChatContextClient } from "@/services/backend-chat-context-client";
-import { useChatStorageSeparated } from "../storage/useChatStorageSeparated";
+import { createChatContextPreview } from "../../services/contextPreview";
+
 import type { PendingInputData } from "../../types/context";
 import type { ContextPreviewData } from "../../types/context";
 import { resolveAttachmentsBatch } from "../../core/context-utils/attachment-resolver";
@@ -299,47 +299,15 @@ export function useChatExecutor() {
     userProfileStore.updateLastUsed(effectiveUserProfile.id);
   };
 
-  let activePreview: string | undefined;
-  const getContextForPreview = async (
+  const preview = createChatContextPreview();
+  const getContextForPreview = (
     session: ChatSessionDetail,
     targetNodeId: string,
     agentId?: string,
     parameterOverrides?: LlmParameters,
     options?: { pendingInput?: PendingInputData; purpose?: "statistics" }
-  ): Promise<ContextPreviewData | null> => {
-    const requestId = crypto.randomUUID();
-    const previous = activePreview;
-    activePreview = requestId;
-    if (previous)
-      void backendChatContextClient.cancel(previous).catch(() => {});
-    try {
-      await useChatStorageSeparated().flushSession(session.id);
-      if (activePreview !== requestId) return null;
-      const selectedId =
-        agentId ||
-        session.nodes?.[targetNodeId]?.metadata?.agentId ||
-        currentAgentId.value;
-      if (!selectedId) return null;
-      const agent = useAgentStore().getAgentById(selectedId);
-      const preview = await backendChatContextClient.preview({
-        requestId,
-        sessionId: session.id,
-        targetNodeId,
-        expectedSessionRevision: session.repositoryRevision,
-        agent: { id: selectedId, expectedRevision: agent?.repositoryRevision },
-        parameterOverrides,
-        pendingInput: options?.pendingInput,
-        purpose: options?.purpose,
-      });
-      return activePreview === requestId ? preview : null;
-    } catch (error) {
-      if ((error as { code?: string })?.code === "CONTEXT_PREVIEW_CANCELED")
-        return null;
-      throw error;
-    } finally {
-      if (activePreview === requestId) activePreview = undefined;
-    }
-  };
+  ): Promise<ContextPreviewData | null> =>
+    preview(session, targetNodeId, agentId, { ...options, parameterOverrides });
 
   return {
     executeRequest,

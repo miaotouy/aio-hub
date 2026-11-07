@@ -32,7 +32,6 @@ import { BranchNavigator } from "../utils/BranchNavigator";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
 import { useGraphActions } from "../composables/visualization/useGraphActions";
-import { useChatHandler } from "../composables/chat/useChatHandler";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useChatContextStats } from "../composables/features/useChatContextStats";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
@@ -157,98 +156,6 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       inputManager.setActiveSessionId(sessionId);
     },
     { immediate: true }
-  );
-
-  /**
-   * 自动修复僵死节点的生成状态
-   * 如果一个节点在 session 中是 generating 状态，但不在 generatingNodes 集合中，
-   * 说明它已经脱离了执行器的控制，需要强制修复状态。
-   */
-  watch(
-    () => generatingNodes.value.size,
-    async (newSize, oldSize) => {
-      // 只有在生成节点减少时（任务结束或中止）才进行检查
-      if (newSize < (oldSize || 0)) {
-        // 僵死节点修复只针对当前会话；排队调度则必须覆盖后台会话，
-        // 否则切换会话后完成的请求会让队列永久停留在 queued 状态。
-        const detail = currentSessionDetail.value;
-        if (detail?.nodes) {
-          let hasFixed = false;
-          Object.values(detail.nodes).forEach((node) => {
-            if (
-              (node.status === "generating" || node.status === "waiting") &&
-              node.metadata?.isQueued !== true &&
-              !generatingNodes.value.has(node.id) &&
-              !backendGenerations.ownsNode(node.id)
-            ) {
-              logger.warn("检测到僵死节点，正在自动修复状态", {
-                nodeId: node.id,
-                contentLength: node.content?.length,
-              });
-              // 如果已经有内容了，标记为 complete，否则标记为 error
-              node.status = node.content?.trim() ? "complete" : "error";
-              if (node.status === "error" && !node.metadata?.error) {
-                if (!node.metadata) node.metadata = {};
-                node.metadata.error = "生成意外中断";
-              }
-              hasFixed = true;
-            }
-          });
-
-          if (hasFixed) {
-            const sessionManager = useSessionManager();
-            const index = sessionIndexMap.value.get(detail.id);
-            if (index) {
-              sessionManager.updateMessageCount(
-                detail.id,
-                detail.nodes,
-                sessionIndexMap.value
-              );
-              sessionManager.persistSession(
-                index,
-                detail,
-                currentSessionId.value
-              );
-            }
-          }
-        }
-
-        // 排队调度按节点路径判断，而不是按整个会话加锁。这样同一会话的不同
-        // 分支可以并行恢复；如果目标路径仍在生成，则保留队列标记等待下一次完成事件。
-        if (queuedSessionIds.value.size > 0) {
-          const { useChatSettings } =
-            await import("../composables/settings/useChatSettings");
-          const { settings } = useChatSettings();
-          if (!settings.value.uiPreferences.autoTriggerGenerationAfterQueue) {
-            return;
-          }
-          // 以节点上的排队标记为最终事实，补上运行时集合可能因跨分支发送
-          // 或旧版本状态清理而遗漏的会话，避免 queued 节点永久无人调度。
-          const queuedIds = new Set(queuedSessionIds.value);
-          sessionDetailMap.value.forEach((session, sessionId) => {
-            if (
-              session.nodes &&
-              Object.values(session.nodes).some(
-                (node) =>
-                  node.metadata?.isQueued === true ||
-                  node.status === "queued" ||
-                  (node.role === "assistant" &&
-                    (node.status as string) === "pending")
-              )
-            ) {
-              queuedIds.add(sessionId);
-            }
-          });
-
-          await Promise.all(
-            Array.from(queuedIds).map((sessionId) =>
-              sessionGeneration.triggerQueuedGenerationForSession(sessionId)
-            )
-          );
-        }
-      }
-    },
-    { flush: "post" }
   );
 
   const sessions = computed(() =>
@@ -456,23 +363,8 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   }
 
   const sessionGeneration = createSessionGenerationManager(
-    {
-      sessionIndexMap,
-      sessionDetailMap,
-      currentSessionId,
-      abortControllers,
-      generatingNodes,
-      queuedSessionIds,
-      queuedSessionAgentIds,
-    },
-    {
-      access: sessionAccess,
-      runtime: sessionRuntime,
-      history: sessionHistory,
-      executeOrProxy,
-      createChatHandler: () => useChatHandler(),
-      ownsBackendNode: (id) => backendGenerations.ownsNode(id),
-    }
+    { sessionIndexMap, sessionDetailMap, currentSessionId },
+    { access: sessionAccess, observer: backendGenerations, executeOrProxy }
   );
   const sessionLifecycle = createSessionLifecycleManager(
     {
@@ -525,7 +417,14 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   } = sessionLifecycle;
 
   // Component companions still consume their upstream projection until that chain is switched.
-  if (bus.windowType !== "detached-component") backendGenerations.start();
+  if (bus.windowType !== "detached-component") {
+    backendGenerations.start();
+    void sessionGeneration
+      .recoverSubmissions()
+      .catch((error) =>
+        logger.warn("待确认的发送将在下一次操作时继续恢复", error)
+      );
+  }
 
   let autoMaterializingDraftId: string | null = null;
   watch(
@@ -1022,37 +921,23 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     sendMessage,
     regenerateFromNode,
     regenerateLastMessage,
-    reparseNodeTools: async (
+    reparseNodeTools: (
       nodeId: string,
       options?: { temporaryModel?: ModelIdentifier | null }
-    ): Promise<void> => {
-      const detail = currentSessionDetail.value;
-      if (!detail) return;
-      const chatHandler = useChatHandler();
-      await chatHandler.reparseNodeTools(
-        detail,
+    ) =>
+      sessionGeneration.reparseNodeTools(
         nodeId,
-        abortControllers.value,
-        generatingNodes.value,
-        options
-      );
-    },
-    reparseNodeToolsInSession: async (
+        options?.temporaryModel ?? undefined
+      ),
+    reparseNodeToolsInSession: (
       nodeId: string,
       sessionId: string,
       options?: { temporaryModel?: ModelIdentifier | null }
-    ): Promise<void> => {
-      const detail = sessionAccess.getSessionDetail(sessionId);
-      if (!detail) return;
-      const chatHandler = useChatHandler();
-      await chatHandler.reparseNodeTools(
-        detail,
-        nodeId,
-        abortControllers.value,
-        generatingNodes.value,
-        options
-      );
-    },
+    ) =>
+      sessionGeneration.reparseNodeTools(nodeId, {
+        ...options?.temporaryModel,
+        sessionId,
+      }),
     continueGeneration,
     completeInput,
     abortSending,

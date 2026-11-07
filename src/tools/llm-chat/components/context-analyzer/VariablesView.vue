@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { ContextPreviewData } from "../../composables/chat/useChatHandler";
+import type { ContextPreviewData } from "../../types/context";
 import { InfoFilled } from "@element-plus/icons-vue";
 
 const svarTag = "这些变量是通过解析消息中的 <svar/> 标签动态计算得出的。";

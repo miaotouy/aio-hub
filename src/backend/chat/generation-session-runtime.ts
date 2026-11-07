@@ -500,6 +500,16 @@ export class ChatGenerationSessionRuntime {
     await this.ready();
     return this.repository.generations.read(id, cursor);
   }
+  async start(id: string) {
+    await this.ready();
+    const run = await this.repository.generations.get(id);
+    return this.serial(run.sessionId, async () => {
+      const resumed = await this.repository.generations.start(id);
+      const lane = this.lanes.get(id);
+      if (lane) lane.run = resumed;
+      return resumed;
+    });
+  }
   async cancel(id: string) {
     await this.ready();
     const scope = this.scopes.get(id);

@@ -454,6 +454,7 @@ pub async fn background_runtime_call(
             | "chat.readGeneration"
             | "chat.listGenerations"
             | "chat.cancelGeneration"
+            | "chat.startGeneration"
             | "sessions.list"
             | "sessions.readSnapshots"
             | "sessions.prepareSnapshotCapture"

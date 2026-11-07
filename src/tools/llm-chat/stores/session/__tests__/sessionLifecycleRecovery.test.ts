@@ -256,6 +256,52 @@ describe("sessionLifecycleManager 重启恢复", () => {
     expect(storage.saveSessionIndex).not.toHaveBeenCalled();
   });
 
+  it.each(["active", "unavailable"])(
+    "resolves backend ownership before repairing a loaded session (%s)",
+    async (mode) => {
+      const loaded = fullSession("backend");
+      storage.loadSession.mockResolvedValue(loaded);
+      const state = {
+        sessionIndexMap: ref(new Map([["backend", loaded.index]])),
+        sessionDetailMap: ref(new Map<string, ChatSessionDetail>()),
+        currentSessionId: ref<string | null>("backend"),
+        favoriteFolders: ref([]),
+        sessionRecovery: ref({ status: "ready" } as any),
+      };
+      const lifecycle = createSessionLifecycleManager(state, {
+        runtime: {
+          clearSessionRuntime: vi.fn(),
+          isSessionGenerating: () => false,
+        } as any,
+        history: { clearHistory: vi.fn(), cleanupSession: vi.fn() } as any,
+        executeOrProxy: async (_action, _params, localFn) => await localFn(),
+        fillMissingTokenMetadata: vi.fn(),
+        getActivePath: vi.fn(() => []),
+        restoreBackendGenerations: async (id) => {
+          expect(state.sessionDetailMap.value.has(id)).toBe(true);
+          if (mode === "unavailable") throw Error("Worker reconnecting");
+          return new Set(Object.keys(loaded.detail.nodes));
+        },
+      });
+      if (mode === "unavailable")
+        await expect(lifecycle.ensureSessionDetail("backend")).rejects.toThrow(
+          "Worker reconnecting"
+        );
+      else await lifecycle.ensureSessionDetail("backend");
+      expect(
+        state.sessionDetailMap.value.get("backend")!.nodes[
+          "backend-interrupted"
+        ].status
+      ).toBe("generating");
+      expect(
+        state.sessionDetailMap.value.get("backend")!.nodes[
+          "backend-interrupted-waiting"
+        ].status
+      ).toBe("waiting");
+      expect(sessionManager.persistSession).not.toHaveBeenCalled();
+    }
+  );
+
   it("启动加载当前会话时修复并持久化残留 generating 节点", async () => {
     sessionManager.loadSessionsIndex.mockResolvedValue({
       sessions: [index("current"), index("other")],
@@ -275,7 +321,10 @@ describe("sessionLifecycleManager 重启恢复", () => {
       sessionRecovery: ref({ status: "idle" } as any),
     };
     const lifecycle = createSessionLifecycleManager(state, {
-      runtime: { clearSessionRuntime: vi.fn() } as any,
+      runtime: {
+        clearSessionRuntime: vi.fn(),
+        isSessionGenerating: () => false,
+      } as any,
       history: { clearHistory: vi.fn(), cleanupSession: vi.fn() } as any,
       executeOrProxy: async (_action, _params, localFn) => await localFn(),
       fillMissingTokenMetadata: vi.fn(),
@@ -314,7 +363,10 @@ describe("sessionLifecycleManager 重启恢复", () => {
     };
     storage.loadSession.mockResolvedValue(fullSession("other"));
     const lifecycle = createSessionLifecycleManager(state, {
-      runtime: { clearSessionRuntime: vi.fn() } as any,
+      runtime: {
+        clearSessionRuntime: vi.fn(),
+        isSessionGenerating: () => false,
+      } as any,
       history: { clearHistory: vi.fn(), cleanupSession: vi.fn() } as any,
       executeOrProxy: async (_action, _params, localFn) => await localFn(),
       fillMissingTokenMetadata: vi.fn(),
@@ -353,7 +405,10 @@ describe("sessionLifecycleManager 重启恢复", () => {
       () => new Promise<void>((resolve) => (resolvePersist = resolve))
     );
     const lifecycle = createSessionLifecycleManager(state, {
-      runtime: { clearSessionRuntime: vi.fn() } as any,
+      runtime: {
+        clearSessionRuntime: vi.fn(),
+        isSessionGenerating: () => false,
+      } as any,
       history: { clearHistory: vi.fn(), cleanupSession: vi.fn() } as any,
       executeOrProxy: async (_action, _params, localFn) => await localFn(),
       fillMissingTokenMetadata: vi.fn(),
@@ -394,7 +449,10 @@ describe("sessionLifecycleManager 重启恢复", () => {
     });
 
     const lifecycle = createSessionLifecycleManager(state, {
-      runtime: { clearSessionRuntime: vi.fn() } as any,
+      runtime: {
+        clearSessionRuntime: vi.fn(),
+        isSessionGenerating: () => false,
+      } as any,
       history: { clearHistory: vi.fn(), cleanupSession: vi.fn() } as any,
       executeOrProxy: async (_action, _params, localFn) => await localFn(),
       fillMissingTokenMetadata: vi.fn(),
@@ -432,7 +490,10 @@ describe("sessionLifecycleManager 重启恢复", () => {
         })
     );
     const lifecycle = createSessionLifecycleManager(state, {
-      runtime: { clearSessionRuntime: vi.fn() } as any,
+      runtime: {
+        clearSessionRuntime: vi.fn(),
+        isSessionGenerating: () => false,
+      } as any,
       history: { clearHistory: vi.fn(), cleanupSession: vi.fn() } as any,
       executeOrProxy: async (_action, _params, localFn) => await localFn(),
       fillMissingTokenMetadata: vi.fn(),
@@ -472,7 +533,10 @@ describe("sessionLifecycleManager 重启恢复", () => {
       sessionRecovery: ref({ status: "ready" } as any),
     };
     const lifecycle = createSessionLifecycleManager(state, {
-      runtime: { clearSessionRuntime: vi.fn() } as any,
+      runtime: {
+        clearSessionRuntime: vi.fn(),
+        isSessionGenerating: () => false,
+      } as any,
       history: { clearHistory: vi.fn(), cleanupSession: vi.fn() } as any,
       executeOrProxy: async (_action, _params, localFn) => await localFn(),
       fillMissingTokenMetadata: vi.fn(),

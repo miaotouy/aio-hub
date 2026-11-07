@@ -318,18 +318,26 @@ export class ChatGenerationJournal {
       return this.stored(id);
     });
   }
-  list(sessionId?: string): Promise<ChatGenerationSnapshot[]> {
+  list(
+    sessionId?: string,
+    activeOnly = false
+  ): Promise<ChatGenerationSnapshot[]> {
     if (sessionId !== undefined) identity(sessionId);
     return this.ports.track(async () => {
       await this.ports.ready();
+      const live = activeOnly
+        ? " WHERE status IN ('queued','running','waitingApproval')"
+        : "";
       const rows = sessionId
         ? this.db
             .prepare(
-              "SELECT body_json FROM chat_generations WHERE session_id=? ORDER BY rowid"
+              `SELECT body_json FROM chat_generations WHERE session_id=?${activeOnly ? " AND status IN ('queued','running','waitingApproval')" : ""} ORDER BY rowid`
             )
             .all(sessionId)
         : this.db
-            .prepare("SELECT body_json FROM chat_generations ORDER BY rowid")
+            .prepare(
+              `SELECT body_json FROM chat_generations${live} ORDER BY rowid`
+            )
             .all();
       return rows.map((row) => JSON.parse(String(row.body_json)));
     });

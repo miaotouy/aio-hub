@@ -589,3 +589,40 @@ describe("llm-chat session managers", () => {
     expect(runtime.isSessionGenerating("b")).toBe(true);
   });
 });
+
+it("routes stop actions for observed backend nodes without rewriting their status or cancelling on local memory cleanup", async () => {
+  const running = node("backend-answer", "root", "assistant", "partial");
+  running.status = "generating";
+  const queued = node("backend-queued", running.id, "assistant");
+  queued.status = "queued";
+  queued.metadata = { isQueued: true };
+  const detail = session("chat", running.id, {
+    [running.id]: running,
+    [queued.id]: queued,
+  });
+  const backend = {
+    ownsNode: () => true,
+    cancelNode: vi.fn(async () => {}),
+    cancelSession: vi.fn(async () => {}),
+  };
+  const runtime = createSessionRuntimeManager({
+    sessionDetailMap: ref(new Map([["chat", detail]])),
+    currentSessionId: ref("chat"),
+    abortControllers: ref(new Map()),
+    generatingNodes: ref(new Set([running.id, queued.id])),
+    queuedSessionIds: ref(new Set()),
+    queuedSessionAgentIds: ref(new Map()),
+    findSessionIdByNodeId: () => "chat",
+    backend,
+  });
+  runtime.abortNodeGeneration(running.id);
+  expect(backend.cancelNode).toHaveBeenCalledWith(running.id);
+  expect(running.status).toBe("generating");
+  runtime.abortSessionGeneration("chat");
+  expect(backend.cancelSession).toHaveBeenCalledWith("chat");
+  expect(queued.status).toBe("queued");
+  expect(queued.metadata.isQueued).toBe(true);
+  runtime.clearSessionRuntime("chat");
+  expect(backend.cancelNode).toHaveBeenCalledOnce();
+  expect(backend.cancelSession).toHaveBeenCalledOnce();
+});

@@ -288,11 +288,18 @@ export class ChatGenerationRuntime {
     if (method === "chat.submitGeneration") return this.submit(value);
     assertArguments(value);
     if (method === "chat.listGenerations") {
-      if (Object.keys(value).some((key) => key !== "sessionId"))
+      if (
+        Object.keys(value).some(
+          (key) => !["sessionId", "activeOnly"].includes(key)
+        ) ||
+        (value.activeOnly !== undefined &&
+          typeof value.activeOnly !== "boolean")
+      )
         fail("INVALID_CHAT_GENERATION", "生成列表参数无效");
       if (value.sessionId !== undefined) identity(value.sessionId);
-      return this.backend.sessions.generations.list(
-        value.sessionId as string | undefined
+      return this.backend.chatSessions.list(
+        value.sessionId as string | undefined,
+        value.activeOnly === true
       );
     }
     identity(value.id);

@@ -80,6 +80,7 @@ interface GenerationManagers {
     params: unknown,
     localFn: () => T | Promise<T>
   ) => Promise<T>;
+  ownsBackendNode?: (id: string) => boolean;
   createChatHandler: () => {
     sendMessage: (...args: any[]) => Promise<void>;
     continueGeneration: (...args: any[]) => Promise<void>;
@@ -164,6 +165,7 @@ export function createSessionGenerationManager(
     // 不应阻塞本分支的排队任务；同一条排队链则由 queued ancestor 保证顺序。
     const readyQueuedNodes = Object.values(detail.nodes).filter(
       (node) =>
+        !managers.ownsBackendNode?.(node.id) &&
         isQueuedMessageNode(node) &&
         !processingQueuedNodeIds.has(node.id) &&
         !managers.runtime.isNodePathGenerating(sessionId, node.id) &&

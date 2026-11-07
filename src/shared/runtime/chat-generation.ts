@@ -88,7 +88,7 @@ export interface ChatGenerationRpc {
     result: ChatGenerationRead;
   };
   "chat.listGenerations": {
-    params: { sessionId?: string };
+    params: { sessionId?: string; activeOnly?: boolean };
     result: ChatGenerationSnapshot[];
   };
   "chat.cancelGeneration": {
@@ -116,11 +116,11 @@ export function createChatGenerationClient(transport: {
         id,
         ...(cursor ? { cursor } : {}),
       }),
-    list: (sessionId?: string) =>
-      transport.call(
-        "chat.listGenerations",
-        sessionId === undefined ? {} : { sessionId }
-      ),
+    list: (sessionId?: string, activeOnly = false) =>
+      transport.call("chat.listGenerations", {
+        ...(sessionId === undefined ? {} : { sessionId }),
+        ...(activeOnly ? { activeOnly: true } : {}),
+      }),
     cancel: (id: string) => transport.call("chat.cancelGeneration", { id }),
   };
 }

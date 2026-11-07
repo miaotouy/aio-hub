@@ -848,6 +848,7 @@ it("accepts public generation against saved bindings and parameter overrides and
   const receipt = await generations.submit(command);
   await completed(receipt.id);
   const body = requests[0].body as { value: Record<string, unknown> };
+  expect(await generations.list("session", true)).toEqual([]);
   expect(body.value).toMatchObject({
     model: "temporary",
     temperature: 0.7,
@@ -984,6 +985,9 @@ it("runs sibling branches concurrently while dependent descendants wait and then
       status: "queued",
       blockedBy: [parent.id],
     });
+    expect(
+      new Set((await generations.list("session", true)).map((run) => run.id))
+    ).toEqual(new Set([parent.id, child.id]));
     expect(requests).toHaveLength(2);
     hold.release.resolve();
     await completed(parent.id);

@@ -1,0 +1,136 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { Ref } from "vue";
+import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
+import { backendSessionsClient } from "@/services/backend-sessions-client";
+import {
+  BackendGenerationObserver,
+  generationIsActive,
+} from "../../services/backendGenerationObserver";
+import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
+import { sessionViews } from "../../composables/storage/sessionViews";
+import { projectRuntimeStream } from "../../composables/storage/runtimeSessionView";
+import {
+  appendStreamingMessageChunk,
+  completeAndDisposeStreamingMessageSource,
+  disposeStreamingMessageSource,
+  getOrCreateStreamingMessageSource,
+} from "../../composables/chat/useStreamingMessageSources";
+import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
+import { createModuleLogger } from "@/utils/logger";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+const logger = createModuleLogger("llm-chat/backend-generation");
+const errors = createModuleErrorHandler("llm-chat/backend-generation");
+export function createBackendGenerationManager(state: {
+  sessionIndexMap: Ref<Map<string, ChatSessionIndex>>;
+  sessionDetailMap: Ref<Map<string, ChatSessionDetail>>;
+  generatingNodes: Ref<Set<string>>;
+}) {
+  const storage = useChatStorageSeparated();
+  const applied = new WeakMap<ChatSessionDetail, number>();
+  const shown = new Map<string, string>();
+  const follow = new Map<string, string>();
+  const warned = new Set<string>();
+  let lastError = 0;
+  const observer = new BackendGenerationObserver(backendChatGenerationClient, {
+    loaded: (id) => state.sessionDetailMap.value.has(id),
+    needsProjection: (run) =>
+      run.nodeIds.some((id) =>
+        ["waiting", "generating", "queued"].includes(
+          state.sessionDetailMap.value.get(run.sessionId)?.nodes[id]?.status ??
+            ""
+        )
+      ),
+    ownership: (run) => {
+      if (generationIsActive(run))
+        for (const id of run.nodeIds) state.generatingNodes.value.add(id);
+    },
+    async project(run, output, signal) {
+      signal.throwIfAborted();
+      const index = state.sessionIndexMap.value.get(run.sessionId),
+        detail = state.sessionDetailMap.value.get(run.sessionId);
+      if (!index || !detail) return;
+      if (!follow.has(run.id) && run.nodeIds.includes(detail.activeLeafId))
+        follow.set(run.id, detail.activeLeafId);
+      if (
+        !applied.has(detail) ||
+        (detail.repositoryRevision ?? 0) < run.sessionRevision
+      ) {
+        const snapshot = await backendSessionsClient.get(run.sessionId);
+        signal.throwIfAborted();
+        if (
+          !snapshot ||
+          snapshot.index.repositoryRevision! < run.sessionRevision
+        )
+          throw new Error("生成消息正在同步，请稍后重试");
+        const previousLeaf = detail.activeLeafId;
+        if (
+          !(await storage.applyRuntimeSession(index, detail, snapshot, signal))
+        ) {
+          if (!warned.has(run.sessionId)) {
+            warned.add(run.sessionId);
+            errors.handle(new Error("当前会话有尚未确认的编辑"), {
+              userMessage:
+                "后台回复已更新。当前编辑保留在此窗口，请先保存或导出，再重新打开会话",
+              showToUser: true,
+            });
+          }
+          return;
+        }
+        applied.set(detail, snapshot.index.repositoryRevision!);
+        const tail = run.nodeIds[run.nodeIds.length - 1];
+        if (tail && detail.nodes[tail] && previousLeaf === follow.get(run.id)) {
+          detail.activeLeafId = tail;
+          follow.set(run.id, tail);
+          sessionViews.remember(detail);
+        }
+      }
+      if (!generationIsActive(run)) return;
+      for (const item of output) {
+        const node = detail.nodes[item.nodeId];
+        if (!node) continue;
+        const content = node.content.startsWith(item.content)
+          ? node.content
+          : item.content;
+        const reasoning = node.metadata?.reasoningContent ?? "";
+        if (
+          !projectRuntimeStream(
+            detail,
+            item.nodeId,
+            content,
+            reasoning.startsWith(item.reasoningContent)
+              ? reasoning
+              : item.reasoningContent
+          )
+        )
+          continue;
+        if (node.role !== "assistant") continue;
+        const previous = shown.get(item.nodeId);
+        if (previous === undefined || !content.startsWith(previous)) {
+          disposeStreamingMessageSource(item.nodeId);
+          getOrCreateStreamingMessageSource(item.nodeId, content);
+        } else if (content.length > previous.length)
+          appendStreamingMessageChunk(
+            item.nodeId,
+            content.slice(previous.length)
+          );
+        shown.set(item.nodeId, content);
+      }
+    },
+    settled: (run) => {
+      for (const id of run.nodeIds) {
+        completeAndDisposeStreamingMessageSource(id);
+        state.generatingNodes.value.delete(id);
+        shown.delete(id);
+      }
+      follow.delete(run.id);
+    },
+    error: (error) => {
+      if (Date.now() - lastError > 20000) {
+        lastError = Date.now();
+        logger.warn("生成观察暂时中断，将继续连接", error);
+      }
+    },
+  });
+  return observer;
+}

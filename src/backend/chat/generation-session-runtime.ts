@@ -456,9 +456,9 @@ export class ChatGenerationSessionRuntime {
       },
     };
   }
-  async list(sessionId?: string) {
+  async list(sessionId?: string, activeOnly = false) {
     await this.ready();
-    return this.repository.generations.list(sessionId);
+    return this.repository.generations.list(sessionId, activeOnly);
   }
   async read(id: string, cursor?: ChatGenerationCursor) {
     await this.ready();

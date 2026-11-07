@@ -1,0 +1,223 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type {
+  ChatGenerationCursor,
+  ChatGenerationRead,
+  ChatGenerationSnapshot,
+} from "@/shared/runtime/chat-generation";
+export type GenerationOutput = {
+  nodeId: string;
+  content: string;
+  reasoningContent: string;
+};
+export const generationIsActive = (run: ChatGenerationSnapshot) =>
+  ["queued", "running", "waitingApproval"].includes(run.status);
+interface Client {
+  list(
+    sessionId?: string,
+    activeOnly?: boolean
+  ): Promise<ChatGenerationSnapshot[]>;
+  read(id: string, cursor?: ChatGenerationCursor): Promise<ChatGenerationRead>;
+  cancel(id: string): Promise<ChatGenerationSnapshot>;
+}
+interface Ports {
+  loaded(sessionId: string): boolean;
+  needsProjection?(run: ChatGenerationSnapshot): boolean;
+  ownership(run: ChatGenerationSnapshot): void;
+  project(
+    run: ChatGenerationSnapshot,
+    output: GenerationOutput[],
+    signal: AbortSignal
+  ): Promise<void>;
+  settled(run: ChatGenerationSnapshot): void;
+  error(error: unknown): void;
+}
+/** Renderer lifetime owns observation only. Explicit cancellation is a separate command. */
+export class BackendGenerationObserver {
+  private lifetime = new AbortController();
+  private runs = new Map<string, ChatGenerationSnapshot>();
+  private watching = new Map<string, Promise<ChatGenerationSnapshot>>();
+  private timer?: ReturnType<typeof setTimeout>;
+  private scanPending?: Promise<void>;
+  constructor(
+    private client: Client,
+    private ports: Ports,
+    private interval = 160
+  ) {}
+  ownsNode(id: string) {
+    return [...this.runs.values()].some((run) => run.nodeIds.includes(id));
+  }
+  activeNodes(sessionId: string) {
+    return new Set(
+      [...this.runs.values()]
+        .filter((run) => run.sessionId === sessionId && generationIsActive(run))
+        .flatMap((run) => run.nodeIds)
+    );
+  }
+  private remember(run: ChatGenerationSnapshot) {
+    const previous = this.runs.get(run.id);
+    if (
+      previous &&
+      (previous.revision > run.revision ||
+        (!generationIsActive(previous) && generationIsActive(run)))
+    )
+      return;
+    this.runs.set(run.id, run);
+    this.ports.ownership(run);
+  }
+  private pause(ms: number) {
+    const signal = this.lifetime.signal;
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise<void>((resolve, reject) => {
+      const aborted = () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", aborted);
+        resolve();
+      }, ms);
+      signal.addEventListener("abort", aborted, { once: true });
+    });
+  }
+  async attach(sessionId: string) {
+    const runs = await this.client.list(sessionId);
+    this.lifetime.signal.throwIfAborted();
+    for (const run of runs) {
+      this.remember(run);
+      if (generationIsActive(run) || this.ports.needsProjection?.(run))
+        this.watch(run.id);
+    }
+    // A run may settle between the session read and discovery. Its durable ownership
+    // still prevents a stale window from repairing the older waiting node.
+    return new Set(
+      [...this.runs.values()]
+        .filter((run) => run.sessionId === sessionId)
+        .flatMap((run) => run.nodeIds)
+    );
+  }
+  start() {
+    if (this.timer || this.scanPending || this.lifetime.signal.aborted) return;
+    const scan = async () => {
+      try {
+        await this.scan();
+      } catch (error) {
+        if (!this.lifetime.signal.aborted) this.ports.error(error);
+      }
+      if (!this.lifetime.signal.aborted)
+        this.timer = setTimeout(() => {
+          this.timer = undefined;
+          void scan();
+        }, 1200);
+    };
+    void scan();
+  }
+  scan(): Promise<void> {
+    if (this.scanPending) return this.scanPending;
+    return (this.scanPending = (async () => {
+      const runs = await this.client.list(undefined, true);
+      this.lifetime.signal.throwIfAborted();
+      for (const run of runs)
+        if (this.ports.loaded(run.sessionId)) {
+          this.remember(run);
+          this.watch(run.id);
+        }
+    })().finally(() => {
+      this.scanPending = undefined;
+    }));
+  }
+  watch(id: string): Promise<ChatGenerationSnapshot> {
+    const existing = this.watching.get(id);
+    if (existing) return existing;
+    const task = this.observe(id).finally(() => {
+      this.watching.delete(id);
+    });
+    this.watching.set(id, task);
+    void task.catch((error) => {
+      if (!this.lifetime.signal.aborted) this.ports.error(error);
+    });
+    return task;
+  }
+  private async observe(id: string) {
+    let cursor: ChatGenerationCursor | undefined;
+    const output = new Map<string, GenerationOutput>();
+    while (true) {
+      this.lifetime.signal.throwIfAborted();
+      try {
+        const read = await this.client.read(id, cursor);
+        this.lifetime.signal.throwIfAborted();
+        if (read.reconcile) {
+          output.clear();
+          for (const item of read.projection ?? [])
+            output.set(item.nodeId, { ...item });
+        }
+        let gap = false;
+        for (const event of read.events) {
+          if (
+            event.type !== "delta" ||
+            !event.nodeId ||
+            event.offset === undefined ||
+            event.delta === undefined
+          )
+            continue;
+          const item = output.get(event.nodeId) ?? {
+            nodeId: event.nodeId,
+            content: "",
+            reasoningContent: "",
+          };
+          const key = event.isReasoning ? "reasoningContent" : "content",
+            text = item[key];
+          if (
+            event.offset > text.length ||
+            text.slice(event.offset, event.offset + event.delta.length) !==
+              event.delta.slice(0, Math.max(0, text.length - event.offset))
+          ) {
+            gap = true;
+            break;
+          }
+          item[key] += event.delta.slice(
+            Math.max(0, text.length - event.offset)
+          );
+          output.set(item.nodeId, item);
+        }
+        if (gap) {
+          cursor = undefined;
+          continue;
+        }
+        this.remember(read.snapshot);
+        await this.ports.project(
+          read.snapshot,
+          [...output.values()],
+          this.lifetime.signal
+        );
+        this.lifetime.signal.throwIfAborted();
+        cursor = read.cursor;
+        if (!generationIsActive(read.snapshot) && !read.hasMore) {
+          this.ports.settled(read.snapshot);
+          return read.snapshot;
+        }
+        if (!read.hasMore) await this.pause(this.interval);
+      } catch (error) {
+        this.lifetime.signal.throwIfAborted();
+        this.ports.error(error);
+        // Keep the accepted task and cursor. A transport failure only delays observation.
+        await this.pause(800);
+      }
+    }
+  }
+  async cancelNode(id: string) {
+    const runs = [...this.runs.values()].filter(
+      (run) => generationIsActive(run) && run.nodeIds.includes(id)
+    );
+    await Promise.all(runs.map((run) => this.client.cancel(run.id)));
+  }
+  async cancelSession(sessionId: string) {
+    const runs = await this.client.list(sessionId, true);
+    await Promise.all(runs.map((run) => this.client.cancel(run.id)));
+  }
+  stop() {
+    this.lifetime.abort(new DOMException("生成观察已结束", "AbortError"));
+    clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+}

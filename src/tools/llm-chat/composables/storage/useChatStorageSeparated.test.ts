@@ -442,3 +442,116 @@ it("serializes consecutive tree intents through only this draft's own accepted p
   expect(current.detail.repositoryRevision).toBe(3);
   expect(state.client.save).not.toHaveBeenCalled();
 });
+
+describe("backend generation projections", () => {
+  async function live() {
+    const owner = await storage();
+    const saved = snapshot();
+    saved.detail.nodes.a.status = "waiting";
+    state.client.get.mockResolvedValueOnce(structuredClone(saved));
+    const current = (await owner.loadSession("session"))!;
+    const projection = await import("./runtimeSessionView");
+    return { owner, current, saved, projection };
+  }
+  it("shows streaming text and reasoning without sending them back as editor changes, then adopts the accepted checkpoint in place", async () => {
+    const { owner, current, saved, projection } = await live(),
+      node = current.detail.nodes.a,
+      nodes = current.detail.nodes;
+    current.detail.activeLeafId = "b";
+    current.detail.nodes.root.lastSelectedChildId = "b";
+    expect(
+      projection.projectRuntimeStream(
+        current.detail,
+        "a",
+        "A streamed",
+        "thinking"
+      )
+    ).toBe(true);
+    await owner.persistSession(current.index, current.detail);
+    expect(state.client.save).not.toHaveBeenCalled();
+    const accepted = structuredClone(saved);
+    accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
+    accepted.detail.nodes.a.content = "A streamed final";
+    accepted.detail.nodes.a.status = "complete";
+    expect(
+      await owner.applyRuntimeSession(current.index, current.detail, accepted)
+    ).toBe(true);
+    expect(current.detail.nodes).toBe(nodes);
+    expect(current.detail.nodes.a).toBe(node);
+    expect(node.content).toBe("A streamed final");
+    expect(current.detail.activeLeafId).toBe("b");
+    expect(current.detail.nodes.root.lastSelectedChildId).toBe("b");
+    await owner.persistSession(current.index, current.detail);
+    expect(state.client.save).not.toHaveBeenCalled();
+  });
+  it("keeps an explicit edit to an owned message while backend snapshots and further stream updates arrive", async () => {
+    const { owner, current, saved, projection } = await live();
+    projection.projectRuntimeStream(
+      current.detail,
+      "a",
+      "A streamed",
+      "thinking"
+    );
+    current.detail.nodes.a.content = "Local edit";
+    const accepted = structuredClone(saved);
+    accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
+    accepted.detail.nodes.a.content = "Backend final";
+    expect(
+      await owner.applyRuntimeSession(current.index, current.detail, accepted)
+    ).toBe(false);
+    expect(
+      projection.projectRuntimeStream(
+        current.detail,
+        "a",
+        "Later frame",
+        "later"
+      )
+    ).toBe(false);
+    expect(current.detail.nodes.a.content).toBe("Local edit");
+    expect(current.detail.repositoryRevision).toBe(1);
+    expect(state.client.save).not.toHaveBeenCalled();
+  });
+  it("preserves unrelated unsaved edits and rejects stale runtime snapshots", async () => {
+    const { owner, current, saved } = await live();
+    current.detail.nodes.b.content = "Edited branch";
+    const incoming = structuredClone(saved);
+    incoming.index.repositoryRevision = incoming.detail.repositoryRevision = 2;
+    expect(
+      await owner.applyRuntimeSession(current.index, current.detail, incoming)
+    ).toBe(false);
+    expect(current.detail.nodes.b.content).toBe("Edited branch");
+    current.detail.nodes.b.content = "B";
+    expect(
+      await owner.applyRuntimeSession(current.index, current.detail, incoming)
+    ).toBe(true);
+    expect(
+      await owner.applyRuntimeSession(current.index, current.detail, saved)
+    ).toBe(false);
+    expect(current.detail.repositoryRevision).toBe(2);
+  });
+  it("submits an explicit tree command without checkpointing projected stream text as authored content", async () => {
+    const { owner, current, saved, projection } = await live();
+    projection.projectRuntimeStream(
+      current.detail,
+      "a",
+      "A streamed",
+      "thinking"
+    );
+    const accepted = structuredClone(saved);
+    accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
+    accepted.detail.nodes.b.isEnabled = false;
+    state.client.mutateTree.mockResolvedValueOnce({
+      receipt: { id: "session", revision: 2 },
+      snapshot: accepted,
+    });
+    await owner.mutateTree(current.index, current.detail, {
+      kind: "toggle",
+      nodeId: "b",
+    });
+    expect(state.client.save).not.toHaveBeenCalled();
+    expect(state.client.mutateTree.mock.calls[0][0].expectedRevision).toBe(1);
+    expect(current.detail.nodes.b.isEnabled).toBe(false);
+    await owner.persistSession(current.index, current.detail);
+    expect(state.client.save).not.toHaveBeenCalled();
+  });
+});

@@ -20,7 +20,8 @@ import type { VirtualTextAttachment } from "@/tools/llm-chat/types/virtual-attac
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { defineStore } from "pinia";
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, onScopeDispose } from "vue";
+import { createBackendGenerationManager } from "./session/backendGenerationManager";
 import {
   isSessionVolatile,
   markSessionPersistent,
@@ -102,7 +103,19 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     sessionDetailMap,
     currentSessionId,
   });
+  const bus = useWindowSyncBus();
+  const backendGenerations = createBackendGenerationManager({
+    sessionIndexMap,
+    sessionDetailMap,
+    generatingNodes,
+  });
+  onScopeDispose(() => backendGenerations.stop());
   const sessionRuntime = createSessionRuntimeManager({
+    backend: {
+      ownsNode: (id) => backendGenerations.ownsNode(id),
+      cancelNode: (id) => backendGenerations.cancelNode(id),
+      cancelSession: (id) => backendGenerations.cancelSession(id),
+    },
     sessionDetailMap,
     currentSessionId,
     abortControllers,
@@ -165,7 +178,8 @@ export const useLlmChatStore = defineStore("llmChat", () => {
             if (
               (node.status === "generating" || node.status === "waiting") &&
               node.metadata?.isQueued !== true &&
-              !generatingNodes.value.has(node.id)
+              !generatingNodes.value.has(node.id) &&
+              !backendGenerations.ownsNode(node.id)
             ) {
               logger.warn("检测到僵死节点，正在自动修复状态", {
                 nodeId: node.id,
@@ -424,7 +438,6 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   };
 
   // ==================== 代理辅助函数 ====================
-  const bus = useWindowSyncBus();
 
   /**
    * 执行本地逻辑或代理到主窗口
@@ -458,6 +471,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       history: sessionHistory,
       executeOrProxy,
       createChatHandler: () => useChatHandler(),
+      ownsBackendNode: (id) => backendGenerations.ownsNode(id),
     }
   );
   const sessionLifecycle = createSessionLifecycleManager(
@@ -475,6 +489,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       executeOrProxy,
       fillMissingTokenMetadata,
       getActivePath: sessionAccess.getActivePath,
+      restoreBackendGenerations: (id) => backendGenerations.attach(id),
       cancelSessionApprovals: (sessionId, reason) => {
         toolCallingStore.cancelBySession(sessionId, reason);
       },
@@ -508,6 +523,9 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     clearAllSessions,
     ensureSessionDetail,
   } = sessionLifecycle;
+
+  // Component companions still consume their upstream projection until that chain is switched.
+  if (bus.windowType !== "detached-component") backendGenerations.start();
 
   let autoMaterializingDraftId: string | null = null;
   watch(
@@ -635,7 +653,9 @@ export const useLlmChatStore = defineStore("llmChat", () => {
         const detail = sessionDetailMap.value.get(idx.id);
         return { index: idx, detail: detail! };
       })
-      .filter((s) => !!s.detail);
+      .filter(
+        (s) => !!s.detail && !sessionRuntime.isSessionGenerating(s.index.id)
+      );
 
     const sessionsToSave = await fillMissingTokenMetadataService(allSessions);
     if (sessionsToSave.length > 0) {

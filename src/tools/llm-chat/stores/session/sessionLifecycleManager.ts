@@ -69,6 +69,7 @@ export interface LifecycleManagers {
   ) => Promise<T>;
   fillMissingTokenMetadata: () => Promise<void>;
   getActivePath: (sessionId?: string | null) => ChatMessageNode[];
+  restoreBackendGenerations?: (sessionId: string) => Promise<Set<string>>;
   cancelSessionApprovals?: (sessionId: string, reason: string) => void;
 }
 
@@ -84,13 +85,17 @@ export interface InterruptedGenerationRepairResult {
  */
 export function repairInterruptedGeneratingNodes(
   detail: ChatSessionDetail,
-  now = new Date().toISOString()
+  now = new Date().toISOString(),
+  backendOwned = new Set<string>()
 ): InterruptedGenerationRepairResult {
   let completedCount = 0;
   let erroredCount = 0;
 
   for (const node of Object.values(detail.nodes || {})) {
-    if (node.status !== "generating" && node.status !== "waiting") {
+    if (
+      backendOwned.has(node.id) ||
+      (node.status !== "generating" && node.status !== "waiting")
+    ) {
       continue;
     }
     const hasContent =
@@ -193,11 +198,12 @@ export function createSessionLifecycleManager(
       });
   }
 
-  function persistInterruptedGenerationRepair(
+  async function persistInterruptedGenerationRepair(
     index: ChatSessionIndex,
     detail: ChatSessionDetail
-  ): void {
-    const repair = repairInterruptedGeneratingNodes(detail);
+  ): Promise<void> {
+    const owned = await managers.restoreBackendGenerations?.(detail.id);
+    const repair = repairInterruptedGeneratingNodes(detail, undefined, owned);
     if (repair.repairedCount === 0) return;
 
     index.updatedAt = detail.updatedAt;
@@ -260,9 +266,9 @@ export function createSessionLifecycleManager(
     if (detail) {
       const index =
         state.sessionIndexMap.value.get(sessionId) || fullSession.index;
-      persistInterruptedGenerationRepair(index, detail);
       state.sessionIndexMap.value.set(sessionId, index);
       state.sessionDetailMap.value.set(sessionId, detail);
+      await persistInterruptedGenerationRepair(index, detail);
       logger.info("会话详情按需加载完成", { sessionId });
     }
     return detail;
@@ -925,7 +931,7 @@ export function createSessionLifecycleManager(
         if (detail) {
           const index =
             state.sessionIndexMap.value.get(loadedId) || fullSession.index;
-          persistInterruptedGenerationRepair(index, detail);
+          await persistInterruptedGenerationRepair(index, detail);
           state.sessionIndexMap.value.set(loadedId, index);
           state.sessionDetailMap.value.set(loadedId, detail);
           logger.info("当前活跃会话详情加载完成", { sessionId: loadedId });
@@ -936,6 +942,7 @@ export function createSessionLifecycleManager(
     const detail = loadedId ? state.sessionDetailMap.value.get(loadedId) : null;
     if (
       detail &&
+      !managers.runtime.isSessionGenerating(detail.id) &&
       (detail.history === undefined ||
         detail.historyIndex === undefined ||
         detail.history.length === 0)
@@ -1058,6 +1065,7 @@ export function createSessionLifecycleManager(
         const detail = await ensureSessionDetail(sessionId);
         if (
           detail &&
+          !managers.runtime.isSessionGenerating(detail.id) &&
           (detail.history === undefined ||
             detail.historyIndex === undefined ||
             detail.history.length === 0)
@@ -1066,7 +1074,11 @@ export function createSessionLifecycleManager(
           logger.info("为会话初始化了历史堆栈", { sessionId });
         }
 
-        if (detail && index.displayAgentId) {
+        if (
+          detail &&
+          index.displayAgentId &&
+          !managers.runtime.isSessionGenerating(detail.id)
+        ) {
           const { useAgentStore } =
             await import("@/tools/agent-manager/stores/agentStore");
           const { useUserProfileStore } = await import("../userProfileStore");

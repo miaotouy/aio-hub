@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Renderer command/projection adapter. Bun owns session content and acceptance. */
 import { toRaw } from "vue";
+import { runtimeDraft, applyRuntimeDetail } from "./runtimeSessionView";
 import { useDebounceFn } from "@vueuse/core";
 import { backendSessionsClient as client } from "@/services/backend-sessions-client";
 import type {
@@ -11,6 +12,7 @@ import type {
 import type {
   SessionCatalog,
   SessionDocument,
+  SessionSnapshot,
 } from "@/shared/runtime/sessions";
 import { stableJson } from "@/shared/runtime/json";
 import { calculateHash } from "@/utils/hash";
@@ -131,7 +133,7 @@ async function persistSession(
   importing = false
 ): Promise<void> {
   sessionViews.remember(detail);
-  const snapshot = sessionContent(clone({ ...index, ...detail }));
+  const snapshot = runtimeDraft(index, detail);
   return enqueue(index.id, async () => {
     const recovered = await flushPending(index.id);
     if (recovered === "tree") return;
@@ -178,15 +180,14 @@ async function mutateTree(
   detail: ChatSessionDetail,
   mutation: SessionTreeMutation
 ): Promise<void> {
-  let snapshot = sessionContent(clone({ ...index, ...detail }));
+  let snapshot = runtimeDraft(index, detail);
   const intent = clone(mutation);
   return enqueue(index.id, async () => {
     // An uncertain tree command is resolved before any later action. Retrying a
     // toggle/branch must not apply it twice after the first response was lost.
     if ((await flushPending(index.id)) === "tree") return;
     let serialized = await contentKey(snapshot);
-    const currentKey = () =>
-      contentKey(sessionContent(clone({ ...index, ...detail })));
+    const currentKey = () => contentKey(runtimeDraft(index, detail));
     const current = await currentKey();
     if (current !== serialized) {
       const ownProjection = treeProjections.get(toRaw(detail));
@@ -198,7 +199,7 @@ async function mutateTree(
         draftChanged();
       // Consecutive queued Undo/edits may follow this draft's own accepted
       // command, while unrelated reads and streaming edits retain their baseline.
-      snapshot = sessionContent(clone({ ...index, ...detail }));
+      snapshot = runtimeDraft(index, detail);
       serialized = current;
     }
     let expectedRevision = contentBaseline(index, detail);
@@ -314,6 +315,46 @@ async function loadSession(id: string, reload = false) {
   sessionViews.restore(value.detail);
   return { index: value.index, detail: value.detail };
 }
+
+/** Adopt accepted backend content only while this draft still matches its own baseline. */
+async function applyRuntimeSession(
+  index: ChatSessionIndex,
+  detail: ChatSessionDetail,
+  incoming: SessionSnapshot,
+  signal?: AbortSignal
+): Promise<boolean> {
+  return enqueue(index.id, async () => {
+    signal?.throwIfAborted();
+    // Resolve this window's uncertain command first; an observation never abandons it.
+    await flushPending(index.id);
+    const revision = contentBaseline(index, detail);
+    const nextRevision = incoming.index.repositoryRevision!;
+    if (
+      incoming.index.id !== index.id ||
+      incoming.detail.id !== detail.id ||
+      revision === null ||
+      nextRevision < revision
+    )
+      return false;
+    const before = runtimeDraft(index, detail),
+      beforeKey = key(before);
+    const original = await contentKey(before);
+    if (baselines.get(index.id + ":" + revision) !== original) return false;
+    // Hashing yields: a user edit made while waiting must remain in this draft.
+    const accepted = await contentKey(
+      sessionContent(clone({ ...incoming.index, ...incoming.detail }))
+    );
+    signal?.throwIfAborted();
+    if (key(runtimeDraft(index, detail)) !== beforeKey) return false;
+    sessionViews.remember(detail);
+    applyRuntimeDetail(detail, clone(incoming.detail));
+    Object.assign(index, clone(incoming.index));
+    lastRead.set(index.id, nextRevision);
+    rememberBaseline(index.id, nextRevision, accepted);
+    return true;
+  });
+}
+
 async function saveSessionIndex(index: ChatSessionIndex) {
   const snapshot = clone(index);
   return enqueue(index.id, async () => {
@@ -462,6 +503,7 @@ export function useChatStorageSeparated() {
   return {
     loadIndex,
     loadSession,
+    applyRuntimeSession,
     loadSessionsIndex,
     loadSessionsAll,
     loadSessions: loadSessionsAll,

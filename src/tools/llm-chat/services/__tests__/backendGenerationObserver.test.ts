@@ -1,0 +1,205 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, it, vi } from "vitest";
+import { BackendGenerationObserver } from "../backendGenerationObserver";
+import type {
+  ChatGenerationRead,
+  ChatGenerationSnapshot,
+} from "@/shared/runtime/chat-generation";
+const run = (
+  status: ChatGenerationSnapshot["status"] = "running"
+): ChatGenerationSnapshot => ({
+  id: "run",
+  operationId: "op",
+  sessionId: "session",
+  assistantNodeId: "assistant",
+  acceptedSessionRevision: 2,
+  acceptedAt: 1,
+  revision: 2,
+  status,
+  binding: {
+    agentId: "agent",
+    agentRevision: 1,
+    profileId: "profile",
+    modelId: "model",
+  },
+  sessionRevision: 2,
+  ownerId: "owner",
+  sequence: 1,
+  updatedAt: 1,
+  nodeIds: ["assistant"],
+  streamBytes: 0,
+});
+const read = (
+  status: ChatGenerationSnapshot["status"] = "running",
+  extra: Partial<ChatGenerationRead> = {}
+): ChatGenerationRead => ({
+  snapshot: run(status),
+  reconcile: true,
+  projection: [
+    { nodeId: "assistant", content: "prefix ", reasoningContent: "reason" },
+  ],
+  events: [],
+  cursor: { ownerId: "owner", sequence: 1 },
+  hasMore: false,
+  ...extra,
+});
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
+}
+const owners: BackendGenerationObserver[] = [];
+function fixture() {
+  const client = {
+    list: vi.fn(async () => [run()]),
+    read: vi.fn<(...args: any[]) => Promise<ChatGenerationRead>>(),
+    cancel: vi.fn(async () => run("cancelled")),
+  };
+  const ports = {
+    loaded: () => true,
+    needsProjection: vi.fn(() => false),
+    ownership: vi.fn(),
+    project: vi.fn(
+      async (
+        _run: ChatGenerationSnapshot,
+        _output: Array<{
+          nodeId: string;
+          content: string;
+          reasoningContent: string;
+        }>
+      ) => {}
+    ),
+    settled: vi.fn(),
+    error: vi.fn(),
+  };
+  const observer = new BackendGenerationObserver(client, ports, 10);
+  owners.push(observer);
+  return { client, ports, observer };
+}
+afterEach(() => {
+  for (const owner of owners.splice(0)) owner.stop();
+  vi.useRealTimers();
+});
+it("reconciles replayed offsets and requests a new projection after a gap before accepting a terminal result", async () => {
+  const { client, ports, observer } = fixture();
+  client.read
+    .mockResolvedValueOnce(read())
+    .mockResolvedValueOnce(
+      read("running", {
+        reconcile: false,
+        projection: undefined,
+        events: [
+          {
+            sequence: 2,
+            at: 1,
+            type: "delta",
+            nodeId: "assistant",
+            offset: 4,
+            delta: "ix next",
+          },
+        ],
+        cursor: { ownerId: "owner", sequence: 2 },
+        hasMore: true,
+      })
+    )
+    .mockResolvedValueOnce(
+      read("running", {
+        reconcile: false,
+        projection: undefined,
+        events: [
+          {
+            sequence: 3,
+            at: 1,
+            type: "delta",
+            nodeId: "assistant",
+            offset: 40,
+            delta: "gap",
+          },
+        ],
+        hasMore: true,
+      })
+    )
+    .mockResolvedValueOnce(
+      read("completed", {
+        snapshot: { ...run("completed"), revision: 5 },
+        projection: [
+          {
+            nodeId: "assistant",
+            content: "prefix next final",
+            reasoningContent: "reason",
+          },
+        ],
+      })
+    );
+  await observer.watch("run");
+  expect(ports.project.mock.calls[1][1]).toEqual([
+    { nodeId: "assistant", content: "prefix next", reasoningContent: "reason" },
+  ]);
+  expect(client.read.mock.lastCall?.[1]).toBeUndefined();
+  expect(ports.project.mock.lastCall?.[1][0].content).toBe("prefix next final");
+  expect(ports.settled).toHaveBeenCalledOnce();
+  expect(client.cancel).not.toHaveBeenCalled();
+});
+it("detaches an in-flight observation without cancelling accepted work or applying its late response", async () => {
+  const { client, ports, observer } = fixture(),
+    response = deferred<ChatGenerationRead>();
+  client.read.mockReturnValue(response.promise);
+  const task = observer.watch("run"),
+    stopped = expect(task).rejects.toMatchObject({ name: "AbortError" });
+  observer.stop();
+  response.resolve(read());
+  await stopped;
+  expect(ports.project).not.toHaveBeenCalled();
+  expect(ports.settled).not.toHaveBeenCalled();
+  expect(client.cancel).not.toHaveBeenCalled();
+});
+it("reconnects after a transport error using the existing task identity", async () => {
+  vi.useFakeTimers();
+  const { client, ports, observer } = fixture();
+  client.read
+    .mockRejectedValueOnce(Error("transport unavailable"))
+    .mockResolvedValueOnce(read("completed"));
+  const task = observer.watch("run");
+  await vi.advanceTimersByTimeAsync(800);
+  expect((await task).status).toBe("completed");
+  expect(client.read.mock.calls.map((args) => args[0])).toEqual(["run", "run"]);
+  expect(ports.error).toHaveBeenCalledOnce();
+  expect(client.cancel).not.toHaveBeenCalled();
+});
+it("shares observers across rediscovery and keeps cancellation separate from observed settlement", async () => {
+  const { client, ports, observer } = fixture(),
+    response = deferred<ChatGenerationRead>();
+  client.read.mockReturnValue(response.promise);
+  expect(await observer.attach("session")).toEqual(new Set(["assistant"]));
+  await observer.scan();
+  expect(client.list).toHaveBeenCalledWith("session");
+  expect(client.read).toHaveBeenCalledOnce();
+  await observer.cancelNode("assistant");
+  expect(client.cancel).toHaveBeenCalledWith("run");
+  expect(ports.settled).not.toHaveBeenCalled();
+  response.resolve(read("cancelled"));
+  await observer.watch("run");
+  expect(ports.settled).toHaveBeenCalledWith(
+    expect.objectContaining({ status: "cancelled" })
+  );
+});
+
+it("keeps durable ownership and refreshes an older waiting node when its run has just finished", async () => {
+  const { client, ports, observer } = fixture(),
+    response = deferred<ChatGenerationRead>();
+  ports.needsProjection.mockReturnValue(true);
+  client.read.mockReturnValue(response.promise);
+  client.list.mockResolvedValueOnce([run("completed")]);
+  expect(await observer.attach("session")).toEqual(new Set(["assistant"]));
+  expect(observer.ownsNode("assistant")).toBe(true);
+  const watched = observer.watch("run");
+  response.resolve(read("completed"));
+  await watched;
+  expect(ports.project).toHaveBeenCalledWith(
+    expect.objectContaining({ status: "completed" }),
+    expect.any(Array),
+    expect.any(AbortSignal)
+  );
+  expect(ports.settled).toHaveBeenCalledOnce();
+});

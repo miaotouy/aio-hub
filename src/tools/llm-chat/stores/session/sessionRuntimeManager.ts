@@ -22,8 +22,10 @@ import type { ChatSessionDetail } from "../../types/session";
 import type { ChatMessageNode } from "../../types/message";
 import { completeAndDisposeStreamingMessageSource } from "../../composables/chat/useStreamingMessageSources";
 import { createModuleLogger } from "@/utils/logger";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const logger = createModuleLogger("llm-chat/session-runtime");
+const errors = createModuleErrorHandler("llm-chat/session-runtime");
 
 function isQueuedMessageNode(node: ChatMessageNode): boolean {
   return (
@@ -33,12 +35,15 @@ function isQueuedMessageNode(node: ChatMessageNode): boolean {
   );
 }
 
-function markQueuedNodesAsStopped(detail: ChatSessionDetail): number {
+function markQueuedNodesAsStopped(
+  detail: ChatSessionDetail,
+  backendOwned?: (id: string) => boolean
+): number {
   if (!detail.nodes) return 0;
 
   let count = 0;
   Object.values(detail.nodes).forEach((node) => {
-    if (!isQueuedMessageNode(node)) return;
+    if (!isQueuedMessageNode(node) || backendOwned?.(node.id)) return;
 
     node.status = "error";
     if (!node.metadata) node.metadata = {};
@@ -57,6 +62,11 @@ interface RuntimeState {
   generatingNodes: Ref<Set<string>>;
   queuedSessionIds: Ref<Set<string>>;
   queuedSessionAgentIds: Ref<Map<string, string>>;
+  backend?: {
+    ownsNode(id: string): boolean;
+    cancelNode(id: string): Promise<void>;
+    cancelSession(id: string): Promise<void>;
+  };
   findSessionIdByNodeId: (nodeId: string) => string | null;
 }
 
@@ -218,6 +228,15 @@ export function createSessionRuntimeManager(state: RuntimeState) {
   }
 
   function abortNodeGeneration(nodeId: string): void {
+    if (state.backend?.ownsNode(nodeId)) {
+      void state.backend.cancelNode(nodeId).catch((error) =>
+        errors.handle(error as Error, {
+          userMessage: "停止生成失败，请稍后重试",
+          showToUser: true,
+        })
+      );
+      return;
+    }
     const controller = state.abortControllers.value.get(nodeId);
     if (!controller) return;
 
@@ -231,7 +250,7 @@ export function createSessionRuntimeManager(state: RuntimeState) {
 
     if (sessionId) {
       const cancelledQueuedCount = detail
-        ? markQueuedNodesAsStopped(detail)
+        ? markQueuedNodesAsStopped(detail, state.backend?.ownsNode)
         : 0;
       state.queuedSessionIds.value.delete(sessionId);
       state.queuedSessionAgentIds.value.delete(sessionId);
@@ -250,6 +269,12 @@ export function createSessionRuntimeManager(state: RuntimeState) {
   function abortSessionGeneration(sessionId?: string | null): void {
     const targetSessionId = sessionId || state.currentSessionId.value;
     if (!targetSessionId) return;
+    void state.backend?.cancelSession(targetSessionId).catch((error) =>
+      errors.handle(error as Error, {
+        userMessage: "停止会话生成失败，请稍后重试",
+        showToUser: true,
+      })
+    );
 
     const detail = state.sessionDetailMap.value.get(targetSessionId);
     if (!detail?.nodes) return;
@@ -257,7 +282,10 @@ export function createSessionRuntimeManager(state: RuntimeState) {
     const nodeIds = getSessionGeneratingNodeIds(targetSessionId);
     if (nodeIds.length === 0) return;
 
-    const cancelledQueuedCount = markQueuedNodesAsStopped(detail);
+    const cancelledQueuedCount = markQueuedNodesAsStopped(
+      detail,
+      state.backend?.ownsNode
+    );
     state.queuedSessionIds.value.delete(targetSessionId);
     state.queuedSessionAgentIds.value.delete(targetSessionId);
     if (cancelledQueuedCount > 0) {
@@ -268,6 +296,7 @@ export function createSessionRuntimeManager(state: RuntimeState) {
     }
 
     nodeIds.forEach((nodeId) => {
+      if (state.backend?.ownsNode(nodeId)) return;
       const controller = state.abortControllers.value.get(nodeId);
       controller?.abort();
       markNodeAsUserAborted(nodeId, detail);

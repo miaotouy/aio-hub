@@ -1,6 +1,6 @@
 # Bun 后台业务模块
 
-本目录承载独立于桌面工作台窗口的业务所有者，由 `src/background-runtime/services.ts` 创建。当前已接入工具运行时、首批三个工具和通用进程服务；核心能力交接进度与工具取舍见 [施工记录](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+本目录承载独立于桌面工作台窗口的业务所有者，由 `src/background-runtime/services.ts` 创建。当前已接入工具运行时、首批三个工具、通用进程服务和 Knowledge 原子检索／读取；核心能力交接进度与工具取舍见 [施工记录](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
 ## 施工范围
 
@@ -68,6 +68,13 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `chat/context-attachments.ts`：本次预览的资产元数据、字节、文本解码、Office 解析／插图及已有转写读取；临时图片保留在作用域内。
 - `../shared/runtime/chat-context.ts`：`chat.previewContext` / `chat.cancelContextPreview`。客户端提交身份、目标、可选版本及独立待发送输入；后台生成消息与统计，已保存配置保持后台来源。
 - DOCX 和 Office 插图复用注入式共享算法；读取失败使用 `ContextDependencyError` 结束组装。PDF 页面由受管 Bun 子进程通过部署的 PDF.js 与 Canvas 渲染，字体、CMap 和 WASM 资源随应用分发；限额、排队、取消和退出回收由资源所有者控制。损坏或加密 PDF 沿用原始文档回退，渲染服务或部署失败结束组装。旧异步工具状态与新转写任务继续交接；完整发送和子 Agent 执行仍待迁移。
+
+## Knowledge 原子服务
+
+- `tools/knowledge.ts`：在后台目录登记 `knowledge.listLibraries`、`knowledge.search` 和 `knowledge.read`，任务接受时固化 Agent 授权；结果和来源元数据随原有持久任务回执保存。
+- `../tools/knowledge-base/core/application.ts` / `search.ts`：可注入的授权、查询解析、跨空间排序、相邻分块、字符预算与 Embedding 身份／维度校验。前端工作台和旧引用入口保留薄适配器。
+- `../background-runtime/host/context-knowledge.ts`：私有原生只读通道，仅接受有明确库范围的搜索与分块读取。两种宿主复用编辑器已有资料库所有者；Tauri 首次读取自动初始化，同步初始化调用继续复用同一个所有者。
+- 语义查询使用 `ChannelModelServices` 的保存态模型作用域；取消与服务退出覆盖模型请求、原生读取等待及作用域释放，`auto` 保留关键词降级和原因。研究任务与聊天显式引用的后台编排继续迁移。
 
 ## 验证
 

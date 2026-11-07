@@ -45,6 +45,23 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
     const handler = createBackgroundHostServices({
       knowledge: {
         run: async (command) => {
+          if (command === "knowledge_search")
+            return [
+              {
+                sourceType: "knowledge",
+                libraryId: "allowed",
+                libraryName: "Current Knowledge library",
+                documentId: "doc",
+                sourcePath: "guide.md",
+                title: "Guide",
+                tags: [],
+                chunkId: "chunk",
+                chunkIndex: 0,
+                content: "Bun native Knowledge fact",
+                score: 1,
+                signals: [],
+              },
+            ];
           if (command !== "knowledge_list_libraries")
             throw Error("unexpected knowledge command");
           return [
@@ -183,6 +200,7 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
         formats: ["png", "jpeg", "webp"],
         pdfImages: true,
         knowledgeDirectory: true,
+        knowledgeSearch: true,
         officeImages: true,
         recall: true,
         assembledContent: "Saved in Bun\n\n---\n\nAccepted Agent / Saved model",
@@ -201,6 +219,7 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
           "context.assets.get",
           "context.recall.run",
           "context.knowledge.listLibraries",
+          "context.knowledge.run",
         ].includes(method)
       )
     ).toBe(true);

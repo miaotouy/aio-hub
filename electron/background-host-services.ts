@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { contextKnowledgeRequest } from "../src/background-runtime/host/context-knowledge";
 
 import { contextRecallRequest } from "../src/background-runtime/host/context-recall";
 import type { ContextFilePolicyReader } from "./context-file-policy";
@@ -34,6 +35,11 @@ export function createBackgroundHostServices(owners: {
     switch (request.method) {
       case "host.initialize":
         return { ...owners.environment };
+      case "context.knowledge.run": {
+        if (!owners.knowledge) throw new Error("知识库服务尚未连接");
+        const { command, args } = contextKnowledgeRequest(request.params);
+        return owners.knowledge.run(command, args);
+      }
       case "context.knowledge.listLibraries": {
         if (!owners.knowledge || request.params != null)
           throw new Error("知识库目录请求无效");

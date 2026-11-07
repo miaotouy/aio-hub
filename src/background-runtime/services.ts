@@ -61,7 +61,10 @@ export class BackgroundRuntimeServices {
         root,
         context ? () => context.getLocalSecurity() : undefined,
         publishUserProfilesChanged,
-        context?.listKnowledgeLibraries
+        context?.listKnowledgeLibraries,
+        context?.knowledge
+          ? { invoke: context.knowledge, models: () => this.models }
+          : undefined
       );
       if (context) this.contexts = new BackgroundContextServices(root, context);
       this.keys = new LlmKeyState(

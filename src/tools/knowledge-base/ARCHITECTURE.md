@@ -80,8 +80,8 @@ Knowledge 前端不导入 Recall store、entry、priority、tag pool 或 workspa
 - `core/access.ts` 是可注入的共享授权解析边界，`services/access.ts` 提供前端默认读取适配。该核心负责 ID 去重、默认值、查询范围校验、越权错误、已删除/暂不可用状态和目录格式。宏、Knowledge 工具、Chat 显式引用与 Agent Manager 必须复用该边界。
 - `{{knowledge_list}}` 在用户指定的预设位置展开授权资料库目录，只读取摘要，不执行检索；宏缺失时不自动注入。名称和状态从资料库真源实时解析，持久化只保存 ID。后台保存态上下文复用 `knowledge-runtime.ts` 宏定义，经私有 `context.knowledge.listLibraries` 读取现有宿主资料库所有者，按保存的 Agent 授权过滤摘要。
 - 不注册 `{{knowledge}}` 或 `【knowledge::...】`，上下文管道也没有 Knowledge processor。普通消息和 Agent 授权不会触发 Knowledge 检索。
-- `services/application.ts` 提供独立的 `knowledge.listLibraries`、`knowledge.search`、`knowledge.read` 应用服务：所有入口先从 `ToolContext` 解析 Agent 快照，再校验授权、可用状态和能力权限。`services/research.ts` 只编排这些原子服务，不建立第二套检索或授权路径。
-- `search` 按 library 独立调用底层检索，使不同 Embedding 空间分别生成 query vector 和候选；跨库只按 RRF rank score 融合，原始 score 与 signals 仅用于解释。`auto` 返回实际策略和降级原因，结果按字符预算裁剪并可选补充相邻 chunk。
+- `core/application.ts` 提供可注入的应用服务工厂，`services/application.ts` 保留前端适配。工厂提供 `knowledge.listLibraries`、`knowledge.search`、`knowledge.read`：各入口先从 `ToolContext` 解析 Agent 快照，再校验授权、可用状态和能力权限。`services/research.ts` 只编排这些原子服务，不建立第二套检索或授权路径。后台 `src/backend/tools/knowledge.ts` 复用同一工厂，在任务接受时取得保存态 Agent 授权，持有查询模型作用域并将结果和来源随任务回执保存。
+- `core/search.ts` 复用查询向量、模型身份／维度校验和实际策略追踪，工作台适配器与后台模型服务分别提供端口。`search` 按 library 独立调用底层检索，使不同 Embedding 空间分别生成 query vector 和候选；跨库只按 RRF rank score 融合，原始 score 与 signals 仅用于解释。`auto` 返回实际策略和降级原因，结果按字符预算裁剪并可选补充相邻 chunk。
 - `read` 支持 chunk ID、document + chunk index 邻域、heading 和字符范围，强制字符预算并返回前后 chunk 定位和完整来源字段。
 - 工具结果通过 `ToolMethodResult.executionMetadata` 把来源、耗时外的实际策略和失败类型写入可见工具事件。现有 Retrieval 上层组合入口复用同一权限范围，不能旁路访问未授权 Knowledge 库。
 - `KnowledgeReference` 是 `ChatMessageNode` 的独立版本化字段。`schemaVersion: 1` 保存稳定 `libraryIds`、mode 和发送时显示快照；名称快照只用于历史展示，执行前始终用 ID 重新校验当前 Agent 权限、资料库可用性和索引状态。
@@ -101,3 +101,9 @@ Knowledge 前端不导入 Recall store、entry、priority、tag pool 或 workspa
 Electron N-API 复用 Knowledge repository 和持久摄取队列，文件解析继续由共享前端执行。Windows 生产资源已验证创建资料库、Markdown/HTML 文件拖放、逐文件失败报告、标签保存、重复导入跳过、新版文档关键词检索，以及目录来源的递归/ignore 和重新扫描新增/修改/删除。首次从空工作区创建资料库后，检索范围默认选择该库；已有范围和用户主动清空的选择保持原样。
 
 PDF 解析独立加载打包 worker 并在结束时释放资源，复制传入 worker 的字节以保留源文件摘要。未指定的请求维度在配置归一化时兼容后端 `null`。Windows 生产资源已验证 PDF/DOCX 导入、本机 Ollama 768 维语义索引、语义/混合检索、智能体授权及 Chat 显式查询/研究引用；刷新和退出后的独立进程恢复已验证。智能体大厅开聊通过待处理目标在 Chat 恢复后复用选择流程，保留草稿身份及输入。Qwen 主动工具调用、研究取消保留来源与迟到回复隔离、已删除引用的输入预检已通过 Windows 实机验证。显式 research 将失败/超时映射为错误，预算终止保留成功，取消单独标记；结果保留来源、终止原因及失败阶段；Windows 最终产物已实测 120 秒预算超时后保留首轮来源，迟到请求未覆盖错误状态。Windows 另已验证系统文件多选、中文目录选择、文件/目录取消、元数据保存与重扫后的实际检索；退出后的独立进程恢复文档、来源和摄取任务。macOS/Linux 的验收进度记录在 [Electron 缺口补齐待办](../../../docs/Plan/electron-feature-gap-execution.md)，与原 Tauri 专项清单分开维护。
+
+### 后台原子服务接入（2026-11-07）
+
+Bun 工具目录已登记 `listLibraries`、`search` 和 `read`。后台接受的 Agent 授权决定可用资料库和文档读取权限；宿主私有端口只开放显式范围检索与分块读取，查询结果、字符预算、实际策略及来源元数据沿用原契约。Tauri 私有调用按需初始化资料库；窗口和后台的初始化共享同一原生所有者。
+
+Windows Tauri、Electron 均验证关键词、语义检索、来源记录、定长读取、越权拒绝、显式 auto 降级、执行中刷新后恢复、单次取消与独立后续查询。研究任务与 Chat 显式引用的完整后台编排继续按整体重构计划施工。

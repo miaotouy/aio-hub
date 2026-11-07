@@ -520,3 +520,62 @@ it("limits the private Knowledge capability to a parameter-free library director
   expect(run).toHaveBeenCalledTimes(1);
   expect(run).toHaveBeenCalledWith("knowledge_list_libraries", {});
 });
+
+it("forwards scoped Knowledge reads and rejects mutation and unscoped search requests", async () => {
+  const run = vi.fn(async () => []);
+  const { start } = setup(
+    createBackgroundHostServices({
+      environment,
+      configuration: { load: vi.fn() },
+      keys: { run: vi.fn() },
+      knowledge: { run },
+    })
+  );
+  const worker = await start();
+  const request = (params: unknown) =>
+    worker.client.call(
+      "context.knowledge.run",
+      params as import("../src/background-runtime/host/context-knowledge").ContextKnowledgeRequest
+    );
+  await expect(
+    request({
+      command: "knowledge_list_chunks",
+      args: { libraryId: "allowed", documentId: "doc" },
+    })
+  ).resolves.toEqual([]);
+  await expect(
+    request({
+      command: "knowledge_search",
+      args: {
+        request: {
+          query: "fact",
+          libraryIds: ["allowed"],
+          strategy: "keyword",
+          limit: 8,
+          minScore: 0,
+        },
+      },
+    })
+  ).resolves.toEqual([]);
+  await expect(
+    request({
+      command: "knowledge_ingest_document",
+      args: { request: { libraryId: "allowed", content: "write" } },
+    })
+  ).rejects.toThrow();
+  await expect(
+    request({
+      command: "knowledge_search",
+      args: {
+        request: {
+          query: "fact",
+          libraryIds: [],
+          strategy: "keyword",
+          limit: 8,
+          minScore: 0,
+        },
+      },
+    })
+  ).rejects.toThrow();
+  expect(run).toHaveBeenCalledTimes(2);
+});

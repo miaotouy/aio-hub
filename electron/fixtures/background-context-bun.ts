@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  contextKnowledgeRequest,
+  type ContextKnowledgeRequest,
+} from "../../src/background-runtime/host/context-knowledge";
 
 import { contextRecallRequest } from "../../src/background-runtime/host/context-recall";
 import { pdfFixture } from "./pdf";
@@ -39,6 +43,15 @@ async function main() {
     const { root, runtimeRoot } = environment;
     services = new BackgroundRuntimeServices(root, undefined, undefined, {
       runtimeRoot,
+      knowledge: async <T>(
+        request: ContextKnowledgeRequest,
+        signal?: AbortSignal
+      ) =>
+        (await host.call(
+          "context.knowledge.run",
+          contextKnowledgeRequest(request),
+          signal
+        )) as T,
       listKnowledgeLibraries: (signal) =>
         host.call("context.knowledge.listLibraries", undefined, signal),
       recall: async <T>(
@@ -415,6 +428,12 @@ async function main() {
       agent: {
         ...accepted,
         recallConfig: { enabled: false, bindings: [] },
+        toolCallConfig: {
+          ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+          enabled: true,
+          toolToggles: { knowledge: true },
+          defaultAutoApprove: true,
+        },
         knowledgeAccess: {
           enabled: true,
           allowedLibraryIds: ["allowed", "deleted"],
@@ -443,6 +462,31 @@ async function main() {
         ],
       },
     });
+    const searchReceipt = await owner.tools.submitAgent({
+      operationId: crypto.randomUUID(),
+      agent: { id: "preview-agent" },
+      toolId: "knowledge",
+      method: "search",
+      args: {
+        query: "Bun native Knowledge",
+        strategy: "keyword",
+        libraryIds: ["allowed"],
+      },
+    });
+    let searched;
+    for (let n = 0; n < 100; n++) {
+      searched = (await owner.tools.read(searchReceipt.id)).snapshot;
+      if (["completed", "failed"].includes(searched.status)) break;
+      await Bun.sleep(10);
+    }
+    assert.equal(
+      searched?.status,
+      "completed",
+      JSON.stringify(searched?.error)
+    );
+    assert.ok(
+      JSON.stringify(searched?.result).includes("Bun native Knowledge fact")
+    );
     const pdf = pdfFixture();
     const pdfPreview = await services.chatContexts!.preview({
       requestId: crypto.randomUUID(),
@@ -511,6 +555,7 @@ async function main() {
       formats,
       pdfImages: true,
       knowledgeDirectory: true,
+      knowledgeSearch: true,
       officeImages: true,
       recall: true,
       assembledContent: assembled.finalMessages?.at(-1)?.content,

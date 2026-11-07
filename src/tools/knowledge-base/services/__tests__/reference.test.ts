@@ -9,15 +9,15 @@ import type {
   KnowledgeLibrarySummary,
 } from "../../types";
 
-const { listAuthorizedKnowledgeLibraries } = vi.hoisted(() => ({
-  listAuthorizedKnowledgeLibraries: vi.fn(),
+const { listKnowledgeForAgent } = vi.hoisted(() => ({
+  listKnowledgeForAgent: vi.fn(),
 }));
 
-vi.mock("../access", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../access")>();
+vi.mock("../application", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../application")>();
   return {
     ...original,
-    listAuthorizedKnowledgeLibraries,
+    listKnowledgeForAgent,
   };
 });
 
@@ -47,7 +47,7 @@ function library(
 
 describe("KnowledgeReference", () => {
   beforeEach(() => {
-    listAuthorizedKnowledgeLibraries.mockReset();
+    listKnowledgeForAgent.mockReset();
   });
 
   it("normalizes IDs while retaining versioned display snapshots", () => {
@@ -69,7 +69,7 @@ describe("KnowledgeReference", () => {
   });
 
   it("refreshes renamed libraries during preflight without changing IDs", async () => {
-    listAuthorizedKnowledgeLibraries.mockResolvedValue([
+    listKnowledgeForAgent.mockResolvedValue([
       library("library-a", { name: "新名称" }),
     ]);
     const reference = createKnowledgeReference([
@@ -89,7 +89,7 @@ describe("KnowledgeReference", () => {
     ["deleted", "LIBRARY_DELETED"],
     ["unavailable", "LIBRARY_UNAVAILABLE"],
   ] as const)("blocks %s libraries", async (availability, code) => {
-    listAuthorizedKnowledgeLibraries.mockResolvedValue([
+    listKnowledgeForAgent.mockResolvedValue([
       library("library-a", { availability }),
     ]);
 
@@ -102,7 +102,7 @@ describe("KnowledgeReference", () => {
   });
 
   it("blocks a library whose indexes are not ready", async () => {
-    listAuthorizedKnowledgeLibraries.mockResolvedValue([
+    listKnowledgeForAgent.mockResolvedValue([
       library("library-a", {
         supportsKeywordSearch: false,
         indexStatus: { keyword: "unavailable", semantic: "notBuilt" },
@@ -136,7 +136,7 @@ describe("KnowledgeReference", () => {
   });
 
   it("opens research mode when the Agent has permission", async () => {
-    listAuthorizedKnowledgeLibraries.mockResolvedValue([library("library-a")]);
+    listKnowledgeForAgent.mockResolvedValue([library("library-a")]);
     const result = await validateKnowledgeReferenceForAgent(
       { agentId: "agent-a", access: { ...access, allowResearch: true } },
       createKnowledgeReference([library("library-a")], "research")

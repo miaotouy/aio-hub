@@ -5,6 +5,11 @@ use tauri::{AppHandle, Manager};
 pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value) -> Value {
     let result: Result<Value, String> = match method {
         "context.knowledge.listLibraries" if params.is_null() => {
+            let state = app.state::<crate::knowledge::KnowledgeState>();
+            if let Err(message) = state.ensure_initialized(&crate::get_app_data_dir(app.config())) {
+                return json!({"type":"host-response","id":id,"ok":false,"error":{"code":"HOST_CONTEXT_FAILED","message":message}});
+            }
+
             crate::knowledge::commands::knowledge_list_libraries(
                 app.state::<crate::knowledge::KnowledgeState>(),
             )
@@ -13,6 +18,7 @@ pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value)
                 serde_json::to_value(libraries).map_err(|error| error.to_string())
             })
         }
+        "context.knowledge.run" => super::knowledge::run(app, params).await,
         "context.recall.run" => super::recall::run(app, params).await,
         "context.assets.root" => get_asset_base_path(app).map(Value::String),
         "context.assets.get" => match params.get("id").and_then(Value::as_str) {

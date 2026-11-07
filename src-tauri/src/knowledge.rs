@@ -20,11 +20,16 @@ impl KnowledgeState {
         }
     }
 
-    pub fn set_repository(&self, repository: Arc<KnowledgeRepository>) -> Result<(), String> {
-        *self
+    pub fn ensure_initialized(&self, app_data_dir: &std::path::Path) -> Result<(), String> {
+        let mut owner = self
             .repository
             .write()
-            .map_err(|_| "获取 Knowledge repository 写锁失败".to_string())? = Some(repository);
+            .map_err(|_| "获取 Knowledge repository 写锁失败".to_string())?;
+        if owner.is_none() {
+            let repository = Arc::new(KnowledgeRepository::new(app_data_dir));
+            repository.initialize()?;
+            *owner = Some(repository);
+        }
         Ok(())
     }
 
@@ -39,13 +44,9 @@ impl KnowledgeState {
     #[cfg(test)]
     pub(crate) fn initialized_for_test(app_data_dir: &std::path::Path) -> Self {
         let state = Self::new();
-        let repository = Arc::new(KnowledgeRepository::new(app_data_dir));
-        repository
-            .initialize()
-            .expect("Knowledge test repository should initialize");
         state
-            .set_repository(repository)
-            .expect("Knowledge test repository should attach to state");
+            .ensure_initialized(app_data_dir)
+            .expect("Knowledge test repository should initialize");
         state
     }
 }
@@ -57,3 +58,20 @@ impl Default for KnowledgeState {
 }
 
 pub use commands::*;
+
+#[cfg(test)]
+mod state_tests {
+    use super::KnowledgeState;
+    #[test]
+    fn repeated_initialization_keeps_saved_libraries_usable() {
+        let root = tempfile::tempdir().unwrap();
+        let state = KnowledgeState::new();
+        state.ensure_initialized(root.path()).unwrap();
+        let first = state.repository().unwrap();
+        let library = first.create_library("Saved", None, None).unwrap();
+        state.ensure_initialized(root.path()).unwrap();
+        let second = state.repository().unwrap();
+        assert_eq!(first.list_libraries().unwrap()[0].id, library.id);
+        assert_eq!(second.list_libraries().unwrap()[0].id, library.id);
+    }
+}

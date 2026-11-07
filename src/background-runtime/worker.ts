@@ -1,3 +1,8 @@
+import {
+  contextKnowledgeRequest,
+  type ContextKnowledgePort,
+  type ContextKnowledgeRequest,
+} from "./host/context-knowledge";
 import { ContextFilePolicyReader } from "./host/context-file-policy";
 import {
   contextRecallRequest,
@@ -37,6 +42,15 @@ const callRecall: ContextRecallPort = async <T>(
     signal
   )) as T;
 
+const callKnowledge: ContextKnowledgePort = async <T>(
+  request: ContextKnowledgeRequest,
+  signal?: AbortSignal
+) =>
+  (await host.call(
+    "context.knowledge.run",
+    contextKnowledgeRequest(request),
+    signal
+  )) as T;
 const runtimeInfo = {
   runtimeVersion: BACKGROUND_RUNTIME_VERSION,
   protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
@@ -146,6 +160,7 @@ function receive(message: unknown) {
       {
         runtimeRoot: runtimeRoot!,
         recall: callRecall,
+        knowledge: callKnowledge,
         listKnowledgeLibraries: (signal) =>
           host.call("context.knowledge.listLibraries", undefined, signal),
         getAssetRoot: (signal) =>
@@ -238,6 +253,7 @@ if (electronHost) {
         {
           runtimeRoot: environment.runtimeRoot,
           recall: callRecall,
+          knowledge: callKnowledge,
           listKnowledgeLibraries: (signal) =>
             host.call("context.knowledge.listLibraries", undefined, signal),
           getAssetById: (id, signal) =>

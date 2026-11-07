@@ -12,6 +12,7 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, Mutex};
 
 mod context;
+mod knowledge;
 mod recall;
 mod system_proxy;
 

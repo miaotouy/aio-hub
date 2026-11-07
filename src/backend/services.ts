@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  createKnowledgeTool,
+  type BackendKnowledgePorts,
+} from "./tools/knowledge";
 import { createBackendMacroScope } from "./chat/macros";
 import type { ToolAgentReference } from "../shared/runtime/tools";
 import { BackendToolDiscovery } from "./tools/discovery";
@@ -44,7 +48,8 @@ export class BackendServices {
     root: string,
     loadPolicy?: () => Promise<ContextFilePolicy>,
     publishUserProfilesChanged?: () => void,
-    private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"]
+    private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"],
+    knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">
   ) {
     this.sessions = new SessionRepository(root);
     this.userProfiles = new UserProfileRepository(
@@ -64,7 +69,15 @@ export class BackendServices {
     this.ready = (async () => {
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
-        createProcessTool(root)
+        createProcessTool(root),
+        ...(knowledge && listKnowledgeLibraries
+          ? [
+              createKnowledgeTool({
+                ...knowledge,
+                listLibraries: listKnowledgeLibraries,
+              }),
+            ]
+          : [])
       );
       await tools.initialize();
     })();

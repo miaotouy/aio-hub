@@ -2,10 +2,8 @@
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 
-use super::repository::KnowledgeRepository;
 use super::types::*;
 use super::KnowledgeState;
-use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 #[tauri::command]
@@ -14,9 +12,7 @@ pub async fn knowledge_initialize(
     state: State<'_, KnowledgeState>,
 ) -> Result<(), String> {
     let app_data_dir = crate::get_app_data_dir(app.config());
-    let repository = Arc::new(KnowledgeRepository::new(app_data_dir));
-    repository.initialize()?;
-    state.set_repository(repository)
+    state.ensure_initialized(&app_data_dir)
 }
 
 #[tauri::command]

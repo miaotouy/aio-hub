@@ -22,6 +22,7 @@
 - [ ] 复用相关网络契约测试，在真实 Tauri / Electron Bun 后台核对代理 / TLS、文件上传、流式取消与诊断归因，同步实现范围和迁移记录。
   - Linux Tauri：Bun `0.29.0-bun-worker` 真实生产资源 Debug 窗口已通过系统解析直连、HTTP(S)/SOCKS 自定义代理、TLS 严格/放宽、上传、取消、诊断与虚拟回退；刷新保持在途任务和退出回收通过。独立 KDE/PAC 样例已通过 HTTP、HTTPS、SOCKS5 和 DIRECT 选择；其余宿主与平台继续复验。
   - Windows 双桌面：Tauri 生产资源 Debug / WebView2 与 Electron 默认 sandbox 生产资源窗口分别通过同批网络 fixture 的 15 项检查，以及虚拟渠道 SSE 回退、Embedding、模型列表、诊断脱敏、刷新保持与退出回收；证据见末尾 Windows 真实窗口复验记录。
+  - Linux Electron：新版网络的独立 Debian 测试包 `aiohub-electron-runtime-fixture 0.0.3` 已准备并通过包内容检查，待正常安装后进行默认 sandbox 窗口复验；安装入口见末尾记录。
 
 ## 当前基线
 
@@ -438,3 +439,12 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - Windows Tauri 重新准备当前 Bun/Worker，完成 Vite 生产构建及含生产资源的 Debug 原生构建；保留既有 `SearchStopReason::Busy` 未使用警告。以独立数据根运行 WebView2 窗口，复用同一上游与代理 fixture，15 项网络行为全部通过；虚拟主备 SSE、实际成员与尝试记录、Embedding、模型列表、脱敏诊断、真实刷新、Worker/在途任务保持和流中取消同样通过。正常应用退出后宿主与 Worker 均回收，启动器退出 0。证据位于 `.tmp/channel-network/windows-tauri-validation/`。
 - Windows Tauri 的生产资源验证使用临时启动器复用 `prepareDevControl` 和项目控制会话模块；该平台的资源 origin 为 `http://tauri.localhost`。正式独立运行 CLI 当前仅面向 Linux，临时驱动严格固定本次实例与 loopback 端点，沿用页面身份、启动身份和 PID 校验。启动器与驱动均位于 `.tmp/channel-network/`，正式 Dev Control 能力范围保持原样。两端真实页面启动诊断为空。
 - Linux 原生验证检出当前为 `803982632`，业务源码与本批一致。再次检查开发依赖 helper 仍为当前用户所有，默认 sandbox 预览条件尚未满足；VM 的 `sudo -n` 返回需要密码，未修改 helper、AppArmor 或系统 user namespace 策略。Linux Electron 当前网络复验继续等待正式安装环境；macOS 和带鉴权真实外部上游仍按原待办保留。
+
+## Linux Electron 新版网络复验安装包准备（2026-11-07，Linux x64）
+
+- 复用 Linux 原生检出的当前生产构建，制作独立 Debian 测试包 `aiohub-electron-runtime-fixture 0.0.3`。检出为 `803982632`，与 Windows 当前实现的差异仅为文档。包使用独立应用目录、可执行文件、桌面入口和协议名；原有 `aio-hub 0.6.2-alpha.2` 保持已安装状态。
+- 首次打包在 Debian 最后组装阶段失败，VM 原生磁盘空间接近耗尽。旧测试包与旧解包目录已归档到共享盘，解包目录归档前通过 `tar --compare` 核对；随后复用已生成的 `linux-unpacked`，将最终包输出到共享盘。
+- 经主人授权，使用 `uv cache prune` 清理约 1.6 GiB 失效缓存，并清理 10 月 29 日留下的旧依赖备份及两个 Node 下载归档。旧依赖备份含大量与保留缓存共用的硬链接，本批删除额外释放约 0.33 GiB；现有工作区依赖引用已核对。缓存清理记录为 Linux 检出的 `.tmp/channel-network-linux/cache-cleanup-receipt.json`。
+- 安装包检查发现暂存主程序继承了来源目录的 `0777` 权限，本批在临时打包目录中移除组及其他用户的写权限后重新封包。正常安装沿用 electron-builder 提供的 sandbox helper 权限选择与应用专属 AppArmor profile；系统 sandbox 策略保持原样。
+- 安装包及安装说明位于共享目录 `D:/CodexShared/aio-hub-Ubuntu/.tmp/channel-network-linux-20261107/electron-network-deb/`，VM 对应 `/mnt/hgfs/CodexShared/aio-hub-Ubuntu/.tmp/channel-network-linux-20261107/electron-network-deb/`。最终包为 `AIO-Hub-Electron-0.0.3-linux-amd64.deb`，大小 203,997,616 字节，打包退出 0。包内 Bun 1.4.4、Worker `0.29.0-bun-worker`、应用 ASAR 与原生模块布局已核对，关键文件与暂存内容一致；主程序、Bun 与 helper 为 `0755`，Worker 为 `0644`，应用文件均为 root 所有且无其他用户写权限。证据为共享目录中的 `package-inspection.json`；本批结束时 VM 原生盘可用约 3.4 GiB。
+- VM 的 `sudo -n` 仍返回需要密码，接续需要主人在 VM 终端正常安装该隔离测试包，再运行默认 sandbox 下的真实窗口网络复验。Linux Electron 的新版网络检查保持未完成，macOS 与带鉴权真实外部上游仍沿用原待办。

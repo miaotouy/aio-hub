@@ -16,7 +16,7 @@ bun run dev -- --agent --agent-instance agent-demo
 bun run dev:static -- --agent --agent-instance agent-demo
 ```
 
-省略 `--agent-instance` 时，沿用 `AIO_ID_SUFFIX`；后缀为空时使用 `agent`。多个实例使用不同名称，前端和代理端口沿用项目现有的后缀分配规则。端口冲突时调整 `AIO_PORT` 或选择其他实例名称。
+省略 `--agent-instance` 时，沿用 `AIO_ID_SUFFIX`；后缀为空时使用 `agent`。多个实例使用不同名称，前端和 HMR 端口沿用项目现有的后缀分配规则。端口冲突时调整 `AIO_PORT` 或选择其他实例名称。
 
 控制模式每次启动创建独立应用数据目录，Windows 同时隔离 WebView2 profile，位置为 `.dev-data/dev-control/data/<实例>/<启动身份>/`。此模式下 `AIO_DATA_DIR` 的既有配置由本次隔离目录替换。需要复现已有数据时，在确认来源后将需要的开发样例放入隔离实例；日常实例保持原有目录。
 

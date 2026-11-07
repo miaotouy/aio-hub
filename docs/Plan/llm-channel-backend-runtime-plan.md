@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成双桌面隔离 Debian 安装、升级与资源修复验证，Electron 默认 sandbox 图形启动及宿主退出回收通过；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成双桌面隔离 Debian 安装、升级与资源修复验证，Electron 默认 sandbox 图形启动及宿主退出回收通过；双桌面 Bun 直接网络与 Renderer 低层请求已接通，真实窗口网络复验待启动环境恢复后继续；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -10,6 +10,16 @@
 把渠道配置解析、凭据选择、请求执行、失败回退与执行记录从 Renderer 生命周期中迁出，由共用 Bun 后台持有。Renderer 继续负责绑定选择、流式呈现、审批和人工干预。Tauri 与 Electron 复用 `@aiohub/llm-core` 的渠道策略和业务服务，通过各自宿主适配器访问持久化、密钥和网络能力。
 
 本轮先完成渠道执行，再完成双桌面 Bun 运行时交接。聊天与 Agent 任务在渠道服务稳定后迁移，自包含产物和无头交付随后完善；桌面内置与无头模式共享后台入口、业务模块和服务契约。
+
+## 下一步优先：双桌面统一 Bun 网络传输
+
+作为阶段 2 的下一项优先工作，在聊天与 Agent 任务迁移前推进。Tauri 与 Electron 的渠道请求和 `common.ts` 低层请求已接入共享 Bun Node 网络实现。桌面请求统一由 Bun 执行上游连接，路径为“Renderer → 宿主 IPC → Bun 渠道服务 → 上游”。
+
+- [x] 复用 `src/background-runtime/host/network/node-transport.ts` 与 `node-fetch.ts`，将 Tauri Bun Worker 切换为与 Electron 共用的直接请求路径，移除该链路的 Rust 本地 HTTP 转发。
+- [x] 为 Tauri 提供系统代理 / PAC 解析的薄宿主接口，由 Bun 按请求配置执行直连、HTTP(S) 或 SOCKS 代理；保持系统代理发现与实际网络传输的职责分离。
+- [x] 沿用现有文件策略与上传边界，在共享传输层保留本地文件引用展开、multipart、流式与取消、超时、压缩解码、HTTP/1.1、请求级 TLS 策略和错误归因。
+- [x] 核对 `common.ts`、Inspector 及其他 Rust LLM proxy 调用者，逐项交接桌面路径，再清理失去消费者的代理启动、端口 / token capability 和适配代码；移动端现有路径按其实际依赖保留。
+- [ ] 复用相关网络契约测试，在真实 Tauri / Electron Bun 后台核对代理 / TLS、文件上传、流式取消与诊断归因，同步实现范围和迁移记录。
 
 ## 当前基线
 
@@ -77,7 +87,7 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 
 共享上下文实现已迁入 `src/background-runtime/context/`，附件文件策略、安全路径和宿主请求/响应客户端位于 `host/`。`BackgroundRuntimeServices` 按宿主能力装配上下文、模型与渠道任务，统一负责退出回收；Electron 原路径保留兼容导出，正式 Electron Bun 进程已使用共享所有者。上下文业务只依赖资产根和当前文件策略端口。
 
-Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。两端均已接入共享 Bun `0.28.0-bun-worker`。Electron 开发态准备本地 gzip 资产，分发包将 Bun/Worker 放入 `resources/background-runtime/`，图片扩展与 tokenizer 从 `app.asar.unpacked` 读取；Windows 真实目录分发包已完成启动、模型流式与退出验证。
+Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N-API 图片模块、PNG/JPEG/WebP 编码、4 张长图切片、真实 gzip tokenizer 资产与精确计费，同时覆盖缓存撤权、字节快照、取消和关闭回收。两端均已接入共享 Bun `0.29.0-bun-worker`。Electron 开发态准备本地 gzip 资产，分发包将 Bun/Worker 放入 `resources/background-runtime/`，图片扩展与 tokenizer 从 `app.asar.unpacked` 读取；Windows 真实目录分发包已完成启动、模型流式与退出验证。
 
 - [x] 复用 Electron 已有 `BackgroundContextServices`、`BackgroundModelServices` 及共享核心，将业务实现迁入可共享模块；保留现有上下文与模型能力。
 - [x] 抽离 `process.parentPort`、utility process 消息封装和宿主服务依赖，为 Tauri / Electron 分别提供生命周期与平台能力适配器。
@@ -102,9 +112,9 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 
 ## 迁移边界
 
-- Bun 渠道服务承担模型候选、凭据选择、物理请求执行、失败回退与执行归因；Rust / 原生 transport 按能力契约接入。
+- Bun 渠道服务承担模型候选、凭据选择、物理请求执行、失败回退与执行归因；双桌面上游网络传输优先统一到 Bun，共用现有 Node 网络实现。
 - LLM Core 保持宿主无关，包含候选解析、执行策略与可复用数据契约。
-- 宿主适配器提供最小化的密钥、网络和持久化能力；Worker 凭据通过受控通道传递，命令行和日志保持脱敏。
+- 宿主适配器提供最小化的密钥、系统代理解析和持久化能力；桌面上游连接统一由 Bun 持有。Worker 凭据通过受控通道传递，命令行和日志保持脱敏。
 - Renderer 继续处理用户绑定、流式视图、审批交互和人工控制。
 - 现有持久化格式保持兼容；SQLite 或其他事务存储改造另行评估和规划。
 - 本清单维护渠道执行与双桌面统一运行时的实施任务，聊天、无头和远端阶段仅记录依赖与架构入口。
@@ -372,3 +382,15 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 调试脚本通过 Node 22 驱动 Playwright/CDP，Tauri 使用 WebKit Inspector。首轮脚本遇到 Bun 1.3.14 的 CDP 握手超时，以及 Chromium 合并进程标题后的参数读取差异；修正临时驱动后完成上述验收。应用实际 Worker 始终使用包内 Bun 1.4.4。
 - 合并后的 `f5bb0f405` 在独立 Linux 原生 worktree 完成前端类型检查、Vite 生产构建、Electron 类型检查和 Rust `cargo check`，全部通过。Rust 保留既有未使用项与依赖未来兼容性警告。本批包内后台核心源码与合并后版本一致；安装验收沿用前批 Release 产物。
 - 证据在 VM 的 `.tmp/channel-backend-runtime/linux-{electron,tauri}-install-fixture/`，结果与窗口截图同步至宿主机 `.tmp/linux-validation-20261107/`。本批承接前批产物，合并后源码的检查结果另列于该目录；macOS 与带鉴权真实外部上游流式对照继续按原范围推进。
+
+## 双桌面共享 Bun 网络与旧代理清理（2026-11-07，Windows x64）
+
+- Tauri / Electron 的生产 Worker 共用 `node-transport.ts`、`node-fetch.ts`、文件展开和重定向实现，运行时升级为 `0.29.0-bun-worker`。Tauri 初始化帧只建立后台所有者，系统代理通过私有 `llm.proxy.resolve` 调用返回 URI；Electron 保留 Chromium PAC 解析。Rust 使用 `proxyres 1.5.7` 读取系统配置并解析 PAC，URL 校验和脱敏失败回复位于薄宿主接口。
+- Rust 持续读取 Worker 输出，独立处理代理能力请求、心跳和 Key 事件。宿主能力回复与窗口轮询解耦，关闭时通过 stdin EOF 排空后台并回收进程。
+- `common.ts` 的桌面请求通过 `network.prepare/write/start/poll/cancel` 进入 Bun。编码输入超过 512 KiB 时使用既有输入资产的 192 KiB 分块；响应每块最多 64 KiB，头部和字节等待均使用短轮询。取消可立即释放调用方等待，后台继续处理已接收的清理；页面停止消费一分钟后回收临时连接。
+- 临时请求上限为 32 个，单份编码输入上限 64 MiB，待上传输入最多 8 份、总量 128 MiB。渠道任务仍由既有后台任务所有者持有。请求数据与凭据仅在本次传输中使用。
+- 已删除桌面 Rust LLM 回环转发、启动命令、port/token capability、旧 Worker transport 和开发代理端口配置；Electron Main 的旧 LLM 网络分支同时清理。Inspector 内部捕获沿用前端钩子与后台诊断，外部 Inspector 的独立入站代理保留。移动端使用自己的传输与原生文件命令，本批代码范围保持在桌面。
+- 相关网络与模型集成 13 个文件、101 项用例通过，Renderer/bridge 契约 19 项通过。真实 Bun 子进程验证了系统代理回调、超过 8 MiB 的分块上传、压缩响应、上游 429 与本地文件失败区分、响应头等待取消、流式/回退及崩溃恢复；另覆盖 IPC 回复与清理均停滞时的调用方取消。Rust 私有能力的非法地址/凭据 URL 拒绝用例通过。
+- Tauri 私有初始化模式的实际 Bun 子进程另行通过代理 URI 回调、2,359,296 字节本地文件上传、流式取消及正常退出；系统代理解析回复由临时驱动提供，用于核对私有管道与 Bun 传输装配。该样例与真实窗口宿主验收分别记录。
+- `build:tsc`、`check:electron`、`build:vite` 与 Rust `cargo check` 通过。全仓库 `lint` 完成并报告已有警告；平台隔离检查通过。`check:tauri-commands` 报告原有的 6 处参数签名差异，涉及 native-plugin、symlink-mover 和 system-pulse，本批未改动这些调用。
+- 真实窗口验收保留待办：隔离 Tauri 开发构建已完成，启动在 HTTP 插件缓存初始化处返回 Windows 拒绝访问；隔离 Electron 构建与原生扩展编译完成，开发进程启动返回退出码 3。两端均未进入本批窗口网络验收。环境恢复后继续复验系统/PAC 与自定义代理、TLS、上传、流式取消及 Inspector 归因；Linux/macOS 的新传输链路也需在各自宿主复验。

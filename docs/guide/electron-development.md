@@ -238,13 +238,13 @@ Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程�
 
 ## 模型请求传输
 
-桌面普通 messages Chat 与独立 Embedding 由 Worker 任务持有，通过共享 Node HTTP/1.1 transport 发出。其余阶段性消费者仍由平台门面送入 Electron 主进程，通过同一网络实现发出。tagged LocalFileRef、兼容 data URL、原始文件上传及 multipart manifest 在宿主解析；文件上传保留流式读取。普通平台 HTTP 继续使用 Chromium 网络栈。
+桌面模型请求由 Worker 任务持有，通过共享 Node HTTP/1.1 transport 发出。`common.ts` 中的低层请求同样经 `network.*` 短 RPC 进入 Bun，超过 512 KiB 的编码输入分块上传。tagged LocalFileRef、兼容 data URL、原始文件上传及 multipart manifest 在 Bun 解析；文件上传保留流式读取。普通平台 HTTP 继续使用 Chromium 网络栈。
 
-模型请求支持系统代理解析、直连、自定义 HTTP(S)/SOCKS 代理。双桌面对 localhost、IPv4/IPv6 回环地址采用直接访问，其余 IP 和域名遵循当前请求的代理模式；证书校验设置作用于当前请求的代理 TLS 和目标 TLS；放宽请求结束后，严格请求继续执行独立校验。接受前的原生连接重置、拒绝、DNS 及超时错误按共享渠道预算转备，流式输出后沿用原成员。SSE 与普通响应共用按窗口归属的拉取式 IPC，支持响应头后的外部取消和窗口销毁清理。详细进度见[功能缺口补齐待办](../Plan/electron-feature-gap-execution.md)。
+模型请求支持系统代理解析、直连、自定义 HTTP(S)/SOCKS 代理。双桌面对 localhost、IPv4/IPv6 回环地址采用直接访问，其余 IP 和域名遵循当前请求的代理模式；证书校验设置作用于当前请求的代理 TLS 和目标 TLS；放宽请求结束后，严格请求继续执行独立校验。接受前的原生连接重置、拒绝、DNS 及超时错误按共享渠道预算转备，流式输出后沿用原成员。SSE 与普通响应共用拉取式 IPC，支持响应头后的外部取消；临时请求在页面停止消费一分钟后回收，模型任务继续由后台持有。详细进度见[功能缺口补齐待办](../Plan/electron-feature-gap-execution.md)。
 
 `src/llm-apis/execution/modelRequestExecutor.ts` 与 `channelRequestExecutor.ts` 承接原模型中间件和虚拟渠道调度，Renderer 入口注入现有配置、Key 管理、适配器与 Inspector 服务。`adapters/openai/chat-executor.ts` 复用原 DTO 映射和共享 Provider Core，通过端口选择 Transport 和请求头模板解析。
 
-`src/background-runtime/host/network/node-transport.ts` 由执行所有者独立持有，复用共用的 HTTP 重定向、代理与文件展开服务；`electron/llm-transport.ts` 保留兼容重导出，整条响应流保持取消和期限控制；`dispose()` 释放所属在途请求。共享响应 reader 在提前结束解码时关闭连接。Node 行为测试使用真实本地 HTTP/SSE 和附件字节。Bun 子进程也已通过同一模型服务的流式、回退、取消、超时及代理错误检查；Tauri Bun 通过私有宿主初始化取得 Rust 代理 capability，共用请求映射与期限控制。生产 Worker 已开放渠道任务提交/事件与独立诊断读取；`useLlmRequest` 普通 messages Chat 与 `callEmbeddingApi` 独立 Embedding 已接入。诊断在后台脱敏后回放到 Inspector 与请求快照，普通轮询使用水位保持业务回调先于快照完成。Agent 服务接线继续实施。
+`src/background-runtime/host/network/node-transport.ts` 由执行所有者独立持有，复用共用的 HTTP 重定向、代理与文件展开服务；`electron/llm-transport.ts` 保留兼容重导出，整条响应流保持取消和期限控制；`dispose()` 释放所属在途请求。共享响应 reader 在提前结束解码时关闭连接。Node 行为测试使用真实本地 HTTP/SSE 和附件字节。Bun 子进程也已通过同一模型服务的流式、回退、取消、超时及代理错误检查；Tauri Bun 使用同一直接传输，通过私有管道取得 Rust 的系统代理/PAC 解析结果。宿主持有系统发现，Bun 持有实际连接、请求级 TLS 与上传。生产 Worker 已开放渠道任务提交/事件与独立诊断读取；`useLlmRequest` 普通 messages Chat 与 `callEmbeddingApi` 独立 Embedding 已接入。诊断在后台脱敏后回放到 Inspector 与请求快照，普通轮询使用水位保持业务回调先于快照完成。Agent 服务接线继续实施。
 
 ## Worker 多协议模型服务
 

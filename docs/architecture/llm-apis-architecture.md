@@ -19,7 +19,7 @@
 │  canonical DTO / Provider Adapter / 执行器 / fixture │
 ├──────────────────────────────────────────────────────┤
 │                 平台 Transport 层                    │
-│  Desktop Node HTTP / Rust Proxy / Mobile Native HTTP │
+│  Desktop Bun Node HTTP / Mobile Native HTTP           │
 └──────────────────────────────────────────────────────┘
 ```
 
@@ -222,7 +222,7 @@ sendRequest(options)
 
 **关键特性**：
 
-- **网络与文件处理**：中间件识别本地文件和网络策略，由平台 Transport 完成传输；Electron 使用 Node HTTP 与原生文件展开，Tauri 沿用 Rust 代理。
+- **网络与文件处理**：中间件识别本地文件和网络策略，由平台 Transport 完成传输；两端桌面在 Bun 中使用共享 Node HTTP 与原生文件展开，宿主提供系统代理/PAC 解析。
 - **forceChatMode**: 支持通过 `_forceChatMode` 或 `preferChat` 能力标记，强制使用对话接口进行媒体生成（如 Gemini 原生生图模型）
 - **取消传播**: 用户取消请求时，若提供了 `requestId`，自动补发 `/v1/interrupt` 通知上游服务端停止生成
 
@@ -230,7 +230,7 @@ sendRequest(options)
 
 ### 2.5 桌面后台执行与传输边界
 
-- `adapters/openai/chat-executor.ts` 承接生产 OpenAI 兼容聊天的 DTO 映射、参数语义、流事件和响应映射。原 `chat.ts` 注入桌面 Transport 与请求头模板解析；后台共享 `ChannelModelServices` 通过传输端口装配：Electron Bun 使用 `src/background-runtime/host/network/node-transport.ts`，Tauri Bun 使用私有宿主注入的 Rust capability 适配器，保持同一 Provider Core 编码/解码。
+- `adapters/openai/chat-executor.ts` 承接生产 OpenAI 兼容聊天的 DTO 映射、参数语义、流事件和响应映射。原 `chat.ts` 注入桌面 Transport 与请求头模板解析；后台共享 `ChannelModelServices` 通过传输端口装配：Tauri / Electron Bun 均使用 `src/background-runtime/host/network/node-transport.ts`；系统代理解析由各自薄宿主接口提供，保持同一 Provider Core 编码/解码。
 - `transports/transport.ts` 负责共享 JSON、文件引用、multipart 编码、观察器和响应 reader；`desktop.ts` 注入现有桌面 fetch/序列化并保留旧导出。响应解码提前退出时关闭 reader，释放在途连接。
 - Node Transport 复用 Electron HTTP 的重定向、代理和文件展开服务，按执行所有者持有请求。整条响应流受取消、超时和 `dispose()` 控制；预取消请求在密钥选择前结束，取消后的流事件和最终结果丢弃。
 - 错误构造器与分类器位于 `errors.ts`，`common.ts` 保留重导出和平台 fetch。`TimeoutError`、`LlmApiError` 等跨宿主维持同一类型身份。
@@ -403,10 +403,10 @@ type LlmMessageContent =
 - 默认超时：145 秒 (`DEFAULT_TIMEOUT`)
 - 媒体生成超时：600 秒 (`DEFAULT_MEDIA_TIMEOUT`)
 - 超时控制：[`fetchWithTimeout()`](/src/llm-apis/common.ts:612) — 带双重中止信号管理
-- 代理传输：桌面默认经带 capability token 的 Rust 回环代理；普通请求走 `/proxy/raw` 原样流式转发，含 tagged/兼容期文件引用的 JSON 才走 `/proxy/json-expand`
-- 文件上传：浏览器 `FormData` 透明转发；顶层 `file-ref` 与含本地文件的 multipart manifest 由 Rust 流式读取，本地文件内容不进入 WebView
+- 桌面传输：模型任务与 `common.ts` 的低层请求均由 Bun 直接访问上游，复用共享 Node HTTP/1.1、代理、TLS、压缩解码和重定向实现；后者经 `network.*` 短 RPC 上传与拉取响应
+- 文件上传：浏览器 `FormData` 透明转发；顶层 `file-ref` 与含本地文件的 multipart manifest 由 Bun 流式读取，本地文件内容不进入 WebView
 - 移动文件上传：普通请求继续走 Tauri HTTP；含 tagged JSON、顶层或 multipart `LocalFileRef` 的请求改走移动 Rust command，并按 `requestId` 支持取消。本地文件字节不进入 WebView
-- 安全边界：代理只接受当次运行 token 与 Tauri/loopback Origin，过滤代理元 Header，并在日志 URL 中移除 query/fragment
+- 宿主边界：Bun 通过私有管道获取系统代理/PAC 解析结果；请求元 Header 在上游发送前过滤，临时网络输入受容量和有效期限制，后台连接异常使用固定脱敏错误
 - 错误类型：`TimeoutError`, `LlmApiError`, `isAbortError()`, `ApiKeyUnavailableError`
 
 ### 3.7 信道诊断与模型探测体系 — [`channel-probe-service.ts`](/src/views/Settings/llm-service/probe/channel-probe-service.ts)
@@ -600,7 +600,7 @@ useLlmRequest.sendRequest(options)
 - **统一媒体处理**: 新 Provider 的图片、音频、视频、音乐和模型列表协议优先实现于 `@aiohub/llm-core`，应用目录只保留 Profile、业务参数和响应兼容映射
 - **文件引用**: 大文件使用 tagged `LocalFileRef`，不要在 Facade 中预读成 Base64；Provider JSON、multipart part 与顶层请求体均已有明确契约
 - **Key 管理**: 多 Key 配置且开启自动熔断后，合理配置 `autoRecoveryTime`，429 熔断后自动恢复；单 Key 或无多渠道容灾时保持默认关闭
-- **代理策略**: 桌面外部请求默认走 Rust 代理，可通过 `networkStrategy: "native"` 直连；涉及 `LocalFileRef` 或兼容期 `local-file://` 时始终走 Rust 原生文件路径，不能把路径或引用对象直接发送给 Provider
+- **代理策略**: 桌面模型传输在 Bun 按系统、直连或自定义代理配置执行；`LocalFileRef` 与兼容期 `local-file://` 在 Bun 展开，Renderer 保留请求呈现与取消入口。Browser/Test 场景沿用浏览器请求
 
 ### OpenRouter 多媒体协议
 

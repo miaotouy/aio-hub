@@ -37,7 +37,7 @@
 | 共享 `ChannelModelServices` 已装入双桌面 Worker；上下文服务、附件/图片/tokenizer、安全策略和宿主客户端已迁入 `src/background-runtime/`，Electron Bun 子进程使用共享业务所有者。                    | 双桌面已接入同一 Bun 入口和 JSON Lines；Windows 已验证真实 N-API 图片、tokenizer 及 Electron 目录分发包。            |
 | 现有共享包包含 `@aiohub/llm-core`、`@aiohub/agent-preset-core` 等；当前尚无 `packages/chat-server`。                                                                                               | 优先扩展共享核心；本文的 `ChatBackend`、`BunRuntimeManager`、`ServerHostBridge` 与 `ChatTaskRunner` 均为拟新增抽象。 |
 
-当前路由 RPC 为版本 2，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri / Electron Bun 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：Tauri 私有管道注入 Rust 代理 capability，Electron 注入共享 Node HTTP 实现与 OS/PAC 解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；Renderer 请求门面与其余消费者继续按阶段 1.3 迁移。
+当前路由 RPC 为版本 2，逻辑绑定使用 `profileId/modelId/operation`，响应包含候选引用与 `configurationRevision`。Tauri 和 Electron 在宿主侧校验请求/响应协议，配置错误以稳定错误码传回。模型请求入口复制完整配置，后台接收对应的路由投影；解析、Key 选择、回退与物理执行沿用同一请求副本，新请求读取编辑后的配置。成功执行记录及渠道终止错误保留路由版本用于归因。路由版本覆盖路由元数据；配置业务写入口与凭据配对 revision 已迁入共享后台服务，Tauri / Electron Bun 通过存储适配器沿用原持久化格式，Key 增量操作与哈希状态投影也已接入同一 Worker，正常退出排空已接受的配置及 Key 事务。模型服务经宿主网络端口装配：双桌面 Bun 共用 Node HTTP 实现；Tauri 私有管道调用 Rust 的系统代理/PAC 解析，Electron 由 Main 调用 Chromium 系统代理解析。共享业务服务可在 Bun / Node 执行；后台任务提交、流式游标与取消查询已接入；Renderer 请求门面与其余消费者继续按阶段 1.3 迁移。
 
 #### 共享上下文所有者（阶段 2）
 
@@ -69,7 +69,7 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 
 事件包含递增 sequence，覆盖正文、推理、响应 chunk、预览图片和媒体进度。缓冲保留最近 256 条且最多 512 KiB；cursor 落后于缓冲时返回 `resetRequired` 与当前文本/推理及响应分段快照，客户端以返回 cursor 继续读取。完整响应保留最终工具调用等结构化字段。Rerank 沿用模型请求 DTO 的 `kind: "chat"`，以 `rerankQuery/rerankDocuments/rerankTopN` 识别和校验；结果位于 `LlmResponse.rerank`，包含文档索引、相关性分数与用量，执行归因的 operation 为 `rerank`。后台通过共享协议处理物理和虚拟主备，结果公开前的传输诊断字节保持非流式语义。设置页直接 Chat / Embedding / Rerank / Decision / Image / Audio 探测先经 `configuration.prepareProbe` 交接敏感草稿，普通任务以单次 `probeId` 引用；后台固定草稿和已保存网络偏好，沿用共享模型执行器。草稿可测试禁用/未保存渠道及显式端点，独立于正式配置和常规 Key 状态；逐 Key 检查的人工健康结果沿用原设置页门面写回。待使用引用保留一分钟，最多 32 份、每份最多 1 MiB，使用时取走，客户端结束后调用 `configuration.releaseProbe` 释放剩余引用。结构化决策的 `callDecisionApi` 与统一模型请求通过 `decisionInput` 进入后台，返回 `LlmResponse.decision` 及执行归因；TypeSafe / OpenRouter 共用既有协议核心，同协议主备按现有错误分类回退。显式协议/Key 的兼容调用使用同一草稿入口。仲裁状态机与审批授权仍由消费者持有。模型列表门面 `fetchModelsFromApi` 与设置页列表探测使用独立 `kind: "models"` 任务，输入为渠道 ID、单次草稿引用、请求标识及超时；允许空模型渠道草稿，后台固定网络策略并执行 Provider 列表协议，结果位于 `LlmResponse.modelList`。前端继续物化模型身份与能力。首个/显式 Key 用于物理渠道发现，常规 Key 状态保持原样。同步媒体探测使用同一隔离草稿并保留显式费用确认。客户端补齐每个响应 ID 的未消费后缀，保留 VCP 多响应边界；仅上报正文的协议继续使用文本回调。专用 STT 同样沿用模型任务 DTO，以 `transcriptionInput` 携带音频、语言及提示；执行归因 operation 为 `transcription`，端点由独立 `openai-audio-transcriptions` 路由解析。正文保留在 `content`，结构化结果位于 `LlmResponse.transcription`。客户端将字节音频规范化为 Base64，桌面转写引擎优先提交文件引用，由既有宿主网络能力流式读取，文件内容沿用上传边界。虚拟转写验证成员 ASR 能力，非流式响应诊断按结果前回退处理。普通提交 DTO 与流式快照各限 1 MiB，快照预算包括响应分段内的文本副本，终态 JSON 回执限 4 MiB；大图片及二进制媒体采用任务内引用，通过 `channels.readOutput` 分块读取。含媒体且超过回执预算的完整响应采用 JSON 引用，保留 Provider 重放数据与媒体字段；客户端恢复原 Base64 / ArrayBuffer 契约后释放任务。单任务资源最多 64 MiB，Worker 合计最多 256 MiB，单次读取最多 192 KiB；释放、过期、失败和退出均归还容量。取回中断保留原成功任务供重新读取。输入、文本快照或终态媒体总量超限返回可行动错误。默认最多同时执行 8 个任务、保留 32 份任务内容和 4096 个短期去重标识，释放结果可归还内容槽位。普通终态结果保留十分钟，到期后在后续访问中回收。
 
-任务 scope 仅提交请求头模板所需的窗口呈现身份（应用版本、浏览器 UA / Client Hints 和语言）。Worker 在准备请求时，从宿主指定数据根的 `app-settings/settings.json` 和 `vcp-connector/config.json` 投影代理策略及 VCP 地址，保存后用于新 scope，在途 scope 保持副本。偏好文件缺失时沿用系统代理和空 VCP 地址；读取或格式错误通过 `MODEL_PREFERENCES_INVALID` 提示重新保存。网络 capability 与持久化根由宿主提供。双桌面的 localhost 与 IPv4/IPv6 回环地址默认绕过代理，其余 IP 与域名遵循当前请求的代理模式。Node HTTP(S) 代理与目标连接共用当前请求的证书校验策略；严格请求保持独立校验。原生连接重置、拒绝、DNS 和超时错误在发布输出前按共享候选预算转备，取消与显式停止优先；已有输出后固定原成员。协议版本 2 拒绝旧版本及调用方注入的网络策略。显式逐 Key 探测传递已保存 Key 的哈希引用；后台仅接受物理模型任务绑定中唯一匹配的 Key，过期引用在请求发送前失败。普通任务 DTO 与诊断回调分离。
+任务 scope 仅提交请求头模板所需的窗口呈现身份（应用版本、浏览器 UA / Client Hints 和语言）。Worker 在准备请求时，从宿主指定数据根的 `app-settings/settings.json` 和 `vcp-connector/config.json` 投影代理策略及 VCP 地址，保存后用于新 scope，在途 scope 保持副本。偏好文件缺失时沿用系统代理和空 VCP 地址；读取或格式错误通过 `MODEL_PREFERENCES_INVALID` 提示重新保存。系统代理解析能力与持久化根由宿主提供。双桌面的 localhost 与 IPv4/IPv6 回环地址默认绕过代理，其余 IP 与域名遵循当前请求的代理模式。Node HTTP(S) 代理与目标连接共用当前请求的证书校验策略；严格请求保持独立校验。原生连接重置、拒绝、DNS 和超时错误在发布输出前按共享候选预算转备，取消与显式停止优先；已有输出后固定原成员。协议版本 2 拒绝旧版本及调用方注入的网络策略。显式逐 Key 探测传递已保存 Key 的哈希引用；后台仅接受物理模型任务绑定中唯一匹配的 Key，过期引用在请求发送前失败。普通任务 DTO 与诊断回调分离。
 
 `captureDiagnostics` 显式启用单任务最多 4 MiB 的诊断日志，`readDiagnostics` 返回按尝试划分的实际 route、编译后的 WireRequest、响应头、网络正文、usage 与完成/错误事件。后台遮罩非白名单头、敏感 URL 参数与已知凭据，并跨响应网络分块保留脱敏重叠区。诊断日志超限后停止采集；模型执行继续。客户端按普通 read 的诊断水位回放到 transport observer、请求快照和 Inspector，并在业务流回调送达后执行完成回调。诊断异常单独处理。
 
@@ -124,32 +124,32 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 下表描述目标职责；当前已接入范围见第 1.1 节，具体能力交接在迁移清单维护。
 
 | 能力                                | 目标归属                                                     | 迁移时需核对                                                                        |
-| :---------------------------------- | :----------------------------------------------------------- | :---------------------------------------------------------------------------------- |
+| :---------------------------------- | :----------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
 | 会话树、上下文管道、宏与 Agent 编排 | Bun 聊天与任务服务                                           | 复用 TS 领域逻辑，抽离 Vue、Pinia、DOM 和 UI 服务依赖                               |
 | 渠道配置、模型元数据与虚拟组合      | Bun 渠道服务拥有业务写入口和配置版本                         | 沿用配置 schema、元数据固化规则与现有持久化格式                                     |
 | 凭据与 Key 状态                     | Bun 渠道服务管理选择、轮询、健康和恢复；安全存储由适配器提供 | 区分业务 owner 与底层密钥存储，限制凭据访问范围                                     |
 | 候选、模型路由与执行预算            | Bun 渠道执行服务                                             | 复用共享核心，统一单次请求中的取消、预算和尝试记录                                  |
-| 上游 transport 与协议适配           | Bun 组合 Provider Core 与 transport 端口                     | 对照现有 Rust 网络能力核对 TLS、代理、流式取消与 Inspector；原生 transport 按需复用 |
+| 上游 transport 与协议适配           | Bun 组合 Provider Core 与共享 Node 网络 transport            | 双桌面统一由 Bun 建立上游连接；宿主提供系统代理 / PAC 解析，交接 TLS、上传、流式取消与诊断行为 |
 | 网关、设备鉴权与事件流              | Bun 服务入口                                                 | 先完成本机业务闭环，再接远端 TLS、设备授权与连接管理                                |
 | 持久化与任务记录                    | Bun 领域服务持有提交责任，存储适配器完成读写                 | 交接旧写入者，兼容现有数据格式，明确操作日志和恢复边界                              |
 | 原生检索、媒体、系统和插件能力      | Tauri / Electron 宿主适配器或独立原生组件                    | 保留能力契约，逐项确定桌面与无头模式的可用范围                                      |
 
-业务 owner 与物理执行组件分别记录。例如，Rust 可继续执行网络或文件操作，候选选择、重试与任务终态仍由 Bun 业务服务统一管理。
+业务 owner 与物理执行组件分别记录。LLM 上游网络传输统一归 Bun；Rust / Electron 宿主继续提供系统代理发现、文件策略与原生能力，候选选择、重试与任务终态由 Bun 业务服务统一管理。
 
 ### 2.3 Bun 运行时基线与待验证能力
 
 运行时采用 Bun 1.4.4。当前双桌面已使用相同 Bun Worker 入口，Windows 渠道执行、Electron 上下文资源及目录分发包已通过实际验证。以下能力随对应迁移阶段验证：
 
 | 关注点          | 实施条件                                                                                                                 |
-| :-------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| :-------------- | :-------------------------------------------------------------------------------------------------------------------------- |
 | TS 复用         | 复用算法和 DTO，拆除 Vue、DOM、Tauri 与 UI 错误提示的传递依赖。现有共享包优先沿用。                                      |
 | HTTP / SSE / WS | 目标网关由 Bun 承载，认证、背压、心跳与重连由应用协议定义；当前 Worker 的 JSON Lines 通信继续用于过渡。                  |
 | SQLite          | 可按持久化需求评估 `bun:sqlite`；本轮沿用现有数据格式，事务存储迁移另立方案。                                            |
-| 网络请求        | 对照现有 Rust transport 验证 Bun fetch 的 TLS、代理、HTTP/1.1、超时、流中取消、multipart、错误分类和抓包兼容性。         |
+| 网络请求        | 双桌面 Bun 复用共享 Node 网络实现，负责 TLS、系统 / 自定义代理连接、HTTP/1.1、上传、取消与诊断；宿主负责系统代理/PAC 发现。 |
 | 原生扩展        | 原生 addon、共享库与辅助进程按平台、架构及 Bun 兼容性逐项验证，交付时列明附属依赖。                                      |
 | 运行时分发      | 当前使用随包 Bun 与 JS bundle，后续完善 compile 自包含产物；版本随项目配置维护，交付记录覆盖平台产物、许可、签名和更新。 |
 
-聊天迁移与渠道迁移共同决定旧代理的收敛范围。迁移期间按消费者逐项切换，保留其仍在使用的路径；Rust 网络实现按 transport 契约整合或替换。
+Tauri 与 Electron 已统一由 Bun 的共享 Node 网络 transport 直接访问上游。Rust 通过私有 `llm.proxy.resolve` 能力调用系统代理/PAC 解析器，Worker 使用返回的代理 URI 建立连接；Electron 沿用 Chromium 解析。Rust 持续读取 Worker 管道，使宿主能力回复独立于页面轮询。桌面 `common.ts` 已改走 `network.*` 短 RPC：大输入分块上传，响应按需拉取，等待头部或流字节时保持取消可达；页面停止消费一分钟后释放临时请求。旧 Rust LLM 本地转发服务已清理，移动端保留原有传输。Inspector 内部捕获沿用 Renderer 钩子和后台诊断，外部代理独立提供入站监听服务；具体进度见[后台运行时迁移清单](../Plan/llm-channel-backend-runtime-plan.md#下一步优先双桌面统一-bun-网络传输)。
 
 ### 2.4 Integrated 与 Dedicated 的能力组合
 
@@ -231,7 +231,7 @@ flowchart TB
 | `src/composables/useLlmKeyManager.ts` 及凭据存取适配                                           | Key 选择、健康状态、冷却/恢复与持久化，凭据按授权交给实际请求执行者 | 常规界面接收掩码与状态，凭据维护使用独立授权接口；Rust / JS 间是否传递 Key 随执行边界确定。              |
 | `src/llm-apis/execution/channelRequestExecutor.ts`、`packages/llm-core/src/virtual-channel.ts` | 虚拟候选、回放目标、预算、取消、输出后成员固定与尝试记录            | 聊天、Recall、媒体等提交逻辑绑定与用途；各 operation 的支持范围按现有契约逐项迁移。                      |
 | `src/composables/useLlmRequest.ts`、`packages/llm-core`、`src/llm-apis/`                       | 模型路由、Provider 参数构建、请求/响应与流解析、错误分类            | 共享核心复用于 Bun 渠道服务；前端 facade 改为后台调用适配，原生 transport 按整轮请求边界接入。           |
-| `src/llm-apis/common.ts`、Rust LLM proxy 与 Inspector 接入                                     | 网络策略、上游连接、取消及诊断采集                                  | 业务消费者使用统一执行入口，Inspector 接收按权限脱敏的执行记录。旧路径按消费者迁移进度交接。             |
+| `src/llm-apis/common.ts`、Bun 网络服务与 Inspector 接入                                        | 网络策略、上游连接、取消及诊断采集                                  | 业务消费者使用统一执行入口，Inspector 接收按权限脱敏的执行记录。旧路径按消费者迁移进度交接。             |
 
 渠道域为每次逻辑请求关联绑定、配置版本、任务来源、取消标识和执行预算，输出规范化增量、结果、错误及实际执行信息。具体 DTO 优先沿用共享核心；客户端与 Bun 后台之间补充流式协议和取消确认，候选与预算在后台统一管理。
 
@@ -404,7 +404,7 @@ Bun 内部业务服务通过普通接口调用，平台特权能力通过宿主�
 5. **资产**：使用可鉴权的流读取、同源会话或短期单资产签名地址；长期设备 token 留在凭据通道。接口校验资产归属、路径、媒体类型、大小和 Range 请求，渲染环境处理返回内容的执行风险。
 6. **高危动作**：文件写删、Shell、浏览器自动化和高成本调用按执行端策略审批；无头部署提供自己的审批渠道或保持拒绝。UI 离线时审批保持等待或超时。
 
-路由建议在协议设计时统一选定版本化前缀；现有内部 LLM proxy 的回环与 capability 边界继续保留，远端客户端使用专用业务 Gateway。
+路由建议在协议设计时统一选定版本化前缀；桌面宿主与 Bun 的能力调用使用私有管道，远端客户端使用专用业务 Gateway。
 
 ---
 
@@ -422,6 +422,7 @@ Bun 内部业务服务通过普通接口调用，平台特权能力通过宿主�
 
 - 复用 Electron 的上下文与模型服务，抽离 utility process 的消息通道和宿主依赖，迁入可共享业务模块；为 Tauri / Electron 提供各自平台适配器。
 - 两端接入同一 Bun 业务运行时，交接既有能力后再切换启动入口并清理被替代的路径。当前运行时加 bundle 的交付方式继续服务于迁移。
+- 双桌面 Bun 已共用 Node 上游传输与文件展开，宿主提供系统代理/PAC 解析；桌面 `common.ts` 通过短 RPC 接入同一后台网络服务，旧 Rust LLM 本地代理已清理。
 - 在真实双桌面环境核对就绪、流式与取消、已有上下文和模型能力、异常退出及应用退出回收；补齐各平台启动和资源布局验证。
 
 ### Phase 3：聊天与 Agent 任务迁移

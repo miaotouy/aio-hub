@@ -887,6 +887,8 @@ defineExpose({
  * 在 Vite 8 / Lightning CSS 环境下，确保这些现代属性不被误删或优化掉
  */
 .messages-container > .message-slot {
+  /* 阅读区显式 visible 时保留 auto 原有的布局与绘制隔离。 */
+  contain: layout style paint;
   /* 浮层按实际高度扩展绘制边界，换行时保留全部操作和按钮阴影。 */
   overflow-clip-margin: var(--message-toolbar-clip-margin, 48px);
   content-visibility: auto !important;

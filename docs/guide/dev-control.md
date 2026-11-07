@@ -2,6 +2,8 @@
 
 AIO Hub 提供本机开发控制 CLI，用于操作真实桌面窗口、读取界面结构与保存 PNG。入口位于项目中，各类 agent 和开发者终端都可以调用。Tauri 支持 Windows / WebView2 和 Linux / WebKitGTK，Electron 通过 CDP 复用同一套命令协议。Electron 已在 Windows 验证，macOS/Linux 的监听检查与传输适配待对应系统验收。
 
+正式版日常使用的现场接管见[正式版 CLI 接管与现场记录](production-control.md)。
+
 ## 启动
 
 ```powershell

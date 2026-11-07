@@ -23,6 +23,7 @@ pub mod code_formatter;
 pub mod config_manager;
 pub mod content_deduplicator;
 pub mod dev_control;
+pub mod agent_control;
 pub mod dir_search;
 pub mod directory_janitor;
 pub mod directory_tree;
@@ -106,6 +107,10 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         #[cfg(target_os = "linux")]
         crate::commands::media_stream::release_media_stream,
         crate::commands::dev_control::dev_control_identity,
+        crate::commands::agent_control::agent_control_status,
+        crate::commands::agent_control::agent_control_configure,
+        crate::commands::agent_control::agent_control_ready,
+        crate::commands::agent_control::agent_control_reply,
         background_runtime_ready,
         background_runtime_heartbeat,
         background_runtime_get_status,

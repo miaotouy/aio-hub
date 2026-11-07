@@ -198,6 +198,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_os::init())
+        .plugin(commands::agent_control::plugin())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
 
@@ -287,6 +288,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
 
             // 动态扩展文件系统权限 (Scope)，确保便携模式下前端插件也能访问数据目录
             let app_data_dir = get_app_data_dir(app.config());
+            commands::agent_control::setup(app);
             #[cfg(desktop)]
             {
                 use tauri_plugin_fs::FsExt;

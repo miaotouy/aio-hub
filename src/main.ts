@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { hasNativeRuntimeMarker } from "@/platform/core/env";
 import * as Vue from "vue";
 import { createApp } from "vue";
 import * as ElementPlus from "element-plus";
@@ -374,6 +375,11 @@ const mountApp = async () => {
       void import("./dev/control/bridge")
         .then(({ startDevControlBridge }) => startDevControlBridge())
         .catch((error: unknown) => logger.warn("开发控制桥启动失败", error));
+    }
+    if (hasNativeRuntimeMarker()) {
+      void import("./services/agent-control/bridge")
+        .then(({ startAgentControlBridge }) => startAgentControlBridge())
+        .catch((error: unknown) => logger.warn("本机调试接管初始化失败", error));
     }
     reportFrontendReady("vue-mounted");
     startFrontendHeartbeat();

@@ -1,39 +1,23 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { createBackendRecallScope } from "./recall";
-import type { ContextRecallPort } from "../../background-runtime/host/context-recall";
-import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { BackendServices } from "../services";
-import type { BackgroundContextServices } from "../../background-runtime/context/services";
-import type { LlmConfiguration } from "../../llm-apis/configuration/configurationRuntime";
+import type { ChatPipelineRuntime } from "./pipeline-runtime";
 import type { ChatContextPreviewCommand } from "../../shared/runtime/chat-context";
 import type { ContextPreviewData } from "../../tools/llm-chat/types/context";
 import type { PipelineContext } from "../../tools/llm-chat/types/pipeline";
 import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
-import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
-import { createModuleLogger } from "../logging";
-import { ChatContextConfiguration } from "./context-configuration";
 import {
   ChatContextError,
   contextRequestId,
   validateContextPreview,
 } from "./context-command";
-import {
-  createContextAttachments,
-  contextUnavailable,
-} from "./context-attachments";
 import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
-import { createContextProcessors } from "../../tools/llm-chat/core/pipeline/createContextProcessors";
-import { executeContextPipeline } from "../../tools/llm-chat/core/pipeline/executeContextPipeline";
-import { createPresetAttachmentResolver } from "../../tools/llm-chat/core/pipeline/preset-attachments";
 import { createPreviewBuilder } from "../../tools/llm-chat/core/context-utils/preview-runtime";
 import { resolveEffectiveImageMaxDimension } from "../../tools/llm-chat/core/pipeline/image-dimensions";
-import { freezeDatetimeDisplay } from "../../tools/llm-chat/macro-engine/macros/datetime";
 import { resolveChannelToolHandling } from "../../tools/llm-chat/core/tool-calling/channel-tool-handling";
 import { TokenCalculatorEngine } from "../../tools/token-calculator/core/tokenCalculatorEngine";
 import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
-const logger = createModuleLogger("backend/chat/context");
 /** One execution owner for previews; transient input never becomes saved chat state. */
 export class ChatContextRuntime {
   private active = new Map<
@@ -41,17 +25,10 @@ export class ChatContextRuntime {
     { abort: AbortController; result: Promise<ContextPreviewData | null> }
   >();
   private stopping?: Promise<void>;
-  private configuration: ChatContextConfiguration;
   constructor(
-    root: string,
     private backend: BackendServices,
-    private resources: BackgroundContextServices,
-    private llm: Pick<LlmConfiguration, "load">,
-    private recallHost?: ContextRecallPort,
-    private models: () => ChannelModelServices | undefined = () => undefined
-  ) {
-    this.configuration = new ChatContextConfiguration(root);
-  }
+    private pipelines: ChatPipelineRuntime
+  ) {}
   preview(value: unknown): Promise<ContextPreviewData | null> {
     if (this.stopping)
       throw new ChatContextError(
@@ -142,27 +119,16 @@ export class ChatContextRuntime {
       target.metadata?.agentId ??
       session.index.displayAgentId;
     if (!agentId) return null;
-    const macros = await run(() =>
-      this.backend.createAgentMacroScope(
-        command.agent ?? { id: agentId },
-        signal
-      )
-    );
-    let scope:
-      Awaited<ReturnType<BackgroundContextServices["createScope"]>> | undefined;
-    const recall = createBackendRecallScope({
-      configuration: this.configuration,
-      invoke: this.recallHost,
-      models: this.models,
+    const scope = await this.pipelines.createScope({
+      agent: command.agent ?? { id: agentId },
+      profileId:
+        command.pendingInput?.temporaryModel?.profileId ||
+        target.metadata?.profileId,
+      statistics: command.purpose === "statistics",
       signal,
     });
     try {
-      const [{ settings, pipeline }, saved, vcp] = await Promise.all([
-        this.configuration.load(signal),
-        run(() => this.llm.load()),
-        this.configuration.read("vcp-connector/config.json", signal),
-      ]);
-      const profiles = stripLlmSecrets(saved.profiles);
+      const { settings, profiles, macros } = scope;
       const agent = macros.agent;
       const pending = command.pendingInput;
       const profileId =
@@ -213,10 +179,8 @@ export class ChatContextRuntime {
         userProfile: macros.userProfile,
         settings,
         capabilities: model.capabilities ?? {},
-        isVcpTextChannel: resolveChannelToolHandling(
-          profile,
-          typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined
-        ).isVcpTextChannel,
+        isVcpTextChannel: resolveChannelToolHandling(profile, scope.vcpWsUrl)
+          .isVcpTextChannel,
         timestamp: Number.isFinite(time) ? time : Date.now(),
         logs: [],
         sharedData: new Map([
@@ -230,16 +194,13 @@ export class ChatContextRuntime {
           ["isPreviewMode", true],
         ] as [string, unknown][]),
       };
-      const worldbooks = await this.configuration.worldbooks(
-        [
-          ...new Set([
-            ...(settings.worldbookIds ?? []),
-            ...(macros.userProfile?.worldbookIds ?? []),
-            ...(agent.worldbookIds ?? []),
-          ]),
-        ],
-        signal
-      );
+      const worldbooks = await scope.loadWorldbooks([
+        ...new Set([
+          ...(settings.worldbookIds ?? []),
+          ...(macros.userProfile?.worldbookIds ?? []),
+          ...(agent.worldbookIds ?? []),
+        ]),
+      ]);
       context.sharedData.set("loadedWorldbooks", worldbooks);
       if (pending) {
         const input = pending.text ?? "";
@@ -264,95 +225,8 @@ export class ChatContextRuntime {
           originalText: text !== input ? input : undefined,
         });
       }
-      scope = await this.resources.createScope({
-        models: profile.models,
-        signal,
-        slicing: settings.requestSettings.longImageSlicing,
-        statistics: command.purpose === "statistics",
-        logger,
-      });
-      const attachments = createContextAttachments(
-        scope,
-        settings,
-        profiles,
-        logger
-      );
-      const tokenPorts = {
-        logger,
-        getContextTokenCalculator: () => scope!.tokens,
-      };
-      const diagnostics = {
-        logger,
-        errorHandler: {
-          handle(error: unknown) {
-            logger.error("上下文处理失败", error);
-          },
-        },
-      };
-      const processors = createContextProcessors({
-        sessionLoader: { logger },
-        regexProcessor: { logger },
-        worldbookProcessor: { logger },
-        variableProcessor: { logger },
-        tokenLimiter: tokenPorts,
-        messageFormatter: tokenPorts,
-        injectionAssembler: {
-          ...macros,
-          logger,
-          freezeDatetimeDisplay,
-          resolvePresetAttachments: createPresetAttachmentResolver({ logger }),
-        },
-        recallProcessor: {
-          resolvePlaceholderRetrieval: recall.resolvePlaceholderRetrieval,
-        },
-        asyncTaskProcessor: {
-          logger,
-          getTasks: () => ({
-            getTask: () => contextUnavailable("旧异步工具任务状态"),
-          }),
-        },
-        transcriptionProcessor: {
-          ...diagnostics,
-          ...attachments,
-          getTranscriptionManager: () => attachments.transcription,
-        },
-        assetResolver: {
-          ...diagnostics,
-          ...scope,
-          getAttachmentBuffer: attachments.read,
-          convertPdfToImages: scope.convertPdfToImages,
-        },
-      });
-      let enabled = processors
-        .filter((p) => p.defaultEnabled !== false)
-        .map((p) => p.id);
-      const savedEnabled = pipeline?.enabledProcessorIds?.filter((id) =>
-        processors.some((p) => p.id === id)
-      );
-      if (savedEnabled?.length) enabled = savedEnabled;
-      if (pipeline?.orderedProcessorIds?.length) {
-        const ids = [
-          ...new Set([
-            ...pipeline.orderedProcessorIds,
-            ...processors.map((p) => p.id),
-          ]),
-        ];
-        processors.forEach((p) => {
-          p.priority = (ids.indexOf(p.id) + 1) * 100;
-        });
-      }
-      await executeContextPipeline(
-        context,
-        processors
-          .filter((p) => enabled.includes(p.id))
-          .sort((a, b) => a.priority - b.priority),
-        {
-          logger,
-          async reportProcessorError(error, processor) {
-            logger.error("上下文处理器执行失败", { id: processor.id, error });
-          },
-        }
-      );
+      await scope.execute(context);
+      const { tokenPorts, attachments } = scope;
       const preview = await createPreviewBuilder({
         ...tokenPorts,
         ...attachments,
@@ -404,14 +278,10 @@ export class ChatContextRuntime {
         ...(pending ? { hasPendingInputPreview: true } : {}),
       };
     } finally {
-      try {
-        await recall.dispose();
-      } finally {
-        scope?.dispose();
-        macros.dispose();
-      }
+      await scope.dispose();
     }
   }
+
   shutdown(): Promise<void> {
     return (this.stopping ??= (async () => {
       for (const entry of this.active.values())

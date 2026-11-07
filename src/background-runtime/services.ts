@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { ChatResponseRuntime } from "../backend/chat/response-runtime";
+import { ChatPipelineRuntime } from "../backend/chat/pipeline-runtime";
 import { ChatContextRuntime } from "../backend/chat/context-runtime";
 import { ChatContextError } from "../backend/chat/context-command";
 import { ContextDependencyError } from "../tools/llm-chat/core/pipeline/errors";
@@ -43,6 +44,7 @@ export class BackgroundRuntimeServices {
   readonly backend?: BackendServices;
   readonly contexts?: BackgroundContextServices;
   readonly chatContexts?: ChatContextRuntime;
+  readonly chatPipelines?: ChatPipelineRuntime;
   readonly chatResponses?: ChatResponseRuntime;
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
@@ -79,8 +81,8 @@ export class BackgroundRuntimeServices {
       this.configuration = new LlmConfiguration(
         new NodeConfigurationStorage(root)
       );
-      if (this.contexts)
-        this.chatContexts = new ChatContextRuntime(
+      if (this.contexts) {
+        this.chatPipelines = new ChatPipelineRuntime(
           root,
           this.backend,
           this.contexts,
@@ -88,6 +90,11 @@ export class BackgroundRuntimeServices {
           context?.recall,
           () => this.models
         );
+        this.chatContexts = new ChatContextRuntime(
+          this.backend,
+          this.chatPipelines
+        );
+      }
       if (network) {
         if (network.resolveProxy)
           this.http = new BackgroundHttpRequests(network.resolveProxy);
@@ -470,6 +477,7 @@ export class BackgroundRuntimeServices {
       this.probeDrafts.clear();
       this.http?.shutdown();
       await this.chatContexts?.shutdown();
+      await this.chatPipelines?.shutdown();
       await this.chatResponses?.shutdown();
       await Promise.all([
         this.tasks?.shutdown(),

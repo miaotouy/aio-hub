@@ -1,0 +1,850 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { SessionDatabase } from "./database";
+import type {
+  SessionDocument,
+  SessionWriteReceipt,
+} from "../../shared/runtime/sessions";
+import type {
+  ChatGenerationCommand,
+  ChatGenerationSnapshot,
+  ChatGenerationReceipt,
+  ChatGenerationBinding,
+  ChatGenerationStatus,
+  ChatGenerationEvent,
+  ChatGenerationCursor,
+  ChatGenerationRead,
+} from "../../shared/runtime/chat-generation";
+import { assertArguments, assertJson } from "../tools/types";
+import { fail, identity, normalizeDocument } from "./document";
+import { resetTreeHistory } from "../../shared/chat/history";
+export interface GenerationJournalPorts {
+  ready(): Promise<void>;
+  database(): SessionDatabase;
+  atomic<T>(action: () => T): T;
+  accepted<T>(
+    command: { operationId: string },
+    kind: string,
+    action: () => T
+  ): T;
+  track<T>(action: () => Promise<T>): Promise<T>;
+  expected(
+    id: string,
+    revision: number
+  ): { document: SessionDocument; revision: number };
+  put(document: SessionDocument, revision: number): SessionWriteReceipt;
+}
+export interface ChatGenerationSeed {
+  session: SessionDocument;
+  assistantNodeId: string;
+  binding: ChatGenerationBinding;
+}
+export const GENERATION_SCHEMA = `
+CREATE TABLE IF NOT EXISTS chat_generations(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,status TEXT NOT NULL,body_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS chat_generations_session ON chat_generations(session_id);
+CREATE TABLE IF NOT EXISTS chat_generation_streams(run_id TEXT NOT NULL,node_id TEXT NOT NULL,content TEXT NOT NULL,reasoning TEXT NOT NULL,content_offset INTEGER NOT NULL,reasoning_offset INTEGER NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(run_id,node_id));
+CREATE TABLE IF NOT EXISTS chat_generation_events(run_id TEXT NOT NULL,sequence INTEGER NOT NULL,body_json TEXT NOT NULL,PRIMARY KEY(run_id,sequence));
+`;
+const terminal = (status: ChatGenerationStatus) =>
+  ["completed", "cancelled", "error", "interrupted"].includes(status);
+const integer = (value: unknown, min = 1): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= min;
+const clone = <T>(value: T): T => structuredClone(value);
+/** The session transaction also accepts the run, receipts, checkpoints and ordered event journal. */
+export class ChatGenerationJournal {
+  readonly ownerId = crypto.randomUUID();
+  constructor(private ports: GenerationJournalPorts) {}
+  private projection(id: string) {
+    return this.db
+      .prepare(
+        "SELECT node_id,content,reasoning FROM chat_generation_streams WHERE run_id=? ORDER BY rowid"
+      )
+      .all(id)
+      .map((row) => ({
+        nodeId: String(row.node_id),
+        content: String(row.content),
+        reasoningContent: String(row.reasoning),
+      }));
+  }
+  private setStream(
+    record: ChatGenerationSnapshot,
+    nodeId: string,
+    content: string,
+    reasoning: string
+  ) {
+    const bytes =
+      new TextEncoder().encode(content).byteLength +
+      new TextEncoder().encode(reasoning).byteLength;
+    const previous = this.db
+      .prepare(
+        "SELECT bytes FROM chat_generation_streams WHERE run_id=? AND node_id=?"
+      )
+      .get(record.id, nodeId);
+    record.streamBytes += bytes - Number(previous?.bytes ?? 0);
+    if (record.streamBytes > 64 * 1024 * 1024)
+      fail(
+        "CHAT_GENERATION_OUTPUT_LIMIT",
+        "本次生成内容过大，请减少输出长度后重试"
+      );
+    this.db
+      .prepare(
+        "INSERT INTO chat_generation_streams(run_id,node_id,content,reasoning,content_offset,reasoning_offset,bytes) VALUES(?,?,?,?,?,?,?) ON CONFLICT(run_id,node_id) DO UPDATE SET content=excluded.content,reasoning=excluded.reasoning,content_offset=excluded.content_offset,reasoning_offset=excluded.reasoning_offset,bytes=excluded.bytes"
+      )
+      .run(
+        record.id,
+        nodeId,
+        content,
+        reasoning,
+        content.length,
+        reasoning.length,
+        bytes
+      );
+  }
+
+  private get db() {
+    return this.ports.database();
+  }
+  private command(value: ChatGenerationCommand) {
+    assertArguments(value);
+    if (
+      Object.keys(value).some(
+        (key) =>
+          ![
+            "operationId",
+            "sessionId",
+            "expectedSessionRevision",
+            "targetNodeId",
+            "mode",
+            "agent",
+          ].includes(key)
+      ) ||
+      !["reply", "continue", "reparse"].includes(value.mode) ||
+      !integer(value.expectedSessionRevision)
+    )
+      fail("INVALID_CHAT_GENERATION", "生成请求格式无效，请重新发送");
+    identity(value.sessionId);
+    identity(value.targetNodeId);
+    assertArguments(value.agent);
+    identity(value.agent.id);
+    if (
+      Object.keys(value.agent).some(
+        (key) => !["id", "expectedRevision"].includes(key)
+      ) ||
+      (value.agent.expectedRevision !== undefined &&
+        !integer(value.agent.expectedRevision))
+    )
+      fail("INVALID_CHAT_GENERATION", "智能体引用无效，请重新选择");
+    return clone(value);
+  }
+  private stored(id: string): ChatGenerationSnapshot {
+    identity(id);
+    const row = this.db
+      .prepare("SELECT body_json FROM chat_generations WHERE id=?")
+      .get(id);
+    if (!row)
+      fail("CHAT_GENERATION_NOT_FOUND", "生成任务已失效，请重新打开会话");
+    return JSON.parse(String(row.body_json));
+  }
+  private write(
+    record: ChatGenerationSnapshot,
+    event: Omit<ChatGenerationEvent, "sequence" | "at">
+  ) {
+    record.sequence++;
+    record.updatedAt = Date.now();
+    const entry: ChatGenerationEvent = {
+      ...event,
+      sequence: record.sequence,
+      at: record.updatedAt,
+    };
+    this.db
+      .prepare(
+        "INSERT INTO chat_generations(id,session_id,status,body_json) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,body_json=excluded.body_json"
+      )
+      .run(record.id, record.sessionId, record.status, JSON.stringify(record));
+    this.db
+      .prepare(
+        "INSERT INTO chat_generation_events(run_id,sequence,body_json) VALUES(?,?,?)"
+      )
+      .run(record.id, entry.sequence, JSON.stringify(entry));
+    this.db
+      .prepare(
+        "DELETE FROM chat_generation_events WHERE run_id=? AND sequence<=?"
+      )
+      .run(record.id, record.sequence - 256);
+  }
+  /** Replayed acceptance is resolved before the mutable session, Agent or seed is inspected. */
+  accept(
+    value: ChatGenerationCommand,
+    seed: ChatGenerationSeed | undefined,
+    ownerId: string
+  ): Promise<ChatGenerationReceipt> {
+    const command = this.command(value);
+    identity(ownerId);
+    const frozen = seed ? clone(seed) : undefined;
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.accepted(command, "chatGeneration", () => {
+        if (!frozen)
+          fail(
+            "CHAT_GENERATION_NOT_PREPARED",
+            "生成配置尚未准备完成，请重新发送"
+          );
+        assertArguments(frozen.binding);
+        const binding = frozen.binding;
+        if (
+          binding.agentId !== command.agent.id ||
+          !integer(binding.agentRevision) ||
+          (command.agent.expectedRevision !== undefined &&
+            command.agent.expectedRevision !== binding.agentRevision)
+        )
+          fail(
+            "CHAT_GENERATION_AGENT_CONFLICT",
+            "智能体已更新，请重新发起生成"
+          );
+        identity(binding.agentId);
+        if (
+          typeof binding.profileId !== "string" ||
+          !binding.profileId ||
+          binding.profileId.length > 256 ||
+          typeof binding.modelId !== "string" ||
+          !binding.modelId ||
+          binding.modelId.length > 512
+        )
+          fail("INVALID_CHAT_GENERATION", "生成模型绑定无效");
+        identity(frozen.assistantNodeId);
+        const current = this.ports.expected(
+          command.sessionId,
+          command.expectedSessionRevision
+        );
+        if (!current.document.nodes[command.targetNodeId])
+          fail("SESSION_NODE_NOT_FOUND", "生成目标已删除，请重新选择消息");
+        const document = normalizeDocument(frozen.session);
+        const assistant = document.nodes[frozen.assistantNodeId];
+        if (
+          document.id !== command.sessionId ||
+          !assistant ||
+          assistant.role !== "assistant" ||
+          (command.mode === "reply"
+            ? assistant.parentId !== command.targetNodeId ||
+              !!current.document.nodes[assistant.id]
+            : assistant.id !== command.targetNodeId)
+        )
+          fail(
+            "INVALID_CHAT_GENERATION",
+            "生成消息与当前会话不一致，请重新发送"
+          );
+        const active = this.db
+          .prepare(
+            "SELECT body_json FROM chat_generations WHERE session_id=? AND status IN ('queued','running','waitingApproval')"
+          )
+          .all(command.sessionId);
+        for (const row of active) {
+          const run = JSON.parse(
+            String(row.body_json)
+          ) as ChatGenerationSnapshot;
+          if (run.nodeIds.includes(assistant.id))
+            fail(
+              "CHAT_GENERATION_BUSY",
+              "当前消息仍在生成，请等待完成或停止后重试"
+            );
+        }
+        document.history = current.document.history;
+        document.historyIndex = current.document.historyIndex;
+        const receipt = this.ports.put(document, current.revision + 1);
+        const now = Date.now();
+        const accepted: ChatGenerationReceipt = {
+          id: crypto.randomUUID(),
+          operationId: command.operationId,
+          sessionId: command.sessionId,
+          assistantNodeId: assistant.id,
+          acceptedSessionRevision: receipt.revision,
+          acceptedAt: now,
+        };
+        const record: ChatGenerationSnapshot = {
+          ...accepted,
+          revision: 1,
+          status: "queued",
+          binding,
+          sessionRevision: receipt.revision,
+          ownerId,
+          sequence: 0,
+          updatedAt: now,
+          nodeIds: [assistant.id],
+          streamBytes: 0,
+        };
+        this.setStream(
+          record,
+          assistant.id,
+          assistant.content,
+          assistant.metadata?.reasoningContent ?? ""
+        );
+        this.write(record, { type: "status" });
+        return accepted;
+      });
+    });
+  }
+  get(id: string): Promise<ChatGenerationSnapshot> {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.stored(id);
+    });
+  }
+  list(sessionId?: string): Promise<ChatGenerationSnapshot[]> {
+    if (sessionId !== undefined) identity(sessionId);
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      const rows = sessionId
+        ? this.db
+            .prepare(
+              "SELECT body_json FROM chat_generations WHERE session_id=? ORDER BY rowid"
+            )
+            .all(sessionId)
+        : this.db
+            .prepare("SELECT body_json FROM chat_generations ORDER BY rowid")
+            .all();
+      return rows.map((row) => JSON.parse(String(row.body_json)));
+    });
+  }
+  private expected(id: string, revision: number, ownerId: string) {
+    const record = this.stored(id);
+    if (terminal(record.status))
+      fail("CHAT_GENERATION_TERMINAL", "生成任务已结束，请读取最新结果");
+    if (
+      !integer(revision) ||
+      record.revision !== revision ||
+      record.ownerId !== ownerId
+    )
+      fail("CHAT_GENERATION_CONFLICT", "生成任务已更新，请重新读取状态");
+    return record;
+  }
+  checkpoint(input: {
+    id: string;
+    expectedRevision: number;
+    expectedSessionRevision: number;
+    ownerId: string;
+    session?: SessionDocument;
+    nodeIds?: string[];
+    status?: ChatGenerationStatus;
+    error?: string;
+    /** Final response transforms (e.g. imported asset links) may replace streamed text explicitly. */
+    replaceOutput?: boolean;
+  }): Promise<ChatGenerationSnapshot> {
+    assertArguments(input);
+    const command = clone(input);
+    if (
+      command.status !== undefined &&
+      ![
+        "running",
+        "waitingApproval",
+        "completed",
+        "cancelled",
+        "error",
+        "interrupted",
+      ].includes(command.status)
+    )
+      fail("INVALID_CHAT_GENERATION", "生成状态无效");
+    if (
+      command.replaceOutput !== undefined &&
+      (typeof command.replaceOutput !== "boolean" ||
+        !command.session ||
+        !command.status ||
+        !terminal(command.status))
+    )
+      fail("INVALID_CHAT_GENERATION", "输出替换需要最终会话检查点");
+    if (command.nodeIds && !command.session)
+      fail("INVALID_CHAT_GENERATION", "新增生成节点需要会话检查点");
+    if (
+      command.error !== undefined &&
+      (typeof command.error !== "string" || command.error.length > 4096)
+    )
+      fail("INVALID_CHAT_GENERATION", "生成错误摘要过长");
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const record = this.expected(
+          command.id,
+          command.expectedRevision,
+          command.ownerId
+        );
+        if (command.expectedSessionRevision !== record.sessionRevision)
+          fail(
+            "SESSION_REVISION_CONFLICT",
+            "会话版本已变化，请先协调生成与编辑结果"
+          );
+        const current = this.ports.expected(
+          record.sessionId,
+          command.expectedSessionRevision
+        );
+        if (command.status && terminal(command.status) && !command.session)
+          fail("INVALID_CHAT_GENERATION", "结束生成需要保存最终会话检查点");
+        if (command.status === "completed" && record.status === "queued")
+          fail("INVALID_CHAT_GENERATION", "请先启动生成任务");
+        if (command.session) {
+          let document = normalizeDocument(command.session);
+          if (document.id !== record.sessionId)
+            fail("INVALID_CHAT_GENERATION", "生成检查点所属会话无效");
+          const ids = command.nodeIds ?? record.nodeIds;
+          if (
+            !Array.isArray(ids) ||
+            !ids.length ||
+            ids.length > 4096 ||
+            record.nodeIds.some((id) => !ids.includes(id)) ||
+            !ids.includes(record.assistantNodeId) ||
+            new Set(ids).size !== ids.length ||
+            ids.some(
+              (id) =>
+                !document.nodes[id] ||
+                !["assistant", "tool"].includes(document.nodes[id].role)
+            )
+          )
+            fail("INVALID_CHAT_GENERATION", "生成节点检查点不完整");
+          const streams = new Map(
+            this.projection(record.id).map((entry) => [entry.nodeId, entry])
+          );
+          for (const id of ids) {
+            const node = document.nodes[id];
+            const stream = streams.get(id);
+            const reasoning = node.metadata?.reasoningContent ?? "";
+            if (stream && !command.replaceOutput) {
+              if (stream.content.startsWith(node.content))
+                node.content = stream.content;
+              else if (!node.content.startsWith(stream.content))
+                fail(
+                  "CHAT_GENERATION_OUTPUT_CONFLICT",
+                  "生成正文与已接受增量冲突，请重新读取结果"
+                );
+              if (stream.reasoningContent.startsWith(reasoning)) {
+                (node.metadata ??= {}).reasoningContent =
+                  stream.reasoningContent;
+              } else if (!reasoning.startsWith(stream.reasoningContent))
+                fail(
+                  "CHAT_GENERATION_OUTPUT_CONFLICT",
+                  "推理内容与已接受增量冲突，请重新读取结果"
+                );
+            }
+            this.setStream(
+              record,
+              id,
+              node.content,
+              node.metadata?.reasoningContent ?? ""
+            );
+          }
+          record.nodeIds = [...ids];
+          document.history = current.document.history;
+          document.historyIndex = current.document.historyIndex;
+          if (command.status && terminal(command.status))
+            resetTreeHistory(document);
+          document = normalizeDocument(document);
+          record.sessionRevision = this.ports.put(
+            document,
+            current.revision + 1
+          ).revision;
+        } else record.sessionRevision = current.revision;
+        if (command.status) record.status = command.status;
+        if (command.error !== undefined) record.error = command.error;
+        record.revision++;
+        this.write(record, { type: command.session ? "checkpoint" : "status" });
+        return clone(record);
+      });
+    });
+  }
+  append(input: {
+    id: string;
+    expectedRevision: number;
+    ownerId: string;
+    nodeId: string;
+    delta: string;
+    offset: number;
+    isReasoning: boolean;
+  }): Promise<ChatGenerationSnapshot> {
+    assertArguments(input);
+    const command = clone(input);
+    if (
+      typeof command.delta !== "string" ||
+      !command.delta ||
+      new TextEncoder().encode(command.delta).byteLength > 32768 ||
+      !integer(command.offset, 0) ||
+      typeof command.isReasoning !== "boolean"
+    )
+      fail("INVALID_CHAT_GENERATION", "生成增量无效或过大");
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const record = this.expected(
+          command.id,
+          command.expectedRevision,
+          command.ownerId
+        );
+        if (!record.nodeIds.includes(command.nodeId))
+          fail("INVALID_CHAT_GENERATION", "生成节点尚未接受，请先保存检查点");
+        if (record.status !== "running")
+          fail("INVALID_CHAT_GENERATION", "当前生成状态无法接收流式输出");
+        const stream = this.db
+          .prepare(
+            "SELECT content_offset,reasoning_offset FROM chat_generation_streams WHERE run_id=? AND node_id=?"
+          )
+          .get(record.id, command.nodeId);
+        if (
+          !stream ||
+          stream[
+            command.isReasoning ? "reasoning_offset" : "content_offset"
+          ] !== command.offset
+        )
+          fail(
+            "CHAT_GENERATION_OFFSET_CONFLICT",
+            "生成增量位置已变化，请重新读取结果"
+          );
+        const bytes = new TextEncoder().encode(command.delta).byteLength;
+        record.streamBytes += bytes;
+        if (record.streamBytes > 64 * 1024 * 1024)
+          fail(
+            "CHAT_GENERATION_OUTPUT_LIMIT",
+            "本次生成内容过大，请减少输出长度后重试"
+          );
+        const sql = command.isReasoning
+          ? "UPDATE chat_generation_streams SET reasoning=reasoning||?,reasoning_offset=reasoning_offset+?,bytes=bytes+? WHERE run_id=? AND node_id=?"
+          : "UPDATE chat_generation_streams SET content=content||?,content_offset=content_offset+?,bytes=bytes+? WHERE run_id=? AND node_id=?";
+        this.db
+          .prepare(sql)
+          .run(
+            command.delta,
+            command.delta.length,
+            bytes,
+            record.id,
+            command.nodeId
+          );
+        record.revision++;
+        this.write(record, {
+          type: "delta",
+          nodeId: command.nodeId,
+          delta: command.delta,
+          offset: command.offset,
+          isReasoning: command.isReasoning,
+        });
+        return clone(record);
+      });
+    });
+  }
+  read(id: string, cursor?: ChatGenerationCursor): Promise<ChatGenerationRead> {
+    if (cursor) {
+      assertArguments(cursor);
+      if (!integer(cursor.sequence, 0) || typeof cursor.ownerId !== "string")
+        fail("INVALID_CHAT_GENERATION", "生成观察位置无效");
+    }
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const snapshot = this.stored(id);
+        const first = Number(
+          this.db
+            .prepare(
+              "SELECT min(sequence) AS first FROM chat_generation_events WHERE run_id=?"
+            )
+            .get(id)?.first ?? snapshot.sequence + 1
+        );
+        const reconcile =
+          !cursor ||
+          cursor.ownerId !== snapshot.ownerId ||
+          cursor.sequence < first - 1 ||
+          cursor.sequence > snapshot.sequence;
+        const rows = reconcile
+          ? []
+          : this.db
+              .prepare(
+                "SELECT body_json FROM chat_generation_events WHERE run_id=? AND sequence>? ORDER BY sequence LIMIT 128"
+              )
+              .all(id, cursor!.sequence);
+        const events = rows.map(
+          (row) => JSON.parse(String(row.body_json)) as ChatGenerationEvent
+        );
+        const sequence = reconcile
+          ? snapshot.sequence
+          : (events[events.length - 1]?.sequence ?? cursor!.sequence);
+        return {
+          snapshot,
+          events,
+          cursor: { ownerId: snapshot.ownerId, sequence },
+          reconcile,
+          hasMore: sequence < snapshot.sequence,
+          ...(reconcile ? { projection: this.projection(id) } : {}),
+        };
+      });
+    });
+  }
+  private settle(
+    record: ChatGenerationSnapshot,
+    status: "cancelled" | "interrupted",
+    reason: string,
+    materialize: boolean
+  ) {
+    if (materialize) {
+      try {
+        const current = this.ports.expected(
+          record.sessionId,
+          record.sessionRevision
+        );
+        for (const stream of this.projection(record.id)) {
+          const node = current.document.nodes[stream.nodeId];
+          if (!node) continue;
+          node.content = stream.content;
+          (node.metadata ??= {}).reasoningContent = stream.reasoningContent;
+          if (
+            node.status === "waiting" ||
+            node.status === "generating" ||
+            node.status === "queued"
+          ) {
+            node.status = "error";
+            node.metadata.error = reason;
+          }
+        }
+        resetTreeHistory(current.document);
+        record.sessionRevision = this.ports.put(
+          normalizeDocument(current.document),
+          current.revision + 1
+        ).revision;
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !("code" in error) ||
+          !["SESSION_NOT_FOUND", "SESSION_REVISION_CONFLICT"].includes(
+            String(error.code)
+          )
+        )
+          throw error;
+        // Later accepted user edits stay authoritative. The run projection retains its output.
+      }
+    }
+    record.status = status;
+    record.error = reason;
+    record.revision++;
+    this.write(record, { type: "status" });
+  }
+  cancel(id: string): Promise<ChatGenerationSnapshot> {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const record = this.stored(id);
+        if (!terminal(record.status))
+          this.settle(record, "cancelled", "已取消", true);
+        return clone(record);
+      });
+    });
+  }
+  /** Called inside the session delete/restore transaction; existing receipts stay usable. */
+  interruptSessionNow(sessionId: string, reason: string, ownerId?: string) {
+    const rows = this.db
+      .prepare(
+        "SELECT body_json FROM chat_generations WHERE session_id=? AND status IN ('queued','running','waitingApproval')"
+      )
+      .all(sessionId);
+    for (const row of rows) {
+      const record = JSON.parse(
+        String(row.body_json)
+      ) as ChatGenerationSnapshot;
+      if (ownerId) record.ownerId = ownerId;
+      this.settle(record, "interrupted", reason, !!ownerId);
+    }
+  }
+  recover(ownerId = this.ownerId): Promise<number> {
+    identity(ownerId);
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const rows = this.db
+          .prepare(
+            "SELECT DISTINCT session_id FROM chat_generations WHERE status IN ('queued','running','waitingApproval')"
+          )
+          .all();
+        let count = 0;
+        for (const row of rows) {
+          const active = this.db
+            .prepare(
+              "SELECT count(*) AS count FROM chat_generations WHERE session_id=? AND status IN ('queued','running','waitingApproval')"
+            )
+            .get(row.session_id)!;
+          count += Number(active.count);
+          this.interruptSessionNow(
+            String(row.session_id),
+            "后台已重启，本次生成已中断",
+            ownerId
+          );
+        }
+        return count;
+      });
+    });
+  }
+  /** Restore advances epochs and versions; only imported session content can receive archived runs. */
+  importFromArchiveNow(
+    imported: Map<string, { sourceRevision: number; revision: number }>,
+    replaceAll = false
+  ) {
+    const affected = replaceAll
+      ? this.db
+          .prepare(
+            "SELECT DISTINCT session_id FROM chat_generations WHERE status IN ('queued','running','waitingApproval')"
+          )
+          .all()
+          .map((row) => String(row.session_id))
+      : [...imported.keys()];
+    for (const id of affected)
+      this.interruptSessionNow(id, "会话数据已恢复，本次生成已中断");
+    const exists = this.db
+      .prepare(
+        "SELECT name FROM restored.sqlite_master WHERE type='table' AND name='chat_generations'"
+      )
+      .get();
+    const skippedOperations = new Set<string>();
+    if (!exists) return skippedOperations;
+    const hasStreams = this.db
+      .prepare(
+        "SELECT name FROM restored.sqlite_master WHERE type='table' AND name='chat_generation_streams'"
+      )
+      .get();
+    for (const row of this.db
+      .prepare(
+        "SELECT id,session_id,status,body_json FROM restored.chat_generations"
+      )
+      .all()) {
+      const record = JSON.parse(
+        String(row.body_json)
+      ) as ChatGenerationSnapshot;
+      this.validateArchiveRecord(record, row);
+      const version = imported.get(record.sessionId);
+      if (!version) {
+        skippedOperations.add(record.operationId);
+        continue;
+      }
+      const local = this.db
+        .prepare("SELECT body_json FROM chat_generations WHERE id=?")
+        .get(record.id);
+      const previous = local
+        ? (JSON.parse(String(local.body_json)) as ChatGenerationSnapshot)
+        : undefined;
+      if (
+        previous &&
+        (previous.sessionId !== record.sessionId ||
+          previous.operationId !== record.operationId ||
+          previous.assistantNodeId !== record.assistantNodeId ||
+          previous.acceptedSessionRevision !== record.acceptedSessionRevision ||
+          previous.acceptedAt !== record.acceptedAt)
+      )
+        fail("INVALID_SESSION_ARCHIVE", "生成记录标识冲突");
+      record.revision = Math.max(record.revision, previous?.revision ?? 0);
+      record.sequence = Math.max(record.sequence, previous?.sequence ?? 0);
+      // Restored historical records get their own epoch, including same-process restores.
+      record.ownerId = crypto.randomUUID();
+      const expectedBytes = record.streamBytes;
+      record.streamBytes = 0;
+      this.db
+        .prepare("DELETE FROM chat_generation_streams WHERE run_id=?")
+        .run(record.id);
+      this.db
+        .prepare("DELETE FROM chat_generation_events WHERE run_id=?")
+        .run(record.id);
+      if (!hasStreams) fail("INVALID_SESSION_ARCHIVE", "生成输出备份缺失");
+      const streams = this.db
+        .prepare(
+          "SELECT node_id,content,reasoning FROM restored.chat_generation_streams WHERE run_id=?"
+        )
+        .all(record.id);
+      if (
+        streams.length !== record.nodeIds.length ||
+        new Set(streams.map((s) => s.node_id)).size !== streams.length
+      )
+        fail("INVALID_SESSION_ARCHIVE", "生成输出备份不完整");
+      for (const stream of streams) {
+        identity(stream.node_id);
+        if (
+          !record.nodeIds.includes(String(stream.node_id)) ||
+          typeof stream.content !== "string" ||
+          typeof stream.reasoning !== "string"
+        )
+          fail("INVALID_SESSION_ARCHIVE", "生成输出备份无效");
+        this.setStream(
+          record,
+          String(stream.node_id),
+          stream.content,
+          stream.reasoning
+        );
+      }
+      if (record.streamBytes !== expectedBytes)
+        fail("INVALID_SESSION_ARCHIVE", "生成输出备份大小不一致");
+      if (!terminal(record.status)) {
+        // Materialize only if the archive's session was still at this run's baseline.
+        if (record.sessionRevision === version.sourceRevision) {
+          record.sessionRevision = version.revision;
+          this.settle(
+            record,
+            "interrupted",
+            "会话数据已恢复，本次生成已中断",
+            true
+          );
+          // Multiple historical runs can share a session; carry the new version forward.
+          version.revision = record.sessionRevision;
+          version.sourceRevision = -1;
+          continue;
+        }
+        record.status = "interrupted";
+        record.error = "会话数据已恢复，本次生成已中断";
+      }
+      record.sessionRevision = version.revision;
+      record.revision++;
+      this.write(record, { type: "status" });
+    }
+    return skippedOperations;
+  }
+  private validateArchiveRecord(
+    record: ChatGenerationSnapshot,
+    row: Record<string, unknown>
+  ) {
+    assertArguments(record);
+    assertJson(record);
+    identity(record.id);
+    identity(record.sessionId);
+    identity(record.assistantNodeId);
+    identity(record.ownerId);
+    assertArguments(record.binding);
+    identity(record.binding.agentId);
+    if (
+      record.id !== row.id ||
+      record.sessionId !== row.session_id ||
+      record.status !== row.status ||
+      typeof record.operationId !== "string" ||
+      !record.operationId ||
+      record.operationId.length > 128 ||
+      !integer(record.revision) ||
+      !integer(record.sequence) ||
+      !integer(record.streamBytes, 0) ||
+      record.streamBytes > 64 * 1024 * 1024 ||
+      !integer(record.sessionRevision) ||
+      !integer(record.acceptedSessionRevision) ||
+      !integer(record.acceptedAt, 0) ||
+      !integer(record.updatedAt, 0) ||
+      !integer(record.binding.agentRevision) ||
+      typeof record.binding.profileId !== "string" ||
+      !record.binding.profileId ||
+      record.binding.profileId.length > 256 ||
+      typeof record.binding.modelId !== "string" ||
+      !record.binding.modelId ||
+      record.binding.modelId.length > 512 ||
+      !Array.isArray(record.nodeIds) ||
+      !record.nodeIds.length ||
+      record.nodeIds.length > 4096 ||
+      new Set(record.nodeIds).size !== record.nodeIds.length ||
+      !record.nodeIds.includes(record.assistantNodeId) ||
+      ![
+        "queued",
+        "running",
+        "waitingApproval",
+        "completed",
+        "cancelled",
+        "error",
+        "interrupted",
+      ].includes(record.status) ||
+      (record.error !== undefined &&
+        (typeof record.error !== "string" || record.error.length > 4096))
+    )
+      fail("INVALID_SESSION_ARCHIVE", "生成记录备份无效");
+    record.nodeIds.forEach(identity);
+  }
+}

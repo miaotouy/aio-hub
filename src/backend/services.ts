@@ -51,7 +51,7 @@ export class BackendServices {
     private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"],
     knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">
   ) {
-    this.sessions = new SessionRepository(root);
+    const sessions = (this.sessions = new SessionRepository(root));
     this.userProfiles = new UserProfileRepository(
       root,
       publishUserProfilesChanged
@@ -67,6 +67,7 @@ export class BackendServices {
     ));
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {
+      await sessions.generations.recover();
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
@@ -159,6 +160,7 @@ export class BackendServices {
       }
     }
     if ((SESSION_REPOSITORY_METHODS as readonly string[]).includes(method)) {
+      await this.ready;
       if (method === "sessions.exportRepository")
         return this.sessions.exportRepository();
       if (method === "sessions.list") return this.sessions.list();

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChatGenerationJournal, GENERATION_SCHEMA } from "./generation-journal";
 import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
 import { applyTreeMutation } from "../../shared/chat/treeMutations";
 import { SessionTreeError } from "../../shared/chat/tree";
@@ -73,7 +74,24 @@ export class SessionRepository {
     void promise.finally(() => this.inFlight.delete(promise)).catch(() => {});
     return promise;
   }
-  constructor(private readonly root: string) {}
+  readonly generations: ChatGenerationJournal;
+  constructor(private readonly root: string) {
+    this.generations = new ChatGenerationJournal({
+      ready: () => this.ready(),
+      database: () => this.database,
+      atomic: (action) => this.atomic(action),
+      accepted: (command, kind, action) => this.accepted(command, kind, action),
+      track: (action) => this.track(action),
+      expected: (id, revision) => {
+        const row = this.expected(id, revision)!;
+        return {
+          document: JSON.parse(String(row.document_json)),
+          revision: Number(row.revision),
+        };
+      },
+      put: (document, revision) => this.put(document, revision),
+    });
+  }
   private safe(relative: string) {
     return applicationPath(this.root, relative);
   }
@@ -131,11 +149,18 @@ export class SessionRepository {
     const version = Number(
       this.database.prepare("PRAGMA user_version").get()?.user_version ?? 0
     );
-    if (version > 1)
+    if (version > 2)
       fail(
         "UNSUPPORTED_SESSION_SCHEMA",
         "会话数据来自较新版本，请更新应用后打开"
       );
+    if (version === 1) {
+      const backup = await this.safe(
+        "llm-chat/schema-backups/v1-" + crypto.randomUUID() + ".sqlite"
+      );
+      await fs.mkdir(path.dirname(backup), { recursive: true });
+      this.database.prepare("VACUUM INTO ?").run(backup);
+    }
     this.atomic(() =>
       this.database.exec(`
       CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, index_json TEXT NOT NULL, document_json TEXT, content_hash TEXT NOT NULL);
@@ -144,7 +169,8 @@ export class SessionRepository {
       CREATE TABLE IF NOT EXISTS issues(source TEXT PRIMARY KEY, id TEXT NOT NULL, message TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS request_snapshots(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body_json TEXT);
       CREATE TABLE IF NOT EXISTS exports(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, content_hash TEXT NOT NULL);
-      PRAGMA user_version=1;
+      ${GENERATION_SCHEMA}
+      PRAGMA user_version=2;
     `)
     );
     if (!this.meta("migrationComplete")) {
@@ -664,6 +690,10 @@ export class SessionRepository {
     return this.accepted(input, "delete", () => {
       const previous = this.expected(input.id, input.expectedRevision)!;
       const revision = Number(previous.revision) + 1;
+      this.generations.interruptSessionNow(
+        input.id,
+        "会话已删除，本次生成已中断"
+      );
       this.database
         .prepare(
           "UPDATE sessions SET revision=?, document_json=NULL WHERE id=?"
@@ -914,9 +944,11 @@ export class SessionRepository {
       db.prepare("ATTACH DATABASE ? AS restored").run(filename);
       try {
         if (
-          Number(
-            db.prepare("PRAGMA restored.user_version").get()?.user_version
-          ) !== 1 ||
+          ![1, 2].includes(
+            Number(
+              db.prepare("PRAGMA restored.user_version").get()?.user_version
+            )
+          ) ||
           db
             .prepare(
               "SELECT value_json FROM restored.metadata WHERE id='migrationComplete'"
@@ -1000,13 +1032,19 @@ export class SessionRepository {
               "UPDATE sessions SET revision=revision+1,document_json=NULL; UPDATE request_snapshots SET revision=revision+1,body_json=NULL;"
             );
           }
-          const importedIds = new Set<string>();
+          const importedIds = new Map<
+            string,
+            { sourceRevision: number; revision: number }
+          >();
           for (const value of sessions) {
             const current = this.row(value.id);
             if (input.merge && current) continue;
-            importedIds.add(value.id);
             const revision =
               Math.max(Number(current?.revision ?? 0), value.revision) + 1;
+            importedIds.set(value.id, {
+              sourceRevision: value.revision,
+              revision,
+            });
             if (value.document) this.put(value.document, revision);
             else
               db.prepare(
@@ -1057,10 +1095,17 @@ export class SessionRepository {
             revision: currentFolders.revision + 1,
             folders: merged,
           });
+          const skippedGenerations = this.generations.importFromArchiveNow(
+            importedIds,
+            !input.merge
+          );
           for (const operation of operations) {
             const current = db
               .prepare("SELECT fingerprint FROM operations WHERE id=?")
               .get(operation.id);
+            // Merge preserves existing sessions. A skipped run must not leave a new orphan receipt.
+            if (!current && skippedGenerations.has(String(operation.id)))
+              continue;
             if (current && current.fingerprint !== operation.fingerprint)
               fail(
                 "SESSION_OPERATION_CONFLICT",

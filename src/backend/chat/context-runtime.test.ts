@@ -588,3 +588,154 @@ it("uses accepted Knowledge authorization and current native directory metadata,
   );
   expect(await owner.sessions.get("session")).toEqual(before);
 });
+
+it("uses the shared production pipeline for tool history and fully materialized request attachments", async () => {
+  const scope = await runtime.chatPipelines!.createScope({
+    agent: { id: "agent" },
+  });
+  try {
+    const context = await executionContext(scope);
+    context.detail.nodes.user.childrenIds = ["tool"];
+    context.detail.nodes.tool = {
+      id: "tool",
+      parentId: "user",
+      childrenIds: [],
+      role: "tool",
+      content: "Tool result",
+      status: "complete",
+      attachments: [
+        {
+          sourceModule: "llm-chat",
+          size: 25,
+          createdAt: "2026-11-07",
+          origins: [],
+          id: "inline",
+          name: "context.txt",
+          type: "document",
+          path: "",
+          mimeType: "text/plain",
+          inlineData: {
+            base64: Buffer.from("Actual request attachment").toString("base64"),
+            mimeType: "text/plain",
+          },
+        },
+      ],
+    };
+    context.detail.nodes.user.attachments =
+      context.detail.nodes.tool.attachments;
+    delete context.detail.nodes.tool.attachments;
+    context.detail.activeLeafId = "tool";
+    await scope.execute(context);
+    expect(
+      context.messages.some(
+        (message) =>
+          message.role === "tool" &&
+          JSON.stringify(message.content).includes("Tool result")
+      )
+    ).toBe(true);
+    expect(JSON.stringify(context.messages)).toContain(
+      "Actual request attachment"
+    );
+    expect(
+      context.messages.some((message) =>
+        JSON.stringify(message.content).includes(
+          "Saved Agent greets Saved persona"
+        )
+      )
+    ).toBe(true);
+    // Each invocation rebuilds request messages; mutable output is returned to the caller.
+    context.detail.nodes.tool.content = "Next tool result";
+    await scope.execute(context);
+    expect(
+      context.messages.some(
+        (message) =>
+          message.role === "tool" &&
+          JSON.stringify(message.content).includes("Next tool result")
+      )
+    ).toBe(true);
+    expect(
+      (await runtime.backend!.sessions.get("session"))!.detail.nodes.tool
+    ).toBeUndefined();
+  } finally {
+    await scope.dispose();
+  }
+});
+
+it("cancels a blocked execution scope on disposal and keeps independent production scopes usable", async () => {
+  let started!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  lookup = async () => {
+    started();
+    return new Promise(() => {});
+  };
+  const scope = await runtime.chatPipelines!.createScope({
+    agent: { id: "agent" },
+  });
+  const context = await executionContext(scope);
+  context.detail.nodes.user.attachments = [
+    {
+      sourceModule: "llm-chat",
+      size: 25,
+      createdAt: "2026-11-07",
+      origins: [],
+      id: "blocked",
+      name: "blocked.txt",
+      type: "document",
+      path: "blocked.txt",
+      mimeType: "text/plain",
+    },
+  ];
+  const executing = scope.execute(context);
+  const observed = expect(executing).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  await waiting;
+  await scope.dispose();
+  await observed;
+  const independent = await runtime.chatPipelines!.createScope({
+    agent: { id: "agent" },
+  });
+  try {
+    const next = await executionContext(independent);
+    await independent.execute(next);
+    expect(JSON.stringify(next.messages)).toContain("Saved history");
+  } finally {
+    await independent.dispose();
+  }
+});
+
+async function executionContext(
+  scope: Awaited<
+    ReturnType<
+      NonNullable<BackgroundRuntimeServices["chatPipelines"]>["createScope"]
+    >
+  >
+): Promise<import("../../tools/llm-chat/types/pipeline").PipelineContext> {
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  return {
+    messages: [],
+    index: saved.index,
+    detail: saved.detail,
+    agentConfig: {
+      ...scope.agent,
+      toolCallConfig: {
+        ...DEFAULT_TOOL_CALL_CONFIG,
+        ...scope.agent.toolCallConfig,
+        convertToolRoleToUser: false,
+      },
+    },
+    userProfile: scope.userProfile,
+    settings: scope.settings,
+    capabilities: {},
+    timestamp: Date.now(),
+    logs: [],
+    sharedData: new Map<string, unknown>([
+      ["model", scope.profile.models[0]],
+      ["profile", scope.profile],
+      ["loadedWorldbooks", []],
+      ["transcriptionConfig", scope.settings.transcription],
+    ]),
+  };
+}

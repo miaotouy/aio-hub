@@ -1,0 +1,284 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { ToolAgentReference } from "../../shared/runtime/tools";
+import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
+import type { LlmConfiguration } from "../../llm-apis/configuration/configurationRuntime";
+import type { BackgroundContextServices } from "../../background-runtime/context/services";
+import type { ContextRecallPort } from "../../background-runtime/host/context-recall";
+import type { BackendServices } from "../services";
+import type { PipelineContext } from "../../tools/llm-chat/types/pipeline";
+import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
+import { ChatContextConfiguration } from "./context-configuration";
+import {
+  createContextAttachments,
+  contextUnavailable,
+} from "./context-attachments";
+import { createBackendRecallScope } from "./recall";
+import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { createContextProcessors } from "../../tools/llm-chat/core/pipeline/createContextProcessors";
+import { executeContextPipeline } from "../../tools/llm-chat/core/pipeline/executeContextPipeline";
+import { createPresetAttachmentResolver } from "../../tools/llm-chat/core/pipeline/preset-attachments";
+import { freezeDatetimeDisplay } from "../../tools/llm-chat/macro-engine/macros/datetime";
+import { createModuleLogger } from "../logging";
+import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+const logger = createModuleLogger("backend/chat/pipeline");
+export interface ChatPipelineScopeOptions {
+  agent: ToolAgentReference;
+  profileId?: string;
+  statistics?: boolean;
+  signal?: AbortSignal;
+}
+/** Shared production assembly for previews and accepted chat turns. Flags stay on each caller's context. */
+export class ChatPipelineRuntime {
+  private configuration: ChatContextConfiguration;
+  private closing = false;
+  private stopping?: Promise<void>;
+  private lifetimes = new Set<AbortController>();
+  private preparing = new Set<Promise<unknown>>();
+  private scopes = new Set<() => Promise<void>>();
+  constructor(
+    root: string,
+    private backend: BackendServices,
+    private resources: BackgroundContextServices,
+    private llm: Pick<LlmConfiguration, "load">,
+    private recallHost?: ContextRecallPort,
+    private models: () => ChannelModelServices | undefined = () => undefined
+  ) {
+    this.configuration = new ChatContextConfiguration(root);
+  }
+  createScope(options: ChatPipelineScopeOptions) {
+    if (this.closing)
+      return Promise.reject(new Error("后台上下文服务正在退出，请稍后重试"));
+    options = { ...options, agent: { ...options.agent } };
+    const lifetime = new AbortController();
+    this.lifetimes.add(lifetime);
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, lifetime.signal])
+      : lifetime.signal;
+    const run = <T>(operation: () => T | Promise<T>) =>
+      waitForOwnerOperation(operation, signal);
+    const opening = (async () => {
+      let macros:
+        | Awaited<ReturnType<BackendServices["createAgentMacroScope"]>>
+        | undefined;
+      let scope:
+        | Awaited<ReturnType<BackgroundContextServices["createScope"]>>
+        | undefined;
+      const recall = createBackendRecallScope({
+        configuration: this.configuration,
+        invoke: this.recallHost,
+        models: this.models,
+        signal,
+      });
+      try {
+        macros = await run(() =>
+          this.backend.createAgentMacroScope(options.agent, signal)
+        );
+        const [{ settings, pipeline }, saved, vcp] = await Promise.all([
+          this.configuration.load(signal),
+          run(() => this.llm.load()),
+          this.configuration.read("vcp-connector/config.json", signal),
+        ]);
+        const profiles = stripLlmSecrets(saved.profiles);
+        const profileId = options.profileId || macros.agent.profileId;
+        const profile = profiles.find((profile) => profile.id === profileId);
+        if (!profile)
+          throw new ContextDependencyError(
+            "使用的模型渠道已变化，请在智能体或消息中重新选择模型"
+          );
+        scope = await this.resources.createScope({
+          models: profile.models,
+          signal,
+          slicing: settings.requestSettings.longImageSlicing,
+          statistics: options.statistics,
+          logger,
+        });
+        signal.throwIfAborted();
+        const attachments = createContextAttachments(
+          scope,
+          settings,
+          profiles,
+          logger
+        );
+        const tokenPorts = {
+          logger,
+          getContextTokenCalculator: () => scope!.tokens,
+        };
+        const diagnostics = {
+          logger,
+          errorHandler: {
+            handle(error: unknown) {
+              logger.error("上下文处理失败", error);
+            },
+          },
+        };
+        const processors = createContextProcessors({
+          sessionLoader: { logger },
+          regexProcessor: { logger },
+          worldbookProcessor: { logger },
+          variableProcessor: { logger },
+          tokenLimiter: tokenPorts,
+          messageFormatter: tokenPorts,
+          injectionAssembler: {
+            ...macros,
+            logger,
+            freezeDatetimeDisplay,
+            resolvePresetAttachments: createPresetAttachmentResolver({
+              logger,
+            }),
+          },
+          recallProcessor: {
+            resolvePlaceholderRetrieval: recall.resolvePlaceholderRetrieval,
+          },
+          asyncTaskProcessor: {
+            logger,
+            getTasks: () => ({
+              getTask: () => contextUnavailable("旧异步工具任务状态"),
+            }),
+          },
+          transcriptionProcessor: {
+            ...diagnostics,
+            ...attachments,
+            getTranscriptionManager: () => attachments.transcription,
+          },
+          assetResolver: {
+            ...diagnostics,
+            ...scope,
+            getAttachmentBuffer: attachments.read,
+            convertPdfToImages: scope.convertPdfToImages,
+          },
+        });
+        let enabled = processors
+          .filter((p) => p.defaultEnabled !== false)
+          .map((p) => p.id);
+        const savedEnabled = pipeline?.enabledProcessorIds?.filter((id) =>
+          processors.some((p) => p.id === id)
+        );
+        if (savedEnabled?.length) enabled = savedEnabled;
+        if (pipeline?.orderedProcessorIds?.length) {
+          const ids = [
+            ...new Set([
+              ...pipeline.orderedProcessorIds,
+              ...processors.map((p) => p.id),
+            ]),
+          ];
+          processors.forEach((p) => {
+            p.priority = (ids.indexOf(p.id) + 1) * 100;
+          });
+        }
+        let executing = false;
+        const operations = new Set<Promise<unknown>>();
+        const track = <T>(operation: Promise<T>): Promise<T> => {
+          operations.add(operation);
+          void operation.then(
+            () => operations.delete(operation),
+            () => operations.delete(operation)
+          );
+          return operation;
+        };
+        let draining: Promise<void> | undefined;
+        const dispose = (): Promise<void> => {
+          if (draining) return draining;
+          lifetime.abort(new DOMException("上下文作用域已释放", "AbortError"));
+          scope!.dispose();
+          macros!.dispose();
+          draining = Promise.allSettled([...operations, recall.dispose()]).then(
+            () => {
+              this.scopes.delete(dispose);
+              this.lifetimes.delete(lifetime);
+            }
+          );
+          return draining;
+        };
+        this.scopes.add(dispose);
+        return {
+          ...scope,
+          attachments,
+          tokenPorts,
+          settings,
+          profiles,
+          profile,
+          agent: macros.agent,
+          userProfile: macros.userProfile,
+          macros,
+          vcpWsUrl: typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined,
+          loadWorldbooks: (ids: string[]) =>
+            track(this.configuration.worldbooks([...ids], signal)),
+          execute: (context: PipelineContext): Promise<void> => {
+            signal.throwIfAborted();
+            context.signal?.throwIfAborted();
+            if (executing)
+              return Promise.reject(
+                new Error("当前上下文仍在组装，请等待完成后重试")
+              );
+            if (
+              context.agentConfig.id !== macros!.agent.id ||
+              context.agentConfig.profileId !== profile.id
+            )
+              return Promise.reject(
+                new ContextDependencyError(
+                  "上下文与当前执行绑定已变化，请重新发起请求"
+                )
+              );
+            executing = true;
+            const working = {
+              ...context,
+              signal: context.signal
+                ? AbortSignal.any([signal, context.signal])
+                : signal,
+            };
+            return track(
+              (async () => {
+                try {
+                  await executeContextPipeline(
+                    working,
+                    processors
+                      .filter((p) => enabled.includes(p.id))
+                      .sort((a, b) => a.priority - b.priority),
+                    {
+                      logger,
+                      async reportProcessorError(error, processor) {
+                        logger.error("上下文处理器执行失败", {
+                          id: processor.id,
+                          error,
+                        });
+                      },
+                    }
+                  );
+                } finally {
+                  context.messages = working.messages;
+                  context.logs = working.logs;
+                  executing = false;
+                }
+              })()
+            );
+          },
+          dispose,
+        };
+      } catch (error) {
+        lifetime.abort();
+        scope?.dispose();
+        macros?.dispose();
+        await recall.dispose();
+        this.lifetimes.delete(lifetime);
+        throw error;
+      }
+    })();
+    this.preparing.add(opening);
+    void opening.then(
+      () => this.preparing.delete(opening),
+      () => this.preparing.delete(opening)
+    );
+    return opening;
+  }
+  shutdown(): Promise<void> {
+    if (this.stopping) return this.stopping;
+    this.closing = true;
+    for (const lifetime of this.lifetimes)
+      lifetime.abort(new DOMException("后台上下文服务已退出", "AbortError"));
+    return (this.stopping = (async () => {
+      await Promise.allSettled(this.preparing);
+      await Promise.allSettled([...this.scopes].map((dispose) => dispose()));
+    })());
+  }
+}

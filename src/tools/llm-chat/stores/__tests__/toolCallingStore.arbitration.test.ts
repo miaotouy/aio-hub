@@ -22,10 +22,7 @@ vi.mock("../../composables/settings/useChatSettings", () => ({
   useChatSettings: () => ({ settings: chatSettings }),
 }));
 
-import {
-  setApprovalArbiter,
-  useToolCallingStore,
-} from "../toolCallingStore";
+import { setApprovalArbiter, useToolCallingStore } from "../toolCallingStore";
 import type {
   ArbiterDecision,
   ArbitrationContext,
@@ -93,26 +90,61 @@ describe("toolCallingStore 仲裁接入（§2.3 / §2.4）", () => {
     expect(store.arbitrationStates.get("req-deny")).toBe("auto-denied");
   });
 
-  it("escalate 才入列 pendingRequests，人工批准后正常结算", async () => {
-    setApprovalArbiter(mockArbiter(() => Promise.resolve(decision("escalate"))));
-    const store = useToolCallingStore();
-    const resultPromise = store.requestApproval(
-      "s1",
-      request("req-esc"),
-      undefined,
-      { agentId: "agent-1", agentName: "助手", source: "orchestrator" }
-    );
-    await flush();
-    expect(store.pendingRequests).toHaveLength(1);
-    expect(store.arbitrationStates.get("req-esc")).toBe("escalated");
-    // JEV 建议保留在审计映射，供浮窗展示
-    expect(store.auditRecords.get("req-esc")?.origin).toBe("jev");
+  it.each(["jev", "llm"] as const)(
+    "%s 升级人工后保留仲裁证据并按人工决定结算",
+    async (engine) => {
+      const evidence: NonNullable<ArbiterDecision["audit"]> = {
+        engine,
+        action: "escalate",
+        model: "reviewer",
+        durationMs: 12,
+        risk: engine === "jev" ? 0.42 : null,
+        intent: null,
+        verdict: "escalate",
+        confidence: 0.6,
+        reason: "需要确认操作范围",
+        degraded: false,
+        ...(engine === "llm"
+          ? {
+              llm: {
+                action: "escalate",
+                riskLevel: "medium",
+                matchesUserIntent: false,
+                explicitlyAuthorized: false,
+                reason: "需要确认操作范围",
+              },
+            }
+          : {}),
+      };
+      setApprovalArbiter(
+        mockArbiter(async () => ({
+          engine,
+          action: "escalate",
+          reason: evidence.reason!,
+          audit: evidence,
+        }))
+      );
+      const store = useToolCallingStore();
+      const resultPromise = store.requestApproval(
+        "s1",
+        request("req-esc"),
+        undefined,
+        { agentId: "agent-1", agentName: "助手", source: "orchestrator" }
+      );
+      await flush();
+      expect(store.pendingRequests).toHaveLength(1);
+      expect(store.arbitrationStates.get("req-esc")).toBe("escalated");
+      // JEV 建议保留在审计映射，供浮窗展示
+      expect(store.auditRecords.get("req-esc")?.origin).toBe(engine);
 
-    store.approveRequest(store.pendingRequests[0].id);
-    await expect(resultPromise).resolves.toBe("approved");
-    // 人工放行审计覆盖（红线 7 旁路映射）
-    expect(store.auditRecords.get("req-esc")?.origin).toBe("manual");
-  });
+      store.approveRequest(store.pendingRequests[0].id);
+      await expect(resultPromise).resolves.toBe("approved");
+      expect(store.getAuditRecord("req-esc")).toEqual({
+        origin: "manual",
+        arbiter: evidence,
+      });
+    }
+  );
 
   it("仲裁器抛异常时兜底转人工（fail-closed）", async () => {
     setApprovalArbiter({
@@ -131,9 +163,14 @@ describe("toolCallingStore 仲裁接入（§2.3 / §2.4）", () => {
     const arbiter = mockArbiter(() => Promise.resolve(decision("approve")));
     setApprovalArbiter(arbiter);
     const store = useToolCallingStore();
-    const resultPromise = store.requestApproval("s1", request("req-skip"), undefined, {
-      skipArbitration: true,
-    });
+    const resultPromise = store.requestApproval(
+      "s1",
+      request("req-skip"),
+      undefined,
+      {
+        skipArbitration: true,
+      }
+    );
     expect(store.pendingRequests).toHaveLength(1);
     expect(arbiter.arbitrate).not.toHaveBeenCalled();
     store.approveRequest(store.pendingRequests[0].id);
@@ -152,9 +189,14 @@ describe("toolCallingStore 仲裁接入（§2.3 / §2.4）", () => {
       )
     );
     const store = useToolCallingStore();
-    const resultPromise = store.requestApproval("s1", request("req-abort"), undefined, {
-      signal: controller.signal,
-    });
+    const resultPromise = store.requestApproval(
+      "s1",
+      request("req-abort"),
+      undefined,
+      {
+        signal: controller.signal,
+      }
+    );
     await expect(resultPromise).resolves.toBe("rejected");
     expect(store.pendingRequests).toHaveLength(0);
   });
@@ -180,9 +222,14 @@ describe("toolCallingStore 仲裁接入（§2.3 / §2.4）", () => {
   });
 
   it("cancelBySession 联动清理该会话的仲裁状态与审计映射", async () => {
-    setApprovalArbiter(mockArbiter(() => Promise.resolve(decision("escalate"))));
+    setApprovalArbiter(
+      mockArbiter(() => Promise.resolve(decision("escalate")))
+    );
     const store = useToolCallingStore();
-    const resultPromise = store.requestApproval("s-session", request("req-clean"));
+    const resultPromise = store.requestApproval(
+      "s-session",
+      request("req-clean")
+    );
     expect(store.arbitrationStates.has("req-clean")).toBe(true);
     await flush();
 
@@ -209,11 +256,18 @@ describe("toolCallingStore 仲裁接入（§2.3 / §2.4）", () => {
 
   it("审批超时审计标记为 timeout", async () => {
     vi.useFakeTimers();
-    setApprovalArbiter(mockArbiter(() => Promise.resolve(decision("escalate"))));
+    setApprovalArbiter(
+      mockArbiter(() => Promise.resolve(decision("escalate")))
+    );
     const store = useToolCallingStore();
-    const resultPromise = store.requestApproval("s1", request("req-timeout"), undefined, {
-      timeoutMs: 1000,
-    });
+    const resultPromise = store.requestApproval(
+      "s1",
+      request("req-timeout"),
+      undefined,
+      {
+        timeoutMs: 1000,
+      }
+    );
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
     await expect(resultPromise).resolves.toBe("rejected");
@@ -232,7 +286,10 @@ describe("toolCallingStore 仲裁接入（§2.3 / §2.4）", () => {
       )
     );
     const store = useToolCallingStore();
-    const resultPromise = store.requestApproval("s-cancel", request("req-late"));
+    const resultPromise = store.requestApproval(
+      "s-cancel",
+      request("req-late")
+    );
     expect(store.arbitrationStates.get("req-late")).toBe("arbitrating");
 
     // 会话取消：仲裁被中止、等待态被清理

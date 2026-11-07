@@ -1,6 +1,6 @@
 # Sub-Agent 与后台任务系统
 
-> 状态：后台调度、任务中心、Companion 投影、历史迁移、基线补全与备份恢复已接线。最后更新：2026-11-08。
+> 状态：后台调度、任务中心、Companion 投影、历史迁移、基线补全与备份恢复已接线，旧 Renderer 执行及持久化所有者已移除。最后更新：2026-11-08。
 > 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/backend-sub-agents-client.ts`。
 > 总体施工：[聊天、Agent 与工具运行时重构](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 > 专项设计：[伴生分栏](./docs/Plan/chat-companion-dock-slot.md)、[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
@@ -20,7 +20,7 @@ Tauri、Electron 共用 Bun 中的 `SubAgentRuntime`。后台工具目录登记 
 
 `BackgroundRuntimeServices` 装配完整聊天能力时注册子 Agent 服务。注册入口使用延迟取得的运行时，首轮上下文发现即可取得工具元数据。退出时先停止子任务观察和受理，再由共享生成所有者结算活动生成与资源。
 
-任务中心、派发卡片、标题栏和 Companion 通过 `backend-sub-agents-client.ts` 消费后台快照。原 `sub-agent.registry.ts`、前端 `BackgroundTaskRegistry`、结果队列与审批桥保留为执行链清理来源，后续工作见第 8 节。
+任务中心、派发卡片、标题栏和 Companion 通过 `backend-sub-agents-client.ts` 消费后台快照。任务受理、调度、审批和投递统一由后台持有；`services/background-tasks` 保留窗口与后台共用的数据契约。旧任务及续聊文件由后台迁移入口读取。
 
 ## 2. 数据与恢复
 
@@ -136,5 +136,4 @@ Companion 使用 `refreshObservedSession` 按会话 ID 读取后台并附着共�
 
 ## 8. 后续交接
 
-1. 清理旧 Renderer 调度、审批桥、队列与持久化所有者。
-2. 完善终态任务归档及保留策略。
+1. 完善终态任务归档及保留策略。

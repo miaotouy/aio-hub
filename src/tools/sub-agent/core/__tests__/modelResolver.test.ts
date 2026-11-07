@@ -12,20 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { LlmProfile } from "@/types/llm-profiles";
+import {
+  resolveSubAgentModelFromProfiles,
+  type SubAgentResolveContext,
+} from "../modelResolver";
 import type { ChatAgent } from "@/tools/agent-manager/types/agent";
 
-const mocks = vi.hoisted(() => ({
-  enabledProfiles: { value: [] as Array<Record<string, unknown>> },
-}));
-
-vi.mock("@/composables/useLlmProfiles", () => ({
-  useLlmProfiles: () => ({
-    enabledProfiles: mocks.enabledProfiles,
-  }),
-}));
-
-import { resolveSubAgentModel } from "../subAgentModelResolver";
+let profiles: LlmProfile[];
+const resolveSubAgentModel = (
+  agent: ChatAgent,
+  context?: SubAgentResolveContext
+) => resolveSubAgentModelFromProfiles(agent, profiles, context);
 
 function makeAgent(overrides: Partial<ChatAgent> = {}): ChatAgent {
   return {
@@ -40,7 +39,7 @@ function makeAgent(overrides: Partial<ChatAgent> = {}): ChatAgent {
 
 describe("resolveSubAgentModel 模型晚绑定决策链", () => {
   beforeEach(() => {
-    mocks.enabledProfiles.value = [
+    profiles = [
       {
         id: "profile-a",
         enabled: true,
@@ -51,7 +50,7 @@ describe("resolveSubAgentModel 模型晚绑定决策链", () => {
         enabled: true,
         models: [{ id: "model-b1" }],
       },
-    ];
+    ] as LlmProfile[];
   });
 
   it("inherit_caller（默认）跟随调用方父会话模型", () => {
@@ -107,11 +106,11 @@ describe("resolveSubAgentModel 模型晚绑定决策链", () => {
     expect(() => resolveSubAgentModel(makeAgent())).toThrow("调用方模型");
   });
   it("保留调用方虚拟渠道的逻辑模型绑定", () => {
-    mocks.enabledProfiles.value.push({
+    profiles.push({
       id: "virtual",
       type: "virtual",
       models: [{ id: "logical-model" }],
-    });
+    } as LlmProfile);
     expect(
       resolveSubAgentModel(
         makeAgent({ profileId: "profile-b", modelId: "model-b1" }),

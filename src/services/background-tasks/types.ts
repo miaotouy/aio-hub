@@ -88,7 +88,7 @@ export type BackgroundTaskOwner = MessageOrigin;
  * created → queued → running → (waiting_input / awaiting_approval / paused)
  *   → completed / failed / cancelled / interrupted
  *
- * Phase 1 没有排队器，任务创建后直接进入 running。
+ * 后台按子会话车道排队，由共享聊天生成运行时驱动状态。
  */
 export type BackgroundTaskState =
   | "created"
@@ -234,9 +234,8 @@ export type BackgroundTaskApprovalOrigin =
 /**
  * 后台任务内一次工具审批的精简审计记录（随任务快照持久化）。
  *
- * 任务审批发生在子会话的 llm-chat store 中，其仲裁等待态与审计映射是
- * 有容量上限的内存 Map；本记录在审批结算时写入任务快照，使任务中心与
- * 历史回溯不依赖该内存生命周期。
+ * 子生成的工具审批由后台执行。已结算审计写入任务快照，供任务中心和
+ * 会话备份恢复后读取。
  */
 export interface BackgroundTaskApprovalRecord {
   /** 工具请求 ID（与消息卡片 requestId 一致）。 */
@@ -268,68 +267,6 @@ export interface BackgroundTaskApprovalRecord {
 }
 
 /**
- * 审批上下文（桥接事件载荷）。
- *
- * 由 toolCallingStore 在审批入口构造，携带已解析到的后台任务归属；不含
- * 运行时对象，便于纯逻辑单测。
- */
-export interface BackgroundTaskApprovalInfo {
-  /** 归属后台任务 ID。 */
-  taskId: string;
-  /** 工具请求 ID。 */
-  requestId: string;
-  /** 子会话 ID（审批发生在该会话内）。 */
-  childSessionId: string;
-  toolId: string;
-  methodName: string;
-  toolName: string;
-  /** 方法展示名（缺失时回退 toolName）。 */
-  displayName: string;
-  /** 是否命中安全策略强制审批。 */
-  forceApproval: boolean;
-  /** 面向任务中心的单行摘要。 */
-  summary: string;
-}
-
-/** 审批结算载荷（桥接回写任务快照）。 */
-export interface BackgroundTaskApprovalSettlement {
-  decision: "approved" | "rejected";
-  origin: BackgroundTaskApprovalOrigin;
-  jevAction?: "approve" | "deny" | "escalate" | null;
-  /** 模型仲裁证据；旧记录继续读取 jevAction。 */
-  arbiterEngine?: "jev" | "llm";
-  arbiterAction?: "approve" | "deny" | "escalate";
-  riskLevel?: "low" | "medium" | "high";
-  risk?: number | null;
-  confidence?: number | null;
-  reason?: string | null;
-}
-
-/**
- * 后台任务审批桥接契约。
- *
- * toolCallingStore 在审批入口按会话解析活动后台任务，并在仲裁中 / 升级人工 /
- * 结算三个节点回调本接口。实现方（backgroundTaskApprovalBridge）负责把状态
- * 投影到任务快照、追加活动与投递可靠通知。store 侧只依赖该接口，不感知任务
- * 数据模型与持久化细节。
- */
-export interface BackgroundTaskApprovalBridge {
-  /** 按子会话解析当前活动的后台任务（无则 null）。 */
-  resolveActiveTask(
-    sessionId: string
-  ): { taskId: string; parentSessionId: string | null } | null;
-  /** 仲裁开始（JEV 渠道调用期间）。 */
-  onApprovalArbitrating(info: BackgroundTaskApprovalInfo): void;
-  /** 升级人工 / 无仲裁直接进入人工等待。 */
-  onApprovalPending(info: BackgroundTaskApprovalInfo): void;
-  /** 审批结算（自动放行 / 自动拦截 / 人工 / 超时 / 取消）。 */
-  onApprovalSettled(
-    info: BackgroundTaskApprovalInfo,
-    settlement: BackgroundTaskApprovalSettlement
-  ): void;
-}
-
-/**
  * 后台任务快照。
  *
  * “事件流 + 当前快照”组合中的当前快照部分：调用方先读 snapshot 与 seq，
@@ -338,7 +275,7 @@ export interface BackgroundTaskApprovalBridge {
  * 通过同一份持久化快照恢复观察。
  */
 export interface BackgroundTaskSnapshot {
-  /** 任务控制与观察 ID（前缀 bgtask-，生命周期内不变） */
+  /** 任务控制与观察 ID，生命周期内不变。 */
   taskId: string;
   /** 任务事件序号；snapshot 与增量订阅通过它衔接，任何变更递增 */
   seq: number;
@@ -395,16 +332,8 @@ export interface BackgroundTaskSnapshot {
 }
 
 /**
- * 工具执行结果中携带的自包含任务关系快照（T3.4）。
- *
- * 派遣卡片过去只从 `resultMetadata.backgroundTask` 读到 `taskId` 与
- * `childSessionId`，再从 registry 读取实时快照；当历史消息、任务已被
- * 持久化上限淘汰、或 registry 尚未加载时，卡片会整体消失。本快照在
- * ask 返回时把状态与双方身份一并写入工具节点，使卡片在缺少实时快照时
- * 仍能降级展示任务关系。
- *
- * 它是“返回时刻”的快照，不是实时事实来源：registry 快照可用时，UI
- * 必须以实时值为准覆盖这里的状态与摘要。
+ * 工具结果携带的任务关系快照。实时后台记录可用时，以实时状态为准；
+ * 历史消息仍可凭此快照展示派发双方、任务状态及子会话入口。
  */
 export interface BackgroundTaskLinkSnapshot {
   /** 任务控制与观察 ID */
@@ -427,243 +356,4 @@ export interface BackgroundTaskLinkSnapshot {
   lastOperationSummary?: string;
   /** 快照写入时间（ISO 8601 字符串） */
   updatedAt: string;
-}
-
-/**
- * 任务变更事件类型。
- *
- * - `updated`：任务元数据更新（创建、当前操作变化等）；
- * - `activity`：追加了新的活动记录；
- * - `state_changed`：任务状态发生流转。
- */
-export type BackgroundTaskChangeType = "updated" | "activity" | "state_changed";
-
-/**
- * 任务变更事件（subscribe 监听器接收）。
- */
-export interface BackgroundTaskChangeEvent {
-  /** 发生变更的任务 ID */
-  taskId: string;
-  /** 变更后的任务事件序号 */
-  seq: number;
-  /** 变更类型 */
-  type: BackgroundTaskChangeType;
-}
-
-/**
- * 任务变更监听器。
- */
-export type BackgroundTaskChangeListener = (
-  event: BackgroundTaskChangeEvent
-) => void;
-
-/**
- * createTask 输入参数。
- */
-export interface CreateBackgroundTaskInput {
-  /** 调度方（发起调用）的会话 ID */
-  parentSessionId: string | null;
-  /** 被调用 Agent 的完整聊天会话 ID */
-  childSessionId: string;
-  /** assistant 工具的续聊句柄 */
-  conversationId: string;
-  /** 调度方 Agent 的来源描述 */
-  callerAgent: MessageOrigin;
-  /** 被调用 Agent 的来源描述 */
-  targetAgent: MessageOrigin;
-  /** 父任务 ID（多层委托场景，Phase 1 通常为空） */
-  parentTaskId?: string;
-  /** 当前任务的控制归属主体 */
-  owner: BackgroundTaskOwner;
-  /** 同一 child session 的生成、追加消息与取消共享的执行 lane */
-  executionLaneKey: string;
-  /** lane 已被占用时先进入 queued；未提供时保持历史 running 行为 */
-  initialState?: "queued" | "running";
-  /** 任务所处阶段（可选，默认 "started"） */
-  phase?: string;
-}
-
-/**
- * appendActivity 输入参数。
- */
-export interface AppendActivityInput {
-  /** 活动类型 */
-  kind: BackgroundActivityKind;
-  /** 活动主体 */
-  actor: MessageOrigin;
-  /** 面向展示的摘要文本 */
-  summary: string;
-  /** 关联的当前操作 */
-  operation?: BackgroundTaskOperation;
-  /** 供 UI 展开查看的受限信息引用 */
-  detailRef?: string;
-}
-
-/**
- * updateTaskState 的可选补丁。
- */
-export interface UpdateTaskStatePatch {
-  /** completed 终态的结果 */
-  result?: BackgroundTaskResult;
-  /** failed/cancelled 终态的错误信息 */
-  error?: BackgroundTaskError;
-  /** 停滞标记 */
-  stale?: boolean;
-  /** 停滞原因 */
-  staleReason?: BackgroundTaskStaleReason;
-  /** 需要关注标记；传 null 显式清除 */
-  attention?: BackgroundTaskAttention | null;
-  /** 任务所处阶段 */
-  phase?: string;
-}
-
-/**
- * listTasks 的过滤条件。
- */
-export interface ListTasksFilter {
-  /** 仅保留处于这些状态的任务 */
-  states?: BackgroundTaskState[];
-  /** 仅保留指定父任务下的子任务 */
-  parentTaskId?: string;
-}
-
-// ==================== Phase 4：可续投递、执行链与可靠通知 ====================
-//
-// 以下类型对应设计文档 §4.2。它们是 runtime-neutral 的数据契约：由持久化
-// 队列保存，供未来 task runner / transport adapter 消费。当前阶段只落地
-// 数据模型与持久化边界，不包含执行器消费逻辑。
-
-/**
- * 任务消息投递方式。
- *
- * - `append_only`：仅把消息写入子会话，不请求执行（当前 `send_task_message` 语义）；
- * - `next_turn`：当前 execution lane 空闲后创建 follow-up task，读取该消息进入下一轮；
- * - `after_current_step`：由 runner 在工具调用、审批返回或模型轮次的安全点消费。
- */
-export type TaskMessageDelivery =
-  "append_only" | "next_turn" | "after_current_step";
-
-/** 需要真正驱动执行的投递方式（不含 append_only）。 */
-export type ExecutableTaskMessageDelivery = Exclude<
-  TaskMessageDelivery,
-  "append_only"
->;
-
-/**
- * 排队消息的投递状态。
- *
- * - `queued`：队列记录已持久化，等待 runner 消费；
- * - `waiting_safe_point`：已到达消费时机但仍在等待安全点；
- * - `delivered`：消息已被消费，`followUpTaskId` 指向承接执行的尝试；
- * - `failed`：消费失败，`error` 说明可展示原因；
- * - `cancelled`：投递请求被取消。
- */
-export type QueuedTaskMessageState =
-  "queued" | "waiting_safe_point" | "delivered" | "failed" | "cancelled";
-
-/**
- * 排队消息记录。
- *
- * 消息本体先写入 `childSessionId` 的消息树，本记录只引用 `messageNodeId`，
- * 从而让消息身份、会话导出和恢复后的执行读取同一份事实（设计文档 §4.2）。
- */
-export interface QueuedTaskMessage {
-  /** 投递记录 ID（去重与查询主键） */
-  deliveryId: string;
-  /** 请求投递的源任务 ID */
-  sourceTaskId: string;
-  /** 消息所在子会话 ID */
-  childSessionId: string;
-  /** 投递必须落在同一执行 lane，避免并发写入同一消息树 */
-  executionLaneKey: string;
-  /** 消息本体在子会话消息树中的节点 ID */
-  messageNodeId: string;
-  /** 消息来源（用户介入或调度 Agent 指令，由调用上下文派生） */
-  origin: MessageOrigin;
-  /** 投递方式（不含 append_only） */
-  delivery: ExecutableTaskMessageDelivery;
-  /** 投递状态 */
-  state: QueuedTaskMessageState;
-  /** 幂等键：同一键重复入队返回原记录 */
-  idempotencyKey: string;
-  /** 入队时间（ISO 8601 字符串） */
-  enqueuedAt: string;
-  /** 实际投递时间（ISO 8601 字符串） */
-  deliveredAt?: string;
-  /** 承接该消息执行的 follow-up task ID */
-  followUpTaskId?: string;
-  /** 投递失败原因 */
-  error?: BackgroundTaskError;
-}
-
-/**
- * 任务执行链关联。
- *
- * 每次续投递、重试和人工接管都产生新的 taskId，并通过这些字段显式关联
- * 到原尝试，保证“始终表示一次执行尝试”。
- */
-export interface TaskExecutionLink {
-  /** 本次尝试续接的任务（next_turn / 追加指导产生） */
-  continuationOfTaskId?: string;
-  /** 本次尝试是对哪个任务的重试 */
-  retryOfTaskId?: string;
-  /** 本次尝试接管了哪个任务 */
-  takeoverOfTaskId?: string;
-}
-
-/**
- * 可靠通知类型。
- *
- * - `task_terminal`：任务到达终态；
- * - `approval_required`：需要用户审批；
- * - `attention_required`：需要用户关注（等待输入、停滞等）。
- */
-export type TaskNotificationKind =
-  "task_terminal" | "approval_required" | "attention_required";
-
-/**
- * 可靠通知记录。
- *
- * 父会话可用时投影为 `system_event` 消息；父会话未加载时停留在队列，
- * 由任务中心或父会话加载后补发。`idempotencyKey` 保证同一事件只投影一次。
- */
-export interface TaskNotification {
-  /** 通知 ID */
-  notificationId: string;
-  /** 关联任务 ID */
-  taskId: string;
-  /** 目标父会话 ID（无父会话时为 null） */
-  parentSessionId?: string | null;
-  /** 通知类型 */
-  kind: TaskNotificationKind;
-  /** 面向用户的摘要 */
-  summary: string;
-  /** 幂等键：同一事件重复入队返回原记录 */
-  idempotencyKey: string;
-  /** 创建时间（ISO 8601 字符串） */
-  createdAt: string;
-  /** 投影到父会话的时间（ISO 8601 字符串） */
-  deliveredAt?: string;
-  /** 用户确认时间（ISO 8601 字符串） */
-  acknowledgedAt?: string;
-}
-
-/** 通知入队输入。 */
-export interface EnqueueTaskNotificationInput {
-  taskId: string;
-  parentSessionId?: string | null;
-  kind: TaskNotificationKind;
-  summary: string;
-  idempotencyKey: string;
-}
-
-/** 排队消息入队输入。 */
-export interface EnqueueTaskMessageInput {
-  sourceTaskId: string;
-  childSessionId: string;
-  executionLaneKey: string;
-  messageNodeId: string;
-  origin: MessageOrigin;
-  delivery: ExecutableTaskMessageDelivery;
-  idempotencyKey: string;
 }

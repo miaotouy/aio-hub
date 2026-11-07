@@ -2,7 +2,9 @@
 
 ## 执行链路
 
-工具执行器先检查工具自身的安全策略，再检查静态自动批准配置。需要审批的请求统一进入 `toolCallingStore.requestApproval()`，由注入的仲裁器返回批准、拒绝或升级人工。聊天和后台子任务共用此入口。
+后台工具执行器先检查工具自身的安全策略，再检查保存态 Agent 的静态自动批准配置。聊天及子 Agent 的工具请求由 `BackendToolApprovalPolicy` 调用共用仲裁服务，返回批准、拒绝或升级人工；审批与审计写入后台工具任务，窗口通过 `tools.resolveApproval` 提交人工决定。
+
+旧外部请求兼容入口继续使用窗口 `toolCallingStore.requestApproval()`，仲裁器由 `setupApprovalArbiter` 注入。窗口审批条直接结算其所属窗口的待处理请求，分离组件沿现有窗口动作通道转发。VCP 动态工厂及外部执行链随整体后台交接继续迁移。
 
 全局决策渠道保存审批引擎、渠道、模型、超时与重试配置；智能体保存启用状态、保守灰区或激进策略，以及 JEV 的概率阈值。历史渠道配置经默认值合并后继续使用 JEV。
 
@@ -22,7 +24,7 @@
 
 ### 普通 LLM
 
-宿主通过 `useLlmRequest().sendRequest()` 注入调用能力，仲裁服务保持与 Pinia 解耦。文本模型使用独立系统提示词，用户意图、工具说明和实际执行参数作为 JSON 数据消息发送。结构化凭证字段与二进制载荷在发送前脱敏。
+后台通过独立渠道模型作用域注入调用能力，持有保存态渠道快照并随请求释放资源；窗口兼容入口使用 `useLlmRequest().sendRequest()`。共用仲裁服务保持与 Pinia 解耦。文本模型使用独立系统提示词，用户意图、工具说明和实际执行参数作为 JSON 数据消息发送。结构化凭证字段与二进制载荷在发送前脱敏。
 
 裁决 JSON 包含：
 
@@ -67,6 +69,9 @@
 - `src/tools/agent-manager/components/agent-editor/sections/ToolCallingSection.vue`：智能体管理与 Chat 共用的工具审批设置入口。
 - `src/services/decision-arbiter/index.ts`：公共仲裁流程与引擎分流。
 - `src/services/decision-arbiter/llmApproval.ts`：普通 LLM 请求、解析与裁决。
-- `src/tools/llm-chat/composables/chat/setupApprovalArbiter.ts`：宿主装配和会话意图读取。
-- `src/tools/llm-chat/stores/toolCallingStore.ts`：审批状态、人工接管与任务结算。
-- `src/services/background-tasks/approvalBridge.ts`：后台任务持久化审计。
+- `src/backend/tools/approval-policy.ts`：后台审批配置、渠道模型作用域及仲裁调用。
+- `src/backend/tools/runtime.ts`：持久工具审批、人工决定、超时、取消与任务结算。
+- `src/backend/sub-agents/runtime.ts`、`journal.ts`：子任务状态与已结算审批审计。
+- `src/tools/llm-chat/composables/chat/setupApprovalArbiter.ts`：窗口兼容入口装配和会话意图读取。
+- `src/tools/llm-chat/stores/toolCallingStore.ts`：窗口兼容审批状态、人工接管和结算。
+- `src/tools/llm-chat/components/message-input/ToolCallingApprovalBar.vue`：窗口兼容请求的单项、可见范围批量审批及操作失败提示。

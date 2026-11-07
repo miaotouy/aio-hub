@@ -11,15 +11,11 @@ vi.mock("@/tools/llm-chat/stores/llmChatStore", () => ({
 }));
 vi.mock("@/tools/llm-chat/stores/toolCallingStore", () => ({
   setApprovalArbiter: vi.fn(),
-  setTaskApprovalBridge: vi.fn(),
 }));
 vi.mock("@/services/decision-arbiter", () => ({
   createDecisionArbiter: vi.fn(),
   getDecisionChannelSettings: vi.fn(),
   loadDecisionChannelSettings: vi.fn(),
-}));
-vi.mock("@/services/background-tasks/approvalBridge", () => ({
-  backgroundTaskApprovalBridge: {},
 }));
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
   useAgentStore: vi.fn(),

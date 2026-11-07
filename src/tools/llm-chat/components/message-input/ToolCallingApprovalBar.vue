@@ -29,11 +29,14 @@ import {
 } from "lucide-vue-next";
 import { useToolCallingStore } from "../../stores/toolCallingStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
-import { execute } from "@/services/executor";
+import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { describeArbitration } from "@/services/decision-arbiter";
 
 const toolCallingStore = useToolCallingStore();
 const llmChatStore = useLlmChatStore();
+const bus = useWindowSyncBus();
+const errorHandler = createModuleErrorHandler("llm-chat/window-approvals");
 
 /**
  * 本次消息的静默执行开关 (单次状态)
@@ -63,12 +66,7 @@ function formatApprovalWait(expiresAt: number | null): string {
 
 const currentSessionPendingRequests = computed(() => {
   return toolCallingStore.pendingRequests.filter(
-    (r) =>
-      r.sessionId === llmChatStore.currentSessionId ||
-      !!r.externalId ||
-      // P4：父会话展示后台子任务升级人工的审批，避免用户必须切到子会话。
-      (!!r.parentSessionId &&
-        r.parentSessionId === llmChatStore.currentSessionId)
+    (r) => r.sessionId === llmChatStore.currentSessionId || !!r.externalId
   );
 });
 
@@ -157,50 +155,38 @@ const hasLocalRequests = computed(() =>
   currentSessionPendingRequests.value.some((r) => !r.externalId)
 );
 
-const handleApprove = (id: string) => {
-  execute({
-    service: "tool-calling",
-    method: "approveRequest",
-    params: { requestId: id },
-  });
-};
-
-const handleReject = (id: string) => {
-  execute({
-    service: "tool-calling",
-    method: "rejectRequest",
-    params: { requestId: id },
-  });
-};
-
-/**
- * 全部允许 / 全部拒绝
- *
- * 基于 UI 当前可见的请求列表（currentSessionPendingRequests），
- * 同时覆盖本地会话请求和 VCP 等外部广播过来的请求。
- *
- * 不能用 approveAll(sessionId)：外部请求的 sessionId 是 `vcp-${maid}`，
- * 跟当前 llm-chat sessionId 不一致，会被精确匹配漏掉。
- */
-const handleApproveAll = () => {
-  const ids = currentSessionPendingRequests.value.map((r) => r.id);
-  if (ids.length === 0) return;
-  execute({
-    service: "tool-calling",
-    method: "approveByIds",
-    params: { ids },
-  });
-};
-
-const handleRejectAll = () => {
-  const ids = currentSessionPendingRequests.value.map((r) => r.id);
-  if (ids.length === 0) return;
-  execute({
-    service: "tool-calling",
-    method: "rejectByIds",
-    params: { ids },
-  });
-};
+async function settleRequests(
+  ids: string[],
+  decision: "approved" | "rejected"
+) {
+  if (!ids.length) return;
+  try {
+    if (bus.windowType === "detached-component") {
+      await bus.requestAction(
+        decision === "approved"
+          ? "llm-chat:approve-tool-calls-by-ids"
+          : "llm-chat:reject-tool-calls-by-ids",
+        { ids }
+      );
+    } else if (decision === "approved") toolCallingStore.approveByIds(ids);
+    else toolCallingStore.rejectByIds(ids);
+  } catch (error) {
+    errorHandler.error(error, "提交审批决定失败，请重试");
+  }
+}
+const handleApprove = (id: string) => settleRequests([id], "approved");
+const handleReject = (id: string) => settleRequests([id], "rejected");
+// 批量操作按当前可见的本会话与外部请求 ID 结算。
+const handleApproveAll = () =>
+  settleRequests(
+    currentSessionPendingRequests.value.map((item) => item.id),
+    "approved"
+  );
+const handleRejectAll = () =>
+  settleRequests(
+    currentSessionPendingRequests.value.map((item) => item.id),
+    "rejected"
+  );
 </script>
 
 <template>

@@ -1,0 +1,210 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { BackendToolRuntime } from "../tools/runtime";
+import type { BackendToolRegistry } from "../tools/registry";
+import type { ChatGenerationSessionScope } from "./generation-session-runtime";
+import type { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import type {
+  ToolDescriptor,
+  ToolTaskSnapshot,
+} from "../../shared/runtime/tools";
+import type { ChatOrchestrationPorts } from "../../tools/llm-chat/core/execution/chatOrchestrator";
+import type {
+  ToolCallCycleResult,
+  ParsedToolRequest,
+} from "../../tools/tool-calling/types";
+import {
+  createToolCallCycle,
+  formatResultsForContext,
+} from "../../tools/tool-calling/core/cycle";
+import { createToolRequestExecutor } from "../../tools/tool-calling/core/request-executor";
+import { validateToolRequest } from "../../tools/tool-calling/core/validator";
+import { VcpToolCallingProtocol } from "../../tools/tool-calling/core/protocols/vcp-protocol-core";
+import { createModuleLogger } from "../logging";
+const logger = createModuleLogger("backend/chat/tool-cycle");
+type ToolClient = ReturnType<typeof createBackendToolsClient>;
+export interface ChatToolCycleScope {
+  parseRequests: ChatOrchestrationPorts["parseRequests"];
+  formatCycleResults: ChatOrchestrationPorts["formatCycleResults"];
+  processCycle: ChatOrchestrationPorts["processCycle"];
+  flush(): Promise<void>;
+  dispose(): Promise<void>;
+}
+/** Internal adapter for the complete production tool cycle, tied to an accepted generation. */
+export class ChatToolCycleRuntime {
+  constructor(
+    private readonly tools: BackendToolRuntime,
+    private readonly registry: BackendToolRegistry,
+    private readonly client: ToolClient,
+    private readonly ready: () => Promise<void> = async () => {}
+  ) {}
+  createScope(owner: ChatGenerationSessionScope): ChatToolCycleScope {
+    owner.signal.throwIfAborted();
+    const binding = owner.snapshot.binding;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([owner.signal, controller.signal]);
+    const protocol = new VcpToolCallingProtocol(logger);
+    const taskIds = new Set<string>();
+    const submissions = new Set<Promise<ToolTaskSnapshot>>();
+    const executions = new Set<Promise<ToolCallCycleResult>>();
+    const waiting = new Set<string>();
+    let catalog: ToolDescriptor[] = [];
+    let waitingStatus = false;
+    let statusWrites = Promise.resolve();
+    let statusError: unknown;
+    let draining: Promise<void> | undefined;
+    let disposed: Promise<void> | undefined;
+    const drainTasks = () =>
+      (draining ??= (async () => {
+        // Submission acknowledgements may arrive after the parent's cancellation.
+        await Promise.allSettled(submissions);
+        const results = await Promise.allSettled(
+          [...taskIds].map((id) => this.tools.cancelAndDrain(id))
+        );
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure?.status === "rejected") throw failure.reason;
+      })());
+    const abort = () => {
+      void drainTasks().catch((error) =>
+        logger.warn("生成工具任务回收失败", error)
+      );
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    const setWaiting = (id: string, value: boolean) => {
+      if (value) waiting.add(id);
+      else waiting.delete(id);
+      const next = waiting.size > 0;
+      if (waitingStatus === next || signal.aborted) return;
+      waitingStatus = next;
+      statusWrites = statusWrites
+        .then(async () => {
+          if (!signal.aborted) await owner.setWaitingApproval(next);
+        })
+        .catch((error) => {
+          statusError ??= error;
+          controller.abort(error);
+        });
+    };
+    const executeRequests = createToolRequestExecutor({
+      submitUser: async () => {
+        throw new Error("聊天工具调用需要已接受的智能体身份");
+      },
+      submitAgent: (command) => {
+        signal.throwIfAborted();
+        const task = this.tools
+          .submitOwnedAgent(command, {
+            kind: "chatGeneration",
+            sessionId: owner.receipt.sessionId,
+            generationId: owner.receipt.id,
+          })
+          .then(async (receipt) => {
+            taskIds.add(receipt.id);
+            if (signal.aborted) await this.tools.cancelAndDrain(receipt.id);
+            return receipt;
+          })
+          .finally(() => submissions.delete(task));
+        submissions.add(task);
+        return task;
+      },
+      waitForTask: async (id, observer) => {
+        try {
+          return await this.client.waitForTask(id, {
+            ...observer,
+            signal: observer?.signal
+              ? AbortSignal.any([signal, observer.signal])
+              : signal,
+            onProgress: (task) => {
+              setWaiting(id, task.status === "waitingApproval");
+              observer?.onProgress?.(task);
+            },
+          });
+        } finally {
+          setWaiting(id, false);
+        }
+      },
+    });
+    const parseRequests = (text: string): ParsedToolRequest[] => {
+      const requests = protocol.parseToolRequests(text);
+      for (const request of requests) {
+        const method = catalog
+          .find((tool) => tool.id === request.toolId)
+          ?.methods.find((method) => method.name === request.methodName);
+        if (method?.displayName) request.methodDisplayName = method.displayName;
+      }
+      return requests;
+    };
+    const processCycle = createToolCallCycle({
+      parseRequests,
+      refresh: async () => {
+        await this.ready();
+        signal.throwIfAborted();
+        catalog = this.registry.list();
+      },
+      validateRequest: (request) =>
+        validateToolRequest(request, (id) =>
+          catalog.find((tool) => tool.id === id)
+        ),
+      executeRequests,
+    });
+    const flush = async () => {
+      await statusWrites;
+      if (statusError) throw statusError;
+    };
+    const dispose = () =>
+      (disposed ??= (async () => {
+        controller.abort();
+        await drainTasks();
+        await Promise.allSettled(executions);
+        await flush();
+        signal.removeEventListener("abort", abort);
+      })());
+    owner.defer(dispose);
+    return {
+      parseRequests,
+      formatCycleResults: (results) =>
+        formatResultsForContext(results, protocol),
+      processCycle: (
+        text,
+        config,
+        onBeforeExecute,
+        onStatusChange,
+        _agent,
+        delegationDepth,
+        modelBinding,
+        externalSignal
+      ) => {
+        signal.throwIfAborted();
+        externalSignal?.throwIfAborted();
+        const abortCycle = () => controller.abort(externalSignal?.reason);
+        externalSignal?.addEventListener("abort", abortCycle, { once: true });
+        const operation = processCycle(text, {
+          protocol,
+          config,
+          agent: {
+            id: binding.agentId,
+            repositoryRevision: binding.agentRevision,
+          },
+          signal: externalSignal
+            ? AbortSignal.any([signal, externalSignal])
+            : signal,
+          delegationDepth,
+          modelBinding,
+          onBeforeExecute,
+          onStatusChange,
+        })
+          .then(async (result) => {
+            await flush();
+            return result;
+          })
+          .finally(() => {
+            executions.delete(operation);
+            externalSignal?.removeEventListener("abort", abortCycle);
+          });
+        executions.add(operation);
+        return operation;
+      },
+      flush,
+      dispose,
+    };
+  }
+}

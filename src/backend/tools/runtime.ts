@@ -11,6 +11,7 @@ import type {
   ToolApprovalDecision,
   ToolRuntimeSettings,
   ToolTaskCommand,
+  ToolTaskOwner,
   ToolTaskCursor,
   ToolTaskEvent,
   ToolTaskRead,
@@ -121,6 +122,7 @@ export class BackendToolRuntime {
           !Number.isSafeInteger(task.updatedAt)
         )
           throw new ToolRuntimeError("INVALID_STORAGE", "工具任务记录格式无效");
+        if (task.owner !== undefined) this.validateOwner(task.owner);
         if (task.approval) {
           const approval = task.approval;
           if (
@@ -248,6 +250,19 @@ export class BackendToolRuntime {
     return this.submitTask(command, "user");
   }
   submitAgent(command: ToolAgentTaskCommand): Promise<ToolTaskSnapshot> {
+    this.validateAgentCommand(command);
+    return this.submitTask(command, "agent");
+  }
+  /** Backend-only provenance; public commands cannot assign a generation owner. */
+  submitOwnedAgent(
+    command: ToolAgentTaskCommand,
+    owner: ToolTaskOwner
+  ): Promise<ToolTaskSnapshot> {
+    this.validateAgentCommand(command);
+    this.validateOwner(owner);
+    return this.submitTask(command, "agent", structuredClone(owner));
+  }
+  private validateAgentCommand(command: ToolAgentTaskCommand) {
     validateArguments(command);
     validateAgentReference(command.agent);
     if (
@@ -260,11 +275,24 @@ export class BackendToolRuntime {
         "INVALID_COMMAND",
         "智能体调用仅接受已保存的身份与工具参数"
       );
-    return this.submitTask(command, "agent");
+  }
+  private validateOwner(owner: ToolTaskOwner) {
+    validateArguments(owner);
+    if (
+      owner.kind !== "chatGeneration" ||
+      [owner.sessionId, owner.generationId].some(
+        (value) => typeof value !== "string" || !value || value.length > 128
+      ) ||
+      Object.keys(owner).some(
+        (key) => !["kind", "sessionId", "generationId"].includes(key)
+      )
+    )
+      throw new ToolRuntimeError("INVALID_TASK_OWNER", "工具任务归属无效");
   }
   private async submitTask(
     command: ToolTaskCommand | ToolAgentTaskCommand,
-    caller?: "agent" | "user"
+    caller?: "agent" | "user",
+    owner?: ToolTaskOwner
   ): Promise<ToolTaskSnapshot> {
     validateArguments(command);
     if (
@@ -284,7 +312,11 @@ export class BackendToolRuntime {
     const fingerprint = createHash("sha256")
       .update(
         stable(
-          (caller ? { caller, command: input } : input) as unknown as JsonValue
+          (owner
+            ? { caller, command: input, owner }
+            : caller
+              ? { caller, command: input }
+              : input) as unknown as JsonValue
         )
       )
       .digest("hex");
@@ -350,6 +382,7 @@ export class BackendToolRuntime {
         method: input.method,
         status: "accepted",
         ...(caller ? { caller } : {}),
+        ...(owner ? { owner } : {}),
         ...(admission
           ? {
               agent: {
@@ -601,6 +634,15 @@ export class BackendToolRuntime {
       error: { code: "TASK_CANCELLED", message: "任务已取消" },
     });
     return structuredClone(this.current(id));
+  }
+  /** Parent scopes release only after the accepted invocation has unwound. */
+  async cancelAndDrain(id: string): Promise<void> {
+    try {
+      await this.cancel(id);
+    } finally {
+      await Promise.allSettled([this.running.get(id)?.done]);
+      await this.registry.drainTask(id);
+    }
   }
   private async requestApproval(
     id: string,

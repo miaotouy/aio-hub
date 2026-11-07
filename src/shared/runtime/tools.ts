@@ -78,6 +78,12 @@ export interface ToolApprovalDecision {
   approvalId: string;
   decision: "approve" | "deny";
 }
+/** Internal parent identity, assigned by the backend generation owner. */
+export interface ToolTaskOwner {
+  kind: "chatGeneration";
+  sessionId: string;
+  generationId: string;
+}
 export interface ToolTaskSnapshot {
   id: string;
   operationId: string;
@@ -93,6 +99,7 @@ export interface ToolTaskSnapshot {
   caller?: "agent" | "user";
   agent?: { id: string; revision: number };
   approvalOrigin?: "rule" | "manual";
+  owner?: ToolTaskOwner;
 }
 export interface ToolTaskCursor {
   generation: string;

@@ -83,8 +83,10 @@ tool-calling/
 │   │   └── vcp-protocol.ts         # VCP 协议实现
 │   ├── discovery.ts                # 工具发现服务
 │   ├── parser.ts                   # 解析器（协议委托 + 错误处理）
-│   ├── executor.ts                 # 后台提交、观察和结果呈现
-│   └── engine.ts                   # 引擎（编排完整周期）
+│   ├── request-executor.ts         # 共享提交、审批观察和结果呈现
+│   ├── cycle.ts                    # 可注入的生产工具周期
+│   ├── executor.ts                 # 前端后台客户端适配
+│   └── engine.ts                   # 前端目录和周期适配
 ├── composables/
 │   └── useToolCalling.ts           # Vue Composable 封装
 ├── components/
@@ -111,6 +113,10 @@ tool-calling/
 ```
 
 `src/backend/tools/runtime.ts` 持有任务和审批，`registry.ts` 持有服务、工厂及资源。窗口结束观察后，后台继续持有已接受任务。主聊天循环仍由现有聊天适配调用，后续按整体计划迁入 Bun。
+
+`src/backend/chat/tool-cycle-runtime.ts` 已装配内部生成所属的工具周期。它与前端共用 `cycle.ts`、`request-executor.ts` 及 `vcp-protocol-core.ts` 的完整生产算法，目录、日志和任务客户端由各宿主注入。旧 `engine.ts`、`executor.ts`、`vcp-protocol.ts` 保留前端薄适配，现有调用入口延续原交互。
+
+内部接受将会话／生成归属写入持久工具任务并参与操作指纹。父生成停止或释放时显式取消所属任务，等待迟到接受回执与真实调用租约收尾；窗口结束观察继续沿原任务生命周期处理。并行待审批任务共同决定生成的等待状态，决策仍走持久审批命令。完整聊天发送与规则／JEV／LLM／人工审批策略、审计的后台迁移继续按整体计划接线。
 
 ## 4. 核心层详解
 

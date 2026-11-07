@@ -12,6 +12,8 @@ import {
   USER_PROFILE_REPOSITORY_METHODS,
   type UserProfileRepositoryRpc,
 } from "../shared/runtime/user-profiles";
+import { ChatToolCycleRuntime } from "./chat/tool-cycle-runtime";
+import { createBackendToolsClient } from "../shared/runtime/tool-client";
 import { ChatGenerationSessionRuntime } from "./chat/generation-session-runtime";
 import { SessionRepository } from "./chat/repository";
 import {
@@ -39,6 +41,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 export class BackendServices {
   readonly sessions: SessionRepository;
   readonly chatSessions: ChatGenerationSessionRuntime;
+  readonly chatTools: ChatToolCycleRuntime;
   readonly userProfiles: UserProfileRepository;
   readonly agents: AgentRepository;
   readonly registry: BackendToolRegistry;
@@ -85,6 +88,17 @@ export class BackendServices {
       await tools.initialize();
     })();
     void this.ready.catch(() => {});
+    this.chatTools = new ChatToolCycleRuntime(
+      tools,
+      registry,
+      createBackendToolsClient({
+        call: <M extends keyof ToolRuntimeRpc>(
+          method: M,
+          payload: ToolRuntimeRpc[M]["params"]
+        ) => this.call(method, payload) as Promise<ToolRuntimeRpc[M]["result"]>,
+      }),
+      () => this.ready
+    );
     this.chatSessions = new ChatGenerationSessionRuntime(
       sessions,
       () => this.ready

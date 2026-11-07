@@ -1,0 +1,421 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { BackendServices } from "../services";
+import { deferred, until } from "../tools/__tests__/fixture";
+import {
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  DEFAULT_TOOL_CALL_CONFIG,
+  type ChatAgent,
+} from "../../shared/agents/types";
+import type { ToolMethod } from "../tools/types";
+import type { SessionDocument } from "../../shared/runtime/sessions";
+let root: string, backend: BackendServices, agent: ChatAgent;
+const request = (method = "echo", text = "hello") =>
+  `<<<[TOOL_REQUEST]>>>\ntool_name:「始」cycle-fixture「末」,\ncommand:「始」${method}「末」,\ntext:「始」${text}「末」\n<<<[END_TOOL_REQUEST]>>>`;
+const method = (
+  name: string,
+  invoke: ToolMethod["invoke"],
+  extra: Partial<ToolMethod["metadata"]> = {}
+): ToolMethod => ({
+  metadata: {
+    name,
+    displayName: name,
+    returnType: "object",
+    agentCallable: true,
+    parameters: [{ name: "text", type: "string", required: true }],
+    ...extra,
+  },
+  invoke,
+});
+const session = (): SessionDocument => ({
+  id: "session",
+  name: "Chat",
+  createdAt: "2026-11-08",
+  updatedAt: "2026-11-08",
+  messageCount: 1,
+  rootNodeId: "root",
+  activeLeafId: "user",
+  history: [],
+  historyIndex: -1,
+  nodes: {
+    root: {
+      id: "root",
+      parentId: null,
+      childrenIds: ["user"],
+      role: "system",
+      content: "",
+      status: "complete",
+    },
+    user: {
+      id: "user",
+      parentId: "root",
+      childrenIds: [],
+      role: "user",
+      content: "Hi",
+      status: "complete",
+    },
+  },
+});
+async function saveAgent() {
+  await backend.agents.save({
+    agent,
+    expectedRevision: agent.repositoryRevision ?? null,
+    operationId: crypto.randomUUID(),
+  });
+  agent = (await backend.agents.get(agent.id))!;
+}
+async function accept() {
+  const current = (await backend.sessions.get("session"))!;
+  const nodeId = "assistant-" + crypto.randomUUID();
+  const receipt = await backend.chatSessions.accept(
+    {
+      operationId: crypto.randomUUID(),
+      sessionId: "session",
+      expectedSessionRevision: current.index.repositoryRevision!,
+      targetNodeId: "user",
+      mode: "reply",
+      agent: { id: agent.id, expectedRevision: agent.repositoryRevision },
+    },
+    async (draft) => {
+      draft.nodes.user.childrenIds.push(nodeId);
+      draft.nodes[nodeId] = {
+        id: nodeId,
+        parentId: "user",
+        childrenIds: [],
+        role: "assistant",
+        content: "",
+        status: "generating",
+      };
+      return {
+        session: draft,
+        assistantNodeId: nodeId,
+        binding: {
+          agentId: agent.id,
+          agentRevision: agent.repositoryRevision!,
+          modelId: "model",
+          profileId: "profile",
+        },
+      };
+    }
+  );
+  const owner = backend.chatSessions.getScope(receipt.id)!;
+  await owner.start();
+  return { owner, scope: backend.chatTools.createScope(owner) };
+}
+const run = (
+  scope: Awaited<ReturnType<typeof accept>>["scope"],
+  text: string,
+  approve = async () => "approved" as const,
+  config = agent.toolCallConfig!
+) =>
+  scope.processCycle(
+    text,
+    config,
+    approve,
+    () => {},
+    { id: "ignored-caller" },
+    undefined,
+    undefined
+  );
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-tool-cycle-"));
+  backend = new BackendServices(root);
+  await backend.call("tools.list", null);
+  await backend.sessions.save({
+    session: session(),
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  agent = {
+    id: "agent",
+    name: "Agent",
+    profileId: "profile",
+    modelId: "model",
+    createdAt: "2026-11-08",
+    parameters: {},
+    presetMessages: [],
+    greetings: [],
+    toolCallConfig: {
+      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      enabled: true,
+      defaultToolEnabled: true,
+      defaultAutoApprove: true,
+    },
+    extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+  };
+  await saveAgent();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await backend.shutdown();
+  if (path.dirname(root) === os.tmpdir())
+    await fs.rm(root, { recursive: true, force: true });
+});
+
+// Protect the production cycle and durable parent/cancellation contract, across real owners.
+it("runs production VCP parsing, typed task admission and result formatting under the generation identity", async () => {
+  const invoke = vi.fn(async (args: Parameters<ToolMethod["invoke"]>[0]) => ({
+    result: { text: args.text },
+    executionMetadata: { sourceCount: 2 },
+  }));
+  await backend.registry.register({
+    id: "cycle-fixture",
+    name: "Fixture",
+    methods: [method("echo", invoke)],
+  });
+  const { owner, scope } = await accept();
+  const result = await run(
+    scope,
+    "```\n" +
+      request("echo", "ignored") +
+      "\n```\n" +
+      request("echo", "first") +
+      request("echo", "second")
+  );
+  expect(result.parsedRequests).toHaveLength(2);
+  expect(result.executionResults).toMatchObject([
+    {
+      status: "success",
+      result: '{"text":"first"}',
+      metadata: { sourceCount: 2, approvalOrigin: "rule" },
+    },
+    { status: "success", result: '{"text":"second"}' },
+  ]);
+  expect(invoke).toHaveBeenCalledTimes(2);
+  const tasks = await backend.tools.list();
+  expect(tasks).toHaveLength(2);
+  expect(
+    tasks.every(
+      (task) =>
+        task.owner?.generationId === owner.receipt.id &&
+        task.owner.sessionId === "session" &&
+        task.agent?.id === agent.id
+    )
+  ).toBe(true);
+  expect(scope.formatCycleResults(result.executionResults, "vcp")).toContain(
+    "first"
+  );
+  await owner.finish("completed");
+  expect((await backend.tools.list()).map((task) => task.status)).toEqual([
+    "completed",
+    "completed",
+  ]);
+});
+
+it("keeps parallel human approvals durable and waiting until the last decision, preserving denial", async () => {
+  agent.toolCallConfig!.defaultAutoApprove = false;
+  agent.toolCallConfig!.parallelExecution = true;
+  await saveAgent();
+  const invoke = vi.fn(() => "ok");
+  await backend.registry.register({
+    id: "cycle-fixture",
+    name: "Fixture",
+    methods: [method("echo", invoke)],
+  });
+  const { owner, scope } = await accept();
+  const pending = new Promise<"approved">(() => {});
+  const result = run(
+    scope,
+    request("echo", "one") + request("echo", "two"),
+    () => pending
+  );
+  const tasks = await until(
+    () => backend.tools.listApprovals(),
+    (tasks) => tasks.length === 2
+  );
+  await until(
+    () => owner.snapshot.status,
+    (status) => status === "waitingApproval"
+  );
+  expect(invoke).not.toHaveBeenCalled();
+  await backend.tools.resolveApproval({
+    taskId: tasks[0].id,
+    approvalId: tasks[0].approval!.id,
+    decision: "approve",
+  });
+  await until(
+    () => backend.tools.list(),
+    (list) => list.some((task) => task.status === "completed")
+  );
+  await scope.flush();
+  expect(owner.snapshot.status).toBe("waitingApproval");
+  await backend.tools.resolveApproval({
+    taskId: tasks[1].id,
+    approvalId: tasks[1].approval!.id,
+    decision: "deny",
+  });
+  expect((await result).executionResults.map((entry) => entry.status)).toEqual([
+    "success",
+    "denied",
+  ]);
+  expect(owner.snapshot.status).toBe("running");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  await owner.finish("completed");
+});
+
+it("cancels and drains only its owned task when the parent stops, leaving a sibling generation alive", async () => {
+  const entered = new Set<string>(),
+    released = new Set<string>();
+  await backend.registry.register({
+    id: "cycle-fixture",
+    name: "Fixture",
+    methods: [
+      method("echo", async (args, context) => {
+        const text = String(args.text);
+        entered.add(text);
+        try {
+          await new Promise<void>((resolve) => {
+            context.signal.addEventListener("abort", () => resolve(), {
+              once: true,
+            });
+            if (context.signal.aborted) resolve();
+          });
+          return text;
+        } finally {
+          released.add(text);
+        }
+      }),
+    ],
+  });
+  const a = await accept(),
+    b = await accept();
+  const first = run(a.scope, request("echo", "a")),
+    second = run(b.scope, request("echo", "b"));
+  await until(
+    () => entered.size,
+    (size) => size === 2
+  );
+  await a.owner.cancel();
+  await first;
+  expect(released.has("a")).toBe(true);
+  expect(released.has("b")).toBe(false);
+  expect((await backend.tools.list()).map((task) => task.status)).toEqual([
+    "cancelled",
+    "running",
+  ]);
+  expect(b.owner.signal.aborted).toBe(false);
+  await b.owner.cancel();
+  await second;
+  expect(released.has("b")).toBe(true);
+});
+
+it("waits for late durable submission acknowledgements and invocation cleanup during cancellation", async () => {
+  const ack = deferred(),
+    cleanup = deferred();
+  let entered = false,
+    stopped = false;
+  await backend.registry.register({
+    id: "cycle-fixture",
+    name: "Fixture",
+    methods: [
+      method("echo", async (_args, context) => {
+        entered = true;
+        await new Promise<void>((resolve) => {
+          context.signal.addEventListener("abort", () => resolve(), {
+            once: true,
+          });
+          if (context.signal.aborted) resolve();
+        });
+        await cleanup.promise;
+        stopped = true;
+        return "late";
+      }),
+    ],
+  });
+  const original = backend.tools.submitOwnedAgent.bind(backend.tools);
+  vi.spyOn(backend.tools, "submitOwnedAgent").mockImplementation(
+    async (...args) => {
+      const receipt = await original(...args);
+      await ack.promise;
+      return receipt;
+    }
+  );
+  const { owner, scope } = await accept();
+  const output = run(scope, request());
+  await until(
+    () => entered,
+    (value) => value
+  );
+  let cancelled = false;
+  const cancellation = owner.cancel().then(() => {
+    cancelled = true;
+  });
+  try {
+    await until(
+      () => owner.signal.aborted,
+      (value) => value
+    );
+    expect(cancelled).toBe(false);
+    ack.resolve();
+    await until(
+      () => backend.tools.list(),
+      (tasks) => tasks[0]?.status === "cancelled"
+    );
+    expect(cancelled).toBe(false);
+    expect(stopped).toBe(false);
+  } finally {
+    ack.resolve();
+    cleanup.resolve();
+  }
+  await cancellation;
+  await output;
+  expect(stopped).toBe(true);
+  expect((await backend.tools.list())[0].owner?.generationId).toBe(
+    owner.receipt.id
+  );
+});
+
+it("retains owned receipts after Agent deletion and restart, rejecting changed parent provenance and public injection", async () => {
+  const invoke = vi.fn(() => "ok");
+  await backend.registry.register({
+    id: "cycle-fixture",
+    name: "Fixture",
+    methods: [method("echo", invoke)],
+  });
+  const command = {
+    operationId: crypto.randomUUID(),
+    toolId: "cycle-fixture",
+    method: "echo",
+    args: { text: "one" },
+    agent: { id: agent.id, expectedRevision: agent.repositoryRevision },
+  };
+  const parent = {
+    kind: "chatGeneration" as const,
+    generationId: "generation",
+    sessionId: "session",
+  };
+  const receipt = await backend.tools.submitOwnedAgent(command, parent);
+  await until(
+    () => backend.tools.list(),
+    (tasks) => tasks[0]?.status === "completed"
+  );
+  await backend.agents.delete({
+    id: agent.id,
+    expectedRevision: agent.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
+  expect((await backend.tools.submitOwnedAgent(command, parent)).id).toBe(
+    receipt.id
+  );
+  await expect(
+    backend.tools.submitOwnedAgent(command, {
+      ...parent,
+      generationId: "other",
+    })
+  ).rejects.toMatchObject({ code: "OPERATION_CONFLICT" });
+  expect(() =>
+    backend.tools.submitAgent({ ...command, owner: parent } as typeof command)
+  ).toThrow();
+  await backend.shutdown();
+  backend = new BackendServices(root);
+  expect(await backend.tools.submitOwnedAgent(command, parent)).toMatchObject({
+    id: receipt.id,
+    owner: parent,
+    status: "completed",
+  });
+  expect(invoke).toHaveBeenCalledTimes(1);
+});

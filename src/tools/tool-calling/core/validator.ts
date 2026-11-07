@@ -12,15 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { toolCatalog } from "@/services/tool-catalog";
+import type { ToolDescriptor } from "../../../shared/runtime/tools";
 import type { ParsedToolRequest } from "../types";
 
 /** A projection hint for the UI; Bun repeats admission and method validation. */
 export function validateToolRequest(
-  request: ParsedToolRequest
+  request: ParsedToolRequest,
+  getTool: (id: string) => ToolDescriptor | undefined
 ): ParsedToolRequest {
   if (request.validation && !request.validation.isValid) return request;
-  const tool = toolCatalog.get(request.toolId);
+  const tool = getTool(request.toolId);
   const method = tool?.methods.find(
     (method) => method.name === request.methodName
   );

@@ -31,6 +31,7 @@ export class BackendToolRegistry {
   private factories = new Map<string, { scope: ServiceScope; ids: string[] }>();
   private lifecycle: Promise<unknown> = Promise.resolve();
   private closing = false;
+  private taskCalls = new Map<string, Set<Promise<unknown>>>();
   private availability?: Readonly<Record<string, { enabled: boolean }>>;
   constructor(private logger: ToolLogger) {}
   private serial<T>(action: () => Promise<T>): Promise<T> {
@@ -425,14 +426,16 @@ export class BackendToolRegistry {
         });
         assertJson(result);
         return structuredClone(result);
-      }
+      },
+      context.taskId
     );
   }
   private async withLease<T>(
     entry: Entry,
     signal: AbortSignal,
     timeoutMs: number | null,
-    invoke: (signal: AbortSignal, pauseTimeout: () => () => void) => Promise<T>
+    invoke: (signal: AbortSignal, pauseTimeout: () => () => void) => Promise<T>,
+    taskId?: string
   ): Promise<T> {
     if (this.closing || entry.state !== "running" || !entry.scope)
       throw new ToolRuntimeError(
@@ -496,15 +499,30 @@ export class BackendToolRegistry {
       return result;
     });
     entry.calls.add(task);
+    const taskCalls = taskId
+      ? (this.taskCalls.get(taskId) ?? new Set<Promise<unknown>>())
+      : undefined;
+    if (taskId && taskCalls) {
+      taskCalls.add(task);
+      this.taskCalls.set(taskId, taskCalls);
+    }
     const onSettled = () => {
       settled = true;
       entry.calls.delete(task);
+      if (taskId && taskCalls) {
+        taskCalls.delete(task);
+        if (!taskCalls.size) this.taskCalls.delete(taskId);
+      }
       if (timer !== undefined) clearTimeout(timer);
       unwatch();
       for (const signal of signals) signal.removeEventListener("abort", abort);
     };
     void task.then(onSettled, onSettled);
     return Promise.race([task, interrupted]);
+  }
+  /** Cancellation reports promptly; parent disposal can separately await this task's actual leases. */
+  async drainTask(taskId: string): Promise<void> {
+    await Promise.allSettled(this.taskCalls.get(taskId) ?? []);
   }
   async query(
     id: string,

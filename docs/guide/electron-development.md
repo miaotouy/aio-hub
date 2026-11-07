@@ -30,7 +30,17 @@ bun run electron:preview
 
 应用尚未就绪就退出时，先对当前依赖中的 Electron 执行 `--version`，再用相同二进制的 `ELECTRON_RUN_AS_NODE=1` 模式比较基础运行情况。前者失败、后者成功时，优先查看 Chromium 原生初始化与宿主会话，避免重复构建应用。比较完成后清除该环境变量，恢复普通 Electron 启动。
 
-Windows 可用 `--enable-logging=file --log-file=<绝对路径>` 收集 Chromium 日志；沙箱初始化早于部分日志设施，日志为空时可用原生调试器定位失败的系统调用。2026-11-07 的退出码 3 已捕获到 `CreateWindowStationW` 返回错误 5，证据及验收接续见[渠道后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)。
+Windows 可用 `--enable-logging=file --log-file=<绝对路径>` 收集 Chromium 日志；沙箱初始化早于部分日志设施，日志为空时可用原生调试器定位失败的系统调用。2026-11-07 的退出码 3 已捕获到 `CreateWindowStationW` 返回错误 5，随后由可逆对照确认与工作区继承的 Low 完整性标签有关；直接启动的临时副本也观察到 `0x80000003` 中止。证据及验收接续见[渠道后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)。
+
+Linux 的 sandbox helper 由运行时安装环境维护。默认沙箱启动失败时保留原始错误与信号，按安装环境修复后继续窗口验收。
+
+#### Windows 工作区完整性标签
+
+当同一份 Electron 在不同目录启动结果不同，检查工作区、祖先目录与实际 EXE 的 mandatory label。`icacls "<目标路径>"` 可只读显示完整性级别；普通 `Get-Acl` 的默认 DACL 输出无法覆盖这一信息。`Low Mandatory Level` 可沿目录继承到新安装的依赖及新构建的 EXE，因此重复安装或构建仍会遇到相同问题。
+
+本机 DSH NEXT 2.0.22-next 的 `@deepseek-ai/dsh-sandbox-windows-acl` 模块会在工作区授权时设置可继承 Low 标签。自建探针和 Electron 副本均验证：仅将 EXE 标签改为 Medium 即可恢复，改回 Low 后再次失败；窗口站拒绝访问与此关联。
+
+修复前先暂停会对该目录重新执行权限 provision 的 DSH 任务，记录原始标签，并取得目录拥有者确认。可定向将工作区根设置为可继承 Medium：`icacls "<工作区根>" /setintegritylevel "(OI)(CI)Medium"`。自建目录已验证该命令能更新继承标签并保留 DACL；先检查实际 Electron EXE 的标签和启动结果，再处理仍带显式 Low 标签的子项。恢复 Medium 后，DSH 的 Low 完整性沙箱写入能力也会受影响，后续按其支持的隔离工作区方案安排开发。
 
 Linux 的 sandbox helper 由运行时安装环境维护。默认沙箱启动失败时保留原始错误与信号，按安装环境修复后继续窗口验收。
 

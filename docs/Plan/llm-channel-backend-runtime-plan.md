@@ -414,7 +414,12 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 
 - Windows 已重新运行 `bun run electron:build`，类型检查、原生扩展准备及 Vite 生产构建通过。当前 `dist-electron/background-runtime/` 为 Bun 1.4.4 / `0.29.0-bun-worker`，构建后的 Worker 已包含系统 SOCKS5 URI 到代理端 DNS 的映射。
 - 主人在独立桌面终端运行预览，同样得到退出码 3；随后跳过应用入口直接运行 Electron 45.2.1 的 `--version` 与 `--help`，也返回 3。相同二进制在 `ELECTRON_RUN_AS_NODE=1` 下执行版本与脚本均返回 0。此前将问题仅归因于 Agent 执行身份的判断已撤回。
-- 原生调试器捕获到 Chromium 创建沙箱窗口站的失败：`CreateWindowStationW` 返回空句柄，Win32 错误为 5（拒绝访问），NTSTATUS 为 `0xC0000022`；该路径向上传递 `SBOX_ERROR_CANNOT_CREATE_WINSTATION`（12），随后触发启动中止。失败发生在应用 JS 与开发桥加载前；当前证据将排查范围定位到宿主会话的窗口站创建权限。开启 Chromium 日志时仍未生成更早的有效日志。
+- 原生调试器捕获到 Chromium 创建沙箱窗口站的失败：`CreateWindowStationW` 返回空句柄，Win32 错误为 5（拒绝访问），NTSTATUS 为 `0xC0000022`；该路径向上传递 `SBOX_ERROR_CANNOT_CREATE_WINSTATION`（12），随后触发启动中止。失败发生在应用 JS 与开发桥加载前。后续同字节路径对照和完整性标签对照已将原因收窄到工作区继承的 Low mandatory label，撤回此前对整个宿主会话窗口站权限的判断。开启 Chromium 日志时仍未生成更早的有效日志。
 - Windows 原生断点与返回值证据位于 `.tmp/channel-network/electron-native-debug-early.log`、`electron-winstation-debug.log`、`electron-winstation-error.log`。当前预览复验仍返回启动器退出码 1，错误保留 Electron 退出码 3；日志在 `.tmp/channel-network/windows-preview-signal-fix.log`。
 - 修复启动器对信号中止的误判：构建子进程与应用预览统一检查数字退出码和终止信号。四项相关回归与 Electron 类型检查通过；Ubuntu 同一生产资源预览因既有 helper 配置收到 `SIGTRAP` 时，启动器现明确返回 1 并报告信号。VM 日志在 `.tmp/channel-network-linux/electron-preview-signal-fix.log`，本轮未修改沙箱或宿主权限配置。
-- 接续条件：Windows 宿主会话恢复正常沙箱窗口站创建能力，或 Linux 使用已正确安装 sandbox helper 的运行环境后，继续真实 Electron 窗口网络验收。macOS 真实运行环境与授权测试渠道仍待提供；本批保留对应未完成项。
+- 按主人提供的 DSH 线索只读检查安全描述符：工作区根携带 `S:AI(ML;OICI;NW;;;LW)`，原生探针和 Electron EXE 继承 Low 标签；其上级目录没有该标签。普通 `Get-Acl` 的默认 DACL 输出遗漏了这一信息，单独收紧新建探针 EXE 的 DACL 仍失败。
+- 本机 DSH NEXT 2.0.22-next 安装包内的 `@deepseek-ai/dsh-sandbox-windows-acl` 模块，`grantWrite` 明确合并 capability SID 授权、Everyone 的目录删除子项限制和可继承 Low mandatory label，形态与工作区现状一致。模块的撤销路径会按剩余 capability 授权决定是否保留 Low 标签；再次 provision 也可重新写入标签。现有记录未包含历史写入事件，标签来源由安装代码与现状交叉印证。
+- 同一份 Electron dist 复制到 D 盘自建临时目录后，默认 sandbox 下 `--version` 返回 `v45.2.1`；工作区内原位置失败。进一步在工作区内新建隔离副本，只改变 EXE 完整性标签：Low 时原生中止，Medium 时退出 0 并输出版本，改回 Low 后再次中止；两份 EXE 内容一致。该副本通过 .NET 直接启动时，中止返回值为 `0x80000003`，与此前启动器报告的 3 一并保留。
+- 独立原生探针同样完成 Low → Medium → Low 对照：窗口站创建依次为错误 5、成功、错误 5。在另一个自建目录上仅设置可继承 Medium 标签，未使用 `/T`，其子探针继承更新后成功，目录 DACL 保持不变。当前失败的因果已由完整性标签的可逆实验确认。
+- 本轮仅修改自建 fixture 的标签，原工作区及正式运行时权限保持原样。标签审计与实验记录位于 `.tmp/channel-network/security-label-audit.json`、`integrity-isolation-20261107/{native-label-comparison,electron-label-comparison,directory-inheritance-comparison}.json`；DSH 安装包相关静态源码摘录保存在 `.tmp/channel-network/dsh-static-acl/`。
+- 接续条件：取得主人许可后，暂停会对该工作区重新 provision 的 DSH 任务，备份原标签，定向恢复工作区的可继承 Medium 完整性标签，并检查 Electron 实际 EXE 的继承结果；随后复验 `--version` 和真实窗口网络。Linux 继续使用正确安装 sandbox helper 的运行环境；macOS 真实运行环境与授权测试渠道仍待提供。本批保留对应未完成项。

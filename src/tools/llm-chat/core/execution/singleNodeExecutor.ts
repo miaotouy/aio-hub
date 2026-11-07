@@ -104,6 +104,7 @@ export interface SingleNodeExecutionPorts {
     createRecorder(context: SnapshotRecorderContext): {
       capture: NonNullable<LlmRequestOptions["requestCapture"]>;
       supplement(response: LlmResponse): void;
+      flush(): Promise<unknown>;
     };
   };
   logger: {
@@ -505,245 +506,265 @@ export async function executeSingleNode(
         })
       : undefined;
 
-  let activeAttempt: number | undefined;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const canUpdate = () =>
-      activeAttempt === attempt && !abortController.signal.aborted;
-    try {
-      throwIfCancelled();
-      activeAttempt = attempt;
-      response = await ports.sendRequest({
-        profileId: agentConfig.profileId,
-        modelId: agentConfig.modelId,
-        requestId: assistantNode.id,
-        messages: messagesForRequest,
-        inspectorContext: {
-          toolName: "llm-chat",
-          sessionId: session.id,
-          purpose: "chat",
-        },
-        ...effectiveParams,
-        continuation: isContinuation ? continuationSettings : undefined,
-        requestCapture: snapshotRecorder?.capture,
-        ...(splitVcpResponses
-          ? {
-              streamOptions: {
-                ...effectiveParams.streamOptions,
-                includeUsage: true,
-              },
-              onResponseChunk: (chunk) => {
-                if (canUpdate()) onResponseChunk(chunk);
-              },
-            }
-          : {}),
-        stream: ports.getSettings().uiPreferences.isStreaming,
-        signal: abortController.signal,
-        timeout: ports.getSettings().requestSettings.timeout,
-        onStream: ports.getSettings().uiPreferences.isStreaming
-          ? (chunk: string) => {
-              if (!canUpdate() || hasResponseChunks) return;
-              hasReceivedStreamData = true;
-              ports.handleStreamUpdate(session, assistantNode.id, chunk, false);
-            }
-          : undefined,
-        onReasoningStream: ports.getSettings().uiPreferences.isStreaming
-          ? (chunk: string) => {
-              if (!canUpdate() || hasResponseChunks) return;
-              hasReceivedStreamData = true;
-              ports.handleStreamUpdate(session, assistantNode.id, chunk, true);
-            }
-          : undefined,
-        onPartialImage: ports.getSettings().uiPreferences.isStreaming
-          ? (base64: string, index: number) => {
-              if (!canUpdate()) return;
-              // 这是流式预览图，我们存入元数据供 UI 渲染，避免污染正文
-              if (!session.nodes || !session.nodes[activeStreamNode.id]) return;
-              const node = session.nodes[activeStreamNode.id];
-              if (!node.metadata) node.metadata = {};
-              const previews = [...(node.metadata.partialImagePreviews || [])];
-              previews[index] = base64;
-              node.metadata.partialImagePreviews = previews;
-            }
-          : undefined,
-      });
-      activeAttempt = undefined;
-      throwIfCancelled();
-      break;
-    } catch (error) {
-      activeAttempt = undefined;
-      const isAbort = ports.isAbortError(error, abortController.signal);
-      // 检查 error 对象是否为 400 错误或 INVALID_ARGUMENT，避免重试
-      const isBadRequest =
-        error &&
-        typeof error === "object" &&
-        (("code" in error && (error as any).code === 400) ||
-          ("status" in error && (error as any).status === "INVALID_ARGUMENT"));
-
-      // 识别 429 (限流) 错误
-      const isRateLimit =
-        error &&
-        typeof error === "object" &&
-        (("code" in error && (error as any).code === 429) ||
-          ("status" in error && (error as any).status === 429) ||
-          (error instanceof Error &&
-            /429|too many requests|rate limit/i.test(error.message)));
-
-      // 自动重试状态码白名单：有明确状态码且未命中白名单时不再重试
-      // （2xx / 504 / 524 始终排除）；无状态码的超时/网络错误不受限。
-      const statusCode = readErrorStatusCode(error);
-      const retryStatusConfig =
-        ports.getSettings().requestSettings.retryStatusCodes ??
-        DEFAULT_RETRY_STATUS_CODES;
-      const statusAllowsRetry =
-        statusCode === undefined ||
-        isRetryableStatusCodeFromConfig(statusCode, retryStatusConfig);
-
-      const shouldRetry =
-        !(
+  try {
+    let activeAttempt: number | undefined;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const canUpdate = () =>
+        activeAttempt === attempt && !abortController.signal.aborted;
+      try {
+        throwIfCancelled();
+        activeAttempt = attempt;
+        response = await ports.sendRequest({
+          profileId: agentConfig.profileId,
+          modelId: agentConfig.modelId,
+          requestId: assistantNode.id,
+          messages: messagesForRequest,
+          inspectorContext: {
+            toolName: "llm-chat",
+            sessionId: session.id,
+            purpose: "chat",
+          },
+          ...effectiveParams,
+          continuation: isContinuation ? continuationSettings : undefined,
+          requestCapture: snapshotRecorder?.capture,
+          ...(splitVcpResponses
+            ? {
+                streamOptions: {
+                  ...effectiveParams.streamOptions,
+                  includeUsage: true,
+                },
+                onResponseChunk: (chunk) => {
+                  if (canUpdate()) onResponseChunk(chunk);
+                },
+              }
+            : {}),
+          stream: ports.getSettings().uiPreferences.isStreaming,
+          signal: abortController.signal,
+          timeout: ports.getSettings().requestSettings.timeout,
+          onStream: ports.getSettings().uiPreferences.isStreaming
+            ? (chunk: string) => {
+                if (!canUpdate() || hasResponseChunks) return;
+                hasReceivedStreamData = true;
+                ports.handleStreamUpdate(
+                  session,
+                  assistantNode.id,
+                  chunk,
+                  false
+                );
+              }
+            : undefined,
+          onReasoningStream: ports.getSettings().uiPreferences.isStreaming
+            ? (chunk: string) => {
+                if (!canUpdate() || hasResponseChunks) return;
+                hasReceivedStreamData = true;
+                ports.handleStreamUpdate(
+                  session,
+                  assistantNode.id,
+                  chunk,
+                  true
+                );
+              }
+            : undefined,
+          onPartialImage: ports.getSettings().uiPreferences.isStreaming
+            ? (base64: string, index: number) => {
+                if (!canUpdate()) return;
+                // 这是流式预览图，我们存入元数据供 UI 渲染，避免污染正文
+                if (!session.nodes || !session.nodes[activeStreamNode.id])
+                  return;
+                const node = session.nodes[activeStreamNode.id];
+                if (!node.metadata) node.metadata = {};
+                const previews = [
+                  ...(node.metadata.partialImagePreviews || []),
+                ];
+                previews[index] = base64;
+                node.metadata.partialImagePreviews = previews;
+              }
+            : undefined,
+        });
+        activeAttempt = undefined;
+        throwIfCancelled();
+        break;
+      } catch (error) {
+        activeAttempt = undefined;
+        const isAbort = ports.isAbortError(error, abortController.signal);
+        // 检查 error 对象是否为 400 错误或 INVALID_ARGUMENT，避免重试
+        const isBadRequest =
           error &&
           typeof error === "object" &&
-          "retryable" in error &&
-          error.retryable === false
-        ) &&
-        !isAbort &&
-        !isBadRequest &&
-        !hasReceivedStreamData &&
-        statusAllowsRetry &&
-        attempt < maxRetries;
+          (("code" in error && (error as any).code === 400) ||
+            ("status" in error &&
+              (error as any).status === "INVALID_ARGUMENT"));
 
-      if (shouldRetry) {
-        let delayTime =
-          retryMode === "exponential"
-            ? retryInterval * Math.pow(2, attempt)
-            : retryInterval;
+        // 识别 429 (限流) 错误
+        const isRateLimit =
+          error &&
+          typeof error === "object" &&
+          (("code" in error && (error as any).code === 429) ||
+            ("status" in error && (error as any).status === 429) ||
+            (error instanceof Error &&
+              /429|too many requests|rate limit/i.test(error.message)));
 
-        // 如果是限流错误，追加 5000ms 惩罚性等待
-        if (isRateLimit) {
-          delayTime += 5000;
-          logger.warn(
-            `⚠️ 遭遇 429 限流，将进行惩罚性等待 ${delayTime}ms 后重试...`,
-            { attempt: attempt + 1, error }
-          );
-        } else {
-          logger.info(`请求失败，准备进行第 ${attempt + 1} 次重试...`, {
-            delayTime,
-            error,
+        // 自动重试状态码白名单：有明确状态码且未命中白名单时不再重试
+        // （2xx / 504 / 524 始终排除）；无状态码的超时/网络错误不受限。
+        const statusCode = readErrorStatusCode(error);
+        const retryStatusConfig =
+          ports.getSettings().requestSettings.retryStatusCodes ??
+          DEFAULT_RETRY_STATUS_CODES;
+        const statusAllowsRetry =
+          statusCode === undefined ||
+          isRetryableStatusCodeFromConfig(statusCode, retryStatusConfig);
+
+        const shouldRetry =
+          !(
+            error &&
+            typeof error === "object" &&
+            "retryable" in error &&
+            error.retryable === false
+          ) &&
+          !isAbort &&
+          !isBadRequest &&
+          !hasReceivedStreamData &&
+          statusAllowsRetry &&
+          attempt < maxRetries;
+
+        if (shouldRetry) {
+          let delayTime =
+            retryMode === "exponential"
+              ? retryInterval * Math.pow(2, attempt)
+              : retryInterval;
+
+          // 如果是限流错误，追加 5000ms 惩罚性等待
+          if (isRateLimit) {
+            delayTime += 5000;
+            logger.warn(
+              `⚠️ 遭遇 429 限流，将进行惩罚性等待 ${delayTime}ms 后重试...`,
+              { attempt: attempt + 1, error }
+            );
+          } else {
+            logger.info(`请求失败，准备进行第 ${attempt + 1} 次重试...`, {
+              delayTime,
+              error,
+            });
+          }
+
+          await waitForExecutionDelay(delayTime, abortController.signal);
+          continue;
+        }
+        if (
+          !statusAllowsRetry &&
+          statusCode !== undefined &&
+          !isAbort &&
+          !isBadRequest
+        ) {
+          logger.info(`状态码 ${statusCode} 不在自动重试号段内，跳过重试`, {
+            attempt,
+            statusCode,
           });
         }
+        // Flush through the handler that owns the stream buffers before the
+        // orchestrator records the error through its separate handler instance.
+        const interruptedNodes = segmentNodes.size
+          ? segmentNodes.values()
+          : [assistantNode];
+        for (const node of interruptedNodes) {
+          ports.completeStreamSegment(session, node.id);
+        }
+        throw error;
+      }
+    }
 
-        await waitForExecutionDelay(delayTime, abortController.signal);
-        continue;
+    try {
+      if (response) {
+        if (segmenter?.segments.length) {
+          const priorMessages = [...messagesForRequest];
+          const lastAssistant = [...segmenter.segments]
+            .reverse()
+            .find((segment) => segment.kind === "assistant");
+          for (const segment of segmenter.segments) {
+            const node = segmentNodes.get(segment.index)!;
+            if (segment.kind === "tool") {
+              ports.completeStreamSegment(session, node.id);
+            } else {
+              const segmentResponse = {
+                ...response,
+                content: segment.content,
+                reasoningContent: segment.reasoningContent,
+                reasoningArtifacts:
+                  segment === lastAssistant
+                    ? response.reasoningArtifacts
+                    : undefined,
+                usage: segment.usage,
+                finishReason: segment.finishReason,
+                images: segment === lastAssistant ? response.images : undefined,
+                toolCalls: undefined,
+              };
+              await ports.validateAndFixUsage(
+                segmentResponse,
+                agentConfig.modelId,
+                priorMessages as any
+              );
+              throwIfCancelled();
+              await ports.finalizeNode(
+                session,
+                node.id,
+                segmentResponse,
+                executionAgent.id
+              );
+            }
+            priorMessages.push({
+              role: segment.kind === "tool" ? "user" : "assistant",
+              content: segment.content,
+              reasoningContent: segment.reasoningContent,
+              reasoningArtifacts: undefined,
+              prefix: undefined,
+            });
+          }
+        } else {
+          await ports.validateAndFixUsage(
+            response,
+            agentConfig.modelId,
+            messagesForRequest as any
+          );
+          throwIfCancelled();
+          await ports.finalizeNode(
+            session,
+            assistantNode.id,
+            response,
+            executionAgent.id
+          );
+        }
+
+        throwIfCancelled();
+        snapshotRecorder?.supplement(response);
+
+        try {
+          const sessionIndex = ports.getSessionIndex(session.id);
+          if (sessionIndex) {
+            // 摘要任务独立于本次流式回复收尾；下一次请求在编排层等待。
+            void ports
+              .checkAndCompress(sessionIndex, session)
+              .catch((error) => {
+                logger.warn("自动上下文压缩执行失败", error);
+              });
+          }
+        } catch (error) {
+          logger.warn("自动上下文压缩执行失败", error);
+        }
       }
-      if (
-        !statusAllowsRetry &&
-        statusCode !== undefined &&
-        !isAbort &&
-        !isBadRequest
-      ) {
-        logger.info(`状态码 ${statusCode} 不在自动重试号段内，跳过重试`, {
-          attempt,
-          statusCode,
-        });
-      }
-      // Flush through the handler that owns the stream buffers before the
-      // orchestrator records the error through its separate handler instance.
-      const interruptedNodes = segmentNodes.size
+    } catch (error) {
+      for (const node of segmentNodes.size
         ? segmentNodes.values()
-        : [assistantNode];
-      for (const node of interruptedNodes) {
+        : [assistantNode]) {
         ports.completeStreamSegment(session, node.id);
       }
       throw error;
     }
+
+    return {
+      response,
+      messagesForRequest,
+    };
+  } finally {
+    await snapshotRecorder?.flush();
   }
-
-  try {
-    if (response) {
-      if (segmenter?.segments.length) {
-        const priorMessages = [...messagesForRequest];
-        const lastAssistant = [...segmenter.segments]
-          .reverse()
-          .find((segment) => segment.kind === "assistant");
-        for (const segment of segmenter.segments) {
-          const node = segmentNodes.get(segment.index)!;
-          if (segment.kind === "tool") {
-            ports.completeStreamSegment(session, node.id);
-          } else {
-            const segmentResponse = {
-              ...response,
-              content: segment.content,
-              reasoningContent: segment.reasoningContent,
-              reasoningArtifacts:
-                segment === lastAssistant
-                  ? response.reasoningArtifacts
-                  : undefined,
-              usage: segment.usage,
-              finishReason: segment.finishReason,
-              images: segment === lastAssistant ? response.images : undefined,
-              toolCalls: undefined,
-            };
-            await ports.validateAndFixUsage(
-              segmentResponse,
-              agentConfig.modelId,
-              priorMessages as any
-            );
-            throwIfCancelled();
-            await ports.finalizeNode(
-              session,
-              node.id,
-              segmentResponse,
-              executionAgent.id
-            );
-          }
-          priorMessages.push({
-            role: segment.kind === "tool" ? "user" : "assistant",
-            content: segment.content,
-            reasoningContent: segment.reasoningContent,
-            reasoningArtifacts: undefined,
-            prefix: undefined,
-          });
-        }
-      } else {
-        await ports.validateAndFixUsage(
-          response,
-          agentConfig.modelId,
-          messagesForRequest as any
-        );
-        throwIfCancelled();
-        await ports.finalizeNode(
-          session,
-          assistantNode.id,
-          response,
-          executionAgent.id
-        );
-      }
-
-      throwIfCancelled();
-      snapshotRecorder?.supplement(response);
-
-      try {
-        const sessionIndex = ports.getSessionIndex(session.id);
-        if (sessionIndex) {
-          // 摘要任务独立于本次流式回复收尾；下一次请求在编排层等待。
-          void ports.checkAndCompress(sessionIndex, session).catch((error) => {
-            logger.warn("自动上下文压缩执行失败", error);
-          });
-        }
-      } catch (error) {
-        logger.warn("自动上下文压缩执行失败", error);
-      }
-    }
-  } catch (error) {
-    for (const node of segmentNodes.size
-      ? segmentNodes.values()
-      : [assistantNode]) {
-      ports.completeStreamSegment(session, node.id);
-    }
-    throw error;
-  }
-
-  return {
-    response,
-    messagesForRequest,
-  };
 }

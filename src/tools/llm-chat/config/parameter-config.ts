@@ -23,7 +23,7 @@ import type {
   LlmModelInfo,
   ModelCapabilities,
 } from "@/types/llm-profiles";
-import { getModelFamily } from "@/llm-apis/request-builder";
+import { getModelFamily } from "../../../llm-apis/request-builder";
 
 /**
  * 所有支持发送给 LLM 的参数键列表（白名单）

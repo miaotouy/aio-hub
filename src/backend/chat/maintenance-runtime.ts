@@ -46,6 +46,13 @@ function getNodePath(detail: ChatSessionDetail, id: string): ChatMessageNode[] {
   }
   return path;
 }
+/** Storage acknowledgements advance revisions without changing the maintenance input. */
+function draftState(index: ChatSessionIndex, detail: ChatSessionDetail) {
+  return JSON.stringify([
+    { ...index, repositoryRevision: undefined },
+    { ...detail, repositoryRevision: undefined },
+  ]);
+}
 /** Applies accepted tree changes while preserving the executing nodes' identities. */
 function publishDraft(
   index: ChatSessionIndex,
@@ -206,7 +213,7 @@ export class ChatMaintenanceRuntime {
           commitSignal: AbortSignal = signal
         ) => {
           commitSignal.throwIfAborted();
-          if (JSON.stringify([index, detail]) !== baseline)
+          if (draftState(index, detail) !== baseline)
             fail(
               "SESSION_REVISION_CONFLICT",
               "会话已更新，请重新执行压缩或命名"
@@ -217,7 +224,7 @@ export class ChatMaintenanceRuntime {
             ChatSessionDetail,
           ];
           await options.persistSession(...dto);
-          if (JSON.stringify([index, detail]) !== baseline)
+          if (draftState(index, detail) !== baseline)
             fail(
               "SESSION_REVISION_CONFLICT",
               "会话已有新编辑，已保存的维护结果可重新加载"
@@ -247,7 +254,7 @@ export class ChatMaintenanceRuntime {
             messageCount: 0,
             visible: false,
           };
-          const baseline = JSON.stringify([index, detail]);
+          const baseline = draftState(index, detail);
           const nextIndex = structuredClone(index),
             nextDetail = structuredClone(detail);
           const compressor = createContextCompressor({
@@ -379,7 +386,7 @@ export class ChatMaintenanceRuntime {
             detail: ChatSessionDetail
           ) => {
             signal.throwIfAborted();
-            const baseline = JSON.stringify([index, detail]);
+            const baseline = draftState(index, detail);
             const nextIndex = structuredClone(index),
               nextDetail = structuredClone(detail);
             return track(

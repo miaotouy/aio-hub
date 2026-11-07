@@ -261,3 +261,25 @@ it("flush drains admitted saves after a persistence failure and returns the fail
   finish();
   await rejected;
 });
+
+it("flushes checkpoints mid-continuation while retaining overlap detection and live response state", () => {
+  const { scope, deltas } = setup();
+  const detail = session();
+  detail.nodes.answer.content = "prefix ";
+  detail.nodes.answer.status = "generating";
+  detail.nodes.answer.metadata = {
+    isContinuation: true,
+    continuationPrefix: "prefix ",
+    continuationDeduplicate: true,
+  };
+  scope.handleStreamUpdate(detail, "answer", "pre", false);
+  scope.flushStreamBuffers(detail, "answer");
+  scope.handleStreamUpdate(detail, "answer", "fix tail", false);
+  scope.flushStreamBuffers(detail, "answer");
+  expect(detail.nodes.answer.status).toBe("generating");
+  scope.completeStreamSegment(detail, "answer");
+  expect(detail.nodes.answer.content).toBe("prefix tail");
+  expect(deltas.filter((delta) => !delta.isReasoning)).toEqual([
+    expect.objectContaining({ delta: "tail", offset: 7 }),
+  ]);
+});

@@ -464,6 +464,38 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     }
   };
 
+  /** Materialize accepted offsets without ending the response or resetting continuation state. */
+  const flushStreamBuffers = (
+    session: ChatSessionDetail,
+    nodeId: string
+  ): void => {
+    if (signal.aborted || !session.nodes) return;
+    const node = session.nodes[nodeId];
+    if (!node) return;
+    flushReasoningToNode(session, nodeId);
+    const state = contentUpdateBuffer.get(nodeId);
+    if (!state) return;
+    if (state.persistTimer !== null) {
+      clearTimeout(state.persistTimer);
+      state.persistTimer = null;
+    }
+    if (state.persistBuffer) {
+      node.content = (node.content || "") + state.persistBuffer;
+      state.persistBuffer = "";
+    }
+    if (state.syncBuffer) {
+      ports.publishDelta({
+        sessionId: session.id,
+        nodeId,
+        delta: state.syncBuffer,
+        isReasoning: false,
+        offset: node.content.length - state.syncBuffer.length,
+        requestStartTime: node.metadata?.requestStartTime,
+      });
+      state.syncBuffer = "";
+    }
+  };
+
   /** Flush and close a streamed segment before advancing the active leaf. */
   const completeStreamSegment = (
     session: ChatSessionDetail,
@@ -485,26 +517,7 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       cState.syncBuffer += pendingContinuation;
       scheduleStreamSync(session, nodeId);
     }
-    if (cState && cState.persistBuffer) {
-      if (cState.persistTimer !== null) {
-        clearTimeout(cState.persistTimer);
-        cState.persistTimer = null;
-      }
-      node.content = (node.content || "") + cState.persistBuffer;
-      cState.persistBuffer = "";
-    }
-    if (cState?.syncBuffer) {
-      ports.publishDelta({
-        sessionId: session.id,
-        nodeId,
-        delta: cState.syncBuffer,
-        isReasoning: false,
-        offset: node.content.length - cState.syncBuffer.length,
-        requestStartTime: node.metadata?.requestStartTime,
-      });
-      cState.syncBuffer = "";
-    }
-    if (cState?.persistTimer != null) clearTimeout(cState.persistTimer);
+    flushStreamBuffers(session, nodeId);
     contentUpdateBuffer.delete(nodeId);
     sessions.delete(nodeId);
     node.status = "complete";
@@ -857,6 +870,7 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       lastPersistTimeMap.clear();
     },
     handleStreamUpdate,
+    flushStreamBuffers,
     completeStreamSegment,
     validateAndFixUsage,
     finalizeNode,

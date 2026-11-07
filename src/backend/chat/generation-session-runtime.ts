@@ -37,6 +37,7 @@ interface Lane {
   output: Record<string, GenerationOwnedOutput>;
   controller: AbortController;
   cleanups: Cleanup[];
+  beforeStops: Array<() => void>;
   ending: boolean;
   disposed?: Promise<void>;
   failure?: unknown;
@@ -56,6 +57,7 @@ export interface ChatGenerationSessionScope {
   flush(): Promise<void>;
   finish(status: "completed" | "error", error?: string): Promise<void>;
   cancel(): Promise<void>;
+  beforeStop(flush: () => void): void;
   defer(cleanup: Cleanup): void;
 }
 /** Internal persistence/lifetime owner for full orchestration; model and tool work lives outside its commit queue. */
@@ -145,6 +147,7 @@ export class ChatGenerationSessionRuntime {
           session,
           controller,
           cleanups,
+          beforeStops: [],
           output: Object.create(null),
           ending: false,
         };
@@ -220,6 +223,7 @@ export class ChatGenerationSessionRuntime {
     const added = Object.values(draft.nodes).filter(
       (node) =>
         !Object.prototype.hasOwnProperty.call(lane.base.nodes, node.id) &&
+        !node.metadata?.isCompressionNode &&
         ["assistant", "tool"].includes(node.role)
     );
     while (added.length) {
@@ -365,6 +369,10 @@ export class ChatGenerationSessionRuntime {
       },
       finish: (status, error) => this.settle(lane, status, error),
       cancel: () => this.settle(lane, "cancelled", "已取消"),
+      beforeStop: (flush) => {
+        this.admit(lane);
+        lane.beforeStops.push(flush);
+      },
       defer: (cleanup) => {
         if (lane.ending || terminal(lane.run))
           void Promise.resolve()
@@ -422,6 +430,15 @@ export class ChatGenerationSessionRuntime {
       )
     );
   }
+  private flushBeforeStop(lane: Lane) {
+    for (const flush of lane.beforeStops.splice(0)) {
+      try {
+        flush();
+      } catch (error) {
+        logger.warn("生成缓冲收尾失败", error);
+      }
+    }
+  }
   private settle(
     lane: Lane,
     status: "completed" | "error" | "cancelled" | "interrupted",
@@ -431,6 +448,7 @@ export class ChatGenerationSessionRuntime {
       return lane.failure
         ? Promise.reject(lane.failure)
         : (lane.disposed ?? Promise.resolve());
+    this.flushBeforeStop(lane);
     lane.ending = true;
     if (status !== "completed") lane.controller.abort();
     const draft = JSON.parse(JSON.stringify(lane.session)) as SessionDocument;
@@ -461,16 +479,21 @@ export class ChatGenerationSessionRuntime {
     if (this.stopping) return this.stopping;
     this.lifetime.abort();
     return (this.stopping = (async () => {
-      for (const lane of this.lanes.values()) lane.controller.abort();
+      // Capture terminal drafts before abort handlers can close partial nodes as complete.
+      // Already admitted writes remain ordered ahead of these terminal checkpoints.
+      const interrupt = (lane: Lane) =>
+        this.settle(lane, "interrupted", "应用已退出，本次生成已中断");
+      const settling = Promise.allSettled(
+        [...this.lanes.values()].map(interrupt)
+      );
       // A storage acknowledgement can still publish an accepted lane during shutdown.
       await Promise.allSettled(this.queues.values());
-      const active = [...this.lanes.values()];
-      for (const lane of active) lane.controller.abort();
-      await Promise.allSettled(
-        active.map((lane) =>
-          this.settle(lane, "interrupted", "应用已退出，本次生成已中断")
-        )
-      );
+      await Promise.allSettled([
+        settling,
+        ...[...this.lanes.values()]
+          .filter((lane) => !lane.ending)
+          .map(interrupt),
+      ]);
       await Promise.allSettled(this.queues.values());
       await Promise.allSettled(this.resourceDrains);
     })());

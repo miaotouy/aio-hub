@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChatSingleNodeRuntime } from "../backend/chat/single-node-runtime";
 import { ChatMaintenanceRuntime } from "../backend/chat/maintenance-runtime";
 import { ChatResponseRuntime } from "../backend/chat/response-runtime";
 import { ChatPipelineRuntime } from "../backend/chat/pipeline-runtime";
@@ -48,6 +49,7 @@ export class BackgroundRuntimeServices {
   readonly chatPipelines?: ChatPipelineRuntime;
   readonly chatResponses?: ChatResponseRuntime;
   readonly chatMaintenance?: ChatMaintenanceRuntime;
+  readonly chatSingleNodes?: ChatSingleNodeRuntime;
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
   readonly models?: ChannelModelServices;
@@ -83,7 +85,7 @@ export class BackgroundRuntimeServices {
       this.configuration = new LlmConfiguration(
         new NodeConfigurationStorage(root)
       );
-      if (this.contexts) {
+      if (this.contexts && this.chatResponses) {
         this.chatPipelines = new ChatPipelineRuntime(
           root,
           this.backend,
@@ -94,6 +96,13 @@ export class BackgroundRuntimeServices {
         );
         this.chatMaintenance = new ChatMaintenanceRuntime(
           root,
+          () => this.models
+        );
+        this.chatSingleNodes = new ChatSingleNodeRuntime(
+          root,
+          this.backend,
+          this.chatResponses,
+          this.chatMaintenance,
           () => this.models
         );
         this.chatContexts = new ChatContextRuntime(
@@ -482,6 +491,7 @@ export class BackgroundRuntimeServices {
     return (this.stopping ??= (async () => {
       this.probeDrafts.clear();
       this.http?.shutdown();
+      await this.chatSingleNodes?.shutdown();
       await this.chatContexts?.shutdown();
       await this.chatMaintenance?.shutdown();
       await this.chatPipelines?.shutdown();

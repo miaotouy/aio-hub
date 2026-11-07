@@ -1,0 +1,436 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import os from "node:os";
+import { version } from "../../../package.json";
+import type { BackendServices } from "../services";
+import type { ChatSessionIndex } from "../../shared/chat/session";
+import type { ChatPipelineScope } from "./pipeline-runtime";
+import type { ChatResponseRuntime } from "./response-runtime";
+import type { ChatMaintenanceRuntime } from "./maintenance-runtime";
+import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
+import type { ChatGenerationSessionScope } from "./generation-session-runtime";
+import type { OrchestrateParams } from "../../tools/llm-chat/core/execution/types";
+import {
+  runChatOrchestration,
+  type ChatOrchestrationPorts,
+} from "../../tools/llm-chat/core/execution/chatOrchestrator";
+import type { SingleNodeExecuteParams } from "../../tools/llm-chat/core/execution/types";
+import {
+  executeSingleNode,
+  type SingleNodeExecutionPorts,
+} from "../../tools/llm-chat/core/execution/singleNodeExecutor";
+import { buildEffectiveParameters } from "../../tools/llm-chat/config/parameter-config";
+import { createPortableSnapshotRecorder } from "../../tools/llm-chat/core/execution/requestSnapshotRecorder";
+import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
+import { isAbortError } from "../../llm-apis/errors";
+import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { ChatContextConfiguration } from "./context-configuration";
+import { executionNodes } from "./execution-nodes";
+import { fail, sessionIndex } from "./document";
+import { createModuleLogger } from "../logging";
+const logger = createModuleLogger("backend/chat/single-node");
+export interface BackendSingleNodeOptions {
+  /** Prepared from saved backend state before the generation was accepted. Ownership transfers on success. */
+  pipeline: ChatPipelineScope;
+  /** Full transcription preparation supplied by its owner; this dependency is mandatory. */
+  ensureTranscriptions: SingleNodeExecutionPorts["ensureTranscriptions"];
+}
+/** Production single-model-turn assembly. Public sending and full orchestration are assembled separately. */
+export class ChatSingleNodeRuntime {
+  private configuration: ChatContextConfiguration;
+  private scopes = new Map<() => Promise<void>, () => void>();
+  private stopping?: Promise<void>;
+  constructor(
+    root: string,
+    private backend: BackendServices,
+    private responses: ChatResponseRuntime,
+    private maintenance: ChatMaintenanceRuntime,
+    private models: () => ChannelModelServices | undefined
+  ) {
+    this.configuration = new ChatContextConfiguration(root);
+  }
+  createScope(
+    owner: ChatGenerationSessionScope,
+    options: BackendSingleNodeOptions
+  ) {
+    if (this.stopping) fail("CHAT_GENERATION_STOPPED", "聊天执行服务正在退出");
+    owner.signal.throwIfAborted();
+    const { pipeline } = options,
+      binding = owner.snapshot.binding;
+    if (
+      pipeline.agent.id !== binding.agentId ||
+      pipeline.agent.repositoryRevision !== binding.agentRevision ||
+      pipeline.profile.id !== binding.profileId ||
+      !pipeline.profile.models.some((model) => model.id === binding.modelId)
+    )
+      fail(
+        "CHAT_GENERATION_BINDING_CONFLICT",
+        "生成绑定已变化，请重新发起生成"
+      );
+    const lifetime = new AbortController(),
+      signal = AbortSignal.any([
+        owner.signal,
+        pipeline.signal,
+        lifetime.signal,
+      ]);
+    const executionController = new AbortController();
+    const abortExecution = () => executionController.abort(signal.reason);
+    signal.addEventListener("abort", abortExecution, { once: true });
+    if (signal.aborted) abortExecution();
+    const known = new Set(owner.snapshot.nodeIds),
+      streamed = new Set<string>();
+    const writes = new Set<Promise<unknown>>(),
+      background = new Set<Promise<unknown>>();
+    let failure: unknown, disposed: Promise<void> | undefined;
+    let modelScope: ReturnType<ChannelModelServices["createScope"]> | undefined;
+    let executing = false,
+      sealing = false;
+    const executions = new Set<Promise<unknown>>();
+    const trackWrite = (task: Promise<unknown>) => {
+      writes.add(task);
+      void task.then(
+        () => writes.delete(task),
+        (error) => {
+          writes.delete(task);
+          failure ??= error;
+          lifetime.abort(error);
+        }
+      );
+    };
+    const registerNode = (id: string) => {
+      if (known.has(id)) return;
+      known.add(id);
+      trackWrite(owner.persistSession(owner.session));
+    };
+    const completeBuffers = () => {
+      for (const id of streamed) response.flushStreamBuffers(owner.session, id);
+    };
+    const response = this.responses.createScope({
+      signal,
+      getRequestSettings: () => pipeline.settings.requestSettings,
+      calculateTokens: (...args) =>
+        pipeline.tokenPorts
+          .getContextTokenCalculator()
+          .calculateTokens(...args),
+      publishDelta: (delta) => owner.publishDelta(delta),
+      persistSession: async (session) => {
+        if (sealing) return;
+        // Publish buffered offsets before a checkpoint can advance their stream projection.
+        completeBuffers();
+        await owner.persistSession(session);
+      },
+    });
+    const closeBuffers = () => {
+      for (const id of streamed) {
+        const node = owner.session.nodes[id],
+          status = node?.status;
+        response.completeStreamSegment(owner.session, id);
+        if (node) node.status = status;
+      }
+    };
+    owner.beforeStop(() => {
+      sealing = true;
+      closeBuffers();
+    });
+    const maintenance = this.maintenance.createScope({
+      pipeline,
+      signal,
+      persistSession: async (index, detail) => {
+        completeBuffers();
+        await owner.persistSession({ ...detail, ...index });
+        index.repositoryRevision = detail.repositoryRevision =
+          owner.snapshot.sessionRevision;
+      },
+    });
+    void maintenance.catch(() => {});
+    const getModels = () => {
+      signal.throwIfAborted();
+      if (!modelScope) {
+        const models = this.models();
+        if (!models)
+          fail(
+            "CHAT_MODELS_UNAVAILABLE",
+            "后台模型服务尚未连接，请重新启动应用"
+          );
+        modelScope = models.createScope({
+          signal,
+          vcpWsUrl: pipeline.vcpWsUrl,
+          headers: {
+            appName: "AIO Hub",
+            appVersion: version,
+            userAgent: `AIOHub/${version}`,
+            secChUa: '"AIO Hub"',
+            secChUaPlatform: os.platform(),
+            acceptLanguage: Intl.DateTimeFormat().resolvedOptions().locale,
+          },
+        });
+      }
+      return modelScope;
+    };
+    const currentIndex = () =>
+      sessionIndex(owner.session, owner.snapshot.sessionRevision);
+    const publishIndex = (index: ChatSessionIndex) =>
+      Object.assign(owner.session, index, {
+        repositoryRevision: owner.snapshot.sessionRevision,
+      });
+    const flush = async () => {
+      completeBuffers();
+      await response.flush();
+      await Promise.allSettled(writes);
+      await owner.flush();
+      if (failure) throw failure;
+    };
+    const dispose = () =>
+      (disposed ??= (async () => {
+        closeBuffers();
+        lifetime.abort();
+        try {
+          await Promise.allSettled(executions);
+          await response.dispose();
+          await Promise.allSettled(writes);
+          await maintenance.then(
+            (scope) => scope.dispose(),
+            () => {}
+          );
+          await modelScope?.then(
+            (scope) => scope.dispose(),
+            () => {}
+          );
+          await pipeline.dispose();
+        } finally {
+          signal.removeEventListener("abort", abortExecution);
+          this.scopes.delete(dispose);
+        }
+      })());
+    owner.defer(dispose);
+    this.scopes.set(dispose, completeBuffers);
+    const execute = async (params: SingleNodeExecuteParams) => {
+      signal.throwIfAborted();
+      if (executing)
+        fail("CHAT_GENERATION_BUSY", "本次生成仍在执行，请等待当前请求完成");
+      if (
+        params.session !== owner.session ||
+        owner.session.nodes[params.assistantNode.id] !== params.assistantNode
+      )
+        fail(
+          "CHAT_GENERATION_BINDING_CONFLICT",
+          "请求需要使用本次生成的会话与消息"
+        );
+      executing = true;
+      const task = (async () => {
+        try {
+          const upkeep = await waitForOwnerOperation(() => maintenance, signal);
+          registerNode(params.assistantNode.id);
+          const ports: SingleNodeExecutionPorts = {
+            getSettings: () => pipeline.settings,
+            getSessionIndex: (id) =>
+              id === owner.session.id ? currentIndex() : undefined,
+            getProfileById: (id) =>
+              pipeline.profiles.find((profile) => profile.id === id),
+            buildEffectiveParameters,
+            getAvailableAnchors: () => CONTEXT_ANCHORS,
+            loadWorldbooks: (ids) => pipeline.loadWorldbooks(ids),
+            ensureTranscriptions: options.ensureTranscriptions,
+            executePipeline: (context) => pipeline.execute(context),
+            sendRequest: async (request) => {
+              const model = await waitForOwnerOperation(getModels, signal);
+              return model.sendRequest({
+                ...request,
+                signal: request.signal
+                  ? AbortSignal.any([request.signal, signal])
+                  : signal,
+              });
+            },
+            handleStreamUpdate: (session, id, chunk, reasoning) => {
+              registerNode(id);
+              streamed.add(id);
+              response.handleStreamUpdate(session, id, chunk, reasoning);
+            },
+            completeStreamSegment: response.completeStreamSegment,
+            validateAndFixUsage: response.validateAndFixUsage,
+            finalizeNode: async (...args) => {
+              completeBuffers();
+              await flush();
+              await response.finalizeNode(...args);
+              await owner.replaceOutput(args[0], [args[1]]);
+            },
+            checkAndCompress: (index, detail) => {
+              const operation = upkeep
+                .checkAndCompress(index, detail)
+                .then((result) => {
+                  publishIndex(index);
+                  return result;
+                });
+              background.add(operation);
+              void operation
+                .finally(() => background.delete(operation))
+                .catch(() => {});
+              return operation;
+            },
+            isAbortError: (error) => signal.aborted || isAbortError(error),
+            nodes: executionNodes,
+            snapshots: {
+              loadSettings: async () => {
+                const saved = await this.configuration.read(
+                  "llm-chat/request-snapshot-settings.json",
+                  signal
+                );
+                if (
+                  saved &&
+                  ((saved.enabled !== undefined &&
+                    typeof saved.enabled !== "boolean") ||
+                    (saved.saveTextPreview !== undefined &&
+                      typeof saved.saveTextPreview !== "boolean"))
+                )
+                  throw new Error("请求记录设置格式无效，请重新保存设置");
+                return {
+                  enabled: saved?.enabled !== false,
+                  saveTextPreview: saved?.saveTextPreview === true,
+                };
+              },
+              prepare: (id) => this.backend.sessions.snapshots.prepare(id),
+              reportError: (error) => logger.warn("保存请求诊断失败", error),
+              createRecorder: (context) =>
+                createPortableSnapshotRecorder(context, {
+                  repository: this.backend.sessions.snapshots,
+                  reportError: (error) =>
+                    logger.warn("保存请求诊断失败", error),
+                }),
+            },
+            logger,
+          };
+          const result = await executeSingleNode(
+            {
+              ...params,
+              agentConfig: {
+                profileId: binding.profileId,
+                modelId: binding.modelId,
+                parameters: pipeline.agent.parameters ?? {},
+              },
+              executionAgent: pipeline.agent,
+              effectiveUserProfile: pipeline.userProfile ?? null,
+              abortController: executionController,
+              onResponseNode: (node) => {
+                registerNode(node.id);
+                params.onResponseNode?.(node);
+              },
+            },
+            ports
+          );
+          await flush();
+          return result;
+        } finally {
+          executing = false;
+        }
+      })();
+      executions.add(task);
+      try {
+        return await task;
+      } finally {
+        executions.delete(task);
+      }
+    };
+    let orchestrating = false;
+    const orchestrate = async (
+      params: OrchestrateParams,
+      requestApproval: ChatOrchestrationPorts["requestApproval"]
+    ) => {
+      signal.throwIfAborted();
+      if (orchestrating || executing)
+        fail("CHAT_GENERATION_BUSY", "本次生成仍在执行，请等待完成");
+      if (params.session !== owner.session)
+        fail("CHAT_GENERATION_BINDING_CONFLICT", "编排需要使用本次生成的会话");
+      orchestrating = true;
+      const tools = this.backend.chatTools.createScope(owner);
+      try {
+        const result = await runChatOrchestration(
+          {
+            ...params,
+            session: owner.session,
+            executionAgent: pipeline.agent,
+            effectiveUserProfile: pipeline.userProfile ?? null,
+            agentConfig: {
+              profileId: binding.profileId,
+              modelId: binding.modelId,
+              parameters: pipeline.agent.parameters ?? {},
+            },
+            abortController: executionController,
+          },
+          {
+            executeSingleNode: execute,
+            ...tools,
+            requestApproval,
+            waitForContextCompression: (id, callerSignal) =>
+              this.maintenance.waitForContextCompression(id, callerSignal),
+            getNodePath: executionNodes.getNodePath,
+            updateActiveLeaf: executionNodes.updateActiveLeaf,
+            persistSession: async (session) => {
+              completeBuffers();
+              await owner.persistSession(session);
+            },
+            handleNodeError: response.handleNodeError,
+            generateSessionTopic: () => {
+              const operation = maintenance.then(async (scope) => {
+                const index = currentIndex();
+                if (scope.shouldAutoName(index, owner.session)) {
+                  await scope.generateTopicName(index, owner.session);
+                  publishIndex(index);
+                }
+              });
+              background.add(operation);
+              void operation
+                .finally(() => background.delete(operation))
+                .catch((error) => logger.warn("自动命名失败", error));
+            },
+            logger,
+          }
+        );
+        await Promise.allSettled(background);
+        await tools.flush();
+        await flush();
+        if (result.status === "cancelled") await owner.cancel();
+        else
+          await owner.finish(
+            result.status === "complete" ? "completed" : "error",
+            result.error instanceof Error
+              ? result.error.message
+              : result.error === undefined
+                ? undefined
+                : String(result.error)
+          );
+        return result;
+      } finally {
+        orchestrating = false;
+      }
+    };
+    return {
+      execute,
+      orchestrate,
+      flush,
+      dispose,
+      async drainMaintenance() {
+        await Promise.allSettled(background);
+      },
+      async generateTopic() {
+        const scope = await maintenance;
+        const index = currentIndex();
+        const result = await scope.generateTopicName(index, owner.session);
+        publishIndex(index);
+        return result;
+      },
+      waitForContextCompression: (
+        sessionId: string,
+        callerSignal: AbortSignal
+      ) => this.maintenance.waitForContextCompression(sessionId, callerSignal),
+      handleNodeError: response.handleNodeError,
+    };
+  }
+  shutdown() {
+    if (this.stopping) return this.stopping;
+    for (const flush of this.scopes.values()) flush();
+    return (this.stopping = (async () => {
+      await this.backend.chatSessions.shutdown();
+      await Promise.all([...this.scopes.keys()].map((dispose) => dispose()));
+    })());
+  }
+}

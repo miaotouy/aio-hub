@@ -22,6 +22,7 @@ import {
   executeKnowledgeReferences,
 } from "./knowledge-reference";
 import { findCombinedGeneration } from "./generation-queue";
+import type { ChatGenerationSeed } from "./generation-journal";
 import { generationCommand } from "./generation-command";
 import { fail, identity, fingerprint } from "./document";
 import { assertArguments } from "../tools/types";
@@ -51,15 +52,21 @@ export class ChatGenerationRuntime {
   ) {
     this.unsubscribe = backend.chatSessions.onReleased(() => this.wake());
   }
-  submit(value: unknown): Promise<ChatGenerationReceipt> {
+  submit(
+    value: unknown,
+    subAgentOwner?: ChatGenerationSeed["subAgentOwner"]
+  ): Promise<ChatGenerationReceipt> {
     if (this.closing) fail("CHAT_GENERATION_STOPPED", "聊天后台正在退出");
     const command = generationCommand(value);
-    const task = this.accept(command);
+    const task = this.accept(command, subAgentOwner);
     this.accepting.add(task);
     void task.finally(() => this.accepting.delete(task)).catch(() => {});
     return task;
   }
-  private async accept(command: ChatGenerationCommand) {
+  private async accept(
+    command: ChatGenerationCommand,
+    subAgentOwner?: ChatGenerationSeed["subAgentOwner"]
+  ) {
     let pipeline: ChatPipelineScope | undefined;
     const receipt = await this.backend.chatSessions.accept(
       command,
@@ -224,6 +231,7 @@ export class ChatGenerationRuntime {
         // Avoid undefined fields crossing the durable JSON boundary.
         assistant.metadata = JSON.parse(JSON.stringify(assistant.metadata));
         return {
+          ...(subAgentOwner ? { subAgentOwner } : {}),
           session,
           assistantNodeId: assistant.id,
           preparationNodeIds,

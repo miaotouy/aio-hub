@@ -1,6 +1,6 @@
 # Sub-Agent 与后台任务系统
 
-> 状态：后台调度、任务中心、Companion 投影、历史迁移与基线补全已接线。最后更新：2026-11-08。
+> 状态：后台调度、任务中心、Companion 投影、历史迁移、基线补全与备份恢复已接线。最后更新：2026-11-08。
 > 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/backend-sub-agents-client.ts`。
 > 总体施工：[聊天、Agent 与工具运行时重构](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 > 专项设计：[伴生分栏](./docs/Plan/chat-companion-dock-slot.md)、[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
@@ -20,7 +20,7 @@ Tauri、Electron 共用 Bun 中的 `SubAgentRuntime`。后台工具目录登记 
 
 `BackgroundRuntimeServices` 装配完整聊天能力时注册子 Agent 服务。注册入口使用延迟取得的运行时，首轮上下文发现即可取得工具元数据。退出时先停止子任务观察和受理，再由共享生成所有者结算活动生成与资源。
 
-任务中心、派发卡片、标题栏和 Companion 通过 `backend-sub-agents-client.ts` 消费后台快照。原 `sub-agent.registry.ts`、前端 `BackgroundTaskRegistry`、结果队列与审批桥保留为执行链清理来源，后续工作见第 7 节。
+任务中心、派发卡片、标题栏和 Companion 通过 `backend-sub-agents-client.ts` 消费后台快照。原 `sub-agent.registry.ts`、前端 `BackgroundTaskRegistry`、结果队列与审批桥保留为执行链清理来源，后续工作见第 8 节。
 
 ## 2. 数据与恢复
 
@@ -45,7 +45,10 @@ queued → running ↔ awaiting_approval
 - 终态保留结果摘要或可行动错误，清除当前操作与审批关注标记。
 - 重启先恢复共享生成，再关联任务。未完成生成按生成仓储的恢复结果结算；生成已完成、任务结算尚未落盘时，重新取得完成结果。
 - 完成后待投递记录持续保存，启动及后续读取会尝试投递。父会话删除时记录为投递目标不可用，任务结果继续可查。
-- 仓储整体导出使用 SQLite 备份，因此包含新增领域表。
+- 仓储整体导出使用 SQLite 备份，导出前把已结算审批审计写入任务快照；恢复到独立数据目录后仍可读取来源、证据、风险、置信度、原因与时间。
+- 导入事务在生成记录恢复后接入任务和续聊关系。完整恢复中断本地活动任务并替换续聊索引，保留本地任务身份与回执；合并恢复只接入实际导入的子会话，保留本地任务及其父会话。缺少两张领域表的旧备份可继续导入，身份冲突或损坏记录使本次导入回滚。
+- 恢复递增任务序号并更换内部 epoch。生成受理与投影、指导追加和结果投递校验该版本；指导检查与消息写入、结果追加与投递结算分别共用事务。窗口收到过期指导错误后可显式重试原操作。
+- 活动推理在恢复时中断；已有完成／取消／失败的生成结果补齐任务终态。待投递结果仅在父会话也被恢复时继续补发。固定结果消息身份去重，恢复版本对应独立投递回执，父会话回滚后仍能补发一次。导入完成主动协调后台资源及投递。
 
 ## 3. 模型、身份与派发深度
 
@@ -134,4 +137,4 @@ Companion 使用 `refreshObservedSession` 按会话 ID 读取后台并附着共�
 ## 8. 后续交接
 
 1. 清理旧 Renderer 调度、审批桥、队列与持久化所有者。
-2. 补齐子任务／子对话领域表的备份导入恢复、终态归档及保留策略；整体 SQLite 导出已包含这些领域表。
+2. 完善终态任务归档及保留策略。

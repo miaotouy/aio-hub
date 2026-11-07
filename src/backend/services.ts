@@ -61,7 +61,7 @@ export class BackendServices {
     private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"],
     private knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">,
     models?: () => ChannelModelServices | undefined,
-    subAgents?: () => SubAgentRuntime
+    private subAgents?: () => SubAgentRuntime
   ) {
     const sessions = (this.sessions = new SessionRepository(root));
     this.userProfiles = new UserProfileRepository(
@@ -215,8 +215,10 @@ export class BackendServices {
     }
     if ((SESSION_REPOSITORY_METHODS as readonly string[]).includes(method)) {
       await this.ready;
-      if (method === "sessions.exportRepository")
+      if (method === "sessions.exportRepository") {
+        await this.subAgents?.().checkpoint();
         return this.sessions.exportRepository();
+      }
       if (method === "sessions.list") return this.sessions.list();
       if (method === "sessions.reconcile") return this.sessions.reconcile();
       if (method === "sessions.diagnostics") return this.sessions.diagnostics();
@@ -231,12 +233,15 @@ export class BackendServices {
             ),
             payload.id as string
           );
-        case "sessions.importRepository":
-          return this.afterSessionCommit(
+        case "sessions.importRepository": {
+          const result = await this.afterSessionCommit(
             this.sessions.importRepository(
               payload as unknown as SessionRepositoryRpc["sessions.importRepository"]["params"]
             )
           );
+          await this.subAgents?.().reconcile();
+          return result;
+        }
         case "sessions.importSession":
           return this.afterSessionCommit(
             this.sessions.importSession(

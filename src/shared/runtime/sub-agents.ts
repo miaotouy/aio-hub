@@ -1,12 +1,37 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { BackgroundTaskSnapshot } from "../../services/background-tasks/types";
+import type {
+  BackgroundTaskApprovalRecord,
+  BackgroundTaskSnapshot,
+} from "../../services/background-tasks/types";
 export interface SubAgentTaskSnapshot extends BackgroundTaskSnapshot {
   generationId?: string;
 }
 export interface SubAgentApproval {
   taskId: string;
   approval: import("./tools").ToolApproval;
+}
+/** Settled audit survives repository export independently of the live tool-task owner. */
+export function settledSubAgentApprovals(
+  items: readonly SubAgentApproval[]
+): BackgroundTaskApprovalRecord[] {
+  return items
+    .filter((item) => item.approval.status !== "pending")
+    .map(({ approval }) => ({
+      requestId: approval.id,
+      toolId: "",
+      methodName: "",
+      toolName: approval.title,
+      decision: approval.status === "approved" ? "approved" : "rejected",
+      origin: approval.audit?.origin ?? "cancelled",
+      arbiterEngine: approval.audit?.arbiter?.engine,
+      arbiterAction: approval.audit?.arbiter?.action,
+      risk: approval.audit?.arbiter?.risk,
+      confidence: approval.audit?.arbiter?.confidence,
+      riskLevel: approval.audit?.arbiter?.llm?.riskLevel,
+      reason: approval.audit?.arbiter?.reason,
+      at: new Date(approval.resolvedAt ?? approval.requestedAt).toISOString(),
+    }));
 }
 export interface SubAgentRpc {
   "subAgents.ensureBaseline": { params: null; result: null };

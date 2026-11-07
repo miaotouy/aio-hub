@@ -3,7 +3,10 @@
 import { computed, ref, shallowRef, watch, type Ref } from "vue";
 import { backendSubAgentsClient } from "@/services/backend-sub-agents-client";
 import { backendToolsClient } from "@/services/backend-tools-client";
-import type { SubAgentApproval } from "@/shared/runtime/sub-agents";
+import {
+  settledSubAgentApprovals,
+  type SubAgentApproval,
+} from "@/shared/runtime/sub-agents";
 import type { BackgroundTaskApprovalRecord } from "@/services/background-tasks/types";
 /** Observe only the selected sub-generation's durable approvals. */
 export function useSubAgentApprovals(
@@ -77,22 +80,8 @@ export function useSubAgentApprovals(
     const records = new Map(
       (savedHistory?.value ?? []).map((record) => [record.requestId, record])
     );
-    for (const { approval } of approvals.value) {
-      if (approval.status === "pending") continue;
-      records.set(approval.id, {
-        requestId: approval.id,
-        toolId: "",
-        methodName: "",
-        toolName: approval.title,
-        decision: approval.status === "approved" ? "approved" : "rejected",
-        origin: approval.audit?.origin ?? "cancelled",
-        arbiterEngine: approval.audit?.arbiter?.engine,
-        arbiterAction: approval.audit?.arbiter?.action,
-        risk: approval.audit?.arbiter?.risk,
-        riskLevel: approval.audit?.arbiter?.llm?.riskLevel,
-        at: new Date(approval.resolvedAt ?? approval.requestedAt).toISOString(),
-      });
-    }
+    for (const record of settledSubAgentApprovals(approvals.value))
+      records.set(record.requestId, record);
     return [...records.values()].sort(
       (a, b) => Date.parse(b.at) - Date.parse(a.at)
     );

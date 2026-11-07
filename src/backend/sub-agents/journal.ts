@@ -1,10 +1,17 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { GenerationJournalPorts } from "../chat/generation-journal";
+import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { SessionWriteReceipt } from "../../shared/runtime/sessions";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";
 import type { SubAgentTaskSnapshot } from "../../shared/runtime/sub-agents";
-import { identity, fail, normalizeDocument } from "../chat/document";
+import {
+  identity,
+  fail,
+  fingerprint,
+  normalizeDocument,
+} from "../chat/document";
 export interface SubAgentConversation {
   conversationId: string;
   agentId: string;
@@ -13,6 +20,7 @@ export interface SubAgentConversation {
   lastUsedAt: string;
 }
 export interface SubAgentExecutionRecord {
+  epoch?: string;
   source?: "runtime";
   operationId: string;
   requestHash: string;
@@ -28,6 +36,7 @@ export interface SubAgentExecutionRecord {
 }
 /** Imported snapshots have no executable binding or pending delivery. */
 export interface LegacySubAgentRecord {
+  epoch?: string;
   source: "legacy";
   operationId: string;
   requestHash: string;
@@ -39,9 +48,18 @@ export type SubAgentRecord = SubAgentExecutionRecord | LegacySubAgentRecord;
 export const SUB_AGENT_SCHEMA = `CREATE TABLE IF NOT EXISTS sub_agent_tasks(id TEXT PRIMARY KEY,operation_id TEXT UNIQUE NOT NULL,body_json TEXT NOT NULL);CREATE TABLE IF NOT EXISTS sub_agent_conversations(id TEXT PRIMARY KEY,body_json TEXT NOT NULL);`;
 export const subAgentTerminal = (state: string) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(state);
+export interface SubAgentAppendCommand {
+  operationId: string;
+  sessionId: string;
+  node: ChatMessageNode;
+}
+export interface SubAgentJournalPorts extends GenerationJournalPorts {
+  /** Called only inside the journal's existing transaction. */
+  appendMessageNow(command: SubAgentAppendCommand): SessionWriteReceipt;
+}
 /** Subtask admission and its new child session share the session transaction. */
 export class SubAgentJournal {
-  constructor(private ports: GenerationJournalPorts) {}
+  constructor(private ports: SubAgentJournalPorts) {}
   private get db() {
     return this.ports.database();
   }
@@ -121,12 +139,17 @@ export class SubAgentJournal {
       });
     });
   }
-  patch(id: string, update: (record: SubAgentRecord) => void) {
+  patch(
+    id: string,
+    update: (record: SubAgentRecord) => void,
+    expected?: { epoch: string | undefined }
+  ) {
     return this.ports.track(async () => {
       await this.ports.ready();
       return this.ports.atomic(() => {
         const record = this.stored(id),
           before = JSON.stringify(record);
+        if (expected && record.epoch !== expected.epoch) return record;
         update(record);
         if (JSON.stringify(record) !== before) {
           record.snapshot.seq++;
@@ -134,6 +157,90 @@ export class SubAgentJournal {
           this.write(record);
         }
         return structuredClone(record);
+      });
+    });
+  }
+  appendGuidance(
+    id: string,
+    epoch: string | undefined,
+    command: SubAgentAppendCommand
+  ) {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const record = this.stored(id);
+        if (
+          record.epoch !== epoch ||
+          record.snapshot.childSessionId !== command.sessionId
+        )
+          fail(
+            "SUB_AGENT_RECORD_CHANGED",
+            "子任务已从备份恢复，请刷新后重新提交指导"
+          );
+        return this.ports.appendMessageNow(command);
+      });
+    });
+  }
+  deliver(id: string, epoch: string | undefined) {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const record = this.stored(id);
+        if (
+          record.epoch !== epoch ||
+          record.source === "legacy" ||
+          record.delivery !== "pending" ||
+          !subAgentTerminal(record.snapshot.state)
+        )
+          return record;
+        const parentId = record.snapshot.parentSessionId;
+        let parent: SessionDocument | undefined;
+        if (parentId) {
+          try {
+            parent = this.ports.latest(parentId).document;
+          } catch (error) {
+            if ((error as { code?: string }).code !== "SESSION_NOT_FOUND")
+              throw error;
+          }
+        }
+        if (!parent || !parentId) record.delivery = "unavailable";
+        else {
+          const nodeId = `sub-result-${id}`;
+          const existing = parent.nodes[nodeId];
+          if (existing && existing.metadata?.origin?.taskId !== id)
+            fail(
+              "SESSION_NODE_CONFLICT",
+              "子任务结果消息标识已被使用，请检查父会话"
+            );
+          if (!existing)
+            this.ports.appendMessageNow({
+              operationId: record.epoch
+                ? `sub-delivery-${fingerprint([id, record.epoch])}`
+                : `sub-delivery-${id}`,
+              sessionId: parentId,
+              node: {
+                id: nodeId,
+                parentId: null,
+                childrenIds: [],
+                role: "system",
+                content: `子任务「${record.snapshot.targetAgent.actorDisplayName || record.snapshot.targetAgent.actorId || "智能体"}」${record.snapshot.state === "completed" ? "已完成" : "已结束"}：\n${record.snapshot.result?.summary || record.snapshot.error?.message || ""}\nconversationId: ${record.snapshot.conversationId}`,
+                status: "complete",
+                isEnabled: true,
+                metadata: {
+                  origin: {
+                    kind: "system",
+                    channel: "system_event",
+                    taskId: id,
+                  },
+                },
+              },
+            });
+          record.delivery = "delivered";
+        }
+        record.snapshot.seq++;
+        record.snapshot.updatedAt = new Date().toISOString();
+        this.write(record);
+        return record;
       });
     });
   }

@@ -102,7 +102,11 @@ function approval(value: unknown): value is BackgroundTaskApprovalRecord {
     date(value.at)
   );
 }
-function task(raw: unknown, now: string): SubAgentTaskSnapshot | undefined {
+export function decodeStoredTaskSnapshot(
+  raw: unknown,
+  now: string,
+  interrupt = true
+): SubAgentTaskSnapshot | undefined {
   if (
     !object(raw) ||
     !isEntityId(raw.taskId) ||
@@ -190,7 +194,7 @@ function task(raw: unknown, now: string): SubAgentTaskSnapshot | undefined {
     };
   if (Array.isArray(raw.approvals))
     snapshot.approvals = raw.approvals.filter(approval).slice(-10);
-  if (!subAgentTerminal(snapshot.state)) {
+  if (interrupt && !subAgentTerminal(snapshot.state)) {
     snapshot.state = "interrupted";
     snapshot.phase = "interrupted";
     snapshot.seq++;
@@ -262,7 +266,7 @@ export function decodeLegacySubAgents(
           );
         else conversations.set(value.conversationId, value);
       } else {
-        const value = task(entry, now);
+        const value = decodeStoredTaskSnapshot(entry, now);
         if (!value)
           issue(location, "sub-agent-legacy", "历史任务快照无效，原文已备份");
         else if (tasks.has(value.taskId))

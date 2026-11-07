@@ -9,7 +9,11 @@ import { ToolRuntimeError, assertArguments } from "../tools/types";
 import { identity, fingerprint } from "../chat/document";
 import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";
 import type { SessionDocument } from "../../shared/runtime/sessions";
-import type { MessageOrigin } from "../../services/background-tasks/types";
+import type {
+  BackgroundTaskApprovalRecord,
+  MessageOrigin,
+} from "../../services/background-tasks/types";
+import { settledSubAgentApprovals } from "../../shared/runtime/sub-agents";
 import type {
   SubAgentRpc,
   SubAgentTaskSnapshot,
@@ -26,6 +30,17 @@ const text = (value: unknown, label: string) => {
     throw new ToolRuntimeError("INVALID_ARGUMENTS", `请提供有效的${label}`);
   return value.trim();
 };
+function mergeAudits(
+  snapshot: SubAgentTaskSnapshot,
+  audits: BackgroundTaskApprovalRecord[]
+) {
+  if (!audits.length) return;
+  const history = new Map(
+    (snapshot.approvals ?? []).map((item) => [item.requestId, item])
+  );
+  for (const item of audits) history.set(item.requestId, item);
+  snapshot.approvals = [...history.values()].slice(-10);
+}
 interface Caller {
   agent?: { id: string; revision: number };
   origin: MessageOrigin;
@@ -294,8 +309,10 @@ export class SubAgentRuntime {
           runtimeGeneration: 1,
           ...(caller.parentTaskId ? { parentTaskId: caller.parentTaskId } : {}),
         };
+        context.signal.throwIfAborted();
         let record: SubAgentRecord = await this.journal.accept(
           {
+            epoch: crypto.randomUUID(),
             operationId,
             requestHash,
             snapshot,
@@ -320,27 +337,34 @@ export class SubAgentRuntime {
           const saved = await this.backend.sessions.get(conversation.sessionId);
           if (!saved)
             throw new ToolRuntimeError("SESSION_NOT_FOUND", "子会话已删除");
-          const receipt = await this.generations.submit({
-            operationId: record.generationOperationId,
-            sessionId: conversation.sessionId,
-            expectedSessionRevision: saved.detail.repositoryRevision!,
-            targetNodeId: saved.detail.activeLeafId,
-            mode: "send",
-            input: { text: message },
-            queueMode: "chained",
-            agent: record.agent,
-            modelOverride: record.model,
-            delegationDepth: depth,
-          });
-          record = await this.journal.patch(taskId, (current) => {
-            current.generationId = receipt.id;
-            current.snapshot.generationId = receipt.id;
-          });
+          const receipt = await this.generations.submit(
+            {
+              operationId: record.generationOperationId,
+              sessionId: conversation.sessionId,
+              expectedSessionRevision: saved.detail.repositoryRevision!,
+              targetNodeId: saved.detail.activeLeafId,
+              mode: "send",
+              input: { text: message },
+              queueMode: "chained",
+              agent: record.agent,
+              modelOverride: record.model,
+              delegationDepth: depth,
+            },
+            { taskId, epoch: record.epoch }
+          );
+          record = await this.journal.patch(
+            taskId,
+            (current) => {
+              current.generationId = receipt.id;
+              current.snapshot.generationId = receipt.id;
+            },
+            { epoch: record.epoch }
+          );
           if (record.snapshot.state === "cancelled")
             await this.generations.call("chat.cancelGeneration", {
               id: receipt.id,
             });
-          else
+          else if (!subAgentTerminal(record.snapshot.state))
             await this.generations.call("chat.startGeneration", {
               id: receipt.id,
             });
@@ -453,7 +477,11 @@ export class SubAgentRuntime {
       .filter((node) => node?.role === "assistant");
     return messages[messages.length - 1]?.content ?? "";
   }
-  private async project(taskId: string, generation: ChatGenerationSnapshot) {
+  private async project(
+    taskId: string,
+    generation: ChatGenerationSnapshot,
+    epoch: string | undefined
+  ) {
     const state =
       generation.status === "error"
         ? "failed"
@@ -482,80 +510,89 @@ export class SubAgentRuntime {
         ?.displayName ||
       descriptor?.name ||
       "工具";
-    return this.journal.patch(taskId, (current) => {
-      if (subAgentTerminal(current.snapshot.state)) return;
-      if (current.snapshot.state !== state) {
-        current.snapshot.state = state;
-        current.snapshot.phase = state;
-        current.snapshot.lastOperationSummary =
-          state === "running"
-            ? "正在生成子任务回复"
-            : state === "queued"
-              ? "等待前序任务完成"
-              : state === "awaiting_approval"
-                ? "等待工具审批"
-                : state === "completed"
-                  ? reply?.replace(/\s+/g, " ").slice(0, 160) || "子任务已完成"
-                  : generation.error || "子任务已结束";
-        current.snapshot.recentActivity = [
-          ...current.snapshot.recentActivity,
-          {
-            id: crypto.randomUUID(),
-            taskId,
-            kind: "state_changed" as const,
-            actor: current.snapshot.targetAgent,
-            timestamp: new Date().toISOString(),
-            summary: current.snapshot.lastOperationSummary,
-          },
-        ].slice(-8);
-      }
-      if (state === "awaiting_approval")
-        current.snapshot.attention = "awaiting_approval";
-      else delete current.snapshot.attention;
-      if (state === "running")
-        current.snapshot.startedAt ??= new Date(
-          generation.acceptedAt
-        ).toISOString();
-      if (!final) {
-        current.snapshot.currentOperation = {
-          kind:
-            activeTool?.status === "waitingApproval"
-              ? "approval"
-              : activeTool
-                ? "tool_call"
-                : state === "queued"
-                  ? "waiting"
-                  : "llm_generation",
-          name: activeTool
-            ? operationName
-            : current.snapshot.targetAgent.actorDisplayName,
-          requestId: activeTool?.id ?? generation.id,
-          startedAt: new Date(
-            activeTool?.createdAt ?? generation.acceptedAt
-          ).toISOString(),
-          summary: activeTool
-            ? `${activeTool.status === "waitingApproval" ? "等待批准" : "正在调用"}：${operationName}`
-            : current.snapshot.lastOperationSummary,
-        };
-      }
-      if (final) {
-        delete current.snapshot.currentOperation;
-        if (state === "completed")
-          current.snapshot.result = {
-            summary: current.snapshot.lastOperationSummary,
-            completedAt: new Date(generation.updatedAt).toISOString(),
+    const audits = settledSubAgentApprovals(
+      await this.backend.tools.approvalsForGeneration(generation.id)
+    );
+    return this.journal.patch(
+      taskId,
+      (current) => {
+        if (subAgentTerminal(current.snapshot.state)) return;
+        mergeAudits(current.snapshot, audits);
+        if (current.snapshot.state !== state) {
+          current.snapshot.state = state;
+          current.snapshot.phase = state;
+          current.snapshot.lastOperationSummary =
+            state === "running"
+              ? "正在生成子任务回复"
+              : state === "queued"
+                ? "等待前序任务完成"
+                : state === "awaiting_approval"
+                  ? "等待工具审批"
+                  : state === "completed"
+                    ? reply?.replace(/\s+/g, " ").slice(0, 160) ||
+                      "子任务已完成"
+                    : generation.error || "子任务已结束";
+          current.snapshot.recentActivity = [
+            ...current.snapshot.recentActivity,
+            {
+              id: crypto.randomUUID(),
+              taskId,
+              kind: "state_changed" as const,
+              actor: current.snapshot.targetAgent,
+              timestamp: new Date().toISOString(),
+              summary: current.snapshot.lastOperationSummary,
+            },
+          ].slice(-8);
+        }
+        if (state === "awaiting_approval")
+          current.snapshot.attention = "awaiting_approval";
+        else delete current.snapshot.attention;
+        if (state === "running")
+          current.snapshot.startedAt ??= new Date(
+            generation.acceptedAt
+          ).toISOString();
+        if (!final) {
+          current.snapshot.currentOperation = {
+            kind:
+              activeTool?.status === "waitingApproval"
+                ? "approval"
+                : activeTool
+                  ? "tool_call"
+                  : state === "queued"
+                    ? "waiting"
+                    : "llm_generation",
+            name: activeTool
+              ? operationName
+              : current.snapshot.targetAgent.actorDisplayName,
+            requestId: activeTool?.id ?? generation.id,
+            startedAt: new Date(
+              activeTool?.createdAt ?? generation.acceptedAt
+            ).toISOString(),
+            summary: activeTool
+              ? `${activeTool.status === "waitingApproval" ? "等待批准" : "正在调用"}：${operationName}`
+              : current.snapshot.lastOperationSummary,
           };
-        else
-          current.snapshot.error = {
-            message:
-              generation.error ||
-              (state === "cancelled"
-                ? "子任务已取消"
-                : "应用已重启，子任务已中断"),
-            failedAt: new Date(generation.updatedAt).toISOString(),
-          };
-      }
-    });
+        }
+        if (final) {
+          delete current.snapshot.currentOperation;
+          if (state === "completed")
+            current.snapshot.result = {
+              summary: current.snapshot.lastOperationSummary,
+              completedAt: new Date(generation.updatedAt).toISOString(),
+            };
+          else
+            current.snapshot.error = {
+              message:
+                generation.error ||
+                (state === "cancelled"
+                  ? "子任务已取消"
+                  : "应用已重启，子任务已中断"),
+              failedAt: new Date(generation.updatedAt).toISOString(),
+            };
+        }
+      },
+      { epoch }
+    );
   }
   private watch(taskId: string) {
     if (this.watchers.has(taskId)) return;
@@ -570,7 +607,7 @@ export class SubAgentRuntime {
           const generation = await this.backend.sessions.generations.get(
             record.generationId
           );
-          record = await this.project(taskId, generation);
+          record = await this.project(taskId, generation, record.epoch);
           const final = generationTerminal(generation.status);
           if (final) {
             this.deliver(record);
@@ -598,54 +635,57 @@ export class SubAgentRuntime {
       await sleep(50, undefined, { signal: combined });
     }
   }
+  /** Freeze settled tool evidence into the transaction-consistent session export. */
+  async checkpoint() {
+    await this.ready();
+    for (const record of await this.journal.list()) {
+      if (!record.generationId) continue;
+      const audits = settledSubAgentApprovals(
+        await this.backend.tools.approvalsForGeneration(record.generationId)
+      );
+      if (audits.length)
+        await this.journal.patch(
+          record.snapshot.taskId,
+          (current) => mergeAudits(current.snapshot, audits),
+          { epoch: record.epoch }
+        );
+    }
+  }
+  async reconcile() {
+    await this.ready();
+    for (const record of await this.journal.list()) {
+      if (subAgentTerminal(record.snapshot.state)) this.deliver(record);
+      else this.watch(record.snapshot.taskId);
+    }
+  }
   private deliver(record: SubAgentRecord) {
     const id = record.snapshot.taskId;
+    const key = `${id}:${record.epoch ?? ""}`;
     if (
       record.source === "legacy" ||
       record.delivery !== "pending" ||
       !subAgentTerminal(record.snapshot.state) ||
-      this.deliveries.has(id)
+      this.deliveries.has(key)
     )
       return;
     const task = (async () => {
-      const parentId = record.snapshot.parentSessionId!;
-      while (this.backend.chatSessions.resourceRuns(parentId).length)
-        await sleep(100, undefined, { signal: this.lifetime.signal });
-      this.lifetime.signal.throwIfAborted();
-      if (!(await this.backend.sessions.get(parentId))) {
-        await this.journal.patch(id, (current) => {
-          current.delivery = "unavailable";
-        });
-        return;
+      const parentId = record.snapshot.parentSessionId;
+      if (parentId) {
+        while (this.backend.chatSessions.resourceRuns(parentId).length)
+          await sleep(100, undefined, { signal: this.lifetime.signal });
       }
-      await this.backend.sessions.appendMessage({
-        operationId: `sub-delivery-${id}`,
-        sessionId: parentId,
-        node: {
-          id: `sub-result-${id}`,
-          parentId: null,
-          childrenIds: [],
-          role: "system",
-          content: `子任务「${record.snapshot.targetAgent.actorDisplayName || record.snapshot.targetAgent.actorId || "智能体"}」${record.snapshot.state === "completed" ? "已完成" : "已结束"}：\n${record.snapshot.result?.summary || record.snapshot.error?.message || ""}\nconversationId: ${record.snapshot.conversationId}`,
-          status: "complete",
-          isEnabled: true,
-          metadata: {
-            origin: { kind: "system", channel: "system_event", taskId: id },
-          },
-        },
-      });
-      await this.backend.chatSessions.reconcile(parentId);
-      await this.journal.patch(id, (current) => {
-        current.delivery = "delivered";
-      });
+      this.lifetime.signal.throwIfAborted();
+      await this.journal.deliver(id, record.epoch);
+      if (parentId) await this.backend.chatSessions.reconcile(parentId);
     })()
       .catch((error) => {
         if (!this.lifetime.signal.aborted)
           logger.error("子任务结果投递失败", error);
       })
-      .finally(() => this.deliveries.delete(id));
-    this.deliveries.set(id, task);
+      .finally(() => this.deliveries.delete(key));
+    this.deliveries.set(key, task);
   }
+
   async cancel(taskId: string, context?: ToolCallContext) {
     await this.ready();
     identity(taskId);
@@ -664,7 +704,8 @@ export class SubAgentRuntime {
         });
         record = await this.project(
           taskId,
-          await this.backend.sessions.generations.get(record.generationId)
+          await this.backend.sessions.generations.get(record.generationId),
+          record.epoch
         );
       } else
         record = await this.journal.patch(taskId, (current) => {
@@ -705,26 +746,30 @@ export class SubAgentRuntime {
         if (prior.snapshot.conversationId === record.snapshot.conversationId)
           await this.wait(prior.snapshot.taskId, context?.signal);
       context?.signal.throwIfAborted();
-      const receipt = await this.backend.sessions.appendMessage({
-        operationId: command.operationId,
-        sessionId: record.snapshot.childSessionId,
-        node: {
-          id: `guidance-${command.operationId}`,
-          parentId: null,
-          childrenIds: [],
-          role: "user",
-          content: message,
-          isEnabled: true,
-          status: "complete",
-          metadata: {
-            origin: {
-              ...caller.origin,
-              channel: "user_intervention",
-              taskId: command.taskId,
+      const receipt = await this.journal.appendGuidance(
+        record.snapshot.taskId,
+        record.epoch,
+        {
+          operationId: command.operationId,
+          sessionId: record.snapshot.childSessionId,
+          node: {
+            id: `guidance-${command.operationId}`,
+            parentId: null,
+            childrenIds: [],
+            role: "user",
+            content: message,
+            isEnabled: true,
+            status: "complete",
+            metadata: {
+              origin: {
+                ...caller.origin,
+                channel: "user_intervention",
+                taskId: command.taskId,
+              },
             },
           },
-        },
-      });
+        }
+      );
       await this.backend.chatSessions.reconcile(record.snapshot.childSessionId);
       return {
         taskId: command.taskId,
@@ -758,9 +803,12 @@ export class SubAgentRuntime {
     identity(value.taskId);
     if (method === "subAgents.getApprovals") {
       const record = await this.journal.get(value.taskId);
-      return record.generationId
-        ? this.backend.tools.approvalsForGeneration(record.generationId)
+      const items = record.generationId
+        ? await this.backend.tools.approvalsForGeneration(record.generationId)
         : [];
+      return subAgentTerminal(record.snapshot.state)
+        ? items.filter((item) => item.approval.status !== "pending")
+        : items;
     }
     if (method === "subAgents.getTask") return this.get(value.taskId);
     if (method === "subAgents.cancelTask") return this.cancel(value.taskId);

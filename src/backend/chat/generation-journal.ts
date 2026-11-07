@@ -65,6 +65,7 @@ export interface ChatGenerationCheckpoint {
   expectedOutput?: Record<string, GenerationOwnedOutput>;
 }
 export interface ChatGenerationSeed {
+  subAgentOwner?: { taskId: string; epoch: string | undefined };
   session: SessionDocument;
   assistantNodeId: string;
   userNodeId?: string;
@@ -208,6 +209,26 @@ export class ChatGenerationJournal {
             "CHAT_GENERATION_NOT_PREPARED",
             "生成配置尚未准备完成，请重新发送"
           );
+        if (frozen.subAgentOwner) {
+          const row = this.db
+            .prepare("SELECT body_json FROM sub_agent_tasks WHERE id=?")
+            .get(frozen.subAgentOwner.taskId);
+          const task = row
+            ? (JSON.parse(String(row.body_json)) as {
+                epoch?: string;
+                snapshot: { childSessionId: string; state: string };
+              })
+            : undefined;
+          if (
+            !task ||
+            task.epoch !== frozen.subAgentOwner.epoch ||
+            task.snapshot.childSessionId !== command.sessionId ||
+            ["completed", "failed", "cancelled", "interrupted"].includes(
+              task.snapshot.state
+            )
+          )
+            fail("SUB_AGENT_RECORD_CHANGED", "子任务已恢复或结束，请重新派发");
+        }
         assertArguments(frozen.binding);
         const binding = frozen.binding;
         if (

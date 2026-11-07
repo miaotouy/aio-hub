@@ -679,6 +679,37 @@ it("projects child tool approval and resumes the same accepted generation after 
   expect(done.state).toBe("completed");
   expect(done.generationId).toBe(waiting.generationId);
   expect(done.result?.summary).toContain("approval completed");
+  expect(done.approvals).toEqual([
+    expect.objectContaining({
+      requestId: pending.approval!.id,
+      decision: "approved",
+      origin: "manual",
+    }),
+  ]);
+  await runtime.backend!.sessions.subAgents.patch(handle.taskId, (record) => {
+    delete record.snapshot.approvals;
+  });
+  const exported = (await call("sessions.exportRepository", null)) as string;
+  const { SessionRepository } = await import("../chat/repository");
+  const importedRoot = path.join(root, "restored-audit");
+  const relative = `llm-chat/session-transfer/${crypto.randomUUID()}.sqlite`;
+  await fs.mkdir(path.dirname(path.join(importedRoot, relative)), {
+    recursive: true,
+  });
+  await fs.copyFile(exported, path.join(importedRoot, relative));
+  const restoredRepository = new SessionRepository(importedRoot);
+  try {
+    await restoredRepository.importRepository({
+      operationId: "restore-audit",
+      relative,
+      merge: false,
+    });
+    expect(
+      (await restoredRepository.subAgents.get(handle.taskId)).snapshot.approvals
+    ).toEqual(done.approvals);
+  } finally {
+    await restoredRepository.close();
+  }
   await runtime.shutdown();
   runtime = create();
   const history = (await call("subAgents.getApprovals", {
@@ -878,4 +909,128 @@ it("adopts old handles beside existing backend tasks, permits explicit continuat
     Object.keys((await repository.get("legacy-parent"))!.detail.nodes)
   ).toEqual(["root"]);
   await repository.close();
+});
+it("restores live subtask work without replaying inference, rejects old queued guidance and delivers the restored interruption independently of the observer", async () => {
+  const entered = deferred(),
+    released = deferred();
+  let signal: AbortSignal | undefined;
+  frames = async function* (options) {
+    const activeSignal = options.signal;
+    if (!activeSignal)
+      throw new Error("fixture requires a cancellable request");
+    signal = activeSignal;
+    entered.resolve();
+    yield frame("partial before restore");
+    await Promise.race([
+      released.promise,
+      new Promise<void>((resolve) =>
+        activeSignal.addEventListener("abort", () => resolve(), {
+          once: true,
+        })
+      ),
+    ]);
+    activeSignal.throwIfAborted();
+    yield "data: [DONE]\n\n";
+  };
+  const handle = result(
+    await ask({
+      agentId: "child",
+      message: "run before restore",
+      mode: "background",
+    })
+  );
+  await entered.promise;
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    session: {
+      id: "restore-parent",
+      name: "Parent",
+      createdAt: "2026-11-08",
+      updatedAt: "2026-11-08",
+      messageCount: 0,
+      rootNodeId: "root",
+      activeLeafId: "root",
+      history: [],
+      historyIndex: -1,
+      nodes: {
+        root: {
+          id: "root",
+          parentId: null,
+          childrenIds: [],
+          role: "system",
+          content: "",
+          status: "complete",
+        },
+      },
+    },
+  });
+  // Attach the trusted background-parent relation; inference stays owned by the real runtime.
+  await runtime.backend!.sessions.subAgents.patch(handle.taskId, (record) => {
+    record.snapshot.parentSessionId = "restore-parent";
+    if (record.source !== "legacy") record.delivery = "pending";
+  });
+  const archived = (await call("sessions.exportRepository", null)) as string;
+  const relative = `llm-chat/session-transfer/${crypto.randomUUID()}.sqlite`;
+  await fs.copyFile(archived, path.join(root, relative));
+  const original = await snapshot(handle.taskId);
+  const guidance = {
+    operationId: "guidance-across-restore",
+    taskId: handle.taskId,
+    message: "retry after restore",
+  };
+  const waiting = call("subAgents.sendMessage", guidance).then(
+    (value) => ({ value }),
+    (error) => ({ error: String(error) })
+  );
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await call("sessions.importRepository", {
+    operationId: "restore-live-subtask",
+    relative,
+    merge: false,
+  });
+  const restored = await completed(handle.taskId);
+  expect(restored.state).toBe("interrupted");
+  expect(restored.seq).toBeGreaterThan(original.seq);
+  expect(signal?.aborted).toBe(true);
+  expect(requests).toHaveLength(1);
+  expect(await waiting).toMatchObject({
+    error: expect.stringContaining("SUB_AGENT_RECORD_CHANGED"),
+  });
+  await until(
+    () => runtime.backend!.sessions.get("restore-parent"),
+    (saved) =>
+      Object.values(saved!.detail.nodes).filter(
+        (node) => node.metadata?.origin?.taskId === handle.taskId
+      ).length === 1
+  );
+  let child = (await runtime.backend!.sessions.get(handle.childSessionId))!;
+  expect(
+    Object.values(child.detail.nodes).filter(
+      (node) => node.content === guidance.message
+    )
+  ).toHaveLength(0);
+  await call("subAgents.sendMessage", guidance);
+  await call("subAgents.sendMessage", guidance);
+  child = (await runtime.backend!.sessions.get(handle.childSessionId))!;
+  expect(
+    Object.values(child.detail.nodes).filter(
+      (node) => node.content === guidance.message
+    )
+  ).toHaveLength(1);
+  frames = async function* () {
+    yield frame("continued after restore");
+    yield "data: [DONE]\n\n";
+  };
+  const continued = result(
+    await ask({
+      agentId: "child",
+      message: "continue explicitly",
+      conversationId: handle.conversationId,
+    })
+  );
+  expect(continued.childSessionId).toBe(handle.childSessionId);
+  expect(continued.response).toBe("continued after restore");
+  expect(requests).toHaveLength(2);
+  released.resolve();
 });

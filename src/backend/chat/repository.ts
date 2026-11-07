@@ -4,8 +4,9 @@ import {
   decodeLegacySubAgents,
   LEGACY_SUB_AGENT_FILES,
 } from "../sub-agents/legacy";
+import { restoreSubAgentsNow } from "../sub-agents/archive";
+import type { SubAgentAppendCommand } from "../sub-agents/journal";
 import { SubAgentJournal, SUB_AGENT_SCHEMA } from "../sub-agents/journal";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 import { resetTreeHistory } from "../../shared/chat/history";
 import { RequestSnapshotJournal } from "./request-snapshot-journal";
 import { ChatGenerationJournal, GENERATION_SCHEMA } from "./generation-journal";
@@ -121,7 +122,13 @@ export class SessionRepository {
       put: (document, revision) => this.put(document, revision),
     };
     this.generations = new ChatGenerationJournal(ports);
-    this.subAgents = new SubAgentJournal(ports);
+    this.subAgents = new SubAgentJournal({
+      ...ports,
+      appendMessageNow: (command) =>
+        this.acceptedNow(command, "backendAppend", () =>
+          this.appendNode(command)
+        ),
+    });
   }
   private safe(relative: string) {
     return applicationPath(this.root, relative);
@@ -540,6 +547,13 @@ export class SessionRepository {
     kind: string,
     action: () => T
   ): T {
+    return this.atomic(() => this.acceptedNow(command, kind, action));
+  }
+  private acceptedNow<T>(
+    command: { operationId: string },
+    kind: string,
+    action: () => T
+  ): T {
     if (
       typeof command.operationId !== "string" ||
       !command.operationId ||
@@ -547,24 +561,23 @@ export class SessionRepository {
     )
       fail("INVALID_SESSION_COMMAND", "会话操作标识无效");
     const hash = fingerprint({ kind, command });
-    return this.atomic(() => {
-      const previous = this.database
-        .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
-        .get(command.operationId);
-      if (previous) {
-        if (previous.fingerprint !== hash)
-          fail("SESSION_OPERATION_CONFLICT", "同一操作标识已用于其他会话操作");
-        return JSON.parse(String(previous.receipt_json)) as T;
-      }
-      const receipt = action();
-      this.database
-        .prepare(
-          "INSERT INTO operations(id,fingerprint,receipt_json) VALUES(?,?,?)"
-        )
-        .run(command.operationId, hash, JSON.stringify(receipt));
-      return receipt;
-    });
+    const previous = this.database
+      .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
+      .get(command.operationId);
+    if (previous) {
+      if (previous.fingerprint !== hash)
+        fail("SESSION_OPERATION_CONFLICT", "同一操作标识已用于其他会话操作");
+      return JSON.parse(String(previous.receipt_json)) as T;
+    }
+    const receipt = action();
+    this.database
+      .prepare(
+        "INSERT INTO operations(id,fingerprint,receipt_json) VALUES(?,?,?)"
+      )
+      .run(command.operationId, hash, JSON.stringify(receipt));
+    return receipt;
   }
+
   private expected(
     id: string,
     revision: number | null,
@@ -636,48 +649,45 @@ export class SessionRepository {
     };
   }
   /** Backend-owned append, committed against the latest tree and replayable after a lost receipt. */
-  appendMessage(command: {
-    operationId: string;
-    sessionId: string;
-    node: ChatMessageNode;
-  }) {
+  appendMessage(command: SubAgentAppendCommand) {
     return this.track(async () => {
       await this.ready();
-      identity(command.sessionId);
-      identity(command.node.id);
-      return this.accepted(command, "backendAppend", () => {
-        const row = this.row(command.sessionId);
-        if (!row?.document_json) fail("SESSION_NOT_FOUND", "会话已删除");
-        const session = JSON.parse(
-          String(row.document_json)
-        ) as SessionDocument;
-        if (session.nodes[command.node.id])
-          fail("SESSION_NODE_CONFLICT", "消息标识已被使用");
-        const tail = Object.values(session.nodes)
-          .filter((node) => !node.childrenIds.length)
-          .sort(
-            (a, b) =>
-              (Date.parse(b.updatedAt ?? b.timestamp ?? "") || 0) -
-                (Date.parse(a.updatedAt ?? a.timestamp ?? "") || 0) ||
-              b.id.localeCompare(a.id)
-          )[0];
-        const parent = tail ?? session.nodes[session.rootNodeId];
-        if (!parent)
-          fail("INVALID_SESSION_TREE", "会话末尾消息缺失，请重新加载");
-        session.nodes[command.node.id] = {
-          ...structuredClone(command.node),
-          timestamp: command.node.timestamp ?? new Date().toISOString(),
-          parentId: parent.id,
-          childrenIds: [],
-        };
-        parent.childrenIds.push(command.node.id);
-        session.activeLeafId = command.node.id;
-        session.updatedAt = command.node.timestamp ?? new Date().toISOString();
-        resetTreeHistory(session);
-        return this.put(normalizeDocument(session), Number(row.revision) + 1);
-      });
+      return this.accepted(command, "backendAppend", () =>
+        this.appendNode(command)
+      );
     });
   }
+  private appendNode(command: SubAgentAppendCommand) {
+    identity(command.sessionId);
+    identity(command.node.id);
+    const row = this.row(command.sessionId);
+    if (!row?.document_json) fail("SESSION_NOT_FOUND", "会话已删除");
+    const session = JSON.parse(String(row.document_json)) as SessionDocument;
+    if (session.nodes[command.node.id])
+      fail("SESSION_NODE_CONFLICT", "消息标识已被使用");
+    const tail = Object.values(session.nodes)
+      .filter((node) => !node.childrenIds.length)
+      .sort(
+        (a, b) =>
+          (Date.parse(b.updatedAt ?? b.timestamp ?? "") || 0) -
+            (Date.parse(a.updatedAt ?? a.timestamp ?? "") || 0) ||
+          b.id.localeCompare(a.id)
+      )[0];
+    const parent = tail ?? session.nodes[session.rootNodeId];
+    if (!parent) fail("INVALID_SESSION_TREE", "会话末尾消息缺失，请重新加载");
+    session.nodes[command.node.id] = {
+      ...structuredClone(command.node),
+      timestamp: command.node.timestamp ?? new Date().toISOString(),
+      parentId: parent.id,
+      childrenIds: [],
+    };
+    parent.childrenIds.push(command.node.id);
+    session.activeLeafId = command.node.id;
+    session.updatedAt = command.node.timestamp ?? new Date().toISOString();
+    resetTreeHistory(session);
+    return this.put(normalizeDocument(session), Number(row.revision) + 1);
+  }
+
   async mutateTree(
     command: SessionRepositoryRpc["sessions.mutateTree"]["params"]
   ): Promise<SessionRepositoryRpc["sessions.mutateTree"]["result"]> {
@@ -1194,6 +1204,7 @@ export class SessionRepository {
             importedIds,
             !input.merge
           );
+          restoreSubAgentsNow(db, importedIds, !input.merge);
           for (const operation of operations) {
             const current = db
               .prepare("SELECT fingerprint FROM operations WHERE id=?")

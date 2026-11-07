@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  mergeGenerationSession,
+  type GenerationOwnedOutput,
+} from "./generation-merge";
 import type { SessionDatabase } from "./database";
 import type {
   SessionDocument,
@@ -16,7 +20,7 @@ import type {
   ChatGenerationRead,
 } from "../../shared/runtime/chat-generation";
 import { assertArguments, assertJson } from "../tools/types";
-import { fail, identity, normalizeDocument } from "./document";
+import { fail, identity, normalizeDocument, fingerprint } from "./document";
 import { resetTreeHistory } from "../../shared/chat/history";
 export interface GenerationJournalPorts {
   ready(): Promise<void>;
@@ -32,7 +36,26 @@ export interface GenerationJournalPorts {
     id: string,
     revision: number
   ): { document: SessionDocument; revision: number };
+  latest(id: string): { document: SessionDocument; revision: number };
   put(document: SessionDocument, revision: number): SessionWriteReceipt;
+}
+export interface ChatGenerationCheckpoint {
+  id: string;
+  expectedRevision: number;
+  expectedSessionRevision: number;
+  ownerId: string;
+  session?: SessionDocument;
+  nodeIds?: string[];
+  status?: ChatGenerationStatus;
+  error?: string;
+  /** Final response transforms (e.g. imported asset links) may replace streamed text explicitly. */
+  replaceOutput?: boolean;
+  /** Actor-authorized response finalization between tool iterations. */
+  replaceOutputNodes?: string[];
+
+  /** Internal session actor baseline; strict callers keep the existing session CAS. */
+  rebaseFrom?: SessionDocument;
+  expectedOutput?: Record<string, GenerationOwnedOutput>;
 }
 export interface ChatGenerationSeed {
   session: SessionDocument;
@@ -65,6 +88,22 @@ export class ChatGenerationJournal {
         content: String(row.content),
         reasoningContent: String(row.reasoning),
       }));
+  }
+  private checkpointHashes(
+    record: ChatGenerationSnapshot,
+    session: SessionDocument
+  ) {
+    record.checkpointOutputHashes = Object.fromEntries(
+      record.nodeIds.map((id) => [
+        id,
+        {
+          contentHash: fingerprint(session.nodes[id].content),
+          reasoningHash: fingerprint(
+            session.nodes[id].metadata?.reasoningContent ?? ""
+          ),
+        },
+      ])
+    );
   }
   private setStream(
     record: ChatGenerationSnapshot,
@@ -278,6 +317,7 @@ export class ChatGenerationJournal {
           assistant.content,
           assistant.metadata?.reasoningContent ?? ""
         );
+        this.checkpointHashes(record, document);
         this.write(record, { type: "status" });
         return accepted;
       });
@@ -317,18 +357,16 @@ export class ChatGenerationJournal {
       fail("CHAT_GENERATION_CONFLICT", "生成任务已更新，请重新读取状态");
     return record;
   }
-  checkpoint(input: {
-    id: string;
-    expectedRevision: number;
-    expectedSessionRevision: number;
-    ownerId: string;
-    session?: SessionDocument;
-    nodeIds?: string[];
-    status?: ChatGenerationStatus;
-    error?: string;
-    /** Final response transforms (e.g. imported asset links) may replace streamed text explicitly. */
-    replaceOutput?: boolean;
-  }): Promise<ChatGenerationSnapshot> {
+  checkpoint(input: ChatGenerationCheckpoint): Promise<ChatGenerationSnapshot> {
+    return this.commitCheckpoint(input).then((result) => result.snapshot);
+  }
+  /** The actor also needs the exact accepted document, before any later editor can advance it. */
+  checkpointSession(input: ChatGenerationCheckpoint) {
+    return this.commitCheckpoint(input);
+  }
+  private commitCheckpoint(
+    input: ChatGenerationCheckpoint
+  ): Promise<{ snapshot: ChatGenerationSnapshot; session?: SessionDocument }> {
     assertArguments(input);
     const command = clone(input);
     if (
@@ -351,6 +389,20 @@ export class ChatGenerationJournal {
         !terminal(command.status))
     )
       fail("INVALID_CHAT_GENERATION", "输出替换需要最终会话检查点");
+    if (
+      !!command.rebaseFrom !== !!command.expectedOutput ||
+      (command.rebaseFrom && !command.session)
+    )
+      fail("INVALID_CHAT_GENERATION", "生成协调需要完整的会话与输出基线");
+    if (
+      command.replaceOutputNodes &&
+      (!command.session ||
+        !Array.isArray(command.replaceOutputNodes) ||
+        !command.replaceOutputNodes.length ||
+        new Set(command.replaceOutputNodes).size !==
+          command.replaceOutputNodes.length)
+    )
+      fail("INVALID_CHAT_GENERATION", "正文变换需要明确的生成节点");
     if (command.nodeIds && !command.session)
       fail("INVALID_CHAT_GENERATION", "新增生成节点需要会话检查点");
     if (
@@ -371,16 +423,33 @@ export class ChatGenerationJournal {
             "SESSION_REVISION_CONFLICT",
             "会话版本已变化，请先协调生成与编辑结果"
           );
-        const current = this.ports.expected(
-          record.sessionId,
-          command.expectedSessionRevision
-        );
+        const current = command.rebaseFrom
+          ? this.ports.latest(record.sessionId)
+          : this.ports.expected(
+              record.sessionId,
+              command.expectedSessionRevision
+            );
+        let acceptedSession: SessionDocument | undefined;
         if (command.status && terminal(command.status) && !command.session)
           fail("INVALID_CHAT_GENERATION", "结束生成需要保存最终会话检查点");
         if (command.status === "completed" && record.status === "queued")
           fail("INVALID_CHAT_GENERATION", "请先启动生成任务");
         if (command.session) {
-          let document = normalizeDocument(command.session);
+          if (
+            command.expectedOutput &&
+            (Object.keys(command.expectedOutput).length !==
+              record.nodeIds.length ||
+              record.nodeIds.some((id) => !command.expectedOutput![id]))
+          )
+            fail("INVALID_CHAT_GENERATION", "生成输出协调基线不完整");
+          let document = command.rebaseFrom
+            ? mergeGenerationSession(
+                command.rebaseFrom,
+                command.session,
+                current.document,
+                command.expectedOutput!
+              )
+            : normalizeDocument(command.session);
           if (document.id !== record.sessionId)
             fail("INVALID_CHAT_GENERATION", "生成检查点所属会话无效");
           const ids = command.nodeIds ?? record.nodeIds;
@@ -398,6 +467,8 @@ export class ChatGenerationJournal {
             )
           )
             fail("INVALID_CHAT_GENERATION", "生成节点检查点不完整");
+          if (command.replaceOutputNodes?.some((id) => !ids.includes(id)))
+            fail("INVALID_CHAT_GENERATION", "正文变换超出本次生成节点");
           const streams = new Map(
             this.projection(record.id).map((entry) => [entry.nodeId, entry])
           );
@@ -405,7 +476,11 @@ export class ChatGenerationJournal {
             const node = document.nodes[id];
             const stream = streams.get(id);
             const reasoning = node.metadata?.reasoningContent ?? "";
-            if (stream && !command.replaceOutput) {
+            if (
+              stream &&
+              !command.replaceOutput &&
+              !command.replaceOutputNodes?.includes(id)
+            ) {
               if (stream.content.startsWith(node.content))
                 node.content = stream.content;
               else if (!node.content.startsWith(stream.content))
@@ -439,12 +514,17 @@ export class ChatGenerationJournal {
             document,
             current.revision + 1
           ).revision;
+          this.checkpointHashes(record, document);
+          acceptedSession = document;
         } else record.sessionRevision = current.revision;
         if (command.status) record.status = command.status;
         if (command.error !== undefined) record.error = command.error;
         record.revision++;
         this.write(record, { type: command.session ? "checkpoint" : "status" });
-        return clone(record);
+        return {
+          snapshot: clone(record),
+          ...(acceptedSession ? { session: clone(acceptedSession) } : {}),
+        };
       });
     });
   }
@@ -573,16 +653,33 @@ export class ChatGenerationJournal {
   }
   private settle(
     record: ChatGenerationSnapshot,
-    status: "cancelled" | "interrupted",
+    status: "cancelled" | "interrupted" | "error",
     reason: string,
     materialize: boolean
   ) {
     if (materialize) {
       try {
-        const current = this.ports.expected(
-          record.sessionId,
-          record.sessionRevision
-        );
+        const current = record.checkpointOutputHashes
+          ? this.ports.latest(record.sessionId)
+          : this.ports.expected(record.sessionId, record.sessionRevision);
+        if (
+          record.checkpointOutputHashes &&
+          record.nodeIds.some((id) => {
+            const node = current.document.nodes[id],
+              expected = record.checkpointOutputHashes![id];
+            return (
+              !node ||
+              !expected ||
+              expected.contentHash !== fingerprint(node.content) ||
+              expected.reasoningHash !==
+                fingerprint(node.metadata?.reasoningContent ?? "")
+            );
+          })
+        )
+          fail(
+            "SESSION_REVISION_CONFLICT",
+            "生成消息已被编辑，保留已接受的会话内容"
+          );
         for (const stream of this.projection(record.id)) {
           const node = current.document.nodes[stream.nodeId];
           if (!node) continue;
@@ -598,6 +695,7 @@ export class ChatGenerationJournal {
           }
         }
         resetTreeHistory(current.document);
+        this.checkpointHashes(record, current.document);
         record.sessionRevision = this.ports.put(
           normalizeDocument(current.document),
           current.revision + 1
@@ -618,6 +716,34 @@ export class ChatGenerationJournal {
     record.error = reason;
     record.revision++;
     this.write(record, { type: "status" });
+  }
+  /** Preserve the run projection when a lane cannot safely merge into an edited/deleted tree. */
+  seal(
+    id: string,
+    ownerId: string,
+    status: "error" | "cancelled" | "interrupted",
+    reason: string
+  ): Promise<ChatGenerationSnapshot> {
+    identity(id);
+    identity(ownerId);
+    if (
+      !["error", "cancelled", "interrupted"].includes(status) ||
+      typeof reason !== "string" ||
+      reason.length > 4096
+    )
+      fail("INVALID_CHAT_GENERATION", "生成结束状态无效");
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const record = this.stored(id);
+        if (!terminal(record.status)) {
+          if (record.ownerId !== ownerId)
+            fail("CHAT_GENERATION_CONFLICT", "生成任务所属后台已变化");
+          this.settle(record, status, reason, false);
+        }
+        return clone(record);
+      });
+    });
   }
   cancel(id: string): Promise<ChatGenerationSnapshot> {
     return this.ports.track(async () => {
@@ -771,7 +897,10 @@ export class ChatGenerationJournal {
         fail("INVALID_SESSION_ARCHIVE", "生成输出备份大小不一致");
       if (!terminal(record.status)) {
         // Materialize only if the archive's session was still at this run's baseline.
-        if (record.sessionRevision === version.sourceRevision) {
+        if (
+          record.sessionRevision === version.sourceRevision ||
+          record.checkpointOutputHashes
+        ) {
           record.sessionRevision = version.revision;
           this.settle(
             record,
@@ -846,5 +975,25 @@ export class ChatGenerationJournal {
     )
       fail("INVALID_SESSION_ARCHIVE", "生成记录备份无效");
     record.nodeIds.forEach(identity);
+    if (record.checkpointOutputHashes !== undefined) {
+      assertArguments(record.checkpointOutputHashes);
+      if (
+        Object.keys(record.checkpointOutputHashes).length !==
+          record.nodeIds.length ||
+        record.nodeIds.some((id) => {
+          const output = record.checkpointOutputHashes![id];
+          return (
+            !Object.prototype.hasOwnProperty.call(
+              record.checkpointOutputHashes!,
+              id
+            ) ||
+            !output ||
+            !/^[a-f0-9]{64}$/.test(output.contentHash) ||
+            !/^[a-f0-9]{64}$/.test(output.reasoningHash)
+          );
+        })
+      )
+        fail("INVALID_SESSION_ARCHIVE", "生成节点恢复指纹无效");
+    }
   }
 }

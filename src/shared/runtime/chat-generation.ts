@@ -42,6 +42,11 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
   updatedAt: number;
   nodeIds: string[];
   streamBytes: number;
+  /** Last materialized output fingerprints permit safe multi-lane restart recovery. */
+  checkpointOutputHashes?: Record<
+    string,
+    { contentHash: string; reasoningHash: string }
+  >;
   error?: string;
 }
 export interface ChatGenerationEvent {

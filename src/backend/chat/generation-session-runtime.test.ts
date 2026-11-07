@@ -1,0 +1,431 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { SessionRepository } from "./repository";
+import { ChatGenerationSessionRuntime } from "./generation-session-runtime";
+import type { SessionDocument } from "../../shared/runtime/sessions";
+import type { ChatGenerationCommand } from "../../shared/runtime/chat-generation";
+let root: string,
+  repository: SessionRepository,
+  runtime: ChatGenerationSessionRuntime;
+const fixture = (): SessionDocument => ({
+  id: "session",
+  name: "Chat",
+  createdAt: "2026-11-08",
+  updatedAt: "2026-11-08",
+  messageCount: 1,
+  rootNodeId: "root",
+  activeLeafId: "user",
+  history: [],
+  historyIndex: -1,
+  nodes: {
+    root: {
+      id: "root",
+      parentId: null,
+      childrenIds: ["user"],
+      role: "system",
+      content: "",
+      status: "complete",
+    },
+    user: {
+      id: "user",
+      parentId: "root",
+      childrenIds: [],
+      role: "user",
+      content: "Hello",
+      status: "complete",
+    },
+  },
+});
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-generation-owner-"));
+  repository = new SessionRepository(root);
+  runtime = new ChatGenerationSessionRuntime(repository);
+  await repository.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    session: fixture(),
+  });
+});
+afterEach(async () => {
+  await runtime.shutdown();
+  await repository.close();
+  if (path.dirname(root) === os.tmpdir())
+    await fs.rm(root, { recursive: true, force: true });
+});
+const saved = async () => {
+  const value = (await repository.get("session"))!;
+  return { ...value.index, ...value.detail };
+};
+async function accept(id: string) {
+  const session = await saved();
+  const command: ChatGenerationCommand = {
+    operationId: crypto.randomUUID(),
+    sessionId: "session",
+    expectedSessionRevision: session.repositoryRevision!,
+    targetNodeId: "user",
+    mode: "reply",
+    agent: { id: "agent", expectedRevision: 2 },
+  };
+  const prepare = vi.fn(async (draft: SessionDocument) => {
+    draft.nodes.user.childrenIds.push(id);
+    draft.nodes[id] = {
+      id,
+      parentId: "user",
+      childrenIds: [],
+      role: "assistant",
+      content: "",
+      status: "waiting",
+    };
+    return {
+      session: draft,
+      assistantNodeId: id,
+      binding: {
+        agentId: "agent",
+        agentRevision: 2,
+        profileId: "profile",
+        modelId: "model",
+      },
+    };
+  });
+  const receipt = await runtime.accept(command, prepare);
+  return { command, prepare, receipt, scope: runtime.getScope(receipt.id)! };
+}
+const delta = (
+  nodeId: string,
+  text: string,
+  offset = 0,
+  isReasoning = false
+) => ({ sessionId: "session", nodeId, delta: text, offset, isReasoning });
+
+// Contracts: independent branch writes commute; accepted user edits and stream tails survive.
+it("commits parallel sibling lanes and unrelated user edits without replacing live node identities", async () => {
+  const a = await accept("a"),
+    b = await accept("b");
+  const node = a.scope.session.nodes.a;
+  await Promise.all([a.scope.start(), b.scope.start()]);
+  await Promise.all([
+    a.scope.append(delta("a", "First")),
+    b.scope.append(delta("b", "Second")),
+  ]);
+  a.scope.session.nodes.a.content = "First";
+  b.scope.session.nodes.b.content = "Second";
+  a.scope.session.nodes.a.metadata = { agentId: "agent" };
+  b.scope.session.nodes.b.metadata = { reasoningContent: "thinking" };
+  await Promise.all([
+    a.scope.persistSession(a.scope.session),
+    b.scope.persistSession(b.scope.session),
+  ]);
+  const current = await saved();
+  current.name = "User title";
+  current.isFavorite = true;
+  await repository.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: current.repositoryRevision!,
+    session: current,
+  });
+  await Promise.all([a.scope.finish("completed"), b.scope.finish("completed")]);
+  const result = await saved();
+  expect(result).toMatchObject({
+    name: "User title",
+    isFavorite: true,
+    nodes: {
+      a: { content: "First", status: "complete" },
+      b: { content: "Second", status: "complete" },
+    },
+  });
+  expect(result.nodes.user.childrenIds).toEqual(["a", "b"]);
+  expect(a.scope.session.nodes.a).toBe(node);
+  expect(runtime.getScope(a.receipt.id)).toBeUndefined();
+  expect(
+    (await repository.generations.list()).map((run) => run.status)
+  ).toEqual(["completed", "completed"]);
+});
+
+it("serializes Unicode deltas and lagging checkpoints, retaining durable tails at completion", async () => {
+  const { scope, receipt } = await accept("a");
+  await scope.start();
+  const text = "x".repeat(8191) + "😀" + "字".repeat(10000);
+  const appending = scope.append(delta("a", text));
+  scope.session.nodes.a.content = "x";
+  const saving = scope.persistSession(scope.session);
+  await Promise.all([appending, saving]);
+  await scope.persistSession(scope.session);
+  await scope.finish("completed");
+  expect((await saved()).nodes.a.content).toBe(text);
+  const read = await repository.generations.read(receipt.id);
+  expect(read.projection![0].content).toBe(text);
+  expect(read.snapshot.streamBytes).toBe(
+    new TextEncoder().encode(text).byteLength
+  );
+});
+
+it("registers new tool-cycle nodes and authorizes intermediate output transforms per node", async () => {
+  const { scope, receipt } = await accept("a");
+  await scope.start();
+  await scope.append(delta("a", "data:image/png;base64,fixture"));
+  scope.session.nodes.a.content = "asset://saved-image";
+  await scope.replaceOutput(scope.session, ["a"]);
+  scope.session.nodes.a.childrenIds.push("tool");
+  scope.session.nodes.tool = {
+    id: "tool",
+    parentId: "a",
+    childrenIds: ["next"],
+    role: "tool",
+    content: "tool result",
+    status: "complete",
+  };
+  scope.session.nodes.next = {
+    id: "next",
+    parentId: "tool",
+    childrenIds: [],
+    role: "assistant",
+    content: "",
+    status: "generating",
+  };
+  await scope.persistSession(scope.session);
+  await scope.append(delta("next", "Answer"));
+  await scope.finish("completed");
+  expect((await saved()).nodes).toMatchObject({
+    a: { content: "asset://saved-image" },
+    next: { content: "Answer" },
+    tool: { content: "tool result" },
+  });
+  expect((await repository.generations.get(receipt.id)).nodeIds).toEqual([
+    "a",
+    "tool",
+    "next",
+  ]);
+});
+
+it("preserves explicit edits to an owned stream prefix, seals the output and replays acceptance before preparing mutable data", async () => {
+  const { scope, command, receipt, prepare } = await accept("a");
+  await scope.start();
+  await scope.append(delta("a", "abcdef"));
+  scope.session.nodes.a.content = "abcdef";
+  await scope.persistSession(scope.session);
+  const edit = await saved();
+  edit.nodes.a.content = "abc";
+  await repository.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: edit.repositoryRevision!,
+    session: edit,
+  });
+  await expect(scope.persistSession(scope.session)).rejects.toMatchObject({
+    code: "CHAT_GENERATION_EDIT_CONFLICT",
+  });
+  expect(scope.signal.aborted).toBe(true);
+  expect((await saved()).nodes.a.content).toBe("abc");
+  expect(
+    (await repository.generations.read(receipt.id)).projection![0].content
+  ).toBe("abcdef");
+  expect((await repository.generations.get(receipt.id)).status).toBe("error");
+  expect(await runtime.accept(command, prepare)).toEqual(receipt);
+  expect(prepare).toHaveBeenCalledTimes(1);
+  await expect(async () =>
+    scope.append(delta("a", "late", 6))
+  ).rejects.toMatchObject({ code: "CHAT_GENERATION_TERMINAL" });
+});
+
+it("cancels after admitted deltas drain and disposes resources outside the session commit queue", async () => {
+  const a = await accept("a"),
+    b = await accept("b");
+  await Promise.all([a.scope.start(), b.scope.start()]);
+  let disposed = false;
+  a.scope.defer(async () => {
+    await a.scope.flush();
+    disposed = true;
+  });
+  a.scope.publishDelta(delta("a", "partial"));
+  await a.scope.cancel();
+  expect(disposed).toBe(true);
+  expect(a.scope.signal.aborted).toBe(true);
+  b.scope.publishDelta(delta("b", "survived"));
+  await b.scope.flush();
+  await runtime.shutdown();
+  const result = await saved();
+  expect(result.nodes.a).toMatchObject({ content: "partial", status: "error" });
+  expect(result.nodes.b).toMatchObject({
+    content: "survived",
+    status: "error",
+  });
+  expect(
+    (await repository.generations.list()).map((run) => run.status)
+  ).toEqual(["cancelled", "interrupted"]);
+});
+
+it("reconciles deleted or edited sessions and aborts only their affected generation scopes", async () => {
+  const a = await accept("a"),
+    b = await accept("b");
+  await Promise.all([a.scope.start(), b.scope.start()]);
+  const edit = await saved();
+  edit.nodes.a.content = "manually changed";
+  await repository.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: edit.repositoryRevision!,
+    session: edit,
+  });
+  await runtime.reconcile("session");
+  expect(a.scope.signal.aborted).toBe(true);
+  expect(b.scope.signal.aborted).toBe(false);
+  expect((await saved()).nodes.a.content).toBe("manually changed");
+  const current = await saved();
+  await repository.delete({
+    operationId: crypto.randomUUID(),
+    id: "session",
+    expectedRevision: current.repositoryRevision!,
+  });
+  await runtime.reconcile("session");
+  expect(b.scope.signal.aborted).toBe(true);
+  expect(await repository.get("session")).toBeNull();
+  expect((await repository.generations.get(b.receipt.id)).status).toBe(
+    "interrupted"
+  );
+});
+
+it("ends blocked preparation on shutdown, releases its resources and never accepts late seeds", async () => {
+  const current = await saved();
+  let entered!: () => void, unblock!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  let disposed = false;
+  const accepting = runtime.accept(
+    {
+      operationId: crypto.randomUUID(),
+      sessionId: "session",
+      expectedSessionRevision: current.repositoryRevision!,
+      targetNodeId: "user",
+      mode: "reply",
+      agent: { id: "agent" },
+    },
+    async (session, context) => {
+      context.defer(() => {
+        disposed = true;
+      });
+      entered();
+      await blocked;
+      session.nodes.user.childrenIds.push("late");
+      session.nodes.late = {
+        id: "late",
+        parentId: "user",
+        childrenIds: [],
+        role: "assistant",
+        content: "",
+        status: "waiting",
+      };
+      return {
+        session,
+        assistantNodeId: "late",
+        binding: {
+          agentId: "agent",
+          agentRevision: 1,
+          profileId: "profile",
+          modelId: "model",
+        },
+      };
+    }
+  );
+  const rejected = expect(accepting).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  await started;
+  await runtime.shutdown();
+  await rejected;
+  unblock();
+  await Promise.resolve();
+  expect(disposed).toBe(true);
+  expect(await repository.generations.list()).toEqual([]);
+  expect((await saved()).nodes.late).toBeUndefined();
+});
+
+it("recovers every unedited lane after a crash and archive restore while preserving a user's edited output", async () => {
+  const a = await accept("a"),
+    b = await accept("b"),
+    c = await accept("c");
+  await Promise.all([a.scope.start(), b.scope.start(), c.scope.start()]);
+  await Promise.all([
+    a.scope.append(delta("a", "partial A")),
+    b.scope.append(delta("b", "partial B")),
+    c.scope.append(delta("c", "partial C")),
+  ]);
+  const edited = await saved();
+  edited.name = "User title";
+  edited.nodes.c.content = "User edited C";
+  edited.nodes.c.status = "complete";
+  await repository.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: edited.repositoryRevision!,
+    session: edited,
+  });
+  const archive = await repository.exportRepository();
+  // Closing the DB without the scope owner's shutdown models process loss.
+  await repository.close();
+  repository = new SessionRepository(root);
+  runtime = new ChatGenerationSessionRuntime(repository);
+  expect(await repository.generations.recover()).toBe(3);
+  const check = async () => {
+    const value = await saved();
+    expect(value).toMatchObject({
+      name: "User title",
+      nodes: {
+        a: { content: "partial A", status: "error" },
+        b: { content: "partial B", status: "error" },
+        c: { content: "User edited C", status: "complete" },
+      },
+    });
+    expect(
+      (await repository.generations.list()).map((run) => run.status)
+    ).toEqual(["interrupted", "interrupted", "interrupted"]);
+    expect(
+      (await repository.generations.read(c.receipt.id)).projection![0].content
+    ).toBe("partial C");
+  };
+  await check();
+  await repository.importRepository({
+    operationId: crypto.randomUUID(),
+    relative: path.relative(root, archive).split(path.sep).join("/"),
+    merge: false,
+  });
+  await check();
+  expect(await runtime.accept(a.command, a.prepare)).toEqual(a.receipt);
+  expect(a.prepare).toHaveBeenCalledTimes(1);
+});
+
+it("takes ownership of a durable acceptance whose acknowledgement races shutdown", async () => {
+  const original = repository.generations.accept.bind(repository.generations);
+  let acknowledged!: () => void, release!: () => void;
+  const written = new Promise<void>((resolve) => {
+    acknowledged = resolve;
+  });
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.spyOn(repository.generations, "accept").mockImplementation(
+    async (...args) => {
+      const receipt = await original(...args);
+      if (args[1]) {
+        acknowledged();
+        await barrier;
+      }
+      return receipt;
+    }
+  );
+  const pending = accept("a");
+  await written;
+  const stopped = runtime.shutdown();
+  release();
+  const accepted = await pending;
+  await stopped;
+  expect(runtime.getScope(accepted.receipt.id)).toBeUndefined();
+  expect((await repository.generations.get(accepted.receipt.id)).status).toBe(
+    "interrupted"
+  );
+  expect((await saved()).nodes.a.status).toBe("error");
+});

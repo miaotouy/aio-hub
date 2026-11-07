@@ -1,0 +1,478 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { SessionRepository } from "./repository";
+import type { ChatGenerationSeed } from "./generation-journal";
+import type { GenerationOwnedOutput } from "./generation-merge";
+import type { SessionDocument } from "../../shared/runtime/sessions";
+import type {
+  ChatGenerationCommand,
+  ChatGenerationReceipt,
+  ChatGenerationSnapshot,
+  ChatGenerationStatus,
+} from "../../shared/runtime/chat-generation";
+import type { ChatSessionDetail } from "../../shared/chat/session";
+import type { ChatStreamDelta } from "../../tools/llm-chat/core/execution/responseHandler";
+import { fail, normalizeDocument, sessionIndex } from "./document";
+import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { createModuleLogger } from "../logging";
+const logger = createModuleLogger("backend/chat/generation-sessions");
+const terminal = (run: ChatGenerationSnapshot) =>
+  ["completed", "cancelled", "error", "interrupted"].includes(run.status);
+const code = (error: unknown) =>
+  error && typeof error === "object" && "code" in error
+    ? String(error.code)
+    : undefined;
+const message = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error)).slice(0, 4096);
+type Cleanup = () => void | Promise<void>;
+export interface GenerationPreparation {
+  signal: AbortSignal;
+  defer(cleanup: Cleanup): void;
+}
+interface Lane {
+  run: ChatGenerationSnapshot;
+  session: SessionDocument;
+  /** Last submitted view; it intentionally excludes concurrent sibling additions. */
+  base: SessionDocument;
+  output: Record<string, GenerationOwnedOutput>;
+  controller: AbortController;
+  cleanups: Cleanup[];
+  ending: boolean;
+  disposed?: Promise<void>;
+  failure?: unknown;
+}
+export interface ChatGenerationSessionScope {
+  readonly receipt: ChatGenerationReceipt;
+  readonly snapshot: ChatGenerationSnapshot;
+  readonly session: SessionDocument;
+  readonly abortController: AbortController;
+  readonly signal: AbortSignal;
+  start(): Promise<void>;
+  setWaitingApproval(waiting: boolean): Promise<void>;
+  persistSession(session: ChatSessionDetail): Promise<void>;
+  replaceOutput(session: ChatSessionDetail, nodeIds: string[]): Promise<void>;
+  append(delta: ChatStreamDelta): Promise<void>;
+  publishDelta(delta: ChatStreamDelta): void;
+  flush(): Promise<void>;
+  finish(status: "completed" | "error", error?: string): Promise<void>;
+  cancel(): Promise<void>;
+  defer(cleanup: Cleanup): void;
+}
+/** Internal persistence/lifetime owner for full orchestration; model and tool work lives outside its commit queue. */
+export class ChatGenerationSessionRuntime {
+  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly lanes = new Map<string, Lane>();
+  private readonly scopes = new Map<string, ChatGenerationSessionScope>();
+  private readonly resourceDrains = new Set<Promise<void>>();
+  private readonly lifetime = new AbortController();
+  private stopping?: Promise<void>;
+  constructor(
+    private readonly repository: SessionRepository,
+    private readonly ready: () => Promise<void> = async () => {}
+  ) {}
+  private serial<T>(id: string, action: () => Promise<T>): Promise<T> {
+    const next = (this.queues.get(id) ?? Promise.resolve())
+      .catch(() => {})
+      .then(action);
+    this.queues.set(id, next);
+    void next
+      .finally(() => {
+        if (this.queues.get(id) === next) this.queues.delete(id);
+      })
+      .catch(() => {});
+    return next;
+  }
+  getScope(id: string) {
+    return this.scopes.get(id);
+  }
+  async accept(
+    command: ChatGenerationCommand,
+    prepare: (
+      session: SessionDocument,
+      context: GenerationPreparation
+    ) => Promise<ChatGenerationSeed>
+  ): Promise<ChatGenerationReceipt> {
+    if (this.stopping) fail("CHAT_GENERATION_STOPPED", "聊天后台正在退出");
+    command = structuredClone(command);
+    return this.serial(command.sessionId, async () => {
+      await this.ready();
+      this.lifetime.signal.throwIfAborted();
+      const journal = this.repository.generations;
+      try {
+        return await journal.accept(command, undefined, journal.ownerId);
+      } catch (error) {
+        if (code(error) !== "CHAT_GENERATION_NOT_PREPARED") throw error;
+      }
+      const saved = await this.repository.get(command.sessionId);
+      if (!saved) fail("SESSION_NOT_FOUND", "会话已删除或尚未保存");
+      if (saved.index.repositoryRevision !== command.expectedSessionRevision)
+        fail("SESSION_REVISION_CONFLICT", "会话已更新，请重新读取后发送");
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, this.lifetime.signal]);
+      const cleanups: Cleanup[] = [];
+      const defer = (cleanup: Cleanup) => {
+        if (signal.aborted)
+          void Promise.resolve()
+            .then(cleanup)
+            .catch((error) => logger.warn("迟到生成资源释放失败", error));
+        else cleanups.push(cleanup);
+      };
+      let transferred = false;
+      try {
+        const prepared = await waitForOwnerOperation(
+          () =>
+            prepare(structuredClone({ ...saved.index, ...saved.detail }), {
+              signal,
+              defer,
+            }),
+          signal
+        );
+        signal.throwIfAborted();
+        const seed = structuredClone(prepared);
+        const receipt = await journal.accept(command, seed, journal.ownerId);
+        const run = await journal.get(receipt.id);
+        if (terminal(run)) return receipt;
+        seed.session.history = saved.detail.history;
+        seed.session.historyIndex = saved.detail.historyIndex;
+        const base = normalizeDocument(seed.session);
+        const session = {
+          ...structuredClone(seed.session),
+          ...sessionIndex(base, run.sessionRevision),
+        };
+        const lane: Lane = {
+          run,
+          base,
+          session,
+          controller,
+          cleanups,
+          output: Object.create(null),
+          ending: false,
+        };
+        for (const id of run.nodeIds)
+          lane.output[id] = {
+            content: base.nodes[id].content,
+            reasoningContent: base.nodes[id].metadata?.reasoningContent ?? "",
+          };
+        if (this.lifetime.signal.aborted)
+          controller.abort(this.lifetime.signal.reason);
+        this.lanes.set(run.id, lane);
+        this.scopes.set(run.id, this.scope(lane));
+        transferred = true;
+        return receipt;
+      } finally {
+        if (!transferred) {
+          controller.abort();
+          await Promise.allSettled(
+            cleanups.map((cleanup) => Promise.resolve().then(cleanup))
+          );
+        }
+      }
+    });
+  }
+  private ensure(lane: Lane) {
+    if (terminal(lane.run))
+      fail("CHAT_GENERATION_TERMINAL", "生成任务已结束，请读取最新结果");
+  }
+  private admit(lane: Lane) {
+    this.ensure(lane);
+    if (lane.ending || lane.controller.signal.aborted)
+      fail("CHAT_GENERATION_TERMINAL", "生成任务正在结束");
+  }
+  private release(lane: Lane) {
+    if (lane.disposed) return;
+    lane.controller.abort();
+    this.lanes.delete(lane.run.id);
+    this.scopes.delete(lane.run.id);
+    const cleanups = lane.cleanups.splice(0);
+    // Resource disposal may flush a response handler. It must run outside the commit queue.
+    const tail = this.queues.get(lane.run.sessionId);
+    const drain = Promise.resolve(tail)
+      .catch(() => {})
+      .then(async () => {
+        const results = await Promise.allSettled(
+          cleanups.map((cleanup) => Promise.resolve().then(cleanup))
+        );
+        for (const result of results)
+          if (result.status === "rejected")
+            logger.warn("生成资源释放失败", result.reason);
+      });
+    lane.disposed = drain;
+    this.resourceDrains.add(drain);
+    void drain.finally(() => this.resourceDrains.delete(drain)).catch(() => {});
+  }
+  private async failed(lane: Lane, error: unknown) {
+    lane.failure ??= error;
+    lane.controller.abort();
+    lane.ending = true;
+    try {
+      lane.run = await this.repository.generations.seal(
+        lane.run.id,
+        lane.run.ownerId,
+        "error",
+        message(error)
+      );
+    } finally {
+      this.release(lane);
+    }
+  }
+  private nodeIds(lane: Lane, draft: SessionDocument): string[] {
+    const ids = new Set(lane.run.nodeIds);
+    const added = Object.values(draft.nodes).filter(
+      (node) =>
+        !Object.prototype.hasOwnProperty.call(lane.base.nodes, node.id) &&
+        ["assistant", "tool"].includes(node.role)
+    );
+    while (added.length) {
+      const index = added.findIndex(
+        (node) => !!node.parentId && ids.has(node.parentId)
+      );
+      if (index < 0)
+        fail(
+          "CHAT_GENERATION_NODE_OWNERSHIP",
+          "生成新增消息需要连接到本次生成分支"
+        );
+      ids.add(added.splice(index, 1)[0].id);
+    }
+    return [...ids];
+  }
+  private async save(
+    lane: Lane,
+    draft: SessionDocument,
+    status?: ChatGenerationStatus,
+    error?: string,
+    replaceOutputNodes?: string[]
+  ) {
+    this.ensure(lane);
+    try {
+      const accepted = await this.repository.generations.checkpointSession({
+        id: lane.run.id,
+        expectedRevision: lane.run.revision,
+        expectedSessionRevision: lane.run.sessionRevision,
+        ownerId: lane.run.ownerId,
+        session: draft,
+        rebaseFrom: lane.base,
+        expectedOutput: lane.output,
+        nodeIds: this.nodeIds(lane, draft),
+        ...(status ? { status } : {}),
+        ...(error === undefined ? {} : { error }),
+        ...(replaceOutputNodes === undefined ? {} : { replaceOutputNodes }),
+      });
+      lane.run = accepted.snapshot;
+      lane.base = normalizeDocument(draft);
+      for (const id of lane.run.nodeIds) {
+        const node = accepted.session!.nodes[id];
+        lane.output[id] = {
+          content: node.content,
+          reasoningContent: node.metadata?.reasoningContent ?? "",
+        };
+      }
+      lane.session.repositoryRevision = lane.run.sessionRevision;
+    } catch (error) {
+      await this.failed(lane, error);
+      throw error;
+    }
+  }
+  private scope(lane: Lane): ChatGenerationSessionScope {
+    const persist = (
+      input: ChatSessionDetail,
+      status?: ChatGenerationStatus,
+      replaceOutputNodes?: string[]
+    ) => {
+      this.admit(lane);
+      const draft = JSON.parse(
+        JSON.stringify({ ...lane.session, ...input })
+      ) as SessionDocument;
+      return this.serial(lane.run.sessionId, async () => {
+        await this.save(lane, draft, status, undefined, replaceOutputNodes);
+        input.repositoryRevision = lane.run.sessionRevision;
+      });
+    };
+    const append = (delta: ChatStreamDelta) => {
+      this.admit(lane);
+      delta = { ...delta };
+      if (delta.sessionId !== lane.run.sessionId)
+        fail("INVALID_CHAT_GENERATION", "生成增量所属会话无效");
+      return this.serial(lane.run.sessionId, async () => {
+        this.ensure(lane);
+        try {
+          let index = 0;
+          while (index < delta.delta.length) {
+            let end = Math.min(delta.delta.length, index + 8192);
+            if (
+              end < delta.delta.length &&
+              /[\uD800-\uDBFF]/.test(delta.delta[end - 1]) &&
+              /[\uDC00-\uDFFF]/.test(delta.delta[end])
+            )
+              end--;
+            const part = delta.delta.slice(index, end);
+            lane.run = await this.repository.generations.append({
+              id: lane.run.id,
+              expectedRevision: lane.run.revision,
+              ownerId: lane.run.ownerId,
+              nodeId: delta.nodeId,
+              delta: part,
+              offset: delta.offset + index,
+              isReasoning: delta.isReasoning,
+            });
+            index = end;
+          }
+        } catch (error) {
+          await this.failed(lane, error);
+          throw error;
+        }
+      });
+    };
+    return {
+      receipt: {
+        id: lane.run.id,
+        operationId: lane.run.operationId,
+        sessionId: lane.run.sessionId,
+        assistantNodeId: lane.run.assistantNodeId,
+        acceptedSessionRevision: lane.run.acceptedSessionRevision,
+        acceptedAt: lane.run.acceptedAt,
+      },
+      get snapshot() {
+        return structuredClone(lane.run);
+      },
+      session: lane.session,
+      abortController: lane.controller,
+      signal: lane.controller.signal,
+      start: () => persist(lane.session, "running"),
+      setWaitingApproval: (waiting) =>
+        persist(lane.session, waiting ? "waitingApproval" : "running"),
+      persistSession: (input) => persist(input),
+      replaceOutput: (input, nodeIds) =>
+        persist(input, undefined, [...nodeIds]),
+      append,
+      publishDelta: (delta) => {
+        if (!lane.ending && !lane.controller.signal.aborted) {
+          try {
+            void append(delta).catch((error) => {
+              lane.failure ??= error;
+            });
+          } catch (error) {
+            lane.failure ??= error;
+          }
+        }
+      },
+      flush: async () => {
+        let previous;
+        do {
+          previous = this.queues.get(lane.run.sessionId);
+          await previous?.catch(() => {});
+        } while (previous !== this.queues.get(lane.run.sessionId));
+        if (lane.failure) throw lane.failure;
+      },
+      finish: (status, error) => this.settle(lane, status, error),
+      cancel: () => this.settle(lane, "cancelled", "已取消"),
+      defer: (cleanup) => {
+        if (lane.ending || terminal(lane.run))
+          void Promise.resolve()
+            .then(cleanup)
+            .catch((error) => logger.warn("迟到生成资源释放失败", error));
+        else lane.cleanups.push(cleanup);
+      },
+    };
+  }
+  async cancel(id: string) {
+    const scope = this.scopes.get(id);
+    if (scope) await scope.cancel();
+    else await this.repository.generations.cancel(id);
+  }
+  /** Public session commands reconcile accepted edits without changing their successful receipts. */
+  async reconcile(sessionId?: string) {
+    const active = [...this.lanes.values()].filter(
+      (lane) => !sessionId || lane.run.sessionId === sessionId
+    );
+    await Promise.all(
+      active.map((lane) =>
+        this.serial(lane.run.sessionId, async () => {
+          if (terminal(lane.run)) return;
+          try {
+            const run = await this.repository.generations.get(lane.run.id);
+            if (terminal(run)) {
+              lane.run = run;
+              this.release(lane);
+              return;
+            }
+            const saved = await this.repository.get(lane.run.sessionId);
+            if (
+              !saved ||
+              Object.entries(lane.output).some(([id, output]) => {
+                const node = saved.detail.nodes[id];
+                return (
+                  !node ||
+                  node.content !== output.content ||
+                  (node.metadata?.reasoningContent ?? "") !==
+                    output.reasoningContent
+                );
+              })
+            )
+              await this.failed(
+                lane,
+                Object.assign(new Error("生成消息已被编辑，请重新发起生成"), {
+                  code: "CHAT_GENERATION_EDIT_CONFLICT",
+                })
+              );
+          } catch (error) {
+            logger.warn("生成会话协调失败", error);
+            lane.controller.abort();
+          }
+        })
+      )
+    );
+  }
+  private settle(
+    lane: Lane,
+    status: "completed" | "error" | "cancelled" | "interrupted",
+    error?: string
+  ): Promise<void> {
+    if (terminal(lane.run))
+      return lane.failure
+        ? Promise.reject(lane.failure)
+        : (lane.disposed ?? Promise.resolve());
+    lane.ending = true;
+    if (status !== "completed") lane.controller.abort();
+    const draft = JSON.parse(JSON.stringify(lane.session)) as SessionDocument;
+    return this.serial(lane.run.sessionId, async () => {
+      if (terminal(lane.run)) {
+        if (lane.failure) throw lane.failure;
+        return;
+      }
+      try {
+        for (const id of this.nodeIds(lane, draft)) {
+          const node = draft.nodes[id];
+          if (!node) continue;
+          if (["waiting", "generating", "queued"].includes(node.status ?? ""))
+            node.status = status === "completed" ? "complete" : "error";
+          if (status !== "completed")
+            (node.metadata ??= {}).error = error ?? "已取消";
+        }
+        await this.save(lane, draft, status, error);
+      } catch (failure) {
+        if (!terminal(lane.run)) await this.failed(lane, failure);
+        throw failure;
+      } finally {
+        this.release(lane);
+      }
+    }).then(() => lane.disposed);
+  }
+  shutdown(): Promise<void> {
+    if (this.stopping) return this.stopping;
+    this.lifetime.abort();
+    return (this.stopping = (async () => {
+      for (const lane of this.lanes.values()) lane.controller.abort();
+      // A storage acknowledgement can still publish an accepted lane during shutdown.
+      await Promise.allSettled(this.queues.values());
+      const active = [...this.lanes.values()];
+      for (const lane of active) lane.controller.abort();
+      await Promise.allSettled(
+        active.map((lane) =>
+          this.settle(lane, "interrupted", "应用已退出，本次生成已中断")
+        )
+      );
+      await Promise.allSettled(this.queues.values());
+      await Promise.allSettled(this.resourceDrains);
+    })());
+  }
+}

@@ -12,6 +12,7 @@ import {
   USER_PROFILE_REPOSITORY_METHODS,
   type UserProfileRepositoryRpc,
 } from "../shared/runtime/user-profiles";
+import { ChatGenerationSessionRuntime } from "./chat/generation-session-runtime";
 import { SessionRepository } from "./chat/repository";
 import {
   SESSION_REPOSITORY_METHODS,
@@ -37,6 +38,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
   readonly sessions: SessionRepository;
+  readonly chatSessions: ChatGenerationSessionRuntime;
   readonly userProfiles: UserProfileRepository;
   readonly agents: AgentRepository;
   readonly registry: BackendToolRegistry;
@@ -83,6 +85,10 @@ export class BackendServices {
       await tools.initialize();
     })();
     void this.ready.catch(() => {});
+    this.chatSessions = new ChatGenerationSessionRuntime(
+      sessions,
+      () => this.ready
+    );
   }
   async createAgentMacroScope(
     reference: ToolAgentReference,
@@ -123,6 +129,14 @@ export class BackendServices {
         scope.dispose();
       },
     };
+  }
+  private async afterSessionCommit<T>(
+    operation: Promise<T>,
+    sessionId?: string
+  ): Promise<T> {
+    const result = await operation;
+    await this.chatSessions.reconcile(sessionId);
+    return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
     if (
@@ -171,16 +185,24 @@ export class BackendServices {
       assertArguments(payload);
       switch (method as keyof SessionRepositoryRpc) {
         case "sessions.mutateTree":
-          return this.sessions.mutateTree(
-            payload as unknown as SessionRepositoryRpc["sessions.mutateTree"]["params"]
+          return this.afterSessionCommit(
+            this.sessions.mutateTree(
+              payload as unknown as SessionRepositoryRpc["sessions.mutateTree"]["params"]
+            ),
+            payload.id as string
           );
         case "sessions.importRepository":
-          return this.sessions.importRepository(
-            payload as unknown as SessionRepositoryRpc["sessions.importRepository"]["params"]
+          return this.afterSessionCommit(
+            this.sessions.importRepository(
+              payload as unknown as SessionRepositoryRpc["sessions.importRepository"]["params"]
+            )
           );
         case "sessions.importSession":
-          return this.sessions.importSession(
-            payload as unknown as SessionRepositoryRpc["sessions.importSession"]["params"]
+          return this.afterSessionCommit(
+            this.sessions.importSession(
+              payload as unknown as SessionRepositoryRpc["sessions.importSession"]["params"]
+            ),
+            (payload.session as { id?: string })?.id
           );
         case "sessions.readSnapshots":
           return this.sessions.readSnapshots(payload.id as string);
@@ -216,24 +238,36 @@ export class BackendServices {
         case "sessions.materialize":
           return this.sessions.materialize(payload.id as string);
         case "sessions.save":
-          return this.sessions.save(
-            payload as unknown as SessionRepositoryRpc["sessions.save"]["params"]
+          return this.afterSessionCommit(
+            this.sessions.save(
+              payload as unknown as SessionRepositoryRpc["sessions.save"]["params"]
+            ),
+            (payload.session as { id?: string })?.id
           );
         case "sessions.updateIndex":
-          return this.sessions.updateIndex(
-            payload as unknown as SessionRepositoryRpc["sessions.updateIndex"]["params"]
+          return this.afterSessionCommit(
+            this.sessions.updateIndex(
+              payload as unknown as SessionRepositoryRpc["sessions.updateIndex"]["params"]
+            ),
+            payload.id as string
           );
         case "sessions.delete":
-          return this.sessions.delete(
-            payload as unknown as SessionRepositoryRpc["sessions.delete"]["params"]
+          return this.afterSessionCommit(
+            this.sessions.delete(
+              payload as unknown as SessionRepositoryRpc["sessions.delete"]["params"]
+            ),
+            payload.id as string
           );
         case "sessions.saveFolders":
           return this.sessions.saveFolders(
             payload as unknown as SessionRepositoryRpc["sessions.saveFolders"]["params"]
           );
         case "sessions.refreshFile":
-          return this.sessions.refreshFile(
-            payload as unknown as SessionRepositoryRpc["sessions.refreshFile"]["params"]
+          return this.afterSessionCommit(
+            this.sessions.refreshFile(
+              payload as unknown as SessionRepositoryRpc["sessions.refreshFile"]["params"]
+            ),
+            payload.id as string
           );
       }
     }
@@ -338,6 +372,7 @@ export class BackendServices {
     this.contextLifetime.abort();
     try {
       await this.ready;
+      await this.chatSessions.shutdown();
       await this.tools.shutdown();
     } finally {
       try {

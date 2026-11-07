@@ -93,6 +93,15 @@ export class SessionRepository {
       atomic: (action) => this.atomic(action),
       accepted: (command, kind, action) => this.accepted(command, kind, action),
       track: (action) => this.track(action),
+      latest: (id) => {
+        const row = this.row(id);
+        if (!row?.document_json)
+          fail("SESSION_NOT_FOUND", "会话已删除或尚未保存");
+        return {
+          document: JSON.parse(String(row.document_json)),
+          revision: Number(row.revision),
+        };
+      },
       expected: (id, revision) => {
         const row = this.expected(id, revision)!;
         return {

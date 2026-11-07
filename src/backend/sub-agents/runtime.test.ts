@@ -1,0 +1,670 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { beforeAll, afterAll, beforeEach, afterEach, it, expect } from "vitest";
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import type { TransportOptions, WireRequest } from "@aiohub/llm-core";
+import { BackgroundRuntimeServices } from "../../background-runtime/services";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../background-runtime/protocol";
+import { installBundledTokenizerFixture } from "../../../electron/fixtures/tokenizer-assets";
+import {
+  DEFAULT_TOOL_CALL_CONFIG,
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  type ChatAgent,
+} from "../../shared/agents/types";
+import { deferred, until } from "../tools/__tests__/fixture";
+import type {
+  ToolTaskSnapshot,
+  ToolArguments,
+} from "../../shared/runtime/tools";
+import type { SubAgentTaskSnapshot } from "../../shared/runtime/sub-agents";
+let root: string, assets: string, runtime: BackgroundRuntimeServices;
+let requests: WireRequest[],
+  frames: (options: TransportOptions) => AsyncIterable<string>;
+const frame = (content: string) =>
+  `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`;
+const agent = (id: string, extra: Partial<ChatAgent> = {}): ChatAgent => ({
+  id,
+  name: id,
+  profileId: "profile",
+  modelId: "model",
+  createdAt: "2026-11-08",
+  parameters: {},
+  presetMessages: [
+    {
+      id: "history",
+      parentId: null,
+      childrenIds: [],
+      role: "system",
+      type: "chat_history",
+      content: "",
+      status: "complete",
+    },
+  ],
+  greetings: [],
+  toolCallConfig: {
+    ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    enabled: true,
+    defaultToolEnabled: true,
+    defaultAutoApprove: true,
+  },
+  extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+  ...extra,
+});
+const save = (value: ChatAgent) =>
+  runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    agent: value,
+  });
+function create() {
+  return new BackgroundRuntimeServices(
+    root,
+    undefined,
+    {
+      createTransport: () => ({
+        dispose() {},
+        async send(request, options) {
+          if (request.url.endsWith("/interrupt"))
+            return {
+              status: 200,
+              statusText: "OK",
+              headers: { "content-type": "application/json" },
+              body: (async function* () {
+                yield new TextEncoder().encode("{}");
+              })(),
+            };
+          requests.push(request);
+          return {
+            status: 200,
+            statusText: "OK",
+            headers: { "content-type": "text/event-stream" },
+            body: (async function* () {
+              for await (const part of frames(options))
+                yield new TextEncoder().encode(part);
+            })(),
+          };
+        },
+      }),
+    },
+    {
+      runtimeRoot: assets,
+      getAssetRoot: async () => path.join(root, "assets"),
+      getLocalSecurity: async () => ({
+        allowedDirectories: [],
+        blackListRules: [],
+        sandboxMode: "whitelist",
+        maxFileSize: 1024 * 1024,
+      }),
+    }
+  );
+}
+const call = async (method: string, payload: unknown) => {
+  const response = await runtime.dispatch(
+    {
+      protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+      id: crypto.randomUUID(),
+      method,
+      payload,
+    },
+    {}
+  );
+  if (!response.ok) throw Error(JSON.stringify(response));
+  return response.result;
+};
+const finish = (id: string) =>
+  until(
+    () => runtime.backend!.tools.read(id),
+    (read) =>
+      ["completed", "failed", "cancelled"].includes(read.snapshot.status)
+  ).then((read) => read.snapshot);
+async function ask(args: ToolArguments, caller = "parent") {
+  const task = await runtime.backend!.tools.submitAgent({
+    operationId: crypto.randomUUID(),
+    toolId: "sub-agent",
+    method: "ask",
+    args,
+    agent: { id: caller },
+  });
+  return finish(task.id);
+}
+function result(task: ToolTaskSnapshot) {
+  expect(task.error).toBeUndefined();
+  expect(task.status).toBe("completed");
+  const value = task.result as { result: string };
+  return JSON.parse(value.result) as {
+    taskId: string;
+    childSessionId: string;
+    conversationId: string;
+    response?: string;
+    state: string;
+  };
+}
+const snapshot = (taskId: string) => runtime.subAgents!.get(taskId);
+const completed = (taskId: string) =>
+  until(
+    () => snapshot(taskId),
+    (value) =>
+      ["completed", "failed", "cancelled", "interrupted"].includes(value.state)
+  );
+beforeAll(async () => {
+  assets = await fs.mkdtemp(path.join(os.tmpdir(), "aio-sub-assets-"));
+  await installBundledTokenizerFixture(
+    path.join(assets, "renderer/tokenizers")
+  );
+}, 30000);
+afterAll(async () => {
+  if (path.dirname(assets) === os.tmpdir())
+    await fs.rm(assets, { recursive: true, force: true });
+});
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-sub-agent-"));
+  requests = [];
+  frames = async function* () {
+    yield frame("child reply");
+    yield "data: [DONE]\n\n";
+  };
+  runtime = create();
+  await save(agent("parent"));
+  await save(agent("other"));
+  await save(
+    agent("child", {
+      profileId: "",
+      modelId: "",
+      subAgentConfig: {
+        enabled: true,
+        modelBindingMode: "inherit_caller",
+        maxDelegationDepth: 2,
+      },
+    })
+  );
+  const config = await runtime.configuration!.load();
+  await runtime.configuration!.save(
+    [
+      {
+        id: "profile",
+        name: "fixture",
+        enabled: true,
+        type: "new-api",
+        baseUrl: "https://fixture.invalid",
+        apiKeys: ["fixture"],
+        models: [
+          {
+            id: "model",
+            name: "fixture",
+            capabilities: {},
+            tokenizerProfileId: "gpt4o",
+          },
+        ],
+      },
+    ],
+    config.revision
+  );
+});
+afterEach(async () => {
+  await runtime.shutdown();
+  if (path.dirname(root) === os.tmpdir())
+    await fs.rm(root, { recursive: true, force: true });
+});
+it("runs a foreground subtask through the production generation owner and returns a durable link", async () => {
+  const handle = result(await ask({ agentId: "child", message: "work" }));
+  expect(handle.response).toBe("child reply");
+  expect(handle.state).toBe("completed");
+  const task = await snapshot(handle.taskId);
+  expect(task.owner.actorId).toBe("parent");
+  expect(task.generationId).toBeTruthy();
+  expect(task.result?.summary).toBe("child reply");
+  const generation = await runtime.backend!.sessions.generations.get(
+    task.generationId!
+  );
+  expect(generation.binding).toMatchObject({
+    profileId: "profile",
+    modelId: "model",
+    agentId: "child",
+  });
+  expect(generation.delegationDepth).toBe(1);
+  expect(requests).toHaveLength(1);
+  const inspect = await runtime.backend!.tools.submitAgent({
+    operationId: crypto.randomUUID(),
+    toolId: "sub-agent",
+    method: "get_task_status",
+    args: { taskId: handle.taskId },
+    agent: { id: "parent" },
+  });
+  expect(
+    JSON.parse((await finish(inspect.id)).result as string).status
+  ).toMatchObject({ taskId: handle.taskId, state: "completed" });
+  const cancel = await runtime.backend!.tools.submitAgent({
+    operationId: crypto.randomUUID(),
+    toolId: "sub-agent",
+    method: "cancel_task",
+    args: { taskId: handle.taskId },
+    agent: { id: "parent" },
+  });
+  expect(JSON.parse((await finish(cancel.id)).result as string)).toMatchObject({
+    taskId: handle.taskId,
+    state: "completed",
+    cancelled: false,
+  });
+});
+it("accepts background work immediately, queues continuation, and appends guidance before the next ask", async () => {
+  const gate = deferred(),
+    started = deferred();
+  let count = 0;
+  frames = async function* () {
+    count++;
+    if (count === 1) {
+      started.resolve();
+      await gate.promise;
+    }
+    yield frame(`reply ${count}`);
+    yield "data: [DONE]\n\n";
+  };
+  const first = result(
+    await ask({ agentId: "child", message: "first", mode: "background" })
+  );
+  await started.promise;
+  const second = result(
+    await ask({
+      agentId: "child",
+      message: "second",
+      conversationId: first.conversationId,
+      mode: "background",
+    })
+  );
+  expect(second.childSessionId).toBe(first.childSessionId);
+  expect(requests).toHaveLength(1);
+  const operationId = crypto.randomUUID();
+  const guidance = call("subAgents.sendMessage", {
+    operationId,
+    taskId: first.taskId,
+    message: "keep this guidance",
+  });
+  // The guidance lane is reserved before later asks enter it.
+  await new Promise((done) => setTimeout(done, 20));
+  const third = ask({
+    agentId: "child",
+    message: "third",
+    conversationId: first.conversationId,
+    mode: "background",
+  });
+  gate.resolve();
+  await guidance;
+  const last = result(await third);
+  await completed(last.taskId);
+  expect((await snapshot(second.taskId)).state).toBe("completed");
+  expect(requests).toHaveLength(3);
+  const serialized = JSON.stringify(requests[2].body);
+  expect(serialized).toContain("keep this guidance");
+  expect(serialized).toContain("reply 2");
+  await call("subAgents.sendMessage", {
+    operationId,
+    taskId: first.taskId,
+    message: "keep this guidance",
+  });
+  const saved = await runtime.backend!.sessions.get(first.childSessionId);
+  expect(
+    Object.values(saved!.detail.nodes).filter(
+      (node) => node.content === "keep this guidance"
+    )
+  ).toHaveLength(1);
+  expect(requests).toHaveLength(3);
+});
+it("cancels the actual model signal and enforces saved caller ownership", async () => {
+  let signal: AbortSignal | undefined;
+  const started = deferred();
+  frames = async function* (options) {
+    signal = options.signal;
+    yield frame("partial");
+    started.resolve();
+    await new Promise<void>((resolve) => {
+      options.signal?.addEventListener(
+        "abort",
+        () => {
+          resolve();
+        },
+        { once: true }
+      );
+      if (options.signal?.aborted) resolve();
+    });
+    options.signal?.throwIfAborted();
+    yield frame("late");
+  };
+  const handle = result(
+    await ask({ agentId: "child", message: "wait", mode: "background" })
+  );
+  await started.promise;
+  const foreign = await runtime.backend!.tools.submitAgent({
+    operationId: crypto.randomUUID(),
+    toolId: "sub-agent",
+    method: "cancel_task",
+    args: { taskId: handle.taskId },
+    agent: { id: "other" },
+  });
+  expect((await finish(foreign.id)).error?.code).toBe(
+    "SUB_AGENT_ACCESS_DENIED"
+  );
+  expect(signal?.aborted).toBe(false);
+  const cancelled = (await call("subAgents.cancelTask", {
+    taskId: handle.taskId,
+  })) as SubAgentTaskSnapshot;
+  expect(cancelled.state).toBe("cancelled");
+  expect(signal?.aborted).toBe(true);
+});
+it("materializes the bundled baseline and preserves edits and disabled state", async () => {
+  await runtime.subAgents!.listAgents();
+  const baseline = (await runtime.backend!.agents.get("builtin-subagent"))!;
+  expect(baseline.profileId).toBe("");
+  baseline.displayName = "Saved custom name";
+  baseline.subAgentConfig!.enabled = false;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: baseline.repositoryRevision!,
+    agent: baseline,
+  });
+  expect(
+    (await runtime.subAgents!.listAgents()).agents.some(
+      (agent) => agent.id === "builtin-subagent"
+    )
+  ).toBe(false);
+  expect(
+    (await runtime.backend!.agents.get("builtin-subagent"))!.displayName
+  ).toBe("Saved custom name");
+  const child = (await runtime.backend!.agents.get("child"))!;
+  child.subAgentConfig!.enabled = false;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: child.repositoryRevision!,
+    agent: child,
+  });
+  expect(
+    (await runtime.backend!.agents.get("child"))!.subAgentConfig!.enabled
+  ).toBe(false);
+  expect(
+    (await ask({ agentId: "child", message: "disabled target" })).error?.code
+  ).toBe("SUB_AGENT_DISABLED");
+});
+it("recovers a completed generation whose subtask settlement was interrupted and delivers only once", async () => {
+  // Attach trusted backend provenance without asking the transport to fabricate a second execution engine.
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    session: {
+      id: "parent-session",
+      name: "Parent",
+      createdAt: "2026-11-08",
+      updatedAt: "2026-11-08",
+      messageCount: 0,
+      rootNodeId: "root",
+      activeLeafId: "root",
+      nodes: {
+        root: {
+          id: "root",
+          parentId: null,
+          childrenIds: [],
+          role: "system",
+          content: "",
+          status: "complete",
+        },
+      },
+      history: [],
+      historyIndex: -1,
+    },
+  });
+  const saved = (await runtime.backend!.sessions.get("parent-session"))!;
+  const config = await runtime.configuration!.load();
+  config.profiles[0].models.push({
+    id: "temporary",
+    name: "temporary",
+    capabilities: {},
+    tokenizerProfileId: "gpt4o",
+  });
+  await runtime.configuration!.save(config.profiles, config.revision);
+  const parent = await runtime.chatGenerations!.submit({
+    operationId: "parent-generation",
+    modelOverride: { profileId: "profile", modelId: "temporary" },
+    delegationDepth: 2,
+    sessionId: "parent-session",
+    expectedSessionRevision: saved.detail.repositoryRevision!,
+    targetNodeId: "root",
+    mode: "send",
+    input: { text: "parent" },
+    agent: { id: "parent" },
+  });
+  await until(
+    () => runtime.backend!.sessions.generations.get(parent.id),
+    (run) => run.status === "completed"
+  );
+  const owner = {
+    kind: "chatGeneration" as const,
+    sessionId: "parent-session",
+    generationId: parent.id,
+  };
+  const denied = await runtime.backend!.tools.submitOwnedAgent(
+    {
+      operationId: crypto.randomUUID(),
+      toolId: "sub-agent",
+      method: "ask",
+      agent: { id: "parent" },
+      args: { agentId: "child", message: "too deep", delegationDepth: 0 },
+    },
+    owner
+  );
+  expect((await finish(denied.id)).error?.code).toBe("SUB_AGENT_DEPTH_LIMIT");
+  const target = (await runtime.backend!.agents.get("child"))!;
+  target.subAgentConfig!.maxDelegationDepth = 3;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: target.repositoryRevision!,
+    agent: target,
+  });
+  const tool = await runtime.backend!.tools.submitOwnedAgent(
+    {
+      operationId: crypto.randomUUID(),
+      toolId: "sub-agent",
+      method: "ask",
+      args: {
+        agentId: "child",
+        message: "child",
+        mode: "background",
+        delegationDepth: 0,
+        callerModelId: "forged",
+      },
+      agent: { id: "parent" },
+    },
+    {
+      kind: "chatGeneration",
+      sessionId: "parent-session",
+      generationId: parent.id,
+    }
+  );
+  const handle = result(await finish(tool.id));
+  const childTask = await completed(handle.taskId);
+  const childRun = await runtime.backend!.sessions.generations.get(
+    childTask.generationId!
+  );
+  expect(childRun.binding.modelId).toBe("temporary");
+  expect(childRun.delegationDepth).toBe(3);
+  await until(
+    () => runtime.backend!.sessions.subAgents.get(handle.taskId),
+    (record) => record.delivery === "delivered"
+  );
+  await runtime.shutdown();
+  // Simulate the durable boundary: inference completed, task update/delivery receipt lost.
+  const { SessionRepository } = await import("../chat/repository");
+  const repository = new SessionRepository(root);
+  await repository.subAgents.patch(handle.taskId, (record) => {
+    record.snapshot.state = "running";
+    delete record.snapshot.result;
+    delete record.generationId;
+    delete record.snapshot.generationId;
+    record.delivery = "pending";
+  });
+  await repository.close();
+  runtime = create();
+  const restored = await completed(handle.taskId);
+  expect(restored.state).toBe("completed");
+  expect(restored.result?.summary).toBe("child reply");
+  await until(
+    () => runtime.backend!.sessions.subAgents.get(handle.taskId),
+    (record) => record.delivery === "delivered"
+  );
+  const parentSession = await runtime.backend!.sessions.get("parent-session");
+  expect(
+    Object.values(parentSession!.detail.nodes).filter(
+      (node) => node.metadata?.origin?.taskId === handle.taskId
+    )
+  ).toHaveLength(1);
+  expect(requests).toHaveLength(2);
+});
+it("propagates foreground tool cancellation and restores interrupted background work without resubmitting", async () => {
+  const entered = deferred();
+  let signal: AbortSignal | undefined;
+  frames = async function* (options) {
+    signal = options.signal;
+    yield frame("partial");
+    entered.resolve();
+    await new Promise<void>((done) => {
+      signal!.addEventListener("abort", () => done(), { once: true });
+      if (signal!.aborted) done();
+    });
+    signal!.throwIfAborted();
+  };
+  const tool = await runtime.backend!.tools.submitAgent({
+    operationId: crypto.randomUUID(),
+    toolId: "sub-agent",
+    method: "ask",
+    agent: { id: "parent" },
+    args: { agentId: "child", message: "foreground wait" },
+  });
+  await entered.promise;
+  await runtime.backend!.tools.cancel(tool.id);
+  const foreground = (await runtime.backend!.sessions.subAgents.list())[0];
+  await until(
+    () => snapshot(foreground.snapshot.taskId),
+    (task) => task.state === "cancelled"
+  );
+  expect(signal?.aborted).toBe(true);
+  const bg = result(
+    await ask({
+      agentId: "child",
+      message: "background wait",
+      mode: "background",
+    })
+  );
+  await until(
+    () => requests.length,
+    (count) => count === 2
+  );
+  await runtime.shutdown();
+  runtime = create();
+  expect((await completed(bg.taskId)).state).toBe("interrupted");
+  expect(requests).toHaveLength(2);
+});
+it("projects child tool approval and resumes the same accepted generation after a decision", async () => {
+  let round = 0;
+  frames = async function* () {
+    yield frame(
+      ++round === 1
+        ? "<<<[TOOL_REQUEST]>>>\ntool_name:「始」sub-approval-fixture「末」,\ncommand:「始」confirm「末」\n<<<[END_TOOL_REQUEST]>>>"
+        : "approval completed"
+    );
+    yield "data: [DONE]\n\n";
+  };
+  await runtime.backend!.initialize();
+  await runtime.backend!.registry.register({
+    id: "sub-approval-fixture",
+    name: "Confirmation fixture",
+    methods: [
+      {
+        metadata: {
+          name: "confirm",
+          displayName: "Confirm fixture",
+          agentCallable: true,
+          approval: "always",
+          parameters: [],
+          returnType: "string",
+        },
+        async invoke(_args, context) {
+          await context.requestApproval(
+            {
+              kind: "permission",
+              title: "Allow fixture",
+              details: { path: "fixture" },
+            },
+            context.signal
+          );
+          return "approved fixture";
+        },
+      },
+    ],
+  });
+  const handle = result(
+    await ask({
+      agentId: "child",
+      message: "ask permission",
+      mode: "background",
+    })
+  );
+  const waiting = await until(
+    () => snapshot(handle.taskId),
+    (task) => task.state === "awaiting_approval"
+  );
+  expect(waiting.currentOperation?.kind).toBe("approval");
+  const pending = (await runtime.backend!.tools.listApprovals()).find(
+    (task) => task.owner?.generationId === waiting.generationId
+  )!;
+  expect(pending).toBeTruthy();
+  await runtime.backend!.tools.resolveApproval({
+    taskId: pending.id,
+    approvalId: pending.approval!.id,
+    decision: "approve",
+  });
+  const done = await completed(handle.taskId);
+  expect(done.state).toBe("completed");
+  expect(done.generationId).toBe(waiting.generationId);
+  expect(done.result?.summary).toContain("approval completed");
+});
+it("links nested delegations to their accepted parent and permits ancestor task access", async () => {
+  let round = 0;
+  frames = async function* () {
+    yield frame(
+      ++round === 1
+        ? "<<<[TOOL_REQUEST]>>>\ntool_name:「始」sub-agent「末」,\ncommand:「始」ask「末」,\nagentId:「始」child「末」,\nmessage:「始」nested child work「末」\n<<<[END_TOOL_REQUEST]>>>"
+        : `nested reply ${round}`
+    );
+    yield "data: [DONE]\n\n";
+  };
+  const top = result(await ask({ agentId: "child", message: "nested start" }));
+  expect(top.response).toBe("nested reply 3");
+  const records = await runtime.backend!.sessions.subAgents.list();
+  const nested = records.find(
+    (record) => record.snapshot.parentTaskId === top.taskId
+  )!;
+  expect(nested).toBeTruthy();
+  const run = await runtime.backend!.sessions.generations.get(
+    nested.generationId!
+  );
+  expect(run.delegationDepth).toBe(2);
+  const inspect = await runtime.backend!.tools.submitAgent({
+    operationId: crypto.randomUUID(),
+    toolId: "sub-agent",
+    method: "get_task_status",
+    agent: { id: "parent" },
+    args: { taskId: nested.snapshot.taskId },
+  });
+  expect(
+    JSON.parse((await finish(inspect.id)).result as string).status.state
+  ).toBe("completed");
+  const foreign = await runtime.backend!.tools.submitAgent({
+    operationId: crypto.randomUUID(),
+    toolId: "sub-agent",
+    method: "get_task_status",
+    agent: { id: "other" },
+    args: { taskId: nested.snapshot.taskId },
+  });
+  expect((await finish(foreign.id)).error?.code).toBe(
+    "SUB_AGENT_ACCESS_DENIED"
+  );
+});

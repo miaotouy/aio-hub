@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createSubAgentTool } from "./sub-agents/tool";
+import type { SubAgentRuntime } from "./sub-agents/runtime";
 import { BackendToolApprovalPolicy } from "./tools/approval-policy";
 import type { ChannelModelServices } from "../llm-apis/execution/modelServices";
 import {
@@ -58,7 +60,8 @@ export class BackendServices {
     publishUserProfilesChanged?: () => void,
     private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"],
     private knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">,
-    models?: () => ChannelModelServices | undefined
+    models?: () => ChannelModelServices | undefined,
+    subAgents?: () => SubAgentRuntime
   ) {
     const sessions = (this.sessions = new SessionRepository(root));
     this.userProfiles = new UserProfileRepository(
@@ -81,6 +84,7 @@ export class BackendServices {
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
+        ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries
           ? [
               createKnowledgeTool({
@@ -108,6 +112,9 @@ export class BackendServices {
       sessions,
       () => this.ready
     );
+  }
+  initialize() {
+    return this.ready;
   }
   async createKnowledgeScope(signal: AbortSignal) {
     await this.ready;

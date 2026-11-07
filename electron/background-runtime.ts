@@ -1,3 +1,4 @@
+import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -437,6 +438,7 @@ export class BackgroundRuntime {
         ...CHAT_CONTEXT_METHODS,
         ...CHAT_INPUT_METHODS,
         ...CHAT_GENERATION_METHODS,
+        ...SUB_AGENT_METHODS,
         "runtime.ping",
         "runtime.getInfo",
         "channels.resolveCandidates",

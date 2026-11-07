@@ -72,8 +72,12 @@ function document(value: unknown, id: string): ChatAgent {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("INVALID_AGENT", "智能体配置格式无效");
   const agent = JSON.parse(JSON.stringify(value)) as ChatAgent;
-  for (const key of ["name", "profileId", "modelId", "createdAt"] as const)
+  const inherited = agent.subAgentConfig?.modelBindingMode === "inherit_caller";
+  for (const key of ["name", "createdAt"] as const)
     if (typeof agent[key] !== "string" || !agent[key].trim())
+      fail("INVALID_AGENT", `智能体配置缺少 ${key}`);
+  for (const key of ["profileId", "modelId"] as const)
+    if (typeof agent[key] !== "string" || (!inherited && !agent[key].trim()))
       fail("INVALID_AGENT", `智能体配置缺少 ${key}`);
   if (
     agent.id !== id ||

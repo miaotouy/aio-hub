@@ -648,6 +648,17 @@ export class BackendToolRuntime {
           ),
     };
   }
+  /** Internal task projection avoids copying unrelated arguments/results on each generation poll. */
+  async activeForGeneration(generationId: string) {
+    await this.initialize();
+    return structuredClone(
+      this.state.tasks
+        .map((record) => this.current(record.snapshot.id))
+        .filter(
+          (task) => task.owner?.generationId === generationId && !terminal(task)
+        )
+    );
+  }
   async list() {
     await this.initialize();
     return structuredClone(

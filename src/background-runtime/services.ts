@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { SubAgentRuntime } from "../backend/sub-agents/runtime";
+import {
+  SUB_AGENT_METHODS,
+  type SubAgentRpc,
+} from "../shared/runtime/sub-agents";
 import {
   ChatInputCompletionRuntime,
   ChatInputCompletionError,
@@ -70,6 +75,7 @@ export class BackgroundRuntimeServices {
   readonly chatMaintenance?: ChatMaintenanceRuntime;
   readonly chatSingleNodes?: ChatSingleNodeRuntime;
   readonly chatGenerations?: ChatGenerationRuntime;
+  readonly subAgents?: SubAgentRuntime;
   readonly chatTranscriptions?: ChatTranscriptionRuntime;
   readonly chatTranscriptionTasks?: ChatTranscriptionTasks;
   readonly chatTranscriptionPreparation?: ChatTranscriptionPreparation;
@@ -96,7 +102,8 @@ export class BackgroundRuntimeServices {
         context?.knowledge
           ? { invoke: context.knowledge, models: () => this.models }
           : undefined,
-        () => this.models
+        () => this.models,
+        context && network ? () => this.subAgents! : undefined
       );
       if (context) {
         this.contexts = new BackgroundContextServices(root, context);
@@ -184,6 +191,21 @@ export class BackgroundRuntimeServices {
             this.chatPipelines!,
             this.chatSingleNodes
           );
+          if (network) {
+            this.subAgents = new SubAgentRuntime(
+              this.backend,
+              this.chatGenerations,
+              this.configuration
+            );
+            void this.subAgents
+              .ready()
+              .catch((error) =>
+                createModuleLogger("backend/sub-agents").error(
+                  "子任务恢复失败",
+                  error
+                )
+              );
+          }
         }
         void this.chatTranscriptionTasks
           .ready()
@@ -258,6 +280,38 @@ export class BackgroundRuntimeServices {
           request,
           known ? error.code : "INPUT_COMPLETION_FAILED",
           known ? error.message : "输入补全失败，请检查模型设置后重试"
+        );
+      }
+    }
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (SUB_AGENT_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.subAgents)
+        return this.failure(
+          request,
+          "SUB_AGENT_UNAVAILABLE",
+          "子任务服务尚未连接，请重启应用"
+        );
+      try {
+        const result = await this.subAgents.call(
+          request.method as keyof SubAgentRpc,
+          request.payload
+        );
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        const known =
+          error instanceof SessionRepositoryError ||
+          error instanceof ToolRuntimeError;
+        return this.failure(
+          request,
+          known ? error.code : "SUB_AGENT_FAILED",
+          known ? error.message : "子任务操作失败，请检查会话后重试"
         );
       }
     }
@@ -623,6 +677,7 @@ export class BackgroundRuntimeServices {
     return (this.stopping ??= (async () => {
       this.probeDrafts.clear();
       this.http?.shutdown();
+      await this.subAgents?.shutdown();
       await this.chatGenerations?.shutdown();
       await this.chatSingleNodes?.shutdown();
       await this.chatContexts?.shutdown();

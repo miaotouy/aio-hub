@@ -1,5 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { SubAgentJournal, SUB_AGENT_SCHEMA } from "../sub-agents/journal";
+import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import { resetTreeHistory } from "../../shared/chat/history";
 import { RequestSnapshotJournal } from "./request-snapshot-journal";
 import { ChatGenerationJournal, GENERATION_SCHEMA } from "./generation-journal";
 import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
@@ -77,6 +80,7 @@ export class SessionRepository {
   }
   readonly snapshots: RequestSnapshotJournal;
   readonly generations: ChatGenerationJournal;
+  readonly subAgents: SubAgentJournal;
   constructor(private readonly root: string) {
     this.snapshots = new RequestSnapshotJournal({
       accepted: (command, kind, action) => this.accepted(command, kind, action),
@@ -87,7 +91,7 @@ export class SessionRepository {
       exists: (id) => !!this.row(id)?.document_json,
       read: (id) => this.readSnapshots(id),
     });
-    this.generations = new ChatGenerationJournal({
+    const ports: import("./generation-journal").GenerationJournalPorts = {
       ready: () => this.ready(),
       database: () => this.database,
       atomic: (action) => this.atomic(action),
@@ -110,7 +114,9 @@ export class SessionRepository {
         };
       },
       put: (document, revision) => this.put(document, revision),
-    });
+    };
+    this.generations = new ChatGenerationJournal(ports);
+    this.subAgents = new SubAgentJournal(ports);
   }
   private safe(relative: string) {
     return applicationPath(this.root, relative);
@@ -190,6 +196,7 @@ export class SessionRepository {
       CREATE TABLE IF NOT EXISTS request_snapshots(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body_json TEXT);
       CREATE TABLE IF NOT EXISTS exports(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, content_hash TEXT NOT NULL);
       ${GENERATION_SCHEMA}
+      ${SUB_AGENT_SCHEMA}
       PRAGMA user_version=2;
     `)
     );
@@ -579,6 +586,49 @@ export class SessionRepository {
       detail: { ...detail, repositoryRevision: Number(row.revision) },
       contentHash: String(row.content_hash),
     };
+  }
+  /** Backend-owned append, committed against the latest tree and replayable after a lost receipt. */
+  appendMessage(command: {
+    operationId: string;
+    sessionId: string;
+    node: ChatMessageNode;
+  }) {
+    return this.track(async () => {
+      await this.ready();
+      identity(command.sessionId);
+      identity(command.node.id);
+      return this.accepted(command, "backendAppend", () => {
+        const row = this.row(command.sessionId);
+        if (!row?.document_json) fail("SESSION_NOT_FOUND", "会话已删除");
+        const session = JSON.parse(
+          String(row.document_json)
+        ) as SessionDocument;
+        if (session.nodes[command.node.id])
+          fail("SESSION_NODE_CONFLICT", "消息标识已被使用");
+        const tail = Object.values(session.nodes)
+          .filter((node) => !node.childrenIds.length)
+          .sort(
+            (a, b) =>
+              (Date.parse(b.updatedAt ?? b.timestamp ?? "") || 0) -
+                (Date.parse(a.updatedAt ?? a.timestamp ?? "") || 0) ||
+              b.id.localeCompare(a.id)
+          )[0];
+        const parent = tail ?? session.nodes[session.rootNodeId];
+        if (!parent)
+          fail("INVALID_SESSION_TREE", "会话末尾消息缺失，请重新加载");
+        session.nodes[command.node.id] = {
+          ...structuredClone(command.node),
+          timestamp: command.node.timestamp ?? new Date().toISOString(),
+          parentId: parent.id,
+          childrenIds: [],
+        };
+        parent.childrenIds.push(command.node.id);
+        session.activeLeafId = command.node.id;
+        session.updatedAt = command.node.timestamp ?? new Date().toISOString();
+        resetTreeHistory(session);
+        return this.put(normalizeDocument(session), Number(row.revision) + 1);
+      });
+    });
   }
   async mutateTree(
     command: SessionRepositoryRpc["sessions.mutateTree"]["params"]

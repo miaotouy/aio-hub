@@ -1,176 +1,123 @@
-# Sub-Agent 与后台任务系统：架构与设计规范
+# Sub-Agent 与后台任务系统
 
-> 状态：Active | 最后更新：2026-10-19
-> 关联模块：`src/tools/sub-agent`、`src/background-runtime`、`src/services/background-tasks`、`src/tools/llm-chat`、`src/tools/agent-manager`
-> 参考方案：[`chat-companion-dock-slot.md`](./docs/Plan/chat-companion-dock-slot.md)、[`background-agent-observability-and-intervention.md`](./docs/Plan/background-agent-observability-and-intervention.md)、[`builtin-baseline-subagent.md`](./docs/Plan/builtin-baseline-subagent.md)（已实施）
-> 相关架构：[工具自动审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)
+> 状态：后台调度已接线，任务中心与 Companion 投影交接中。最后更新：2026-11-08。
+> 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/background-tasks`。
+> 总体施工：[聊天、Agent 与工具运行时重构](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+> 专项设计：[伴生分栏](./docs/Plan/chat-companion-dock-slot.md)、[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
 
----
+## 1. 所有权与装配
 
-## 1. 系统定位与核心价值
-
-`sub-agent` 工具模块是 AIO Hub 面向多智能体协同、异步长时间任务与后台长效自治运行的专项基础设施。
-
-传统 LLM 对话以单会话为主，前台生成具有强阻断性，无法满足耗时长、步骤复杂、跨智能体协作以及在用户切换页面或关闭主窗口时持续运行的需求。`sub-agent` 与 `background-runtime` 组合解决了以下核心问题：
-
-1. **会话与编排双轨解耦**：子会话聊天数据保存在标准的 `ChatSessionDetail` 中，任务调度、状态机与进度指标由 `BackgroundTaskRegistry` 与 `sub-agent.registry` 独立维护。
-2. **全局可观测与实时透视**：支持在主界面任务中心（`BackgroundTaskCenter`）、标题栏胶囊以及 Chat 主工作区的伴生分栏（`chat-companion-dock-slot`）中实时透视子任务的完整消息流与活动时间轴。
-3. **安全人工干预与叫停**：提供追加指导叮嘱（在下一个安全执行点消费）与紧急中止叫停的能力。
-4. **后台长效运行时 Bridge**：通过 `src/background-runtime` 与 Tauri 后台无头 JS 运行时 Bridge，支持脱离前台 UI 视窗的后台独立生命周期执行。
-5. **开箱即用与审批闭环**：内置基线子智能体按需释出（Materialization Pattern），模型晚绑定解析保证开箱可用；子任务工具调用统一经审批仲裁收口，后台任务承接人工审批与仲裁状态回放。
-
----
-
-## 2. 核心架构图
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                 主会话 / 调度 Agent                          │
-│   调用 sub-agent 工具: ask / tell / cancel / status / ...   │
-└──────────────────────────────┬──────────────────────────────┘
-                               │ (VCP Tool Request)
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│          SubAgentRegistry (src/tools/sub-agent)             │
-│   conversationId 路由、子会话生命周期管理、参数与指令投递    │
-└──────────────┬───────────────────────────────┬──────────────┘
-               │                               │
-               ▼                               ▼
-┌──────────────────────────────┐ ┌────────────────────────────┐
-│   BackgroundTaskRegistry     │ │    llmChatService          │
-│   任务状态机、快照、持久化、通知│ │    子会话真实推理与工具执行│
-└──────────────┬───────────────┘ └─────────────┬──────────────┘
-               │                               │
-               ▼                               ▼
-┌──────────────────────────────┐ ┌────────────────────────────┐
-│ 可观测性与交互层              │ │ Background JS Runtime (PoC)│
-│ - BackgroundTaskCenter 面板   │ │ - src/background-runtime   │
-│ - CompanionSessionSheet 分栏 │ │ - Tauri IPC Bridge 保活    │
-│ - DispatchLink 卡片与时间轴   │ │ - 脱离前台窗口生命周期     │
-│ - SubagentControlPanel 管理   │ └────────────────────────────┘
-│ - BackgroundTaskDetail 审批   │
-└──────────────────────────────┘
-```
-
----
-
-## 3. 核心概念与数据模型
-
-### 3.1 关键标识 (Identifiers)
-
-- **`taskId`**：单次后台任务执行尝试的唯一标识（格式通常为 `task_{timestamp}_{random}`），用于状态跟踪、观测与叫停。
-- **`childSessionId`**：子会话的物理存储主键，由 `llm-chat` 管理，保存完整的消息节点树（`nodes`）与上下文。
-- **`conversationId`**：工具层对外暴露的续聊别名，`SubAgentRegistry` 内部维护 `conversationId → agentId + childSessionId` 的持久化映射表。
-- **`executionLaneKey`**：执行车道键（当前为 `childSessionId`），确保同一子会话内的多条消息和追加指令串行有序执行，避免并发污染。
-
-### 3.2 子智能体配置契约 (`SubAgentConfig`)
-
-定义于 `src/tools/agent-manager/types/agent.ts`：
-
-- `enabled`：是否允许作为子智能体被调度（`DEFAULT_SUB_AGENT_CONFIG` 默认 `false`）；
-- `modelBindingMode`：模型绑定偏好，`inherit_caller`（跟随父会话，默认）或 `prefer_self`（使用自身模型）；
-- `maxDelegationDepth`：最大委托深度，默认 1，全局硬上限 `MAX_DELEGATION_DEPTH_LIMIT = 3`；
-- `isBuiltinBaseline`：是否为系统内置基线子智能体（UI 标识）；
-- `onlySubVisible`：仅作为子智能体可见（主聊天侧边栏列表中隐藏，默认 `false`）。
-
-### 3.3 任务状态机 (Task State Machine)
+Tauri、Electron 共用 Bun 中的 `SubAgentRuntime`。后台工具目录登记 `sub-agent`，生产聊天工具循环直接调用该服务。窗口负责提交人工操作和展示任务；已接受子生成由后台生成运行时持有。
 
 ```text
-created ──► running ──► completed
-   │           │   ├──► awaiting_approval ──► running (审批全部结算后恢复)
-   │           │   ├──► failed
-   │           │   ├──► cancelled (手动中止/叫停)
-   │           │   └──► interrupted (重启恢复/异常中断)
-   └──► queued (等待车道释放)
+主聊天 ChatGenerationRuntime
+  └─ 后台工具任务（保存态 Agent + 后台生成归属）
+       └─ sub-agent / SubAgentRuntime
+            ├─ SubAgentJournal：任务、子对话与投递状态
+            └─ ChatGenerationRuntime：子生成、工具循环与审批
+                 └─ SessionRepository：标准子会话消息树
 ```
 
-- **终态保护**：一旦进入 `completed` / `failed` / `cancelled` / `interrupted`，任何迟到的流式帧或执行回调均被丢弃，防止状态逆流。
-- **持久化自愈**：数据宿主崩溃或重启恢复时，未完成的任务自动被标记为 `interrupted`，并同步通知调度方。分离组件窗口只恢复观察快照，保持任务原状态并接收宿主同步，持久化由宿主负责。
-- **审批等待**：子会话工具调用升级人工时任务进入 `awaiting_approval` 并标记 `attention`，全部未决审批结算后恢复 `running`（见第 5 节）。
+`BackgroundRuntimeServices` 装配完整聊天能力时注册子 Agent 服务。注册入口使用延迟取得的运行时，首轮上下文发现即可取得工具元数据。退出时先停止子任务观察和受理，再由共享生成所有者结算活动生成与资源。
 
-### 3.4 内置基线子智能体释出
+原 `sub-agent.registry.ts`、前端 `BackgroundTaskRegistry`、任务中心和同步桥继续作为界面交接来源。后台生产派发已经退出这条执行链；任务中心、伴生视图和历史文件迁移仍见第 7 节。
 
-内置子智能体采用“随包预设 + 用户本地物理实体”的释出型模式。当前基线由 `public/agent-presets/builtin-subagent/config.json` 提供，并在 `src/config/agent-presets/index.ts` 的 `builtinPresets` 静态索引中注册；预设目录不会被运行时自动扫描。
+## 2. 数据与恢复
 
-`SubAgentBaselineService.ensureBaselineMaterialized()` 在 `list_available_agents()` 和 `ask()` 入口按需触发，执行以下契约：
+| 标识 | 用途 |
+| --- | --- |
+| `taskId` | 一次派发任务的观察与控制身份 |
+| `conversationId` | 可继续使用的子对话句柄，绑定目标 Agent 与标准子会话 |
+| `childSessionId` | 子会话消息树与生成队列所在会话 |
+| `generationId` | 实际执行该任务的后台聊天生成 |
+| `parentTaskId` | 多层派发关系，由父生成所属任务推导 |
 
-1. 先加载用户本地 Agent 列表，以稳定 ID `builtin-subagent` 判断是否缺失；
-2. 缺失时通过预设索引的 `configUrl` 读取配置，校验分类并强制基线配置为 `enabled: true`，以 `customId` 物理化创建 Agent；
-3. 创建后调用 `ensurePresetAssetsImported()` 完成本地资源导入；已存在实体无论启用或禁用均绝不覆盖；
-4. 用户删除实体后，下次触发才重新释出干净母版，删除等价于重置；用户修改或禁用实体不会被自动回滚；
-5. 并发触发共享同一进行中的释出 Promise，完成后清空 Promise，以同时保证并发去重和删除后的再次释出。
+任务及子对话分别保存在会话 SQLite 的 `sub_agent_tasks`、`sub_agent_conversations`。首次创建子会话与接受任务共用事务；生成使用确定的操作身份，回执丢失后可按操作关联找回。每次任务快照变化递增 `seq`。
 
-释出后的 Agent 是可在智能体大厅管理的一等本地实体。`SubagentControlPanel` 展示所有带 `subAgentConfig` 的物理实体（包括禁用项），支持切换 `enabled`、`onlySubVisible`，并提供仅补全缺失基线的操作；该面板由 `BackgroundTaskCenter` 的子智能体配置视图挂载。主聊天侧边栏按 `onlySubVisible` 过滤，智能体大厅仍展示完整实体。
+任务使用 `BackgroundTaskSnapshot` 的数据结构，并增加 `generationId`。状态从共享生成投影：
 
-### 3.5 模型绑定与渠道管理边界
+```text
+queued → running ↔ awaiting_approval
+           └─ completed / failed / cancelled / interrupted
+```
 
-2026-10-19 确定将自动模型回退统一收回渠道管理，按 [虚拟渠道组合与统一模型回退方案](../../../docs/Plan/llm-virtual-channel-investigation.md) 先落地虚拟组合，再迁移子代理。
+- `currentOperation` 从该生成所属的活动工具任务派生；摘要使用工具目录展示名。近期活动保留最近 8 条状态变化。
+- 终态保留结果摘要或可行动错误，清除当前操作与审批关注标记。
+- 重启先恢复共享生成，再关联任务。未完成生成按生成仓储的恢复结果结算；生成已完成、任务结算尚未落盘时，重新取得完成结果。
+- 完成后待投递记录持续保存，启动及后续读取会尝试投递。父会话删除时记录为投递目标不可用，任务结果继续可查。
+- 仓储整体导出使用 SQLite 备份，因此包含新增领域表。
 
-当前契约：
+## 3. 模型、身份与派发深度
 
-- `inherit_caller` 继承父会话本次选择的逻辑 Profile/Model；虚拟渠道绑定完整传递给子会话。
-- `prefer_self` 沿用现有存储值，界面语义调整为“使用自身模型”，固定采用目标 Agent 的显式绑定。
-- 对应绑定缺失、删除或禁用时返回配置错误，引导修复绑定或配置虚拟渠道。
-- 候选模型、主备顺序、失败回退与自动重试由渠道管理执行；实际物理目标单独记录供诊断。
+`SubAgentConfig` 定义在 `src/shared/agents/types.ts`：
 
-`ToolContext.modelBinding` 沿 `useToolCallOrchestrator → useToolCalling → engine → executor` 传入派发入口。`resolveSubAgentModel()` 只校验对应逻辑绑定；配置缺失、删除或禁用时返回可操作错误，已移除全局渠道兜底与模型切换 system 提示。
+- `enabled` 控制是否允许被调用；默认关闭。
+- `modelBindingMode`：`inherit_caller` 继承父请求的逻辑 Profile/Model；`prefer_self` 使用目标自身保存绑定。
+- `maxDelegationDepth` 默认 1，目标配置限制在 1～3。
+- `isBuiltinBaseline` 用于基线标识；`onlySubVisible` 控制主聊天 Agent 列表可见性。
 
-派发前等待 LLM Profile 加载的处理继续保留。前台 `foreground` 与后台 `background` 两种模式均创建或复用 detached 子会话，经 `temporaryModel` 传入逻辑绑定；同一 `executionLaneKey` 内串行执行。自调用分身由深度链控制，最大深度按目标 Agent 配置读取并限制在 1～3。
+调用身份来自已接受后台工具任务。后台生成归属提供本次实际采用的逻辑模型、派发深度、父会话和父任务关系。直接 Agent 工具调用使用保存态调用 Agent 的模型绑定。工具参数无法指定这些归属信息。
 
----
+模型解析核心 `core/modelResolver.ts` 是纯函数，由后台保存配置与前端兼容包装共同使用。缺失、删除或禁用的绑定返回配置错误；渠道候选、虚拟渠道及回退仍由渠道管理负责。目标 Agent 版本与模型引用在子生成受理时冻结，排队期间沿用已接受快照。
 
-## 4. 可观测性与伴生视图 (Companion View)
+Agent 可读取和控制自己创建的任务及其后代。人工操作可访问全部本地任务。自调用允许创建独立分身，由深度限制约束；当前子生成向自身车道追加指导或取消自身的循环等待会返回可行动错误。
 
-### 4.1 Chat 工作区伴生分栏槽位 (Companion Dock Slot)
+## 4. 工具与命令契约
 
-- **定位**：`src/tools/llm-chat` 在主工作区右侧提供原生的平台级挂载槽位（`#chat-companion-dock-slot`）。
-- **零依赖 Teleport 模式**：`ChatArea.vue` 不引入任何 `sub-agent` 业务代码，仅维护外壳宽度与动画；`CompanionSessionSheet.vue` 自主 Teleport 到该 DOM 靶点。
-- **空间分配**：按 ChatArea 的实际剩余宽度决定停靠。工作区至少 840px 时，伴生栏在 360px～720px 偏好范围内调宽，同时为主聊天列保留 480px；空间不足时回退画中画，空间恢复后继续使用已保存偏好。聊天工具栏在主消息列内定位，伴生标题与操作区独立。
-- **消息增量**：伴生视图按 childSessionId 从 store 响应式读取活动路径，刷新已加载会话时保留消息列表与历史滚动容器。生成期间根据活动叶及工具状态发布进度活动，结束后避免重复回填。
-- **跨窗口归属**：数据宿主通过 WindowSyncBus / StateSyncEngine 发布任务快照；分离组件只消费快照，按需向宿主请求子会话详情，叫停转交宿主执行。
+后台工具保留以下方法及 VCP 名称：
 
-### 4.2 三重只读断流防线
+- `list_available_agents`：按需释出基线并列出允许被调用的 Agent。
+- `ask({ agentId, message, conversationId?, mode? })`：默认 `foreground` 等待结果；`background` 在子生成受理后返回任务与会话句柄。
+- `get_task_status`：返回 `status` 信封中的任务状态。
+- `get_task_activity`：返回活动及数量，默认最近 5 条、最多 8 条。
+- `send_task_message`：追加指导。
+- `cancel_task`：返回任务状态和是否发生取消，终态调用保持幂等。
 
-透视子会话时复用 `llm-chat` 的 `MessageList` 核心组件，但在以下三个层面严格断流：
+`ask` 返回的 Agent 可读结果保留 `response`、Agent 身份及会话／任务句柄；工具执行信封的 `executionMetadata.backgroundTask` 提供自包含关系快照，供派发卡片降级展示。
 
-1. **属性只读**：传递 `readonly: true` 与 `isSessionReadOnly: true`，禁止行内编辑；
-2. **菜单屏蔽**：隐藏重新生成、编辑、分支嫁接、删除等破坏性操作菜单；
-3. **事件拦截**：子会话发送事件不绑定任何执行器，确保只读浏览不干扰子任务状态。
+### 4.1 同一子对话的顺序
 
-只读视图保留工具参数与结果的展开 / 收起，便于阅读长输出；截图模式下的消息编辑菜单仍隐藏。
+短受理车道保护同一 `conversationId` 的追加顺序。实际推理交给共享生成队列，以 `chained` 模式沿子会话最新叶节点排队。子任务显式启动原生成，主聊天的手动排队偏好独立保留。
 
----
+追加指导先占据受理车道，再等待当时已接受轮次结算，随后通过仓储幂等追加 user 消息。后来的 `ask` 排在该指导之后。追加指导本身只写消息，下一次 `ask` 使用新增上下文。旧 `delivery` 参数保留兼容。
 
-## 5. 后台任务与前台审批接续
+### 4.2 取消、审批与结果投递
 
-子智能体的工具调用不另起一套后台审批协议。无论 `foreground` 还是 `background` 模式，子会话都复用 `llm-chat` 编排器并进入 `toolCallingStore.requestApproval()`；审批仲裁统一由 [`tool-approval-arbitration.md`](../../../docs/architecture/tool-approval-arbitration.md) 定义。该统一入口同时覆盖规则自动放行、JEV 仲裁、普通 LLM 审批、升级人工、超时和取消。
+前台工具调用的取消传递给所属子生成；后台任务在接受后独立持有生命周期。后台取消复用共享生成取消与资源回收。
 
-### 5.1 后台任务侧的归属与状态投影
+子生成的规则、JEV、LLM 和人工审批复用后台工具审批服务。任务投影展示审批等待与当前工具，人工决定通过公共工具审批命令处理，随后继续原生成。
 
-- `BackgroundTaskApprovalBridge` 根据审批请求的 `childSessionId` 解析当前执行中的 `taskId`。同一子会话可能同时存在运行任务与排队任务，因此优先匹配该执行车道上实际执行的任务；无法唯一确定时放弃关联，避免误挂到排队任务；
-- 仲裁进行中更新任务当前操作为审批，升级人工时将任务置为 `awaiting_approval`，设置 `attention: "awaiting_approval"`，追加 `approval_requested` 活动并投递可去重的 `approval_required` 通知；
-- 审批结算后把最终决定、来源、引擎、风险、原因和模型证据写入任务快照的 `approvals`。一批审批全部结算后才恢复 `running`，终态任务不再回写；
-- `taskId` 关联依赖活动执行车道和请求所属子会话，而不是假设同一子会话只有一个非终态任务。`requestId` 是审批请求、任务审计和通知幂等关联的主键。
+后台终态通过确定的节点和操作身份，向持久父会话追加 `system_event` 消息。投递等待父会话活动生成释放，窗口加载状态不影响落盘。回执不确定或重启后重放同一投递操作，避免重复通知。
 
-### 5.2 前台人工处理边界
+### 4.3 人工操作 RPC
 
-`BackgroundTaskCenter` 的 `BackgroundTaskDetail` 读取任务关联的未决审批和已结算审批历史。未决项展示实际工具参数、解析验证错误及仲裁意见，并直接调用 `toolCallingStore.approveRequest()` / `rejectRequest()`；因此用户无需切换到子会话，后台任务即可在前台完成接管。父会话的审批提示仍可作为通知入口，最终处理状态以共享审批 store 与后台任务快照为准。
+`src/shared/runtime/sub-agents.ts` 定义客户端与四个公共方法：
 
-任务中心只负责任务级可见性、人工操作和历史回放，不复制工具执行器、模型仲裁或工具安全策略。用户批准/拒绝后，原子会话中的审批请求继续沿同一编排链结算；迟到的仲裁结果遵循取消和终态保护，不能重新执行已结束任务。
+- `subAgents.listTasks`
+- `subAgents.getTask`
+- `subAgents.cancelTask`
+- `subAgents.sendMessage`（携带操作身份）
 
-### 5.3 双引擎仲裁契约
+两种宿主使用同一 DTO 和后台分派；Agent 方法的访问约束在后台工具入口执行。
 
-- **JEV**：通过既有问答接口输出风险、意图和裁决概率，按概率阈值决定自动批准、拒绝或升级人工；任务详情保留 JEV 动作及有效概率；
-- **普通 LLM**：通过 `useLlmRequest().sendRequest()` 使用独立审批提示词和非流式请求，实际执行参数与工具说明以 JSON 数据传入，凭证字段和二进制载荷先脱敏；响应必须严格符合 `action / riskLevel / matchesUserIntent / explicitlyAuthorized / reason` 契约；
-- 仅低风险且意图一致的普通 LLM 批准可自动执行；强制审批、外部来源限制、上下文超预算、格式异常或判断矛盾均升级人工。普通 LLM 的离散风险与授权判断、JEV 的概率证据及最终人工决定均写入审计；
-- 前台审批条、消息卡片和 `BackgroundTaskDetail` 按仲裁引擎区分展示，但不改变共享的批准/拒绝语义。
+## 5. 内置基线
 
----
+后台 `SubAgentBaseline` 静态装配随包的 `public/agent-presets/builtin-subagent/config.json`。`list_available_agents` 和 `ask` 按需检查稳定 ID `builtin-subagent`，缺失时保存完整实体。并发触发共享释出 Promise；实体已有的编辑和禁用状态保持有效；删除后下次需要时重新释出。
 
-## 6. 后台 JS 运行时 (Background JS Runtime Bridge)
+基线采用 emoji 图标和调用方模型继承。显式配置调用方模型继承的 Agent 可保存空逻辑绑定，禁用该 Agent 时仍可保存；主聊天执行与自身模型模式在运行前校验可用模型。基线与其他 Agent 一样由后台 Agent 仓储保存，用户可正常编辑。
 
-位于 `src/background-runtime/`：
+## 6. 伴生视图的展示约束
 
-- **独立进程生命周期**：由 Tauri 后台管理 Bun 子进程，脱离前台主视窗的关闭与最小化影响。
-- **IPC 通信协议**：Tauri 桌面端使用 Rust 命令与随包分发的 Bun Worker 通信，Worker 侧通过 stdin/stdout JSON Lines 传输就绪、心跳和请求/响应；Electron 使用主进程 Worker 通道。`runtime.ping` 用于健康探测。
-- **演进目标**：逐步将重型长效任务、爬虫、定时工作流下沉至后台运行时独立执行。
+现有展示交互继续保留，数据入口随第 7 节接到后台：
+
+- `ChatArea.vue` 提供 `#chat-companion-dock-slot`，`CompanionSessionSheet.vue` 自行 Teleport。
+- 工作区至少 840px 时在 360px～720px 偏好范围内调宽，为主聊天列保留 480px；空间不足回退画中画，恢复后沿用保存偏好。
+- 消息列表与历史滚动容器在刷新详情时保持稳定。派发卡片的关系快照只用于降级展示，实时任务以后台快照为准。
+- 子会话浏览复用 `MessageList` 的只读属性、菜单约束和事件边界。保留工具参数及结果展开，树编辑与发送由显式操作入口处理。
+
+## 7. 后续交接
+
+1. 任务中心、Companion 和分离组件改为后台命令客户端及投影消费者；子会话流式阅读沿用共享生成观察。
+2. 人工审批展示接公共后台工具审批，退出原前端审批桥与主窗口转发。
+3. 备份并一次导入旧 `sub-agent/conversations.json` 与 `background-tasks/tasks.json`；新增记录以后台仓储为准，旧文件保留恢复入口。
+4. 清理旧 Renderer 调度、基线释出和持久化所有者，补齐任务归档及保留策略。

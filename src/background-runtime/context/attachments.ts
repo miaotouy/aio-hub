@@ -116,6 +116,23 @@ export class NodeContextAttachments {
     security?.ensureSize(snapshot.byteLength);
     return snapshot;
   }
+  /** Reopen derived transcription bytes after send preparation; source media snapshots stay pinned. */
+  async invalidateTranscriptions() {
+    await Promise.all(
+      [...this.snapshots].map(async ([key, pending]) => {
+        const source = JSON.parse(key) as PipelineAttachment["source"];
+        if (
+          source.kind !== "asset-library" ||
+          !/^derived\/.*\/transcription\.md$/.test(source.path)
+        )
+          return;
+        const bytes = await pending.catch(() => undefined);
+        if (this.snapshots.get(key) !== pending) return;
+        this.snapshots.delete(key);
+        if (bytes) this.bytes -= bytes.byteLength;
+      })
+    );
+  }
   dispose() {
     this.closed = true;
     this.snapshots.clear();

@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   addTask: vi.fn(),
   getAssetById: vi.fn(),
+  getProfileById: vi.fn(),
   getTaskByAssetId: vi.fn(),
   settings: {
     value: {
+      modelPreferences: { defaultModel: "profile:model" },
       transcription: {
         enabled: false,
         strategy: "smart",
@@ -26,7 +28,7 @@ vi.mock("@/composables/useAssetManager", () => ({
 }));
 
 vi.mock("@/composables/useLlmProfiles", () => ({
-  useLlmProfiles: () => ({ getProfileById: vi.fn() }),
+  useLlmProfiles: () => ({ getProfileById: mocks.getProfileById }),
 }));
 
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
@@ -99,6 +101,10 @@ describe("useTranscriptionManager - total enable switch", () => {
     vi.clearAllMocks();
     mocks.settings.value.transcription.enabled = false;
     mocks.getTaskByAssetId.mockReturnValue(undefined);
+    mocks.getProfileById.mockReturnValue({
+      id: "profile",
+      models: [{ id: "model", capabilities: { vision: true } }],
+    });
   });
 
   it("does not use an existing transcription when disabled", () => {
@@ -127,4 +133,42 @@ describe("useTranscriptionManager - total enable switch", () => {
     expect(mocks.getAssetById).not.toHaveBeenCalled();
     expect(mocks.addTask).not.toHaveBeenCalled();
   });
+});
+
+it("uses a completed in-memory result before attachment metadata has refreshed", () => {
+  mocks.settings.value.transcription.enabled = true;
+  mocks.getProfileById.mockReturnValue({
+    id: "profile",
+    models: [{ id: "model", capabilities: { vision: true } }],
+  });
+  mocks.getTaskByAssetId.mockReturnValue({
+    status: "completed",
+    resultPath: "saved.md",
+  });
+  expect(
+    useTranscriptionManager().computeWillUseTranscription(
+      { ...imageAsset, metadata: {} },
+      "model",
+      "profile"
+    )
+  ).toBe(true);
+  mocks.getTaskByAssetId.mockReturnValue(undefined);
+});
+it("uses the configured reference model when no explicit chat model is supplied", () => {
+  mocks.settings.value.transcription.enabled = true;
+  mocks.getTaskByAssetId.mockReturnValue(undefined);
+  mocks.getProfileById.mockReturnValue({
+    id: "profile",
+    models: [{ id: "model", capabilities: { vision: true } }],
+  });
+  expect(
+    useTranscriptionManager().checkTranscriptionNecessity(imageAsset)
+  ).toBe(false);
+  expect(
+    useTranscriptionManager().computeWillUseTranscription(
+      { ...imageAsset, metadata: {} },
+      "",
+      ""
+    )
+  ).toBe(false);
 });

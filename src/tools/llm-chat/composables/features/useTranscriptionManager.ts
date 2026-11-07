@@ -26,7 +26,13 @@ import { transcriptionRegistry } from "@/tools/transcription/transcription.regis
 import { useTranscriptionStore } from "@/tools/transcription/stores/transcriptionStore";
 import { saveTranscriptionResult } from "@/tools/transcription/engines/base";
 import { parseModelCombo } from "@/utils/modelIdUtils";
-import { isDocxAssetLike } from "@/utils/docxParser";
+import {
+  supportsTranscription,
+  needsTranscription,
+  willUseTranscription,
+  persistedTranscriptionStatus,
+  transcriptionModelIdentifier,
+} from "../../core/transcription-policy";
 import { invoke } from "@/platform/native/core";
 import type { Asset } from "@/types/asset-management";
 import { shouldAutoCreateTranscriptionTask } from "../../utils/transcriptionRetryPolicy";
@@ -54,48 +60,11 @@ export function useTranscriptionManager() {
   /**
    * 内部工具：检查资产是否支持转写
    */
-  const isSupportedTranscriptionType = (asset: Asset) => {
-    return (
-      asset.type === "image" ||
-      asset.type === "audio" ||
-      asset.type === "video" ||
-      (asset.type === "document" &&
-        (asset.mimeType === "application/pdf" || isDocxAssetLike(asset)))
-    );
-  };
-
-  /**
-   * 内部工具：获取执行转写的模型标识符 (四级兜底逻辑)
-   * 优先级：类型专用模型 > 转写兜底模型 > Chat 全局默认模型 > 当前会话模型
-   */
-  const getTranscribeModelIdentifier = (asset: Asset, currentAgent?: any) => {
-    const chatConfig = settings.value.transcription;
-    let modelIdentifier = "";
-
-    // (1) 类型专用模型
-    if (asset.type === "image")
-      modelIdentifier = chatConfig.image?.modelIdentifier;
-    else if (asset.type === "audio")
-      modelIdentifier = chatConfig.audio?.modelIdentifier;
-    else if (asset.type === "video")
-      modelIdentifier = chatConfig.video?.modelIdentifier;
-    else if (asset.type === "document")
-      modelIdentifier = chatConfig.document?.modelIdentifier;
-
-    // (2) 转写兜底模型
-    if (!modelIdentifier) modelIdentifier = chatConfig.modelIdentifier;
-
-    // (3) Chat 全局默认模型
-    if (!modelIdentifier)
-      modelIdentifier = settings.value.modelPreferences.defaultModel;
-
-    // (4) 当前会话/Agent 模型
-    if (!modelIdentifier && currentAgent) {
-      modelIdentifier = `${currentAgent.profileId}:${currentAgent.modelId}`;
-    }
-
-    return modelIdentifier;
-  };
+  const isSupportedTranscriptionType = supportsTranscription;
+  const getTranscribeModelIdentifier = (
+    asset: Asset,
+    currentAgent?: { profileId: string; modelId: string } | null
+  ) => transcriptionModelIdentifier(asset, settings.value, currentAgent);
 
   /**
    * 处理资产导入（用于自动触发转写）
@@ -350,14 +319,7 @@ export function useTranscriptionManager() {
       return "processing";
     }
     // 2. 检查传入资产对象的元数据
-    const derived = asset.metadata?.derived?.transcription;
-    if (derived) {
-      if (derived.error) return "error";
-      if (derived.warning) return "warning";
-      if (derived.path) return "success";
-    }
-
-    return "none";
+    return persistedTranscriptionStatus(asset);
   };
   const retryTranscription = (
     asset: Asset,
@@ -417,54 +379,35 @@ export function useTranscriptionManager() {
   /**
    * 检查必要性 (业务逻辑：检查模型是否具备原生处理能力)
    */
+  const getReferenceModel = (
+    asset: Asset,
+    modelId?: string,
+    profileId?: string
+  ) => {
+    if (!modelId) {
+      const agent = currentAgentId.value
+        ? useAgentStore().getAgentById(currentAgentId.value)
+        : null;
+      const fullId = getTranscribeModelIdentifier(asset, agent);
+      if (fullId) [profileId, modelId] = parseModelCombo(fullId);
+    }
+    return modelId
+      ? useLlmProfiles()
+          .getProfileById(profileId || "")
+          ?.models.find((model) => model.id === modelId)
+      : undefined;
+  };
   const checkTranscriptionNecessity = (
     asset: Asset,
     modelId?: string,
     profileId?: string
   ) => {
-    // 总开关关闭时，既不创建/等待转写任务，也不使用已有转写结果。
     if (!settings.value.transcription.enabled) return false;
-
-    // 1. 首先检查是否是支持转写的类型
-    if (!isSupportedTranscriptionType(asset)) return false;
-
-    // 2. 如果策略是始终转写，则必要性始终为真
-    if (settings.value.transcription.strategy === "always") return true;
-
-    // 3. 确定参考模型 (用于判断当前聊天环境是否能原生处理该附件)
-    let refModelId = modelId;
-    let refProfileId = profileId;
-
-    if (!refModelId) {
-      const agentStore = useAgentStore();
-      const currentAgent = currentAgentId.value
-        ? agentStore.getAgentById(currentAgentId.value)
-        : null;
-      const fullId = getTranscribeModelIdentifier(asset, currentAgent);
-
-      if (fullId) {
-        [refProfileId, refModelId] = parseModelCombo(fullId);
-      }
-    }
-
-    if (!refModelId) return true; // 找不到任何模型信息，保守起见认为需要转写
-
-    const { getProfileById } = useLlmProfiles();
-    const profile = getProfileById(refProfileId || "");
-    const model = profile?.models.find((m) => m.id === refModelId);
-
-    // 如果找不到模型定义，保守起见认为需要转写
-    if (!model) return true;
-
-    const cap = model.capabilities || {};
-    if (asset.type === "image") return !cap.vision;
-    if (asset.type === "audio") return !cap.audio;
-    if (asset.type === "video") return !cap.video;
-    if (asset.type === "document" && asset.mimeType === "application/pdf")
-      return !cap.document;
-    if (isDocxAssetLike(asset)) return !cap.vision;
-
-    return false;
+    return needsTranscription(
+      asset,
+      settings.value.transcription,
+      getReferenceModel(asset, modelId, profileId)
+    );
   };
 
   /**
@@ -476,40 +419,15 @@ export function useTranscriptionManager() {
     profileId: string,
     messageDepth?: number
   ): boolean => {
-    const config = settings.value.transcription;
-
-    // 总开关优先于历史结果，关闭后不应将既有转写文本注入 Chat 上下文。
-    if (!config.enabled) return false;
-
-    // 如果已经有转写结果了
-    if (getTranscriptionStatus(asset) === "success") {
-      // 如果配置为“始终优先转写”，或者当前是“始终转写”策略，则返回 true
-      if (config.smartPrioritizeTranscription || config.strategy === "always") {
-        return true;
-      }
-      // 否则，即使有了转写，我们也需要根据模型能力来决定是否真的要“使用”它
-      // 如果模型支持，我们可能更倾向于发原文件
-    }
-
-    if (!isSupportedTranscriptionType(asset)) return false;
-
-    // 1. 始终转写策略
-    if (config.strategy === "always") {
-      return true;
-    }
-
-    // 2. 智能转写策略 - 检查消息深度
-    if (
-      config.strategy === "smart" &&
-      messageDepth !== undefined &&
-      config.forceTranscriptionAfter > 0 &&
-      messageDepth >= config.forceTranscriptionAfter
-    ) {
-      return true;
-    }
-
-    // 3. 兜底逻辑：检查模型原生能力
-    return checkTranscriptionNecessity(asset, modelId, profileId);
+    if (!settings.value.transcription.enabled) return false;
+    const model = getReferenceModel(asset, modelId, profileId);
+    return willUseTranscription(
+      asset,
+      settings.value.transcription,
+      model,
+      messageDepth,
+      getTranscriptionStatus(asset)
+    );
   };
 
   /**

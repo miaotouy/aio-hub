@@ -82,6 +82,8 @@ export class BackgroundContextServices {
         return {
           ...imageScope,
           tokens: calculator,
+          invalidateTranscriptions: () =>
+            attachments.invalidateTranscriptions(),
           convertPdfToImages: (
             data: ArrayBuffer | Uint8Array,
             scale?: number,

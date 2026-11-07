@@ -145,8 +145,22 @@ export class ChatTranscriptionTasks {
   async admit(
     request: TranscriptionAdmission
   ): Promise<TranscriptionJobSnapshot> {
+    return (await this.accept(request, false))!;
+  }
+  /** Send preparation joins existing work and rechecks saved results under admission ownership. */
+  admitOrObserve(request: TranscriptionAdmission) {
+    return this.accept(request, true);
+  }
+  async activeForAsset(assetId: string) {
+    await this.ready();
+    const job = await this.journal.activeAsset(assetId);
+    return job && snapshot(job);
+  }
+  private async accept(
+    request: TranscriptionAdmission,
+    observe: boolean
+  ): Promise<TranscriptionJobSnapshot | undefined> {
     this.assertRunning();
-    request = structuredClone(request);
     request = structuredClone(request);
     assertJson(request);
     if (
@@ -195,6 +209,15 @@ export class ChatTranscriptionTasks {
       throw Error("该资产格式暂不支持转写");
     return this.serial(async () => {
       this.assertRunning();
+      if (observe) {
+        const active = await this.journal.activeAsset(request.assetId);
+        if (active) return snapshot(active);
+        const current = await this.host.getAssetById?.(request.assetId);
+        if (!current) throw Error("转写资产已删除");
+        const derived = current.metadata?.derived?.transcription;
+        if (derived?.path || derived?.error || derived?.warning)
+          return undefined;
+      }
       const job = await this.journal.accept({
         id: crypto.randomUUID(),
         operationId: request.operationId,

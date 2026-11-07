@@ -11,6 +11,10 @@ import { createTextDecoder } from "../../utils/encoding-core";
 import { isTextFile } from "../../utils/fileTypeMetadata";
 import { isDocxAssetLike } from "../../utils/document-types";
 import {
+  persistedTranscriptionStatus,
+  willUseTranscription,
+} from "../../tools/llm-chat/core/transcription-policy";
+import {
   isPptxAssetLike,
   isXlsxAssetLike,
   parsePptx,
@@ -58,55 +62,13 @@ export function createContextAttachments(
       );
     }
   };
-  const getTranscriptionStatus: TranscriptionReadPorts["getTranscriptionStatus"] =
-    (asset) => {
-      const result = asset.metadata?.derived?.transcription;
-      return result?.error
-        ? "error"
-        : result?.warning
-          ? "warning"
-          : result?.path
-            ? "success"
-            : "none";
-    };
   const transcription: TranscriptionReadPorts = {
-    getTranscriptionStatus,
+    getTranscriptionStatus: persistedTranscriptionStatus,
     computeWillUseTranscription(asset, modelId, profileId, depth) {
-      const config = settings.transcription;
-      if (!config.enabled) return false;
-      if (
-        getTranscriptionStatus(asset) === "success" &&
-        (config.smartPrioritizeTranscription || config.strategy === "always")
-      )
-        return true;
-      if (
-        !["image", "audio", "video"].includes(asset.type) &&
-        !(
-          asset.type === "document" &&
-          (asset.mimeType === "application/pdf" || isDocxAssetLike(asset))
-        )
-      )
-        return false;
-      if (
-        config.strategy === "always" ||
-        (config.strategy === "smart" &&
-          depth !== undefined &&
-          config.forceTranscriptionAfter > 0 &&
-          depth >= config.forceTranscriptionAfter)
-      )
-        return true;
       const model = profiles
         .find((profile) => profile.id === profileId)
         ?.models.find((model) => model.id === modelId);
-      if (!model) return true;
-      const cap = model.capabilities ?? {};
-      return asset.type === "image" || isDocxAssetLike(asset)
-        ? !cap.vision
-        : asset.type === "audio"
-          ? !cap.audio
-          : asset.type === "video"
-            ? !cap.video
-            : !cap.document;
+      return willUseTranscription(asset, settings.transcription, model, depth);
     },
     async getTranscriptionText(asset) {
       const path = asset.metadata?.derived?.transcription?.path;
@@ -165,6 +127,10 @@ export function createContextAttachments(
     ...office,
     ...split,
     getAssetById,
+    async invalidateAssets(ids: Iterable<string>) {
+      for (const id of ids) metadata.delete(id);
+      await scope.invalidateTranscriptions();
+    },
     transcription,
     read,
   };

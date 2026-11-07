@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChatTranscriptionPreparation } from "../backend/chat/transcription-preparation";
 import { ChatTranscriptionTasks } from "../backend/chat/transcription-tasks";
 import { createModuleLogger } from "../backend/logging";
 import { ChatTranscriptionRuntime } from "../backend/chat/transcription-runtime";
@@ -55,6 +56,7 @@ export class BackgroundRuntimeServices {
   readonly chatSingleNodes?: ChatSingleNodeRuntime;
   readonly chatTranscriptions?: ChatTranscriptionRuntime;
   readonly chatTranscriptionTasks?: ChatTranscriptionTasks;
+  readonly chatTranscriptionPreparation?: ChatTranscriptionPreparation;
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
   readonly models?: ChannelModelServices;
@@ -111,13 +113,6 @@ export class BackgroundRuntimeServices {
           root,
           () => this.models
         );
-        this.chatSingleNodes = new ChatSingleNodeRuntime(
-          root,
-          this.backend,
-          this.chatResponses,
-          this.chatMaintenance,
-          () => this.models
-        );
         this.chatContexts = new ChatContextRuntime(
           this.backend,
           this.chatPipelines
@@ -150,6 +145,20 @@ export class BackgroundRuntimeServices {
           this.chatTranscriptions,
           context
         );
+        this.chatTranscriptionPreparation = new ChatTranscriptionPreparation(
+          this.chatTranscriptionTasks,
+          context
+        );
+        if (this.chatResponses && this.chatMaintenance) {
+          this.chatSingleNodes = new ChatSingleNodeRuntime(
+            root,
+            this.backend,
+            this.chatResponses,
+            this.chatMaintenance,
+            () => this.models,
+            this.chatTranscriptionPreparation
+          );
+        }
         void this.chatTranscriptionTasks
           .ready()
           .catch((error) =>

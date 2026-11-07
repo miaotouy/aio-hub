@@ -98,6 +98,17 @@ export class TranscriptionJournal {
       )
     );
   }
+  activeAsset(assetId: string) {
+    return this.run((db) =>
+      this.decode(
+        db
+          .prepare(
+            "SELECT body_json FROM transcription_tasks WHERE asset_id=? AND status IN ('queued','processing','retrying','publishingFailure','publishingSuccess')"
+          )
+          .get(assetId)
+      )
+    );
+  }
   list() {
     return this.run((db) =>
       db

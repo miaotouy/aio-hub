@@ -44,6 +44,7 @@ import {
   freezeSnapshotSources,
   createSnapshotPipelineTrace,
 } from "../../services/requestSnapshotProjection";
+import { ContextDependencyError } from "../pipeline/errors";
 import { waitForExecutionDelay } from "./waitForExecutionDelay";
 
 /** Host services for the production single-request execution path. */
@@ -288,6 +289,7 @@ export async function executeSingleNode(
       pipelineContext.sharedData.set("updatedAssetsMap", updatedAssetsMap);
     } catch (error) {
       throwIfCancelled();
+      if (error instanceof ContextDependencyError) throw error;
       logger.warn("等待转写任务完成时出错或超时", error);
       const fallbackMap = new Map<string, Asset>();
       for (const asset of allAttachments) {

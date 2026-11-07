@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import os from "node:os";
 import { version } from "../../../package.json";
+import type { ChatTranscriptionPreparation } from "./transcription-preparation";
 import type { BackendServices } from "../services";
 import type { ChatSessionIndex } from "../../shared/chat/session";
 import type { ChatPipelineScope } from "./pipeline-runtime";
@@ -32,8 +33,6 @@ const logger = createModuleLogger("backend/chat/single-node");
 export interface BackendSingleNodeOptions {
   /** Prepared from saved backend state before the generation was accepted. Ownership transfers on success. */
   pipeline: ChatPipelineScope;
-  /** Full transcription preparation supplied by its owner; this dependency is mandatory. */
-  ensureTranscriptions: SingleNodeExecutionPorts["ensureTranscriptions"];
 }
 /** Production single-model-turn assembly. Public sending and full orchestration are assembled separately. */
 export class ChatSingleNodeRuntime {
@@ -45,7 +44,8 @@ export class ChatSingleNodeRuntime {
     private backend: BackendServices,
     private responses: ChatResponseRuntime,
     private maintenance: ChatMaintenanceRuntime,
-    private models: () => ChannelModelServices | undefined
+    private models: () => ChannelModelServices | undefined,
+    private transcriptions: ChatTranscriptionPreparation
   ) {
     this.configuration = new ChatContextConfiguration(root);
   }
@@ -230,7 +230,29 @@ export class ChatSingleNodeRuntime {
             buildEffectiveParameters,
             getAvailableAnchors: () => CONTEXT_ANCHORS,
             loadWorldbooks: (ids) => pipeline.loadWorldbooks(ids),
-            ensureTranscriptions: options.ensureTranscriptions,
+            ensureTranscriptions: async (
+              assets,
+              modelId,
+              profileId,
+              forceAssetIds
+            ) => {
+              try {
+                return await this.transcriptions.ensure({
+                  operationId: owner.snapshot.id,
+                  assets,
+                  modelId,
+                  profileId,
+                  forceAssetIds,
+                  settings: pipeline.settings,
+                  profiles: pipeline.profiles,
+                  signal,
+                });
+              } finally {
+                await pipeline.attachments.invalidateAssets(
+                  assets.map((asset) => asset.id)
+                );
+              }
+            },
             executePipeline: (context) => pipeline.execute(context),
             sendRequest: async (request) => {
               const model = await waitForOwnerOperation(getModels, signal);

@@ -18,10 +18,12 @@ import type {
   TransportOptions,
 } from "@aiohub/llm-core";
 import { deferred } from "../tools/__tests__/fixture";
+import type { TranscriptionPublication } from "../../background-runtime/host/transcription-result";
 import type { Asset } from "../../types/asset-management";
 let frames: (options: TransportOptions) => AsyncIterable<string>;
 let requests: WireRequest[];
 let nonStreamReply: string;
+let asrReply: (() => Promise<string>) | undefined;
 const frame = (
   id: string,
   delta: object,
@@ -44,6 +46,10 @@ const send: LlmTransport["send"] = async (request, options) => {
   const payload = streaming
     ? frames(options)
     : (async function* () {
+        if (request.url.includes("/audio/transcriptions") && asrReply) {
+          yield JSON.stringify({ text: await asrReply() });
+          return;
+        }
         yield JSON.stringify({
           choices: [
             {
@@ -92,6 +98,7 @@ let listLibraries: () => Promise<
   import("../../tools/knowledge-base/types").KnowledgeLibrary[]
 >;
 let lookup: (id: string) => Promise<Asset | null>;
+let publish: (reference: TranscriptionPublication) => Promise<Asset>;
 const cleanup = async (directory: string) => {
   const relative = path.relative(os.tmpdir(), directory);
   if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
@@ -142,6 +149,10 @@ beforeEach(async () => {
   };
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-context-preview-"));
   lookup = async () => null;
+  asrReply = undefined;
+  publish = async () => {
+    throw Error("Unexpected transcription publication");
+  };
   listLibraries = async () => [];
   recall = async () => {
     throw Error("unexpected Recall call");
@@ -156,6 +167,7 @@ beforeEach(async () => {
       recall: (command, args, signal) => recall(command, args, signal),
       getAssetRoot: async () => path.join(root, "assets"),
       getAssetById: (id) => lookup(id),
+      publishTranscriptionResult: (reference) => publish(reference),
       getLocalSecurity: async () => ({
         allowedDirectories: [],
         blackListRules: [],
@@ -309,8 +321,6 @@ async function scope(split = false) {
   await owner.start();
   const executor = runtime.chatSingleNodes!.createScope(owner, {
     pipeline,
-    ensureTranscriptions: async (assets) =>
-      new Map(assets.map((asset) => [asset.id, asset])),
   });
   const execute = () =>
     executor.execute({
@@ -591,4 +601,130 @@ it("runs the complete production model/tool/model loop with durable task ownersh
   expect(
     (await backend.sessions.readSnapshots("session"))?.attempts
   ).toHaveLength(2);
+});
+it("waits for asset-owned production STT and refreshes cached metadata and transcript bytes before sending", async () => {
+  const saved = await runtime.configuration!.load();
+  const profiles = saved.profiles;
+  profiles[0].models.push({
+    ...profiles[0].models[0],
+    id: "asr",
+    capabilities: { asr: true },
+  });
+  await runtime.configuration!.save(profiles, saved.revision);
+  const id = "audio",
+    relative = "audio/2026/audio.wav",
+    resultPath = "derived/audio/2026/audio/transcription.md";
+  const assetsRoot = path.join(root, "assets");
+  await fs.mkdir(path.dirname(path.join(assetsRoot, relative)), {
+    recursive: true,
+  });
+  await fs.writeFile(
+    path.join(assetsRoot, relative),
+    new Uint8Array([1, 2, 3])
+  );
+  await fs.mkdir(path.dirname(path.join(assetsRoot, resultPath)), {
+    recursive: true,
+  });
+  await fs.writeFile(
+    path.join(assetsRoot, resultPath),
+    "stale cached transcript"
+  );
+  let current = {
+    id,
+    type: "audio",
+    name: "speech.wav",
+    mimeType: "audio/wav",
+    path: relative,
+    sourceModule: "fixture",
+    createdAt: "2026-11-08",
+    origins: [],
+    size: 3,
+    metadata: {
+      derived: {
+        transcription: {
+          path: resultPath,
+          provider: "manual",
+          updatedAt: "2020-01-01T00:00:00Z",
+        },
+      },
+    },
+  } as Asset;
+  const stale = structuredClone(current);
+  lookup = async (assetId) =>
+    assetId === id ? structuredClone(current) : null;
+  publish = async ({ assetId: _id, ...reference }) => {
+    current = {
+      ...current,
+      metadata: { derived: { transcription: reference } },
+    };
+    return structuredClone(current);
+  };
+  const { owner, executor, pipeline, execute } = await scope();
+  pipeline.settings.transcription.audio.modelIdentifier = "profile:asr";
+  await pipeline.attachments.getAssetById(id);
+  expect(
+    await pipeline.attachments.transcription.getTranscriptionText(stale)
+  ).toBe("stale cached transcript");
+  owner.session.nodes.user.attachments = [stale];
+  const entered = deferred<void>(),
+    release = deferred<void>();
+  asrReply = async () => {
+    entered.resolve();
+    await release.promise;
+    return "fresh recognized speech";
+  };
+  const receipt = await runtime.chatTranscriptionTasks!.admit({
+    operationId: "manual-stt",
+    assetId: id,
+    overrideConfig: {
+      audio: {
+        ...pipeline.settings.transcription.audio,
+        modelIdentifier: "profile:asr",
+        customPrompt: "",
+        temperature: 0.2,
+      },
+    },
+  });
+  await entered.promise;
+  const sending = execute();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(
+    requests.filter((request) => request.url.includes("/chat/completions"))
+  ).toHaveLength(0);
+  release.resolve();
+  await sending;
+  expect((await runtime.chatTranscriptionTasks!.get(receipt.id))?.status).toBe(
+    "completed"
+  );
+  expect(
+    requests.filter((request) => request.url.includes("/audio/transcriptions"))
+  ).toHaveLength(1);
+  const body = JSON.stringify(
+    requests.find((request) => request.url.includes("/chat/completions"))?.body
+  );
+  expect(body).toContain("fresh recognized speech");
+  expect(body).not.toContain("stale cached transcript");
+  expect(body).not.toContain("input_audio");
+  expect(await pipeline.attachments.getAssetById(id)).toMatchObject({
+    metadata: { derived: { transcription: { provider: "profile:asr" } } },
+  });
+  await executor.dispose();
+});
+it("stops before model submission when asset metadata cannot be refreshed", async () => {
+  const { owner, execute, executor } = await scope();
+  owner.session.nodes.user.attachments = [
+    {
+      id: "unavailable",
+      type: "audio",
+      name: "speech.wav",
+      mimeType: "audio/wav",
+      path: "audio/2026/speech.wav",
+    } as Asset,
+  ];
+  lookup = async () => {
+    throw Error("catalog offline");
+  };
+  await expect(execute()).rejects.toThrow("附件转写准备失败");
+  expect(requests).toHaveLength(0);
+  await executor.dispose();
 });

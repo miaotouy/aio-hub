@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { mergeGenerationSession } from "./generation-merge";
+import { followGenerationQueue } from "./generation-queue";
 import type { SessionRepository } from "./repository";
 import type { ChatGenerationSeed } from "./generation-journal";
 import type { GenerationOwnedOutput } from "./generation-merge";
@@ -27,6 +28,39 @@ const code = (error: unknown) =>
 const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).slice(0, 4096);
 type Cleanup = () => void | Promise<void>;
+/** Preserve live node identities and the lane's reading links while refreshing accepted content. */
+function refreshSession(
+  session: SessionDocument,
+  incomingSession: SessionDocument
+) {
+  // Refresh content in place: executors retain live node references and branch selection.
+  const activeLeafId = session.activeLeafId;
+  for (const id of Object.keys(session.nodes)) {
+    if (!incomingSession.nodes[id]) delete session.nodes[id];
+  }
+  for (const [id, incoming] of Object.entries(incomingSession.nodes)) {
+    const existing = session.nodes[id];
+    if (!existing) {
+      session.nodes[id] = incoming;
+      continue;
+    }
+    const selected = existing.lastSelectedChildId;
+    for (const key of Object.keys(existing))
+      delete (existing as unknown as Record<string, unknown>)[key];
+    Object.assign(existing, incoming);
+    if (selected && existing.childrenIds.includes(selected))
+      existing.lastSelectedChildId = selected;
+  }
+  const nodes = session.nodes;
+  for (const key of Object.keys(session))
+    delete (session as unknown as Record<string, unknown>)[key];
+  Object.assign(session, incomingSession, {
+    nodes,
+    activeLeafId: nodes[activeLeafId]
+      ? activeLeafId
+      : incomingSession.rootNodeId,
+  });
+}
 export interface GenerationPreparation {
   signal: AbortSignal;
   defer(cleanup: Cleanup): void;
@@ -147,6 +181,15 @@ export class ChatGenerationSessionRuntime {
         const receipt = await journal.accept(command, seed, journal.ownerId);
         const run = await journal.get(receipt.id);
         if (terminal(run)) return receipt;
+        const groupedLane = this.lanes.get(run.id);
+        if (groupedLane) {
+          const accepted = (await this.repository.get(run.sessionId))!;
+          const document = { ...accepted.index, ...accepted.detail };
+          groupedLane.run = run;
+          groupedLane.base = normalizeDocument(document);
+          refreshSession(groupedLane.session, document);
+          return receipt;
+        }
         seed.session.history = saved.detail.history;
         seed.session.historyIndex = saved.detail.historyIndex;
         const base = normalizeDocument(seed.session);
@@ -383,33 +426,18 @@ export class ChatGenerationSessionRuntime {
             latest,
             lane.output
           );
-          // Refresh content in place: executors retain live node references and branch selection.
-          const activeLeafId = lane.session.activeLeafId;
-          for (const id of Object.keys(lane.session.nodes)) {
-            if (!merged.nodes[id]) delete lane.session.nodes[id];
+          if (lane.run.blockedBy?.length) {
+            const dependencies = (
+              await this.repository.generations.list(lane.run.sessionId)
+            ).filter((run) => lane.run.blockedBy!.includes(run.id));
+            followGenerationQueue(
+              merged,
+              lane.base,
+              lane.run.assistantNodeId,
+              dependencies
+            );
           }
-          for (const [id, incoming] of Object.entries(merged.nodes)) {
-            const existing = lane.session.nodes[id];
-            if (!existing) {
-              lane.session.nodes[id] = incoming;
-              continue;
-            }
-            const selected = existing.lastSelectedChildId;
-            for (const key of Object.keys(existing))
-              delete (existing as unknown as Record<string, unknown>)[key];
-            Object.assign(existing, incoming);
-            if (selected && existing.childrenIds.includes(selected))
-              existing.lastSelectedChildId = selected;
-          }
-          const nodes = lane.session.nodes;
-          for (const key of Object.keys(lane.session))
-            delete (lane.session as unknown as Record<string, unknown>)[key];
-          Object.assign(lane.session, merged, {
-            nodes,
-            activeLeafId: nodes[activeLeafId]
-              ? activeLeafId
-              : merged.rootNodeId,
-          });
+          refreshSession(lane.session, merged);
           lane.base = latest;
           const assistant = lane.session.nodes[lane.run.assistantNodeId];
           assistant.status = "waiting";

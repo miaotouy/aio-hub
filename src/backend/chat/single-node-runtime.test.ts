@@ -1330,3 +1330,316 @@ it("retains a concurrent saved edit when input preparation loses its expected se
     release.resolve();
   }
 });
+async function heldToolLoop() {
+  const backend = runtime.backend!,
+    agent = (await backend.agents.get("agent"))!;
+  agent.toolCallConfig = {
+    ...agent.toolCallConfig!,
+    enabled: true,
+    defaultToolEnabled: true,
+    defaultAutoApprove: true,
+  };
+  await backend.agents.save({
+    agent,
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+  });
+  await backend.registry.register({
+    id: "generation-echo",
+    name: "Echo",
+    methods: [
+      {
+        metadata: {
+          name: "echo",
+          displayName: "Echo",
+          returnType: "string",
+          agentCallable: true,
+          parameters: [{ name: "text", type: "string", required: true }],
+        },
+        invoke: (args) => String(args.text),
+      },
+    ],
+  });
+  const entered = deferred<void>(),
+    release = deferred<void>();
+  let round = 0;
+  frames = async function* () {
+    const current = ++round;
+    if (current === 1) {
+      yield frame("tool-parent", {
+        content:
+          "<<<[TOOL_REQUEST]>>>\ntool_name:「始」generation-echo「末」,\ncommand:「始」echo「末」,\ntext:「始」Accepted tool evidence「末」\n<<<[END_TOOL_REQUEST]>>>",
+      });
+      entered.resolve();
+      await release.promise;
+    } else
+      yield frame(
+        "tool-round-" + current,
+        {
+          content: current === 2 ? "Completed tool-loop reply" : "Child answer",
+        },
+        "stop"
+      );
+    yield "data: [DONE]\n\n";
+  };
+  return { entered, release };
+}
+it("anchors a queued follow-up after the completed tool loop and preserves its full result context", async () => {
+  const held = await heldToolLoop();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const child = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: parent.assistantNodeId,
+        input: { text: "Queued after the whole tool loop" },
+      })
+    );
+    held.release.resolve();
+    await completed(child.id);
+    expect(requests).toHaveLength(3);
+    const childBody = JSON.stringify(requests[2].body);
+    expect(childBody).toContain("Accepted tool evidence");
+    expect(childBody).toContain("Completed tool-loop reply");
+    expect(childBody).toContain("Queued after the whole tool loop");
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    const tail = Object.values(saved.nodes).find(
+      (node) => node.content === "Completed tool-loop reply"
+    )!;
+    expect(saved.nodes[child.userNodeId!].parentId).toBe(tail.id);
+    expect(tail.childrenIds).toContain(child.userNodeId);
+  } finally {
+    held.release.resolve();
+  }
+});
+it("keeps an explicit move of a queued follow-up instead of reconnecting it to the former tool loop", async () => {
+  const held = await heldToolLoop();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const child = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: parent.assistantNodeId,
+        input: { text: "Explicit separate follow-up" },
+      })
+    );
+    const latest = (await runtime.backend!.sessions.get("session"))!;
+    await runtime.backend!.sessions.mutateTree({
+      id: "session",
+      operationId: crypto.randomUUID(),
+      expectedRevision: latest.index.repositoryRevision!,
+      mutation: { kind: "graft", nodeId: child.userNodeId!, parentId: "root" },
+    });
+    held.release.resolve();
+    await completed(child.id);
+    expect(requests).toHaveLength(3);
+    const body = JSON.stringify(requests[2].body);
+    expect(body).toContain("Explicit separate follow-up");
+    expect(body).not.toContain("Completed tool-loop reply");
+    expect(
+      (await runtime.backend!.sessions.get("session"))!.detail.nodes[
+        child.userNodeId!
+      ].parentId
+    ).toBe("root");
+  } finally {
+    held.release.resolve();
+  }
+});
+it("combines consecutive pending inputs into one frozen reply and replays every message receipt independently", async () => {
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const firstCommand = await generationCommand({
+      mode: "send",
+      targetNodeId: parent.assistantNodeId,
+      input: { text: "First queued input" },
+    });
+    const first = await generations.submit(firstCommand);
+    const secondCommand = await generationCommand({
+      mode: "send",
+      targetNodeId: first.assistantNodeId,
+      input: { text: "Second after {{lastMessage}}" },
+    });
+    const second = await generations.submit(secondCommand);
+    const thirdCommand = await generationCommand({
+      mode: "send",
+      targetNodeId: second.userNodeId!,
+      input: { text: "Third queued input" },
+    });
+    const third = await generations.submit(thirdCommand);
+    expect(second.id).toBe(first.id);
+    expect(third.id).toBe(first.id);
+    expect(
+      new Set([first.userNodeId, second.userNodeId, third.userNodeId]).size
+    ).toBe(3);
+    expect(await generations.submit(firstCommand)).toEqual(first);
+    expect(await generations.submit(secondCommand)).toEqual(second);
+    expect(await generations.submit(thirdCommand)).toEqual(third);
+    expect((await generations.read(first.id)).snapshot).toMatchObject({
+      status: "queued",
+      queueMode: "combined",
+      inputNodeIds: [first.userNodeId, second.userNodeId, third.userNodeId],
+    });
+    const queued = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(Object.keys(queued.nodes)).toHaveLength(7);
+    expect(queued.nodes[second.userNodeId!]).toMatchObject({
+      parentId: first.userNodeId,
+      content: "Second after First queued input",
+    });
+    expect(queued.nodes[third.userNodeId!].parentId).toBe(second.userNodeId);
+    expect(queued.nodes[first.assistantNodeId].parentId).toBe(third.userNodeId);
+    expect(requests).toHaveLength(1);
+    held.release.resolve();
+    await completed(first.id);
+    expect(requests).toHaveLength(2);
+    const body = JSON.stringify(requests[1].body);
+    expect(body).toContain("partial parent completed");
+    expect(body).toContain("First queued input");
+    expect(body).toContain("Second after First queued input");
+    expect(body).toContain("Third queued input");
+    expect(
+      (await runtime.backend!.sessions.get("session"))!.detail.nodes[
+        first.assistantNodeId
+      ]
+    ).toMatchObject({ content: "reply-2", status: "complete" });
+    await runtime.shutdown();
+    runtime = createRuntime();
+    expect(await generations.submit(secondCommand)).toEqual(second);
+    expect((await generations.read(second.id)).snapshot.inputNodeIds).toEqual([
+      first.userNodeId,
+      second.userNodeId,
+      third.userNodeId,
+    ]);
+  } finally {
+    held.release.resolve();
+  }
+});
+it("keeps changed execution bindings and explicit chained inputs in separate ordered replies", async () => {
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const first = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: parent.assistantNodeId,
+        input: { text: "First binding" },
+      })
+    );
+    const second = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: first.assistantNodeId,
+        modelOverride: { profileId: "profile", modelId: "temporary" },
+        input: { text: "Second binding" },
+      })
+    );
+    const third = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        queueMode: "chained",
+        targetNodeId: second.assistantNodeId,
+        modelOverride: { profileId: "profile", modelId: "temporary" },
+        input: { text: "Explicit chained binding" },
+      })
+    );
+    expect(new Set([first.id, second.id, third.id]).size).toBe(3);
+    held.release.resolve();
+    await completed(third.id);
+    expect(requests).toHaveLength(4);
+    expect(
+      (requests[2].body as { value: Record<string, unknown> }).value.model
+    ).toBe("temporary");
+    expect(JSON.stringify(requests[3].body)).toContain("Second binding");
+    expect(JSON.stringify(requests[3].body)).toContain("reply-3");
+  } finally {
+    held.release.resolve();
+  }
+});
+it("cancels a combined pending reply as one task while retaining all accepted user messages and receipts", async () => {
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const first = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: parent.assistantNodeId,
+        input: { text: "Retained first input" },
+      })
+    );
+    const command = await generationCommand({
+      mode: "send",
+      targetNodeId: first.assistantNodeId,
+      input: { text: "Retained second input" },
+    });
+    const second = await generations.submit(command);
+    expect(second.id).toBe(first.id);
+    expect(await generations.cancel(second.id)).toMatchObject({
+      status: "cancelled",
+      inputNodeIds: [first.userNodeId, second.userNodeId],
+    });
+    held.release.resolve();
+    await completed(parent.id);
+    expect(requests).toHaveLength(1);
+    expect(await generations.submit(command)).toEqual(second);
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(saved.nodes[first.userNodeId!].content).toBe("Retained first input");
+    expect(saved.nodes[second.userNodeId!].content).toBe(
+      "Retained second input"
+    );
+  } finally {
+    held.release.resolve();
+  }
+});
+it("keeps an edited pending reply intact and accepts the next input in its own task", async () => {
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const first = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: parent.assistantNodeId,
+        input: { text: "First queued input" },
+      })
+    );
+    const latest = (await runtime.backend!.sessions.get("session"))!;
+    await runtime.backend!.sessions.mutateTree({
+      id: "session",
+      operationId: crypto.randomUUID(),
+      expectedRevision: latest.index.repositoryRevision!,
+      mutation: {
+        kind: "edit",
+        nodeId: first.assistantNodeId,
+        content: "Authored pending reply",
+      },
+    });
+    const second = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: first.assistantNodeId,
+        input: { text: "Input after {{lastMessage}}" },
+      })
+    );
+    expect(second.id).not.toBe(first.id);
+    held.release.resolve();
+    await completed(second.id);
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(saved.nodes[first.assistantNodeId].content).toBe(
+      "Authored pending reply"
+    );
+    expect(saved.nodes[second.userNodeId!].content).toBe(
+      "Input after Authored pending reply"
+    );
+    expect(JSON.stringify(requests[1].body)).toContain(
+      "Input after Authored pending reply"
+    );
+    expect((await generations.read(first.id)).snapshot.status).toBe("error");
+  } finally {
+    held.release.resolve();
+  }
+});

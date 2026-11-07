@@ -17,8 +17,9 @@ import { cleanMetadataForClone } from "../../shared/chat/treeMutations";
 import { resolveChannelToolHandling } from "../../tools/llm-chat/core/tool-calling/channel-tool-handling";
 import { executionNodes } from "./execution-nodes";
 import { prepareMessageInput } from "./message-input";
+import { findCombinedGeneration } from "./generation-queue";
 import { generationCommand } from "./generation-command";
-import { fail, identity } from "./document";
+import { fail, identity, fingerprint } from "./document";
 import { assertArguments } from "../tools/types";
 import { createModuleLogger } from "../logging";
 const logger = createModuleLogger("backend/chat/generations");
@@ -121,13 +122,37 @@ export class ChatGenerationRuntime {
             },
           },
         };
+        const queueMode =
+          command.mode === "send"
+            ? (command.queueMode ??
+              pipeline.settings.uiPreferences.queueReplyMode)
+            : undefined;
+        const queueKey =
+          queueMode === "combined"
+            ? fingerprint({
+                agent: pipeline.agent,
+                profile: pipeline.profile,
+                userProfile: pipeline.userProfile ?? null,
+                settings: pipeline.settings,
+                vcpWsUrl: pipeline.vcpWsUrl ?? null,
+              })
+            : undefined;
+        const combined = queueKey
+          ? findCombinedGeneration(
+              command.targetNodeId,
+              queueKey,
+              await this.backend.chatSessions.list(session.id, true),
+              session
+            )
+          : undefined;
         const user =
           command.mode === "send"
             ? await prepareMessageInput(
                 session,
                 command.targetNodeId,
                 command.input!,
-                pipeline
+                pipeline,
+                combined?.inputNodeIds?.[combined.inputNodeIds.length - 1]
               )
             : undefined;
         let assistant = target;
@@ -176,7 +201,7 @@ export class ChatGenerationRuntime {
         return {
           session,
           assistantNodeId: assistant.id,
-          ...(user ? { userNodeId: user.id } : {}),
+          ...(user ? { userNodeId: user.id, queueMode, queueKey } : {}),
           binding: {
             agentId: pipeline.agent.id,
             agentRevision: pipeline.agent.repositoryRevision!,
@@ -187,7 +212,7 @@ export class ChatGenerationRuntime {
       }
     );
     // A replay is resolved before preparing mutable state and never restarts work.
-    if (pipeline) {
+    if (pipeline && !pipeline.signal.aborted && !this.jobs.has(receipt.id)) {
       const owner = this.backend.chatSessions.getScope(receipt.id);
       if (owner && !terminal(owner.snapshot.status)) {
         this.jobs.set(receipt.id, { owner, pipeline, command });
@@ -268,7 +293,9 @@ export class ChatGenerationRuntime {
       let path = executionNodes.getNodePath(
         owner.session,
         command.mode === "send"
-          ? owner.receipt.userNodeId!
+          ? (owner.snapshot.inputNodeIds?.[
+              owner.snapshot.inputNodeIds.length - 1
+            ] ?? owner.receipt.userNodeId!)
           : command.mode === "reply"
             ? command.targetNodeId
             : assistant.id

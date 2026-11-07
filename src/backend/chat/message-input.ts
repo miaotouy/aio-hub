@@ -10,7 +10,8 @@ export async function prepareMessageInput(
   session: SessionDocument,
   parentId: string,
   input: ChatMessageInput,
-  pipeline: ChatPipelineScope
+  pipeline: ChatPipelineScope,
+  macroParentId = parentId
 ) {
   const model = pipeline.profile.models.find(
     (item) => item.id === pipeline.agent.modelId
@@ -35,7 +36,7 @@ export async function prepareMessageInput(
     })
   );
   // Macro history is anchored to the submitted parent, independently of any window reading position.
-  executionNodes.updateActiveLeaf(session, parentId);
+  executionNodes.updateActiveLeaf(session, macroParentId);
   const content =
     input.enableMacroParsing === false
       ? input.text

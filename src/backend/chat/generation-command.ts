@@ -17,6 +17,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
           "targetNodeId",
           "mode",
           "input",
+          "queueMode",
           "agent",
           "modelOverride",
         ].includes(key)
@@ -58,6 +59,11 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
     assertArguments(input.input);
     const draft = input.input;
     if (
+      input.queueMode !== undefined &&
+      !["combined", "chained"].includes(input.queueMode)
+    )
+      fail("INVALID_CHAT_INPUT", "排队方式无效，请重新选择");
+    if (
       Object.keys(draft).some(
         (key) =>
           ![
@@ -94,7 +100,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
       },
     };
   }
-  if (input.input !== undefined)
+  if (input.input !== undefined || input.queueMode !== undefined)
     fail("INVALID_CHAT_INPUT", "该操作使用已保存的消息，请重新发起");
   return structuredClone(input);
 }

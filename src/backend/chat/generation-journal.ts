@@ -1,6 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { generationCommand } from "./generation-command";
+import { findCombinedGeneration } from "./generation-queue";
+import {
+  deleteTreeNode,
+  reparentTreeNode,
+} from "../../shared/chat/treeMutations";
 import {
   mergeGenerationSession,
   type GenerationOwnedOutput,
@@ -62,6 +67,8 @@ export interface ChatGenerationSeed {
   session: SessionDocument;
   assistantNodeId: string;
   userNodeId?: string;
+  queueMode?: "combined" | "chained";
+  queueKey?: string;
   binding: ChatGenerationBinding;
 }
 export const GENERATION_SCHEMA = `
@@ -273,6 +280,45 @@ export class ChatGenerationJournal {
             "SELECT body_json FROM chat_generations WHERE session_id=? AND status IN ('queued','running','waitingApproval')"
           )
           .all(command.sessionId);
+        const grouped =
+          command.mode === "send" && frozen.queueMode === "combined"
+            ? findCombinedGeneration(
+                command.targetNodeId,
+                frozen.queueKey,
+                active.map(
+                  (row) =>
+                    JSON.parse(String(row.body_json)) as ChatGenerationSnapshot
+                ),
+                document
+              )
+            : undefined;
+        if (grouped) {
+          const previousInput =
+            grouped.inputNodeIds![grouped.inputNodeIds!.length - 1];
+          deleteTreeNode(document, assistant.id);
+          reparentTreeNode(document, user!.id, previousInput, true);
+          reparentTreeNode(document, grouped.assistantNodeId, user!.id, true);
+          document.history = current.document.history;
+          document.historyIndex = current.document.historyIndex;
+          const saved = this.ports.put(
+            normalizeDocument(document),
+            current.revision + 1
+          );
+          grouped.inputNodeIds!.push(user!.id);
+          grouped.sessionRevision = saved.revision;
+          grouped.revision++;
+          this.checkpointHashes(grouped, document);
+          this.write(grouped, { type: "checkpoint" });
+          return {
+            id: grouped.id,
+            operationId: command.operationId,
+            sessionId: command.sessionId,
+            assistantNodeId: grouped.assistantNodeId,
+            userNodeId: user!.id,
+            acceptedSessionRevision: saved.revision,
+            acceptedAt: Date.now(),
+          };
+        }
         const ancestors = new Set<string>();
         for (let node = document.nodes[assistant.id]; node?.parentId;) {
           if (ancestors.has(node.parentId))
@@ -318,6 +364,13 @@ export class ChatGenerationJournal {
           nodeIds: [assistant.id],
           streamBytes: 0,
           ...(blockedBy.length ? { blockedBy } : {}),
+          ...(user
+            ? {
+                inputNodeIds: [user.id],
+                queueMode: frozen.queueMode ?? "chained",
+                ...(frozen.queueKey ? { queueKey: frozen.queueKey } : {}),
+              }
+            : {}),
         };
         this.setStream(
           record,

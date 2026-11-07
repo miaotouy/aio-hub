@@ -19,6 +19,8 @@ export interface ChatGenerationCommand {
   mode: "send" | "reply" | "continue" | "reparse";
   /** Required for send; other modes use the saved target. */
   input?: ChatMessageInput;
+  /** Send queue policy; omitted uses the saved chat preference. */
+  queueMode?: "combined" | "chained";
   agent: ToolAgentReference;
   modelOverride?: { profileId: string; modelId: string };
 }
@@ -64,6 +66,11 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
   error?: string;
   /** Accepted ancestor runs must release their resources before this lane starts. */
   blockedBy?: string[];
+  queueMode?: "combined" | "chained";
+  /** User messages sharing one queued reply, in accepted order. */
+  inputNodeIds?: string[];
+  /** Internal frozen-execution fingerprint used to admit a combined input. */
+  queueKey?: string;
 }
 export interface ChatGenerationEvent {
   sequence: number;

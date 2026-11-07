@@ -339,7 +339,7 @@ export function createSessionGenerationManager(
           }
 
           await persistGeneratedSession(index, detail);
-          managers.history.clearHistory(sessionId);
+          await managers.history.clearHistory(sessionId);
         } catch (error) {
           if (!hasQueuedMessageNodes(detail)) {
             state.queuedSessionIds.value.delete(sessionId);
@@ -378,7 +378,7 @@ export function createSessionGenerationManager(
         options
       );
       await persistGeneratedSession(index, detail);
-      managers.history.clearHistory(sessionId);
+      await managers.history.clearHistory(sessionId);
     } catch (error) {
       const sessionManager = await getSessionManager();
       sessionManager.persistSession(
@@ -443,7 +443,7 @@ export function createSessionGenerationManager(
             options
           );
           await persistGeneratedSession(index, detail);
-          managers.history.clearHistory(sessionId);
+          await managers.history.clearHistory(sessionId);
         } catch (error) {
           const sessionManager = await getSessionManager();
           sessionManager.persistSession(

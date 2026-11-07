@@ -12,13 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { cloneVirtualAttachments } from "../../utils/virtualAttachments";
+import {
+  cleanMetadataForClone,
+  deleteTreeNode,
+  reparentTreeNode,
+  createEditedTreeBranch,
+} from "@/shared/chat/treeMutations";
 /**
  * 节点管理 Composable
  * 负责树形对话历史的节点操作逻辑
  */
 
-import { toRaw } from "vue";
 import type { ChatSessionDetail, ChatMessageNode } from "../../types";
 import type { Asset } from "@/types/asset-management";
 import { BranchNavigator } from "../../utils/BranchNavigator";
@@ -39,41 +43,6 @@ import type { CreateNodeConfig } from "../../core/execution/types";
  * 节点管理器
  */
 export function useNodeManager() {
-  /**
-   * 清理用于克隆/续写的元数据，移除执行状态和错误信息
-   */
-  const cleanMetadataForClone = (
-    metadata?: Record<string, any>
-  ): Record<string, any> | undefined => {
-    if (!metadata) return undefined;
-
-    const clean = { ...metadata };
-
-    // 移除执行状态和错误信息
-    delete clean.error;
-    delete clean.usage;
-    delete clean.contentTokens;
-    delete clean.tokenCount;
-    delete clean.tokenCountEstimated;
-    delete clean.reasoningContent;
-    delete clean.reasoningStartTime;
-    delete clean.reasoningEndTime;
-    delete clean.reasoningActive;
-    delete clean.reasoningActiveSince;
-    delete clean.reasoningDurationMs;
-    delete clean.requestStartTime;
-    delete clean.requestEndTime;
-    delete clean.firstTokenTime;
-    delete clean.tokensPerSecond;
-    delete clean.lastCalcHash;
-    delete clean.translation;
-    // Queue markers are runtime scheduling state and must not leak into a clone.
-    // Otherwise a queued continuation creates another queued sibling forever.
-    delete clean.isQueued;
-
-    return clean;
-  };
-
   /**
    * 生成唯一的节点 ID
    */
@@ -437,184 +406,13 @@ export function useNodeManager() {
     session: ChatSessionDetail,
     nodeId: string
   ): { success: boolean; deletedNodes: ChatMessageNode[] } => {
-    logger.info("🗑️ [硬删除] 开始硬删除节点", {
-      sessionId: session.id,
-      nodeId,
-    });
-
-    if (!session.nodes) return { success: false, deletedNodes: [] };
-    const node = session.nodes[nodeId];
-    if (!node) {
-      logger.warn("🗑️ [硬删除] 失败：节点不存在", {
-        sessionId: session.id,
-        nodeId,
-      });
+    if (!session.nodes?.[nodeId] || nodeId === session.rootNodeId)
       return { success: false, deletedNodes: [] };
-    }
-
-    logger.info("🗑️ [硬删除] 找到目标节点", {
-      sessionId: session.id,
-      nodeId,
-      role: node.role,
-      content: node.content.substring(0, 50),
-      hasChildren: node.childrenIds.length > 0,
-      childrenCount: node.childrenIds.length,
-    });
-
-    if (node.id === session.rootNodeId) {
-      logger.warn("🗑️ [硬删除] 失败：不能删除根节点", {
-        sessionId: session.id,
-        nodeId,
-      });
-      return { success: false, deletedNodes: [] };
-    }
-
-    const isCompressionNode = !!node.metadata?.isCompressionNode;
-    const nodesToDeleteIds = new Set<string>([nodeId]);
-
-    // 如果是压缩节点，特殊处理：只删除自己，将子节点归还给父节点
-    if (isCompressionNode) {
-      logger.info("🗑️ [硬删除] 检测到压缩节点，将执行单点删除并归还子节点");
-
-      const parentNode = node.parentId ? session.nodes[node.parentId] : null;
-      if (parentNode) {
-        // 1. 将压缩节点的子节点交给父节点
-        const childrenToReturn = [...node.childrenIds];
-
-        // 在父节点的 childrenIds 中，用子节点列表替换掉压缩节点
-        const index = parentNode.childrenIds.indexOf(nodeId);
-        if (index !== -1) {
-          parentNode.childrenIds.splice(index, 1, ...childrenToReturn);
-        }
-
-        // 2. 更新子节点的父引用
-        childrenToReturn.forEach((childId) => {
-          const childNode = session.nodes?.[childId];
-          if (childNode) {
-            childNode.parentId = parentNode.id;
-          }
-        });
-
-        logger.info("🗑️ [硬删除] 已将子节点归还给父节点", {
-          parentId: parentNode.id,
-          returnedCount: childrenToReturn.length,
-        });
-      }
-    } else {
-      // 普通节点：递归收集所有后代
-      const collectDescendants = (id: string) => {
-        if (!session.nodes) return;
-        const currentNode = session.nodes[id];
-        if (!currentNode) return;
-        currentNode.childrenIds.forEach((childId) => {
-          nodesToDeleteIds.add(childId);
-          collectDescendants(childId);
-        });
-      };
-      collectDescendants(nodeId);
-
-      logger.info("🗑️ [硬删除] 收集到需要删除的节点", {
-        totalCount: nodesToDeleteIds.size,
-        nodeIds: Array.from(nodesToDeleteIds),
-      });
-    }
-
-    const oldActiveLeafId = session.activeLeafId;
-    if (session.activeLeafId && nodesToDeleteIds.has(session.activeLeafId)) {
-      logger.info("🗑️ [硬删除] 当前活动叶节点将被删除，需要调整", {
-        oldActiveLeafId,
-      });
-
-      const siblings =
-        node.parentId && session.nodes
-          ? session.nodes[node.parentId]?.childrenIds || []
-          : [];
-
-      // 找到被删除节点在兄弟列表中的索引
-      const deletedIndex = siblings.indexOf(nodeId);
-      let targetSiblingId: string | null = null;
-
-      // 尝试选择相邻的兄弟节点（优先下一个，然后上一个）
-      if (deletedIndex !== -1) {
-        // 尝试下一个兄弟
-        if (deletedIndex + 1 < siblings.length) {
-          targetSiblingId = siblings[deletedIndex + 1];
-        }
-        // 如果下一个不存在，尝试上一个兄弟
-        else if (deletedIndex - 1 >= 0) {
-          targetSiblingId = siblings[deletedIndex - 1];
-        }
-      }
-
-      // 如果找到了相邻兄弟节点
-      if (targetSiblingId && session.nodes?.[targetSiblingId]) {
-        const findDeepestLeaf = (n: ChatMessageNode): string => {
-          if (n.childrenIds.length === 0) return n.id;
-          const lastChildId = n.childrenIds[n.childrenIds.length - 1];
-          const lastChild = session.nodes![lastChildId];
-          return lastChild ? findDeepestLeaf(lastChild) : n.id;
-        };
-        session.activeLeafId = findDeepestLeaf(session.nodes[targetSiblingId]);
-        if (session.activeLeafId) {
-          BranchNavigator.updateSelectionMemory(
-            session,
-            session.activeLeafId as string
-          );
-        }
-        logger.info("🗑️ [硬删除] 切换到相邻兄弟节点的最深叶子", {
-          targetSiblingId,
-          newActiveLeafId: session.activeLeafId,
-        });
-      } else {
-        // 没有相邻兄弟节点，回退到父节点
-        session.activeLeafId = node.parentId || session.rootNodeId;
-        BranchNavigator.updateSelectionMemory(
-          session,
-          session.activeLeafId || ""
-        );
-        logger.info("🗑️ [硬删除] 回退到父节点", {
-          newActiveLeafId: session.activeLeafId,
-        });
-      }
-    }
-
-    // 如果不是压缩节点（压缩节点已经在上面处理过父子关系了），或者是没有父节点的异常情况
-    if (node.parentId && !isCompressionNode) {
-      const parentNode = session.nodes[node.parentId];
-      if (parentNode) {
-        parentNode.childrenIds = parentNode.childrenIds.filter(
-          (id) => id !== nodeId
-        );
-      }
-    }
-
-    const deletedNodes: ChatMessageNode[] = [];
-    nodesToDeleteIds.forEach((id) => {
-      if (session.nodes?.[id]) {
-        try {
-          // 使用 toRaw 获取原始对象，避免 DataCloneError
-          deletedNodes.push(structuredClone(toRaw(session.nodes[id])));
-        } catch (error) {
-          logger.warn("无法克隆节点进行备份，将跳过备份直接删除", {
-            nodeId: id,
-            error,
-          });
-          // 即使深拷贝失败，也尝试保留一个浅拷贝或原始对象，以免返回空导致上层逻辑错误
-          // 这里使用解构来创建一个新的普通对象，去除 Proxy
-          deletedNodes.push({ ...toRaw(session.nodes[id]) });
-        }
-        delete session.nodes[id];
-      }
-    });
-
-    logger.info("🗑️ [硬删除] 删除完成", {
-      sessionId: session.id,
-      nodeId,
-      deletedCount: deletedNodes.length,
-      newActiveLeafId: session.activeLeafId,
-      activeLeafChanged: oldActiveLeafId !== session.activeLeafId,
-    });
-
+    const plain = JSON.parse(JSON.stringify(session)) as ChatSessionDetail;
+    const deletedNodes = deleteTreeNode(plain, nodeId);
+    session.nodes = plain.nodes;
+    session.activeLeafId = plain.activeLeafId;
+    BranchNavigator.updateSelectionMemory(session, session.activeLeafId);
     return { success: true, deletedNodes };
   };
 
@@ -865,111 +663,13 @@ export function useNodeManager() {
     nodeId: string,
     newParentId: string
   ): boolean => {
-    logger.info("🌿 [嫁接] 开始嫁接子树", {
-      sessionId: session.id,
-      nodeId,
-      newParentId,
-    });
-
-    if (!session.nodes) return false;
-
-    // 验证节点存在性
-    const node = session.nodes[nodeId];
-    const newParent = session.nodes[newParentId];
-
-    if (!node) {
-      logger.warn("🌿 [嫁接] 失败：源节点不存在", {
-        sessionId: session.id,
-        nodeId,
-      });
+    if (
+      !session.nodes?.[nodeId] ||
+      !session.nodes[newParentId] ||
+      nodeId === session.rootNodeId
+    )
       return false;
-    }
-
-    if (!newParent) {
-      logger.warn("🌿 [嫁接] 失败：目标父节点不存在", {
-        sessionId: session.id,
-        newParentId,
-      });
-      return false;
-    }
-
-    // 不允许嫁接根节点
-    if (node.id === session.rootNodeId) {
-      logger.warn("🌿 [嫁接] 失败：不能嫁接根节点", {
-        sessionId: session.id,
-        nodeId,
-      });
-      return false;
-    }
-
-    // 不允许嫁接到自己
-    if (nodeId === newParentId) {
-      logger.warn("🌿 [嫁接] 失败：不能将节点嫁接到自己", {
-        sessionId: session.id,
-        nodeId,
-      });
-      return false;
-    }
-
-    // 防止循环引用：检查新父节点是否是当前节点的子孙
-    const descendants = getAllDescendants(session, nodeId);
-    const descendantIds = new Set(descendants.map((d) => d.id));
-
-    if (descendantIds.has(newParentId)) {
-      logger.warn("🌿 [嫁接] 失败：目标父节点是源节点的子孙，会形成循环", {
-        sessionId: session.id,
-        nodeId,
-        newParentId,
-      });
-      return false;
-    }
-
-    // 如果已经是该父节点的子节点，无需操作
-    if (node.parentId === newParentId) {
-      logger.info("🌿 [嫁接] 节点已经是目标父节点的子节点，无需操作", {
-        sessionId: session.id,
-        nodeId,
-        newParentId,
-      });
-      return true;
-    }
-
-    const oldParentId = node.parentId;
-
-    // 从旧父节点的 childrenIds 中移除
-    if (oldParentId) {
-      const oldParent = session.nodes[oldParentId];
-      if (oldParent) {
-        const oldChildrenCount = oldParent.childrenIds.length;
-        oldParent.childrenIds = oldParent.childrenIds.filter(
-          (id) => id !== nodeId
-        );
-        logger.debug("🌿 [嫁接] 从旧父节点移除引用", {
-          oldParentId,
-          oldChildrenCount,
-          newChildrenCount: oldParent.childrenIds.length,
-        });
-      }
-    }
-
-    // 更新节点的 parentId
-    node.parentId = newParentId;
-
-    // 将节点添加到新父节点的 childrenIds 中
-    if (!newParent.childrenIds.includes(nodeId)) {
-      newParent.childrenIds.push(nodeId);
-    }
-
-    logger.info("🌿 [嫁接] 嫁接成功", {
-      sessionId: session.id,
-      nodeId,
-      role: node.role,
-      oldParentId,
-      newParentId,
-      newParentChildrenCount: newParent.childrenIds.length,
-    });
-
-    return true;
+    return reparentTreeNode(session, nodeId, newParentId, true);
   };
 
   /**
@@ -981,86 +681,13 @@ export function useNodeManager() {
     nodeId: string,
     newParentId: string
   ): boolean => {
-    logger.info("🌿 [单点移动] 开始移动单个节点", {
-      sessionId: session.id,
-      nodeId,
-      newParentId,
-    });
-
-    if (!session.nodes) return false;
-
-    const nodeToMove = session.nodes[nodeId];
-    const newParent = session.nodes[newParentId];
-
-    if (!nodeToMove || !newParent) {
-      logger.warn("🌿 [单点移动] 失败：源节点或目标父节点不存在", {
-        nodeId,
-        newParentId,
-      });
+    if (
+      !session.nodes?.[nodeId] ||
+      !session.nodes[newParentId] ||
+      nodeId === session.rootNodeId
+    )
       return false;
-    }
-    if (nodeToMove.id === session.rootNodeId) {
-      logger.warn("🌿 [单点移动] 失败：不能移动根节点");
-      return false;
-    }
-    if (nodeId === newParentId) {
-      logger.warn("🌿 [单点移动] 失败：不能将节点移动到自己");
-      return false;
-    }
-    if (nodeToMove.parentId === newParentId) {
-      logger.info("🌿 [单点移动] 节点已经是目标父节点的子节点，无需操作");
-      return true;
-    }
-
-    // 【关键】循环引用检查：不能将节点移动到自己的后代下
-    const descendants = getAllDescendants(session, nodeId);
-    if (descendants.some((d) => d.id === newParentId)) {
-      logger.warn(
-        "🌿 [单点移动] 失败：不能将节点移动到自己的后代节点下，会造成循环引用",
-        {
-          nodeId,
-          newParentId,
-          descendantCount: descendants.length,
-        }
-      );
-      throw new Error("无法将节点移动到其自己的子孙节点下，这会导致循环引用。");
-    }
-
-    const oldParentId = nodeToMove.parentId;
-    const oldParent = oldParentId ? session.nodes[oldParentId] : null;
-
-    // 1. 从旧父节点断开连接
-    if (oldParent) {
-      oldParent.childrenIds = oldParent.childrenIds.filter(
-        (id) => id !== nodeId
-      );
-
-      // 2. 将此节点的子节点交给旧父节点"收养"
-      if (nodeToMove.childrenIds.length > 0) {
-        oldParent.childrenIds.push(...nodeToMove.childrenIds);
-        nodeToMove.childrenIds.forEach((childId) => {
-          const child = session.nodes![childId];
-          if (child) {
-            child.parentId = oldParent.id;
-          }
-        });
-      }
-    }
-
-    // 3. 更新此节点的父节点
-    nodeToMove.parentId = newParentId;
-
-    // 4. 将此节点添加到新父节点的子节点列表
-    if (!newParent.childrenIds.includes(nodeId)) {
-      newParent.childrenIds.push(nodeId);
-    }
-
-    // 5. 清空此节点的子节点列表
-    nodeToMove.childrenIds = [];
-
-    logger.info("🌿 [单点移动] 成功", { nodeId, oldParentId, newParentId });
-
-    return true;
+    return reparentTreeNode(session, nodeId, newParentId, false);
   };
 
   /**
@@ -1080,66 +707,23 @@ export function useNodeManager() {
     attachments?: Asset[],
     nodeData?: Partial<ChatMessageNode>
   ): ChatMessageNode | null => {
-    if (!session.nodes) return null;
-    const sourceNode = session.nodes[sourceNodeId];
-    if (!sourceNode) {
-      logger.warn("从编辑创建分支失败：源节点不存在", {
-        sessionId: session.id,
-        sourceNodeId,
-      });
-      return null;
-    }
-
-    // 创建新节点，保留源节点的角色和元数据（如用户档案信息）
-    // 需要清理执行相关的元数据
-    const cleanedMetadata = cleanMetadataForClone(sourceNode.metadata);
-
-    const newNode = createNode({
-      role: sourceNode.role,
-      content: newContent,
-      parentId: sourceNode.parentId,
-      status: "complete",
-      attachments,
-      metadata: cleanedMetadata,
-    });
-
-    if (nodeData) {
-      // 高级编辑保留完整数据，树结构和新节点身份由节点管理器维护。
-      const {
-        id: _,
-        parentId: __,
-        childrenIds: ___,
-        updatedAt: ____,
-        ...safeData
-      } = JSON.parse(JSON.stringify(nodeData)) as Partial<ChatMessageNode>;
-      Object.assign(newNode, safeData);
-      // 新分支没有关联的生成任务，避免继承运行态调度标记。
-      if (["generating", "waiting", "queued"].includes(newNode.status)) {
-        newNode.status = "complete";
-      }
-      if (newNode.metadata) {
-        delete newNode.metadata.isQueued;
-        newNode.metadata.reasoningActive = false;
-      }
-    }
-
-    newNode.virtualAttachments = cloneVirtualAttachments(
-      nodeData?.virtualAttachments ?? sourceNode.virtualAttachments,
-      true
-    );
-
-    // 添加到会话
-    addNodeToSession(session, newNode);
-
-    logger.info("从编辑创建新分支", {
-      sessionId: session.id,
+    if (!session.nodes?.[sourceNodeId]) return null;
+    // Vue inputs cross the same pure boundary used by the Bun command handler.
+    const plainData = nodeData
+      ? JSON.parse(JSON.stringify(nodeData))
+      : undefined;
+    const plainAttachments = attachments
+      ? JSON.parse(JSON.stringify(attachments))
+      : undefined;
+    return createEditedTreeBranch(
+      session,
       sourceNodeId,
-      sourceRole: sourceNode.role,
-      newNodeId: newNode.id,
-      parentId: sourceNode.parentId,
-    });
-
-    return newNode;
+      newContent,
+      plainAttachments,
+      plainData,
+      generateNodeId(),
+      getLocalISOString()
+    );
   };
 
   return {

@@ -391,3 +391,336 @@ it("owns request diagnostics with the session deletion boundary, lazily migrates
   });
   expect((await owner.readSnapshots(document.id))!.updatedAt).toBe(5);
 });
+
+// These cases protect accepted tree/history behavior across commands, stale
+// writers and restart. They remain valid when storage/replay implementation changes.
+describe("accepted tree commands", () => {
+  const populated = () => {
+    const value = sessionFixture();
+    value.nodes.root.childrenIds = ["a", "b"];
+    value.nodes.a = {
+      id: "a",
+      parentId: "root",
+      childrenIds: ["child"],
+      role: "assistant",
+      content: "Original",
+      status: "complete",
+      metadata: { agentId: "agent-test", modelId: "model", isQueued: true },
+    };
+    value.nodes.child = {
+      id: "child",
+      parentId: "a",
+      childrenIds: [],
+      role: "user",
+      content: "Follow up",
+      status: "complete",
+    };
+    value.nodes.b = {
+      id: "b",
+      parentId: "root",
+      childrenIds: [],
+      role: "assistant",
+      content: "Sibling",
+      status: "complete",
+    };
+    return value;
+  };
+  const command = (
+    revision: number,
+    mutation: import("../../shared/chat/tree").SessionTreeMutation,
+    operationId = crypto.randomUUID()
+  ) => ({
+    id: "session-test",
+    expectedRevision: revision,
+    operationId,
+    mutation,
+  });
+  it("accepts one generated branch identity, replays its receipt after restart, and rejects stale windows", async () => {
+    const owner = repository();
+    await save(owner, populated());
+    const input = command(1, {
+      kind: "branchFromEdit",
+      nodeId: "a",
+      content: "Edited",
+      nodeData: {
+        id: "injected",
+        parentId: "child",
+        childrenIds: ["root"],
+        status: "generating",
+        metadata: { modelId: "new", isQueued: true },
+      },
+    });
+    const accepted = await owner.mutateTree(input);
+    const id = accepted.receipt.targetNodeId!;
+    expect(accepted.snapshot!.detail.nodes[id]).toMatchObject({
+      parentId: "root",
+      childrenIds: [],
+      content: "Edited",
+      status: "complete",
+      metadata: { modelId: "new", reasoningActive: false },
+    });
+    expect(
+      accepted.snapshot!.detail.nodes[id].metadata?.isQueued
+    ).toBeUndefined();
+    expect(accepted.snapshot!.detail.nodes.a.content).toBe("Original");
+    await owner.close();
+    const reopened = repository();
+    expect(await reopened.mutateTree(input)).toEqual(accepted);
+    await expect(
+      reopened.mutateTree(command(1, { kind: "delete", nodeId: "a" }))
+    ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
+    const undo = await reopened.mutateTree(command(2, { kind: "undo" }));
+    expect(undo.snapshot!.detail.nodes).toEqual(populated().nodes);
+    const redo = await reopened.mutateTree(command(3, { kind: "redo" }));
+    expect(redo.snapshot!.detail.nodes[id]).toEqual(
+      accepted.snapshot!.detail.nodes[id]
+    );
+    // The old receipt cannot claim a later revision as its accepted snapshot.
+    expect(await reopened.mutateTree(input)).toEqual({
+      receipt: accepted.receipt,
+      snapshot: null,
+    });
+    await reopened.delete({
+      id: "session-test",
+      expectedRevision: 4,
+      operationId: crypto.randomUUID(),
+    });
+    expect((await reopened.mutateTree(input)).receipt).toEqual(
+      accepted.receipt
+    );
+    expect(await reopened.get("session-test")).toBeNull();
+  });
+  it("undoes compression deletion including both parent and returned-child links, and truncates redo on a new edit", async () => {
+    const owner = repository(),
+      input = populated();
+    input.nodes.a.metadata = { isCompressionNode: true };
+    await save(owner, input);
+    const deleted = await owner.mutateTree(
+      command(1, { kind: "delete", nodeId: "a" })
+    );
+    expect(deleted.snapshot!.detail.nodes.root.childrenIds).toEqual([
+      "child",
+      "b",
+    ]);
+    expect(deleted.snapshot!.detail.nodes.child.parentId).toBe("root");
+    const undo = await owner.mutateTree(command(2, { kind: "undo" }));
+    expect(undo.snapshot!.detail.nodes).toEqual(input.nodes);
+    const edited = await owner.mutateTree(
+      command(3, { kind: "edit", nodeId: "b", content: "New timeline" })
+    );
+    expect(edited.snapshot!.detail.historyIndex).toBe(
+      edited.snapshot!.detail.history.length - 1
+    );
+    await expect(
+      owner.mutateTree(command(4, { kind: "redo" }))
+    ).rejects.toMatchObject({ code: "SESSION_HISTORY_UNAVAILABLE" });
+    expect((await owner.get(input.id))!.detail.nodes.b.content).toBe(
+      "New timeline"
+    );
+  });
+  it("keeps every retained history state replayable after compaction", async () => {
+    const owner = repository();
+    await save(owner, populated());
+    let revision = 1;
+    for (let i = 0; i < 65; i++) {
+      const result = await owner.mutateTree(
+        command(revision, { kind: "edit", nodeId: "a", content: "Edit " + i })
+      );
+      revision = result.receipt.revision;
+    }
+    const current = (await owner.get("session-test"))!;
+    expect(current.detail.history).toHaveLength(50);
+    const first = await owner.mutateTree(
+      command(revision, { kind: "jump", historyIndex: 0 })
+    );
+    expect(first.snapshot!.detail.nodes.a.content).toBe("Edit 15");
+    const last = await owner.mutateTree(
+      command(first.receipt.revision, { kind: "jump", historyIndex: 49 })
+    );
+    expect(last.snapshot!.detail.nodes.a.content).toBe("Edit 64");
+    expect(last.snapshot!.detail.nodes.root.childrenIds).toEqual(["a", "b"]);
+  });
+  it("rejects cyclic/root mutations atomically and preserves child adoption in single-node moves", async () => {
+    const owner = repository(),
+      input = populated();
+    await save(owner, input);
+    for (const mutation of [
+      { kind: "graft", nodeId: "a", parentId: "child" },
+      { kind: "delete", nodeId: "root" },
+      { kind: "move", nodeId: "a", parentId: "a" },
+    ] as const)
+      await expect(
+        owner.mutateTree(command(1, mutation))
+      ).rejects.toMatchObject({ code: "INVALID_SESSION_TREE_COMMAND" });
+    expect((await owner.get(input.id))!.index.repositoryRevision).toBe(1);
+    const moved = await owner.mutateTree(
+      command(1, { kind: "move", nodeId: "a", parentId: "b" })
+    );
+    expect(moved.snapshot!.detail.nodes.a).toMatchObject({
+      parentId: "b",
+      childrenIds: [],
+    });
+    expect(moved.snapshot!.detail.nodes.child.parentId).toBe("root");
+    const undo = await owner.mutateTree(command(2, { kind: "undo" }));
+    expect(undo.snapshot!.detail.nodes).toEqual(input.nodes);
+  });
+  it("keeps accepted history on generation checkpoints and refuses Undo against a diverged tree", async () => {
+    const owner = repository();
+    await save(owner, populated());
+    const edited = await owner.mutateTree(
+      command(1, { kind: "edit", nodeId: "a", content: "Edited" })
+    );
+    const doc = { ...edited.snapshot!.index, ...edited.snapshot!.detail };
+    doc.nodes.b.content = "New generation";
+    doc.history = [];
+    doc.historyIndex = -1;
+    await save(owner, doc, 2);
+    expect((await owner.get(doc.id))!.detail.history).toEqual(
+      edited.snapshot!.detail.history
+    );
+    await expect(
+      owner.mutateTree(command(3, { kind: "undo" }))
+    ).rejects.toMatchObject({ code: "SESSION_HISTORY_DIVERGED" });
+    const next = await owner.mutateTree(
+      command(3, { kind: "edit", nodeId: "a", content: "Later edit" })
+    );
+    const undo = await owner.mutateTree(
+      command(next.receipt.revision, { kind: "undo" })
+    );
+    expect(undo.snapshot!.detail.nodes.a.content).toBe("Edited");
+    expect(undo.snapshot!.detail.nodes.b.content).toBe("New generation");
+  });
+});
+
+it("creates a plain sibling from a node without optional metadata or attachments", async () => {
+  const owner = repository(),
+    input = sessionFixture();
+  input.nodes.root.childrenIds = ["plain"];
+  input.nodes.plain = {
+    id: "plain",
+    parentId: "root",
+    childrenIds: [],
+    role: "user",
+    content: "Plain content",
+    timestamp: new Date(Date.now() - 60_000 + 8 * 3600_000)
+      .toISOString()
+      .replace("Z", "+08:00"),
+    status: "complete",
+  };
+  await save(owner, input);
+  const created = await owner.mutateTree({
+    id: input.id,
+    expectedRevision: 1,
+    operationId: crypto.randomUUID(),
+    mutation: { kind: "branch", nodeId: "plain" },
+  });
+  const sibling = created.snapshot!.detail.nodes[created.receipt.targetNodeId!];
+  expect(sibling).toMatchObject({
+    parentId: "root",
+    role: "user",
+    content: "Plain content",
+    metadata: {},
+  });
+  expect(sibling.attachments).toBeUndefined();
+  expect(created.snapshot!.detail.activeLeafId).toBe(sibling.id);
+  const reset = await owner.mutateTree({
+    id: input.id,
+    expectedRevision: 2,
+    operationId: crypto.randomUUID(),
+    mutation: { kind: "clearHistory" },
+  });
+  expect(reset.snapshot!.detail.history).toHaveLength(1);
+  expect(reset.snapshot!.detail.historyIndex).toBe(0);
+});
+
+it("keeps history replay aligned with canonical VCP tool roles after advanced edits", async () => {
+  const owner = repository(),
+    input = sessionFixture();
+  input.nodes.root.childrenIds = ["tool"];
+  input.nodes.tool = {
+    id: "tool",
+    parentId: "root",
+    childrenIds: [],
+    role: "tool",
+    content: "Old result",
+    status: "complete",
+    metadata: { vcpResponse: { requestId: "request", kind: "tool" } },
+  };
+  await save(owner, input);
+  const edited = await owner.mutateTree({
+    id: input.id,
+    expectedRevision: 1,
+    operationId: crypto.randomUUID(),
+    mutation: {
+      kind: "update",
+      nodeId: "tool",
+      updates: { role: "assistant", content: "Updated result" },
+    },
+  });
+  expect(edited.snapshot!.detail.nodes.tool.role).toBe("tool");
+  const undone = await owner.mutateTree({
+    id: input.id,
+    expectedRevision: 2,
+    operationId: crypto.randomUUID(),
+    mutation: { kind: "undo" },
+  });
+  expect(undone.snapshot!.detail.nodes.tool).toMatchObject({
+    role: "tool",
+    content: "Old result",
+  });
+  const redone = await owner.mutateTree({
+    id: input.id,
+    expectedRevision: 3,
+    operationId: crypto.randomUUID(),
+    mutation: { kind: "redo" },
+  });
+  expect(redone.snapshot!.detail.nodes.tool).toMatchObject({
+    role: "tool",
+    content: "Updated result",
+  });
+});
+
+it("keeps Undo available after derived token cache updates and invalidates only changed nodes", async () => {
+  const owner = repository(),
+    input = sessionFixture();
+  input.nodes.root.childrenIds = ["a", "b"];
+  for (const id of ["a", "b"])
+    input.nodes[id] = {
+      id,
+      parentId: "root",
+      childrenIds: [],
+      role: "assistant",
+      content: "Original " + id,
+      status: "complete",
+    };
+  await save(owner, input);
+  const edited = await owner.mutateTree({
+    id: input.id,
+    expectedRevision: 1,
+    operationId: crypto.randomUUID(),
+    mutation: { kind: "edit", nodeId: "a", content: "Edited" },
+  });
+  const checkpoint = { ...edited.snapshot!.index, ...edited.snapshot!.detail };
+  checkpoint.nodes.a.metadata = { contentTokens: 999 };
+  checkpoint.nodes.b.metadata = { contentTokens: 123 };
+  await save(owner, checkpoint, 2);
+  const undone = await owner.mutateTree({
+    id: input.id,
+    expectedRevision: 3,
+    operationId: crypto.randomUUID(),
+    mutation: { kind: "undo" },
+  });
+  expect(undone.snapshot!.detail.nodes.a.content).toBe("Original a");
+  expect(
+    undone.snapshot!.detail.nodes.a.metadata?.contentTokens
+  ).toBeUndefined();
+  expect(undone.snapshot!.detail.nodes.b.metadata?.contentTokens).toBe(123);
+  const redone = await owner.mutateTree({
+    id: input.id,
+    expectedRevision: 4,
+    operationId: crypto.randomUUID(),
+    mutation: { kind: "redo" },
+  });
+  expect(redone.snapshot!.detail.nodes.a.content).toBe("Edited");
+  expect(redone.snapshot!.detail.nodes.b.metadata?.contentTokens).toBe(123);
+});

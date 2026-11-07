@@ -1,6 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
+import { applyTreeMutation } from "../../shared/chat/treeMutations";
+import { SessionTreeError } from "../../shared/chat/tree";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -521,15 +523,61 @@ export class SessionRepository {
       .filter((node) => !node.childrenIds.length)
       .sort(
         (a, b) =>
-          (b.updatedAt ?? b.timestamp ?? "").localeCompare(
-            a.updatedAt ?? a.timestamp ?? ""
-          ) || b.id.localeCompare(a.id)
+          (Date.parse(b.updatedAt ?? b.timestamp ?? "") || 0) -
+            (Date.parse(a.updatedAt ?? a.timestamp ?? "") || 0) ||
+          b.id.localeCompare(a.id)
       );
     detail.activeLeafId = leaves[0]?.id ?? detail.rootNodeId;
     return {
       index: JSON.parse(String(row.index_json)),
       detail: { ...detail, repositoryRevision: Number(row.revision) },
       contentHash: String(row.content_hash),
+    };
+  }
+  async mutateTree(
+    command: SessionRepositoryRpc["sessions.mutateTree"]["params"]
+  ): Promise<SessionRepositoryRpc["sessions.mutateTree"]["result"]> {
+    assertArguments(command);
+    assertArguments(command.mutation);
+    const input = structuredClone(command);
+    await this.ready();
+    const receipt = this.accepted(input, "tree", () => {
+      const row = this.expected(input.id, input.expectedRevision)!;
+      const document = JSON.parse(String(row.document_json)) as SessionDocument;
+      let targetNodeId: string | undefined;
+      try {
+        targetNodeId = applyTreeMutation(document, input.mutation);
+      } catch (error) {
+        if (error instanceof SessionTreeError) fail(error.code, error.message);
+        fail(
+          "INVALID_SESSION_HISTORY",
+          "消息操作未完成，请保留当前内容并重新加载会话"
+        );
+      }
+      let normalized = normalizeDocument(document);
+      if (fingerprint(normalized) === row.content_hash)
+        return {
+          id: input.id,
+          revision: Number(row.revision),
+          contentHash: String(row.content_hash),
+          deleted: false,
+          targetNodeId,
+        };
+      normalized.updatedAt = new Date().toISOString();
+      return {
+        ...this.put(normalized, Number(row.revision) + 1),
+        targetNodeId,
+      };
+    });
+    // Receipts stay small and durable. A replay after a later edit never masquerades
+    // that edit as this command's accepted projection.
+    const snapshot = await this.get(input.id);
+    return {
+      receipt,
+      snapshot:
+        snapshot?.index.repositoryRevision === receipt.revision
+          ? snapshot
+          : null,
     };
   }
   importSession(command: SessionWriteCommand) {
@@ -542,7 +590,7 @@ export class SessionRepository {
     assertArguments(command);
     assertArguments(command.session);
     const input = structuredClone(command);
-    const document = normalizeDocument(input.session);
+    let document = normalizeDocument(input.session);
     await this.ready();
     return this.accepted(input, importing ? "importSession" : "save", () => {
       const previous = this.expected(
@@ -551,6 +599,12 @@ export class SessionRepository {
         true,
         importing
       );
+      if (!importing && previous?.document_json) {
+        const accepted = JSON.parse(String(previous.document_json));
+        document.history = accepted.history;
+        document.historyIndex = accepted.historyIndex;
+        document = normalizeDocument(document);
+      }
       if (
         previous?.document_json !== null &&
         previous?.content_hash === fingerprint(document)

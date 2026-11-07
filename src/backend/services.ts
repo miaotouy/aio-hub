@@ -60,6 +60,10 @@ export class BackendServices {
         return this.sessions.clearQuarantine();
       assertArguments(payload);
       switch (method as keyof SessionRepositoryRpc) {
+        case "sessions.mutateTree":
+          return this.sessions.mutateTree(
+            payload as unknown as SessionRepositoryRpc["sessions.mutateTree"]["params"]
+          );
         case "sessions.importRepository":
           return this.sessions.importRepository(
             payload as unknown as SessionRepositoryRpc["sessions.importRepository"]["params"]

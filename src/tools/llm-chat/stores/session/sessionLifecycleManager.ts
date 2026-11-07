@@ -383,7 +383,7 @@ export function createSessionLifecycleManager(
         state.sessionIndexMap.value.set(sessionId, index);
         state.sessionDetailMap.value.set(sessionId, detail);
         state.currentSessionId.value = sessionId;
-        managers.history.clearHistory(sessionId);
+        await managers.history.clearHistory(sessionId);
         // 先保存稳定身份，再提交新会话选择；输入草稿继续绑定同一个 ID。
         await saveNewSessionDraft(newSessionDraft.value);
         await sessionManager.updateCurrentSessionId(null);
@@ -454,7 +454,7 @@ export function createSessionLifecycleManager(
           detail,
           state.currentSessionId.value
         );
-        managers.history.clearHistory(sessionId);
+        await managers.history.clearHistory(sessionId);
         await sessionManager.updateCurrentSessionId(sessionId);
 
         return sessionId;
@@ -940,7 +940,7 @@ export function createSessionLifecycleManager(
         detail.historyIndex === undefined ||
         detail.history.length === 0)
     ) {
-      managers.history.clearHistory(detail.id);
+      await managers.history.clearHistory(detail.id);
       logger.info("为加载的当前会话初始化了历史堆栈", {
         sessionId: detail.id,
       });
@@ -1028,13 +1028,10 @@ export function createSessionLifecycleManager(
             favoriteFolderId: currentIndex.favoriteFolderId,
           };
           repairInterruptedGeneratingNodes(detail);
-          detail.history = [];
-          detail.historyIndex = -1;
           managers.runtime.clearSessionRuntime(sessionId);
           managers.history.cleanupSession(sessionId);
           state.sessionIndexMap.value.set(sessionId, index);
           state.sessionDetailMap.value.set(sessionId, detail);
-          managers.history.clearHistory(sessionId);
           await clearRetrievalCache();
           // 只更新列表索引，文件正文保持外部修改后的内容。
           await storage.saveSessionIndex(index);
@@ -1065,7 +1062,7 @@ export function createSessionLifecycleManager(
             detail.historyIndex === undefined ||
             detail.history.length === 0)
         ) {
-          managers.history.clearHistory(sessionId);
+          await managers.history.clearHistory(sessionId);
           logger.info("为会话初始化了历史堆栈", { sessionId });
         }
 

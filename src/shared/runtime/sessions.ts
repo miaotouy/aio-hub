@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { SessionTreeMutation } from "../chat/tree";
 import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
 import type { ChatSessionIndex, ChatSessionDetail } from "../chat/session";
 import type { FavoriteFolder } from "../../tools/llm-chat/types/persistence";
@@ -37,7 +38,18 @@ export interface SessionWriteReceipt {
   deleted: boolean;
   contentHash: string;
 }
+export interface SessionTreeReceipt extends SessionWriteReceipt {
+  targetNodeId?: string;
+}
+export interface SessionTreeResult {
+  receipt: SessionTreeReceipt;
+  snapshot: SessionSnapshot | null;
+}
 export interface SessionRepositoryRpc {
+  "sessions.mutateTree": {
+    params: SessionCommand & { mutation: SessionTreeMutation };
+    result: SessionTreeResult;
+  };
   "sessions.readSnapshots": {
     params: { id: string };
     result: SessionRequestSnapshotFile | null;
@@ -81,6 +93,7 @@ export interface SessionRepositoryRpc {
   };
 }
 export const SESSION_REPOSITORY_METHODS = [
+  "sessions.mutateTree",
   "sessions.readSnapshots",
   "sessions.writeSnapshots",
   "sessions.list",
@@ -108,6 +121,9 @@ export function createSessionRepositoryClient(
   transport: SessionRepositoryTransport
 ) {
   return {
+    mutateTree: (
+      command: SessionRepositoryRpc["sessions.mutateTree"]["params"]
+    ) => transport.call("sessions.mutateTree", command),
     readSnapshots: (id: string) =>
       transport.call("sessions.readSnapshots", { id }),
     writeSnapshots: (file: SessionRequestSnapshotFile) =>

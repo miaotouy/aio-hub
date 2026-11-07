@@ -164,7 +164,7 @@ graph TD
 
 ### 1.8. 撤销/重做系统 (Undo/Redo System)
 
-为了提供类似文本编辑器的流畅体验，系统实现了会话级别的撤销/重做功能，采用**快照 + 增量**的混合存储策略，支持编辑、删除、切换分支、节点移动、分支嫁接等多种操作。
+为了提供类似文本编辑器的流畅体验，系统实现了会话级别的撤销/重做功能，采用**快照 + 增量**的混合存储策略，由 Bun 仓储接受编辑、删除、复制分支、节点移动和分支嫁接等命令。窗口内的阅读分支独立保存。
 
 - **UI 呈现限制**: 撤销/重做操作面板仅在**节点视图（树状对话图）**中提供，线性视图中不展示该操作面板。
 
@@ -593,7 +593,7 @@ graph TD
 
 `llm-chat` 把核心业务逻辑封装在多个 Composables 中，遵循单一职责原则。主要职责域：
 
-- **树形对话管理**: `useNodeManager`（底层操作）/ `useBranchManager`（用户交互层）。
+- **树形对话管理**: `useGraphActions`（命令提交）/ `shared/chat/treeMutations.ts`（共享纯操作）/ Bun 会话仓储（权威接受）；`useBranchManager` 维护窗口阅读分支，`useNodeManager` 继续供待迁移的生成链路使用。
 - **对话处理核心**: `useChatHandler`（协调者）/ `useChatExecutor`（执行器入口）/ `useSingleNodeExecutor`（单次请求）/ `useToolCallOrchestrator`（工具调用编排）/ `useChatResponseHandler`（响应处理）/ `useStreamingMessageSources`（流式消息源管理，将实时渲染与持久化写入解耦）。
 - **智能体消费与切换**: `useLlmChatUiState` 维护选择及会话绑定；`useChatExecutor` / `useSingleNodeExecutor` 获取 `agent-manager` 的完整配置并构造执行 Agent；`sessionLifecycleManager` 在会话切换或展示智能体切换时按需加载配置、刷新 live greeting。
 - **用户档案消费**: `useChatHandler` 在用户节点上保存有效档案快照；`useChatExecutor` 将有效档案传入 `PipelineContext` 并更新最后使用时间；`useChatAreaContext` 负责聊天区域的有效档案展示和对外部编辑器的就地调用。
@@ -601,7 +601,7 @@ graph TD
 - **附件与输入**: `useAttachmentManager` / `useChatInputManager` / `useTranscriptionManager`。
 - **会话、工具与同步**: `useSessionManager` / `useLlmChatSync` / `useTopicNamer` / `useModelSelectDialog` / `useAnchorRegistry`。
 - **宏处理引擎**: `MacroProcessor` / `MacroRegistry` / `initializeMacroEngine` / `createMacroContext` / `extractContextFromSession`（**注意：宏引擎以纯类形式提供，不存在 `useMacroProcessor` composable**）。
-- **历史记录**: `useSessionNodeHistory`。
+- **历史记录**: `useSessionNodeHistory`（只读投影与命令门面），后台仓储接受 Undo/Redo 并使用 `shared/chat/history.ts` 回放。
 - **导出与翻译**: `useExportManager` / `useTranslation`。
 - **渲染引擎集成**: `RichTextRenderer`（外部模块，详见 [`rich-text-renderer/ARCHITECTURE.md`](../rich-text-renderer/ARCHITECTURE.md)）。
 - **树图逻辑**: `useFlowTreeGraph` / `useGraphD3Simulation` / `useGraphConnectionPreview` / `useGraphSubtreeDrag` / `graphContentUtils`。
@@ -663,4 +663,4 @@ graph TD
 
 聊天设置中的「VCP 消息拆分」默认关闭；开启后，VCP 文本渠道的流式回复按模型生成与工具结果阶段实时追加消息节点，逐段保存用量，并共享一次请求的取消与错误生命周期。事件契约、历史回传与协议边界见 [VCP 上游响应分段](docs/architecture/vcp-response-segmentation.md)。
 
-> 2026-11-07 施工更新：展示配置、分离视图、设置表单和资产菜单已拆到各工具的 `.presentation.ts`，通过 `src/presentation/tools.ts` 注册。业务默认值独立于表单；工具发现和执行已读后台目录并提交持久任务，Agent 配置及工具调用权限已由后台仓储提供，聊天按当前已保存权限准入；聊天循环、会话仓储和剩余服务继续交接后台。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+> 2026-11-07 施工更新：展示配置、分离视图、设置表单和资产菜单已拆到各工具的 `.presentation.ts`，通过 `src/presentation/tools.ts` 注册。业务默认值独立于表单；工具发现和执行已读后台目录并提交持久任务，Agent 配置及工具调用权限已由后台仓储提供，聊天按当前已保存权限准入；会话仓储与用户树命令已接后台，聊天循环和剩余服务继续交接。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。

@@ -412,10 +412,8 @@ export const useLlmChatStore = defineStore("llmChat", () => {
 
   // ==================== 历史记录管理 ====================
   const historyManager = {
-    undo: () => sessionHistory.undo(),
-    redo: () => sessionHistory.redo(),
-    recordHistory: (...args: any[]) =>
-      (sessionHistory.getHistoryManager()?.recordHistory as any)?.(...args),
+    undo: () => sessionHistory.undo().catch(() => {}),
+    redo: () => sessionHistory.redo().catch(() => {}),
     clearHistory: () => sessionHistory.clearHistory(),
     jumpToState: (index: number) => sessionHistory.jumpToHistory(index),
     canUndo: sessionHistory.canUndo,
@@ -593,15 +591,15 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   }
 
   function undo(sessionId?: string) {
-    sessionHistory.undo(sessionId);
+    return sessionHistory.undo(sessionId).catch(() => {});
   }
 
   function redo(sessionId?: string) {
-    sessionHistory.redo(sessionId);
+    return sessionHistory.redo(sessionId).catch(() => {});
   }
 
   function jumpToHistory(index: number, sessionId?: string) {
-    sessionHistory.jumpToHistory(index, sessionId);
+    return sessionHistory.jumpToHistory(index, sessionId).catch(() => {});
   }
 
   function getHistoryManager(sessionId?: string | null) {
@@ -611,13 +609,8 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   // ==================== 图操作 (委托给 useGraphActions) ====================
   const graphActions = useGraphActions(
     currentSessionDetail,
-    currentSessionId,
-    historyManager,
     sessionIndexMap,
-    {
-      sessionDetailMap,
-      getHistoryManager,
-    }
+    sessionDetailMap
   );
 
   // ==================== Token 操作 (委托给 Service) ====================
@@ -826,7 +819,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
         sessionIndexMap.value
       );
       sessionManager.persistSession(index, detail, currentSessionId.value);
-      sessionHistory.clearHistory(sessionId);
+      await sessionHistory.clearHistory(sessionId);
       logger.info("已创建独立子会话（不切换当前会话）", {
         sessionId,
         agentId,

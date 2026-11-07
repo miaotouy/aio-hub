@@ -35,6 +35,7 @@
 
 ## 会话与 Agent 仓储
 
+- `chat/repository.ts`：`sessions.mutateTree` 按预期版本执行用户树编辑、Undo/Redo 和历史重置，内容、索引与小型回执在同一事务接受；新节点身份随回执持久保存。纯树操作和历史回放位于 `shared/chat/`，前端只在未保存新会话草稿中复用。
 - `chat/repository.ts`：Bun 内置 SQLite 持有会话内容、索引、收藏夹、诊断快照、删除标记和操作回执。内容、索引和回执同事务接受，删除同时清除可读的请求诊断；迟到写入按删除状态拒绝。
 - `chat/document.ts` / `shared/chat/content.ts`：完整消息树校验、历史数据修复、阅读状态分离和稳定命令指纹。
 - `agents/repository.ts`：Agent 配置、版本化命令、迁移及持久回执；工具准入直接读取权威 Agent。

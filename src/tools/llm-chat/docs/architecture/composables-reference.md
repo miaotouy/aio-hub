@@ -70,10 +70,10 @@
 
 ## 8. 历史记录管理
 
-- **`useSessionNodeHistory`**: **撤销/重做管理器**。
-  - 维护 `history` 栈和 `historyIndex`。
-  - 实现 `recordHistory`（记录快照或增量）、`undo`、`redo` 和 `jumpToState`。
-  - 处理复杂的节点关系恢复逻辑。
+- **`useSessionNodeHistory`**: **撤销/重做投影门面**。
+  - 从已接受 `history` 和 `historyIndex` 派生历史列表与按钮状态。
+  - `sessionHistoryManager` 提交显式会话目标的 `undo`、`redo`、`jump` 和 `clearHistory` 命令。
+  - Bun 仓储使用共享纯函数记录完整树变化、裁剪快照锚点并回放历史。
   - 详见 [`undo-redo-system.md`](./undo-redo-system.md)。
 
 ## 9. 导出管理

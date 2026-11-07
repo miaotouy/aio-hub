@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
     list: vi.fn(),
     get: vi.fn(),
     save: vi.fn(),
+    mutateTree: vi.fn(),
     updateIndex: vi.fn(),
     delete: vi.fn(),
     saveFolders: vi.fn(),
@@ -270,4 +271,174 @@ it("does not advance an older folder editor through an unrelated newer catalog r
   ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
   expect(state.client.saveFolders.mock.lastCall![0].expectedRevision).toBe(0);
   expect(first.favoriteFolders.map((folder) => folder.id)).toEqual(["mine"]);
+});
+
+describe("accepted tree projection adapter", () => {
+  const accepted = () => {
+    const next = snapshot();
+    next.index.repositoryRevision = next.detail.repositoryRevision = 2;
+    next.detail.nodes.a.content = "Accepted edit";
+    return {
+      receipt: {
+        id: "session",
+        revision: 2,
+        contentHash: "accepted",
+        deleted: false,
+        targetNodeId: "a",
+      },
+      snapshot: next,
+    };
+  };
+  it("publishes only after acceptance and retains a reading switch made while waiting", async () => {
+    const owner = await storage(),
+      current = (await owner.loadSession("session"))!;
+    let finish!: (value: ReturnType<typeof accepted>) => void;
+    state.client.mutateTree.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const job = owner.mutateTree(current.index, current.detail, {
+      kind: "edit",
+      nodeId: "a",
+      content: "Accepted edit",
+    });
+    await vi.waitFor(() =>
+      expect(state.client.mutateTree).toHaveBeenCalledOnce()
+    );
+    expect(current.detail.nodes.a.content).toBe("A");
+    expect(current.detail.repositoryRevision).toBe(1);
+    current.detail.activeLeafId = "b";
+    current.detail.nodes.root.lastSelectedChildId = "b";
+    finish(accepted());
+    await job;
+    expect(current.detail.nodes.a.content).toBe("Accepted edit");
+    expect(current.detail.activeLeafId).toBe("b");
+    expect(current.detail.nodes.root.lastSelectedChildId).toBe("b");
+    expect(current.detail.repositoryRevision).toBe(2);
+    expect(state.client.save).not.toHaveBeenCalled();
+    expect(state.client.mutateTree.mock.calls[0][0]).toMatchObject({
+      id: "session",
+      expectedRevision: 1,
+      mutation: { kind: "edit", nodeId: "a" },
+    });
+  });
+  it("resolves the same uncertain tree operation before an autosave without writing the pre-command tree back", async () => {
+    const owner = await storage(),
+      current = (await owner.loadSession("session"))!;
+    state.client.mutateTree
+      .mockRejectedValueOnce(new Error("Connection lost"))
+      .mockResolvedValueOnce(accepted());
+    await expect(
+      owner.mutateTree(current.index, current.detail, {
+        kind: "toggle",
+        nodeId: "a",
+      })
+    ).rejects.toThrow("Connection lost");
+    expect(current.detail.nodes.a.content).toBe("A");
+    await owner.persistSession(current.index, current.detail);
+    expect(state.client.mutateTree).toHaveBeenCalledTimes(2);
+    expect(state.client.mutateTree.mock.calls[1][0]).toEqual(
+      state.client.mutateTree.mock.calls[0][0]
+    );
+    expect(state.client.save).not.toHaveBeenCalled();
+    expect(current.detail.nodes.a.content).toBe("Accepted edit");
+    expect(current.detail.repositoryRevision).toBe(2);
+  });
+  it("preserves content changed during an accepted command without rebasing the local draft", async () => {
+    const owner = await storage(),
+      current = (await owner.loadSession("session"))!;
+    let finish!: (value: ReturnType<typeof accepted>) => void;
+    state.client.mutateTree.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const job = owner.mutateTree(current.index, current.detail, {
+      kind: "delete",
+      nodeId: "b",
+    });
+    const rejection = expect(job).rejects.toMatchObject({
+      code: "SESSION_DRAFT_CHANGED",
+    });
+    await vi.waitFor(() =>
+      expect(state.client.mutateTree).toHaveBeenCalledOnce()
+    );
+    current.detail.nodes.a.content = "Unsaved streaming content";
+    finish(accepted());
+    await rejection;
+    expect(current.detail.nodes.a.content).toBe("Unsaved streaming content");
+    expect(current.detail.nodes.b).toBeDefined();
+    expect(current.detail.repositoryRevision).toBe(1);
+  });
+  it("requires reload when an old operation receipt has no matching projection", async () => {
+    const owner = await storage(),
+      current = (await owner.loadSession("session"))!;
+    state.client.mutateTree.mockResolvedValueOnce({
+      ...accepted(),
+      snapshot: null,
+    });
+    await expect(
+      owner.mutateTree(current.index, current.detail, {
+        kind: "branch",
+        nodeId: "a",
+      })
+    ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
+    expect(current.detail.repositoryRevision).toBe(1);
+    expect(current.detail.nodes.a.content).toBe("A");
+  });
+});
+
+it("serializes consecutive tree intents through only this draft's own accepted projections", async () => {
+  const owner = await storage(),
+    current = (await owner.loadSession("session"))!;
+  const first = snapshot(),
+    second = snapshot();
+  first.index.repositoryRevision = first.detail.repositoryRevision = 2;
+  first.detail.nodes.a.content = "First command";
+  second.index.repositoryRevision = second.detail.repositoryRevision = 3;
+  second.detail.nodes.a.content = "First command";
+  second.detail.nodes.b.content = "Second command";
+  state.client.mutateTree
+    .mockResolvedValueOnce({
+      receipt: {
+        id: "session",
+        revision: 2,
+        contentHash: "first",
+        deleted: false,
+      },
+      snapshot: first,
+    })
+    .mockResolvedValueOnce({
+      receipt: {
+        id: "session",
+        revision: 3,
+        contentHash: "second",
+        deleted: false,
+      },
+      snapshot: second,
+    });
+  await Promise.all([
+    owner.mutateTree(current.index, current.detail, {
+      kind: "edit",
+      nodeId: "a",
+      content: "First command",
+    }),
+    owner.mutateTree(current.index, current.detail, {
+      kind: "edit",
+      nodeId: "b",
+      content: "Second command",
+    }),
+  ]);
+  expect(
+    state.client.mutateTree.mock.calls.map(
+      ([command]) => command.expectedRevision
+    )
+  ).toEqual([1, 2]);
+  expect(current.detail.nodes.a.content).toBe("First command");
+  expect(current.detail.nodes.b.content).toBe("Second command");
+  expect(current.detail.repositoryRevision).toBe(3);
+  expect(state.client.save).not.toHaveBeenCalled();
 });

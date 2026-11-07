@@ -16,6 +16,8 @@ import { stableJson } from "@/shared/runtime/json";
 import { calculateHash } from "@/utils/hash";
 import { sessionContent } from "@/shared/chat/content";
 import type { JsonValue } from "@/shared/runtime/tools";
+import type { SessionTreeMutation } from "@/shared/chat/tree";
+import { BranchNavigator } from "../../utils/BranchNavigator";
 import { sessionViews } from "./sessionViews";
 import type {
   FavoriteFolder,
@@ -80,6 +82,10 @@ async function submit(
 }
 // Only this client's acknowledged metadata writes may advance an associated content draft.
 const metadataBridges = new Map<string, number>();
+const treeProjections = new WeakMap<
+  ChatSessionDetail,
+  { revision: number; hash: string }
+>();
 function enqueue<T>(id: string, action: () => Promise<T>): Promise<T> {
   const job = (queues.get(id) ?? Promise.resolve())
     .catch(() => {})
@@ -127,7 +133,8 @@ async function persistSession(
   sessionViews.remember(detail);
   const snapshot = sessionContent(clone({ ...index, ...detail }));
   return enqueue(index.id, async () => {
-    await flushPending(index.id);
+    const recovered = await flushPending(index.id);
+    if (recovered === "tree") return;
     if (!importing && deleted.has(index.id))
       throw new Error("会话已删除，请保留当前内容并重新加载");
     const expectedRevision = contentBaseline(index, detail);
@@ -158,6 +165,119 @@ async function persistSession(
       rememberBaseline(index.id, receipt.revision, serialized);
       lastRead.set(index.id, receipt.revision);
     });
+  });
+}
+function draftChanged(): never {
+  throw Object.assign(
+    new Error("消息内容在操作期间发生变化。请先导出当前内容，再重新打开会话"),
+    { code: "SESSION_DRAFT_CHANGED" }
+  );
+}
+async function mutateTree(
+  index: ChatSessionIndex,
+  detail: ChatSessionDetail,
+  mutation: SessionTreeMutation
+): Promise<void> {
+  let snapshot = sessionContent(clone({ ...index, ...detail }));
+  const intent = clone(mutation);
+  return enqueue(index.id, async () => {
+    // An uncertain tree command is resolved before any later action. Retrying a
+    // toggle/branch must not apply it twice after the first response was lost.
+    if ((await flushPending(index.id)) === "tree") return;
+    let serialized = await contentKey(snapshot);
+    const currentKey = () =>
+      contentKey(sessionContent(clone({ ...index, ...detail })));
+    const current = await currentKey();
+    if (current !== serialized) {
+      const ownProjection = treeProjections.get(toRaw(detail));
+      if (
+        !ownProjection ||
+        ownProjection.revision !== contentBaseline(index, detail) ||
+        ownProjection.hash !== current
+      )
+        draftChanged();
+      // Consecutive queued Undo/edits may follow this draft's own accepted
+      // command, while unrelated reads and streaming edits retain their baseline.
+      snapshot = sessionContent(clone({ ...index, ...detail }));
+      serialized = current;
+    }
+    let expectedRevision = contentBaseline(index, detail);
+    if (
+      expectedRevision === null ||
+      baselines.get(index.id + ":" + expectedRevision) !== serialized
+    ) {
+      const checkpoint = {
+        operationId: crypto.randomUUID(),
+        expectedRevision,
+        session: snapshot,
+      };
+      await submit(index.id, async () => {
+        const receipt = await client.save(checkpoint);
+        index.repositoryRevision = detail.repositoryRevision = receipt.revision;
+        lastRead.set(index.id, receipt.revision);
+        rememberBaseline(index.id, receipt.revision, serialized);
+      });
+      expectedRevision = contentBaseline(index, detail);
+    }
+    if ((await currentKey()) !== serialized) draftChanged();
+    const command = {
+      operationId: crypto.randomUUID(),
+      id: index.id,
+      expectedRevision: expectedRevision!,
+      mutation: intent,
+    };
+    await submit(
+      index.id,
+      async () => {
+        const result = await client.mutateTree(command);
+        if (!result.snapshot)
+          throw Object.assign(
+            new Error(
+              "操作已保存，会话随后又被更新。请重新打开会话查看最新内容"
+            ),
+            { code: "SESSION_REVISION_CONFLICT" }
+          );
+        if ((await currentKey()) !== serialized) draftChanged();
+        sessionViews.remember(detail);
+        const next = result.snapshot;
+        // Retain each object's identity for callers holding the current draft.
+        const oldNodes = detail.nodes;
+        let readingLeaf = detail.activeLeafId;
+        while (
+          !next.detail.nodes[readingLeaf] &&
+          oldNodes[readingLeaf]?.parentId
+        )
+          readingLeaf = oldNodes[readingLeaf].parentId!;
+        sessionViews.restore(next.detail);
+        if (next.detail.nodes[readingLeaf])
+          next.detail.activeLeafId = readingLeaf;
+        if (
+          (intent.kind === "branch" || intent.kind === "branchFromEdit") &&
+          result.receipt.targetNodeId
+        ) {
+          next.detail.activeLeafId = result.receipt.targetNodeId;
+          BranchNavigator.updateSelectionMemory(
+            next.detail,
+            result.receipt.targetNodeId
+          );
+        }
+        for (const field of Object.keys(detail))
+          delete (detail as unknown as Record<string, unknown>)[field];
+        Object.assign(detail, next.detail);
+        Object.assign(index, next.index);
+        sessionViews.remember(detail);
+        const acceptedKey = await contentKey(
+          sessionContent(clone({ ...next.index, ...next.detail }))
+        );
+        rememberBaseline(index.id, result.receipt.revision, acceptedKey);
+        lastRead.set(index.id, result.receipt.revision);
+        treeProjections.set(toRaw(detail), {
+          revision: result.receipt.revision,
+          hash: acceptedKey,
+        });
+      },
+      "tree"
+    );
   });
 }
 async function loadSession(id: string, reload = false) {
@@ -346,6 +466,7 @@ export function useChatStorageSeparated() {
     loadSessionsAll,
     loadSessions: loadSessionsAll,
     persistSession,
+    mutateTree,
     importSession: (index: ChatSessionIndex, detail: ChatSessionDetail) =>
       persistSession(index, detail, undefined, true),
     saveSessionIndex,

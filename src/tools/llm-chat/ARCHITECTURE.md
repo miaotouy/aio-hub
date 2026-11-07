@@ -663,4 +663,4 @@ graph TD
 
 聊天设置中的「VCP 消息拆分」默认关闭；开启后，VCP 文本渠道的流式回复按模型生成与工具结果阶段实时追加消息节点，逐段保存用量，并共享一次请求的取消与错误生命周期。事件契约、历史回传与协议边界见 [VCP 上游响应分段](docs/architecture/vcp-response-segmentation.md)。
 
-> 2026-11-07 施工更新：展示配置、分离视图、设置表单和资产菜单已拆到各工具的 `.presentation.ts`，通过 `src/presentation/tools.ts` 注册。业务默认值独立于表单；工具发现和执行已读后台目录并提交持久任务，聊天循环、Agent 权威仓储和剩余服务继续交接后台。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+> 2026-11-07 施工更新：展示配置、分离视图、设置表单和资产菜单已拆到各工具的 `.presentation.ts`，通过 `src/presentation/tools.ts` 注册。业务默认值独立于表单；工具发现和执行已读后台目录并提交持久任务，Agent 配置及工具调用权限已由后台仓储提供，聊天按当前已保存权限准入；聊天循环、会话仓储和剩余服务继续交接后台。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。

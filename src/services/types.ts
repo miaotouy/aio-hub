@@ -233,6 +233,8 @@ export interface ToolContext {
   /** 当前工具调用所属 Agent 的只读权限快照。外部调用缺少该上下文时保持 undefined。 */
   agent?: {
     id: string;
+    /** 显式固定调用版本时使用；常规聊天按后台当前已保存配置准入。 */
+    repositoryRevision?: number;
     knowledgeAccess?: AgentKnowledgeAccess;
   };
   /** 执行器已批准本次请求的强制安全审批；仅由受信任调用入口设置。 */

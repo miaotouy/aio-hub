@@ -104,20 +104,11 @@ async function execute(
       });
     // The explicit local action authorizes routine invocation. Domain permission
     // prompts remain attached to the durable task; controller expiry only detaches.
-    const receipt = await backendToolsClient.submitAgent({
+    const receipt = await backendToolsClient.submitUser({
       operationId: "control:" + id,
       toolId: c.tool || "",
       method: c.method || "",
       args: (c.args || {}) as import("@/shared/runtime/tools").ToolArguments,
-      policy: {
-        enabled: true,
-        mode: "auto",
-        toolToggles: {},
-        autoApproveTools: {},
-        defaultToolEnabled: true,
-        defaultAutoApprove: true,
-        timeout: 0,
-      },
     });
     // Tool outputs may contain arbitrary user data. Return only the receipt.
     return { taskId: receipt.id, status: receipt.status };

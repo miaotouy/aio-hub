@@ -6,7 +6,6 @@ import { createHash, randomUUID } from "node:crypto";
 import type {
   JsonValue,
   ToolArguments,
-  ToolAgentPolicy,
   ToolAgentTaskCommand,
   ToolApprovalPrompt,
   ToolApprovalDecision,
@@ -20,7 +19,10 @@ import type {
 import type { ToolRuntimeState, ToolRuntimeStorage } from "./storage";
 import { BackendToolRegistry } from "./registry";
 import {
-  validateAgentPolicy,
+  admitSavedAgent,
+  validateAgentReference,
+  type AgentToolAdmission,
+  type ToolAgentRepository,
   assertAgentBinding,
   isRuleApproved,
 } from "./agent-policy";
@@ -58,7 +60,8 @@ export class BackendToolRuntime {
   private stopping?: Promise<void>;
   constructor(
     readonly registry: BackendToolRegistry,
-    private storage: ToolRuntimeStorage
+    private storage: ToolRuntimeStorage,
+    private agents?: ToolAgentRepository
   ) {}
   private transaction<T>(action: () => Promise<T>): Promise<T> {
     const task = this.writes.catch(() => {}).then(action);
@@ -237,16 +240,28 @@ export class BackendToolRuntime {
   submit(command: ToolTaskCommand): Promise<ToolTaskSnapshot> {
     return this.submitTask(command);
   }
+  submitUser(command: ToolTaskCommand): Promise<ToolTaskSnapshot> {
+    return this.submitTask(command, "user");
+  }
   submitAgent(command: ToolAgentTaskCommand): Promise<ToolTaskSnapshot> {
     validateArguments(command);
-    validateAgentPolicy(command.policy);
-    return this.submitTask(command, structuredClone(command.policy));
+    validateAgentReference(command.agent);
+    if (
+      Object.keys(command).some(
+        (key) =>
+          !["operationId", "toolId", "method", "args", "agent"].includes(key)
+      )
+    )
+      throw new ToolRuntimeError(
+        "INVALID_COMMAND",
+        "智能体调用仅接受已保存的身份与工具参数"
+      );
+    return this.submitTask(command, "agent");
   }
   private async submitTask(
-    command: ToolTaskCommand,
-    policy?: ToolAgentPolicy
+    command: ToolTaskCommand | ToolAgentTaskCommand,
+    caller?: "agent" | "user"
   ): Promise<ToolTaskSnapshot> {
-    await this.initialize();
     validateArguments(command);
     if (
       typeof command.operationId !== "string" ||
@@ -258,13 +273,14 @@ export class BackendToolRuntime {
       throw new ToolRuntimeError("INVALID_COMMAND", "工具调用参数无效");
     validateArguments(command.args);
     const input = structuredClone(command);
+    // Capture the caller's input before initialization or storage can yield.
+    await this.initialize();
     let executionSettings: ToolArguments = {};
+    let admission: AgentToolAdmission | undefined;
     const fingerprint = createHash("sha256")
       .update(
         stable(
-          (policy
-            ? { caller: "agent", command: input }
-            : input) as unknown as JsonValue
+          (caller ? { caller, command: input } : input) as unknown as JsonValue
         )
       )
       .digest("hex");
@@ -285,6 +301,14 @@ export class BackendToolRuntime {
           fresh: false,
         };
       }
+      // Check durable receipts before reading mutable Agent state. Retrying an
+      // accepted operation keeps its original policy, even after edits/deletion.
+      if (caller === "agent")
+        admission = await admitSavedAgent(
+          this.agents,
+          (input as ToolAgentTaskCommand).agent
+        );
+      const policy = admission?.policy;
       const descriptor = this.registry
         .list()
         .find((tool) => tool.id === input.toolId);
@@ -298,7 +322,7 @@ export class BackendToolRuntime {
       const method = descriptor.methods.find(
         (method) => method.name === input.method
       );
-      if (!method || (policy && !method.agentCallable))
+      if (!method || (caller && !method.agentCallable))
         throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "工具方法未开放调用");
       if (policy) assertAgentBinding(policy, input.toolId, input.method);
       executionSettings = structuredClone({
@@ -306,13 +330,13 @@ export class BackendToolRuntime {
         ...(policy?.toolSettings?.[input.toolId] ?? {}),
       });
       // Validate the same effective arguments that will be used for approval and invocation.
-      if (policy)
+      if (caller)
         this.registry.prepare(
           input.toolId,
           input.method,
           input.args,
           executionSettings,
-          "agent"
+          "protocol"
         );
       const now = Date.now();
       const snapshot: ToolTaskSnapshot = {
@@ -321,12 +345,24 @@ export class BackendToolRuntime {
         toolId: input.toolId,
         method: input.method,
         status: "accepted",
-        ...(policy ? { caller: "agent" as const } : {}),
+        ...(caller ? { caller } : {}),
+        ...(admission
+          ? {
+              agent: {
+                id: admission.agent.id,
+                revision: admission.agent.revision,
+              },
+            }
+          : {}),
         createdAt: now,
         updatedAt: now,
       };
       const next = structuredClone(this.state);
-      next.tasks.push({ fingerprint, snapshot });
+      next.tasks.push({
+        fingerprint,
+        snapshot,
+        ...(admission ? { admission } : {}),
+      });
       await this.commit(next);
       this.publish(snapshot, "accepted");
       return { snapshot: structuredClone(snapshot), fresh: true };
@@ -340,7 +376,14 @@ export class BackendToolRuntime {
             message: "应用正在退出，请确认结果后重新发起",
           },
         });
-      else this.launch(receipt.snapshot.id, input, executionSettings, policy);
+      else
+        this.launch(
+          receipt.snapshot.id,
+          input,
+          executionSettings,
+          caller,
+          admission
+        );
     }
     return receipt.snapshot;
   }
@@ -348,14 +391,20 @@ export class BackendToolRuntime {
     id: string,
     command: ToolTaskCommand,
     settings: ToolArguments,
-    policy?: ToolAgentPolicy
+    caller?: "agent" | "user",
+    admission?: AgentToolAdmission
   ) {
     const controller = new AbortController();
     const active: ActiveTask = { controller, done: Promise.resolve() };
     this.running.set(id, active);
-    active.done = this.run(id, command, controller, settings, policy).finally(
-      () => this.running.delete(id)
-    );
+    active.done = this.run(
+      id,
+      command,
+      controller,
+      settings,
+      caller,
+      admission
+    ).finally(() => this.running.delete(id));
     // Storage failures remain observable through flush/shutdown and the task snapshot.
     void active.done.catch(() => {});
   }
@@ -381,8 +430,10 @@ export class BackendToolRuntime {
     command: ToolTaskCommand,
     controller: AbortController,
     settings: ToolArguments,
-    policy?: ToolAgentPolicy
+    caller?: "agent" | "user",
+    admission?: AgentToolAdmission
   ) {
+    const policy = admission?.policy;
     try {
       await this.update(id, { status: "running" });
       if (terminal(this.current(id))) return;
@@ -394,6 +445,7 @@ export class BackendToolRuntime {
         {
           taskId: id,
           signal: controller.signal,
+          ...(admission ? { agent: structuredClone(admission.agent) } : {}),
           settings,
           ...(policy?.timeout ? { timeoutMs: policy.timeout } : {}),
           ...(policy
@@ -447,7 +499,7 @@ export class BackendToolRuntime {
             this.publish(task, "progress");
           },
         },
-        policy ? "agent" : "user"
+        caller ? "protocol" : "user"
       );
       controller.signal.throwIfAborted();
       await this.update(id, {

@@ -427,6 +427,7 @@ pub async fn background_runtime_call(
             | "tools.list"
             | "tools.submit"
             | "tools.submitAgent"
+            | "tools.submitUser"
             | "tools.getContext"
             | "tools.getTask"
             | "tools.listTasks"

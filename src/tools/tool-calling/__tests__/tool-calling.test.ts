@@ -25,11 +25,19 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { VcpToolCallingProtocol } from "../core/protocols/vcp-protocol";
 import { parseToolRequests } from "../core/parser";
-import { executeToolRequests } from "../core/executor";
+import {
+  executeToolRequests as executeSavedToolRequests,
+  type ExecutorOptions,
+} from "../core/executor";
 import { createToolDiscoveryService } from "../core/discovery";
-import { processToolCallCycle, formatResultsForContext } from "../core/engine";
+import {
+  processToolCallCycle as processSavedToolCallCycle,
+  formatResultsForContext,
+} from "../core/engine";
 import { toolCatalog } from "@/services/tool-catalog";
-import type { ToolCallConfig } from "../types";
+import type { ToolCallConfig, ParsedToolRequest } from "../types";
+import { stableJson } from "@/shared/runtime/json";
+import type { JsonValue } from "@/shared/runtime/tools";
 import { createCallingFixture } from "./mock-tools";
 vi.mock("@/services/backend-tools-client", async () => {
   const { createCallingFixture } = await import("./mock-tools");
@@ -61,6 +69,38 @@ const defaultConfig: ToolCallConfig = {
   parallelExecution: false,
   protocol: "vcp",
 };
+
+// Each scenario persists an Agent fixture before exercising the public executor.
+// Config passed to the renderer remains a presentation/orchestration projection.
+const savedAgents = new Map<string, NonNullable<ExecutorOptions["agent"]>>();
+function savedAgent(config: ToolCallConfig) {
+  const key = stableJson(config as unknown as JsonValue);
+  let ref = savedAgents.get(key);
+  if (!ref) {
+    const agent = fixture.saveAgent({ toolCallConfig: config });
+    ref = { id: agent.id, repositoryRevision: agent.repositoryRevision };
+    savedAgents.set(key, ref);
+  }
+  return ref;
+}
+function executeToolRequests(
+  requests: ParsedToolRequest[],
+  options: ExecutorOptions
+) {
+  return executeSavedToolRequests(requests, {
+    agent: savedAgent(options.config),
+    ...options,
+  });
+}
+function processToolCallCycle(
+  text: string,
+  options: Parameters<typeof processSavedToolCallCycle>[1]
+) {
+  return processSavedToolCallCycle(text, {
+    agent: savedAgent(options.config),
+    ...options,
+  });
+}
 
 const protocol = new VcpToolCallingProtocol();
 const discovery = createToolDiscoveryService();
@@ -549,6 +589,78 @@ delayMs:「始」5000「末」
 // ============================================================
 
 describe("安全策略", () => {
+  it("uses saved Agent bindings even when the caller presents a permissive config", async () => {
+    const agent = fixture.saveAgent({
+      toolCallConfig: { ...defaultConfig, toolToggles: { "mock-sync": false } },
+    });
+    const requests = parseToolRequests(
+      `<<<[TOOL_REQUEST]>>>
+tool_name:「始」mock-sync「末」,
+command:「始」echo「末」,
+message:「始」blocked「末」
+<<<[END_TOOL_REQUEST]>>>`,
+      protocol
+    );
+    const result = await executeSavedToolRequests(requests, {
+      config: defaultConfig,
+      agent: { id: agent.id, repositoryRevision: agent.repositoryRevision },
+    });
+    expect(result[0]).toMatchObject({
+      status: "error",
+      metadata: { failureType: "AGENT_TOOL_DISABLED" },
+    });
+  });
+
+  it("resolves the current saved Agent after usage metadata advances its repository version", async () => {
+    const initial = fixture.saveAgent({ toolCallConfig: defaultConfig });
+    const used = fixture.saveAgent({
+      ...initial,
+      lastUsedAt: "2026-11-07T10:00:00Z",
+    });
+    const requests = [
+      {
+        requestId: "usage",
+        toolId: "mock-sync",
+        methodName: "echo",
+        toolName: "mock-sync",
+        args: { message: "current" },
+        rawBlock: "",
+      },
+    ];
+    const [result] = await executeSavedToolRequests(requests, {
+      config: defaultConfig,
+      agent: { id: initial.id },
+    });
+    expect(result).toMatchObject({ status: "success", result: "current" });
+    expect(
+      (await fixture.client.read(String(result.metadata!.taskId))).snapshot
+        .agent
+    ).toEqual({ id: used.id, revision: used.repositoryRevision });
+  });
+
+  it("requires an Agent for chat and accepts an explicit tester invocation", async () => {
+    const request = {
+      requestId: "tester",
+      toolId: "mock-sync",
+      methodName: "echo",
+      toolName: "mock-sync",
+      args: { message: "user" },
+      rawBlock: "",
+    };
+    const missing = await executeSavedToolRequests([request], {
+      config: defaultConfig,
+    });
+    expect(missing[0]).toMatchObject({
+      status: "error",
+      metadata: { failureType: "AGENT_REQUIRED" },
+    });
+    const explicit = await executeSavedToolRequests([request], {
+      config: defaultConfig,
+      caller: "user",
+    });
+    expect(explicit[0]).toMatchObject({ status: "success", result: "user" });
+  });
+
   it("安全方法直接通过", async () => {
     const requests = parseToolRequests(
       `<<<[TOOL_REQUEST]>>>

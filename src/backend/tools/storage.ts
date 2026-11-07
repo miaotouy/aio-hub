@@ -8,6 +8,7 @@ import type {
 export interface StoredToolTask {
   fingerprint: string;
   snapshot: ToolTaskSnapshot;
+  admission?: import("./agent-policy").AgentToolAdmission;
 }
 export interface ToolRuntimeState {
   version: 1;

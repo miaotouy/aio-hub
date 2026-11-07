@@ -47,7 +47,7 @@ LLM 回复文本 ──→ [解析] ──→ ParsedToolRequest[] ──→ [执
 
 后台 `ToolService.getExtraPromptContext(settings, signal)` 提供实时上下文。前端通过 `tools.getContext` 读取；后台合并领域默认值、全局设置和本次扩展配置，并持有可取消租约。
 
-后台方法的第二参数为 `ToolCallContext`，包含任务引用、执行信号、配置快照、进度回调和 `requestApproval()`。Agent 身份与知识库权限仓储仍在迁移，当前 `submitAgent` 接收调用配置快照；已切换的服务为通用计算与显式审批的进程能力。后续需读取 Agent 身份的服务须先接后台权威数据。
+后台方法的第二参数为 `ToolCallContext`，包含任务引用、执行信号、配置快照、进度回调和 `requestApproval()`。`submitAgent` 从 Bun 的 Agent 权威仓储解析身份、保存版本和知识库权限，冻结到接受快照后传入领域方法；已切换的服务为通用计算与显式审批的进程能力。知识库领域服务随后复用该上下文。
 
 为了优化性能，系统将**工具定义**（静态）与**上下文**（动态）分离：
 
@@ -265,13 +265,13 @@ VCPToolBox 的 `docs/TOOL_RESULT_BATCH_PROTOCOL.md` 定义整轮工具返回隔�
 `executeToolRequests()` 保留串行／并行提交及协议结果呈现，业务执行在 Bun：
 
 1. 为调用分配客户端 `operationId`；模型的 `request_id` 继续用于消息关联。复用同一请求对象重试时沿用回执，不同轮次独立提交。
-2. 将 JSON 参数与工具绑定、预设、审批规则和超时配置提交给 `tools.submitAgent`。
-3. 后台在接受前校验配置、工具可用性、方法开放和绑定，并按方法元数据转换 VCP 的字符串参数。
+2. 将 JSON 参数和已保存 Agent 标识提交给 `tools.submitAgent`；工具测试的显式用户操作走 `tools.submitUser`。
+3. 后台读取 Agent 权威配置，校验工具可用性、方法开放、绑定和审批配置；调用方显式固定版本时同时校验版本。VCP 字符串按方法元数据转换为参数类型。
 4. 后台在租约内生成常规审批。领域方法声明 `approval: "always"` 后自行生成精确权限请求；通用进程始终走此分支。
 5. 客户端持续观察快照。审批回调带失效信号；另一窗口完成审批、任务结束或观察者离开时，当前提示失效。
 6. 终态映射为协议结果；保留 `ToolMethodResult` 元数据、本地媒体和持久任务引用。后台领域错误通过 `ToolRuntimeError.code` 进入 `failureType`。
 
-参数合并顺序为领域默认值 → 全局工具设置 → Agent 预设 → 显式参数，然后补齐方法参数默认值。配置在接受时捕获，待审批期间修改全局设置保持原调用含义。
+参数合并顺序为领域默认值 → 全局工具设置 → Agent 预设 → 显式参数，然后补齐方法参数默认值。配置在接受时捕获，待审批期间修改全局设置或 Agent 保持原调用含义；知识库权限从已保存 Agent 解析到 `ToolCallContext.agent`。同一操作的回执匹配早于 Agent 读取，删除 Agent 后仍可重取已接受任务。
 
 `manual` 模式创建常规待审批；`auto` 模式按方法、工具和默认规则放行。领域权限审批在两种模式下均保留。当前聊天的 JEV／普通 LLM 回调处理后台请求，仲裁服务本身的后台交接仍列后续。
 

@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { BackendToolRegistry } from "../registry";
 import { BackendToolRuntime } from "../runtime";
+import {
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  DEFAULT_TOOL_CALL_CONFIG,
+  type ChatAgent,
+} from "../../../shared/agents/types";
 import type { ToolRuntimeState, ToolRuntimeStorage } from "../storage";
 import type { ToolService } from "../types";
 import {
@@ -47,7 +52,31 @@ export function createToolFixture(...tools: ToolService[]) {
     error() {},
   });
   const storage = new MemoryStorage();
-  const runtime = new BackendToolRuntime(registry, storage);
+  const agents = new Map<string, ChatAgent>();
+  const saveAgent = (values: Partial<ChatAgent> = {}): ChatAgent => {
+    const id = values.id ?? "fixture-" + crypto.randomUUID();
+    const agent: ChatAgent = {
+      id,
+      name: "Test Agent",
+      profileId: "profile",
+      modelId: "model",
+      createdAt: "2026-11-07T00:00:00Z",
+      parameters: {},
+      presetMessages: [],
+      greetings: [],
+      toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+      ...structuredClone(values),
+      repositoryRevision: (agents.get(id)?.repositoryRevision ?? 0) + 1,
+    };
+    agents.set(id, structuredClone(agent));
+    return agent;
+  };
+  const runtime = new BackendToolRuntime(registry, storage, {
+    async get(id) {
+      return structuredClone(agents.get(id) ?? null);
+    },
+  });
   const ready = (async () => {
     await registry.register(...tools);
     await runtime.initialize();
@@ -66,6 +95,10 @@ export function createToolFixture(...tools: ToolService[]) {
           case "tools.submit":
             return runtime.submit(
               payload as ToolRuntimeRpc["tools.submit"]["params"]
+            );
+          case "tools.submitUser":
+            return runtime.submitUser(
+              payload as ToolRuntimeRpc["tools.submitUser"]["params"]
             );
           case "tools.submitAgent":
             return runtime.submitAgent(
@@ -109,6 +142,8 @@ export function createToolFixture(...tools: ToolService[]) {
     },
   };
   return {
+    agents,
+    saveAgent,
     registry,
     runtime,
     storage,

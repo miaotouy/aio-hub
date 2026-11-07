@@ -2,11 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { backendToolsClient } from "@/services/backend-tools-client";
-import type {
-  ToolArguments,
-  ToolAgentPolicy,
-  ToolTaskSnapshot,
-} from "@/shared/runtime/tools";
+import type { ToolArguments, ToolTaskSnapshot } from "@/shared/runtime/tools";
 import type {
   ToolContext,
   ToolMethodResult,
@@ -25,6 +21,8 @@ import { stringifyToolResult } from "@/utils/toolResult";
 export interface ExecutorOptions {
   config: ToolCallConfig;
   agent?: ToolContext["agent"];
+  /** Explicit user action in the tool tester; chat always supplies a saved Agent. */
+  caller?: "user";
   delegationDepth?: number;
   modelBinding?: ToolContext["modelBinding"];
   /** Stops this observer; accepted work is cancelled through the task command. */
@@ -34,20 +32,6 @@ export interface ExecutorOptions {
     security?: ToolApprovalSecurityContext
   ) => Promise<ToolApprovalResult | boolean>;
   onStatusChange?: (requestId: string, status: ToolCallStatus) => void;
-}
-function policyOf(config: ToolCallConfig): ToolAgentPolicy {
-  return {
-    enabled: config.enabled,
-    mode: config.mode,
-    toolToggles: config.toolToggles,
-    methodToggles: config.methodToggles ?? {},
-    autoApproveTools: config.autoApproveTools,
-    autoApproveMethods: config.autoApproveMethods ?? {},
-    defaultToolEnabled: config.defaultToolEnabled,
-    defaultAutoApprove: config.defaultAutoApprove,
-    timeout: config.timeout,
-    toolSettings: config.toolSettings ?? {},
-  };
 }
 function failure(
   request: ParsedToolRequest,
@@ -139,14 +123,31 @@ async function executeSingle(
     options.signal?.throwIfAborted();
     // VCP's command field selects the method; method parameters use their declared names.
     const { command: _command, ...args } = request.args ?? {};
-    const receipt = await backendToolsClient.submitAgent({
+    const command = {
       operationId: (request.operationId ??=
         "agent-tool:" + crypto.randomUUID()),
       toolId: request.toolId,
       method: request.methodName,
       args: args as ToolArguments,
-      policy: policyOf(options.config),
-    });
+    };
+    if (options.caller !== "user" && !options.agent?.id)
+      throw Object.assign(new Error("请选择已保存的智能体后调用工具"), {
+        code: "AGENT_REQUIRED",
+      });
+    const receipt =
+      options.caller === "user"
+        ? await backendToolsClient.submitUser(command)
+        : await backendToolsClient.submitAgent({
+            ...command,
+            agent: {
+              id: options.agent!.id,
+              ...(options.agent!.repositoryRevision === undefined
+                ? {}
+                : {
+                    expectedRevision: options.agent!.repositoryRevision,
+                  }),
+            },
+          });
     const task = await backendToolsClient.waitForTask(receipt.id, {
       signal: options.signal,
       onProgress: (current) => {

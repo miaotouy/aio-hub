@@ -157,6 +157,8 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
       transport.call("tools.saveSettings", settings),
     submit: (command: ToolTaskCommand) =>
       transport.call("tools.submit", command),
+    submitUser: (command: ToolTaskCommand) =>
+      transport.call("tools.submitUser", command),
     submitAgent: (command: ToolAgentTaskCommand) =>
       transport.call("tools.submitAgent", command),
     read: (taskId: string, cursor?: ToolTaskCursor) =>

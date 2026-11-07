@@ -231,6 +231,7 @@ const runExecutionTest = async () => {
         },
       ],
       {
+        caller: "user",
         config: {
           ...DEFAULT_TOOL_CALL_CONFIG,
           enabled: true,

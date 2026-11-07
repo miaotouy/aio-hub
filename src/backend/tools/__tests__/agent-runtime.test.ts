@@ -3,13 +3,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createToolFixture, deferred, until } from "./fixture";
 import type {
-  ToolAgentPolicy,
   ToolAgentTaskCommand,
   ToolTaskSnapshot,
   ToolArguments,
 } from "../../../shared/runtime/tools";
 import { createBackendToolsClient } from "../../../shared/runtime/tool-client";
 import type { ToolMethod } from "../types";
+import type { ToolAgentPolicy } from "../agent-policy";
+import { DEFAULT_TOOL_CALL_CONFIG } from "../../../shared/agents/types";
 
 const policy = (extra: Partial<ToolAgentPolicy> = {}): ToolAgentPolicy => ({
   enabled: true,
@@ -22,15 +23,22 @@ const policy = (extra: Partial<ToolAgentPolicy> = {}): ToolAgentPolicy => ({
   ...extra,
 });
 const command = (
-  extra: Partial<ToolAgentTaskCommand> = {}
-): ToolAgentTaskCommand => ({
-  operationId: crypto.randomUUID(),
-  toolId: "test",
-  method: "echo",
-  args: {},
-  policy: policy(),
-  ...extra,
-});
+  f: ReturnType<typeof createToolFixture>,
+  extra: Partial<ToolAgentTaskCommand> & { policy?: ToolAgentPolicy } = {}
+): ToolAgentTaskCommand => {
+  const { policy: config = policy(), ...fields } = extra;
+  const saved = f.saveAgent({
+    toolCallConfig: { ...DEFAULT_TOOL_CALL_CONFIG, ...config },
+  });
+  return {
+    operationId: crypto.randomUUID(),
+    toolId: "test",
+    method: "echo",
+    args: {},
+    agent: { id: saved.id, expectedRevision: saved.repositoryRevision },
+    ...fields,
+  };
+};
 const fixtures: ReturnType<typeof createToolFixture>[] = [];
 function setup(...methods: ToolMethod[]) {
   const invoke = vi.fn((args) => args);
@@ -89,16 +97,16 @@ describe("backend Agent admission and observer contracts", () => {
   it("enforces callable methods, bindings and typed protocol args before admission", async () => {
     const f = setup();
     await expect(
-      f.client.submitAgent(command({ method: "private" }))
+      f.client.submitAgent(command(f, { method: "private" }))
     ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
     await expect(
       f.client.submitAgent(
-        command({ policy: policy({ toolToggles: { test: false } }) })
+        command(f, { policy: policy({ toolToggles: { test: false } }) })
       )
     ).rejects.toMatchObject({ code: "AGENT_TOOL_DISABLED" });
     await expect(
       f.client.submitAgent(
-        command({ policy: policy({ methodToggles: { test_echo: false } }) })
+        command(f, { policy: policy({ methodToggles: { test_echo: false } }) })
       )
     ).rejects.toMatchObject({ code: "AGENT_METHOD_DISABLED" });
     for (const args of [
@@ -108,7 +116,7 @@ describe("backend Agent admission and observer contracts", () => {
       { options: "[]" },
     ] as ToolArguments[])
       await expect(
-        f.client.submitAgent(command({ args }))
+        f.client.submitAgent(command(f, { args }))
       ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
     expect(await f.client.listTasks()).toEqual([]);
     expect(f.invoke).not.toHaveBeenCalled();
@@ -123,7 +131,7 @@ describe("backend Agent admission and observer contracts", () => {
         test: { enabled: true, settings: { count: 2, label: "global" } },
       },
     });
-    const input = command({
+    const input = command(f, {
       args: {
         count: "4",
         flag: "true",
@@ -153,7 +161,13 @@ describe("backend Agent admission and observer contracts", () => {
     });
     expect((await f.client.submitAgent(input)).id).toBe(task.id);
     await expect(
-      f.client.submitAgent({ ...input, policy: policy() })
+      f.client.submitAgent({
+        ...input,
+        agent: {
+          ...input.agent,
+          expectedRevision: input.agent.expectedRevision! + 1,
+        },
+      })
     ).rejects.toMatchObject({ code: "OPERATION_CONFLICT" });
     await expect(f.client.submit(input)).rejects.toMatchObject({
       code: "OPERATION_CONFLICT",
@@ -166,6 +180,83 @@ describe("backend Agent admission and observer contracts", () => {
       result: pending.approval!.details.args,
     });
     expect(f.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("captures command identity and arguments before admission yields", async () => {
+    const f = setup();
+    await f.ready;
+    const input = command(f, { args: { count: 4 } });
+    const retry = structuredClone(input);
+    const pending = f.runtime.submitAgent(input);
+    input.args.count = 99;
+    input.agent.id = "changed-before-acceptance";
+    const receipt = await pending;
+    expect(await f.client.waitForTask(receipt.id)).toMatchObject({
+      status: "completed",
+      result: { count: 4 },
+    });
+    expect((await f.client.submitAgent(retry)).id).toBe(receipt.id);
+  });
+
+  it("keeps explicit user protocol calls typed, callable-only and subject to domain permissions", async () => {
+    const effect = vi.fn();
+    const f = setup({
+      metadata: {
+        name: "write",
+        agentCallable: true,
+        approval: "always",
+        parameters: [],
+        returnType: "string",
+      },
+      async invoke(args, context) {
+        await context.requestApproval(
+          { kind: "permission", title: "Write", details: args },
+          context.signal
+        );
+        effect();
+        return "written";
+      },
+    });
+    const userCommand = {
+      operationId: crypto.randomUUID(),
+      toolId: "test",
+      method: "echo",
+      args: { count: "4", flag: "true" },
+    };
+    const receipt = await f.client.submitUser(userCommand);
+    expect(await f.client.waitForTask(receipt.id)).toMatchObject({
+      caller: "user",
+      status: "completed",
+      result: { count: 4, flag: true },
+    });
+    expect((await f.client.submitUser(userCommand)).id).toBe(receipt.id);
+    await expect(
+      f.client.submitAgent({ ...userCommand, agent: { id: "unknown-agent" } })
+    ).rejects.toMatchObject({ code: "OPERATION_CONFLICT" });
+    await expect(
+      f.client.submitUser({
+        ...userCommand,
+        operationId: crypto.randomUUID(),
+        method: "private",
+      })
+    ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
+    const write = await f.client.submitUser({
+      ...userCommand,
+      operationId: crypto.randomUUID(),
+      method: "write",
+      args: {},
+    });
+    const permission = await waiting(f, write.id);
+    expect(permission.approval?.kind).toBe("permission");
+    await f.client.resolveApproval({
+      taskId: write.id,
+      approvalId: permission.approval!.id,
+      decision: "deny",
+    });
+    expect((await f.client.waitForTask(write.id)).error?.code).toBe(
+      "APPROVAL_DENIED"
+    );
+    expect(effect).not.toHaveBeenCalled();
   });
 
   it("suspends the execution deadline while awaiting routine and domain decisions", async () => {
@@ -186,7 +277,7 @@ describe("backend Agent admission and observer contracts", () => {
       },
     });
     const receipt = await f.client.submitAgent(
-      command({
+      command(f, {
         method: "twoPrompts",
         policy: policy({ mode: "manual", timeout: 80 }),
       })
@@ -209,7 +300,7 @@ describe("backend Agent admission and observer contracts", () => {
   it("expires routine approval on service disable without invoking the method", async () => {
     const f = setup();
     const receipt = await f.client.submitAgent(
-      command({ policy: policy({ mode: "manual" }) })
+      command(f, { policy: policy({ mode: "manual" }) })
     );
     const pending = await waiting(f, receipt.id);
     const settings = await f.client.getSettings();
@@ -248,7 +339,7 @@ describe("backend Agent admission and observer contracts", () => {
       },
     });
     const receipt = await f.client.submitAgent(
-      command({
+      command(f, {
         method: "write",
         policy: policy({ autoApproveMethods: { test_write: true } }),
       })
@@ -268,7 +359,7 @@ describe("backend Agent admission and observer contracts", () => {
 
   it("detaching during approval preserves accepted work for a new observer", async () => {
     const f = setup();
-    const input = command({ policy: policy({ mode: "manual" }) });
+    const input = command(f, { policy: policy({ mode: "manual" }) });
     const receipt = await f.client.submitAgent(input);
     const controller = new AbortController();
     const shown = deferred<AbortSignal>();
@@ -299,7 +390,7 @@ describe("backend Agent admission and observer contracts", () => {
   it("invalidates stale prompt callbacks when a second window settles the request", async () => {
     const f = setup();
     const receipt = await f.client.submitAgent(
-      command({ policy: policy({ mode: "manual" }) })
+      command(f, { policy: policy({ mode: "manual" }) })
     );
     const shown = deferred<AbortSignal>();
     const lateDecision = deferred<"deny">();
@@ -326,7 +417,7 @@ describe("backend Agent admission and observer contracts", () => {
   it("reconciles conflicting window decisions by reading the authoritative task", async () => {
     const f = setup();
     const receipt = await f.client.submitAgent(
-      command({ policy: policy({ mode: "manual" }) })
+      command(f, { policy: policy({ mode: "manual" }) })
     );
     const barrier = deferred();
     let arrivals = 0;

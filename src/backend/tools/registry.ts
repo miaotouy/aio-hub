@@ -306,7 +306,7 @@ export class BackendToolRegistry {
     name: string,
     args: ToolArguments,
     settings: Readonly<ToolArguments>,
-    caller: "user" | "agent" = "user"
+    caller: "user" | "agent" | "protocol" = "user"
   ) {
     const entry = this.entry(id);
     if (this.closing || entry.state !== "running" || !entry.scope)
@@ -317,7 +317,7 @@ export class BackendToolRegistry {
     const method = entry.service.methods.find(
       (method) => method.metadata.name === name
     );
-    if (!method || (caller === "agent" && !method.metadata.agentCallable))
+    if (!method || (caller !== "user" && !method.metadata.agentCallable))
       throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "工具方法未开放调用");
     assertArguments(args);
     const effective = structuredClone({
@@ -331,7 +331,7 @@ export class BackendToolRegistry {
         parameter.defaultValue !== undefined
       )
         effective[parameter.name] = structuredClone(parameter.defaultValue);
-      if (caller === "agent" && typeof effective[parameter.name] === "string") {
+      if (caller !== "user" && typeof effective[parameter.name] === "string") {
         const value = (effective[parameter.name] as string).trim();
         if (parameter.type === "boolean") {
           if (!["true", "false"].includes(value.toLowerCase()))
@@ -384,7 +384,7 @@ export class BackendToolRegistry {
     name: string,
     args: ToolArguments,
     context: ToolCallContext,
-    caller: "user" | "agent" = "user"
+    caller: "user" | "agent" | "protocol" = "user"
   ): Promise<JsonValue> {
     const entry = this.entry(id);
     const prepared = this.prepare(id, name, args, context.settings, caller);

@@ -357,7 +357,36 @@ it("persists versioned Agent RPC writes and retries across a packaged Bun restar
         extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
       },
     };
+    command.agent.toolCallConfig = {
+      ...command.agent.toolCallConfig,
+      enabled: true,
+      defaultToolEnabled: true,
+      defaultAutoApprove: true,
+    };
     const receipt = await client.save(command);
+    const toolClient = createBackendToolsClient({
+      async call<M extends keyof ToolRuntimeRpc>(
+        method: M,
+        payload: ToolRuntimeRpc[M]["params"]
+      ) {
+        return running!.call<ToolRuntimeRpc[M]["result"]>(
+          method,
+          JSON.parse(JSON.stringify(payload))
+        );
+      },
+    });
+    const invocation = {
+      operationId: "saved-agent-worker-tool",
+      toolId: "json-formatter",
+      method: "formatJson",
+      args: { text: '{"from":"saved-agent"}' },
+      agent: { id: command.agent.id, expectedRevision: receipt.revision },
+    };
+    const acceptedTask = await toolClient.submitAgent(invocation);
+    expect(await toolClient.waitForTask(acceptedTask.id)).toMatchObject({
+      status: "completed",
+      agent: { id: command.agent.id, revision: receipt.revision },
+    });
     await running.stop();
     running = await worker(bundle, data);
     expect(await client.save(command)).toEqual(receipt);
@@ -368,6 +397,23 @@ it("persists versioned Agent RPC writes and retries across a packaged Bun restar
     await expect(
       client.save({ ...command, operationId: crypto.randomUUID() })
     ).rejects.toMatchObject({ code: "AGENT_REVISION_CONFLICT" });
+    await client.delete({
+      id: command.agent.id,
+      operationId: crypto.randomUUID(),
+      expectedRevision: receipt.revision,
+    });
+    await running.stop();
+    running = await worker(bundle, data);
+    expect(await toolClient.submitAgent(invocation)).toMatchObject({
+      id: acceptedTask.id,
+      status: "completed",
+    });
+    await expect(
+      toolClient.submitAgent({
+        ...invocation,
+        operationId: "deleted-agent-new-tool",
+      })
+    ).rejects.toMatchObject({ code: "AGENT_NOT_FOUND" });
   } finally {
     await running?.stop();
     await fs.rm(temp, { recursive: true, force: true });

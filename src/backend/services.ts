@@ -30,7 +30,8 @@ export class BackendServices {
     ));
     const tools = (this.tools = new BackendToolRuntime(
       this.registry,
-      new NodeToolRuntimeStorage(root)
+      new NodeToolRuntimeStorage(root),
+      this.agents
     ));
     this.ready = (async () => {
       await registry.register(
@@ -107,6 +108,11 @@ export class BackendServices {
           throw new ToolRuntimeError("INVALID_ARGUMENTS", "请选择上下文服务");
         assertArguments(payload.settings);
         return this.tools.getContext(payload.toolId, payload.settings);
+      case "tools.submitUser":
+        assertArguments(payload);
+        return this.tools.submitUser(
+          payload as unknown as ToolRuntimeRpc["tools.submitUser"]["params"]
+        );
       case "tools.submitAgent":
         assertArguments(payload);
         return this.tools.submitAgent(

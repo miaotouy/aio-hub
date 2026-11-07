@@ -21,6 +21,14 @@ export interface ToolServiceScope {
   defer(dispose: () => void | Promise<void>): void;
 }
 export interface ToolCallContext {
+  /** Resolved from the saved backend Agent, frozen at task acceptance. */
+  readonly agent?: {
+    readonly id: string;
+    readonly revision: number;
+    readonly knowledgeAccess: NonNullable<
+      import("../../shared/agents/types").ChatAgent["knowledgeAccess"]
+    >;
+  };
   readonly signal: AbortSignal;
   readonly taskId: string;
   readonly settings: Readonly<ToolArguments>;

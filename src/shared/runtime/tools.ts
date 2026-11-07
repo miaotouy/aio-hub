@@ -54,20 +54,13 @@ export interface ToolTaskCommand {
   method: string;
   args: ToolArguments;
 }
-export interface ToolAgentPolicy {
-  enabled: boolean;
-  mode: "auto" | "manual";
-  toolToggles: Record<string, boolean>;
-  methodToggles?: Record<string, boolean>;
-  autoApproveTools: Record<string, boolean>;
-  autoApproveMethods?: Record<string, boolean>;
-  defaultToolEnabled: boolean;
-  defaultAutoApprove: boolean;
-  timeout: number;
-  toolSettings?: Record<string, ToolArguments>;
+/** Saved Agent reference; a supplied version protects callers using an older projection. */
+export interface ToolAgentReference {
+  id: string;
+  expectedRevision?: number;
 }
 export interface ToolAgentTaskCommand extends ToolTaskCommand {
-  policy: ToolAgentPolicy;
+  agent: ToolAgentReference;
 }
 export interface ToolApprovalPrompt {
   kind?: "tool" | "permission";
@@ -97,7 +90,8 @@ export interface ToolTaskSnapshot {
   error?: { code: string; message: string };
   progress?: { message: string; value?: number };
   approval?: ToolApproval;
-  caller?: "agent";
+  caller?: "agent" | "user";
+  agent?: { id: string; revision: number };
   approvalOrigin?: "rule" | "manual";
 }
 export interface ToolTaskCursor {
@@ -135,6 +129,8 @@ export interface ToolRuntimeRpc {
   };
   "tools.list": { params: null; result: ToolDescriptor[] };
   "tools.submit": { params: ToolTaskCommand; result: ToolTaskSnapshot };
+  /** Explicit user/test invocation of protocol-callable methods. */
+  "tools.submitUser": { params: ToolTaskCommand; result: ToolTaskSnapshot };
   "tools.submitAgent": {
     params: ToolAgentTaskCommand;
     result: ToolTaskSnapshot;
@@ -165,6 +161,7 @@ export const TOOL_RUNTIME_METHODS = [
   "tools.list",
   "tools.submit",
   "tools.submitAgent",
+  "tools.submitUser",
   "tools.getContext",
   "tools.getTask",
   "tools.listTasks",

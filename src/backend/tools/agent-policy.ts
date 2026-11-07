@@ -1,9 +1,133 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ToolAgentPolicy } from "../../shared/runtime/tools";
+import type {
+  ToolArguments,
+  ToolAgentReference,
+} from "../../shared/runtime/tools";
+import type { ChatAgent } from "../../shared/agents/types";
+import { isAgentId } from "../../shared/agents/identity";
+import { normalizeAgentKnowledgeAccess } from "../../shared/agents/knowledge-access";
+import type { ToolCallContext } from "./types";
 import { ToolRuntimeError, assertArguments } from "./types";
 
+/** Backend-owned acceptance snapshot. Never accepted from a renderer. */
+export interface ToolAgentPolicy {
+  enabled: boolean;
+  mode: "auto" | "manual";
+  toolToggles: Record<string, boolean>;
+  methodToggles?: Record<string, boolean>;
+  autoApproveTools: Record<string, boolean>;
+  autoApproveMethods?: Record<string, boolean>;
+  defaultToolEnabled: boolean;
+  defaultAutoApprove: boolean;
+  timeout: number;
+  toolSettings?: Record<string, ToolArguments>;
+}
+export interface AgentToolAdmission {
+  agent: NonNullable<ToolCallContext["agent"]>;
+  policy: ToolAgentPolicy;
+}
+export interface ToolAgentRepository {
+  get(id: string): Promise<ChatAgent | null>;
+}
+export function validateAgentReference(value: ToolAgentReference) {
+  assertArguments(value);
+  if (
+    !isAgentId(value.id) ||
+    Object.keys(value).some(
+      (key) => !["id", "expectedRevision"].includes(key)
+    ) ||
+    (value.expectedRevision !== undefined &&
+      (!Number.isSafeInteger(value.expectedRevision) ||
+        value.expectedRevision < 1))
+  )
+    throw new ToolRuntimeError(
+      "INVALID_AGENT_REFERENCE",
+      "请选择已保存的智能体版本"
+    );
+}
+export async function admitSavedAgent(
+  repository: ToolAgentRepository | undefined,
+  reference: ToolAgentReference
+): Promise<AgentToolAdmission> {
+  if (!repository)
+    throw new ToolRuntimeError(
+      "AGENT_REPOSITORY_UNAVAILABLE",
+      "智能体仓储尚未就绪"
+    );
+  const agent = await repository.get(reference.id);
+  if (!agent)
+    throw new ToolRuntimeError(
+      "AGENT_NOT_FOUND",
+      "智能体已删除或尚未保存，请重新选择"
+    );
+  const revision = agent.repositoryRevision;
+  if (
+    typeof revision !== "number" ||
+    !Number.isSafeInteger(revision) ||
+    revision < 1
+  )
+    throw new ToolRuntimeError(
+      "INVALID_AGENT_REVISION",
+      "智能体保存版本无效，请刷新后重试"
+    );
+  if (
+    reference.expectedRevision !== undefined &&
+    reference.expectedRevision !== revision
+  )
+    throw new ToolRuntimeError(
+      "AGENT_VERSION_CONFLICT",
+      "智能体配置已更新，请刷新后重新发起调用"
+    );
+  // Missing or malformed persisted configuration fails closed through validation.
+  const config = agent.toolCallConfig;
+  assertArguments(config);
+  const policy: ToolAgentPolicy = {
+    enabled: config.enabled,
+    mode: config.mode,
+    toolToggles: config.toolToggles,
+    methodToggles: config.methodToggles ?? {},
+    autoApproveTools: config.autoApproveTools,
+    autoApproveMethods: config.autoApproveMethods ?? {},
+    defaultToolEnabled: config.defaultToolEnabled,
+    defaultAutoApprove: config.defaultAutoApprove,
+    timeout: config.timeout,
+    toolSettings: config.toolSettings ?? {},
+  };
+  validateAgentPolicy(policy);
+  const access = agent.knowledgeAccess ?? {};
+  assertArguments(access);
+  for (const key of [
+    "enabled",
+    "allowSearchAll",
+    "allowDocumentRead",
+    "allowResearch",
+  ] as const) {
+    if (access[key] !== undefined && typeof access[key] !== "boolean")
+      throw new ToolRuntimeError(
+        "INVALID_AGENT_KNOWLEDGE_ACCESS",
+        "智能体知识库权限无效，请重新保存配置"
+      );
+  }
+  if (
+    access.allowedLibraryIds !== undefined &&
+    (!Array.isArray(access.allowedLibraryIds) ||
+      access.allowedLibraryIds.some((id) => typeof id !== "string"))
+  )
+    throw new ToolRuntimeError(
+      "INVALID_AGENT_KNOWLEDGE_ACCESS",
+      "智能体知识库范围无效，请重新保存配置"
+    );
+  return structuredClone({
+    agent: {
+      id: agent.id,
+      revision,
+      knowledgeAccess: normalizeAgentKnowledgeAccess(agent.knowledgeAccess),
+    },
+    policy,
+  });
+}
 export function validateAgentPolicy(value: ToolAgentPolicy): void {
   assertArguments(value);
   if (

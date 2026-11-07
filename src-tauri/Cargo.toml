@@ -51,6 +51,7 @@ tauri-plugin-http = "2" # Add http plugin
 regex = "1"
 url = "2"
 urlencoding = "2.1"
+proxyres = { version = "1.5.7", features = ["https"] } # OS/PAC discovery; upstream transport stays in Bun
 dirs-next = "2.0"
 clap = { version = "4.5", features = ["derive"] }
 

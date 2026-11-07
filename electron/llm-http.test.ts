@@ -290,6 +290,13 @@ describe("Electron model transport", () => {
     const system = await call({ mode: "system" }, resolver);
     expect((await system.json()).url).toBe(target);
     expect(resolver).toHaveBeenCalledWith(target);
+    // Tauri's OS/PAC discovery uses URI directives over the private pipe.
+    const tauriSystem = await call(
+      { mode: "system" },
+      async () => origin + ";direct://"
+    );
+    expect((await tauriSystem.json()).url).toBe(target);
+    expect(proxyFromPac("direct://;http://unused:8080")).toBe("");
     await expect(call({ mode: "none" })).rejects.toThrow();
     const local = await llmHttpFetch(
       origin,

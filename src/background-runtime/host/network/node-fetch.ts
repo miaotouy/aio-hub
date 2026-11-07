@@ -26,7 +26,11 @@ import type { LlmHttpOptions } from "./types";
 /** The host supplies OS/PAC resolution; explicit proxy settings stay local to each request. */
 export function proxyFromPac(pac: string): string {
   for (const rule of pac.split(";")) {
-    const [scheme, address] = rule.trim().split(/\s+/);
+    const value = rule.trim();
+    // Tauri's OS resolver returns URI lists; Chromium returns PAC directives.
+    if (value === "direct://") return "";
+    if (/^(https?|socks4a?|socks5h?|socks):\/\//i.test(value)) return value;
+    const [scheme, address] = value.split(/\s+/);
     if (scheme === "DIRECT") return "";
     const protocol = (
       {

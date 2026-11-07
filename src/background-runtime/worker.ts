@@ -2,12 +2,9 @@ import path from "node:path";
 import type {
   BackgroundModelHostCapabilities,
   BackgroundContextHostCapabilities,
-  BunHostInitialization,
 } from "./host/capabilities";
 import { BackgroundHostClient } from "./host/client";
 import { createNodeLlmTransport } from "./host/network/node-transport";
-import { createRustProxyLlmTransport } from "./host/network/rust-proxy-transport";
-import { assertRustProxyCapability } from "../llm-apis/transports/rustProxyRequest";
 import { BackgroundRuntimeServices } from "./services";
 import {
   BACKGROUND_RUNTIME_VERSION,
@@ -22,7 +19,7 @@ const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 const write = (message: unknown) =>
   process.stdout.write(JSON.stringify(message) + "\n");
 const electronHost = process.env.AIO_BACKGROUND_HOST === "electron";
-const host = electronHost ? new BackgroundHostClient(write) : undefined;
+const host = new BackgroundHostClient(write);
 const runtimeInfo = {
   runtimeVersion: BACKGROUND_RUNTIME_VERSION,
   protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
@@ -106,15 +103,13 @@ function receive(message: unknown) {
       frame.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION
     )
       throw new Error("后台初始化协议无效");
-    const initialization = message as BunHostInitialization;
-    assertRustProxyCapability(initialization.network);
-    const capability = {
-      port: initialization.network.port,
-      token: initialization.network.token,
-    };
     initialize(process.env.AIO_BACKGROUND_DATA_DIR, {
       createTransport: (scope) =>
-        createRustProxyLlmTransport(capability, scope.proxy),
+        createNodeLlmTransport({
+          getProxy: () => scope.proxy,
+          resolveProxy: (url) =>
+            host.call("llm.proxy.resolve", { url }, scope.signal),
+        }),
     });
     return;
   }
@@ -158,7 +153,7 @@ process.stdin.on("end", () => {
   void shutdown();
 });
 process.once("exit", () => host?.close());
-if (host) {
+if (electronHost) {
   void host
     .call("host.initialize", undefined)
     .then((environment) => {

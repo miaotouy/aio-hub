@@ -7,11 +7,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::Mutex;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{mpsc, Mutex};
 
-const RUNTIME_VERSION: &str = "0.28.0-bun-worker";
+mod system_proxy;
+
+const RUNTIME_VERSION: &str = "0.29.0-bun-worker";
 const PROTOCOL_VERSION: u32 = 2;
 const READY_TIMEOUT_MS: u64 = 15_000;
 const DEFAULT_CALL_TIMEOUT_MS: u64 = 30_000;
@@ -28,8 +30,8 @@ pub struct BackgroundJsRuntimeStatus {
 
 struct WorkerProcess {
     child: Child,
-    stdin: ChildStdin,
-    stdout: Lines<BufReader<ChildStdout>>,
+    stdin: Arc<Mutex<ChildStdin>>,
+    frames: mpsc::UnboundedReceiver<Result<WorkerFrame, String>>,
     generation: u64,
 }
 
@@ -74,11 +76,11 @@ impl BackgroundJsRuntimeState {
             let WorkerProcess {
                 mut child,
                 stdin,
-                mut stdout,
+                mut frames,
                 ..
             } = current;
             drop(stdin);
-            let drain = async { while let Ok(Some(_)) = stdout.next_line().await {} };
+            let drain = async { while frames.recv().await.is_some() {} };
             let (result, _) = tokio::join!(child.wait(), drain);
             if let Err(error) = result {
                 log::warn!("[BACKGROUND_JS_RUNTIME] 等待后台退出失败: {error}");
@@ -94,11 +96,26 @@ impl BackgroundJsRuntimeState {
     rename_all_fields = "camelCase"
 )]
 enum WorkerFrame {
-    Ready { runtime_version: String },
-    Heartbeat { at: Option<u64> },
-    Response { response: WorkerResponse },
-    KeyState { snapshot: Value },
-    ProtocolError { error: WorkerError },
+    Ready {
+        runtime_version: String,
+    },
+    Heartbeat {
+        at: Option<u64>,
+    },
+    Response {
+        response: WorkerResponse,
+    },
+    KeyState {
+        snapshot: Value,
+    },
+    ProtocolError {
+        error: WorkerError,
+    },
+    HostRequest {
+        id: u64,
+        method: String,
+        params: Value,
+    },
 }
 
 #[derive(Deserialize)]
@@ -190,9 +207,6 @@ async fn start_locked(
         ));
     }
 
-    let network = super::llm_proxy::start_llm_proxy_server(0)
-        .await
-        .map_err(|_| "初始化后台网络能力失败，请重新启动应用".to_string())?;
     let mut command = Command::new(&bun);
     command
         .env_clear()
@@ -238,8 +252,7 @@ async fn start_locked(
         .take()
         .ok_or_else(|| "后台 Worker 标准输出不可用".to_string())?;
     let initialization = serde_json::json!({
-        "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION,
-        "network": {"port": network.port, "token": network.token}
+        "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION
     });
     stdin
         .write_all(format!("{}\n", initialization).as_bytes())
@@ -250,24 +263,66 @@ async fn start_locked(
         .await
         .map_err(|_| "发送后台能力初始化失败".to_string())?;
     let generation = state.0.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let stdin = Arc::new(Mutex::new(stdin));
+    let writer = Arc::downgrade(&stdin);
+    let (sender, frames) = mpsc::unbounded_channel();
+    let reader_app = app.clone();
+    let reader_state = state.clone();
+    // Read continuously: OS/PAC capabilities and key events must progress even
+    // while every Renderer is disconnected or no channel read is being polled.
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stdout).lines();
+        loop {
+            let frame = match lines.next_line().await {
+                Ok(Some(line)) => serde_json::from_str::<WorkerFrame>(&line)
+                    .map_err(|_| "后台 Worker 响应协议无效".to_string()),
+                _ => Err("后台 Worker 已退出".to_string()),
+            };
+            match frame {
+                Ok(WorkerFrame::HostRequest { id, method, params }) => {
+                    let writer = writer.clone();
+                    tokio::spawn(async move {
+                        let response = system_proxy::handle(id, &method, params).await;
+                        if let Some(writer) = writer.upgrade() {
+                            let mut stdin = writer.lock().await;
+                            let _ = stdin.write_all(format!("{response}\n").as_bytes()).await;
+                            let _ = stdin.flush().await;
+                        }
+                    });
+                }
+                Ok(WorkerFrame::Heartbeat { at }) => {
+                    reader_state
+                        .0
+                        .last_heartbeat_at
+                        .store(at.unwrap_or_else(now_millis), Ordering::SeqCst);
+                }
+                Ok(WorkerFrame::KeyState { snapshot }) => {
+                    let _ = reader_app.emit("llm://key-state", snapshot);
+                }
+                other => {
+                    let failed = other.is_err();
+                    if sender.send(other).is_err() || failed {
+                        break;
+                    }
+                }
+            }
+        }
+    });
     *process = Some(WorkerProcess {
         child,
         stdin,
-        stdout: BufReader::new(stdout).lines(),
+        frames,
         generation,
     });
 
     let ready = async {
         let current = process.as_mut().expect("worker inserted");
         loop {
-            let line = current
-                .stdout
-                .next_line()
+            let frame = current
+                .frames
+                .recv()
                 .await
-                .map_err(|error| format!("读取后台 Worker 启动状态失败: {error}"))?
-                .ok_or_else(|| "后台 Worker 启动时退出".to_string())?;
-            let frame: WorkerFrame = serde_json::from_str(&line)
-                .map_err(|error| format!("后台 Worker 启动协议无效: {error}"))?;
+                .ok_or_else(|| "后台 Worker 启动时退出".to_string())??;
             match frame {
                 WorkerFrame::Ready { runtime_version } if runtime_version == RUNTIME_VERSION => {
                     state
@@ -288,7 +343,9 @@ async fn start_locked(
                 WorkerFrame::ProtocolError { error } => {
                     return Err(format!("{}: {}", error.code, error.message));
                 }
-                WorkerFrame::Response { .. } | WorkerFrame::KeyState { .. } => {
+                WorkerFrame::Response { .. }
+                | WorkerFrame::KeyState { .. }
+                | WorkerFrame::HostRequest { .. } => {
                     return Err("后台 Worker 在就绪前返回了请求结果".into());
                 }
             }
@@ -402,27 +459,25 @@ pub async fn background_runtime_call(
         "payload": payload,
         "timeoutMs": timeout_ms,
     });
-    current
-        .stdin
+    let mut stdin = current.stdin.lock().await;
+    stdin
         .write_all(format!("{}\n", request).as_bytes())
         .await
         .map_err(|error| format!("发送后台 Worker 请求失败: {error}"))?;
-    current
-        .stdin
+    stdin
         .flush()
         .await
         .map_err(|error| format!("刷新后台 Worker 请求失败: {error}"))?;
+    drop(stdin);
 
     tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), async {
         loop {
-            let line = current
-                .stdout
-                .next_line()
+            let frame = current
+                .frames
+                .recv()
                 .await
-                .map_err(|error| format!("读取后台 Worker 响应失败: {error}"))?
-                .ok_or_else(|| "后台 Worker 已退出".to_string())?;
-            let frame: WorkerFrame = serde_json::from_str(&line)
-                .map_err(|error| format!("后台 Worker 响应协议无效: {error}"))?;
+                .ok_or_else(|| WorkerError::from("后台 Worker 已退出"))?
+                .map_err(WorkerError::from)?;
             match frame {
                 WorkerFrame::Heartbeat { at } => {
                     state
@@ -457,7 +512,9 @@ pub async fn background_runtime_call(
                 WorkerFrame::ProtocolError { error } => {
                     return Err(error);
                 }
-                WorkerFrame::Ready { .. } | WorkerFrame::Response { .. } => {}
+                WorkerFrame::Ready { .. }
+                | WorkerFrame::Response { .. }
+                | WorkerFrame::HostRequest { .. } => {}
             }
         }
     })

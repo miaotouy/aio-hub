@@ -26,6 +26,8 @@ import { filePath, writeAtomic } from "./filesystem";
 
 // Chromium stores its profile alongside application files in userData.
 const runtimeRoots = new Set([
+  "webview2-profile",
+  "ebwebview",
   "cache",
   "code cache",
   "gpucache",
@@ -97,8 +99,14 @@ function excluded(relative: string): boolean {
   const name = parts.at(-1)!;
   return (
     runtimeRoots.has(parts[0]) ||
+    parts.slice(0, 3).join("/") === "microsoft/windows/caches" ||
     runtimeFiles.has(parts[0]) ||
     parts.some((part) => part === "logs") ||
+    relative.toLowerCase() === "llm-chat/session-transfer" ||
+    relative.toLowerCase().startsWith("llm-chat/session-transfer/") ||
+    /^llm-chat\/session-repository\.sqlite-(wal|shm|journal)$/.test(
+      relative.toLowerCase()
+    ) ||
     name.endsWith(".log") ||
     name === ".ds_store" ||
     name === "thumbs.db" ||
@@ -156,7 +164,11 @@ export class ConfigArchive {
   constructor(
     private root: string,
     private version: string,
-    overrides: Partial<Limits> = {}
+    overrides: Partial<Limits> = {},
+    private sessions?: Pick<
+      import("../src/shared/runtime/sessions").SessionRepositoryTransport,
+      "call"
+    >
   ) {
     this.limits = { ...limits, ...overrides };
   }
@@ -230,7 +242,9 @@ export class ConfigArchive {
           Readable.from(
             (async function* () {
               const source = createReadStream(
-                await applicationPath(service.root, relative)
+                relative === "llm-chat/session-repository.sqlite" && snapshot
+                  ? snapshot
+                  : await applicationPath(service.root, relative)
               );
               let size = 0;
               try {
@@ -262,36 +276,58 @@ export class ConfigArchive {
         );
       }
     };
-    await visit();
-    const manifest: Manifest = {
-      timestamp: await this.timestamp(),
-      app_version: this.version,
-      file_count: count,
-    };
-    zip.file("manifest.json", JSON.stringify(manifest, null, 2));
-    const chunks: Buffer[] = [];
-    let size = 0;
-    const stream = zip.generateNodeStream({
-      type: "nodebuffer",
-      streamFiles: true,
-      compression: "DEFLATE",
-      compressionOptions: { level: 6 },
-    });
-    await pipeline(
-      stream,
-      new Writable({
-        write: (chunk: Buffer, _encoding, done) => {
-          size += chunk.length;
-          if (size > this.limits.archive) {
-            done(new Error("ZIP 超出 256 MiB 备份上限，请分批备份大型资产"));
-            return;
-          }
-          chunks.push(chunk);
-          done();
-        },
-      })
+    let snapshot: string | undefined;
+    const repository = await applicationPath(
+      this.root,
+      "llm-chat/session-repository.sqlite"
     );
-    return new Uint8Array(Buffer.concat(chunks));
+    if (
+      await fs.stat(repository).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return false;
+          throw error;
+        }
+      )
+    ) {
+      if (!this.sessions)
+        throw new Error("会话后台暂不可用，请稍后重试配置备份");
+      snapshot = await this.sessions.call("sessions.exportRepository", null);
+    }
+    try {
+      await visit();
+      const manifest: Manifest = {
+        timestamp: await this.timestamp(),
+        app_version: this.version,
+        file_count: count,
+      };
+      zip.file("manifest.json", JSON.stringify(manifest, null, 2));
+      const chunks: Buffer[] = [];
+      let size = 0;
+      const stream = zip.generateNodeStream({
+        type: "nodebuffer",
+        streamFiles: true,
+        compression: "DEFLATE",
+        compressionOptions: { level: 6 },
+      });
+      await pipeline(
+        stream,
+        new Writable({
+          write: (chunk: Buffer, _encoding, done) => {
+            size += chunk.length;
+            if (size > this.limits.archive) {
+              done(new Error("ZIP 超出 256 MiB 备份上限，请分批备份大型资产"));
+              return;
+            }
+            chunks.push(chunk);
+            done();
+          },
+        })
+      );
+      return new Uint8Array(Buffer.concat(chunks));
+    } finally {
+      if (snapshot) await fs.rm(snapshot, { force: true });
+    }
   }
   private async timestamp(): Promise<string> {
     let timezone: string | undefined;
@@ -443,6 +479,17 @@ export class ConfigArchive {
         manifest.file_count !== files.length
       )
         throw new Error("配置清单格式或文件数量不匹配");
+      // Restore the authoritative repository before extracting retained legacy
+      // sources, so first-time migration cannot admit an obsolete JSON body.
+      files.sort(
+        (a, b) =>
+          Number(
+            b.relative.toLowerCase() === "llm-chat/session-repository.sqlite"
+          ) -
+          Number(
+            a.relative.toLowerCase() === "llm-chat/session-repository.sqlite"
+          )
+      );
       for (let i = 0; i < files.length; i++)
         await staged(files[i].entry, String(i));
       // CRC validation is deferred until bounded extraction has checked every expanded size.
@@ -457,6 +504,27 @@ export class ConfigArchive {
         try {
           const target = await applicationPath(this.root, file.relative);
           let content = await fs.readFile(path.join(staging, String(i)));
+          if (
+            file.relative.toLowerCase() === "llm-chat/session-repository.sqlite"
+          ) {
+            if (!this.sessions)
+              throw new Error("会话后台暂不可用，请稍后重试配置导入");
+            const operationId = crypto.randomUUID();
+            const relative = `llm-chat/session-transfer/${operationId}.sqlite`;
+            const temporary = await applicationPath(this.root, relative);
+            await writeAtomic(temporary, content);
+            try {
+              await this.sessions.call("sessions.importRepository", {
+                operationId,
+                relative,
+                merge,
+              });
+            } finally {
+              await fs.rm(temporary, { force: true });
+            }
+            imported++;
+            continue;
+          }
           if (merge && file.relative.endsWith(".json")) {
             try {
               const existing = JSON.parse(

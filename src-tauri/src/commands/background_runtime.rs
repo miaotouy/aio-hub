@@ -423,6 +423,22 @@ pub async fn background_runtime_call(
             | "agents.save"
             | "agents.delete"
             | "agents.refreshFile"
+            | "sessions.list"
+            | "sessions.readSnapshots"
+            | "sessions.writeSnapshots"
+            | "sessions.get"
+            | "sessions.save"
+            | "sessions.importSession"
+            | "sessions.updateIndex"
+            | "sessions.delete"
+            | "sessions.saveFolders"
+            | "sessions.refreshFile"
+            | "sessions.materialize"
+            | "sessions.reconcile"
+            | "sessions.diagnostics"
+            | "sessions.clearQuarantine"
+            | "sessions.exportRepository"
+            | "sessions.importRepository"
             | "tools.query"
             | "tools.list"
             | "tools.submit"
@@ -491,9 +507,13 @@ pub async fn background_runtime_call(
         "payload": payload,
         "timeoutMs": timeout_ms,
     });
+    let serialized = format!("{}\n", request);
+    if serialized.len() > 128 * 1024 * 1024 {
+        return Err("会话数据超出单次传输上限，请先导出并拆分大型会话".into());
+    }
     let mut stdin = current.stdin.lock().await;
     stdin
-        .write_all(format!("{}\n", request).as_bytes())
+        .write_all(serialized.as_bytes())
         .await
         .map_err(|error| format!("发送后台 Worker 请求失败: {error}"))?;
     stdin

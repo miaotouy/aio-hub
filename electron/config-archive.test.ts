@@ -289,3 +289,70 @@ describe("Electron configuration backups", () => {
     ).rejects.toThrow("链接");
   });
 });
+
+it("backs up the live session repository through Bun's snapshot contract and restores before retained JSON sources", async () => {
+  const { SessionRepository } = await import("../src/backend/chat/repository");
+  const repository = new SessionRepository(root);
+  service = new ConfigArchive(
+    root,
+    "test",
+    {},
+    {
+      call: ((method: string, payload: any) =>
+        method === "sessions.exportRepository"
+          ? repository.exportRepository()
+          : repository.importRepository(payload)) as any,
+    }
+  );
+  try {
+    const document = {
+      id: "backup-session",
+      name: "Accepted",
+      createdAt: "2026-11-07",
+      updatedAt: "2026-11-07",
+      messageCount: 0,
+      rootNodeId: "root",
+      activeLeafId: "root",
+      history: [],
+      historyIndex: -1,
+      nodes: {
+        root: {
+          id: "root",
+          parentId: null,
+          childrenIds: [],
+          role: "system" as const,
+          status: "complete" as const,
+          content: "Accepted body",
+        },
+      },
+    };
+    const receipt = await repository.save({
+      operationId: "config-save",
+      expectedRevision: null,
+      session: document,
+    });
+    await write(
+      `llm-chat/sessions/${document.id}.json`,
+      JSON.stringify({ ...document, name: "Old source" })
+    );
+    const bytes = await run<Uint8Array>("export_all_configs_to_zip");
+    const zip = await JSZip.loadAsync(bytes);
+    expect(
+      Object.keys(zip.files).filter((name) => /session-repository/.test(name))
+    ).toEqual(["llm-chat/session-repository.sqlite"]);
+    const filename = path.join(directory, "snapshot.zip");
+    await fs.writeFile(filename, bytes);
+    await repository.save({
+      operationId: "after-config-save",
+      expectedRevision: receipt.revision,
+      session: { ...document, name: "Later" },
+    });
+    await importZip(filename);
+    expect((await repository.get(document.id))?.index.name).toBe("Accepted");
+    expect(
+      (await repository.get(document.id))?.index.repositoryRevision
+    ).toBeGreaterThan(receipt.revision);
+  } finally {
+    await repository.close();
+  }
+});

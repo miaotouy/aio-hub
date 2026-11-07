@@ -66,17 +66,17 @@ graph TD
 
 ### 1.2. 会话与收藏夹 (ChatSessionIndex / ChatSessionDetail / Favorites)
 
-会话数据采用**分离式存储策略**（详见 [`data-persistence.md`](./docs/architecture/data-persistence.md)），在类型层面由两个独立结构构成：
+会话由共享 Bun 的 SQLite 仓储接受并持久化，前端采用**索引／详情投影**（详见 [`data-persistence.md`](./docs/architecture/data-persistence.md)），在类型层面由两个独立结构构成：
 
-- **`ChatSessionIndex`（轻量索引）**: 仅包含会话的元信息，用于侧边栏列表的快速渲染，对应磁盘上的 `sessions-index.json`。
-- **`ChatSessionDetail`（完整数据）**: 包含完整的消息树与运行时状态，按需异步加载，对应磁盘上的 `sessions/{sessionId}.json`。
-- **`ChatSessionDraft`（虚拟新会话）**: 点击新建后在内存中复用索引与详情结构，开场白、输入草稿和跨窗口状态均可正常工作；首条消息进入发送流程时提升为正式会话并写入索引与详情文件。历史版本已经持久化的空会话保持原状，由用户通过现有清理入口管理。
+- **`ChatSessionIndex`（轻量索引）**: 仅包含会话的元信息，用于侧边栏列表的快速渲染，由仓储的 `index_json` 投影返回。
+- **`ChatSessionDetail`（完整数据）**: 包含完整的消息树与运行时状态，按需异步加载，由仓储的 `document_json` 按需返回。
+- **`ChatSessionDraft`（虚拟新会话）**: 点击新建后在内存中复用索引与详情结构，开场白、输入草稿和跨窗口状态均可正常工作；首条消息进入发送流程时提升为正式会话并提交内容、派生索引及回执的同一事务。历史版本已经持久化的空会话保持原状，由用户通过现有清理入口管理。
 
 索引层内置**收藏夹功能**：
 
-- **高性能索引级操作**: 收藏状态变更（标记收藏、移入收藏夹）仅在轻量索引层完成，无需读写会话详情文件。`ChatSessionIndex` 包含 `isFavorite` 和 `favoriteFolderId` 字段，收藏夹元数据存储在 `sessions-index.json` 的 `favoriteFolders` 字段中。
+- **高性能索引级操作**: 收藏状态变更（标记收藏、移入收藏夹）走版本化元数据命令，后台保留当前消息树并同步更新内容与索引。`ChatSessionIndex` 包含 `isFavorite` 和 `favoriteFolderId` 字段，收藏夹元数据和独立版本存储在仓储 metadata 中。
 - **分类整理**: 支持创建、重命名、删除收藏夹文件夹，以及将会话在文件夹之间拖拽移动。
-- **拖拽排序**: 收藏夹文件夹本身支持通过 `vue-draggable-next` 拖拽排序，排序结果持久化到索引文件。
+- **拖拽排序**: 收藏夹文件夹本身支持通过 `vue-draggable-next` 拖拽排序，排序结果经后台收藏夹命令接受。
 - **筛选联动**: `FilterPanel` 提供"收藏状态"筛选器（全部/仅收藏/未收藏），与搜索和排序功能协同工作。
 - **跨窗口同步**: 收藏状态变更通过同步机制实时同步到分离窗口，保持多窗口一致性。
 

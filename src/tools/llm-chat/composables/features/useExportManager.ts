@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { portableSessionPart } from "@/shared/chat/content";
 
 import {
   cloneVirtualAttachments,
@@ -1209,11 +1210,13 @@ export function useExportManager() {
     }
 
     const rawBranchData = {
-      index,
-      detail: filterSessionExportRoles(
-        detail,
-        options.roles,
-        new Set(Object.keys(finalNodes))
+      index: portableSessionPart(index),
+      detail: portableSessionPart(
+        filterSessionExportRoles(
+          detail,
+          options.roles,
+          new Set(Object.keys(finalNodes))
+        )
       ),
     };
 

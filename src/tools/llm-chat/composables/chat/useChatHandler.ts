@@ -441,10 +441,7 @@ export function useChatHandler() {
       const { useChatStorageSeparated } =
         await import("../storage/useChatStorageSeparated");
       try {
-        await useChatStorageSeparated().saveSession({
-          ...sessionIndex,
-          ...session,
-        });
+        await useChatStorageSeparated().persistSession(sessionIndex, session);
       } catch (error) {
         generatingNodes.delete(assistantNode.id);
         assistantNode.status = "error";

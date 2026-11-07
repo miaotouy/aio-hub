@@ -1,0 +1,140 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
+import type { ChatSessionIndex, ChatSessionDetail } from "../chat/session";
+import type { FavoriteFolder } from "../../tools/llm-chat/types/persistence";
+export type SessionDocument = ChatSessionIndex & ChatSessionDetail;
+export interface SessionSnapshot {
+  index: ChatSessionIndex;
+  detail: ChatSessionDetail;
+  contentHash: string;
+}
+export interface SessionRepositoryIssue {
+  id: string;
+  source: string;
+  message: string;
+}
+export interface SessionCatalog {
+  sessions: ChatSessionIndex[];
+  favoriteFolders: FavoriteFolder[];
+  folderRevision: number;
+  legacySelection: string | null;
+  issues: SessionRepositoryIssue[];
+}
+export interface SessionCommand {
+  operationId: string;
+  id: string;
+  expectedRevision: number;
+}
+export interface SessionWriteCommand {
+  operationId: string;
+  expectedRevision: number | null;
+  session: SessionDocument;
+}
+export interface SessionWriteReceipt {
+  id: string;
+  revision: number;
+  deleted: boolean;
+  contentHash: string;
+}
+export interface SessionRepositoryRpc {
+  "sessions.readSnapshots": {
+    params: { id: string };
+    result: SessionRequestSnapshotFile | null;
+  };
+  "sessions.writeSnapshots": {
+    params: SessionRequestSnapshotFile;
+    result: null;
+  };
+  "sessions.list": { params: null; result: SessionCatalog };
+  "sessions.get": { params: { id: string }; result: SessionSnapshot | null };
+  "sessions.importSession": {
+    params: SessionWriteCommand;
+    result: SessionWriteReceipt;
+  };
+  "sessions.save": { params: SessionWriteCommand; result: SessionWriteReceipt };
+  "sessions.updateIndex": {
+    params: SessionCommand & { index: ChatSessionIndex };
+    result: SessionWriteReceipt;
+  };
+  "sessions.delete": { params: SessionCommand; result: SessionWriteReceipt };
+  "sessions.saveFolders": {
+    params: {
+      operationId: string;
+      expectedRevision: number;
+      folders: FavoriteFolder[];
+    };
+    result: { revision: number };
+  };
+  "sessions.refreshFile": {
+    params: SessionCommand;
+    result: SessionWriteReceipt;
+  };
+  "sessions.materialize": { params: { id: string }; result: string };
+  "sessions.reconcile": { params: null; result: SessionCatalog };
+  "sessions.diagnostics": { params: null; result: SessionRepositoryIssue[] };
+  "sessions.clearQuarantine": { params: null; result: number };
+  "sessions.exportRepository": { params: null; result: string };
+  "sessions.importRepository": {
+    params: { operationId: string; relative: string; merge: boolean };
+    result: { sessionCount: number };
+  };
+}
+export const SESSION_REPOSITORY_METHODS = [
+  "sessions.readSnapshots",
+  "sessions.writeSnapshots",
+  "sessions.list",
+  "sessions.get",
+  "sessions.save",
+  "sessions.importSession",
+  "sessions.updateIndex",
+  "sessions.delete",
+  "sessions.saveFolders",
+  "sessions.refreshFile",
+  "sessions.materialize",
+  "sessions.reconcile",
+  "sessions.diagnostics",
+  "sessions.clearQuarantine",
+  "sessions.exportRepository",
+  "sessions.importRepository",
+] as const satisfies readonly (keyof SessionRepositoryRpc)[];
+export interface SessionRepositoryTransport {
+  call<M extends keyof SessionRepositoryRpc>(
+    method: M,
+    payload: SessionRepositoryRpc[M]["params"]
+  ): Promise<SessionRepositoryRpc[M]["result"]>;
+}
+export function createSessionRepositoryClient(
+  transport: SessionRepositoryTransport
+) {
+  return {
+    readSnapshots: (id: string) =>
+      transport.call("sessions.readSnapshots", { id }),
+    writeSnapshots: (file: SessionRequestSnapshotFile) =>
+      transport.call("sessions.writeSnapshots", file),
+    list: () => transport.call("sessions.list", null),
+    get: (id: string) => transport.call("sessions.get", { id }),
+    importSession: (command: SessionWriteCommand) =>
+      transport.call("sessions.importSession", command),
+    save: (command: SessionWriteCommand) =>
+      transport.call("sessions.save", command),
+    updateIndex: (
+      command: SessionRepositoryRpc["sessions.updateIndex"]["params"]
+    ) => transport.call("sessions.updateIndex", command),
+    delete: (command: SessionCommand) =>
+      transport.call("sessions.delete", command),
+    saveFolders: (
+      command: SessionRepositoryRpc["sessions.saveFolders"]["params"]
+    ) => transport.call("sessions.saveFolders", command),
+    refreshFile: (command: SessionCommand) =>
+      transport.call("sessions.refreshFile", command),
+    materialize: (id: string) => transport.call("sessions.materialize", { id }),
+    reconcile: () => transport.call("sessions.reconcile", null),
+    diagnostics: () => transport.call("sessions.diagnostics", null),
+    clearQuarantine: () => transport.call("sessions.clearQuarantine", null),
+    exportRepository: () => transport.call("sessions.exportRepository", null),
+    importRepository: (
+      command: SessionRepositoryRpc["sessions.importRepository"]["params"]
+    ) => transport.call("sessions.importRepository", command),
+  };
+}

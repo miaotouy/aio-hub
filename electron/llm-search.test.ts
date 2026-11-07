@@ -322,3 +322,51 @@ it("searches accepted Agent snapshots and honors deletion while external files a
   });
   expect((await search({ scope: "agent" })).results).toEqual([]);
 });
+
+it("searches accepted session rows and never revives retained legacy files after deletion", async () => {
+  const { SessionRepository } = await import("../src/backend/chat/repository");
+  const repository = new SessionRepository(root);
+  try {
+    const document = {
+      id: "accepted-session",
+      name: "Saved needle",
+      createdAt: "2026-11-07",
+      updatedAt: "2026-11-07",
+      messageCount: 0,
+      rootNodeId: "root",
+      activeLeafId: "root",
+      history: [],
+      historyIndex: -1,
+      nodes: {
+        root: {
+          id: "root",
+          parentId: null,
+          childrenIds: [],
+          content: "accepted needle",
+          role: "system" as const,
+          status: "complete" as const,
+        },
+      },
+    };
+    const receipt = await repository.save({
+      operationId: "search-save",
+      expectedRevision: null,
+      session: document,
+    });
+    await session(document.id, "unimported legacy-only");
+    expect(
+      (await search({ scope: "session" })).results.map((row) => row.title)
+    ).toEqual(["Saved needle"]);
+    expect(
+      (await search({ scope: "session", query: "legacy-only" })).results
+    ).toEqual([]);
+    await repository.delete({
+      id: document.id,
+      operationId: "search-delete",
+      expectedRevision: receipt.revision,
+    });
+    expect((await search({ scope: "session" })).results).toEqual([]);
+  } finally {
+    await repository.close();
+  }
+});

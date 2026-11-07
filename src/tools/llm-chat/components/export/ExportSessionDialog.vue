@@ -84,6 +84,7 @@
 </template>
 
 <script setup lang="ts">
+import { portableSessionPart } from "@/shared/chat/content";
 import { ref, computed, watch } from "vue";
 import {
   EXPORT_MESSAGE_ROLES,
@@ -227,8 +228,8 @@ watch(
       } else if (exportFormat.value === "raw") {
         previewContent.value = JSON.stringify(
           {
-            index: props.sessionIndex,
-            detail: exportDetail,
+            index: portableSessionPart(props.sessionIndex),
+            detail: portableSessionPart(exportDetail),
           },
           null,
           2

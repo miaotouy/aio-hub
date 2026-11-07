@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   checkAndCompress: vi.fn(),
   executeRequest: vi.fn(),
   persistSession: vi.fn(),
-  saveSession: vi.fn(),
+  acceptSession: vi.fn(),
 }));
 let session: ChatSessionDetail;
 let runtime: ReturnType<typeof createSessionRuntimeManager>;
@@ -37,7 +37,7 @@ vi.mock("../../session/useSessionManager", () => ({
   useSessionManager: () => ({ persistSession: mocks.persistSession }),
 }));
 vi.mock("../../storage/useChatStorageSeparated", () => ({
-  useChatStorageSeparated: () => ({ saveSession: mocks.saveSession }),
+  useChatStorageSeparated: () => ({ persistSession: mocks.acceptSession }),
 }));
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
   useAgentStore: () => ({
@@ -72,7 +72,7 @@ vi.mock("../../../services/greetingService", () => ({
 vi.mock("../../../macro-engine/MacroProcessor", () => ({
   MacroProcessor: class {},
 }));
-vi.mock("../../../core/context-utils/macro", () => ({}));
+
 vi.mock("../../../config/parameter-config", () => ({}));
 vi.mock("@/tools/knowledge-base/services/reference", () => ({}));
 vi.mock("@/tools/knowledge-base/services/access", () => ({}));
@@ -145,7 +145,7 @@ describe("sending while context compression is running", () => {
       queuedSessionAgentIds: ref(new Map()),
       findSessionIdByNodeId: () => session.id,
     });
-    mocks.saveSession.mockResolvedValue(undefined);
+    mocks.acceptSession.mockResolvedValue(undefined);
   });
 
   it("saves and displays the message before waiting, then uses the newly committed summary", async () => {
@@ -160,7 +160,7 @@ describe("sending while context compression is running", () => {
     )!;
     expect(user.content).toBe("new question");
     expect(assistant.status).toBe("waiting");
-    expect(mocks.saveSession).toHaveBeenCalledOnce();
+    expect(mocks.acceptSession).toHaveBeenCalledOnce();
     expect(mocks.checkAndCompress).toHaveBeenCalledWith(
       expect.anything(),
       session,

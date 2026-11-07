@@ -216,3 +216,20 @@ describe("sessionImportExportService", () => {
     });
   });
 });
+
+it("round-trips portable content without adopting a foreign repository baseline", async () => {
+  const local = structuredClone(session);
+  local.index.repositoryRevision = 41;
+  local.detail.repositoryRevision = 41;
+  const json = exportSessionAsBackupJson(local);
+  const backup = JSON.parse(json);
+  expect(backup.session.index.repositoryRevision).toBeUndefined();
+  expect(backup.session.detail.repositoryRevision).toBeUndefined();
+  const restored = await parseImportFile(encoder.encode(json));
+  expect(restored.sessions[0].detail.nodes).toEqual(local.detail.nodes);
+  expect(restored.sessions[0].detail.repositoryRevision).toBeUndefined();
+  const zip = await exportSessionsAsZip([local]);
+  const zipRestored = await parseImportFile(zip);
+  expect(zipRestored.sessions[0].index.repositoryRevision).toBeUndefined();
+  expect(local.index.repositoryRevision).toBe(41);
+});

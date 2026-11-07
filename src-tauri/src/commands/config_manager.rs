@@ -12,13 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use super::background_runtime::{background_runtime_call, BackgroundJsRuntimeState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
@@ -80,6 +81,17 @@ fn should_exclude_file(file_name: &str) -> bool {
     file_name.ends_with(".log") || file_name == ".DS_Store" || file_name == "Thumbs.db"
 }
 
+// Browser-owned caches live alongside application data in isolated desktop
+// instances. They have open locks and are recreated by the host on startup.
+fn is_runtime_config_path(relative: &str) -> bool {
+    let value = relative.replace('\\', "/").to_ascii_lowercase();
+    matches!(
+        value.split('/').next().unwrap_or(""),
+        "webview2-profile" | "ebwebview"
+    ) || value == "microsoft/windows/caches"
+        || value.starts_with("microsoft/windows/caches/")
+}
+
 /// 获取配置文件列表
 #[tauri::command]
 pub async fn list_config_files(app: AppHandle) -> Result<HashMap<String, Vec<String>>, String> {
@@ -95,7 +107,7 @@ pub async fn list_config_files(app: AppHandle) -> Result<HashMap<String, Vec<Str
                     let dir_name_str = dir_name.to_string_lossy();
 
                     // 跳过排除的目录
-                    if should_exclude_dir(&dir_name_str) {
+                    if should_exclude_dir(&dir_name_str) || is_runtime_config_path(&dir_name_str) {
                         continue;
                     }
 
@@ -146,6 +158,34 @@ struct ZipManifest {
 #[tauri::command]
 pub async fn export_all_configs_to_zip(app: AppHandle) -> Result<Vec<u8>, String> {
     let app_data_dir = get_app_data_dir(&app)?;
+    // Ask Bun for a SQLite-consistent snapshot including committed WAL pages.
+    let snapshot = if app_data_dir
+        .join("llm-chat/session-repository.sqlite")
+        .exists()
+    {
+        let value = background_runtime_call(
+            app.clone(),
+            app.state::<BackgroundJsRuntimeState>(),
+            "sessions.exportRepository".into(),
+            Value::Null,
+            Some(120_000),
+            Some(2),
+        )
+        .await
+        .map_err(|error| format!("会话备份失败: {error:?}"))?;
+        Some(PathBuf::from(value.as_str().ok_or("会话备份路径无效")?))
+    } else {
+        None
+    };
+    struct SnapshotGuard(Option<PathBuf>);
+    impl Drop for SnapshotGuard {
+        fn drop(&mut self) {
+            if let Some(path) = &self.0 {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    let snapshot = SnapshotGuard(snapshot);
 
     // 在内存中创建 ZIP
     let mut zip_buffer = Vec::new();
@@ -161,6 +201,13 @@ pub async fn export_all_configs_to_zip(app: AppHandle) -> Result<Vec<u8>, String
         // 过滤掉不需要的目录
         let file_name = e.file_name().to_string_lossy();
         !should_exclude_dir(&file_name)
+            && !is_runtime_config_path(
+                &e.path()
+                    .strip_prefix(&app_data_dir)
+                    .unwrap_or(e.path())
+                    .to_string_lossy(),
+            )
+            && e.path() != app_data_dir.join("llm-chat/session-transfer")
     }) {
         let entry = entry.map_err(|e| format!("遍历目录失败: {}", e))?;
         let path = entry.path();
@@ -184,15 +231,23 @@ pub async fn export_all_configs_to_zip(app: AppHandle) -> Result<Vec<u8>, String
 
             let zip_path_str = relative_path.to_string_lossy().replace('\\', "/"); // 统一使用 Unix 风格路径
 
+            if zip_path_str.starts_with("llm-chat/session-repository.sqlite-") {
+                continue;
+            }
+            let source = if zip_path_str == "llm-chat/session-repository.sqlite" {
+                snapshot.0.as_deref().unwrap_or(path)
+            } else {
+                path
+            };
             // 添加文件到 ZIP
             zip.start_file(&zip_path_str, options)
                 .map_err(|e| format!("添加文件到 ZIP 失败: {}", e))?;
 
-            let mut file = fs::File::open(path)
+            let mut file = fs::File::open(source)
                 .map_err(|e| format!("打开文件失败 {}: {}", path.display(), e))?;
 
             std::io::copy(&mut file, &mut zip)
-                .map_err(|e| format!("写入文件到 ZIP 失败: {}", e))?;
+                .map_err(|e| format!("写入配置 {} 到 ZIP 失败: {}", relative_path.display(), e))?;
 
             file_count += 1;
         }
@@ -315,27 +370,91 @@ pub async fn import_all_configs_from_zip(
     let mut merged_count = 0;
     let mut errors: Vec<String> = Vec::new();
 
-    // 解压并导入配置文件
+    // Restore the authoritative snapshot before retained legacy source files.
+    let mut indices = Vec::new();
     for i in 0..archive.len() {
-        let mut file = archive
-            .by_index(i)
-            .map_err(|e| format!("读取 ZIP 条目失败: {}", e))?;
-
-        let file_name = file.name().to_string();
-
-        // 跳过清单文件和目录
-        if file_name == "manifest.json" || file.is_dir() {
+        let entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        let name = entry.name().trim_end_matches('/');
+        if name.is_empty()
+            || name.split('/').any(|part| {
+                part.is_empty()
+                    || part == "."
+                    || part == ".."
+                    || part.ends_with('.')
+                    || part.ends_with(' ')
+                    || part.chars().any(|c| {
+                        c.is_control()
+                            || matches!(c, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
+                    })
+            })
+        {
+            return Err("配置备份包含越界路径或无效文件名".into());
+        }
+        if is_runtime_config_path(name) {
             continue;
         }
-
-        // 构建目标路径
+        let protected = name.to_ascii_lowercase();
+        if protected.starts_with("llm-chat/session-repository.sqlite-")
+            || protected.starts_with("llm-chat/session-transfer/")
+            || protected == "llm-chat/session-transfer"
+        {
+            return Err("备份含运行中的会话数据库临时文件，请使用新版应用重新导出配置".into());
+        }
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
+            return Err("配置备份包含链接，请先处理该链接".into());
+        }
+        indices.push((
+            i,
+            !name.eq_ignore_ascii_case("llm-chat/session-repository.sqlite"),
+        ));
+    }
+    indices.sort_by_key(|(_, legacy)| *legacy);
+    // 解压并导入配置文件
+    for (i, _) in indices {
+        let (file_name, mut content) = {
+            let mut file = archive
+                .by_index(i)
+                .map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
+            let file_name = file.name().to_string();
+            if file_name == "manifest.json" || file.is_dir() {
+                continue;
+            }
+            let mut content = Vec::new();
+            file.read_to_end(&mut content)
+                .map_err(|e| format!("读取文件内容失败 {file_name}: {e}"))?;
+            (file_name, content)
+        };
         let target_path = app_data_dir.join(&file_name);
 
-        // 读取文件内容
-        let mut content = Vec::new();
-        file.read_to_end(&mut content)
-            .map_err(|e| format!("读取文件内容失败 {}: {}", file_name, e))?;
-
+        if file_name.starts_with("llm-chat/session-repository.sqlite-")
+            || file_name.starts_with("llm-chat/session-transfer/")
+        {
+            return Err("备份含运行中的会话数据库临时文件，请使用新版应用重新导出配置".into());
+        }
+        if file_name.eq_ignore_ascii_case("llm-chat/session-repository.sqlite") {
+            let operation_id = uuid::Uuid::new_v4().to_string();
+            let relative = format!("llm-chat/session-transfer/{operation_id}.sqlite");
+            let temporary = app_data_dir.join(&relative);
+            fs::create_dir_all(temporary.parent().ok_or("会话临时目录无效")?)
+                .map_err(|e| e.to_string())?;
+            fs::write(&temporary, &content).map_err(|e| e.to_string())?;
+            let result = background_runtime_call(
+                app.clone(),
+                app.state::<BackgroundJsRuntimeState>(),
+                "sessions.importRepository".into(),
+                serde_json::json!({"operationId":operation_id,"relative":relative,"merge":merge}),
+                Some(120_000),
+                Some(2),
+            )
+            .await;
+            let _ = fs::remove_file(&temporary);
+            result.map_err(|error| format!("恢复会话备份失败: {error:?}"))?;
+            imported_count += 1;
+            continue;
+        }
         // 根据 merge 参数决定是覆盖还是合并
         let should_write = if merge && target_path.exists() && file_name.ends_with(".json") {
             // 合并模式：对于 JSON 文件，尝试合并

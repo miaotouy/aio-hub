@@ -419,3 +419,112 @@ it("persists versioned Agent RPC writes and retries across a packaged Bun restar
     await fs.rm(temp, { recursive: true, force: true });
   }
 }, 20000);
+
+// Covers the actual bundled bun:sqlite path, durable receipts and a full tree
+// larger than the former 8 MiB IPC frame cap.
+it("keeps accepted session trees and receipts across a packaged Bun restart", async () => {
+  const { createSessionRepositoryClient } =
+    await import("../../../shared/runtime/sessions");
+  type Rpc = import("../../../shared/runtime/sessions").SessionRepositoryRpc;
+  const temp = await fs.mkdtemp(
+    path.join(os.tmpdir(), "aiohub-session-worker-")
+  );
+  const bundle = path.join(temp, "worker.cjs"),
+    data = path.join(temp, "data");
+  let running: Awaited<ReturnType<typeof worker>> | undefined;
+  try {
+    await promisify(execFile)(
+      "bun",
+      [
+        "build",
+        "src/background-runtime/worker.ts",
+        "--target=bun",
+        "--format=cjs",
+        "--minify",
+        "--outfile",
+        bundle,
+      ],
+      { cwd: root, windowsHide: true }
+    );
+    running = await worker(bundle, data);
+    const client = createSessionRepositoryClient({
+      call<M extends keyof Rpc>(method: M, payload: Rpc[M]["params"]) {
+        return running!.call<Rpc[M]["result"]>(method, payload);
+      },
+    });
+    const command = {
+      operationId: "large-session-worker",
+      expectedRevision: null,
+      session: {
+        id: "worker-session",
+        name: "Worker tree",
+        createdAt: "2026-11-07",
+        updatedAt: "2026-11-07",
+        messageCount: 0,
+        rootNodeId: "root",
+        activeLeafId: "root",
+        history: [],
+        historyIndex: -1,
+        nodes: {
+          root: {
+            id: "root",
+            parentId: null,
+            childrenIds: [],
+            role: "system" as const,
+            status: "complete" as const,
+            content: "字".repeat(3 * 1024 * 1024),
+          },
+        },
+      },
+    };
+    const receipt = await client.save(command);
+    const diagnostics = {
+      schemaVersion: 1 as const,
+      sessionId: command.session.id,
+      updatedAt: 1,
+      attempts: [],
+      _persistence: { revision: 1 },
+    };
+    await client.writeSnapshots(diagnostics);
+    expect((await client.list()).sessions).toEqual([
+      expect.objectContaining({
+        id: command.session.id,
+        repositoryRevision: receipt.revision,
+      }),
+    ]);
+    await running.stop();
+    running = await worker(bundle, data);
+    expect(await client.save(command)).toEqual(receipt);
+    expect(await client.readSnapshots(command.session.id)).toEqual(diagnostics);
+    expect(
+      (await client.get(command.session.id))?.detail.nodes.root.content
+    ).toBe(command.session.nodes.root.content);
+    await expect(
+      client.save({ ...command, operationId: "stale-create" })
+    ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
+    const removed = await client.delete({
+      id: command.session.id,
+      operationId: "delete-session",
+      expectedRevision: receipt.revision,
+    });
+    await running.stop();
+    running = await worker(bundle, data);
+    expect(await client.save(command)).toEqual(receipt);
+    expect(
+      await client.delete({
+        id: command.session.id,
+        operationId: "delete-session",
+        expectedRevision: receipt.revision,
+      })
+    ).toEqual(removed);
+    expect(await client.get(command.session.id)).toBeNull();
+    expect(await client.readSnapshots(command.session.id)).toBeNull();
+    await expect(
+      client.writeSnapshots({ ...diagnostics, _persistence: { revision: 2 } })
+    ).rejects.toMatchObject({ code: "SESSION_NOT_FOUND" });
+    expect((await client.list()).sessions).toEqual([]);
+  } finally {
+    await running?.stop();
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+}, 40000);

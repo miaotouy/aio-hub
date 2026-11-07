@@ -162,6 +162,10 @@ export class RequestSnapshotRepository {
       });
     });
   }
+  invalidateRestored(id: string) {
+    this.epochs.set(id, this.epoch(id) + 1);
+    this.deleted.delete(id);
+  }
   invalidateDeleted(id: string) {
     this.epochs.set(id, this.epoch(id) + 1);
     this.deleted.add(id);

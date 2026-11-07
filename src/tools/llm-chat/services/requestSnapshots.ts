@@ -1,9 +1,6 @@
+import { backendSessionsClient } from "@/services/backend-sessions-client";
 import { reactive, ref } from "vue";
-import { invoke } from "@/platform/native/core";
-import { join } from "@/platform/native/path";
-import { exists, readTextFile } from "@/platform/native/fs";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";
-import { getAppConfigDir } from "@/utils/appPath";
 import { createConfigManager } from "@/utils/configManager";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -46,9 +43,6 @@ export async function saveSnapshotSettings() {
     saveTextPreview: snapshotSettings.saveTextPreview,
   });
 }
-export async function snapshotDirectory() {
-  return join(await getAppConfigDir(), "llm-chat", "request-snapshots");
-}
 function safeId(id: string) {
   if (!id || id.length > 180 || id.includes("..") || /[\\/:]/.test(id))
     throw new Error("会话标识无效");
@@ -59,14 +53,11 @@ const memory = new Map<string, string>();
 export const requestSnapshots = new RequestSnapshotRepository({
   async read(id) {
     safeId(id);
-    const path = inNative()
-      ? await join(await snapshotDirectory(), `${id}.json`)
-      : id;
-    const content = inNative()
-      ? (await exists(path))
-        ? await readTextFile(path)
-        : null
-      : memory.get(id);
+    const native = inNative();
+    const loaded = native
+      ? await backendSessionsClient.readSnapshots(id)
+      : null;
+    const content = native ? loaded && JSON.stringify(loaded) : memory.get(id);
     if (!content) return null;
     const file = JSON.parse(content) as SessionRequestSnapshotFile;
     if (
@@ -81,20 +72,7 @@ export const requestSnapshots = new RequestSnapshotRepository({
   async write(file) {
     safeId(file.sessionId);
     if (inNative()) {
-      const result = await invoke<{ outcome: string }>(
-        "llm_chat_atomic_write",
-        {
-          request: {
-            kind: "requestSnapshots",
-            sessionId: file.sessionId,
-            content: JSON.stringify(file),
-            revision: file._persistence!.revision,
-            keepLastValidBackup: false,
-          },
-        }
-      );
-      if (result.outcome !== "committed")
-        throw new Error("请求记录写入冲突，请刷新后重试");
+      await backendSessionsClient.writeSnapshots(file);
     } else memory.set(file.sessionId, JSON.stringify(file));
     snapshotStorageError.value = "";
     snapshotRevision.value++;

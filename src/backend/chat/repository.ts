@@ -1,0 +1,1088 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import {
+  applicationPath,
+  writeAtomic,
+} from "../../background-runtime/host/application-files";
+import { openSessionDatabase, type SessionDatabase } from "./database";
+import {
+  fail,
+  fingerprint,
+  identity,
+  normalizeDocument,
+  sessionIndex,
+} from "./document";
+import type {
+  SessionCatalog,
+  SessionCommand,
+  SessionDocument,
+  SessionSnapshot,
+  SessionWriteCommand,
+  SessionWriteReceipt,
+  SessionRepositoryRpc,
+  SessionRepositoryIssue,
+} from "../../shared/runtime/sessions";
+import type { FavoriteFolder } from "../../tools/llm-chat/types/persistence";
+import { assertArguments } from "../tools/types";
+import { createModuleLogger } from "../logging";
+const DATABASE = "llm-chat/session-repository.sqlite";
+const logger = createModuleLogger("backend/chat-repository");
+interface FolderState {
+  revision: number;
+  folders: FavoriteFolder[];
+}
+interface RepositoryMetadata {
+  migrationComplete: boolean;
+  folders: FolderState;
+  legacySelection: string | null;
+}
+interface LegacyIndex {
+  sessions: Record<string, unknown>[];
+  currentSessionId?: unknown;
+  favoriteFolders?: unknown;
+  _persistence?: { revision?: unknown };
+}
+interface Source {
+  id: string;
+  relative: string;
+  raw: string;
+  document?: SessionDocument;
+  error?: string;
+}
+export class SessionRepository {
+  private db?: SessionDatabase;
+  private initialized?: Promise<void>;
+  private closing = false;
+  private stopped?: Promise<void>;
+  private readonly inFlight = new Set<Promise<unknown>>();
+  private get database(): SessionDatabase {
+    if (this.closing || !this.db)
+      fail("SESSION_REPOSITORY_STOPPED", "会话后台正在退出");
+    return this.db;
+  }
+  private track<T>(action: () => Promise<T>): Promise<T> {
+    if (this.closing) return Promise.reject(new Error("会话后台正在退出"));
+    const promise = action();
+    this.inFlight.add(promise);
+    void promise.finally(() => this.inFlight.delete(promise)).catch(() => {});
+    return promise;
+  }
+  constructor(private readonly root: string) {}
+  private safe(relative: string) {
+    return applicationPath(this.root, relative);
+  }
+  private async optional(relative: string): Promise<string | null> {
+    try {
+      return await fs.readFile(await this.safe(relative), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  private atomic<T>(action: () => T): T {
+    const db = this.database;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = action();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* Preserve the transaction's original failure. */
+      }
+      throw error;
+    }
+  }
+  private async ready() {
+    if (this.closing) fail("SESSION_REPOSITORY_STOPPED", "会话后台正在退出");
+    if (!this.initialized) this.initialized = this.initialize();
+    await this.initialized;
+    // Recheck link confinement for the database and its SQLite companion files.
+    await Promise.all(
+      [
+        DATABASE,
+        DATABASE + "-wal",
+        DATABASE + "-shm",
+        DATABASE + "-journal",
+      ].map((name) => this.safe(name))
+    );
+    void this.database;
+  }
+  private async initialize() {
+    const filename = await this.safe(DATABASE);
+    await fs.mkdir(path.dirname(filename), { recursive: true });
+    await fs.mkdir(await this.safe("llm-chat/sessions-corrupt"), {
+      recursive: true,
+    });
+    await Promise.all(
+      [DATABASE + "-wal", DATABASE + "-shm", DATABASE + "-journal"].map(
+        (name) => this.safe(name)
+      )
+    );
+    this.db = await openSessionDatabase(filename);
+    const version = Number(
+      this.database.prepare("PRAGMA user_version").get()?.user_version ?? 0
+    );
+    if (version > 1)
+      fail(
+        "UNSUPPORTED_SESSION_SCHEMA",
+        "会话数据来自较新版本，请更新应用后打开"
+      );
+    this.atomic(() =>
+      this.database.exec(`
+      CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, index_json TEXT NOT NULL, document_json TEXT, content_hash TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt_json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS metadata(id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS issues(source TEXT PRIMARY KEY, id TEXT NOT NULL, message TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS request_snapshots(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body_json TEXT);
+      CREATE TABLE IF NOT EXISTS exports(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, content_hash TEXT NOT NULL);
+      PRAGMA user_version=1;
+    `)
+    );
+    if (!this.meta("migrationComplete")) {
+      const legacy = await this.readLegacy();
+      const sources = await this.readSources();
+      const tombstones = await this.readLegacyTombstones();
+      for (const source of sources) await this.backup(source);
+      this.atomic(() => {
+        if (this.meta("migrationComplete")) return;
+        for (const id of tombstones)
+          this.database
+            .prepare(
+              "INSERT OR IGNORE INTO sessions(id,revision,index_json,document_json,content_hash) VALUES(?,1,?,NULL,'')"
+            )
+            .run(id, JSON.stringify({ id }));
+        const favorites = new Map(
+          (legacy?.sessions ?? []).map((item: Record<string, unknown>) => [
+            item.id,
+            item,
+          ])
+        );
+        for (const source of sources) {
+          if (source.document) {
+            const metadata = favorites.get(source.id) as
+              Record<string, unknown> | undefined;
+            if (metadata) {
+              if (typeof metadata.isFavorite === "boolean")
+                source.document.isFavorite = metadata.isFavorite;
+              if (
+                typeof metadata.favoriteFolderId === "string" ||
+                metadata.favoriteFolderId === null
+              )
+                source.document.favoriteFolderId = metadata.favoriteFolderId;
+            }
+          }
+          this.importSource(source);
+        }
+        for (const item of legacy?.sessions ?? [])
+          if (
+            typeof item.id === "string" &&
+            !tombstones.has(item.id) &&
+            !sources.some((source) => source.id === item.id)
+          )
+            this.issue({
+              id: item.id,
+              source: `llm-chat/sessions/${item.id}.json`,
+              message: "历史索引中的会话文件缺失，请从备份恢复",
+            });
+        let folders: FavoriteFolder[] = [];
+        try {
+          folders = this.validFolders(legacy?.favoriteFolders ?? []);
+        } catch {
+          this.issue({
+            id: "index",
+            source: "llm-chat/sessions-index.json:folders",
+            message: "历史收藏夹配置无效，原文已保留，请检查备份",
+          });
+        }
+        this.setMeta("folders", { revision: 0, folders });
+        this.setMeta(
+          "legacySelection",
+          typeof legacy?.currentSessionId === "string"
+            ? legacy.currentSessionId
+            : null
+        );
+        this.setMeta("migrationComplete", true);
+      });
+    }
+  }
+  private meta<K extends keyof RepositoryMetadata>(
+    id: K
+  ): RepositoryMetadata[K] | null {
+    const row = this.database
+      .prepare("SELECT value_json FROM metadata WHERE id=?")
+      .get(id);
+    return row
+      ? (JSON.parse(String(row.value_json)) as RepositoryMetadata[K])
+      : null;
+  }
+  private setMeta<K extends keyof RepositoryMetadata>(
+    id: K,
+    value: RepositoryMetadata[K]
+  ) {
+    this.database
+      .prepare(
+        "INSERT INTO metadata(id,value_json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json"
+      )
+      .run(id, JSON.stringify(value));
+  }
+  private validFolders(value: unknown): FavoriteFolder[] {
+    if (!Array.isArray(value))
+      fail("INVALID_FAVORITE_FOLDERS", "收藏夹配置需要列表");
+    const ids = new Set<string>();
+    for (const item of value) {
+      assertArguments(item);
+      identity(item.id);
+      if (
+        ids.has(item.id) ||
+        typeof item.name !== "string" ||
+        typeof item.createdAt !== "string" ||
+        typeof item.updatedAt !== "string"
+      )
+        fail("INVALID_FAVORITE_FOLDERS", "收藏夹配置无效");
+      ids.add(item.id);
+    }
+    return structuredClone(value) as FavoriteFolder[];
+  }
+  private async readLegacy(): Promise<LegacyIndex | null> {
+    const candidates = [
+      "llm-chat/sessions-index.json",
+      "llm-chat/sessions-index.json.bak",
+    ];
+    // Previous atomic writers can leave a newer valid temporary index after a crash.
+    const entries = await fs.readdir(await this.safe("llm-chat"));
+    candidates.push(
+      ...entries
+        .filter((name) => /^\.sessions-index\.json\.[^.]+\.tmp$/.test(name))
+        .map((name) => "llm-chat/" + name)
+    );
+    const valid: { source: string; value: LegacyIndex; revision: number }[] =
+      [];
+    for (const relative of candidates) {
+      const raw = await this.optional(relative);
+      if (raw === null) continue;
+      await this.backup({ id: "index", relative, raw });
+      try {
+        const value = JSON.parse(raw);
+        if (
+          !value ||
+          !Array.isArray(value.sessions) ||
+          value.sessions.some(
+            (item: unknown) =>
+              !item || typeof item !== "object" || Array.isArray(item)
+          )
+        )
+          throw new Error("invalid index");
+        valid.push({
+          source: relative,
+          value,
+          revision: Number(value._persistence?.revision ?? 0),
+        });
+      } catch {
+        this.issue({
+          id: "index",
+          source: relative,
+          message: "历史会话索引无法读取，已保留原文并按会话文件恢复",
+        });
+      }
+    }
+    const primary = valid.find((item) => item.source === candidates[0]);
+    return (
+      primary?.value ??
+      valid.sort((a, b) => b.revision - a.revision)[0]?.value ??
+      null
+    );
+  }
+  private async readLegacyTombstones(): Promise<Set<string>> {
+    const dir = await this.safe("llm-chat/sessions-tombstones");
+    const entries = await fs
+      .readdir(dir, { withFileTypes: true })
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return [];
+        throw error;
+      });
+    const ids = new Set<string>();
+    for (const entry of entries) {
+      if (!entry.name.endsWith(".json")) continue;
+      const id = entry.name.slice(0, -5);
+      try {
+        identity(id);
+      } catch {
+        continue;
+      }
+      ids.add(id); // An unreadable deletion marker still blocks automatic revival.
+      const relative = "llm-chat/sessions-tombstones/" + entry.name;
+      try {
+        if (!entry.isFile() || entry.isSymbolicLink())
+          throw new Error("redirected deletion marker");
+        const raw = await this.optional(relative);
+        if (raw !== null) await this.backup({ id, relative, raw });
+        const value = JSON.parse(raw ?? "null");
+        if (
+          value?.sessionId !== id ||
+          value?._persistence?.revision !== Number.MAX_SAFE_INTEGER
+        )
+          throw new Error("invalid deletion marker");
+      } catch {
+        this.issue({
+          id,
+          source: relative,
+          message:
+            "历史删除标记无法读取，已保留删除状态；恢复内容请显式导入备份",
+        });
+      }
+    }
+    return ids;
+  }
+  private async readSources(): Promise<Source[]> {
+    const dir = await this.safe("llm-chat/sessions");
+    const entries = await fs
+      .readdir(dir, { withFileTypes: true })
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return [];
+        throw error;
+      });
+    const sources: Source[] = [];
+    for (const entry of entries) {
+      if (!entry.name.endsWith(".json")) continue;
+      const id = entry.name.slice(0, -5),
+        relative = "llm-chat/sessions/" + entry.name;
+      try {
+        identity(id);
+        if (!entry.isFile() || entry.isSymbolicLink())
+          throw new Error("redirected source");
+        const raw = (await this.optional(relative))!;
+        const source: Source = { id, relative, raw };
+        try {
+          const value = JSON.parse(raw);
+          if (value.id !== id) throw new Error("identity mismatch");
+          source.document = normalizeDocument(value, true);
+        } catch {
+          source.error = "历史会话内容或消息树无效，原文已保留";
+        }
+        sources.push(source);
+      } catch {
+        this.issue({
+          id,
+          source: relative,
+          message: "历史会话路径无法安全读取，请检查文件",
+        });
+      }
+    }
+    return sources;
+  }
+  private async backup(source: Source) {
+    const hash = createHash("sha256").update(source.raw).digest("hex");
+    const relative = `llm-chat/session-backups/${hash}.json`;
+    if ((await this.optional(relative)) === null)
+      await writeAtomic(await this.safe(relative), source.raw);
+    if (source.error) {
+      const quarantine = `llm-chat/sessions-corrupt/${source.id}.${hash}.json`;
+      if ((await this.optional(quarantine)) === null)
+        await writeAtomic(await this.safe(quarantine), source.raw);
+    }
+  }
+  private issue(issue: SessionRepositoryIssue) {
+    this.database
+      .prepare(
+        "INSERT INTO issues(source,id,message) VALUES(?,?,?) ON CONFLICT(source) DO UPDATE SET id=excluded.id,message=excluded.message"
+      )
+      .run(issue.source, issue.id, issue.message);
+  }
+  private importSource(source: Source) {
+    if (this.row(source.id)) return; // Includes tombstones.
+    if (!source.document) {
+      this.issue({
+        id: source.id,
+        source: source.relative,
+        message: source.error!,
+      });
+      return;
+    }
+    this.put(source.document, 1);
+    this.database
+      .prepare("DELETE FROM issues WHERE source=?")
+      .run(source.relative);
+  }
+  private row(id: string) {
+    return this.database.prepare("SELECT * FROM sessions WHERE id=?").get(id);
+  }
+  private put(
+    document: SessionDocument,
+    revision: number
+  ): SessionWriteReceipt {
+    const hash = fingerprint(document),
+      index = sessionIndex(document, revision);
+    this.database
+      .prepare(
+        "INSERT INTO sessions(id,revision,index_json,document_json,content_hash) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,index_json=excluded.index_json,document_json=excluded.document_json,content_hash=excluded.content_hash"
+      )
+      .run(
+        document.id,
+        revision,
+        JSON.stringify(index),
+        JSON.stringify(document),
+        hash
+      );
+    return { id: document.id, revision, deleted: false, contentHash: hash };
+  }
+  private accepted<T>(
+    command: { operationId: string },
+    kind: string,
+    action: () => T
+  ): T {
+    if (
+      typeof command.operationId !== "string" ||
+      !command.operationId ||
+      command.operationId.length > 128
+    )
+      fail("INVALID_SESSION_COMMAND", "会话操作标识无效");
+    const hash = fingerprint({ kind, command });
+    return this.atomic(() => {
+      const previous = this.database
+        .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
+        .get(command.operationId);
+      if (previous) {
+        if (previous.fingerprint !== hash)
+          fail("SESSION_OPERATION_CONFLICT", "同一操作标识已用于其他会话操作");
+        return JSON.parse(String(previous.receipt_json)) as T;
+      }
+      const receipt = action();
+      this.database
+        .prepare(
+          "INSERT INTO operations(id,fingerprint,receipt_json) VALUES(?,?,?)"
+        )
+        .run(command.operationId, hash, JSON.stringify(receipt));
+      return receipt;
+    });
+  }
+  private expected(
+    id: string,
+    revision: number | null,
+    create = false,
+    restoreDeleted = false
+  ) {
+    identity(id);
+    if (revision !== null && (!Number.isSafeInteger(revision) || revision < 1))
+      fail("INVALID_SESSION_REVISION", "会话保存版本无效");
+    const row = this.row(id);
+    if (create && revision === null && !row) return null;
+    if (restoreDeleted && revision === null && row?.document_json === null)
+      return row;
+    if (!row || row.document_json === null)
+      fail("SESSION_NOT_FOUND", "会话已删除或尚未保存，请重新加载");
+    if (row.revision !== revision)
+      fail(
+        "SESSION_REVISION_CONFLICT",
+        "会话已被其他窗口更新，请保留当前内容并重新加载"
+      );
+    return row;
+  }
+  async list(): Promise<SessionCatalog> {
+    await this.ready();
+    return this.atomic(() => {
+      const folders = this.meta("folders")!;
+      return {
+        sessions: this.database
+          .prepare(
+            "SELECT index_json FROM sessions WHERE document_json IS NOT NULL ORDER BY json_extract(index_json,'$.updatedAt') DESC"
+          )
+          .all()
+          .map((row) => JSON.parse(String(row.index_json))),
+        favoriteFolders: folders.folders,
+        folderRevision: folders.revision,
+        legacySelection: this.meta("legacySelection"),
+        issues: this.diagnosticsNow(),
+      };
+    });
+  }
+  async get(id: string): Promise<SessionSnapshot | null> {
+    identity(id);
+    await this.ready();
+    const row = this.row(id);
+    if (!row || row.document_json === null) return null;
+    const value = JSON.parse(String(row.document_json)) as SessionDocument;
+    const {
+      name: _name,
+      isFavorite: _favorite,
+      favoriteFolderId: _folder,
+      displayAgentId: _display,
+      createdAt: _created,
+      messageCount: _count,
+      ...detail
+    } = value;
+    const leaves = Object.values(detail.nodes)
+      .filter((node) => !node.childrenIds.length)
+      .sort(
+        (a, b) =>
+          (b.updatedAt ?? b.timestamp ?? "").localeCompare(
+            a.updatedAt ?? a.timestamp ?? ""
+          ) || b.id.localeCompare(a.id)
+      );
+    detail.activeLeafId = leaves[0]?.id ?? detail.rootNodeId;
+    return {
+      index: JSON.parse(String(row.index_json)),
+      detail: { ...detail, repositoryRevision: Number(row.revision) },
+      contentHash: String(row.content_hash),
+    };
+  }
+  importSession(command: SessionWriteCommand) {
+    return this.saveDocument(command, true);
+  }
+  save(command: SessionWriteCommand) {
+    return this.saveDocument(command, false);
+  }
+  private async saveDocument(command: SessionWriteCommand, importing: boolean) {
+    assertArguments(command);
+    assertArguments(command.session);
+    const input = structuredClone(command);
+    const document = normalizeDocument(input.session);
+    await this.ready();
+    return this.accepted(input, importing ? "importSession" : "save", () => {
+      const previous = this.expected(
+        document.id,
+        input.expectedRevision,
+        true,
+        importing
+      );
+      if (
+        previous?.document_json !== null &&
+        previous?.content_hash === fingerprint(document)
+      )
+        return {
+          id: document.id,
+          revision: Number(previous.revision),
+          deleted: false,
+          contentHash: String(previous.content_hash),
+        };
+      if (previous?.document_json === null)
+        this.database
+          .prepare(
+            "UPDATE request_snapshots SET revision=0,body_json=NULL WHERE id=?"
+          )
+          .run(document.id);
+      return this.put(document, Number(previous?.revision ?? 0) + 1);
+    });
+  }
+  async updateIndex(
+    command: SessionRepositoryRpc["sessions.updateIndex"]["params"]
+  ) {
+    assertArguments(command);
+    assertArguments(command.index);
+    const input = structuredClone(command);
+    await this.ready();
+    return this.accepted(input, "index", () => {
+      const previous = this.expected(input.id, input.expectedRevision)!;
+      if (input.index.id !== input.id)
+        fail("INVALID_SESSION_ID", "会话标识不一致");
+      const document = JSON.parse(String(previous.document_json));
+      for (const key of [
+        "name",
+        "displayAgentId",
+        "isFavorite",
+        "favoriteFolderId",
+      ] as const) {
+        if (input.index[key] === undefined) delete document[key];
+        else document[key] = input.index[key];
+      }
+      document.updatedAt = input.index.updatedAt;
+      const normalized = normalizeDocument(document);
+      if (fingerprint(normalized) === previous.content_hash)
+        return {
+          id: input.id,
+          revision: Number(previous.revision),
+          deleted: false,
+          contentHash: String(previous.content_hash),
+        };
+      return this.put(normalized, Number(previous.revision) + 1);
+    });
+  }
+  async delete(command: SessionCommand) {
+    assertArguments(command);
+    const input = structuredClone(command);
+    await this.ready();
+    return this.accepted(input, "delete", () => {
+      const previous = this.expected(input.id, input.expectedRevision)!;
+      const revision = Number(previous.revision) + 1;
+      this.database
+        .prepare(
+          "UPDATE sessions SET revision=?, document_json=NULL WHERE id=?"
+        )
+        .run(revision, input.id);
+      this.database
+        .prepare(
+          "INSERT INTO request_snapshots(id,revision,body_json) VALUES(?,0,NULL) ON CONFLICT(id) DO UPDATE SET body_json=NULL"
+        )
+        .run(input.id);
+      return {
+        id: input.id,
+        revision,
+        deleted: true,
+        contentHash: String(previous.content_hash),
+      };
+    });
+  }
+  async saveFolders(
+    command: SessionRepositoryRpc["sessions.saveFolders"]["params"]
+  ) {
+    assertArguments(command);
+    const input = structuredClone(command);
+    const folders = this.validFolders(input.folders);
+    await this.ready();
+    return this.accepted(input, "folders", () => {
+      const current = this.meta("folders")!;
+      if (
+        !Number.isSafeInteger(input.expectedRevision) ||
+        input.expectedRevision !== current.revision
+      )
+        fail("SESSION_REVISION_CONFLICT", "收藏夹已更新，请重新加载后重试");
+      const revision =
+        fingerprint(folders) === fingerprint(current.folders)
+          ? current.revision
+          : current.revision + 1;
+      this.setMeta("folders", { folders, revision });
+      return { revision };
+    });
+  }
+  materialize(id: string): Promise<string> {
+    return this.track(() => this.materializeFile(id));
+  }
+  private async materializeFile(id: string): Promise<string> {
+    const snapshot = await this.get(id);
+    if (!snapshot) fail("SESSION_NOT_FOUND", "会话已删除或尚未保存");
+    const filename = await this.safe(`llm-chat/session-exports/${id}.json`);
+    const raw = await this.optional(`llm-chat/session-exports/${id}.json`);
+    const previous = this.database
+      .prepare("SELECT * FROM exports WHERE id=?")
+      .get(id);
+    // Keep unimported external edits intact when the user opens the file again.
+    if (
+      raw !== null &&
+      (!previous || fingerprint(raw) !== previous.content_hash)
+    )
+      return filename;
+    const body = JSON.stringify(
+      {
+        ...snapshot.index,
+        ...snapshot.detail,
+        _repositoryRevision: snapshot.index.repositoryRevision,
+      },
+      null,
+      2
+    );
+    await writeAtomic(filename, body);
+    this.database
+      .prepare(
+        "INSERT INTO exports(id,revision,content_hash) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,content_hash=excluded.content_hash"
+      )
+      .run(id, snapshot.index.repositoryRevision!, fingerprint(body));
+    return filename;
+  }
+  refreshFile(command: SessionCommand) {
+    return this.track(() => this.refreshFileNow(command));
+  }
+  private async refreshFileNow(command: SessionCommand) {
+    assertArguments(command);
+    const input = structuredClone(command);
+    identity(input.id);
+    await this.ready();
+    // Read accepted receipt first: deleted/edited entities do not change a retry.
+    const prior = this.database
+      .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
+      .get(input.operationId);
+    const key = fingerprint({ kind: "refresh", command: input });
+    if (prior) {
+      if (prior.fingerprint !== key)
+        fail("SESSION_OPERATION_CONFLICT", "同一操作标识已用于其他会话操作");
+      return JSON.parse(String(prior.receipt_json)) as SessionWriteReceipt;
+    }
+    const exported = await this.optional(
+      `llm-chat/session-exports/${input.id}.json`
+    );
+    const raw =
+      exported ?? (await this.optional(`llm-chat/sessions/${input.id}.json`));
+    if (raw === null)
+      fail("SESSION_FILE_MISSING", "会话编辑文件不存在，请先打开会话文件");
+    let value: SessionDocument;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      fail("INVALID_SESSION_FILE", "会话文件无法解析，请修正 JSON 后重试");
+    }
+    if (
+      exported !== null &&
+      (value as unknown as { _repositoryRevision?: unknown })
+        ._repositoryRevision !== input.expectedRevision
+    )
+      fail("SESSION_REVISION_CONFLICT", "会话编辑文件来自旧版本，请先合并修改");
+    const document = normalizeDocument(value!);
+    if (document.id !== input.id)
+      fail("INVALID_SESSION_ID", "会话文件标识不一致");
+    await this.backup({ id: input.id, relative: "refresh", raw });
+    return this.accepted(input, "refresh", () => {
+      const previous = this.expected(input.id, input.expectedRevision)!;
+      const receipt = this.put(document, Number(previous.revision) + 1);
+      if (exported !== null)
+        this.database
+          .prepare("UPDATE exports SET content_hash=? WHERE id=?")
+          .run(fingerprint(raw), input.id);
+      return receipt;
+    });
+  }
+  private snapshotFile(value: unknown, id: string): SessionRequestSnapshotFile {
+    assertArguments(value);
+    if (
+      value.schemaVersion !== 1 ||
+      value.sessionId !== id ||
+      !Array.isArray(value.attempts) ||
+      Buffer.byteLength(JSON.stringify(value), "utf8") > 4 * 1024 * 1024
+    )
+      fail(
+        "INVALID_REQUEST_SNAPSHOTS",
+        "请求记录损坏或过大，请清空当前会话记录"
+      );
+    return structuredClone(value) as unknown as SessionRequestSnapshotFile;
+  }
+  readSnapshots(id: string): Promise<SessionRequestSnapshotFile | null> {
+    identity(id);
+    return this.track(async () => {
+      await this.ready();
+      if (!this.row(id)?.document_json) return null;
+      let row = this.database
+        .prepare("SELECT revision,body_json FROM request_snapshots WHERE id=?")
+        .get(id);
+      if (!row) {
+        const raw = await this.optional(
+          `llm-chat/request-snapshots/${id}.json`
+        );
+        if (raw === null || !this.row(id)?.document_json) return null;
+        const file = this.snapshotFile(JSON.parse(raw), id);
+        const revision = file._persistence?.revision ?? 0;
+        if (!Number.isSafeInteger(revision) || revision < 0)
+          fail("INVALID_REQUEST_SNAPSHOTS", "请求记录版本无效");
+        this.database
+          .prepare(
+            "INSERT OR IGNORE INTO request_snapshots(id,revision,body_json) VALUES(?,?,?)"
+          )
+          .run(id, revision, JSON.stringify(file));
+        row = this.database
+          .prepare(
+            "SELECT revision,body_json FROM request_snapshots WHERE id=?"
+          )
+          .get(id);
+      }
+      if (row?.body_json) return JSON.parse(String(row.body_json));
+      return row
+        ? {
+            schemaVersion: 1,
+            sessionId: id,
+            updatedAt: 0,
+            attempts: [],
+            _persistence: { revision: Number(row.revision) },
+          }
+        : null;
+    });
+  }
+  async writeSnapshots(value: SessionRequestSnapshotFile): Promise<null> {
+    const file = this.snapshotFile(value, value?.sessionId);
+    identity(file.sessionId);
+    const revision = file._persistence?.revision;
+    if (!Number.isSafeInteger(revision) || revision! < 1)
+      fail("INVALID_REQUEST_SNAPSHOTS", "请求记录版本无效");
+    await this.ready();
+    return this.atomic(() => {
+      const session = this.row(file.sessionId);
+      if (!session?.document_json)
+        fail("SESSION_NOT_FOUND", "会话已删除或尚未保存");
+      const previous = this.database
+        .prepare("SELECT revision,body_json FROM request_snapshots WHERE id=?")
+        .get(file.sessionId);
+      const raw = JSON.stringify(file);
+      if (previous && Number(previous.revision) >= revision!) {
+        if (previous.revision === revision && previous.body_json === raw)
+          return null;
+        fail("SESSION_REVISION_CONFLICT", "请求记录已更新，请刷新分析器后重试");
+      }
+      this.database
+        .prepare(
+          "INSERT INTO request_snapshots(id,revision,body_json) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body_json=excluded.body_json"
+        )
+        .run(file.sessionId, revision!, raw);
+      return null;
+    });
+  }
+  exportRepository(): Promise<string> {
+    return this.track(async () => {
+      await this.ready();
+      const filename = await this.safe(
+        `llm-chat/session-transfer/${crypto.randomUUID()}.sqlite`
+      );
+      await fs.mkdir(path.dirname(filename), { recursive: true });
+      this.database.prepare("VACUUM INTO ?").run(filename);
+      return filename;
+    });
+  }
+  importRepository(
+    command: SessionRepositoryRpc["sessions.importRepository"]["params"]
+  ): Promise<{ sessionCount: number }> {
+    assertArguments(command);
+    const input = structuredClone(command);
+    return this.track(async () => {
+      await this.ready();
+      const prior = this.database
+        .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
+        .get(input.operationId);
+      if (prior) {
+        if (
+          prior.fingerprint !== fingerprint({ kind: "import", command: input })
+        )
+          fail("SESSION_OPERATION_CONFLICT", "同一操作标识已用于其他会话操作");
+        return JSON.parse(String(prior.receipt_json));
+      }
+      if (
+        typeof input.merge !== "boolean" ||
+        typeof input.relative !== "string" ||
+        !/^llm-chat\/session-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
+          input.relative
+        )
+      )
+        fail("INVALID_SESSION_ARCHIVE", "会话备份路径无效");
+      const filename = await this.safe(input.relative);
+      // Native archive extraction writes an ordinary file in the confined staging
+      // directory. SQLite attaches it only for reading the validated snapshot.
+      const db = this.database;
+      db.prepare("ATTACH DATABASE ? AS restored").run(filename);
+      try {
+        if (
+          Number(
+            db.prepare("PRAGMA restored.user_version").get()?.user_version
+          ) !== 1 ||
+          db
+            .prepare(
+              "SELECT value_json FROM restored.metadata WHERE id='migrationComplete'"
+            )
+            .get()?.value_json !== "true"
+        )
+          fail("INVALID_SESSION_ARCHIVE", "会话备份格式无效或版本过新");
+        const rows = db
+          .prepare(
+            "SELECT id,revision,index_json,document_json,content_hash FROM restored.sessions"
+          )
+          .all();
+        const sessions = rows.map((row) => {
+          identity(row.id);
+          if (!Number.isSafeInteger(row.revision) || Number(row.revision) < 1)
+            fail("INVALID_SESSION_ARCHIVE", "会话备份版本无效");
+          if (row.document_json === null)
+            return {
+              id: row.id,
+              revision: Number(row.revision),
+              document: null,
+            };
+          const document = normalizeDocument(
+            JSON.parse(String(row.document_json))
+          );
+          if (document.id !== row.id)
+            fail("INVALID_SESSION_ARCHIVE", "会话备份标识不一致");
+          return { id: row.id, revision: Number(row.revision), document };
+        });
+        const folders = this.validFolders(
+          JSON.parse(
+            String(
+              db
+                .prepare(
+                  "SELECT value_json FROM restored.metadata WHERE id='folders'"
+                )
+                .get()?.value_json
+            )
+          ).folders
+        );
+        const snapshotRows = db
+          .prepare(
+            "SELECT name FROM restored.sqlite_master WHERE type='table' AND name='request_snapshots'"
+          )
+          .get()
+          ? db
+              .prepare(
+                "SELECT id,revision,body_json FROM restored.request_snapshots"
+              )
+              .all()
+          : [];
+        for (const row of snapshotRows) {
+          identity(row.id);
+          if (!Number.isSafeInteger(row.revision) || Number(row.revision) < 0)
+            fail("INVALID_SESSION_ARCHIVE", "请求记录备份版本无效");
+          if (row.body_json)
+            this.snapshotFile(JSON.parse(String(row.body_json)), row.id);
+        }
+        const operations = db
+          .prepare(
+            "SELECT id,fingerprint,receipt_json FROM restored.operations"
+          )
+          .all();
+        for (const operation of operations) {
+          const receipt = JSON.parse(String(operation.receipt_json));
+          if (
+            typeof operation.id !== "string" ||
+            !operation.id ||
+            typeof operation.fingerprint !== "string" ||
+            !/^[a-f0-9]{64}$/.test(operation.fingerprint) ||
+            !receipt ||
+            typeof receipt !== "object"
+          )
+            fail("INVALID_SESSION_ARCHIVE", "会话备份回执无效");
+        }
+        return this.accepted(input, "import", () => {
+          if (!input.merge) {
+            // Retain tombstones and receipts; restore advances each local entity
+            // so an editor opened before restoration cannot overwrite it.
+            db.exec(
+              "UPDATE sessions SET revision=revision+1,document_json=NULL; UPDATE request_snapshots SET revision=revision+1,body_json=NULL;"
+            );
+          }
+          const importedIds = new Set<string>();
+          for (const value of sessions) {
+            const current = this.row(value.id);
+            if (input.merge && current) continue;
+            importedIds.add(value.id);
+            const revision =
+              Math.max(Number(current?.revision ?? 0), value.revision) + 1;
+            if (value.document) this.put(value.document, revision);
+            else
+              db.prepare(
+                "INSERT INTO sessions(id,revision,index_json,document_json,content_hash) VALUES(?,?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,document_json=NULL"
+              ).run(value.id, revision, JSON.stringify({ id: value.id }), "");
+          }
+          for (const row of snapshotRows) {
+            if (!importedIds.has(String(row.id))) continue;
+            if (
+              input.merge &&
+              this.database
+                .prepare("SELECT id FROM request_snapshots WHERE id=?")
+                .get(row.id)
+            )
+              continue;
+            const current = db
+              .prepare("SELECT revision FROM request_snapshots WHERE id=?")
+              .get(row.id);
+            const revision =
+              Math.max(Number(current?.revision ?? 0), Number(row.revision)) +
+              1;
+            let body: string | null = null;
+            if (row.body_json && this.row(String(row.id))?.document_json) {
+              const file = this.snapshotFile(
+                JSON.parse(String(row.body_json)),
+                String(row.id)
+              );
+              file._persistence = { revision };
+              body = JSON.stringify(file);
+            }
+            db.prepare(
+              "INSERT INTO request_snapshots(id,revision,body_json) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body_json=excluded.body_json"
+            ).run(row.id, revision, body);
+          }
+          const currentFolders = this.meta("folders")!;
+          const merged = input.merge
+            ? [
+                ...currentFolders.folders,
+                ...folders.filter(
+                  (folder) =>
+                    !currentFolders.folders.some(
+                      (current) => current.id === folder.id
+                    )
+                ),
+              ]
+            : folders;
+          this.setMeta("folders", {
+            revision: currentFolders.revision + 1,
+            folders: merged,
+          });
+          for (const operation of operations) {
+            const current = db
+              .prepare("SELECT fingerprint FROM operations WHERE id=?")
+              .get(operation.id);
+            if (current && current.fingerprint !== operation.fingerprint)
+              fail(
+                "SESSION_OPERATION_CONFLICT",
+                "备份回执与当前保存记录冲突，请使用会话导入入口处理内容"
+              );
+            db.prepare(
+              "INSERT OR IGNORE INTO operations(id,fingerprint,receipt_json) VALUES(?,?,?)"
+            ).run(operation.id, operation.fingerprint, operation.receipt_json);
+          }
+          return {
+            sessionCount: sessions.filter((value) => value.document).length,
+          };
+        });
+      } finally {
+        db.exec("DETACH DATABASE restored");
+      }
+    });
+  }
+  private diagnosticsNow(): SessionRepositoryIssue[] {
+    return this.database
+      .prepare("SELECT id,source,message FROM issues ORDER BY source")
+      .all() as unknown as SessionRepositoryIssue[];
+  }
+  async diagnostics() {
+    await this.ready();
+    return this.diagnosticsNow();
+  }
+  reconcile(): Promise<SessionCatalog> {
+    return this.track(() => this.reconcileNow());
+  }
+  private async reconcileNow() {
+    await this.ready();
+    const sources = await this.readSources();
+    for (const source of sources)
+      if (!this.row(source.id)) await this.backup(source);
+    this.atomic(() => {
+      for (const source of sources) this.importSource(source);
+    });
+    return this.list();
+  }
+  clearQuarantine() {
+    return this.track(() => this.clearQuarantineNow());
+  }
+  private async clearQuarantineNow() {
+    await this.ready();
+    const dir = await this.safe("llm-chat/sessions-corrupt");
+    const entries = await fs
+      .readdir(dir, { withFileTypes: true })
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return [];
+        throw error;
+      });
+    let count = 0;
+    for (const entry of entries)
+      if (
+        entry.isFile() &&
+        !entry.isSymbolicLink() &&
+        entry.name !== "corruption-manifest.json"
+      ) {
+        await fs.unlink(
+          await this.safe("llm-chat/sessions-corrupt/" + entry.name)
+        );
+        count++;
+      }
+    return count;
+  }
+  close(): Promise<void> {
+    if (this.stopped) return this.stopped;
+    this.closing = true;
+    return (this.stopped = (async () => {
+      await Promise.allSettled([...this.inFlight]);
+      await this.initialized?.catch((error) =>
+        logger.warn("会话仓储初始化未完成", error)
+      );
+      this.db?.close();
+      this.db = undefined;
+    })());
+  }
+}

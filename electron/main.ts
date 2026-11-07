@@ -247,7 +247,8 @@ const assetManager = new AssetManager({
 const recallBackup = new RecallBackup(recall, assetManager, app.getVersion(), (event, payload) => publish(event, payload));
 const configArchive = new ConfigArchive(
   app.getPath("userData"),
-  app.getVersion()
+  app.getVersion(), {},
+  { call: (method, payload) => backgroundRuntime.call(0, method, payload) as never }
 );
 const agentAssets = new AgentAssets({
   root: app.getPath("userData"),

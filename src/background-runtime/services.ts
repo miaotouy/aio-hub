@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { SessionRepositoryError } from "../backend/chat/document";
 import { AgentRepositoryError } from "../backend/agents/repository";
 import { BackendServices } from "../backend/services";
 import { ToolRuntimeError } from "../backend/tools/types";
@@ -119,7 +120,8 @@ export class BackgroundRuntimeServices {
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (request.method.startsWith("tools.") ||
-        request.method.startsWith("agents."))
+        request.method.startsWith("agents.") ||
+        request.method.startsWith("sessions."))
     ) {
       if (!this.backend)
         return this.failure(
@@ -138,7 +140,8 @@ export class BackgroundRuntimeServices {
         return this.failure(
           request,
           error instanceof ToolRuntimeError ||
-            error instanceof AgentRepositoryError
+            error instanceof AgentRepositoryError ||
+            error instanceof SessionRepositoryError
             ? error.code
             : "TOOL_SERVICE_FAILED",
           error instanceof Error ? error.message : "后台工具服务执行失败"

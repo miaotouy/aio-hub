@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { portableSessionPart } from "@/shared/chat/content";
 
 import { normalizeVirtualAttachments } from "../utils/virtualAttachments";
 import { restoreVcpToolRoles } from "../utils/vcpMessageRole";
@@ -173,8 +174,8 @@ export function exportSessionAsBackupJson(
     exportedAt: new Date().toISOString(),
     ...(options.exportedBy ? { exportedBy: options.exportedBy } : {}),
     session: {
-      index: { ...session.index },
-      detail: { ...session.detail },
+      index: portableSessionPart(session.index),
+      detail: portableSessionPart(session.detail),
     },
   };
   return JSON.stringify(backup, null, 2);
@@ -217,8 +218,8 @@ function parseSingleSessionJson(text: string): ParsedSessionImport {
 function toStoredSession(session: ExportableChatSession) {
   const { history, historyIndex, ...detailToSave } = session.detail;
   return {
-    ...session.index,
-    ...detailToSave,
+    ...portableSessionPart(session.index),
+    ...portableSessionPart(detailToSave),
   };
 }
 
@@ -232,7 +233,7 @@ export async function exportSessionsAsZip(
     version: "1.0.0",
     exportedAt: new Date().toISOString(),
     sessions: sessions.map((session) => ({
-      ...session.index,
+      ...portableSessionPart(session.index),
       messageCount: getEffectiveMessageCount(
         session.detail.nodes,
         session.detail.rootNodeId

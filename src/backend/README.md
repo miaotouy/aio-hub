@@ -23,7 +23,7 @@
 
 即时计算声明 `kind: "query"`；其余调用提交持久任务。查询与任务共享同一服务实例。页面断开只结束观察，取消通过显式命令提交。
 
-`tools.submitAgent` 在接受前检查绑定、方法开放和协议参数，并捕获全局设置与 Agent 预设。当前策略来自调用方配置快照，Agent 权威仓储继续迁移。方法预算在审批等待时暂停，停用、取消和退出仍会结束租约。
+`tools.submitAgent` 在接受前检查绑定、方法开放和协议参数，并捕获全局设置与 Agent 预设。调用方提交已保存 Agent 的身份引用，后台读取权威配置并冻结本次权限、预设和知识库范围。方法预算在审批等待时暂停，停用、取消和退出仍会结束租约。
 
 需审批的操作通过 `context.requestApproval(prompt, context.signal)` 等待后台结算。`tools.listApprovals` 返回待处理任务，`tools.resolveApproval` 按任务与审批标识处理。决策先落盘，再恢复调用；重启后待审批失效。方法可设置 `timeoutMs: null`，由领域执行器控制实际运行时限，同时保持取消和服务资源租约。
 
@@ -32,6 +32,15 @@
 注册先登记定义，运行时加载持久配置后再按依赖启动；后续动态工厂遵循相同可用策略。`getExtraPromptContext()` 也使用统一租约，扩展退出后再释放资源。
 
 新服务在后台定义和装配，界面贡献位于 `src/tools/{toolId}/{toolId}.presentation.ts`，展示注册表位于 `src/presentation/tools.ts`。已有原生能力经宿主端口接入，业务数据和任务终态由后台提交。
+
+## 会话与 Agent 仓储
+
+- `chat/repository.ts`：Bun 内置 SQLite 持有会话内容、索引、收藏夹、诊断快照、删除标记和操作回执。内容、索引和回执同事务接受，删除同时清除可读的请求诊断；迟到写入按删除状态拒绝。
+- `chat/document.ts` / `shared/chat/content.ts`：完整消息树校验、历史数据修复、阅读状态分离和稳定命令指纹。
+- `agents/repository.ts`：Agent 配置、版本化命令、迁移及持久回执；工具准入直接读取权威 Agent。
+- `shared/runtime/sessions.ts` / `shared/runtime/agents.ts`：两种桌面宿主共用的命令及投影契约。完整会话 RPC 单帧限额为 128 MiB，宿主提前校验。
+
+客户端保存自己的阅读分支和编辑版本；仓储的更高版本读取不会替旧编辑稿推进版本。全配置归档经后台一致快照导出及事务导入，SQLite 日志文件保持由数据库管理。
 
 ## 验证
 

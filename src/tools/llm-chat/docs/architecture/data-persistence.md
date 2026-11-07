@@ -1,59 +1,41 @@
 # 数据持久化 (Data Persistence)
 
-为了性能和数据安全，会话与智能体都采用**分离式存储策略**，将索引和数据文件分开存储。会话由 LLM Chat 持有，保存在 `{appConfigDir}/llm-chat/`；智能体由 Agent Manager 持有，保存在 `{appConfigDir}/agent-manager/`。
+会话与智能体的权威内容由共享 Bun 后台持有，桌面宿主提供 IPC 和原生能力。前端按需读取轻量索引与完整实体，并各自保存编辑草稿和阅读状态。
 
-## 1. 会话存储 ([`useChatStorageSeparated`](../../composables/storage/useChatStorageSeparated.ts))
+## 1. 会话仓储 ([`SessionRepository`](../../../../backend/chat/repository.ts))
 
-- **索引文件**: `llm-chat/sessions-index.json`，存储 `currentSessionId`、收藏夹与会话元信息列表（`ChatSessionIndex[]`）。索引额外维护 `sessions-index.json.bak`，保存最近一次有效主索引。
-- **会话文件**: 每个会话的完整数据存储为 `llm-chat/sessions/{sessionId}.json`（直接以 `sessionId` 作为文件名，无 `session-` 前缀）。会话和索引均带有 `_persistence` 元数据（schema、revision、committedAt）；旧文件以 revision 0 兼容读取。
-- **写入模型**: `useChatStorageSeparated()` 仅作为兼容 facade。`SessionPersistenceCoordinator` 对每个会话保持“一个运行中写入 + 一个最新 dirty 标记”，索引使用全局单写者；快照在真正提交前同步 JSON 序列化。内容保存不会修改 `currentSessionId`。`useSessionManager.persistSession()` 在发起保存前按当前消息树同步更新内存索引的 `messageCount`，侧栏在用户消息保存时即可显示当前数量，生成中的助手节点沿用有效消息计数规则。
-- **新会话恢复**: 索引中的 `currentSessionId` 为历史会话 ID 或 `null`（新会话入口）。进入新会话、重新选择已有草稿时立即提交 `null`；草稿身份、名称、智能体和会话参数通过 `new-session-draft.json` 独立保存；刷新后恢复原 ID，并重新生成未固化开场白。切换到历史会话时保留待发草稿，历史列表继续过滤该草稿。首条消息发送时沿用草稿 ID，依次写入会话内容、索引与正式会话 ID，随后清除草稿恢复记录；重启发现同 ID 已在正式索引中时，以正式会话为准并清理残留记录。索引修复保留空选择，Service 发送入口在空选择时创建草稿；显式指定的会话失效时返回错误。
-- **选择槽独立写入与切换竞态**: `currentSessionId` 由独立的串行写入路径提交，批量内容/索引保存不写入该字段，旧快照不会覆盖新选择。`sessionLifecycleManager.switchSession()` 使用单调递增的请求序号（`latestSwitchRequest`）识别过期响应，仅最新请求提交选择；删除或清空全部会话时显式提交空选择。
-- **原子提交**: 前端调用限定用途的宿主命令 `llm_chat_atomic_write`，两端沿用相同逻辑标识、JSON/revision/sessionId 校验和冲突结果。Tauri 使用进程内锁、跨进程文件锁及 `sync_all()`；Electron 的 `electron/llm-chat-persistence.ts` 使用每路径队列、带心跳的跨进程目录租约和 `FileHandle.sync()`，同步后均在同目录原子替换。索引只在原主文件可解析时轮换备份。两种宿主沿用独立数据目录。
-- **删除防重建**：`llm_chat_delete_session` 先同步写入最高安全 revision 的删除标记，再等待快照写入结束、清理请求记录并归档会话。会话和快照写入口检查该标记，迟到写入无法重新建立已删除会话；Electron 遇到损坏标记会显式报错。
-- **目录结构**:
-  ```
-  {appConfigDir}/llm-chat/
-  ├── new-session-draft.json     # 待发草稿的稳定身份与会话配置
-  ├── sessions-index.json        # 会话索引（含 currentSessionId）
-  ├── sessions-index.json.bak    # 最后有效索引备份
-  ├── sessions/
-  │   ├── {sessionId-1}.json     # 单会话完整数据
-  │   ├── {sessionId-2}.json
-  │   └── ...
-  └── sessions-corrupt/
-      ├── corruption-manifest.json # 原子维护的隔离记录
-      └── {sessionId}.{timestamp}.json # 无法解析的原始会话字节
-  ```
-- **加载与恢复**: 启动只读取主索引或有效备份，并按需读取当前会话详情；不会为首屏扫描全部会话。索引缺失且会话目录为空时才创建默认索引。主索引和备份均不可用时，facade 返回恢复状态而非静默写入空索引；`repairIndex()` 是显式恢复操作，支持固定并发度、进度回调与 `AbortSignal` 取消。无法解析的会话被移动到 `sessions-corrupt/`，并写入隔离清单，避免下次启动重复解析。
+- **权威存储**：`{appConfigDir}/llm-chat/session-repository.sqlite`。Bun 使用内置 SQLite、WAL 和 FULL 同步；内容、派生索引、请求诊断、删除标记及操作回执在同一事务接受。列表只读取 `index_json`，按需读取完整消息树。
+- **命令与版本**：`sessions.save`、`updateIndex`、`delete` 和 `refreshFile` 携带操作标识及预期版本。旧版本返回冲突并保留窗口草稿；相同命令重试取得原回执。前端适配器仅在收到该草稿自己的回执后推进版本，其他窗口的新读取保持独立。确认丢失时先重试原命令，再提交后续编辑；收藏夹单独串行并校验版本。
+- **完整性与删除**：后台检查消息树连通性、父子关系和循环，计算有效消息数。删除保留 tombstone，迟到保存和历史文件扫描均沿用删除状态。`sessions.importSession` 承接用户显式导入，可恢复已删除的备份 ID，并推进版本；普通保存维持严格的删除边界。
+- **阅读状态**：窗口标签对应各自的 localStorage 槽，保存当前会话、活动叶节点及记忆子分支。分支切换历史和阅读链接从共享内容中剥离；读取树时再应用当前窗口偏好。共享显示 Agent 从完整树的最新助手消息派生。
+- **新会话**：待发会话沿用 `new-session-draft.json` 的稳定身份和草稿配置。首条消息提升为正式会话时等待仓储接受，再更新当前窗口选择并清理草稿恢复记录。输入草稿继续沿用专用服务。请求诊断快照改为仓储 RPC，延迟迁入旧文件；删除会话时同步清空可读记录并拒绝迟到写入，显式恢复开启新的记录基线。
+- **历史迁移**：首次初始化备份原始索引及详情，读取主索引／备份／遗留临时索引、收藏夹与未收录详情；重建冗余子链接并把孤立消息接回根节点。迁移标记、内容及元数据统一提交，旧文件保留。不可读源记录为可查询问题，并复制到隔离目录；显式协调只导入新 ID，已有权威记录和删除标记优先。
+- **外部编辑**：打开文件通过 `sessions.materialize` 生成 `session-exports/{id}.json`，携带该文件的保存版本。未导入的外部修改继续保留；显式重新加载调用 `refreshFile`，版本冲突时提示合并修改。搜索直接读取已接受的 SQLite 行。
+- **导入导出**：会话 JSON、ZIP 备份和原始数据导出移除本地仓储版本。全配置 ZIP 通过 Bun 的 `VACUUM INTO` 获取一致快照，随后清理传输文件；恢复经后台事务导入，合并时保留本机已有 ID，覆盖时使既有编辑版本失效并保留删除及回执记录。传输目录和 SQLite 临时日志由归档入口过滤。恢复优先于历史 JSON 提取，避免旧源抢先迁入。
+- **传输边界**：完整会话走有界 JSON RPC，宿主与 Worker 的单帧上限为 128 MiB；宿主发送前检查大小并返回可处理错误。更大的文件需先拆分会话；后续后台树命令将缩小单次写入内容。
 
-## 2. 智能体存储 ([`useAgentStorage`](../../../agent-manager/composables/storage/useAgentStorage.ts))
+```text
+{appConfigDir}/llm-chat/
+├── session-repository.sqlite  # 权威内容、索引、回执、删除标记
+├── new-session-draft.json     # 待发会话身份与配置
+├── session-backups/           # 历史原文及外部导入原文
+├── sessions-corrupt/          # 不可读历史详情副本
+├── session-exports/           # 用户显式编辑文件
+├── session-transfer/          # 配置备份的临时快照
+├── sessions-index.json        # 历史迁移来源
+└── sessions/                  # 历史详情迁移来源
+```
 
-- **索引文件**: `agent-manager/agents-index.json`，存储智能体元信息列表（含 `id` / `name` / `icon` / `category` / `tags` 等），由 `createConfigManager` 管理；当前聊天所选智能体属于 LLM Chat UI 状态，不写入该索引。
-- **智能体目录**: 每个智能体在 `agent-manager/agents/{agentId}/` 下拥有**独立的目录**（而非单个 JSON 文件），用于承载配置、头像和私有资产，保证 Agent 的自包含性。
-  - `agent.json`: 智能体完整配置（`ChatAgent` 结构）。
-  - 头像文件（如 `avatar-{timestamp}.{ext}`、历史头像等图片）：直接平铺在目录根部，由 `agent.icon` / `avatarHistory` 引用相对文件名。
-  - `assets/`: 智能体私有资产子目录（表情包、BGM、场景图等），通过 `agent-asset://{group}/{id}.{ext}` 协议引用，详见 [`agent-assets.md`](./agent-assets.md)。
-- **目录结构**:
-  ```
-  {appConfigDir}/agent-manager/
-  ├── agents-index.json          # 智能体元数据索引
-  └── agents/
-      ├── {agentId-1}/
-      │   ├── agent.json         # 智能体配置
-      │   ├── avatar-xxx.png     # 头像（直接放在目录根）
-      │   └── assets/            # 私有资产子目录
-      │       ├── biaoqingbao/
-      │       └── bgm/
-      ├── {agentId-2}/
-      │   └── ...
-      └── ...
-  ```
-- **历史迁移**: Agent 索引及实体读写前运行一次版本化收敛迁移。迁移通过跨 WebView 锁串行化，只补齐目标目录缺失的旧配置与嵌套资产，不覆盖有效目标文件、不交换整个模块目录；完成后仅检查版本标记。旧 `appdata://llm-chat/agents/...` 头像协议仍会在解析时重定向到新路径。
+## 2. 智能体仓储 ([`AgentRepository`](../../../../backend/agents/repository.ts))
+
+- Bun 持有 `agent-manager/repository/` 内的权威配置、索引投影与操作回执；编辑器保存、删除和显式文件刷新均携带操作标识和预期版本。列表返回不可读实体与投影问题。
+- `agent-manager/agents/{agentId}/agent.json` 及历史索引作为迁移来源保留。私有头像和 `assets/` 保持原有 Agent 目录；迁移备份源文件并补齐旧目录资产。旧头像协议继续解析到迁移后的路径。
+- 前端 `useAgentStorage` 调用仓储 RPC，配置草稿各自持有版本。工具准入按已保存 Agent 解析权限，接受后冻结本次配置；完整聊天编排继续迁移。
+- Agent 私有资产结构详见 [`agent-assets.md`](./agent-assets.md)。
 
 ## 3. 多会话架构与子管理器 (Multi-Session Sub-Managers)
 
-系统采用多会话架构，支持多窗口 UI 并发操作与后台会话独立执行。核心状态管理（`llmChatStore`）采用职责聚合的设计模式，将复杂的会话控制委托给一组专职的子管理器：
+当前前端子管理器继续负责多会话交互、树操作和生成编排；会话内容已接后台仓储，主聊天任务、Undo 命令及生成所有权按整体重构计划继续交接。核心状态管理（`llmChatStore`）采用职责聚合的设计模式，将复杂的会话控制委托给一组专职的子管理器：
 
 - **`sessionAccessManager`**: 负责解析会话标识（ID/索引/详情），计算会话的活跃路径（active path），并提供节点 ID 到所属会话的反查索引。
 - **`sessionRuntimeManager`**: 集中管理生成中的节点、`AbortController` 实例以及会话级发送队列。支持按会话粒度中止生成，并在会话销毁时联动清理所有关联的运行态资源。

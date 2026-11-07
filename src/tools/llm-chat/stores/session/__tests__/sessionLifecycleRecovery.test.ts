@@ -489,17 +489,11 @@ describe("sessionLifecycleManager 重启恢复", () => {
     await lifecycle.materializeNewSession();
 
     expect(state.newSessionDraft.value).toBeNull();
-    expect(storage.saveSession).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "draft", nodes: draftDetail.nodes })
-    );
     expect(storage.persistSession).toHaveBeenCalledWith(
       draftIndex,
       draftDetail
     );
     expect(sessionManager.updateCurrentSessionId).toHaveBeenCalledWith("draft");
-    expect(storage.saveSession.mock.invocationCallOrder[0]).toBeLessThan(
-      storage.persistSession.mock.invocationCallOrder[0]
-    );
     expect(storage.persistSession.mock.invocationCallOrder[0]).toBeLessThan(
       sessionManager.updateCurrentSessionId.mock.invocationCallOrder[1]
     );

@@ -12,10 +12,11 @@ import {
 } from "./runtime-version";
 import {
   BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+  BACKGROUND_RUNTIME_MAX_FRAME_BYTES,
   type BackgroundJsRuntimeRequest,
 } from "./protocol";
 
-const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const MAX_FRAME_BYTES = BACKGROUND_RUNTIME_MAX_FRAME_BYTES;
 const write = (message: unknown) =>
   process.stdout.write(JSON.stringify(message) + "\n");
 const electronHost = process.env.AIO_BACKGROUND_HOST === "electron";

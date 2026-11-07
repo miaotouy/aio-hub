@@ -1,0 +1,183 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { SessionDocument } from "../../shared/runtime/sessions";
+import { sessionContent } from "../../shared/chat/content";
+import { isAgentId } from "../../shared/agents/identity";
+import { stableJson } from "../../shared/runtime/json";
+import { createHash } from "node:crypto";
+import type { JsonValue } from "../../shared/runtime/tools";
+import { assertJson } from "../tools/types";
+export class SessionRepositoryError extends Error {
+  constructor(
+    readonly code: string,
+    message: string
+  ) {
+    super(message);
+    this.name = "SessionRepositoryError";
+  }
+}
+export function fail(code: string, message: string): never {
+  throw new SessionRepositoryError(code, message);
+}
+export function identity(value: unknown): asserts value is string {
+  if (!isAgentId(value)) fail("INVALID_SESSION_ID", "会话标识无效");
+}
+export const fingerprint = (value: unknown) =>
+  createHash("sha256")
+    .update(stableJson(value as JsonValue))
+    .digest("hex");
+/** Reading position is a client projection. Accepted content contains the whole tree. */
+export function normalizeDocument(
+  input: SessionDocument,
+  repairLegacy = false
+): SessionDocument {
+  assertJson(input);
+  if (
+    !input ||
+    typeof input !== "object" ||
+    !input.nodes ||
+    Array.isArray(input.nodes) ||
+    typeof input.nodes !== "object"
+  )
+    fail("INVALID_SESSION", "会话详情不完整，请检查会话文件");
+  if (
+    input.history !== undefined &&
+    (!Array.isArray(input.history) ||
+      input.history.some(
+        (entry) =>
+          !entry ||
+          typeof entry !== "object" ||
+          (entry.isSnapshot
+            ? !entry.snapshot || typeof entry.snapshot !== "object"
+            : !Array.isArray(entry.deltas))
+      ))
+  )
+    fail("INVALID_SESSION_HISTORY", "会话撤销记录无效，请检查会话文件");
+  for (const node of Object.values(input.nodes))
+    if (
+      !node ||
+      typeof node !== "object" ||
+      typeof node.id !== "string" ||
+      (typeof node.timestamp !== "undefined" &&
+        typeof node.timestamp !== "string")
+    )
+      fail("INVALID_SESSION_TREE", "消息树节点无效，请检查会话文件");
+  // Canonicalization operates on a structurally valid tree/history envelope.
+  let session: SessionDocument;
+  try {
+    session = sessionContent(input);
+  } catch {
+    fail("INVALID_SESSION_HISTORY", "会话撤销记录无效，请检查会话文件");
+  }
+  identity(session.id);
+  if (
+    typeof session.name !== "string" ||
+    typeof session.createdAt !== "string" ||
+    typeof session.updatedAt !== "string" ||
+    !session.nodes ||
+    typeof session.nodes !== "object" ||
+    Array.isArray(session.nodes) ||
+    typeof session.rootNodeId !== "string" ||
+    !Object.prototype.hasOwnProperty.call(session.nodes, session.rootNodeId) ||
+    (session.isFavorite !== undefined &&
+      typeof session.isFavorite !== "boolean") ||
+    (session.favoriteFolderId != null &&
+      typeof session.favoriteFolderId !== "string") ||
+    (session.displayAgentId != null &&
+      typeof session.displayAgentId !== "string")
+  )
+    fail("INVALID_SESSION", "会话详情不完整，请保留当前内容并重新加载");
+  delete session.repositoryRevision;
+  delete (session as unknown as Record<string, unknown>)._persistence;
+  delete (session as unknown as Record<string, unknown>)._repositoryRevision;
+  delete (session as unknown as Record<string, unknown>).messageCount;
+  session.history ??= [];
+  session.historyIndex ??= -1;
+  const nodes = session.nodes;
+  for (const [id, node] of Object.entries(nodes)) {
+    if (
+      !node ||
+      node.id !== id ||
+      typeof node.content !== "string" ||
+      typeof node.role !== "string" ||
+      !Array.isArray(node.childrenIds)
+    )
+      fail("INVALID_SESSION_TREE", "消息树节点无效，请检查会话文件");
+    delete node.lastSelectedChildId;
+    if (node.metadata?.vcpResponse?.kind === "tool") node.role = "tool";
+  }
+  if (repairLegacy) {
+    // Rebuild redundant child links without dropping orphaned legacy messages.
+    for (const node of Object.values(nodes)) node.childrenIds = [];
+    nodes[session.rootNodeId].parentId = null;
+    for (const node of Object.values(nodes)) {
+      if (node.id === session.rootNodeId) continue;
+      const seen = new Set([node.id]);
+      let parent = node.parentId;
+      while (
+        parent &&
+        Object.prototype.hasOwnProperty.call(nodes, parent) &&
+        !seen.has(parent)
+      ) {
+        seen.add(parent);
+        parent = nodes[parent].parentId;
+      }
+      if (
+        !node.parentId ||
+        !Object.prototype.hasOwnProperty.call(nodes, node.parentId) ||
+        (parent && seen.has(parent))
+      )
+        node.parentId = session.rootNodeId;
+      nodes[node.parentId!].childrenIds.push(node.id);
+    }
+  }
+  const visited = new Set<string>(),
+    pending = [session.rootNodeId];
+  if (nodes[session.rootNodeId].parentId !== null)
+    fail("INVALID_SESSION_TREE", "会话根节点无效");
+  while (pending.length) {
+    const id = pending.pop()!;
+    if (visited.has(id))
+      fail("INVALID_SESSION_TREE", "消息树包含循环或重复关系");
+    visited.add(id);
+    const node = nodes[id];
+    for (const child of node.childrenIds) {
+      if (
+        typeof child !== "string" ||
+        !Object.prototype.hasOwnProperty.call(nodes, child) ||
+        nodes[child].parentId !== id
+      )
+        fail("INVALID_SESSION_TREE", "消息树的父子关系不一致");
+      pending.push(child);
+    }
+  }
+  if (visited.size !== Object.keys(nodes).length)
+    fail("INVALID_SESSION_TREE", "消息树包含未连接的节点");
+  return session;
+}
+export function sessionIndex(session: SessionDocument, revision: number) {
+  let messageCount = 0;
+  for (const node of Object.values(session.nodes))
+    if (
+      node.id !== session.rootNodeId &&
+      !(node.metadata?.isGreeting && node.metadata.greetingLive === true)
+    )
+      messageCount++;
+  return {
+    id: session.id,
+    name: session.name,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    messageCount,
+    ...(session.displayAgentId === undefined
+      ? {}
+      : { displayAgentId: session.displayAgentId }),
+    ...(session.isFavorite === undefined
+      ? {}
+      : { isFavorite: session.isFavorite }),
+    ...(session.favoriteFolderId === undefined
+      ? {}
+      : { favoriteFolderId: session.favoriteFolderId }),
+    repositoryRevision: revision,
+  };
+}

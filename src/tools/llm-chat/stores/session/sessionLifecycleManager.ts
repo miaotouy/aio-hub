@@ -234,6 +234,7 @@ export function createSessionLifecycleManager(
 
     return {
       id: sessionId,
+      repositoryRevision: fullSession.detail.repositoryRevision,
       nodes,
       rootNodeId,
       activeLeafId,
@@ -409,7 +410,6 @@ export function createSessionLifecycleManager(
       // 先落盘会话内容并写入索引，再持久化当前选择。这样在首条消息
       // 发送过程中退出应用，也不会留下一个无法加载的当前会话 ID。
       const storage = await getStorage();
-      await storage.saveSession({ ...draft.index, ...draft.detail });
       await storage.persistSession(draft.index, draft.detail);
       await sessionManager.updateCurrentSessionId(sessionId);
 
@@ -580,13 +580,16 @@ export function createSessionLifecycleManager(
             historyIndex: session.detail.historyIndex ?? -1,
           };
 
+          // Explicit overwrite uses the local catalog's version, never a version
+          // carried by a foreign backup. Publish the import after acceptance.
+          const baseline = state.sessionIndexMap.value.get(
+            index.id
+          )?.repositoryRevision;
+          index.repositoryRevision = baseline;
+          detail.repositoryRevision = baseline;
+          await storage.importSession(index, detail);
           state.sessionIndexMap.value.set(index.id, index);
           state.sessionDetailMap.value.set(index.id, detail);
-          await storage.persistSession(
-            index,
-            detail,
-            state.currentSessionId.value
-          );
         }
 
         persistSessions();
@@ -874,7 +877,9 @@ export function createSessionLifecycleManager(
         agentStore.loadAgents(),
         userProfileStore.loadProfiles(),
       ]);
-      const agent = await agentStore.loadAgentDetails(draft.index.displayAgentId);
+      const agent = await agentStore.loadAgentDetails(
+        draft.index.displayAgentId
+      );
       if (agent) {
         await switchAgentGreetings(
           draft.index,

@@ -17,7 +17,6 @@ vi.mock("../../../services/requestSnapshots", async () => {
     snapshotSettings: reactive({ enabled: true, saveTextPreview: true }),
     snapshotStorageError: ref(""),
     snapshotRevision: ref(0),
-    snapshotDirectory: vi.fn(async () => "/snapshots"),
   };
 });
 vi.mock("@/utils/logger", () => ({

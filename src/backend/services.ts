@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { SessionRepository } from "./chat/repository";
+import {
+  SESSION_REPOSITORY_METHODS,
+  type SessionRepositoryRpc,
+} from "../shared/runtime/sessions";
 import { AgentRepository, AgentRepositoryError } from "./agents/repository";
 import {
   AGENT_REPOSITORY_METHODS,
@@ -19,11 +24,13 @@ import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
+  readonly sessions: SessionRepository;
   readonly agents: AgentRepository;
   readonly registry: BackendToolRegistry;
   readonly tools: BackendToolRuntime;
   private ready: Promise<void>;
   constructor(root: string, loadPolicy?: () => Promise<ContextFilePolicy>) {
+    this.sessions = new SessionRepository(root);
     this.agents = new AgentRepository(root);
     const registry = (this.registry = new BackendToolRegistry(
       createModuleLogger("backend/tools")
@@ -43,6 +50,56 @@ export class BackendServices {
     void this.ready.catch(() => {});
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if ((SESSION_REPOSITORY_METHODS as readonly string[]).includes(method)) {
+      if (method === "sessions.exportRepository")
+        return this.sessions.exportRepository();
+      if (method === "sessions.list") return this.sessions.list();
+      if (method === "sessions.reconcile") return this.sessions.reconcile();
+      if (method === "sessions.diagnostics") return this.sessions.diagnostics();
+      if (method === "sessions.clearQuarantine")
+        return this.sessions.clearQuarantine();
+      assertArguments(payload);
+      switch (method as keyof SessionRepositoryRpc) {
+        case "sessions.importRepository":
+          return this.sessions.importRepository(
+            payload as unknown as SessionRepositoryRpc["sessions.importRepository"]["params"]
+          );
+        case "sessions.importSession":
+          return this.sessions.importSession(
+            payload as unknown as SessionRepositoryRpc["sessions.importSession"]["params"]
+          );
+        case "sessions.readSnapshots":
+          return this.sessions.readSnapshots(payload.id as string);
+        case "sessions.writeSnapshots":
+          return this.sessions.writeSnapshots(
+            payload as unknown as SessionRepositoryRpc["sessions.writeSnapshots"]["params"]
+          );
+        case "sessions.get":
+          return this.sessions.get(payload.id as string);
+        case "sessions.materialize":
+          return this.sessions.materialize(payload.id as string);
+        case "sessions.save":
+          return this.sessions.save(
+            payload as unknown as SessionRepositoryRpc["sessions.save"]["params"]
+          );
+        case "sessions.updateIndex":
+          return this.sessions.updateIndex(
+            payload as unknown as SessionRepositoryRpc["sessions.updateIndex"]["params"]
+          );
+        case "sessions.delete":
+          return this.sessions.delete(
+            payload as unknown as SessionRepositoryRpc["sessions.delete"]["params"]
+          );
+        case "sessions.saveFolders":
+          return this.sessions.saveFolders(
+            payload as unknown as SessionRepositoryRpc["sessions.saveFolders"]["params"]
+          );
+        case "sessions.refreshFile":
+          return this.sessions.refreshFile(
+            payload as unknown as SessionRepositoryRpc["sessions.refreshFile"]["params"]
+          );
+      }
+    }
     if ((AGENT_REPOSITORY_METHODS as readonly string[]).includes(method)) {
       if (method === "agents.list") return this.agents.list();
       if (!payload || typeof payload !== "object" || Array.isArray(payload))
@@ -141,7 +198,11 @@ export class BackendServices {
       await this.ready;
       await this.tools.shutdown();
     } finally {
-      await this.registry.shutdown();
+      try {
+        await this.registry.shutdown();
+      } finally {
+        await this.sessions.close();
+      }
     }
   }
 }

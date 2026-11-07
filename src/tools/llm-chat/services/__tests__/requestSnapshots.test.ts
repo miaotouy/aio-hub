@@ -488,6 +488,13 @@ describe("bounded serial snapshot persistence", () => {
     expect(
       (await repository.list("session")).map((attempt) => attempt.attemptId)
     ).toEqual(["new"]);
+    const deletedEpoch = repository.epoch("session");
+    repository.invalidateRestored("session");
+    await repository.save(snapshot("late-deleted"), deletedEpoch);
+    await repository.save(snapshot("restored"), repository.epoch("session"));
+    expect(
+      (await repository.list("session")).map((attempt) => attempt.attemptId)
+    ).toEqual(["new", "restored"]);
   });
   it("allows clear to recover unreadable JSON", async () => {
     const io = memoryIO();

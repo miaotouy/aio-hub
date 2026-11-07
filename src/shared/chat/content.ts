@@ -1,0 +1,73 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { SessionDocument } from "../runtime/sessions";
+/** Strip client reading position and transport metadata from authoritative content. */
+export function sessionContent(value: SessionDocument): SessionDocument {
+  const session = structuredClone(value);
+  delete session.repositoryRevision;
+  delete (session as unknown as Record<string, unknown>)._persistence;
+  delete (session as unknown as Record<string, unknown>)._repositoryRevision;
+  delete (session as unknown as Record<string, unknown>).messageCount;
+  session.activeLeafId = session.rootNodeId;
+  session.history ??= [];
+  session.historyIndex ??= -1;
+  let historyIndex = -1;
+  session.history = session.history.filter((entry, index) => {
+    if (entry.actionTag === "ACTIVE_NODE_SWITCH") return false;
+    if (index <= session.historyIndex) historyIndex++;
+    if (!entry.isSnapshot)
+      entry.deltas = entry.deltas.filter(
+        (delta) => delta.type !== "active_leaf_change"
+      );
+    return true;
+  });
+  session.historyIndex = historyIndex;
+  // History contains user/tool payloads too; only strip node reading links.
+  const stripNodes = (
+    nodes: Record<string, { lastSelectedChildId?: string }> | undefined
+  ) => {
+    for (const node of Object.values(nodes ?? {}))
+      delete node.lastSelectedChildId;
+  };
+  for (const entry of session.history) {
+    if (entry.isSnapshot) stripNodes(entry.snapshot);
+    else
+      for (const delta of entry.deltas) {
+        if (delta.type === "create")
+          delete delta.payload.node.lastSelectedChildId;
+        if (delta.type === "delete")
+          delete delta.payload.deletedNode.lastSelectedChildId;
+        if (delta.type === "update") {
+          delete delta.payload.previousNodeState.lastSelectedChildId;
+          delete delta.payload.finalNodeState.lastSelectedChildId;
+        }
+      }
+  }
+  const latest = Object.values(session.nodes ?? {})
+    .filter((node) => node.role === "assistant" && node.metadata?.agentId)
+    .sort(
+      (a, b) =>
+        (b.timestamp ?? "").localeCompare(a.timestamp ?? "") ||
+        b.id.localeCompare(a.id)
+    )[0];
+  if (latest?.metadata?.agentId)
+    session.displayAgentId = latest.metadata.agentId;
+  for (const node of Object.values(session.nodes ?? {})) {
+    delete node.lastSelectedChildId;
+    if (node.metadata?.vcpResponse?.kind === "tool") node.role = "tool";
+  }
+  return session;
+}
+
+/** Portable backups carry content and reading state; repository baselines stay local. */
+export function portableSessionPart<T extends object>(value: T): T {
+  const copy = { ...value } as T & {
+    repositoryRevision?: unknown;
+    _repositoryRevision?: unknown;
+    _persistence?: unknown;
+  };
+  delete copy.repositoryRevision;
+  delete copy._repositoryRevision;
+  delete copy._persistence;
+  return copy;
+}

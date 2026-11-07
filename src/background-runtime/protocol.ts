@@ -60,3 +60,6 @@ export type BackgroundKeyStateEvent = {
   type: "key-state";
   snapshot: import("../llm-apis/configuration/keyProtocol").KeyStateSnapshot;
 };
+
+/** Bounded JSON transport, including full session trees and histories. */
+export const BACKGROUND_RUNTIME_MAX_FRAME_BYTES = 128 * 1024 * 1024;

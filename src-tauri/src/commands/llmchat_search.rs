@@ -14,6 +14,7 @@
 
 use futures_util::stream::{self, StreamExt};
 use regex::{Regex, RegexBuilder};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -433,6 +434,81 @@ fn extract_context_with_regex(
 
 // --- 核心命令 ---
 
+// Read-only search consumes accepted session rows after migration; legacy files
+// remain available for installations whose Bun repository has not initialized.
+fn session_repository_ids(root: &Path) -> Result<Option<(PathBuf, Vec<String>)>, String> {
+    let database = root.join("session-repository.sqlite");
+    if !database.exists() {
+        return Ok(None);
+    }
+    let expected_root = root
+        .parent()
+        .ok_or("会话目录无效")?
+        .canonicalize()
+        .map_err(|e| e.to_string())?
+        .join(LLM_CHAT_MODULE_DIR);
+    if root.canonicalize().map_err(|e| e.to_string())? != expected_root {
+        return Err("会话目录包含重定向链接".into());
+    }
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let file = root.join(format!("session-repository.sqlite{suffix}"));
+        if let Ok(meta) = std::fs::symlink_metadata(&file) {
+            if meta.file_type().is_symlink()
+                || file.canonicalize().map_err(|e| e.to_string())?
+                    != expected_root.join(file.file_name().ok_or("会话文件名无效")?)
+            {
+                return Err("会话仓储包含重定向链接".into());
+            }
+        }
+    }
+    let connection = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    let schema: Option<String> = connection
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='metadata'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if schema.is_none() {
+        return Ok(None);
+    }
+    let migrated: Option<String> = connection
+        .query_row(
+            "SELECT value_json FROM metadata WHERE id='migrationComplete'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if migrated.as_deref() != Some("true") {
+        return Ok(None);
+    }
+    let mut statement = connection
+        .prepare("SELECT id FROM sessions WHERE document_json IS NOT NULL")
+        .map_err(|e| e.to_string())?;
+    let ids = statement
+        .query_map([], |row| row.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(Some((database, ids)))
+}
+fn read_repository_session(database: &Path, id: &str) -> Option<String> {
+    let connection =
+        Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    connection
+        .query_row(
+            "SELECT document_json FROM sessions WHERE id=? AND document_json IS NOT NULL",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+}
+
 #[tauri::command]
 pub async fn search_llm_data_stream(
     app: AppHandle,
@@ -673,20 +749,37 @@ pub async fn search_llm_data_stream(
             return;
         }
         let sessions_dir = session_dir.join("sessions");
-        if !sessions_dir.exists() {
-            return;
-        }
-
-        let paths: Vec<PathBuf> = WalkDir::new(&sessions_dir)
-            .min_depth(1)
-            .max_depth(1)
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.file_type().is_file() && e.path().extension().is_some_and(|ext| ext == "json")
-            })
-            .map(|e| e.path().to_owned())
-            .collect();
+        let (repository_path, paths) = match session_repository_ids(&session_dir) {
+            Ok(Some((database, ids))) => (
+                Some(database),
+                ids.into_iter()
+                    .map(|id| sessions_dir.join(format!("{id}.json")))
+                    .collect::<Vec<_>>(),
+            ),
+            Ok(None) => {
+                if !sessions_dir.exists() {
+                    return;
+                }
+                (
+                    None,
+                    WalkDir::new(&sessions_dir)
+                        .min_depth(1)
+                        .max_depth(1)
+                        .into_iter()
+                        .filter_map(|entry| entry.ok())
+                        .filter(|entry| {
+                            entry.file_type().is_file()
+                                && entry.path().extension().is_some_and(|ext| ext == "json")
+                        })
+                        .map(|entry| entry.path().to_owned())
+                        .collect::<Vec<_>>(),
+                )
+            }
+            Err(error) => {
+                log::warn!("会话搜索无法读取权威仓储: {error}");
+                return;
+            }
+        };
 
         let matcher = match SearchMatcher::build(&query_session, &match_mode_session) {
             Ok(m) => m,
@@ -701,12 +794,20 @@ pub async fn search_llm_data_stream(
                 let total_results = total_results_session.clone();
                 let matcher = matcher.clone();
                 let tx = tx_session.clone();
+                let repository_path = repository_path.clone();
                 async move {
                     if cancel.is_cancelled() {
                         return None;
                     }
 
-                    let content = fs::read_to_string(&path).await.ok()?;
+                    let content = if let Some(database) = repository_path {
+                        let id = path.file_stem()?.to_str()?.to_owned();
+                        tokio::task::spawn_blocking(move || read_repository_session(&database, &id))
+                            .await
+                            .ok()??
+                    } else {
+                        fs::read_to_string(&path).await.ok()?
+                    };
                     files_scanned.fetch_add(1, Ordering::Relaxed);
 
                     if cancel.is_cancelled() {
@@ -978,5 +1079,23 @@ mod tests {
                 .name,
             "legacy"
         );
+    }
+    #[test]
+    fn searches_accepted_session_rows_and_honors_tombstones() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("llm-chat");
+        std::fs::create_dir_all(&root).unwrap();
+        let database = root.join("session-repository.sqlite");
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        connection.execute_batch("CREATE TABLE metadata(id TEXT PRIMARY KEY,value_json TEXT); CREATE TABLE sessions(id TEXT PRIMARY KEY,document_json TEXT); INSERT INTO metadata VALUES('migrationComplete','true'); INSERT INTO sessions VALUES('live','{\"name\":\"accepted\"}'); INSERT INTO sessions VALUES('deleted',NULL);").unwrap();
+        let (filename, ids) = super::session_repository_ids(&root).unwrap().unwrap();
+        assert_eq!(ids, vec!["live"]);
+        assert_eq!(
+            super::read_repository_session(&filename, "live").unwrap(),
+            r#"{"name":"accepted"}"#
+        );
+        assert!(super::read_repository_session(&filename, "deleted").is_none());
+        connection.execute("DELETE FROM metadata", []).unwrap();
+        assert!(super::session_repository_ids(&root).unwrap().is_none());
     }
 }

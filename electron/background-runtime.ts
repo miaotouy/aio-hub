@@ -1,4 +1,3 @@
-import { AGENT_REPOSITORY_METHODS } from "../src/shared/runtime/agents";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -12,6 +11,8 @@ import { AGENT_REPOSITORY_METHODS } from "../src/shared/runtime/agents";
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { SESSION_REPOSITORY_METHODS } from "../src/shared/runtime/sessions";
+import { AGENT_REPOSITORY_METHODS } from "../src/shared/runtime/agents";
 
 import { TOOL_RUNTIME_METHODS } from "../src/shared/runtime/tools";
 import type {
@@ -27,6 +28,7 @@ import {
 } from "./background-runtime-protocol";
 import {
   BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+  BACKGROUND_RUNTIME_MAX_FRAME_BYTES,
   type BackgroundJsRuntimeStatus,
 } from "../src/background-runtime/protocol";
 
@@ -409,6 +411,7 @@ export class BackgroundRuntime {
       ![
         ...TOOL_RUNTIME_METHODS,
         ...AGENT_REPOSITORY_METHODS,
+        ...SESSION_REPOSITORY_METHODS,
         "runtime.ping",
         "runtime.getInfo",
         "channels.resolveCandidates",
@@ -440,6 +443,22 @@ export class BackgroundRuntime {
       throw Object.assign(
         failure("PROTOCOL_VERSION_MISMATCH", "后台通信版本不匹配，请重启应用"),
         { retryable: false }
+      );
+    if (
+      Buffer.byteLength(
+        JSON.stringify({
+          protocolVersion,
+          id: "0".repeat(40),
+          method,
+          payload,
+          timeoutMs,
+        }),
+        "utf8"
+      ) > BACKGROUND_RUNTIME_MAX_FRAME_BYTES
+    )
+      throw failure(
+        "FRAME_TOO_LARGE",
+        "会话数据超出单次传输上限，请先导出并拆分大型会话"
       );
     const token = this.owners.get(owner) ?? {};
     this.owners.set(owner, token);

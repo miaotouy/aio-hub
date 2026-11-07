@@ -1,743 +1,404 @@
-// Copyright 2025-2026 miaotouy(Github@miaotouy)
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-/**
- * Compatibility facade for llm-chat's separated session files.
- *
- * All writes now flow through SessionPersistenceCoordinator and the native
- * atomic-write command. The facade intentionally keeps legacy call sites
- * working while separating session content, index metadata and current-session
- * selection persistence.
- */
-
-import { exists, readTextFile } from "@/platform/native/fs";
-import { invoke } from "@/platform/native/core";
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+/** Renderer command/projection adapter. Bun owns session content and acceptance. */
 import { toRaw } from "vue";
 import { useDebounceFn } from "@vueuse/core";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types";
-import { getEffectiveMessageCount } from "../../utils/sessionMessageCount";
-import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { createModuleLogger } from "@/utils/logger";
-import {
-  SessionPersistenceCoordinator,
-  type SessionPersistenceWriter,
-} from "../../services/sessionPersistenceCoordinator";
-import {
-  createPersistenceMeta,
-  isValidSessionPayload,
-  readRevision,
-  SessionPersistenceRepository,
-} from "../../services/sessionPersistenceRepository";
+import { backendSessionsClient as client } from "@/services/backend-sessions-client";
 import type {
-  CommitResult,
-  CorruptionManifestEntry,
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "@/shared/chat/session";
+import type {
+  SessionCatalog,
+  SessionDocument,
+} from "@/shared/runtime/sessions";
+import { stableJson } from "@/shared/runtime/json";
+import { calculateHash } from "@/utils/hash";
+import { sessionContent } from "@/shared/chat/content";
+import type { JsonValue } from "@/shared/runtime/tools";
+import { sessionViews } from "./sessionViews";
+import type {
   FavoriteFolder,
   RecoveryState,
   SessionsIndex,
 } from "../../types/persistence";
-
+import { getAppConfigDir } from "@/utils/appPath";
+import { join } from "@/platform/native/path";
 export type { FavoriteFolder } from "../../types/persistence";
-
-import { restoreVcpToolRoles } from "../../utils/vcpMessageRole";
-
-const logger = createModuleLogger("llm-chat/storage-separated");
-const errorHandler = createModuleErrorHandler("llm-chat/storage-separated");
-const INDEX_VERSION = "1.1.2";
-
-function createDefaultIndex(): SessionsIndex {
-  return {
-    version: INDEX_VERSION,
-    currentSessionId: null,
-    sessions: [],
-    favoriteFolders: [],
-    _persistence: createPersistenceMeta(),
-  };
-}
-
-function serialize(value: unknown): string {
-  // JSON.stringify is deliberately synchronous so a queued commit cannot keep
-  // reactive references that later mutate underneath it.
-  return JSON.stringify(toRaw(value));
-}
-
-function createIndexItem(
-  session: ChatSessionIndex & Partial<ChatSessionDetail>
-): ChatSessionIndex {
-  return {
-    id: session.id,
-    name: session.name,
-    displayAgentId: session.displayAgentId,
-    messageCount: session.nodes
-      ? getEffectiveMessageCount(session.nodes, session.rootNodeId)
-      : session.messageCount || 0,
-    createdAt: session.createdAt,
-    updatedAt: session.updatedAt,
-    isFavorite: session.isFavorite,
-    favoriteFolderId: session.favoriteFolderId,
-  };
-}
-
-function toStoredSession(
-  session: ChatSessionIndex & ChatSessionDetail,
-  revision: number
-): Record<string, unknown> {
-  const {
-    history: _history,
-    historyIndex: _historyIndex,
-    ...persisted
-  } = toRaw(session);
-  const result = {
-    ...persisted,
-    _persistence: createPersistenceMeta(revision),
-  } as Record<string, unknown>;
-  delete result.isFavorite;
-  delete result.favoriteFolderId;
-  return result;
-}
-
-const repository = new SessionPersistenceRepository();
-
-function isDetachedComponentWindow(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    window.location.pathname.startsWith("/detached-component/")
-  );
-}
-
-const writer: SessionPersistenceWriter = {
-  write(request) {
-    if (isDetachedComponentWindow()) {
-      return Promise.reject(
-        new Error(
-          "Detached llm-chat windows must proxy persistence to the main window"
-        )
-      );
-    }
-    return invoke<CommitResult>("llm_chat_atomic_write", { request });
-  },
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+const key = (value: unknown) => stableJson(value as JsonValue);
+const contentKey = async (session: SessionDocument) => {
+  const { updatedAt: _updatedAt, ...value } = session;
+  return calculateHash(key(value));
 };
-
-async function deleteSessionFromNative(sessionId: string): Promise<void> {
-  const { requestSnapshots } = await import("../../services/requestSnapshots");
-  requestSnapshots.invalidateDeleted(sessionId);
-  if (isDetachedComponentWindow()) {
-    throw new Error(
-      "Detached llm-chat windows must proxy persistence to the main window"
-    );
-  }
-  await invoke("llm_chat_delete_session", { request: { sessionId } });
-}
-const coordinator = new SessionPersistenceCoordinator({
-  writer,
-  onBackgroundError(error, context) {
-    errorHandler.handle(error as Error, {
-      userMessage: "会话持久化失败",
-      showToUser: false,
-      context,
-    });
-  },
-});
-
-let cachedIndex: SessionsIndex | null = null;
-let needsPrimaryRepair = false;
-let recoveryState: RecoveryState = {
+let catalog: SessionCatalog | undefined;
+const folderDraftRevisions = new WeakMap<FavoriteFolder[], number>();
+const folderBridges = new Map<number, number>();
+let recovery: RecoveryState = {
   status: "ready",
   failedSessionCount: 0,
   scannedSessionCount: 0,
 };
-
-async function ensureIndex(): Promise<SessionsIndex> {
-  if (cachedIndex) return cachedIndex;
-  const result = await repository.loadIndex();
-  if (result.status === "ready" || result.status === "recovered") {
-    cachedIndex = result.index;
-    cachedIndex.favoriteFolders = Array.isArray(cachedIndex.favoriteFolders)
-      ? cachedIndex.favoriteFolders
-      : [];
-    coordinator.primeIndexRevision(readRevision(cachedIndex));
-    if (result.status === "recovered") {
-      needsPrimaryRepair = true;
-      recoveryState = {
-        status: "ready",
-        failedSessionCount: 0,
-        scannedSessionCount: 0,
-      };
-      // Preserve the damaged primary before any later normal mutation replaces
-      // it, so diagnostics are not silently lost.
-      await repository.preserveCorruptPrimary().catch((error) => {
-        logger.warn("保留损坏会话索引样本失败", { error });
-      });
-      logger.warn("使用会话索引备份恢复", { source: result.source });
-    }
-    return cachedIndex;
+const queues = new Map<string, Promise<unknown>>();
+const deleted = new Set<string>();
+const lastRead = new Map<string, number>();
+const baselines = new Map<string, string>();
+function rememberBaseline(id: string, revision: number, hash: string) {
+  baselines.set(`${id}:${revision}`, hash);
+  // Retain hashes, never a serialized full-tree copy for every stream checkpoint.
+  if (baselines.size > 1024) baselines.delete(baselines.keys().next().value!);
+}
+// Keep an immutable command until its acknowledgement is observed. A later
+// edit first resolves the preceding command, then uses that draft's new baseline.
+const pending = new Map<
+  string,
+  { action: () => Promise<void>; kind: string }
+>();
+async function flushPending(scope: string): Promise<string | undefined> {
+  const attempt = pending.get(scope);
+  if (!attempt) return;
+  try {
+    await attempt.action();
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    // A structured domain rejection proves the command was not accepted.
+    // Transport failures keep their operation id until the receipt is observed.
+    if (code && /^(SESSION_|INVALID_|FRAME_TOO_LARGE$)/.test(code))
+      pending.delete(scope);
+    throw error;
   }
-  if (result.status === "missing" && result.sessionsDirectoryEmpty) {
-    cachedIndex = createDefaultIndex();
-    return cachedIndex;
-  }
-
-  recoveryState = {
-    status: "corrupt",
-    failedSessionCount: 0,
-    scannedSessionCount: 0,
+  pending.delete(scope);
+  return attempt.kind;
+}
+async function submit(
+  scope: string,
+  attempt: () => Promise<void>,
+  kind = "write"
+) {
+  pending.set(scope, { action: attempt, kind });
+  await flushPending(scope);
+}
+// Only this client's acknowledged metadata writes may advance an associated content draft.
+const metadataBridges = new Map<string, number>();
+function enqueue<T>(id: string, action: () => Promise<T>): Promise<T> {
+  const job = (queues.get(id) ?? Promise.resolve())
+    .catch(() => {})
+    .then(action);
+  queues.set(id, job);
+  void job
+    .finally(() => {
+      if (queues.get(id) === job) queues.delete(id);
+    })
+    .catch(() => {});
+  return job;
+}
+function acceptCatalog(value: SessionCatalog) {
+  folderDraftRevisions.set(toRaw(value.favoriteFolders), value.folderRevision);
+  catalog = clone(value);
+  recovery = {
+    status: "ready",
+    failedSessionCount: value.issues.filter((issue) => issue.id !== "index")
+      .length,
+    scannedSessionCount: value.sessions.length + value.issues.length,
   };
-  throw new Error(
-    result.status === "corrupt"
-      ? `会话索引损坏：${result.primaryError}`
-      : "会话索引当前不可用"
-  );
+  return value;
 }
-
-function captureIndex(revision: number): string {
-  if (!cachedIndex) throw new Error("Session index has not been loaded");
-  cachedIndex._persistence = createPersistenceMeta(revision);
-  return serialize(cachedIndex);
+async function list() {
+  return acceptCatalog(await client.list());
 }
-
-async function commitIndex(
-  reason: Parameters<typeof coordinator.flushIndex>[1]
-): Promise<CommitResult> {
-  const index = await ensureIndex();
-  coordinator.primeIndexRevision(readRevision(index));
-  return coordinator.flushIndex(captureIndex, reason);
+function contentBaseline(
+  index: ChatSessionIndex,
+  detail: ChatSessionDetail
+): number | null {
+  let revision = detail.repositoryRevision ?? index.repositoryRevision ?? null;
+  while (revision !== null && revision !== index.repositoryRevision) {
+    const next = metadataBridges.get(`${index.id}:${revision}`);
+    if (!next || next <= revision) break;
+    revision = next;
+  }
+  return revision;
 }
-
-async function appendCorruptionManifest(
-  entries: CorruptionManifestEntry[]
+async function persistSession(
+  index: ChatSessionIndex,
+  detail: ChatSessionDetail,
+  _selection?: string | null,
+  importing = false
 ): Promise<void> {
-  if (entries.length === 0) return;
-
-  let manifest: Awaited<ReturnType<typeof repository.loadCorruptionManifest>>;
-  try {
-    manifest = await repository.loadCorruptionManifest();
-  } catch (error) {
-    // A damaged manifest must not prevent the rebuilt index from becoming
-    // usable. Preserve the sample when possible, then start a fresh manifest.
-    await repository.preserveCorruptManifest().catch((preserveError) => {
-      logger.warn("保留损坏会话清单失败", { preserveError });
-    });
-    manifest = {
-      version: 1,
-      entries: [],
-      _persistence: createPersistenceMeta(),
+  sessionViews.remember(detail);
+  const snapshot = sessionContent(clone({ ...index, ...detail }));
+  return enqueue(index.id, async () => {
+    await flushPending(index.id);
+    if (!importing && deleted.has(index.id))
+      throw new Error("会话已删除，请保留当前内容并重新加载");
+    const expectedRevision = contentBaseline(index, detail);
+    const serialized = await contentKey(snapshot);
+    if (
+      expectedRevision !== null &&
+      baselines.get(`${index.id}:${expectedRevision}`) === serialized
+    )
+      return;
+    const command = {
+      operationId: crypto.randomUUID(),
+      expectedRevision,
+      session: snapshot,
     };
-    logger.warn("会话损坏清单无效，已重新建立", { error });
-  }
-
-  const revision = readRevision(manifest) + 1;
-  manifest.entries.push(...entries);
-  manifest._persistence = createPersistenceMeta(revision);
-  try {
-    await writer.write({
-      kind: "corruptionManifest",
-      content: serialize(manifest),
-      revision,
-      expectedMinRevision: revision - 1,
-      keepLastValidBackup: false,
+    await submit(index.id, async () => {
+      const receipt = await (importing
+        ? client.importSession(command)
+        : client.save(command));
+      deleted.delete(index.id);
+      if (importing) {
+        const { requestSnapshots } =
+          await import("../../services/requestSnapshots");
+        requestSnapshots.invalidateRestored(index.id);
+      }
+      // A newer read never advances an older editor. Only this draft's receipt does.
+      index.repositoryRevision = receipt.revision;
+      detail.repositoryRevision = receipt.revision;
+      rememberBaseline(index.id, receipt.revision, serialized);
+      lastRead.set(index.id, receipt.revision);
     });
-  } catch (error) {
-    // Recovery remains useful even if diagnostics cannot be persisted.
-    logger.warn("写入会话损坏清单失败", { error, entryCount: entries.length });
-  }
+  });
 }
-
-/** Separated-session storage facade. */
-export function useChatStorageSeparated() {
-  async function getSessionPath(sessionId: string): Promise<string> {
-    return repository.getSessionPath(sessionId);
-  }
-
-  async function getSessionsDir(): Promise<string> {
-    return repository.getSessionsDir();
-  }
-
-  async function getCorruptSessionsDir(): Promise<string> {
-    return repository.ensureCorruptSessionsDir();
-  }
-
-  async function listSessionIds(): Promise<string[]> {
-    return repository.listSessionIds();
-  }
-
-  async function exportCorruptionDiagnostics(): Promise<string> {
-    let manifest: unknown;
-    try {
-      manifest = await repository.loadCorruptionManifest();
-    } catch (error) {
-      manifest = { error: String(error) };
-    }
-    return JSON.stringify(
-      {
-        generatedAt: new Date().toISOString(),
-        recoveryState,
-        manifest,
-      },
-      null,
-      2
-    );
-  }
-
-  async function clearQuarantinedSessionFiles(): Promise<number> {
-    return repository.clearQuarantinedSessionFiles();
-  }
-
-  async function loadIndex(): Promise<SessionsIndex> {
-    return ensureIndex();
-  }
-
-  async function loadSession(
-    sessionId: string,
-    reload = false
-  ): Promise<{ index: ChatSessionIndex; detail: ChatSessionDetail } | null> {
-    if (reload && coordinator.isSessionBusy(sessionId)) {
-      throw new Error("会话正在保存，请稍后重新加载");
-    }
-    try {
-      const sessionPath = await repository.getSessionPath(sessionId);
-      if (!(await exists(sessionPath))) return null;
-      const parsed: unknown = JSON.parse(await readTextFile(sessionPath));
-      if (!isValidSessionPayload(parsed, sessionId)) {
-        throw new Error("会话文件结构无效");
-      }
-      const fullData = parsed;
-      restoreVcpToolRoles(fullData.nodes);
-      if (reload) {
-        coordinator.resetSessionRevision(sessionId, readRevision(fullData));
-      } else {
-        coordinator.primeSessionRevision(sessionId, readRevision(fullData));
-      }
-      return {
-        index: {
-          id: fullData.id,
-          name: fullData.name,
-          displayAgentId: fullData.displayAgentId,
-          messageCount: getEffectiveMessageCount(
-            fullData.nodes,
-            fullData.rootNodeId
-          ),
-          createdAt: fullData.createdAt,
-          updatedAt: fullData.updatedAt,
-        },
-        detail: {
-          id: fullData.id,
-          nodes: fullData.nodes,
-          rootNodeId: fullData.rootNodeId || "",
-          activeLeafId: fullData.activeLeafId || "",
-          updatedAt: fullData.updatedAt || fullData.createdAt,
-          parameterOverrides: fullData.parameterOverrides,
-          history: fullData.history || [],
-          historyIndex: fullData.historyIndex || 0,
-          agentUsage: fullData.agentUsage,
-        },
+async function loadSession(id: string, reload = false) {
+  if (reload) {
+    await enqueue(id, async () => {
+      if ((await flushPending(id)) === "refresh") return;
+      const revision = lastRead.get(id);
+      if (revision === undefined)
+        throw new Error("请先加载会话后再导入文件修改");
+      const command = {
+        id,
+        operationId: crypto.randomUUID(),
+        expectedRevision: revision,
       };
-    } catch (error) {
-      logger.warn("加载会话失败", { sessionId, error });
-      return null;
-    }
-  }
-
-  async function saveSession(
-    session: ChatSessionIndex & ChatSessionDetail
-  ): Promise<void> {
-    await repository.ensureSessionsDir();
-    const currentRevision = readRevision(session as unknown);
-    coordinator.primeSessionRevision(session.id, currentRevision);
-    await coordinator.flushSession(
-      session.id,
-      (revision) => serialize(toStoredSession(session, revision)),
-      "session-completed"
-    );
-  }
-
-  async function persistSession(
-    index: ChatSessionIndex,
-    detail: ChatSessionDetail,
-    _currentSessionId?: string | null
-  ): Promise<void> {
-    // Deliberately do not use currentSessionId: a background session save must
-    // never move the user's active-session selection on disk.
-    await repository.ensureSessionsDir();
-    coordinator.markSessionDirty(
-      index.id,
-      (revision) =>
-        serialize(toStoredSession({ ...index, ...detail }, revision)),
-      "session-content"
-    );
-
-    const persistedIndex = await ensureIndex();
-    const position = persistedIndex.sessions.findIndex(
-      (item) => item.id === index.id
-    );
-    const item = createIndexItem({ ...index, ...detail });
-    if (position === -1) persistedIndex.sessions.push(item);
-    else
-      persistedIndex.sessions[position] = {
-        ...persistedIndex.sessions[position],
-        ...item,
-      };
-    coordinator.markIndexDirty(captureIndex, "index-mutation");
-  }
-
-  async function saveSessionIndex(item: ChatSessionIndex): Promise<void> {
-    const index = await ensureIndex();
-    const position = index.sessions.findIndex(
-      (session) => session.id === item.id
-    );
-    if (position === -1) index.sessions.push({ ...item });
-    else index.sessions[position] = { ...item };
-    await commitIndex("index-mutation");
-  }
-
-  async function saveIndex(index: SessionsIndex): Promise<void> {
-    cachedIndex = {
-      ...index,
-      favoriteFolders: Array.isArray(index.favoriteFolders)
-        ? index.favoriteFolders
-        : [],
-    };
-    coordinator.primeIndexRevision(readRevision(cachedIndex));
-    await commitIndex("index-mutation");
-  }
-
-  async function saveSessions(
-    sessions: Array<{ index: ChatSessionIndex; detail?: ChatSessionDetail }>,
-    _currentSessionId: string | null,
-    favoriteFolders: FavoriteFolder[] = []
-  ): Promise<void> {
-    const index = await ensureIndex();
-    // Session content/index metadata saves can finish after a newer session
-    // switch. The selection has its own serialized write path below and must
-    // never be overwritten by an older batch snapshot.
-    index.favoriteFolders = favoriteFolders;
-    index.sessions = sessions.map(({ index: item, detail }) =>
-      createIndexItem({ ...item, ...(detail || {}) })
-    );
-    for (const session of sessions) {
-      if (session.detail)
-        await saveSession({ ...session.index, ...session.detail });
-    }
-    await commitIndex("index-mutation");
-  }
-
-  async function deleteSessionFile(sessionId: string): Promise<void> {
-    coordinator.markSessionDeleted(sessionId);
-    await deleteSessionFromNative(sessionId);
-  }
-
-  async function deleteSessionFiles(sessionIds: string[]): Promise<void> {
-    const uniqueIds = [...new Set(sessionIds)];
-    coordinator.markSessionsDeleted(uniqueIds);
-    const failures: Array<{ sessionId: string; error: unknown }> = [];
-    let cursor = 0;
-    const workerCount = Math.max(1, Math.min(4, uniqueIds.length || 1));
-    await Promise.all(
-      Array.from({ length: workerCount }, async () => {
-        while (cursor < uniqueIds.length) {
-          const sessionId = uniqueIds[cursor++];
-          try {
-            await deleteSessionFromNative(sessionId);
-          } catch (error) {
-            failures.push({ sessionId, error });
-          }
-        }
-      })
-    );
-    if (failures.length > 0) {
-      throw new Error(
-        `删除 ${failures.length} 个会话文件失败：${failures
-          .map(({ sessionId, error }) => `${sessionId}: ${String(error)}`)
-          .join("；")}`
+      await submit(
+        id,
+        async () => {
+          const receipt = await client.refreshFile(command);
+          lastRead.set(id, receipt.revision);
+        },
+        "refresh"
       );
-    }
+    });
   }
-
-  async function deleteSession(sessionId: string): Promise<void> {
-    await deleteSessionFile(sessionId);
-    const index = await ensureIndex();
-    index.sessions = index.sessions.filter((item) => item.id !== sessionId);
-    if (index.currentSessionId === sessionId)
-      index.currentSessionId = index.sessions[0]?.id || null;
-    await commitIndex("delete");
+  const value = await client.get(id);
+  if (!value) return null;
+  deleted.delete(id);
+  lastRead.set(id, value.index.repositoryRevision!);
+  rememberBaseline(
+    id,
+    value.index.repositoryRevision!,
+    await contentKey(sessionContent(clone({ ...value.index, ...value.detail })))
+  );
+  sessionViews.restore(value.detail);
+  return { index: value.index, detail: value.detail };
+}
+async function saveSessionIndex(index: ChatSessionIndex) {
+  const snapshot = clone(index);
+  return enqueue(index.id, async () => {
+    await flushPending(index.id);
+    if (deleted.has(index.id)) throw new Error("会话已删除，请重新加载列表");
+    const expectedRevision = index.repositoryRevision;
+    if (expectedRevision === undefined)
+      throw new Error("请先加载会话后再修改列表信息");
+    const command = {
+      id: index.id,
+      expectedRevision,
+      operationId: crypto.randomUUID(),
+      index: snapshot,
+    };
+    await submit(index.id, async () => {
+      const receipt = await client.updateIndex(command);
+      if (receipt.revision > expectedRevision)
+        metadataBridges.set(
+          `${index.id}:${expectedRevision}`,
+          receipt.revision
+        );
+      index.repositoryRevision = receipt.revision;
+      lastRead.set(index.id, receipt.revision);
+    });
+  });
+}
+async function saveFolders(folders: FavoriteFolder[]) {
+  const snapshot = clone(folders);
+  const draft = toRaw(folders);
+  const baseline = folderDraftRevisions.get(draft) ?? catalog?.folderRevision;
+  return enqueue("\u0000folders", async () => {
+    await flushPending("\u0000folders");
+    if (!catalog) await list();
+    const value = catalog!;
+    if (key(snapshot) === key(value.favoriteFolders)) return;
+    let expectedRevision =
+      folderDraftRevisions.get(draft) ?? baseline ?? value.folderRevision;
+    for (
+      let next = folderBridges.get(expectedRevision);
+      next !== undefined && next > expectedRevision;
+      next = folderBridges.get(expectedRevision)
+    )
+      expectedRevision = next;
+    const command = {
+      operationId: crypto.randomUUID(),
+      expectedRevision,
+      folders: snapshot,
+    };
+    await submit("\u0000folders", async () => {
+      const receipt = await client.saveFolders(command);
+      folderDraftRevisions.set(draft, receipt.revision);
+      if (receipt.revision > expectedRevision)
+        folderBridges.set(expectedRevision, receipt.revision);
+      if (catalog && catalog.folderRevision <= receipt.revision) {
+        catalog.favoriteFolders = snapshot;
+        catalog.folderRevision = receipt.revision;
+      }
+    });
+  });
+}
+async function deleteSessionFile(id: string) {
+  return enqueue(id, async () => {
+    await flushPending(id);
+    if (deleted.has(id)) return;
+    const revision =
+      lastRead.get(id) ??
+      catalog?.sessions.find((item) => item.id === id)?.repositoryRevision;
+    if (revision === undefined) throw new Error("请先加载会话后再删除");
+    const command = {
+      id,
+      expectedRevision: revision,
+      operationId: crypto.randomUUID(),
+    };
+    await submit(id, async () => {
+      await client.delete(command);
+      deleted.add(id);
+      sessionViews.remove(id);
+      if (catalog)
+        catalog.sessions = catalog.sessions.filter((item) => item.id !== id);
+      const { requestSnapshots } =
+        await import("../../services/requestSnapshots");
+      requestSnapshots.invalidateDeleted(id);
+    });
+  });
+}
+async function loadSessionsIndex() {
+  const value = await list();
+  const selected = sessionViews.selection(value.legacySelection);
+  return {
+    sessions: value.sessions,
+    favoriteFolders: value.favoriteFolders,
+    currentSessionId: value.sessions.some((item) => item.id === selected)
+      ? selected
+      : null,
+    recoveryState: recovery,
+  };
+}
+async function saveSessions(
+  sessions: Array<{ index: ChatSessionIndex; detail?: ChatSessionDetail }>,
+  _selection: string | null,
+  folders: FavoriteFolder[] = []
+) {
+  for (const { index, detail } of sessions) {
+    if (detail) await persistSession(index, detail);
+    else await saveSessionIndex(index);
   }
-
-  async function updateCurrentSessionId(
-    currentSessionId: string | null
-  ): Promise<void> {
-    const index = await ensureIndex();
-    index.currentSessionId = currentSessionId;
-    await commitIndex("current-session");
-  }
-
-  async function loadSessionsIndex(): Promise<{
-    sessions: ChatSessionIndex[];
-    currentSessionId: string | null;
-    favoriteFolders: FavoriteFolder[];
-    recoveryState: RecoveryState;
-  }> {
-    try {
-      const index = await ensureIndex();
-      return {
-        sessions: index.sessions,
-        currentSessionId: index.currentSessionId,
-        favoriteFolders: index.favoriteFolders || [],
-        recoveryState,
-      };
-    } catch (error) {
-      logger.warn("会话索引需要恢复", { error });
-      return {
-        sessions: [],
-        currentSessionId: null,
-        favoriteFolders: [],
-        recoveryState,
-      };
-    }
-  }
-
-  async function loadSessionsAll(): Promise<{
-    sessions: Array<{ index: ChatSessionIndex; detail: ChatSessionDetail }>;
-    currentSessionId: string | null;
-    favoriteFolders: FavoriteFolder[];
-  }> {
-    const index = await loadSessionsIndex();
-    const results = await Promise.all(
-      index.sessions.map((item) => loadSession(item.id))
-    );
-    const details = results.filter(
-      (session): session is NonNullable<typeof session> => session !== null
+  await saveFolders(folders);
+}
+export function useChatStorageSeparated() {
+  const loadSessionsAll = async () => {
+    const metadata = await loadSessionsIndex();
+    const values = await Promise.all(
+      metadata.sessions.map((item) => loadSession(item.id))
     );
     return {
-      sessions: details.map((session) => ({
-        ...session,
-        index:
-          index.sessions.find((item) => item.id === session.index.id) ||
-          session.index,
-      })),
-      currentSessionId: index.currentSessionId,
-      favoriteFolders: index.favoriteFolders,
+      sessions: values.filter(
+        (value): value is NonNullable<typeof value> => value !== null
+      ),
+      currentSessionId: metadata.currentSessionId,
+      favoriteFolders: metadata.favoriteFolders,
     };
-  }
-
-  async function loadSessions() {
-    return loadSessionsAll();
-  }
-
-  /**
-   * Compare only directory names with the loaded index. Existing sessions are
-   * not parsed; only new files are read in the background after first paint.
-   */
-  async function reconcileIndexIncrementally(options?: {
+  };
+  const loadIndex = async (): Promise<SessionsIndex> => {
+    const value = await loadSessionsIndex();
+    return {
+      version: "2",
+      sessions: value.sessions,
+      favoriteFolders: value.favoriteFolders,
+      currentSessionId: value.currentSessionId,
+    };
+  };
+  const reconcileIndexIncrementally = async (options?: {
     concurrency?: number;
     onNewSessions?: (sessions: ChatSessionIndex[]) => void;
-  }): Promise<{
-    addedCount: number;
-    removedCount: number;
-    failedCount: number;
-  }> {
-    if (isDetachedComponentWindow()) {
-      return { addedCount: 0, removedCount: 0, failedCount: 0 };
-    }
-    const index = await ensureIndex();
-    const sessionIdsOnDisk = new Set(await repository.listSessionIds());
-    const indexedIds = new Set(index.sessions.map((session) => session.id));
-    const missingIds = index.sessions
-      .filter((session) => !sessionIdsOnDisk.has(session.id))
-      .map((session) => session.id);
-    const newIds = [...sessionIdsOnDisk].filter(
-      (sessionId) => !indexedIds.has(sessionId)
-    );
-    const recovered: ChatSessionIndex[] = [];
-    const corruptions: CorruptionManifestEntry[] = [];
-    let cursor = 0;
-    const workerCount = Math.max(
-      1,
-      Math.min(options?.concurrency ?? 4, 8, newIds.length || 1)
-    );
-    await Promise.all(
-      Array.from({ length: workerCount }, async () => {
-        while (cursor < newIds.length) {
-          const sessionId = newIds[cursor++];
-          const session = await loadSession(sessionId);
-          if (session) {
-            recovered.push(session.index);
-          } else {
-            try {
-              corruptions.push(
-                await repository.quarantineSessionFile(
-                  sessionId,
-                  "Session JSON could not be parsed or failed structural validation"
-                )
-              );
-            } catch (error) {
-              logger.warn("隔离增量扫描中的损坏会话失败", { sessionId, error });
-            }
-          }
-        }
-      })
-    );
-    await appendCorruptionManifest(corruptions);
-    if (missingIds.length > 0 || recovered.length > 0) {
-      const missingIdSet = new Set(missingIds);
-      index.sessions = [
-        ...index.sessions.filter((session) => !missingIdSet.has(session.id)),
-        ...recovered,
-      ];
-      options?.onNewSessions?.(recovered);
-    }
-    if (missingIds.length > 0 || recovered.length > 0 || needsPrimaryRepair) {
-      await commitIndex("repair");
-      needsPrimaryRepair = false;
-    }
+  }) => {
+    const previous = new Set(catalog?.sessions.map((item) => item.id) ?? []);
+    const value = acceptCatalog(await client.reconcile());
+    const added = value.sessions.filter((item) => !previous.has(item.id));
+    options?.onNewSessions?.(added);
     return {
-      addedCount: recovered.length,
-      removedCount: missingIds.length,
-      failedCount: corruptions.length,
+      addedCount: added.length,
+      removedCount: 0,
+      failedCount: value.issues.length,
     };
-  }
-
-  /** Explicit, non-startup recovery/repair operation. */
-  async function repairIndex(options?: {
-    signal?: AbortSignal;
-    concurrency?: number;
-    onProgress?: (state: RecoveryState) => void;
-    onBatch?: (sessions: ChatSessionIndex[]) => void;
-  }): Promise<{
-    repairedCount: number;
-    failedCount: number;
-    cancelled: boolean;
-  }> {
-    const ids = await repository.listSessionIds();
-    recoveryState = {
-      status: "recovering",
-      failedSessionCount: 0,
-      scannedSessionCount: 0,
-    };
-    options?.onProgress?.({ ...recoveryState });
-
-    const repaired: ChatSessionIndex[] = [];
-    const corruptions: CorruptionManifestEntry[] = [];
-    const pendingBatch: ChatSessionIndex[] = [];
-    let failedCount = 0;
-    let nextIndex = 0;
-    const workerCount = Math.max(
-      1,
-      Math.min(options?.concurrency ?? 4, 8, ids.length || 1)
-    );
-    await Promise.all(
-      Array.from({ length: workerCount }, async () => {
-        while (!options?.signal?.aborted) {
-          const sessionId = ids[nextIndex++];
-          if (!sessionId) return;
-          const session = await loadSession(sessionId);
-          if (session) {
-            repaired.push(session.index);
-            pendingBatch.push(session.index);
-            if (pendingBatch.length >= 25) {
-              options?.onBatch?.(pendingBatch.splice(0));
-            }
-          } else {
-            failedCount += 1;
-            try {
-              corruptions.push(
-                await repository.quarantineSessionFile(
-                  sessionId,
-                  "Session JSON could not be parsed or failed structural validation"
-                )
-              );
-            } catch (error) {
-              logger.warn("隔离损坏会话失败", { sessionId, error });
-            }
-          }
-          recoveryState = {
-            status: "recovering",
-            failedSessionCount: failedCount,
-            scannedSessionCount: recoveryState.scannedSessionCount + 1,
-          };
-          options?.onProgress?.({ ...recoveryState });
-        }
-      })
-    );
-
-    if (pendingBatch.length > 0) {
-      options?.onBatch?.(pendingBatch.splice(0));
-    }
-    const cancelled = Boolean(options?.signal?.aborted);
-    if (cancelled) {
-      recoveryState = {
-        status: "corrupt",
-        failedSessionCount: failedCount,
-        scannedSessionCount: recoveryState.scannedSessionCount,
-      };
-      return { repairedCount: 0, failedCount, cancelled: true };
-    }
-
-    await appendCorruptionManifest(corruptions);
-    const index = await ensureIndex().catch(async () => {
-      await repository.preserveCorruptPrimary().catch(() => undefined);
-      cachedIndex = createDefaultIndex();
-      return cachedIndex;
-    });
-    const previousCount = index.sessions.length;
-    index.sessions = repaired.sort(
-      (left, right) =>
-        new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime()
-    );
-    index.currentSessionId =
-      index.currentSessionId === null ||
-      repaired.some((item) => item.id === index.currentSessionId)
-        ? index.currentSessionId
-        : repaired[0]?.id || null;
-    recoveryState = {
-      status: "ready",
-      failedSessionCount: failedCount,
-      scannedSessionCount: ids.length,
-    };
-    await commitIndex("repair");
-    return {
-      repairedCount: Math.abs(repaired.length - previousCount),
-      failedCount,
-      cancelled: false,
-    };
-  }
-
-  function createDebouncedSave(delay = 500) {
-    return useDebounceFn(saveSessions, delay);
-  }
-
+  };
   return {
     loadIndex,
-    saveIndex,
-    loadSessions,
+    loadSession,
     loadSessionsIndex,
     loadSessionsAll,
-    saveSessions,
+    loadSessions: loadSessionsAll,
     persistSession,
-    repairIndex,
-    reconcileIndexIncrementally,
-    deleteSession,
-    deleteSessionFiles,
-    updateCurrentSessionId,
-    createDebouncedSave,
-    loadSession,
+    importSession: (index: ChatSessionIndex, detail: ChatSessionDetail) =>
+      persistSession(index, detail, undefined, true),
     saveSessionIndex,
-    saveSession,
-    getSessionsDir,
-    getCorruptSessionsDir,
-    listSessionIds,
-    exportCorruptionDiagnostics,
-    clearQuarantinedSessionFiles,
-    getSessionPath,
-    flushAll: () => coordinator.flushAll(),
-    getRecoveryState: () => recoveryState,
+    saveSessions,
+    saveSession: (session: SessionDocument) => persistSession(session, session),
+    saveIndex: async (index: SessionsIndex) => {
+      await saveSessions(
+        index.sessions.map((item) => ({ index: item })),
+        index.currentSessionId,
+        index.favoriteFolders ?? []
+      );
+    },
+    updateCurrentSessionId: async (id: string | null) => {
+      sessionViews.select(id);
+    },
+    deleteSession: deleteSessionFile,
+    deleteSessionFiles: async (ids: string[]) => {
+      for (const id of new Set(ids)) await deleteSessionFile(id);
+    },
+    listSessionIds: async () => (await list()).sessions.map((item) => item.id),
+    getSessionPath: (id: string) => client.materialize(id),
+    getSessionsDir: async () =>
+      join(await getAppConfigDir(), "llm-chat", "session-exports"),
+    getCorruptSessionsDir: async () =>
+      join(await getAppConfigDir(), "llm-chat", "sessions-corrupt"),
+    exportCorruptionDiagnostics: async () =>
+      JSON.stringify(
+        { version: 1, entries: await client.diagnostics() },
+        null,
+        2
+      ),
+    clearQuarantinedSessionFiles: () => client.clearQuarantine(),
+    reconcileIndexIncrementally,
+    repairIndex: async (options?: {
+      concurrency?: number;
+      signal?: AbortSignal;
+      onProgress?: (state: RecoveryState) => void;
+      onBatch?: (sessions: ChatSessionIndex[]) => void;
+    }) => {
+      options?.signal?.throwIfAborted();
+      const value = acceptCatalog(await client.reconcile());
+      options?.onBatch?.(value.sessions);
+      options?.onProgress?.(recovery);
+      return {
+        repairedCount: value.sessions.length,
+        failedCount: value.issues.length,
+        cancelled: false,
+      };
+    },
+    createDebouncedSave: (delay = 500) => useDebounceFn(saveSessions, delay),
+    flushAll: async () => {
+      await Promise.all([...queues.values()]);
+    },
+    getRecoveryState: () => recovery,
   };
 }

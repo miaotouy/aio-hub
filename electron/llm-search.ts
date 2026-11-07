@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import fs from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
@@ -276,6 +277,7 @@ export class LlmSearch {
     path: string;
     kind: "agent" | "session";
     repository?: boolean;
+    content?: string;
   }> {
     if (scope !== "session") {
       const repository = await this.existingPath("agent-manager/repository");
@@ -309,11 +311,63 @@ export class LlmSearch {
         }
       }
     }
-    if (scope !== "agent")
+    if (scope !== "agent") {
+      const filename = await this.existingPath(
+        "llm-chat/session-repository.sqlite"
+      );
+      const exists =
+        filename &&
+        (await fs.stat(filename).then(
+          (info) => info.isFile(),
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return false;
+            throw error;
+          }
+        ));
+      if (exists) {
+        for (const suffix of ["-wal", "-shm", "-journal"])
+          await this.existingPath(
+            "llm-chat/session-repository.sqlite" + suffix
+          );
+        const db = new DatabaseSync(filename, { readOnly: true });
+        try {
+          const schema = db
+            .prepare(
+              "SELECT name FROM sqlite_master WHERE type='table' AND name='metadata'"
+            )
+            .get();
+          const migrated =
+            schema &&
+            db
+              .prepare(
+                "SELECT value_json FROM metadata WHERE id='migrationComplete'"
+              )
+              .get();
+          if (migrated?.value_json === "true") {
+            for (const row of db
+              .prepare(
+                "SELECT id,document_json FROM sessions WHERE document_json IS NOT NULL"
+              )
+              .iterate()) {
+              if (run.abort.signal.aborted) return;
+              yield {
+                path: `llm-chat/sessions/${String(row.id)}.json`,
+                kind: "session",
+                content: String(row.document_json),
+              };
+            }
+            return;
+          }
+        } finally {
+          db.close();
+        }
+      }
       for await (const entry of this.entries("llm-chat/sessions", run))
         if (entry.isFile() && entry.name.endsWith(".json"))
           yield { path: "llm-chat/sessions/" + entry.name, kind: "session" };
+    }
   }
+
   private async scan(
     query: string,
     scope: Scope,
@@ -347,14 +401,19 @@ export class LlmSearch {
       if (query && limit > 0) {
         for await (const candidate of this.candidates(scope, run)) {
           if (run.abort.signal.aborted) break;
-          const filename = await this.existingPath(candidate.path);
-          if (!filename) continue;
+          const filename =
+            candidate.content === undefined
+              ? await this.existingPath(candidate.path)
+              : undefined;
+          if (!filename && candidate.content === undefined) continue;
           let content: string;
           try {
-            content = await fs.readFile(filename, {
-              encoding: "utf8",
-              signal: run.abort.signal,
-            });
+            content =
+              candidate.content ??
+              (await fs.readFile(filename!, {
+                encoding: "utf8",
+                signal: run.abort.signal,
+              }));
           } catch (error) {
             if (run.abort.signal.aborted) break;
             if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;

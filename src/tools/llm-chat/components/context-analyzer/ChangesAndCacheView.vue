@@ -110,9 +110,7 @@
             <p class="settings-meta">
               每个会话保留最近 10 次发送，最多 4 MiB。
             </p>
-            <p class="settings-path">
-              {{ storagePath || "正在读取存储位置…" }}
-            </p>
+            <p class="settings-path">请求记录随会话备份保存</p>
             <el-button
               size="small"
               type="danger"
@@ -664,7 +662,6 @@ import {
   saveSnapshotSettings,
   snapshotStorageError,
   snapshotRevision,
-  snapshotDirectory,
 } from "../../services/requestSnapshots";
 import {
   ancestorNodeIds,
@@ -674,10 +671,8 @@ import {
   compareSnapshotParts,
   usageReadRatio,
 } from "../../services/requestSnapshotComparison";
-import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
-const logger = createModuleLogger("llm-chat/changes-and-cache");
 const errorHandler = createModuleErrorHandler("llm-chat/changes-and-cache");
 
 const props = defineProps<{
@@ -694,7 +689,6 @@ const clearing = ref(false);
 const savingSettings = ref(false);
 const debugOpen = ref(false);
 const localError = ref("");
-const storagePath = ref("");
 const diffMode = ref<"inline" | "split">("inline");
 const focusKey = ref<string | null>(null);
 let refreshGeneration = 0;
@@ -1322,12 +1316,6 @@ async function refresh() {
         ? (defaultSnapshotBaseline(records, selected.value, props.sessionDetail)
             ?.attemptId ?? "")
         : "";
-    if (!storagePath.value)
-      snapshotDirectory()
-        .then((path) => {
-          storagePath.value = path;
-        })
-        .catch((error) => logger.debug("存储目录暂不可用", error));
   } catch (error) {
     localError.value = "读取请求记录失败，请刷新或清空当前会话记录后重试";
     errorHandler.handle(error as Error, {

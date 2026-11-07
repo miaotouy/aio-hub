@@ -40,6 +40,23 @@ import { saveNewSessionDraft } from "../storage/useNewSessionDraftStorage";
 const logger = createModuleLogger("llm-chat/session-manager");
 const errorHandler = createModuleErrorHandler("llm-chat/session-manager");
 
+// Streaming may request many checkpoints while a conflict is unresolved.
+const persistenceAlerts = new Map<string, { message: string; at: number }>();
+function reportPersistenceError(scope: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  const previous = persistenceAlerts.get(scope);
+  const showToUser =
+    !previous ||
+    previous.message !== message ||
+    Date.now() - previous.at > 30_000;
+  if (showToUser) persistenceAlerts.set(scope, { message, at: Date.now() });
+  errorHandler.handle(error as Error, {
+    userMessage: "会话保存未完成。请先导出当前内容，再重新打开会话",
+    showToUser,
+    context: { sessionId: scope },
+  });
+}
+
 // 界面通过该集合过滤虚拟会话，提升为正式会话后需要立即刷新历史列表。
 const volatileSessionIds = shallowRef(new Set<string>());
 
@@ -380,13 +397,9 @@ export function useSessionManager() {
     index.updatedAt = now;
     detail.updatedAt = now;
 
-    persistSessionToStorage(index, detail, currentSessionId).catch((error) => {
-      errorHandler.handle(error as Error, {
-        userMessage: "持久化会话失败",
-        showToUser: false,
-        context: { sessionId: index.id },
-      });
-    });
+    persistSessionToStorage(index, detail, currentSessionId)
+      .then(() => persistenceAlerts.delete(index.id))
+      .catch((error) => reportPersistenceError(index.id, error));
   };
 
   /**
@@ -414,13 +427,9 @@ export function useSessionManager() {
       persistableSessions as any,
       persistableCurrentSessionId,
       favoriteFolders
-    ).catch((error) => {
-      errorHandler.handle(error as Error, {
-        userMessage: "持久化所有会话失败",
-        showToUser: false,
-        context: { sessionCount: sessions.length },
-      });
-    });
+    )
+      .then(() => persistenceAlerts.delete("$batch"))
+      .catch((error) => reportPersistenceError("$batch", error));
   };
 
   // 使用 useExportManager 提供导出功能

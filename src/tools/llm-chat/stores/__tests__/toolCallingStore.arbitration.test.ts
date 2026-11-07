@@ -341,4 +341,41 @@ describe("toolCallingStore 仲裁接入（§2.3 / §2.4）", () => {
     store.approveRequest(store.pendingRequests[0].id);
     await expect(resultPromise).resolves.toBe("approved");
   });
+
+  it("displays backend escalation without a second model review and preserves evidence on manual settlement", async () => {
+    const arbiter = mockArbiter(async () => decision("approve"));
+    setApprovalArbiter(arbiter);
+    const store = useToolCallingStore();
+    const evidence: NonNullable<ArbiterDecision["audit"]> = {
+      engine: "llm",
+      action: "escalate",
+      model: "saved-model",
+      durationMs: 12,
+      risk: null,
+      intent: null,
+      verdict: null,
+      confidence: null,
+      reason: "Confirm scope",
+      degraded: false,
+    };
+    const result = store.requestApproval(
+      "session",
+      request("backend-request"),
+      undefined,
+      {
+        skipArbitration: true,
+        timeoutMs: null,
+        backendAudit: { origin: "manual", arbiter: evidence },
+      }
+    );
+    expect(arbiter.arbitrate).not.toHaveBeenCalled();
+    expect(store.pendingRequests).toHaveLength(1);
+    store.approveRequest(store.pendingRequests[0].id);
+    await expect(result).resolves.toBe("approved");
+    expect(store.getAuditRecord("backend-request")).toEqual({
+      origin: "manual",
+      arbiter: evidence,
+    });
+    setApprovalArbiter(null);
+  });
 });

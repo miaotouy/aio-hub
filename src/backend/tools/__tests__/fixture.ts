@@ -46,6 +46,12 @@ export async function until<T>(
   throw new Error("Timed out waiting for tool state");
 }
 export function createToolFixture(...tools: ToolService[]) {
+  return createToolFixtureWithPolicy(undefined, ...tools);
+}
+export function createToolFixtureWithPolicy(
+  approvalPolicy: import("../approval-policy").ToolApprovalPolicy | undefined,
+  ...tools: ToolService[]
+) {
   const registry = new BackendToolRegistry({
     debug() {},
     info() {},
@@ -73,11 +79,16 @@ export function createToolFixture(...tools: ToolService[]) {
     agents.set(id, structuredClone(agent));
     return agent;
   };
-  const runtime = new BackendToolRuntime(registry, storage, {
-    async get(id) {
-      return structuredClone(agents.get(id) ?? null);
+  const runtime = new BackendToolRuntime(
+    registry,
+    storage,
+    {
+      async get(id) {
+        return structuredClone(agents.get(id) ?? null);
+      },
     },
-  });
+    approvalPolicy
+  );
   const discovery = new BackendToolDiscovery(
     {
       async get(id) {

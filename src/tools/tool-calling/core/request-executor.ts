@@ -61,14 +61,21 @@ function present(
   request: ParsedToolRequest,
   started: number
 ): ToolExecutionResult {
-  if (task.status !== "completed")
-    return failure(
+  if (task.status !== "completed") {
+    const result = failure(
       request,
       task.error?.message ?? "工具任务已结束",
       Date.now() - started,
       task.error?.code ?? task.status,
       task.id
     );
+    result.metadata = {
+      ...result.metadata,
+      ...(task.approvalOrigin ? { approvalOrigin: task.approvalOrigin } : {}),
+      ...(task.approval?.audit ? { approvalAudit: task.approval.audit } : {}),
+    };
+    return result;
+  }
   const data = task.result;
   const structured =
     data !== null &&
@@ -105,7 +112,8 @@ function present(
     metadata: {
       ...structured?.executionMetadata,
       taskId: task.id,
-      ...(task.approvalOrigin === "rule" ? { approvalOrigin: "rule" } : {}),
+      ...(task.approvalOrigin ? { approvalOrigin: task.approvalOrigin } : {}),
+      ...(task.approval?.audit ? { approvalAudit: task.approval.audit } : {}),
     },
   };
 }
@@ -177,6 +185,8 @@ async function executeSingle(
               const approval = current.approval!;
               const details = approval.details;
               const result = await options.onBeforeExecute!(request, {
+                backendPolicyOwned: approval.policyOwner === "backend",
+                backendAudit: approval.audit,
                 forceApproval: approval.kind !== "tool",
                 effectiveArgs: (approval.kind === "tool"
                   ? details.args

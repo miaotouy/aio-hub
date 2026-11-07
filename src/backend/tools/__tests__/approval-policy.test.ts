@@ -1,0 +1,454 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { LlmTransport, WireRequest } from "@aiohub/llm-core";
+import type { ToolArguments, JsonValue } from "../../../shared/runtime/tools";
+import { BackgroundRuntimeServices } from "../../../background-runtime/services";
+import {
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  DEFAULT_TOOL_CALL_CONFIG,
+} from "../../../shared/agents/types";
+import {
+  DEFAULT_DECISION_ARBITRATION_CONFIG,
+  DEFAULT_DECISION_CHANNEL_SETTINGS,
+} from "../../../services/decision-arbiter/types";
+import { deferred, until } from "./fixture";
+import { createBackendToolsClient } from "../../../shared/runtime/tool-client";
+let root: string, runtime: BackgroundRuntimeServices;
+let requests: WireRequest[],
+  reply: (request: WireRequest, signal: AbortSignal) => Promise<unknown>;
+let invoke: ReturnType<
+  typeof vi.fn<(args: ToolArguments) => JsonValue | Promise<JsonValue>>
+>;
+const jev = (action = "approve") => ({
+  model: "approval",
+  answers: {
+    risk: { type: "noul", noul: action === "deny" ? 0.95 : 0.01 },
+    intent: { type: "noul", noul: 0.99 },
+    verdict: {
+      type: "choice",
+      choice: action,
+      confidence: 0.99,
+      probabilities: {},
+    },
+  },
+  usage: { input_tokens: 1, output_tokens: 1 },
+});
+const llm = (action = "approve") => ({
+  choices: [
+    {
+      message: {
+        role: "assistant",
+        content: JSON.stringify({
+          action,
+          riskLevel: action === "deny" ? "high" : "low",
+          matchesUserIntent: true,
+          explicitlyAuthorized: true,
+          reason: "Fixture assessment",
+        }),
+      },
+      finish_reason: "stop",
+    },
+  ],
+});
+async function write(relative: string, value: unknown) {
+  const filename = path.join(root, relative);
+  await fs.mkdir(path.dirname(filename), { recursive: true });
+  await fs.writeFile(filename, JSON.stringify(value));
+}
+async function configure(engine: "jev" | "llm" = "jev", config = {}) {
+  await write("decision-arbiter/channel.json", {
+    ...DEFAULT_DECISION_CHANNEL_SETTINGS,
+    profileId: "profile",
+    model: "approval",
+    engine,
+    maxRetries: 0,
+  });
+  const saved = await runtime.configuration!.load();
+  await runtime.configuration!.save(
+    [
+      {
+        id: "profile",
+        name: "Fixture",
+        type: "new-api",
+        enabled: true,
+        baseUrl: "https://fixture.invalid",
+        apiKeys: ["fixture-key"],
+        models: [
+          {
+            id: "approval",
+            name: "Approval",
+            capabilities: engine === "jev" ? { decision: true } : {},
+            ...(engine === "jev"
+              ? {
+                  routing: {
+                    bindings: {
+                      decision: { adapterId: "typesafe-system-one" as const },
+                    },
+                  },
+                }
+              : {}),
+          },
+        ],
+      },
+    ],
+    saved.revision
+  );
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    agent: {
+      id: "agent",
+      name: "Saved Agent",
+      profileId: "profile",
+      modelId: "approval",
+      createdAt: "2026-11-08",
+      parameters: {},
+      presetMessages: [],
+      greetings: [],
+      extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+      toolCallConfig: {
+        ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+        enabled: true,
+        defaultToolEnabled: true,
+        defaultAutoApprove: false,
+        decisionArbitration: {
+          ...DEFAULT_DECISION_ARBITRATION_CONFIG,
+          enabled: true,
+          ...config,
+        },
+      },
+    },
+  });
+}
+const tools = () => runtime.backend!.tools;
+const read = async (id: string) => (await tools().read(id)).snapshot;
+async function submit(method = "echo", args = {}) {
+  return tools().submitOwnedAgent(
+    {
+      operationId: crypto.randomUUID(),
+      toolId: "approval-fixture",
+      method,
+      args,
+      agent: { id: "agent" },
+    },
+    {
+      kind: "chatGeneration",
+      sessionId: "session",
+      generationId: "generation",
+    },
+    "Read the requested note"
+  );
+}
+const terminal = (id: string) =>
+  createBackendToolsClient({
+    call: (method, payload) => runtime.backend!.call(method, payload) as never,
+  }).waitForTask(id, { signal: AbortSignal.timeout(8000) });
+const manual = (id: string) =>
+  until(
+    () => read(id),
+    (task) =>
+      task.status === "waitingApproval" && task.approval?.phase === "manual"
+  );
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-approval-policy-"));
+  requests = [];
+  reply = async () => jev();
+  invoke = vi.fn((args) => args);
+  const send: LlmTransport["send"] = async (request, options) => {
+    requests.push(request);
+    const value = await reply(request, options.signal!);
+    return {
+      status: 200,
+      statusText: "OK",
+      headers: { "content-type": "application/json" },
+      body: (async function* () {
+        yield new TextEncoder().encode(JSON.stringify(value));
+      })(),
+    };
+  };
+  runtime = new BackgroundRuntimeServices(root, undefined, {
+    createTransport: () => ({ send, dispose() {} }),
+  });
+  await tools().initialize();
+  await runtime.backend!.registry.register({
+    id: "approval-fixture",
+    name: "Fixture",
+    methods: [
+      {
+        metadata: {
+          name: "echo",
+          description: "Read one requested note",
+          agentCallable: true,
+          returnType: "object",
+          parameters: [{ name: "count", type: "number", defaultValue: 3 }],
+        },
+        invoke,
+      },
+      {
+        metadata: {
+          name: "permission",
+          description: "Protected operation",
+          approval: "always",
+          agentCallable: true,
+          returnType: "object",
+          parameters: [],
+        },
+        async invoke(_args, context) {
+          await context.requestApproval(
+            {
+              kind: "permission",
+              title: "Allow protected operation",
+              details: { path: "note.txt" },
+            },
+            context.signal
+          );
+          return invoke({ permission: true });
+        },
+      },
+    ],
+  });
+  await configure();
+});
+afterEach(async () => {
+  await runtime.shutdown();
+  const relative = path.relative(os.tmpdir(), root);
+  if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
+    await fs.rm(root, { recursive: true, force: true });
+});
+it.each(["jev", "llm"] as const)(
+  "uses the saved %s engine and effective arguments, persists audit before invoking, and replays receipts without another review",
+  async (engine) => {
+    if (engine === "llm") {
+      // Configure model/channel without replacing the already-saved Agent.
+      await write("decision-arbiter/channel.json", {
+        ...DEFAULT_DECISION_CHANNEL_SETTINGS,
+        engine,
+        profileId: "profile",
+        model: "approval",
+        maxRetries: 0,
+      });
+      const saved = await runtime.configuration!.load();
+      const profiles = structuredClone(saved.profiles);
+      profiles[0].models[0].capabilities = {};
+      await runtime.configuration!.save(profiles, saved.revision);
+      reply = async () => llm();
+    }
+    invoke.mockImplementation(async (args) => {
+      const records = JSON.parse(
+        await fs.readFile(path.join(root, "backend/tool-runtime.json"), "utf8")
+      );
+      expect(records.tasks[0].snapshot.approval).toMatchObject({
+        status: "approved",
+        audit: { origin: engine },
+      });
+      return args;
+    });
+    const receipt = await submit("echo", { count: "8" });
+    const result = await terminal(receipt.id);
+    expect(result).toMatchObject({
+      status: "completed",
+      result: { count: 8 },
+      approvalOrigin: engine,
+      approval: {
+        status: "approved",
+        policyOwner: "backend",
+        audit: { origin: engine, arbiter: { engine, action: "approve" } },
+      },
+    });
+    const body = requests[0].body;
+    expect(JSON.stringify(body)).toContain("Read the requested note");
+    expect(JSON.stringify(body)).toContain("8");
+    const replay = await tools().submitOwnedAgent(
+      {
+        operationId: receipt.operationId,
+        toolId: receipt.toolId,
+        method: receipt.method,
+        args: { count: "8" },
+        agent: { id: "agent" },
+      },
+      receipt.owner!,
+      "Changed message"
+    );
+    expect(replay.id).toBe(receipt.id);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveLength(1);
+  }
+);
+it("persists model denial and prevents the invocation", async () => {
+  reply = async () => jev("deny");
+  const task = await terminal((await submit()).id);
+  expect(task).toMatchObject({
+    status: "failed",
+    error: { code: "APPROVAL_DENIED" },
+    approval: {
+      status: "denied",
+      audit: { origin: "jev", arbiter: { action: "deny" } },
+    },
+  });
+  expect(invoke).not.toHaveBeenCalled();
+});
+it("keeps forced domain permission manual in gray-zone mode, with no model request", async () => {
+  const receipt = await submit("permission"),
+    task = await manual(receipt.id);
+  expect(requests).toHaveLength(0);
+  expect(invoke).not.toHaveBeenCalled();
+  await tools().resolveApproval({
+    taskId: task.id,
+    approvalId: task.approval!.id,
+    decision: "approve",
+  });
+  expect(await terminal(task.id)).toMatchObject({
+    status: "completed",
+    approvalOrigin: "manual",
+  });
+});
+it("escalates malformed model output, exposes a durable manual request and preserves model evidence after human settlement and restart", async () => {
+  reply = async () => ({ model: "approval", answers: {}, usage: {} });
+  const receipt = await submit(),
+    task = await manual(receipt.id);
+  expect(await tools().listApprovals()).toHaveLength(1);
+  expect(task.approval!.audit?.arbiter).toMatchObject({
+    action: "escalate",
+    model: "approval",
+  });
+  await tools().resolveApproval({
+    taskId: task.id,
+    approvalId: task.approval!.id,
+    decision: "approve",
+  });
+  const result = await terminal(task.id);
+  expect(result.approval?.audit).toMatchObject({
+    origin: "manual",
+    arbiter: { action: "escalate", model: "approval" },
+  });
+  await runtime.shutdown();
+  runtime = new BackgroundRuntimeServices(root);
+  expect((await read(task.id)).approval?.audit).toEqual(result.approval?.audit);
+});
+it("keeps AI review out of manual observers and rejects premature decisions; cancellation drains late model results without invoking", async () => {
+  const gate = deferred<unknown>();
+  reply = () => gate.promise;
+  const receipt = await submit();
+  const task = await until(
+    () => read(receipt.id),
+    (task) => task.approval?.phase === "arbitrating" && requests.length > 0
+  );
+  const onApproval = vi.fn(async () => undefined);
+  const client = createBackendToolsClient({
+    call: (method, payload) => runtime.backend!.call(method, payload) as never,
+  });
+  const observation = client.waitForTask(task.id, { onApproval });
+  expect(await tools().listApprovals()).toEqual([]);
+  await expect(
+    tools().resolveApproval({
+      taskId: task.id,
+      approvalId: task.approval!.id,
+      decision: "approve",
+    })
+  ).rejects.toMatchObject({ code: "APPROVAL_ARBITRATING" });
+  await tools().cancel(task.id);
+  gate.resolve(jev());
+  await tools().cancelAndDrain(task.id);
+  expect(await observation).toMatchObject({
+    status: "cancelled",
+    approval: { status: "expired" },
+  });
+  expect(onApproval).not.toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalled();
+});
+it("starts the configured manual deadline after escalation, expires it in the backend and keeps the model evidence", async () => {
+  await write("llm-chat/chat-settings.json", {
+    uiPreferences: {
+      toolApprovalTimeoutEnabled: true,
+      toolApprovalTimeoutSeconds: 5,
+    },
+  });
+  const gate = deferred<unknown>();
+  reply = () => gate.promise;
+  const receipt = await submit();
+  await until(
+    () => read(receipt.id),
+    (task) => task.approval?.phase === "arbitrating" && requests.length > 0
+  );
+  await new Promise((done) => setTimeout(done, 60));
+  expect((await read(receipt.id)).approval?.expiresAt).toBeUndefined();
+  gate.resolve({ model: "approval", answers: {}, usage: {} });
+  const task = await terminal(receipt.id);
+  expect(task).toMatchObject({
+    status: "failed",
+    error: { code: "APPROVAL_TIMEOUT" },
+    approval: {
+      status: "denied",
+      audit: { origin: "timeout", arbiter: { action: "escalate" } },
+    },
+  });
+  expect(
+    task.approval!.expiresAt! - task.approval!.requestedAt
+  ).toBeGreaterThan(60);
+  expect(invoke).not.toHaveBeenCalled();
+});
+it("shares escalation cooldown across model scopes and keeps each manual request independent", async () => {
+  reply = async () => ({ model: "approval", answers: {}, usage: {} });
+  const first = await manual((await submit()).id);
+  const second = await manual((await submit()).id);
+  expect(requests).toHaveLength(1);
+  expect(second.approval?.arbitrationReason).toContain("同一请求");
+  await tools().resolveApproval({
+    taskId: first.id,
+    approvalId: first.approval!.id,
+    decision: "approve",
+  });
+  await tools().resolveApproval({
+    taskId: second.id,
+    approvalId: second.approval!.id,
+    decision: "deny",
+  });
+  expect(await terminal(first.id)).toMatchObject({ status: "completed" });
+  expect(await terminal(second.id)).toMatchObject({
+    status: "failed",
+    error: { code: "APPROVAL_DENIED" },
+  });
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+it("uses rule approval ahead of AI, and retains the frontend policy path for unowned compatibility calls", async () => {
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  agent.toolCallConfig!.defaultAutoApprove = true;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent,
+  });
+  const result = await terminal((await submit()).id);
+  expect(result).toMatchObject({ status: "completed", approvalOrigin: "rule" });
+  expect(requests).toHaveLength(0);
+  agent.toolCallConfig!.defaultAutoApprove = false;
+  const updated = (await runtime.backend!.agents.get("agent"))!;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: updated.repositoryRevision!,
+    agent,
+  });
+  const receipt = await tools().submitAgent({
+    operationId: crypto.randomUUID(),
+    toolId: "approval-fixture",
+    method: "echo",
+    args: {},
+    agent: { id: "agent" },
+  });
+  const pending = await until(
+    () => read(receipt.id),
+    (task) => task.status === "waitingApproval"
+  );
+  expect(pending.approval?.policyOwner).toBeUndefined();
+  expect(requests).toHaveLength(0);
+  await tools().resolveApproval({
+    taskId: pending.id,
+    approvalId: pending.approval!.id,
+    decision: "deny",
+  });
+  await terminal(pending.id);
+});

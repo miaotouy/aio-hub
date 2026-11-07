@@ -248,7 +248,12 @@ it("keeps parallel human approvals durable and waiting until the last decision, 
     approvalId: tasks[1].approval!.id,
     decision: "deny",
   });
-  expect((await result).executionResults.map((entry) => entry.status)).toEqual([
+  const settled = await result;
+  expect(settled.executionResults[1].metadata).toMatchObject({
+    approvalOrigin: "manual",
+    approvalAudit: { origin: "manual" },
+  });
+  expect(settled.executionResults.map((entry) => entry.status)).toEqual([
     "success",
     "denied",
   ]);

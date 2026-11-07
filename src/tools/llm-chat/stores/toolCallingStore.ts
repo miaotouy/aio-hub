@@ -34,15 +34,20 @@ import type {
 import { createModuleLogger } from "@/utils/logger";
 import { useChatSettings } from "../composables/settings/useChatSettings";
 
+import { configuredApprovalTimeoutMs } from "../../../services/decision-arbiter/manual-timeout";
+export {
+  DEFAULT_TOOL_APPROVAL_TIMEOUT_MS,
+  MIN_TOOL_APPROVAL_TIMEOUT_SECONDS,
+  MAX_TOOL_APPROVAL_TIMEOUT_SECONDS,
+} from "../../../services/decision-arbiter/manual-timeout";
+
 const logger = createModuleLogger("llm-chat/tool-approval");
-export const DEFAULT_TOOL_APPROVAL_TIMEOUT_MS = 60_000;
-export const MIN_TOOL_APPROVAL_TIMEOUT_SECONDS = 5;
-export const MAX_TOOL_APPROVAL_TIMEOUT_SECONDS = 24 * 60 * 60;
 
 /** 仲裁等待态与审计映射的 LRU 上限（§2.4 要点 2）。 */
 export const ARBITRATION_TRAIL_MAX_ENTRIES = 100;
 
 export interface ToolApprovalOptions {
+  backendAudit?: ArbiterAuditInfo;
   /** 正数表示显式超时；0 或 null 表示显式禁用；省略时跟随全局设置。 */
   timeoutMs?: number | null;
   signal?: AbortSignal;
@@ -237,10 +242,7 @@ export const useToolCallingStore = defineStore("toolCalling", () => {
       // 最终来源取本次审计，仲裁快照从原记录保留，任务历史才能回放升级依据。
       const previous = auditRecords.value.get(requestId);
       const nextAudit: ArbiterAuditInfo =
-        audit.origin !== "jev" &&
-        audit.origin !== "llm" &&
-        (previous?.origin === "jev" || previous?.origin === "llm") &&
-        previous.arbiter
+        audit.origin !== "jev" && audit.origin !== "llm" && previous?.arbiter
           ? { ...audit, arbiter: previous.arbiter }
           : audit;
       finalAudit = nextAudit;
@@ -270,17 +272,9 @@ export const useToolCallingStore = defineStore("toolCalling", () => {
   }
 
   function getConfiguredTimeoutMs(): number {
-    const configuredSeconds = Number(
+    return configuredApprovalTimeoutMs(
       chatSettings.value.uiPreferences.toolApprovalTimeoutSeconds
     );
-    if (!Number.isFinite(configuredSeconds)) {
-      return DEFAULT_TOOL_APPROVAL_TIMEOUT_MS;
-    }
-    const seconds = Math.min(
-      MAX_TOOL_APPROVAL_TIMEOUT_SECONDS,
-      Math.max(MIN_TOOL_APPROVAL_TIMEOUT_SECONDS, configuredSeconds)
-    );
-    return seconds * 1000;
   }
 
   function resolveTimeoutMs(options: ToolApprovalOptions): number | null {
@@ -346,6 +340,8 @@ export const useToolCallingStore = defineStore("toolCalling", () => {
         )
       : null;
 
+    if (options.backendAudit)
+      setAuditRecord(request.requestId, options.backendAudit);
     const arbiter = arbiterInstance;
     const arbitrationContext: ArbitrationContext = {
       request,

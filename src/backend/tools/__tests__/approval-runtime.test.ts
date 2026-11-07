@@ -1,0 +1,164 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, it, vi } from "vitest";
+import { createToolFixtureWithPolicy, deferred, until } from "./fixture";
+import type {
+  ToolApprovalPolicy,
+  ToolApprovalReview,
+} from "../approval-policy";
+import type { ArbiterDecision } from "../../../services/decision-arbiter/types";
+import { DEFAULT_DECISION_ARBITRATION_CONFIG } from "../../../services/decision-arbiter/types";
+import { DEFAULT_TOOL_CALL_CONFIG } from "../../../shared/agents/types";
+import { BackendToolRuntime } from "../runtime";
+import { BackendToolRegistry } from "../registry";
+const fixtures: ReturnType<typeof createToolFixtureWithPolicy>[] = [];
+function setup(policy: ToolApprovalPolicy) {
+  const invoke = vi.fn(() => "executed");
+  const fixture = createToolFixtureWithPolicy(policy, {
+    id: "fixture",
+    name: "Fixture",
+    methods: [
+      {
+        metadata: {
+          name: "run",
+          description: "Run fixture",
+          agentCallable: true,
+          returnType: "string",
+          parameters: [],
+        },
+        invoke,
+      },
+    ],
+  });
+  fixtures.push(fixture);
+  const saved = fixture.saveAgent({
+    toolCallConfig: {
+      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      enabled: true,
+      defaultToolEnabled: true,
+      defaultAutoApprove: false,
+      decisionArbitration: {
+        ...DEFAULT_DECISION_ARBITRATION_CONFIG,
+        enabled: true,
+      },
+    },
+  });
+  const submit = () =>
+    fixture.runtime.submitOwnedAgent(
+      {
+        operationId: crypto.randomUUID(),
+        toolId: "fixture",
+        method: "run",
+        args: {},
+        agent: { id: saved.id },
+      },
+      {
+        kind: "chatGeneration",
+        sessionId: "session",
+        generationId: "generation",
+      },
+      "Accepted user intent"
+    );
+  return { ...fixture, saved, invoke, submit };
+}
+afterEach(async () => {
+  for (const fixture of fixtures.splice(0)) {
+    fixture.storage.fail = false;
+    await fixture.runtime.shutdown();
+  }
+});
+it("freezes saved Agent policy and branch intent before a later edit, and blocks human settlement during AI review", async () => {
+  const gate = deferred<ArbiterDecision>();
+  let received: ToolApprovalReview | undefined;
+  const f = setup({
+    async review(input) {
+      received = input;
+      return gate.promise;
+    },
+  });
+  const receipt = await f.submit();
+  await until(
+    () => received,
+    (value) => !!value
+  );
+  f.saveAgent({
+    ...f.saved,
+    toolCallConfig: {
+      ...f.saved.toolCallConfig!,
+      decisionArbitration: {
+        ...DEFAULT_DECISION_ARBITRATION_CONFIG,
+        enabled: false,
+      },
+    },
+  });
+  expect(received).toMatchObject({
+    admission: {
+      recentUserMessage: "Accepted user intent",
+      policy: { decisionArbitration: { enabled: true } },
+    },
+  });
+  await expect(
+    f.runtime.resolveApproval({
+      taskId: receipt.id,
+      approvalId: received!.task.approval!.id,
+      decision: "deny",
+    })
+  ).rejects.toMatchObject({ code: "APPROVAL_ARBITRATING" });
+  gate.resolve({
+    action: "approve",
+    engine: "llm",
+    reason: "Accepted",
+    audit: null,
+  });
+  expect(await f.client.waitForTask(receipt.id)).toMatchObject({
+    status: "completed",
+    approvalOrigin: "llm",
+  });
+  expect(f.invoke).toHaveBeenCalledTimes(1);
+});
+it("never invokes after approval persistence fails; restart expires the durable pending record without rerunning review", async () => {
+  const gate = deferred<ArbiterDecision>(),
+    review = vi.fn(() => gate.promise);
+  const f = setup({ review });
+  const receipt = await f.submit();
+  await until(
+    () => review.mock.calls.length,
+    (count) => count === 1
+  );
+  f.storage.fail = true;
+  gate.resolve({
+    action: "approve",
+    engine: "jev",
+    reason: "Accepted",
+    audit: null,
+  });
+  const result = await f.client.waitForTask(receipt.id);
+  expect(result).toMatchObject({
+    status: "interrupted",
+    error: { code: "RESULT_NOT_SAVED" },
+  });
+  expect(f.invoke).not.toHaveBeenCalled();
+  expect(f.storage.value!.tasks[0].snapshot.approval).toMatchObject({
+    status: "pending",
+    phase: "arbitrating",
+  });
+  f.storage.fail = false;
+  const registry = new BackendToolRegistry({
+    debug() {},
+    info() {},
+    warn() {},
+    error() {},
+  });
+  const restored = new BackendToolRuntime(registry, f.storage, undefined, {
+    review,
+  });
+  try {
+    expect((await restored.read(receipt.id)).snapshot).toMatchObject({
+      status: "interrupted",
+      approval: { status: "expired", audit: { origin: "cancelled" } },
+    });
+    expect(review).toHaveBeenCalledTimes(1);
+  } finally {
+    await restored.shutdown();
+  }
+});

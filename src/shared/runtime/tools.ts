@@ -68,10 +68,16 @@ export interface ToolApprovalPrompt {
   details: ToolArguments;
 }
 export interface ToolApproval extends ToolApprovalPrompt {
+  /** Present only on requests whose policy is owned by the backend generation. */
+  policyOwner?: "backend";
+  phase?: "arbitrating" | "manual";
+  arbitrationReason?: string;
+  audit?: import("../../services/decision-arbiter/types").ArbiterAuditInfo;
   id: string;
   status: "pending" | "approved" | "denied" | "expired";
   requestedAt: number;
   resolvedAt?: number;
+  expiresAt?: number;
 }
 export interface ToolApprovalDecision {
   taskId: string;
@@ -98,7 +104,7 @@ export interface ToolTaskSnapshot {
   approval?: ToolApproval;
   caller?: "agent" | "user";
   agent?: { id: string; revision: number };
-  approvalOrigin?: "rule" | "manual";
+  approvalOrigin?: import("../../services/decision-arbiter/types").ArbiterAuditInfo["origin"];
   owner?: ToolTaskOwner;
 }
 export interface ToolTaskCursor {

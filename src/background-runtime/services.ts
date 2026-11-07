@@ -79,7 +79,8 @@ export class BackgroundRuntimeServices {
         context?.listKnowledgeLibraries,
         context?.knowledge
           ? { invoke: context.knowledge, models: () => this.models }
-          : undefined
+          : undefined,
+        () => this.models
       );
       if (context) {
         this.contexts = new BackgroundContextServices(root, context);

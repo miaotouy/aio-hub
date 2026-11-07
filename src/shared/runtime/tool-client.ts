@@ -79,6 +79,7 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
         if (
           task.status === "waitingApproval" &&
           task.approval?.status === "pending" &&
+          task.approval.phase !== "arbitrating" &&
           observer?.onApproval &&
           !decision
         ) {

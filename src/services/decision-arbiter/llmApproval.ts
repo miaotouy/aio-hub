@@ -13,7 +13,7 @@
 // limitations under the License.
 
 /** 普通 LLM 审批：受控上下文、JSON 契约与保守裁决。 */
-import type { LlmRequestOptions } from "@/llm-apis/common";
+import type { LlmRequestOptions } from "../../llm-apis/types";
 import type { LlmModelInfo, ModelCapabilities } from "@/types/llm-profiles";
 import type {
   ArbiterAction,

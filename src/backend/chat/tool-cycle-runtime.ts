@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { executionNodes } from "./execution-nodes";
 import type { BackendToolRuntime } from "../tools/runtime";
 import type { BackendToolRegistry } from "../tools/registry";
 import type { ChatGenerationSessionScope } from "./generation-session-runtime";
@@ -92,11 +93,18 @@ export class ChatToolCycleRuntime {
       submitAgent: (command) => {
         signal.throwIfAborted();
         const task = this.tools
-          .submitOwnedAgent(command, {
-            kind: "chatGeneration",
-            sessionId: owner.receipt.sessionId,
-            generationId: owner.receipt.id,
-          })
+          .submitOwnedAgent(
+            command,
+            {
+              kind: "chatGeneration",
+              sessionId: owner.receipt.sessionId,
+              generationId: owner.receipt.id,
+            },
+            executionNodes
+              .getNodePath(owner.session, owner.receipt.assistantNodeId)
+              .reverse()
+              .find((node) => node.role === "user")?.content
+          )
           .then(async (receipt) => {
             taskIds.add(receipt.id);
             if (signal.aborted) await this.tools.cancelAndDrain(receipt.id);

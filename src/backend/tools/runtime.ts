@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ToolApprovalPolicy } from "./approval-policy";
 import { stableJson as stable } from "../../shared/runtime/json";
 import { createHash, randomUUID } from "node:crypto";
 import type {
@@ -62,7 +63,8 @@ export class BackendToolRuntime {
   constructor(
     readonly registry: BackendToolRegistry,
     private storage: ToolRuntimeStorage,
-    private agents?: ToolAgentRepository
+    private agents?: ToolAgentRepository,
+    private approvalPolicy?: ToolApprovalPolicy
   ) {}
   private transaction<T>(action: () => Promise<T>): Promise<T> {
     const task = this.writes.catch(() => {}).then(action);
@@ -131,6 +133,13 @@ export class BackendToolRuntime {
             !["pending", "approved", "denied", "expired"].includes(
               approval.status
             ) ||
+            (approval.policyOwner !== undefined &&
+              approval.policyOwner !== "backend") ||
+            (approval.phase !== undefined &&
+              !["arbitrating", "manual"].includes(approval.phase)) ||
+            (approval.expiresAt !== undefined &&
+              (!Number.isSafeInteger(approval.expiresAt) ||
+                approval.expiresAt < approval.requestedAt)) ||
             typeof approval.title !== "string" ||
             !approval.title ||
             !Number.isSafeInteger(approval.requestedAt) ||
@@ -153,6 +162,11 @@ export class BackendToolRuntime {
           if (task.approval?.status === "pending") {
             task.approval.status = "expired";
             task.approval.resolvedAt = Date.now();
+            task.approval.audit = {
+              ...task.approval.audit,
+              origin: "cancelled",
+            };
+            task.approvalOrigin = "cancelled";
           }
           task.status = "interrupted";
           task.updatedAt = Date.now();
@@ -256,11 +270,17 @@ export class BackendToolRuntime {
   /** Backend-only provenance; public commands cannot assign a generation owner. */
   submitOwnedAgent(
     command: ToolAgentTaskCommand,
-    owner: ToolTaskOwner
+    owner: ToolTaskOwner,
+    recentUserMessage?: string
   ): Promise<ToolTaskSnapshot> {
     this.validateAgentCommand(command);
     this.validateOwner(owner);
-    return this.submitTask(command, "agent", structuredClone(owner));
+    return this.submitTask(
+      command,
+      "agent",
+      structuredClone(owner),
+      recentUserMessage?.slice(0, 8192)
+    );
   }
   private validateAgentCommand(command: ToolAgentTaskCommand) {
     validateArguments(command);
@@ -292,7 +312,8 @@ export class BackendToolRuntime {
   private async submitTask(
     command: ToolTaskCommand | ToolAgentTaskCommand,
     caller?: "agent" | "user",
-    owner?: ToolTaskOwner
+    owner?: ToolTaskOwner,
+    recentUserMessage?: string
   ): Promise<ToolTaskSnapshot> {
     validateArguments(command);
     if (
@@ -344,6 +365,8 @@ export class BackendToolRuntime {
           this.agents,
           (input as ToolAgentTaskCommand).agent
         );
+      if (admission && recentUserMessage !== undefined)
+        admission.recentUserMessage = recentUserMessage;
       const policy = admission?.policy;
       const descriptor = this.registry
         .list()
@@ -457,6 +480,11 @@ export class BackendToolRuntime {
       if (terminal(target) && target.approval?.status === "pending") {
         target.approval.status = "expired";
         target.approval.resolvedAt = target.updatedAt;
+        target.approval.audit = {
+          ...target.approval.audit,
+          origin: "cancelled",
+        };
+        target.approvalOrigin = "cancelled";
       }
       await this.commit(next);
       this.publish(target, target.status);
@@ -545,9 +573,10 @@ export class BackendToolRuntime {
         ...(policy
           ? {
               approvalOrigin:
-                this.current(id).approval?.status === "approved"
-                  ? ("manual" as const)
-                  : ("rule" as const),
+                this.current(id).approval?.audit?.origin ??
+                (this.current(id).approval?.status === "approved"
+                  ? "manual"
+                  : "rule"),
             }
           : {}),
       });
@@ -659,7 +688,20 @@ export class BackendToolRuntime {
       Buffer.byteLength(JSON.stringify(prompt.details)) > 64 * 1024
     )
       throw new ToolRuntimeError("INVALID_APPROVAL", "审批内容无效或过长");
+    const task = this.current(id);
+    const admission = this.state.tasks.find(
+      (record) => record.snapshot.id === id
+    )?.admission;
+    const backendOwned = !!task.owner && !!admission;
+    const arbitrating =
+      backendOwned &&
+      admission.policy.decisionArbitration?.enabled === true &&
+      !!this.approvalPolicy;
+    const manualTimeout = backendOwned
+      ? ((await this.approvalPolicy?.getManualTimeout?.(signal)) ?? null)
+      : null;
     const approvalId = randomUUID();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let resolve!: () => void, reject!: (error: unknown) => void;
     const decision = new Promise<void>((yes, no) => {
       resolve = yes;
@@ -668,6 +710,19 @@ export class BackendToolRuntime {
     // A simultaneous shutdown may reject while the pending request is being saved.
     void decision.catch(() => {});
     this.approvals.set(approvalId, { resolve, reject });
+    const scheduleTimeout = () => {
+      const deadline = this.current(id).approval?.expiresAt;
+      if (deadline === undefined) return;
+      timer = setTimeout(
+        () => {
+          void this.resolveApprovalAs(
+            { taskId: id, approvalId, decision: "deny" },
+            "timeout"
+          ).catch(reject);
+        },
+        Math.max(0, deadline - Date.now())
+      );
+    };
     const abort = () => reject(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
     try {
@@ -678,6 +733,17 @@ export class BackendToolRuntime {
           ...structuredClone(prompt),
           id: approvalId,
           status: "pending",
+          ...(backendOwned
+            ? {
+                policyOwner: "backend" as const,
+                phase: arbitrating
+                  ? ("arbitrating" as const)
+                  : ("manual" as const),
+              }
+            : {}),
+          ...(!arbitrating && manualTimeout !== null
+            ? { expiresAt: Date.now() + manualTimeout }
+            : {}),
           requestedAt: Date.now(),
         },
       });
@@ -687,9 +753,62 @@ export class BackendToolRuntime {
           "APPROVAL_EXPIRED",
           "任务已结束，请重新发起"
         );
+      if (arbitrating) {
+        const review = await this.approvalPolicy!.review(
+          {
+            task: structuredClone(this.current(id)),
+            prompt: structuredClone(prompt),
+            admission: structuredClone(admission),
+          },
+          signal
+        );
+        signal.throwIfAborted();
+        await this.transaction(async () => {
+          const current = this.current(id);
+          if (
+            terminal(current) ||
+            current.approval?.id !== approvalId ||
+            current.approval.status !== "pending"
+          )
+            throw new ToolRuntimeError("APPROVAL_EXPIRED", "审批请求已结束");
+          const next = structuredClone(this.state);
+          const target = next.tasks.find(
+            (record) => record.snapshot.id === id
+          )!.snapshot;
+          const approval = target.approval!;
+          approval.phase = "manual";
+          approval.arbitrationReason = review.reason.slice(0, 2000);
+          approval.audit = {
+            origin:
+              review.action === "escalate"
+                ? "manual"
+                : (review.engine ?? review.audit?.engine ?? "jev"),
+            ...(review.audit ? { arbiter: review.audit } : {}),
+          };
+          if (review.action === "escalate" && manualTimeout !== null)
+            approval.expiresAt = Date.now() + manualTimeout;
+          if (review.action !== "escalate") {
+            approval.status =
+              review.action === "approve" ? "approved" : "denied";
+            approval.resolvedAt = Date.now();
+            target.status = "running";
+            target.approvalOrigin = approval.audit.origin;
+          }
+          target.updatedAt = Date.now();
+          await this.commit(next);
+          this.publish(target, target.status);
+          if (review.action === "approve") resolve();
+          else if (review.action === "deny")
+            reject(
+              new ToolRuntimeError("APPROVAL_DENIED", "审批模型已拒绝操作")
+            );
+        });
+      }
+      if (this.current(id).approval?.status === "pending") scheduleTimeout();
       await decision;
       signal.throwIfAborted();
     } finally {
+      clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       this.approvals.delete(approvalId);
     }
@@ -697,10 +816,18 @@ export class BackendToolRuntime {
   async listApprovals() {
     return (await this.list()).filter(
       (task) =>
-        task.status === "waitingApproval" && task.approval?.status === "pending"
+        task.status === "waitingApproval" &&
+        task.approval?.status === "pending" &&
+        task.approval.phase !== "arbitrating"
     );
   }
-  async resolveApproval(input: ToolApprovalDecision) {
+  resolveApproval(input: ToolApprovalDecision) {
+    return this.resolveApprovalAs(input, "manual");
+  }
+  private async resolveApprovalAs(
+    input: ToolApprovalDecision,
+    origin: "manual" | "timeout"
+  ) {
     await this.initialize();
     validateArguments(input);
     if (
@@ -730,6 +857,11 @@ export class BackendToolRuntime {
           "APPROVAL_CONFLICT",
           "审批请求已处理，请刷新后查看结果"
         );
+      if (approval.phase === "arbitrating")
+        throw new ToolRuntimeError(
+          "APPROVAL_ARBITRATING",
+          "审批模型正在审核，请稍候"
+        );
       const waiter = this.approvals.get(approval.id);
       if (task.status !== "waitingApproval" || !waiter)
         throw new ToolRuntimeError(
@@ -741,13 +873,21 @@ export class BackendToolRuntime {
         (record) => record.snapshot.id === command.taskId
       )!.snapshot;
       target.approval!.status = status;
+      target.approval!.audit = { ...target.approval!.audit, origin };
+      target.approvalOrigin = origin;
       target.approval!.resolvedAt = target.updatedAt = Date.now();
       target.status = "running";
       // The decision must be durable before execution can resume.
       await this.commit(next);
       this.publish(target, "running");
       if (status === "approved") waiter.resolve();
-      else waiter.reject(new ToolRuntimeError("APPROVAL_DENIED", "操作已拒绝"));
+      else
+        waiter.reject(
+          new ToolRuntimeError(
+            origin === "timeout" ? "APPROVAL_TIMEOUT" : "APPROVAL_DENIED",
+            origin === "timeout" ? "审批超时" : "操作已拒绝"
+          )
+        );
       return structuredClone(target);
     });
   }

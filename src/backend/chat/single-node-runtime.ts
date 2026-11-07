@@ -355,7 +355,7 @@ export class ChatSingleNodeRuntime {
     let orchestrating = false;
     const orchestrate = async (
       params: OrchestrateParams,
-      requestApproval: ChatOrchestrationPorts["requestApproval"]
+      requestApproval?: ChatOrchestrationPorts["requestApproval"]
     ) => {
       signal.throwIfAborted();
       if (orchestrating || executing)

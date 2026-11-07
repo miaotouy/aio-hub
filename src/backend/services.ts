@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { BackendToolApprovalPolicy } from "./tools/approval-policy";
+import type { ChannelModelServices } from "../llm-apis/execution/modelServices";
 import {
   createKnowledgeTool,
   type BackendKnowledgePorts,
@@ -54,7 +56,8 @@ export class BackendServices {
     loadPolicy?: () => Promise<ContextFilePolicy>,
     publishUserProfilesChanged?: () => void,
     private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"],
-    knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">
+    knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">,
+    models?: () => ChannelModelServices | undefined
   ) {
     const sessions = (this.sessions = new SessionRepository(root));
     this.userProfiles = new UserProfileRepository(
@@ -68,7 +71,8 @@ export class BackendServices {
     const tools = (this.tools = new BackendToolRuntime(
       this.registry,
       new NodeToolRuntimeStorage(root),
-      this.agents
+      this.agents,
+      new BackendToolApprovalPolicy(root, models ?? (() => undefined))
     ));
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {

@@ -46,10 +46,12 @@ export interface ChatOrchestrationPorts {
   processCycle(
     text: string,
     config: ToolCallConfig,
-    approve: (
-      request: ParsedToolRequest,
-      security?: ToolApprovalSecurityContext
-    ) => Promise<ToolApprovalResult | boolean>,
+    approve:
+      | ((
+          request: ParsedToolRequest,
+          security?: ToolApprovalSecurityContext
+        ) => Promise<ToolApprovalResult | boolean>)
+      | undefined,
     status: (requestId: string, status: ToolCallStatus) => void,
     agent: ToolContext["agent"],
     delegationDepth: number | undefined,
@@ -60,7 +62,7 @@ export interface ChatOrchestrationPorts {
     results: ToolCallCycleResult["executionResults"],
     protocol: ToolCallConfig["protocol"]
   ): string;
-  requestApproval(input: {
+  requestApproval?(input: {
     sessionId: string;
     request: ParsedToolRequest;
     security?: ToolApprovalSecurityContext;
@@ -335,16 +337,18 @@ export async function runChatOrchestration(
         const cycleResult = await processCycle(
           responseContent,
           executionAgent.toolCallConfig,
-          async (request, security) => {
-            abortController.signal.throwIfAborted();
-            return ports.requestApproval({
-              sessionId: session.id,
-              request,
-              security,
-              signal: security?.signal ?? abortController.signal,
-              agent: executionAgent,
-            });
-          },
+          ports.requestApproval
+            ? async (request, security) => {
+                abortController.signal.throwIfAborted();
+                return ports.requestApproval!({
+                  sessionId: session.id,
+                  request,
+                  security,
+                  signal: security?.signal ?? abortController.signal,
+                  agent: executionAgent,
+                });
+              }
+            : undefined,
           (requestId, status) => {
             // 简化回调：仅更新已有节点的元数据状态
             if (toolNode && session.nodes?.[toolNode.id]) {

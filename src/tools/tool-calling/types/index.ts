@@ -55,6 +55,8 @@ export type ToolApprovalResult = "approved" | "rejected";
 
 /** 从安全策略检查到审批入口透传的实际执行上下文。 */
 export interface ToolApprovalSecurityContext {
+  backendPolicyOwned?: boolean;
+  backendAudit?: import("../../../services/decision-arbiter/types").ArbiterAuditInfo;
   forceApproval: boolean;
   /** Aborted when this approval is resolved elsewhere or the observer leaves. */
   signal?: AbortSignal;

@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  DEFAULT_DECISION_ARBITRATION_CONFIG,
+  type DecisionArbitrationConfig,
+} from "../../services/decision-arbiter/types";
 import type {
   ToolArguments,
   ToolAgentReference,
@@ -13,6 +17,7 @@ import { ToolRuntimeError, assertArguments } from "./types";
 
 /** Backend-owned acceptance snapshot. Never accepted from a renderer. */
 export interface ToolAgentPolicy {
+  decisionArbitration?: DecisionArbitrationConfig;
   enabled: boolean;
   mode: "auto" | "manual";
   toolToggles: Record<string, boolean>;
@@ -25,6 +30,8 @@ export interface ToolAgentPolicy {
   toolSettings?: Record<string, ToolArguments>;
 }
 export interface AgentToolAdmission {
+  /** Backend generation branch context, frozen with admission. */
+  recentUserMessage?: string;
   agent: NonNullable<ToolCallContext["agent"]>;
   policy: ToolAgentPolicy;
 }
@@ -95,7 +102,17 @@ export function admitAgentSnapshot(agent: ChatAgent): AgentToolAdmission {
   // Missing or malformed persisted configuration fails closed through validation.
   const config = agent.toolCallConfig;
   assertArguments(config);
+  if (config.decisionArbitration !== undefined)
+    assertArguments(config.decisionArbitration);
   const policy: ToolAgentPolicy = {
+    ...(config.decisionArbitration === undefined
+      ? {}
+      : {
+          decisionArbitration: {
+            ...DEFAULT_DECISION_ARBITRATION_CONFIG,
+            ...config.decisionArbitration,
+          },
+        }),
     enabled: config.enabled,
     mode: config.mode,
     toolToggles: config.toolToggles,
@@ -166,6 +183,28 @@ export function validateAgentPolicy(value: ToolAgentPolicy): void {
       throw new ToolRuntimeError(
         "INVALID_AGENT_POLICY",
         "工具启用与审批配置需为开关值"
+      );
+  }
+  if (value.decisionArbitration !== undefined) {
+    const config = value.decisionArbitration;
+    assertArguments(config);
+    if (
+      typeof config.enabled !== "boolean" ||
+      !["gray-zone", "aggressive"].includes(config.mode) ||
+      typeof config.autoApproveExternalSources !== "boolean" ||
+      [
+        config.autoRiskThreshold,
+        config.denyRiskThreshold,
+        config.intentThreshold,
+        config.confidenceThreshold,
+        config.forceApprovalRiskThreshold,
+      ].some(
+        (v) => typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1
+      )
+    )
+      throw new ToolRuntimeError(
+        "INVALID_AGENT_POLICY",
+        "智能体审批策略无效，请重新保存"
       );
   }
   if (value.toolSettings !== undefined) {

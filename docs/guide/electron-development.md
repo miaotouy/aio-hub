@@ -184,7 +184,7 @@ Linux 的 agent 启动先复用现有当前用户桌面会话，补齐运行目�
 - 同时在途 RPC 上限 64，默认 30 秒，调用方可设置至 120 秒。错误保留结构化 code。请求归属页面，刷新、渲染进程退出及窗口销毁释放其等待；Worker 生命周期持续到应用退出。
 - 应用退出先回收 Worker，超时升级到进程树清理；清理结束前阻止创建替代进程。关闭到托盘沿用桌面工作区策略。
 
-共享 Bun `0.28.0-bun-worker` 将渠道任务元数据保存到本次应用数据根的 `llm-runtime/task-records.json`，最多 256 条、终态保留 7 天。Worker 异常退出后，下次渠道连接将原在途记录转为 interrupted；旧 taskRef 可通过 read/list 核对。恢复记录标记 `resultAvailable: false`，已有成功状态与调用方已显示内容保留，结果缓存沿用当前 Worker 生命周期。消费结果后的 release 同时删除持久记录；存储错误会提示检查记录文件与目录权限，修复后可重新连接。Windows 已验证流中强制结束、同根重启查询、消费释放及退出时取消在途任务并落盘。
+共享 Bun `0.29.0-bun-worker` 将渠道任务元数据保存到本次应用数据根的 `llm-runtime/task-records.json`，最多 256 条、终态保留 7 天。Worker 异常退出后，下次渠道连接将原在途记录转为 interrupted；旧 taskRef 可通过 read/list 核对。恢复记录标记 `resultAvailable: false`，已有成功状态与调用方已显示内容保留，结果缓存沿用当前 Worker 生命周期。消费结果后的 release 同时删除持久记录；存储错误会提示检查记录文件与目录权限，修复后可重新连接。Windows 已验证流中强制结束、同根重启查询、消费释放及退出时取消在途任务并落盘。
 
 桌面通用请求门面统一交给 Worker，浏览器模型/向量执行适配通过独立模块惰性加载。统一 `embeddingInput` 与独立向量请求均已接入后台；Recall 查询向量缓存未命中时提交逻辑绑定，由后台选择实际成员和凭据，命中缓存时沿用已有向量。Windows 已验证两类向量请求、传输诊断、Recall 二次命中、Chat 流式与取消及刷新后后台保持。
 
@@ -218,11 +218,13 @@ Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程�
 
 同日已安装沿用正式配置的隔离 Debian 样例。安装脚本加载专属 Ubuntu AppArmor profile 后，root/0755 helper 配合 user namespace sandbox 成功启动生产窗口；系统的非特权 user namespace 限制保持启用，Renderer 确认 `Seccomp=2`、`NoNewPrivs=1`。初始安装、0.0.1 → 0.0.2 升级、配置保持、虚拟渠道流式及脱敏诊断、刷新保持 Worker 和在途任务、取消、正常退出回收均通过。移走包内 Worker 后同版本重装可恢复资源；卸载后安装目录、命令链接和 AppArmor profile 清理，隔离数据保留。目录包直接启动仍需对应系统 sandbox 配置；安装脚本会根据环境选择 helper 权限并安装专属 profile。macOS 与真实外部上游对照继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
 
+共享 Bun 网络切换后的 Linux Tauri `0.29.0-bun-worker` 已通过真实窗口的系统/PAC、自定义代理、TLS、文件上传、取消、虚拟回退与刷新对账；验证同时修正 Linux 数据目录重定向影响系统配置来源，以及 SOCKS5 URI 的代理端 DNS 映射。当前 Linux Electron 构建通过，开发依赖中的 `chrome-sandbox` 属主/权限仍阻塞默认 sandbox 预览；本批真实窗口网络复验继续待办，前述安装样例记录对应前批产物。
+
 ## Worker 与 Main 内部服务
 
 `src/background-runtime/host/protocol.ts` 定义独立于页面 RPC 的内部消息，Electron 旧路径保留兼容导出。`BackgroundHostClient` 经私有 stdin/stdout 通道调用 `host.initialize`、`llm.configuration.load`、`llm.keys.execute`、`context.files.policy`、`context.assets.root` 和 `llm.proxy.resolve`。生产共享 `ChannelModelServices` 直接访问 Worker 内的配置与 Key 所有者；Main 的兼容配置和 Key 入口转发同一 Worker，`createBackgroundHostServices` 保留兼容转发能力；执行端 Key 端口可直接交给共享模型中间件。渠道快照按调用加载，初始化只返回应用数据根与运行目录。设置页的 Chat / Embedding / Rerank / Decision 探测通过 `configuration.prepareProbe/releaseProbe` 交接有期限的敏感草稿；普通 `channels.submit` 只携带 `probeId`。模型列表与列表探测同样通过草稿引用进入 `models` 任务，返回 Provider 模型投影及原始列表，前端继续物化导入元数据。草稿复用正式任务调度与模型执行器，保持原保存配置及常规 Key 状态，支持禁用渠道、显式 Key 和端点覆盖。生产模型服务还通过 `NodeModelPreferences` 读取该数据根内的代理与 VCP 偏好，并在 scope 内固定投影；新 scope 使用最新已保存值。Renderer 提交的 scope 只含请求头呈现身份，代理/VCP 策略字段在任务入口拒绝。文件损坏时返回可行动的 `MODEL_PREFERENCES_INVALID`，重新保存配置后可重试。
 
-运行时版本为 `0.28.0-bun-worker`，共享 RPC 协议为版本 2。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
+运行时版本为 `0.29.0-bun-worker`，共享 RPC 协议为版本 2。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作、渠道任务及 `network.*` 低层请求方法，并校验 Renderer 提交的协议版本。
 
 同步媒体调用保留图片编辑/遮罩、虚拟 image/audio 主备和实际音频格式。大输入由 `channels.prepareInput/writeInput/releaseInput` 交接，单份最多 64 MiB、待传输合计 256 MiB；超过 512 KiB 的 options 以 192 KiB 分块上传，submit 仅带任务引用与模型绑定。Windows 隔离实例已验证大 Blob/文件引用、五类图片协议、语音二进制、草稿探测、取消/超时，以及刷新后用原引用取回后台完成的图片。媒体任务队列与资产持久化沿用现有消费者。
 
@@ -254,7 +256,7 @@ Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程�
 
 `sendEmbedding` 与 Renderer 共用 `embeddingRequestExecutor` 和 `configuredChannelExecutor`，支持 OpenAI 兼容、Gemini、Cohere、Vertex、Azure 与 DeepSeek 的协议映射。物理模型先按绑定、发现协议或聚合渠道默认值解析；虚拟渠道按逻辑模型映射到单个物理目标，返回实际执行归因，选钥及健康状态回报交给 Worker 内 Key 所有者。向量空间尚未确认兼容时沿用单候选约束。调用方的代理强制覆盖在成员派发前清除，证书与 HTTP 策略来自成员；任务取消同样作用于选钥等待和网络读取。
 
-每个模型 scope 持有自己的 Node HTTP/SSE 传输。系统代理解析通过内部 `llm.proxy.resolve` 调用 Main 的 Chromium 服务；该能力校验 HTTP(S) 地址及凭据字段，页面 RPC 继续使用诊断方法白名单。释放 scope 或关闭 Worker 会取消准备和在途请求，等待对应操作退出。共享中间件发出的上游中断请求由 scope 记录并收尾。
+每个模型 scope 持有自己的 Node HTTP/SSE 传输。系统代理解析通过内部 `llm.proxy.resolve` 调用 Main 的 Chromium 服务，并校验 HTTP(S) 地址及凭据字段。页面 RPC 由 Main 按公开方法白名单分派。释放 scope 或关闭 Worker 会取消准备和在途请求，等待对应操作退出。共享中间件发出的上游中断请求由 scope 记录并收尾。
 
 早期 Windows 独立 utility process 验证已完成 9 条本地 HTTP 协议路径，另覆盖 Main 配置/共享密钥轮询、模板请求头、代理服务、按需读取与在途 SSE 的正常退出。正式生产 Worker 已验证启动、跨窗口共享、刷新、心跳及崩溃重连。真实会话与工具/审批、持久事件的 Worker 交接继续实施；独立 Embedding 的消费门面已交给渠道任务。物理渠道支持未录入模型的 scope 内探测，沿用后台凭据选择与执行归因；传输观察器和 Inspector 通过独立诊断读取接回。
 

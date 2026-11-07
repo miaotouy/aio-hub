@@ -40,6 +40,12 @@ fn main() {
 
     let args = Args::parse();
 
+    // Resolve the Linux desktop config source before portable/isolated data paths
+    // redirect HOME and XDG_CONFIG_HOME. KDE's backend captures kioslaverc here;
+    // upstream requests still resolve proxies on demand through the private host.
+    #[cfg(target_os = "linux")]
+    let _ = proxyres::config::auto_config_url();
+
     // 确定数据目录覆盖逻辑
     // 优先级: 命令行参数 > 环境变量 AIO_DATA_DIR > 环境变量 AIO_ID_SUFFIX (隔离模式)
     let mut data_dir_override = args.data_dir.clone();

@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成双桌面隔离 Debian 安装、升级与资源修复验证，Electron 默认 sandbox 图形启动及宿主退出回收通过；双桌面 Bun 直接网络与 Renderer 低层请求已接通，真实窗口网络复验待启动环境恢复后继续；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成双桌面隔离 Debian 安装、升级与资源修复验证，Electron 默认 sandbox 图形启动及宿主退出回收通过；双桌面 Bun 直接网络与 Renderer 低层请求已接通，Linux Tauri 已完成新版网络的真实窗口复验，Electron 与其他平台继续推进；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -20,6 +20,7 @@
 - [x] 沿用现有文件策略与上传边界，在共享传输层保留本地文件引用展开、multipart、流式与取消、超时、压缩解码、HTTP/1.1、请求级 TLS 策略和错误归因。
 - [x] 核对 `common.ts`、Inspector 及其他 Rust LLM proxy 调用者，逐项交接桌面路径，再清理失去消费者的代理启动、端口 / token capability 和适配代码；移动端现有路径按其实际依赖保留。
 - [ ] 复用相关网络契约测试，在真实 Tauri / Electron Bun 后台核对代理 / TLS、文件上传、流式取消与诊断归因，同步实现范围和迁移记录。
+  - Linux Tauri：Bun `0.29.0-bun-worker` 真实生产资源 Debug 窗口已通过系统解析直连、HTTP(S)/SOCKS 自定义代理、TLS 严格/放宽、上传、取消、诊断与虚拟回退；刷新保持在途任务和退出回收通过。独立 KDE/PAC 样例已通过 HTTP、HTTPS、SOCKS5 和 DIRECT 选择；Electron 与其他平台继续复验。
 
 ## 当前基线
 
@@ -394,3 +395,17 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - Tauri 私有初始化模式的实际 Bun 子进程另行通过代理 URI 回调、2,359,296 字节本地文件上传、流式取消及正常退出；系统代理解析回复由临时驱动提供，用于核对私有管道与 Bun 传输装配。该样例与真实窗口宿主验收分别记录。
 - `build:tsc`、`check:electron`、`build:vite` 与 Rust `cargo check` 通过。全仓库 `lint` 完成并报告已有警告；平台隔离检查通过。`check:tauri-commands` 报告原有的 6 处参数签名差异，涉及 native-plugin、symlink-mover 和 system-pulse，本批未改动这些调用。
 - 真实窗口验收保留待办：隔离 Tauri 开发构建已完成，启动在 HTTP 插件缓存初始化处返回 Windows 拒绝访问；隔离 Electron 构建与原生扩展编译完成，开发进程启动返回退出码 3。两端均未进入本批窗口网络验收。环境恢复后继续复验系统/PAC 与自定义代理、TLS、上传、流式取消及 Inspector 归因；Linux/macOS 的新传输链路也需在各自宿主复验。
+
+## 共享 Bun 网络的 Linux 真实窗口复验（2026-11-07，Ubuntu x64）
+
+- 将当前已提交版本快进到既有独立原生 worktree，使用 Bun 1.4.4 准备 Worker，Vite 生产构建与 Tauri Debug 实际编译通过；运行时为 `0.29.0-bun-worker`，RPC 2。通过 Dev Control 启动隔离数据实例，从生产资源页面直接调用真实 Tauri IPC，网络由 Rust 宿主和 Bun 私有管道装配。
+- 本地公开 fixture 验证了系统代理解析后的直连、带鉴权 HTTP 自定义代理、HTTPS 代理、HTTP CONNECT 与 SOCKS5 远端 DNS；TLS 严格策略拒绝自签名样例，显式放宽后直连及代理路径成功。系统解析调用使用 `localhost.localdomain` 触发真实宿主能力；另以进程级 KDE 环境、独立 `kioslaverc` 和本地 PAC 脚本验证 HTTP、HTTPS、SOCKS5 远端 DNS 与 DIRECT 分支，用户桌面的原始配置保持原样。
+- PAC 复验发现并修正两处问题：Linux 隔离/便携数据重定向会改变 `XDG_CONFIG_HOME`，现于重定向前初始化系统配置来源；系统解析器返回的 `socks5://` URI 现统一映射为代理端 DNS，与 Chromium PAC 指令保持一致。现有代理契约用例补充该 URI 形式，真实窗口完成修复前失败及修复后通过的对照。
+- 2,359,296 字节文件引用上传与大原始输入分块上传均按对端接收的字节长度及摘要核对；multipart 保留文件与文本字段。gzip 解码、重定向终态、上游鉴权和控制头过滤通过；缺失本地文件返回脱敏错误。
+- 等待响应头与接收首段流字节后的取消均及时返回，对端确认连接已关闭。虚拟渠道按 primary 503 → backup 成功顺序完成 SSE，执行记录保留实际成员与两次尝试；独立 Embedding、模型列表和脱敏诊断通过。
+- 在渠道 SSE 运行期间真实刷新页面，核对页面 timeOrigin 已变化，Worker PID/启动时间和原在途任务均保留；随后取消、释放成功。调用应用正常退出入口后，应用与 Bun 进程均已回收。
+- 证据位于 VM `/home/mty/aiohub-merged-20261107/.tmp/channel-network-linux/`，页面驱动使用该实例的新数据根；原生检出与其他验证工作区的用户数据保持原样。构建后将本轮生成的两个增量缓存目录移至共享盘并保留原路径符号链接，以释放原生文件系统空间。
+
+- 修复后重复通过完整窗口网络、渠道回退、刷新和正常退出检查。相关 HTTP/TLS 两文件 14 项通过，前端及 Electron 类型检查、Vite 生产构建与 Linux Tauri 实际编译通过。改动文件的 Rust 格式检查通过；全桌面 Rust 格式检查仍报告既有文件的格式差异，本批保持原样。
+- Linux Electron 当前构建通过类型检查、原生扩展 release 编译及生产前端打包，默认 sandbox 预览因开发依赖内 `chrome-sandbox` 的属主/权限配置中止，尚未进入本批真实窗口网络验收。前批隔离 Debian 安装样例已卸载，沿用其历史记录；本批继续保留安装与运行权限边界。
+- 同步到 Windows 的证据在 `.tmp/channel-network/linux-validation/`；该目录与临时 fixture 均受 Git 忽略。macOS、当前 Electron 窗口以及带鉴权真实外部上游继续待验。

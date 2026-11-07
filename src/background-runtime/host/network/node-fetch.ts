@@ -29,7 +29,9 @@ export function proxyFromPac(pac: string): string {
     const value = rule.trim();
     // Tauri's OS resolver returns URI lists; Chromium returns PAC directives.
     if (value === "direct://") return "";
-    if (/^(https?|socks4a?|socks5h?|socks):\/\//i.test(value)) return value;
+    if (/^(https?|socks4a?|socks5h?|socks):\/\//i.test(value))
+      // OS SOCKS5 discovery and Chromium PAC both delegate target DNS to the proxy.
+      return value.replace(/^socks5:/i, "socks5h:");
     const [scheme, address] = value.split(/\s+/);
     if (scheme === "DIRECT") return "";
     const protocol = (

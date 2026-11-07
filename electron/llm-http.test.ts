@@ -297,6 +297,9 @@ describe("Electron model transport", () => {
     );
     expect((await tauriSystem.json()).url).toBe(target);
     expect(proxyFromPac("direct://;http://unused:8080")).toBe("");
+    expect(proxyFromPac("socks5://host:1080;direct://")).toBe(
+      "socks5h://host:1080"
+    );
     await expect(call({ mode: "none" })).rejects.toThrow();
     const local = await llmHttpFetch(
       origin,

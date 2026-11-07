@@ -9,6 +9,7 @@ export interface SubAgentApproval {
   approval: import("./tools").ToolApproval;
 }
 export interface SubAgentRpc {
+  "subAgents.ensureBaseline": { params: null; result: null };
   "subAgents.getApprovals": {
     params: { taskId: string };
     result: SubAgentApproval[];
@@ -28,6 +29,7 @@ export interface SubAgentRpc {
   };
 }
 export const SUB_AGENT_METHODS = [
+  "subAgents.ensureBaseline",
   "subAgents.getApprovals",
   "subAgents.listTasks",
   "subAgents.getTask",
@@ -41,6 +43,7 @@ export function createSubAgentClient(transport: {
   ): Promise<SubAgentRpc[M]["result"]>;
 }) {
   return {
+    ensureBaseline: () => transport.call("subAgents.ensureBaseline", null),
     approvals: (taskId: string) =>
       transport.call("subAgents.getApprovals", { taskId }),
     list: () => transport.call("subAgents.listTasks", null),

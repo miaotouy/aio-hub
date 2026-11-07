@@ -1,6 +1,6 @@
 # Sub-Agent 与后台任务系统
 
-> 状态：后台调度、任务中心与 Companion 投影已接线。最后更新：2026-11-08。
+> 状态：后台调度、任务中心、Companion 投影、历史迁移与基线补全已接线。最后更新：2026-11-08。
 > 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/backend-sub-agents-client.ts`。
 > 总体施工：[聊天、Agent 与工具运行时重构](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 > 专项设计：[伴生分栏](./docs/Plan/chat-companion-dock-slot.md)、[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
@@ -20,7 +20,7 @@ Tauri、Electron 共用 Bun 中的 `SubAgentRuntime`。后台工具目录登记 
 
 `BackgroundRuntimeServices` 装配完整聊天能力时注册子 Agent 服务。注册入口使用延迟取得的运行时，首轮上下文发现即可取得工具元数据。退出时先停止子任务观察和受理，再由共享生成所有者结算活动生成与资源。
 
-任务中心、派发卡片、标题栏和 Companion 通过 `backend-sub-agents-client.ts` 消费后台快照。原 `sub-agent.registry.ts`、前端 `BackgroundTaskRegistry`、结果队列与审批桥保留为旧数据迁移和执行链清理来源，后续工作见第 7 节。
+任务中心、派发卡片、标题栏和 Companion 通过 `backend-sub-agents-client.ts` 消费后台快照。原 `sub-agent.registry.ts`、前端 `BackgroundTaskRegistry`、结果队列与审批桥保留为执行链清理来源，后续工作见第 7 节。
 
 ## 2. 数据与恢复
 
@@ -91,8 +91,9 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 ### 4.3 人工操作 RPC
 
-`src/shared/runtime/sub-agents.ts` 定义客户端与五个公共方法：
+`src/shared/runtime/sub-agents.ts` 定义客户端与六个公共方法：
 
+- `subAgents.ensureBaseline`（按需释出内置基线）
 - `subAgents.listTasks`
 - `subAgents.getTask`
 - `subAgents.getApprovals`（仅投影该子生成的工具审批及审计）
@@ -105,7 +106,7 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 后台 `SubAgentBaseline` 静态装配随包的 `public/agent-presets/builtin-subagent/config.json`。`list_available_agents` 和 `ask` 按需检查稳定 ID `builtin-subagent`，缺失时保存完整实体。并发触发共享释出 Promise；实体已有的编辑和禁用状态保持有效；删除后下次需要时重新释出。
 
-基线采用 emoji 图标和调用方模型继承。显式配置调用方模型继承的 Agent 可保存空逻辑绑定，禁用该 Agent 时仍可保存；主聊天执行与自身模型模式在运行前校验可用模型。基线与其他 Agent 一样由后台 Agent 仓储保存，用户可正常编辑。
+基线采用 emoji 图标和调用方模型继承。显式配置调用方模型继承的 Agent 可保存空逻辑绑定，禁用该 Agent 时仍可保存；主聊天执行与自身模型模式在运行前校验可用模型。基线与其他 Agent 一样由后台 Agent 仓储保存，用户可正常编辑。管理面板调用 `subAgents.ensureBaseline` 后刷新保存态列表；错误由操作界面呈现。后台内部 `AgentRepository.materializeMissing` 对已有实体保持原样，删除后重释出时保留旧回执并递增版本，普通保存继续执行版本校验。Token 参数随母版释出。
 
 ## 6. 伴生视图的展示约束
 
@@ -124,7 +125,13 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 Companion 使用 `refreshObservedSession` 按会话 ID 读取后台并附着共享生成观察器。首次加载建立持久内容基线，后续版本通过只读投影就地更新，保留对象、未保存编辑与窗口阅读分支；位于末尾时跟随同一路径的新后继。主聊天选中态保持原样，分离组件沿同一入口读取，无须向主窗口请求子会话详情。显式打开子会话会按 ID 补载尚未进入本窗口索引的后台会话。
 
-## 7. 后续交接
+## 7. 历史文件迁移
 
-1. 备份并一次导入旧 `sub-agent/conversations.json` 与 `background-tasks/tasks.json`；新增记录以后台仓储为准，旧文件保留恢复入口。
-2. 清理旧 Renderer 调度、基线释出和持久化所有者，补齐任务归档及保留策略。
+会话仓储初始化时在旧会话内容之后迁移 `sub-agent/conversations.json` 与 `background-tasks/tasks.json`。现存文件先备份到 `sub-agent/legacy-backups/`，任务、句柄与一次迁移标记共用事务；原文件保留，已有后台记录优先。备份失败时等待权限或目录修复后重启重试；损坏数据与缺失子会话进入会话仓储诊断，原文可用于人工恢复。
+
+迁入任务使用独立的历史记录类型。旧终态保留结果、错误、身份和审批；活动状态统一转为中断，递增一次序号并清除当前操作及待审批。运行时只观察这些保存态记录，追加指导和续聊由显式人工操作或新的 Agent 调用驱动。有效快照可补回被旧索引裁剪的子对话关系；续聊仍校验目标 Agent 与派发归属。仅剩索引、缺少派发记录的历史关系保留供人工读取，Agent 续聊返回归属错误。任务详情合并历史审批和当前后台结算。
+
+## 8. 后续交接
+
+1. 清理旧 Renderer 调度、审批桥、队列与持久化所有者。
+2. 补齐子任务／子对话领域表的备份导入恢复、终态归档及保留策略；整体 SQLite 导出已包含这些领域表。

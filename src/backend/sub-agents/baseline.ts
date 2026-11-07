@@ -26,7 +26,7 @@ export class SubAgentBaseline {
         profileId: "",
         modelId: "",
         createdAt: new Date().toISOString(),
-        parameters: {},
+        parameters: structuredClone(preset.parameters),
         greetings: [],
         extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
         toolCallConfig: {
@@ -42,15 +42,7 @@ export class SubAgentBaseline {
           preset.presetMessages
         ) as ChatAgent["presetMessages"],
       };
-      try {
-        await this.agents.save({
-          operationId: crypto.randomUUID(),
-          expectedRevision: null,
-          agent,
-        });
-      } catch (error) {
-        if (!(await this.agents.get(id))) throw error;
-      }
+      await this.agents.materializeMissing(agent);
     })().finally(() => {
       this.pending = undefined;
     }));

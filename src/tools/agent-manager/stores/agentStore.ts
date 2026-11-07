@@ -810,6 +810,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
             });
             return agents.length === indexedCount;
           } else if (indexedCount === 0) {
+            this.agents = [];
             await this.createDefaultAgents();
             return true;
           } else {

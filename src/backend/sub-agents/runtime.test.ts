@@ -1,6 +1,14 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { beforeAll, afterAll, beforeEach, afterEach, it, expect } from "vitest";
+import {
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+  it,
+  expect,
+  vi,
+} from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -353,9 +361,23 @@ it("cancels the actual model signal and enforces saved caller ownership", async 
   expect(signal?.aborted).toBe(true);
 });
 it("materializes the bundled baseline and preserves edits and disabled state", async () => {
-  await runtime.subAgents!.listAgents();
+  const { AgentRepositoryError } = await import("../agents/repository");
+  const fault = vi
+    .spyOn(runtime.backend!.agents, "materializeMissing")
+    .mockRejectedValueOnce(
+      new AgentRepositoryError("AGENT_EXTERNAL_CHANGED", "请先导入已有配置")
+    );
+  await expect(call("subAgents.ensureBaseline", null)).rejects.toThrow(
+    "AGENT_EXTERNAL_CHANGED"
+  );
+  fault.mockRestore();
+  await Promise.all([
+    call("subAgents.ensureBaseline", null),
+    call("subAgents.ensureBaseline", null),
+  ]);
   const baseline = (await runtime.backend!.agents.get("builtin-subagent"))!;
   expect(baseline.profileId).toBe("");
+  expect(baseline.parameters?.maxTokens).toBe(65536);
   baseline.displayName = "Saved custom name";
   baseline.subAgentConfig!.enabled = false;
   await runtime.backend!.agents.save({
@@ -363,6 +385,7 @@ it("materializes the bundled baseline and preserves edits and disabled state", a
     expectedRevision: baseline.repositoryRevision!,
     agent: baseline,
   });
+  await call("subAgents.ensureBaseline", null);
   expect(
     (await runtime.subAgents!.listAgents()).agents.some(
       (agent) => agent.id === "builtin-subagent"
@@ -371,6 +394,17 @@ it("materializes the bundled baseline and preserves edits and disabled state", a
   expect(
     (await runtime.backend!.agents.get("builtin-subagent"))!.displayName
   ).toBe("Saved custom name");
+  const customized = (await runtime.backend!.agents.get("builtin-subagent"))!;
+  await runtime.backend!.agents.delete({
+    id: customized.id,
+    operationId: crypto.randomUUID(),
+    expectedRevision: customized.repositoryRevision!,
+  });
+  await call("subAgents.ensureBaseline", null);
+  expect(
+    (await runtime.backend!.agents.get("builtin-subagent"))!.subAgentConfig!
+      .enabled
+  ).toBe(true);
   const child = (await runtime.backend!.agents.get("child"))!;
   child.subAgentConfig!.enabled = false;
   await runtime.backend!.agents.save({
@@ -698,4 +732,150 @@ it("links nested delegations to their accepted parent and permits ancestor task 
   expect((await finish(foreign.id)).error?.code).toBe(
     "SUB_AGENT_ACCESS_DENIED"
   );
+});
+it("adopts old handles beside existing backend tasks, permits explicit continuation, and never replays historical execution or notifications", async () => {
+  const existing = result(
+    await ask({ agentId: "child", message: "current backend task" })
+  );
+  const saved = await snapshot(existing.taskId);
+  const { SessionRepository } = await import("../chat/repository");
+  const { openSessionDatabase } = await import("../chat/database");
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    session: {
+      id: "legacy-parent",
+      name: "Parent",
+      createdAt: "2026-11-01",
+      updatedAt: "2026-11-01",
+      messageCount: 0,
+      rootNodeId: "root",
+      activeLeafId: "root",
+      history: [],
+      historyIndex: -1,
+      nodes: {
+        root: {
+          id: "root",
+          parentId: null,
+          childrenIds: [],
+          role: "system",
+          content: "",
+          status: "complete",
+        },
+      },
+    },
+  });
+  await runtime.shutdown();
+  // Upgrade fixture: an earlier repository already owns sessions and current tasks,
+  // but has not yet consumed the window-owned sub-agent files.
+  const db = await openSessionDatabase(
+    path.join(root, "llm-chat/session-repository.sqlite")
+  );
+  db.prepare(
+    "DELETE FROM metadata WHERE id='subAgentsMigrationComplete'"
+  ).run();
+  db.close();
+  await fs.mkdir(path.join(root, "background-tasks"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "background-tasks/tasks.json"),
+    JSON.stringify({
+      tasks: [
+        { ...saved, state: "failed" },
+        {
+          ...saved,
+          taskId: "legacy-task",
+          conversationId: "legacy-conversation",
+          parentSessionId: "legacy-parent",
+          state: "running",
+          seq: 7,
+          generationId: undefined,
+          result: undefined,
+        },
+      ],
+    }),
+    "utf8"
+  );
+  await fs.mkdir(path.join(root, "sub-agent"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "sub-agent/conversations.json"),
+    JSON.stringify({
+      conversations: [
+        {
+          conversationId: "orphan-conversation",
+          agentId: "child",
+          sessionId: existing.childSessionId,
+          createdAt: saved.createdAt,
+          lastUsedAt: saved.updatedAt,
+        },
+      ],
+    }),
+    "utf8"
+  );
+  runtime = create();
+  const imported = (await call("subAgents.getTask", {
+    taskId: "legacy-task",
+  })) as SubAgentTaskSnapshot;
+  expect(imported).toMatchObject({ state: "interrupted", seq: 8 });
+  expect(imported.generationId).toBeUndefined();
+  expect((await snapshot(existing.taskId)).state).toBe("completed");
+  expect(
+    await call("subAgents.getApprovals", { taskId: imported.taskId })
+  ).toEqual([]);
+  expect(
+    await call("subAgents.cancelTask", { taskId: imported.taskId })
+  ).toEqual(imported);
+  expect(requests).toHaveLength(1);
+  expect(
+    Object.keys(
+      (await runtime.backend!.sessions.get("legacy-parent"))!.detail.nodes
+    )
+  ).toEqual(["root"]);
+  const guidance = {
+    operationId: "legacy-guidance",
+    taskId: imported.taskId,
+    message: "legacy guidance",
+  };
+  await call("subAgents.sendMessage", guidance);
+  await call("subAgents.sendMessage", guidance);
+  const denied = await ask(
+    {
+      agentId: "child",
+      message: "stolen",
+      conversationId: "legacy-conversation",
+    },
+    "other"
+  );
+  expect(denied.error?.code).toBe("SUB_AGENT_ACCESS_DENIED");
+  const orphan = await ask({
+    agentId: "child",
+    message: "unknown ownership",
+    conversationId: "orphan-conversation",
+  });
+  expect(orphan.error?.code).toBe("SUB_AGENT_ACCESS_DENIED");
+  const continued = result(
+    await ask({
+      agentId: "child",
+      message: "resume explicitly",
+      conversationId: "legacy-conversation",
+    })
+  );
+  expect(continued.childSessionId).toBe(existing.childSessionId);
+  expect(continued.taskId).not.toBe(imported.taskId);
+  expect(requests).toHaveLength(2);
+  expect(JSON.stringify(requests[1])).toContain("legacy guidance");
+  const child = (await runtime.backend!.sessions.get(existing.childSessionId))!;
+  expect(
+    Object.values(child.detail.nodes).filter(
+      (node) => node.content === "legacy guidance"
+    )
+  ).toHaveLength(1);
+  await runtime.shutdown();
+  const repository = new SessionRepository(root);
+  expect((await repository.subAgents.get("legacy-task")).snapshot).toEqual(
+    imported
+  );
+  expect(
+    Object.keys((await repository.get("legacy-parent"))!.detail.nodes)
+  ).toEqual(["root"]);
+  await repository.close();
 });

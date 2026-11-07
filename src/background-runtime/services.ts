@@ -307,6 +307,7 @@ export class BackgroundRuntimeServices {
       } catch (error) {
         const known =
           error instanceof SessionRepositoryError ||
+          error instanceof AgentRepositoryError ||
           error instanceof ToolRuntimeError;
         return this.failure(
           request,

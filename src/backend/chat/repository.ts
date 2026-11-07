@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  decodeLegacySubAgents,
+  LEGACY_SUB_AGENT_FILES,
+} from "../sub-agents/legacy";
 import { SubAgentJournal, SUB_AGENT_SCHEMA } from "../sub-agents/journal";
 import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 import { resetTreeHistory } from "../../shared/chat/history";
@@ -44,6 +48,7 @@ interface FolderState {
 }
 interface RepositoryMetadata {
   migrationComplete: boolean;
+  subAgentsMigrationComplete: boolean;
   folders: FolderState;
   legacySelection: string | null;
 }
@@ -266,6 +271,34 @@ export class SessionRepository {
         this.setMeta("migrationComplete", true);
       });
     }
+    await this.migrateLegacySubAgents();
+  }
+  private async migrateLegacySubAgents() {
+    if (this.meta("subAgentsMigrationComplete")) return;
+    const files = new Map<string, string>();
+    for (const relative of LEGACY_SUB_AGENT_FILES) {
+      const raw = await this.optional(relative);
+      if (raw === null) continue;
+      files.set(relative, raw);
+      const hash = createHash("sha256").update(raw).digest("hex");
+      const backup = `sub-agent/legacy-backups/${hash}.json`;
+      await this.archive(backup, raw);
+    }
+    const legacy = decodeLegacySubAgents(files);
+    this.atomic(() => {
+      if (this.meta("subAgentsMigrationComplete")) return;
+      this.subAgents.importLegacy(legacy.conversations, legacy.tasks);
+      for (const issue of legacy.issues) this.issue(issue);
+      for (const conversation of legacy.conversations)
+        if (!this.row(conversation.sessionId)?.document_json)
+          this.issue({
+            source: `sub-agent/conversations.json#${conversation.conversationId}`,
+            id: conversation.sessionId,
+            message:
+              "历史子对话引用的会话文件缺失，关系已保留，请从备份恢复会话",
+          });
+      this.setMeta("subAgentsMigrationComplete", true);
+    });
   }
   private meta<K extends keyof RepositoryMetadata>(
     id: K
@@ -432,15 +465,30 @@ export class SessionRepository {
     }
     return sources;
   }
+  private async archive(relative: string, raw: string) {
+    const previous = await this.optional(relative);
+    if (previous !== null) {
+      if (previous !== raw)
+        fail(
+          "LEGACY_BACKUP_CONFLICT",
+          "历史数据备份内容异常，请检查备份目录后重启"
+        );
+      return;
+    }
+    try {
+      await writeAtomic(await this.safe(relative), raw);
+    } catch (error) {
+      // A concurrent owner can publish the same content-addressed backup first.
+      if ((await this.optional(relative)) !== raw) throw error;
+    }
+  }
   private async backup(source: Source) {
     const hash = createHash("sha256").update(source.raw).digest("hex");
     const relative = `llm-chat/session-backups/${hash}.json`;
-    if ((await this.optional(relative)) === null)
-      await writeAtomic(await this.safe(relative), source.raw);
+    await this.archive(relative, source.raw);
     if (source.error) {
       const quarantine = `llm-chat/sessions-corrupt/${source.id}.${hash}.json`;
-      if ((await this.optional(quarantine)) === null)
-        await writeAtomic(await this.safe(quarantine), source.raw);
+      await this.archive(quarantine, source.raw);
     }
   }
   private issue(issue: SessionRepositoryIssue) {

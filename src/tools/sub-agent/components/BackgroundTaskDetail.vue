@@ -154,31 +154,17 @@ const canCancel = computed(
 
 const {
   approvals,
+  history: settledApprovals,
   error: approvalError,
   busy: approvalBusy,
   refresh: refreshApprovals,
   resolve: resolveApproval,
-} = useSubAgentApprovals(computed(() => props.task?.taskId));
+} = useSubAgentApprovals(
+  computed(() => props.task?.taskId),
+  computed(() => props.task?.approvals)
+);
 const pendingApprovals = computed(() =>
   approvals.value.filter((item) => item.approval.status === "pending")
-);
-const settledApprovals = computed<BackgroundTaskApprovalRecord[]>(() =>
-  approvals.value
-    .filter((item) => item.approval.status !== "pending")
-    .sort((a, b) => (b.approval.resolvedAt ?? 0) - (a.approval.resolvedAt ?? 0))
-    .map(({ approval }) => ({
-      requestId: approval.id,
-      toolId: "",
-      methodName: "",
-      toolName: approval.title,
-      decision: approval.status === "approved" ? "approved" : "rejected",
-      origin: approval.audit?.origin ?? "cancelled",
-      arbiterEngine: approval.audit?.arbiter?.engine,
-      arbiterAction: approval.audit?.arbiter?.action,
-      risk: approval.audit?.arbiter?.risk,
-      riskLevel: approval.audit?.arbiter?.llm?.riskLevel,
-      at: new Date(approval.resolvedAt ?? approval.requestedAt).toISOString(),
-    }))
 );
 
 const APPROVAL_ORIGIN_LABELS: Record<string, string> = {

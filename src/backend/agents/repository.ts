@@ -621,6 +621,40 @@ export class AgentRepository {
       return receipt;
     });
   }
+  /** Internal bundled-default admission. Saved entities win; an explicit deletion can be reset. */
+  async materializeMissing(input: ChatAgent): Promise<void> {
+    identity(input.id);
+    const agent = document(input, input.id);
+    await this.initialize();
+    return this.transaction(async (check) => {
+      const record = await this.readRecord(agent.id);
+      if (record?.document) return;
+      const external = await this.optional(
+        `agent-manager/agents/${agent.id}/agent.json`
+      );
+      if (!record && external !== null)
+        fail("AGENT_EXTERNAL_CHANGED", "该智能体已有配置文件，请先导入配置");
+      if (external !== null) await this.backup(agent.id, external);
+      const next: RecordFile = {
+        schema: 1,
+        id: agent.id,
+        revision: (record?.revision ?? 0) + 1,
+        document: agent,
+        projection: {
+          before: external === null ? null : hash(external),
+          after: hash(encoded(agent)),
+        },
+        operations: record?.operations ?? {},
+      };
+      await this.commit(next, check);
+      await this.materialize(next).catch((error) =>
+        this.logger.warn("内置智能体已保存，配置文件同步待重试", {
+          id: next.id,
+          error,
+        })
+      );
+    });
+  }
   async delete(command: AgentIdentityCommand): Promise<AgentWriteReceipt> {
     this.operation(command);
     identity(command.id);

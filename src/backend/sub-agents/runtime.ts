@@ -108,7 +108,8 @@ export class SubAgentRuntime {
     const parent = (await this.journal.list()).find(
       (record) =>
         record.generationId === generation.id ||
-        record.generationOperationId === generation.operationId
+        (record.source !== "legacy" &&
+          record.generationOperationId === generation.operationId)
     );
     return {
       agent: tool.agent,
@@ -171,6 +172,11 @@ export class SubAgentRuntime {
       async () => {
         const previous = await this.journal.find(operationId);
         if (previous) {
+          if (previous.source === "legacy")
+            throw new ToolRuntimeError(
+              "SUB_AGENT_OPERATION_CONFLICT",
+              "历史任务仅供查看，请重新派发"
+            );
           if (previous.requestHash !== requestHash)
             throw new ToolRuntimeError(
               "SUB_AGENT_OPERATION_CONFLICT",
@@ -242,6 +248,11 @@ export class SubAgentRuntime {
               record.snapshot.conversationId === conversation!.conversationId
           );
           if (owner) await this.access(owner, caller);
+          else if (caller.agent)
+            throw new ToolRuntimeError(
+              "SUB_AGENT_ACCESS_DENIED",
+              "历史子对话缺少派发归属，请创建新子任务，或由用户打开原会话继续处理"
+            );
         }
         const child = conversation
           ? undefined
@@ -283,7 +294,7 @@ export class SubAgentRuntime {
           runtimeGeneration: 1,
           ...(caller.parentTaskId ? { parentTaskId: caller.parentTaskId } : {}),
         };
-        let record = await this.journal.accept(
+        let record: SubAgentRecord = await this.journal.accept(
           {
             operationId,
             requestHash,
@@ -386,7 +397,7 @@ export class SubAgentRuntime {
           conversationId: snapshot.conversationId,
           childSessionId: snapshot.childSessionId,
           state: snapshot.state,
-          agentId: record.agent.id,
+          agentId,
           agentName: snapshot.targetAgent.actorDisplayName,
           ...(reply !== undefined ? { response: reply } : {}),
           ...(snapshot.error ? { error: snapshot.error.message } : {}),
@@ -590,6 +601,7 @@ export class SubAgentRuntime {
   private deliver(record: SubAgentRecord) {
     const id = record.snapshot.taskId;
     if (
+      record.source === "legacy" ||
       record.delivery !== "pending" ||
       !subAgentTerminal(record.snapshot.state) ||
       this.deliveries.has(id)
@@ -614,7 +626,7 @@ export class SubAgentRuntime {
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: `子任务「${record.snapshot.targetAgent.actorDisplayName || record.agent.id}」${record.snapshot.state === "completed" ? "已完成" : "已结束"}：\n${record.snapshot.result?.summary || record.snapshot.error?.message || ""}\nconversationId: ${record.snapshot.conversationId}`,
+          content: `子任务「${record.snapshot.targetAgent.actorDisplayName || record.snapshot.targetAgent.actorId || "智能体"}」${record.snapshot.state === "completed" ? "已完成" : "已结束"}：\n${record.snapshot.result?.summary || record.snapshot.error?.message || ""}\nconversationId: ${record.snapshot.conversationId}`,
           status: "complete",
           isEnabled: true,
           metadata: {
@@ -733,6 +745,10 @@ export class SubAgentRuntime {
   }
   async call(method: keyof SubAgentRpc, value: unknown): Promise<unknown> {
     await this.ready();
+    if (method === "subAgents.ensureBaseline") {
+      await this.baseline.ensure();
+      return null;
+    }
     if (method === "subAgents.listTasks")
       return (await this.journal.list()).map((record) => {
         this.deliver(record);

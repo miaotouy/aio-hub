@@ -80,3 +80,42 @@ it("routes decisions to the actual tool task and reconciles a decision made by a
   expect(view.busy.value.size).toBe(0);
   expect(view.error.value).toContain("其他窗口处理");
 });
+it("keeps imported audit history visible and prefers current backend settlement for the same request", async () => {
+  client.approvals.mockResolvedValue([
+    item("new", "approved"),
+    item("pending"),
+  ]);
+  const saved = ref([
+    {
+      requestId: "old",
+      toolId: "file",
+      methodName: "write",
+      toolName: "Saved write",
+      decision: "rejected" as const,
+      origin: "manual" as const,
+      at: "1970-01-01T00:00:00.000Z",
+    },
+    {
+      requestId: "new",
+      toolId: "file",
+      methodName: "read",
+      toolName: "Saved read",
+      decision: "rejected" as const,
+      origin: "manual" as const,
+      at: "1970-01-01T00:00:00.000Z",
+    },
+  ]);
+  const scope = effectScope();
+  scopes.push(scope);
+  const view = scope.run(() => useSubAgentApprovals(ref("imported"), saved))!;
+  await flushPromises();
+  expect(
+    view.history.value.map((record) => [record.requestId, record.decision])
+  ).toEqual([
+    ["new", "approved"],
+    ["old", "rejected"],
+  ]);
+  client.approvals.mockResolvedValue([]);
+  await view.refresh();
+  expect(view.history.value).toEqual(saved.value);
+});

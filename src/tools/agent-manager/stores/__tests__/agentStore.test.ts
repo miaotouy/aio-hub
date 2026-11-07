@@ -126,6 +126,7 @@ describe("agentStore migration loading", () => {
       indexedCount: 0,
     });
     const store = useAgentStore();
+    store.agents = [agent];
     const createDefaults = vi
       .spyOn(store, "createDefaultAgents")
       .mockResolvedValue();
@@ -133,6 +134,7 @@ describe("agentStore migration loading", () => {
     await expect(store.loadAgents()).resolves.toBe(true);
 
     expect(createDefaults).toHaveBeenCalledTimes(1);
+    expect(store.agents).toEqual([]);
   });
 
   it("preserves current in-memory Agents when loading fails", async () => {

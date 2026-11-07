@@ -123,7 +123,9 @@ async function restoreMissingBaselines(): Promise<void> {
     logger.info("已补全缺失的内置子智能体");
   } catch (error) {
     logger.error("补全内置子智能体失败", error as Error);
-    customMessage.error("补全失败，请查看日志");
+    customMessage.error(
+      error instanceof Error ? error.message : "补全失败，请重试"
+    );
   } finally {
     restoring.value = false;
   }

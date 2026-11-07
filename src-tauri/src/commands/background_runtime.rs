@@ -490,6 +490,7 @@ pub async fn background_runtime_call(
             | "chat.cancelGeneration"
             | "chat.startGeneration"
             | "subAgents.getApprovals"
+            | "subAgents.ensureBaseline"
             | "subAgents.listTasks"
             | "subAgents.getTask"
             | "subAgents.cancelTask"

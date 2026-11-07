@@ -12,7 +12,8 @@ export interface SubAgentConversation {
   createdAt: string;
   lastUsedAt: string;
 }
-export interface SubAgentRecord {
+export interface SubAgentExecutionRecord {
+  source?: "runtime";
   operationId: string;
   requestHash: string;
   snapshot: SubAgentTaskSnapshot;
@@ -25,6 +26,16 @@ export interface SubAgentRecord {
   generationId?: string;
   delivery: "pending" | "delivered" | "none" | "unavailable";
 }
+/** Imported snapshots have no executable binding or pending delivery. */
+export interface LegacySubAgentRecord {
+  source: "legacy";
+  operationId: string;
+  requestHash: string;
+  snapshot: SubAgentTaskSnapshot;
+  delivery: "none";
+  generationId?: never;
+}
+export type SubAgentRecord = SubAgentExecutionRecord | LegacySubAgentRecord;
 export const SUB_AGENT_SCHEMA = `CREATE TABLE IF NOT EXISTS sub_agent_tasks(id TEXT PRIMARY KEY,operation_id TEXT UNIQUE NOT NULL,body_json TEXT NOT NULL);CREATE TABLE IF NOT EXISTS sub_agent_conversations(id TEXT PRIMARY KEY,body_json TEXT NOT NULL);`;
 export const subAgentTerminal = (state: string) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(state);
@@ -80,7 +91,7 @@ export class SubAgentJournal {
       : undefined;
   }
   accept(
-    record: SubAgentRecord,
+    record: SubAgentExecutionRecord,
     conversation: SubAgentConversation,
     child?: SessionDocument
   ) {
@@ -93,7 +104,7 @@ export class SubAgentJournal {
         if (previous) {
           const saved = JSON.parse(
             String(previous.body_json)
-          ) as SubAgentRecord;
+          ) as SubAgentExecutionRecord;
           if (saved.requestHash !== record.requestHash)
             fail("SUB_AGENT_OPERATION_CONFLICT", "同一派发操作已用于其他输入");
           return saved;
@@ -126,6 +137,31 @@ export class SubAgentJournal {
       });
     });
   }
+  importLegacy(
+    conversations: SubAgentConversation[],
+    snapshots: SubAgentTaskSnapshot[]
+  ) {
+    for (const conversation of conversations)
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO sub_agent_conversations(id,body_json) VALUES(?,?)"
+        )
+        .run(conversation.conversationId, JSON.stringify(conversation));
+    for (const snapshot of snapshots) {
+      const record: LegacySubAgentRecord = {
+        source: "legacy",
+        operationId: `legacy-subagent:${snapshot.taskId}`,
+        requestHash: "",
+        snapshot,
+        delivery: "none",
+      };
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO sub_agent_tasks(id,operation_id,body_json) VALUES(?,?,?)"
+        )
+        .run(snapshot.taskId, record.operationId, JSON.stringify(record));
+    }
+  }
   recover() {
     return this.ports.track(async () => {
       await this.ports.ready();
@@ -140,7 +176,11 @@ export class SubAgentJournal {
           .prepare("SELECT body_json FROM sub_agent_tasks")
           .all()) {
           const record = JSON.parse(String(row.body_json)) as SubAgentRecord;
-          if (subAgentTerminal(record.snapshot.state)) continue;
+          if (
+            record.source === "legacy" ||
+            subAgentTerminal(record.snapshot.state)
+          )
+            continue;
           const generation = generations.find(
             (run) => run.operationId === record.generationOperationId
           );

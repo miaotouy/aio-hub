@@ -26,23 +26,14 @@ import { migratePluginOcrEngineConfig } from "../platform/config-migration";
 import type {
   OcrEngineConfig,
   OcrEngineType,
-  SlicerConfig,
+  SmartOcrConfig,
   EngineConfigs,
 } from "../types";
 
 // 创建模块错误处理器
 const errorHandler = createModuleErrorHandler("smart-ocr/config");
 
-export interface SmartOcrConfig {
-  // 当前选择的引擎类型
-  currentEngineType: OcrEngineType;
-  // 所有引擎的配置（按类型分别存储）
-  engineConfigs: EngineConfigs;
-  // 智能切图配置
-  slicerConfig: SlicerConfig;
-  // 配置版本
-  version: string;
-}
+export type { SmartOcrConfig } from "../types";
 
 // 默认配置
 export const defaultSmartOcrConfig: SmartOcrConfig = {

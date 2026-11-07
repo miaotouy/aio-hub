@@ -18,6 +18,9 @@ export interface BackgroundContextHostCapabilities {
   importGeneratedAsset?(
     request: import("./generated-assets").GeneratedAssetRequest
   ): Promise<import("../../types/asset-management").Asset>;
+  publishTranscriptionResult?(
+    reference: import("./transcription-result").TranscriptionResultReference
+  ): Promise<import("../../types/asset-management").Asset>;
   getAssetRoot(signal?: AbortSignal): Promise<string>;
   getAssetById?(
     id: string,

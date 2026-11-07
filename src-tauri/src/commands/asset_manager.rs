@@ -288,6 +288,9 @@ pub struct DerivedDataInfo {
     /// 错误信息 (如果生成失败)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// 生成结果的部分失败或空内容提示
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 /// 资产元数据

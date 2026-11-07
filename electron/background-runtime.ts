@@ -292,6 +292,7 @@ export class BackgroundRuntime {
         "context.files.policy",
         "context.assets.root",
         "context.assets.importGenerated",
+        "context.assets.publishTranscription",
         "context.assets.get",
         "context.recall.run",
         "context.knowledge.listLibraries",

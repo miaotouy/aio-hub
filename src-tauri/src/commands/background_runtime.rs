@@ -16,6 +16,7 @@ mod generated_assets;
 mod knowledge;
 mod recall;
 mod system_proxy;
+mod transcription_result;
 
 const RUNTIME_VERSION: &str = "0.29.0-bun-worker";
 const PROTOCOL_VERSION: u32 = 2;

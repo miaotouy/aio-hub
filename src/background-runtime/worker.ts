@@ -167,6 +167,8 @@ function receive(message: unknown) {
           host.call("context.assets.root", undefined, signal),
         importGeneratedAsset: (request) =>
           host.call("context.assets.importGenerated", request),
+        publishTranscriptionResult: (request) =>
+          host.call("context.assets.publishTranscription", request),
         getAssetById: (id, signal) =>
           host.call("context.assets.get", { id }, signal),
         getLocalSecurity: (signal) =>
@@ -260,6 +262,8 @@ if (electronHost) {
             host.call("context.knowledge.listLibraries", undefined, signal),
           importGeneratedAsset: (request) =>
             host.call("context.assets.importGenerated", request),
+          publishTranscriptionResult: (request) =>
+            host.call("context.assets.publishTranscription", request),
           getAssetById: (id, signal) =>
             host.call("context.assets.get", { id }, signal),
           getAssetRoot: (signal) =>

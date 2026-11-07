@@ -38,19 +38,10 @@ vi.mock("@/platform/native/events", () => ({ listen: vi.fn() }));
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({ info: vi.fn(), error: vi.fn() }),
 }));
-vi.mock("../engines/base", () => ({
-  getEffectiveConfig: () => ({}),
-  getModelParams: () => ({
-    modelIdentifier: "p::asr",
-    prompt: "transcribe {filename}",
-    timeout: 120,
-    enableRepetitionDetection: false,
-    enableRefusalDetection: false,
-  }),
-}));
 vi.mock("@/utils/modelIdUtils", () => ({
   parseModelCombo: () => ["p", "asr"],
 }));
+import { DEFAULT_TRANSCRIPTION_CONFIG } from "../defaults";
 import { AudioTranscriptionEngine } from "../engines/audio.engine";
 // Long audio must remain a native file upload even when the saved channel selects native networking.
 it("submits desktop STT assets by file reference without base64 expansion in the renderer", async () => {
@@ -62,7 +53,16 @@ it("submits desktop STT assets by file reference without base64 expansion in the
       filename: "clip.wav",
       mimeType: "audio/wav",
     },
-    config: {},
+    config: {
+      ...structuredClone(DEFAULT_TRANSCRIPTION_CONFIG),
+      modelIdentifier: "p::asr",
+      customPrompt: "transcribe {filename}",
+      audio: {
+        ...DEFAULT_TRANSCRIPTION_CONFIG.audio,
+        customPrompt: "",
+        modelIdentifier: "",
+      },
+    },
   } as never);
   expect(mocks.send).toHaveBeenCalledWith(
     expect.objectContaining({

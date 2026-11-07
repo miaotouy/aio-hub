@@ -12,35 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { markRaw } from "vue";
 import type {
-  ToolConfig,
   ToolRegistry,
   ServiceMetadata,
   ToolContext,
 } from "@/services/types";
-import { Wrench } from "lucide-vue-next";
 import { taskManager } from "./core/async-task";
 import { createModuleLogger } from "@/utils/logger";
 import { useToolCallingStore } from "@/tools/llm-chat/stores/toolCallingStore";
 import { useAsyncTaskStore } from "./stores/asyncTaskStore";
 import { executeToolRequests as internalExecuteToolRequests } from "./core/executor";
 import { normalizeAgentBooleanFields } from "@/utils/agentArgs";
-
 // actions 层 — 仅存放复杂业务逻辑或耗时测试任务
 import * as actions from "./actions";
 
 const logger = createModuleLogger("tool-calling/registry");
-
-export const toolConfig: ToolConfig = {
-  name: "工具调用测试",
-  icon: markRaw(Wrench),
-  path: "/tool-calling-tester",
-  component: () => import("./ToolCallingTester.vue"),
-  description: "内部工具调用系统的调试与验证矩阵",
-  category: ["开发工具"],
-  version: "1.2.0",
-};
 
 export class ToolCallingRegistry implements ToolRegistry {
   readonly id = "tool-calling";

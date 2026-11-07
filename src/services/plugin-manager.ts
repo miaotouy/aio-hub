@@ -27,7 +27,7 @@ import {
   markPluginRuntimeFailure,
 } from "./plugin-diagnostics";
 import { useToolsStore } from "@/stores/tools";
-import type { ToolConfig } from "@/services/types";
+import type { ToolConfig } from "@/presentation/tools";
 import { markRaw, h, ref, reactive, type Component } from "vue";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";

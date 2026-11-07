@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { TOOL_RUNTIME_METHODS } from "../src/shared/runtime/tools";
 import type {
   HostServiceHandler,
   HostServiceRequest,
@@ -405,6 +406,7 @@ export class BackgroundRuntime {
       throw failure("INVALID_ARGUMENT", "后台运行时请求参数无效");
     if (
       ![
+        ...TOOL_RUNTIME_METHODS,
         "runtime.ping",
         "runtime.getInfo",
         "channels.resolveCandidates",

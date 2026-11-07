@@ -20,7 +20,9 @@ import { customMessage } from "@/utils/customMessage";
 import { open, save } from "@/platform/native/dialog";
 import { writeTextFile } from "@/platform/native/fs";
 import { readText, writeText } from "@/platform/native/clipboard";
-import { inferLanguage, loadFile, generatePatch } from "../engine";
+import { inferLanguage } from "../engine";
+import { backendToolsClient } from "@/services/backend-tools-client";
+import type { PatchResult } from "../types";
 import type { FileReadResult } from "../types";
 
 const logger = createModuleLogger("tools/text-diff/composable");
@@ -245,7 +247,11 @@ export function useTextDiff() {
           };
         }
 
-        return await loadFile(filePath as string);
+        return await backendToolsClient.execute<FileReadResult>(
+          "text-diff",
+          "loadFile",
+          { filePath: filePath as string }
+        );
       },
       {
         userMessage: "打开文件失败",
@@ -291,7 +297,14 @@ export function useTextDiff() {
    * 加载文件到指定侧
    */
   const loadFileToSide = async (filePath: string, side: "left" | "right") => {
-    const result = await loadFile(filePath);
+    const result = await errorHandler.wrapAsync(
+      () =>
+        backendToolsClient.execute<FileReadResult>("text-diff", "loadFile", {
+          filePath,
+        }),
+      { userMessage: "加载文件失败" }
+    );
+    if (!result) return;
 
     if (result.success) {
       if (side === "left") {
@@ -500,11 +513,20 @@ export function useTextDiff() {
         return;
       }
     } else if (type === "patch") {
-      const patchResult = generatePatch(textA.value, textB.value, {
-        oldFileName: leftFileName.value,
-        newFileName: rightFileName.value,
-        ignoreWhitespace: ignoreWhitespace.value,
-      });
+      const patchResult = await errorHandler.wrapAsync(
+        () =>
+          backendToolsClient.query<PatchResult>("text-diff", "patch", {
+            oldText: textA.value,
+            newText: textB.value,
+            options: {
+              oldFileName: leftFileName.value,
+              newFileName: rightFileName.value,
+              ignoreWhitespace: ignoreWhitespace.value,
+            },
+          }),
+        { userMessage: "生成补丁失败" }
+      );
+      if (!patchResult) return;
 
       if (!patchResult.success) {
         customMessage.warning(patchResult.error || "无法生成补丁");
@@ -588,11 +610,20 @@ export function useTextDiff() {
    */
   const exportPatch = async () => {
     // 生成补丁
-    const patchResult = generatePatch(textA.value, textB.value, {
-      oldFileName: leftFileName.value,
-      newFileName: rightFileName.value,
-      ignoreWhitespace: ignoreWhitespace.value,
-    });
+    const patchResult = await errorHandler.wrapAsync(
+      () =>
+        backendToolsClient.query<PatchResult>("text-diff", "patch", {
+          oldText: textA.value,
+          newText: textB.value,
+          options: {
+            oldFileName: leftFileName.value,
+            newFileName: rightFileName.value,
+            ignoreWhitespace: ignoreWhitespace.value,
+          },
+        }),
+      { userMessage: "生成补丁失败" }
+    );
+    if (!patchResult) return;
 
     if (!patchResult.success) {
       customMessage.warning(patchResult.error || "无法生成补丁");

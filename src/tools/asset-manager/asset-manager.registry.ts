@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolRegistry, ToolConfig } from "@/services/types";
-import { markRaw } from "vue";
-import { AssetManagerIcon } from "@aiohub/tool-icons";
+import type { ToolRegistry } from "@/services/types";
 import { createModuleLogger } from "@/utils/logger";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 
@@ -56,19 +54,6 @@ export default AssetManagerRegistry;
 
 // 同时导出单例实例供直接使用
 export const assetManagerRegistry = new AssetManagerRegistry();
+
 /** @deprecated 请使用 assetManagerRegistry */
 export const assetManagerService = assetManagerRegistry;
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "资产管理器",
-  path: "/asset-manager",
-  runMode: "main-only",
-  icon: markRaw(AssetManagerIcon),
-  component: () => import("./AssetManager.vue"),
-  description: "可视化管理应用内导入的所有资产，支持搜索、筛选和预览",
-  category: ["文件管理"],
-  version: "1.2.0",
-};

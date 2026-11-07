@@ -12,13 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  ServiceMetadata,
-  ToolRegistry,
-  ToolConfig,
-} from "@/services/types";
-import { markRaw } from "vue";
-import { Bot } from "lucide-vue-next";
+import type { ServiceMetadata, ToolRegistry } from "@/services/types";
 
 /**
  * Agent Manager 注册器
@@ -41,18 +35,3 @@ export default class AgentManagerRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "智能体大厅",
-  path: "/agent-manager",
-  runMode: "any",
-  icon: markRaw(Bot),
-  component: () => import("./AgentManager.vue"),
-  description:
-    "管理和配置你的 AI 智能体，支持导入导出、私有资产和世界书管理，提供智能体大厅一键开聊体验",
-  category: ["效率工具"],
-  version: "1.0.0",
-};

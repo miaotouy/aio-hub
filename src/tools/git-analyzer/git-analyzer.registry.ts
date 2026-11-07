@@ -1,25 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-import type {
-  ToolRegistry,
-  ToolConfig,
-  ServiceMetadata,
-} from "@/services/types";
-import type { SettingItem } from "@/types/settings-renderer";
-import { markRaw } from "vue";
-import { GitGraph } from "lucide-vue-next";
+// SPDX-License-Identifier: Apache-2.0
+import type { ToolRegistry, ServiceMetadata } from "@/services/types";
 import { coerceAgentBoolean } from "@/utils/agentArgs";
 import {
   analyzeRepository,
@@ -37,62 +18,17 @@ import {
   createAgentExportConfig,
 } from "./formatters";
 
-/**
- * Git 仓库 analysis 注册器
- */
 export default class GitAnalyzerRegistry implements ToolRegistry {
   public readonly id = "git-analyzer";
   public readonly runMode = "any";
   public readonly name = "Git 分析器";
   public readonly description = "分析 Git 仓库的提交历史、贡献者统计和活跃度";
-
-  public readonly settingsSchema: SettingItem[] = [
-    {
-      id: "ga-default-limit",
-      label: "默认提交数量",
-      component: "ElInputNumber",
-      modelPath: "defaultLimit",
-      hint: "分析时默认加载的提交数量",
-      keywords: "提交 数量 限制",
-      defaultValue: 100,
-      props: { min: 10, max: 1000, step: 10 },
-    },
-    {
-      id: "ga-default-date-format",
-      label: "默认日期格式",
-      component: "ElSelect",
-      modelPath: "defaultDateFormat",
-      hint: "分析结果中日期的显示格式",
-      keywords: "日期 格式",
-      defaultValue: "iso",
-      props: {
-        options: [
-          { label: "ISO 8601", value: "iso" },
-          { label: "本地时间", value: "local" },
-          { label: "相对时间", value: "relative" },
-          { label: "时间戳", value: "timestamp" },
-        ],
-      },
-    },
-    {
-      id: "ga-include-author",
-      label: "默认包含作者",
-      component: "ElSwitch",
-      modelPath: "includeAuthor",
-      hint: "分析结果中是否默认包含作者信息",
-      keywords: "作者",
-      defaultValue: true,
-    },
-    {
-      id: "ga-include-email",
-      label: "默认包含邮箱",
-      component: "ElSwitch",
-      modelPath: "includeEmail",
-      hint: "分析结果中是否默认包含作者邮箱",
-      keywords: "邮箱",
-      defaultValue: false,
-    },
-  ];
+  public readonly defaultSettings = {
+    defaultLimit: 100,
+    defaultDateFormat: "iso",
+    includeAuthor: true,
+    includeEmail: false,
+  };
 
   /**
    * 获取仓库格式化分析摘要（Agent facade）
@@ -501,17 +437,3 @@ export default class GitAnalyzerRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "Git 分析器",
-  path: "/git-analyzer",
-  runMode: "any",
-  icon: markRaw(GitGraph),
-  component: () => import("./GitAnalyzer.vue"),
-  description: "Git提交记录分析和可视化处理工具",
-  category: ["开发工具"],
-  version: "2.3.0",
-};

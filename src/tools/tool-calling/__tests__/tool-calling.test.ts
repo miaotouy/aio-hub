@@ -23,20 +23,25 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { toolRegistryManager } from "@/services/registry";
 import { VcpToolCallingProtocol } from "../core/protocols/vcp-protocol";
 import { parseToolRequests } from "../core/parser";
 import { executeToolRequests } from "../core/executor";
 import { createToolDiscoveryService } from "../core/discovery";
 import { processToolCallCycle, formatResultsForContext } from "../core/engine";
+import { toolCatalog } from "@/services/tool-catalog";
 import type { ToolCallConfig } from "../types";
-import {
-  MockSyncTool,
-  MockTimeoutTool,
-  MockSecurityTool,
-  MockAsyncTool,
-  MockSchemaTool,
-} from "./mock-tools";
+import { createCallingFixture } from "./mock-tools";
+vi.mock("@/services/backend-tools-client", async () => {
+  const { createCallingFixture } = await import("./mock-tools");
+  const fixture = createCallingFixture();
+  return { backendToolsClient: fixture.client, callingFixture: fixture };
+});
+import * as backendModule from "@/services/backend-tools-client";
+const fixture = (
+  backendModule as unknown as {
+    callingFixture: ReturnType<typeof createCallingFixture>;
+  }
+).callingFixture;
 
 // ============================================================
 // 测试配置
@@ -65,18 +70,10 @@ const discovery = createToolDiscoveryService();
 // ============================================================
 
 beforeAll(async () => {
-  await toolRegistryManager.register(
-    new MockSyncTool(),
-    new MockTimeoutTool(),
-    new MockSecurityTool(),
-    new MockAsyncTool(),
-    new MockSchemaTool()
-  );
+  await fixture.ready;
+  await toolCatalog.refresh();
 });
-
-afterAll(async () => {
-  await toolRegistryManager.dispose();
-});
+afterAll(() => fixture.runtime.shutdown());
 
 // ============================================================
 // 1. 协议解析测试
@@ -369,8 +366,31 @@ message:「始」hello「末」
     });
 
     expect(results).toHaveLength(1);
-    expect(results[0].status).toBe("success");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("success");
     expect(results[0].result).toBe("hello");
+  });
+
+  it("区分不同调用中的模型请求标识，并复用同一提交的后台回执", async () => {
+    const text = `<<<[TOOL_REQUEST]>>>
+tool_name:「始」mock-sync「末」,
+command:「始」echo「末」,
+message:「始」same payload「末」
+<<<[END_TOOL_REQUEST]>>>`;
+    const first = parseToolRequests(text, protocol);
+    const second = parseToolRequests(text, protocol);
+    expect(first[0].requestId).toBe(second[0].requestId);
+    const one = (
+      await executeToolRequests(first, { config: defaultConfig })
+    )[0];
+    const two = (
+      await executeToolRequests(second, { config: defaultConfig })
+    )[0];
+    const retry = (
+      await executeToolRequests(first, { config: defaultConfig })
+    )[0];
+    expect(one.status).toBe("success");
+    expect(two.metadata?.taskId).not.toBe(one.metadata?.taskId);
+    expect(retry.metadata?.taskId).toBe(one.metadata?.taskId);
   });
 
   it("参数类型自动适配：字符串转数字", async () => {
@@ -390,7 +410,7 @@ b:「始」5「末」
       onBeforeExecute,
     });
 
-    expect(results[0].status).toBe("success");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("success");
     expect(results[0].result).toBe("8");
     expect(onBeforeExecute).toHaveBeenCalledWith(
       requests[0],
@@ -415,7 +435,7 @@ flag:「始」true「末」
       config: defaultConfig,
     });
 
-    expect(results[0].status).toBe("success");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("success");
     expect(results[0].result).toBe("true");
   });
 
@@ -432,8 +452,8 @@ command:「始」notCallable「末」
       config: defaultConfig,
     });
 
-    expect(results[0].status).toBe("error");
-    expect(results[0].result).toContain("agentCallable");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("error");
+    expect(results[0].metadata?.failureType).toBe("METHOD_NOT_ALLOWED");
   });
 
   it("工具不存在时返回错误", async () => {
@@ -449,11 +469,11 @@ command:「始」someMethod「末」
       config: defaultConfig,
     });
 
-    expect(results[0].status).toBe("error");
-    expect(results[0].result).toContain("不存在");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("error");
+    expect(results[0].metadata?.failureType).toBe("TOOL_NOT_FOUND");
   });
 
-  it("向工具下推 Agent 快照并保留结构化执行元数据", async () => {
+  it("保留后台结构化结果、执行元数据和持久任务标识", async () => {
     const requests = parseToolRequests(
       `<<<[TOOL_REQUEST]>>>
 tool_name:「始」mock-sync「末」,
@@ -464,21 +484,12 @@ command:「始」readContext「末」
 
     const results = await executeToolRequests(requests, {
       config: defaultConfig,
-      agent: {
-        id: "agent-1",
-        knowledgeAccess: {
-          enabled: true,
-          allowedLibraryIds: ["library-1"],
-          allowSearchAll: true,
-          allowDocumentRead: false,
-          allowResearch: false,
-        },
-      },
     });
 
-    expect(JSON.parse(results[0].result)).toEqual({ agentId: "agent-1" });
+    expect(JSON.parse(results[0].result)).toEqual({ accepted: true });
     // mode:"auto" 下规则旁路自动放行，metadata 带出放行源标记（红线 7）
-    expect(results[0].metadata).toEqual({
+    expect(results[0].metadata).toMatchObject({
+      taskId: expect.any(String),
       sourceCount: 2,
       approvalOrigin: "rule",
     });
@@ -527,12 +538,9 @@ delayMs:「始」5000「末」
       config: timeoutConfig,
     });
 
-    expect(results[0].status).toBe("error");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("error");
     expect(results[0].result).toContain("超时");
-    const tool = toolRegistryManager.getRegistry(
-      "mock-timeout"
-    ) as MockTimeoutTool;
-    expect(tool.lastSignal?.aborted).toBe(true);
+    expect(fixture.getTimeoutSignal()?.aborted).toBe(true);
   }, 5000);
 });
 
@@ -555,7 +563,7 @@ path:「始」/tmp/test「末」
       config: defaultConfig,
     });
 
-    expect(results[0].status).toBe("success");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("success");
     expect(results[0].result).toBe("read:/tmp/test");
   });
 
@@ -583,29 +591,33 @@ content:「始」data「末」
     });
 
     expect(onBeforeExecute).toHaveBeenCalledTimes(1);
-    expect(results[0].status).toBe("success");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("success");
     expect(results[0].result).toContain("wrote to /tmp/test");
   });
 
-  it("安全策略要求审批但没有可用审批回调时默认拒绝", async () => {
+  it("无本地审批回调时保留待审批，由另一窗口处理", async () => {
     const requests = parseToolRequests(
       `<<<[TOOL_REQUEST]>>>
-tool_name:「始」mock-security「末」,
-command:「始」dangerousWrite「末」,
-path:「始」/tmp/test「末」,
-content:「始」data「末」
-<<<[END_TOOL_REQUEST]>>>`,
+ tool_name:「始」mock-security「末」,
+ command:「始」dangerousWrite「末」,
+ path:「始」/tmp/test「末」,
+ content:「始」data「末」
+ <<<[END_TOOL_REQUEST]>>>`,
       protocol
     );
-    const autoConfig: ToolCallConfig = {
-      ...defaultConfig,
-      mode: "auto",
-      autoApproveTools: { "mock-security": true },
-    };
-
-    const results = await executeToolRequests(requests, { config: autoConfig });
-
-    expect(results[0].status).toBe("denied");
+    const execution = executeToolRequests(requests, { config: defaultConfig });
+    await vi.waitFor(async () => {
+      const task = (await fixture.client.listApprovals()).find(
+        (task) => task.operationId === requests[0].operationId
+      );
+      expect(task).toBeDefined();
+      await fixture.client.resolveApproval({
+        taskId: task!.id,
+        approvalId: task!.approval!.id,
+        decision: "deny",
+      });
+    });
+    expect((await execution)[0].status).toBe("denied");
   });
 
   it("需要审批的方法在 manual 模式下被拒绝", async () => {
@@ -632,7 +644,7 @@ content:「始」data「末」
       onBeforeExecute: async () => "rejected" as const,
     });
 
-    expect(results[0].status).toBe("denied");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("denied");
   });
 });
 
@@ -641,7 +653,7 @@ content:「始」data「末」
 // ============================================================
 
 describe("参数合并优先级", () => {
-  it("Schema 默认值 < LLM 实时参数", async () => {
+  it("领域默认值 < LLM 实时参数", async () => {
     const requests = parseToolRequests(
       `<<<[TOOL_REQUEST]>>>
 tool_name:「始」mock-schema「末」,
@@ -655,15 +667,15 @@ theme:「始」dark「末」
       config: defaultConfig,
     });
 
-    expect(results[0].status).toBe("success");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("success");
     const parsed = JSON.parse(results[0].result);
-    // LLM 传入的 theme=dark 覆盖 Schema 默认的 light
+    // LLM 传入的 theme=dark 覆盖 领域默认的 light
     expect(parsed.theme).toBe("dark");
-    // fontSize 未传入，使用 Schema 默认值 14
+    // fontSize 未传入，使用 领域默认值 14
     expect(parsed.fontSize).toBe(14);
   });
 
-  it("Agent 预设覆盖 Schema 默认值", async () => {
+  it("Agent 预设覆盖 领域默认值", async () => {
     const requests = parseToolRequests(
       `<<<[TOOL_REQUEST]>>>
 tool_name:「始」mock-schema「末」,
@@ -683,14 +695,14 @@ command:「始」getConfig「末」
       config: presetConfig,
     });
 
-    expect(results[0].status).toBe("success");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("success");
     const parsed = JSON.parse(results[0].result);
-    // Agent 预设覆盖 Schema 默认值
+    // Agent 预设覆盖 领域默认值
     expect(parsed.theme).toBe("blue");
     expect(parsed.fontSize).toBe(18);
   });
 
-  it("LLM 实时参数 > Agent 预设 > Schema 默认值", async () => {
+  it("LLM 实时参数 > Agent 预设 > 领域默认值", async () => {
     const requests = parseToolRequests(
       `<<<[TOOL_REQUEST]>>>
 tool_name:「始」mock-schema「末」,
@@ -711,7 +723,7 @@ theme:「始」red「末」
       config: presetConfig,
     });
 
-    expect(results[0].status).toBe("success");
+    expect(results[0].status, JSON.stringify(results[0])).toBe("success");
     const parsed = JSON.parse(results[0].result);
     // LLM 实时参数 red 覆盖 Agent 预设 blue
     expect(parsed.theme).toBe("red");

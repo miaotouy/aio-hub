@@ -1,0 +1,20 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+
+import type {
+  ToolRuntimeSettings,
+  ToolTaskSnapshot,
+} from "../../shared/runtime/tools";
+export interface StoredToolTask {
+  fingerprint: string;
+  snapshot: ToolTaskSnapshot;
+}
+export interface ToolRuntimeState {
+  version: 1;
+  settings: ToolRuntimeSettings;
+  tasks: StoredToolTask[];
+}
+export interface ToolRuntimeStorage {
+  read(): Promise<unknown>;
+  write(state: ToolRuntimeState): Promise<void>;
+}

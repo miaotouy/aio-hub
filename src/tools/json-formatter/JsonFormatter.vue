@@ -173,6 +173,8 @@ import { invoke } from "@/platform/native/core";
 import { listen, type UnlistenFn } from "@/platform/native/events";
 import { ElNotification } from "element-plus";
 import RichCodeEditor from "@components/common/RichCodeEditor.vue";
+import { backendToolsClient } from "@/services/backend-tools-client";
+import type { FormatResult } from "@/shared/tools/json-formatter";
 import * as jsonLogic from "./logic/jsonFormatter.logic";
 import { useSendToChat } from "@/composables/useSendToChat";
 
@@ -199,7 +201,8 @@ const setupClipboardMonitor = async () => {
     clipboardMonitorStarting ||
     isClipboardListening.value ||
     clipboardMonitorDisposed
-  ) return;
+  )
+    return;
   clipboardMonitorStarting = true;
   try {
     // 先注册事件，保留启动后的首条剪贴板内容。
@@ -304,7 +307,11 @@ const outputTitle = computed(() => {
 });
 
 // 格式化 JSON（调用逻辑模块）
-const formatJsonInternal = () => {
+let formatVersion = 0;
+const formatJsonInternal = async () => {
+  const version = ++formatVersion;
+  const source = rawJsonInput.value;
+  const depth = defaultExpandDepth.value;
   jsonError.value = "";
   if (!rawJsonInput.value.trim()) {
     formattedJsonOutput.value = "";
@@ -312,9 +319,34 @@ const formatJsonInternal = () => {
     return;
   }
 
-  const result = jsonLogic.formatJson(rawJsonInput.value, {
-    expandDepth: defaultExpandDepth.value,
-  });
+  let result: FormatResult;
+  try {
+    result = await backendToolsClient.query<FormatResult>(
+      "json-formatter",
+      "format",
+      {
+        text: source,
+        options: { expandDepth: depth },
+      }
+    );
+  } catch (error) {
+    if (
+      version !== formatVersion ||
+      source !== rawJsonInput.value ||
+      depth !== defaultExpandDepth.value
+    )
+      return;
+    jsonError.value = error instanceof Error ? error.message : "格式化失败";
+    formattedJsonOutput.value = "";
+    parsedJsonData.value = null;
+    return;
+  }
+  if (
+    version !== formatVersion ||
+    source !== rawJsonInput.value ||
+    depth !== defaultExpandDepth.value
+  )
+    return;
 
   if (result.success) {
     formattedJsonOutput.value = result.formatted;
@@ -474,6 +506,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  ++formatVersion;
   clipboardMonitorDisposed = true;
   document.removeEventListener("mousemove", onMouseMove);
   document.removeEventListener("mouseup", onMouseUp);

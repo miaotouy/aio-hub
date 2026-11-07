@@ -1,77 +1,21 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
+// SPDX-License-Identifier: Apache-2.0
 import type {
-  ToolConfig,
   ToolRegistry,
   ServiceMetadata,
   AgentExtensionContext,
 } from "@/services/types";
-import type { SettingItem } from "@/types/settings-renderer";
-import { markRaw } from "vue";
-import { WebCanvasIcon } from "@aiohub/tool-icons";
 import { canvasAgentService } from "./services/CanvasAgentService";
-
-export const toolConfig: ToolConfig = {
-  name: "Web Canvas",
-  path: "/web-canvas",
-  icon: markRaw(WebCanvasIcon),
-  component: () => import("./CanvasWorkbench.vue"),
-  description: "Agent 协作画布，支持多文件编辑与实时预览",
-  category: ["AI 工具"],
-  version: "2.3.0",
-};
 
 export class CanvasRegistry implements ToolRegistry {
   public readonly id = "web-canvas";
   public readonly name = "Web Canvas";
   public readonly description = "多文件协作与预览空间";
-
-  public readonly settingsSchema: SettingItem[] = [
-    {
-      id: "canvas-bound-id",
-      label: "绑定画布 ID",
-      component: "ElInput",
-      modelPath: "canvasId",
-      hint: "输入要与此智能体绑定的画布 ID (在画布工具中查看)",
-      keywords: "画布 绑定 协作 ID canvas",
-      defaultValue: "",
-      props: {
-        clearable: true,
-        placeholder: "输入画布 ID",
-      },
-    },
-    {
-      id: "canvas-max-runtime-errors",
-      label: "最大运行时错误数",
-      component: "ElInputNumber",
-      modelPath: "config.maxRuntimeErrors",
-      hint: "上下文中包含的最大错误数量（值越大消耗 token 越多）",
-      keywords: "画布 错误 限制 runtime errors",
-      defaultValue: 10,
-      props: { min: 0, max: 50, step: 1 },
-    },
-    {
-      id: "canvas-auto-include-errors",
-      label: "自动包含运行时错误",
-      component: "ElSwitch",
-      modelPath: "config.autoIncludeErrors",
-      hint: "启用后，预览中的运行时错误将自动包含在 Agent 上下文中",
-      keywords: "画布 错误 上下文 runtime errors context",
-      defaultValue: true,
-    },
-  ];
+  public readonly defaultSettings = {
+    canvasId: "",
+    "config.maxRuntimeErrors": 10,
+    "config.autoIncludeErrors": true,
+  };
 
   /**
    * 为 Agent 提供额外的上下文信息

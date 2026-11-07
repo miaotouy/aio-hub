@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolRegistry, ToolConfig } from "@/services/types";
-import { markRaw } from "vue";
-import { SymlinkMoverIcon } from "@aiohub/tool-icons";
+import type { ToolRegistry } from "@/services/types";
 import { useSymlinkMoverLogic } from "./composables/useSymlinkMover";
 import type { MoveAndLinkOptions, CreateLinksOnlyOptions } from "./types";
 
@@ -58,17 +56,3 @@ export default class SymlinkMoverRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "符号链接搬家工具",
-  path: "/symlink-mover",
-  runMode: "main-only",
-  icon: markRaw(SymlinkMoverIcon),
-  component: () => import("./SymlinkMover.vue"),
-  description: "支持拖拽的文件批量移动和符号链接创建工具",
-  category: ["文件管理"],
-  version: "1.2.0",
-};

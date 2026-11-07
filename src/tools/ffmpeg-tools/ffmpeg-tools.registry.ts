@@ -12,11 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { markRaw } from "vue";
-import { FfmpegToolsIcon } from "@aiohub/tool-icons";
 import type {
   ToolRegistry,
-  ToolConfig,
   ServiceMetadata,
   ToolContext,
 } from "@/services/types";
@@ -230,13 +227,3 @@ export default class FFmpegToolsRegistry implements ToolRegistry {
 }
 
 export const ffmpegToolsRegistry = new FFmpegToolsRegistry();
-
-export const toolConfig: ToolConfig = {
-  name: "FFmpeg 工具",
-  path: "/ffmpeg-tools",
-  icon: markRaw(FfmpegToolsIcon),
-  component: () => import("./FFmpegTool.vue"),
-  description: "音视频压缩、提取音频、格式转换、序列帧合成",
-  category: ["媒体工具"],
-  version: "1.0.6",
-};

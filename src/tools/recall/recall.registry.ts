@@ -12,13 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  ToolRegistry,
-  ToolConfig,
-  ServiceMetadata,
-} from "@/services/types";
-import { markRaw } from "vue";
-import { RecallIcon } from "@aiohub/tool-icons";
+import type { ToolRegistry, ServiceMetadata } from "@/services/types";
 import * as agentActions from "./actions/agentActions";
 import { normalizeAgentBooleanFields } from "@/utils/agentArgs";
 
@@ -475,17 +469,3 @@ const recallAdmin: ToolRegistry = {
 
 // 导出实例数组（多实例注册）
 export default [recallBasic, recallAdmin];
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "思绪",
-  path: "/recall",
-  icon: markRaw(RecallIcon),
-  component: () => import("./Recall.vue"),
-  description:
-    "管理和检索结构化知识和记忆，支持 RAG 向量化、TAG 检索和 Agent 调用",
-  category: ["AI 工具"],
-  version: "1.2.0",
-};

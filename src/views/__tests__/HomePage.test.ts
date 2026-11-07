@@ -6,7 +6,7 @@ import { defineComponent, markRaw } from "vue";
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ToolConfig } from "@/services/types";
+import type { ToolConfig } from "@/presentation/tools";
 import { useToolsStore } from "@/stores/tools";
 import HomePage from "../HomePage.vue";
 

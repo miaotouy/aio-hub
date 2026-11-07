@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { InfoFilled, Rank } from "@element-plus/icons-vue";
-import type { ToolConfig } from "@/services/types";
+import type { ToolConfig } from "@/presentation/tools";
 import { useToolsStore } from "@/stores/tools";
 import { VueDraggableNext } from "vue-draggable-next";
 import { ref, onMounted, computed } from "vue";

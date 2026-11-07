@@ -17,7 +17,8 @@
  * 服务层外壳，负责将 tokenCalculatorEngine 的功能注册为可跨模块调用的服务
  */
 
-import type { ToolRegistry, ToolConfig } from "@/services/types";
+
+import type { ToolRegistry } from "@/services/types";
 import {
   tokenCalculatorEngine,
   type TokenCalculationResult,
@@ -28,8 +29,6 @@ import {
   type TextTokenCalculator,
 } from "./core/tokenCalculationScope";
 import type { AssetMetadata, AssetType } from "@/types/asset-management";
-import { markRaw } from "vue";
-import { TokenCalculatorIcon } from "@aiohub/tool-icons";
 import { useTokenizerRegistryStore } from "./stores/tokenizerRegistryStore";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createMessageTokenCalculator } from "./core/messageTokenCalculator";
@@ -312,22 +311,9 @@ export default TokenCalculatorRegistry;
 
 // 同时导出单例实例供直接使用（跨模块调用场景）
 export const tokenCalculatorRegistry = new TokenCalculatorRegistry();
+
 // 兼容旧代码
 export const tokenCalculatorService = tokenCalculatorRegistry;
 
 // 重新导出类型，方便外部模块导入
 export type { TokenCalculationResult } from "./composables/useTokenCalculator";
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "Token 计算器",
-  path: "/token-calculator",
-  runMode: "any",
-  icon: markRaw(TokenCalculatorIcon),
-  component: () => import("./TokenCalculator.vue"),
-  description: "计算文本的 Token 数量，支持多种 LLM 分词器",
-  category: ["开发工具", "AI 工具"],
-  version: "3.2.0",
-};

@@ -12,17 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolConfig, ToolRegistry } from "@/services/types";
+import type { ToolRegistry } from "@/services/types";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler, ErrorLevel } from "@/utils/errorHandler";
 import { readFile } from "@/platform/native/fs";
 import { useMediaInfoParser } from "./composables/useMediaInfoParser";
 import type { ImageMetadataResult, WebUIInfo } from "./types";
 import { formatMetadataResult } from "./formatters";
-import { markRaw } from "vue";
-import { MediaInfoReaderIcon } from "@aiohub/tool-icons";
 
 const logger = createModuleLogger("services/media-info-reader");
+
 const errorHandler = createModuleErrorHandler("services/media-info-reader");
 
 // ==================== 导出类型 ====================
@@ -143,18 +142,3 @@ export default class MediaInfoReaderRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "AI 信息解析",
-  path: "/media-info-reader",
-  runMode: "any",
-  icon: markRaw(MediaInfoReaderIcon),
-  component: () => import("./MediaInfoReader.vue"),
-  description:
-    "深度解析 AI 图片元数据、SillyTavern 角色卡及 AioBundle (AIO 角色包) 信息",
-  category: ["媒体工具", "AI 工具"],
-  version: "3.1.0",
-};

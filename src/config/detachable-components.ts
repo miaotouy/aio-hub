@@ -13,28 +13,18 @@
 // limitations under the License.
 
 import { defineAsyncComponent, type Component } from "vue";
-import { toolRegistryManager } from "@/services/registry";
+import { toolPresentationRegistry } from "@/presentation/tools";
 import type { DetachableComponentRegistration } from "@/types/detachable";
 
 /**
  * 获取所有已注册的可分离组件配置
- * 从所有已注册的工具中收集 detachableComponents
+ * 从展示注册中收集分离视图
  */
 function getAllDetachableComponents(): Record<
   string,
   DetachableComponentRegistration
 > {
-  const allTools = toolRegistryManager.getAllTools();
-  const result: Record<string, DetachableComponentRegistration> = {};
-
-  for (const tool of allTools) {
-    if (tool.detachableComponents) {
-      // 将工具的组件配置合并到结果中
-      Object.assign(result, tool.detachableComponents);
-    }
-  }
-
-  return result;
+  return toolPresentationRegistry.getDetachableComponents();
 }
 
 /**

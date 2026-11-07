@@ -409,7 +409,19 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "runtime.ping"
+        "tools.query"
+            | "tools.list"
+            | "tools.submit"
+            | "tools.submitAgent"
+            | "tools.getContext"
+            | "tools.getTask"
+            | "tools.listTasks"
+            | "tools.cancel"
+            | "tools.listApprovals"
+            | "tools.resolveApproval"
+            | "tools.getSettings"
+            | "tools.saveSettings"
+            | "runtime.ping"
             | "runtime.getInfo"
             | "channels.resolveCandidates"
             | "channels.getTaskInfo"

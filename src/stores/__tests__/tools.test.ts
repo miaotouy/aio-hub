@@ -5,7 +5,7 @@
 import { defineComponent, markRaw } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { ToolConfig } from "@/services/types";
+import type { ToolConfig } from "@/presentation/tools";
 import {
   DEFAULT_PINNED_QUICK_ACCESS_PATHS,
   QUICK_ACCESS_MAX_ITEMS,

@@ -23,6 +23,7 @@ import type {
   ToolCallStatus,
 } from "../types";
 import { parseToolRequests } from "./parser";
+import { toolCatalog } from "@/services/tool-catalog";
 import { executeToolRequests } from "./executor";
 import { validateToolRequest } from "./validator";
 import type { ToolContext } from "@/services/types";
@@ -30,6 +31,7 @@ import type { ToolContext } from "@/services/types";
 export interface ToolCallEngineOptions {
   protocol: ToolCallingProtocol;
   config: ToolCallConfig;
+  signal?: AbortSignal;
   agent?: ToolContext["agent"];
   /** 子智能体派发深度，向下透传至 ToolContext.delegationDepth */
   delegationDepth?: number;
@@ -58,19 +60,21 @@ export async function processToolCallCycle(
   assistantText: string,
   options: ToolCallEngineOptions
 ): Promise<ToolCallCycleResult> {
-  const parsedRequests = parseToolRequests(assistantText, options.protocol).map(
-    validateToolRequest
-  );
-  if (parsedRequests.length === 0) {
+  const requests = parseToolRequests(assistantText, options.protocol);
+  if (requests.length === 0) {
     return {
       hasToolRequests: false,
       parsedRequests: [],
       executionResults: [],
     };
   }
+  options.signal?.throwIfAborted();
+  await toolCatalog.refresh();
+  const parsedRequests = requests.map(validateToolRequest);
 
   const executionResults = await executeToolRequests(parsedRequests, {
     config: options.config,
+    signal: options.signal,
     agent: options.agent,
     delegationDepth: options.delegationDepth,
     modelBinding: options.modelBinding,

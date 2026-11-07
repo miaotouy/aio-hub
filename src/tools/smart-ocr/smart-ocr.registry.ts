@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolRegistry, ToolConfig } from "@/services/types";
-import { markRaw } from "vue";
-import { SmartOcrIcon } from "@aiohub/tool-icons";
+import type { ToolRegistry } from "@/services/types";
 import type {
   SlicerConfig,
   ImageBlock,
@@ -94,17 +92,3 @@ export default class SmartOcrRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "智能 OCR",
-  path: "/smart-ocr",
-  runMode: "main-only",
-  icon: markRaw(SmartOcrIcon),
-  component: () => import("./SmartOcr.vue"),
-  description: "智能OCR文字识别工具，支持多引擎和智能切图",
-  category: ["AI 工具"],
-  version: "1.6.0",
-};

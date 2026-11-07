@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { BackendServices } from "../backend/services";
+import { ToolRuntimeError } from "../backend/tools/types";
 import { BackgroundHttpRequests } from "./http-requests";
 import { ChannelTaskRecords } from "./channel-task-records";
 import { NodeTaskRecordStorage } from "./host/task-record-storage";
@@ -30,6 +32,7 @@ import {
 /** One business owner per Worker. Host capabilities are assembled before ready. */
 export class BackgroundRuntimeServices {
   private http?: BackgroundHttpRequests;
+  readonly backend?: BackendServices;
   readonly contexts?: BackgroundContextServices;
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
@@ -45,6 +48,10 @@ export class BackgroundRuntimeServices {
     context?: BackgroundContextHostCapabilities
   ) {
     if (root) {
+      this.backend = new BackendServices(
+        root,
+        context ? () => context.getLocalSecurity() : undefined
+      );
       if (context) this.contexts = new BackgroundContextServices(root, context);
       this.keys = new LlmKeyState(
         new NodeKeyStateStorage(root),
@@ -108,6 +115,33 @@ export class BackgroundRuntimeServices {
     request: BackgroundJsRuntimeRequest,
     runtimeInfo: object
   ): Promise<BackgroundJsRuntimeResponse> {
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      request.method.startsWith("tools.")
+    ) {
+      if (!this.backend)
+        return this.failure(
+          request,
+          "TOOL_SERVICE_UNAVAILABLE",
+          "后台工具服务尚未连接，请重新启动应用"
+        );
+      try {
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: await this.backend.call(request.method, request.payload),
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ToolRuntimeError
+            ? error.code
+            : "TOOL_SERVICE_FAILED",
+          error instanceof Error ? error.message : "后台工具服务执行失败"
+        );
+      }
+    }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       request.method.startsWith("network.")
@@ -363,7 +397,11 @@ export class BackgroundRuntimeServices {
     return (this.stopping ??= (async () => {
       this.probeDrafts.clear();
       this.http?.shutdown();
-      await Promise.all([this.tasks?.shutdown(), this.contexts?.shutdown()]);
+      await Promise.all([
+        this.tasks?.shutdown(),
+        this.contexts?.shutdown(),
+        this.backend?.shutdown(),
+      ]);
       await this.models?.shutdown();
       await Promise.allSettled([...this.pending]);
       await Promise.all([

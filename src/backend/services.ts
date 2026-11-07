@@ -1,0 +1,110 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+
+import { TOOL_RUNTIME_METHODS } from "../shared/runtime/tools";
+import type { ToolRuntimeRpc, ToolTaskCursor } from "../shared/runtime/tools";
+import type { ContextFilePolicy } from "../background-runtime/host/context-file-policy";
+import { createModuleLogger } from "./logging";
+import { BackendToolRegistry } from "./tools/registry";
+import { BackendToolRuntime } from "./tools/runtime";
+import { NodeToolRuntimeStorage } from "./tools/node-storage";
+import { NodeToolFileAccess } from "./tools/files";
+import { createBuiltinTools } from "./tools/builtins";
+import { createProcessTool } from "./tools/process";
+import { assertArguments, ToolRuntimeError } from "./tools/types";
+/** One backend business owner per Bun process, assembled without a renderer. */
+export class BackendServices {
+  readonly registry: BackendToolRegistry;
+  readonly tools: BackendToolRuntime;
+  private ready: Promise<void>;
+  constructor(root: string, loadPolicy?: () => Promise<ContextFilePolicy>) {
+    const registry = (this.registry = new BackendToolRegistry(
+      createModuleLogger("backend/tools")
+    ));
+    const tools = (this.tools = new BackendToolRuntime(
+      this.registry,
+      new NodeToolRuntimeStorage(root)
+    ));
+    this.ready = (async () => {
+      await registry.register(
+        ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
+        createProcessTool(root)
+      );
+      await tools.initialize();
+    })();
+    void this.ready.catch(() => {});
+  }
+  async call(method: string, payload: unknown): Promise<unknown> {
+    if (!(TOOL_RUNTIME_METHODS as readonly string[]).includes(method))
+      throw new ToolRuntimeError(
+        "METHOD_NOT_IMPLEMENTED",
+        "后台工具方法未实现"
+      );
+    await this.ready;
+    switch (method as keyof ToolRuntimeRpc) {
+      case "tools.query": {
+        assertArguments(payload);
+        if (
+          typeof payload.toolId !== "string" ||
+          typeof payload.method !== "string"
+        )
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "请选择工具方法");
+        assertArguments(payload.args);
+        return this.tools.query(payload.toolId, payload.method, payload.args);
+      }
+      case "tools.list":
+        return this.registry.list();
+      case "tools.listTasks":
+        return this.tools.list();
+      case "tools.listApprovals":
+        return this.tools.listApprovals();
+      case "tools.resolveApproval":
+        assertArguments(payload);
+        return this.tools.resolveApproval(
+          payload as unknown as ToolRuntimeRpc["tools.resolveApproval"]["params"]
+        );
+      case "tools.getSettings":
+        return this.tools.getSettings();
+      case "tools.saveSettings":
+        assertArguments(payload);
+        return this.tools.saveSettings(
+          payload as unknown as ToolRuntimeRpc["tools.saveSettings"]["params"]
+        );
+      case "tools.getContext":
+        assertArguments(payload);
+        if (typeof payload.toolId !== "string")
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "请选择上下文服务");
+        assertArguments(payload.settings);
+        return this.tools.getContext(payload.toolId, payload.settings);
+      case "tools.submitAgent":
+        assertArguments(payload);
+        return this.tools.submitAgent(
+          payload as unknown as ToolRuntimeRpc["tools.submitAgent"]["params"]
+        );
+      case "tools.submit":
+        assertArguments(payload);
+        return this.tools.submit(
+          payload as unknown as ToolRuntimeRpc["tools.submit"]["params"]
+        );
+      case "tools.getTask":
+      case "tools.cancel": {
+        assertArguments(payload);
+        if (typeof payload.taskId !== "string" || !payload.taskId)
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "请选择工具任务");
+        if (method === "tools.cancel") return this.tools.cancel(payload.taskId);
+        return this.tools.read(
+          payload.taskId,
+          payload.cursor as unknown as ToolTaskCursor | undefined
+        );
+      }
+    }
+  }
+  async shutdown() {
+    try {
+      await this.ready;
+      await this.tools.shutdown();
+    } finally {
+      await this.registry.shutdown();
+    }
+  }
+}

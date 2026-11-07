@@ -53,7 +53,8 @@ export interface ChatOrchestrationPorts {
     status: (requestId: string, status: ToolCallStatus) => void,
     agent: ToolContext["agent"],
     delegationDepth: number | undefined,
-    modelBinding: ToolContext["modelBinding"]
+    modelBinding: ToolContext["modelBinding"],
+    signal?: AbortSignal
   ): Promise<ToolCallCycleResult>;
   formatCycleResults(
     results: ToolCallCycleResult["executionResults"],
@@ -340,7 +341,7 @@ export async function runChatOrchestration(
               sessionId: session.id,
               request,
               security,
-              signal: abortController.signal,
+              signal: security?.signal ?? abortController.signal,
               agent: executionAgent,
             });
           },
@@ -391,7 +392,8 @@ export async function runChatOrchestration(
             knowledgeAccess: executionAgent.knowledgeAccess,
           },
           delegationDepth,
-          { profileId: agentConfig.profileId, modelId: agentConfig.modelId }
+          { profileId: agentConfig.profileId, modelId: agentConfig.modelId },
+          abortController.signal
         );
 
         await Promise.all(statusCheckpoints);

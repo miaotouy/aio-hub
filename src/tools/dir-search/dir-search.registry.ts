@@ -1,72 +1,24 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
+// SPDX-License-Identifier: Apache-2.0
 import type {
   ToolRegistry,
-  ToolConfig,
   ToolContext,
   ServiceMetadata,
 } from "@/services/types";
-import type { SettingItem } from "@/types/settings-renderer";
-import { FolderSearch } from "lucide-vue-next";
-import { markRaw } from "vue";
 import { coerceAgentBoolean } from "@/utils/agentArgs";
 import { searchDirectory, replaceInDirectory } from "./actions";
 import type { AgentSearchArgs, AgentReplaceArgs } from "./actions";
 
-/**
- * 目录搜索工具注册器
- *
- * 向 LLM Agent 暴露目录内容搜索与替换能力。
- * 搜索采用流式收集模式：监听 Rust 后端的 batch 事件，
- * 搜索完成后格式化为结构化文本返回。
- */
 export default class DirSearchRegistry implements ToolRegistry {
   public readonly id = "dir-search";
   public readonly runMode = "any";
   public readonly name = "目录搜索";
   public readonly description =
     "在指定目录中搜索文件内容，支持正则表达式、全词匹配和批量替换";
-
-  public readonly settingsSchema: SettingItem[] = [
-    {
-      id: "ds-display-files",
-      label: "结果展示文件数",
-      component: "SliderWithInput",
-      modelPath: "maxDisplayFiles",
-      hint: "Agent 返回结果时最多展示的文件数（0 表示不限制）",
-      keywords: "展示 文件数 截断 结果",
-      defaultValue: 50,
-      props: {
-        min: 0,
-        max: 500,
-      },
-    },
-    {
-      id: "ds-matches-per-file",
-      label: "每文件匹配数",
-      component: "SliderWithInput",
-      modelPath: "maxMatchesPerFile",
-      hint: "每个文件中最多展示的匹配行数（0 表示不限制）",
-      keywords: "匹配数 截断 行数",
-      defaultValue: 20,
-      props: {
-        min: 0,
-        max: 200,
-      },
-    },
-  ];
+  public readonly defaultSettings = {
+    maxDisplayFiles: 50,
+    maxMatchesPerFile: 20,
+  };
 
   /**
    * 搜索目录内容（Agent Facade）
@@ -310,17 +262,3 @@ export default class DirSearchRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "目录搜索",
-  path: "/dir-search",
-  runMode: "any",
-  icon: markRaw(FolderSearch),
-  description: "在指定目录中搜索文件内容，支持正则、全词匹配和批量替换",
-  category: ["文件管理"],
-  component: () => import("./DirSearch.vue"),
-  version: "1.3.0",
-};

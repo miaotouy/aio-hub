@@ -18,7 +18,7 @@
 import { ref, onMounted, onUnmounted, nextTick } from "vue";
 import { useStorage } from "@vueuse/core";
 import { Search, FileText, Zap, ListTodo } from "lucide-vue-next";
-import { toolRegistryManager } from "@/services/registry";
+import { toolCatalog } from "@/services/tool-catalog";
 import { createModuleLogger } from "@/utils/logger";
 import { createToolDiscoveryService } from "./core/discovery";
 
@@ -29,17 +29,23 @@ import { VcpToolCallingProtocol } from "./core/protocols/vcp-protocol";
 import DiscoveryPane from "./components/DiscoveryPane.vue";
 import ExecutorPane from "./components/ExecutorPane.vue";
 import ParserPane from "./components/ParserPane.vue";
-import AsyncTaskMonitor from "./components/AsyncTaskMonitor.vue";
+import BackendTaskMonitor from "./components/BackendTaskMonitor.vue";
 
 // --- 服务初始化 ---
 const discoveryService = createToolDiscoveryService();
 const vcpProtocol = new VcpToolCallingProtocol();
 
+const catalogError = toolCatalog.error;
 const activeTab = useStorage("tool-calling-tester-active-tab", "discovery");
 const discoveredGroups = ref<any[]>([]);
 const executorRef = ref<InstanceType<typeof ExecutorPane> | null>(null);
 
 const refreshDiscovery = async () => {
+  try {
+    await toolCatalog.refresh();
+  } catch {
+    return;
+  }
   discoveryService.invalidateCache();
   discoveredGroups.value = discoveryService.getDiscoveredMethods();
   logger.info(
@@ -66,8 +72,9 @@ let unsubscribe: (() => void) | null = null;
 onMounted(() => {
   refreshDiscovery();
   // 订阅注册表变更，自动刷新工具列表
-  unsubscribe = toolRegistryManager.subscribe(() => {
-    refreshDiscovery();
+  unsubscribe = toolCatalog.subscribe(() => {
+    discoveryService.invalidateCache();
+    discoveredGroups.value = discoveryService.getDiscoveredMethods();
   });
 });
 
@@ -81,6 +88,10 @@ onUnmounted(() => {
 
 <template>
   <div class="tool-calling-tester-container">
+    <div v-if="catalogError" class="catalog-error" role="alert">
+      <span>工具服务暂时无法连接，请重试。</span>
+      <el-button size="small" @click="refreshDiscovery">重试</el-button>
+    </div>
     <el-tabs v-model="activeTab" class="main-tabs">
       <!-- 1. 工具库浏览 -->
       <el-tab-pane name="discovery">
@@ -124,10 +135,10 @@ onUnmounted(() => {
         <template #label>
           <div class="tab-label">
             <el-icon><ListTodo /></el-icon>
-            <span>异步任务</span>
+            <span>后台任务</span>
           </div>
         </template>
-        <AsyncTaskMonitor />
+        <BackendTaskMonitor />
       </el-tab-pane>
     </el-tabs>
   </div>
@@ -142,6 +153,16 @@ onUnmounted(() => {
   border-radius: 8px;
   overflow: hidden;
   backdrop-filter: blur(var(--ui-blur));
+}
+
+.catalog-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  color: var(--el-color-danger);
+  border-bottom: var(--border-width) solid var(--border-color);
 }
 
 .main-tabs {

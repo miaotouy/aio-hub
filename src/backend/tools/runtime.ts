@@ -1,0 +1,743 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash, randomUUID } from "node:crypto";
+import type {
+  JsonValue,
+  ToolArguments,
+  ToolAgentPolicy,
+  ToolAgentTaskCommand,
+  ToolApprovalPrompt,
+  ToolApprovalDecision,
+  ToolRuntimeSettings,
+  ToolTaskCommand,
+  ToolTaskCursor,
+  ToolTaskEvent,
+  ToolTaskRead,
+  ToolTaskSnapshot,
+} from "../../shared/runtime/tools";
+import type { ToolRuntimeState, ToolRuntimeStorage } from "./storage";
+import { BackendToolRegistry } from "./registry";
+import {
+  validateAgentPolicy,
+  assertAgentBinding,
+  isRuleApproved,
+} from "./agent-policy";
+import { validateArguments, assertJson, ToolRuntimeError } from "./types";
+const terminal = (task: ToolTaskSnapshot) =>
+  ["completed", "failed", "cancelled", "interrupted"].includes(task.status);
+const stable = (value: JsonValue): string => {
+  if (Array.isArray(value)) return "[" + value.map(stable).join(",") + "]";
+  if (value && typeof value === "object")
+    return (
+      "{" +
+      Object.keys(value)
+        .sort()
+        .map((key) => JSON.stringify(key) + ":" + stable(value[key]))
+        .join(",") +
+      "}"
+    );
+  return JSON.stringify(value);
+};
+const initial = (): ToolRuntimeState => ({
+  version: 1,
+  settings: { revision: 0, tools: {} },
+  tasks: [],
+});
+interface ActiveTask {
+  controller: AbortController;
+  done: Promise<void>;
+}
+/** Admission is persisted before execution; observing clients never own cancellation. */
+export class BackendToolRuntime {
+  readonly generation = randomUUID();
+  private state = initial();
+  private loaded?: Promise<void>;
+  private writes: Promise<unknown> = Promise.resolve();
+  private queries = new Set<{
+    controller: AbortController;
+    done: Promise<JsonValue>;
+  }>();
+  private running = new Map<string, ActiveTask>();
+  private approvals = new Map<
+    string,
+    { resolve(): void; reject(error: unknown): void }
+  >();
+  private events: ToolTaskEvent[] = [];
+  private unsaved = new Map<string, ToolTaskSnapshot>();
+  private sequence = 0;
+  private closing = false;
+  private stopping?: Promise<void>;
+  constructor(
+    readonly registry: BackendToolRegistry,
+    private storage: ToolRuntimeStorage
+  ) {}
+  private transaction<T>(action: () => Promise<T>): Promise<T> {
+    const task = this.writes.catch(() => {}).then(action);
+    this.writes = task;
+    return task;
+  }
+  private async commit(next: ToolRuntimeState) {
+    await this.storage.write(next);
+    this.state = next;
+  }
+  initialize(): Promise<void> {
+    if (this.loaded) return this.loaded;
+    this.loaded = this.transaction(async () => {
+      const raw = await this.storage.read();
+      if (raw === undefined) {
+        await this.applyAvailability(this.state.settings);
+        return;
+      }
+      assertJson(raw);
+      const value = raw as unknown as ToolRuntimeState;
+      if (
+        !value ||
+        value.version !== 1 ||
+        !value.settings ||
+        !Number.isSafeInteger(value.settings.revision) ||
+        value.settings.revision < 0 ||
+        !Array.isArray(value.tasks)
+      )
+        throw new ToolRuntimeError("INVALID_STORAGE", "工具运行记录格式无效");
+      validateArguments(value.settings.tools);
+      const ids = new Set<string>(),
+        operations = new Set<string>();
+      for (const record of value.tasks) {
+        const task = record?.snapshot;
+        if (
+          !task ||
+          typeof task.id !== "string" ||
+          !task.id ||
+          ids.has(task.id) ||
+          typeof task.operationId !== "string" ||
+          !task.operationId ||
+          operations.has(task.operationId) ||
+          typeof record.fingerprint !== "string" ||
+          !/^[a-f0-9]{64}$/.test(record.fingerprint) ||
+          typeof task.toolId !== "string" ||
+          typeof task.method !== "string" ||
+          ![
+            "accepted",
+            "running",
+            "waitingApproval",
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+          ].includes(task.status) ||
+          !Number.isSafeInteger(task.createdAt) ||
+          !Number.isSafeInteger(task.updatedAt)
+        )
+          throw new ToolRuntimeError("INVALID_STORAGE", "工具任务记录格式无效");
+        if (task.approval) {
+          const approval = task.approval;
+          if (
+            !approval.id ||
+            typeof approval.id !== "string" ||
+            !["pending", "approved", "denied", "expired"].includes(
+              approval.status
+            ) ||
+            typeof approval.title !== "string" ||
+            !approval.title ||
+            !Number.isSafeInteger(approval.requestedAt) ||
+            (approval.resolvedAt !== undefined &&
+              !Number.isSafeInteger(approval.resolvedAt)) ||
+            (approval.status === "pending") !==
+              (task.status === "waitingApproval")
+          )
+            throw new ToolRuntimeError(
+              "INVALID_STORAGE",
+              "工具审批记录格式无效"
+            );
+          validateArguments(approval.details);
+        } else if (task.status === "waitingApproval") {
+          throw new ToolRuntimeError("INVALID_STORAGE", "工具审批记录缺失");
+        }
+        ids.add(task.id);
+        operations.add(task.operationId);
+        if (!terminal(task)) {
+          if (task.approval?.status === "pending") {
+            task.approval.status = "expired";
+            task.approval.resolvedAt = Date.now();
+          }
+          task.status = "interrupted";
+          task.updatedAt = Date.now();
+          task.error = {
+            code: "RUNTIME_INTERRUPTED",
+            message: "应用已重启，执行已中断，请确认结果后重新发起",
+          };
+        }
+      }
+      for (const config of Object.values(value.settings.tools)) {
+        if (!config || typeof config.enabled !== "boolean")
+          throw new ToolRuntimeError("INVALID_STORAGE", "工具配置格式无效");
+        validateArguments(config.settings);
+      }
+      this.registry.validateAvailability(value.settings.tools);
+      // Recovery saves interrupted records before startup can produce effects.
+      await this.commit(value);
+      await this.applyAvailability(value.settings);
+    });
+    return this.loaded;
+  }
+  private current(id: string): ToolTaskSnapshot {
+    const task =
+      this.unsaved.get(id) ??
+      this.state.tasks.find((record) => record.snapshot.id === id)?.snapshot;
+    if (!task) throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
+    return task;
+  }
+  private publish(task: ToolTaskSnapshot, kind: ToolTaskEvent["kind"]) {
+    this.events.push({
+      sequence: ++this.sequence,
+      taskId: task.id,
+      kind,
+      ...(task.progress ? { progress: structuredClone(task.progress) } : {}),
+    });
+    if (this.events.length > 256) this.events.shift();
+  }
+  async query(toolId: string, method: string, args: ToolArguments) {
+    await this.initialize();
+    if (this.closing)
+      throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+    const controller = new AbortController();
+    const done = this.registry.query(toolId, method, args, {
+      taskId: randomUUID(),
+      signal: controller.signal,
+      settings: structuredClone(
+        this.state.settings.tools[toolId]?.settings ?? {}
+      ),
+      reportProgress() {},
+      async requestApproval() {
+        throw new ToolRuntimeError(
+          "TASK_REQUIRED",
+          "需要审批的操作请提交工具任务"
+        );
+      },
+    });
+    const query = { controller, done };
+    this.queries.add(query);
+    try {
+      return await done;
+    } finally {
+      this.queries.delete(query);
+    }
+  }
+  async getContext(toolId: string, settings: ToolArguments): Promise<string> {
+    await this.initialize();
+    if (this.closing)
+      throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+    validateArguments(settings);
+    const controller = new AbortController();
+    const done = this.registry.getExtraPromptContext(
+      toolId,
+      {
+        ...this.state.settings.tools[toolId]?.settings,
+        ...structuredClone(settings),
+      },
+      controller.signal
+    );
+    const query = { controller, done };
+    this.queries.add(query);
+    try {
+      return await done;
+    } finally {
+      this.queries.delete(query);
+    }
+  }
+  submit(command: ToolTaskCommand): Promise<ToolTaskSnapshot> {
+    return this.submitTask(command);
+  }
+  submitAgent(command: ToolAgentTaskCommand): Promise<ToolTaskSnapshot> {
+    validateArguments(command);
+    validateAgentPolicy(command.policy);
+    return this.submitTask(command, structuredClone(command.policy));
+  }
+  private async submitTask(
+    command: ToolTaskCommand,
+    policy?: ToolAgentPolicy
+  ): Promise<ToolTaskSnapshot> {
+    await this.initialize();
+    validateArguments(command);
+    if (
+      typeof command.operationId !== "string" ||
+      !command.operationId ||
+      command.operationId.length > 128 ||
+      typeof command.toolId !== "string" ||
+      typeof command.method !== "string"
+    )
+      throw new ToolRuntimeError("INVALID_COMMAND", "工具调用参数无效");
+    validateArguments(command.args);
+    const input = structuredClone(command);
+    let executionSettings: ToolArguments = {};
+    const fingerprint = createHash("sha256")
+      .update(
+        stable(
+          (policy
+            ? { caller: "agent", command: input }
+            : input) as unknown as JsonValue
+        )
+      )
+      .digest("hex");
+    const receipt = await this.transaction(async () => {
+      if (this.closing)
+        throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+      const existing = this.state.tasks.find(
+        (record) => record.snapshot.operationId === input.operationId
+      );
+      if (existing) {
+        if (existing.fingerprint !== fingerprint)
+          throw new ToolRuntimeError(
+            "OPERATION_CONFLICT",
+            "同一操作标识已用于其他调用"
+          );
+        return {
+          snapshot: structuredClone(this.current(existing.snapshot.id)),
+          fresh: false,
+        };
+      }
+      const descriptor = this.registry
+        .list()
+        .find((tool) => tool.id === input.toolId);
+      if (!descriptor)
+        throw new ToolRuntimeError(
+          "TOOL_NOT_FOUND",
+          "工具尚未接入后台：" + input.toolId
+        );
+      if (!descriptor.enabled)
+        throw new ToolRuntimeError("TOOL_DISABLED", "工具已停用");
+      const method = descriptor.methods.find(
+        (method) => method.name === input.method
+      );
+      if (!method || (policy && !method.agentCallable))
+        throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "工具方法未开放调用");
+      if (policy) assertAgentBinding(policy, input.toolId, input.method);
+      executionSettings = structuredClone({
+        ...this.state.settings.tools[input.toolId]?.settings,
+        ...(policy?.toolSettings?.[input.toolId] ?? {}),
+      });
+      // Validate the same effective arguments that will be used for approval and invocation.
+      if (policy)
+        this.registry.prepare(
+          input.toolId,
+          input.method,
+          input.args,
+          executionSettings,
+          "agent"
+        );
+      const now = Date.now();
+      const snapshot: ToolTaskSnapshot = {
+        id: randomUUID(),
+        operationId: input.operationId,
+        toolId: input.toolId,
+        method: input.method,
+        status: "accepted",
+        ...(policy ? { caller: "agent" as const } : {}),
+        createdAt: now,
+        updatedAt: now,
+      };
+      const next = structuredClone(this.state);
+      next.tasks.push({ fingerprint, snapshot });
+      await this.commit(next);
+      this.publish(snapshot, "accepted");
+      return { snapshot: structuredClone(snapshot), fresh: true };
+    });
+    if (receipt.fresh) {
+      if (this.closing)
+        await this.update(receipt.snapshot.id, {
+          status: "interrupted",
+          error: {
+            code: "RUNTIME_INTERRUPTED",
+            message: "应用正在退出，请确认结果后重新发起",
+          },
+        });
+      else this.launch(receipt.snapshot.id, input, executionSettings, policy);
+    }
+    return receipt.snapshot;
+  }
+  private launch(
+    id: string,
+    command: ToolTaskCommand,
+    settings: ToolArguments,
+    policy?: ToolAgentPolicy
+  ) {
+    const controller = new AbortController();
+    const active: ActiveTask = { controller, done: Promise.resolve() };
+    this.running.set(id, active);
+    active.done = this.run(id, command, controller, settings, policy).finally(
+      () => this.running.delete(id)
+    );
+    // Storage failures remain observable through flush/shutdown and the task snapshot.
+    void active.done.catch(() => {});
+  }
+  private update(id: string, patch: Partial<ToolTaskSnapshot>): Promise<void> {
+    return this.transaction(async () => {
+      const current = this.current(id);
+      if (terminal(current)) return;
+      const next = structuredClone(this.state);
+      const target = next.tasks.find(
+        (record) => record.snapshot.id === id
+      )!.snapshot;
+      Object.assign(target, patch, { updatedAt: Date.now() });
+      if (terminal(target) && target.approval?.status === "pending") {
+        target.approval.status = "expired";
+        target.approval.resolvedAt = target.updatedAt;
+      }
+      await this.commit(next);
+      this.publish(target, target.status);
+    });
+  }
+  private async run(
+    id: string,
+    command: ToolTaskCommand,
+    controller: AbortController,
+    settings: ToolArguments,
+    policy?: ToolAgentPolicy
+  ) {
+    try {
+      await this.update(id, { status: "running" });
+      if (terminal(this.current(id))) return;
+      controller.signal.throwIfAborted();
+      const result = await this.registry.execute(
+        command.toolId,
+        command.method,
+        command.args,
+        {
+          taskId: id,
+          signal: controller.signal,
+          settings,
+          ...(policy?.timeout ? { timeoutMs: policy.timeout } : {}),
+          ...(policy
+            ? {
+                beforeInvoke: async (
+                  args: ToolArguments,
+                  method: import("../../shared/runtime/tools").ToolMethodDescriptor,
+                  signal: AbortSignal
+                ) => {
+                  if (
+                    method.approval === "always" ||
+                    isRuleApproved(policy, command.toolId, command.method)
+                  )
+                    return;
+                  const tool = this.registry
+                    .list()
+                    .find((tool) => tool.id === command.toolId)!;
+                  await this.requestApproval(
+                    id,
+                    {
+                      kind: "tool",
+                      title: "调用工具：" + tool.name,
+                      details: {
+                        toolId: command.toolId,
+                        method: command.method,
+                        args,
+                        description:
+                          method.description ?? tool.description ?? "",
+                      },
+                    },
+                    signal
+                  );
+                },
+              }
+            : {}),
+          requestApproval: (prompt, signal) =>
+            this.requestApproval(id, prompt, signal),
+          reportProgress: (message, value) => {
+            if (controller.signal.aborted || terminal(this.current(id))) return;
+            if (
+              typeof message !== "string" ||
+              (value !== undefined &&
+                (!Number.isFinite(value) || value < 0 || value > 1))
+            )
+              return;
+            const task = this.current(id);
+            task.progress = {
+              message: message.slice(0, 1000),
+              ...(value === undefined ? {} : { value }),
+            };
+            this.publish(task, "progress");
+          },
+        },
+        policy ? "agent" : "user"
+      );
+      controller.signal.throwIfAborted();
+      await this.update(id, {
+        status: "completed",
+        result,
+        ...(policy
+          ? {
+              approvalOrigin:
+                this.current(id).approval?.status === "approved"
+                  ? ("manual" as const)
+                  : ("rule" as const),
+            }
+          : {}),
+      });
+    } catch (error) {
+      const cancelled = controller.signal.aborted;
+      try {
+        await this.update(id, {
+          status: cancelled ? "cancelled" : "failed",
+          ...(error instanceof ToolRuntimeError && error.details !== undefined
+            ? { result: error.details }
+            : {}),
+          error: {
+            code: cancelled
+              ? "TASK_CANCELLED"
+              : error instanceof ToolRuntimeError
+                ? error.code
+                : "TOOL_EXECUTION_FAILED",
+            message: cancelled
+              ? "任务已取消"
+              : error instanceof Error
+                ? error.message
+                : "工具执行失败",
+          },
+        });
+      } catch (failure) {
+        const snapshot = structuredClone(this.current(id));
+        snapshot.status = "interrupted";
+        if (snapshot.approval?.status === "pending") {
+          snapshot.approval.status = "expired";
+          snapshot.approval.resolvedAt = Date.now();
+        }
+        snapshot.updatedAt = Date.now();
+        snapshot.error = {
+          code: "RESULT_NOT_SAVED",
+          message: "执行结果保存失败，请确认工具结果后重新发起",
+        };
+        this.unsaved.set(id, snapshot);
+        this.publish(snapshot, "interrupted");
+        throw failure;
+      }
+    }
+  }
+  async read(id: string, cursor?: ToolTaskCursor): Promise<ToolTaskRead> {
+    await this.initialize();
+    if (
+      cursor &&
+      (typeof cursor.generation !== "string" ||
+        !Number.isSafeInteger(cursor.sequence) ||
+        cursor.sequence < 0)
+    )
+      throw new ToolRuntimeError("INVALID_CURSOR", "任务事件游标无效");
+    const first = this.events[0]?.sequence ?? this.sequence + 1;
+    const resetRequired =
+      !cursor ||
+      cursor.generation !== this.generation ||
+      cursor.sequence < first - 1 ||
+      cursor.sequence > this.sequence;
+    return {
+      snapshot: structuredClone(this.current(id)),
+      cursor: { generation: this.generation, sequence: this.sequence },
+      resetRequired,
+      events: resetRequired
+        ? []
+        : structuredClone(
+            this.events.filter(
+              (event) =>
+                event.taskId === id && event.sequence > cursor!.sequence
+            )
+          ),
+    };
+  }
+  async list() {
+    await this.initialize();
+    return structuredClone(
+      this.state.tasks.map((record) => this.current(record.snapshot.id))
+    );
+  }
+  async cancel(id: string) {
+    await this.initialize();
+    if (terminal(this.current(id))) return structuredClone(this.current(id));
+    this.running.get(id)?.controller.abort(new Error("任务已取消"));
+    await this.update(id, {
+      status: "cancelled",
+      error: { code: "TASK_CANCELLED", message: "任务已取消" },
+    });
+    return structuredClone(this.current(id));
+  }
+  private async requestApproval(
+    id: string,
+    prompt: ToolApprovalPrompt,
+    signal: AbortSignal
+  ) {
+    signal.throwIfAborted();
+    validateArguments(prompt);
+    validateArguments(prompt.details);
+    if (
+      typeof prompt.title !== "string" ||
+      !prompt.title ||
+      prompt.title.length > 200 ||
+      Buffer.byteLength(JSON.stringify(prompt.details)) > 64 * 1024
+    )
+      throw new ToolRuntimeError("INVALID_APPROVAL", "审批内容无效或过长");
+    const approvalId = randomUUID();
+    let resolve!: () => void, reject!: (error: unknown) => void;
+    const decision = new Promise<void>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    // A simultaneous shutdown may reject while the pending request is being saved.
+    void decision.catch(() => {});
+    this.approvals.set(approvalId, { resolve, reject });
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      signal.throwIfAborted();
+      await this.update(id, {
+        status: "waitingApproval",
+        approval: {
+          ...structuredClone(prompt),
+          id: approvalId,
+          status: "pending",
+          requestedAt: Date.now(),
+        },
+      });
+      signal.throwIfAborted();
+      if (terminal(this.current(id)))
+        throw new ToolRuntimeError(
+          "APPROVAL_EXPIRED",
+          "任务已结束，请重新发起"
+        );
+      await decision;
+      signal.throwIfAborted();
+    } finally {
+      signal.removeEventListener("abort", abort);
+      this.approvals.delete(approvalId);
+    }
+  }
+  async listApprovals() {
+    return (await this.list()).filter(
+      (task) =>
+        task.status === "waitingApproval" && task.approval?.status === "pending"
+    );
+  }
+  async resolveApproval(input: ToolApprovalDecision) {
+    await this.initialize();
+    validateArguments(input);
+    if (
+      typeof input.taskId !== "string" ||
+      typeof input.approvalId !== "string" ||
+      !["approve", "deny"].includes(input.decision)
+    )
+      throw new ToolRuntimeError(
+        "INVALID_APPROVAL",
+        "请选择审批请求和处理方式"
+      );
+    const command = structuredClone(input);
+    return this.transaction(async () => {
+      if (this.closing)
+        throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+      const task = this.current(command.taskId);
+      const approval = task.approval;
+      if (!approval || approval.id !== command.approvalId)
+        throw new ToolRuntimeError(
+          "APPROVAL_NOT_FOUND",
+          "审批请求已更新，请刷新后重试"
+        );
+      const status = command.decision === "approve" ? "approved" : "denied";
+      if (approval.status === status) return structuredClone(task);
+      if (approval.status !== "pending")
+        throw new ToolRuntimeError(
+          "APPROVAL_CONFLICT",
+          "审批请求已处理，请刷新后查看结果"
+        );
+      const waiter = this.approvals.get(approval.id);
+      if (task.status !== "waitingApproval" || !waiter)
+        throw new ToolRuntimeError(
+          "APPROVAL_EXPIRED",
+          "审批请求已结束，请重新发起任务"
+        );
+      const next = structuredClone(this.state);
+      const target = next.tasks.find(
+        (record) => record.snapshot.id === command.taskId
+      )!.snapshot;
+      target.approval!.status = status;
+      target.approval!.resolvedAt = target.updatedAt = Date.now();
+      target.status = "running";
+      // The decision must be durable before execution can resume.
+      await this.commit(next);
+      this.publish(target, "running");
+      if (status === "approved") waiter.resolve();
+      else waiter.reject(new ToolRuntimeError("APPROVAL_DENIED", "操作已拒绝"));
+      return structuredClone(target);
+    });
+  }
+  async getSettings() {
+    await this.initialize();
+    return structuredClone(this.state.settings);
+  }
+  private async applyAvailability(settings: ToolRuntimeSettings) {
+    await this.registry.configureAvailability(settings.tools);
+  }
+  async saveSettings(value: ToolRuntimeSettings) {
+    await this.initialize();
+    validateArguments(value);
+    validateArguments(value.tools);
+    if (!Number.isSafeInteger(value.revision) || value.revision < 0)
+      throw new ToolRuntimeError("INVALID_SETTINGS", "工具配置版本无效");
+    const input = structuredClone(value);
+    return this.transaction(async () => {
+      if (this.closing)
+        throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+      if (input.revision !== this.state.settings.revision)
+        throw new ToolRuntimeError(
+          "VERSION_CONFLICT",
+          "工具设置已更新，请刷新后重试"
+        );
+      const catalog = this.registry.list();
+      for (const [id, config] of Object.entries(input.tools)) {
+        if (
+          !catalog.some((tool) => tool.id === id) ||
+          !config ||
+          typeof config.enabled !== "boolean"
+        )
+          throw new ToolRuntimeError("INVALID_SETTINGS", "工具配置无效");
+        validateArguments(config.settings);
+      }
+      const next = structuredClone(this.state);
+      next.settings = { revision: input.revision + 1, tools: input.tools };
+      try {
+        await this.applyAvailability(next.settings);
+        await this.commit(next);
+      } catch (error) {
+        try {
+          await this.applyAvailability(this.state.settings);
+        } catch (rollback) {
+          throw Object.assign(
+            new ToolRuntimeError(
+              "SETTINGS_RECOVERY_FAILED",
+              "工具设置应用失败，请重启后台后重试"
+            ),
+            { errors: [error, rollback] }
+          );
+        }
+        throw error;
+      }
+      return structuredClone(next.settings);
+    });
+  }
+  shutdown(): Promise<void> {
+    if (this.stopping) return this.stopping;
+    this.closing = true;
+    this.stopping = (async () => {
+      await this.initialize();
+      for (const active of this.running.values())
+        active.controller.abort(new Error("应用正在退出"));
+      for (const query of this.queries)
+        query.controller.abort(new Error("应用正在退出"));
+      await Promise.allSettled([...this.queries].map((query) => query.done));
+      try {
+        await Promise.all(
+          [...this.running.values()].map((active) => active.done)
+        );
+      } finally {
+        await this.writes.catch(() => {});
+        await this.registry.shutdown();
+      }
+    })();
+    return this.stopping;
+  }
+}

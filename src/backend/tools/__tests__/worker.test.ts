@@ -1,0 +1,299 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { it, expect } from "vitest";
+import { spawn, execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { createInterface } from "node:readline";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../../background-runtime/protocol";
+import type {
+  ToolTaskSnapshot,
+  ToolTaskRead,
+  ToolRuntimeRpc,
+} from "../../../shared/runtime/tools";
+import { createBackendToolsClient } from "../../../shared/runtime/tool-client";
+const root = fileURLToPath(new URL("../../../../", import.meta.url));
+async function worker(bundle: string, data: string) {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    AIO_BACKGROUND_DATA_DIR: data,
+  };
+  delete env.AIO_BACKGROUND_HOST;
+  delete env.AIO_BACKGROUND_INITIALIZE;
+  const child = spawn("bun", [bundle], {
+    cwd: root,
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+  let resolveReady!: () => void, rejectReady!: (error: Error) => void;
+  const ready = new Promise<void>((resolve, reject) => {
+    resolveReady = resolve;
+    rejectReady = reject;
+  });
+  const pending = new Map<
+    string,
+    { resolve(value: unknown): void; reject(error: Error): void }
+  >();
+  const closed = new Promise<void>((resolve) =>
+    child.once("close", () => resolve())
+  );
+  child.once("error", rejectReady);
+  child.once("close", (code) => {
+    const error = new Error("Bun worker exited (" + code + "): " + stderr);
+    rejectReady(error);
+    for (const waiter of pending.values()) waiter.reject(error);
+    pending.clear();
+  });
+  const lines = createInterface({ input: child.stdout });
+  lines.on("line", (line) => {
+    const frame = JSON.parse(line);
+    if (frame.type === "ready") resolveReady();
+    if (frame.type === "response") {
+      const waiter = pending.get(frame.response.id);
+      if (!waiter) return;
+      pending.delete(frame.response.id);
+      if (frame.response.ok) waiter.resolve(frame.response.result);
+      else
+        waiter.reject(
+          Object.assign(new Error(frame.response.error.message), {
+            code: frame.response.error.code,
+          })
+        );
+    }
+  });
+  await ready;
+  return {
+    call<T>(method: string, payload?: unknown): Promise<T> {
+      const id = crypto.randomUUID();
+      const result = new Promise<T>((resolve, reject) =>
+        pending.set(id, { resolve: (value) => resolve(value as T), reject })
+      );
+      child.stdin.write(
+        JSON.stringify({
+          id,
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          method,
+          payload,
+        }) + "\n"
+      );
+      return result;
+    },
+    async crash() {
+      child.kill("SIGKILL");
+      await closed;
+      lines.close();
+    },
+    async stop() {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      child.stdin.write('{"type":"shutdown"}\n');
+      const timer = setTimeout(() => child.kill(), 5000);
+      try {
+        await closed;
+      } finally {
+        clearTimeout(timer);
+        lines.close();
+      }
+    },
+  };
+}
+async function observe<T>(
+  read: () => Promise<T>,
+  matches: (value: T) => boolean
+) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const value = await read();
+    if (matches(value)) return value;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  throw new Error("Worker observation did not settle");
+}
+it("runs the packaged Bun tool owner and recovers its task receipt across process restarts", async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-backend-"));
+  const bundle = path.join(temp, "worker.cjs"),
+    data = path.join(temp, "data");
+  let running: Awaited<ReturnType<typeof worker>> | undefined;
+  try {
+    await promisify(execFile)(
+      "bun",
+      [
+        "build",
+        "src/background-runtime/worker.ts",
+        "--target=bun",
+        "--format=cjs",
+        "--minify",
+        "--outfile",
+        bundle,
+      ],
+      { cwd: root, windowsHide: true }
+    );
+    running = await worker(bundle, data);
+    // Strict host IPC requires a JSON payload field, including parameterless queries.
+    const client = createBackendToolsClient({
+      call<M extends keyof ToolRuntimeRpc>(
+        method: M,
+        payload: ToolRuntimeRpc[M]["params"]
+      ) {
+        const frame = JSON.parse(JSON.stringify({ method, payload }));
+        if (!Object.prototype.hasOwnProperty.call(frame, "payload"))
+          throw new Error("Missing IPC payload");
+        return running!.call<ToolRuntimeRpc[M]["result"]>(
+          method,
+          frame.payload
+        );
+      },
+    });
+    expect((await client.list()).map((tool) => tool.id)).toEqual([
+      "json-formatter",
+      "data-filter",
+      "text-diff",
+      "process",
+    ]);
+    expect(await client.listTasks()).toEqual([]);
+    expect(await client.getSettings()).toEqual({ revision: 0, tools: {} });
+    const command = {
+      operationId: crypto.randomUUID(),
+      toolId: "json-formatter",
+      method: "formatJson",
+      args: { text: '{"hello":"backend"}' },
+    };
+    const receipt = await running.call<ToolTaskSnapshot>(
+      "tools.submit",
+      command
+    );
+    let result: ToolTaskRead | undefined;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      // Each RPC is a new observer; no renderer-held callback drives execution.
+      result = await running.call<ToolTaskRead>("tools.getTask", {
+        taskId: receipt.id,
+      });
+      if (result.snapshot.status === "completed") break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(result?.snapshot).toMatchObject({
+      status: "completed",
+      result: '{\n  "hello": "backend"\n}',
+    });
+    await running.stop();
+    running = await worker(bundle, data);
+    const replay = await running.call<ToolTaskSnapshot>(
+      "tools.submit",
+      command
+    );
+    expect(replay).toMatchObject({
+      id: receipt.id,
+      status: "completed",
+      result: result!.snapshot.result,
+    });
+    await expect(
+      running.call("tools.submit", { ...command, args: { text: "{}" } })
+    ).rejects.toMatchObject({ code: "OPERATION_CONFLICT" });
+    const quick = await client.submit({
+      operationId: "quick-process",
+      toolId: "process",
+      method: "run",
+      args: {
+        executable: process.execPath,
+        args: ["-e", "process.stdout.write('Bun 后台🙂')"],
+      },
+    });
+    const quickPending = await observe(
+      () => client.read(quick.id),
+      (value) => value.snapshot.status === "waitingApproval"
+    );
+    await client.resolveApproval({
+      taskId: quick.id,
+      approvalId: quickPending.snapshot.approval!.id,
+      decision: "approve",
+    });
+    const quickResult = await observe(
+      () => client.read(quick.id),
+      (value) => ["completed", "failed"].includes(value.snapshot.status)
+    );
+    expect(quickResult.snapshot).toMatchObject({
+      status: "completed",
+      result: { stdout: "Bun 后台🙂", exitCode: 0 },
+    });
+
+    const pidFile = path.join(temp, "owned.pid");
+    const activeCommand = {
+      operationId: "active-process",
+      toolId: "process",
+      method: "run",
+      args: {
+        executable: process.execPath,
+        args: [
+          "-e",
+          `require('fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setInterval(()=>{},1000)`,
+        ],
+      },
+    };
+    const active = await client.submit(activeCommand);
+    const activePending = await observe(
+      () => client.read(active.id),
+      (value) => value.snapshot.status === "waitingApproval"
+    );
+    await client.resolveApproval({
+      taskId: active.id,
+      approvalId: activePending.snapshot.approval!.id,
+      decision: "approve",
+    });
+    const pid = Number(
+      await observe(() => fs.readFile(pidFile, "utf8").catch(() => ""), Boolean)
+    );
+    expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+    const awaiting = await client.submit({
+      ...activeCommand,
+      operationId: "pending-process",
+    });
+    const awaitingPending = await observe(
+      () => client.read(awaiting.id),
+      (value) => value.snapshot.status === "waitingApproval"
+    );
+    expect(await client.listApprovals()).toHaveLength(1);
+    await running.crash();
+    await observe(
+      async () => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      (alive) => !alive
+    );
+    running = await worker(bundle, data);
+    expect(await client.submit(activeCommand)).toMatchObject({
+      id: active.id,
+      status: "interrupted",
+    });
+    expect((await client.read(awaiting.id)).snapshot).toMatchObject({
+      status: "interrupted",
+      approval: { status: "expired" },
+    });
+    expect(await client.listApprovals()).toEqual([]);
+    await expect(
+      client.resolveApproval({
+        taskId: awaiting.id,
+        approvalId: awaitingPending.snapshot.approval!.id,
+        decision: "approve",
+      })
+    ).rejects.toMatchObject({ code: "APPROVAL_CONFLICT" });
+  } finally {
+    await running?.stop();
+    const relative = path.relative(
+      path.resolve(os.tmpdir()),
+      path.resolve(temp)
+    );
+    if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
+      await fs.rm(temp, { recursive: true, force: true });
+  }
+}, 20000);

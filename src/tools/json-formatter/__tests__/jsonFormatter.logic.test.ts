@@ -53,6 +53,35 @@ vi.mock("@/utils/errorHandler", () => ({
   }),
 }));
 
+vi.mock("@/services/backend-tools-client", async () => {
+  const { createBuiltinTools } = await import("@/backend/tools/builtins");
+  return {
+    backendToolsClient: {
+      execute: async (
+        toolId: string,
+        method: string,
+        args: Record<string, any>
+      ) => {
+        const tools = createBuiltinTools({
+          readText: async (filename: string) => mockReadTextFile(filename),
+        });
+        const definition = tools
+          .find((tool) => tool.id === toolId)!
+          .methods.find((entry) => entry.metadata.name === method)!;
+        return definition.invoke(args, {
+          taskId: "test",
+          signal: new AbortController().signal,
+          settings: {},
+          reportProgress() {},
+          async requestApproval() {
+            throw new Error("Approval requires a task");
+          },
+        });
+      },
+    },
+  };
+});
+
 describe("json-formatter logic", () => {
   beforeEach(() => {
     mockReadTextFile.mockReset();

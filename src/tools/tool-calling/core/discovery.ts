@@ -12,12 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  AgentExtensionContext,
-  MethodMetadata,
-  ToolRegistry,
-} from "@/services/types";
-import { toolRegistryManager } from "@/services/registry";
+import type { MethodMetadata } from "@/services/types";
+import { toolCatalog } from "@/services/tool-catalog";
+import { backendToolsClient } from "@/services/backend-tools-client";
 import { useToolsStore } from "@/stores/tools";
 import type {
   AgentExtensionConfig,
@@ -72,12 +69,6 @@ type GeneratePromptOptions = {
 const SUPPORTED_PROTOCOLS: Record<string, ToolCallingProtocol> = {
   vcp: new VcpToolCallingProtocol(),
 };
-
-function hasMetadataProvider(tool: ToolRegistry): tool is ToolRegistry & {
-  getMetadata: NonNullable<ToolRegistry["getMetadata"]>;
-} {
-  return typeof tool.getMetadata === "function";
-}
 
 function resolveToolEnabled(toolId: string, config: ToolCallConfig): boolean {
   const toggle = config.toolToggles?.[toolId];
@@ -196,13 +187,14 @@ export function createToolDiscoveryService(): {
   invalidateCache(): void;
 } {
   const promptCache = new Map<string, string>();
+  let catalogVersion = -1;
 
   function getDiscoveredExtensions(): DiscoveredExtension[] {
-    const allTools = toolRegistryManager.getAllTools();
+    const allTools = toolCatalog.list();
     const toolsStore = getToolsStoreSafe();
 
     return allTools
-      .filter((ext) => typeof ext.getExtraPromptContext === "function")
+      .filter((ext) => ext.enabled && ext.hasContext)
       .map((ext) => {
         const toolConfig = toolsStore?.tools?.find((t: any) =>
           t.path.includes(ext.id)
@@ -220,7 +212,7 @@ export function createToolDiscoveryService(): {
   function getDiscoveredMethods(
     filter?: (method: MethodMetadata) => boolean
   ): DiscoveredToolMethods[] {
-    const allTools = toolRegistryManager.getAllTools();
+    const allTools = toolCatalog.list();
     const toolsStore = getToolsStoreSafe();
     const discovered: DiscoveredToolMethods[] = [];
 
@@ -230,34 +222,12 @@ export function createToolDiscoveryService(): {
         continue;
       }
 
-      if (!hasMetadataProvider(tool)) {
-        continue;
-      }
-
-      const metadata = tool.getMetadata();
-      const methods = metadata?.methods || [];
-
-      const callableMethods = filter
-        ? methods.filter(filter)
-        : methods.filter((method) => method.agentCallable === true);
+      const callableMethods = tool.methods.filter(
+        (method) => method.agentCallable === true && (!filter || filter(method))
+      );
 
       if (callableMethods.length === 0) {
         continue;
-      }
-
-      // 获取工厂 ID
-      let factoryId: string | undefined;
-      const allFactories = (toolRegistryManager as any).factoryToolIds as Map<
-        string,
-        string[]
-      >;
-      if (allFactories) {
-        for (const [fid, ids] of allFactories.entries()) {
-          if (ids.includes(tool.id)) {
-            factoryId = fid;
-            break;
-          }
-        }
       }
 
       // 尝试从 toolsStore 获取图标
@@ -271,10 +241,10 @@ export function createToolDiscoveryService(): {
         toolDescription: tool.description,
         version: toolConfig?.version,
         icon: toolConfig?.icon,
-        factoryId,
+        factoryId: tool.factoryId,
         methods: callableMethods.map((m) => ({
           ...m,
-          toolName: m.toolName || tool.name || tool.id,
+          toolName: tool.name || tool.id,
         })),
       });
     }
@@ -283,6 +253,10 @@ export function createToolDiscoveryService(): {
   }
 
   function generatePrompt(options: GeneratePromptOptions): string {
+    if (catalogVersion !== toolCatalog.version()) {
+      promptCache.clear();
+      catalogVersion = toolCatalog.version();
+    }
     const protocol = options.protocol || "vcp";
     const protocolImpl = SUPPORTED_PROTOCOLS[protocol];
 
@@ -366,8 +340,7 @@ export function createToolDiscoveryService(): {
 
             // 为异步方法添加标注
             if (baseMethod.executionMode === "async") {
-              const asyncNote =
-                "[异步方法] 此方法会立即返回任务ID，需要使用 tool-calling_getTaskStatus 查询结果";
+              const asyncNote = "[长任务] 后台持有执行与进度，完成后返回结果";
               const estimatedDuration = method.asyncConfig?.estimatedDuration;
               const durationNote = estimatedDuration
                 ? ` (预计耗时: ${estimatedDuration}秒)`
@@ -414,7 +387,10 @@ export function createToolDiscoveryService(): {
       return "";
     }
 
-    const allExtensions = toolRegistryManager.getAllTools();
+    await toolCatalog.refresh();
+    const allExtensions = toolCatalog
+      .list()
+      .filter((ext) => ext.enabled && ext.hasContext);
 
     // 筛选出已启用的扩展（包括工具和纯扩展）
     const enabledExtensions = allExtensions.filter((ext) => {
@@ -443,14 +419,12 @@ export function createToolDiscoveryService(): {
     });
 
     const contextPromises = enabledExtensions.map(async (ext) => {
-      if (typeof ext.getExtraPromptContext === "function") {
+      if (ext.hasContext) {
         try {
-          // 构建扩展上下文（配置下推）
-          const extensionContext: AgentExtensionContext = {
-            toolSettings: toolConfig.toolSettings?.[ext.id] || {},
-          };
-
-          const context = await ext.getExtraPromptContext(extensionContext);
+          const context = await backendToolsClient.getContext(
+            ext.id,
+            toolConfig.toolSettings?.[ext.id] || {}
+          );
           if (context && context.trim()) {
             // 统一使用 <context_provider> 标签
             return `<context_provider id="${ext.id}">\n${context.trim()}\n</context_provider>`;

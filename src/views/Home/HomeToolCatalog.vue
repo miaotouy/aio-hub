@@ -135,7 +135,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { ToolConfig } from "@/services/types";
+import type { ToolConfig } from "@/presentation/tools";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
 
 const appSettingsStore = useAppSettingsStore();

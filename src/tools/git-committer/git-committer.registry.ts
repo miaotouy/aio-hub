@@ -12,13 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  ToolRegistry,
-  ServiceMetadata,
-  ToolConfig,
-} from "@/services/types";
-import { markRaw } from "vue";
-import { GitCommitHorizontal } from "lucide-vue-next";
+import type { ToolRegistry, ServiceMetadata } from "@/services/types";
 
 /**
  * Git Committer (Git 提交助手) 服务注册器
@@ -42,17 +36,3 @@ export default class GitCommitterRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "Git 提交助手",
-  path: "/git-committer",
-  runMode: "any",
-  icon: markRaw(GitCommitHorizontal),
-  component: () => import("./GitCommitter.vue"),
-  description: "多仓库 Git 提交工作流（暂存 / AI 生成 / 提交 / 推送）",
-  category: ["开发工具"],
-  version: "0.1.0",
-};

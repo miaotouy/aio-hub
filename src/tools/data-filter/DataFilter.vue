@@ -329,7 +329,9 @@
                   </el-form-item>
                   <el-form-item>
                     <div class="keep-keywords-header">
-                      <span class="keep-keywords-label">保留关键字（可选）</span>
+                      <span class="keep-keywords-label"
+                        >保留关键字（可选）</span
+                      >
                       <el-switch
                         v-model="plainTextOptions.keepKeywordsEnabled"
                         size="small"
@@ -488,7 +490,9 @@ import { customMessage } from "@/utils/customMessage";
 import { readText, writeText } from "@/platform/native/clipboard";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useSendToChat } from "@/composables/useSendToChat";
-import * as logic from "./logic/dataFilter.logic";
+import { backendToolsClient } from "@/services/backend-tools-client";
+import type { ToolArguments, JsonValue } from "@/shared/runtime/tools";
+import type * as logic from "./logic/dataFilter.logic";
 import yaml from "js-yaml";
 import {
   useDataFilterConfig,
@@ -783,7 +787,9 @@ async function confirmRenamePreset() {
   renamePresetDialogVisible.value = false;
 }
 
-function doExecuteFilter() {
+let filterVersion = 0;
+async function doExecuteFilter() {
+  const version = ++filterVersion;
   if (!inputText.value.trim()) {
     customMessage.warning("请输入原始数据");
     return;
@@ -791,7 +797,17 @@ function doExecuteFilter() {
 
   try {
     if (mode.value === "plain-text") {
-      const res = logic.applyPlainTextFilter(inputText.value, plainTextOptions);
+      const res = await backendToolsClient.query<logic.PlainTextFilterResult>(
+        "data-filter",
+        "filterText",
+        {
+          text: inputText.value,
+          options: JSON.parse(
+            JSON.stringify(plainTextOptions)
+          ) as ToolArguments,
+        }
+      );
+      if (version !== filterVersion) return;
       result.value = res;
       resultText.value = res.error ? "" : res.text;
       if (res.error) customMessage.error(res.error);
@@ -818,7 +834,15 @@ function doExecuteFilter() {
       }),
     };
 
-    const res = logic.applyFilter(parsedData, processedOptions);
+    const res = await backendToolsClient.query<logic.FilterResult>(
+      "data-filter",
+      "filter",
+      {
+        data: parsedData as JsonValue,
+        options: JSON.parse(JSON.stringify(processedOptions)) as ToolArguments,
+      }
+    );
+    if (version !== filterVersion) return;
     result.value = res;
 
     if (res.error) {
@@ -832,7 +856,8 @@ function doExecuteFilter() {
       if (res.filtered === 0) customMessage.info("筛选完成，没有匹配的项");
     }
   } catch (e: any) {
-    customMessage.error("解析失败: " + e.message);
+    if (version !== filterVersion) return;
+    customMessage.error(e.message || "筛选失败");
   }
 }
 </script>

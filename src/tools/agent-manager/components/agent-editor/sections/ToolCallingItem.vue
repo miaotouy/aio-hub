@@ -19,7 +19,7 @@ import { computed, ref, markRaw, inject } from "vue";
 import { ArrowDown, CopyDocument, Edit, Files } from "@element-plus/icons-vue";
 import { Cpu, Power, Zap } from "lucide-vue-next";
 import { useToolsStore } from "@/stores/tools";
-import { toolRegistryManager } from "@/services/registry";
+import { toolPresentationRegistry } from "@/presentation/tools";
 import { VcpToolCallingProtocol } from "@/tools/tool-calling/core/protocols/vcp-protocol";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import { customMessage } from "@/utils/customMessage";
@@ -190,8 +190,9 @@ const enabledMethodsCount = computed(() => {
 // 配置 Schema
 const toolSettingsSchema = computed(() => {
   try {
-    const registry = toolRegistryManager.getRegistry(props.tool.toolId);
-    return registry.settingsSchema || [];
+    return (
+      toolPresentationRegistry.get(props.tool.toolId)?.settingsSchema || []
+    );
   } catch (e) {
     return [];
   }

@@ -97,7 +97,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import { useRouter } from "vue-router";
-import type { ToolConfig } from "@/services/types";
+import type { ToolConfig } from "@/presentation/tools";
 import { useDetachedManager } from "@/composables/useDetachedManager";
 import { QUICK_ACCESS_MAX_ITEMS, useToolsStore } from "@/stores/tools";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";

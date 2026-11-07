@@ -12,10 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolRegistry, ToolConfig } from "@/services/types";
-import { markRaw } from "vue";
-import { DataFilterIcon } from "@aiohub/tool-icons";
-import * as logic from "./logic/dataFilter.logic";
+import type { ToolRegistry } from "@/services/types";
+import { backendToolsClient } from "@/services/backend-tools-client";
 
 export default class DataFilterRegistry implements ToolRegistry {
   public readonly id = "data-filter";
@@ -29,9 +27,7 @@ export default class DataFilterRegistry implements ToolRegistry {
    * @param args 参数对象，包含 path, dataPath, conditions, keepUnmatched
    */
   public async applyFilter(args: Record<string, string>): Promise<string> {
-    // 委托给 logic 层的完整流程函数
-    const result = await logic.applyFilterFromFile(args);
-    return logic.formatFilterResult(result);
+    return backendToolsClient.execute<string>(this.id, "applyFilter", args);
   }
 
   public getMetadata() {
@@ -78,18 +74,3 @@ export default class DataFilterRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "数据筛选工具",
-  path: "/data-filter",
-  runMode: "any",
-  icon: markRaw(DataFilterIcon),
-  component: () => import("./DataFilter.vue"),
-  description:
-    "处理 JSON/YAML 列表和多行纯文本，支持条件筛选与可扩展的按行处理方法",
-  category: ["文本处理"],
-  version: "1.3.0",
-};

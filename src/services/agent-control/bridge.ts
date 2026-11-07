@@ -25,7 +25,7 @@ let active: AbortController | undefined;
 export const captureControlEvidence = () => recorder.mark();
 
 async function execute(
-  { command: c, expiresAt }: ControlDelivery,
+  { id, command: c, expiresAt }: ControlDelivery,
   signal: AbortSignal
 ): Promise<unknown> {
   if (Date.now() >= expiresAt)
@@ -75,66 +75,52 @@ async function execute(
       throw Object.assign(new Error("应用仍在初始化。"), {
         code: "APP_NOT_READY",
       });
-    const { toolRegistryManager } = await import("@/services/registry");
-    if (c.op === "actions")
-      return toolRegistryManager.getAllTools().flatMap((tool) =>
-        (tool.getMetadata?.().methods || [])
-          .filter((m) => m.agentCallable === true)
-          .map((m) => ({
-            tool: tool.id,
-            method: m.name,
-            description: m.description,
-            parameters: m.parameters.map((p) => ({
-              name: p.name,
-              type: p.type,
-              description: p.description,
-              required: p.required,
-            })),
-          }))
-      );
-    const tool = toolRegistryManager.getRegistry(c.tool || "");
-    const metadata = tool
-      .getMetadata?.()
-      .methods.find((m) => m.name === c.method && m.agentCallable === true);
-    if (!metadata)
-      throw Object.assign(new Error("方法未开放给 Agent 调用。"), {
-        code: "ACTION_UNAVAILABLE",
-      });
-    // Reuse registry entry points. Async methods retain their existing task lifecycle.
-    if (metadata.executionMode === "async") {
-      const { taskManager } =
-        await import("@/tools/tool-calling/core/async-task");
-      return {
-        taskId: await taskManager.submitTask(
-          tool.id,
-          metadata.name,
-          c.args || {},
-          crypto.randomUUID()
-        ),
-      };
+    const { backendToolsClient } =
+      await import("@/services/backend-tools-client");
+    if (c.op === "actions") {
+      const catalog = await backendToolsClient.list();
+      return catalog
+        .filter((tool) => tool.enabled)
+        .flatMap((tool) =>
+          tool.methods
+            .filter((method) => method.agentCallable === true)
+            .map((method) => ({
+              tool: tool.id,
+              method: method.name,
+              description: method.description,
+              parameters: method.parameters.map((parameter) => ({
+                name: parameter.name,
+                type: parameter.type,
+                description: parameter.description,
+                required: parameter.required,
+              })),
+            }))
+        );
     }
-    const method = (tool as unknown as Record<string, unknown>)[metadata.name];
-    if (typeof method !== "function") throw new Error("工具方法不可用。");
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    signal.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(
-      () => controller.abort(),
-      Math.max(0, expiresAt - Date.now())
-    );
-    try {
-      await method.call(tool, c.args || {}, {
-        requestId: crypto.randomUUID(),
-        isAsync: false,
-        signal: controller.signal,
-        reportStatus: () => {},
+    signal.throwIfAborted();
+    if (Date.now() >= expiresAt)
+      throw Object.assign(new Error("指令已超时，请重新操作。"), {
+        code: "COMMAND_TIMEOUT",
       });
-      // Tool outputs can contain arbitrary user data. UI state and task IDs are the observation surface.
-      return { executed: true };
-    } finally {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", abort);
-    }
+    // The explicit local action authorizes routine invocation. Domain permission
+    // prompts remain attached to the durable task; controller expiry only detaches.
+    const receipt = await backendToolsClient.submitAgent({
+      operationId: "control:" + id,
+      toolId: c.tool || "",
+      method: c.method || "",
+      args: (c.args || {}) as import("@/shared/runtime/tools").ToolArguments,
+      policy: {
+        enabled: true,
+        mode: "auto",
+        toolToggles: {},
+        autoApproveTools: {},
+        defaultToolEnabled: true,
+        defaultAutoApprove: true,
+        timeout: 0,
+      },
+    });
+    // Tool outputs may contain arbitrary user data. Return only the receipt.
+    return { taskId: receipt.id, status: receipt.status };
   }
   return dom.operate(c, expiresAt, signal);
 }
@@ -251,6 +237,13 @@ function cSafeMessage(code: string) {
     UNKNOWN_ROUTE: "应用路径不存在，请核对路径。",
     ACTION_UNAVAILABLE:
       "方法未开放给 Agent 调用，请通过 actions 查看可用方法。",
+    TOOL_NOT_FOUND: "工具当前不可用，请通过 actions 查看已接入的方法。",
+    TOOL_DISABLED: "工具已停用，请在工具设置中启用后重试。",
+    METHOD_NOT_ALLOWED: "方法未开放，请通过 actions 查看可用方法。",
+    INVALID_ARGUMENTS: "参数格式无效，请通过 actions 查看方法参数。",
+    MISSING_ARGUMENT: "缺少必填参数，请通过 actions 查看方法参数。",
+    OPERATION_CONFLICT: "操作标识已被使用，请先查看后台任务状态。",
+    RUNTIME_STOPPED: "后台正在退出，请稍后重试。",
     CONTROL_DISABLED: "本机调试接管已关闭。",
     STALE_SNAPSHOT: "界面引用已过期，请重新 observe。",
     TARGET_CHANGED: "目标已变化，请重新 observe。",

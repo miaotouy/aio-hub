@@ -78,7 +78,7 @@ CSS 定位要求唯一匹配。Element Plus 开关、复选框和单选框通过
 
 ## 工具动作
 
-`actions` 读取已有工具注册表中标记为 `agentCallable` 的方法及参数。`action` 调用同一工具入口；同步方法返回执行确认，异步方法返回现有任务系统的 `taskId`，结果通过对应工具界面查看。
+`actions` 读取后台已启用服务中标记为 `agentCallable` 的方法及参数。`action` 提交持久任务，返回 `taskId` 和接受状态；执行结果及权限审批可在工具调用测试的后台任务页查看。CLI 的显式动作授权常规调用，领域权限请求由后台保留；CLI 超时或断开后，已接受的任务继续执行。
 
 ```powershell
 bun run control -- actions

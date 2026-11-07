@@ -1,100 +1,62 @@
 # 添加新工具指南
 
+> 后台运行时正在重构。新增业务服务采用 `src/backend/tools/types.ts` 的后台契约，界面注册保留展示职责。当前进度与后续接线见[聊天、Agent 与工具运行时重构](../Plan/chat-agent-tool-runtime-backend-rebuild.md)。桌面展示注册已经独立为 `.presentation.ts`。
+
 本指南将引导你完成向 AIO Hub 添加新工具的全过程，涵盖桌面端和移动端的开发规范。
 
 ## 1. 准备工作
 
-在开始之前，请确定你的工具类型：
-
-- **纯前端工具**: 仅包含 UI 和前端逻辑（如 JSON 格式化）。
-- **后端支持工具**: 需要 Rust 后端命令支持（如文件操作、系统调用）。
-- **Agent 服务**: 需要暴露给 LLM 使用的能力（通常通过桌面端的 Registry 实现）。
-
----
+先确认能力能否复用已有服务或由受管脚本完成；核心能力与有明确用户价值的专项能力再建立专用服务。当前内置工具的选择见[施工范围](../Plan/chat-agent-tool-runtime-backend-rebuild.md#11-内置工具取舍2026-11-07-调整)。随后确定后台领域服务、用户操作和展示入口。桌面端业务由共享 Bun 后台持有，页面负责输入、操作和结果投影。注册契约和生命周期见[工具注册指南](./tool-registry-guide.md)。
 
 ## 2. 桌面端开发规范 (Desktop)
 
-桌面端工具位于 `src/tools/` 目录下，采用**自动发现机制**。
+### 2.1 目录结构
 
-### 2.1 创建目录结构
-
-建议结构如下：
-
-```
-src/tools/my-new-tool/
-├── MyNewTool.vue           # 主 UI 组件
-├── my-new-tool.registry.ts # 核心注册文件（必须以 .registry.ts 结尾）
-├── types.ts                # 类型定义
-└── utils.ts                # 工具函数
+```text
+src/backend/tools/my-tool.ts               # 后台服务
+src/shared/runtime/                       # 共享 DTO
+src/tools/my-tool/
+├── MyTool.vue                            # 工作台组件
+├── my-tool.presentation.ts               # 展示注册
+└── types.ts                              # 页面类型
 ```
 
-> **注意**: 请使用具有辨识度的文件名（如 `MyNewTool.vue`），**不要使用 `index.vue`**。
+组件使用有辨识度的文件名，界面保留完整工具栏与工作区。数据为空时，用内联状态说明填充内容区。
 
-### 2.2 实现注册逻辑 (`*.registry.ts`)
-
-这是桌面端最关键的文件，它负责 UI 注册和服务注册。
+### 2.2 注册展示
 
 ```typescript
-// src/tools/my-new-tool/my-new-tool.registry.ts
 import { markRaw } from "vue";
 import { Braces } from "lucide-vue-next";
-import type { ToolConfig, ToolRegistry } from "@/services/types";
+import type { ToolPresentation } from "@/presentation/tools";
 
-/**
- * 1. UI 配置注册
- * 系统会自动扫描并将此配置加入工具列表
- */
-export const toolConfig: ToolConfig = {
-  name: "我的新工具",
-  path: "/my-new-tool",
-  icon: markRaw(Braces),
-  // 必须使用动态导入以优化性能
-  component: () => import("./MyNewTool.vue"),
-  description: "这是一个很棒的新工具",
-  category: "开发工具", // 现有分类：AI 工具, 文本处理, 文件管理, 开发工具
-};
-
-/**
- * 2. 服务逻辑注册 (可选)
- * 如果需要暴露功能给 Agent 或其他模块调用，请实现 ToolRegistry 接口
- */
-class MyNewToolRegistry implements ToolRegistry {
-  public readonly id = "my-new-tool-service";
-  public readonly name = "我的新工具服务";
-  public readonly description = "提供某某核心处理能力";
-
-  public async doSomething(text: string): Promise<string> {
-    return `Processed: ${text}`;
-  }
-
-  // (推荐) 提供元数据供服务浏览器展示
-  public getMetadata() {
-    return {
-      methods: [
-        {
-          name: "doSomething",
-          description: "处理文本示例",
-          parameters: [{ name: "text", type: "string", required: true }],
-          returnType: "Promise<string>",
-        },
-      ],
-    };
-  }
-}
-
-// 必须默认导出类，以便系统自动实例化
-export default MyNewToolRegistry;
+export default {
+  id: "my-tool",
+  toolConfig: {
+    name: "配置查看器",
+    path: "/my-tool",
+    icon: markRaw(Braces),
+    component: () => import("./MyTool.vue"),
+    description: "查看与整理配置",
+    category: ["开发工具"],
+    version: "1.0.0",
+  },
+} satisfies ToolPresentation;
 ```
 
-### 2.3 调整显示顺序
+展示模块由前端自动发现。页面、分离组件、表单声明和资产菜单放在此处；后台服务在 `src/backend/services.ts` 的进程装配中登记，执行默认值在服务中声明。
 
-打开 `src/config/tools.ts`，将你的工具路径（如 `/my-new-tool`）添加到 `DEFAULT_TOOLS_ORDER` 数组的合适位置。未添加的工具将默认排在末尾。
+### 2.3 接入后台服务
 
-### 2.4 选择工具图标
+服务实现 `ToolService`，将方法元数据和执行函数一起注册。即时计算声明查询方法，长任务通过后台客户端提交并观察持久回执。文件、系统和原生能力经后台端口接入。新增宿主方法时同步 Tauri / Electron 协议及白名单。
 
-`icon` 优先选用贴切的 Lucide 图标。Lucide 中没有合适造型、或与已有工具图标重复时，在共享包 [`@aiohub/tool-icons`](../../packages/tool-icons/README.md) 中按绘制规范新增，桌面端和移动端注册文件都从该包导入同一个组件。
+现有 `.registry.ts` 按核心调用依赖和工具取舍迁移，暂缓服务随统一切换退出旧执行入口。施工状态见[整体重构记录](../Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
----
+### 2.4 导航顺序与图标
+
+在 `src/config/tools.ts` 的 `DEFAULT_TOOLS_ORDER` 中选择工具位置；未列出的工具排在末尾。
+
+图标优先使用贴切的 Lucide 图标。需要新造型时，在共享包 [@aiohub/tool-icons](../../packages/tool-icons/README.md) 中维护，桌面和移动端复用同一组件。
 
 ## 3. 移动端开发规范 (Mobile)
 
@@ -182,9 +144,9 @@ export default {
 
 1. **Rust 实现**: 在 `src-tauri/src/commands/` 下创建新模块，并使用 `#[tauri::command]` 标记。
 2. **注册命令**: 在 `src-tauri/src/lib.rs` 的 `generate_handler!` 中添加该命令。
-3. **前端调用**:
+3. **宿主接入**：后台领域服务通过宿主端口调用。工作台侧原生展示操作使用平台适配器：
    ```typescript
-   import { invoke } from "@tauri-apps/api/core";
+   import { invoke } from "@/platform/native/core";
    const result = await invoke("my_custom_command", { arg1: "val" });
    ```
 

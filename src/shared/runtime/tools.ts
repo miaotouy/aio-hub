@@ -1,0 +1,176 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+
+/** Wire contracts shared by desktop clients and the Bun tool owner. */
+export type JsonValue =
+  null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+export type ToolArguments = { [key: string]: JsonValue };
+export interface ToolParameter {
+  name: string;
+  type: string;
+  description?: string;
+  required?: boolean;
+  defaultValue?: JsonValue;
+}
+export interface ToolMethodDescriptor {
+  name: string;
+  displayName?: string;
+  description?: string;
+  agentCallable?: boolean;
+  /** A domain-owned permission request supersedes the routine tool confirmation. */
+  approval?: "always";
+  example?: string;
+  protocolConfig?: { vcpCommand?: string };
+  executionMode?: "sync" | "async";
+  asyncConfig?: {
+    hasProgress?: boolean;
+    cancellable?: boolean;
+    estimatedDuration?: number;
+  };
+  parameters: ToolParameter[];
+  returnType: string;
+}
+export interface ToolDescriptor {
+  id: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  dependencies: string[];
+  methods: ToolMethodDescriptor[];
+  hasContext: boolean;
+  factoryId?: string;
+}
+export type ToolTaskStatus =
+  | "accepted"
+  | "running"
+  | "waitingApproval"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+export interface ToolTaskCommand {
+  operationId: string;
+  toolId: string;
+  method: string;
+  args: ToolArguments;
+}
+export interface ToolAgentPolicy {
+  enabled: boolean;
+  mode: "auto" | "manual";
+  toolToggles: Record<string, boolean>;
+  methodToggles?: Record<string, boolean>;
+  autoApproveTools: Record<string, boolean>;
+  autoApproveMethods?: Record<string, boolean>;
+  defaultToolEnabled: boolean;
+  defaultAutoApprove: boolean;
+  timeout: number;
+  toolSettings?: Record<string, ToolArguments>;
+}
+export interface ToolAgentTaskCommand extends ToolTaskCommand {
+  policy: ToolAgentPolicy;
+}
+export interface ToolApprovalPrompt {
+  kind?: "tool" | "permission";
+  title: string;
+  details: ToolArguments;
+}
+export interface ToolApproval extends ToolApprovalPrompt {
+  id: string;
+  status: "pending" | "approved" | "denied" | "expired";
+  requestedAt: number;
+  resolvedAt?: number;
+}
+export interface ToolApprovalDecision {
+  taskId: string;
+  approvalId: string;
+  decision: "approve" | "deny";
+}
+export interface ToolTaskSnapshot {
+  id: string;
+  operationId: string;
+  toolId: string;
+  method: string;
+  status: ToolTaskStatus;
+  createdAt: number;
+  updatedAt: number;
+  result?: JsonValue;
+  error?: { code: string; message: string };
+  progress?: { message: string; value?: number };
+  approval?: ToolApproval;
+  caller?: "agent";
+  approvalOrigin?: "rule" | "manual";
+}
+export interface ToolTaskCursor {
+  generation: string;
+  sequence: number;
+}
+export interface ToolTaskEvent {
+  sequence: number;
+  taskId: string;
+  kind:
+    | "accepted"
+    | "running"
+    | "waitingApproval"
+    | "progress"
+    | "completed"
+    | "failed"
+    | "cancelled"
+    | "interrupted";
+  progress?: ToolTaskSnapshot["progress"];
+}
+export interface ToolTaskRead {
+  snapshot: ToolTaskSnapshot;
+  cursor: ToolTaskCursor;
+  resetRequired: boolean;
+  events: ToolTaskEvent[];
+}
+export interface ToolRuntimeSettings {
+  revision: number;
+  tools: Record<string, { enabled: boolean; settings: ToolArguments }>;
+}
+export interface ToolRuntimeRpc {
+  "tools.query": {
+    params: { toolId: string; method: string; args: ToolArguments };
+    result: JsonValue;
+  };
+  "tools.list": { params: null; result: ToolDescriptor[] };
+  "tools.submit": { params: ToolTaskCommand; result: ToolTaskSnapshot };
+  "tools.submitAgent": {
+    params: ToolAgentTaskCommand;
+    result: ToolTaskSnapshot;
+  };
+  "tools.getContext": {
+    params: { toolId: string; settings: ToolArguments };
+    result: string;
+  };
+  "tools.getTask": {
+    params: { taskId: string; cursor?: ToolTaskCursor };
+    result: ToolTaskRead;
+  };
+  "tools.listTasks": { params: null; result: ToolTaskSnapshot[] };
+  "tools.cancel": { params: { taskId: string }; result: ToolTaskSnapshot };
+  "tools.listApprovals": { params: null; result: ToolTaskSnapshot[] };
+  "tools.resolveApproval": {
+    params: ToolApprovalDecision;
+    result: ToolTaskSnapshot;
+  };
+  "tools.getSettings": { params: null; result: ToolRuntimeSettings };
+  "tools.saveSettings": {
+    params: ToolRuntimeSettings;
+    result: ToolRuntimeSettings;
+  };
+}
+export const TOOL_RUNTIME_METHODS = [
+  "tools.query",
+  "tools.list",
+  "tools.submit",
+  "tools.submitAgent",
+  "tools.getContext",
+  "tools.getTask",
+  "tools.listTasks",
+  "tools.cancel",
+  "tools.listApprovals",
+  "tools.resolveApproval",
+  "tools.getSettings",
+  "tools.saveSettings",
+] as const satisfies readonly (keyof ToolRuntimeRpc)[];

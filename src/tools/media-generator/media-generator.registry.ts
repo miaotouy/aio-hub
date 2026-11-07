@@ -1,31 +1,10 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-import { markRaw, watch, type WatchStopHandle } from "vue";
-import { Sparkles } from "lucide-vue-next";
-import { MediaGeneratorIcon } from "@aiohub/tool-icons";
-import type {
-  ServiceMetadata,
-  ToolRegistry,
-  ToolConfig,
-} from "@/services/types";
-import type { AssetSidecarAction, Asset } from "@/types/asset-management";
+// SPDX-License-Identifier: Apache-2.0
+import { watch, type WatchStopHandle } from "vue";
+import type { ServiceMetadata, ToolRegistry } from "@/services/types";
+import type { Asset } from "@/types/asset-management";
 import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import { createModuleLogger } from "@/utils/logger";
-import { extractMetadata } from "@/utils/mediaMetadataManager";
-import { invoke } from "@/platform/native/core";
-import { useGenerationInfoViewer } from "./composables/useGenerationInfoViewer";
 import { useMediaGenInputManager } from "./composables/useMediaGenInputManager";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useMediaGenStore } from "./stores/mediaGenStore";
@@ -37,24 +16,9 @@ import {
 import type { MediaTaskType } from "./types";
 
 const logger = createModuleLogger("media-generator/registry");
+
 const errorHandler = createModuleErrorHandler("media-generator/registry");
 
-/**
- * 媒体生成中心 UI 配置
- */
-export const toolConfig: ToolConfig = {
-  name: "媒体生成中心",
-  path: "/media-generator",
-  icon: markRaw(MediaGeneratorIcon),
-  component: () => import("./views/MediaGeneratorView.vue"),
-  description: "一站式媒体生成工作站，支持图片、视频和音频生成。",
-  category: ["AI 工具", "媒体工具"],
-  version: "2.1.0",
-};
-
-/**
- * 媒体生成中心工具注册
- */
 export default class MediaGeneratorRegistry implements ToolRegistry {
   readonly id = "media-generator";
   readonly name = "媒体生成中心";
@@ -293,68 +257,5 @@ export default class MediaGeneratorRegistry implements ToolRegistry {
         userMessage: "添加附件失败",
       }
     )!;
-  }
-
-  /**
-   * 注册资产附属操作
-   * 允许在资产管理器中查看生成参数或进行二次创作
-   */
-  getAssetSidecarActions(): AssetSidecarAction[] {
-    return [
-      {
-        id: "media-generator:view-info",
-        label: "查看生成参数",
-        icon: markRaw(Sparkles),
-        isVisible: (asset: Asset) => {
-          // 只要是本模块生成的资产，或者包含衍生数据的资产
-          const hasGenerationData = !!asset.metadata?.derived?.["generation"];
-          const isGenerated = asset.origins.some(
-            (o) => o.sourceModule === "media-generator"
-          );
-          return hasGenerationData || isGenerated;
-        },
-        handler: async (asset: Asset) => {
-          logger.info("查看生成参数", { assetId: asset.id });
-
-          let generationData = asset.metadata?.derived?.["generation"] as any;
-
-          // 如果没有衍生数据，尝试从文件读取
-          if (!generationData) {
-            try {
-              const bytes = await invoke<number[]>("get_asset_binary", {
-                relativePath: asset.path,
-              });
-              let mimeType = asset.mimeType;
-              if (!mimeType) {
-                if (asset.type === "image") mimeType = "image/png";
-                else if (asset.type === "video") mimeType = "video/mp4";
-                else if (asset.type === "audio") mimeType = "audio/mpeg";
-              }
-              generationData = await extractMetadata(
-                new Uint8Array(bytes).buffer,
-                mimeType || "application/octet-stream"
-              );
-              if (generationData) {
-                logger.info("从文件内嵌元数据中提取到生成参数");
-              }
-            } catch (e) {
-              logger.warn("从文件提取元数据失败", e);
-            }
-          }
-
-          if (!generationData) {
-            // 如果还是没有，提示用户
-            const { customMessage } = await import("@/utils/customMessage");
-            customMessage.warning("未找到生成参数信息");
-            return;
-          }
-
-          // 弹出全局查看对话框
-          const { show } = useGenerationInfoViewer();
-          show(asset, generationData);
-        },
-        order: 100,
-      },
-    ];
   }
 }

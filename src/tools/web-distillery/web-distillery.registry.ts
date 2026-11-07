@@ -13,14 +13,10 @@
 // limitations under the License.
 import type {
   ToolRegistry,
-  ToolConfig,
   ServiceMetadata,
   ToolContext,
 } from "@/services/types";
 import { parseAgentBoolean } from "@/utils/agentArgs";
-import { WebDistilleryIcon } from "@aiohub/tool-icons";
-import { markRaw } from "vue";
-
 import type { QuickFetchOptions } from "./types";
 import { quickFetch, smartExtract, jinaFetch } from "./actions";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -319,14 +315,3 @@ export default class WebDistilleryRegistry implements ToolRegistry {
     };
   }
 }
-
-export const toolConfig: ToolConfig = {
-  name: "网页蒸馏室",
-  path: "/web-distillery",
-  runMode: "any",
-  icon: markRaw(WebDistilleryIcon),
-  component: () => import("./WebDistillery.vue"),
-  category: ["AI 工具"],
-  description: "网页内容的高纯度提炼工具",
-  version: "3.1.0",
-};

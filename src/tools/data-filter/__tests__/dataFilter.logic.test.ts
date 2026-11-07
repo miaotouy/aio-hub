@@ -64,6 +64,35 @@ const sampleData = {
   },
 };
 
+vi.mock("@/services/backend-tools-client", async () => {
+  const { createBuiltinTools } = await import("@/backend/tools/builtins");
+  return {
+    backendToolsClient: {
+      execute: async (
+        toolId: string,
+        method: string,
+        args: Record<string, any>
+      ) => {
+        const tools = createBuiltinTools({
+          readText: async (filename: string) => mockReadTextFile(filename),
+        });
+        const definition = tools
+          .find((tool) => tool.id === toolId)!
+          .methods.find((entry) => entry.metadata.name === method)!;
+        return definition.invoke(args, {
+          taskId: "test",
+          signal: new AbortController().signal,
+          settings: {},
+          reportProgress() {},
+          async requestApproval() {
+            throw new Error("Approval requires a task");
+          },
+        });
+      },
+    },
+  };
+});
+
 describe("data-filter logic", () => {
   beforeEach(() => {
     mockReadTextFile.mockReset();
@@ -240,14 +269,13 @@ describe("data-filter logic", () => {
       expect(result.data[0].id).toBe(3);
     });
 
-    it("自定义脚本异常时应记录错误并让该条件通过", () => {
+    it("自定义脚本异常时应保留原数据", () => {
       const result = applyFilter(sampleData.data.items, {
         conditions: [
           { key: "", operator: "custom", customScript: "item.missing(" },
         ],
       });
 
-      expect(mockHandleError).toHaveBeenCalledTimes(3);
       expect(result.filtered).toBe(3);
     });
 

@@ -35,7 +35,7 @@ import type {
   AssetStats,
   AssetSidecarAction,
 } from "@/types/asset-management";
-import { toolRegistryManager } from "@/services/registry";
+import { toolPresentationRegistry } from "@/presentation/tools";
 import { customMessage } from "@/utils/customMessage";
 
 // 缓存资产根目录，避免重复 IPC 调用
@@ -437,18 +437,11 @@ export const assetManagerEngine = {
   initializeSidecarActions: () => {
     if (_isActionsInitialized) return;
 
-    const tools = toolRegistryManager.getAllTools();
-    for (const tool of tools) {
-      if (tool.getAssetSidecarActions) {
-        const actions = tool.getAssetSidecarActions();
-        actions.forEach((action) => {
-          if (
-            !_registeredSidecarActions.value.some((a) => a.id === action.id)
-          ) {
-            _registeredSidecarActions.value.push(action);
-          }
-        });
-      }
+    for (const action of toolPresentationRegistry.getAssetSidecarActions()) {
+      if (
+        !_registeredSidecarActions.value.some((entry) => entry.id === action.id)
+      )
+        _registeredSidecarActions.value.push(action);
     }
     _isActionsInitialized = true;
   },

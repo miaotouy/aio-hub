@@ -51,6 +51,35 @@ vi.mock("@/utils/errorHandler", () => ({
   }),
 }));
 
+vi.mock("@/services/backend-tools-client", async () => {
+  const { createBuiltinTools } = await import("@/backend/tools/builtins");
+  return {
+    backendToolsClient: {
+      execute: async (
+        toolId: string,
+        method: string,
+        args: Record<string, any>
+      ) => {
+        const tools = createBuiltinTools({
+          readText: async (filename: string) => mockReadTextFile(filename),
+        });
+        const definition = tools
+          .find((tool) => tool.id === toolId)!
+          .methods.find((entry) => entry.metadata.name === method)!;
+        return definition.invoke(args, {
+          taskId: "test",
+          signal: new AbortController().signal,
+          settings: {},
+          reportProgress() {},
+          async requestApproval() {
+            throw new Error("Approval requires a task");
+          },
+        });
+      },
+    },
+  };
+});
+
 describe("text-diff engine", () => {
   beforeEach(() => {
     mockReadTextFile.mockReset();
@@ -148,9 +177,9 @@ describe("text-diff engine", () => {
       ).toBe("❌ Diff 生成失败：empty");
     });
 
-    it("registry 应适配扁平化 Agent 参数", () => {
+    it("registry 应适配扁平化 Agent 参数", async () => {
       const registry = new TextDiffRegistry();
-      const result = registry.generatePatch({
+      const result = await registry.generatePatch({
         oldText: "a\nb\n",
         newText: "a\nc\n",
         oldFileName: "before.md",
@@ -165,9 +194,9 @@ describe("text-diff engine", () => {
       expect(result).toContain("+c");
     });
 
-    it("registry 应正确处理布尔 false 参数", () => {
+    it("registry 应正确处理布尔 false 参数", async () => {
       const registry = new TextDiffRegistry();
-      const result = registry.generatePatch({
+      const result = await registry.generatePatch({
         oldText: "alpha   \n",
         newText: "alpha\n",
         ignoreWhitespace: false,

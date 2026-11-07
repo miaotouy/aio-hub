@@ -1,0 +1,124 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+
+import type {
+  JsonValue,
+  ToolArguments,
+  ToolMethodDescriptor,
+  ToolDescriptor,
+  ToolApprovalPrompt,
+} from "../../shared/runtime/tools";
+export interface ToolLogger {
+  debug(message: string, details?: unknown): void;
+  info(message: string, details?: unknown): void;
+  warn(message: string, details?: unknown): void;
+  error(message: string, details?: unknown): void;
+}
+/** Resources belong to the service, independently of observing documents. */
+export interface ToolServiceScope {
+  readonly signal: AbortSignal;
+  readonly logger: ToolLogger;
+  defer(dispose: () => void | Promise<void>): void;
+}
+export interface ToolCallContext {
+  readonly signal: AbortSignal;
+  readonly taskId: string;
+  readonly settings: Readonly<ToolArguments>;
+  readonly timeoutMs?: number;
+  /** Backend orchestration hook; covered by the invocation lease and cancellation. */
+  beforeInvoke?(
+    args: ToolArguments,
+    method: ToolMethodDescriptor,
+    signal: AbortSignal
+  ): Promise<void>;
+  reportProgress(message: string, value?: number): void;
+  /** A backend-created request; the invocation signal also covers service shutdown. */
+  requestApproval(
+    prompt: ToolApprovalPrompt,
+    signal: AbortSignal
+  ): Promise<void>;
+}
+export interface ToolMethod {
+  kind?: "query";
+  /** null keeps the lease cancellable while the service manages execution timeouts. */
+  timeoutMs?: number | null;
+  metadata: ToolMethodDescriptor;
+  invoke(
+    args: ToolArguments,
+    context: ToolCallContext
+  ): JsonValue | Promise<JsonValue>;
+}
+export interface ToolService {
+  id: string;
+  name: string;
+  description?: string;
+  dependencies?: string[];
+  methods: ToolMethod[];
+  defaultSettings?: ToolArguments;
+  initialize?(scope: ToolServiceScope): void | Promise<void>;
+  start?(): void | Promise<void>;
+  dispose?(): void | Promise<void>;
+  getExtraPromptContext?(
+    settings: Readonly<ToolArguments>,
+    signal: AbortSignal
+  ): string | Promise<string>;
+}
+export interface ToolServiceFactory {
+  id: string;
+  create(scope: ToolServiceScope): ToolService[] | Promise<ToolService[]>;
+}
+export type ToolCatalog = Pick<ToolDescriptor, "id" | "name" | "description">;
+export class ToolRuntimeError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly details?: JsonValue
+  ) {
+    super(message);
+    this.name = "ToolRuntimeError";
+  }
+}
+export class ToolCleanupError extends Error {
+  constructor(
+    readonly errors: unknown[],
+    message: string
+  ) {
+    super(message);
+    this.name = "ToolCleanupError";
+  }
+}
+export function assertJson(value: unknown): asserts value is JsonValue {
+  const seen = new Set<unknown>();
+  const visit = (v: unknown, depth: number): void => {
+    if (depth > 100)
+      throw new ToolRuntimeError("INVALID_VALUE", "数据嵌套层级过深");
+    if (v === null || typeof v === "string" || typeof v === "boolean") return;
+    if (typeof v === "number" && Number.isFinite(v)) return;
+    if (typeof v !== "object" || seen.has(v))
+      throw new ToolRuntimeError("INVALID_VALUE", "工具数据需要可序列化");
+    seen.add(v);
+    if (Array.isArray(v)) for (const entry of v) visit(entry, depth + 1);
+    else {
+      if (
+        Object.getPrototypeOf(v) !== Object.prototype &&
+        Object.getPrototypeOf(v) !== null
+      )
+        throw new ToolRuntimeError("INVALID_VALUE", "工具数据需要普通对象");
+      for (const entry of Object.values(v)) visit(entry, depth + 1);
+    }
+    seen.delete(v);
+  };
+  visit(value, 0);
+}
+export function assertArguments(
+  value: unknown
+): asserts value is ToolArguments {
+  assertJson(value);
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new ToolRuntimeError("INVALID_ARGUMENTS", "工具参数需要对象");
+}
+
+/** Validate already-typed DTOs without intersecting them with recursive JSON types. */
+export function validateArguments(value: unknown): void {
+  assertArguments(value);
+}

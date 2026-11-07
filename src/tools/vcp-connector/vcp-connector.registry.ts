@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolConfig, ToolRegistry } from "@/services/types";
-import type { DetachableComponentRegistration } from "@/types/detachable";
-import { markRaw, ref } from "vue";
-import VcpConnectorIcon from "@/components/icons/VcpConnectorIcon.vue";
+import type { ToolRegistry } from "@/services/types";
 import { useVcpStore } from "./stores/vcpConnectorStore";
 import { useVcpDistributedStore } from "./stores/vcpDistributedStore";
 import { useVcpDistributedNode } from "./composables/useVcpDistributedNode";
@@ -26,21 +23,6 @@ export class VcpConnectorRegistry implements ToolRegistry {
   public readonly runMode = "main-only";
   public readonly name = "VCP 连接器";
   public readonly description = "VCP 分布式连接与监控中心";
-  public readonly detachableComponents: Record<
-    string,
-    DetachableComponentRegistration
-  > = {
-    "vcp-connector:monitor": {
-      component: () => import("./components/monitor/MessageMonitorPage.vue"),
-      logicHook: () => ({
-        // 显式注入 isDetached 状态，告知组件它正处于分离模式
-        props: ref({
-          isDetached: true,
-        }),
-        listeners: {},
-      }),
-    },
-  };
 
   public readonly startupConfig = {
     label: "VCP 自动连接",
@@ -74,16 +56,3 @@ export class VcpConnectorRegistry implements ToolRegistry {
 }
 
 export default [new VcpConnectorRegistry(), vcpBridgeFactory];
-
-// VCP 即 Variable & Command Protocol
-export const toolConfig: ToolConfig = {
-  name: "VCP 连接器",
-  path: "/vcp-connector",
-  runMode: "main-only",
-  icon: markRaw(VcpConnectorIcon),
-  component: () => import("./VcpConnector.vue"),
-  description:
-    "VCP 分布式连接中心 - 支持跨节点工具共享、RAG 监控及 Agent 消息广播",
-  category: ["开发工具", "VCP", "AI 工具"],
-  version: "2.2.0",
-};

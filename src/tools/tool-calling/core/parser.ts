@@ -16,7 +16,7 @@ import type { ToolCallingProtocol } from "./protocols/base";
 import type { ParsedToolRequest } from "../types";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { toolRegistryManager } from "@/services/registry";
+import { toolCatalog } from "@/services/tool-catalog";
 
 const logger = createModuleLogger("tool-calling/parser");
 const errorHandler = createModuleErrorHandler("tool-calling/parser");
@@ -35,28 +35,11 @@ export function parseToolRequests(
   try {
     const requests = protocol.parseToolRequests(fullText);
 
-    // 补充 displayName 等元数据
-    for (const req of requests) {
-      try {
-        if (toolRegistryManager.hasTool(req.toolId)) {
-          const registry = toolRegistryManager.getRegistry(req.toolId);
-          if (registry.getMetadata) {
-            const metadata = registry.getMetadata();
-            const method = metadata.methods?.find(
-              (m) => m.name === req.methodName
-            );
-            if (method?.displayName) {
-              req.methodDisplayName = method.displayName;
-            }
-          }
-        }
-      } catch (e) {
-        // 忽略元数据查找错误，不影响核心流程
-        logger.warn("查找工具显示名称失败", {
-          toolId: req.toolId,
-          methodName: req.methodName,
-        });
-      }
+    for (const request of requests) {
+      const method = toolCatalog
+        .get(request.toolId)
+        ?.methods.find((method) => method.name === request.methodName);
+      if (method?.displayName) request.methodDisplayName = method.displayName;
     }
 
     logger.debug("工具请求解析完成", {

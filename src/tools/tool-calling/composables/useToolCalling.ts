@@ -50,12 +50,14 @@ export function useToolCalling() {
     onStatusChange?: (requestId: string, status: ToolCallStatus) => void,
     agent?: ToolContext["agent"],
     delegationDepth?: number,
-    modelBinding?: ToolContext["modelBinding"]
+    modelBinding?: ToolContext["modelBinding"],
+    signal?: AbortSignal
   ): Promise<ToolCallCycleResult> => {
     const protocol = resolveProtocol(config.protocol);
     return await processToolCallCycle(assistantText, {
       protocol,
       config,
+      signal,
       agent,
       delegationDepth,
       modelBinding,

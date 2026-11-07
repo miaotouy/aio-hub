@@ -16,26 +16,19 @@
  * LLM Chat 外观服务 (Registry)
  *
  * 轻量级外观服务，为外部调用（尤其是 Agent）提供对 llm-chat 的编程接口。
- * 本文件主要负责工具注册、UI 配置和元数据定义。
+ * 本文件保留待迁移的服务门面和元数据定义，展示注册见 llm-chat.presentation.ts。
  * 核心业务逻辑已迁移至 services/llmChatService.ts。
  *
  * 采用多实例注册模式（类似 knowledge-base）：
- * - llmChatMain: 输入管理、会话查询、分离组件（核心编程接口）
+ * - llmChatMain: 输入管理、会话查询（核心编程接口）
  * - agentManagement: 智能体管理（Agent Callable，可独立开关）
  */
 
 import type {
   ToolRegistry,
-  ToolConfig,
   ServiceMetadata,
   ToolContext,
 } from "@/services/types";
-import type { DetachableComponentRegistration } from "@/types/detachable";
-import { markRaw, computed, type Ref } from "vue";
-import { LlmChatIcon } from "@aiohub/tool-icons";
-import { useDetachedChatArea } from "./composables/ui/useDetachedChatArea";
-import { useDetachedChatInput } from "./composables/ui/useDetachedChatInput";
-import { useLlmChatStateConsumer } from "./composables/ui/useLlmChatStateConsumer";
 import {
   llmChatService,
   type InputOperationResult,
@@ -52,57 +45,7 @@ import type {
 import * as agentManagementService from "@/tools/agent-manager/services/agentManagementService";
 
 /**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "LLM 对话",
-  path: "/llm-chat",
-  icon: markRaw(LlmChatIcon),
-  component: () => import("./LlmChat.vue"),
-  description:
-    "树状分支对话工具，支持智能体管理、附件上传、多会话系统和上下文分析",
-  category: ["AI 工具"],
-  version: "5.6.0",
-};
-
-// ==================== 主服务实例：输入管理 + 分离组件 ====================
-
-/**
- * useDetachedChatArea 的适配器
- * 将旧的返回结构转换为新的 { props, listeners } 格式
- */
-function useDetachedChatAreaAdapter(): {
-  props: Ref<any>;
-  listeners: Record<string, Function>;
-} {
-  const chatArea = useDetachedChatArea();
-
-  return {
-    props: computed(() => ({
-      isDetached: true,
-      messages: chatArea.messages.value,
-      isSending: chatArea.isSending.value,
-      disabled: chatArea.disabled.value,
-      currentAgentId: chatArea.currentAgentId.value,
-      currentModelId: chatArea.currentModelId.value,
-    })),
-    listeners: {
-      send: chatArea.sendMessage,
-      abort: chatArea.abortSending,
-      "delete-message": chatArea.deleteMessage,
-      regenerate: chatArea.regenerateLastMessage,
-      "switch-sibling": chatArea.switchSibling,
-      "toggle-enabled": chatArea.toggleEnabled,
-      "edit-message": chatArea.editMessage,
-      "abort-node": chatArea.abortNode,
-      "create-branch": chatArea.createBranch,
-      "analyze-context": chatArea.analyzeContext,
-    },
-  };
-}
-
-/**
- * LLM Chat 主服务 - 输入管理与分离组件
+ * LLM Chat 主服务 - 输入管理
  *
  * 提供对 llm-chat 输入框、附件、会话的编程接口，
  * 以及可分离组件的注册配置。
@@ -229,30 +172,6 @@ class LlmChatRegistry implements ToolRegistry {
   ): Promise<void> {
     return llmChatService.sendMessage(content, options);
   }
-
-  // ==================== 分离组件配置 ====================
-
-  public readonly detachableComponents: Record<
-    string,
-    DetachableComponentRegistration
-  > = {
-    // LLM Chat: 对话区域
-    "llm-chat:chat-area": {
-      component: () => import("./components/ChatArea.vue"),
-      logicHook: () => useDetachedChatAreaAdapter(),
-      initializeEnvironment: () =>
-        useLlmChatStateConsumer({ syncAllSessions: true }),
-      disableNativeResize: true, // 禁用原生窗口边缘缩放，使用组件自带的缩放逻辑
-    },
-    // LLM Chat: 消息输入框
-    "llm-chat:chat-input": {
-      component: () => import("./components/message-input/MessageInput.vue"),
-      logicHook: useDetachedChatInput,
-      initializeEnvironment: () =>
-        useLlmChatStateConsumer({ syncAllSessions: true }),
-      disableNativeResize: true, // 禁用原生窗口边缘缩放，使用组件自带的缩放逻辑
-    },
-  };
 }
 
 // ==================== 智能体管理实例（独立注册，可单独开关） ====================
@@ -663,5 +582,6 @@ export default [llmChatMain, agentManagement];
 
 // 导出单例实例供跨工具直接使用（如 ffmpeg-tools）
 export { llmChatMain as llmChatRegistry };
+
 // 导出类型供 useSendToChat 等使用
 export type { LlmChatRegistry };

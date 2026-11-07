@@ -16,6 +16,8 @@ import type { ToolResultWithLocalMedia } from "@/services/types";
 import type { ToolCallConfig as AgentToolCallConfig } from "@/tools/agent-manager/types/agent";
 
 export interface ParsedToolRequest {
+  /** Client-owned submission identity, independent of model-provided request IDs. */
+  operationId?: string;
   requestId: string;
   /** 工具 ID (例如: tool-calling) */
   toolId: string;
@@ -54,11 +56,14 @@ export type ToolApprovalResult = "approved" | "rejected";
 /** 从安全策略检查到审批入口透传的实际执行上下文。 */
 export interface ToolApprovalSecurityContext {
   forceApproval: boolean;
+  /** Aborted when this approval is resolved elsewhere or the observer leaves. */
+  signal?: AbortSignal;
   effectiveArgs?: Record<string, unknown>;
   toolDescription?: string;
 }
 
-export type ToolCallStatus = "executing" | "completed" | "error";
+export type ToolCallStatus =
+  "executing" | "awaiting_approval" | "completed" | "error";
 
 export type ToolCallConfig = AgentToolCallConfig;
 

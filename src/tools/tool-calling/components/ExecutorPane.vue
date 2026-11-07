@@ -17,12 +17,15 @@
 <script setup lang="ts">
 import { getBrowserClipboard } from "@/platform/browser";
 
-import { ref, computed, onMounted, watch } from "vue";
+import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { useStorage } from "@vueuse/core";
 import { Play, Zap, RotateCcw, Copy } from "lucide-vue-next";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import { customMessage } from "@/utils/customMessage";
-import { execute } from "@/services/executor";
+import { executeToolRequests } from "../core/executor";
+import { DEFAULT_TOOL_CALL_CONFIG } from "@/tools/agent-manager/types/agent";
+const observerController = new AbortController();
+onUnmounted(() => observerController.abort());
 import { VcpToolCallingProtocol } from "../core/protocols/vcp-protocol";
 
 // 导入拆分后的子组件
@@ -216,43 +219,41 @@ const runExecutionTest = async () => {
       }
     }
 
-    const result = await execute({
-      service: "tool-calling",
-      method: "executeToolRequests",
-      params: {
-        requests: [
-          {
-            requestId: "debug-" + Math.random().toString(36).slice(2, 7),
-            toolId: targetToolId,
-            methodName: targetMethodName,
-            toolName: testToolName.value,
-            args,
-            rawBlock: "",
-          },
-        ],
-        options: {
-          config: {
-            mode: "auto",
-            timeout: 60000,
-            parallelExecution: true,
-            defaultAutoApprove: true,
-          } as any,
+    const results = await executeToolRequests(
+      [
+        {
+          requestId: crypto.randomUUID(),
+          toolId: targetToolId,
+          methodName: targetMethodName,
+          toolName: testToolName.value,
+          args,
+          rawBlock: "",
         },
-      },
-    });
-
-    if (result.success) {
-      const results = result.data;
-      executionResults.value = [...results, ...executionResults.value].slice(
-        0,
-        10
-      );
-      customMessage.success("执行完成");
-    } else {
-      throw result.error;
-    }
+      ],
+      {
+        config: {
+          ...DEFAULT_TOOL_CALL_CONFIG,
+          enabled: true,
+          mode: "auto",
+          defaultToolEnabled: true,
+          defaultAutoApprove: true,
+          timeout: 60000,
+        },
+        signal: observerController.signal,
+        onStatusChange: (_id, status) => {
+          if (status === "awaiting_approval")
+            customMessage.info("任务等待审批，请在任务页查看并处理");
+        },
+      }
+    );
+    executionResults.value = [...results, ...executionResults.value].slice(
+      0,
+      10
+    );
+    if (!observerController.signal.aborted) customMessage.success("执行完成");
   } catch (e: any) {
-    customMessage.error("执行异常: " + e.message);
+    if (!observerController.signal.aborted)
+      customMessage.error("执行异常: " + e.message);
   } finally {
     isExecuting.value = false;
   }

@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { inject, computed, ref, type Ref } from "vue";
+import { inject, computed, ref, onMounted, type Ref } from "vue";
 import {
   CopyDocument,
   Files,
@@ -36,6 +36,8 @@ import ApprovalModelSettings from "@/tools/tool-calling/components/ApprovalModel
 import { customMessage } from "@/utils/customMessage";
 import { writeText, readText } from "@/platform/native/clipboard";
 import ToolCallingItem from "./ToolCallingItem.vue";
+import { toolCatalog } from "@/services/tool-catalog";
+import { toolPresentationRegistry } from "@/presentation/tools";
 
 // 宏示例常量（避免格式化工具添加空格）
 const toolsMacro = "{{tools}}";
@@ -64,6 +66,34 @@ const switchToPersonality = () => {
 // 工具发现逻辑
 const { getDiscoveredMethods } = useToolCalling();
 const discoveredTools = computed(() => getDiscoveredMethods());
+const catalogError = toolCatalog.error;
+const refreshingCatalog = ref(false);
+const unavailableBindings = computed(() => {
+  if (catalogError.value || !toolCatalog.isReady()) return [];
+  const available = new Set(discoveredTools.value.map((tool) => tool.toolId));
+  return Object.entries(editForm?.toolCallConfig?.toolToggles ?? {})
+    .filter(([id, enabled]) => enabled === true && !available.has(id))
+    .map(([id]) => ({
+      id,
+      name: toolPresentationRegistry.get(id)?.toolConfig?.name ?? id,
+    }));
+});
+async function refreshCatalog() {
+  refreshingCatalog.value = true;
+  try {
+    await toolCatalog.refresh();
+  } catch {
+    /* Inline retry remains visible. */
+  } finally {
+    refreshingCatalog.value = false;
+  }
+}
+function disableUnavailableBindings() {
+  ensureConfig();
+  for (const { id } of unavailableBindings.value)
+    editForm.toolCallConfig.toolToggles[id] = false;
+}
+onMounted(refreshCatalog);
 
 const searchQuery = ref("");
 const { filteredTools } = useToolSearch(discoveredTools, searchQuery);
@@ -500,6 +530,38 @@ const pasteAllToolSettings = async () => {
               />
             </div>
 
+            <div v-if="catalogError" class="catalog-notice" role="alert">
+              <span>工具连接失败：{{ catalogError }}</span>
+              <el-button
+                size="small"
+                :loading="refreshingCatalog"
+                @click="refreshCatalog"
+                >重试</el-button
+              >
+            </div>
+            <div
+              v-else-if="unavailableBindings.length"
+              class="catalog-notice"
+              role="status"
+            >
+              <span
+                >以下已绑定工具当前不可用：{{
+                  unavailableBindings.map((tool) => tool.name).join("、")
+                }}。可稍后重试或停用这些绑定。</span
+              >
+              <div class="alert-actions">
+                <el-button
+                  size="small"
+                  :loading="refreshingCatalog"
+                  @click="refreshCatalog"
+                  >刷新</el-button
+                >
+                <el-button size="small" @click="disableUnavailableBindings"
+                  >停用这些绑定</el-button
+                >
+              </div>
+            </div>
+
             <div v-if="filteredTools.length === 0" class="empty-tools">
               <el-empty
                 :image-size="40"
@@ -819,6 +881,21 @@ const pasteAllToolSettings = async () => {
 
 .tools-list {
   overflow-y: auto;
+}
+
+.catalog-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  color: var(--el-text-color-regular);
+  background: var(--el-color-warning-light-9);
+  border-bottom: var(--border-width) solid var(--border-color);
+  font-size: 12px;
+}
+.catalog-notice .alert-actions {
+  flex-shrink: 0;
 }
 
 .empty-tools {

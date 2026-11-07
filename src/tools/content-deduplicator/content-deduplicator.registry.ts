@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolRegistry, ToolConfig } from "@/services/types";
-import { markRaw } from "vue";
-import { ContentDeduplicatorIcon } from "@aiohub/tool-icons";
+import type { ToolRegistry } from "@/services/types";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler, ErrorLevel } from "@/utils/errorHandler";
 import { useDeduplicatorRunner } from "./composables/useDeduplicatorRunner";
@@ -24,6 +22,7 @@ import { formatBytes } from "@/tools/directory-janitor/utils/utils";
 import type { SimilarityConfig, DedupAnalysisResult } from "./types";
 
 const logger = createModuleLogger("tools/content-deduplicator");
+
 const errorHandler = createModuleErrorHandler("tools/content-deduplicator");
 
 // ==================== Agent 调用接口类型 ====================
@@ -174,17 +173,3 @@ export default class ContentDeduplicatorRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "内容查重",
-  path: "/content-deduplicator",
-  runMode: "any",
-  icon: markRaw(ContentDeduplicatorIcon),
-  component: () => import("./ContentDeduplicator.vue"),
-  description: "扫描目录中的重复文本文件，支持多种匹配模式和预设",
-  category: ["文件管理"],
-  version: "1.0.1",
-};

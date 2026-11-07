@@ -24,11 +24,11 @@ export type {
   ServiceMetadata,
   MethodMetadata,
   MethodParameter,
-  ToolConfig,
   ToolRegistry,
   ToolContext,
   StartupConfig,
 } from "./types";
+export type { ToolConfig } from "@/presentation/tools";
 
 export type {
   PluginContext,

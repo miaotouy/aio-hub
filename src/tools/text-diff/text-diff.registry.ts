@@ -12,17 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  ToolRegistry,
-  ServiceMetadata,
-  ToolConfig,
-} from "@/services/types";
-import { markRaw } from "vue";
-import { TextDiffIcon } from "@aiohub/tool-icons";
+import type { ToolRegistry, ServiceMetadata } from "@/services/types";
 import { createModuleLogger } from "@/utils/logger";
-import { coerceAgentBoolean } from "@/utils/agentArgs";
-import { loadFile, generatePatch, formatPatchResult } from "./engine";
-import type { FileReadResult, PatchOptions } from "./types";
+import { backendToolsClient } from "@/services/backend-tools-client";
+import type { ToolArguments } from "@/shared/runtime/tools";
+import type { FileReadResult } from "./types";
 
 const logger = createModuleLogger("services/text-diff");
 
@@ -43,7 +37,9 @@ export default class TextDiffRegistry implements ToolRegistry {
    */
   public async loadFile(filePath: string): Promise<FileReadResult> {
     logger.info("加载文件", { filePath });
-    return await loadFile(filePath);
+    return backendToolsClient.execute<FileReadResult>(this.id, "loadFile", {
+      filePath,
+    });
   }
 
   /**
@@ -52,20 +48,12 @@ export default class TextDiffRegistry implements ToolRegistry {
    * @param args 扁平化参数对象
    * @returns 补丁生成结果
    */
-  public generatePatch(args: Record<string, unknown>): string {
-    const options: PatchOptions = {
-      oldFileName: args.oldFileName ? String(args.oldFileName) : "original",
-      newFileName: args.newFileName ? String(args.newFileName) : "modified",
-      ignoreWhitespace: coerceAgentBoolean(args.ignoreWhitespace, true),
-      context: args.context !== undefined ? Number(args.context) : 3,
-    };
-    logger.info("生成补丁", { options });
-    const result = generatePatch(
-      args.oldText ? String(args.oldText) : "",
-      args.newText ? String(args.newText) : "",
-      options
+  public async generatePatch(args: Record<string, unknown>): Promise<string> {
+    return backendToolsClient.execute<string>(
+      this.id,
+      "generatePatch",
+      args as ToolArguments
     );
-    return formatPatchResult(result);
   }
 
   /**
@@ -140,17 +128,3 @@ export default class TextDiffRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "文本差异对比",
-  path: "/text-diff",
-  runMode: "any",
-  icon: markRaw(TextDiffIcon),
-  component: () => import("./TextDiff.vue"),
-  description: "对比文本文件的差异",
-  category: ["文本处理"],
-  version: "1.0.3",
-};

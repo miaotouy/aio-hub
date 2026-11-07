@@ -21,7 +21,7 @@ import { useResizeObserver } from "@vueuse/core";
 import { Promotion, Close } from "@element-plus/icons-vue";
 import { Puzzle } from "lucide-vue-next";
 import { VueDraggableNext } from "vue-draggable-next";
-import type { ToolConfig } from "@/services/types";
+import type { ToolConfig } from "@/presentation/tools";
 import { useToolsStore } from "@/stores/tools";
 import { useDetachable } from "../composables/useDetachable";
 

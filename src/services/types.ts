@@ -74,11 +74,7 @@ export interface ServiceMetadata {
   methods: MethodMetadata[];
 }
 
-import type { Component } from "vue";
-import type { DetachableComponentRegistration } from "@/types/detachable";
 import type { LocalMediaReference } from "@/types/local-media";
-import type { AssetSidecarAction } from "@/types/asset-management";
-import type { SettingItem } from "@/types/settings-renderer";
 import type { AgentKnowledgeAccess } from "@/tools/knowledge-base/types";
 
 export interface StartupConfig {
@@ -88,27 +84,6 @@ export interface StartupConfig {
   description?: string;
   /** 是否默认启用自启动 */
   defaultEnabled?: boolean;
-}
-
-export interface ToolConfig {
-  name: string;
-  path: string;
-  icon: Component;
-  component: () => Promise<any>; // 组件动态导入函数
-  description?: string;
-  category?: string | string[];
-  /**
-   * 工具版本号（语义化版本）
-   * 用于标识工具的当前版本，便于追踪重大变更和架构迭代。
-   * @example '2.0.0'
-   */
-  version: string;
-  /**
-   * 工具运行模式
-   * - 'main-only': 仅在主窗口运行（默认，保守策略）
-   * - 'any': 可以在任何窗口（包括分离窗口）运行
-   */
-  runMode?: "main-only" | "any";
 }
 
 /**
@@ -207,18 +182,6 @@ export interface ToolRegistry extends AgentExtension {
   getMetadata?(): ServiceMetadata;
 
   /**
-   * 工具提供的可分离组件配置
-   * Key 为组件的唯一标识符（建议使用 namespaced ID，如 'llm-chat:chat-area'）
-   */
-  detachableComponents?: Record<string, DetachableComponentRegistration>;
-
-  /**
-   * 工具提供的资产附属操作
-   * 用于在资产管理器中为相关资产提供快捷操作（如查看转写、OCR 结果等）
-   */
-  getAssetSidecarActions?(): AssetSidecarAction[];
-
-  /**
    * 启动项配置
    * 如果定义了此配置，工具将支持在应用启动时自动执行任务。
    */
@@ -230,11 +193,8 @@ export interface ToolRegistry extends AgentExtension {
    */
   onStartup?(): Promise<void> | void;
 
-  /**
-   * 工具的可配置项声明
-   * 直接使用现有的 SettingItem 类型，确保与 SettingListRenderer 完美兼容
-   */
-  readonly settingsSchema?: SettingItem<any>[];
+  /** Domain defaults used while the remaining services migrate. */
+  readonly defaultSettings?: Record<string, unknown>;
 
   /**
    * 允许工具实现自定义的 Agent 方法

@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolRegistry, ToolConfig } from "@/services/types";
-import { markRaw } from "vue";
-import { DirectoryJanitorIcon } from "@aiohub/tool-icons";
+import type { ToolRegistry } from "@/services/types";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler, ErrorLevel } from "@/utils/errorHandler";
 import { normalizeAgentBooleanFields } from "@/utils/agentArgs";
@@ -26,6 +24,7 @@ import {
 import { formatBytes } from "./utils/utils";
 
 const logger = createModuleLogger("tools/directory-janitor");
+
 const errorHandler = createModuleErrorHandler("tools/directory-janitor");
 
 // ==================== Agent 调用接口类型 ====================
@@ -421,17 +420,3 @@ export default class DirectoryJanitorRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "目录清洁工具",
-  path: "/directory-janitor",
-  runMode: "any",
-  icon: markRaw(DirectoryJanitorIcon),
-  component: () => import("./DirectoryJanitor.vue"),
-  description: "智能清理过时的缓存和存档，支持按规则、日期和大小过滤",
-  category: ["文件管理"],
-  version: "1.0.1",
-};

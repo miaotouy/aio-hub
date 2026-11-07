@@ -14,7 +14,7 @@
 
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
-import type { ToolConfig } from "@/services/types";
+import type { ToolConfig } from "@/presentation/tools";
 import { DEFAULT_TOOLS_ORDER } from "@/config/tools";
 import { useAppSettingsStore } from "./appSettingsStore";
 import { createModuleLogger } from "@/utils/logger";

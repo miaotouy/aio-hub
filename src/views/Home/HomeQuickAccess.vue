@@ -191,7 +191,7 @@
 import { computed, ref } from "vue";
 import { Menu } from "lucide-vue-next";
 import { VueDraggableNext } from "vue-draggable-next";
-import type { ToolConfig } from "@/services/types";
+import type { ToolConfig } from "@/presentation/tools";
 
 type ToolGroup = {
   label: string;

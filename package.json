@@ -144,7 +144,8 @@
     "electron:package:local": "bun scripts/electron.ts package --local",
     "electron:package:dir": "bun scripts/electron.ts package --local --dir",
     "electron:package:portable": "bun scripts/electron.ts package --portable",
-    "electron:package:portable:local": "bun scripts/electron.ts package --portable --local"
+    "electron:package:portable:local": "bun scripts/electron.ts package --portable --local",
+    "test:backend-runtime": "vitest --run --config src/backend/vitest.config.ts"
   },
   "dependencies": {
     "@aiohub/agent-preset-core": "workspace:*",

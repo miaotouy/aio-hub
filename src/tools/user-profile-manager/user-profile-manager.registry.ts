@@ -12,13 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  ServiceMetadata,
-  ToolRegistry,
-  ToolConfig,
-} from "@/services/types";
-import { markRaw } from "vue";
-import { UserRound } from "lucide-vue-next";
+import type { ServiceMetadata, ToolRegistry } from "@/services/types";
 
 /**
  * User Profile Manager 注册器
@@ -40,18 +34,3 @@ export default class UserProfileManagerRegistry implements ToolRegistry {
     };
   }
 }
-
-/**
- * UI 工具配置
- */
-export const toolConfig: ToolConfig = {
-  name: "用户档案中心",
-  path: "/user-profile-manager",
-  runMode: "any",
-  icon: markRaw(UserRound),
-  component: () => import("./UserProfileManager.vue"),
-  description:
-    "管理用户在对话中扮演的角色和身份档案，支持自定义样式、正则管道和全局默认档案配置",
-  category: ["效率工具"],
-  version: "1.0.0",
-};

@@ -1,6 +1,8 @@
 # Tool Calling: 架构与开发者指南
 
-> 最后更新：2026-10-19
+> 2026-11-07 施工更新：桌面发现读取 Bun 工具目录，执行入口提交后台持久任务；展示通过 `.presentation.ts` 注册。主聊天循环、Agent 仓储、动态插件和完整任务中心继续交接。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+
+> 最后更新：2026-11-07
 
 本文档描述 `tool-calling` 模块的内部架构、设计理念与数据流，为后续开发和维护提供清晰指引。
 
@@ -39,18 +41,13 @@ LLM 回复文本 ──→ [解析] ──→ ParsedToolRequest[] ──→ [执
 
 ### 2.3. 工具发现 (Tool Discovery)
 
-工具发现是自动化的。系统通过 [`toolRegistryManager`](../../services/registry.ts) 扫描所有已注册的工具：
-
-1. **工具方法发现**：筛选出实现了 `getMetadata()` 并标记了 `agentCallable: true` 的方法，自动生成工具定义 Prompt。
-2. **环境扩展发现**：筛选出实现了 `getExtraPromptContext()` 的模块（即 `AgentExtension`），用于注入实时上下文。
+桌面工具目录来自 `tools.list`，由 `src/services/tool-catalog.ts` 保存可丢弃的界面投影。发现服务只公开已运行服务的 `agentCallable` 方法，以及标记 `hasContext` 的扩展。展示名称、图标与版本可从本地展示注册补充。
 
 ### 2.4. 环境与工具上下文 (Context)
 
-模块可以提供实时的运行时上下文（如系统状态、Canvas 影子文件、用户偏好等）。
+后台 `ToolService.getExtraPromptContext(settings, signal)` 提供实时上下文。前端通过 `tools.getContext` 读取；后台合并领域默认值、全局设置和本次扩展配置，并持有可取消租约。
 
-- **AgentExtension**: 基础接口，仅需实现 `getExtraPromptContext()` 即可成为“环境增强”插件。
-- **ToolRegistry**: 继承自 `AgentExtension`，既可以提供可调用方法，也可以提供上下文。
-- **ToolContext**: 执行器通过方法第二参数下推请求 ID、进度回调和当前 Agent 的只读权限快照。`securityApprovalGranted` 仅在本次请求的强制安全审批通过后设置，供文件操作在排队结束后核实授权。需要按 Agent 授权的工具不得信任 LLM 参数中的身份或权限；缺少 Agent 上下文的外部调用应明确拒绝。
+后台方法的第二参数为 `ToolCallContext`，包含任务引用、执行信号、配置快照、进度回调和 `requestApproval()`。Agent 身份与知识库权限仓储仍在迁移，当前 `submitAgent` 接收调用配置快照；已切换的服务为通用计算与显式审批的进程能力。后续需读取 Agent 身份的服务须先接后台权威数据。
 
 为了优化性能，系统将**工具定义**（静态）与**上下文**（动态）分离：
 
@@ -86,7 +83,7 @@ tool-calling/
 │   │   └── vcp-protocol.ts         # VCP 协议实现
 │   ├── discovery.ts                # 工具发现服务
 │   ├── parser.ts                   # 解析器（协议委托 + 错误处理）
-│   ├── executor.ts                 # 执行器（路由 + 调用 + 超时）
+│   ├── executor.ts                 # 后台提交、观察和结果呈现
 │   └── engine.ts                   # 引擎（编排完整周期）
 ├── composables/
 │   └── useToolCalling.ts           # Vue Composable 封装
@@ -97,62 +94,23 @@ tool-calling/
 │   └── executor/                   # 执行器专用子组件
 │       ├── ExecutionResultCard.vue # 结果展示卡片
 │       └── ParameterForm.vue       # 动态参数表单
-├── tool-calling.registry.ts        # 工具 UI 注册
+├── tool-calling.presentation.ts    # 工具 UI 注册
 └── ToolCallingTester.vue           # 测试界面主组件
 ```
 
 ### 3.1. 分层架构
 
-```mermaid
-graph TB
-    subgraph UI ["视图层 (View)"]
-        TT[ToolCallingTester]
-        DP[DiscoveryPane]
-        EP[ExecutorPane]
-        PP[ParserPane]
-    end
-
-    subgraph Composable ["组合层 (Composable)"]
-        UTC[useToolCalling]
-    end
-
-    subgraph Core ["核心层 (Core)"]
-        ENG[engine.ts<br/>周期编排]
-        DIS[discovery.ts<br/>工具发现]
-        PAR[parser.ts<br/>请求解析]
-        EXE[executor.ts<br/>方法执行]
-    end
-
-    subgraph Protocol ["协议层 (Protocol)"]
-        BASE[ToolCallingProtocol<br/>抽象接口]
-        VCP[VcpToolCallingProtocol<br/>VCP 实现]
-    end
-
-    subgraph External ["外部依赖"]
-        TRM[toolRegistryManager<br/>工具注册中心]
-        TOOLS[各工具的 ToolRegistry<br/>实例]
-    end
-
-    TT --> DP & EP & PP
-    TT --> DIS
-    TT --> VCP
-
-    UTC --> ENG & DIS
-
-    ENG --> PAR & EXE
-    PAR --> BASE
-    EXE --> TRM --> TOOLS
-    DIS --> TRM
-    DIS --> BASE
-
-    BASE -.-> VCP
-
-    style UI fill:rgba(100,150,255,0.15),stroke:#6496ff
-    style Composable fill:rgba(100,200,150,0.15),stroke:#64c896
-    style Core fill:rgba(255,180,100,0.15),stroke:#ffb464
-    style Protocol fill:rgba(200,100,255,0.15),stroke:#c864ff
-    style External fill:rgba(150,150,150,0.15),stroke:#999
+```text
+页面／聊天适配 → 协议解析与目录投影 → 后台命令客户端
+                                      ↓
+                           Bun 任务接受与审批落盘
+                                      ↓
+                         注册表租约 → 领域服务执行
+                                      ↓
+                           快照／进度／结果 → 界面
 ```
+
+`src/backend/tools/runtime.ts` 持有任务和审批，`registry.ts` 持有服务、工厂及资源。窗口结束观察后，后台继续持有已接受任务。主聊天循环仍由现有聊天适配调用，后续按整体计划迁入 Bun。
 
 ## 4. 核心层详解
 
@@ -180,12 +138,12 @@ VCP (Variable & Command Protocol) 是当前唯一实现的协议，采用**文�
 
 VCP 使用以下标记对：
 
-| 标记                                                      | 用途                             |
-| --------------------------------------------------------- | -------------------------------- |
-| `<<<[TOOL_DEFINITION]>>>` / `<<<[END_TOOL_DEFINITION]>>>` | 工具定义块（注入 System Prompt） |
-| `<<<[TOOL_REQUEST]>>>` / `<<<[END_TOOL_REQUEST]>>>`       | 工具调用请求块（LLM 输出）       |
-| `<<<[TOOL_RESULT]>>>` / `<<<[END_TOOL_RESULT]>>>`         | 执行结果块（回注上下文）         |
-| `<<<[VCP_TOOL_BATCH_START:<时间戳>]>>>` / `<<<[VCP_TOOL_BATCH_END:<时间戳>]>>>` | 服务端整轮工具返回隔离 |
+| 标记                                                                            | 用途                             |
+| ------------------------------------------------------------------------------- | -------------------------------- |
+| `<<<[TOOL_DEFINITION]>>>` / `<<<[END_TOOL_DEFINITION]>>>`                       | 工具定义块（注入 System Prompt） |
+| `<<<[TOOL_REQUEST]>>>` / `<<<[END_TOOL_REQUEST]>>>`                             | 工具调用请求块（LLM 输出）       |
+| `<<<[TOOL_RESULT]>>>` / `<<<[END_TOOL_RESULT]>>>`                               | 执行结果块（回注上下文）         |
+| `<<<[VCP_TOOL_BATCH_START:<时间戳>]>>>` / `<<<[VCP_TOOL_BATCH_END:<时间戳>]>>>` | 服务端整轮工具返回隔离           |
 
 #### 4.2.2. 参数编码
 
@@ -271,11 +229,7 @@ VCPToolBox 的 `docs/TOOL_RESULT_BATCH_PROTOCOL.md` 定义整轮工具返回隔�
 
 #### `getDiscoveredMethods(filter?)`
 
-扫描 [`toolRegistryManager.getAllTools()`](../../services/registry.ts:141) 中所有工具：
-
-1. 筛选实现了 [`getMetadata()`](../../services/types.ts:150) 的工具
-2. 提取其中 `agentCallable === true` 的方法（或应用自定义 filter）
-3. 返回 `{ toolId, toolName, methods }[]` 结构
+读取后台目录投影，筛选运行中的 `agentCallable` 方法，并附加本地展示图标与版本、后台工厂来源。注册表修订后清除 Prompt 缓存；连接错误保留既有投影供界面显示重试。
 
 #### `generatePrompt(options)`
 
@@ -290,9 +244,9 @@ VCPToolBox 的 `docs/TOOL_RESULT_BATCH_PROTOCOL.md` 定义整轮工具返回隔�
 
 异步收集所有已启用工具提供的额外上下文：
 
-1. 遍历所有已启用的工具实例。
-2. 调用 `getExtraPromptContext()`。
-3. 将结果使用 `<tool_context id="toolId">` 标签包裹并聚合。
+1. 刷新后台目录并按 Agent 的工具／扩展开关选择服务。
+2. 调用 `tools.getContext`，由后台运行对应的 `getExtraPromptContext()`。
+3. 将结果使用 `<context_provider id="toolId">` 标签包裹并聚合。
 
 #### `invalidateCache()`
 
@@ -308,48 +262,20 @@ VCPToolBox 的 `docs/TOOL_RESULT_BATCH_PROTOCOL.md` 定义整轮工具返回隔�
 
 ### 4.5. 执行器 (`core/executor.ts`)
 
-[`executeToolRequests()`](core/executor.ts:156) 是执行的入口，支持串行/并行两种模式。
+`executeToolRequests()` 保留串行／并行提交及协议结果呈现，业务执行在 Bun：
 
-单个请求的执行流程 ([`executeSingleRequest()`](core/executor.ts:60))：
+1. 为调用分配客户端 `operationId`；模型的 `request_id` 继续用于消息关联。复用同一请求对象重试时沿用回执，不同轮次独立提交。
+2. 将 JSON 参数与工具绑定、预设、审批规则和超时配置提交给 `tools.submitAgent`。
+3. 后台在接受前校验配置、工具可用性、方法开放和绑定，并按方法元数据转换 VCP 的字符串参数。
+4. 后台在租约内生成常规审批。领域方法声明 `approval: "always"` 后自行生成精确权限请求；通用进程始终走此分支。
+5. 客户端持续观察快照。审批回调带失效信号；另一窗口完成审批、任务结束或观察者离开时，当前提示失效。
+6. 终态映射为协议结果；保留 `ToolMethodResult` 元数据、本地媒体和持久任务引用。后台领域错误通过 `ToolRuntimeError.code` 进入 `failureType`。
 
-```mermaid
-flowchart TD
-    A[接收 ParsedToolRequest] --> B{需要用户确认?}
-    B -- 是 --> C[调用 onBeforeExecute]
-    C -- 拒绝 --> DIS[onToolCallDiscarded<br/>清理回调]
-    DIS --> ERR1[返回结果: status: denied]
-    C -- 通过 --> D
-    B -- 否 --> D[解析 toolName]
+参数合并顺序为领域默认值 → 全局工具设置 → Agent 预设 → 显式参数，然后补齐方法参数默认值。配置在接受时捕获，待审批期间修改全局设置保持原调用含义。
 
-    D --> PRE[onToolCallPreview<br/>自动预览分发]
-    PRE --> E{格式有效?<br/>toolId_methodName}
-    E -- 否 --> ERR2[返回错误: 无效格式]
-    E -- 是 --> F{工具已注册?}
+`manual` 模式创建常规待审批；`auto` 模式按方法、工具和默认规则放行。领域权限审批在两种模式下均保留。当前聊天的 JEV／普通 LLM 回调处理后台请求，仲裁服务本身的后台交接仍列后续。
 
-    F -- 否 --> ERR3[返回错误: 工具不存在]
-    F -- 是 --> G[获取工具实例]
-    G --> H{方法存在?}
-
-    H -- 否 --> ERR4[返回错误: 方法不存在]
-    H -- 是 --> I{agentCallable?}
-
-    I -- 否 --> ERR5[返回错误: 方法不可调用]
-    I -- 是 --> J[执行方法<br/>带超时保护]
-
-    J -- 成功 --> K[返回 success 结果]
-    J -- 异常/超时 --> ERR6[返回 error 结果]
-```
-
-**关键设计**：
-
-- **路由规则**: 统一使用 `tool_name` (对应 toolId) 和 `command` (对应 methodName) 分离格式。执行器会自动路由到对应的工具实例和方法。
-- **参数合并策略**: 执行前会按 `Schema 默认值 < Agent 预设 < LLM 实时参数` 的优先级合并参数。
-- **审批状态**: 支持 `approved`, `rejected` 和 `silent_cancelled`。其中 `silent_cancelled` 用于静默取消执行且不报错；`rejected` 会触发工具的 `onToolCallDiscarded` 回调并返回 `denied` 状态。
-- **AI 自动审批**: 聊天审批入口支持 JEV 与普通 LLM 两种引擎，共用人工接管和取消机制。执行器向审批入口透传实际参数与方法说明，详见[工具自动审批仲裁架构](../../../docs/architecture/tool-approval-arbitration.md)。
-- **自动预览 (Auto-Preview)**: 在进入审批挂起状态前，执行器会尝试调用工具的 `onToolCallPreview` 钩子，允许工具（如 Canvas）将数据写入内存缓冲区以供用户即时预览效果。
-- **双重安全校验**: 即使方法存在于工具实例上，也必须在 [`getMetadata()`](core/executor.ts:119) 中标记 `agentCallable: true` 才允许执行，防止 LLM 调用非授权方法。
-- **超时与取消**: 本地和分布式执行通过 `AbortController` 传播取消信号，超时必须先中止底层任务再返回错误；完整约束见第 10 节。
-- **结果序列化**: 字符串直接作为结果；标准 `content` 文本块按顺序提取正文，普通对象继续 `JSON.stringify`。业务结果显式返回 `success: false` 时记录为失败。工具可返回标准 `ToolMethodResult` 信封，把面向 LLM 的 `result` 与写入消息节点的 `executionMetadata` 分开；带 `code` 的异常会记录为结构化 `failureType`。
+前端信号只结束观察。取消任务使用 `tools.cancel`；停止服务和宿主退出由后台结束租约与审批。旧前端预览 hook、`method.call`、TaskManager 提交与主窗口转发已退出此执行链；画布预览、文件提交和异步中心按各自后台服务继续迁移。
 
 ### 4.6. 引擎 (`core/engine.ts`)
 
@@ -526,20 +452,22 @@ interface ToolCallingProtocol {
 
 ### 9.2. 让工具方法可被 Agent 调用
 
-1. 确保工具实现了 [`ToolRegistry`](../../services/types.ts:92) 接口并注册到 [`toolRegistryManager`](../../services/registry.ts:45)
-2. 在 [`getMetadata()`](../../services/types.ts:150) 返回的方法列表中，将目标方法标记为 `agentCallable: true`
-3. **可选**：实现 `getExtraPromptContext()` 以提供实时环境信息。
-4. 可选：通过 `protocolConfig.vcpCommand` 自定义 VCP 协议中的命令名称
-5. 方法签名应为 `(args: Record<string, string>) => Promise<string> | string`
+1. 实现后台 `ToolService`，在 `src/backend/services.ts` 装配服务或工厂。
+2. 方法以 `metadata` 和 `invoke(args, context)` 同时声明，并标记 `agentCallable: true`。
+3. 在领域方法中校验取值与权限；需要确认时调用 `context.requestApproval()`。常规审批由运行时按配置生成。
+4. 可选实现后台 `getExtraPromptContext()`，通过 `protocolConfig.vcpCommand` 定制协议命令名。
+5. 页面注册放入 `.presentation.ts`，参考[工具注册指南](../../../docs/guide/tool-registry-guide.md)。
 
 ### 9.3. 注意事项
 
-- **参数类型**: 所有参数以 `Record<string, string>` 传入，方法内部需自行进行类型转换
-- **超时处理**: 长耗时操作应注意 `config.timeout` 的默认值为 30000ms
-- **缓存失效**: 修改工具的 `getMetadata()` 返回值后，需调用 `invalidateDiscoveryCache()` 刷新 Prompt 缓存
+- 参数为 JSON。后台按已声明的 number、boolean、array、object 类型转换协议字符串，领域方法负责业务校验。
+- 目录刷新使方法定义缓存失效；扩展上下文通过 RPC 动态读取。
+- 操作标识由调用方持有，模型请求标识只负责展示关联。
 
-## 10. 取消与超时机制
+## 10. 取消、审批和超时
 
-- **本地执行**: `executeSingleRequest()` 为每次本地调用创建 `AbortController`，并把 `signal` 放入 `ToolContext`。超时处理先调用 `abort()`，再向调用方返回超时错误，避免外层 Promise 结束后底层文件扫描或 IPC 仍继续消耗资源。
-- **分布式执行**: 分布式调用按 `requestId` 保存控制器，支持接收 `cancel_tool` 帧主动取消；WebSocket 断开时会批量终止该节点尚未完成的调用，并在注册能力中声明 `capabilities.cancelTool`。
-- **工具实现约束**: 新增可取消工具时，工具实现应监听 `ToolContext.signal`；仅返回错误而不响应 `AbortSignal` 不能形成完整的资源回收链路。
+- 默认方法执行预算为 30 秒，并取 Agent 配置上限；等待常规审批及领域审批时暂停预算。领域拥有完整时限时可声明 `timeoutMs: null`。
+- 观察者通过 `signal` 退出轮询和提示。后台任务继续存活，重新连接可从 `listTasks`、`getTask`、`listApprovals` 对账。
+- `tools.cancel` 显式取消后台任务；停用服务和退出宿主结束执行租约。工具响应 `context.signal` 后释放自身资源。受管进程使用 Job Object／进程组回收。
+- 工具测试界面的“后台任务”页读取同一任务清单，可查看结果、批准、拒绝和取消；刷新页面后仍可处理原任务。完整任务归档与旧任务中心继续迁移。
+- VCP 分布式节点与外置插件的后台装配继续按整体计划交接，其旧取消协议见 [VCP 架构](../vcp-connector/ARCHITECTURE.md)。

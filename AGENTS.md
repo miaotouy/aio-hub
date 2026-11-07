@@ -34,7 +34,7 @@
 
 ## 4. 工具、插件与专项模块
 
-- 桌面端和移动端工具分别位于 `src/tools/` 与 `mobile/src/tools/`，注册文件使用 `{toolId}.registry.ts`。新增或修改工具前阅读[添加新工具指南](docs/guide/adding-new-tool.md)和[工具注册指南](docs/guide/tool-registry-guide.md)。
+- 桌面端和移动端工具分别位于 `src/tools/` 与 `mobile/src/tools/`。桌面展示注册使用 `{toolId}.presentation.ts`，后台服务在 `src/backend/` 装配；移动端注册文件使用 `{toolId}.registry.ts`。新增或修改工具前阅读[添加新工具指南](docs/guide/adding-new-tool.md)和[工具注册指南](docs/guide/tool-registry-guide.md)。
 - `plugins/` 下的插件是独立 Git 仓库，拥有独立版本和生命周期。修改插件时在对应插件仓库中操作，并遵循该仓库规范与 [`plugins/AGENTS.template.md`](plugins/AGENTS.template.md)。
 - Native / Sidecar 插件的构建脚本将当前平台产物部署到稳定相对路径，manifest 统一引用该路径。验证时以运行 manifest 对应平台键指向的文件为准。
 - 涉及 VCP 时，阅读 [`tool-calling` 架构](src/tools/tool-calling/ARCHITECTURE.md)与 [`vcp-connector` 架构](src/tools/vcp-connector/ARCHITECTURE.md)，以文档规范为唯一协议依据。

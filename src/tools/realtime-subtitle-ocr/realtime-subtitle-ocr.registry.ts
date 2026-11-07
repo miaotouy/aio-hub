@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolRegistry, ToolConfig } from "@/services/types";
-import type { DetachableComponentRegistration } from "@/types/detachable";
-import { markRaw, ref } from "vue";
-import { Subtitles } from "lucide-vue-next";
+import type { ToolRegistry } from "@/services/types";
 
 /**
  * 实时字幕 OCR 注册表
@@ -30,33 +27,4 @@ export default class RealtimeSubtitleOcrRegistry implements ToolRegistry {
   public readonly id = "realtime-subtitle-ocr";
   public readonly runMode = "any";
   public readonly name = "实时字幕OCR";
-
-  public readonly detachableComponents: Record<
-    string,
-    DetachableComponentRegistration
-  > = {
-    "realtime-subtitle-ocr:monitor-box": {
-      component: () => import("./components/MonitorBox.vue"),
-      logicHook: () => ({
-        props: ref({
-          isDetached: true,
-        }),
-        listeners: {},
-      }),
-    },
-  };
 }
-
-/**
- * 工具 UI 配置
- */
-export const toolConfig: ToolConfig = {
-  name: "实时字幕OCR",
-  path: "/realtime-subtitle-ocr",
-  icon: markRaw(Subtitles),
-  component: () => import("./RealtimeSubtitleOcr.vue"),
-  description: "Windows 屏幕 / 本地视频字幕 OCR 识别工具",
-  category: ["媒体工具"],
-  version: "2.1.1",
-  runMode: "any",
-};

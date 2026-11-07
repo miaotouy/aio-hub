@@ -1,0 +1,319 @@
+<!-- Copyright 2026 miaotouy(Github@miaotouy) · SPDX-License-Identifier: Apache-2.0 -->
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
+import { backendToolsClient } from "@/services/backend-tools-client";
+import { toolCatalog } from "@/services/tool-catalog";
+import type { ToolTaskSnapshot, ToolTaskStatus } from "@/shared/runtime/tools";
+
+const tasks = shallowRef<ToolTaskSnapshot[]>([]);
+const selectedId = ref("");
+const selected = computed(() =>
+  tasks.value.find((task) => task.id === selectedId.value)
+);
+const error = ref("");
+const actionError = ref("");
+const loading = ref(false);
+const acting = ref(false);
+let disposed = false;
+let timer: ReturnType<typeof setTimeout> | undefined;
+const labels: Record<ToolTaskStatus, string> = {
+  accepted: "已接收",
+  running: "执行中",
+  waitingApproval: "等待审批",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+  interrupted: "已中断",
+};
+const active = (task: ToolTaskSnapshot) =>
+  ["accepted", "running", "waitingApproval"].includes(task.status);
+const title = (task: ToolTaskSnapshot) => {
+  const tool = toolCatalog.get(task.toolId);
+  const method = tool?.methods.find((method) => method.name === task.method);
+  return `${tool?.name ?? "工具任务"} · ${method?.displayName ?? "执行"}`;
+};
+const processApproval = computed(() => {
+  const details = selected.value?.approval?.details;
+  if (typeof details?.executable !== "string" || !Array.isArray(details.args))
+    return undefined;
+  return details;
+});
+async function refresh() {
+  if (loading.value || disposed) return;
+  loading.value = true;
+  try {
+    const value = await backendToolsClient.listTasks();
+    if (disposed) return;
+    tasks.value = value.sort((a, b) => b.createdAt - a.createdAt);
+    if (!tasks.value.some((task) => task.id === selectedId.value))
+      selectedId.value = tasks.value[0]?.id ?? "";
+    error.value = "";
+  } catch (failure) {
+    if (!disposed)
+      error.value =
+        failure instanceof Error ? failure.message : "任务连接失败，请重试";
+  } finally {
+    loading.value = false;
+  }
+}
+async function poll() {
+  await refresh();
+  if (!disposed) timer = setTimeout(poll, 1000);
+}
+async function act(decision: "approve" | "deny" | "cancel") {
+  const task = selected.value;
+  if (!task || acting.value) return;
+  acting.value = true;
+  actionError.value = "";
+  try {
+    if (decision === "cancel") await backendToolsClient.cancel(task.id);
+    else if (task.approval?.status === "pending")
+      await backendToolsClient.resolveApproval({
+        taskId: task.id,
+        approvalId: task.approval.id,
+        decision,
+      });
+    await refresh();
+  } catch (failure) {
+    if (!disposed)
+      actionError.value =
+        failure instanceof Error ? failure.message : "操作失败，请刷新后重试";
+  } finally {
+    acting.value = false;
+  }
+}
+onMounted(poll);
+onUnmounted(() => {
+  disposed = true;
+  clearTimeout(timer);
+});
+</script>
+
+<template>
+  <section class="task-workspace">
+    <header class="task-toolbar">
+      <div>
+        <strong>后台任务</strong><span>已接收的任务可在刷新后继续查看</span>
+      </div>
+      <el-button size="small" :loading="loading" @click="refresh"
+        >刷新</el-button
+      >
+    </header>
+    <div v-if="error || actionError" class="task-error" role="alert">
+      {{ error || actionError }}
+    </div>
+    <div class="task-columns">
+      <nav class="task-list" aria-label="任务列表">
+        <p v-if="!tasks.length" class="task-placeholder">暂无任务</p>
+        <button
+          v-for="task in tasks"
+          :key="task.id"
+          class="task-row"
+          :class="{ selected: task.id === selectedId }"
+          @click="selectedId = task.id"
+        >
+          <strong>{{ title(task) }}</strong>
+          <span
+            >{{ labels[task.status] }} ·
+            {{ new Date(task.createdAt).toLocaleString() }}</span
+          >
+        </button>
+      </nav>
+      <article class="task-detail">
+        <template v-if="selected">
+          <header class="detail-header">
+            <h3>{{ title(selected) }}</h3>
+            <span>{{ labels[selected.status] }}</span>
+          </header>
+          <p v-if="selected.progress">{{ selected.progress.message }}</p>
+          <div v-if="selected.error" class="task-error" role="alert">
+            {{ selected.error.message }}
+          </div>
+          <section
+            v-if="
+              selected.status === 'waitingApproval' &&
+              selected.approval?.status === 'pending'
+            "
+            class="task-approval"
+          >
+            <h4>{{ selected.approval.title }}</h4>
+            <template v-if="processApproval">
+              <p>{{ processApproval.permission }}</p>
+              <dl class="approval-fields">
+                <dt>程序</dt>
+                <dd>{{ processApproval.executable }}</dd>
+                <dt>工作目录</dt>
+                <dd>{{ processApproval.cwd }}</dd>
+                <dt>执行时限</dt>
+                <dd>{{ Number(processApproval.timeoutMs) / 1000 }} 秒</dd>
+              </dl>
+              <h5>命令参数</h5>
+              <pre>{{
+                (processApproval.args as unknown[])
+                  .map((arg) => String(arg))
+                  .join("\n")
+              }}</pre>
+            </template>
+            <template v-else-if="selected.approval.kind === 'tool'">
+              <p>{{ selected.approval.details.description }}</p>
+              <pre>{{
+                JSON.stringify(selected.approval.details.args, null, 2)
+              }}</pre>
+            </template>
+            <pre v-else>{{
+              JSON.stringify(selected.approval.details, null, 2)
+            }}</pre>
+            <div class="task-actions">
+              <el-button
+                type="primary"
+                :disabled="acting"
+                @click="act('approve')"
+                >批准执行</el-button
+              >
+              <el-button :disabled="acting" @click="act('deny')"
+                >拒绝</el-button
+              >
+            </div>
+          </section>
+          <div v-if="active(selected)" class="task-actions">
+            <el-button :disabled="acting" @click="act('cancel')"
+              >取消任务</el-button
+            >
+          </div>
+          <template v-if="selected.result !== undefined"
+            ><h4>执行结果</h4>
+            <pre>{{
+              typeof selected.result === "string"
+                ? selected.result
+                : JSON.stringify(selected.result, null, 2)
+            }}</pre>
+          </template>
+        </template>
+        <p v-else class="task-placeholder">选择任务查看进度、审批和结果</p>
+      </article>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.task-workspace {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  color: var(--el-text-color-primary);
+}
+.task-toolbar,
+.detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.task-toolbar {
+  padding: 12px 16px;
+  border-bottom: var(--border-width) solid var(--border-color);
+}
+.task-toolbar span {
+  margin-left: 12px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.task-columns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(220px, 30%) 1fr;
+}
+.task-list {
+  overflow: auto;
+  border-right: var(--border-width) solid var(--border-color);
+}
+.task-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-bottom: var(--border-width) solid var(--border-color);
+  cursor: pointer;
+}
+.task-row strong {
+  overflow-wrap: anywhere;
+}
+.task-row span {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.task-row:hover,
+.task-row.selected {
+  background: var(--el-fill-color-light);
+}
+.task-detail {
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 20px;
+}
+.detail-header h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.detail-header span {
+  flex-shrink: 0;
+  color: var(--el-text-color-secondary);
+}
+.task-approval {
+  margin: 16px 0;
+  padding: 12px;
+  background: var(--el-color-warning-light-9);
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 6px;
+}
+.approval-fields {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+.approval-fields dt {
+  color: var(--el-text-color-secondary);
+}
+.approval-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.task-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.task-error {
+  padding: 10px 16px;
+  color: var(--el-color-danger);
+  overflow-wrap: anywhere;
+}
+.task-placeholder {
+  padding: 16px;
+  color: var(--el-text-color-secondary);
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-family: var(--font-family-mono, monospace);
+}
+@media (max-width: 680px) {
+  .task-toolbar span {
+    display: none;
+  }
+  .task-columns {
+    grid-template-columns: minmax(150px, 36%) 1fr;
+  }
+  .task-detail {
+    padding: 12px;
+  }
+}
+</style>

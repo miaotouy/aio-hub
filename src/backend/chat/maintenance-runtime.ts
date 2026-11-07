@@ -1,0 +1,437 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import os from "node:os";
+import { version } from "../../../package.json";
+import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
+import type { ChatPipelineScope } from "./pipeline-runtime";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+  ChatMessageNode,
+  ContextCompressionConfig,
+} from "../../tools/llm-chat/types";
+import type {
+  CompressionResult,
+  ContextCompressionTaskView,
+} from "../../tools/llm-chat/types/contextCompression";
+import { createContextCompressor } from "../../tools/llm-chat/core/execution/contextCompressor";
+import { createTopicNamer } from "../../tools/llm-chat/core/execution/topicNamer";
+import { ChatContextConfiguration } from "./context-configuration";
+import { createModuleLogger } from "../logging";
+import { awaitWithSignal } from "../../tools/llm-chat/utils/awaitWithSignal";
+import { fail } from "./document";
+import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
+const logger = createModuleLogger("backend/chat/maintenance");
+export interface ChatMaintenanceScopeOptions {
+  pipeline: ChatPipelineScope;
+  signal?: AbortSignal;
+  getContextStats?(): { totalTokenCount?: number } | null | undefined;
+  /** The session actor persists the supplied draft before publishing it. */
+  persistSession(
+    index: ChatSessionIndex,
+    detail: ChatSessionDetail
+  ): Promise<void>;
+}
+function getNodePath(detail: ChatSessionDetail, id: string): ChatMessageNode[] {
+  const path: ChatMessageNode[] = [],
+    seen = new Set<string>();
+  for (let current: string | null = id; current;) {
+    if (seen.has(current))
+      fail("INVALID_SESSION_TREE", "会话消息关系异常，请重新加载");
+    seen.add(current);
+    const node: ChatMessageNode | undefined = detail.nodes[current];
+    if (!node) break;
+    if (node.isEnabled !== false) path.unshift(node);
+    current = node.parentId;
+  }
+  return path;
+}
+/** Applies accepted tree changes while preserving the executing nodes' identities. */
+function publishDraft(
+  index: ChatSessionIndex,
+  detail: ChatSessionDetail,
+  nextIndex: ChatSessionIndex,
+  next: ChatSessionDetail
+) {
+  const nodes = detail.nodes;
+  for (const id of Object.keys(nodes)) if (!next.nodes[id]) delete nodes[id];
+  for (const [id, node] of Object.entries(next.nodes)) {
+    if (!nodes[id]) nodes[id] = node;
+    else {
+      for (const key of Object.keys(nodes[id]))
+        if (!(key in node)) delete (nodes[id] as any)[key];
+      Object.assign(nodes[id], node);
+    }
+  }
+  Object.assign(index, nextIndex);
+  Object.assign(detail, next, { nodes });
+}
+/** Compression/title work belongs to the backend lifetime, independent of observing windows. */
+export class ChatMaintenanceRuntime {
+  private configuration: ChatContextConfiguration;
+  private closing = false;
+  private stopping?: Promise<void>;
+  private lifetimes = new Set<AbortController>();
+  private preparing = new Set<Promise<unknown>>();
+  private scopes = new Set<() => Promise<void>>();
+  private compressionTasks = new Map<
+    string,
+    {
+      owner: symbol;
+      controller: AbortController;
+      promise: Promise<CompressionResult>;
+      view: ContextCompressionTaskView;
+    }
+  >();
+  private namingSessions = new Set<string>();
+  private unsupportedTitleModels = new Set<string>();
+  constructor(
+    root: string,
+    private models: () => Pick<ChannelModelServices, "createScope"> | undefined
+  ) {
+    this.configuration = new ChatContextConfiguration(root);
+  }
+  createScope(options: ChatMaintenanceScopeOptions) {
+    if (this.closing)
+      return Promise.reject(new Error("后台会话维护服务正在退出"));
+    const lifetime = new AbortController();
+    this.lifetimes.add(lifetime);
+    const signal = AbortSignal.any([
+      lifetime.signal,
+      options.pipeline.signal,
+      ...(options.signal ? [options.signal] : []),
+    ]);
+    const opening = (async () => {
+      try {
+        const saved = await this.configuration.read(
+          "rich-text-renderer/tester-config.json",
+          signal
+        );
+        const rules = saved?.llmThinkRules;
+        if (
+          rules !== undefined &&
+          (!Array.isArray(rules) ||
+            rules.some(
+              (rule) =>
+                !rule ||
+                typeof rule !== "object" ||
+                (rule.tagName !== undefined && typeof rule.tagName !== "string")
+            ))
+        )
+          throw new Error("思考规则格式无效，请重新保存渲染设置");
+        const thinkTagNames =
+          (rules as Array<{ tagName?: string }> | undefined)
+            ?.map((rule) => rule.tagName)
+            .filter((tag): tag is string => !!tag) ?? [];
+        const { pipeline } = options;
+        const owner = Symbol("maintenance-scope");
+        let invalidatedStats: { totalTokenCount?: number } | null | undefined;
+        const pending = new Set<Promise<unknown>>();
+        const track = <T>(operation: Promise<T>): Promise<T> => {
+          pending.add(operation);
+          void operation.then(
+            () => pending.delete(operation),
+            () => pending.delete(operation)
+          );
+          return operation;
+        };
+        let modelScope:
+          ReturnType<ChannelModelServices["createScope"]> | undefined;
+        const getModels = () => {
+          signal.throwIfAborted();
+          if (!modelScope) {
+            const models = this.models();
+            if (!models)
+              throw new Error("后台模型服务尚未连接，请重启应用后重试");
+            modelScope = models.createScope({
+              signal,
+              vcpWsUrl: pipeline.vcpWsUrl,
+              headers: {
+                appName: "AIO Hub",
+                appVersion: version,
+                userAgent: `AIOHub/${version}`,
+                secChUa: '"AIO Hub"',
+                secChUaPlatform: os.platform(),
+                acceptLanguage: Intl.DateTimeFormat().resolvedOptions().locale,
+              },
+            });
+          }
+          return modelScope;
+        };
+        const sendRequest: Parameters<
+          typeof createTopicNamer
+        >[0]["sendRequest"] = async (request) => {
+          const combined = request.signal
+            ? AbortSignal.any([signal, request.signal])
+            : signal;
+          const model = await awaitWithSignal(getModels(), combined);
+          return awaitWithSignal(
+            model.sendRequest({ ...request, signal: combined }),
+            combined
+          );
+        };
+        let namingProfiles = pipeline.profiles;
+        const namer = createTopicNamer({
+          logger,
+          signal,
+          sendRequest,
+          getSettings: () => pipeline.settings,
+          loadSettings: async () => {
+            signal.throwIfAborted();
+          },
+          loadProfiles: async () => {
+            const model = await awaitWithSignal(getModels(), signal);
+            namingProfiles = stripLlmSecrets(model.getProfiles());
+          },
+          getProfileById: (id) =>
+            namingProfiles.find((profile) => profile.id === id),
+          getThinkTagNames: () => thinkTagNames,
+          getNodePath,
+          generatingSessionIds: this.namingSessions,
+          unsupportedStructuredOutputModelKeys: this.unsupportedTitleModels,
+          updateSession: (id, updates, indices, details) => {
+            const now = new Date().toISOString();
+            Object.assign(indices.get(id)!, updates, { updatedAt: now });
+            Object.assign(details.get(id)!, { updatedAt: now });
+          },
+          reportError: (error, sessionId) =>
+            logger.error("生成会话标题失败", { error, sessionId }),
+        });
+        const saveDraft = async (
+          index: ChatSessionIndex,
+          detail: ChatSessionDetail,
+          nextIndex: ChatSessionIndex,
+          nextDetail: ChatSessionDetail,
+          baseline: string,
+          commitSignal: AbortSignal = signal
+        ) => {
+          commitSignal.throwIfAborted();
+          if (JSON.stringify([index, detail]) !== baseline)
+            fail(
+              "SESSION_REVISION_CONFLICT",
+              "会话已更新，请重新执行压缩或命名"
+            );
+          // Serialize the execution draft once, at the strict repository DTO boundary.
+          const dto = JSON.parse(JSON.stringify([nextIndex, nextDetail])) as [
+            ChatSessionIndex,
+            ChatSessionDetail,
+          ];
+          await options.persistSession(...dto);
+          if (JSON.stringify([index, detail]) !== baseline)
+            fail(
+              "SESSION_REVISION_CONFLICT",
+              "会话已有新编辑，已保存的维护结果可重新加载"
+            );
+          publishDraft(index, detail, ...dto);
+        };
+        const compress = (
+          index: ChatSessionIndex,
+          detail: ChatSessionDetail,
+          manual: boolean,
+          config?: ContextCompressionConfig,
+          targetLeafId?: string
+        ) => {
+          signal.throwIfAborted();
+          const existing = this.compressionTasks.get(detail.id);
+          if (existing) {
+            if (existing.owner !== owner)
+              return Promise.reject(
+                new Error("此会话正在压缩，请等待完成后重试")
+              );
+            return existing.promise;
+          }
+          const controller = new AbortController();
+          const combined = AbortSignal.any([signal, controller.signal]);
+          const view: ContextCompressionTaskView = {
+            status: "running",
+            messageCount: 0,
+            visible: false,
+          };
+          const baseline = JSON.stringify([index, detail]);
+          const nextIndex = structuredClone(index),
+            nextDetail = structuredClone(detail);
+          const compressor = createContextCompressor({
+            logger,
+            getNodePath,
+            sendRequest,
+            getAgentBinding: (id) =>
+              !id || id === pipeline.agent.id ? pipeline.agent : undefined,
+            getAgentCompressionConfig: () =>
+              pipeline.agent.parameters?.contextCompression,
+            getContextStats: () => {
+              const stats = options.getContextStats?.();
+              return stats === invalidatedStats ? undefined : stats;
+            },
+            createNode: (config) => ({
+              ...config,
+              id: crypto.randomUUID(),
+              childrenIds: [],
+              timestamp: new Date().toISOString(),
+              status: config.status ?? "complete",
+              isEnabled: config.isEnabled !== false,
+              metadata: config.metadata ?? {},
+            }),
+            addNodeToSession: (session, node) => {
+              session.nodes[node.id] = node;
+              if (node.parentId)
+                session.nodes[node.parentId].childrenIds.push(node.id);
+            },
+            calculateTokens: (text, modelId) =>
+              awaitWithSignal(
+                pipeline.tokenPorts
+                  .getContextTokenCalculator()
+                  .calculateTokens(text, modelId),
+                combined
+              ),
+            runContextCompression: (_, operation) =>
+              operation(combined, (count) => {
+                view.messageCount = count;
+                view.visible = true;
+              }),
+            persistSession: (nextIndex, nextDetail) =>
+              saveDraft(
+                index,
+                detail,
+                nextIndex,
+                nextDetail,
+                baseline,
+                combined
+              ),
+            refreshContextStats: () => {
+              invalidatedStats = options.getContextStats?.();
+            },
+            reportError: (error, message) => logger.error(message, error),
+          });
+          const promise = Promise.resolve()
+            .then(() => {
+              combined.throwIfAborted();
+              return manual
+                ? compressor.manualCompress(nextIndex, nextDetail, targetLeafId)
+                : compressor.checkAndCompress(
+                    nextIndex,
+                    nextDetail,
+                    config,
+                    targetLeafId
+                  );
+            })
+            .catch((error): CompressionResult => {
+              if (!combined.aborted) logger.error("上下文压缩任务失败", error);
+              return {
+                success: false,
+                failureReason: combined.aborted
+                  ? "cancelled"
+                  : "request-failed",
+              };
+            })
+            .finally(() => {
+              if (this.compressionTasks.get(detail.id)?.promise === promise)
+                this.compressionTasks.delete(detail.id);
+            });
+          this.compressionTasks.set(detail.id, {
+            owner,
+            controller,
+            promise,
+            view,
+          });
+          return track(promise);
+        };
+        let draining: Promise<void> | undefined;
+        const dispose = () => {
+          if (draining) return draining;
+          draining = Promise.resolve().then(async () => {
+            await Promise.allSettled(pending);
+            await modelScope?.then(
+              (model) => model.dispose(),
+              () => {}
+            );
+            signal.removeEventListener("abort", onAbort);
+            this.scopes.delete(dispose);
+            this.lifetimes.delete(lifetime);
+          });
+          lifetime.abort(
+            new DOMException("会话维护作用域已释放", "AbortError")
+          );
+          return draining;
+        };
+        const onAbort = () => {
+          void dispose();
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        this.scopes.add(dispose);
+        return {
+          checkAndCompress: (
+            index: ChatSessionIndex,
+            detail: ChatSessionDetail,
+            config?: ContextCompressionConfig,
+            targetLeafId?: string
+          ) => compress(index, detail, false, config, targetLeafId),
+          manualCompress: (
+            index: ChatSessionIndex,
+            detail: ChatSessionDetail,
+            targetLeafId?: string
+          ) => compress(index, detail, true, undefined, targetLeafId),
+          shouldAutoName: (
+            index: ChatSessionIndex,
+            detail: ChatSessionDetail
+          ) => namer.shouldAutoName(detail, new Map([[index.id, index]])),
+          generateTopicName: (
+            index: ChatSessionIndex,
+            detail: ChatSessionDetail
+          ) => {
+            signal.throwIfAborted();
+            const baseline = JSON.stringify([index, detail]);
+            const nextIndex = structuredClone(index),
+              nextDetail = structuredClone(detail);
+            return track(
+              namer.generateTopicName(
+                nextDetail,
+                new Map([[index.id, nextIndex]]),
+                new Map([[detail.id, nextDetail]]),
+                (i, d) => saveDraft(index, detail, i, d, baseline)
+              )
+            );
+          },
+          dispose,
+        };
+      } catch (error) {
+        lifetime.abort();
+        this.lifetimes.delete(lifetime);
+        throw error;
+      }
+    })();
+    this.preparing.add(opening);
+    void opening.then(
+      () => this.preparing.delete(opening),
+      () => this.preparing.delete(opening)
+    );
+    return opening;
+  }
+  getCompressionState(sessionId: string) {
+    const task = this.compressionTasks.get(sessionId);
+    return task ? { ...task.view } : null;
+  }
+  cancelCompression(sessionId: string) {
+    this.compressionTasks.get(sessionId)?.controller.abort();
+  }
+  async waitForContextCompression(
+    sessionId: string,
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    signal?.throwIfAborted();
+    const task = this.compressionTasks.get(sessionId);
+    if (!task) return false;
+    await awaitWithSignal(task.promise, signal);
+    signal?.throwIfAborted();
+    return true;
+  }
+  shutdown(): Promise<void> {
+    if (this.stopping) return this.stopping;
+    this.closing = true;
+    for (const lifetime of this.lifetimes)
+      lifetime.abort(new DOMException("会话维护服务已退出", "AbortError"));
+    return (this.stopping = (async () => {
+      await Promise.allSettled(this.preparing);
+      await Promise.allSettled([...this.scopes].map((dispose) => dispose()));
+    })());
+  }
+}

@@ -193,6 +193,7 @@ export class ChatPipelineRuntime {
         this.scopes.add(dispose);
         return {
           ...scope,
+          signal,
           attachments,
           tokenPorts,
           settings,
@@ -282,3 +283,7 @@ export class ChatPipelineRuntime {
     })());
   }
 }
+
+export type ChatPipelineScope = Awaited<
+  ReturnType<ChatPipelineRuntime["createScope"]>
+>;

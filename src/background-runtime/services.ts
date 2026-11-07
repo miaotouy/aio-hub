@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChatMaintenanceRuntime } from "../backend/chat/maintenance-runtime";
 import { ChatResponseRuntime } from "../backend/chat/response-runtime";
 import { ChatPipelineRuntime } from "../backend/chat/pipeline-runtime";
 import { ChatContextRuntime } from "../backend/chat/context-runtime";
@@ -46,6 +47,7 @@ export class BackgroundRuntimeServices {
   readonly chatContexts?: ChatContextRuntime;
   readonly chatPipelines?: ChatPipelineRuntime;
   readonly chatResponses?: ChatResponseRuntime;
+  readonly chatMaintenance?: ChatMaintenanceRuntime;
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
   readonly models?: ChannelModelServices;
@@ -88,6 +90,10 @@ export class BackgroundRuntimeServices {
           this.contexts,
           this.configuration,
           context?.recall,
+          () => this.models
+        );
+        this.chatMaintenance = new ChatMaintenanceRuntime(
+          root,
           () => this.models
         );
         this.chatContexts = new ChatContextRuntime(
@@ -477,6 +483,7 @@ export class BackgroundRuntimeServices {
       this.probeDrafts.clear();
       this.http?.shutdown();
       await this.chatContexts?.shutdown();
+      await this.chatMaintenance?.shutdown();
       await this.chatPipelines?.shutdown();
       await this.chatResponses?.shutdown();
       await Promise.all([

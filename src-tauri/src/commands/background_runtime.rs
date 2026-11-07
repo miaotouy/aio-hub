@@ -15,6 +15,7 @@ mod context;
 mod generated_assets;
 mod knowledge;
 mod recall;
+mod responses;
 mod system_proxy;
 mod transcription_result;
 
@@ -38,6 +39,7 @@ struct WorkerProcess {
     stdin: Arc<Mutex<ChildStdin>>,
     frames: mpsc::UnboundedReceiver<Result<WorkerFrame, String>>,
     generation: u64,
+    responses: Arc<responses::WorkerResponses>,
 }
 
 #[derive(Default)]
@@ -145,7 +147,7 @@ where
     Value::deserialize(deserializer).map(Some)
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerError {
     code: String,
@@ -207,7 +209,11 @@ async fn start_locked(
     }
     if let Some(current) = process.as_mut() {
         match current.child.try_wait() {
-            Ok(None) => return Ok(()),
+            Ok(None) if !current.responses.is_closed().await => return Ok(()),
+            Ok(None) => {
+                let _ = current.child.start_kill();
+                *process = None;
+            }
             Ok(Some(_)) => *process = None,
             Err(error) => return Err(format!("检查后台运行时状态失败: {error}")),
         }
@@ -283,12 +289,15 @@ async fn start_locked(
     let stdin = Arc::new(Mutex::new(stdin));
     let writer = Arc::downgrade(&stdin);
     let (sender, frames) = mpsc::unbounded_channel();
+    let responses = Arc::new(responses::WorkerResponses::default());
+    let reader_responses = responses.clone();
     let reader_app = app.clone();
     let reader_state = state.clone();
     // Read continuously: OS/PAC capabilities and key events must progress even
     // while every Renderer is disconnected or no channel read is being polled.
     tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
+        let mut ready = false;
         loop {
             let frame = match lines.next_line().await {
                 Ok(Some(line)) => serde_json::from_str::<WorkerFrame>(&line)
@@ -296,6 +305,23 @@ async fn start_locked(
                 _ => Err("后台 Worker 已退出".to_string()),
             };
             match frame {
+                Ok(WorkerFrame::Ready { runtime_version }) => {
+                    ready = true;
+                    if sender
+                        .send(Ok(WorkerFrame::Ready { runtime_version }))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Ok(WorkerFrame::Response { response }) if ready => {
+                    reader_responses.deliver(response).await;
+                }
+                Ok(WorkerFrame::ProtocolError { error }) => {
+                    reader_responses.close(error.clone()).await;
+                    let _ = sender.send(Ok(WorkerFrame::ProtocolError { error }));
+                    break;
+                }
                 Ok(WorkerFrame::HostRequest { id, method, params }) => {
                     let writer = writer.clone();
                     let context_app = reader_app.clone();
@@ -326,6 +352,11 @@ async fn start_locked(
                 }
                 other => {
                     let failed = other.is_err();
+                    if let Err(error) = &other {
+                        reader_responses
+                            .close(WorkerError::from(error.clone()))
+                            .await;
+                    }
                     if sender.send(other).is_err() || failed {
                         break;
                     }
@@ -338,6 +369,7 @@ async fn start_locked(
         stdin,
         frames,
         generation,
+        responses,
     });
 
     let ready = async {
@@ -448,6 +480,8 @@ pub async fn background_runtime_call(
             | "agents.save"
             | "agents.delete"
             | "agents.refreshFile"
+            | "chat.completeInput"
+            | "chat.cancelInputCompletion"
             | "chat.previewContext"
             | "chat.cancelContextPreview"
             | "chat.submitGeneration"
@@ -548,74 +582,28 @@ pub async fn background_runtime_call(
     if serialized.len() > 128 * 1024 * 1024 {
         return Err("会话数据超出单次传输上限，请先导出并拆分大型会话".into());
     }
+    let responses = current.responses.clone();
+    let receiver = responses.subscribe(id.clone()).await?;
     let mut stdin = current.stdin.lock().await;
-    stdin
-        .write_all(serialized.as_bytes())
-        .await
-        .map_err(|error| format!("发送后台 Worker 请求失败: {error}"))?;
-    stdin
-        .flush()
-        .await
-        .map_err(|error| format!("刷新后台 Worker 请求失败: {error}"))?;
+    let sent = async {
+        stdin
+            .write_all(serialized.as_bytes())
+            .await
+            .map_err(|error| WorkerError::from(format!("发送后台 Worker 请求失败: {error}")))?;
+        stdin
+            .flush()
+            .await
+            .map_err(|error| WorkerError::from(format!("刷新后台 Worker 请求失败: {error}")))
+    }
+    .await;
     drop(stdin);
-
-    tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), async {
-        loop {
-            let frame = current
-                .frames
-                .recv()
-                .await
-                .ok_or_else(|| WorkerError::from("后台 Worker 已退出"))?
-                .map_err(WorkerError::from)?;
-            match frame {
-                WorkerFrame::Heartbeat { at } => {
-                    state
-                        .0
-                        .last_heartbeat_at
-                        .store(at.unwrap_or_else(now_millis), Ordering::SeqCst);
-                }
-                WorkerFrame::Response { response } if response.id == id => {
-                    if response.protocol_version != PROTOCOL_VERSION {
-                        return Err(WorkerError {
-                            code: "PROTOCOL_VERSION_MISMATCH".into(),
-                            message: "后台通信版本不匹配，请重启应用".into(),
-                            retryable: false,
-                        });
-                    }
-                    return if response.ok {
-                        response
-                            .result
-                            .ok_or_else(|| WorkerError::from("后台 Worker 响应缺少结果"))
-                    } else {
-                        let error = response.error.unwrap_or(WorkerError {
-                            code: "RUNTIME_CALL_FAILED".into(),
-                            message: "后台 Worker 请求失败".into(),
-                            retryable: false,
-                        });
-                        Err(error)
-                    };
-                }
-                WorkerFrame::UserProfilesChanged {} => {
-                    let _ = app.emit("user-profiles://changed", ());
-                }
-                WorkerFrame::KeyState { snapshot } => {
-                    let _ = app.emit("llm://key-state", snapshot);
-                }
-                WorkerFrame::ProtocolError { error } => {
-                    return Err(error);
-                }
-                WorkerFrame::Ready { .. }
-                | WorkerFrame::Response { .. }
-                | WorkerFrame::HostRequest { .. } => {}
-            }
-        }
-    })
-    .await
-    .map_err(|_| WorkerError {
-        code: "RUNTIME_CALL_TIMEOUT".into(),
-        message: "后台 Worker 请求超时".into(),
-        retryable: true,
-    })?
+    // Request admission is serialized; waiting for its response must allow cancellation and other calls.
+    drop(process);
+    if let Err(error) = sent {
+        responses.close(error.clone()).await;
+        return Err(error);
+    }
+    responses.wait(&id, receiver, timeout_ms).await
 }
 
 #[tauri::command]

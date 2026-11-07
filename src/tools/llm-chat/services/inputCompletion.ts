@@ -1,33 +1,30 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { useLlmRequest } from "@/composables/useLlmRequest";
-import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { backendChatInputClient } from "@/services/backend-chat-input-client";
 import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
-/** Input completion is independent from the conversation generation owner. */
-export async function completeChatInput(
+/** Only saved identity, text and an optional model selection cross the boundary. */
+export function completeChatInput(
   text: string,
-  options?: { modelId?: string; profileId?: string }
+  options?: { profileId?: string; modelId?: string },
+  requestId: string = crypto.randomUUID()
 ) {
-  const { currentAgentId } = useLlmChatUiState();
-  const config = useAgentStore().getAgentConfig(currentAgentId.value || "");
-  const profileId = options?.profileId || config?.profileId;
-  const modelId = options?.modelId || config?.modelId;
-  if (!profileId || !modelId)
-    throw new Error("请选择输入补全使用的智能体或模型");
-  const response = await useLlmRequest().sendRequest({
-    profileId,
-    modelId,
-    messages: [
-      {
-        role: "system",
-        content:
-          "You are a helpful writing assistant. Complete the user's text naturally. Do not repeat the input. Output ONLY the completion part.",
-      },
-      { role: "user", content: text },
-    ],
-    inspectorContext: { toolName: "llm-chat", purpose: "complete-input" },
-    temperature: 0.3,
-    maxTokens: 200,
+  const id =
+    options?.profileId && options.modelId
+      ? null
+      : useLlmChatUiState().currentAgentId.value;
+  return backendChatInputClient.complete({
+    requestId,
+    text,
+    ...(id ? { agent: { id } } : {}),
+    ...(options?.profileId || options?.modelId
+      ? {
+          modelOverride: {
+            profileId: options?.profileId,
+            modelId: options?.modelId,
+          },
+        }
+      : {}),
   });
-  return response.content;
 }
+export const cancelChatInputCompletion = (requestId: string) =>
+  backendChatInputClient.cancel(requestId);

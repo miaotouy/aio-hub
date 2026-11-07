@@ -592,7 +592,7 @@ graph TD
 
 `macro-engine/runtime/` 复用宏注册、三阶段处理、静态校验和上下文构建。后台按执行作用域装配配置、Recall/Knowledge、资产及所需宿主端口，共享处理器接收显式服务。详见[上下文管道架构](./docs/architecture/context-pipeline.md#23-执行所有者与共享处理器)。
 
-Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台持久保存任务、工具审计与审批，前端通过命令客户端和观察投影交互。输入补全当前仍为独立前端临时请求；子 Agent、伴生视图和插件生命周期等剩余交接见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台持久保存任务、工具审计与审批，前端通过命令客户端和观察投影交互。输入补全通过独立后台有界作用域执行，窗口按原会话与原文本确认回填；子 Agent、伴生视图和插件生命周期等剩余交接见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
 ## 7. 数据持久化
 

@@ -21,7 +21,11 @@ import { deepEqual } from "@/utils/sync-helpers";
 import { stableJson } from "@/shared/runtime/json";
 import type { JsonValue } from "@/shared/runtime/tools";
 import { GenerationSubmissionQueue } from "../../services/generationSubmissionQueue";
-import { completeChatInput } from "../../services/inputCompletion";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+import {
+  completeChatInput,
+  cancelChatInputCompletion,
+} from "../../services/inputCompletion";
 export interface SendMessageOptions {
   attachments?: Asset[];
   virtualAttachments?: VirtualTextAttachment[];
@@ -63,6 +67,10 @@ export function createSessionGenerationManager(
   state: GenerationState,
   managers: Managers
 ) {
+  const completions = new Map<string, string>();
+  const completionErrors = createModuleErrorHandler(
+    "llm-chat/input-completion"
+  );
   const client = managers.client ?? backendChatGenerationClient;
   const storage = managers.storage ?? useChatStorageSeparated();
   const getAgentId =
@@ -287,8 +295,34 @@ export function createSessionGenerationManager(
     ) {
       const sessionId = options?.sessionId || state.currentSessionId.value;
       if (!sessionId) return;
-      const completion = await completeChatInput(content, options);
-      if (completion) input().addContent(completion, "append", sessionId);
+      const drafts = input();
+      await drafts.ready;
+      if (drafts.getDraftSnapshot(sessionId).text !== content) return;
+      const previous = completions.get(sessionId);
+      const requestId = crypto.randomUUID();
+      completions.set(sessionId, requestId);
+      if (previous) void cancelChatInputCompletion(previous).catch(() => {});
+      try {
+        const completion = await completeChatInput(content, options, requestId);
+        if (
+          completions.get(sessionId) === requestId &&
+          drafts.getDraftSnapshot(sessionId).text === content &&
+          completion
+        )
+          drafts.addContent(completion, "append", sessionId);
+      } catch (error) {
+        if (
+          completions.get(sessionId) === requestId &&
+          (error as { code?: string })?.code !== "INPUT_COMPLETION_CANCELED"
+        )
+          completionErrors.handle(error, {
+            userMessage: "输入补全失败，请检查模型设置后重试",
+            showToUser: true,
+          });
+      } finally {
+        if (completions.get(sessionId) === requestId)
+          completions.delete(sessionId);
+      }
     },
   };
 }

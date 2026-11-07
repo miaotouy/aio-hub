@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, it, expect, vi } from "vitest";
 import { ref } from "vue";
+import {
+  completeChatInput,
+  cancelChatInputCompletion,
+} from "../../../services/inputCompletion";
 import { createSessionAccessManager } from "../sessionAccessManager";
 import { createSessionGenerationManager } from "../sessionGenerationManager";
 import type {
@@ -25,6 +29,7 @@ vi.mock("../../../composables/input/useChatInputManager", () => ({
 }));
 vi.mock("../../../services/inputCompletion", () => ({
   completeChatInput: vi.fn(),
+  cancelChatInputCompletion: vi.fn(async () => true),
 }));
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -283,4 +288,65 @@ it("starts a queued reply by its original task and returns promptly for a manual
   await f.manager.regenerateFromNode("answer", { sessionId: "session" });
   expect(f.client.start).toHaveBeenCalledWith("queued");
   expect(f.client.submit).toHaveBeenCalledOnce();
+});
+
+it("applies input completion only to the captured unchanged session draft", async () => {
+  const f = fixture(),
+    pending = deferred<string>();
+  vi.mocked(completeChatInput).mockReturnValueOnce(pending.promise);
+  const completion = f.manager.completeInput("question", {
+    sessionId: "session",
+    profileId: "other",
+    modelId: "temporary",
+  });
+  await vi.waitFor(() => expect(completeChatInput).toHaveBeenCalled());
+  f.state.currentSessionId.value = "another-session";
+  pending.resolve(" completed");
+  await completion;
+  expect(completeChatInput).toHaveBeenCalledWith(
+    "question",
+    expect.objectContaining({ profileId: "other", modelId: "temporary" }),
+    expect.any(String)
+  );
+  expect(draft.addContent).toHaveBeenCalledWith(
+    " completed",
+    "append",
+    "session"
+  );
+});
+it("preserves text edited while input completion is pending", async () => {
+  const f = fixture(),
+    pending = deferred<string>();
+  vi.mocked(completeChatInput).mockReturnValueOnce(pending.promise);
+  const completion = f.manager.completeInput("question");
+  await vi.waitFor(() => expect(completeChatInput).toHaveBeenCalled());
+  draft.getDraftSnapshot.mockReturnValue({
+    text: "new draft",
+    attachments: [],
+    timestamp: 2,
+  });
+  pending.resolve(" late");
+  await completion;
+  expect(draft.addContent).not.toHaveBeenCalled();
+});
+it("replaces a pending completion and ignores its late result", async () => {
+  const f = fixture(),
+    first = deferred<string>(),
+    second = deferred<string>();
+  vi.mocked(completeChatInput)
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const before = f.manager.completeInput("question");
+  await vi.waitFor(() => expect(completeChatInput).toHaveBeenCalledTimes(1));
+  const after = f.manager.completeInput("question");
+  await vi.waitFor(() => expect(completeChatInput).toHaveBeenCalledTimes(2));
+  expect(cancelChatInputCompletion).toHaveBeenCalledWith(
+    vi.mocked(completeChatInput).mock.calls[0][2]
+  );
+  second.resolve(" latest");
+  await after;
+  first.resolve(" stale");
+  await before;
+  expect(draft.addContent).toHaveBeenCalledTimes(1);
+  expect(draft.addContent).toHaveBeenCalledWith(" latest", "append", "session");
 });

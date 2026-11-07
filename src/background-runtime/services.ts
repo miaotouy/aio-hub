@@ -1,5 +1,13 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  ChatInputCompletionRuntime,
+  ChatInputCompletionError,
+} from "../backend/chat/input-completion-runtime";
+import {
+  CHAT_INPUT_METHODS,
+  type ChatInputRpc,
+} from "../shared/runtime/chat-input";
 import { ChatGenerationRuntime } from "../backend/chat/generation-runtime";
 import {
   CHAT_GENERATION_METHODS,
@@ -56,6 +64,7 @@ export class BackgroundRuntimeServices {
   readonly backend?: BackendServices;
   readonly contexts?: BackgroundContextServices;
   readonly chatContexts?: ChatContextRuntime;
+  readonly chatInput?: ChatInputCompletionRuntime;
   readonly chatPipelines?: ChatPipelineRuntime;
   readonly chatResponses?: ChatResponseRuntime;
   readonly chatMaintenance?: ChatMaintenanceRuntime;
@@ -140,6 +149,10 @@ export class BackgroundRuntimeServices {
             errors: { error() {}, warn() {} },
           },
         });
+        this.chatInput = new ChatInputCompletionRuntime(
+          this.backend,
+          this.models
+        );
         this.tasks = new ChannelTaskRuntime({
           records: new ChannelTaskRecords(new NodeTaskRecordStorage(root)),
           createScope: (options) => this.models!.createScope(options),
@@ -215,6 +228,39 @@ export class BackgroundRuntimeServices {
     request: BackgroundJsRuntimeRequest,
     runtimeInfo: object
   ): Promise<BackgroundJsRuntimeResponse> {
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (CHAT_INPUT_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.chatInput)
+        return this.failure(
+          request,
+          "INPUT_COMPLETION_UNAVAILABLE",
+          "后台输入补全服务尚未连接，请重启应用"
+        );
+      try {
+        const result = await this.chatInput.call(
+          request.method as keyof ChatInputRpc,
+          request.payload
+        );
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        const known =
+          error instanceof ChatInputCompletionError ||
+          error instanceof ToolRuntimeError ||
+          error instanceof AgentRepositoryError;
+        return this.failure(
+          request,
+          known ? error.code : "INPUT_COMPLETION_FAILED",
+          known ? error.message : "输入补全失败，请检查模型设置后重试"
+        );
+      }
+    }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (CHAT_GENERATION_METHODS as readonly string[]).includes(request.method)
@@ -580,6 +626,7 @@ export class BackgroundRuntimeServices {
       await this.chatGenerations?.shutdown();
       await this.chatSingleNodes?.shutdown();
       await this.chatContexts?.shutdown();
+      await this.chatInput?.shutdown();
       await this.chatTranscriptionTasks?.shutdown();
       await this.chatTranscriptions?.shutdown();
       await this.chatMaintenance?.shutdown();

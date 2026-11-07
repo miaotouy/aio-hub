@@ -34,10 +34,10 @@
 
 ### 2.3 实现原理
 
-1. **分支创建**：调用 `nodeManager.createContinuationBranch`。
+1. **分支创建**：主 Store 提交 `chat.submitGeneration`；后台按显式目标接受续写或回复任务并原子发布分支。
    - Assistant 续写创建兄弟节点，初始正文复制自原节点，原分支保持原样；`continuationPrefix` 保存接力前的全文。
    - User 续写创建空白 Assistant 子节点，按原有对话上下文接话。
-2. **请求定位**：`useChatHandler` 设置 `isContinuation: true`，执行器按上下文消息的来源 ID 标记实际 Assistant 节点。尾部世界书或其他注入保持原顺序。
+2. **请求定位**：后台单节点执行设置 `isContinuation: true`，执行器按上下文消息的来源 ID 标记实际 Assistant 节点。尾部世界书或其他注入保持原顺序。
 3. **物理模型适配**：`useLlmRequest` 在渠道选定物理模型后调用 `prepareContinuationMessages`，结合本次续写方式与该模型的 `prefixCompletion` 能力选择请求形式。
    - 原生前缀续写要求标记节点处于消息列表末尾。DeepSeek 渠道缺省采用原生模式，显式能力配置优先；Beta 偏好默认开启，继续由现有端点路由处理。
    - 通用续写保留上下文和完整原文，追加一条 User 指令，以原文末尾配置长度（默认 1,200 个 UTF-16 代码单元）作为精确锚点，要求从最后一个字符之后补完句子、代码或其他未闭合结构，仅输出新增正文。
@@ -56,11 +56,12 @@
 
 ### 3.2 实现原理
 
-1.  **独立请求**: `useChatHandler.completeInput` 发起一个不创建 Chat Node 的临时 LLM 请求。
+1.  **独立请求**: 主 Store 通过 `chat.completeInput` 提交草稿、保存的 Agent 引用及临时模型。Bun 解析默认模型并持有独立请求作用域，补全内容在窗口确认后进入草稿。
 2.  **上下文构建**:
     - `system`: 引导模型作为写作助手，仅输出补全部分，不要重复输入。
     - `user`: 传递当前输入框的文本内容。
-3.  **结果回填**: 获取响应后，将文本直接追加到 `inputManager` 绑定的变量中。
+3.  **结果回填**: 获取响应后，只向发起会话且文本仍匹配的草稿追加结果；切换会话保留原目标，请求期间的新输入继续保留。再次补全会取消上一请求并抑制迟到结果。
+4.  **资源生命周期**: `chat.cancelInputCompletion` 显式取消；请求数量有上限，超时和宿主退出统一释放模型作用域。
 
 ## 4. 技术细节
 

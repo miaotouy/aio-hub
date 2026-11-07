@@ -55,6 +55,12 @@ Linux agent 启动器沿用 Tauri 的当前用户桌面会话解析；经 SSH �
 
 生产资源预览以 `aiohub://app` 加载，前端控制桥按主进程的显式控制标记启动。分发包关闭该入口。
 
+## Windows Release 专项验收
+
+项目已有 `perf-instrumentation` 特性用于 Release 优化产物的 loopback WebView2 检查，`bun run build:perf` 会启用它。针对隔离安装包可在 `tauri build` 与 `tauri bundle` 同时传入 `--features perf-instrumentation`，并为本次应用进程设置 `AIO_WEBVIEW2_ADDITIONAL_BROWSER_ARGS=--remote-debugging-address=127.0.0.1 --remote-debugging-port=<空闲端口>`。测试数据和 WebView2 profile 使用专用目录，退出后核对端口与后台回收。
+
+该构建沿用 Release 的开发控制边界，`dev_control_identity` 返回空，通过显式 CDP 连接操作页面。2026-11-07 的 NSIS 安装升级样例使用了这一入口；本机 WebView2 当次启动未采纳通用 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 中的端口参数。常规发布继续使用原有 Release 构建入口。
+
 ## Ubuntu 独立运行与宿主机控制
 
 在 Ubuntu 原生检出中构建生产前端资源 Debug 程序。构建与运行均开启开发控制，Release 继续使用原有发布流程。

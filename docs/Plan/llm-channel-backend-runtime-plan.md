@@ -26,6 +26,7 @@
 - [ ] Linux Electron 默认 sandbox 下的图形启动及两端系统安装、升级覆盖完成验证。
 - [ ] macOS 桌面包完成 Bun 资源选择、启动与退出验证。
 - [ ] 验证正式安装包中的 Bun/Worker 资源布局与升级覆盖行为。
+  - Windows Tauri 同模板隔离 NSIS 样例已完成安装、覆盖升级、后台资源修复与卸载；页面请求验证使用现有 Release 验收构建。Electron 与其他平台的安装升级继续待验。
 
 Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，当前交付为 `bun + worker.cjs`。Electron 复用相同入口与 JS bundle，由主进程管理独立 Bun 子进程，并通过私有宿主通道装配上下文、网络和资产策略能力。
 
@@ -340,3 +341,13 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 通过本次进程显式启用的 loopback WebKit Inspector 操作真实 Release 页面，`dev_control_identity` 返回空，应用开发控制桥保持关闭。刷新后原 Worker PID、启动时间和在途任务保持，按原引用取消成功；正常应用退出码为 0，应用、Worker 与临时 Inspector 均已退出。
 - Electron 从已验证的生产暂存产物生成 Debian 包，解包后的 `opt/AIO Hub Electron/resources/` 保留 Bun/Worker 与 `app.asar.unpacked` 原生图片及 tokenizer 资源。实际执行通过 ready、ping、配置保存、流式、capture、取消、PNG/JPEG/WebP、精确分词和 Worker 退出码 0。
 - Electron Debian 包带 Ubuntu AppArmor profile，安装脚本根据 user namespace 可用性设置 sandbox helper 权限并安装配置。当前账户缺少系统安装权限，本批保留系统现有安全设置。两端完成的是实际安装包资源与解包运行验证；系统安装、升级覆盖及 Electron 图形宿主继续待验。
+
+## Windows NSIS 安装与后台资源覆盖（2026-11-07，Windows x64）
+
+- 使用现有 Tauri NSIS 模板与资源映射，覆盖样例应用名称、标识、进程名、协议和版本，在 `.tmp/channel-backend-runtime/windows-install-fixture/` 安装。日常应用的安装位置、协议和数据目录保持原样；两个样例版本为 0.0.1 与 0.0.2。
+- 普通 Release 的 0.0.1 样例通过静默安装，安装目录包含主程序、`background-runtime/bun.exe` 与 `worker.cjs`；真实主窗口加载完成，应用启动包内 Bun。本机 WebView2 未采纳通用环境变量里的 CDP 参数，页面调用检查使用既有 `perf-instrumentation` Release 验收构建，通过 `AIO_WEBVIEW2_ADDITIONAL_BROWSER_ARGS` 显式启用 loopback 端口。
+- 通过共享配置所有者预置物理/虚拟渠道和公开样例凭据，使用 0.0.2 安装器的 `/S /NS /UPDATE` 覆盖原安装目录。安装与注册版本更新为 0.0.2，原数据目录和配置 revision 保持；安装后真实页面通过虚拟渠道流式请求、实际成员归因、脱敏诊断及流中取消。
+- 在应用与 Worker 退出后，将已安装 Bun 副本置为无效文件、Worker 替换为旧产物，再用同一 0.0.2 安装器覆盖。两份资源均恢复可用，实际后台报告 Bun 1.4.4、`0.28.0-bun-worker`、RPC 2，配置 revision 继续保持。
+- 运行进程确认 Bun 从本次安装目录启动，父进程为该样例应用；`dev_control_identity` 返回空。升级与修复后的应用均正常退出码 0，Worker 和 loopback CDP 端口回收。
+- 标准卸载完成，安装文件、卸载注册与样例协议关联已移除；专用样例数据与 DataDir 偏好按保留数据策略保留。原始日志和临时脚本位于上述隔离目录及其父任务目录。
+- 本批覆盖本地 NSIS 安装模板、资源覆盖和数据保持。应用内在线更新沿用发布指南记录；Electron 安装升级及其他平台继续按原范围验证。

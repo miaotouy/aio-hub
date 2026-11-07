@@ -409,3 +409,9 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 修复后重复通过完整窗口网络、渠道回退、刷新和正常退出检查。相关 HTTP/TLS 两文件 14 项通过，前端及 Electron 类型检查、Vite 生产构建与 Linux Tauri 实际编译通过。改动文件的 Rust 格式检查通过；全桌面 Rust 格式检查仍报告既有文件的格式差异，本批保持原样。
 - Linux Electron 当前构建通过类型检查、原生扩展 release 编译及生产前端打包，默认 sandbox 预览因开发依赖内 `chrome-sandbox` 的属主/权限配置中止，尚未进入本批真实窗口网络验收。前批隔离 Debian 安装样例已卸载，沿用其历史记录；本批继续保留安装与运行权限边界。
 - 同步到 Windows 的证据在 `.tmp/channel-network/linux-validation/`；该目录与临时 fixture 均受 Git 忽略。macOS、当前 Electron 窗口以及带鉴权真实外部上游继续待验。
+
+## 当前验收接续（2026-11-07，Windows x64）
+
+- Windows 已重新运行 `bun run electron:build`，类型检查、原生扩展准备及 Vite 生产构建通过。当前 `dist-electron/background-runtime/` 为 Bun 1.4.4 / `0.29.0-bun-worker`，构建后的 Worker 已包含系统 SOCKS5 URI 到代理端 DNS 的映射。
+- 当前产物通过独立实例尝试正常预览，Electron 在开发桥 ready 前返回退出码 3；开启 Chromium 日志仍未得到进一步原因。启动器已清理所属实例，Dev Control 实例列表为空。日志在 `.tmp/channel-network/windows-current-preview.log`，构建日志在 `.tmp/channel-network/windows-electron-fixed-build.log`。
+- 接续窗口验收：在普通桌面终端进入当前仓库，运行 `bun run electron:preview -- --agent --agent-instance probe-owner-network-review`，保留该终端与应用运行；Agent 再连接这个隔离实例执行网络驱动。若同样返回退出码 3，保留该终端输出用于区分宿主环境与应用启动问题。Linux 默认 sandbox 的 helper 配置、macOS 真实运行环境及授权测试渠道仍按上述待办推进。

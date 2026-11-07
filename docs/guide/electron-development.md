@@ -206,7 +206,9 @@ Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程�
 
 2026-11-07 在 Ubuntu 24.04.4 x64 使用 Bun 1.4.4 完成原生扩展 release 编译、相关后台 27 项测试、前端类型检查、Vite 构建和 Electron 目录包生成。实际从 `release-electron/linux-unpacked/resources/background-runtime/` 启动 Bun/Worker，加载该包 `app.asar.unpacked` 中的图片模块与 gzip tokenizer，通过流式、请求 capture、取消、PNG/JPEG/WebP、精确分词及 Worker 正常退出检查。
 
-当前 VM 的 Chromium 图形启动被 sandbox 环境阻挡：解压依赖中的 `chrome-sandbox` 缺少 root 所有权与 4755 权限，系统也限制非特权 user namespace。需由环境管理员完成受支持的发行包安装或 sandbox 配置，再验收真实窗口和 Main 生命周期。默认 sandbox 保持启用；目录包后台资源验证与图形宿主验收分别记录。macOS、正式安装及升级覆盖继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
+同批生成 Debian 包后，从实际解包的 `opt/AIO Hub Electron/resources/` 重复核对后台资源，流式、取消、capture、三种图片格式、精确分词和正常退出均通过。生成包内保留可执行 Bun，原生模块和 tokenizer 位于 `app.asar.unpacked`。
+
+当前 VM 的 Chromium 图形启动被 sandbox 环境阻挡：解压依赖中的 `chrome-sandbox` 缺少 root 所有权与 4755 权限，系统也限制非特权 user namespace。生成的 Debian 包已包含 Ubuntu AppArmor profile，安装脚本会根据 user namespace 可用性配置 sandbox helper。需由环境管理员安装发行包，再验收真实窗口和 Main 生命周期。默认 sandbox 保持启用；目录包后台资源验证与图形宿主验收分别记录。macOS、正式安装及升级覆盖继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
 
 ## Worker 与 Main 内部服务
 

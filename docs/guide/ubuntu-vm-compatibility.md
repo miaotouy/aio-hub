@@ -194,8 +194,8 @@ env -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE ./aiohu
 
 本批使用 Ubuntu 24.04.4 LTS、内核 7.0.0-38-generic、Bun 1.4.4、Node 22.22.0 和 Cargo 1.99.1。为保留原检出分支，当前源码在独立原生 worktree `/home/mty/aiohub-runtime-20261107` 构建；运行验证使用独立数据根和本地 HTTP 样例服务。
 
-- Tauri 生产前端 Debug 通过真实 Rust/Bun 请求链：物理/虚拟候选、SSE、Embedding、TypeSafe 决策、模型列表及脱敏诊断；刷新保持原后台与在途任务，取消及正常退出回收通过。Debug 使用构建工作区的运行时资源，Release 安装资源路径继续待验。
-- 原生图片扩展 release、后台 27 项测试、前端类型检查、Vite 和 Electron 目录分发构建通过。实际目录包内 Bun/Worker、N-API 图片扩展及 gzip tokenizer 通过流式、取消、三种图片格式、精确分词和退出检查。
-- Electron 的 `--agent` 启动与 Tauri 共用当前用户桌面会话解析。当前 VM 图形启动在 Chromium sandbox 权限检查处停止：依赖内 helper 缺少 root/4755 配置，非特权 user namespace 也受系统限制。需由管理员完成受支持的安装配置后继续窗口验收。
+- Tauri 生产前端 Debug 与 Release Debian 解包运行均通过真实 Rust/Bun 请求链：物理/虚拟候选、SSE、Embedding、TypeSafe 决策、模型列表及脱敏诊断；刷新保持原后台与在途任务，取消及正常退出回收通过。Release 确认加载实际包内的 `usr/lib/AIO Hub/background-runtime/`，开发控制身份保持关闭。
+- 原生图片扩展 release、后台 27 项测试、前端类型检查、Vite、Electron 目录分发及 Debian 包构建通过。实际目录包和 Debian 解包资源中的 Bun/Worker、N-API 图片扩展及 gzip tokenizer 通过流式、取消、三种图片格式、精确分词和退出检查。
+- Electron 的 `--agent` 启动与 Tauri 共用当前用户桌面会话解析。当前 VM 图形启动在 Chromium sandbox 权限检查处停止：依赖内 helper 缺少 root/4755 配置，非特权 user namespace 也受系统限制。生成的 Electron Debian 包已带 AppArmor profile 和 sandbox 安装配置，需由管理员安装后继续窗口验收。两端系统安装及升级覆盖继续待验。
 
 完整状态与剩余平台范围见[渠道后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md#linux-后台与目录包资源验证2026-11-07ubuntu-x64)。

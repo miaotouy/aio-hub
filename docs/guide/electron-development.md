@@ -40,9 +40,9 @@ Linux 的 sandbox helper 由运行时安装环境维护。默认沙箱启动失�
 
 本机 DSH NEXT 2.0.22-next 的 `@deepseek-ai/dsh-sandbox-windows-acl` 模块会在工作区授权时设置可继承 Low 标签。自建探针和 Electron 副本均验证：仅将 EXE 标签改为 Medium 即可恢复，改回 Low 后再次失败；窗口站拒绝访问与此关联。
 
-修复前先暂停会对该目录重新执行权限 provision 的 DSH 任务，记录原始标签，并取得目录拥有者确认。可定向将工作区根设置为可继承 Medium：`icacls "<工作区根>" /setintegritylevel "(OI)(CI)Medium"`。自建目录已验证该命令能更新继承标签并保留 DACL；先检查实际 Electron EXE 的标签和启动结果，再处理仍带显式 Low 标签的子项。恢复 Medium 后，DSH 的 Low 完整性沙箱写入能力也会受影响，后续按其支持的隔离工作区方案安排开发。
+该版本内置 Windows `workspace-write` 后端将 Low 标签与目录授权一起写入，配置中未提供单独关闭标签修改的选项。会话可通过 `/permission` 查看权限预设；`danger-full-access` 跳过 ACL confinement，同时失去文件沙箱保护，其内置预设还设置 `approval: never`。`permission.defaultPreset` 只影响未来会话。工作区授权按常驻缓存保留，切换模式和退出仍会留下已有标签；需要继续保留受限执行时，优先将 DSH 放在独立工作副本或 VM 中。
 
-Linux 的 sandbox helper 由运行时安装环境维护。默认沙箱启动失败时保留原始错误与信号，按安装环境修复后继续窗口验收。
+修复前先暂停会对该目录重新执行权限 provision 的 DSH 任务，记录原始标签，并取得目录拥有者确认。可定向将工作区根设置为可继承 Medium：`icacls "<工作区根>" /setintegritylevel "(OI)(CI)Medium"`。自建目录已验证该命令能更新继承标签并保留 DACL；先检查实际 Electron EXE 的标签和启动结果，再处理仍带显式 Low 标签的子项。恢复 Medium 后，DSH 的 Low 完整性沙箱写入能力也会受影响，后续按其支持的隔离工作区方案安排开发。
 
 ### 双击脚本
 

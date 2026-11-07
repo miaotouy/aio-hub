@@ -616,6 +616,26 @@ it("projects child tool approval and resumes the same accepted generation after 
     (task) => task.owner?.generationId === waiting.generationId
   )!;
   expect(pending).toBeTruthy();
+  const projected = await call("subAgents.getApprovals", {
+    taskId: handle.taskId,
+  });
+  expect(projected).toEqual([
+    { taskId: pending.id, approval: pending.approval },
+  ]);
+  const unrelated = await runtime.backend!.tools.submitUser({
+    operationId: crypto.randomUUID(),
+    toolId: "sub-approval-fixture",
+    method: "confirm",
+    args: {},
+  });
+  await until(
+    () => runtime.backend!.tools.read(unrelated.id),
+    (read) => read.snapshot.status === "waitingApproval"
+  );
+  expect(
+    await call("subAgents.getApprovals", { taskId: handle.taskId })
+  ).toEqual(projected);
+  await runtime.backend!.tools.cancel(unrelated.id);
   await runtime.backend!.tools.resolveApproval({
     taskId: pending.id,
     approvalId: pending.approval!.id,
@@ -625,6 +645,17 @@ it("projects child tool approval and resumes the same accepted generation after 
   expect(done.state).toBe("completed");
   expect(done.generationId).toBe(waiting.generationId);
   expect(done.result?.summary).toContain("approval completed");
+  await runtime.shutdown();
+  runtime = create();
+  const history = (await call("subAgents.getApprovals", {
+    taskId: handle.taskId,
+  })) as {
+    taskId: string;
+    approval: { status: string; audit: { origin: string } };
+  }[];
+  expect(history).toHaveLength(1);
+  expect(history[0].approval.status).toBe("approved");
+  expect(history[0].approval.audit.origin).toBe("manual");
 });
 it("links nested delegations to their accepted parent and permits ancestor task access", async () => {
   let round = 0;

@@ -659,6 +659,18 @@ export class BackendToolRuntime {
         )
     );
   }
+  /** Approval projection deliberately omits tool results and unrelated generation history. */
+  async approvalsForGeneration(generationId: string) {
+    await this.initialize();
+    return structuredClone(
+      this.state.tasks
+        .map((record) => this.current(record.snapshot.id))
+        .filter(
+          (task) => task.owner?.generationId === generationId && task.approval
+        )
+        .map((task) => ({ taskId: task.id, approval: task.approval! }))
+    );
+  }
   async list() {
     await this.initialize();
     return structuredClone(

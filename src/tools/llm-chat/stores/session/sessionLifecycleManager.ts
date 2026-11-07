@@ -1056,13 +1056,11 @@ export function createSessionLifecycleManager(
       "switch-session",
       { sessionId },
       async () => {
-        const index = state.sessionIndexMap.value.get(sessionId);
-        if (!index) {
-          logger.warn("切换会话失败：会话不存在", { sessionId });
-          return;
-        }
-
+        // Background tasks can create sessions before this window refreshes its catalog.
         const detail = await ensureSessionDetail(sessionId);
+        const index = state.sessionIndexMap.value.get(sessionId);
+        if (!index || !detail)
+          throw new Error("会话已删除或暂时无法读取，请刷新后重试");
         if (
           detail &&
           !managers.runtime.isSessionGenerating(detail.id) &&

@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { subAgentTasks } from "@/services/backend-sub-agents-client";
 import {
   computed,
   onMounted,
@@ -36,17 +37,14 @@ import {
 } from "lucide-vue-next";
 import type { ChatMessageNode } from "@/tools/llm-chat/types";
 import {
-  backgroundTaskRegistry,
   type BackgroundTaskActivity,
   type BackgroundTaskLinkSnapshot,
   type BackgroundTaskState,
   type BackgroundTaskResult,
   type MessageOrigin,
-} from "@/services/background-tasks";
+} from "@/services/background-tasks/types";
 import { cancelBackgroundTask } from "../composables/useBackgroundTaskSync";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
-import { toolRegistryManager } from "@/services/registry";
-import type SubAgentRegistry from "../sub-agent.registry";
 import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSettings";
 import BackgroundTaskAgentAvatar from "./BackgroundTaskAgentAvatar.vue";
 import { customMessage } from "@/utils/customMessage";
@@ -92,7 +90,7 @@ const dispatchAvatarLayoutStyle = computed(() => ({
   "--dispatch-avatar-gap": `${settings.value.uiPreferences.bubbleLayout.avatarGap}px`,
 }));
 
-/** 派遣卡片渲染项：优先来自 registry 实时快照，缺失时回落工具节点内嵌快照。 */
+/** 派遣卡片渲染项：优先来自 后台实时快照，缺失时回落工具节点内嵌快照。 */
 interface DispatchDisplayTask {
   taskId: string;
   childSessionId: string;
@@ -102,7 +100,7 @@ interface DispatchDisplayTask {
   lastOperationSummary: string;
   result?: BackgroundTaskResult;
   recentActivity: BackgroundTaskActivity[];
-  /** 是否存在可用的 registry 实时快照；false 表示仅内嵌快照降级展示 */
+  /** 是否存在可用的 后台实时快照；false 表示仅内嵌快照降级展示 */
   live: boolean;
 }
 
@@ -179,7 +177,7 @@ const tasks = shallowRef<DispatchDisplayTask[]>([]);
 function refresh(): void {
   const next: DispatchDisplayTask[] = [];
   for (const link of links.value.values()) {
-    const live = backgroundTaskRegistry.getSnapshot(link.taskId);
+    const live = subAgentTasks.getSnapshot(link.taskId);
     if (live && live.childSessionId === link.childSessionId) {
       next.push({
         taskId: live.taskId,
@@ -194,7 +192,7 @@ function refresh(): void {
       });
       continue;
     }
-    // 实时快照不可用（历史消息、任务已被淘汰、registry 尚未加载）时降级展示
+    // 实时快照不可用（历史消息、任务已被淘汰、后台尚未连接）时降级展示
     if (link.snapshot) {
       next.push({
         taskId: link.snapshot.taskId,
@@ -215,8 +213,8 @@ let unsubscribe: (() => void) | undefined;
 let mounted = false;
 function subscribeIfLinked(): void {
   if (!mounted || links.value.size === 0 || unsubscribe) return;
-  unsubscribe = backgroundTaskRegistry.subscribe(refresh);
-  void backgroundTaskRegistry.loadFromPersistence().then(refresh);
+  unsubscribe = subAgentTasks.subscribe(refresh);
+  void subAgentTasks.refresh().catch(() => {});
 }
 onMounted(() => {
   mounted = true;
@@ -287,11 +285,7 @@ function toggleWhisper(taskId: string): void {
   whisperOpenTaskId.value = taskId;
 }
 
-/**
- * 叫停后台任务：二次确认后调用 registry.cancelTask。
- *
- * 与任务中心一致——任务进入终态时 registry 幂等返回 false，这里给中性提示。
- */
+/** 用户确认后向共享后台发送取消命令。 */
 async function handleHalt(task: DispatchDisplayTask): Promise<void> {
   if (!task.live || !isActiveTaskState(task.state)) return;
 
@@ -311,16 +305,15 @@ async function handleHalt(task: DispatchDisplayTask): Promise<void> {
     return;
   }
 
-  const cancelled = await cancelBackgroundTask(
-    task.taskId,
-    "用户从派遣卡片取消"
-  );
-
-  if (cancelled) {
-    logger.info("用户从派遣卡片叫停了后台任务", { taskId: task.taskId });
-    customMessage.success("已叫停后台任务");
-  } else {
-    customMessage.warning("任务已结束，无需叫停");
+  try {
+    const cancelled = await cancelBackgroundTask(task.taskId);
+    if (cancelled) customMessage.success("已叫停后台任务");
+    else customMessage.warning("任务已结束，无需叫停");
+  } catch (error) {
+    logger.warn("叫停后台任务失败", { taskId: task.taskId, error });
+    customMessage.error(
+      error instanceof Error ? error.message : "叫停失败，请稍后重试"
+    );
   }
 }
 
@@ -340,15 +333,9 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
 
   whisperSendingTaskId.value = task.taskId;
   try {
-    const registry =
-      toolRegistryManager.getRegistry<SubAgentRegistry>("sub-agent");
-    const result = JSON.parse(
-      await registry.send_task_message({ taskId: task.taskId, message })
-    ) as { appended: boolean; message?: string };
+    const result = await subAgentTasks.appendGuidance(task.taskId, message);
     if (!result.appended) {
-      customMessage.warning(
-        result.message || "任务已结束，请打开子会话继续对话"
-      );
+      customMessage.warning("任务已结束，请打开子会话继续对话");
       return;
     }
     whisperDrafts[task.taskId] = "";

@@ -22,6 +22,9 @@ import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { defineStore } from "pinia";
 import { computed, ref, watch, onScopeDispose } from "vue";
 import { createBackendGenerationManager } from "./session/backendGenerationManager";
+import { createObservedSessionReader } from "./session/observedSessionReader";
+import { useChatStorageSeparated } from "../composables/storage/useChatStorageSeparated";
+import { backendSessionsClient } from "@/services/backend-sessions-client";
 import {
   isSessionVolatile,
   markSessionPersistent,
@@ -109,6 +112,17 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     generatingNodes,
   });
   onScopeDispose(() => backendGenerations.stop());
+  const observedStorage = useChatStorageSeparated();
+  const refreshObservedSession = createObservedSessionReader(
+    { sessionIndexMap, sessionDetailMap },
+    {
+      attach: (id) => backendGenerations.attach(id),
+      load: (id) => observedStorage.loadSession(id),
+      get: (id) => backendSessionsClient.get(id),
+      apply: (index, detail, incoming) =>
+        observedStorage.applyRuntimeSession(index, detail, incoming),
+    }
+  );
   const sessionRuntime = createSessionRuntimeManager({
     backend: {
       ownsNode: (id) => backendGenerations.ownsNode(id),
@@ -416,7 +430,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     ensureSessionDetail,
   } = sessionLifecycle;
 
-  // Component companions still consume their upstream projection until that chain is switched.
+  // Detached components attach their explicitly observed sessions on demand.
   if (bus.windowType !== "detached-component") {
     backendGenerations.start();
     void sessionGeneration
@@ -877,6 +891,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     getSessionDetailById,
     getActivePathBySessionId,
     ensureSessionDetailLoaded,
+    refreshObservedSession,
 
     // 历史记录
     undo,

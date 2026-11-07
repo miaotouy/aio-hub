@@ -42,7 +42,7 @@ import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import { useChatCompanionDock } from "@/tools/llm-chat/composables/ui/useChatCompanionDock";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
-import { backgroundTaskRegistry } from "@/services/background-tasks";
+import { subAgentTasks } from "@/services/backend-sub-agents-client";
 import { customMessage } from "@/utils/customMessage";
 import { useCompanionSession } from "../composables/useCompanionSession";
 import {
@@ -177,7 +177,7 @@ onMounted(() => {
   refreshDockTarget();
   dockTargetObserver = new MutationObserver(refreshDockTarget);
   dockTargetObserver.observe(document.body, { childList: true, subtree: true });
-  unsubscribe = backgroundTaskRegistry.subscribe(scheduleRefresh);
+  unsubscribe = subAgentTasks.subscribe(scheduleRefresh);
 });
 
 onBeforeUnmount(() => {

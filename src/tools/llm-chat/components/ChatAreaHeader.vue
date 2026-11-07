@@ -27,7 +27,7 @@ import {
 import ComponentHeader from "@/components/ComponentHeader.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import DynamicIcon from "@/components/common/DynamicIcon.vue";
-import { backgroundTaskRegistry } from "@/services/background-tasks";
+import { subAgentTasks } from "@/services/backend-sub-agents-client";
 import { useBackgroundTaskCenter } from "@/tools/sub-agent/composables/useBackgroundTaskCenter";
 import {
   useThemeAppearance,
@@ -119,7 +119,7 @@ const { openTaskCenter } = useBackgroundTaskCenter();
 const runningTaskCount = ref(0);
 
 function refreshRunningTaskCount(): void {
-  runningTaskCount.value = backgroundTaskRegistry.listTasks({
+  runningTaskCount.value = subAgentTasks.listTasks({
     states: ["running"],
   }).length;
 }
@@ -128,9 +128,7 @@ let unsubscribeTaskCount: (() => void) | undefined;
 
 onMounted(() => {
   refreshRunningTaskCount();
-  unsubscribeTaskCount = backgroundTaskRegistry.subscribe(
-    refreshRunningTaskCount
-  );
+  unsubscribeTaskCount = subAgentTasks.subscribe(refreshRunningTaskCount);
 });
 
 onBeforeUnmount(() => {

@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { subAgentTasks } from "@/services/backend-sub-agents-client";
 import {
   computed,
   nextTick,
@@ -69,10 +70,7 @@ import { useBackgroundTaskCenter } from "@/tools/sub-agent/composables/useBackgr
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import BackgroundTaskAgentAvatar from "@/tools/sub-agent/components/BackgroundTaskAgentAvatar.vue";
 import { useCompanionSession } from "@/tools/sub-agent/composables/useCompanionSession";
-import {
-  backgroundTaskRegistry,
-  type BackgroundTaskSnapshot,
-} from "@/services/background-tasks";
+import { type BackgroundTaskSnapshot } from "@/services/background-tasks/types";
 import { formatRelativeTime } from "@/utils/time";
 import {
   getOriginDisplayName,
@@ -206,7 +204,7 @@ const activeTasks = shallowRef<BackgroundTaskSnapshot[]>([]);
 const CAPSULE_TASK_LIMIT = 5;
 
 function refreshActiveTasks(): void {
-  activeTasks.value = backgroundTaskRegistry
+  activeTasks.value = subAgentTasks
     .listTasks()
     .filter((task) => isActiveTaskState(task.state));
 }
@@ -215,7 +213,7 @@ let unsubscribeActiveTasks: (() => void) | undefined;
 
 onMounted(() => {
   refreshActiveTasks();
-  unsubscribeActiveTasks = backgroundTaskRegistry.subscribe(refreshActiveTasks);
+  unsubscribeActiveTasks = subAgentTasks.subscribe(refreshActiveTasks);
 });
 
 onUnmounted(() => {

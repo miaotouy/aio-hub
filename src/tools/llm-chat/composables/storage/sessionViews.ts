@@ -4,7 +4,10 @@ import { getCurrentWindow } from "@/platform/native/window";
 import type { ChatSessionDetail } from "@/shared/chat/session";
 interface ViewState {
   currentSessionId?: string | null;
-  sessions: Record<string, { leaf: string; children: Record<string, string> }>;
+  sessions: Record<
+    string,
+    { leaf: string; children: Record<string, string>; followTail?: boolean }
+  >;
 }
 let memory: ViewState | undefined;
 const key = () => {
@@ -56,7 +59,11 @@ export const sessionViews = {
     for (const node of Object.values(detail.nodes))
       if (node.lastSelectedChildId)
         children[node.id] = node.lastSelectedChildId;
-    read().sessions[detail.id] = { leaf: detail.activeLeafId, children };
+    read().sessions[detail.id] = {
+      leaf: detail.activeLeafId,
+      children,
+      followTail: detail.nodes[detail.activeLeafId]?.childrenIds.length === 0,
+    };
     write();
   },
   restore(detail: ChatSessionDetail) {
@@ -67,7 +74,14 @@ export const sessionViews = {
       ? read().sessions[detail.id]
       : undefined;
     if (!saved || !saved.children || typeof saved.children !== "object") return;
-    if (detail.nodes[saved.leaf]) detail.activeLeafId = saved.leaf;
+    if (detail.nodes[saved.leaf]) {
+      let ancestor: string | null = detail.activeLeafId;
+      if (saved.followTail)
+        while (ancestor && ancestor !== saved.leaf)
+          ancestor = detail.nodes[ancestor]?.parentId ?? null;
+      if (!saved.followTail || ancestor !== saved.leaf)
+        detail.activeLeafId = saved.leaf;
+    }
     for (const [id, child] of Object.entries(saved.children))
       if (detail.nodes[id]?.childrenIds.includes(child))
         detail.nodes[id].lastSelectedChildId = child;

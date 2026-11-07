@@ -129,7 +129,8 @@ function fullSession(id: string) {
 
 function lifecycleFor(
   state: Parameters<typeof createSessionLifecycleManager>[0],
-  generating = false
+  generating = false,
+  owned?: Set<string>
 ) {
   return createSessionLifecycleManager(state, {
     runtime: {
@@ -138,6 +139,7 @@ function lifecycleFor(
     } as any,
     history: { clearHistory: vi.fn(), cleanupSession: vi.fn() } as any,
     executeOrProxy: async (_action, _params, localFn) => await localFn(),
+    ...(owned ? { restoreBackendGenerations: async () => owned } : {}),
     fillMissingTokenMetadata: vi.fn(),
     getActivePath: vi.fn(() => []),
   });
@@ -796,6 +798,32 @@ describe("sessionLifecycleManager 重启恢复", () => {
     expect(sessionManager.updateCurrentSessionId).toHaveBeenCalledTimes(1);
     expect(sessionManager.updateCurrentSessionId).toHaveBeenLastCalledWith(
       null
+    );
+  });
+  it("opens a backend-created session absent from the local catalog while retaining generation ownership", async () => {
+    const loaded = fullSession("backend-child");
+    loaded.detail.history = [{ id: "existing" } as any];
+    storage.loadSession.mockResolvedValue(loaded);
+    const state = {
+      sessionIndexMap: ref(new Map<string, ChatSessionIndex>()),
+      sessionDetailMap: ref(new Map<string, ChatSessionDetail>()),
+      newSessionDraft: ref<ChatSessionDraft | null>(null),
+      currentSessionId: ref<string | null>("parent"),
+      favoriteFolders: ref([]),
+      sessionRecovery: ref({ status: "ready" } as any),
+    };
+    const owned = new Set(Object.keys(loaded.detail.nodes));
+    await lifecycleFor(state, true, owned).switchSession("backend-child");
+    expect(state.currentSessionId.value).toBe("backend-child");
+    expect(state.sessionIndexMap.value.has("backend-child")).toBe(true);
+    expect(
+      state.sessionDetailMap.value.get("backend-child")!.nodes[
+        "backend-child-interrupted"
+      ].status
+    ).toBe("generating");
+    expect(sessionManager.persistSession).not.toHaveBeenCalled();
+    expect(sessionManager.updateCurrentSessionId).toHaveBeenCalledWith(
+      "backend-child"
     );
   });
 });

@@ -12,8 +12,8 @@ vi.mock("@/tools/llm-chat/stores/llmChatStore", () => ({
 vi.mock("@/tools/llm-chat/composables/ui/useChatCompanionDock", () => ({
   useChatCompanionDock: () => ({ closeDock: vi.fn() }),
 }));
-vi.mock("@/services/background-tasks", () => ({
-  backgroundTaskRegistry: { getSnapshot: () => null },
+vi.mock("@/services/backend-sub-agents-client", () => ({
+  subAgentTasks: { getSnapshot: () => null },
 }));
 import { useCompanionSession } from "../useCompanionSession";
 
@@ -45,7 +45,7 @@ describe("伴生会话实时读取", () => {
       getSessionIndexById: (id: string) => ({ id }) as ChatSessionIndex,
       getSessionDetailById: () => state.detail,
       getActivePathBySessionId: (id: string) => state.paths.get(id) ?? [],
-      ensureSessionDetailLoaded: vi.fn(async () => state.detail),
+      refreshObservedSession: vi.fn(async () => state.detail),
     };
     const view = useCompanionSession();
     await view.openCompanion({ taskId: "task", childSessionId: "child" });
@@ -60,7 +60,7 @@ describe("伴生会话实时读取", () => {
       message("b", "第二轮"),
     ]);
     expect(view.messages.value[0].content).toBe("结果已更新");
-    ctx.store.ensureSessionDetailLoaded.mockImplementationOnce(
+    ctx.store.refreshObservedSession.mockImplementationOnce(
       () =>
         new Promise<ChatSessionDetail>((resolve) => {
           finishLoad = resolve;

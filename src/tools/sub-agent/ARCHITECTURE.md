@@ -1,7 +1,7 @@
 # Sub-Agent 与后台任务系统
 
-> 状态：后台调度已接线，任务中心与 Companion 投影交接中。最后更新：2026-11-08。
-> 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/background-tasks`。
+> 状态：后台调度、任务中心与 Companion 投影已接线。最后更新：2026-11-08。
+> 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/backend-sub-agents-client.ts`。
 > 总体施工：[聊天、Agent 与工具运行时重构](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 > 专项设计：[伴生分栏](./docs/Plan/chat-companion-dock-slot.md)、[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
 
@@ -20,7 +20,7 @@ Tauri、Electron 共用 Bun 中的 `SubAgentRuntime`。后台工具目录登记 
 
 `BackgroundRuntimeServices` 装配完整聊天能力时注册子 Agent 服务。注册入口使用延迟取得的运行时，首轮上下文发现即可取得工具元数据。退出时先停止子任务观察和受理，再由共享生成所有者结算活动生成与资源。
 
-原 `sub-agent.registry.ts`、前端 `BackgroundTaskRegistry`、任务中心和同步桥继续作为界面交接来源。后台生产派发已经退出这条执行链；任务中心、伴生视图和历史文件迁移仍见第 7 节。
+任务中心、派发卡片、标题栏和 Companion 通过 `backend-sub-agents-client.ts` 消费后台快照。原 `sub-agent.registry.ts`、前端 `BackgroundTaskRegistry`、结果队列与审批桥保留为旧数据迁移和执行链清理来源，后续工作见第 7 节。
 
 ## 2. 数据与恢复
 
@@ -91,10 +91,11 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 ### 4.3 人工操作 RPC
 
-`src/shared/runtime/sub-agents.ts` 定义客户端与四个公共方法：
+`src/shared/runtime/sub-agents.ts` 定义客户端与五个公共方法：
 
 - `subAgents.listTasks`
 - `subAgents.getTask`
+- `subAgents.getApprovals`（仅投影该子生成的工具审批及审计）
 - `subAgents.cancelTask`
 - `subAgents.sendMessage`（携带操作身份）
 
@@ -108,16 +109,22 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 ## 6. 伴生视图的展示约束
 
-现有展示交互继续保留，数据入口随第 7 节接到后台：
+现有展示交互继续保留，各窗口直接观察共享后台：
 
 - `ChatArea.vue` 提供 `#chat-companion-dock-slot`，`CompanionSessionSheet.vue` 自行 Teleport。
 - 工作区至少 840px 时在 360px～720px 偏好范围内调宽，为主聊天列保留 480px；空间不足回退画中画，恢复后沿用保存偏好。
 - 消息列表与历史滚动容器在刷新详情时保持稳定。派发卡片的关系快照只用于降级展示，实时任务以后台快照为准。
 - 子会话浏览复用 `MessageList` 的只读属性、菜单约束和事件边界。保留工具参数及结果展开，树编辑与发送由显式操作入口处理。
 
+### 6.1 窗口投影与控制
+
+`SubAgentTaskProjection` 只缓存后台快照。订阅共享一个轮询，最后一个订阅释放时停止轮询；重新打开视图可从后台恢复。快照按 `seq` 合并，命令回执优先于迟到列表。连接失败保留最近内容，任务中心提供错误提示和重试。
+
+取消和追加指导直接调用共享后台。窗口中的不确定指导请求重试复用同一操作身份；成功后新的指导使用新身份。审批详情按子任务查询后台工具审批，用户决定提交给实际工具任务；仲裁等待、升级人工及结算历史均来自后台记录。
+
+Companion 使用 `refreshObservedSession` 按会话 ID 读取后台并附着共享生成观察器。首次加载建立持久内容基线，后续版本通过只读投影就地更新，保留对象、未保存编辑与窗口阅读分支；位于末尾时跟随同一路径的新后继。主聊天选中态保持原样，分离组件沿同一入口读取，无须向主窗口请求子会话详情。显式打开子会话会按 ID 补载尚未进入本窗口索引的后台会话。
+
 ## 7. 后续交接
 
-1. 任务中心、Companion 和分离组件改为后台命令客户端及投影消费者；子会话流式阅读沿用共享生成观察。
-2. 人工审批展示接公共后台工具审批，退出原前端审批桥与主窗口转发。
-3. 备份并一次导入旧 `sub-agent/conversations.json` 与 `background-tasks/tasks.json`；新增记录以后台仓储为准，旧文件保留恢复入口。
-4. 清理旧 Renderer 调度、基线释出和持久化所有者，补齐任务归档及保留策略。
+1. 备份并一次导入旧 `sub-agent/conversations.json` 与 `background-tasks/tasks.json`；新增记录以后台仓储为准，旧文件保留恢复入口。
+2. 清理旧 Renderer 调度、基线释出和持久化所有者，补齐任务归档及保留策略。

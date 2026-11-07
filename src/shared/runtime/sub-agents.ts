@@ -4,7 +4,15 @@ import type { BackgroundTaskSnapshot } from "../../services/background-tasks/typ
 export interface SubAgentTaskSnapshot extends BackgroundTaskSnapshot {
   generationId?: string;
 }
+export interface SubAgentApproval {
+  taskId: string;
+  approval: import("./tools").ToolApproval;
+}
 export interface SubAgentRpc {
+  "subAgents.getApprovals": {
+    params: { taskId: string };
+    result: SubAgentApproval[];
+  };
   "subAgents.listTasks": { params: null; result: SubAgentTaskSnapshot[] };
   "subAgents.getTask": {
     params: { taskId: string };
@@ -20,6 +28,7 @@ export interface SubAgentRpc {
   };
 }
 export const SUB_AGENT_METHODS = [
+  "subAgents.getApprovals",
   "subAgents.listTasks",
   "subAgents.getTask",
   "subAgents.cancelTask",
@@ -32,6 +41,8 @@ export function createSubAgentClient(transport: {
   ): Promise<SubAgentRpc[M]["result"]>;
 }) {
   return {
+    approvals: (taskId: string) =>
+      transport.call("subAgents.getApprovals", { taskId }),
     list: () => transport.call("subAgents.listTasks", null),
     get: (taskId: string) => transport.call("subAgents.getTask", { taskId }),
     cancel: (taskId: string) =>

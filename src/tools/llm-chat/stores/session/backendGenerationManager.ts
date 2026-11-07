@@ -82,7 +82,12 @@ export function createBackendGenerationManager(state: {
         }
         applied.set(detail, snapshot.index.repositoryRevision!);
         const tail = run.nodeIds[run.nodeIds.length - 1];
-        if (tail && detail.nodes[tail] && previousLeaf === follow.get(run.id)) {
+        if (
+          tail &&
+          detail.nodes[tail] &&
+          detail.activeLeafId === previousLeaf &&
+          previousLeaf === follow.get(run.id)
+        ) {
           detail.activeLeafId = tail;
           follow.set(run.id, tail);
           sessionViews.remember(detail);

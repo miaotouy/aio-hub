@@ -5,7 +5,7 @@ import LazyPanelHost from "@/components/common/LazyPanelHost.vue";
 import { useBackgroundTaskSync } from "../composables/useBackgroundTaskSync";
 import { useCompanionSession } from "../composables/useCompanionSession";
 
-// Restoration and cross-window actions stay available while the view is closed.
+// The shared task observer remains available while this view is closed.
 useBackgroundTaskSync();
 const { isOpen, closeCompanion } = useCompanionSession();
 const loadView = () => import("./CompanionSessionSheet.vue");

@@ -24,11 +24,9 @@
  */
 
 import { computed, ref, shallowRef } from "vue";
+import { subAgentTasks } from "@/services/backend-sub-agents-client";
 import { createModuleLogger } from "@/utils/logger";
-import {
-  backgroundTaskRegistry,
-  type BackgroundTaskSnapshot,
-} from "@/services/background-tasks";
+import { type BackgroundTaskSnapshot } from "@/services/background-tasks/types";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import { useChatCompanionDock } from "@/tools/llm-chat/composables/ui/useChatCompanionDock";
 import type { ChatMessageNode } from "@/tools/llm-chat/types";
@@ -95,7 +93,7 @@ async function loadSessionData(): Promise<void> {
   errorMessage.value = null;
   try {
     const store = useLlmChatStore();
-    const detail = await store.ensureSessionDetailLoaded(sessionId);
+    const detail = await store.refreshObservedSession(sessionId);
     if (
       thisVersion !== currentLoadVersion ||
       childSessionId.value !== sessionId
@@ -133,7 +131,7 @@ async function loadSessionData(): Promise<void> {
 
 function syncSnapshot(): void {
   taskSnapshot.value = targetTaskId.value
-    ? (backgroundTaskRegistry.getSnapshot(targetTaskId.value) ?? null)
+    ? (subAgentTasks.getSnapshot(targetTaskId.value) ?? null)
     : null;
 }
 

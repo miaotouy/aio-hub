@@ -14,17 +14,10 @@
   limitations under the License.
 -->
 
-<!--
-  后台任务中心（只读容器）
-
-  对应设计文档 §9 Phase 1：主窗口增加只读任务列表和任务详情，支持打开 child session。
-  容器以 BaseDialog 呈现，左侧列表 + 右侧详情；订阅仅在挂载期间存在，
-  卸载时取消，快照通过 backgroundTaskRegistry.listTasks() 读取。
-
-  Phase 1 明确只读：不提供取消/暂停/插话等控制按钮。
--->
+<!-- 任务中心：左侧任务投影、右侧详情与控制；窗口只观察共享后台。 -->
 
 <script setup lang="ts">
+import { subAgentTasks } from "@/services/backend-sub-agents-client";
 import {
   computed,
   onBeforeUnmount,
@@ -37,18 +30,14 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import BackgroundTaskList from "./BackgroundTaskList.vue";
 import BackgroundTaskDetail from "./BackgroundTaskDetail.vue";
 import SubagentControlPanel from "./SubagentControlPanel.vue";
-import {
-  backgroundTaskRegistry,
-  type BackgroundTaskSnapshot,
-} from "@/services/background-tasks";
+import { type BackgroundTaskSnapshot } from "@/services/background-tasks/types";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import {
-  useBackgroundTaskCenter,
-} from "../composables/useBackgroundTaskCenter";
+import { useBackgroundTaskCenter } from "../composables/useBackgroundTaskCenter";
 import { Bot, Activity } from "lucide-vue-next";
+import { isActiveTaskState } from "./backgroundTaskPresentation";
 
 interface Props {
   /** 是否显示任务中心（v-model） */
@@ -67,23 +56,29 @@ const errorHandler = createModuleErrorHandler(
 );
 const store = useLlmChatStore();
 const agentStore = useAgentStore();
-const {
-  activeTab,
-  setActiveTab,
-  focusedTaskId,
-  clearFocusedTask,
-} = useBackgroundTaskCenter();
+const { activeTab, setActiveTab, focusedTaskId, clearFocusedTask } =
+  useBackgroundTaskCenter();
 
 /** 可用子智能体数量统计 */
 const availableSubagentCount = computed(
   () =>
-    agentStore.agents.filter(
-      (a) => a.subAgentConfig?.enabled === true
-    ).length
+    agentStore.agents.filter((a) => a.subAgentConfig?.enabled === true).length
 );
 
 /** 任务快照列表；整体替换，避免深层响应式开销 */
 const tasks = shallowRef<BackgroundTaskSnapshot[]>([]);
+const refreshError = ref<string | null>(null);
+const refreshing = ref(false);
+async function retryRefresh() {
+  refreshing.value = true;
+  try {
+    await subAgentTasks.refresh();
+  } catch {
+    /* Cache exposes the actionable error inline. */
+  } finally {
+    refreshing.value = false;
+  }
+}
 /** 当前选中的任务 ID */
 const selectedTaskId = ref<string | null>(null);
 
@@ -92,20 +87,13 @@ const selectedTask = computed<BackgroundTaskSnapshot | null>(
 );
 
 const activeCount = computed(
-  () =>
-    tasks.value.filter((task) =>
-      ["created", "queued", "running"].includes(task.state)
-    ).length
+  () => tasks.value.filter((task) => isActiveTaskState(task.state)).length
 );
 
-/**
- * 拉取最新快照。
- *
- * registry.subscribe 只给出变更信号，这里按需重新读取 listTasks()，
- * 保证列表始终反映最新状态；刷新只替换数组，不触碰全局布局。
- */
+/** 读取窗口内的后台投影，保留当前选择。 */
 function refreshTasks(): void {
-  tasks.value = backgroundTaskRegistry.listTasks();
+  tasks.value = subAgentTasks.listTasks();
+  refreshError.value = subAgentTasks.error;
 
   const requestedTaskId = focusedTaskId.value;
   if (
@@ -132,7 +120,7 @@ let unsubscribe: (() => void) | undefined;
 
 onMounted(() => {
   refreshTasks();
-  unsubscribe = backgroundTaskRegistry.subscribe(() => refreshTasks());
+  unsubscribe = subAgentTasks.subscribe(() => refreshTasks());
   logger.debug("后台任务中心已订阅任务变更");
 });
 
@@ -146,6 +134,7 @@ watch(
   (visible) => {
     if (visible) {
       refreshTasks();
+      void retryRefresh();
     }
   }
 );
@@ -231,6 +220,12 @@ async function handleOpenChild(task: BackgroundTaskSnapshot): Promise<void> {
     </template>
 
     <div class="center-main-wrapper">
+      <div v-if="refreshError" class="center-refresh-error" role="alert">
+        <span>{{ refreshError }}</span>
+        <button type="button" :disabled="refreshing" @click="retryRefresh">
+          {{ refreshing ? "刷新中…" : "重试" }}
+        </button>
+      </div>
       <!-- 视图 1：后台任务执行流 -->
       <div v-show="activeTab === 'tasks'" class="center-body">
         <div class="center-list-pane">
@@ -257,6 +252,21 @@ async function handleOpenChild(task: BackgroundTaskSnapshot): Promise<void> {
 </template>
 
 <style scoped>
+.center-refresh-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  color: var(--danger-color);
+}
+.center-refresh-error button {
+  margin-left: auto;
+  color: var(--primary-color);
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  cursor: pointer;
+}
 /* 让两栏布局贴合对话框内容区（BaseDialog 默认内边距在此场景不需要） */
 :deep(.task-center-content) {
   padding: 0;
@@ -356,7 +366,7 @@ async function handleOpenChild(task: BackgroundTaskSnapshot): Promise<void> {
 
 .center-body {
   display: flex;
-  height: 100%;
+  flex: 1;
   min-height: 0;
 }
 

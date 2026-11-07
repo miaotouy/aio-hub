@@ -33,16 +33,11 @@ import {
 import {
   type BackgroundTaskApprovalRecord,
   type BackgroundTaskSnapshot,
-} from "@/services/background-tasks";
-import {
-  describeArbitration,
-  type ArbitrationPresentation,
-} from "@/services/decision-arbiter";
-import { useToolCallingStore } from "@/tools/llm-chat/stores/toolCallingStore";
-import type { ParsedToolRequest } from "@/tools/tool-calling/types";
+} from "@/services/background-tasks/types";
+import { describeArbitration } from "@/services/decision-arbiter";
+import { subAgentTasks } from "@/services/backend-sub-agents-client";
+import { useSubAgentApprovals } from "../composables/useSubAgentApprovals";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { toolRegistryManager } from "@/services/registry";
-import type SubAgentRegistry from "../sub-agent.registry";
 import { cancelBackgroundTask } from "../composables/useBackgroundTaskSync";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import Avatar from "@/components/common/Avatar.vue";
@@ -157,19 +152,33 @@ const canCancel = computed(
   () => !!props.task && isActiveTaskState(props.task.state)
 );
 
-// ----- P4：任务级工具审批（逐项批准 / 拒绝 + 仲裁记录回放） -----
-const toolCallingStore = useToolCallingStore();
-
-/** 当前任务未决的审批请求（由 store 按 taskId 关联）。 */
-const pendingApprovals = computed(() => {
-  const taskId = props.task?.taskId;
-  if (!taskId) return [];
-  return toolCallingStore.pendingRequests.filter((r) => r.taskId === taskId);
-});
-
-/** 已结算的审批审计记录（最新在上）。 */
+const {
+  approvals,
+  error: approvalError,
+  busy: approvalBusy,
+  refresh: refreshApprovals,
+  resolve: resolveApproval,
+} = useSubAgentApprovals(computed(() => props.task?.taskId));
+const pendingApprovals = computed(() =>
+  approvals.value.filter((item) => item.approval.status === "pending")
+);
 const settledApprovals = computed<BackgroundTaskApprovalRecord[]>(() =>
-  [...(props.task?.approvals ?? [])].reverse()
+  approvals.value
+    .filter((item) => item.approval.status !== "pending")
+    .sort((a, b) => (b.approval.resolvedAt ?? 0) - (a.approval.resolvedAt ?? 0))
+    .map(({ approval }) => ({
+      requestId: approval.id,
+      toolId: "",
+      methodName: "",
+      toolName: approval.title,
+      decision: approval.status === "approved" ? "approved" : "rejected",
+      origin: approval.audit?.origin ?? "cancelled",
+      arbiterEngine: approval.audit?.arbiter?.engine,
+      arbiterAction: approval.audit?.arbiter?.action,
+      risk: approval.audit?.arbiter?.risk,
+      riskLevel: approval.audit?.arbiter?.llm?.riskLevel,
+      at: new Date(approval.resolvedAt ?? approval.requestedAt).toISOString(),
+    }))
 );
 
 const APPROVAL_ORIGIN_LABELS: Record<string, string> = {
@@ -205,54 +214,31 @@ function approvalRiskText(record: BackgroundTaskApprovalRecord): string {
   return `风险 ${Math.round(Math.min(1, Math.max(0, record.risk)) * 100)}%`;
 }
 
-/** 待审批请求的参数预览（批准前确认实际操作内容）。 */
-function approvalArgsText(request: ParsedToolRequest): string {
-  const entries = Object.entries(request.args ?? {});
-  return entries.map(([key, value]) => `${key}: ${value}`).join(", ");
-}
-
-/** 待审批请求的解析 / 验证错误提示。 */
-function approvalValidationError(request: ParsedToolRequest): string {
-  if (request.validation?.isValid !== false) return "";
-  return request.validation.reason || "解析或验证错误";
-}
-
-/** 待审批请求此前 escalate 保留的 JEV 仲裁证据。 */
-function arbitrationFor(requestId: string): ArbitrationPresentation | null {
-  const presentation = describeArbitration(
-    toolCallingStore.getAuditRecord(requestId)
-  );
-  return presentation?.kind === "jev" || presentation?.kind === "llm"
-    ? presentation
-    : null;
-}
-
-interface PendingApprovalView {
-  id: string;
-  request: ParsedToolRequest;
-  argsText: string;
-  validationError: string;
-  arbiter: ArbitrationPresentation | null;
-}
-
-/** 待审批项视图：附带参数、验证错误与 JEV 仲裁意见，供批准前核对。 */
-const pendingApprovalViews = computed<PendingApprovalView[]>(() =>
-  pendingApprovals.value.map((item) => ({
-    id: item.id,
-    request: item.request,
-    argsText: approvalArgsText(item.request),
-    validationError: approvalValidationError(item.request),
-    arbiter: arbitrationFor(item.request.requestId),
-  }))
+const pendingApprovalViews = computed(() =>
+  pendingApprovals.value.map((item) => {
+    const audit = item.approval.audit;
+    // Manual escalation keeps its model evidence alongside the final human origin.
+    const arbiter = describeArbitration(
+      audit?.arbiter
+        ? { ...audit, origin: audit.arbiter.engine === "llm" ? "llm" : "jev" }
+        : audit
+    );
+    return {
+      ...item,
+      id: item.approval.id,
+      argsText: JSON.stringify(
+        item.approval.kind === "tool" &&
+          item.approval.details.args !== undefined
+          ? item.approval.details.args
+          : item.approval.details,
+        null,
+        2
+      ),
+      arbiter:
+        arbiter?.kind === "jev" || arbiter?.kind === "llm" ? arbiter : null,
+    };
+  })
 );
-
-function approveTaskApproval(id: string): void {
-  toolCallingStore.approveRequest(id);
-}
-
-function rejectTaskApproval(id: string): void {
-  toolCallingStore.rejectRequest(id);
-}
 
 const showAppendInput = ref(false);
 const appendDraft = ref("");
@@ -276,15 +262,9 @@ async function handleAppendMessage(): Promise<void> {
 
   isAppending.value = true;
   try {
-    const registry =
-      toolRegistryManager.getRegistry<SubAgentRegistry>("sub-agent");
-    const result = JSON.parse(
-      await registry.send_task_message({ taskId: task.taskId, message })
-    ) as { appended: boolean; message?: string };
+    const result = await subAgentTasks.appendGuidance(task.taskId, message);
     if (!result.appended) {
-      customMessage.warning(
-        result.message || "任务已结束，请打开子会话继续对话"
-      );
+      customMessage.warning("任务已结束，请打开子会话继续对话");
       return;
     }
     if (props.task?.taskId === task.taskId) {
@@ -302,13 +282,7 @@ async function handleAppendMessage(): Promise<void> {
   }
 }
 
-/**
- * 取消后台任务。
- *
- * 二次确认后调用 registry.cancelTask；取消成功会触发任务 state_changed，
- * assistant.ask 的订阅随之中止子会话生成（Phase 1 已打通）。
- * 任务已进入终态时 registry 幂等返回 false，这里给出中性提示。
- */
+/** 用户确认后向共享后台发送取消命令。 */
 async function handleCancelTask(): Promise<void> {
   const task = props.task;
   if (!task || !canCancel.value) {
@@ -331,16 +305,15 @@ async function handleCancelTask(): Promise<void> {
     return;
   }
 
-  const cancelled = await cancelBackgroundTask(
-    task.taskId,
-    "用户从任务中心取消"
-  );
-
-  if (cancelled) {
-    logger.info("用户取消了后台任务", { taskId: task.taskId });
-    customMessage.success("已取消后台任务");
-  } else {
-    customMessage.warning("任务已结束，无需取消");
+  try {
+    const cancelled = await cancelBackgroundTask(task.taskId);
+    if (cancelled) customMessage.success("已取消后台任务");
+    else customMessage.warning("任务已结束，无需取消");
+  } catch (error) {
+    logger.warn("取消后台任务失败", { taskId: task.taskId, error });
+    customMessage.error(
+      error instanceof Error ? error.message : "取消失败，请稍后重试"
+    );
   }
 }
 </script>
@@ -517,7 +490,11 @@ async function handleCancelTask(): Promise<void> {
 
       <!-- 工具审批：逐项批准 / 拒绝与仲裁记录 -->
       <section
-        v-if="pendingApprovals.length > 0 || settledApprovals.length > 0"
+        v-if="
+          approvalError ||
+          pendingApprovals.length > 0 ||
+          settledApprovals.length > 0
+        "
         class="detail-section"
       >
         <h4 class="detail-section-title">
@@ -527,6 +504,10 @@ async function handleCancelTask(): Promise<void> {
           </span>
         </h4>
 
+        <div v-if="approvalError" class="approval-item-error" role="alert">
+          {{ approvalError }}
+          <button type="button" @click="refreshApprovals">重试</button>
+        </div>
         <div
           v-for="item in pendingApprovalViews"
           :key="item.id"
@@ -536,22 +517,17 @@ async function handleCancelTask(): Promise<void> {
           <div class="approval-item-main">
             <div class="approval-item-head">
               <span class="approval-item-tool">
-                {{ item.request.methodDisplayName || item.request.toolName }}
+                {{ item.approval.title }}
               </span>
-              <span class="approval-item-desc">
-                {{ item.request.toolId }}.{{ item.request.methodName }}
-              </span>
+              <span
+                v-if="item.approval.phase === 'arbitrating'"
+                class="approval-item-desc"
+                >正在审核…</span
+              >
             </div>
-            <div v-if="item.validationError" class="approval-item-error">
-              {{ item.validationError }}
-            </div>
-            <div
-              v-if="item.argsText"
-              class="approval-item-args"
-              :title="item.argsText"
-            >
-              {{ item.argsText }}
-            </div>
+            <pre v-if="item.argsText" class="approval-item-args">{{
+              item.argsText
+            }}</pre>
             <div
               v-if="item.arbiter"
               class="approval-item-jev"
@@ -587,12 +563,16 @@ async function handleCancelTask(): Promise<void> {
               {{ item.arbiter.reason }}
             </div>
           </div>
-          <div class="approval-item-actions">
+          <div
+            v-if="item.approval.phase !== 'arbitrating'"
+            class="approval-item-actions"
+          >
             <button
               type="button"
               class="approval-approve"
               data-testid="task-approval-approve"
-              @click="approveTaskApproval(item.id)"
+              :disabled="approvalBusy.has(item.id)"
+              @click="resolveApproval(item, 'approve')"
             >
               允许
             </button>
@@ -600,7 +580,8 @@ async function handleCancelTask(): Promise<void> {
               type="button"
               class="approval-reject"
               data-testid="task-approval-reject"
-              @click="rejectTaskApproval(item.id)"
+              :disabled="approvalBusy.has(item.id)"
+              @click="resolveApproval(item, 'deny')"
             >
               拒绝
             </button>
@@ -1112,11 +1093,11 @@ async function handleCancelTask(): Promise<void> {
   font-size: 11px;
   color: var(--text-color-light);
   font-family: var(--font-mono, monospace);
-  word-break: break-all;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .approval-item-jev {

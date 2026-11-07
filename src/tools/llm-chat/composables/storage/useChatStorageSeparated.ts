@@ -320,7 +320,7 @@ async function loadSession(id: string, reload = false) {
 async function applyRuntimeSession(
   index: ChatSessionIndex,
   detail: ChatSessionDetail,
-  incoming: SessionSnapshot,
+  incoming: Pick<SessionSnapshot, "index" | "detail">,
   signal?: AbortSignal
 ): Promise<boolean> {
   return enqueue(index.id, async () => {
@@ -347,7 +347,8 @@ async function applyRuntimeSession(
     signal?.throwIfAborted();
     if (key(runtimeDraft(index, detail)) !== beforeKey) return false;
     sessionViews.remember(detail);
-    applyRuntimeDetail(detail, clone(incoming.detail));
+    applyRuntimeDetail(detail, clone(incoming.detail), true, true);
+    sessionViews.remember(detail);
     Object.assign(index, clone(incoming.index));
     lastRead.set(index.id, nextRevision);
     rememberBaseline(index.id, nextRevision, accepted);

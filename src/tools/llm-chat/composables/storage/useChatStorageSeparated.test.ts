@@ -117,6 +117,34 @@ describe("session command adapter", () => {
       "session"
     );
   });
+  it("restores a following tail onto appended descendants after reopening, while keeping an explicit earlier reading position", async () => {
+    const owner = await storage();
+    const current = (await owner.loadSession("session"))!;
+    await owner.persistSession(current.index, current.detail);
+    const next = snapshot();
+    next.index.repositoryRevision = next.detail.repositoryRevision = 2;
+    next.detail.nodes.a.childrenIds = ["guidance"];
+    next.detail.nodes.guidance = {
+      ...next.detail.nodes.a,
+      id: "guidance",
+      parentId: "a",
+      childrenIds: [],
+      role: "user",
+      content: "指导",
+    };
+    next.detail.activeLeafId = "guidance";
+    state.client.get.mockResolvedValue(structuredClone(next));
+    const reopened = await storage();
+    const loaded = (await reopened.loadSession("session"))!;
+    expect(loaded.detail.activeLeafId).toBe("guidance");
+    loaded.detail.activeLeafId = "a";
+    await reopened.persistSession(loaded.index, loaded.detail);
+    const pinned = await storage();
+    expect((await pinned.loadSession("session"))!.detail.activeLeafId).toBe(
+      "a"
+    );
+    expect(state.client.save).not.toHaveBeenCalled();
+  });
   it("uses each draft baseline and advances queued writes only after its own receipts", async () => {
     const owner = await storage();
     const first = (await owner.loadSession("session"))!;
@@ -481,6 +509,44 @@ describe("backend generation projections", () => {
     expect(node.content).toBe("A streamed final");
     expect(current.detail.activeLeafId).toBe("b");
     expect(current.detail.nodes.root.lastSelectedChildId).toBe("b");
+    await owner.persistSession(current.index, current.detail);
+    expect(state.client.save).not.toHaveBeenCalled();
+  });
+  it("follows appended guidance in an accepted checkpoint while retaining a separately chosen branch", async () => {
+    const { owner, current, saved } = await live();
+    const accepted = structuredClone(saved);
+    accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
+    accepted.detail.nodes.a.status = "complete";
+    accepted.detail.nodes.a.childrenIds = ["guidance"];
+    accepted.detail.nodes.guidance = {
+      ...accepted.detail.nodes.a,
+      id: "guidance",
+      parentId: "a",
+      childrenIds: [],
+      role: "user",
+      content: "追加指导",
+    };
+    accepted.detail.activeLeafId = "guidance";
+    expect(
+      await owner.applyRuntimeSession(current.index, current.detail, accepted)
+    ).toBe(true);
+    expect(current.detail.activeLeafId).toBe("guidance");
+    current.detail.activeLeafId = "b";
+    const next = structuredClone(accepted);
+    next.index.repositoryRevision = next.detail.repositoryRevision = 3;
+    next.detail.nodes.guidance.childrenIds = ["reply"];
+    next.detail.nodes.reply = {
+      ...next.detail.nodes.a,
+      id: "reply",
+      parentId: "guidance",
+      childrenIds: [],
+      content: "后续回复",
+    };
+    next.detail.activeLeafId = "reply";
+    expect(
+      await owner.applyRuntimeSession(current.index, current.detail, next)
+    ).toBe(true);
+    expect(current.detail.activeLeafId).toBe("b");
     await owner.persistSession(current.index, current.detail);
     expect(state.client.save).not.toHaveBeenCalled();
   });

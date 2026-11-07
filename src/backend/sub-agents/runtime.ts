@@ -437,12 +437,10 @@ export class SubAgentRuntime {
   }
   private async reply(generation: ChatGenerationSnapshot) {
     const saved = await this.backend.sessions.get(generation.sessionId);
-    return (
-      generation.nodeIds
-        .map((id) => saved?.detail.nodes[id])
-        .filter((node) => node?.role === "assistant")
-        .at(-1)?.content ?? ""
-    );
+    const messages = generation.nodeIds
+      .map((id) => saved?.detail.nodes[id])
+      .filter((node) => node?.role === "assistant");
+    return messages[messages.length - 1]?.content ?? "";
   }
   private async project(taskId: string, generation: ChatGenerationSnapshot) {
     const state =
@@ -742,6 +740,12 @@ export class SubAgentRuntime {
       });
     assertArguments(value);
     identity(value.taskId);
+    if (method === "subAgents.getApprovals") {
+      const record = await this.journal.get(value.taskId);
+      return record.generationId
+        ? this.backend.tools.approvalsForGeneration(record.generationId)
+        : [];
+    }
     if (method === "subAgents.getTask") return this.get(value.taskId);
     if (method === "subAgents.cancelTask") return this.cancel(value.taskId);
     identity(value.operationId);

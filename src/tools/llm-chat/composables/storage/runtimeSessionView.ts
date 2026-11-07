@@ -83,10 +83,21 @@ export function projectRuntimeStream(
 export function applyRuntimeDetail(
   detail: ChatSessionDetail,
   incoming: ChatSessionDetail,
-  preserveReading = true
+  preserveReading = true,
+  followTail = false
 ): void {
-  const leaf = preserveReading ? detail.activeLeafId : incoming.activeLeafId,
-    nodes = detail.nodes;
+  let leaf = preserveReading ? detail.activeLeafId : incoming.activeLeafId;
+  if (
+    preserveReading &&
+    followTail &&
+    detail.nodes[leaf]?.childrenIds.length === 0
+  ) {
+    let ancestor: string | null = incoming.activeLeafId;
+    while (ancestor && ancestor !== leaf)
+      ancestor = incoming.nodes[ancestor]?.parentId ?? null;
+    if (ancestor === leaf) leaf = incoming.activeLeafId;
+  }
+  const nodes = detail.nodes;
   for (const id of Object.keys(nodes))
     if (!incoming.nodes[id]) delete nodes[id];
   for (const [id, next] of Object.entries(incoming.nodes)) {

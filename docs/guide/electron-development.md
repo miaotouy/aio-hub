@@ -216,7 +216,7 @@ Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程�
 
 同批生成 Debian 包后，从实际解包的 `opt/AIO Hub Electron/resources/` 重复核对后台资源，流式、取消、capture、三种图片格式、精确分词和正常退出均通过。生成包内保留可执行 Bun，原生模块和 tokenizer 位于 `app.asar.unpacked`。
 
-当前 VM 的 Chromium 图形启动被 sandbox 环境阻挡：解压依赖中的 `chrome-sandbox` 缺少 root 所有权与 4755 权限，系统也限制非特权 user namespace。生成的 Debian 包已包含 Ubuntu AppArmor profile，安装脚本会根据 user namespace 可用性配置 sandbox helper。需由环境管理员安装发行包，再验收真实窗口和 Main 生命周期。默认 sandbox 保持启用；目录包后台资源验证与图形宿主验收分别记录。macOS、Linux 系统安装及升级覆盖继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
+同日已安装沿用正式配置的隔离 Debian 样例。安装脚本加载专属 Ubuntu AppArmor profile 后，root/0755 helper 配合 user namespace sandbox 成功启动生产窗口；系统的非特权 user namespace 限制保持启用，Renderer 确认 `Seccomp=2`、`NoNewPrivs=1`。初始安装、0.0.1 → 0.0.2 升级、配置保持、虚拟渠道流式及脱敏诊断、刷新保持 Worker 和在途任务、取消、正常退出回收均通过。移走包内 Worker 后同版本重装可恢复资源；卸载后安装目录、命令链接和 AppArmor profile 清理，隔离数据保留。目录包直接启动仍需对应系统 sandbox 配置；安装脚本会根据环境选择 helper 权限并安装专属 profile。macOS 与真实外部上游对照继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
 
 ## Worker 与 Main 内部服务
 

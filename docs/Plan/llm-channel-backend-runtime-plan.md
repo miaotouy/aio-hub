@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成 Tauri Release Debian 解包运行与 Electron Debian 包后台资源验证，Electron 图形启动待系统 sandbox 权限就绪；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成双桌面隔离 Debian 安装、升级与资源修复验证，Electron 默认 sandbox 图形启动及宿主退出回收通过；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -23,10 +23,10 @@
 - [x] Tauri / Electron 共用请求分派与错误响应，渠道配置错误按单次 RPC 返回。
 - [x] Linux Electron 目录包内的 Bun/Worker、原生图片扩展与 tokenizer 资源通过实际加载、流式、取消和退出验证。
 - [x] Linux Tauri Release Debian 包通过隔离解包运行、包内资源路径、请求、刷新、取消与正常退出验证。
-- [ ] Linux Electron 默认 sandbox 下的图形启动及两端系统安装、升级覆盖完成验证。
+- [x] Linux Electron 默认 sandbox 下的图形启动及两端隔离 Debian 系统安装、升级覆盖完成验证。
 - [ ] macOS 桌面包完成 Bun 资源选择、启动与退出验证。
 - [ ] 验证正式安装包中的 Bun/Worker 资源布局与升级覆盖行为。
-  - Windows Tauri / Electron 同模板隔离 NSIS 样例均已完成安装、覆盖升级、后台资源修复与卸载；Tauri 页面请求验证使用现有 Release 验收构建，Electron 使用普通生产构建。Linux / macOS 安装升级继续待验。
+  - Windows Tauri / Electron 同模板隔离 NSIS 样例均已完成安装、覆盖升级、后台资源修复与卸载；Tauri 页面请求验证使用现有 Release 验收构建，Electron 使用普通生产构建。Linux 两端隔离 Debian 样例也已通过安装、升级、资源修复与卸载；Tauri 使用实际 Release 载荷的独立包名和安装前缀。macOS 安装升级继续待验。
 
 Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，当前交付为 `bun + worker.cjs`。Electron 复用相同入口与 JS bundle，由主进程管理独立 Bun 子进程，并通过私有宿主通道装配上下文、网络和资产策略能力。
 
@@ -84,8 +84,8 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - [x] 两端接入同一 Bun 业务运行时和业务协议；完成既有能力交接后再切换 Electron 启动入口，收敛被替代的 Node Worker 路径。
 - [x] 验证 Worker 异常退出后的请求失败表现、中断状态、下一次启动恢复可见记录及应用退出回收；任务执行恢复按专门策略处理。
 - [ ] 补齐 macOS / Linux 的启动、就绪、退出和资源布局验证，核对两端上下文、模型、流式与取消链路；沿用 Bun 加 JS bundle 的交付方式。
-  - Linux x64：Tauri 生产前端 Debug 和 Release Debian 解包运行均已通过就绪、虚拟绑定、模型/向量/决策/列表、诊断、刷新、取消与正常退出；Release 确认使用包内资源路径。Electron 实际目录包和 Debian 包中的 Bun、N-API 图片扩展及 tokenizer 已通过后台执行验证。
-  - 待验：Linux Electron 图形启动与宿主生命周期、两端系统安装及升级覆盖；macOS 两端完整链路。当前 Ubuntu 的 Electron 被系统 sandbox 权限阻挡，生成的 Debian 包已带相应安装配置，需由环境管理员安装后接续。
+  - Linux x64：Tauri 生产前端 Debug 和 Release Debian 解包运行均已通过就绪、虚拟绑定、模型/向量/决策/列表、诊断、刷新、取消与正常退出；Release 确认使用包内资源路径。Electron 实际目录包和 Debian 包中的 Bun、N-API 图片扩展及 tokenizer 已通过后台执行验证；默认 sandbox 生产窗口与 Main/Worker 生命周期、两端隔离 Debian 安装升级、资源修复及卸载也已通过。
+  - 待验：macOS 两端完整链路及安装升级。Linux Tauri 本批使用实际 Release 载荷的隔离包名与安装前缀；原应用身份的桌面入口和就地升级仍需在发行验收中覆盖。
 - [x] 清理已迁入的 Renderer 路由与执行所有权，保留移动端原有适配；同步渠道架构和 Electron/Tauri 开发文档的实际实现范围。
 
 ### 3. 聊天与 Agent 任务迁移（后续阶段）
@@ -361,3 +361,14 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 三次启动均核对 Worker 可执行文件来自该安装目录的 `resources/background-runtime/bun.exe`，父进程为对应样例 Electron 主进程。应用正常退出码均为 0，Worker 及 CDP 监听端口已回收。
 - 标准卸载后，样例主程序、卸载注册和专用协议关联已移除，独立渠道数据按保留策略保持。原始结果、安装日志与临时脚本位于上述隔离目录及其父任务目录。
 - 本批完成 Windows 双桌面安装模板的后台资源覆盖与数据保持验证。Linux 系统安装及 Electron 图形宿主、macOS 完整链路和带鉴权真实上游请求仍待相应环境接续。
+
+## Linux 隔离 Debian 安装、升级与 sandbox 验证（2026-11-07，Ubuntu x64）
+
+- 延续前批实际 Release 产物，使用独立包名、安装路径和应用数据根执行系统级安装。Electron 沿用正式 electron-builder Debian 配置生成 0.0.1 / 0.0.2 样例；Tauri 使用实际 Release Debian 中的二进制及资源载荷，保留资源相对布局，重新封装为独立 Debian 样例。原有 `aio-hub 0.6.2-alpha.2` 保持原版本。该范围覆盖发行载荷的安装与资源更新，Tauri 原应用身份的桌面入口和就地升级留待发行验收。
+- Electron 安装脚本成功加载专属 AppArmor profile。系统继续启用非特权 user namespace 限制，helper 为 root/0755；应用使用默认 sandbox 启动真实 `aiohub://app/` 窗口，Renderer 的 `Seccomp=2`、`NoNewPrivs=1`。确认包内 Bun 1.4.4 是 Main 的直接子进程，开发控制身份关闭。
+- Electron 初始安装和升级均通过虚拟绑定到物理渠道的 SSE 与脱敏诊断；升级保持配置 revision，流中取消成功，真实页面刷新保留原 Worker PID、启动时间和在途任务。正常退出码为 0，Main 与 Worker 全部回收。
+- Tauri 初始安装和升级通过候选解析、SSE、Embedding、TypeSafe 决策、模型列表、诊断、刷新保持及取消。运行时从隔离系统安装前缀下的 `usr/lib/AIO Hub/background-runtime/` 加载 Bun，升级保持配置 revision，开发控制身份为空，正常退出回收宿主和 Worker。安装时通过 APT 补齐声明的 `gstreamer1.0-plugins-bad` 及其依赖。
+- 两端分别移走测试安装目录内的 `worker.cjs`，重装同版本 Debian 包，确认资源恢复后再次启动；Bun ready/ping、原配置 revision 与正常退出回收通过。最后卸载两个样例包，安装目录、Electron 命令链接和 AppArmor profile 已清理，隔离数据根保留。
+- 调试脚本通过 Node 22 驱动 Playwright/CDP，Tauri 使用 WebKit Inspector。首轮脚本遇到 Bun 1.3.14 的 CDP 握手超时，以及 Chromium 合并进程标题后的参数读取差异；修正临时驱动后完成上述验收。应用实际 Worker 始终使用包内 Bun 1.4.4。
+- 合并后的 `f5bb0f405` 在独立 Linux 原生 worktree 完成前端类型检查、Vite 生产构建、Electron 类型检查和 Rust `cargo check`，全部通过。Rust 保留既有未使用项与依赖未来兼容性警告。本批包内后台核心源码与合并后版本一致；安装验收沿用前批 Release 产物。
+- 证据在 VM 的 `.tmp/channel-backend-runtime/linux-{electron,tauri}-install-fixture/`，结果与窗口截图同步至宿主机 `.tmp/linux-validation-20261107/`。本批承接前批产物，合并后源码的检查结果另列于该目录；macOS 与带鉴权真实外部上游流式对照继续按原范围推进。

@@ -457,3 +457,11 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 虚拟渠道 primary 503 → backup 的 SSE 回退通过，结果保留实际成员与两次尝试；独立 Embedding、模型列表和请求诊断脱敏通过。真实页面刷新后 timeOrigin 变化，Worker PID/启动时间及在途 SSE 任务保持，随后取消并释放成功。
 - 安装版默认关闭开发诊断采集，本次通过显式 loopback CDP 复用项目诊断脚本，在页面初始化前安装采集器后重新加载；刷新后的页面初始化诊断为空。正常退出应用返回 0，Main、Worker 和 fixture 服务均已回收。真实窗口截图、网络、渠道、刷新、sandbox 和进程回收结果保存在 Windows 检出的 `.tmp/channel-network/linux-electron-installed-validation/`，Linux 原始记录位于 `.tmp/channel-network-linux/electron-installed-validation/`，共享安装包目录的 `validation/` 保留副本。
 - 验收后正常卸载该隔离测试包，安装目录、命令链接、桌面入口及专属 AppArmor profile 文件已移除，隔离数据和证据保留。原有 `aio-hub 0.6.2-alpha.2` 仍为已安装状态，VM 原生盘可用约 3.4 GiB。Linux 双桌面当前共享 Bun 网络的真实窗口复验至此完成；macOS 与获授权的真实外部上游对照继续待办。
+
+## Bun 资源升级与跨平台准备修正（2026-11-07，Windows x64）
+
+- 双桌面资源准备共用版本隔离的 Bun ZIP 缓存，升级缓存布局时沿用通过当前发布摘要校验的旧归档；缓存损坏时在当前调用内重新下载，下载完成并核对发布摘要后原子写入缓存。下载或校验失败时保留已安装的可用运行时。
+- 保留 Windows 运行中同字节可执行文件的复用，准备目录切换目标平台后移除旧平台 Bun 与历史 Node 可执行文件，避免打包混入旧资源。
+- 资源行为测试 10 项与启动器退出状态测试 4 项通过；真实 Bun 私有管道生命周期测试 3 项、脚本类型检查及定向 lint 通过。Windows 正式资源准备成功。
+- 已在 Windows 实际准备 macOS x64 / arm64 的 Bun 1.4.4 与共享 Worker，核对 Mach-O 架构分别为 x86_64 / arm64。该结果覆盖下载、解包、目标选择和 Worker 构建；macOS 的启动、签名、窗口、退出与安装升级仍需实机。产物位于 `.tmp/channel-runtime-followup/{x86_64,aarch64}-apple-darwin/`。
+

@@ -61,6 +61,7 @@ export interface ChatGenerationCheckpoint {
 export interface ChatGenerationSeed {
   session: SessionDocument;
   assistantNodeId: string;
+  userNodeId?: string;
   binding: ChatGenerationBinding;
 }
 export const GENERATION_SCHEMA = `
@@ -228,23 +229,40 @@ export class ChatGenerationJournal {
           fail("SESSION_NODE_NOT_FOUND", "生成目标已删除，请重新选择消息");
         const document = normalizeDocument(frozen.session);
         const assistant = document.nodes[frozen.assistantNodeId];
+        const user = frozen.userNodeId
+          ? document.nodes[frozen.userNodeId]
+          : undefined;
+        if (
+          command.mode === "send" &&
+          (!user ||
+            user.role !== "user" ||
+            user.parentId !== command.targetNodeId ||
+            !!current.document.nodes[user.id] ||
+            assistant?.parentId !== user.id)
+        )
+          fail(
+            "INVALID_CHAT_GENERATION",
+            "发送消息与当前会话不一致，请重新发送"
+          );
         if (
           document.id !== command.sessionId ||
           !assistant ||
           assistant.role !== "assistant" ||
-          (command.mode === "reply"
-            ? assistant.parentId !== command.targetNodeId ||
-              !!current.document.nodes[assistant.id]
-            : command.mode === "continue" &&
-                assistant.id !== command.targetNodeId
-              ? !!current.document.nodes[assistant.id] ||
-                assistant.parentId !==
-                  current.document.nodes[command.targetNodeId].parentId ||
-                current.document.nodes[command.targetNodeId].role !==
-                  "assistant" ||
-                assistant.content !==
-                  current.document.nodes[command.targetNodeId].content
-              : assistant.id !== command.targetNodeId)
+          (command.mode === "send"
+            ? !!current.document.nodes[assistant.id]
+            : command.mode === "reply"
+              ? assistant.parentId !== command.targetNodeId ||
+                !!current.document.nodes[assistant.id]
+              : command.mode === "continue" &&
+                  assistant.id !== command.targetNodeId
+                ? !!current.document.nodes[assistant.id] ||
+                  assistant.parentId !==
+                    current.document.nodes[command.targetNodeId].parentId ||
+                  current.document.nodes[command.targetNodeId].role !==
+                    "assistant" ||
+                  assistant.content !==
+                    current.document.nodes[command.targetNodeId].content
+                : assistant.id !== command.targetNodeId)
         )
           fail(
             "INVALID_CHAT_GENERATION",
@@ -284,6 +302,7 @@ export class ChatGenerationJournal {
           operationId: command.operationId,
           sessionId: command.sessionId,
           assistantNodeId: assistant.id,
+          ...(user ? { userNodeId: user.id } : {}),
           acceptedSessionRevision: receipt.revision,
           acceptedAt: now,
         };

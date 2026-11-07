@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ChatGenerationCommand } from "../../shared/runtime/chat-generation";
+import { normalizeVirtualAttachments } from "../../tools/llm-chat/utils/virtualAttachments";
 import { assertArguments } from "../tools/types";
 import { fail, identity } from "./document";
 export function generationCommand(value: unknown): ChatGenerationCommand {
@@ -15,6 +16,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
           "expectedSessionRevision",
           "targetNodeId",
           "mode",
+          "input",
           "agent",
           "modelOverride",
         ].includes(key)
@@ -22,7 +24,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
     typeof input.operationId !== "string" ||
     !input.operationId ||
     input.operationId.length > 128 ||
-    !["reply", "continue", "reparse"].includes(input.mode) ||
+    !["send", "reply", "continue", "reparse"].includes(input.mode) ||
     !Number.isSafeInteger(input.expectedSessionRevision) ||
     input.expectedSessionRevision < 1
   )
@@ -52,5 +54,47 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
     )
       fail("INVALID_CHAT_GENERATION", "临时模型引用无效，请重新选择");
   }
+  if (input.mode === "send") {
+    assertArguments(input.input);
+    const draft = input.input;
+    if (
+      Object.keys(draft).some(
+        (key) =>
+          ![
+            "text",
+            "attachmentIds",
+            "virtualAttachments",
+            "enableMacroParsing",
+          ].includes(key)
+      ) ||
+      typeof draft.text !== "string" ||
+      draft.text.length > 4 * 1024 * 1024 ||
+      (draft.enableMacroParsing !== undefined &&
+        typeof draft.enableMacroParsing !== "boolean") ||
+      (draft.attachmentIds !== undefined &&
+        (!Array.isArray(draft.attachmentIds) ||
+          draft.attachmentIds.length > 256))
+    )
+      fail("INVALID_CHAT_INPUT", "消息内容无效，请检查后重新发送");
+    for (const id of draft.attachmentIds ?? []) identity(id);
+    if (
+      new Set(draft.attachmentIds).size !== (draft.attachmentIds?.length ?? 0)
+    )
+      fail("INVALID_CHAT_INPUT", "附件重复，请重新选择");
+    const virtual = normalizeVirtualAttachments(draft.virtualAttachments);
+    if (!draft.text.trim() && !draft.attachmentIds?.length && !virtual.length)
+      fail("INVALID_CHAT_INPUT", "请填写消息或添加附件");
+    if (JSON.stringify(draft).length > 32 * 1024 * 1024)
+      fail("INVALID_CHAT_INPUT", "消息内容过大，请拆分后发送");
+    return {
+      ...structuredClone(input),
+      input: {
+        ...structuredClone(draft),
+        ...(draft.virtualAttachments ? { virtualAttachments: virtual } : {}),
+      },
+    };
+  }
+  if (input.input !== undefined)
+    fail("INVALID_CHAT_INPUT", "该操作使用已保存的消息，请重新发起");
   return structuredClone(input);
 }

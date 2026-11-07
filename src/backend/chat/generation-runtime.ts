@@ -16,6 +16,7 @@ import type {
 import { cleanMetadataForClone } from "../../shared/chat/treeMutations";
 import { resolveChannelToolHandling } from "../../tools/llm-chat/core/tool-calling/channel-tool-handling";
 import { executionNodes } from "./execution-nodes";
+import { prepareMessageInput } from "./message-input";
 import { generationCommand } from "./generation-command";
 import { fail, identity } from "./document";
 import { assertArguments } from "../tools/types";
@@ -62,16 +63,18 @@ export class ChatGenerationRuntime {
         if (
           !target ||
           target.isEnabled === false ||
-          (command.mode === "reply"
-            ? target.role !== "user"
-            : target.role !== "assistant")
+          (command.mode === "send"
+            ? false
+            : command.mode === "reply"
+              ? target.role !== "user"
+              : target.role !== "assistant")
         )
           fail(
             "INVALID_CHAT_GENERATION_TARGET",
             "请选择可用的用户消息或助手回复"
           );
         if (
-          command.mode !== "reply" &&
+          ["continue", "reparse"].includes(command.mode) &&
           ["queued", "waiting", "generating"].includes(target.status)
         )
           fail(
@@ -82,7 +85,9 @@ export class ChatGenerationRuntime {
           agent: command.agent,
           profileId:
             command.modelOverride?.profileId ||
-            (command.mode === "reply" ? undefined : target.metadata?.profileId),
+            (["send", "reply"].includes(command.mode)
+              ? undefined
+              : target.metadata?.profileId),
           signal: context.signal,
         });
         context.defer(() => pipeline!.dispose());
@@ -90,7 +95,9 @@ export class ChatGenerationRuntime {
         const profile = pipeline.profile;
         const modelId =
           command.modelOverride?.modelId ||
-          (command.mode === "reply" ? undefined : target.metadata?.modelId) ||
+          (["send", "reply"].includes(command.mode)
+            ? undefined
+            : target.metadata?.modelId) ||
           pipeline.agent.modelId;
         const model = profile.models.find((model) => model.id === modelId);
         if (!model || profile.enabled === false)
@@ -114,13 +121,25 @@ export class ChatGenerationRuntime {
             },
           },
         };
+        const user =
+          command.mode === "send"
+            ? await prepareMessageInput(
+                session,
+                command.targetNodeId,
+                command.input!,
+                pipeline
+              )
+            : undefined;
         let assistant = target;
         const now = new Date().toISOString();
         if (command.mode !== "reparse") {
           assistant = executionNodes.createNode({
             role: "assistant",
             content: command.mode === "continue" ? target.content : "",
-            parentId: command.mode === "continue" ? target.parentId : target.id,
+            parentId:
+              command.mode === "continue"
+                ? target.parentId
+                : (user?.id ?? target.id),
             metadata: {
               ...(command.mode === "continue"
                 ? cleanMetadataForClone(target.metadata)
@@ -140,11 +159,16 @@ export class ChatGenerationRuntime {
           isQueued: true,
           agentId: pipeline.agent.id,
           agentName: pipeline.agent.name,
+          agentDisplayName: pipeline.agent.displayName || pipeline.agent.name,
+          agentIcon: pipeline.agent.icon,
+          virtualTimeConfig: pipeline.agent.virtualTimeConfig,
           profileId: profile.id,
           profileName: profile.name,
+          profileDisplayName: profile.name,
           providerType: profile.type,
           modelId,
           modelName: model.name || modelId,
+          modelDisplayName: model.name || modelId,
           modelIcon: model.icon,
         };
         // Avoid undefined fields crossing the durable JSON boundary.
@@ -152,6 +176,7 @@ export class ChatGenerationRuntime {
         return {
           session,
           assistantNodeId: assistant.id,
+          ...(user ? { userNodeId: user.id } : {}),
           binding: {
             agentId: pipeline.agent.id,
             agentRevision: pipeline.agent.repositoryRevision!,
@@ -242,7 +267,11 @@ export class ChatGenerationRuntime {
       const assistant = owner.session.nodes[owner.receipt.assistantNodeId];
       let path = executionNodes.getNodePath(
         owner.session,
-        command.mode === "reply" ? command.targetNodeId : assistant.id
+        command.mode === "send"
+          ? owner.receipt.userNodeId!
+          : command.mode === "reply"
+            ? command.targetNodeId
+            : assistant.id
       );
       if (command.mode === "reparse") {
         const index = path.map((node) => node.role).lastIndexOf("user");

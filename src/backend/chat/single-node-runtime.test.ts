@@ -1077,3 +1077,256 @@ it("rejects stale or forged public commands before accepting a run or modifying 
     Object.keys((await runtime.backend!.sessions.get("session"))!.detail.nodes)
   ).toEqual(["root", "user"]);
 });
+// Sending contracts: one atomic user/task receipt, saved preparation and ancestor scheduling.
+it("atomically sends prepared input with saved persona and asset snapshots, then replays after restart without re-reading mutable input dependencies", async () => {
+  const relative = "documents/reference.txt";
+  await fs.mkdir(path.join(root, "assets/documents"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "assets", relative),
+    "Saved attachment body"
+  );
+  lookup = async (id) =>
+    id === "document"
+      ? {
+          id,
+          type: "document",
+          name: "Saved reference.txt",
+          mimeType: "text/plain",
+          path: relative,
+          sourceModule: "fixture",
+          createdAt: "2026-11-08",
+          origins: [],
+          size: 21,
+          importStatus: "complete",
+        }
+      : null;
+  const command = await generationCommand({
+    mode: "send",
+    targetNodeId: "user",
+    input: {
+      text: "{{char}} answers {{user}} after {{lastMessage}}",
+      attachmentIds: ["document"],
+      virtualAttachments: [
+        {
+          id: "paste",
+          kind: "text",
+          title: "Pasted reference",
+          text: "Virtual reference body",
+        },
+      ],
+    },
+  });
+  const receipt = await generations.submit(command);
+  expect(receipt.userNodeId).toBeTruthy();
+  await completed(receipt.id);
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  expect(saved.detail.nodes[receipt.userNodeId!]).toMatchObject({
+    role: "user",
+    parentId: "user",
+    content: "Saved Agent answers Saved persona after Saved history",
+    status: "complete",
+    metadata: {
+      userProfileId: "persona",
+      userProfileName: "Saved persona",
+      userProfileDisplayName: "Saved persona",
+    },
+    attachments: [
+      { id: "document", name: "Saved reference.txt", path: relative },
+    ],
+    virtualAttachments: command.input!.virtualAttachments,
+  });
+  expect(saved.detail.nodes[receipt.assistantNodeId]).toMatchObject({
+    parentId: receipt.userNodeId,
+    content: "answer",
+    status: "complete",
+    metadata: {
+      agentDisplayName: "Saved Agent",
+      profileDisplayName: "Saved channel",
+    },
+  });
+  const body = JSON.stringify(requests[0].body);
+  expect(body).toContain(
+    "Saved Agent answers Saved persona after Saved history"
+  );
+  expect(body).toContain("Saved attachment body");
+  expect(body).toContain("Virtual reference body");
+  await runtime.shutdown();
+  runtime = createRuntime();
+  lookup = async () => {
+    throw Error("Replay must use the accepted receipt");
+  };
+  expect(await generations.submit(command)).toEqual(receipt);
+  expect(requests).toHaveLength(1);
+  expect(
+    (await runtime.backend!.sessions.get("session"))!.detail.nodes
+  ).toEqual(saved.detail.nodes);
+  await expect(
+    generations.submit({ ...command, input: { text: "different" } })
+  ).rejects.toMatchObject({ code: "SESSION_OPERATION_CONFLICT" });
+});
+it("keeps disabled macro parsing literal and freezes live greetings with the newly accepted user message", async () => {
+  await editSession((saved) => {
+    saved.nodes.greeting = {
+      id: "greeting",
+      parentId: "root",
+      childrenIds: [],
+      role: "assistant",
+      status: "complete",
+      content: "Hello",
+      metadata: { isGreeting: true, greetingLive: true },
+    };
+    saved.nodes.root.childrenIds.push("greeting");
+  });
+  const receipt = await generations.submit(
+    await generationCommand({
+      mode: "send",
+      targetNodeId: "greeting",
+      input: { text: "Keep {{char}} verbatim", enableMacroParsing: false },
+    })
+  );
+  await completed(receipt.id);
+  const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+  expect(saved.nodes[receipt.userNodeId!].content).toBe(
+    "Keep {{char}} verbatim"
+  );
+  expect(saved.nodes.greeting.metadata!.greetingLive).toBe(false);
+});
+it("persists a newly sent message behind its active ancestor and starts its reply with the completed ancestor context", async () => {
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const child = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: parent.assistantNodeId,
+        input: { text: "Follow-up submitted during streaming" },
+      })
+    );
+    const queued = (await generations.read(child.id)).snapshot;
+    expect(queued).toMatchObject({
+      status: "queued",
+      blockedBy: [parent.id],
+      userNodeId: child.userNodeId,
+    });
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(saved.nodes[child.userNodeId!]).toMatchObject({
+      content: "Follow-up submitted during streaming",
+      parentId: parent.assistantNodeId,
+      status: "complete",
+    });
+    expect(saved.nodes[child.assistantNodeId].status).toBe("queued");
+    expect(requests).toHaveLength(1);
+    held.release.resolve();
+    await completed(child.id);
+    const body = JSON.stringify(requests[1].body);
+    expect(body).toContain("partial parent completed");
+    expect(body).toContain("Follow-up submitted during streaming");
+    expect(requests).toHaveLength(2);
+  } finally {
+    held.release.resolve();
+  }
+});
+it("rejects invalid input and unavailable asset references without publishing user nodes or task receipts, allowing the same draft to retry", async () => {
+  const command = await generationCommand({
+    mode: "send",
+    targetNodeId: "root",
+    input: { text: "attachment draft", attachmentIds: ["file"] },
+  });
+  const before = await runtime.backend!.sessions.get("session");
+  const invalid: unknown[] = [
+    { text: " " },
+    { text: "hello", attachmentIds: ["file", "file"] },
+    { text: "hello", attachments: [{ id: "file", path: "forged" }] },
+    {
+      text: "hello",
+      virtualAttachments: [
+        { id: "a", kind: "text", title: "A", text: "body" },
+        { id: "a", kind: "text", title: "B", text: "body" },
+      ],
+    },
+    { text: "hello", enableMacroParsing: "yes" },
+  ];
+  for (const input of invalid)
+    await expect(
+      generations.submit({ ...command, input } as ChatGenerationCommand)
+    ).rejects.toThrow();
+  await expect(generations.submit(command)).rejects.toMatchObject({
+    code: "CHAT_INPUT_ASSET_UNAVAILABLE",
+  });
+  const asset: Asset = {
+    id: "file",
+    type: "document",
+    name: "File.txt",
+    mimeType: "text/plain",
+    path: "file.txt",
+    sourceModule: "fixture",
+    createdAt: "2026-11-08",
+    origins: [],
+    size: 4,
+    importStatus: "pending",
+  };
+  lookup = async () => asset;
+  await expect(generations.submit(command)).rejects.toMatchObject({
+    code: "CHAT_INPUT_ASSET_UNAVAILABLE",
+  });
+  asset.importStatus = "error";
+  await expect(generations.submit(command)).rejects.toMatchObject({
+    code: "CHAT_INPUT_ASSET_UNAVAILABLE",
+  });
+  expect(await runtime.backend!.sessions.get("session")).toEqual(before);
+  expect(await generations.list("session")).toEqual([]);
+  asset.importStatus = "complete";
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  await fs.writeFile(path.join(root, "assets/file.txt"), "body");
+  const accepted = await generations.submit(command);
+  await completed(accepted.id);
+  expect(
+    Object.values(
+      (await runtime.backend!.sessions.get("session"))!.detail.nodes
+    ).filter((node) => node.content === "attachment draft")
+  ).toHaveLength(1);
+});
+it("retains a concurrent saved edit when input preparation loses its expected session revision", async () => {
+  const entered = deferred<void>(),
+    release = deferred<void>();
+  lookup = async () => {
+    entered.resolve();
+    await release.promise;
+    return {
+      id: "file",
+      type: "document",
+      name: "File.txt",
+      mimeType: "text/plain",
+      path: "file.txt",
+      sourceModule: "fixture",
+      createdAt: "2026-11-08",
+      origins: [],
+      size: 4,
+    };
+  };
+  const command = await generationCommand({
+    mode: "send",
+    targetNodeId: "user",
+    input: { text: "prepared draft", attachmentIds: ["file"] },
+  });
+  const sending = generations.submit(command);
+  const rejected = expect(sending).rejects.toMatchObject({
+    code: "SESSION_REVISION_CONFLICT",
+  });
+  try {
+    await entered.promise;
+    await editSession((saved) => {
+      saved.nodes.user.content = "Concurrent authored edit";
+    });
+    release.resolve();
+    await rejected;
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(saved.nodes.user.content).toBe("Concurrent authored edit");
+    expect(Object.keys(saved.nodes)).toHaveLength(2);
+    expect(await generations.list("session")).toEqual([]);
+    expect(requests).toHaveLength(0);
+  } finally {
+    release.resolve();
+  }
+});

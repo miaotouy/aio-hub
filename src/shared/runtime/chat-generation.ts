@@ -1,13 +1,24 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolAgentReference } from "./tools";
+import type { VirtualTextAttachment } from "../../tools/llm-chat/types/virtual-attachment";
+/** Draft input; asset metadata, identity snapshots and macro expansion come from the backend. */
+export interface ChatMessageInput {
+  text: string;
+  attachmentIds?: string[];
+  virtualAttachments?: VirtualTextAttachment[];
+  enableMacroParsing?: boolean;
+}
 /** Public input identity; the backend resolves execution snapshots before accepting it. */
 export interface ChatGenerationCommand {
   operationId: string;
   sessionId: string;
   expectedSessionRevision: number;
   targetNodeId: string;
-  mode: "reply" | "continue" | "reparse";
+  /** For send, targetNodeId is the explicit parent of the new user message. */
+  mode: "send" | "reply" | "continue" | "reparse";
+  /** Required for send; other modes use the saved target. */
+  input?: ChatMessageInput;
   agent: ToolAgentReference;
   modelOverride?: { profileId: string; modelId: string };
 }
@@ -30,6 +41,8 @@ export interface ChatGenerationReceipt {
   operationId: string;
   sessionId: string;
   assistantNodeId: string;
+  /** The user message created atomically by send. */
+  userNodeId?: string;
   acceptedSessionRevision: number;
   acceptedAt: number;
 }

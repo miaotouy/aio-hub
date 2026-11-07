@@ -358,6 +358,7 @@ export class ChatGenerationSessionRuntime {
         operationId: lane.run.operationId,
         sessionId: lane.run.sessionId,
         assistantNodeId: lane.run.assistantNodeId,
+        ...(lane.run.userNodeId ? { userNodeId: lane.run.userNodeId } : {}),
         acceptedSessionRevision: lane.run.acceptedSessionRevision,
         acceptedAt: lane.run.acceptedAt,
       },

@@ -19,10 +19,13 @@ export interface ContextTokenPorts {
 
 export interface ContextServicePorts {
   logger: ContextLogger;
-  errorHandler: Pick<
-    ReturnType<
-      (typeof import("../../../../utils/errorHandler"))["createModuleErrorHandler"]
-    >,
-    "handle"
-  >;
+  errorHandler: {
+    handle(
+      ...args: Parameters<
+        ReturnType<
+          (typeof import("../../../../utils/errorHandler"))["createModuleErrorHandler"]
+        >["handle"]
+      >
+    ): unknown;
+  };
 }

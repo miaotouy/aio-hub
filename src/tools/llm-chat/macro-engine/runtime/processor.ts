@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { ContextDependencyError } from "../../core/pipeline/errors";
 import type { MacroContext } from "../MacroContext";
 import { MacroPhase, type MacroDefinition } from "./definitions";
 import type { createMacroRegistryRuntime } from "./registry";
@@ -354,6 +355,11 @@ export function createMacroProcessorClass({
             resultLength: result.length,
           });
         } catch (error) {
+          if (
+            error instanceof ContextDependencyError ||
+            (error instanceof Error && error.name === "AbortError")
+          )
+            throw error;
           context.signal?.throwIfAborted();
           errorHandler.handle(error as Error, {
             userMessage: "宏执行失败",
@@ -547,6 +553,11 @@ export function createMacroProcessorClass({
         });
         return result;
       } catch (error) {
+        if (
+          error instanceof ContextDependencyError ||
+          (error instanceof Error && error.name === "AbortError")
+        )
+          throw error;
         errorHandler.handle(error as Error, {
           userMessage: "直接执行宏失败",
           showToUser: false,

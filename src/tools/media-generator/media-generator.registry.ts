@@ -1,6 +1,5 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { watch, type WatchStopHandle } from "vue";
 import type { ServiceMetadata, ToolRegistry } from "@/services/types";
 import type { Asset } from "@/types/asset-management";
 import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
@@ -27,7 +26,6 @@ export default class MediaGeneratorRegistry implements ToolRegistry {
   private _inputManager: ReturnType<typeof useMediaGenInputManager> | null =
     null;
   private dynamicMethodNames = new Set<string>();
-  private discoveryInvalidationStop: WatchStopHandle | null = null;
 
   /**
    * 获取输入管理器实例（惰性初始化）
@@ -39,51 +37,8 @@ export default class MediaGeneratorRegistry implements ToolRegistry {
     return this._inputManager;
   }
 
-  initialize() {
-    this.setupDiscoveryInvalidation();
-  }
-
   dispose() {
-    this.discoveryInvalidationStop?.();
-    this.discoveryInvalidationStop = null;
     this.clearDynamicHandlers();
-  }
-
-  private setupDiscoveryInvalidation() {
-    if (this.discoveryInvalidationStop) return;
-    const store = useMediaGenStore();
-    const { profiles } = useLlmProfiles();
-
-    this.discoveryInvalidationStop = watch(
-      [
-        () => store.settings.agentConfig,
-        () =>
-          profiles.value.map((profile) => ({
-            id: profile.id,
-            enabled: profile.enabled,
-            type: profile.type,
-            models: profile.models.map((model) => ({
-              id: model.id,
-              name: model.name,
-              capabilities: model.capabilities,
-            })),
-          })),
-      ],
-      () => {
-        this.invalidateToolDiscoveryCache();
-      },
-      { deep: true }
-    );
-  }
-
-  private invalidateToolDiscoveryCache() {
-    void import("@/tools/tool-calling/composables/useToolCalling")
-      .then(({ useToolCalling }) => {
-        useToolCalling().invalidateDiscoveryCache();
-      })
-      .catch((error) => {
-        logger.debug("刷新工具发现缓存失败", error);
-      });
   }
 
   private clearDynamicHandlers() {

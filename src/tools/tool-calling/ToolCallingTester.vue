@@ -46,7 +46,6 @@ const refreshDiscovery = async () => {
   } catch {
     return;
   }
-  discoveryService.invalidateCache();
   discoveredGroups.value = discoveryService.getDiscoveredMethods();
   logger.info(
     `工具库已刷新，当前发现 ${discoveredGroups.value.length} 个工具组`,
@@ -73,7 +72,6 @@ onMounted(() => {
   refreshDiscovery();
   // 订阅注册表变更，自动刷新工具列表
   unsubscribe = toolCatalog.subscribe(() => {
-    discoveryService.invalidateCache();
     discoveredGroups.value = discoveryService.getDiscoveredMethods();
   });
 });

@@ -47,10 +47,12 @@ export function validateAgentReference(value: ToolAgentReference) {
       "请选择已保存的智能体版本"
     );
 }
-export async function admitSavedAgent(
+export async function resolveSavedAgent(
   repository: ToolAgentRepository | undefined,
   reference: ToolAgentReference
-): Promise<AgentToolAdmission> {
+): Promise<ChatAgent> {
+  validateAgentReference(reference);
+  reference = structuredClone(reference);
   if (!repository)
     throw new ToolRuntimeError(
       "AGENT_REPOSITORY_UNAVAILABLE",
@@ -80,6 +82,16 @@ export async function admitSavedAgent(
       "AGENT_VERSION_CONFLICT",
       "智能体配置已更新，请刷新后重新发起调用"
     );
+  return structuredClone(agent);
+}
+export async function admitSavedAgent(
+  repository: ToolAgentRepository | undefined,
+  reference: ToolAgentReference
+): Promise<AgentToolAdmission> {
+  return admitAgentSnapshot(await resolveSavedAgent(repository, reference));
+}
+export function admitAgentSnapshot(agent: ChatAgent): AgentToolAdmission {
+  const revision = agent.repositoryRevision!;
   // Missing or malformed persisted configuration fails closed through validation.
   const config = agent.toolCallConfig;
   assertArguments(config);

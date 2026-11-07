@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { BackendToolDiscovery } from "../discovery";
 import { BackendToolRegistry } from "../registry";
 import { BackendToolRuntime } from "../runtime";
 import {
@@ -77,6 +78,15 @@ export function createToolFixture(...tools: ToolService[]) {
       return structuredClone(agents.get(id) ?? null);
     },
   });
+  const discovery = new BackendToolDiscovery(
+    {
+      async get(id) {
+        return structuredClone(agents.get(id) ?? null);
+      },
+    },
+    registry,
+    runtime
+  );
   const ready = (async () => {
     await registry.register(...tools);
     await runtime.initialize();
@@ -90,6 +100,10 @@ export function createToolFixture(...tools: ToolService[]) {
       await ready;
       const call = async () => {
         switch (method) {
+          case "tools.describeAgent":
+            return discovery.describe(
+              payload as ToolRuntimeRpc["tools.describeAgent"]["params"]
+            );
           case "tools.list":
             return registry.list();
           case "tools.submit":

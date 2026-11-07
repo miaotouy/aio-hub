@@ -1,0 +1,252 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+
+import type {
+  ToolAgentReference,
+  ToolDescriptor,
+  ToolRuntimeRpc,
+} from "../../shared/runtime/tools";
+import type { ChatAgent } from "../../shared/agents/types";
+import type { ToolDefinitionInput } from "../../tools/tool-calling/core/protocols/base";
+import {
+  generateVcpToolDefinitions,
+  generateVcpUsageInstructions,
+} from "../../tools/tool-calling/core/protocols/vcp-definitions";
+import {
+  admitAgentSnapshot,
+  resolveSavedAgent,
+  type ToolAgentRepository,
+} from "./agent-policy";
+import { assertArguments, ToolRuntimeError } from "./types";
+import type { BackendToolRegistry } from "./registry";
+import type { BackendToolRuntime } from "./runtime";
+
+type Selection = { includeToolIds?: string[] };
+function validateSelection(input: Selection) {
+  if (
+    input.includeToolIds !== undefined &&
+    (!Array.isArray(input.includeToolIds) ||
+      input.includeToolIds.length > 1000 ||
+      input.includeToolIds.some(
+        (id) =>
+          typeof id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id)
+      ))
+  )
+    throw new ToolRuntimeError("INVALID_ARGUMENTS", "工具列表无效，请重新选择");
+}
+function enabled(
+  flags: Record<string, boolean>,
+  id: string,
+  fallback: boolean
+): boolean {
+  return Object.prototype.hasOwnProperty.call(flags, id) ? flags[id] : fallback;
+}
+function extensionEnabled(agent: ChatAgent, id: string): boolean {
+  const config = agent.extensionConfig;
+  if (!config?.enabled) return false;
+  if (
+    typeof config.defaultExtensionEnabled !== "boolean" ||
+    !config.extensionToggles ||
+    Object.values(config.extensionToggles).some(
+      (value) => typeof value !== "boolean"
+    )
+  )
+    throw new ToolRuntimeError(
+      "INVALID_AGENT_POLICY",
+      "环境扩展配置无效，请重新保存智能体"
+    );
+  return enabled(config.extensionToggles, id, config.defaultExtensionEnabled);
+}
+/** Accepted Agent and registry snapshot, shared by all macros in one assembly. */
+export class BackendToolDiscovery {
+  constructor(
+    private agents: ToolAgentRepository,
+    private registry: BackendToolRegistry,
+    private runtime: BackendToolRuntime
+  ) {}
+  async createScope(reference: ToolAgentReference, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const agent = await resolveSavedAgent(this.agents, reference);
+    signal?.throwIfAborted();
+    const { policy } = admitAgentSnapshot(agent);
+    const catalog = this.registry.list();
+    const protocol = agent.toolCallConfig!.protocol || "vcp";
+    const assertRegisteredBindings = (includeExtensions: boolean) => {
+      const bindings = [
+        ...(policy.enabled ? Object.entries(policy.toolToggles) : []),
+        ...(includeExtensions && agent.extensionConfig?.enabled
+          ? Object.entries(agent.extensionConfig.extensionToggles ?? {})
+          : []),
+      ];
+      for (const [id, selected] of bindings) {
+        if (selected === true && !catalog.some((tool) => tool.id === id))
+          throw new ToolRuntimeError(
+            "TOOL_NOT_FOUND",
+            "已配置的工具或扩展尚未接入后台：" + id
+          );
+      }
+    };
+    const assertProtocol = () => {
+      if (protocol !== "vcp")
+        throw new ToolRuntimeError(
+          "UNSUPPORTED_PROTOCOL",
+          "工具调用协议尚未接入：" + protocol
+        );
+    };
+    const select = (options: Selection): ToolDescriptor[] => {
+      validateSelection(options);
+      signal?.throwIfAborted();
+      for (const id of options.includeToolIds ?? []) {
+        const tool = catalog.find((tool) => tool.id === id);
+        if (!tool)
+          throw new ToolRuntimeError(
+            "TOOL_NOT_FOUND",
+            "工具尚未接入后台：" + id
+          );
+        if (!tool.enabled)
+          throw new ToolRuntimeError(
+            "TOOL_DISABLED",
+            "工具已停用：" + tool.name
+          );
+      }
+      return catalog.filter((tool) => tool.enabled);
+    };
+    return {
+      agent: structuredClone(agent),
+      generatePrompt(options: Selection = {}): string {
+        assertProtocol();
+        const available = select(options);
+        const explicit = options.includeToolIds?.length
+          ? new Set(options.includeToolIds)
+          : undefined;
+        if (!policy.enabled && !explicit) return "";
+        if (!explicit) assertRegisteredBindings(false);
+        const definitions: ToolDefinitionInput[] = available
+          .filter((tool) =>
+            explicit
+              ? explicit.has(tool.id)
+              : enabled(policy.toolToggles, tool.id, policy.defaultToolEnabled)
+          )
+          .map((tool) => {
+            const override = agent.toolCallConfig!.overrides?.[tool.id];
+            return {
+              toolId: tool.id,
+              toolName: override?.enabled
+                ? override.displayName || tool.name
+                : tool.name,
+              toolDescription: override?.enabled
+                ? override.description || tool.description
+                : tool.description,
+              methods: tool.methods
+                .filter(
+                  (method) =>
+                    method.agentCallable === true &&
+                    policy.methodToggles?.[`${tool.id}_${method.name}`] !==
+                      false
+                )
+                .map((method) => {
+                  const override =
+                    agent.toolCallConfig!.overrides?.[
+                      `${tool.id}:${method.name}`
+                    ];
+                  const result = { ...method };
+                  if (override?.enabled) {
+                    result.displayName =
+                      override.displayName || result.displayName;
+                    result.description =
+                      override.description || result.description;
+                    result.example = override.example || result.example;
+                  }
+                  if (result.executionMode === "async") {
+                    const seconds = result.asyncConfig?.estimatedDuration;
+                    result.description =
+                      `[长任务] 后台持有执行与进度，完成后返回结果${seconds ? ` (预计耗时: ${seconds}秒)` : ""}\n${result.description || ""}`.trim();
+                  }
+                  return result;
+                }),
+            };
+          });
+        return generateVcpToolDefinitions(definitions);
+      },
+      getInstructions(): string {
+        signal?.throwIfAborted();
+        assertProtocol();
+        return generateVcpUsageInstructions();
+      },
+      getAgentContexts: async (
+        options: Selection = {},
+        executionSignal?: AbortSignal
+      ): Promise<string> => {
+        const lifetime = new AbortController();
+        const activeSignal = AbortSignal.any([
+          lifetime.signal,
+          ...(signal ? [signal] : []),
+          ...(executionSignal ? [executionSignal] : []),
+        ]);
+        activeSignal?.throwIfAborted();
+        const available = select(options);
+        assertRegisteredBindings(true);
+        const explicit = new Set(options.includeToolIds ?? []);
+        const selected = available.filter(
+          (tool) =>
+            tool.hasContext &&
+            (explicit.has(tool.id) ||
+              (policy.enabled &&
+                enabled(
+                  policy.toolToggles,
+                  tool.id,
+                  policy.defaultToolEnabled
+                )) ||
+              extensionEnabled(agent, tool.id))
+        );
+        // Each provider holds a registry lease. A failure rejects the assembly;
+        // configured context cannot disappear while the model is still sent.
+        try {
+          const contexts = await Promise.all(
+            selected.map(async (tool) => {
+              const value = await this.runtime.getContext(
+                tool.id,
+                policy.toolSettings?.[tool.id] ?? {},
+                activeSignal
+              );
+              return value.trim()
+                ? `<context_provider id="${tool.id}">\n${value.trim()}\n</context_provider>`
+                : "";
+            })
+          );
+          activeSignal?.throwIfAborted();
+          const content = contexts.filter(Boolean);
+          return content.length
+            ? ["## 环境与工具上下文", ...content].join("\n\n")
+            : "";
+        } finally {
+          lifetime.abort();
+        }
+      },
+    };
+  }
+  async describe(input: ToolRuntimeRpc["tools.describeAgent"]["params"]) {
+    assertArguments(input);
+    if (
+      Object.keys(input).some(
+        (key) => !["agent", "kind", "includeToolIds"].includes(key)
+      ) ||
+      !["definitions", "context"].includes(input.kind)
+    )
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        "请选择工具定义或运行上下文"
+      );
+    validateSelection(input);
+    input = structuredClone(input);
+    const scope = await this.createScope(input.agent);
+    const text =
+      input.kind === "definitions"
+        ? scope.generatePrompt(input)
+        : await scope.getAgentContexts(input);
+    return {
+      agent: { id: scope.agent.id, revision: scope.agent.repositoryRevision! },
+      text,
+    };
+  }
+}

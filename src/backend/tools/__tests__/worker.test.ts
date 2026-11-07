@@ -407,6 +407,22 @@ it("persists versioned Agent RPC writes and retries across a packaged Bun restar
         );
       },
     });
+    const description = await toolClient.describeAgent({
+      agent: { id: command.agent.id, expectedRevision: receipt.revision },
+      kind: "definitions",
+      includeToolIds: ["json-formatter"],
+    });
+    expect(description.agent).toEqual({
+      id: command.agent.id,
+      revision: receipt.revision,
+    });
+    expect(description.text).toContain("command:「始」formatJson「末」");
+    await expect(
+      toolClient.describeAgent({
+        agent: { id: command.agent.id, expectedRevision: receipt.revision + 1 },
+        kind: "context",
+      })
+    ).rejects.toMatchObject({ code: "AGENT_VERSION_CONFLICT" });
     const invocation = {
       operationId: "saved-agent-worker-tool",
       toolId: "json-formatter",

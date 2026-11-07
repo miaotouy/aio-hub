@@ -1,6 +1,6 @@
 # Tool Calling: 架构与开发者指南
 
-> 2026-11-07 施工更新：桌面发现读取 Bun 工具目录，执行入口提交后台持久任务；展示通过 `.presentation.ts` 注册。主聊天循环、Agent 仓储、动态插件和完整任务中心继续交接。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+> 2026-11-07 施工更新：桌面目录、Agent 工具定义与运行上下文由 Bun 提供，执行入口提交后台持久任务；Agent 仓储已迁入后台，展示通过 `.presentation.ts` 注册。主聊天循环、动态插件和完整任务中心继续交接。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
 > 最后更新：2026-11-07
 
@@ -225,32 +225,23 @@ VCPToolBox 的 `docs/TOOL_RESULT_BATCH_PROTOCOL.md` 定义整轮工具返回隔�
 
 ### 4.3. 工具发现服务 (`core/discovery.ts`)
 
-[`createToolDiscoveryService()`](core/discovery.ts:64) 创建一个带缓存的发现服务实例，提供三个方法：
+`createToolDiscoveryService()` 提供界面目录投影，以及异步的已保存 Agent 上下文客户端。
 
-#### `getDiscoveredMethods(filter?)`
+#### `getDiscoveredMethods(filter?)` / `getDiscoveredExtensions()`
 
-读取后台目录投影，筛选运行中的 `agentCallable` 方法，并附加本地展示图标与版本、后台工厂来源。注册表修订后清除 Prompt 缓存；连接错误保留既有投影供界面显示重试。
+读取后台目录投影，筛选运行中的可调用方法与上下文提供者，补充本地展示图标、版本和后台工厂来源。连接错误保留既有投影供界面显示重试。
 
-#### `generatePrompt(options)`
+#### `generatePrompt({ agent, includeToolIds? })`
 
-基于发现的方法和配置，生成注入 LLM 的工具定义 Prompt：
+通过 `tools.describeAgent` 取得工具定义。`agent` 携带已保存的 ID 和可选预期版本；Bun 从仓储读取工具开关、方法开关和展示覆盖，结合本次注册表快照生成文本。每次读取使用当前配置；过期版本返回冲突，显式引用的缺失或停用工具返回可行动错误。显式包含列表只影响定义展示，调用任务仍由后台权限检查。
 
-1. 检查 `config.enabled` 总开关
-2. 按 [`resolveToolEnabled()`](core/discovery.ts:37) 过滤工具（`toolToggles` > `defaultToolEnabled`）
-3. 委托协议实现生成定义文本
-4. 结果缓存（key = `protocol|agentId|stableConfigHash`）
+VCP 定义与使用说明的序列化位于无宿主依赖的 `core/protocols/vcp-definitions.ts`，后台发现与现有协议类复用同一实现。
 
-#### `getToolContexts(options)`
+#### `getAgentContexts({ agent, includeToolIds? })`
 
-异步收集所有已启用工具提供的额外上下文：
+通过同一命令收集上下文。Bun 按已保存的工具／环境扩展开关去重选择服务，合并后台设置与 Agent 工具设置，运行带租约的提供者并返回 `<context_provider>` 文本。取消和退出沿后台作用域传播，提供者实际退出后释放资源。读取失败向上返回，宏和管线会终止该次组装。
 
-1. 刷新后台目录并按 Agent 的工具／扩展开关选择服务。
-2. 调用 `tools.getContext`，由后台运行对应的 `getExtraPromptContext()`。
-3. 将结果使用 `<context_provider id="toolId">` 标签包裹并聚合。
-
-#### `invalidateCache()`
-
-清空 Prompt 缓存。当工具注册表变化或配置更新时应调用。
+Bun 内部的 `BackendToolDiscovery.createScope()` 将 Agent 和目录固定为一次组装的快照，可直接供后台宏使用。前端宏只通过客户端访问；图标和列表展示仍使用目录投影。
 
 ### 4.4. 解析器 (`core/parser.ts`)
 
@@ -307,9 +298,8 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 | ---------------------------------------------- | -------------------------- |
 | `processCycle(text, config, onBeforeExecute?)` | 执行完整的工具调用周期     |
 | `formatCycleResults(results, protocolId?)`     | 格式化结果为上下文文本     |
-| `generateToolsPrompt(config, agentId?)`        | 生成工具定义 Prompt        |
+| `generateToolsPrompt({ agent, includeToolIds? })`        | 生成工具定义 Prompt        |
 | `getDiscoveredMethods(filter?)`                | 获取已发现的可调用方法列表 |
-| `invalidateDiscoveryCache()`                   | 清空发现缓存               |
 | `hasToolCallingEnabled(config)`                | 检查工具调用是否启用       |
 
 内部维护了单例的 [`toolDiscovery`](composables/useToolCalling.ts:8) 服务和 [`defaultProtocol`](composables/useToolCalling.ts:9) 实例。
@@ -327,7 +317,7 @@ sequenceDiagram
     participant Tool as 目标工具
 
     Note over Chat: 构建上下文阶段
-    Chat->>TC: generateToolsPrompt(config)
+    Chat->>TC: generateToolsPrompt({ agent })
     TC-->>Chat: 工具定义 Prompt 文本
     Chat->>Chat: 将工具定义注入 System Prompt
 
@@ -353,7 +343,7 @@ sequenceDiagram
 
 **关键集成点**：
 
-1. **Prompt 注入**: `llm-chat` 在构建上下文时调用 `generateToolsPrompt()` 获取工具定义，注入到 System Prompt 中。
+1. **Prompt 注入**: `llm-chat` 的 `tools`／`tool_context` 宏通过后台发现取得已保存 Agent 的工具定义和运行上下文；`generateToolsPrompt()` 同样提供异步客户端入口。
 2. **响应处理**: `llm-chat` 在收到 LLM 完整回复后，调用 `processCycle()` 检测并执行工具调用。
 3. **迭代循环**: 如果存在工具调用，将结果格式化后追加到上下文，再次请求 LLM，直到无工具调用或达到 `maxIterations`。
 4. **元数据记录**: 工具调用的请求和结果会记录在消息节点的 `metadata.toolCallsRequested` 和 `metadata.toolCall` 中；来源、实际策略、降级原因等审计信息写入 `resultMetadata`。

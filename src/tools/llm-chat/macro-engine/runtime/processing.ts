@@ -17,6 +17,7 @@
  * 负责创建宏上下文和处理宏的纯函数
  */
 
+import { ContextDependencyError } from "../../core/pipeline/errors";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
@@ -146,6 +147,11 @@ export function createMacroProcessingFunctions({
 
       return result.output;
     } catch (error) {
+      if (
+        error instanceof ContextDependencyError ||
+        (error instanceof Error && error.name === "AbortError")
+      )
+        throw error;
       context.signal?.throwIfAborted();
       errorHandler.handle(error as Error, {
         userMessage: "宏处理失败",
@@ -204,6 +210,11 @@ export function createMacroProcessingFunctions({
 
       return result.outputs;
     } catch (error) {
+      if (
+        error instanceof ContextDependencyError ||
+        (error instanceof Error && error.name === "AbortError")
+      )
+        throw error;
       context.signal?.throwIfAborted();
       errorHandler.handle(error as Error, {
         userMessage: "批量宏处理失败",

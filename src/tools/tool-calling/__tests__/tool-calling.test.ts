@@ -362,10 +362,9 @@ describe("工具发现", () => {
     expect(longTask!.executionMode).toBe("async");
   });
 
-  it("生成工具定义 Prompt", () => {
-    const prompt = discovery.generatePrompt({
-      protocol: "vcp",
-      config: defaultConfig,
+  it("生成工具定义 Prompt", async () => {
+    const prompt = await discovery.generatePrompt({
+      agent: { id: savedAgent(defaultConfig).id },
       includeToolIds: ["mock-sync"],
     });
     expect(prompt).toContain("mock-sync");
@@ -373,14 +372,13 @@ describe("工具发现", () => {
     expect(prompt).toContain("echo");
   });
 
-  it("工具禁用时不生成 Prompt", () => {
+  it("工具禁用时不生成 Prompt", async () => {
     const disabledConfig: ToolCallConfig = {
       ...defaultConfig,
       enabled: false,
     };
-    const prompt = discovery.generatePrompt({
-      protocol: "vcp",
-      config: disabledConfig,
+    const prompt = await discovery.generatePrompt({
+      agent: { id: savedAgent(disabledConfig).id },
     });
     expect(prompt).toBe("");
   });

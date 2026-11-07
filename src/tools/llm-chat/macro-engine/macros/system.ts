@@ -17,33 +17,48 @@
  * 提供操作系统、环境等相关信息
  */
 
-import {
-  type,
-  version,
-  arch,
-  platform,
-  hostname,
-  locale,
-} from "@/platform/native/os";
-import { getVersion } from "@/platform/native/app";
 import type { MacroRegistry } from "../MacroRegistry";
-import { MacroPhase, MacroType } from "../MacroRegistry";
-import type { MacroDefinition } from "../MacroRegistry";
-import { createModuleLogger } from "@/utils/logger";
-
-const logger = createModuleLogger("llm-chat/macros/system");
+import {
+  MacroPhase,
+  MacroType,
+  type MacroDefinition,
+} from "../runtime/definitions";
+import type { ContextLogger } from "../../core/pipeline/ports";
+export interface SystemMacroPorts {
+  type(): string;
+  version(): string;
+  arch(): string;
+  platform(): string;
+  hostname(): Promise<string | null>;
+  locale(): Promise<string | null>;
+  getVersion(): Promise<string>;
+  logger: ContextLogger;
+}
 
 /**
  * 注册系统信息宏
  */
-export function registerSystemMacros(registry: MacroRegistry): void {
+export function registerSystemMacros(
+  registry: MacroRegistry,
+  ports: SystemMacroPorts
+): void {
+  const {
+    type,
+    version,
+    arch,
+    platform,
+    hostname,
+    locale,
+    getVersion,
+    logger,
+  } = ports;
   const systemMacros: MacroDefinition[] = [
     // 操作系统类型
     {
       name: "os",
       type: MacroType.VALUE,
       phase: MacroPhase.SUBSTITUTE,
-      description: "操作系统名称 (如 Windows_NT, Darwin, Linux)",
+      description: "操作系统名称 (如 windows, macos, linux)",
       example: "{{os}}",
       acceptsArgs: false,
       priority: 100,
@@ -106,7 +121,7 @@ export function registerSystemMacros(registry: MacroRegistry): void {
       name: "platform",
       type: MacroType.VALUE,
       phase: MacroPhase.SUBSTITUTE,
-      description: "平台名称 (如 win32, linux, darwin)",
+      description: "平台名称 (如 windows, linux, macos)",
       example: "{{platform}}",
       acceptsArgs: false,
       priority: 100,

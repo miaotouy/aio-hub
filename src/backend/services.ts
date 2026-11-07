@@ -1,5 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createBackendMacroScope } from "./chat/macros";
+import type { ToolAgentReference } from "../shared/runtime/tools";
+import { BackendToolDiscovery } from "./tools/discovery";
 import { UserProfileRepository } from "./user-profiles/repository";
 import {
   USER_PROFILE_REPOSITORY_METHODS,
@@ -34,7 +37,9 @@ export class BackendServices {
   readonly agents: AgentRepository;
   readonly registry: BackendToolRegistry;
   readonly tools: BackendToolRuntime;
+  readonly discovery: BackendToolDiscovery;
   private ready: Promise<void>;
+  private contextLifetime = new AbortController();
   constructor(
     root: string,
     loadPolicy?: () => Promise<ContextFilePolicy>,
@@ -54,6 +59,7 @@ export class BackendServices {
       new NodeToolRuntimeStorage(root),
       this.agents
     ));
+    this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
@@ -62,6 +68,43 @@ export class BackendServices {
       await tools.initialize();
     })();
     void this.ready.catch(() => {});
+  }
+  async createAgentMacroScope(
+    reference: ToolAgentReference,
+    signal?: AbortSignal
+  ) {
+    const lifetime = new AbortController();
+    const combined = AbortSignal.any([
+      this.contextLifetime.signal,
+      lifetime.signal,
+      ...(signal ? [signal] : []),
+    ]);
+    combined.throwIfAborted();
+    await this.ready;
+    const discovery = await this.discovery.createScope(reference, combined);
+    const userProfile = await this.userProfiles.resolve(
+      discovery.agent.userProfileId
+    );
+    combined.throwIfAborted();
+    const logger = createModuleLogger("backend/chat/macros");
+    const scope = createBackendMacroScope({
+      discovery,
+      userProfile,
+      signal: combined,
+      logger,
+      errorHandler: {
+        handle(error) {
+          logger.error("宏处理失败", error);
+        },
+      },
+    });
+    return {
+      ...scope,
+      dispose() {
+        lifetime.abort();
+        scope.dispose();
+      },
+    };
   }
   async call(method: string, payload: unknown): Promise<unknown> {
     if (
@@ -193,6 +236,10 @@ export class BackendServices {
         assertArguments(payload.args);
         return this.tools.query(payload.toolId, payload.method, payload.args);
       }
+      case "tools.describeAgent":
+        return this.discovery.describe(
+          payload as ToolRuntimeRpc["tools.describeAgent"]["params"]
+        );
       case "tools.list":
         return this.registry.list();
       case "tools.listTasks":
@@ -246,6 +293,7 @@ export class BackendServices {
     }
   }
   async shutdown() {
+    this.contextLifetime.abort();
     try {
       await this.ready;
       await this.tools.shutdown();

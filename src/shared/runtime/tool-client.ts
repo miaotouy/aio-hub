@@ -145,6 +145,8 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
       args: ToolArguments
     ) => transport.call("tools.query", { toolId, method, args }) as Promise<T>,
     list: () => transport.call("tools.list", null),
+    describeAgent: (input: ToolRuntimeRpc["tools.describeAgent"]["params"]) =>
+      transport.call("tools.describeAgent", input),
     getContext: (toolId: string, settings: ToolArguments) =>
       transport.call("tools.getContext", { toolId, settings }),
     listTasks: () => transport.call("tools.listTasks", null),

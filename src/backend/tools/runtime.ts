@@ -215,7 +215,11 @@ export class BackendToolRuntime {
       this.queries.delete(query);
     }
   }
-  async getContext(toolId: string, settings: ToolArguments): Promise<string> {
+  async getContext(
+    toolId: string,
+    settings: ToolArguments,
+    signal?: AbortSignal
+  ): Promise<string> {
     await this.initialize();
     if (this.closing)
       throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
@@ -227,7 +231,7 @@ export class BackendToolRuntime {
         ...this.state.settings.tools[toolId]?.settings,
         ...structuredClone(settings),
       },
-      controller.signal
+      signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
     );
     const query = { controller, done };
     this.queries.add(query);

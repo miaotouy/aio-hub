@@ -73,16 +73,7 @@ export function useToolCalling() {
     return formatResultsForContext(results, resolveProtocol(protocolId));
   };
 
-  const generateToolsPrompt = (
-    config: ToolCallConfig,
-    agentId?: string
-  ): string => {
-    return toolDiscovery.generatePrompt({
-      protocol: config.protocol || "vcp",
-      config,
-      agentId,
-    });
-  };
+  const generateToolsPrompt = toolDiscovery.generatePrompt;
 
   const hasToolCallingEnabled = computed(
     () => (config: ToolCallConfig | undefined) => Boolean(config?.enabled)
@@ -95,7 +86,6 @@ export function useToolCalling() {
     generateToolsPrompt,
     getDiscoveredMethods: toolDiscovery.getDiscoveredMethods,
     getDiscoveredExtensions: toolDiscovery.getDiscoveredExtensions,
-    invalidateDiscoveryCache: toolDiscovery.invalidateCache,
     hasToolCallingEnabled,
   };
 }

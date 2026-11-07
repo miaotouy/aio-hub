@@ -12,14 +12,41 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { createToolDiscoveryService } from "@/tools/tool-calling/core/discovery";
+import { ContextDependencyError } from "../../core/pipeline/errors";
+import type { ToolAgentReference } from "../../../../shared/runtime/tools";
 import type { MacroRegistry } from "../MacroRegistry";
-import { MacroPhase, MacroType } from "../MacroRegistry";
+import { MacroPhase, MacroType } from "../runtime/definitions";
 import type { MacroDefinition } from "../MacroRegistry";
 
-const toolDiscovery = createToolDiscoveryService();
+export interface ToolMacroSelection {
+  agent: ToolAgentReference;
+  includeToolIds?: string[];
+}
+export interface ToolMacroPorts {
+  generatePrompt(options: ToolMacroSelection): string | Promise<string>;
+  getInstructions(protocol?: string): string | Promise<string>;
+  getAgentContexts(options: ToolMacroSelection): Promise<string>;
+}
+async function requiredContext(
+  action: () => string | Promise<string>
+): Promise<string> {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    throw new ContextDependencyError(
+      error instanceof Error
+        ? error.message
+        : "工具上下文读取失败，请刷新智能体后重试",
+      { cause: error }
+    );
+  }
+}
 
-export function registerToolMacros(registry: MacroRegistry): void {
+export function registerToolMacros(
+  registry: MacroRegistry,
+  toolDiscovery: ToolMacroPorts
+): void {
   const toolMacros: MacroDefinition[] = [
     {
       name: "tools",
@@ -33,25 +60,20 @@ export function registerToolMacros(registry: MacroRegistry): void {
       supported: true,
       contextFree: false,
       execute: async (context, args) => {
-        const config = context.agent?.toolCallConfig;
         const includeToolIds =
           args && args.length > 0
             ? args.map((a) => a.trim()).filter(Boolean)
             : undefined;
 
-        if (
-          !config?.enabled &&
-          (!includeToolIds || includeToolIds.length === 0)
-        ) {
-          return "";
-        }
-
-        return toolDiscovery.generatePrompt({
-          protocol: config?.protocol || "vcp",
-          config: config || ({} as any),
-          agentId: context.agent?.id,
-          includeToolIds,
-        });
+        return requiredContext(() =>
+          toolDiscovery.generatePrompt({
+            agent: {
+              id: context.agent?.id ?? "",
+              expectedRevision: context.agent?.repositoryRevision,
+            },
+            includeToolIds,
+          })
+        );
       },
     },
     {
@@ -66,7 +88,9 @@ export function registerToolMacros(registry: MacroRegistry): void {
       contextFree: false,
       execute: async (context) => {
         const config = context.agent?.toolCallConfig;
-        return toolDiscovery.getInstructions(config?.protocol || "vcp");
+        return requiredContext(() =>
+          toolDiscovery.getInstructions(config?.protocol || "vcp")
+        );
       },
     },
     {
@@ -82,27 +106,20 @@ export function registerToolMacros(registry: MacroRegistry): void {
       supported: true,
       contextFree: false,
       execute: async (context, args) => {
-        const toolConfig = context.agent?.toolCallConfig;
-        const extensionConfig = context.agent?.extensionConfig;
         const includeToolIds =
           args && args.length > 0
             ? args.map((a) => a.trim()).filter(Boolean)
             : undefined;
 
-        const toolsEnabled =
-          toolConfig?.enabled || (includeToolIds && includeToolIds.length > 0);
-        const extensionsEnabled = extensionConfig?.enabled;
-
-        if (!toolsEnabled && !extensionsEnabled) {
-          return "";
-        }
-
-        return toolDiscovery.getAgentContexts({
-          toolConfig: toolConfig || ({} as any),
-          extensionConfig,
-          agentId: context.agent?.id,
-          includeToolIds,
-        });
+        return requiredContext(() =>
+          toolDiscovery.getAgentContexts({
+            agent: {
+              id: context.agent?.id ?? "",
+              expectedRevision: context.agent?.repositoryRevision,
+            },
+            includeToolIds,
+          })
+        );
       },
     },
   ];

@@ -32,6 +32,11 @@ export type { MacroContext } from "./MacroContext";
 // 导入宏注册中心
 import { MacroRegistry } from "./MacroRegistry";
 
+import * as system from "@/platform/native/os";
+import { getVersion } from "@/platform/native/app";
+import { createModuleLogger } from "@/utils/logger";
+import { createToolDiscoveryService } from "@/tools/tool-calling/core/discovery";
+
 // 注册所有内置宏
 import { registerCoreMacros } from "./macros/core";
 import { registerDateTimeMacros } from "./macros/datetime";
@@ -58,9 +63,13 @@ export function initializeMacroEngine(): void {
   registerDateTimeMacros(registry);
   registerVariableMacros(registry);
   registerFunctionMacros(registry);
-  registerSystemMacros(registry);
+  registerSystemMacros(registry, {
+    ...system,
+    getVersion,
+    logger: createModuleLogger("llm-chat/macros/system"),
+  });
   registerAssetMacros(registry);
-  registerToolMacros(registry);
+  registerToolMacros(registry, createToolDiscoveryService());
   registerRecallMacros(registry);
   registerKnowledgeMacros(registry);
   registerCssVariableMacros(registry);

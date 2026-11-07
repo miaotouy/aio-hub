@@ -135,6 +135,14 @@ export interface ToolRuntimeRpc {
     params: ToolAgentTaskCommand;
     result: ToolTaskSnapshot;
   };
+  "tools.describeAgent": {
+    params: {
+      agent: ToolAgentReference;
+      kind: "definitions" | "context";
+      includeToolIds?: string[];
+    };
+    result: { agent: { id: string; revision: number }; text: string };
+  };
   "tools.getContext": {
     params: { toolId: string; settings: ToolArguments };
     result: string;
@@ -163,6 +171,7 @@ export const TOOL_RUNTIME_METHODS = [
   "tools.submitAgent",
   "tools.submitUser",
   "tools.getContext",
+  "tools.describeAgent",
   "tools.getTask",
   "tools.listTasks",
   "tools.cancel",

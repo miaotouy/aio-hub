@@ -459,6 +459,7 @@ pub async fn background_runtime_call(
             | "tools.submitAgent"
             | "tools.submitUser"
             | "tools.getContext"
+            | "tools.describeAgent"
             | "tools.getTask"
             | "tools.listTasks"
             | "tools.cancel"

@@ -63,3 +63,7 @@ export type BackgroundKeyStateEvent = {
 
 /** Bounded JSON transport, including full session trees and histories. */
 export const BACKGROUND_RUNTIME_MAX_FRAME_BYTES = 128 * 1024 * 1024;
+
+export type BackgroundUserProfilesChangedEvent = {
+  type: "user-profiles-changed";
+};

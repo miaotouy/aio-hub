@@ -44,7 +44,8 @@ const initialize = (
     root,
     (snapshot) => write({ type: "key-state", snapshot }),
     network,
-    context
+    context,
+    () => write({ type: "user-profiles-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
 };

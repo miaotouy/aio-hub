@@ -79,31 +79,22 @@ const form = ref<FormState>({
   lastUsedAt: "",
 });
 
-// 监听传入的档案数据变化
+// A visible editor keeps its own draft and acceptance version across backend notifications.
+const editingId = ref("");
 watch(
-  () => props.profile,
-  (profile) => {
-    if (profile) {
-      const defaults = createDefaultUserProfileConfig();
-      // 使用解构赋值，自动包含所有字段
-      form.value = {
-        ...defaults, // 先应用默认值
-        ...profile, // 再应用实际值
-        // 确保必填字段不为 undefined
-        content: profile.content ?? "",
-        // 确保可选字段不为 undefined/null
-        displayName: profile.displayName ?? defaults.displayName,
-        icon: profile.icon ?? defaults.icon,
-        richTextStyleOptions:
-          profile.richTextStyleOptions ?? defaults.richTextStyleOptions,
-        richTextStyleBehavior:
-          profile.richTextStyleBehavior ?? defaults.richTextStyleBehavior,
-        regexConfig: profile.regexConfig ?? defaults.regexConfig,
-        worldbookIds: profile.worldbookIds ?? defaults.worldbookIds ?? [],
-      };
+  [() => props.visible, () => props.profile?.id],
+  () => {
+    if (props.visible && props.profile) {
+      editingId.value = props.profile.id;
+      form.value = JSON.parse(
+        JSON.stringify({
+          ...createDefaultUserProfileConfig(),
+          ...props.profile,
+        })
+      );
     }
   },
-  { immediate: true, deep: true }
+  { immediate: true }
 );
 
 // 验证表单是否有效
@@ -136,7 +127,8 @@ const handleSave = () => {
   // 使用展开运算符自动包含所有字段，这样新增字段时不需要修改这里
   const saveData: UserProfileUpdateData = {
     ...rest,
-    id: props.profile.id,
+    id: editingId.value,
+    repositoryRevision: form.value.repositoryRevision,
     // 3. 覆盖需要特殊处理的字段 (trim, empty string to undefined)
     name: form.value.name.trim(),
     displayName: form.value.displayName?.trim() || undefined,
@@ -145,8 +137,5 @@ const handleSave = () => {
   };
 
   emit("save", saveData);
-
-  handleVisibleChange(false);
-  customMessage.success("用户档案已更新");
 };
 </script>

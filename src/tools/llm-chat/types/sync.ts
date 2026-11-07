@@ -30,8 +30,6 @@
  * - SESSIONS: 同步完整的会话列表（包括每个会话的完整消息树），让分离窗口能切换会话
  * - CURRENT_SESSION_ID: 同步当前激活的会话ID
  * - PARAMETERS: 同步运行时参数（如 isSending 状态）
- * - USER_PROFILES: 同步用户档案列表
- * - GLOBAL_PROFILE_ID: 同步全局用户档案ID
  */
 export type LlmChatStateKey =
   | "chat-agents" // 智能体列表（完整）
@@ -42,8 +40,6 @@ export type LlmChatStateKey =
   | "chat-parameters" // 参数配置
   | "chat-is-sending" // 是否正在发送消息
   | "chat-generating-nodes" // 正在生成的节点集合
-  | "chat-user-profiles" // 用户档案列表（完整）
-  | "chat-global-profile-id" // 全局用户档案ID
   | "chat-input-state" // 输入框状态（文本内容）
   | "chat-settings" // 聊天设置（UI偏好、快捷键等）
   | "chat-worldbook-index" // 世界书索引列表
@@ -66,8 +62,6 @@ export const CHAT_STATE_KEYS = {
   PARAMETERS: "chat-parameters" as const,
   IS_SENDING: "chat-is-sending" as const,
   GENERATING_NODES: "chat-generating-nodes" as const,
-  USER_PROFILES: "chat-user-profiles" as const,
-  GLOBAL_PROFILE_ID: "chat-global-profile-id" as const,
   INPUT_STATE: "chat-input-state" as const,
   SETTINGS: "chat-settings" as const,
   WORLDBOOK_INDEX: "chat-worldbook-index" as const,

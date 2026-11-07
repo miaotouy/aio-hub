@@ -290,6 +290,7 @@ const backgroundRuntime = new BackgroundRuntime({
     configuration: llmConfiguration,
     keys: llmKeyState,
   }),
+  onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onKeyState: snapshot => publish(LLM_KEY_STATE_EVENT, snapshot),
   spawnWorker: () => spawnBackgroundBun(path.join(app.isPackaged ? process.resourcesPath : hostRoot, "background-runtime")),
 });

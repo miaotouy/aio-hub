@@ -15,6 +15,7 @@
 import { computed, inject, provide, ref } from "vue";
 import type { ComputedRef, Ref } from "vue";
 import type { ChatAgent, UserProfile, AgentEditData } from "../types";
+import type { UserProfileUpdateData } from "@/shared/user-profiles/types";
 import type { LlmModelInfo } from "@/types/llm-profiles";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "../stores/userProfileStore";
@@ -53,9 +54,7 @@ export interface ChatAreaContext {
     options?: { silent?: boolean; agentId?: string }
   ) => Promise<void>;
   handleQuickSwitchAgent: (agentId: string) => Promise<void>;
-  handleSaveUserProfile: (
-    updates: Partial<Omit<UserProfile, "id" | "createdAt">>
-  ) => Promise<void>;
+  handleSaveUserProfile: (updates: UserProfileUpdateData) => Promise<void>;
   handleEditUserProfile: () => void;
 }
 
@@ -228,26 +227,12 @@ export function provideChatAreaContext(options: {
     }
   };
 
-  const handleSaveUserProfile = async (
-    updates: Partial<Omit<UserProfile, "id" | "createdAt">>
-  ) => {
-    if (effectiveUserProfile.value) {
-      logger.info("保存用户档案", {
-        profileId: effectiveUserProfile.value.id,
-        updates,
-      });
-      if (bus.windowType === "detached-component") {
-        try {
-          await bus.requestAction("llm-chat:update-user-profile", {
-            profileId: effectiveUserProfile.value.id,
-            updates,
-          });
-        } catch (error) {
-          errorHandler.error(error, "请求更新用户档案失败");
-        }
-      } else {
-        userProfileStore.updateProfile(effectiveUserProfile.value.id, updates);
-      }
+  const handleSaveUserProfile = async (updates: UserProfileUpdateData) => {
+    try {
+      await userProfileStore.updateProfile(updates.id, updates);
+    } catch (error) {
+      errorHandler.error(error, "保存用户档案失败，请保留草稿");
+      return;
     }
     showEditProfileDialog.value = false;
   };

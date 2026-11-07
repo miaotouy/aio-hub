@@ -105,6 +105,7 @@ enum WorkerFrame {
     Response {
         response: WorkerResponse,
     },
+    UserProfilesChanged {},
     KeyState {
         snapshot: Value,
     },
@@ -305,6 +306,9 @@ async fn start_locked(
                         .last_heartbeat_at
                         .store(at.unwrap_or_else(now_millis), Ordering::SeqCst);
                 }
+                Ok(WorkerFrame::UserProfilesChanged {}) => {
+                    let _ = reader_app.emit("user-profiles://changed", ());
+                }
                 Ok(WorkerFrame::KeyState { snapshot }) => {
                     let _ = reader_app.emit("llm://key-state", snapshot);
                 }
@@ -353,6 +357,7 @@ async fn start_locked(
                     return Err(format!("{}: {}", error.code, error.message));
                 }
                 WorkerFrame::Response { .. }
+                | WorkerFrame::UserProfilesChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
                     return Err("后台 Worker 在就绪前返回了请求结果".into());
@@ -418,7 +423,15 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "agents.list"
+        "userProfiles.list"
+            | "userProfiles.get"
+            | "userProfiles.resolve"
+            | "userProfiles.markUsed"
+            | "userProfiles.save"
+            | "userProfiles.delete"
+            | "userProfiles.selectGlobal"
+            | "userProfiles.refreshFile"
+            | "agents.list"
             | "agents.get"
             | "agents.save"
             | "agents.delete"
@@ -558,6 +571,9 @@ pub async fn background_runtime_call(
                         });
                         Err(error)
                     };
+                }
+                WorkerFrame::UserProfilesChanged {} => {
+                    let _ = app.emit("user-profiles://changed", ());
                 }
                 WorkerFrame::KeyState { snapshot } => {
                     let _ = app.emit("llm://key-state", snapshot);

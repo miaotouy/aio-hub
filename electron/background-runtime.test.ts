@@ -309,3 +309,27 @@ it("forwards current Worker key projections and ignores an exited owner", async 
   });
   expect(projections).toHaveBeenCalledTimes(1);
 });
+
+it("forwards backend profile invalidation only from the current live worker", async () => {
+  await runtime.shutdown();
+  const changed = vi.fn();
+  runtime = new BackgroundRuntime({
+    spawnWorker: () => {
+      const worker = new Worker();
+      workers.push(worker);
+      return worker;
+    },
+    onUserProfilesChanged: changed,
+    shutdownTimeoutMs: 10,
+  });
+  await start();
+  const first = workers.at(-1)!;
+  first.emit("message", { type: "user-profiles-changed" });
+  expect(changed).toHaveBeenCalledTimes(1);
+  first.emit("exit", 1);
+  await start();
+  first.emit("message", { type: "user-profiles-changed" });
+  expect(changed).toHaveBeenCalledTimes(1);
+  workers.at(-1)!.emit("message", { type: "user-profiles-changed" });
+  expect(changed).toHaveBeenCalledTimes(2);
+});

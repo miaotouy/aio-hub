@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { UserProfileRepository } from "./user-profiles/repository";
+import {
+  USER_PROFILE_REPOSITORY_METHODS,
+  type UserProfileRepositoryRpc,
+} from "../shared/runtime/user-profiles";
 import { SessionRepository } from "./chat/repository";
 import {
   SESSION_REPOSITORY_METHODS,
@@ -25,12 +30,21 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
   readonly sessions: SessionRepository;
+  readonly userProfiles: UserProfileRepository;
   readonly agents: AgentRepository;
   readonly registry: BackendToolRegistry;
   readonly tools: BackendToolRuntime;
   private ready: Promise<void>;
-  constructor(root: string, loadPolicy?: () => Promise<ContextFilePolicy>) {
+  constructor(
+    root: string,
+    loadPolicy?: () => Promise<ContextFilePolicy>,
+    publishUserProfilesChanged?: () => void
+  ) {
     this.sessions = new SessionRepository(root);
+    this.userProfiles = new UserProfileRepository(
+      root,
+      publishUserProfilesChanged
+    );
     this.agents = new AgentRepository(root);
     const registry = (this.registry = new BackendToolRegistry(
       createModuleLogger("backend/tools")
@@ -50,6 +64,40 @@ export class BackendServices {
     void this.ready.catch(() => {});
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if (
+      (USER_PROFILE_REPOSITORY_METHODS as readonly string[]).includes(method)
+    ) {
+      if (method === "userProfiles.list") return this.userProfiles.list();
+      assertArguments(payload);
+      switch (method as keyof UserProfileRepositoryRpc) {
+        case "userProfiles.get":
+          return this.userProfiles.get(payload.id as string);
+        case "userProfiles.resolve":
+          return this.userProfiles.resolve(
+            payload.agentUserProfileId as string | null | undefined
+          );
+        case "userProfiles.markUsed":
+          return this.userProfiles.markUsed(
+            payload as unknown as UserProfileRepositoryRpc["userProfiles.markUsed"]["params"]
+          );
+        case "userProfiles.save":
+          return this.userProfiles.save(
+            payload as unknown as UserProfileRepositoryRpc["userProfiles.save"]["params"]
+          );
+        case "userProfiles.delete":
+          return this.userProfiles.delete(
+            payload as unknown as UserProfileRepositoryRpc["userProfiles.delete"]["params"]
+          );
+        case "userProfiles.selectGlobal":
+          return this.userProfiles.selectGlobal(
+            payload as unknown as UserProfileRepositoryRpc["userProfiles.selectGlobal"]["params"]
+          );
+        case "userProfiles.refreshFile":
+          return this.userProfiles.refreshFile(
+            payload as unknown as UserProfileRepositoryRpc["userProfiles.refreshFile"]["params"]
+          );
+      }
+    }
     if ((SESSION_REPOSITORY_METHODS as readonly string[]).includes(method)) {
       if (method === "sessions.exportRepository")
         return this.sessions.exportRepository();
@@ -206,6 +254,7 @@ export class BackendServices {
         await this.registry.shutdown();
       } finally {
         await this.sessions.close();
+        await this.userProfiles.close();
       }
     }
   }

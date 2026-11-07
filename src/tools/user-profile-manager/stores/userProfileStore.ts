@@ -1,347 +1,198 @@
-// Copyright 2025-2026 miaotouy(Github@miaotouy)
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-/**
- * 用户档案管理 Store
- */
-
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { toRaw } from "vue";
 import { defineStore } from "pinia";
 import { useUserProfileStorage } from "../composables/storage/useUserProfileStorage";
 import {
   type UserProfile,
   createDefaultUserProfileConfig,
 } from "../types/profile";
-import { createModuleLogger } from "@utils/logger";
-import { createModuleErrorHandler } from "@utils/errorHandler";
-
-const logger = createModuleLogger("user-profile-manager/userProfileStore");
-const errorHandler = createModuleErrorHandler(
-  "user-profile-manager/userProfileStore"
-);
-let loadProfilesPromise: Promise<void> | null = null;
-
-interface UserProfileStoreState {
-  /** 所有用户档案列表 */
-  profiles: UserProfile[];
-  /** 当前全局选中的用户档案 ID */
-  globalProfileId: string | null;
+import { USER_PROFILES_CHANGED_EVENT } from "@/shared/runtime/user-profiles";
+import { listen } from "@/platform/native/events";
+import { hasNativeRuntimeMarker } from "@/platform/core/env";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+const errors = createModuleErrorHandler("user-profile-manager/store");
+interface Loading {
+  promise: Promise<void>;
+  again: boolean;
 }
-
+// Pinia devtools wraps action receivers; raw identity owns subscriptions and in-flight reads.
+const loading = new WeakMap<object, Loading>();
+const observing = new WeakSet<object>();
 export const useUserProfileStore = defineStore("llmChatUserProfile", {
-  state: (): UserProfileStoreState => ({
-    profiles: [],
-    globalProfileId: null,
+  state: () => ({
+    profiles: [] as UserProfile[],
+    globalProfileId: null as string | null,
+    settingsRevision: 1,
+    issues: [] as Array<{ id: string; message: string }>,
   }),
-
   getters: {
-    /**
-     * 根据 ID 获取用户档案
-     */
-    getProfileById:
-      (state) =>
-      (id: string): UserProfile | undefined => {
-        return state.profiles.find((profile) => profile.id === id);
-      },
-
-    /**
-     * 按最后使用时间排序的档案列表
-     */
-    sortedProfiles: (state): UserProfile[] => {
-      return [...state.profiles].sort((a, b) => {
-        const aTime = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
-        const bTime = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
-        return bTime - aTime;
-      });
-    },
-
-    /**
-     * 当前全局选中的用户档案
-     */
-    globalProfile: (state): UserProfile | null => {
-      if (!state.globalProfileId) return null;
-      return (
-        state.profiles.find(
-          (profile) => profile.id === state.globalProfileId
-        ) || null
-      );
-    },
-
-    /**
-     * 获取所有已启用的档案（按最后使用时间排序）
-     */
+    getProfileById: (state) => (id: string) =>
+      state.profiles.find((profile) => profile.id === id),
+    sortedProfiles: (state) =>
+      [...state.profiles].sort(
+        (a, b) =>
+          Date.parse(b.lastUsedAt ?? "") - Date.parse(a.lastUsedAt ?? "") ||
+          (b.lastUsedAt ? 1 : 0) - (a.lastUsedAt ? 1 : 0)
+      ),
+    globalProfile: (state) =>
+      state.profiles.find((profile) => profile.id === state.globalProfileId) ??
+      null,
     enabledProfiles(): UserProfile[] {
-      return this.sortedProfiles.filter((p) => p.enabled !== false);
+      return this.sortedProfiles.filter((profile) => profile.enabled !== false);
     },
-
-    /**
-     * 获取生效的用户档案（优先级：指定 ID > 全局默认）
-     * 封装了散落在各处的多级回退逻辑
-     */
-    getEffectiveProfile:
-      (state) =>
-      (agentUserProfileId?: string | null): UserProfile | null => {
-        if (agentUserProfileId) {
-          const profile = state.profiles.find(
-            (p) => p.id === agentUserProfileId
-          );
-          if (profile) return profile;
-        }
-        // 回退到全局档案
-        if (!state.globalProfileId) return null;
-        return (
-          state.profiles.find((p) => p.id === state.globalProfileId) || null
-        );
-      },
+    getEffectiveProfile: (state) => (agentUserProfileId?: string | null) =>
+      state.profiles.find((profile) => profile.id === agentUserProfileId) ??
+      state.profiles.find((profile) => profile.id === state.globalProfileId) ??
+      null,
   },
-
   actions: {
-    /**
-     * 创建新用户档案
-     */
-    createProfile(
+    observeChanges() {
+      const owner = toRaw(this);
+      if (observing.has(owner) || !hasNativeRuntimeMarker()) return;
+      observing.add(owner);
+      const stop = this.$dispose.bind(this);
+      let disposed = false,
+        unlisten: (() => void) | undefined;
+      this.$dispose = () => {
+        disposed = true;
+        unlisten?.();
+        observing.delete(owner);
+        stop();
+      };
+      void listen(USER_PROFILES_CHANGED_EVENT, () => {
+        if (!disposed) void this.loadProfiles(true);
+      })
+        .then((fn) => {
+          if (disposed) fn();
+          else {
+            unlisten = fn;
+            void this.loadProfiles(true);
+          }
+        })
+        .catch((error) => {
+          observing.delete(owner);
+          errors.handle(error, {
+            userMessage: "用户档案同步连接失败，请重新打开窗口",
+            showToUser: true,
+          });
+        });
+    },
+    async createProfile(
       name: string,
       content: string,
-      options?: {
-        displayName?: string;
-        icon?: string;
-        richTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
-        richTextStyleBehavior?: "follow_agent" | "custom";
-        regexConfig?: import("@/tools/llm-chat/types/chatRegex").ChatRegexConfig;
-      }
-    ): string {
-      const profileId = `user-profile-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-      const now = new Date().toISOString();
-      const defaults = createDefaultUserProfileConfig();
-
+      options?: Partial<
+        Omit<UserProfile, "id" | "createdAt" | "repositoryRevision">
+      >
+    ): Promise<string> {
       const profile: UserProfile = {
-        ...defaults,
-        id: profileId,
+        ...createDefaultUserProfileConfig(),
+        ...options,
+        id: `user-profile-${crypto.randomUUID()}`,
         name,
         content,
-        createdAt: now,
-        avatarHistory: [],
-        // 使用传入的 options 覆盖默认值（如果存在）
-        displayName: options?.displayName ?? defaults.displayName,
-        icon: options?.icon ?? defaults.icon,
-        richTextStyleOptions:
-          options?.richTextStyleOptions ?? defaults.richTextStyleOptions,
-        richTextStyleBehavior:
-          options?.richTextStyleBehavior ?? defaults.richTextStyleBehavior,
-        regexConfig: options?.regexConfig ?? defaults.regexConfig,
+        createdAt: new Date().toISOString(),
       };
-
-      this.profiles.push(profile);
-      this.persistProfile(profileId); // 使用单个档案保存
-
-      logger.info("创建新用户档案", {
-        profileId,
-        name,
-      });
-
-      return profileId;
+      await this.saveProfileDraft(profile);
+      return profile.id;
     },
-    /**
-     * 更新用户档案
-     */
-    updateProfile(
+    async saveProfileDraft(profile: UserProfile): Promise<void> {
+      await useUserProfileStorage().persistProfile(profile);
+      await this.loadProfiles(true);
+    },
+    async updateProfile(
       profileId: string,
       updates: Partial<Omit<UserProfile, "id" | "createdAt">>
-    ): void {
-      const profile = this.profiles.find((p) => p.id === profileId);
-      if (!profile) {
-        logger.warn("更新用户档案失败：档案不存在", { profileId });
-        return;
-      }
-
-      Object.assign(profile, updates);
-
-      this.persistProfile(profileId);
-      logger.info("更新用户档案成功", { profileId, updates });
+    ): Promise<void> {
+      const current = this.profiles.find((profile) => profile.id === profileId);
+      if (!current) throw new Error("用户档案已删除，请重新加载");
+      const draft = {
+        ...JSON.parse(JSON.stringify(current)),
+        ...updates,
+        id: current.id,
+        createdAt: current.createdAt,
+      } as UserProfile;
+      await this.saveProfileDraft(draft);
     },
-
-    /**
-     * 删除用户档案
-     */
-    deleteProfile(profileId: string): void {
-      const index = this.profiles.findIndex((p) => p.id === profileId);
-      if (index === -1) {
-        logger.warn("删除用户档案失败：档案不存在", { profileId });
-        return;
-      }
-
-      const profile = this.profiles[index];
-
-      // 使用新的 deleteProfile 方法（会同时删除文件和索引）
-      const { deleteProfile } = useUserProfileStorage();
-      deleteProfile(profileId).catch((error: unknown) =>
-        errorHandler.handle(error as Error, {
-          userMessage: "删除用户档案文件失败",
-          showToUser: false,
-          context: { profileId },
-        })
-      );
-
-      this.profiles.splice(index, 1);
-
-      // 如果删除的是当前全局档案，则清除全局设置
-      if (this.globalProfileId === profileId) {
-        this.globalProfileId = null;
-        this.persistSettings();
-      }
-
-      logger.info("用户档案已删除", { profileId, name: profile.name });
-    },
-
-    /**
-     * 兼容旧调用：用户档案现在启动时全量加载，这里只返回内存中的完整档案。
-     */
-    ensureProfileLoaded(profileId: string): UserProfile | null {
-      return this.profiles.find((p) => p.id === profileId) || null;
-    },
-
-    /**
-     * 设置全局默认档案
-     */
-    selectGlobalProfile(profileId: string | null): void {
-      if (profileId) {
-        const profile = this.ensureProfileLoaded(profileId);
-        if (!profile) {
-          logger.warn("设置全局档案失败：档案不存在", { profileId });
-          return;
-        }
-      }
-
-      this.globalProfileId = profileId;
-      this.persistSettings();
-
-      logger.info("设置全局用户档案", { profileId });
-    },
-
-    /**
-     * 更新档案的最后使用时间
-     */
-    updateLastUsed(profileId: string): void {
-      const profile = this.profiles.find((p) => p.id === profileId);
-      if (profile) {
-        profile.lastUsedAt = new Date().toISOString();
-        this.persistProfile(profileId);
-      }
-    },
-
-    /**
-     * 切换档案启用状态
-     */
-    toggleProfileEnabled(profileId: string): void {
-      const profile = this.profiles.find((p) => p.id === profileId);
-      if (!profile) {
-        logger.warn("切换档案启用状态失败：档案不存在", { profileId });
-        return;
-      }
-
-      profile.enabled = !profile.enabled;
-      this.persistProfile(profileId);
-
-      logger.info("切换用户档案启用状态", {
+    async deleteProfile(profileId: string): Promise<void> {
+      const profile = this.profiles.find((item) => item.id === profileId);
+      if (!profile) throw new Error("用户档案已删除，请重新加载");
+      await useUserProfileStorage().deleteProfile(
         profileId,
-        enabled: profile.enabled,
+        profile.repositoryRevision
+      );
+      await this.loadProfiles(true);
+    },
+    ensureProfileLoaded(profileId: string): UserProfile | null {
+      return this.profiles.find((profile) => profile.id === profileId) ?? null;
+    },
+    async selectGlobalProfile(profileId: string | null): Promise<void> {
+      await useUserProfileStorage().saveSettings({
+        globalProfileId: profileId,
+        settingsRevision: this.settingsRevision,
       });
+      await this.loadProfiles(true);
     },
-
-    /**
-     * 持久化所有用户档案到文件（批量操作）
-     */
-    persistProfiles(): void {
-      const { saveProfiles } = useUserProfileStorage();
-      saveProfiles(this.profiles).catch((error: unknown) =>
-        errorHandler.handle(error as Error, {
-          userMessage: "持久化用户档案失败",
-          showToUser: false,
-          context: { profileCount: this.profiles.length },
-        })
-      );
-    },
-
-    /**
-     * 持久化单个档案到文件（推荐使用）
-     */
-    persistProfile(profileId: string): void {
-      const profile = this.profiles.find((p) => p.id === profileId);
-      if (!profile) {
-        logger.warn("档案不存在，无法持久化", { profileId });
-        return;
-      }
-
-      const { persistProfile } = useUserProfileStorage();
-      persistProfile(profile).catch((error: unknown) =>
-        errorHandler.handle(error as Error, {
-          userMessage: "持久化单个用户档案失败",
-          showToUser: false,
-          context: { profileId },
-        })
-      );
-    },
-
-    /**
-     * 持久化设置（全局档案选择）到文件
-     */
-    persistSettings(): void {
-      const { saveSettings } = useUserProfileStorage();
-      saveSettings({ globalProfileId: this.globalProfileId }).catch(
-        (error: unknown) =>
-          errorHandler.handle(error as Error, {
-            userMessage: "持久化用户档案设置失败",
+    updateLastUsed(profileId: string): void {
+      void useUserProfileStorage()
+        .markUsed(profileId)
+        .then(() => this.loadProfiles(true))
+        .catch((error) =>
+          errors.handle(error, {
+            userMessage: "更新档案使用时间失败",
             showToUser: false,
           })
-      );
+        );
     },
-
-    /**
-     * 从文件全量加载用户档案
-     */
-    async loadProfiles(): Promise<void> {
-      if (loadProfilesPromise) {
-        return loadProfilesPromise;
+    async toggleProfileEnabled(profileId: string): Promise<void> {
+      const profile = this.profiles.find((item) => item.id === profileId);
+      if (!profile) throw new Error("用户档案已删除，请重新加载");
+      await this.updateProfile(profileId, {
+        enabled: profile.enabled === false,
+      });
+    },
+    async refreshProfileFromFile(
+      profile: UserProfile
+    ): Promise<UserProfile | null> {
+      const result =
+        await useUserProfileStorage().refreshProfileFromFile(profile);
+      await this.loadProfiles(true);
+      return result.profile;
+    },
+    async loadProfiles(invalidate = false): Promise<void> {
+      const owner = toRaw(this);
+      this.observeChanges();
+      const existing = loading.get(owner);
+      if (existing) {
+        if (invalidate) existing.again = true;
+        return existing.promise;
       }
-
-      loadProfilesPromise = (async () => {
-        try {
-          const { loadProfilesState } = useUserProfileStorage();
-          const { profiles, globalProfileId } = await loadProfilesState();
-          const profileIds = new Set(profiles.map((profile) => profile.id));
-
-          this.profiles = profiles;
-          this.globalProfileId =
-            globalProfileId && profileIds.has(globalProfileId)
-              ? globalProfileId
+      const operation: Loading = { promise: Promise.resolve(), again: false };
+      operation.promise = (async () => {
+        do {
+          operation.again = false;
+          try {
+            const snapshot = await useUserProfileStorage().loadProfilesState();
+            this.profiles = snapshot.profiles;
+            this.globalProfileId = snapshot.profiles.some(
+              (profile) => profile.id === snapshot.globalProfileId
+            )
+              ? snapshot.globalProfileId
               : null;
-
-          logger.info("用户档案全量加载完成", {
-            profileCount: this.profiles.length,
-            globalProfileId: this.globalProfileId,
-          });
-        } catch (error) {
-          errorHandler.handle(error as Error, {
-            userMessage: "加载用户档案失败",
-            showToUser: false,
-          });
-          // 保留当前内存状态，避免暂时读取失败被固化为空档案。
-        } finally {
-          loadProfilesPromise = null;
-        }
-      })();
-
-      return loadProfilesPromise;
+            this.settingsRevision = snapshot.settingsRevision;
+            this.issues = snapshot.issues;
+          } catch (error) {
+            errors.handle(error, {
+              userMessage: "加载用户档案失败，请重试",
+              showToUser: true,
+            });
+          }
+        } while (operation.again);
+      })().finally(() => {
+        if (loading.get(owner) === operation) loading.delete(owner);
+      });
+      loading.set(owner, operation);
+      return operation.promise;
     },
   },
 });

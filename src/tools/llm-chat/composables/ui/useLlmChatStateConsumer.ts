@@ -39,7 +39,6 @@ import type {
   ChatAgent,
   ChatSessionIndex,
   ChatSessionDetail,
-  UserProfile,
 } from "../../types";
 import { CHAT_STATE_KEYS, createChatSyncConfig } from "../../types/sync";
 import {
@@ -85,8 +84,6 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
   const syncedFavoriteFolders = ref<any[]>([]);
   const syncedCurrentSessionData = ref<ChatSessionDetail | null>(null);
   const syncedCurrentSessionId = ref<string | null>(null);
-  const syncedUserProfiles = ref<UserProfile[]>([]);
-  const syncedGlobalProfileId = ref<string | null>(null);
   const syncedWorldbooks = ref<any[]>([]);
   const syncedIsSending = ref(false);
   const syncedGeneratingNodes = ref<string[]>([]);
@@ -104,8 +101,6 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
       key: CHAT_STATE_KEYS.CURRENT_SESSION_DATA,
     },
     { state: syncedCurrentSessionId, key: CHAT_STATE_KEYS.CURRENT_SESSION_ID },
-    { state: syncedUserProfiles, key: CHAT_STATE_KEYS.USER_PROFILES },
-    { state: syncedGlobalProfileId, key: CHAT_STATE_KEYS.GLOBAL_PROFILE_ID },
     { state: syncedWorldbooks, key: CHAT_STATE_KEYS.WORLDBOOK_INDEX },
     { state: syncedIsSending, key: CHAT_STATE_KEYS.IS_SENDING }, // 关键修复：同步 isSending 状态
     { state: syncedGeneratingNodes, key: CHAT_STATE_KEYS.GENERATING_NODES }, // 关键修复：同步 generatingNodes 状态
@@ -234,23 +229,7 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
     }
   });
 
-  watch(
-    syncedUserProfiles,
-    (newProfiles) => {
-      if (newProfiles && newProfiles.length > 0) {
-        logger.info("接收到 userProfiles 同步数据", {
-          count: newProfiles.length,
-        });
-        userProfileStore.profiles = newProfiles;
-      }
-    },
-    { deep: true }
-  );
-
-  watch(syncedGlobalProfileId, (newId) => {
-    logger.info("接收到 globalProfileId 同步数据", { profileId: newId });
-    userProfileStore.globalProfileId = newId;
-  });
+  void userProfileStore.loadProfiles();
 
   watch(
     syncedWorldbooks,

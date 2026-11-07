@@ -33,11 +33,12 @@
 
 新服务在后台定义和装配，界面贡献位于 `src/tools/{toolId}/{toolId}.presentation.ts`，展示注册表位于 `src/presentation/tools.ts`。已有原生能力经宿主端口接入，业务数据和任务终态由后台提交。
 
-## 会话与 Agent 仓储
+## 会话、Agent 与用户档案仓储
 
 - `chat/repository.ts`：`sessions.mutateTree` 按预期版本执行用户树编辑、Undo/Redo 和历史重置，内容、索引与小型回执在同一事务接受；新节点身份随回执持久保存。纯树操作和历史回放位于 `shared/chat/`，前端只在未保存新会话草稿中复用。
 - `chat/repository.ts`：Bun 内置 SQLite 持有会话内容、索引、收藏夹、诊断快照、删除标记和操作回执。内容、索引和回执同事务接受，删除同时清除可读的请求诊断；迟到写入按删除状态拒绝。
 - `chat/document.ts` / `shared/chat/content.ts`：完整消息树校验、历史数据修复、阅读状态分离和稳定命令指纹。
+- `user-profiles/repository.ts`：档案配置、全局身份选择、使用时间与回执；按原子文件接受并保留旧详情投影，后台可直接解析生效身份。接受后通过两种宿主广播失效通知，各窗口重载已保存状态。
 - `agents/repository.ts`：Agent 配置、版本化命令、迁移及持久回执；工具准入直接读取权威 Agent。
 - `shared/runtime/sessions.ts` / `shared/runtime/agents.ts`：两种桌面宿主共用的命令及投影契约。完整会话 RPC 单帧限额为 128 MiB，宿主提前校验。
 

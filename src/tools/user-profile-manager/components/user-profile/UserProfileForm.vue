@@ -61,7 +61,7 @@
         @update:avatar-history="handleHistoryUpdate"
       />
       <div class="form-hint">
-        上传的头像将与该档案绑定存储，删除档案时会一并清除。
+        上传的头像保存在档案目录，可通过「打开目录」查看。
       </div>
     </el-form-item>
 

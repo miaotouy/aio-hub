@@ -14,6 +14,7 @@
 
 import type {
   BackgroundKeyStateEvent,
+  BackgroundUserProfilesChangedEvent,
   BackgroundJsRuntimeRequest,
   BackgroundJsRuntimeResponse,
 } from "../src/background-runtime/protocol";
@@ -31,6 +32,7 @@ export type BackgroundWorkerMessage =
   | { type: "ready"; runtimeVersion: string }
   | { type: "heartbeat" }
   | { type: "response"; response: BackgroundJsRuntimeResponse }
+  | BackgroundUserProfilesChangedEvent
   | BackgroundKeyStateEvent
   | HostServiceRequest;
 export type BackgroundHostMessage =

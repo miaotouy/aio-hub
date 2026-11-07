@@ -498,7 +498,7 @@ const handleThemeChange = (theme: "auto" | "light" | "dark") => {
 };
 
 // 用户档案选择处理
-const handleProfileSelect = (command: string | null | object) => {
+const handleProfileSelect = async (command: string | null | object) => {
   // 如果是对象（可能是事件对象或其他非预期值），直接忽略
   if (typeof command === "object" && command !== null) {
     return;
@@ -511,9 +511,11 @@ const handleProfileSelect = (command: string | null | object) => {
   }
 
   const profileId = command as string | null;
-  userProfileStore.selectGlobalProfile(profileId);
-  if (profileId) {
-    userProfileStore.updateLastUsed(profileId);
+  try {
+    await userProfileStore.selectGlobalProfile(profileId);
+    if (profileId) userProfileStore.updateLastUsed(profileId);
+  } catch (error) {
+    errorHandler.error(error, "切换用户档案失败");
   }
 };
 

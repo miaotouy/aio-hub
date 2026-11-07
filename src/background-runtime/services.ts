@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { UserProfileRepositoryError } from "../backend/user-profiles/repository";
 import { SessionRepositoryError } from "../backend/chat/document";
 import { AgentRepositoryError } from "../backend/agents/repository";
 import { BackendServices } from "../backend/services";
@@ -47,12 +48,14 @@ export class BackgroundRuntimeServices {
     root?: string,
     publishKeyState?: (snapshot: KeyStateSnapshot) => void,
     network?: BackgroundModelHostCapabilities,
-    context?: BackgroundContextHostCapabilities
+    context?: BackgroundContextHostCapabilities,
+    publishUserProfilesChanged?: () => void
   ) {
     if (root) {
       this.backend = new BackendServices(
         root,
-        context ? () => context.getLocalSecurity() : undefined
+        context ? () => context.getLocalSecurity() : undefined,
+        publishUserProfilesChanged
       );
       if (context) this.contexts = new BackgroundContextServices(root, context);
       this.keys = new LlmKeyState(
@@ -121,6 +124,7 @@ export class BackgroundRuntimeServices {
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (request.method.startsWith("tools.") ||
         request.method.startsWith("agents.") ||
+        request.method.startsWith("userProfiles.") ||
         request.method.startsWith("sessions."))
     ) {
       if (!this.backend)
@@ -141,6 +145,7 @@ export class BackgroundRuntimeServices {
           request,
           error instanceof ToolRuntimeError ||
             error instanceof AgentRepositoryError ||
+            error instanceof UserProfileRepositoryError ||
             error instanceof SessionRepositoryError
             ? error.code
             : "TOOL_SERVICE_FAILED",

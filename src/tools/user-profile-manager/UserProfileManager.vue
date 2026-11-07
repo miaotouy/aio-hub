@@ -24,7 +24,13 @@
       <p>加载用户档案中...</p>
     </div>
 
-    <div v-else class="settings-layout">
+    <el-alert
+      v-if="userProfileStore.issues.length"
+      type="warning"
+      :closable="false"
+      :title="userProfileStore.issues.map((issue) => issue.message).join('；')"
+    />
+    <div v-if="!isLoading" class="settings-layout">
       <!-- 左侧：档案列表 -->
       <ProfileSidebar
         title="用户档案"
@@ -68,6 +74,10 @@
         @delete="handleDelete"
       >
         <template #extra-actions>
+          <el-button size="small" @click="handleSaveDraft">保存</el-button>
+          <el-button size="small" :icon="RefreshLeft" @click="handleRefreshFile"
+            >刷新配置</el-button
+          >
           <el-button
             size="small"
             :icon="FolderOpened"
@@ -111,7 +121,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { ElMessageBox } from "element-plus";
 import { RefreshLeft, FolderOpened } from "@element-plus/icons-vue";
 import { invoke } from "@/platform/native/core";
@@ -176,16 +186,23 @@ const selectedProfile = computed(() => {
 });
 
 // 选择档案
+const editorDrafts = new Map<string, UserProfile>();
+let selecting = false;
 const selectProfile = (profileId: string) => {
+  void flushAutosave();
+  selecting = true;
   selectedProfileId.value = profileId;
 
   const profile = userProfileStore.profiles.find((p) => p.id === profileId);
   if (profile) {
-    editForm.value = JSON.parse(JSON.stringify(profile));
+    editForm.value =
+      editorDrafts.get(profileId) ?? JSON.parse(JSON.stringify(profile));
+    editorDrafts.set(profileId, editForm.value);
     if (!editForm.value.icon) {
       editForm.value.icon = "";
     }
   }
+  selecting = false;
 };
 
 // 新建档案 - 显示创建对话框
@@ -193,94 +210,100 @@ const handleAddClick = () => {
   showCreateDialog.value = true;
 };
 
-// 处理创建档案
-const handleCreateProfile = (data: {
+// 保存完成后更新投影；编辑中的对象继续携带自己的版本。
+const handleCreateProfile = async (data: {
   name: string;
   displayName?: string;
   content: string;
   icon?: string;
 }) => {
-  const profileId = userProfileStore.createProfile(data.name, data.content, {
-    displayName: data.displayName,
-    icon: data.icon,
-    // 确保新创建的档案包含空的 regexConfig
-    regexConfig: { presets: [] },
-  });
-
-  // 选中新创建的档案
-  selectedProfileId.value = profileId;
-  selectProfile(profileId);
-
-  customMessage.success("档案创建成功");
+  try {
+    const id = await userProfileStore.createProfile(
+      data.name,
+      data.content,
+      data
+    );
+    selectProfile(id);
+    customMessage.success("档案创建成功");
+  } catch (error) {
+    errorHandler.error(error, "创建用户档案失败");
+  }
 };
-
-// 保存档案（验证并保存）
-const saveCurrentProfile = () => {
-  if (!editForm.value.name.trim()) {
-    customMessage.error("请输入档案名称");
+let pendingDraft: UserProfile | null = null;
+async function saveCurrentProfile(draft: UserProfile) {
+  if (!draft.name.trim() || !draft.content?.trim()) return false;
+  try {
+    await userProfileStore.saveProfileDraft(draft);
+    return true;
+  } catch (error) {
+    errorHandler.error(error, "保存档案失败，请保留草稿并重试");
     return false;
   }
-  const content = editForm.value.content || "";
-  if (!content.trim()) {
-    customMessage.error("请输入档案描述");
-    return false;
-  }
-
-  // 检查是否是新档案
-  const existingProfile = userProfileStore.profiles.find(
-    (p) => p.id === editForm.value.id
-  );
-
-  if (!existingProfile) {
-    // 新档案：创建
-    userProfileStore.createProfile(editForm.value.name.trim(), content.trim(), {
-      displayName: editForm.value.displayName?.trim() || undefined,
-      icon: editForm.value.icon,
-      // 保存富文本样式和正则配置
-      richTextStyleBehavior: editForm.value.richTextStyleBehavior,
-      richTextStyleOptions: editForm.value.richTextStyleOptions,
-      regexConfig: editForm.value.regexConfig,
-    });
-  } else {
-    // 现有档案：更新
-    userProfileStore.updateProfile(editForm.value.id, {
-      name: editForm.value.name.trim(),
-      displayName: editForm.value.displayName?.trim() || undefined,
-      icon: editForm.value.icon?.trim() || undefined,
-      content: content.trim(),
-      // 保存富文本样式和正则配置
-      richTextStyleBehavior: editForm.value.richTextStyleBehavior,
-      richTextStyleOptions: editForm.value.richTextStyleOptions,
-      regexConfig: editForm.value.regexConfig,
-    });
-  }
-
-  return true;
-};
-
-// 防抖自动保存
-const autoSave = () => {
+}
+async function flushAutosave() {
   if (saveTimer) {
     clearTimeout(saveTimer);
+    saveTimer = null;
   }
-  saveTimer = setTimeout(() => {
-    if (saveCurrentProfile()) {
-      // 静默保存，不显示成功提示
-    }
-  }, 1000); // 1秒防抖
-};
-
-// 监听表单变化，自动保存
+  const draft = pendingDraft;
+  pendingDraft = null;
+  return draft ? await saveCurrentProfile(draft) : true;
+}
 watch(
-  () => editForm.value,
   () => {
-    // 只有在选中了档案时才自动保存
-    if (selectedProfileId.value) {
-      autoSave();
-    }
+    const { repositoryRevision: _revision, ...fields } = editForm.value;
+    return JSON.stringify(fields);
   },
-  { deep: true }
+  () => {
+    if (selecting || !selectedProfileId.value) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    pendingDraft = editForm.value;
+    saveTimer = setTimeout(() => {
+      void flushAutosave();
+    }, 1000);
+  },
+  { flush: "sync" }
 );
+onBeforeUnmount(() => {
+  void flushAutosave();
+});
+const handleSaveDraft = () => {
+  if (pendingDraft === editForm.value) {
+    pendingDraft = null;
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+  }
+  return saveCurrentProfile(editForm.value);
+};
+const handleRefreshFile = async () => {
+  try {
+    await ElMessageBox.confirm(
+      "将从配置文件重新读取档案，当前编辑内容会被替换。请先复制需要保留的草稿。",
+      "刷新档案配置",
+      { lockScroll: false, type: "warning" }
+    );
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    pendingDraft = null;
+    await userProfileStore.loadProfiles(true);
+    const accepted = userProfileStore.getProfileById(editForm.value.id);
+    if (!accepted) throw new Error("用户档案已删除，请重新选择");
+    const profile = await userProfileStore.refreshProfileFromFile(accepted);
+    if (profile) {
+      selecting = true;
+      editForm.value = profile;
+      editorDrafts.set(profile.id, profile);
+      selecting = false;
+    }
+  } catch (error) {
+    if (error !== "cancel" && error !== "close")
+      errorHandler.error(error, "刷新配置失败，请保留当前草稿");
+  }
+};
 
 // 删除档案
 const handleDelete = async () => {
@@ -288,7 +311,7 @@ const handleDelete = async () => {
 
   try {
     await ElMessageBox.confirm(
-      `确定要删除用户档案 "${selectedProfile.value.name}" 吗？文件将移至系统回收站（除非回收站无法容纳）。`,
+      `确定要删除用户档案 "${selectedProfile.value.name}" 吗？配置与头像保留在应用数据目录，可从备份恢复。`,
       "删除确认",
       {
         confirmButtonText: "确定",
@@ -298,20 +321,42 @@ const handleDelete = async () => {
       }
     );
 
-    userProfileStore.deleteProfile(selectedProfile.value.id);
+    if (!(await flushAutosave())) return;
+    const deletingId = selectedProfile.value.id;
+    await userProfileStore.deleteProfile(deletingId);
+    editorDrafts.delete(deletingId);
     selectedProfileId.value = userProfileStore.profiles[0]?.id || null;
     if (selectedProfileId.value) {
       selectProfile(selectedProfileId.value);
     }
     customMessage.success("删除成功");
-  } catch {
-    // 用户取消
+  } catch (error) {
+    if (error !== "cancel" && error !== "close")
+      errorHandler.error(error, "删除用户档案失败");
   }
 };
 
 // 切换启用状态
-const handleToggle = (profile: { id: string }) => {
-  userProfileStore.toggleProfileEnabled(profile.id);
+const handleToggle = async (profile: { id: string }) => {
+  try {
+    const draft =
+      editorDrafts.get(profile.id) ??
+      JSON.parse(JSON.stringify(userProfileStore.getProfileById(profile.id)));
+    if (!draft) return;
+    selecting = true;
+    draft.enabled = draft.enabled === false;
+    selecting = false;
+    if (pendingDraft === draft) {
+      pendingDraft = null;
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+    }
+    await saveCurrentProfile(draft);
+  } catch (error) {
+    errorHandler.error(error, "切换档案状态失败");
+  }
 };
 
 // 打开档案目录并选中配置文件

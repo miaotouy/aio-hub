@@ -29,7 +29,6 @@ import {
 } from "vue";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useWorldbookStore } from "@/tools/st-worldbook-manager/stores/worldbookStore";
 import { useDetachedManager } from "@/composables/useDetachedManager";
 import { useLlmChatUiState } from "../ui/useLlmChatUiState";
@@ -47,7 +46,6 @@ const logger = createModuleLogger("LlmChatSync");
 export function useLlmChatSync() {
   const store = useLlmChatStore();
   const agentStore = useAgentStore();
-  const userProfileStore = useUserProfileStore();
   const worldbookStore = useWorldbookStore();
   const { currentAgentId } = useLlmChatUiState();
   const { settings } = useChatSettings();
@@ -152,8 +150,6 @@ export function useLlmChatSync() {
     const generatingNodesArray = computed(() =>
       Array.from(store.generatingNodes)
     );
-    const userProfiles = toRef(userProfileStore, "profiles");
-    const globalProfileId = toRef(userProfileStore, "globalProfileId");
     // 同步工具调用请求（排除不可序列化的 resolve 函数）
     const toolPendingRequests = computed(() =>
       toolCallingStore.pendingRequests.map((r) => {
@@ -242,10 +238,6 @@ export function useLlmChatSync() {
       generatingNodesArray as Ref<string[]>,
       CHAT_STATE_KEYS.GENERATING_NODES
     );
-    // 同步用户档案列表
-    createStateEngine(userProfiles, CHAT_STATE_KEYS.USER_PROFILES);
-    // 同步全局用户档案ID
-    createStateEngine(globalProfileId, CHAT_STATE_KEYS.GLOBAL_PROFILE_ID);
     // 同步聊天设置（UI偏好、快捷键等）
     createStateEngine(settings, CHAT_STATE_KEYS.SETTINGS);
     // 同步工具调用请求
@@ -352,9 +344,6 @@ export function useLlmChatSync() {
         return Promise.resolve();
       case "update-agent":
         agentStore.updateAgent(params.agentId, params.updates);
-        return Promise.resolve();
-      case "update-user-profile":
-        userProfileStore.updateProfile(params.profileId, params.updates);
         return Promise.resolve();
       case "open-toolbar-customizer":
         return import("../../stores/messageInputStore").then(

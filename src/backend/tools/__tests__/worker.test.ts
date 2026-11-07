@@ -136,6 +136,28 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       { cwd: root, windowsHide: true }
     );
     running = await worker(bundle, data);
+    const profileCommand = {
+      operationId: "save-persona",
+      expectedRevision: null,
+      profile: {
+        id: "persona",
+        name: "Persona",
+        content: "Backend persona",
+        createdAt: "2026-11-07",
+        regexConfig: { presets: [] },
+      },
+    };
+    await running.call("userProfiles.save", profileCommand);
+    await expect(
+      running.call("userProfiles.save", {
+        ...profileCommand,
+        operationId: "stale-persona",
+      })
+    ).rejects.toMatchObject({ code: "USER_PROFILE_REVISION_CONFLICT" });
+    await running.call("userProfiles.markUsed", {
+      id: "persona",
+      operationId: "used-persona",
+    });
     // Strict host IPC requires a JSON payload field, including parameterless queries.
     const client = createBackendToolsClient({
       call<M extends keyof ToolRuntimeRpc>(
@@ -184,6 +206,16 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     });
     await running.stop();
     running = await worker(bundle, data);
+    expect(
+      await running.call("userProfiles.save", profileCommand)
+    ).toMatchObject({ revision: 1 });
+    expect(
+      await running.call("userProfiles.get", { id: "persona" })
+    ).toMatchObject({
+      content: "Backend persona",
+      repositoryRevision: 1,
+      lastUsedAt: expect.any(String),
+    });
     const replay = await running.call<ToolTaskSnapshot>(
       "tools.submit",
       command

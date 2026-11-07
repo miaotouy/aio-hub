@@ -71,17 +71,25 @@ const createProfile = (overrides: Partial<UserProfile> = {}): UserProfile => ({
 describe("userProfileStore", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     storageMocks.loadProfilesState.mockResolvedValue({
       profiles: [createProfile()],
       globalProfileId: "profile-1",
+      settingsRevision: 1,
+      issues: [],
     });
   });
 
   it("loads complete profiles with a single in-flight storage read", async () => {
     const store = useUserProfileStore();
 
-    await Promise.all([store.loadProfiles(), store.loadProfiles()]);
+    // Pinia devtools may provide a fresh action proxy for each invocation.
+    const first = new Proxy(store, {}),
+      second = new Proxy(store, {});
+    await Promise.all([
+      store.loadProfiles.call(first),
+      store.loadProfiles.call(second),
+    ]);
 
     expect(storageMocks.loadProfilesState).toHaveBeenCalledTimes(1);
     expect(store.profiles).toHaveLength(1);
@@ -89,6 +97,15 @@ describe("userProfileStore", () => {
     expect(store.profiles[0].regexConfig).toEqual({ presets: [] });
     expect(store.profiles[0].worldbookIds).toEqual([]);
     expect(store.globalProfileId).toBe("profile-1");
+    storageMocks.loadProfilesState.mockResolvedValueOnce({
+      profiles: [createProfile({ content: "newer" })],
+      globalProfileId: null,
+      settingsRevision: 2,
+      issues: [],
+    });
+    await store.loadProfiles();
+    expect(storageMocks.loadProfilesState).toHaveBeenCalledTimes(2);
+    expect(store.profiles[0].content).toBe("newer");
   });
 
   it("drops a saved global profile id that is not present after full load", async () => {
@@ -127,5 +144,65 @@ describe("userProfileStore", () => {
     expect(store.ensureProfileLoaded("profile-1")).toEqual(profile);
     expect(store.ensureProfileLoaded("missing-profile")).toBeNull();
     expect(storageMocks.loadProfile).not.toHaveBeenCalled();
+  });
+  it("keeps accepted projections intact when edits, deletion or selection are rejected", async () => {
+    const store = useUserProfileStore();
+    await store.loadProfiles();
+    const before = JSON.parse(JSON.stringify(store.profiles));
+    storageMocks.persistProfile.mockRejectedValue(Error("conflict"));
+    storageMocks.deleteProfile.mockRejectedValue(Error("conflict"));
+    storageMocks.saveSettings.mockRejectedValue(Error("conflict"));
+    await expect(
+      store.updateProfile("profile-1", { content: "draft" })
+    ).rejects.toThrow("conflict");
+    await expect(store.deleteProfile("profile-1")).rejects.toThrow("conflict");
+    await expect(store.selectGlobalProfile(null)).rejects.toThrow("conflict");
+    expect(store.profiles).toEqual(before);
+    expect(store.globalProfileId).toBe("profile-1");
+  });
+  it("keeps an editor's supplied revision instead of silently rebasing it onto a newer projection", async () => {
+    const store = useUserProfileStore();
+    store.profiles = [createProfile({ repositoryRevision: 8 })];
+    storageMocks.persistProfile.mockRejectedValue(Error("stale"));
+    await expect(
+      store.updateProfile("profile-1", {
+        content: "old draft",
+        repositoryRevision: 2,
+      })
+    ).rejects.toThrow("stale");
+    expect(storageMocks.persistProfile.mock.calls[0][0]).toMatchObject({
+      content: "old draft",
+      repositoryRevision: 2,
+    });
+    expect(store.profiles[0].repositoryRevision).toBe(8);
+  });
+  it("reloads again when invalidation arrives during an older in-flight snapshot", async () => {
+    let resolve!: (value: unknown) => void;
+    storageMocks.loadProfilesState
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          })
+      )
+      .mockResolvedValueOnce({
+        profiles: [],
+        globalProfileId: null,
+        settingsRevision: 3,
+        issues: [],
+      });
+    const store = useUserProfileStore();
+    const first = store.loadProfiles();
+    const invalidation = store.loadProfiles(true);
+    resolve({
+      profiles: [createProfile()],
+      globalProfileId: "profile-1",
+      settingsRevision: 2,
+      issues: [],
+    });
+    await Promise.all([first, invalidation]);
+    expect(storageMocks.loadProfilesState).toHaveBeenCalledTimes(2);
+    expect(store.profiles).toEqual([]);
+    expect(store.settingsRevision).toBe(3);
   });
 });

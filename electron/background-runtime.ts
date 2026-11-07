@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { USER_PROFILE_REPOSITORY_METHODS } from "../src/shared/runtime/user-profiles";
 import { SESSION_REPOSITORY_METHODS } from "../src/shared/runtime/sessions";
 import { AGENT_REPOSITORY_METHODS } from "../src/shared/runtime/agents";
 
@@ -34,6 +35,7 @@ import {
 
 interface Host {
   spawnWorker(): NativeWorker;
+  onUserProfilesChanged?(): void;
   onKeyState?(
     snapshot: import("../src/llm-apis/configuration/keyProtocol").KeyStateSnapshot
   ): void;
@@ -188,6 +190,16 @@ export class BackgroundRuntime {
           this.host.onKeyState?.(message.snapshot);
         } catch {
           /* A detached view cannot invalidate a committed key transaction. */
+        }
+      } else if (
+        message?.type === "user-profiles-changed" &&
+        instance.ready &&
+        !instance.stopping
+      ) {
+        try {
+          this.host.onUserProfilesChanged?.();
+        } catch {
+          /* An observer cannot reject an accepted edit. */
         }
       } else if (message?.type === "response") {
         const response = message.response;
@@ -411,6 +423,7 @@ export class BackgroundRuntime {
       ![
         ...TOOL_RUNTIME_METHODS,
         ...AGENT_REPOSITORY_METHODS,
+        ...USER_PROFILE_REPOSITORY_METHODS,
         ...SESSION_REPOSITORY_METHODS,
         "runtime.ping",
         "runtime.getInfo",

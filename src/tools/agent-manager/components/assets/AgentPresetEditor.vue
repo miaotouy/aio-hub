@@ -391,10 +391,10 @@ import { useAnchorRegistry } from "@/tools/llm-chat/composables/ui/useAnchorRegi
 import type {
   ChatMessageNode,
   MessageRole,
-  UserProfile,
   InjectionStrategy,
   PresetAttachmentRef,
 } from "@/tools/llm-chat/types";
+import type { UserProfileUpdateData } from "@/shared/user-profiles/types";
 import type { PresetMessageGroup } from "../../types/agent";
 import { convertMacros } from "@/tools/llm-chat/services/sillyTavernParser";
 import {
@@ -1031,14 +1031,12 @@ function handleBatchSave(newMessages: ChatMessageNode[]) {
   customMessage.success("批量修改已应用");
 }
 
-function handleSaveUserProfile(
-  updates: Partial<Omit<UserProfile, "id" | "createdAt">>
-) {
-  if (effectiveUserProfile.value) {
-    userProfileStore.updateProfile(effectiveUserProfile.value.id, updates);
-  }
+async function handleSaveUserProfile(updates: UserProfileUpdateData) {
+  try { await userProfileStore.updateProfile(updates.id, updates); }
+  catch (error) { customMessage.error(error instanceof Error ? error.message : "保存用户档案失败"); return; }
   showUserProfileDialog.value = false;
 }
+
 </script>
 
 <style scoped>

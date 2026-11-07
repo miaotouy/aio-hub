@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import type { SlicerConfig, ImageBlock } from "../../tools/smart-ocr/types";
 import { NodeContextPdf } from "./pdf";
 import path from "node:path";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
@@ -27,6 +28,7 @@ export class BackgroundContextServices {
   private tokens: NodeTokenCalculator;
   private pdf: NodeContextPdf;
   private scopes = new Set<() => void>();
+  private rasterScopes = new Set<() => Promise<void>>();
   private preparing = new Set<Promise<unknown>>();
   private closing = false;
   private stopping?: Promise<void>;
@@ -107,12 +109,90 @@ export class BackgroundContextServices {
     );
     return operation;
   }
+  /** Image/PDF execution uses the shared native owners without preparing token registries. */
+  createRasterScope(options: { signal?: AbortSignal } = {}) {
+    if (this.closing) throw new Error("后台图片与文档服务已关闭");
+    const lifetime = new AbortController();
+    const signal = AbortSignal.any([
+      lifetime.signal,
+      ...(options.signal ? [options.signal] : []),
+    ]);
+    const pending = new Set<Promise<unknown>>();
+    let disposal: Promise<void> | undefined;
+    const run = <T>(operation: () => Promise<T>): Promise<T> => {
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      const task = operation();
+      pending.add(task);
+      void task.then(
+        () => pending.delete(task),
+        () => pending.delete(task)
+      );
+      return task;
+    };
+    const dispose = () => {
+      if (disposal) return disposal;
+      lifetime.abort();
+      return (disposal = Promise.allSettled(pending).then(() => {
+        this.rasterScopes.delete(dispose);
+      }));
+    };
+    this.rasterScopes.add(dispose);
+    return {
+      signal,
+      dispose,
+      getImageDimensions: (buffer: ArrayBuffer) =>
+        run(() => this.images.getImageDimensions(buffer, signal)),
+      resizeImage: (
+        buffer: ArrayBuffer,
+        options: Parameters<NodeContextImages["resizeImage"]>[1]
+      ) => run(() => this.images.resizeImage(buffer, options, signal)),
+      convertPdfToImages: (buffer: ArrayBuffer) =>
+        run(() => this.pdf.convert(buffer, { signal })),
+      sliceImage: (
+        buffer: ArrayBuffer,
+        config: SlicerConfig,
+        imageId: string
+      ) =>
+        run(async () => {
+          const plan = await this.images.plan(buffer, config, signal);
+          let index = 0;
+          const blocks = await this.images.slices(
+            buffer,
+            plan,
+            signal,
+            async (bytes) => {
+              const region = plan.regions[index];
+              const block: ImageBlock = {
+                id: plan.regions.length === 1 ? "full" : `block-${index}`,
+                imageId,
+                canvas: null as unknown as HTMLCanvasElement,
+                dataUrl:
+                  "data:image/png;base64," +
+                  Buffer.from(bytes).toString("base64"),
+                startY: region.startY,
+                endY: region.endY,
+                width: plan.width,
+                height: region.endY - region.startY,
+              };
+              index++;
+              return [block];
+            }
+          );
+          return { blocks, lines: plan.lines };
+        }),
+    };
+  }
   shutdown(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.closing = true;
     for (const dispose of [...this.scopes]) dispose();
     this.stopping = Promise.allSettled([
       ...this.preparing,
+      ...[...this.rasterScopes].map((dispose) => dispose()),
       this.images.shutdown(),
       this.pdf.shutdown(),
     ]).then(() => {});

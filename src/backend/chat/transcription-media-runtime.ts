@@ -63,7 +63,7 @@ export class ChatTranscriptionMediaRuntime {
     const opening = (async () => {
       try {
         const [settings, root] = await Promise.all([
-          this.configuration.read("settings.json", signal),
+          this.configuration.read("app-settings/settings.json", signal),
           waitForOwnerOperation(() => this.host.getAssetRoot(signal), signal),
         ]);
         signal.throwIfAborted();

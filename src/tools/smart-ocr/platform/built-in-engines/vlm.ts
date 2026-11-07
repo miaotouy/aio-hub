@@ -14,6 +14,7 @@
 
 import type { ImageBlock, OcrResult } from "../types";
 import type { OcrEngineConfig } from "../../types";
+import { createVlmOcrRecognizer } from "../../core/vlm";
 import { useLlmRequest } from "@/composables/useLlmRequest";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { getImageDimensions, resizeImage } from "@/utils/imageProcessor";
@@ -31,83 +32,20 @@ export function useVlmEngine() {
   /**
    * 使用 VLM 识别单个图片
    */
-  const recognizeSingle = async (
-    canvas: HTMLCanvasElement,
-    config: Extract<OcrEngineConfig, { type: "vlm" }>
-  ): Promise<string> => {
-    const { sendRequest } = useLlmRequest();
-    const { getProfileById } = useLlmProfiles();
-
-    // 获取模型安全约束
-    const profile = getProfileById(config.profileId);
-    const model = profile?.models.find((m) => m.id === config.modelId);
-    const maxDim = model?.capabilities?.maxImageDimension;
-
-    // 将 canvas 转换为 ArrayBuffer 进行处理
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/png")
-    );
-    if (!blob) throw new Error("Canvas 转换为 Blob 失败");
-
-    let imageBuffer = await blob.arrayBuffer();
-
-    // 模型安全约束缩放
-    if (maxDim && maxDim > 0) {
-      try {
-        const dims = await getImageDimensions(imageBuffer);
-        if (dims.width > maxDim || dims.height > maxDim) {
-          imageBuffer = await resizeImage(imageBuffer, {
-            maxWidth: maxDim,
-            maxHeight: maxDim,
-          });
-          logger.debug("模型安全约束：图片已自动缩放", {
-            original: `${dims.width}×${dims.height}`,
-            maxDim,
-          });
-        }
-      } catch (e) {
-        logger.warn("模型安全约束缩放失败，保持原始图片", { error: e });
-      }
-    }
-
-    const imageBase64 = btoa(
-      new Uint8Array(imageBuffer).reduce(
-        (data, byte) => data + String.fromCharCode(byte),
-        ""
-      )
-    );
-
-    // 调用通用 LLM 请求中间件
-    const response = await sendRequest({
-      profileId: config.profileId,
-      modelId: config.modelId,
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text:
-                config.prompt ||
-                "请识别图片中的所有文字内容，保持原有格式和换行。直接输出文字内容，不要添加任何解释或说明。",
-            },
-            {
-              type: "image",
-              imageBase64,
-            },
-          ],
-        },
-      ],
-      inspectorContext: {
-        toolName: "smart-ocr",
-        purpose: "ocr",
-      },
-      maxTokens: config.maxTokens ?? 2000,
-      temperature: config.temperature ?? 0,
-    });
-
-    return response.content.trim();
-  };
+  const recognizeSingle = createVlmOcrRecognizer<HTMLCanvasElement>({
+    sendRequest: (request) => useLlmRequest().sendRequest(request),
+    getProfileById: (id) => useLlmProfiles().getProfileById(id),
+    getImageDimensions,
+    resizeImage,
+    logger,
+    getImageBinary: async (canvas) => {
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/png")
+      );
+      if (!blob) throw new Error("Canvas 转换为 Blob 失败");
+      return blob.arrayBuffer();
+    },
+  });
 
   /**
    * 批量识别图片块（支持并发控制）
@@ -177,7 +115,7 @@ export function useVlmEngine() {
           modelId: config.modelId,
         });
 
-        const text = await recognizeSingle(block.canvas, config);
+        const text = await recognizeSingle(block.canvas, config, signal);
 
         if (signal?.aborted) {
           results[index].status = "cancelled";
@@ -193,6 +131,10 @@ export function useVlmEngine() {
           textLength: text.length,
         });
       } catch (error) {
+        if (signal?.aborted) {
+          results[index].status = "cancelled";
+          return;
+        }
         errorHandler.handle(error as Error, {
           userMessage: `图片块识别失败 ${index + 1}/${blocks.length}`,
           context: {

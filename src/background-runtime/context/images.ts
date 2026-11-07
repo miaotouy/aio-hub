@@ -16,6 +16,7 @@ import {
   type PipelineAttachment,
 } from "../../tools/llm-chat/types/pipeline-attachment";
 import type { TokenCalculationScope } from "../../tools/token-calculator/core/messageTokenCalculator";
+import type { SlicerConfig } from "../../tools/smart-ocr/types";
 import type { NodeContextAttachments } from "./attachments";
 
 export interface RasterImageRuntime {
@@ -66,10 +67,7 @@ export class NodeContextImages {
       dimensions: { width: number; height: number }
     ) => Promise<T>
   ): Promise<T> {
-    return waitForOwnerOperation(
-      () => this.withBitmap(buffer, signal, operation),
-      signal
-    );
+    return this.withBitmap(buffer, signal, operation);
   }
   private async withBitmap<T>(
     buffer: ArrayBuffer,
@@ -160,11 +158,31 @@ export class NodeContextImages {
   }
   async plan(
     buffer: ArrayBuffer,
-    config: LongImageSlicingConfig,
+    config: LongImageSlicingConfig & Partial<SlicerConfig>,
     signal?: AbortSignal
   ) {
     return this.bitmap(buffer, signal, async (image, dimensions) => {
-      const effective = effectiveImageSlicingConfig(config);
+      const effective = {
+        ...effectiveImageSlicingConfig(config),
+        ...(config.blankThreshold === undefined
+          ? {}
+          : { blankThreshold: config.blankThreshold }),
+        ...(config.minBlankHeight === undefined
+          ? {}
+          : { minBlankHeight: config.minBlankHeight }),
+        ...(config.cutLineOffset === undefined
+          ? {}
+          : { cutLineOffset: config.cutLineOffset }),
+      };
+      if (
+        !Number.isFinite(effective.blankThreshold) ||
+        !Number.isFinite(effective.minBlankHeight) ||
+        effective.minBlankHeight < 1 ||
+        !Number.isFinite(effective.cutLineOffset) ||
+        effective.cutLineOffset < -1 ||
+        effective.cutLineOffset > 1
+      )
+        throw new Error("图片切片配置无效，请重新保存转写设置");
       const variances =
         effective.enabled &&
         dimensions.height / dimensions.width > effective.aspectRatioThreshold

@@ -604,13 +604,20 @@ describe("Node bitmap lifetime", () => {
       middleController.signal
     );
     const last = images.getImageDimensions(new ArrayBuffer(1));
+    let firstSettled = false;
+    const firstRejected = expect(
+      first.finally(() => {
+        firstSettled = true;
+      })
+    ).rejects.toMatchObject({ name: "AbortError" });
     controller.abort();
     middleController.abort();
-    await expect(first).rejects.toMatchObject({ name: "AbortError" });
     await expect(middle).rejects.toMatchObject({ name: "AbortError" });
+    expect(firstSettled).toBe(false);
     expect(created).toHaveLength(1);
     expect(created[0].closed).toBe(true);
     release();
+    await firstRejected;
     expect(await last).toMatchObject({ width: 1, height: 1 });
     expect(created).toHaveLength(2);
     await images.shutdown();

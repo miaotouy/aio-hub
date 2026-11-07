@@ -8,6 +8,15 @@ import {
   ChatContextConfiguration,
   mergeContextDefaults,
 } from "./context-configuration";
+import { BackgroundContextServices } from "../../background-runtime/context/services";
+import { NodeTranscriptionOcr } from "../../background-runtime/context/ocr";
+import { ImageTranscriptionEngineCore } from "../../tools/transcription/core/image";
+import { PdfTranscriptionEngineCore } from "../../tools/transcription/core/pdf";
+import {
+  defaultSmartOcrConfig,
+  getCurrentEngineConfig,
+} from "../../tools/smart-ocr/core/config";
+import type { SmartOcrConfig } from "../../tools/smart-ocr/types";
 import { ChatTranscriptionMediaRuntime } from "./transcription-media-runtime";
 import { assetPath } from "../../background-runtime/host/asset-path";
 import {
@@ -39,10 +48,13 @@ interface ExecuteOptions {
   fallbackModelIdentifier?: string;
   signal?: AbortSignal;
 }
-/** Internal execution owner for audio, video and DOCX. Results outlive windows through the native asset catalog. */
+/** Internal execution owner for attachment transcription. Results outlive windows through the native asset catalog. */
 export class ChatTranscriptionRuntime {
   readonly media: ChatTranscriptionMediaRuntime;
   private configuration: ChatContextConfiguration;
+  private resources: BackgroundContextServices;
+  private ownsResources: boolean;
+  private ocr: NodeTranscriptionOcr;
   private operations = new Map<
     string,
     { controller: AbortController; task: Promise<unknown> }
@@ -53,9 +65,14 @@ export class ChatTranscriptionRuntime {
     root: string,
     private host: BackgroundContextHostCapabilities,
     private models: () => Pick<ChannelModelServices, "createScope"> | undefined,
-    media?: ChatTranscriptionMediaRuntime
+    media?: ChatTranscriptionMediaRuntime,
+    resources?: BackgroundContextServices,
+    resolveProxy?: (url: string) => Promise<string>
   ) {
     this.configuration = new ChatContextConfiguration(root);
+    this.resources = resources ?? new BackgroundContextServices(root, host);
+    this.ownsResources = !resources;
+    this.ocr = new NodeTranscriptionOcr(root, host.runtimeRoot, resolveProxy);
     this.media = media ?? new ChatTranscriptionMediaRuntime(root, host);
   }
   execute(options: ExecuteOptions) {
@@ -96,8 +113,14 @@ export class ChatTranscriptionRuntime {
     ]);
     signal.throwIfAborted();
     if (!asset) throw new Error("转写资产已删除");
-    if (!["audio", "video"].includes(asset.type) && !isDocxAssetLike(asset))
-      throw new Error("该类型的后台转写正在接入，请使用已有转写入口");
+    const isPdf =
+      asset.type === "document" && asset.mimeType === "application/pdf";
+    if (
+      !["image", "audio", "video"].includes(asset.type) &&
+      !isPdf &&
+      !isDocxAssetLike(asset)
+    )
+      throw new Error("该资产格式暂不支持转写");
     const config = mergeContextDefaults(
       DEFAULT_TRANSCRIPTION_CONFIG,
       saved ?? {}
@@ -123,6 +146,9 @@ export class ChatTranscriptionRuntime {
     let mediaScope:
       | Awaited<ReturnType<ChatTranscriptionMediaRuntime["createScope"]>>
       | undefined;
+    let rasterScope:
+      ReturnType<BackgroundContextServices["createRasterScope"]> | undefined;
+    let ocrScope: ReturnType<NodeTranscriptionOcr["createScope"]> | undefined;
     try {
       const models = this.models();
       if (!models) throw new Error("后台模型服务尚未连接");
@@ -193,7 +219,80 @@ export class ChatTranscriptionRuntime {
         logger,
       };
       let result: EngineResult;
-      if (isDocxAssetLike(asset)) {
+      let ocrProvider: string | undefined;
+      if (asset.type === "image" || isPdf) {
+        rasterScope = this.resources.createRasterScope({ signal });
+        let savedOcr: Promise<SmartOcrConfig> | undefined;
+        const loadSmartOcrConfig = () =>
+          (savedOcr ??= this.configuration
+            .read("smart-ocr/config.json", signal)
+            .then(
+              (saved) =>
+                mergeContextDefaults(
+                  defaultSmartOcrConfig,
+                  saved ?? {},
+                  "OCR 设置"
+                ) as SmartOcrConfig
+            ));
+        ocrScope = this.ocr.createScope(
+          {
+            ...ports,
+            getImageDimensions: rasterScope.getImageDimensions,
+            resizeImage: rasterScope.resizeImage,
+          },
+          signal
+        );
+        const runOcr: typeof ocrScope.runOcr = (blocks, config, options) => {
+          ocrProvider =
+            config.type === "vlm"
+              ? `${config.profileId}:${config.modelId}`
+              : config.type === "cloud"
+                ? `ocr:cloud:${config.activeProfileId}`
+                : `ocr:${config.type}`;
+          return ocrScope!.runOcr(blocks, config, options);
+        };
+        const registry = {
+          ...ocrScope,
+          runOcr,
+          sliceImage: async (
+            buffer: ArrayBuffer,
+            config: Partial<
+              import("../../tools/smart-ocr/types").SlicerConfig
+            > = {},
+            imageId = "default"
+          ) =>
+            rasterScope!.sliceImage(
+              buffer,
+              {
+                ...(await loadSmartOcrConfig()).slicerConfig,
+                ...config,
+                enabled: true,
+              },
+              imageId
+            ),
+        };
+        const common = {
+          ...ports,
+          loadSmartOcrConfig,
+          getCurrentEngineConfig,
+          createOcrRegistry: () => registry,
+        };
+        if (isPdf)
+          result = await new PdfTranscriptionEngineCore({
+            ...common,
+            convertPdfToImages: rasterScope.convertPdfToImages,
+          }).execute(context);
+        else
+          result = await new ImageTranscriptionEngineCore<ArrayBuffer>({
+            ...common,
+            getImageDimensions: rasterScope.getImageDimensions,
+            resizeImage: rasterScope.resizeImage,
+            loadImage: async (task) => ({
+              img: await read(task.path),
+              dispose() {},
+            }),
+          }).execute(context);
+      } else if (isDocxAssetLike(asset)) {
         result = await new DocxTranscriptionEngineCore({
           ...ports,
           parseDocx: createDocxParser({
@@ -221,7 +320,9 @@ export class ChatTranscriptionRuntime {
         path: relative,
         updatedAt: new Date().toISOString(),
         provider:
-          getModelParams(context, task.assetType).modelIdentifier || "docx",
+          ocrProvider ||
+          getModelParams(context, task.assetType).modelIdentifier ||
+          (isDocxAssetLike(asset) ? "docx" : "transcription"),
         ...(result.warning || result.isEmpty
           ? { warning: result.warning || "模型返回空内容" }
           : {}),
@@ -249,7 +350,12 @@ export class ChatTranscriptionRuntime {
         await fs.rm(temporary, { force: true });
       }
     } finally {
-      await Promise.all([mediaScope?.dispose(), modelScope?.dispose()]);
+      await Promise.all([
+        mediaScope?.dispose(),
+        ocrScope?.dispose(),
+        rasterScope?.dispose(),
+        modelScope?.dispose(),
+      ]);
     }
   }
   shutdown(): Promise<void> {
@@ -259,7 +365,11 @@ export class ChatTranscriptionRuntime {
     for (const operation of operations) operation.controller.abort();
     return (this.stopping = (async () => {
       await Promise.allSettled(operations.map((operation) => operation.task));
-      await this.media.shutdown();
+      await Promise.all([
+        this.media.shutdown(),
+        this.ocr.shutdown(),
+        this.ownsResources ? this.resources.shutdown() : undefined,
+      ]);
     })());
   }
 }

@@ -21,8 +21,9 @@ beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-transcription-media-"));
   assets = path.join(root, "assets");
   await fs.mkdir(assets);
+  await fs.mkdir(path.join(root, "app-settings"));
   await fs.writeFile(
-    path.join(root, "settings.json"),
+    path.join(root, "app-settings/settings.json"),
     JSON.stringify({ environment: { ffmpegPath: "saved-ffmpeg" } })
   );
   await fs.writeFile(path.join(assets, "original.mp3"), "input");

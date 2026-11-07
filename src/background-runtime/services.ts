@@ -82,7 +82,10 @@ export class BackgroundRuntimeServices {
         this.chatTranscriptions = new ChatTranscriptionRuntime(
           root,
           context,
-          () => this.models
+          () => this.models,
+          undefined,
+          this.contexts,
+          network?.resolveProxy
         );
       }
       this.keys = new LlmKeyState(

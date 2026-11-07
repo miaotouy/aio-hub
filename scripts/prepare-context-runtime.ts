@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { prepareOcrRuntime } from "./prepare-ocr-runtime";
 import { preparePdfRuntime } from "./prepare-pdf-runtime";
 import { copyFile, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -22,6 +23,7 @@ export async function prepareNativeContextRuntime(
   target = nativeHostTarget()
 ) {
   await preparePdfRuntime(output, target);
+  await prepareOcrRuntime(output);
   const cross = target !== nativeHostTarget();
   const child = Bun.spawn(
     [

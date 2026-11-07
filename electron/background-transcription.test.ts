@@ -1,8 +1,26 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import JSZip from "jszip";
+import { createServer } from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createCanvas } from "@napi-rs/canvas";
+import { once } from "node:events";
+import {
+  installRasterRuntimeFixture,
+  longImageFixture,
+  pngFixture,
+} from "./fixtures/raster-image";
+import { installPdfRuntimeFixture } from "./fixtures/pdf-runtime";
+import { pdfFixture } from "./fixtures/pdf";
+import type { LlmModelInfo } from "../src/types/llm-profiles";
+let app: string;
+beforeAll(async () => {
+  app = await installRasterRuntimeFixture();
+  await installPdfRuntimeFixture(app);
+});
 import os from "node:os";
 import path from "node:path";
 import { AssetManager } from "./asset-manager";
@@ -70,12 +88,14 @@ function owner(
   options: {
     dispose?: () => Promise<void>;
     beforePublish?: () => Promise<void>;
+    raster?: boolean;
+    capabilities?: LlmModelInfo["capabilities"];
   } = {}
 ) {
   const sendRequest = vi.fn(send),
     dispose = vi.fn(options.dispose ?? (async () => {}));
   const handler = createBackgroundHostServices({
-    environment: { root, runtimeRoot: root },
+    environment: { root, runtimeRoot: options.raster ? app : root },
     configuration: { load: vi.fn() },
     keys: { run: vi.fn() },
     assets: {
@@ -100,8 +120,14 @@ function owner(
         {
           id: "profile",
           models: [
-            { id: "saved", capabilities: { asr: true } },
-            { id: "override", capabilities: { asr: true } },
+            {
+              id: "saved",
+              capabilities: { asr: true, ...options.capabilities },
+            },
+            {
+              id: "override",
+              capabilities: { asr: true, ...options.capabilities },
+            },
           ],
         },
       ],
@@ -110,7 +136,7 @@ function owner(
   runtime = new ChatTranscriptionRuntime(
     root,
     {
-      runtimeRoot: root,
+      runtimeRoot: options.raster ? app : root,
       getAssetRoot: async () => assetRoot,
       getAssetById: async (id) =>
         (await assets.run("get_asset_by_id", { assetId: id })) as Asset | null,
@@ -324,3 +350,204 @@ it("extracts a DOCX in Bun and persists author text without requesting a model",
   ).toContain("<think>literal</think>");
   expect(state.sendRequest).not.toHaveBeenCalled();
 });
+
+it("slices real images, respects the saved model size limit and publishes the complete VLM transcript", async () => {
+  const image = longImageFixture();
+  const asset = (await assets.run("import_asset_from_bytes", {
+    bytes: new Uint8Array(image.buffer),
+    originalName: "long.png",
+    options: { generateThumbnail: false },
+  })) as Asset;
+  const state = owner(
+    async (request) => {
+      const content = request.messages[0].content;
+      if (!Array.isArray(content)) throw Error("Expected multimodal content");
+      const images = content.filter((item) => item.type === "image");
+      expect(images.length).toBeGreaterThan(1);
+      for (const item of images) {
+        const png = Buffer.from(item.imageBase64!, "base64");
+        expect(png.readUInt32BE(16)).toBeLessThanOrEqual(64);
+        expect(png.readUInt32BE(20)).toBeLessThanOrEqual(64);
+      }
+      return { content: "long image transcript" };
+    },
+    { raster: true, capabilities: { vision: true, maxImageDimension: 64 } }
+  );
+  const result = await state.runtime.execute({
+    assetId: asset.id,
+    overrideConfig: {
+      imageSlicerConfig: {
+        aspectRatioThreshold: 3,
+        blankThreshold: 0.3,
+        minBlankHeight: 20,
+        minCutHeight: 150,
+        cutLineOffset: 0.2,
+      },
+    },
+  });
+  expect(
+    await fs.readFile(path.join(assetRoot, result.task.resultPath!), "utf8")
+  ).toBe("long image transcript");
+});
+it("renders real PDF pages in a child and preserves the production five-page model batches", async () => {
+  const asset = (await assets.run("import_asset_from_bytes", {
+    bytes: new Uint8Array(pdfFixture(6)),
+    originalName: "six-pages.pdf",
+    options: { generateThumbnail: false },
+  })) as Asset;
+  let page = 0;
+  const state = owner(
+    async (request) => {
+      const content = request.messages[0].content;
+      if (!Array.isArray(content)) throw Error("Expected multimodal content");
+      const images = content.filter((item) => item.type === "image");
+      expect(images).toHaveLength(page++ === 0 ? 5 : 1);
+      return { content: `batch ${page}` };
+    },
+    { raster: true, capabilities: { vision: true } }
+  );
+  const result = await state.runtime.execute({ assetId: asset.id });
+  expect(state.sendRequest).toHaveBeenCalledTimes(2);
+  const text = await fs.readFile(
+    path.join(assetRoot, result.task.resultPath!),
+    "utf8"
+  );
+  expect(text).toContain("batch 1");
+  expect(text).toContain("batch 2");
+}, 15000);
+it("uses saved custom cloud OCR through backend networking and persists text through the asset catalog", async () => {
+  const image = pngFixture(30, 20, () => [255, 255, 255, 255]);
+  const asset = (await assets.run("import_asset_from_bytes", {
+    bytes: new Uint8Array(image.buffer),
+    originalName: "cloud.png",
+    options: { generateThumbnail: false },
+  })) as Asset;
+  const received: unknown[] = [];
+  const server = createServer(async (request, response) => {
+    const buffers = [];
+    for await (const part of request) buffers.push(part);
+    received.push({
+      authorization: request.headers.authorization,
+      body: JSON.parse(Buffer.concat(buffers).toString()),
+    });
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ data: [{ text: "cloud OCR persisted" }] }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw Error("Missing loopback address");
+  await fs.mkdir(path.join(root, "smart-ocr"));
+  await fs.mkdir(path.join(root, "ocr-service"));
+  await fs.writeFile(
+    path.join(root, "smart-ocr/config.json"),
+    JSON.stringify({
+      currentEngineType: "cloud",
+      engineConfigs: { cloud: { activeProfileId: "custom" } },
+    })
+  );
+  await fs.writeFile(
+    path.join(root, "ocr-service/profiles.json"),
+    JSON.stringify({
+      profiles: [
+        {
+          id: "custom",
+          enabled: true,
+          provider: "custom",
+          apiRequest: {
+            urlTemplate: `http://127.0.0.1:${address.port}/ocr`,
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: "Bearer {{key}}",
+            },
+            bodyTemplate: '{"image":"{{imageBase64}}"}',
+            variables: [{ key: "key", value: "$&$1" }],
+            resultPath: "data[0].text",
+          },
+        },
+      ],
+    })
+  );
+  try {
+    const state = owner(
+      async () => {
+        throw Error("Unexpected model request");
+      },
+      { raster: true }
+    );
+    const result = await state.runtime.execute({
+      assetId: asset.id,
+      overrideConfig: { image: { mode: "ocr" }, enableImageSlicer: false },
+    });
+    expect(result.asset.metadata?.derived?.transcription?.path).toBe(
+      result.task.resultPath
+    );
+    expect(
+      await fs.readFile(path.join(assetRoot, result.task.resultPath!), "utf8")
+    ).toBe("cloud OCR persisted");
+    expect(result.asset.metadata?.derived?.transcription?.provider).toBe(
+      "ocr:cloud:custom"
+    );
+    expect(received).toEqual([
+      { authorization: "Bearer $&$1", body: { image: expect.any(String) } },
+    ]);
+    expect(state.sendRequest).not.toHaveBeenCalled();
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve()))
+    );
+  }
+});
+
+it.skipIf(process.platform !== "win32")(
+  "recognizes repeatedly in a real Bun child after native readiness checks without invalidating WinRT factories",
+  async (context) => {
+    const canvas = createCanvas(640, 100),
+      drawing = canvas.getContext("2d");
+    drawing.fillStyle = "white";
+    drawing.fillRect(0, 0, 640, 100);
+    drawing.fillStyle = "black";
+    drawing.font = "44px Arial";
+    drawing.fillText("HELLO BACKEND 123", 15, 65);
+    const dataUrl = canvas.toDataURL("image/png");
+    const module = path
+      .resolve("src/background-runtime/context/ocr.ts")
+      .replaceAll("\\", "/");
+    const script = `
+    import { createRequire } from 'node:module';
+    import { NodeTranscriptionOcr } from ${JSON.stringify(module)};
+    const addon=createRequire(import.meta.url)(${JSON.stringify(path.join(app, "native-runtime/knowledge-addon.node"))});
+    const probe=new addon.ImageCaptureRuntime();
+    try { await probe.run('check_native_ocr_availability','{}'); }
+    catch(error) { console.log(JSON.stringify({unavailable:String(error)})); process.exit(0); }
+    finally { probe.cancel(); }
+    const owner=new NodeTranscriptionOcr(${JSON.stringify(root)},${JSON.stringify(app)});
+    const unexpected=()=>{throw Error('Unexpected model or bitmap call')};
+    const scope=owner.createScope({sendRequest:unexpected,getProfileById:unexpected,getImageDimensions:unexpected,resizeImage:unexpected,logger:console});
+    const block={id:'one',imageId:'asset',dataUrl:${JSON.stringify(dataUrl)},canvas:null,startY:0,endY:100,width:640,height:100};
+    try {
+      const results=[];
+      for(let i=0;i<2;i++)results.push(await scope.runOcr([block],{type:'native',name:'Native'}));
+      console.log(JSON.stringify({results}));
+    } finally { await scope.dispose(); await owner.shutdown(); }
+  `;
+    const { stdout } = await promisify(execFile)("bun", ["-e", script], {
+      windowsHide: true,
+      timeout: 75000,
+      maxBuffer: 1024 * 1024,
+    });
+    const result = JSON.parse(stdout);
+    if (result.unavailable) {
+      context.skip(result.unavailable);
+      return;
+    }
+    expect(result.results).toHaveLength(2);
+    for (const value of result.results)
+      expect(value).toMatchObject([
+        { status: "success", text: "HELLO BACKEND 123" },
+      ]);
+  },
+  90000
+);

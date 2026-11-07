@@ -77,18 +77,36 @@ pub fn native_ocr(image_data: &str, cancel: &CancellationToken) -> Result<OcrRes
 #[cfg(windows)]
 mod winrt {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::{
+        sync::OnceLock,
+        time::{Duration, Instant},
+    };
     use windows::{
         core::{Interface, RuntimeType, HSTRING},
         Foundation::{AsyncStatus, IAsyncOperation},
         Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat, SoftwareBitmap},
         Media::Ocr::OcrEngine,
         Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
-        Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+        Win32::System::{
+            Com::CoIncrementMTAUsage,
+            WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+        },
     };
     pub struct Apartment;
     impl Apartment {
         pub fn new() -> Result<Self, String> {
+            // Generated WinRT activation factories are cached for the module lifetime.
+            // Keep one process-lifetime MTA usage cookie so a readiness probe cannot
+            // tear down their apartment before recognition on another pool thread.
+            // Windows releases this single application-owned reference at process exit.
+            static MTA: OnceLock<Result<usize, String>> = OnceLock::new();
+            MTA.get_or_init(|| {
+                unsafe { CoIncrementMTAUsage() }
+                    .map(|cookie| cookie.0 as usize)
+                    .map_err(|e| format!("初始化系统 OCR 公共运行环境失败: {e}"))
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
             unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
                 .map_err(|e| format!("初始化系统 OCR 运行环境失败: {e}"))?;
             Ok(Self)

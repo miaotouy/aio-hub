@@ -18,8 +18,6 @@
  * 为每种引擎类型分别存储配置，切换引擎时不会丢失其他引擎的配置
  */
 
-import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
-import { DEFAULT_SLICER_CONFIG } from "../utils/imageSlicing";
 import { createConfigManager } from "@/utils/configManager";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { migratePluginOcrEngineConfig } from "../platform/config-migration";
@@ -30,45 +28,13 @@ import type {
   EngineConfigs,
 } from "../types";
 
+import { defaultSmartOcrConfig } from "../core/config";
+export { defaultSmartOcrConfig, getCurrentEngineConfig } from "../core/config";
+
 // 创建模块错误处理器
 const errorHandler = createModuleErrorHandler("smart-ocr/config");
 
 export type { SmartOcrConfig } from "../types";
-
-// 默认配置
-export const defaultSmartOcrConfig: SmartOcrConfig = {
-  currentEngineType: "tesseract",
-  engineConfigs: {
-    tesseract: {
-      name: "Tesseract.js",
-      language: "chi_sim+eng",
-      concurrency: 4,
-    },
-    native: {
-      name: "Native OCR",
-    },
-    vlm: {
-      name: "Vision Language Model",
-      profileId: "",
-      modelId: "",
-      prompt: "请识别图片中的所有文字内容，直接输出文字，不要添加任何解释。",
-      temperature: 0.3,
-      maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
-      concurrency: 3,
-      delay: 0,
-    },
-    cloud: {
-      name: "Cloud OCR",
-      activeProfileId: "", // 默认未选中任何云端服务
-    },
-    plugin: {
-      pluginId: "",
-      contributionId: "",
-    },
-  },
-  slicerConfig: { ...DEFAULT_SLICER_CONFIG },
-  version: "2.0.0",
-};
 
 // 创建配置管理器实例
 const smartOcrConfigManager = createConfigManager<SmartOcrConfig>({
@@ -175,39 +141,6 @@ export const debouncedSaveConfig = smartOcrConfigManager.saveDebounced;
 /**
  * 根据当前引擎类型获取对应的引擎配置
  */
-export const getCurrentEngineConfig = (
-  config: SmartOcrConfig
-): OcrEngineConfig => {
-  const { currentEngineType, engineConfigs } = config;
-
-  switch (currentEngineType) {
-    case "tesseract":
-      return {
-        type: "tesseract",
-        ...engineConfigs.tesseract,
-      };
-    case "native":
-      return {
-        type: "native",
-        ...engineConfigs.native,
-      };
-    case "vlm":
-      return {
-        type: "vlm",
-        ...engineConfigs.vlm,
-      };
-    case "cloud":
-      return {
-        type: "cloud",
-        ...engineConfigs.cloud,
-      };
-    case "plugin":
-      return {
-        type: "plugin",
-        ...engineConfigs.plugin,
-      };
-  }
-};
 
 /**
  * 更新特定引擎的配置

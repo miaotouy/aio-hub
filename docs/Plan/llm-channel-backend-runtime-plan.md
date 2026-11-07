@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成双桌面隔离 Debian 安装、升级与资源修复验证，Electron 默认 sandbox 图形启动及宿主退出回收通过；双桌面 Bun 直接网络与 Renderer 低层请求已接通，Windows 与 Linux 双桌面已完成新版网络的真实窗口复验，macOS 继续推进；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 桌面渠道请求、回退与诊断已交接，带鉴权真实外部上游待授权测试渠道；阶段 2 Windows / Linux 双桌面共用 Bun 后台、网络与安装资源已完成验证，Linux Tauri 原应用身份的正式 Debian 安装、桌面入口和就地资源更新已验收；macOS 待设备；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -11,7 +11,7 @@
 
 本轮先完成渠道执行，再完成双桌面 Bun 运行时交接。聊天与 Agent 任务在渠道服务稳定后迁移，自包含产物和无头交付随后完善；桌面内置与无头模式共享后台入口、业务模块和服务契约。
 
-## 下一步优先：双桌面统一 Bun 网络传输
+## 双桌面统一 Bun 网络传输
 
 作为阶段 2 的下一项优先工作，在聊天与 Agent 任务迁移前推进。Tauri 与 Electron 的渠道请求和 `common.ts` 低层请求已接入共享 Bun Node 网络实现。桌面请求统一由 Bun 执行上游连接，路径为“Renderer → 宿主 IPC → Bun 渠道服务 → 上游”。
 
@@ -19,17 +19,20 @@
 - [x] 为 Tauri 提供系统代理 / PAC 解析的薄宿主接口，由 Bun 按请求配置执行直连、HTTP(S) 或 SOCKS 代理；保持系统代理发现与实际网络传输的职责分离。
 - [x] 沿用现有文件策略与上传边界，在共享传输层保留本地文件引用展开、multipart、流式与取消、超时、压缩解码、HTTP/1.1、请求级 TLS 策略和错误归因。
 - [x] 核对 `common.ts`、Inspector 及其他 Rust LLM proxy 调用者，逐项交接桌面路径，再清理失去消费者的代理启动、端口 / token capability 和适配代码；移动端现有路径按其实际依赖保留。
-- [ ] 复用相关网络契约测试，在真实 Tauri / Electron Bun 后台核对代理 / TLS、文件上传、流式取消与诊断归因，同步实现范围和迁移记录。
-  - Linux Tauri：Bun `0.29.0-bun-worker` 真实生产资源 Debug 窗口已通过系统解析直连、HTTP(S)/SOCKS 自定义代理、TLS 严格/放宽、上传、取消、诊断与虚拟回退；刷新保持在途任务和退出回收通过。独立 KDE/PAC 样例已通过 HTTP、HTTPS、SOCKS5 和 DIRECT 选择；macOS 继续复验。
+- [x] 在 Windows / Linux 真实 Tauri / Electron Bun 后台复用网络契约测试，核对代理 / TLS、文件上传、流式取消与诊断归因，同步实现范围和迁移记录。
+  - Linux Tauri：Bun `0.29.0-bun-worker` 真实生产资源 Debug 窗口已通过系统解析直连、HTTP(S)/SOCKS 自定义代理、TLS 严格/放宽、上传、取消、诊断与虚拟回退；刷新保持在途任务和退出回收通过。独立 KDE/PAC 样例已通过 HTTP、HTTPS、SOCKS5 和 DIRECT 选择；macOS 实机待设备。
   - Windows 双桌面：Tauri 生产资源 Debug / WebView2 与 Electron 默认 sandbox 生产资源窗口分别通过同批网络 fixture 的 15 项检查，以及虚拟渠道 SSE 回退、Embedding、模型列表、诊断脱敏、刷新保持与退出回收；证据见末尾 Windows 真实窗口复验记录。
   - Linux Electron：独立 Debian 测试包 `0.0.3` 正常安装后，默认 sandbox 生产窗口已通过同批 15 项网络检查、虚拟渠道回退、Embedding、模型列表、诊断、刷新保持与退出回收；证据见末尾 Linux 真实窗口复验记录。
+
+- [ ] macOS 两端复验上述共享 Bun 网络契约，待可用设备。
 
 ## 当前基线
 
 - [x] Tauri 由 Rust 管理应用随包分发的 Bun 子进程，JSON Lines 传递 Worker 请求和响应。
 - [x] Windows x64 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证，并完成 release 安装包启动检查。
 - [x] Linux x64 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证。
-- [ ] macOS 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证。
+- [x] macOS x64 / arm64 的 Bun 1.4.4 与 Worker 跨平台资源准备完成，架构选择正确。
+- [ ] macOS 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证，待设备。
 - [x] 桌面请求按逻辑绑定提交后台，由后台固定配置并解析候选、选择 Key 和执行请求。
 - [x] 删除 Tauri 隐藏 WebView 入口，Electron 已切换共享 Bun 后台，移动端路径不变。
 - [x] 运行时准备直接读取 ZIP 中的目标 Bun 可执行文件，静态开发启动同步准备资源；Windows 便携版携带 `background-runtime/bun.exe` 与 `worker.cjs`。
@@ -38,8 +41,9 @@
 - [x] Linux Tauri Release Debian 包通过隔离解包运行、包内资源路径、请求、刷新、取消与正常退出验证。
 - [x] Linux Electron 默认 sandbox 下的图形启动及两端隔离 Debian 系统安装、升级覆盖完成验证。
 - [ ] macOS 桌面包完成 Bun 资源选择、启动与退出验证。
-- [ ] 验证正式安装包中的 Bun/Worker 资源布局与升级覆盖行为。
-  - Windows Tauri / Electron 同模板隔离 NSIS 样例均已完成安装、覆盖升级、后台资源修复与卸载；Tauri 页面请求验证使用现有 Release 验收构建，Electron 使用普通生产构建。Linux 两端隔离 Debian 样例也已通过安装、升级、资源修复与卸载；Tauri 使用实际 Release 载荷的独立包名和安装前缀。macOS 安装升级继续待验。
+- [x] 验证 Windows / Linux 安装包中的 Bun/Worker 资源布局与升级覆盖行为。
+  - Windows Tauri / Electron 同模板隔离 NSIS 样例均已完成安装、覆盖升级、后台资源修复与卸载；Tauri 页面请求验证使用现有 Release 验收构建，Electron 使用普通生产构建。Linux 两端隔离 Debian 样例已通过安装、升级、资源修复与卸载；Tauri 原应用身份的正式 Debian 升级、桌面入口、就地资源更新与修复也已完成，验收后恢复原安装。
+- [ ] macOS 安装包中的 Bun/Worker 资源布局与升级覆盖验收，待设备。
 
 Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，当前交付为 `bun + worker.cjs`。Electron 复用相同入口与 JS bundle，由主进程管理独立 Bun 子进程，并通过私有宿主通道装配上下文、网络和资产策略能力。
 
@@ -76,7 +80,7 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - [x] 将模型执行路由、适配器分派、虚拟渠道回退和重试预算组合成后台服务入口，复用 `@aiohub/llm-core`。
 - [x] 让后台拥有单次请求中的候选、Key 选择和尝试记录；Renderer 接收流式增量、终态和可展示错误。
 - [x] 贯通取消、超时和流式生命周期；窗口刷新或关闭不丢失应用级请求状态，客户端重新连接后可查询后台状态。
-- [ ] 对照真实上游请求核对流式结果、流中取消、代理/TLS 与 Inspector，并验证回退顺序和执行记录；按消费者交接旧 proxy。
+- [ ] 使用获授权的真实外部上游核对带鉴权流式结果、流中取消、代理/TLS 与 Inspector，以及回退顺序和执行记录。消费者交接与旧 proxy 清理已完成；该项待可用的授权测试渠道。
 
 **1.3 当前进展**：双桌面 Worker 已接入 `ChannelTaskRuntime`，开放 `channels.getTaskInfo/prepareInput/writeInput/releaseInput/submit/read/readDiagnostics/readOutput/cancel/release/list`。Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、同步图片/语音生成与视频/音乐任务可通过该入口执行，后台持有配置快照、Key、尝试记录和取消控制器；短 RPC 提交后立即返回回执，流式结果按游标读取。任务归应用所有，刷新或关闭提交窗口后继续执行。事件缺口返回文本/推理与响应分段快照，终态结果保留十分钟；释放结果后保留短期去重回执，过期请求标识与旧 Worker 所有者均拒绝重新执行。当前协议和缓存边界见 [C/S 设计的渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
 
@@ -96,9 +100,10 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - [x] 抽离 `process.parentPort`、utility process 消息封装和宿主服务依赖，为 Tauri / Electron 分别提供生命周期与平台能力适配器。
 - [x] 两端接入同一 Bun 业务运行时和业务协议；完成既有能力交接后再切换 Electron 启动入口，收敛被替代的 Node Worker 路径。
 - [x] 验证 Worker 异常退出后的请求失败表现、中断状态、下一次启动恢复可见记录及应用退出回收；任务执行恢复按专门策略处理。
-- [ ] 补齐 macOS / Linux 的启动、就绪、退出和资源布局验证，核对两端上下文、模型、流式与取消链路；沿用 Bun 加 JS bundle 的交付方式。
+- [x] 补齐 Linux 的启动、就绪、退出和资源布局验证，核对两端上下文、模型、流式与取消链路；沿用 Bun 加 JS bundle 的交付方式。
   - Linux x64：Tauri 生产前端 Debug 和 Release Debian 解包运行均已通过就绪、虚拟绑定、模型/向量/决策/列表、诊断、刷新、取消与正常退出；Release 确认使用包内资源路径。Electron 实际目录包和 Debian 包中的 Bun、N-API 图片扩展及 tokenizer 已通过后台执行验证；默认 sandbox 生产窗口与 Main/Worker 生命周期、两端隔离 Debian 安装升级、资源修复及卸载也已通过。共享 Bun 网络切换后的两端真实窗口复验已完成。
-  - 待验：macOS 两端完整链路及安装升级。Linux Tauri 本批使用实际 Release 载荷的隔离包名与安装前缀；原应用身份的桌面入口和就地升级仍需在发行验收中覆盖。
+  - Linux Tauri 原应用身份的正式 Debian 安装、桌面入口、后台资源更新与修复已完成，见末尾验收记录。
+- [ ] macOS 两端完整链路及安装升级实机验收，待设备。
 - [x] 清理已迁入的 Renderer 路由与执行所有权，保留移动端原有适配；同步渠道架构和 Electron/Tauri 开发文档的实际实现范围。
 
 ### 3. 聊天与 Agent 任务迁移（后续阶段）
@@ -465,3 +470,15 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 资源行为测试 10 项与启动器退出状态测试 4 项通过；真实 Bun 私有管道生命周期测试 3 项、脚本类型检查及定向 lint 通过。Windows 正式资源准备成功。
 - 已在 Windows 实际准备 macOS x64 / arm64 的 Bun 1.4.4 与共享 Worker，核对 Mach-O 架构分别为 x86_64 / arm64。该结果覆盖下载、解包、目标选择和 Worker 构建；macOS 的启动、签名、窗口、退出与安装升级仍需实机。产物位于 `.tmp/channel-runtime-followup/{x86_64,aarch64}-apple-darwin/`。
 
+## Linux Tauri 原应用身份正式 Debian 验收（2026-11-07，Ubuntu x64）
+
+- 从当前源码重新构建 Release Debian，使用正式包名 `aio-hub`、安装路径 `/usr/bin/aiohub` 与 `/usr/lib/AIO Hub/`，以及原 `/usr/share/applications/AIO Hub.desktop`。生产开发控制身份关闭，验收使用显式 loopback WebKit Inspector 和隔离数据根。
+- 先备份 VM 原有 `0.6.2-alpha.2` 安装，再由包管理器升级至既有正式 `0.7.1-alpha.2` 包；创建测试渠道后，用本次重建的同版本包就地替换，将后台从 `0.28.0-bun-worker` 更新至 `0.29.0-bun-worker`。应用发布版本沿用根配置。
+- 各次启动均通过 `gio launch` 调用原桌面入口。确认主程序使用 `/usr/bin/aiohub`，直接子进程使用 `/usr/lib/AIO Hub/background-runtime/bun`，版本为 Bun 1.4.4；更新后的配置 revision 保持原值。候选解析、SSE、Embedding、结构化决策、模型列表与诊断脱敏通过。真实页面刷新保留 Worker 和在途任务，随后取消、释放及正常退出成功。
+- 移走安装目录中的 `worker.cjs` 后重装本次 Debian 包，资源恢复；再次从原桌面入口启动后，就绪、ping、配置保留与正常退出均通过。验收驱动改为在页面导航和挂载完成后提交 IPC，避开首轮连接落在初始化页面导致的等待超时。
+- 正常恢复 VM 原有 `0.6.2-alpha.2` 包，18 个原安装文件与备份逐项一致，本次新增后台资源已随降级移除。测试应用、Worker 和本地上游均已退出，业务数据使用独立目录。资源准备与启动器相关测试在 Windows / Linux 均为 14 项通过，Linux 同时覆盖可执行权限。
+- 原始安装、构建和行为记录在 VM 的 `.tmp/channel-runtime-followup/`；JSON 结果、安装及构建日志已同步到本机 `.tmp/channel-runtime-followup/linux-evidence/`。
+
+## 本轮可执行范围收尾（2026-11-07）
+
+Windows / Linux 的当前渠道运行时施工与本机验收已完成。当前清单剩余项分别依赖 macOS 设备和获授权的真实外部上游测试渠道。macOS 双架构资源准备已完成，启动、签名与安装升级在取得设备后继续；真实外部上游沿用已完成的 fixture 契约进行对照。聊天 / Agent 与无头部署继续按阶段 3、4 的独立清单推进。

@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
 import { CHAT_CONTEXT_METHODS } from "../src/shared/runtime/chat-context";
 import { USER_PROFILE_REPOSITORY_METHODS } from "../src/shared/runtime/user-profiles";
 import { SESSION_REPOSITORY_METHODS } from "../src/shared/runtime/sessions";
@@ -433,6 +434,7 @@ export class BackgroundRuntime {
         ...USER_PROFILE_REPOSITORY_METHODS,
         ...SESSION_REPOSITORY_METHODS,
         ...CHAT_CONTEXT_METHODS,
+        ...CHAT_GENERATION_METHODS,
         "runtime.ping",
         "runtime.getInfo",
         "channels.resolveCandidates",

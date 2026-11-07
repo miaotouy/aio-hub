@@ -11,6 +11,12 @@ import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
   DEFAULT_TOOL_CALL_CONFIG,
 } from "../../shared/agents/types";
+import {
+  createChatGenerationClient,
+  type ChatGenerationCommand,
+  type ChatGenerationRpc,
+} from "../../shared/runtime/chat-generation";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../background-runtime/protocol";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type {
   LlmTransport,
@@ -157,25 +163,7 @@ beforeEach(async () => {
   recall = async () => {
     throw Error("unexpected Recall call");
   };
-  runtime = new BackgroundRuntimeServices(
-    root,
-    undefined,
-    { createTransport: () => ({ send, dispose() {} }) },
-    {
-      runtimeRoot,
-      listKnowledgeLibraries: () => listLibraries(),
-      recall: (command, args, signal) => recall(command, args, signal),
-      getAssetRoot: async () => path.join(root, "assets"),
-      getAssetById: (id) => lookup(id),
-      publishTranscriptionResult: (reference) => publish(reference),
-      getLocalSecurity: async () => ({
-        allowedDirectories: [],
-        blackListRules: [],
-        sandboxMode: "whitelist",
-        maxFileSize: 1024 * 1024,
-      }),
-    }
-  );
+  runtime = createRuntime();
   const owner = runtime.backend!;
   await owner.agents.save({
     operationId: crypto.randomUUID(),
@@ -270,6 +258,28 @@ afterEach(async () => {
   await runtime.shutdown();
   await cleanup(root);
 });
+
+function createRuntime() {
+  return new BackgroundRuntimeServices(
+    root,
+    undefined,
+    { createTransport: () => ({ send, dispose() {} }) },
+    {
+      runtimeRoot,
+      listKnowledgeLibraries: () => listLibraries(),
+      recall: (command, args, signal) => recall(command, args, signal),
+      getAssetRoot: async () => path.join(root, "assets"),
+      getAssetById: (id) => lookup(id),
+      publishTranscriptionResult: (reference) => publish(reference),
+      getLocalSecurity: async () => ({
+        allowedDirectories: [],
+        blackListRules: [],
+        sandboxMode: "whitelist",
+        maxFileSize: 1024 * 1024,
+      }),
+    }
+  );
+}
 
 async function scope(split = false) {
   const backend = runtime.backend!;
@@ -727,4 +737,339 @@ it("stops before model submission when asset metadata cannot be refreshed", asyn
   await expect(execute()).rejects.toThrow("附件转写准备失败");
   expect(requests).toHaveLength(0);
   await executor.dispose();
+});
+
+// Public acceptance/observation contracts: these run the same saved pipeline as production RPC.
+const generations = createChatGenerationClient({
+  async call<M extends keyof ChatGenerationRpc>(
+    method: M,
+    payload: ChatGenerationRpc[M]["params"]
+  ) {
+    const reply = await runtime.dispatch(
+      {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+        id: crypto.randomUUID(),
+        method,
+        payload,
+      },
+      {}
+    );
+    if (!reply.ok)
+      throw Object.assign(new Error(reply.error!.message), {
+        code: reply.error!.code,
+      });
+    return reply.result as ChatGenerationRpc[M]["result"];
+  },
+});
+async function generationCommand(
+  overrides: Partial<ChatGenerationCommand> = {}
+): Promise<ChatGenerationCommand> {
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  return {
+    operationId: crypto.randomUUID(),
+    sessionId: "session",
+    expectedSessionRevision: saved.index.repositoryRevision!,
+    targetNodeId: "user",
+    mode: "reply",
+    agent: { id: "agent" },
+    ...overrides,
+  };
+}
+async function completed(id: string) {
+  await expect
+    .poll(async () => (await generations.read(id)).snapshot.status, {
+      timeout: 10000,
+    })
+    .toBe("completed");
+  return (await generations.read(id)).snapshot;
+}
+async function editSession(edit: (value: SessionDocument) => void) {
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  const document = { ...saved.index, ...saved.detail };
+  edit(document);
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.index.repositoryRevision!,
+    session: document,
+  });
+}
+async function descendant(parentId: string) {
+  await editSession((saved) => {
+    saved.nodes[parentId].childrenIds.push("next-user");
+    saved.nodes["next-user"] = {
+      id: "next-user",
+      parentId,
+      childrenIds: [],
+      role: "user",
+      content: "Follow parent",
+      status: "complete",
+    };
+  });
+  return generations.submit(
+    await generationCommand({ targetNodeId: "next-user" })
+  );
+}
+function heldFrames() {
+  const entered = deferred<void>(),
+    release = deferred<void>();
+  let round = 0;
+  frames = async function* (options) {
+    const current = ++round;
+    if (current === 1) {
+      yield frame("parent", { content: "partial " });
+      entered.resolve();
+      await Promise.race([
+        release.promise,
+        new Promise<void>((done) =>
+          options.signal?.addEventListener("abort", () => done(), {
+            once: true,
+          })
+        ),
+      ]);
+      if (options.signal?.aborted) return;
+      yield frame("parent", { content: "parent completed" }, "stop");
+    } else
+      yield frame("other-" + current, { content: "reply-" + current }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  return { entered, release };
+}
+
+it("accepts public generation against saved bindings and parameter overrides and replays its receipt without executing twice", async () => {
+  await editSession((saved) => {
+    saved.parameterOverrides = {
+      temperature: 0.7,
+      custom: { enabled: true, params: { replace: "session" } },
+    };
+  });
+  const command = await generationCommand({
+    modelOverride: { profileId: "profile", modelId: "temporary" },
+  });
+  const receipt = await generations.submit(command);
+  await completed(receipt.id);
+  const body = requests[0].body as { value: Record<string, unknown> };
+  expect(body.value).toMatchObject({
+    model: "temporary",
+    temperature: 0.7,
+    kept: "saved",
+    replace: "session",
+  });
+  expect(JSON.stringify(body.value)).toContain("Saved history");
+  expect(JSON.stringify(body.value)).toContain(
+    "Saved Agent greets Saved persona"
+  );
+  await editSession((saved) => {
+    saved.name = "Changed after acceptance";
+  });
+  expect(await generations.submit(command)).toEqual(receipt);
+  expect(requests).toHaveLength(1);
+  expect(await generations.list("session")).toEqual([
+    expect.objectContaining({
+      id: receipt.id,
+      status: "completed",
+      binding: {
+        agentId: "agent",
+        agentRevision: 1,
+        profileId: "profile",
+        modelId: "temporary",
+      },
+    }),
+  ]);
+  expect(
+    (await runtime.backend!.sessions.get("session"))!.detail.nodes[
+      receipt.assistantNodeId
+    ]
+  ).toMatchObject({ content: "answer", status: "complete" });
+});
+it("continues in a new sibling while preserving the original reply and supplying its prefix to the model", async () => {
+  const first = await generations.submit(await generationCommand());
+  await completed(first.id);
+  frames = async function* () {
+    yield frame("continued", { content: " and more" }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  const second = await generations.submit(
+    await generationCommand({
+      mode: "continue",
+      targetNodeId: first.assistantNodeId,
+    })
+  );
+  await completed(second.id);
+  expect(second.assistantNodeId).not.toBe(first.assistantNodeId);
+  const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+  expect(saved.nodes[first.assistantNodeId]).toMatchObject({
+    content: "answer",
+    parentId: "user",
+  });
+  expect(saved.nodes[second.assistantNodeId]).toMatchObject({
+    content: "answer and more",
+    parentId: "user",
+    status: "complete",
+  });
+  expect(JSON.stringify(requests[1].body)).toContain('"content":"answer"');
+});
+it("reparses the saved reply through the production tool loop without repeating its first model request", async () => {
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  agent.toolCallConfig = {
+    ...agent.toolCallConfig!,
+    enabled: true,
+    defaultToolEnabled: true,
+    defaultAutoApprove: true,
+  };
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent,
+  });
+  let invoked = 0;
+  await runtime.backend!.registry.register({
+    id: "generation-echo",
+    name: "Echo",
+    methods: [
+      {
+        metadata: {
+          name: "echo",
+          displayName: "Echo",
+          agentCallable: true,
+          returnType: "string",
+          parameters: [{ name: "text", type: "string", required: true }],
+        },
+        invoke: (args) => {
+          invoked++;
+          return String(args.text);
+        },
+      },
+    ],
+  });
+  await editSession((saved) => {
+    saved.nodes.user.childrenIds.push("reparse");
+    saved.nodes.reparse = {
+      id: "reparse",
+      parentId: "user",
+      childrenIds: [],
+      role: "assistant",
+      status: "complete",
+      content:
+        "<<<[TOOL_REQUEST]>>>\ntool_name:「始」generation-echo「末」,\ncommand:「始」echo「末」,\ntext:「始」saved invocation「末」\n<<<[END_TOOL_REQUEST]>>>",
+    };
+  });
+  const receipt = await generations.submit(
+    await generationCommand({ mode: "reparse", targetNodeId: "reparse" })
+  );
+  await completed(receipt.id);
+  expect(receipt.assistantNodeId).toBe("reparse");
+  expect(invoked).toBe(1);
+  expect(requests).toHaveLength(1);
+  expect(JSON.stringify(requests[0].body)).toContain("saved invocation");
+  expect(await runtime.backend!.tools.list()).toEqual([
+    expect.objectContaining({
+      status: "completed",
+      owner: expect.objectContaining({ generationId: receipt.id }),
+    }),
+  ]);
+});
+it("runs sibling branches concurrently while dependent descendants wait and then use the completed ancestor context", async () => {
+  const hold = heldFrames(),
+    drained = deferred<void>();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await hold.entered.promise;
+    runtime
+      .backend!.chatSessions.getScope(parent.id)!
+      .defer(() => drained.promise);
+    const child = await descendant(parent.assistantNodeId);
+    const sibling = await generations.submit(await generationCommand());
+    await completed(sibling.id);
+    expect((await generations.read(child.id)).snapshot).toMatchObject({
+      status: "queued",
+      blockedBy: [parent.id],
+    });
+    expect(requests).toHaveLength(2);
+    hold.release.resolve();
+    await completed(parent.id);
+    expect((await generations.read(child.id)).snapshot.status).toBe("queued");
+    expect(requests).toHaveLength(2);
+    drained.resolve();
+    await completed(child.id);
+    expect(JSON.stringify(requests[2].body)).toContain(
+      "partial parent completed"
+    );
+    expect(JSON.stringify(requests[2].body)).toContain("Follow parent");
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(saved.nodes[parent.assistantNodeId].content).toBe(
+      "partial parent completed"
+    );
+    expect(saved.nodes[sibling.assistantNodeId].content).toBe("reply-2");
+    expect(saved.nodes[child.assistantNodeId].content).toBe("reply-3");
+  } finally {
+    hold.release.resolve();
+    drained.resolve();
+  }
+});
+it("cancels a queued descendant without calling its model or cancelling the independent parent", async () => {
+  const hold = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await hold.entered.promise;
+    const child = await descendant(parent.assistantNodeId);
+    expect((await generations.cancel(child.id)).status).toBe("cancelled");
+    expect((await generations.read(parent.id)).snapshot.status).toBe("running");
+    hold.release.resolve();
+    await completed(parent.id);
+    expect(requests).toHaveLength(1);
+    expect((await generations.read(child.id)).snapshot.status).toBe(
+      "cancelled"
+    );
+  } finally {
+    hold.release.resolve();
+  }
+});
+it("interrupts running and queued generations on shutdown, materializes partial output and recovers receipts without resubmitting", async () => {
+  const hold = heldFrames();
+  try {
+    const command = await generationCommand();
+    const parent = await generations.submit(command);
+    await hold.entered.promise;
+    const child = await descendant(parent.assistantNodeId);
+    await runtime.shutdown();
+    runtime = createRuntime();
+    // Read immediately after construction: repository recovery must precede the public result.
+    expect((await generations.read(parent.id)).snapshot.status).toBe(
+      "interrupted"
+    );
+    expect((await generations.read(child.id)).snapshot.status).toBe(
+      "interrupted"
+    );
+    expect(await generations.submit(command)).toEqual(parent);
+    expect(
+      requests.filter((request) => request.url.includes("/chat/completions"))
+    ).toHaveLength(1);
+    expect(
+      (await runtime.backend!.sessions.get("session"))!.detail.nodes[
+        parent.assistantNodeId
+      ]
+    ).toMatchObject({ content: "partial ", status: "error" });
+  } finally {
+    hold.release.resolve();
+  }
+});
+it("rejects stale or forged public commands before accepting a run or modifying the saved tree", async () => {
+  const command = await generationCommand();
+  await expect(
+    generations.submit({
+      ...command,
+      executionAgent: { id: "forged" },
+    } as ChatGenerationCommand)
+  ).rejects.toMatchObject({ code: "INVALID_CHAT_GENERATION" });
+  await editSession((saved) => {
+    saved.name = "New revision";
+  });
+  await expect(generations.submit(command)).rejects.toMatchObject({
+    code: "SESSION_REVISION_CONFLICT",
+  });
+  expect(await generations.list()).toEqual([]);
+  expect(requests).toHaveLength(0);
+  expect(
+    Object.keys((await runtime.backend!.sessions.get("session"))!.detail.nodes)
+  ).toEqual(["root", "user"]);
 });

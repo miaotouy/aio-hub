@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { generationCommand } from "./generation-command";
 import {
   mergeGenerationSession,
   type GenerationOwnedOutput,
@@ -143,38 +144,6 @@ export class ChatGenerationJournal {
   private get db() {
     return this.ports.database();
   }
-  private command(value: ChatGenerationCommand) {
-    assertArguments(value);
-    if (
-      Object.keys(value).some(
-        (key) =>
-          ![
-            "operationId",
-            "sessionId",
-            "expectedSessionRevision",
-            "targetNodeId",
-            "mode",
-            "agent",
-          ].includes(key)
-      ) ||
-      !["reply", "continue", "reparse"].includes(value.mode) ||
-      !integer(value.expectedSessionRevision)
-    )
-      fail("INVALID_CHAT_GENERATION", "生成请求格式无效，请重新发送");
-    identity(value.sessionId);
-    identity(value.targetNodeId);
-    assertArguments(value.agent);
-    identity(value.agent.id);
-    if (
-      Object.keys(value.agent).some(
-        (key) => !["id", "expectedRevision"].includes(key)
-      ) ||
-      (value.agent.expectedRevision !== undefined &&
-        !integer(value.agent.expectedRevision))
-    )
-      fail("INVALID_CHAT_GENERATION", "智能体引用无效，请重新选择");
-    return clone(value);
-  }
   private stored(id: string): ChatGenerationSnapshot {
     identity(id);
     const row = this.db
@@ -217,7 +186,7 @@ export class ChatGenerationJournal {
     seed: ChatGenerationSeed | undefined,
     ownerId: string
   ): Promise<ChatGenerationReceipt> {
-    const command = this.command(value);
+    const command = generationCommand(value);
     identity(ownerId);
     const frozen = seed ? clone(seed) : undefined;
     return this.ports.track(async () => {
@@ -266,7 +235,16 @@ export class ChatGenerationJournal {
           (command.mode === "reply"
             ? assistant.parentId !== command.targetNodeId ||
               !!current.document.nodes[assistant.id]
-            : assistant.id !== command.targetNodeId)
+            : command.mode === "continue" &&
+                assistant.id !== command.targetNodeId
+              ? !!current.document.nodes[assistant.id] ||
+                assistant.parentId !==
+                  current.document.nodes[command.targetNodeId].parentId ||
+                current.document.nodes[command.targetNodeId].role !==
+                  "assistant" ||
+                assistant.content !==
+                  current.document.nodes[command.targetNodeId].content
+              : assistant.id !== command.targetNodeId)
         )
           fail(
             "INVALID_CHAT_GENERATION",
@@ -277,10 +255,20 @@ export class ChatGenerationJournal {
             "SELECT body_json FROM chat_generations WHERE session_id=? AND status IN ('queued','running','waitingApproval')"
           )
           .all(command.sessionId);
+        const ancestors = new Set<string>();
+        for (let node = document.nodes[assistant.id]; node?.parentId;) {
+          if (ancestors.has(node.parentId))
+            fail("INVALID_SESSION_TREE", "会话消息关系异常");
+          ancestors.add(node.parentId);
+          node = document.nodes[node.parentId];
+        }
+        const blockedBy: string[] = [];
         for (const row of active) {
           const run = JSON.parse(
             String(row.body_json)
           ) as ChatGenerationSnapshot;
+          if (run.nodeIds.some((id) => ancestors.has(id)))
+            blockedBy.push(run.id);
           if (run.nodeIds.includes(assistant.id))
             fail(
               "CHAT_GENERATION_BUSY",
@@ -310,6 +298,7 @@ export class ChatGenerationJournal {
           updatedAt: now,
           nodeIds: [assistant.id],
           streamBytes: 0,
+          ...(blockedBy.length ? { blockedBy } : {}),
         };
         this.setStream(
           record,

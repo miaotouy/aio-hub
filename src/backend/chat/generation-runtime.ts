@@ -1,0 +1,333 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { BackendServices } from "../services";
+import type {
+  ChatPipelineRuntime,
+  ChatPipelineScope,
+} from "./pipeline-runtime";
+import type { ChatSingleNodeRuntime } from "./single-node-runtime";
+import type { ChatGenerationSessionScope } from "./generation-session-runtime";
+import type {
+  ChatGenerationCommand,
+  ChatGenerationReceipt,
+  ChatGenerationRpc,
+  ChatGenerationCursor,
+} from "../../shared/runtime/chat-generation";
+import { cleanMetadataForClone } from "../../shared/chat/treeMutations";
+import { resolveChannelToolHandling } from "../../tools/llm-chat/core/tool-calling/channel-tool-handling";
+import { executionNodes } from "./execution-nodes";
+import { generationCommand } from "./generation-command";
+import { fail, identity } from "./document";
+import { assertArguments } from "../tools/types";
+import { createModuleLogger } from "../logging";
+const logger = createModuleLogger("backend/chat/generations");
+const terminal = (status: string) =>
+  ["completed", "cancelled", "error", "interrupted"].includes(status);
+interface Job {
+  command: ChatGenerationCommand;
+  owner: ChatGenerationSessionScope;
+  pipeline: ChatPipelineScope;
+  running?: Promise<void>;
+}
+/** Accepted generation owner. Request/observer lifetimes never own an accepted run. */
+export class ChatGenerationRuntime {
+  private jobs = new Map<string, Job>();
+  private accepting = new Set<Promise<ChatGenerationReceipt>>();
+  private pumping?: Promise<void>;
+  private wakeRequested = false;
+  private stopping?: Promise<void>;
+  private closing = false;
+  private unsubscribe: () => void;
+  constructor(
+    private backend: BackendServices,
+    private pipelines: ChatPipelineRuntime,
+    private singleNodes: ChatSingleNodeRuntime
+  ) {
+    this.unsubscribe = backend.chatSessions.onReleased(() => this.wake());
+  }
+  submit(value: unknown): Promise<ChatGenerationReceipt> {
+    if (this.closing) fail("CHAT_GENERATION_STOPPED", "聊天后台正在退出");
+    const command = generationCommand(value);
+    const task = this.accept(command);
+    this.accepting.add(task);
+    void task.finally(() => this.accepting.delete(task)).catch(() => {});
+    return task;
+  }
+  private async accept(command: ChatGenerationCommand) {
+    let pipeline: ChatPipelineScope | undefined;
+    const receipt = await this.backend.chatSessions.accept(
+      command,
+      async (session, context) => {
+        const target = session.nodes[command.targetNodeId];
+        if (
+          !target ||
+          target.isEnabled === false ||
+          (command.mode === "reply"
+            ? target.role !== "user"
+            : target.role !== "assistant")
+        )
+          fail(
+            "INVALID_CHAT_GENERATION_TARGET",
+            "请选择可用的用户消息或助手回复"
+          );
+        if (
+          command.mode !== "reply" &&
+          ["queued", "waiting", "generating"].includes(target.status)
+        )
+          fail(
+            "CHAT_GENERATION_BUSY",
+            "当前消息仍在生成，请等待完成或停止后重试"
+          );
+        pipeline = await this.pipelines.createScope({
+          agent: command.agent,
+          profileId:
+            command.modelOverride?.profileId ||
+            (command.mode === "reply" ? undefined : target.metadata?.profileId),
+          signal: context.signal,
+        });
+        context.defer(() => pipeline!.dispose());
+        context.signal.throwIfAborted();
+        const profile = pipeline.profile;
+        const modelId =
+          command.modelOverride?.modelId ||
+          (command.mode === "reply" ? undefined : target.metadata?.modelId) ||
+          pipeline.agent.modelId;
+        const model = profile.models.find((model) => model.id === modelId);
+        if (!model || profile.enabled === false)
+          fail(
+            "CHAT_GENERATION_MODEL_UNAVAILABLE",
+            "生成使用的渠道或模型已变化，请重新选择"
+          );
+        const override = session.parameterOverrides ?? {},
+          base = pipeline.agent.parameters ?? {};
+        pipeline.agent = {
+          ...pipeline.agent,
+          profileId: profile.id,
+          modelId,
+          parameters: {
+            ...base,
+            ...override,
+            custom: {
+              enabled:
+                override.custom?.enabled ?? base.custom?.enabled ?? false,
+              params: { ...base.custom?.params, ...override.custom?.params },
+            },
+          },
+        };
+        let assistant = target;
+        const now = new Date().toISOString();
+        if (command.mode !== "reparse") {
+          assistant = executionNodes.createNode({
+            role: "assistant",
+            content: command.mode === "continue" ? target.content : "",
+            parentId: command.mode === "continue" ? target.parentId : target.id,
+            metadata: {
+              ...(command.mode === "continue"
+                ? cleanMetadataForClone(target.metadata)
+                : {}),
+              ...(command.mode === "continue"
+                ? { isContinuation: true, continuationPrefix: target.content }
+                : {}),
+            },
+          });
+          executionNodes.addNodeToSession(session, assistant);
+        }
+        executionNodes.updateActiveLeaf(session, assistant.id);
+        assistant.status = "queued";
+        assistant.timestamp ??= now;
+        assistant.metadata = {
+          ...assistant.metadata,
+          isQueued: true,
+          agentId: pipeline.agent.id,
+          agentName: pipeline.agent.name,
+          profileId: profile.id,
+          profileName: profile.name,
+          providerType: profile.type,
+          modelId,
+          modelName: model.name || modelId,
+          modelIcon: model.icon,
+        };
+        // Avoid undefined fields crossing the durable JSON boundary.
+        assistant.metadata = JSON.parse(JSON.stringify(assistant.metadata));
+        return {
+          session,
+          assistantNodeId: assistant.id,
+          binding: {
+            agentId: pipeline.agent.id,
+            agentRevision: pipeline.agent.repositoryRevision!,
+            profileId: profile.id,
+            modelId,
+          },
+        };
+      }
+    );
+    // A replay is resolved before preparing mutable state and never restarts work.
+    if (pipeline) {
+      const owner = this.backend.chatSessions.getScope(receipt.id);
+      if (owner && !terminal(owner.snapshot.status)) {
+        this.jobs.set(receipt.id, { owner, pipeline, command });
+        this.wake();
+      }
+    }
+    return receipt;
+  }
+  private wake() {
+    if (this.closing) return;
+    this.wakeRequested = true;
+    if (this.pumping) return;
+    this.pumping = (async () => {
+      do {
+        this.wakeRequested = false;
+        await this.pump();
+      } while (this.wakeRequested && !this.closing);
+    })()
+      .catch((error) => {
+        logger.error("生成调度失败", error);
+        // A failed schedule must leave observable terminal receipts, not abandoned queued work.
+        return Promise.allSettled(
+          [...this.jobs.values()]
+            .filter((job) => !job.running)
+            .map((job) => job.owner.finish("error", "生成调度失败，请重新发起"))
+        ).then(() => {});
+      })
+      .finally(() => {
+        this.pumping = undefined;
+        if (this.wakeRequested && !this.closing) this.wake();
+      });
+  }
+  private async pump() {
+    const runs = await this.backend.chatSessions.list();
+    const statuses = new Map(runs.map((run) => [run.id, run.status]));
+    for (const [id, job] of this.jobs) {
+      if (job.running) continue;
+      if (terminal(job.owner.snapshot.status)) {
+        this.jobs.delete(id);
+        continue;
+      }
+      if (
+        job.owner.snapshot.blockedBy?.some((id) => {
+          const status = statuses.get(id);
+          return status !== undefined && !terminal(status);
+        })
+      )
+        continue;
+      const ancestors = new Set(
+        executionNodes
+          .getNodePath(job.owner.session, job.owner.receipt.assistantNodeId)
+          .slice(0, -1)
+          .map((node) => node.id)
+      );
+      if (
+        this.backend.chatSessions
+          .resourceRuns(job.owner.receipt.sessionId)
+          .some(
+            (run) =>
+              run.id !== id &&
+              run.nodeIds.some((nodeId) => ancestors.has(nodeId))
+          )
+      )
+        continue;
+      if (this.closing) break;
+      job.running = this.execute(job).finally(() => {
+        this.jobs.delete(id);
+        this.wake();
+      });
+      void job.running.catch((error) => logger.error("生成收尾失败", error));
+    }
+  }
+  private async execute({ owner, pipeline, command }: Job) {
+    try {
+      await owner.start();
+      owner.signal.throwIfAborted();
+      const assistant = owner.session.nodes[owner.receipt.assistantNodeId];
+      let path = executionNodes.getNodePath(
+        owner.session,
+        command.mode === "reply" ? command.targetNodeId : assistant.id
+      );
+      if (command.mode === "reparse") {
+        const index = path.map((node) => node.role).lastIndexOf("user");
+        if (index >= 0) path = path.slice(0, index + 1);
+      }
+      const handling = resolveChannelToolHandling(
+        pipeline.profile,
+        pipeline.vcpWsUrl
+      );
+      const execution = this.singleNodes.createScope(owner, { pipeline });
+      await execution.orchestrate({
+        session: owner.session,
+        assistantNode: assistant,
+        pathToUserNode: path,
+        isContinuation: command.mode === "continue",
+        isReparse: command.mode === "reparse",
+        executionAgent: pipeline.agent,
+        effectiveUserProfile: pipeline.userProfile ?? null,
+        agentConfig: {
+          profileId: owner.snapshot.binding.profileId,
+          modelId: owner.snapshot.binding.modelId,
+          parameters: pipeline.agent.parameters ?? {},
+        },
+        abortControllers: new Map(),
+        generatingNodes: new Set(),
+        consumeTextCallsLocally:
+          command.mode === "reparse" ||
+          handling.handling.callConsumer === "aio",
+        splitVcpResponses: handling.isVcpTextChannel,
+      });
+    } catch (error) {
+      if (!terminal(owner.snapshot.status))
+        await owner.finish(
+          "error",
+          error instanceof Error ? error.message : "生成执行失败"
+        );
+    }
+  }
+  async call(
+    method: keyof ChatGenerationRpc,
+    value: unknown
+  ): Promise<unknown> {
+    if (method === "chat.submitGeneration") return this.submit(value);
+    assertArguments(value);
+    if (method === "chat.listGenerations") {
+      if (Object.keys(value).some((key) => key !== "sessionId"))
+        fail("INVALID_CHAT_GENERATION", "生成列表参数无效");
+      if (value.sessionId !== undefined) identity(value.sessionId);
+      return this.backend.sessions.generations.list(
+        value.sessionId as string | undefined
+      );
+    }
+    identity(value.id);
+    if (
+      Object.keys(value).some(
+        (key) =>
+          ![
+            "id",
+            ...(method === "chat.readGeneration" ? ["cursor"] : []),
+          ].includes(key)
+      )
+    )
+      fail("INVALID_CHAT_GENERATION", "生成任务参数无效");
+    if (method === "chat.cancelGeneration") {
+      await this.backend.chatSessions.cancel(value.id);
+      this.wake();
+      return this.backend.sessions.generations.get(value.id);
+    }
+    return this.backend.chatSessions.read(
+      value.id,
+      value.cursor as unknown as ChatGenerationCursor | undefined
+    );
+  }
+  shutdown(): Promise<void> {
+    if (this.stopping) return this.stopping;
+    this.closing = true;
+    this.unsubscribe();
+    return (this.stopping = (async () => {
+      await this.singleNodes.shutdown();
+      await Promise.allSettled(this.accepting);
+      await this.pumping;
+      await Promise.allSettled(
+        [...this.jobs.values()].map((job) => job.running)
+      );
+      this.jobs.clear();
+    })());
+  }
+}

@@ -9,6 +9,7 @@ export interface ChatGenerationCommand {
   targetNodeId: string;
   mode: "reply" | "continue" | "reparse";
   agent: ToolAgentReference;
+  modelOverride?: { profileId: string; modelId: string };
 }
 export type ChatGenerationStatus =
   | "queued"
@@ -48,6 +49,8 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
     { contentHash: string; reasoningHash: string }
   >;
   error?: string;
+  /** Accepted ancestor runs must release their resources before this lane starts. */
+  blockedBy?: string[];
 }
 export interface ChatGenerationEvent {
   sequence: number;
@@ -73,4 +76,51 @@ export interface ChatGenerationRead {
     content: string;
     reasoningContent: string;
   }>;
+}
+
+export interface ChatGenerationRpc {
+  "chat.submitGeneration": {
+    params: ChatGenerationCommand;
+    result: ChatGenerationReceipt;
+  };
+  "chat.readGeneration": {
+    params: { id: string; cursor?: ChatGenerationCursor };
+    result: ChatGenerationRead;
+  };
+  "chat.listGenerations": {
+    params: { sessionId?: string };
+    result: ChatGenerationSnapshot[];
+  };
+  "chat.cancelGeneration": {
+    params: { id: string };
+    result: ChatGenerationSnapshot;
+  };
+}
+export const CHAT_GENERATION_METHODS = [
+  "chat.submitGeneration",
+  "chat.readGeneration",
+  "chat.listGenerations",
+  "chat.cancelGeneration",
+] as const satisfies readonly (keyof ChatGenerationRpc)[];
+export function createChatGenerationClient(transport: {
+  call<M extends keyof ChatGenerationRpc>(
+    method: M,
+    payload: ChatGenerationRpc[M]["params"]
+  ): Promise<ChatGenerationRpc[M]["result"]>;
+}) {
+  return {
+    submit: (command: ChatGenerationCommand) =>
+      transport.call("chat.submitGeneration", command),
+    read: (id: string, cursor?: ChatGenerationCursor) =>
+      transport.call("chat.readGeneration", {
+        id,
+        ...(cursor ? { cursor } : {}),
+      }),
+    list: (sessionId?: string) =>
+      transport.call(
+        "chat.listGenerations",
+        sessionId === undefined ? {} : { sessionId }
+      ),
+    cancel: (id: string) => transport.call("chat.cancelGeneration", { id }),
+  };
 }

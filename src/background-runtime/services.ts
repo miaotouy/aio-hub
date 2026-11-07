@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChatGenerationRuntime } from "../backend/chat/generation-runtime";
+import {
+  CHAT_GENERATION_METHODS,
+  type ChatGenerationRpc,
+} from "../shared/runtime/chat-generation";
 import { ChatTranscriptionPreparation } from "../backend/chat/transcription-preparation";
 import { ChatTranscriptionTasks } from "../backend/chat/transcription-tasks";
 import { createModuleLogger } from "../backend/logging";
@@ -54,6 +59,7 @@ export class BackgroundRuntimeServices {
   readonly chatResponses?: ChatResponseRuntime;
   readonly chatMaintenance?: ChatMaintenanceRuntime;
   readonly chatSingleNodes?: ChatSingleNodeRuntime;
+  readonly chatGenerations?: ChatGenerationRuntime;
   readonly chatTranscriptions?: ChatTranscriptionRuntime;
   readonly chatTranscriptionTasks?: ChatTranscriptionTasks;
   readonly chatTranscriptionPreparation?: ChatTranscriptionPreparation;
@@ -159,6 +165,11 @@ export class BackgroundRuntimeServices {
             () => this.models,
             this.chatTranscriptionPreparation
           );
+          this.chatGenerations = new ChatGenerationRuntime(
+            this.backend,
+            this.chatPipelines!,
+            this.chatSingleNodes
+          );
         }
         void this.chatTranscriptionTasks
           .ready()
@@ -203,6 +214,41 @@ export class BackgroundRuntimeServices {
     request: BackgroundJsRuntimeRequest,
     runtimeInfo: object
   ): Promise<BackgroundJsRuntimeResponse> {
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (CHAT_GENERATION_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.chatGenerations)
+        return this.failure(
+          request,
+          "CHAT_GENERATION_UNAVAILABLE",
+          "后台生成服务尚未连接，请重新启动应用"
+        );
+      try {
+        const result = await this.chatGenerations.call(
+          request.method as keyof ChatGenerationRpc,
+          request.payload
+        );
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        const known =
+          error instanceof SessionRepositoryError ||
+          error instanceof AgentRepositoryError ||
+          error instanceof UserProfileRepositoryError ||
+          error instanceof ContextDependencyError ||
+          error instanceof ToolRuntimeError;
+        return this.failure(
+          request,
+          known ? error.code : "CHAT_GENERATION_FAILED",
+          known ? error.message : "生成请求失败，请检查会话和模型设置后重试"
+        );
+      }
+    }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (CHAT_CONTEXT_METHODS as readonly string[]).includes(request.method)
@@ -529,6 +575,7 @@ export class BackgroundRuntimeServices {
     return (this.stopping ??= (async () => {
       this.probeDrafts.clear();
       this.http?.shutdown();
+      await this.chatGenerations?.shutdown();
       await this.chatSingleNodes?.shutdown();
       await this.chatContexts?.shutdown();
       await this.chatTranscriptionTasks?.shutdown();

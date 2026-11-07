@@ -1,10 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { mergeGenerationSession } from "./generation-merge";
 import type { SessionRepository } from "./repository";
 import type { ChatGenerationSeed } from "./generation-journal";
 import type { GenerationOwnedOutput } from "./generation-merge";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type {
+  ChatGenerationCursor,
   ChatGenerationCommand,
   ChatGenerationReceipt,
   ChatGenerationSnapshot,
@@ -68,6 +70,17 @@ export class ChatGenerationSessionRuntime {
   private readonly resourceDrains = new Set<Promise<void>>();
   private readonly lifetime = new AbortController();
   private stopping?: Promise<void>;
+  private releasing = new Map<string, Lane>();
+  resourceRuns(sessionId: string) {
+    return [...this.lanes.values(), ...this.releasing.values()]
+      .filter((lane) => lane.run.sessionId === sessionId)
+      .map((lane) => structuredClone(lane.run));
+  }
+  private released = new Set<() => void>();
+  onReleased(listener: () => void) {
+    this.released.add(listener);
+    return () => this.released.delete(listener);
+  }
   constructor(
     private readonly repository: SessionRepository,
     private readonly ready: () => Promise<void> = async () => {}
@@ -183,6 +196,7 @@ export class ChatGenerationSessionRuntime {
   }
   private release(lane: Lane) {
     if (lane.disposed) return;
+    this.releasing.set(lane.run.id, lane);
     lane.controller.abort();
     this.lanes.delete(lane.run.id);
     this.scopes.delete(lane.run.id);
@@ -201,7 +215,19 @@ export class ChatGenerationSessionRuntime {
       });
     lane.disposed = drain;
     this.resourceDrains.add(drain);
-    void drain.finally(() => this.resourceDrains.delete(drain)).catch(() => {});
+    void drain
+      .finally(() => {
+        this.resourceDrains.delete(drain);
+        this.releasing.delete(lane.run.id);
+        for (const listener of this.released) {
+          try {
+            listener();
+          } catch (error) {
+            logger.warn("生成释放通知失败", error);
+          }
+        }
+      })
+      .catch(() => {});
   }
   private async failed(lane: Lane, error: unknown) {
     lane.failure ??= error;
@@ -341,7 +367,55 @@ export class ChatGenerationSessionRuntime {
       session: lane.session,
       abortController: lane.controller,
       signal: lane.controller.signal,
-      start: () => persist(lane.session, "running"),
+      start: () => {
+        this.admit(lane);
+        return this.serial(lane.run.sessionId, async () => {
+          this.admit(lane);
+          if (lane.run.status !== "queued")
+            fail("CHAT_GENERATION_BUSY", "生成任务已开始");
+          const saved = await this.repository.get(lane.run.sessionId);
+          if (!saved) fail("SESSION_NOT_FOUND", "会话已删除");
+          const latest = normalizeDocument({ ...saved.index, ...saved.detail });
+          const merged = mergeGenerationSession(
+            lane.base,
+            lane.session,
+            latest,
+            lane.output
+          );
+          // Refresh content in place: executors retain live node references and branch selection.
+          const activeLeafId = lane.session.activeLeafId;
+          for (const id of Object.keys(lane.session.nodes)) {
+            if (!merged.nodes[id]) delete lane.session.nodes[id];
+          }
+          for (const [id, incoming] of Object.entries(merged.nodes)) {
+            const existing = lane.session.nodes[id];
+            if (!existing) {
+              lane.session.nodes[id] = incoming;
+              continue;
+            }
+            const selected = existing.lastSelectedChildId;
+            for (const key of Object.keys(existing))
+              delete (existing as unknown as Record<string, unknown>)[key];
+            Object.assign(existing, incoming);
+            if (selected && existing.childrenIds.includes(selected))
+              existing.lastSelectedChildId = selected;
+          }
+          const nodes = lane.session.nodes;
+          for (const key of Object.keys(lane.session))
+            delete (lane.session as unknown as Record<string, unknown>)[key];
+          Object.assign(lane.session, merged, {
+            nodes,
+            activeLeafId: nodes[activeLeafId]
+              ? activeLeafId
+              : merged.rootNodeId,
+          });
+          lane.base = latest;
+          const assistant = lane.session.nodes[lane.run.assistantNodeId];
+          assistant.status = "waiting";
+          if (assistant.metadata) delete assistant.metadata.isQueued;
+          await this.save(lane, lane.session, "running");
+        });
+      },
       setWaitingApproval: (waiting) =>
         persist(lane.session, waiting ? "waitingApproval" : "running"),
       persistSession: (input) => persist(input),
@@ -382,7 +456,16 @@ export class ChatGenerationSessionRuntime {
       },
     };
   }
+  async list(sessionId?: string) {
+    await this.ready();
+    return this.repository.generations.list(sessionId);
+  }
+  async read(id: string, cursor?: ChatGenerationCursor) {
+    await this.ready();
+    return this.repository.generations.read(id, cursor);
+  }
   async cancel(id: string) {
+    await this.ready();
     const scope = this.scopes.get(id);
     if (scope) await scope.cancel();
     else await this.repository.generations.cancel(id);

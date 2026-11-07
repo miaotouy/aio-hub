@@ -507,3 +507,61 @@ it("imports new-session generation projections and rolls back a corrupt archive 
     "durable archive"
   );
 });
+it.each(["cancelled", "interrupted"] as const)(
+  "settles accepted Knowledge tool audits on %s without a live executor",
+  async (status) => {
+    const owner = repository();
+    const { command, seed } = await prepare(owner);
+    seed.session.nodes.user.childrenIds = ["knowledge"];
+    seed.session.nodes.assistant.parentId = "knowledge";
+    seed.session.nodes.knowledge = {
+      id: "knowledge",
+      parentId: "user",
+      childrenIds: ["assistant"],
+      role: "tool",
+      content: "",
+      status: "queued",
+      metadata: {
+        knowledgeReferenceUserMessageId: "user",
+        toolCalls: [
+          {
+            requestId: "lookup",
+            toolName: "knowledge.search",
+            status: "pending",
+          },
+        ],
+      },
+    };
+    const receipt = await owner.generations.accept(
+      command,
+      { ...seed, preparationNodeIds: ["knowledge"] },
+      owner.generations.ownerId
+    );
+    let current = owner;
+    if (status === "cancelled") await owner.generations.cancel(receipt.id);
+    else {
+      await owner.close();
+      current = repository();
+      expect(await current.generations.recover()).toBe(1);
+    }
+    expect((await current.generations.get(receipt.id)).status).toBe(status);
+    expect((await document(current)).nodes.knowledge).toMatchObject({
+      status: "error",
+      metadata: {
+        toolCalls: [
+          {
+            status: status === "cancelled" ? "cancelled" : "error",
+            resultMetadata: { failureType: status.toUpperCase() },
+          },
+        ],
+      },
+    });
+    expect(
+      await current.generations.accept(
+        command,
+        undefined,
+        current.generations.ownerId
+      )
+    ).toEqual(receipt);
+  }
+);

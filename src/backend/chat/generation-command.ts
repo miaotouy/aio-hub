@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ChatGenerationCommand } from "../../shared/runtime/chat-generation";
+import { normalizeKnowledgeReference } from "../../tools/knowledge-base/core/reference";
 import { normalizeVirtualAttachments } from "../../tools/llm-chat/utils/virtualAttachments";
 import { assertArguments } from "../tools/types";
 import { fail, identity } from "./document";
@@ -71,6 +72,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
             "attachmentIds",
             "virtualAttachments",
             "enableMacroParsing",
+            "knowledgeReference",
           ].includes(key)
       ) ||
       typeof draft.text !== "string" ||
@@ -87,6 +89,17 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
       new Set(draft.attachmentIds).size !== (draft.attachmentIds?.length ?? 0)
     )
       fail("INVALID_CHAT_INPUT", "附件重复，请重新选择");
+    const knowledgeReference =
+      draft.knowledgeReference === undefined
+        ? undefined
+        : normalizeKnowledgeReference(draft.knowledgeReference);
+    if (
+      draft.knowledgeReference !== undefined &&
+      (!knowledgeReference ||
+        !draft.text.trim() ||
+        knowledgeReference.libraryIds.length > 256)
+    )
+      fail("INVALID_CHAT_INPUT", "请填写 Knowledge 查询问题并选择资料库");
     const virtual = normalizeVirtualAttachments(draft.virtualAttachments);
     if (!draft.text.trim() && !draft.attachmentIds?.length && !virtual.length)
       fail("INVALID_CHAT_INPUT", "请填写消息或添加附件");
@@ -96,6 +109,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
       ...structuredClone(input),
       input: {
         ...structuredClone(draft),
+        ...(knowledgeReference ? { knowledgeReference } : {}),
         ...(draft.virtualAttachments ? { virtualAttachments: virtual } : {}),
       },
     };

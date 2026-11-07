@@ -26,6 +26,17 @@ import type {
 import { deferred } from "../tools/__tests__/fixture";
 import type { TranscriptionPublication } from "../../background-runtime/host/transcription-result";
 import type { Asset } from "../../types/asset-management";
+import type {
+  ContextKnowledgePort,
+  ContextKnowledgeRequest,
+} from "../../background-runtime/host/context-knowledge";
+import type {
+  KnowledgeReference,
+  KnowledgeLibrary,
+  KnowledgeChunk,
+  KnowledgeResult,
+} from "../../tools/knowledge-base/types";
+let knowledgeInvoke: ContextKnowledgePort;
 let frames: (options: TransportOptions) => AsyncIterable<string>;
 let requests: WireRequest[];
 let nonStreamReply: string;
@@ -155,6 +166,9 @@ beforeEach(async () => {
   };
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-context-preview-"));
   lookup = async () => null;
+  knowledgeInvoke = async () => {
+    throw Error("unexpected Knowledge call");
+  };
   asrReply = undefined;
   publish = async () => {
     throw Error("Unexpected transcription publication");
@@ -267,6 +281,7 @@ function createRuntime() {
     {
       runtimeRoot,
       listKnowledgeLibraries: () => listLibraries(),
+      knowledge: (request, signal) => knowledgeInvoke(request, signal),
       recall: (command, args, signal) => recall(command, args, signal),
       getAssetRoot: async () => path.join(root, "assets"),
       getAssetById: (id) => lookup(id),
@@ -1639,6 +1654,430 @@ it("keeps an edited pending reply intact and accepts the next input in its own t
       "Input after Authored pending reply"
     );
     expect((await generations.read(first.id)).snapshot.status).toBe("error");
+  } finally {
+    held.release.resolve();
+  }
+});
+function reference(
+  mode: KnowledgeReference["mode"] = "search"
+): KnowledgeReference {
+  return {
+    schemaVersion: 1,
+    type: "knowledge",
+    mode,
+    libraryIds: ["allowed"],
+    libraries: [
+      {
+        id: "allowed",
+        name: "Untrusted display name",
+        availability: "deleted",
+      },
+    ],
+  };
+}
+async function enableKnowledge() {
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  agent.knowledgeAccess = {
+    enabled: true,
+    allowedLibraryIds: ["allowed"],
+    allowSearchAll: false,
+    allowDocumentRead: true,
+    allowResearch: true,
+  };
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent,
+  });
+  listLibraries = async () => [
+    {
+      id: "allowed",
+      name: "Saved knowledge",
+      documentCount: 1,
+      activeEmbeddingSpaceId: "",
+    } as KnowledgeLibrary,
+  ];
+  const calls: ContextKnowledgeRequest[] = [];
+  knowledgeInvoke = (async (request: ContextKnowledgeRequest) => {
+    calls.push(request);
+    if (request.command === "knowledge_list_chunks")
+      return [
+        {
+          id: "chunk",
+          libraryId: "allowed",
+          documentId: "doc",
+          title: "Saved guide",
+          sourcePath: "guide.md",
+          chunkIndex: 0,
+          content: "Full saved knowledge evidence",
+          checksum: "sum",
+          startOffset: 0,
+          endOffset: 29,
+        } satisfies KnowledgeChunk,
+      ];
+    return [
+      {
+        sourceType: "knowledge",
+        libraryId: "allowed",
+        libraryName: "Saved knowledge",
+        documentId: "doc",
+        chunkId: "chunk",
+        chunkIndex: 0,
+        title: "Saved guide",
+        sourcePath: "guide.md",
+        tags: [],
+        content: "Saved knowledge evidence",
+        score: 3,
+        signals: [],
+      } satisfies KnowledgeResult,
+    ];
+  }) as ContextKnowledgePort;
+  return calls;
+}
+it("accepts explicit Knowledge search with saved authorization and persists its tool evidence before the model request", async () => {
+  const calls = await enableKnowledge(),
+    entered = deferred<void>(),
+    release = deferred<void>(),
+    native = knowledgeInvoke;
+  knowledgeInvoke = (async (request, signal) => {
+    if (request.command === "knowledge_search") {
+      entered.resolve();
+      await release.promise;
+    }
+    return native(request, signal);
+  }) as ContextKnowledgePort;
+  try {
+    const command = await generationCommand({
+      mode: "send",
+      targetNodeId: "user",
+      input: { text: "Find saved evidence", knowledgeReference: reference() },
+    });
+    const receipt = await generations.submit(command);
+    await entered.promise;
+    const accepted = (await generations.read(receipt.id)).snapshot;
+    expect(accepted).toMatchObject({
+      status: "running",
+      nodeIds: [expect.any(String), receipt.assistantNodeId],
+    });
+    expect(accepted.preparationNodeIds).toHaveLength(1);
+    expect(requests).toHaveLength(0);
+    const changed = (await runtime.backend!.agents.get("agent"))!;
+    changed.knowledgeAccess!.enabled = false;
+    await runtime.backend!.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: changed.repositoryRevision!,
+      agent: changed,
+    });
+    release.resolve();
+    const final = await completed(receipt.id),
+      saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(
+      saved.nodes[receipt.userNodeId!].knowledgeReference!.libraries[0]
+    ).toMatchObject({ name: "Saved knowledge", availability: "available" });
+    const tool = saved.nodes[final.preparationNodeIds![0]];
+    expect(tool).toMatchObject({
+      role: "tool",
+      status: "complete",
+      metadata: {
+        toolCalls: [
+          {
+            toolName: "knowledge.search",
+            status: "success",
+            resultMetadata: {
+              sources: [{ chunkId: "chunk", sourcePath: "guide.md" }],
+            },
+          },
+        ],
+      },
+    });
+    expect(saved.nodes[receipt.assistantNodeId].parentId).toBe(tool.id);
+    expect(JSON.stringify(requests[0].body)).toContain(
+      "Saved knowledge evidence"
+    );
+    expect(
+      calls.filter((call) => call.command === "knowledge_search")
+    ).toHaveLength(1);
+    expect(await generations.submit(command)).toEqual(receipt);
+    expect(
+      calls.filter((call) => call.command === "knowledge_search")
+    ).toHaveLength(1);
+  } finally {
+    release.resolve();
+  }
+});
+it("requeries a saved explicit Knowledge message on reply while preserving its previous evidence branch", async () => {
+  const calls = await enableKnowledge();
+  const sent = await generations.submit(
+    await generationCommand({
+      mode: "send",
+      targetNodeId: "user",
+      input: { text: "Find saved evidence", knowledgeReference: reference() },
+    })
+  );
+  const first = await completed(sent.id);
+  const before = (await runtime.backend!.sessions.get("session"))!.detail;
+  const previousTool = structuredClone(
+    before.nodes[first.preparationNodeIds![0]]
+  );
+  const command = await generationCommand({
+    mode: "reply",
+    targetNodeId: sent.userNodeId!,
+  });
+  const replied = await generations.submit(command);
+  const second = await completed(replied.id);
+  const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+  const tool = saved.nodes[second.preparationNodeIds![0]];
+  expect(tool.id).not.toBe(previousTool.id);
+  expect(tool.parentId).toBe(sent.userNodeId);
+  expect(tool.metadata!.toolCalls![0]).toMatchObject({
+    toolName: "knowledge.search",
+    status: "success",
+  });
+  expect(saved.nodes[replied.assistantNodeId].parentId).toBe(tool.id);
+  expect(saved.nodes[previousTool.id]).toEqual(previousTool);
+  expect(saved.nodes[sent.userNodeId!].childrenIds).toEqual(
+    expect.arrayContaining([previousTool.id, tool.id])
+  );
+  expect(
+    calls.filter((call) => call.command === "knowledge_search")
+  ).toHaveLength(2);
+  expect(requests).toHaveLength(2);
+  expect(JSON.stringify(requests[1].body)).toContain(
+    "Saved knowledge evidence"
+  );
+  expect(await generations.submit(command)).toEqual(replied);
+  expect(
+    calls.filter((call) => call.command === "knowledge_search")
+  ).toHaveLength(2);
+});
+it("executes explicit Knowledge research through shared search/read logic and stores progress and citations in the accepted task", async () => {
+  const calls = await enableKnowledge();
+  const receipt = await generations.submit(
+    await generationCommand({
+      mode: "send",
+      targetNodeId: "user",
+      input: {
+        text: "Research saved facts",
+        knowledgeReference: reference("research"),
+      },
+    })
+  );
+  const run = await completed(receipt.id),
+    saved = (await runtime.backend!.sessions.get("session"))!.detail;
+  const tool = saved.nodes[run.preparationNodeIds![0]];
+  expect(tool).toMatchObject({
+    status: "complete",
+    metadata: {
+      toolCalls: [
+        {
+          toolName: "knowledge.research",
+          status: "success",
+          resultMetadata: {
+            terminationReason: "completed",
+            resultCount: 1,
+            sources: [{ sourcePath: "guide.md" }],
+          },
+        },
+      ],
+    },
+  });
+  expect(calls.some((call) => call.command === "knowledge_list_chunks")).toBe(
+    true
+  );
+  expect(JSON.stringify(requests[0].body)).toContain(
+    "Full saved knowledge evidence"
+  );
+  expect(requests).toHaveLength(1);
+});
+it("rejects unauthorized explicit Knowledge selections and research before publishing messages", async () => {
+  const calls = await enableKnowledge(),
+    before = await runtime.backend!.sessions.get("session");
+  const denied = reference();
+  denied.libraryIds = ["private"];
+  await expect(
+    generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: "user",
+        input: { text: "Read private evidence", knowledgeReference: denied },
+      })
+    )
+  ).rejects.toMatchObject({ code: "LIBRARY_UNAUTHORIZED" });
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  agent.knowledgeAccess!.allowResearch = false;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent,
+  });
+  await expect(
+    generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: "user",
+        input: {
+          text: "Research evidence",
+          knowledgeReference: reference("research"),
+        },
+      })
+    )
+  ).rejects.toMatchObject({ code: "RESEARCH_FORBIDDEN" });
+  expect(await runtime.backend!.sessions.get("session")).toEqual(before);
+  expect(await generations.list("session")).toEqual([]);
+  expect(calls).toHaveLength(0);
+  expect(requests).toHaveLength(0);
+});
+it("combines pending explicit search and research inputs while preserving each evidence node in the final request", async () => {
+  await enableKnowledge();
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const first = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: parent.assistantNodeId,
+        input: {
+          text: "First explicit search",
+          knowledgeReference: reference(),
+        },
+      })
+    );
+    const second = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: first.assistantNodeId,
+        input: {
+          text: "Second explicit research",
+          knowledgeReference: reference("research"),
+        },
+      })
+    );
+    expect(second.id).toBe(first.id);
+    expect(
+      (await generations.read(first.id)).snapshot.preparationNodeIds
+    ).toHaveLength(2);
+    held.release.resolve();
+    const run = await completed(first.id);
+    const saved = (await runtime.backend!.sessions.get("session"))!.detail;
+    const [firstTool, secondTool] = run.preparationNodeIds!;
+    expect(saved.nodes[second.userNodeId!].parentId).toBe(firstTool);
+    expect(saved.nodes[first.assistantNodeId].parentId).toBe(secondTool);
+    expect(run.nodeIds).toEqual([firstTool, secondTool, first.assistantNodeId]);
+    const body = JSON.stringify(requests[1].body);
+    expect(body).toContain("First explicit search");
+    expect(body).toContain("Second explicit research");
+    expect(body).toContain("Full saved knowledge evidence");
+    expect(requests).toHaveLength(2);
+  } finally {
+    held.release.resolve();
+  }
+});
+it("cancels an accepted explicit Knowledge query through its native signal and keeps the user message without submitting a model request", async () => {
+  await enableKnowledge();
+  const entered = deferred<void>();
+  let nativeSignal: AbortSignal | undefined;
+  knowledgeInvoke = (async (_request, signal) => {
+    nativeSignal = signal;
+    entered.resolve();
+    return new Promise((_resolve, reject) =>
+      signal!.addEventListener("abort", () => reject(signal!.reason), {
+        once: true,
+      })
+    );
+  }) as ContextKnowledgePort;
+  const command = await generationCommand({
+    mode: "send",
+    targetNodeId: "user",
+    input: { text: "Cancel saved lookup", knowledgeReference: reference() },
+  });
+  const receipt = await generations.submit(command);
+  await entered.promise;
+  expect(await generations.cancel(receipt.id)).toMatchObject({
+    status: "cancelled",
+  });
+  await expect.poll(() => nativeSignal?.aborted).toBe(true);
+  const cancelled = (await generations.read(receipt.id)).snapshot;
+  const document = (await runtime.backend!.sessions.get("session"))!.detail;
+  expect(document.nodes[cancelled.preparationNodeIds![0]]).toMatchObject({
+    status: "error",
+    metadata: { toolCalls: [{ status: "cancelled" }] },
+  });
+  expect(
+    (await runtime.backend!.sessions.get("session"))!.detail.nodes[
+      receipt.userNodeId!
+    ].content
+  ).toBe("Cancel saved lookup");
+  expect(requests).toHaveLength(0);
+  expect(await generations.submit(command)).toEqual(receipt);
+});
+it("records explicit Knowledge failures as durable tool errors and leaves accepted input available for recovery", async () => {
+  await enableKnowledge();
+  knowledgeInvoke = async () => {
+    throw Object.assign(new Error("Saved index unavailable"), {
+      code: "INDEX_UNAVAILABLE",
+    });
+  };
+  const command = await generationCommand({
+    mode: "send",
+    targetNodeId: "user",
+    input: { text: "Lookup failed index", knowledgeReference: reference() },
+  });
+  const receipt = await generations.submit(command);
+  await expect
+    .poll(async () => (await generations.read(receipt.id)).snapshot.status)
+    .toBe("error");
+  const run = (await generations.read(receipt.id)).snapshot,
+    saved = (await runtime.backend!.sessions.get("session"))!.detail;
+  expect(
+    saved.nodes[run.preparationNodeIds![0]].metadata!.toolCalls![0]
+  ).toMatchObject({
+    status: "error",
+    resultMetadata: { failureType: "INDEX_UNAVAILABLE" },
+  });
+  expect(saved.nodes[receipt.userNodeId!].content).toBe("Lookup failed index");
+  expect(requests).toHaveLength(0);
+  expect(await generations.submit(command)).toEqual(receipt);
+});
+it("rejects a changed queued Knowledge mode before it can acquire additional research work", async () => {
+  const calls = await enableKnowledge();
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  agent.knowledgeAccess!.allowResearch = false;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent,
+  });
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const sent = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: parent.assistantNodeId,
+        input: { text: "Queued search", knowledgeReference: reference() },
+      })
+    );
+    const saved = (await runtime.backend!.sessions.get("session"))!;
+    saved.detail.nodes[sent.userNodeId!].knowledgeReference =
+      reference("research");
+    await runtime.backend!.sessions.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: saved.index.repositoryRevision!,
+      session: { ...saved.index, ...saved.detail },
+    });
+    held.release.resolve();
+    await expect
+      .poll(async () => (await generations.read(sent.id)).snapshot.status)
+      .toBe("error");
+    expect(calls).toHaveLength(0);
+    expect(requests).toHaveLength(1);
+    expect(
+      (await runtime.backend!.sessions.get("session"))!.detail.nodes[
+        sent.userNodeId!
+      ].knowledgeReference!.mode
+    ).toBe("research");
   } finally {
     held.release.resolve();
   }

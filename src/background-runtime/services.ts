@@ -15,6 +15,7 @@ import { ChatResponseRuntime } from "../backend/chat/response-runtime";
 import { ChatPipelineRuntime } from "../backend/chat/pipeline-runtime";
 import { ChatContextRuntime } from "../backend/chat/context-runtime";
 import { ChatContextError } from "../backend/chat/context-command";
+import { KnowledgeAccessError } from "../tools/knowledge-base/core/access";
 import { ContextDependencyError } from "../tools/llm-chat/core/pipeline/errors";
 import { CHAT_CONTEXT_METHODS } from "../shared/runtime/chat-context";
 import { UserProfileRepositoryError } from "../backend/user-profiles/repository";
@@ -241,6 +242,7 @@ export class BackgroundRuntimeServices {
           error instanceof AgentRepositoryError ||
           error instanceof UserProfileRepositoryError ||
           error instanceof ContextDependencyError ||
+          error instanceof KnowledgeAccessError ||
           error instanceof ToolRuntimeError;
         return this.failure(
           request,

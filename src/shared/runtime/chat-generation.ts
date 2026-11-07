@@ -8,6 +8,7 @@ export interface ChatMessageInput {
   attachmentIds?: string[];
   virtualAttachments?: VirtualTextAttachment[];
   enableMacroParsing?: boolean;
+  knowledgeReference?: import("../../tools/knowledge-base/types").KnowledgeReference;
 }
 /** Public input identity; the backend resolves execution snapshots before accepting it. */
 export interface ChatGenerationCommand {
@@ -69,6 +70,8 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
   queueMode?: "combined" | "chained";
   /** User messages sharing one queued reply, in accepted order. */
   inputNodeIds?: string[];
+  /** Accepted explicit Knowledge tools preceding the initial assistant. */
+  preparationNodeIds?: string[];
   /** Internal frozen-execution fingerprint used to admit a combined input. */
   queueKey?: string;
 }

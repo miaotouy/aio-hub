@@ -6,14 +6,15 @@ import type {
   KnowledgeReference,
   KnowledgeToolSearchResponse,
 } from "@/tools/knowledge-base/types";
-import type { KnowledgeResearchResult } from "@/tools/knowledge-base/services/research";
-import type { ChatMessageNode, ChatSessionDetail } from "../types";
-import type { useNodeManager } from "../composables/session/useNodeManager";
+import type { KnowledgeResearchResult } from "@/tools/knowledge-base/core/research";
+import type { ChatMessageNode } from "../types/message";
+import type { ChatSessionDetail } from "../types/session";
+import type { CreateNodeConfig } from "../core/execution/types";
 
-type NodeManager = Pick<
-  ReturnType<typeof useNodeManager>,
-  "createNode" | "addNodeToSession"
->;
+interface NodeManager {
+  createNode(config: CreateNodeConfig): ChatMessageNode;
+  addNodeToSession(session: ChatSessionDetail, node: ChatMessageNode): void;
+}
 
 export interface ExplicitKnowledgeToolEvent {
   requestId: string;

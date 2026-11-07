@@ -4,6 +4,7 @@ import { BackendToolApprovalPolicy } from "./tools/approval-policy";
 import type { ChannelModelServices } from "../llm-apis/execution/modelServices";
 import {
   createKnowledgeTool,
+  createBackendKnowledgeScope,
   type BackendKnowledgePorts,
 } from "./tools/knowledge";
 import { createBackendMacroScope } from "./chat/macros";
@@ -56,7 +57,7 @@ export class BackendServices {
     loadPolicy?: () => Promise<ContextFilePolicy>,
     publishUserProfilesChanged?: () => void,
     private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"],
-    knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">,
+    private knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">,
     models?: () => ChannelModelServices | undefined
   ) {
     const sessions = (this.sessions = new SessionRepository(root));
@@ -106,6 +107,20 @@ export class BackendServices {
     this.chatSessions = new ChatGenerationSessionRuntime(
       sessions,
       () => this.ready
+    );
+  }
+  async createKnowledgeScope(signal: AbortSignal) {
+    await this.ready;
+    const combined = AbortSignal.any([this.contextLifetime.signal, signal]);
+    combined.throwIfAborted();
+    if (!this.knowledge || !this.listKnowledgeLibraries)
+      throw new ToolRuntimeError(
+        "KNOWLEDGE_UNAVAILABLE",
+        "知识库服务尚未连接，请重启应用后重试"
+      );
+    return createBackendKnowledgeScope(
+      { ...this.knowledge, listLibraries: this.listKnowledgeLibraries },
+      combined
     );
   }
   async createAgentMacroScope(

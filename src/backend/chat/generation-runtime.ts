@@ -17,6 +17,10 @@ import { cleanMetadataForClone } from "../../shared/chat/treeMutations";
 import { resolveChannelToolHandling } from "../../tools/llm-chat/core/tool-calling/channel-tool-handling";
 import { executionNodes } from "./execution-nodes";
 import { prepareMessageInput } from "./message-input";
+import {
+  prepareKnowledgeReference,
+  executeKnowledgeReferences,
+} from "./knowledge-reference";
 import { findCombinedGeneration } from "./generation-queue";
 import { generationCommand } from "./generation-command";
 import { fail, identity, fingerprint } from "./document";
@@ -196,11 +200,31 @@ export class ChatGenerationRuntime {
           modelDisplayName: model.name || modelId,
           modelIcon: model.icon,
         };
+        const source = user ?? (command.mode === "reply" ? target : undefined);
+        const reference =
+          command.mode === "send"
+            ? command.input?.knowledgeReference
+            : source?.knowledgeReference;
+        const preparationNodeIds =
+          source && reference
+            ? [
+                await prepareKnowledgeReference(
+                  this.backend,
+                  pipeline,
+                  session,
+                  source,
+                  assistant,
+                  reference,
+                  command.input?.text ?? source.content
+                ),
+              ]
+            : [];
         // Avoid undefined fields crossing the durable JSON boundary.
         assistant.metadata = JSON.parse(JSON.stringify(assistant.metadata));
         return {
           session,
           assistantNodeId: assistant.id,
+          preparationNodeIds,
           ...(user ? { userNodeId: user.id, queueMode, queueKey } : {}),
           binding: {
             agentId: pipeline.agent.id,
@@ -288,6 +312,8 @@ export class ChatGenerationRuntime {
   private async execute({ owner, pipeline, command }: Job) {
     try {
       await owner.start();
+      owner.signal.throwIfAborted();
+      await executeKnowledgeReferences(this.backend, pipeline, owner);
       owner.signal.throwIfAborted();
       const assistant = owner.session.nodes[owner.receipt.assistantNodeId];
       let path = executionNodes.getNodePath(

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { generationCommand } from "./generation-command";
 import { findCombinedGeneration } from "./generation-queue";
+import { settleGenerationToolCalls } from "./generation-tool-status";
 import {
   deleteTreeNode,
   reparentTreeNode,
@@ -67,6 +68,7 @@ export interface ChatGenerationSeed {
   session: SessionDocument;
   assistantNodeId: string;
   userNodeId?: string;
+  preparationNodeIds?: string[];
   queueMode?: "combined" | "chained";
   queueKey?: string;
   binding: ChatGenerationBinding;
@@ -239,13 +241,35 @@ export class ChatGenerationJournal {
         const user = frozen.userNodeId
           ? document.nodes[frozen.userNodeId]
           : undefined;
+        const preparation = frozen.preparationNodeIds ?? [];
+        let expectedParent = user?.id ?? command.targetNodeId;
+        if (
+          !Array.isArray(preparation) ||
+          new Set(preparation).size !== preparation.length ||
+          preparation.length > 256 ||
+          (preparation.length && !["send", "reply"].includes(command.mode))
+        )
+          fail("INVALID_CHAT_GENERATION", "消息准备节点无效");
+        for (const id of preparation) {
+          const node = document.nodes[id];
+          if (
+            !node ||
+            node.role !== "tool" ||
+            node.parentId !== expectedParent ||
+            !!current.document.nodes[id] ||
+            node.metadata?.knowledgeReferenceUserMessageId !==
+              (user?.id ?? command.targetNodeId)
+          )
+            fail("INVALID_CHAT_GENERATION", "消息准备节点与用户消息不一致");
+          expectedParent = id;
+        }
         if (
           command.mode === "send" &&
           (!user ||
             user.role !== "user" ||
             user.parentId !== command.targetNodeId ||
             !!current.document.nodes[user.id] ||
-            assistant?.parentId !== user.id)
+            assistant?.parentId !== expectedParent)
         )
           fail(
             "INVALID_CHAT_GENERATION",
@@ -258,7 +282,7 @@ export class ChatGenerationJournal {
           (command.mode === "send"
             ? !!current.document.nodes[assistant.id]
             : command.mode === "reply"
-              ? assistant.parentId !== command.targetNodeId ||
+              ? assistant.parentId !== expectedParent ||
                 !!current.document.nodes[assistant.id]
               : command.mode === "continue" &&
                   assistant.id !== command.targetNodeId
@@ -293,11 +317,16 @@ export class ChatGenerationJournal {
               )
             : undefined;
         if (grouped) {
-          const previousInput =
-            grouped.inputNodeIds![grouped.inputNodeIds!.length - 1];
+          const previousTail =
+            document.nodes[grouped.assistantNodeId].parentId!;
           deleteTreeNode(document, assistant.id);
-          reparentTreeNode(document, user!.id, previousInput, true);
-          reparentTreeNode(document, grouped.assistantNodeId, user!.id, true);
+          reparentTreeNode(document, user!.id, previousTail, true);
+          reparentTreeNode(
+            document,
+            grouped.assistantNodeId,
+            expectedParent,
+            true
+          );
           document.history = current.document.history;
           document.historyIndex = current.document.historyIndex;
           const saved = this.ports.put(
@@ -305,6 +334,24 @@ export class ChatGenerationJournal {
             current.revision + 1
           );
           grouped.inputNodeIds!.push(user!.id);
+          if (preparation.length) {
+            grouped.preparationNodeIds = [
+              ...(grouped.preparationNodeIds ?? []),
+              ...preparation,
+            ];
+            grouped.nodeIds = [
+              ...grouped.nodeIds.filter((id) => id !== grouped.assistantNodeId),
+              ...preparation,
+              grouped.assistantNodeId,
+            ];
+            for (const id of preparation)
+              this.setStream(
+                grouped,
+                id,
+                document.nodes[id].content,
+                document.nodes[id].metadata?.reasoningContent ?? ""
+              );
+          }
           grouped.sessionRevision = saved.revision;
           grouped.revision++;
           this.checkpointHashes(grouped, document);
@@ -361,7 +408,8 @@ export class ChatGenerationJournal {
           ownerId,
           sequence: 0,
           updatedAt: now,
-          nodeIds: [assistant.id],
+          nodeIds: [...preparation, assistant.id],
+          ...(preparation.length ? { preparationNodeIds: preparation } : {}),
           streamBytes: 0,
           ...(blockedBy.length ? { blockedBy } : {}),
           ...(user
@@ -372,12 +420,13 @@ export class ChatGenerationJournal {
               }
             : {}),
         };
-        this.setStream(
-          record,
-          assistant.id,
-          assistant.content,
-          assistant.metadata?.reasoningContent ?? ""
-        );
+        for (const id of record.nodeIds)
+          this.setStream(
+            record,
+            id,
+            document.nodes[id].content,
+            document.nodes[id].metadata?.reasoningContent ?? ""
+          );
         this.checkpointHashes(record, document);
         this.write(record, { type: "status" });
         return accepted;
@@ -754,6 +803,7 @@ export class ChatGenerationJournal {
           if (!node) continue;
           node.content = stream.content;
           (node.metadata ??= {}).reasoningContent = stream.reasoningContent;
+          settleGenerationToolCalls(node, status, reason);
           if (
             node.status === "waiting" ||
             node.status === "generating" ||

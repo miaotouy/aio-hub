@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { mergeGenerationSession } from "./generation-merge";
 import { followGenerationQueue } from "./generation-queue";
+import { settleGenerationToolCalls } from "./generation-tool-status";
 import type { SessionRepository } from "./repository";
 import type { ChatGenerationSeed } from "./generation-journal";
 import type { GenerationOwnedOutput } from "./generation-merge";
@@ -187,6 +188,12 @@ export class ChatGenerationSessionRuntime {
           const document = { ...accepted.index, ...accepted.detail };
           groupedLane.run = run;
           groupedLane.base = normalizeDocument(document);
+          for (const id of run.nodeIds)
+            groupedLane.output[id] ??= {
+              content: document.nodes[id].content,
+              reasoningContent:
+                document.nodes[id].metadata?.reasoningContent ?? "",
+            };
           refreshSession(groupedLane.session, document);
           return receipt;
         }
@@ -575,8 +582,10 @@ export class ChatGenerationSessionRuntime {
           if (!node) continue;
           if (["waiting", "generating", "queued"].includes(node.status ?? ""))
             node.status = status === "completed" ? "complete" : "error";
-          if (status !== "completed")
+          if (status !== "completed") {
             (node.metadata ??= {}).error = error ?? "已取消";
+            settleGenerationToolCalls(node, status, error ?? "已取消");
+          }
         }
         await this.save(lane, draft, status, error);
       } catch (failure) {

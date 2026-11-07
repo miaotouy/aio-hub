@@ -3,6 +3,8 @@
 import os from "node:os";
 import { version } from "../../../package.json";
 import { createKnowledgeApplication } from "../../tools/knowledge-base/core/application";
+import { createKnowledgeResearch } from "../../tools/knowledge-base/core/research";
+import { createKnowledgeReferenceService } from "../../tools/knowledge-base/core/reference";
 import { createKnowledgeSearch } from "../../tools/knowledge-base/core/search";
 import { KnowledgeAccessError } from "../../tools/knowledge-base/core/access";
 import { knowledgeToolMethods } from "../../tools/knowledge-base/core/tool-methods";
@@ -87,14 +89,20 @@ export function createBackendKnowledgeScope(
       ),
     searchKnowledgeDetailed: search.searchKnowledgeDetailed,
   });
+  let disposal: Promise<void> | undefined;
   return {
     ...application,
-    async dispose() {
+    ...createKnowledgeReferenceService({
+      ...application,
+      ...createKnowledgeResearch(application),
+    }),
+    dispose() {
+      if (disposal) return disposal;
       lifetime.abort(new DOMException("知识库操作已释放", "AbortError"));
-      await modelScope?.then(
-        (scope) => scope.dispose(),
+      return (disposal = Promise.resolve(modelScope).then(
+        (scope) => scope?.dispose(),
         () => {}
-      );
+      ));
     },
   };
 }

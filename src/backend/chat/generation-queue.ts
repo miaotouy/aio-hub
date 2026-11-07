@@ -3,6 +3,29 @@
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";
 import { reparentTreeNode } from "../../shared/chat/treeMutations";
+function pendingInputPath(
+  run: ChatGenerationSnapshot,
+  session: SessionDocument
+) {
+  const source = run.inputNodeIds?.[run.inputNodeIds.length - 1];
+  for (
+    let id = session.nodes[run.assistantNodeId]?.parentId;
+    id && id !== source;
+  ) {
+    const node = session.nodes[id];
+    if (
+      !node ||
+      node.role !== "tool" ||
+      node.status !== "queued" ||
+      !run.preparationNodeIds?.includes(id) ||
+      node.metadata?.knowledgeReferenceUserMessageId !== source
+    )
+      return false;
+    id = node.parentId;
+    if (id === source) return true;
+  }
+  return !!source && session.nodes[run.assistantNodeId]?.parentId === source;
+}
 /** Only a pending reply with identical accepted execution may absorb another input. */
 export function findCombinedGeneration(
   targetNodeId: string,
@@ -23,8 +46,7 @@ export function findCombinedGeneration(
           session.nodes[run.assistantNodeId].isEnabled !== false &&
           session.nodes[run.assistantNodeId].content === "" &&
           !session.nodes[run.assistantNodeId].metadata?.reasoningContent &&
-          session.nodes[run.assistantNodeId].parentId ===
-            run.inputNodeIds[run.inputNodeIds.length - 1] &&
+          pendingInputPath(run, session) &&
           (run.assistantNodeId === targetNodeId ||
             run.inputNodeIds[run.inputNodeIds.length - 1] === targetNodeId)
       )

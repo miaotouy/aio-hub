@@ -1,4 +1,5 @@
 import type {
+  SnapshotEpoch,
   ChatRequestAttemptSnapshot,
   SessionRequestSnapshotFile,
 } from "../types/requestSnapshot";
@@ -108,7 +109,10 @@ export class RequestSnapshotRepository {
     this.indices.set(key, index);
     return index;
   }
-  save(attempt: ChatRequestAttemptSnapshot, epoch: number): Promise<void> {
+  save(
+    attempt: ChatRequestAttemptSnapshot,
+    epoch: SnapshotEpoch
+  ): Promise<void> {
     const frozen = boundAttempt(attempt);
     return this.serial(attempt.sessionId, async () => {
       if (

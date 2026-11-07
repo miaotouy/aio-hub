@@ -349,7 +349,7 @@ it("migrates a durable legacy deletion even when its old content file survived a
   ).toEqual(document);
 });
 
-it("owns request diagnostics with the session deletion boundary, lazily migrates old files and rejects stale writes", async () => {
+it("owns request diagnostics with the session deletion boundary, lazily migrates old files and rotates restored captures", async () => {
   const owner = repository(),
     document = sessionFixture("diagnostics");
   const saved = await save(owner, document);
@@ -362,21 +362,18 @@ it("owns request diagnostics with the session deletion boundary, lazily migrates
   };
   await put(`llm-chat/request-snapshots/${document.id}.json`, file);
   expect(await owner.readSnapshots(document.id)).toEqual(file);
-  const next = { ...file, updatedAt: 3, _persistence: { revision: 3 } };
-  await owner.writeSnapshots(next);
-  await owner.writeSnapshots(next);
-  await expect(owner.writeSnapshots(file)).rejects.toMatchObject({
-    code: "SESSION_REVISION_CONFLICT",
-  });
+  const epoch = await owner.snapshots.prepare(document.id);
+  await owner.snapshots.clear(document.id);
+  expect(await owner.snapshots.prepare(document.id)).not.toBe(epoch);
   await owner.delete({
     id: document.id,
     operationId: "delete-diagnostics",
     expectedRevision: saved.revision,
   });
   expect(await owner.readSnapshots(document.id)).toBeNull();
-  await expect(
-    owner.writeSnapshots({ ...file, _persistence: { revision: 4 } })
-  ).rejects.toMatchObject({ code: "SESSION_NOT_FOUND" });
+  await expect(owner.snapshots.prepare(document.id)).rejects.toMatchObject({
+    code: "SESSION_NOT_FOUND",
+  });
   await owner.importSession({
     session: document,
     expectedRevision: null,
@@ -384,12 +381,7 @@ it("owns request diagnostics with the session deletion boundary, lazily migrates
   });
   const empty = (await owner.readSnapshots(document.id))!;
   expect(empty.attempts).toEqual([]);
-  await owner.writeSnapshots({
-    ...empty,
-    updatedAt: 5,
-    _persistence: { revision: empty._persistence!.revision + 1 },
-  });
-  expect((await owner.readSnapshots(document.id))!.updatedAt).toBe(5);
+  expect(await owner.snapshots.prepare(document.id)).not.toBe(epoch);
 });
 
 // These cases protect accepted tree/history behavior across commands, stale

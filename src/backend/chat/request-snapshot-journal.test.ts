@@ -1,0 +1,263 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { beforeEach, afterEach, expect, it } from "vitest";
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import { SessionRepository } from "./repository";
+import type { SessionDocument } from "../../shared/runtime/sessions";
+import type { ChatRequestAttemptSnapshot } from "../../tools/llm-chat/types/requestSnapshot";
+import {
+  SNAPSHOT_LIMITS,
+  snapshotBytes,
+} from "../../tools/llm-chat/services/requestSnapshotRepository";
+
+// These tests protect multi-owner record retention, clear epochs and restore boundaries.
+let root: string, owner: SessionRepository;
+const document = (id = "session"): SessionDocument => ({
+  id,
+  name: "Snapshot session",
+  messageCount: 0,
+  createdAt: "2026-11-08",
+  updatedAt: "2026-11-08",
+  rootNodeId: "root",
+  activeLeafId: "root",
+  history: [],
+  historyIndex: -1,
+  nodes: {
+    root: {
+      id: "root",
+      parentId: null,
+      childrenIds: [],
+      content: "",
+      role: "system",
+      status: "complete",
+    },
+  },
+});
+const attempt = (
+  id: string,
+  patch: Partial<ChatRequestAttemptSnapshot> = {}
+): ChatRequestAttemptSnapshot => ({
+  sessionId: "session",
+  requestId: "request",
+  attemptId: id,
+  attemptIndex: 1,
+  assistantNodeIds: ["assistant"],
+  startedAt: 1,
+  status: "completed",
+  captureQuality: "complete",
+  inputHash: "hash",
+  messages: [],
+  sources: [],
+  providerUsageStatus: "missing",
+  route: {
+    logicalProfileId: "profile",
+    logicalModelId: "model",
+    actualProfileId: "actual",
+    actualModelId: "model",
+    providerType: "openai",
+  },
+  ...patch,
+});
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-snapshot-journal-"));
+  owner = new SessionRepository(root);
+  await owner.save({
+    session: document(),
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+});
+afterEach(async () => {
+  await owner?.close();
+  if (path.dirname(root) === os.tmpdir())
+    await fs.rm(root, { recursive: true, force: true });
+});
+const records = async () => (await owner.readSnapshots("session"))!.attempts;
+
+it("merges concurrent captures and usage supplements, reserves shared retry indices and replays identical writes", async () => {
+  const [epochA, epochB] = await Promise.all([
+    owner.snapshots.prepare("session"),
+    owner.snapshots.prepare("session"),
+  ]);
+  expect(epochB).toBe(epochA);
+  const indices = await Promise.all(
+    Array.from({ length: 3 }, () =>
+      owner.snapshots.reserve("session", "request", epochA)
+    )
+  );
+  expect(indices).toEqual([1, 2, 3]);
+  await Promise.all(
+    indices.map((index) =>
+      owner.snapshots.save(
+        attempt("attempt" + index, { attemptIndex: index, startedAt: index }),
+        epochA
+      )
+    )
+  );
+  const updated = attempt("attempt1", {
+    estimatedUsage: {
+      promptTokens: 2,
+      completionTokens: 3,
+      totalTokens: 5,
+      isLocalEstimated: true,
+    },
+  });
+  await owner.snapshots.save(updated, epochB);
+  expect((await records()).map((a) => a.attemptId)).toEqual([
+    "attempt1",
+    "attempt2",
+    "attempt3",
+  ]);
+  expect((await records())[0].estimatedUsage?.totalTokens).toBe(5);
+  const saved = await owner.readSnapshots("session");
+  await owner.snapshots.save(updated, epochA);
+  expect(await owner.readSnapshots("session")).toEqual(saved);
+  await expect(
+    owner.snapshots.save({ ...updated, requestId: "other-request" }, epochA)
+  ).rejects.toMatchObject({ code: "REQUEST_SNAPSHOT_ATTEMPT_CONFLICT" });
+});
+
+it("drops delayed writes and reservations from every pre-clear owner, then accepts fresh captures", async () => {
+  const epoch = await owner.snapshots.prepare("session");
+  await owner.snapshots.save(attempt("before"), epoch);
+  const clearOperation = crypto.randomUUID();
+  await Promise.all([
+    owner.snapshots.clear("session", clearOperation),
+    owner.snapshots.save(attempt("late"), epoch),
+  ]);
+  await owner.snapshots.reserve("session", "request", epoch);
+  expect(await records()).toEqual([]);
+  const next = await owner.snapshots.prepare("session");
+  expect(next).not.toBe(epoch);
+  expect(await owner.snapshots.reserve("session", "request", next)).toBe(1);
+  await owner.snapshots.save(attempt("fresh"), next);
+  expect((await records()).map((a) => a.attemptId)).toEqual(["fresh"]);
+  await owner.snapshots.clear("session", clearOperation);
+  expect((await records()).map((a) => a.attemptId)).toEqual(["fresh"]);
+});
+
+it("keeps diagnostics across restart while expiring old capture owners and resuming saved retry indices", async () => {
+  const epoch = await owner.snapshots.prepare("session");
+  await owner.snapshots.save(attempt("saved", { attemptIndex: 4 }), epoch);
+  await owner.close();
+  owner = new SessionRepository(root);
+  await owner.snapshots.save(attempt("late"), epoch);
+  const next = await owner.snapshots.prepare("session");
+  expect(next).not.toBe(epoch);
+  expect((await records()).map((a) => a.attemptId)).toEqual(["saved"]);
+  expect(await owner.snapshots.reserve("session", "request", next)).toBe(5);
+});
+
+it("expires captures through session deletion and recreation", async () => {
+  const epoch = await owner.snapshots.prepare("session");
+  const saved = (await owner.get("session"))!;
+  await owner.delete({
+    id: "session",
+    expectedRevision: saved.index.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
+  await expect(
+    owner.snapshots.save(attempt("deleted"), epoch)
+  ).rejects.toMatchObject({ code: "SESSION_NOT_FOUND" });
+  await owner.importSession({
+    session: document(),
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  await owner.snapshots.save(attempt("late"), epoch);
+  expect(await records()).toEqual([]);
+  const next = await owner.snapshots.prepare("session");
+  await owner.snapshots.save(attempt("restored"), next);
+  expect((await records()).map((a) => a.attemptId)).toEqual(["restored"]);
+});
+
+it("rotates restored capture epochs while merge preserves untouched sessions and their captures", async () => {
+  const clearOperation = crypto.randomUUID();
+  await owner.snapshots.clear("session", clearOperation);
+  const epoch = await owner.snapshots.prepare("session");
+  await owner.snapshots.save(attempt("archived"), epoch);
+  const archive = await owner.exportRepository();
+  const relative = path.relative(root, archive).split(path.sep).join("/");
+  await owner.importRepository({
+    operationId: crypto.randomUUID(),
+    relative,
+    merge: true,
+  });
+  expect(await owner.snapshots.prepare("session")).toBe(epoch);
+  await owner.snapshots.save(
+    attempt("after-merge", { requestId: "second" }),
+    epoch
+  );
+  await owner.importRepository({
+    operationId: crypto.randomUUID(),
+    relative,
+    merge: false,
+  });
+  await owner.snapshots.save(attempt("late"), epoch);
+  expect((await records()).map((a) => a.attemptId)).toEqual(["archived"]);
+  expect(await owner.snapshots.prepare("session")).not.toBe(epoch);
+  await owner.snapshots.clear("session", clearOperation);
+  expect((await records()).map((a) => a.attemptId)).toEqual(["archived"]);
+});
+
+it("bounds records on the backend and recovers corrupt legacy data through clear", async () => {
+  const epoch = await owner.snapshots.prepare("session");
+  await expect(async () =>
+    owner.snapshots.save(attempt("invalid", { messages: [{} as never] }), epoch)
+  ).rejects.toMatchObject({ code: "INVALID_REQUEST_SNAPSHOTS" });
+  const large = attempt("large", {
+    messages: [
+      {
+        role: "user",
+        wireHash: "hash",
+        sourceKeys: [],
+        parts: [
+          {
+            kind: "text",
+            contentHash: "hash",
+            sourceKeys: [],
+            textPreview: "字".repeat(SNAPSHOT_LIMITS.attemptBytes),
+          },
+        ],
+      },
+    ],
+  });
+  await owner.snapshots.save(large, epoch);
+  expect(snapshotBytes((await records())[0])).toBeLessThanOrEqual(
+    SNAPSHOT_LIMITS.attemptBytes
+  );
+  expect((await records())[0].messages[0].parts[0].textPreview).toBeUndefined();
+  await Promise.all(
+    Array.from({ length: 12 }, (_, index) =>
+      owner.snapshots.save(
+        attempt("bounded" + index, {
+          startedAt: index + 2,
+          requestId: "req" + index,
+        }),
+        epoch
+      )
+    )
+  );
+  expect((await records()).map((a) => a.attemptId)).toEqual(
+    Array.from({ length: 10 }, (_, i) => "bounded" + (i + 2))
+  );
+  await owner.save({
+    session: document("legacy"),
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  await fs.mkdir(path.join(root, "llm-chat/request-snapshots"), {
+    recursive: true,
+  });
+  await fs.writeFile(
+    path.join(root, "llm-chat/request-snapshots/legacy.json"),
+    "broken JSON",
+    "utf8"
+  );
+  await expect(owner.snapshots.prepare("legacy")).rejects.toThrow();
+  await owner.snapshots.clear("legacy");
+  expect((await owner.readSnapshots("legacy"))!.attempts).toEqual([]);
+  expect(await owner.snapshots.prepare("legacy")).toBeTruthy();
+});

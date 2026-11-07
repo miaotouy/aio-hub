@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RequestSnapshotJournal } from "./request-snapshot-journal";
 import { ChatGenerationJournal, GENERATION_SCHEMA } from "./generation-journal";
 import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
 import { applyTreeMutation } from "../../shared/chat/treeMutations";
@@ -74,8 +75,18 @@ export class SessionRepository {
     void promise.finally(() => this.inFlight.delete(promise)).catch(() => {});
     return promise;
   }
+  readonly snapshots: RequestSnapshotJournal;
   readonly generations: ChatGenerationJournal;
   constructor(private readonly root: string) {
+    this.snapshots = new RequestSnapshotJournal({
+      accepted: (command, kind, action) => this.accepted(command, kind, action),
+      ready: () => this.ready(),
+      database: () => this.database,
+      atomic: (action) => this.atomic(action),
+      track: (action) => this.track(action),
+      exists: (id) => !!this.row(id)?.document_json,
+      read: (id) => this.readSnapshots(id),
+    });
     this.generations = new ChatGenerationJournal({
       ready: () => this.ready(),
       database: () => this.database,
@@ -631,6 +642,7 @@ export class SessionRepository {
         document.historyIndex = accepted.historyIndex;
         document = normalizeDocument(document);
       }
+      if (importing) this.snapshots.invalidateNow(document.id);
       if (
         previous?.document_json !== null &&
         previous?.content_hash === fingerprint(document)
@@ -641,12 +653,13 @@ export class SessionRepository {
           deleted: false,
           contentHash: String(previous.content_hash),
         };
-      if (previous?.document_json === null)
+      if (previous?.document_json === null) {
         this.database
           .prepare(
             "UPDATE request_snapshots SET revision=0,body_json=NULL WHERE id=?"
           )
           .run(document.id);
+      }
       return this.put(document, Number(previous?.revision ?? 0) + 1);
     });
   }
@@ -690,6 +703,7 @@ export class SessionRepository {
     return this.accepted(input, "delete", () => {
       const previous = this.expected(input.id, input.expectedRevision)!;
       const revision = Number(previous.revision) + 1;
+      this.snapshots.invalidateNow(input.id);
       this.generations.interruptSessionNow(
         input.id,
         "会话已删除，本次生成已中断"
@@ -873,34 +887,6 @@ export class SessionRepository {
         : null;
     });
   }
-  async writeSnapshots(value: SessionRequestSnapshotFile): Promise<null> {
-    const file = this.snapshotFile(value, value?.sessionId);
-    identity(file.sessionId);
-    const revision = file._persistence?.revision;
-    if (!Number.isSafeInteger(revision) || revision! < 1)
-      fail("INVALID_REQUEST_SNAPSHOTS", "请求记录版本无效");
-    await this.ready();
-    return this.atomic(() => {
-      const session = this.row(file.sessionId);
-      if (!session?.document_json)
-        fail("SESSION_NOT_FOUND", "会话已删除或尚未保存");
-      const previous = this.database
-        .prepare("SELECT revision,body_json FROM request_snapshots WHERE id=?")
-        .get(file.sessionId);
-      const raw = JSON.stringify(file);
-      if (previous && Number(previous.revision) >= revision!) {
-        if (previous.revision === revision && previous.body_json === raw)
-          return null;
-        fail("SESSION_REVISION_CONFLICT", "请求记录已更新，请刷新分析器后重试");
-      }
-      this.database
-        .prepare(
-          "INSERT INTO request_snapshots(id,revision,body_json) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body_json=excluded.body_json"
-        )
-        .run(file.sessionId, revision!, raw);
-      return null;
-    });
-  }
   exportRepository(): Promise<string> {
     return this.track(async () => {
       await this.ready();
@@ -1026,6 +1012,7 @@ export class SessionRepository {
         }
         return this.accepted(input, "import", () => {
           if (!input.merge) {
+            this.snapshots.invalidateAllNow();
             // Retain tombstones and receipts; restore advances each local entity
             // so an editor opened before restoration cannot overwrite it.
             db.exec(
@@ -1041,6 +1028,7 @@ export class SessionRepository {
             if (input.merge && current) continue;
             const revision =
               Math.max(Number(current?.revision ?? 0), value.revision) + 1;
+            this.snapshots.invalidateNow(value.id);
             importedIds.set(value.id, {
               sourceRevision: value.revision,
               revision,

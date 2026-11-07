@@ -1,0 +1,284 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { SessionDatabase } from "./database";
+import type {
+  SnapshotEpoch,
+  SnapshotMessageItem,
+  ChatRequestAttemptSnapshot,
+  SessionRequestSnapshotFile,
+} from "../../tools/llm-chat/types/requestSnapshot";
+import {
+  boundAttempt,
+  SNAPSHOT_LIMITS,
+  snapshotBytes,
+} from "../../tools/llm-chat/services/requestSnapshotRepository";
+import { assertArguments, assertJson } from "../tools/types";
+import { fail, identity, fingerprint } from "./document";
+
+export interface RequestSnapshotJournalPorts {
+  ready(): Promise<void>;
+  database(): SessionDatabase;
+  atomic<T>(action: () => T): T;
+  track<T>(action: () => Promise<T>): Promise<T>;
+  accepted<T>(
+    command: { id: string; operationId: string },
+    kind: string,
+    action: () => T
+  ): T;
+  exists(id: string): boolean;
+  read(id: string): Promise<SessionRequestSnapshotFile | null>;
+}
+const stringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+function validMessage(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const message = value as SnapshotMessageItem;
+  return (
+    stringList(message.sourceKeys) &&
+    Array.isArray(message.parts) &&
+    message.parts.every(
+      (part) =>
+        part &&
+        typeof part === "object" &&
+        typeof part.kind === "string" &&
+        typeof part.contentHash === "string" &&
+        stringList(part.sourceKeys) &&
+        (part.textPreview === undefined || typeof part.textPreview === "string")
+    )
+  );
+}
+const PREFIX = "requestSnapshotEpoch:";
+/** The persisted epoch belongs to the backend, shared by every capture and renderer. */
+export class RequestSnapshotJournal {
+  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly ownerId = crypto.randomUUID();
+  private readonly indices = new Map<
+    string,
+    { epoch: string; requests: Map<string, number> }
+  >();
+  constructor(private readonly ports: RequestSnapshotJournalPorts) {}
+  private serial<T>(id: string, action: () => Promise<T>): Promise<T> {
+    return this.ports.track(() => {
+      const next = (this.queues.get(id) ?? Promise.resolve())
+        .catch(() => {})
+        .then(action);
+      this.queues.set(id, next);
+      void next
+        .finally(() => {
+          if (this.queues.get(id) === next) this.queues.delete(id);
+        })
+        .catch(() => {});
+      return next;
+    });
+  }
+  private get db() {
+    return this.ports.database();
+  }
+  private exists(id: string) {
+    if (!this.ports.exists(id))
+      fail("SESSION_NOT_FOUND", "会话已删除或尚未保存");
+  }
+  private state(id: string): string {
+    const row = this.db
+      .prepare("SELECT value_json FROM metadata WHERE id=?")
+      .get(PREFIX + id);
+    const stored = row ? JSON.parse(String(row.value_json)) : undefined;
+    if (stored?.ownerId === this.ownerId && typeof stored.epoch === "string")
+      return stored.epoch;
+    return this.invalidateNow(id);
+  }
+  /** Used inside the session delete/restore transaction, also covering old recorders. */
+  invalidateNow(id: string): string {
+    const epoch = crypto.randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO metadata(id,value_json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json"
+      )
+      .run(PREFIX + id, JSON.stringify({ ownerId: this.ownerId, epoch }));
+    this.indices.delete(id);
+    return epoch;
+  }
+  invalidateAllNow() {
+    for (const row of this.db.prepare("SELECT id FROM sessions").all())
+      this.invalidateNow(String(row.id));
+  }
+  prepare(id: string): Promise<string> {
+    identity(id);
+    return this.serial(id, async () => {
+      await this.ports.ready();
+      await this.ports.read(id); // Import an existing legacy file before the first capture.
+      return this.ports.atomic(() => {
+        this.exists(id);
+        return this.state(id);
+      });
+    });
+  }
+  private epoch(value: unknown): asserts value is string {
+    if (typeof value !== "string" || !/^[a-f0-9-]{36}$/.test(value))
+      fail("INVALID_REQUEST_SNAPSHOTS", "请求记录代次无效，请重新发起请求");
+  }
+  private requestId(value: unknown): asserts value is string {
+    if (typeof value !== "string" || !value || value.length > 256)
+      fail("INVALID_REQUEST_SNAPSHOTS", "请求记录标识无效");
+  }
+  reserve(
+    id: string,
+    requestId: string,
+    epoch: SnapshotEpoch
+  ): Promise<number> {
+    identity(id);
+    this.requestId(requestId);
+    this.epoch(epoch);
+    return this.serial(id, async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        this.exists(id);
+        if (this.state(id) !== epoch) return 1;
+        let state = this.indices.get(id);
+        if (state?.epoch !== epoch) {
+          state = { epoch, requests: new Map() };
+          this.indices.set(id, state);
+        }
+        const file = this.readNow(id);
+        const persisted = Math.max(
+          0,
+          ...(file?.attempts ?? [])
+            .filter((a) => a.requestId === requestId)
+            .map((a) => a.attemptIndex)
+        );
+        const next =
+          Math.max(persisted, state.requests.get(requestId) ?? 0) + 1;
+        state.requests.set(requestId, next);
+        return next;
+      });
+    });
+  }
+  private readNow(id: string): SessionRequestSnapshotFile | null {
+    const row = this.db
+      .prepare("SELECT body_json FROM request_snapshots WHERE id=?")
+      .get(id);
+    return row?.body_json ? JSON.parse(String(row.body_json)) : null;
+  }
+  save(
+    attempt: ChatRequestAttemptSnapshot,
+    epoch: SnapshotEpoch
+  ): Promise<void> {
+    assertArguments(JSON.parse(JSON.stringify(attempt)));
+    this.epoch(epoch);
+    identity(attempt.sessionId);
+    this.requestId(attempt.requestId);
+    this.requestId(attempt.attemptId);
+    if (
+      !Number.isSafeInteger(attempt.attemptIndex) ||
+      attempt.attemptIndex < 1 ||
+      !Number.isFinite(attempt.startedAt) ||
+      !["completed", "error", "aborted"].includes(attempt.status) ||
+      !Array.isArray(attempt.messages) ||
+      !Array.isArray(attempt.sources) ||
+      !stringList(attempt.assistantNodeIds) ||
+      !attempt.messages.every(
+        (message) => typeof message?.role === "string" && validMessage(message)
+      ) ||
+      (attempt.topLevelSystem !== undefined &&
+        !validMessage(attempt.topLevelSystem)) ||
+      !attempt.sources.every(
+        (source) =>
+          source &&
+          typeof source.sourceKey === "string" &&
+          typeof source.contentHash === "string" &&
+          (source.executedMacros === undefined ||
+            Array.isArray(source.executedMacros))
+      ) ||
+      !["complete", "partial", "summaryOnly"].includes(
+        attempt.captureQuality
+      ) ||
+      !["missing", "partial", "reported"].includes(
+        attempt.providerUsageStatus
+      ) ||
+      !attempt.route ||
+      typeof attempt.route !== "object" ||
+      ![
+        "logicalProfileId",
+        "logicalModelId",
+        "actualProfileId",
+        "actualModelId",
+        "providerType",
+      ].every(
+        (key) =>
+          typeof attempt.route[key as keyof typeof attempt.route] === "string"
+      )
+    )
+      fail("INVALID_REQUEST_SNAPSHOTS", "请求记录格式无效");
+    const frozen = boundAttempt(attempt);
+    assertJson(frozen);
+    if (snapshotBytes(frozen) > SNAPSHOT_LIMITS.attemptBytes)
+      fail("INVALID_REQUEST_SNAPSHOTS", "单次请求记录过大");
+    return this.serial(frozen.sessionId, async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        this.exists(frozen.sessionId);
+        if (this.state(frozen.sessionId) !== epoch) return;
+        const previous = this.readNow(frozen.sessionId)?.attempts ?? [];
+        const existing = previous.find((a) => a.attemptId === frozen.attemptId);
+        if (existing) {
+          if (
+            existing.requestId !== frozen.requestId ||
+            existing.attemptIndex !== frozen.attemptIndex
+          )
+            fail(
+              "REQUEST_SNAPSHOT_ATTEMPT_CONFLICT",
+              "请求记录标识已用于其他请求"
+            );
+          if (fingerprint(existing) === fingerprint(frozen)) return;
+        }
+        const attempts = previous.filter(
+          (a) => a.attemptId !== frozen.attemptId
+        );
+        attempts.push(frozen);
+        attempts.sort(
+          (a, b) =>
+            a.startedAt - b.startedAt ||
+            a.attemptIndex - b.attemptIndex ||
+            a.attemptId.localeCompare(b.attemptId)
+        );
+        while (attempts.length > SNAPSHOT_LIMITS.attempts) attempts.shift();
+        this.writeNow(frozen.sessionId, attempts);
+      });
+    });
+  }
+  private writeNow(id: string, attempts: ChatRequestAttemptSnapshot[]) {
+    const row = this.db
+      .prepare("SELECT revision FROM request_snapshots WHERE id=?")
+      .get(id);
+    const revision = Number(row?.revision ?? 0) + 1;
+    const file: SessionRequestSnapshotFile = {
+      schemaVersion: 1,
+      sessionId: id,
+      updatedAt: Date.now(),
+      attempts,
+      _persistence: { revision },
+    };
+    while (
+      attempts.length &&
+      snapshotBytes(file) > SNAPSHOT_LIMITS.sessionBytes
+    )
+      attempts.shift();
+    this.db
+      .prepare(
+        "INSERT INTO request_snapshots(id,revision,body_json) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body_json=excluded.body_json"
+      )
+      .run(id, revision, JSON.stringify(file));
+  }
+  clear(id: string, operationId: string = crypto.randomUUID()): Promise<void> {
+    identity(id);
+    return this.serial(id, async () => {
+      await this.ports.ready();
+      this.ports.accepted({ id, operationId }, "clearRequestSnapshots", () => {
+        this.exists(id);
+        const epoch = this.invalidateNow(id);
+        this.writeNow(id, []);
+        return { id, epoch };
+      });
+    });
+  }
+}

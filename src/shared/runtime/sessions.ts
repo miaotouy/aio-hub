@@ -1,7 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { SessionTreeMutation } from "../chat/tree";
-import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
+import type {
+  ChatRequestAttemptSnapshot,
+  SessionRequestSnapshotFile,
+} from "../../tools/llm-chat/types/requestSnapshot";
 import type { ChatSessionIndex, ChatSessionDetail } from "../chat/session";
 import type { FavoriteFolder } from "../../tools/llm-chat/types/persistence";
 export type SessionDocument = ChatSessionIndex & ChatSessionDetail;
@@ -54,8 +57,17 @@ export interface SessionRepositoryRpc {
     params: { id: string };
     result: SessionRequestSnapshotFile | null;
   };
-  "sessions.writeSnapshots": {
-    params: SessionRequestSnapshotFile;
+  "sessions.prepareSnapshotCapture": { params: { id: string }; result: string };
+  "sessions.reserveSnapshotAttempt": {
+    params: { id: string; requestId: string; epoch: string };
+    result: number;
+  };
+  "sessions.saveSnapshotAttempt": {
+    params: { attempt: ChatRequestAttemptSnapshot; epoch: string };
+    result: null;
+  };
+  "sessions.clearSnapshots": {
+    params: { id: string; operationId: string };
     result: null;
   };
   "sessions.list": { params: null; result: SessionCatalog };
@@ -95,7 +107,10 @@ export interface SessionRepositoryRpc {
 export const SESSION_REPOSITORY_METHODS = [
   "sessions.mutateTree",
   "sessions.readSnapshots",
-  "sessions.writeSnapshots",
+  "sessions.prepareSnapshotCapture",
+  "sessions.reserveSnapshotAttempt",
+  "sessions.saveSnapshotAttempt",
+  "sessions.clearSnapshots",
   "sessions.list",
   "sessions.get",
   "sessions.save",
@@ -126,8 +141,18 @@ export function createSessionRepositoryClient(
     ) => transport.call("sessions.mutateTree", command),
     readSnapshots: (id: string) =>
       transport.call("sessions.readSnapshots", { id }),
-    writeSnapshots: (file: SessionRequestSnapshotFile) =>
-      transport.call("sessions.writeSnapshots", file),
+    prepareSnapshotCapture: (id: string) =>
+      transport.call("sessions.prepareSnapshotCapture", { id }),
+    reserveSnapshotAttempt: (id: string, requestId: string, epoch: string) =>
+      transport.call("sessions.reserveSnapshotAttempt", {
+        id,
+        requestId,
+        epoch,
+      }),
+    saveSnapshotAttempt: (attempt: ChatRequestAttemptSnapshot, epoch: string) =>
+      transport.call("sessions.saveSnapshotAttempt", { attempt, epoch }),
+    clearSnapshots: (id: string, operationId: string = crypto.randomUUID()) =>
+      transport.call("sessions.clearSnapshots", { id, operationId }),
     list: () => transport.call("sessions.list", null),
     get: (id: string) => transport.call("sessions.get", { id }),
     importSession: (command: SessionWriteCommand) =>

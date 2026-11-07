@@ -49,6 +49,27 @@ const event = {
   },
 };
 describe("physical request attempt capture", () => {
+  it("captures requests without blocking on asynchronous backend reservations and flushes their assigned indices", async () => {
+    let resolveIndex!: (index: number) => void;
+    storage.reserve.mockReturnValueOnce(
+      new Promise<number>((resolve) => {
+        resolveIndex = resolve;
+      })
+    );
+    const recorder = createRequestSnapshotRecorder(context());
+    const capture = recorder.capture(route);
+    capture.observer.onRequest?.(event);
+    capture.complete({ content: "response arrived before reservation" });
+    const pending = recorder.flush();
+    expect(storage.save).not.toHaveBeenCalled();
+    resolveIndex(4);
+    await pending;
+    expect(storage.save.mock.calls[0][0]).toMatchObject({
+      attemptIndex: 4,
+      status: "completed",
+    });
+    expect(storage.reportError).not.toHaveBeenCalled();
+  });
   it("records lower sends separately, preserving logical ID, actual route and VCP node association", async () => {
     const recorder = createRequestSnapshotRecorder(context());
     const capture = recorder.capture(route);

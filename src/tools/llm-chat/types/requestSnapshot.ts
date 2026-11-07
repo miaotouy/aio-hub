@@ -1,3 +1,5 @@
+/** Backend capture tokens are opaque; the browser-only memory adapter uses local counters. */
+export type SnapshotEpoch = string | number;
 import type { TokenUsage } from "@aiohub/llm-core";
 
 export interface ExecutedMacroSummary {

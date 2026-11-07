@@ -18,12 +18,12 @@ import type {
 } from "../../../../llm-apis/common";
 import { isAbortError } from "../../../../llm-apis/errors";
 import type {
+  SnapshotEpoch,
   ChatRequestAttemptSnapshot,
   SnapshotSource,
   SnapshotTransformation,
 } from "../../types/requestSnapshot";
 import { projectSnapshot } from "../../services/requestSnapshotProjection";
-import type { RequestSnapshotRepository } from "../../services/requestSnapshotRepository";
 export interface SnapshotRecorderContext {
   sessionId: string;
   requestId: string;
@@ -34,10 +34,20 @@ export interface SnapshotRecorderContext {
   transformations?: Promise<SnapshotTransformation[]>;
   assistantNodeIds: () => string[];
   saveTextPreview: boolean;
-  epoch: number;
+  epoch: SnapshotEpoch;
 }
 export interface SnapshotRecorderPorts {
-  repository: Pick<RequestSnapshotRepository, "save" | "reserve">;
+  repository: {
+    save(
+      attempt: ChatRequestAttemptSnapshot,
+      epoch: SnapshotEpoch
+    ): Promise<void>;
+    reserve(
+      sessionId: string,
+      requestId: string,
+      epoch: SnapshotEpoch
+    ): number | Promise<number>;
+  };
   reportError(error: unknown): void;
 }
 export function createPortableSnapshotRecorder(
@@ -96,7 +106,8 @@ export function createPortableSnapshotRecorder(
           const attemptId = crypto.randomUUID();
           const attemptIndex = ports.repository.reserve(
             context.sessionId,
-            context.requestId
+            context.requestId,
+            context.epoch
           );
           // Snapshot only the body and out-of-band source references. Headers and URL never enter capture.
           const frozen = {
@@ -115,7 +126,8 @@ export function createPortableSnapshotRecorder(
             projectSnapshot(frozen, context.saveTextPreview),
             context.sources,
             context.transformations,
-          ]).then(([projection, sources, transformations]) => ({
+            attemptIndex,
+          ]).then(([projection, sources, transformations, attemptIndex]) => ({
             ...projection,
             attemptId,
             attemptIndex,

@@ -9,7 +9,11 @@ import {
   snapshotBytes,
   SNAPSHOT_LIMITS,
 } from "./requestSnapshotRepository";
-import type { SessionRequestSnapshotFile } from "../types/requestSnapshot";
+import type {
+  ChatRequestAttemptSnapshot,
+  SnapshotEpoch,
+  SessionRequestSnapshotFile,
+} from "../types/requestSnapshot";
 
 const logger = createModuleLogger("llm-chat/request-snapshots");
 const errorHandler = createModuleErrorHandler("llm-chat/request-snapshots");
@@ -50,14 +54,10 @@ function safeId(id: string) {
 }
 const inNative = hasNativeRuntimeMarker;
 const memory = new Map<string, string>();
-export const requestSnapshots = new RequestSnapshotRepository({
+const browserSnapshots = new RequestSnapshotRepository({
   async read(id) {
     safeId(id);
-    const native = inNative();
-    const loaded = native
-      ? await backendSessionsClient.readSnapshots(id)
-      : null;
-    const content = native ? loaded && JSON.stringify(loaded) : memory.get(id);
+    const content = memory.get(id);
     if (!content) return null;
     const file = JSON.parse(content) as SessionRequestSnapshotFile;
     if (
@@ -71,13 +71,58 @@ export const requestSnapshots = new RequestSnapshotRepository({
   },
   async write(file) {
     safeId(file.sessionId);
-    if (inNative()) {
-      await backendSessionsClient.writeSnapshots(file);
-    } else memory.set(file.sessionId, JSON.stringify(file));
+    memory.set(file.sessionId, JSON.stringify(file));
     snapshotStorageError.value = "";
     snapshotRevision.value++;
   },
 });
+function backendEpoch(epoch: SnapshotEpoch): string {
+  if (typeof epoch !== "string")
+    throw new Error("请求记录代次无效，请重新发起请求");
+  return epoch;
+}
+async function changed(operation: Promise<unknown>) {
+  await operation;
+  snapshotStorageError.value = "";
+  snapshotRevision.value++;
+}
+export const requestSnapshots = {
+  list: async (id: string) =>
+    inNative()
+      ? ((await backendSessionsClient.readSnapshots(id))?.attempts ?? [])
+      : browserSnapshots.list(id),
+  prepare: (id: string): Promise<SnapshotEpoch> =>
+    inNative()
+      ? backendSessionsClient.prepareSnapshotCapture(id)
+      : browserSnapshots.prepare(id),
+  reserve: (id: string, requestId: string, epoch: SnapshotEpoch) =>
+    inNative()
+      ? backendSessionsClient.reserveSnapshotAttempt(
+          id,
+          requestId,
+          backendEpoch(epoch)
+        )
+      : browserSnapshots.reserve(id, requestId),
+  save: (attempt: ChatRequestAttemptSnapshot, epoch: SnapshotEpoch) =>
+    inNative()
+      ? changed(
+          backendSessionsClient.saveSnapshotAttempt(
+            attempt,
+            backendEpoch(epoch)
+          )
+        )
+      : browserSnapshots.save(attempt, epoch),
+  clear: (id: string) =>
+    inNative()
+      ? changed(backendSessionsClient.clearSnapshots(id))
+      : browserSnapshots.clear(id),
+  invalidateDeleted(id: string) {
+    if (!inNative()) browserSnapshots.invalidateDeleted(id);
+  },
+  invalidateRestored(id: string) {
+    if (!inNative()) browserSnapshots.invalidateRestored(id);
+  },
+};
 export function reportSnapshotError(error: unknown) {
   snapshotStorageError.value =
     "请求记录保存失败，可在分析器中刷新或清空记录后重试";

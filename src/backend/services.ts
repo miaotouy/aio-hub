@@ -184,10 +184,33 @@ export class BackendServices {
           );
         case "sessions.readSnapshots":
           return this.sessions.readSnapshots(payload.id as string);
-        case "sessions.writeSnapshots":
-          return this.sessions.writeSnapshots(
-            payload as unknown as SessionRepositoryRpc["sessions.writeSnapshots"]["params"]
+        case "sessions.prepareSnapshotCapture":
+          return this.sessions.snapshots.prepare(payload.id as string);
+        case "sessions.reserveSnapshotAttempt":
+          return this.sessions.snapshots.reserve(
+            payload.id as string,
+            payload.requestId as string,
+            payload.epoch as string
           );
+        case "sessions.saveSnapshotAttempt":
+          await this.sessions.snapshots.save(
+            (
+              payload as unknown as SessionRepositoryRpc["sessions.saveSnapshotAttempt"]["params"]
+            ).attempt,
+            payload.epoch as string
+          );
+          return null;
+        case "sessions.clearSnapshots":
+          if (typeof payload.operationId !== "string")
+            throw new ToolRuntimeError(
+              "INVALID_ARGUMENTS",
+              "请提供清空操作标识"
+            );
+          await this.sessions.snapshots.clear(
+            payload.id as string,
+            payload.operationId as string
+          );
+          return null;
         case "sessions.get":
           return this.sessions.get(payload.id as string);
         case "sessions.materialize":

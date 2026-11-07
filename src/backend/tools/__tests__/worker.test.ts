@@ -526,14 +526,9 @@ it("keeps accepted session trees and receipts across a packaged Bun restart", as
       },
     };
     const receipt = await client.save(command);
-    const diagnostics = {
-      schemaVersion: 1 as const,
-      sessionId: command.session.id,
-      updatedAt: 1,
-      attempts: [],
-      _persistence: { revision: 1 },
-    };
-    await client.writeSnapshots(diagnostics);
+    await client.prepareSnapshotCapture(command.session.id);
+    await client.clearSnapshots(command.session.id);
+    const diagnostics = await client.readSnapshots(command.session.id);
     expect((await client.list()).sessions).toEqual([
       expect.objectContaining({
         id: command.session.id,
@@ -568,7 +563,7 @@ it("keeps accepted session trees and receipts across a packaged Bun restart", as
     expect(await client.get(command.session.id)).toBeNull();
     expect(await client.readSnapshots(command.session.id)).toBeNull();
     await expect(
-      client.writeSnapshots({ ...diagnostics, _persistence: { revision: 2 } })
+      client.prepareSnapshotCapture(command.session.id)
     ).rejects.toMatchObject({ code: "SESSION_NOT_FOUND" });
     expect((await client.list()).sessions).toEqual([]);
   } finally {

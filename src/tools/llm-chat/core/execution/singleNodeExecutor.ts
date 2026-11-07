@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { SnapshotEpoch } from "../../types/requestSnapshot";
 import type {
   LlmRequestOptions,
   LlmResponse,
@@ -98,7 +99,7 @@ export interface SingleNodeExecutionPorts {
   };
   snapshots: {
     loadSettings(): Promise<{ enabled: boolean; saveTextPreview: boolean }>;
-    prepare(sessionId: string): Promise<number>;
+    prepare(sessionId: string): Promise<SnapshotEpoch>;
     reportError(error: unknown): void;
     createRecorder(context: SnapshotRecorderContext): {
       capture: NonNullable<LlmRequestOptions["requestCapture"]>;
@@ -157,7 +158,7 @@ export async function executeSingleNode(
 
   const snapshotSettings = await ports.snapshots.loadSettings();
   throwIfCancelled();
-  let snapshotEpoch: number | undefined;
+  let snapshotEpoch: SnapshotEpoch | undefined;
   if (snapshotSettings.enabled) {
     try {
       snapshotEpoch = await ports.snapshots.prepare(session.id);

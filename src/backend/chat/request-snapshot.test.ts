@@ -5,7 +5,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { SessionRepository } from "./repository";
-import { RequestSnapshotRepository } from "../../tools/llm-chat/services/requestSnapshotRepository";
 import { createPortableSnapshotRecorder } from "../../tools/llm-chat/core/execution/requestSnapshotRecorder";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 let directory: string | undefined, owner: SessionRepository | undefined;
@@ -46,12 +45,15 @@ it("persists backend request capture across repository restart and rejects compl
     expectedRevision: null,
     session,
   });
-  const snapshots = new RequestSnapshotRepository({
-    read: (id) => owner!.readSnapshots(id),
-    write: async (file) => {
-      await owner!.writeSnapshots(file);
-    },
-  });
+  const snapshots = {
+    prepare: (id: string) => owner!.snapshots.prepare(id),
+    reserve: (id: string, requestId: string, epoch: string | number) =>
+      owner!.snapshots.reserve(id, requestId, epoch),
+    save: (
+      attempt: Parameters<SessionRepository["snapshots"]["save"]>[0],
+      epoch: string | number
+    ) => owner!.snapshots.save(attempt, epoch),
+  };
   const errors: unknown[] = [];
   const recorder = createPortableSnapshotRecorder(
     {

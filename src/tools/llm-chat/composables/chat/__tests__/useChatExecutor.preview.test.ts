@@ -100,9 +100,10 @@ vi.mock("../../../core/context-utils/preview-builder", () => ({
 }));
 vi.mock("../../../core/context-utils/attachment-resolver", () => ({
   resolveAttachmentsBatch: vi.fn(),
+  getTranscriptionAsset: async (asset: unknown) => asset,
 }));
 vi.mock("@/tools/vcp-connector/stores/vcpConnectorStore", () => ({
-  useVcpStore: vi.fn(),
+  useVcpStore: () => ({ config: { wsUrl: "" } }),
 }));
 vi.mock("../useToolCallOrchestrator", () => ({
   useToolCallOrchestrator: vi.fn(),

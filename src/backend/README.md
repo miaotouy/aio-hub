@@ -52,6 +52,14 @@
 
 召回、知识库目录及 CSS 变量宏的后台端口待各自能力交接；当前后台宏作用域使用这些宏时返回明确错误。前端现有对应宏继续沿原适配器运行。工具上下文等必要依赖的错误使用 `ContextDependencyError` 穿过宏和管线的容错层，阻止缺失上下文的请求继续执行。
 
+## 上下文资源与预览算法
+
+- `../background-runtime/context/services.ts`：应用级资源所有者，按组装创建模型／分词器快照、附件、图片和资产元数据作用域，释放或退出会取消等待。
+- `../tools/llm-chat/core/context-utils/attachment-resolution.ts` / `preview-runtime.ts`：原有附件选择和预览统计的可注入工厂，端口使用领域契约。前端薄适配器继续服务现有预览入口，后台组装及 RPC 接线列入下一批。
+- `../shared/chat/anchors.ts`、转写默认值与文本解码核心：可直接由 Bun 加载的共享定义。
+- Tauri 私有宿主通道提供资产根、资产元数据及系统标准目录；文件策略由 Bun 读取现有配置。Electron 提供相同资源能力。
+- 两种宿主复用 `scripts/prepare-context-runtime.ts` 部署原生图片运行库；Tauri 另将内置分词器资产部署到 Worker 资源根，随现有资源映射进入安装包。
+
 ## 验证
 
 `bun run test:backend-runtime` 使用独立 Node 测试配置，其中包含真实 Bun CJS Worker 的启动及重启恢复用例。

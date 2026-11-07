@@ -322,6 +322,43 @@ describe("assembled Worker context resources", () => {
     );
     expect(logger.warn).not.toHaveBeenCalled();
   });
+  // A private host may finish after cancellation; callers must release promptly and independently.
+  it("cancels an in-flight asset metadata read without waiting for the host or another scope", async () => {
+    let started!: () => void, release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    runtime = new BackgroundContextServices(root, {
+      runtimeRoot: app,
+      getAssetRoot: async () => path.join(root, "assets"),
+      getLocalSecurity: () =>
+        new ContextFilePolicyReader(root, async () => [root]).load(),
+      getAssetById: async (id) => {
+        if (id === "waiting") {
+          started();
+          await gate;
+        }
+        return null;
+      },
+    });
+    const first = await runtime.createScope({ models, logger });
+    const second = await runtime.createScope({ models, logger });
+    try {
+      const pending = first.getAssetById("waiting");
+      const canceled = expect(pending).rejects.toMatchObject({
+        name: "AbortError",
+      });
+      await entered;
+      first.dispose();
+      await canceled;
+      expect(await second.getAssetById("missing")).toBeNull();
+    } finally {
+      release();
+    }
+  });
   it("rejects a canceled scope and cancels scope preparation when the owner shuts down", async () => {
     const runtime = await contextRuntime();
     const abort = new AbortController();

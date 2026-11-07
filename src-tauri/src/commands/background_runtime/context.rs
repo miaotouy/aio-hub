@@ -1,0 +1,37 @@
+//! Private, read-only capabilities for the Bun context owner.
+use crate::commands::asset_manager::{get_asset_base_path, get_asset_by_id, AssetCatalog};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager};
+pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value) -> Value {
+    let result: Result<Value, String> = match method {
+        "context.assets.root" => get_asset_base_path(app).map(Value::String),
+        "context.assets.get" => match params.get("id").and_then(Value::as_str) {
+            Some(id) if !id.is_empty() && id.len() <= 256 => {
+                get_asset_by_id(app.clone(), app.state::<AssetCatalog>(), id.to_string())
+                    .await
+                    .and_then(|asset| {
+                        serde_json::to_value(asset).map_err(|error| error.to_string())
+                    })
+            }
+            _ => Err("资产标识无效".into()),
+        },
+        "context.files.directories" => {
+            let directories: Vec<_> = [
+                app.path().desktop_dir().ok(),
+                app.path().document_dir().ok(),
+                app.path().download_dir().ok(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            Ok(json!(directories))
+        }
+        _ => Err("后台上下文能力尚未连接".into()),
+    };
+    match result {
+        Ok(result) => json!({"type":"host-response", "id":id, "ok":true, "result":result}),
+        Err(message) => {
+            json!({"type":"host-response", "id":id, "ok":false, "error":{"code":"HOST_CONTEXT_FAILED","message":message}})
+        }
+    }
+}

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { ContextDependencyError } from "../errors";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -77,6 +78,7 @@ export function createAssetResolver({
           });
         }
       } catch (e) {
+        if (e instanceof ContextDependencyError) throw e;
         context.signal?.throwIfAborted();
         logger.warn("模型安全约束缩放失败，保持原始图片", {
           assetId: asset.id,
@@ -102,6 +104,7 @@ export function createAssetResolver({
         );
         logger.debug("用户压缩策略已应用", { assetId: asset.id, ...imgConfig });
       } catch (e) {
+        if (e instanceof ContextDependencyError) throw e;
         context.signal?.throwIfAborted();
         logger.warn("用户压缩策略失败，保持当前图片", {
           assetId: asset.id,
@@ -147,6 +150,7 @@ export function createAssetResolver({
           }));
         }
       } catch (pdfError) {
+        if (pdfError instanceof ContextDependencyError) throw pdfError;
         context.signal?.throwIfAborted();
         logger.error(
           "现场 PDF 转图片失败，回退到原始文档模式",
@@ -294,6 +298,7 @@ export function createAssetResolver({
             newContentParts.push(...parts);
             processedCount++;
           } catch (error) {
+            if (error instanceof ContextDependencyError) throw error;
             context.signal?.throwIfAborted();
             errorCount++;
             if (asset.source.kind === "local-file") {

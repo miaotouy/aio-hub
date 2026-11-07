@@ -1,3 +1,4 @@
+import { ContextFilePolicyReader } from "./host/context-file-policy";
 import path from "node:path";
 import type {
   BackgroundModelHostCapabilities,
@@ -105,15 +106,40 @@ function receive(message: unknown) {
       frame.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION
     )
       throw new Error("后台初始化协议无效");
-    initialize(process.env.AIO_BACKGROUND_DATA_DIR, {
-      resolveProxy: (url) => host.call("llm.proxy.resolve", { url }),
-      createTransport: (scope) =>
-        createNodeLlmTransport({
-          getProxy: () => scope.proxy,
-          resolveProxy: (url) =>
-            host.call("llm.proxy.resolve", { url }, scope.signal),
-        }),
-    });
+    const root = process.env.AIO_BACKGROUND_DATA_DIR;
+    const runtimeRoot = process.env.AIO_BACKGROUND_RUNTIME_ROOT;
+    if (
+      ![root, runtimeRoot].every(
+        (value) =>
+          typeof value === "string" &&
+          path.isAbsolute(value) &&
+          !value.includes("\0")
+      )
+    )
+      throw new Error("后台宿主环境无效");
+    initialize(
+      root,
+      {
+        resolveProxy: (url) => host.call("llm.proxy.resolve", { url }),
+        createTransport: (scope) =>
+          createNodeLlmTransport({
+            getProxy: () => scope.proxy,
+            resolveProxy: (url) =>
+              host.call("llm.proxy.resolve", { url }, scope.signal),
+          }),
+      },
+      {
+        runtimeRoot: runtimeRoot!,
+        getAssetRoot: (signal) =>
+          host.call("context.assets.root", undefined, signal),
+        getAssetById: (id, signal) =>
+          host.call("context.assets.get", { id }, signal),
+        getLocalSecurity: (signal) =>
+          new ContextFilePolicyReader(root!, () =>
+            host.call("context.files.directories", undefined, signal)
+          ).load(),
+      }
+    );
     return;
   }
   const request = message as BackgroundJsRuntimeRequest;
@@ -193,6 +219,8 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
+          getAssetById: (id, signal) =>
+            host.call("context.assets.get", { id }, signal),
           getAssetRoot: (signal) =>
             host.call("context.assets.root", undefined, signal),
           getLocalSecurity: (signal) =>

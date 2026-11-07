@@ -31,7 +31,7 @@ import type {
 import { ANCHOR_IDS } from "../../../types/context";
 import type { ChatMessageNode } from "../../../types/message";
 import type { InjectionMessage } from "../../../types/context";
-import { type AnchorDefinition } from "../../../composables/ui/useAnchorRegistry";
+import type { ContextAnchorDefinition as AnchorDefinition } from "../../../../../shared/chat/anchors";
 
 import {
   getRuntimePlacement,

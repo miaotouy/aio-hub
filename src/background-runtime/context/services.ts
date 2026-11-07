@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import path from "node:path";
+import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { NodeContextAttachments } from "./attachments";
 import { NodeContextImages } from "./images";
 import { NodeTokenCalculator } from "./token-calculator";
@@ -73,7 +74,19 @@ export class BackgroundContextServices {
           signal,
         });
         const calculator = imageScope.wrapTokenCalculator(tokens);
-        return { ...imageScope, tokens: calculator, dispose };
+        return {
+          ...imageScope,
+          tokens: calculator,
+          dispose,
+          getAssetById: (id: string) => {
+            if (!this.host.getAssetById)
+              return Promise.reject(new Error("后台资产元数据服务尚未连接"));
+            return waitForOwnerOperation(
+              () => this.host.getAssetById!(id, signal),
+              signal
+            );
+          },
+        };
       } catch (error) {
         dispose();
         throw error;

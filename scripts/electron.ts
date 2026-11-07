@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { prepareBackgroundRuntime } from "./prepare-background-runtime";
+import { prepareNativeContextRuntime } from "./prepare-context-runtime";
 import { writeBundledTokenizerAssets } from "./vite/tokenizerAssetPlugin";
 import { mkdir, copyFile, cp, rm } from "node:fs/promises";
 import path from "node:path";
@@ -99,26 +100,7 @@ async function buildHost() {
   });
   if (mode === "dev")
     await writeBundledTokenizerAssets(path.join(output, "renderer"));
-  await run([
-    "cargo",
-    "build",
-    "--release",
-    "--locked",
-    "--manifest-path",
-    path.join(root, "native/knowledge-addon/Cargo.toml"),
-  ]);
-  const nativeDirectory = path.join(output, "native-runtime");
-  await mkdir(nativeDirectory, { recursive: true });
-  const addonName =
-    process.platform === "win32"
-      ? "aiohub_knowledge_addon.dll"
-      : process.platform === "darwin"
-        ? "libaiohub_knowledge_addon.dylib"
-        : "libaiohub_knowledge_addon.so";
-  await copyFile(
-    path.join(root, "native/knowledge-addon/target/release", addonName),
-    path.join(nativeDirectory, "knowledge-addon.node")
-  );
+  await prepareNativeContextRuntime(output);
   const skillsOutput = path.join(output, "skills");
   if (path.dirname(skillsOutput) !== output)
     throw new Error("内置技能输出目录无效");

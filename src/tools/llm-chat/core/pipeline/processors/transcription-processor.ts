@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { formatVirtualTextAttachment } from "../../../utils/virtualAttachments";
+import { ContextDependencyError } from "../errors";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -372,6 +373,7 @@ export function createTranscriptionProcessor({
             }
           }
         } catch (error) {
+          if (error instanceof ContextDependencyError) throw error;
           context.signal?.throwIfAborted();
           // 批量处理出错时，降级处理
           errorCount++;

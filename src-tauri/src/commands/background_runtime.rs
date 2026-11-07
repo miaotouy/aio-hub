@@ -11,6 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, Mutex};
 
+mod context;
 mod system_proxy;
 
 const RUNTIME_VERSION: &str = "0.29.0-bun-worker";
@@ -221,6 +222,7 @@ async fn start_locked(
     command
         .env_clear()
         .env("AIO_BACKGROUND_INITIALIZE", "1")
+        .env("AIO_BACKGROUND_RUNTIME_ROOT", &directory)
         .env(
             "AIO_BACKGROUND_DATA_DIR",
             crate::utils::get_app_data_dir(app.config()),
@@ -291,8 +293,13 @@ async fn start_locked(
             match frame {
                 Ok(WorkerFrame::HostRequest { id, method, params }) => {
                     let writer = writer.clone();
+                    let context_app = reader_app.clone();
                     tokio::spawn(async move {
-                        let response = system_proxy::handle(id, &method, params).await;
+                        let response = if method.starts_with("context.") {
+                            context::handle(context_app, id, &method, params).await
+                        } else {
+                            system_proxy::handle(id, &method, params).await
+                        };
                         if let Some(writer) = writer.upgrade() {
                             let mut stdin = writer.lock().await;
                             let _ = stdin.write_all(format!("{response}\n").as_bytes()).await;

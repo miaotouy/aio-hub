@@ -281,11 +281,16 @@ const backgroundRuntime = new BackgroundRuntime({
         catch { return []; }
       })
     ),
-    assets: { getRoot: async () => {
-      const root = await assetManager.run("get_asset_base_path");
-      if (typeof root !== "string") throw new Error("资产目录无效");
-      return root;
-    } },
+    assets: {
+      getById: async (id) =>
+        (await assetManager.run("get_asset_by_id", { assetId: id })) as
+          import("../src/types/asset-management").Asset | null,
+      getRoot: async () => {
+        const root = await assetManager.run("get_asset_base_path");
+        if (typeof root !== "string") throw new Error("资产目录无效");
+        return root;
+      },
+    },
     resolveProxy: (url) => session.defaultSession.resolveProxy(url),
     configuration: llmConfiguration,
     keys: llmKeyState,

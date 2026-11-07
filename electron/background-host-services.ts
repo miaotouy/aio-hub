@@ -15,7 +15,12 @@ export function createBackgroundHostServices(owners: {
   resolveProxy?: (url: string) => Promise<string>;
   configuration: Pick<LlmConfiguration, "load">;
   files?: Pick<ContextFilePolicyReader, "load">;
-  assets?: { getRoot(): Promise<string> };
+  assets?: {
+    getRoot(): Promise<string>;
+    getById?(
+      id: string
+    ): Promise<import("../src/types/asset-management").Asset | null>;
+  };
   keys: Pick<LlmKeyState, "run">;
 }): HostServiceHandler {
   return async (request) => {
@@ -25,6 +30,15 @@ export function createBackgroundHostServices(owners: {
       case "context.files.policy":
         if (!owners.files) throw new Error("文件策略服务尚未连接");
         return owners.files.load();
+      case "context.assets.get":
+        if (
+          !owners.assets?.getById ||
+          typeof request.params?.id !== "string" ||
+          !request.params.id ||
+          request.params.id.length > 256
+        )
+          throw new Error("资产元数据服务尚未连接");
+        return owners.assets.getById(request.params.id);
       case "context.assets.root":
         if (!owners.assets) throw new Error("资产服务尚未连接");
         return owners.assets.getRoot();

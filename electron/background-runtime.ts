@@ -290,6 +290,7 @@ export class BackgroundRuntime {
         "llm.proxy.resolve",
         "context.files.policy",
         "context.assets.root",
+        "context.assets.get",
         "llm.keys.execute",
       ].includes(request.method)
     ) {

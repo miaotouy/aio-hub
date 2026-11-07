@@ -11,6 +11,10 @@ export interface BackgroundModelHostCapabilities {
 export interface BackgroundContextHostCapabilities {
   runtimeRoot: string;
   getAssetRoot(signal?: AbortSignal): Promise<string>;
+  getAssetById?(
+    id: string,
+    signal?: AbortSignal
+  ): Promise<import("../../types/asset-management").Asset | null>;
   getLocalSecurity(
     signal?: AbortSignal
   ): Promise<import("./context-file-policy").ContextFilePolicy>;

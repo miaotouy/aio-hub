@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createPreviewBuilder } from "../../src/tools/llm-chat/core/context-utils/preview-runtime";
+import { DEFAULT_SETTINGS } from "../../src/tools/llm-chat/config/defaultSettings";
+import { CONTEXT_ANCHORS } from "../../src/shared/chat/anchors";
+import { TokenCalculatorEngine } from "../../src/tools/token-calculator/core/tokenCalculatorEngine";
+import type { PipelineContext } from "../../src/tools/llm-chat/types/pipeline";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -25,6 +30,8 @@ async function main() {
     const { root, runtimeRoot } = environment;
     services = new BackgroundRuntimeServices(root, undefined, undefined, {
       runtimeRoot,
+      getAssetById: (id, signal) =>
+        host.call("context.assets.get", { id }, signal),
       getAssetRoot: (signal) =>
         host.call("context.assets.root", undefined, signal),
       getLocalSecurity: (signal) =>
@@ -77,6 +84,9 @@ async function main() {
     slicing.enabled = false;
     const first = await preparing;
     const second = await contexts.createScope({ models, logger });
+    const metadata = await first.getAssetById("fixture");
+    assert.equal(metadata?.name, "fixture image.png");
+    assert.equal(await first.getAssetById("missing"), null);
     const original = await first.getAttachmentBuffer(attachment);
     const dimensions = await first.getImageDimensions(original);
     assert.equal(dimensions.width, 80);
@@ -131,7 +141,58 @@ async function main() {
         source: { kind: "asset-library", path: "../outside.png" },
       })
     );
+    const preview = await createPreviewBuilder({
+      getContextTokenCalculator: () => first.tokens,
+      getAssetById: (id) => first.getAssetById(id),
+      resolveAttachmentsBatch: async (assets) =>
+        assets.map((asset) => ({ type: "media" as const, asset })),
+      transcription: { getTranscriptionStatus: () => "none" },
+      media: new TokenCalculatorEngine(),
+    }).buildPreviewDataFromContext({
+      messages: [
+        {
+          role: "system",
+          content: "hello world",
+          sourceType: "agent_preset",
+          _attachments: [attachment],
+        },
+        {
+          role: "user",
+          content: "hello world",
+          sourceType: "session_history",
+          sourceId: "leaf",
+        },
+      ],
+      index: { id: "session" },
+      detail: {
+        id: "session",
+        nodes: { leaf: { id: "leaf", content: "original long text" } },
+      },
+      settings: DEFAULT_SETTINGS,
+      agentConfig: {
+        id: "agent",
+        modelId: "fixture-gpt4o",
+        profileId: "profile",
+        parameters: {},
+      },
+      sharedData: new Map([
+        ["anchorDefinitions", CONTEXT_ANCHORS],
+        [
+          "profile",
+          {
+            name: "Saved profile",
+            models: [{ id: "fixture-gpt4o", name: "Saved model" }],
+          },
+        ],
+      ] as Array<[string, unknown]>),
+      logs: [],
+      timestamp: 1234,
+    } as unknown as PipelineContext);
+    assert.equal(preview.statistics.totalTokenCount, 1024);
+    assert.equal(preview.chatHistory[0].content, "hello world");
+    assert.equal(preview.agentInfo.modelName, "Saved model");
     first.dispose();
+    await assert.rejects(async () => first.getAssetById("fixture"));
     await assert.rejects(first.getImageDimensions(original));
     assert.equal(
       (await second.tokens.calculateTokens("hello world", "fixture-gpt4o"))
@@ -160,6 +221,8 @@ async function main() {
       dimensions,
       slices: slices.length,
       budget: budget.count,
+      assetName: metadata?.name,
+      previewTokens: preview.statistics.totalTokenCount,
       formats,
     });
   } finally {

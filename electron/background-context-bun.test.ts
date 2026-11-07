@@ -42,7 +42,16 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
     const handler = createBackgroundHostServices({
       environment: { root, runtimeRoot },
       files: new ContextFilePolicyReader(root, async () => [root]),
-      assets: { getRoot: async () => path.join(root, "assets") },
+      assets: {
+        getRoot: async () => path.join(root, "assets"),
+        getById: async (id) =>
+          id === "fixture"
+            ? ({
+                id,
+                name: "fixture image.png",
+              } as import("../src/types/asset-management").Asset)
+            : null,
+      },
       configuration: {
         load: async () => {
           throw new Error("unexpected credential read");
@@ -129,18 +138,22 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
         dimensions: expect.objectContaining({ width: 80, height: 800 }),
         slices: 4,
         budget: 1022,
+        assetName: "fixture image.png",
+        previewTokens: 1024,
         formats: ["png", "jpeg", "webp"],
       }),
     ]);
     expect(calls[0]).toBe("host.initialize");
     expect(calls).toContain("context.files.policy");
     expect(calls).toContain("context.assets.root");
+    expect(calls).toContain("context.assets.get");
     expect(
       calls.every((method) =>
         [
           "host.initialize",
           "context.files.policy",
           "context.assets.root",
+          "context.assets.get",
         ].includes(method)
       )
     ).toBe(true);

@@ -424,6 +424,11 @@ export class BackgroundRuntime {
         "configuration.prepareProbe",
         "configuration.releaseProbe",
         "keys.call",
+        "network.prepare",
+        "network.write",
+        "network.start",
+        "network.poll",
+        "network.cancel",
       ].includes(method)
     )
       throw failure("METHOD_NOT_IMPLEMENTED", "后台运行时方法未实现");

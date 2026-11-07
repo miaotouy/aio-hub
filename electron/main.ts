@@ -55,7 +55,6 @@ import { resolveUserDataPath } from "./data-path";
 import { PendingDeepLinks, readDeepLinks } from "./deep-links";
 import { HttpRequests } from "./http";
 import { chromiumFetch } from "./chromium-fetch";
-import { llmHttpFetch } from "./llm-http";
 import { readDevControl, devControlIdentity } from "./dev-control";
 import { AgentControl } from "./agent-control";
 import type { HttpRequestOptions } from "./shared";
@@ -177,13 +176,7 @@ const agentControl = new AgentControl(app.getPath("userData"), {
   },
   status: status => publish("agent-control:status", status),
 });
-const httpRequests = new HttpRequests((url, init, options) =>
-  options.llm
-    ? llmHttpFetch(url, init, options.llm, (value) =>
-        session.defaultSession.resolveProxy(value)
-      )
-    : chromiumFetch(url, init)
-);
+const httpRequests = new HttpRequests((url, init) => chromiumFetch(url, init));
 const sidecars = new Sidecars({
   root: app.getPath("userData"),
   workspaceRoot: devOrigin ? process.cwd() : undefined,
@@ -1675,6 +1668,8 @@ async function operation(
     case "canvas-preview.release":
       return canvasPreviews.release(event.sender.id, str(args.id));
     case "http.start":
+      if (record(args.options).llm !== undefined)
+        throw new Error("模型请求入口已更新，请刷新窗口后重试");
       return httpRequests.start(
         event.sender.id,
         str(args.id),

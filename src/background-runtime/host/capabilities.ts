@@ -5,6 +5,7 @@ import type { ModelServicePorts } from "../../llm-apis/execution/modelServices";
 export interface BackgroundModelHostCapabilities {
   createTransport: ModelServicePorts["createTransport"];
   diagnostics?: ModelServicePorts["diagnostics"];
+  resolveProxy?(url: string): Promise<string>;
 }
 /** File and resource capabilities provided by the owning desktop host. */
 export interface BackgroundContextHostCapabilities {

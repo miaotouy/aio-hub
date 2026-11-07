@@ -104,6 +104,7 @@ function receive(message: unknown) {
     )
       throw new Error("后台初始化协议无效");
     initialize(process.env.AIO_BACKGROUND_DATA_DIR, {
+      resolveProxy: (url) => host.call("llm.proxy.resolve", { url }),
       createTransport: (scope) =>
         createNodeLlmTransport({
           getProxy: () => scope.proxy,
@@ -173,6 +174,7 @@ if (electronHost) {
       initialize(
         environment.root,
         {
+          resolveProxy: (url) => host.call("llm.proxy.resolve", { url }),
           diagnostics: {
             logger: { debug: log, info: log, warn: log },
             errors: {

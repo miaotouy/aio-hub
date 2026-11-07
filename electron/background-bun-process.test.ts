@@ -7,6 +7,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { gzipSync } from "node:zlib";
+import { createBackgroundHttpClient } from "../src/services/background-http-client";
 import { expect, it, vi } from "vitest";
 import { spawnBackgroundBun } from "./background-bun-process";
 import { BackgroundRuntime } from "./background-runtime";
@@ -39,19 +41,39 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
       res.writeHead(401).end();
       return;
     }
+    if (req.url?.endsWith("/raw")) {
+      const bytes = Buffer.from(raw);
+      res.writeHead(201, {
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+      });
+      res.end(
+        gzipSync(
+          JSON.stringify({
+            bytes: bytes.length,
+            first: bytes[0],
+            last: bytes.at(-1),
+          })
+        )
+      );
+      return;
+    }
+    if (req.url?.endsWith("/raw-error")) {
+      res.writeHead(429).end("fixture upstream quota");
+      return;
+    }
+    if (req.url?.endsWith("/wait-headers")) return;
     const input = JSON.parse(raw);
     if (req.url?.endsWith("/embeddings")) {
       requests.push("embedding");
-      res
-        .writeHead(200, { "content-type": "application/json" })
-        .end(
-          JSON.stringify({
-            object: "list",
-            data: [{ object: "embedding", index: 0, embedding: [0.25, 0.75] }],
-            model: input.model,
-            usage: { prompt_tokens: 2, total_tokens: 2 },
-          })
-        );
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          object: "list",
+          data: [{ object: "embedding", index: 0, embedding: [0.25, 0.75] }],
+          model: input.model,
+          usage: { prompt_tokens: 2, total_tokens: 2 },
+        })
+      );
       return;
     }
     requests.push(input.messages[0].content);
@@ -96,6 +118,8 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
       "http://127.0.0.1:" + (server.address() as { port: number }).port;
     const services = createBackgroundHostServices({
       environment: { root, runtimeRoot: root },
+      resolveProxy: async () =>
+        "PROXY 127.0.0.1:" + (server.address() as { port: number }).port,
       configuration: {
         load: async () => {
           throw new Error("unexpected credential read");
@@ -127,6 +151,66 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
       null
     );
     expect(info.engine).toBe("bun");
+    const fetch = createBackgroundHttpClient(call);
+    const llm = {
+      bodyKind: "raw",
+      expandJson: false,
+      proxy: { mode: "system" },
+      relaxIdCerts: false,
+    } as const;
+    // Above the pipe's frame limit: exercise bounded uploads, OS discovery,
+    // compressed responses and fetch metadata through the actual Bun entry.
+    const bytes = new Uint8Array(9 * 1024 * 1024).fill(65);
+    const raw = await fetch(
+      "http://provider.invalid/raw",
+      {
+        method: "POST",
+        headers: { authorization: "Bearer fixture-key" },
+        body: bytes,
+      },
+      llm
+    );
+    expect(raw.status).toBe(201);
+    expect(raw.url).toBe("http://provider.invalid/raw");
+    expect(await raw.json()).toEqual({
+      bytes: bytes.length,
+      first: 65,
+      last: 65,
+    });
+    const rejected = await fetch(
+      origin + "/raw-error",
+      {
+        headers: { authorization: "Bearer fixture-key" },
+      },
+      llm
+    );
+    expect(rejected.status).toBe(429);
+    expect(await rejected.text()).toBe("fixture upstream quota");
+    await expect(
+      fetch(
+        origin + "/raw",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            kind: "local-file-ref",
+            path: path.join(root, "missing.bin"),
+          }),
+        },
+        { ...llm, bodyKind: "file-ref" }
+      )
+    ).rejects.toMatchObject({ code: "NETWORK_FAILED" });
+    const waiting = new AbortController();
+    const stalled = fetch(
+      origin + "/wait-headers",
+      {
+        headers: { authorization: "Bearer fixture-key" },
+        signal: waiting.signal,
+      },
+      llm
+    );
+    setTimeout(() => waiting.abort(new DOMException("stop", "AbortError")), 80);
+    await expect(stalled).rejects.toMatchObject({ name: "AbortError" });
+
     await expect(call("host.initialize", null)).rejects.toMatchObject({
       code: "METHOD_NOT_IMPLEMENTED",
     });
@@ -303,6 +387,7 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     );
     expect(wireMethods).toEqual([
       "host.initialize",
+      "llm.proxy.resolve",
       "host.initialize",
       "host.initialize",
     ]);
@@ -342,4 +427,33 @@ it("reports a structured startup failure when bundled Bun is unavailable", async
       throw new Error("Unexpected cleanup path");
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+// Caller cancellation must settle even when an IPC reply and its cleanup are
+// stalled; the owner operation retains its handlers and can drain later.
+it("detaches a cancelled fetch from stalled host RPC and cleanup", async () => {
+  let pollStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    pollStarted = resolve;
+  });
+  const call = async <T>(method: string): Promise<T> => {
+    if (method === "network.start") return { started: true } as T;
+    if (method === "network.poll") pollStarted();
+    return new Promise<T>(() => {});
+  };
+  const abort = new AbortController();
+  const operation = createBackgroundHttpClient(call)(
+    "http://provider.invalid",
+    { signal: abort.signal },
+    {
+      bodyKind: "raw",
+      expandJson: false,
+      relaxIdCerts: false,
+      proxy: { mode: "none" },
+    }
+  );
+  await started;
+  const reason = new DOMException("stop waiting", "AbortError");
+  abort.abort(reason);
+  await expect(operation).rejects.toBe(reason);
 });

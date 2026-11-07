@@ -428,6 +428,11 @@ pub async fn background_runtime_call(
             | "configuration.prepareProbe"
             | "configuration.releaseProbe"
             | "keys.call"
+            | "network.prepare"
+            | "network.write"
+            | "network.start"
+            | "network.poll"
+            | "network.cancel"
     ) {
         return Err(WorkerError {
             code: "METHOD_NOT_IMPLEMENTED".into(),

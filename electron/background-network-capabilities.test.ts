@@ -9,14 +9,13 @@ import { once } from "node:events";
 import { expect, it } from "vitest";
 const sse = (content: string) =>
   `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`;
-it.each(["node", "rust"])(
+it.each(["node"])(
   "runs shared channel models with the %s network adapter in Bun",
   async (mode) => {
     const root = await fs.mkdtemp(
       path.join(os.tmpdir(), "aiohub-model-network-")
     );
-    const seen: { target: string; capability: boolean; template: boolean }[] =
-      [];
+    const seen: { target: string; template: boolean }[] = [];
     const server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c);
@@ -24,25 +23,11 @@ it.each(["node", "rust"])(
       const request = req.headers["content-type"]?.startsWith("multipart/")
         ? raw
         : JSON.parse(raw);
-      const proxied = req.url?.startsWith("/proxy/");
-      const target = proxied
-        ? String(req.headers["x-aio-target-url"])
-        : req.url!;
-      const capability =
-        !proxied ||
-        (req.headers["x-proxy-token"] === "fixture-capability" &&
-          req.headers.origin === "tauri://localhost" &&
-          req.headers["x-aio-proxy-mode"] === "none");
+      const target = req.url!;
       seen.push({
         target,
-        capability,
         template: req.headers["x-fixture"] === "FixtureApp",
       });
-      if (!capability) {
-        res.writeHead(403);
-        res.end("fixture capability denied");
-        return;
-      }
       const member = target.includes("/backup/") ? "backup" : "primary";
       if (req.headers.authorization !== `Bearer fixture-${member}`) {
         res.writeHead(401);
@@ -200,7 +185,6 @@ it.each(["node", "rust"])(
       expect(seen.filter((r) => !r.target.endsWith("/interrupt"))).toHaveLength(
         22
       );
-      expect(seen.every((r) => r.capability)).toBe(true);
       expect(
         seen
           .filter((r) => !r.target.endsWith("/interrupt"))
@@ -221,8 +205,7 @@ it.each(["node", "rust"])(
   },
   15000
 );
-it("initializes Bun network capability only from its private host frame and keeps it off RPC responses", async () => {
-  const token = "fixture-private-capability";
+it("requires private host initialization before RPC and rejects reinitialization", async () => {
   const child = spawn(
     "bun",
     [path.resolve("src/background-runtime/worker.ts")],
@@ -249,7 +232,6 @@ it("initializes Bun network capability only from its private host frame and keep
     const init = {
       type: "host-initialize",
       protocolVersion: 2,
-      network: { port: 9, token },
     };
     child.stdin.end(
       [
@@ -260,10 +242,7 @@ it("initializes Bun network capability only from its private host frame and keep
           payload: null,
         },
         init,
-        {
-          ...init,
-          network: { port: 10, token: "fixture-replacement-capability" },
-        },
+        init,
         {
           id: "info",
           protocolVersion: 2,
@@ -288,8 +267,6 @@ it("initializes Bun network capability only from its private host frame and keep
     expect(frames.at(-1)).toMatchObject({
       response: { id: "info", ok: true, result: { engine: "bun" } },
     });
-    expect(stdout).not.toContain(token);
-    expect(stdout).not.toContain("fixture-replacement-capability");
   } finally {
     if (child.exitCode === null) child.kill();
   }

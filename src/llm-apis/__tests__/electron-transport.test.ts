@@ -15,8 +15,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 const host = vi.hoisted(() => ({ fetch: vi.fn(), invoke: vi.fn() }));
 vi.mock("@/platform/modules/llm-http", () => ({
-  isElectronRuntime: () => true,
-  fetchElectronLlm: host.fetch,
+  hasDesktopLlmTransport: () => true,
+  fetchDesktopLlm: host.fetch,
 }));
 vi.mock("@/platform/native/core", () => ({ invoke: host.invoke }));
 vi.mock("@/stores/appSettingsStore", () => ({
@@ -29,7 +29,7 @@ vi.mock("@/tools/llm-inspector/core/hookRegistry", () => ({
 }));
 import { fetchWithTimeout, TimeoutError } from "../common";
 afterEach(() => vi.clearAllMocks());
-describe("model request Electron routing", () => {
+describe("model request desktop routing", () => {
   it("uses host transport by default and preserves tagged payloads for host-only expansion", async () => {
     const reply = new Response("ok");
     host.fetch.mockResolvedValue(reply);

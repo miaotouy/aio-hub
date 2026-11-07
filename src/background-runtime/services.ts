@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { BackgroundHttpRequests } from "./http-requests";
 import { ChannelTaskRecords } from "./channel-task-records";
 import { NodeTaskRecordStorage } from "./host/task-record-storage";
 import { ChannelProbeDrafts } from "./probe-drafts";
@@ -28,6 +29,7 @@ import {
 
 /** One business owner per Worker. Host capabilities are assembled before ready. */
 export class BackgroundRuntimeServices {
+  private http?: BackgroundHttpRequests;
   readonly contexts?: BackgroundContextServices;
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
@@ -52,6 +54,8 @@ export class BackgroundRuntimeServices {
         new NodeConfigurationStorage(root)
       );
       if (network) {
+        if (network.resolveProxy)
+          this.http = new BackgroundHttpRequests(network.resolveProxy);
         this.models = new ChannelModelServices({
           loadConfiguration: () => this.configuration!.load(),
           loadPreferences: (signal) =>
@@ -104,6 +108,33 @@ export class BackgroundRuntimeServices {
     request: BackgroundJsRuntimeRequest,
     runtimeInfo: object
   ): Promise<BackgroundJsRuntimeResponse> {
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      request.method.startsWith("network.")
+    ) {
+      if (!this.http)
+        return this.failure(
+          request,
+          "NETWORK_UNAVAILABLE",
+          "后台网络能力尚未连接，请重新启动应用"
+        );
+      try {
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: this.http.call(request.method, request.payload),
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ChannelTaskError ? error.code : "INVALID_REQUEST",
+          error instanceof ChannelTaskError
+            ? error.message
+            : "网络请求参数无效，请检查请求配置后重试"
+        );
+      }
+    }
     if (
       request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION ||
       (!request.method.startsWith("configuration.") &&
@@ -331,6 +362,7 @@ export class BackgroundRuntimeServices {
   shutdown(): Promise<void> {
     return (this.stopping ??= (async () => {
       this.probeDrafts.clear();
+      this.http?.shutdown();
       await Promise.all([this.tasks?.shutdown(), this.contexts?.shutdown()]);
       await this.models?.shutdown();
       await Promise.allSettled([...this.pending]);

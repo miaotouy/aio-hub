@@ -386,11 +386,11 @@ export interface LlmRequestOptions {
   };
   /** 额外的请求体参数（透传给 API） */
   extraBody?: Record<string, any>;
-  /** 网络请求策略 */
+  /** 兼容调用方网络提示；桌面实际连接策略由后台网络偏好提供。 */
   networkStrategy?: "auto" | "proxy" | "native";
-  /** 是否包含本地文件协议 (local-file://)，若为 true 则强制走 Rust 代理以避免 IPC 阻塞 */
+  /** 请求包含本地文件引用，由桌面 Bun 或移动原生传输展开。 */
   hasLocalFile?: boolean;
-  /** 是否强制走后端代理 */
+  /** 兼容调用方的后台传输提示。 */
   forceProxy?: boolean;
   /** 放宽证书校验 */
   relaxIdCerts?: boolean;

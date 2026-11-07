@@ -90,13 +90,6 @@ export interface CommandMap {
   get_system_fonts: CommandDefinition<void, string[]>;
   list_directory_images: CommandDefinition<{ dirPath: string }, string[]>;
 
-  // === LLM 代理与搜索 ===
-  start_llm_proxy_server: CommandDefinition<
-    { port?: number; certificateMode?: string },
-    { port: number }
-  >;
-  stop_llm_proxy_server: CommandDefinition<void, void>;
-
   // === 窗口拖拽交互 (rdev) ===
   start_drag_session: CommandDefinition<
     { targetPosition?: [number, number] },

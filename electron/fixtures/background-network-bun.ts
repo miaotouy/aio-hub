@@ -5,7 +5,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import { BackgroundRuntimeServices } from "../../src/background-runtime/services";
 import { createNodeLlmTransport } from "../../src/background-runtime/host/network/node-transport";
-import { createRustProxyLlmTransport } from "../../src/background-runtime/host/network/rust-proxy-transport";
 import { createBackgroundChannelClient } from "../../src/services/background-channel-client";
 import { randomUUID } from "node:crypto";
 import type {
@@ -25,22 +24,17 @@ const [rootInput, origin, mode] = process.argv.slice(2),
 if (
   path.dirname(root) !== path.resolve(os.tmpdir()) ||
   !path.basename(root).startsWith("aiohub-model-network-") ||
-  !["node", "rust"].includes(mode)
+  mode !== "node"
 )
   throw Error("invalid fixture root or transport");
 const runtime = new BackgroundRuntimeServices(root, undefined, {
   createTransport: (scope) =>
-    mode === "node"
-      ? createNodeLlmTransport({
-          getProxy: () => scope.proxy,
-          resolveProxy: async () => {
-            throw Error("unexpected proxy resolution for fixture");
-          },
-        })
-      : createRustProxyLlmTransport(
-          { port: Number(new URL(origin).port), token: "fixture-capability" },
-          scope.proxy
-        ),
+    createNodeLlmTransport({
+      getProxy: () => scope.proxy,
+      resolveProxy: async () => {
+        throw Error("unexpected proxy resolution for fixture");
+      },
+    }),
 });
 const ensure = (ok: unknown, message: string) => {
   if (!ok) throw Error(message);

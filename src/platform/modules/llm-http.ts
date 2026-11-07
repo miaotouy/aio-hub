@@ -12,16 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { isElectronRuntime } from "../core/env";
-import { electronFetch } from "../electron/http";
-import type { LlmHttpOptions } from "../../../electron/shared";
-export { isElectronRuntime };
-
-/** Model requests use host-side file expansion and networking in Electron. */
-export function fetchElectronLlm(
-  url: string,
-  init: RequestInit,
-  options: LlmHttpOptions
-): Promise<Response> {
-  return electronFetch(url, { ...init, llm: options });
-}
+import { hasNativeRuntimeMarker } from "../core/env";
+import { backgroundJsRuntimeBridge } from "@/services/background-js-runtime-bridge";
+import { createBackgroundHttpClient } from "@/services/background-http-client";
+export const hasDesktopLlmTransport = hasNativeRuntimeMarker;
+/** Both desktop hosts run request bytes, file expansion and TLS in Bun. */
+export const fetchDesktopLlm = createBackgroundHttpClient((method, payload) =>
+  backgroundJsRuntimeBridge.call(method, payload)
+);

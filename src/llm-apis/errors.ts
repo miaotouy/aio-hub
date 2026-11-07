@@ -110,14 +110,14 @@ export class LlmApiError extends Error {
 }
 
 /**
- * AIO 本地代理错误标记头。由 Rust 代理在"响应完全由本地生成"时写入，
- * 上游透传的响应不会带该头。详见 `src-tauri/src/commands/llm_proxy.rs`。
+ * 兼容已有执行记录与受控适配器的本地网络错误标记。
+ * Bun 直接传输通过异常报告连接失败，上游 HTTP 状态保留为 API 错误。
  */
 export const AIO_PROXY_ORIGIN_HEADER = "x-aio-proxy-origin";
 export const AIO_PROXY_ORIGIN_VALUE = "aiohub";
 
 /**
- * 本地 Rust 代理自身产生的错误（连接失败、请求非法等），与上游服务返回的
+ * 本地网络适配器产生的错误（连接失败、请求非法等），与上游服务返回的
  * 同状态码响应区分开。`proxyGenerated` 供错误分类器识别。
  */
 export class LlmProxyError extends LlmApiError {

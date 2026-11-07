@@ -12,13 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { buildRustProxyRequest } from "./transports/rustProxyRequest";
-import { invoke } from "@/platform/native/core";
 import {
-  fetchElectronLlm,
-  isElectronRuntime,
+  fetchDesktopLlm,
+  hasDesktopLlmTransport,
 } from "@/platform/modules/llm-http";
-import { createModuleLogger } from "@/utils/logger";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { inspectorHookRegistry } from "@/tools/llm-inspector/core/hookRegistry";
 import type { InspectorContextMetadata } from "@/tools/llm-inspector/types/hooks";
@@ -37,66 +34,8 @@ export {
 } from "./errors";
 import { TimeoutError } from "./errors";
 
-const logger = createModuleLogger("llm-apis/common");
-
 export * from "./types";
 import { DEFAULT_TIMEOUT } from "./types";
-
-/**
- * 代理服务器端口缓存
- * 由 ensureProxyServer() 维护：首次调用启动后端并缓存真实端口；后续直接复用。
- * Windows 上常因 Hyper-V/WinNAT 动态保留端口段导致默认端口绑定失败 (os error 10013)，
- * 后端会自动 fallback 到可用端口并通过返回值告知前端实际使用的端口。
- */
-interface ProxyServerInfo {
-  port: number;
-  token: string;
-}
-
-let cachedProxyServer: ProxyServerInfo | null = null;
-let proxyServerPromise: Promise<ProxyServerInfo> | null = null;
-
-/**
- * 确保 LLM 代理服务已启动，返回实际端口与本次运行的 capability token。
- * 单例模式：并发调用共享同一个启动 Promise，避免重复 invoke
- */
-async function ensureProxyServer(): Promise<ProxyServerInfo> {
-  if (cachedProxyServer !== null) {
-    return cachedProxyServer;
-  }
-  if (proxyServerPromise) {
-    return proxyServerPromise;
-  }
-
-  const preferredPort = parseInt(
-    import.meta.env.VITE_AIO_PROXY_PORT || "21655"
-  );
-
-  proxyServerPromise = (async () => {
-    try {
-      const info = await invoke<ProxyServerInfo>("start_llm_proxy_server", {
-        port: preferredPort,
-      });
-      cachedProxyServer = info;
-      if (info.port !== preferredPort) {
-        logger.warn("LLM 代理服务端口已自动 fallback", {
-          preferredPort,
-          actualPort: info.port,
-        });
-      } else {
-        logger.info("LLM 代理服务已启动", { port: info.port });
-      }
-      return info;
-    } catch (e) {
-      // 启动失败：清理 Promise 以允许下次重试
-      proxyServerPromise = null;
-      logger.error("启动 LLM 代理服务失败", e as Error, { preferredPort });
-      throw e;
-    }
-  })();
-
-  return proxyServerPromise;
-}
 
 /**
  * 带超时控制的请求包装器
@@ -370,7 +309,7 @@ export const fetchWithTimeout = async (
   };
 
   try {
-    if (isElectronRuntime()) {
+    if (hasDesktopLlmTransport()) {
       const { settings } = useAppSettingsStore();
       const method = (options.method || "POST").toUpperCase();
       const headers = new Headers(options.headers);
@@ -380,7 +319,7 @@ export const fetchWithTimeout = async (
         externalSignal,
         options.signal,
       ].filter((signal): signal is AbortSignal => !!signal);
-      const response = await fetchElectronLlm(
+      const response = await fetchDesktopLlm(
         url,
         {
           ...options,
@@ -405,47 +344,6 @@ export const fetchWithTimeout = async (
       );
       triggerInspectorResponse(response);
       return response;
-    }
-
-    // Tauri 默认全面转向 Rust 代理。显式 native 可直连，但需要原生文件读取的请求
-    // 必须走代理，避免把 LocalFileRef 对象或本地路径直接发给 Provider。
-    const isNative = options.networkStrategy === "native";
-    const requiresNativeFileAccess =
-      options.hasLocalFile ||
-      options.proxyBodyKind === "file-ref" ||
-      options.proxyBodyKind === "multipart-manifest";
-    const useProxy = !isNative || requiresNativeFileAccess;
-
-    // 仅用于日志记录
-    const bodyString = typeof options.body === "string" ? options.body : "";
-    const hasLocalFileInBody = bodyString.includes("local-file://");
-
-    if (useProxy) {
-      logger.debug("触发代理模式", {
-        hasLocalFile: options.hasLocalFile,
-        hasLocalFileInBody,
-        forceProxy: options.forceProxy,
-        relaxIdCerts: options.relaxIdCerts,
-        http1Only: options.http1Only,
-        isStreaming: options.isStreaming,
-        networkStrategy: options.networkStrategy,
-      });
-      const proxyServer = await ensureProxyServer();
-      const appSettingsStore = useAppSettingsStore();
-      const settings = appSettingsStore.settings;
-      const request = buildRustProxyRequest(
-        url,
-        options,
-        proxyServer,
-        {
-          mode: settings.proxy?.mode ?? "system",
-          customUrl: settings.proxy?.customUrl,
-        },
-        controller.signal
-      );
-      const proxyResponse = await window.fetch(request.url, request.init);
-      triggerInspectorResponse(proxyResponse);
-      return proxyResponse;
     }
 
     const response = await window.fetch(url, {

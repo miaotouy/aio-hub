@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 
-/** 桌面开发入口共用的实例配置，构建命令和运行命令使用相同的端口与代理设置。 */
+/** 桌面开发入口共用的实例配置，构建命令和运行命令使用相同的端口与数据目录。 */
 export function loadDevSettings(options: { agent?: boolean } = {}) {
   for (const envPath of [".env.local", ".env"]) {
     if (fs.existsSync(envPath)) dotenv.config({ path: envPath, quiet: true });
@@ -28,16 +28,12 @@ export function loadDevSettings(options: { agent?: boolean } = {}) {
     hash = ((hash << 5) - hash + idSuffix.charCodeAt(i)) | 0;
   const offset = Math.abs(hash % 100);
   const port = Number.parseInt(process.env.AIO_PORT || "1420") + offset;
-  const proxyPort =
-    Number.parseInt(process.env.AIO_PROXY_PORT || "21655") + offset;
   if (
-    ![port, port + 1, proxyPort].every(
+    ![port, port + 1].every(
       (value) => Number.isInteger(value) && value > 0 && value <= 65535
     )
   ) {
-    throw new Error(
-      "开发端口需要处于 1–65535 范围内，请检查 AIO_PORT 和 AIO_PROXY_PORT。"
-    );
+    throw new Error("开发端口需要处于 1–65535 范围内，请检查 AIO_PORT。");
   }
 
   const configuredDataDir = process.env.AIO_DATA_DIR?.trim() || "";
@@ -45,7 +41,6 @@ export function loadDevSettings(options: { agent?: boolean } = {}) {
     idSuffix,
     port,
     hmrPort: port + 1,
-    proxyPort,
     productName: process.env.AIO_PRODUCT_NAME || "AIO Hub (Dev)",
     dataDir: configuredDataDir
       ? path.resolve(configuredDataDir)
@@ -62,7 +57,6 @@ export function applyDevEnvironment(
 ) {
   process.env.VITE_PORT = String(settings.port);
   process.env.VITE_HMR_PORT = String(settings.hmrPort);
-  process.env.VITE_AIO_PROXY_PORT = String(settings.proxyPort);
   process.env.TAURI_DEV_URL = `http://${staticFrontend ? "127.0.0.1" : "localhost"}:${settings.port}`;
   process.env.AIO_ID_SUFFIX = settings.idSuffix;
   if (settings.dataDir) {

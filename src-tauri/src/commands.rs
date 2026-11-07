@@ -37,7 +37,6 @@ pub mod git_analyzer;
 pub mod git_committer;
 pub mod llm_chat_persistence;
 pub mod llm_inspector;
-pub mod llm_proxy;
 pub mod llmchat_search;
 pub mod media_generator_search;
 #[cfg(target_os = "linux")]
@@ -78,7 +77,6 @@ pub use git_analyzer::*;
 pub use git_committer::*;
 pub use llm_chat_persistence::*;
 pub use llm_inspector::*;
-pub use llm_proxy::*;
 pub use llmchat_search::*;
 pub use media_generator_search::*;
 pub use ocr::*;
@@ -397,8 +395,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         get_full_media_info,
         get_media_keyframes,
         extract_video_frames,
-        // LLM 代理命令
-        start_llm_proxy_server,
         // 目录搜索命令
         dir_search,
         dir_search_cancel,

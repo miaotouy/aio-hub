@@ -34,7 +34,7 @@ use wreq_util::Emulation;
 
 /// 按应用统一代理设置构建带浏览器 TLS/H2 指纹模拟的 wreq 客户端
 ///
-/// 代理模式语义与 `llm_inspector` / `llm_proxy` 等模块保持一致：
+/// 代理模式语义与 `llm_inspector` / Bun LLM 网络传输 等模块保持一致：
 /// - `system`：跟随系统代理（wreq `auto_sys_proxy` 默认开启，配合
 ///   `system-proxy` feature 读取 Windows 注册表 / macOS 系统配置及环境变量）
 /// - `custom`：显式使用设置中的 customUrl

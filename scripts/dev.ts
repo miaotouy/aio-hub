@@ -66,7 +66,7 @@ const control = agent
       await import("./dev-control/launch")
     ).prepareDevControl(settings, staticFrontend)
   : undefined;
-const { idSuffix, dataDir, port, hmrPort, proxyPort, productName } = settings;
+const { idSuffix, dataDir, port, hmrPort, productName } = settings;
 applyDevEnvironment(settings, staticFrontend);
 
 if (staticFrontend) {
@@ -91,7 +91,6 @@ console.log(
 console.log(`      实例后缀: ${idSuffix || "(无)"}`);
 console.log(`      前端端口: ${port}`);
 if (!staticFrontend) console.log(`      HMR 端口: ${hmrPort}`);
-console.log(`      LLMAPI 代理端口: ${proxyPort}`);
 if (dataDir) console.log(`      数据目录: ${dataDir}`);
 console.log("");
 // 5. 构造 Tauri 命令

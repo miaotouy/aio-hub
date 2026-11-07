@@ -17,6 +17,7 @@ import {
   MacroPhase,
   MacroType,
 } from "../../tools/llm-chat/macro-engine/runtime/definitions";
+import { registerRecallMacros } from "../../tools/llm-chat/macro-engine/macros/recall";
 import { registerCoreMacros } from "../../tools/llm-chat/macro-engine/macros/core";
 import { registerDateTimeMacros } from "../../tools/llm-chat/macro-engine/macros/datetime";
 import { registerVariableMacros } from "../../tools/llm-chat/macro-engine/macros/variables";
@@ -81,6 +82,7 @@ export function createBackendMacroScope(
   registerVariableMacros(registry);
   registerFunctionMacros(registry);
   registerAssetMacros(registry);
+  registerRecallMacros(registry);
   registerSystemMacros(
     registry,
     options.system ?? createNodeSystemMacroPorts(logger)
@@ -113,8 +115,6 @@ export function createBackendMacroScope(
   // These services retain their Renderer owners until their respective domain
   // batches land. Register explicit failures so configured context stays visible.
   for (const [name, label] of [
-    ["recall", "召回"],
-    ["recall_list", "召回目录"],
     ["knowledge_list", "知识库目录"],
     ["cssvar", "主题变量"],
   ]) {

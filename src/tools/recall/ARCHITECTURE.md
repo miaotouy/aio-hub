@@ -30,9 +30,9 @@ Recall 条目不自动切片，也不保存文档 manifest、文件监听状态�
 - `stores/recallCollectionStore.ts`：Pinia 运行态，管理工作区、当前集合、条目缓存、向量状态和监控缓冲区。
 - `services/api.ts`：供 llm-chat 等外部模块使用的 Recall 门面；外部消费方不应直接导入内部 store 或 orchestrator。
 - `logic/orchestrator.ts`：索引与向量同步的业务编排；产品检索统一由 pipeline service 执行。
-- `logic/placeholderRetrieval.ts`：被动召回请求的执行与格式化。
+- `logic/placeholderRetrieval.ts`：被动召回请求的前端适配入口。
 - `composables/`：集合、条目、索引、搜索、向量同步、监控及备份交互。
-- `core/`：Embedding、检索策略、查询准备与标签生成等纯逻辑。
+- `core/`：Embedding、检索策略、查询准备与标签生成等纯逻辑。`pipeline-runtime.ts`、`api-runtime.ts`、`placeholder-runtime.ts` 和 `query-preprocessor.ts` 提供共享工厂及查询算法，依赖由使用方注入；前端 service 保留原有 API 和 Store／IPC 适配。
 - `types/`：Recall 对外类型与迁移期兼容契约；`types/pipeline.ts` 定义检索管线 v1 wire contract。
 - `utils/recallStorage.ts`：Recall repository IPC 薄客户端和 UI workspace 配置管理。
 - `utils/recallTime.ts`：将旧/native 秒时间戳与浏览器毫秒时间戳统一用于日期展示和更新时间排序，保持原始持久化数据。
@@ -191,7 +191,15 @@ Windows 生产资源已通过真实系统选择器验证多文件导入、损坏
 检索管线的实施顺序与阶段完成门槛见
 `docs/Plan/recall-retrieval-pipeline-modularization-plan.md`。
 
-## 8. 验证要求
+## 8. Bun 上下文召回
+
+保存态上下文预览由 `src/backend/chat/recall.ts` 装配共享 Recall 工厂。Bun 从 `knowledge/workspace.json` 固定本次检索配置，按已接受 Agent 的绑定决定集合范围、检索预设、激活条件和格式化方式。普通预览按需初始化 Recall；静态读取直接查询绑定集合，算法检索从宿主读取当前标签统计。
+
+Embedding 通过 `ChannelModelServices` 创建独立作用域，沿用后台渠道、密钥与网络所有者。查询向量缓存以完整渠道／模型身份和资产代次隔离，检索缓存继续携带配置哈希和算法版本。取消与退出释放本次模型作用域，必要库或模型依赖失败会结束组装。
+
+`context.recall.run` 是 Bun 到宿主的私有能力端口。两种宿主均限制命令集合与参数，开放编译／运行内置管线、条目与元数据读取、向量／标签索引准备和查询缓存。Tauri 转发到共享 `RecallState`，Electron 转发到现有 Recall N-API 所有者；编辑器写入沿用该实例的索引和缓存失效逻辑。集合／条目编辑及导入导出仍由原领域所有者处理。
+
+## 9. 验证要求
 
 涉及 Recall 的变更至少验证：
 

@@ -15,6 +15,10 @@ export interface BackgroundHostServices {
     params: undefined;
     result: { root: string; runtimeRoot: string };
   };
+  "context.recall.run": {
+    params: import("./context-recall").ContextRecallRequest;
+    result: unknown;
+  };
   "context.files.policy": { params: undefined; result: ContextFilePolicy };
   "context.assets.root": { params: undefined; result: string };
   "context.assets.get": {

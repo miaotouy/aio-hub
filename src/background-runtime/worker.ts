@@ -1,4 +1,8 @@
 import { ContextFilePolicyReader } from "./host/context-file-policy";
+import {
+  contextRecallRequest,
+  type ContextRecallPort,
+} from "./host/context-recall";
 import path from "node:path";
 import type {
   BackgroundModelHostCapabilities,
@@ -22,6 +26,17 @@ const write = (message: unknown) =>
   process.stdout.write(JSON.stringify(message) + "\n");
 const electronHost = process.env.AIO_BACKGROUND_HOST === "electron";
 const host = new BackgroundHostClient(write);
+const callRecall: ContextRecallPort = async <T>(
+  command: string,
+  args?: Record<string, unknown>,
+  signal?: AbortSignal
+) =>
+  (await host.call(
+    "context.recall.run",
+    contextRecallRequest({ command, args: args ?? {} }),
+    signal
+  )) as T;
+
 const runtimeInfo = {
   runtimeVersion: BACKGROUND_RUNTIME_VERSION,
   protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
@@ -130,6 +145,7 @@ function receive(message: unknown) {
       },
       {
         runtimeRoot: runtimeRoot!,
+        recall: callRecall,
         getAssetRoot: (signal) =>
           host.call("context.assets.root", undefined, signal),
         getAssetById: (id, signal) =>
@@ -219,6 +235,7 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
+          recall: callRecall,
           getAssetById: (id, signal) =>
             host.call("context.assets.get", { id }, signal),
           getAssetRoot: (signal) =>

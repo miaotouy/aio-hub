@@ -12,6 +12,7 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, Mutex};
 
 mod context;
+mod recall;
 mod system_proxy;
 
 const RUNTIME_VERSION: &str = "0.29.0-bun-worker";

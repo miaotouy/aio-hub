@@ -463,3 +463,37 @@ describe("utility host client lifetime", () => {
     });
   });
 });
+
+it("exposes only the context Recall command allowlist through the private host port", async () => {
+  const run = vi.fn(async () => [{ id: "fixture" }]);
+  const handler = createBackgroundHostServices({
+    environment,
+    configuration: { load: vi.fn() },
+    keys: { run: vi.fn() },
+    recall: { run },
+  });
+  const { start } = setup(handler);
+  const worker = await start();
+  const request = (params: unknown) =>
+    worker.client.call(
+      "context.recall.run",
+      params as import("../src/background-runtime/host/context-recall").ContextRecallRequest
+    );
+  await expect(
+    request({ command: "recall_get_entries", args: { ids: ["fixture"] } })
+  ).resolves.toEqual([{ id: "fixture" }]);
+  for (const params of [
+    { command: "recall_delete_base", args: { recallId: "fixture" } },
+    { command: "recall_get_entries", args: { ids: "fixture" } },
+    {
+      command: "recall_get_entries",
+      args: { ids: ["fixture"], path: "arbitrary" },
+    },
+    {
+      command: "recall_set_embedding_cache",
+      args: { modelId: "fixture", text: "query", vector: [1], maxItems: -1 },
+    },
+  ])
+    await expect(request(params)).rejects.toThrow();
+  expect(run).toHaveBeenCalledTimes(1);
+});

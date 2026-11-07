@@ -39,7 +39,31 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
       { windowsHide: true, timeout: 30_000 }
     );
     const calls: string[] = [];
+    let recallReads = 0;
     const handler = createBackgroundHostServices({
+      recall: {
+        run: async (command) => {
+          if (command !== "recall_get_entries")
+            throw Error("unexpected Recall command");
+          return [
+            {
+              id: "entry",
+              key: "Saved fact",
+              content: recallReads++
+                ? "Edited Recall fact"
+                : "First Recall fact",
+              recallId: "allowed",
+              recallName: "Saved Recall",
+              enabled: true,
+              tags: [],
+              assets: [],
+              priority: 100,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ];
+        },
+      },
       environment: { root, runtimeRoot },
       files: new ContextFilePolicyReader(root, async () => [root]),
       assets: {
@@ -142,6 +166,7 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
         previewTokens: 1024,
         formats: ["png", "jpeg", "webp"],
         officeImages: true,
+        recall: true,
         assembledContent: "Saved in Bun\n\n---\n\nAccepted Agent / Saved model",
       }),
     ]);
@@ -156,6 +181,7 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
           "context.files.policy",
           "context.assets.root",
           "context.assets.get",
+          "context.recall.run",
         ].includes(method)
       )
     ).toBe(true);

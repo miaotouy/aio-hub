@@ -1,5 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createBackendRecallScope } from "./recall";
+import type { ContextRecallPort } from "../../background-runtime/host/context-recall";
+import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { BackendServices } from "../services";
 import type { BackgroundContextServices } from "../../background-runtime/context/services";
 import type { LlmConfiguration } from "../../llm-apis/configuration/configurationRuntime";
@@ -43,7 +46,9 @@ export class ChatContextRuntime {
     root: string,
     private backend: BackendServices,
     private resources: BackgroundContextServices,
-    private llm: Pick<LlmConfiguration, "load">
+    private llm: Pick<LlmConfiguration, "load">,
+    private recallHost?: ContextRecallPort,
+    private models: () => ChannelModelServices | undefined = () => undefined
   ) {
     this.configuration = new ChatContextConfiguration(root);
   }
@@ -145,6 +150,12 @@ export class ChatContextRuntime {
     );
     let scope:
       Awaited<ReturnType<BackgroundContextServices["createScope"]>> | undefined;
+    const recall = createBackendRecallScope({
+      configuration: this.configuration,
+      invoke: this.recallHost,
+      models: this.models,
+      signal,
+    });
     try {
       const [{ settings, pipeline }, saved, vcp] = await Promise.all([
         this.configuration.load(signal),
@@ -292,8 +303,7 @@ export class ChatContextRuntime {
           resolvePresetAttachments: createPresetAttachmentResolver({ logger }),
         },
         recallProcessor: {
-          resolvePlaceholderRetrieval: async () =>
-            contextUnavailable("思绪检索"),
+          resolvePlaceholderRetrieval: recall.resolvePlaceholderRetrieval,
         },
         asyncTaskProcessor: {
           logger,
@@ -394,8 +404,12 @@ export class ChatContextRuntime {
         ...(pending ? { hasPendingInputPreview: true } : {}),
       };
     } finally {
-      scope?.dispose();
-      macros.dispose();
+      try {
+        await recall.dispose();
+      } finally {
+        scope?.dispose();
+        macros.dispose();
+      }
     }
   }
   shutdown(): Promise<void> {

@@ -15,6 +15,7 @@ import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ContextPreviewData } from "../../tools/llm-chat/types/context";
 import type { Asset } from "../../types/asset-management";
 let runtimeRoot: string, root: string, runtime: BackgroundRuntimeServices;
+let recall: import("../../background-runtime/host/context-recall").ContextRecallPort;
 let lookup: (id: string) => Promise<Asset | null>;
 const cleanup = async (directory: string) => {
   const relative = path.relative(os.tmpdir(), directory);
@@ -88,8 +89,12 @@ afterAll(() => cleanup(runtimeRoot));
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-context-preview-"));
   lookup = async () => null;
+  recall = async () => {
+    throw Error("unexpected Recall call");
+  };
   runtime = new BackgroundRuntimeServices(root, undefined, undefined, {
     runtimeRoot,
+    recall: (command, args, signal) => recall(command, args, signal),
     getAssetRoot: async () => path.join(root, "assets"),
     getAssetById: (id) => lookup(id),
     getLocalSecurity: async () => ({
@@ -455,4 +460,69 @@ it("uses persisted transcription metadata and text without starting a transcript
       command({ pendingInput: { attachments: [asset] } })
     )
   ).toMatchObject({ ok: false, error: { code: "CONTEXT_DEPENDENCY_FAILED" } });
+});
+
+it("expands saved Recall bindings and macros through the current backend preview command", async () => {
+  const owner = runtime.backend!;
+  const saved = await owner.agents.get("agent");
+  if (!saved) throw Error("missing fixture agent");
+  await owner.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.repositoryRevision!,
+    agent: {
+      ...saved,
+      recallConfig: {
+        enabled: true,
+        bindings: [
+          {
+            recallId: "allowed",
+            recallName: "Saved library",
+            enabled: true,
+            when: "static",
+            whenParams: ["all"],
+          },
+        ],
+      },
+      presetMessages: (saved.presetMessages ?? []).map((message) =>
+        message.id === "preset"
+          ? { ...message, content: "{{recall_list}}\n{{recall}}" }
+          : message
+      ),
+    },
+  });
+  recall = async <T>(command: string) => {
+    if (command === "recall_load_base_meta")
+      return { entries: [{ id: "entry", enabled: true }] } as T;
+    if (command === "recall_get_entries")
+      return [
+        {
+          id: "entry",
+          key: "Saved fact",
+          content: "Accepted native recall",
+          recallId: "allowed",
+          recallName: "Saved library",
+          enabled: true,
+          tags: [],
+          assets: [],
+          priority: 100,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ] as T;
+    throw Error("unexpected command: " + command);
+  };
+  const before = await owner.sessions.get("session");
+  const result = await preview();
+  expect(JSON.stringify(result.finalMessages)).toContain(
+    "Accepted native recall"
+  );
+  expect(JSON.stringify(result.finalMessages)).toContain("Saved library");
+  expect(await owner.sessions.get("session")).toEqual(before);
+  recall = async () => {
+    throw Error("native read failed");
+  };
+  expect(await call("chat.previewContext", command())).toMatchObject({
+    ok: false,
+    error: { code: "CONTEXT_DEPENDENCY_FAILED" },
+  });
 });

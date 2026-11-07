@@ -50,7 +50,7 @@
 - `chat/macros.ts`：每次组装独立的宏注册表、Agent／用户档案快照与取消信号。复用原有核心、日期、变量、函数、资产及工具宏；系统信息来自 Node 端口。
 - `BackendServices.createAgentMacroScope()`：从后台仓储解析 Agent 与生效档案，退出或释放作用域时取消相关上下文读取。主聊天完整管线和执行任务仍在迁移，此入口供后续后台装配使用。
 
-召回、知识库目录及 CSS 变量宏的后台端口待各自能力交接；当前后台宏作用域使用这些宏时返回明确错误。前端现有对应宏继续沿原适配器运行。工具上下文等必要依赖的错误使用 `ContextDependencyError` 穿过宏和管线的容错层，阻止缺失上下文的请求继续执行。
+Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符与目录。知识库目录及 CSS 变量宏的后台端口继续交接；当前后台宏作用域使用这两项能力时返回明确错误。工具上下文等必要依赖的错误使用 `ContextDependencyError` 穿过宏和管线的容错层，阻止缺失上下文的请求继续执行。
 
 ## 上下文资源与预览算法
 
@@ -64,9 +64,10 @@
 
 - `chat/context-runtime.ts`：后台预览所有者，从仓储读取会话、已保存 Agent、用户档案及模型，组装生产处理器，托管取消、超时和资源释放。
 - `chat/context-configuration.ts`：现有聊天设置、处理器设置和世界书的只读快照。对应编辑器写入继续迁移，必要资源损坏或缺失会结束本次预览。
+- `chat/recall.ts`：作用域内固定保存的 Recall 工作区配置，复用查询预处理、管线准备与占位符格式化；Embedding 通过共享渠道模型服务执行。私有 `context.recall.run` 端口仅开放检索、读取及缓存操作，原生库、索引与缓存由宿主现有 Recall 实例共享持有。
 - `chat/context-attachments.ts`：本次预览的资产元数据、字节、文本解码、Office 解析／插图及已有转写读取；临时图片保留在作用域内。
 - `../shared/runtime/chat-context.ts`：`chat.previewContext` / `chat.cancelContextPreview`。客户端提交身份、目标、可选版本及独立待发送输入；后台生成消息与统计，已保存配置保持后台来源。
-- DOCX 和 Office 插图复用注入式共享算法；读取失败使用 `ContextDependencyError` 结束组装。召回、PDF 页面转换、旧异步工具状态与新转写任务继续交接；完整发送和子 Agent 执行仍待迁移。
+- DOCX 和 Office 插图复用注入式共享算法；读取失败使用 `ContextDependencyError` 结束组装。PDF 页面转换、旧异步工具状态与新转写任务继续交接；完整发送和子 Agent 执行仍待迁移。
 
 ## 验证
 

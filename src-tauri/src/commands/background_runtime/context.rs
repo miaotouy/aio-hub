@@ -1,9 +1,10 @@
-//! Private, read-only capabilities for the Bun context owner.
+//! Private file and Recall capabilities for the Bun context owner.
 use crate::commands::asset_manager::{get_asset_base_path, get_asset_by_id, AssetCatalog};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value) -> Value {
     let result: Result<Value, String> = match method {
+        "context.recall.run" => super::recall::run(app, params).await,
         "context.assets.root" => get_asset_base_path(app).map(Value::String),
         "context.assets.get" => match params.get("id").and_then(Value::as_str) {
             Some(id) if !id.is_empty() && id.len() <= 256 => {

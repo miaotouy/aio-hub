@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { contextRecallRequest } from "../src/background-runtime/host/context-recall";
 import type { ContextFilePolicyReader } from "./context-file-policy";
 import type { LlmConfiguration } from "./llm-configuration";
 import type { LlmKeyState } from "./llm-key-state";
@@ -22,11 +23,19 @@ export function createBackgroundHostServices(owners: {
     ): Promise<import("../src/types/asset-management").Asset | null>;
   };
   keys: Pick<LlmKeyState, "run">;
+  recall?: {
+    run(command: string, args: Record<string, unknown>): Promise<unknown>;
+  };
 }): HostServiceHandler {
   return async (request) => {
     switch (request.method) {
       case "host.initialize":
         return { ...owners.environment };
+      case "context.recall.run": {
+        if (!owners.recall) throw new Error("召回服务尚未连接");
+        const { command, args } = contextRecallRequest(request.params);
+        return owners.recall.run(command, args);
+      }
       case "context.files.policy":
         if (!owners.files) throw new Error("文件策略服务尚未连接");
         return owners.files.load();

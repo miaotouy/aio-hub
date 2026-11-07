@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { contextRecallRequest } from "../../src/background-runtime/host/context-recall";
 import assert from "node:assert/strict";
 import JSZip from "jszip";
 import {
@@ -37,6 +38,16 @@ async function main() {
     const { root, runtimeRoot } = environment;
     services = new BackgroundRuntimeServices(root, undefined, undefined, {
       runtimeRoot,
+      recall: async <T>(
+        command: string,
+        args?: Record<string, unknown>,
+        signal?: AbortSignal
+      ) =>
+        (await host.call(
+          "context.recall.run",
+          contextRecallRequest({ command, args: args ?? {} }),
+          signal
+        )) as T,
       getAssetById: (id, signal) =>
         host.call("context.assets.get", { id }, signal),
       getAssetRoot: (signal) =>
@@ -351,6 +362,48 @@ async function main() {
       assert.ok(parts.some((part) => part.type === "image"));
       assert.deepEqual(await owner.sessions.get("session"), before);
     }
+    const savedAgent = await owner.agents.get("preview-agent");
+    assert.ok(savedAgent);
+    await owner.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: savedAgent.repositoryRevision!,
+      agent: {
+        ...savedAgent,
+        recallConfig: {
+          enabled: true,
+          bindings: [
+            {
+              recallId: "allowed",
+              recallName: "Saved Recall",
+              enabled: true,
+              when: "static",
+              whenParams: ["entry"],
+            },
+          ],
+        },
+        presetMessages: [
+          {
+            id: "recall",
+            parentId: null,
+            childrenIds: [],
+            role: "system",
+            content: "{{recall_list}}\n{{recall}}",
+            status: "complete",
+          },
+          ...(savedAgent.presetMessages ?? []),
+        ],
+      },
+    });
+    for (const expected of ["First Recall fact", "Edited Recall fact"]) {
+      const result = await services.chatContexts!.preview({
+        requestId: crypto.randomUUID(),
+        sessionId: "session",
+        targetNodeId: "user",
+        agent: { id: "preview-agent" },
+      });
+      assert.ok(JSON.stringify(result?.finalMessages).includes(expected));
+      assert.deepEqual(await owner.sessions.get("session"), before);
+    }
     first.dispose();
     await assert.rejects(async () => first.getAssetById("fixture"));
     await assert.rejects(first.getImageDimensions(original));
@@ -385,6 +438,7 @@ async function main() {
       previewTokens: preview.statistics.totalTokenCount,
       formats,
       officeImages: true,
+      recall: true,
       assembledContent: assembled.finalMessages?.at(-1)?.content,
     });
   } finally {

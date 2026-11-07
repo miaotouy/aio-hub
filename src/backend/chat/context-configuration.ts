@@ -11,7 +11,11 @@ import type { ChatSettings } from "../../tools/llm-chat/types/settings";
 import type { STWorldbook } from "../../tools/st-worldbook-manager/types/worldbook";
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
-function defaults(base: unknown, saved: unknown): unknown {
+export function mergeContextDefaults(
+  base: unknown,
+  saved: unknown,
+  label = "聊天设置"
+): unknown {
   if (saved === undefined || saved === null) return structuredClone(base);
   if (
     base !== undefined &&
@@ -20,12 +24,12 @@ function defaults(base: unknown, saved: unknown): unknown {
       ? !Array.isArray(saved)
       : typeof saved !== typeof base || (object(base) && !object(saved)))
   )
-    throw new ContextDependencyError("聊天设置格式无效，请重新保存设置");
+    throw new ContextDependencyError(label + "格式无效，请重新保存设置");
   if (!object(base) || !object(saved)) return structuredClone(saved);
   const result = Object.create(null) as Record<string, unknown>;
   for (const key of new Set([...Object.keys(base), ...Object.keys(saved)])) {
     if (["__proto__", "constructor", "prototype"].includes(key)) continue;
-    result[key] = defaults(base[key], saved[key]);
+    result[key] = mergeContextDefaults(base[key], saved[key], label);
   }
   return result;
 }
@@ -95,7 +99,10 @@ export class ChatContextConfiguration {
       this.read("llm-chat/chat-settings.json", signal),
       this.read("llm-chat/pipeline-settings.json", signal),
     ]);
-    const merged = defaults(DEFAULT_SETTINGS, settings ?? {}) as ChatSettings;
+    const merged = mergeContextDefaults(
+      DEFAULT_SETTINGS,
+      settings ?? {}
+    ) as ChatSettings;
     merged.continuation = normalizeContinuationSettings(merged.continuation);
     for (const field of ["enabledProcessorIds", "orderedProcessorIds"]) {
       const value = pipeline?.[field];

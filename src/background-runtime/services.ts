@@ -75,7 +75,9 @@ export class BackgroundRuntimeServices {
           root,
           this.backend,
           this.contexts,
-          this.configuration
+          this.configuration,
+          context?.recall,
+          () => this.models
         );
       if (network) {
         if (network.resolveProxy)

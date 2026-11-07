@@ -1,0 +1,343 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { ChannelTaskRecords } from "./channel-task-records";
+import { NodeTaskRecordStorage } from "./host/task-record-storage";
+import { ChannelProbeDrafts } from "./probe-drafts";
+import { NodeModelPreferences } from "./host/model-preferences";
+import { ChannelTaskError, ChannelTaskRuntime } from "./channel-tasks";
+import { ChannelModelServices } from "../llm-apis/execution/modelServices";
+import type {
+  BackgroundModelHostCapabilities,
+  BackgroundContextHostCapabilities,
+} from "./host/capabilities";
+import { BackgroundContextServices } from "./context/services";
+import { createKeyExecutionPort } from "../llm-apis/configuration/keyExecutionPort";
+import { LlmKeyState } from "../llm-apis/configuration/keyStateRuntime";
+import type { KeyStateSnapshot } from "../llm-apis/configuration/keyProtocol";
+import { LlmConfiguration } from "../llm-apis/configuration/configurationRuntime";
+import {
+  NodeConfigurationStorage,
+  NodeKeyStateStorage,
+} from "./host/configuration-storage";
+import { dispatchBackgroundRuntimeRequest } from "./dispatch";
+import {
+  BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+  type BackgroundJsRuntimeRequest,
+  type BackgroundJsRuntimeResponse,
+} from "./protocol";
+
+/** One business owner per Worker. Host capabilities are assembled before ready. */
+export class BackgroundRuntimeServices {
+  readonly contexts?: BackgroundContextServices;
+  readonly configuration?: LlmConfiguration;
+  readonly keys?: LlmKeyState;
+  readonly models?: ChannelModelServices;
+  readonly tasks?: ChannelTaskRuntime;
+  private probeDrafts = new ChannelProbeDrafts();
+  private pending = new Set<Promise<BackgroundJsRuntimeResponse>>();
+  private stopping?: Promise<void>;
+  constructor(
+    root?: string,
+    publishKeyState?: (snapshot: KeyStateSnapshot) => void,
+    network?: BackgroundModelHostCapabilities,
+    context?: BackgroundContextHostCapabilities
+  ) {
+    if (root) {
+      if (context) this.contexts = new BackgroundContextServices(root, context);
+      this.keys = new LlmKeyState(
+        new NodeKeyStateStorage(root),
+        publishKeyState
+      );
+      this.configuration = new LlmConfiguration(
+        new NodeConfigurationStorage(root)
+      );
+      if (network) {
+        this.models = new ChannelModelServices({
+          loadConfiguration: () => this.configuration!.load(),
+          loadPreferences: (signal) =>
+            new NodeModelPreferences(root).load(signal),
+          keys: createKeyExecutionPort((command) => this.keys!.run(command)),
+          createTransport: network.createTransport,
+          diagnostics: network.diagnostics ?? {
+            logger: { debug() {}, info() {}, warn() {} },
+            errors: { error() {}, warn() {} },
+          },
+        });
+        this.tasks = new ChannelTaskRuntime({
+          records: new ChannelTaskRecords(new NodeTaskRecordStorage(root)),
+          createScope: (options) => this.models!.createScope(options),
+          createProbeScope: (id, options) =>
+            this.models!.createProbeScope(options, this.probeDrafts.take(id)),
+        });
+      }
+    }
+  }
+  private failure(
+    request: BackgroundJsRuntimeRequest,
+    code: string,
+    message: string
+  ): BackgroundJsRuntimeResponse {
+    return {
+      protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+      id: request.id,
+      ok: false,
+      error: { code, message, retryable: false },
+    };
+  }
+  dispatch(
+    request: BackgroundJsRuntimeRequest,
+    runtimeInfo: object
+  ): Promise<BackgroundJsRuntimeResponse> {
+    if (this.stopping)
+      return Promise.resolve(
+        this.failure(request, "RUNTIME_STOPPED", "后台服务正在退出，请稍后重试")
+      );
+    const task = this.respond(request, runtimeInfo);
+    this.pending.add(task);
+    const settled = () => {
+      this.pending.delete(task);
+    };
+    void task.then(settled, settled);
+    return task;
+  }
+  private async respond(
+    request: BackgroundJsRuntimeRequest,
+    runtimeInfo: object
+  ): Promise<BackgroundJsRuntimeResponse> {
+    if (
+      request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION ||
+      (!request.method.startsWith("configuration.") &&
+        request.method !== "keys.call" &&
+        ![
+          "channels.getTaskInfo",
+          "channels.submit",
+          "channels.read",
+          "channels.readDiagnostics",
+          "channels.readOutput",
+          "channels.prepareInput",
+          "channels.writeInput",
+          "channels.releaseInput",
+          "channels.cancel",
+          "channels.release",
+          "channels.list",
+        ].includes(request.method))
+    )
+      return dispatchBackgroundRuntimeRequest(request, runtimeInfo);
+    if (request.method.startsWith("channels.")) {
+      if (!this.tasks)
+        return this.failure(
+          request,
+          "MODEL_SERVICE_UNAVAILABLE",
+          "后台模型能力尚未连接，请重新启动应用"
+        );
+      try {
+        await this.tasks.ready();
+        let result;
+        switch (request.method) {
+          case "channels.getTaskInfo":
+            result = this.tasks.info();
+            break;
+          case "channels.submit":
+            result = await this.tasks.admit(request.payload);
+            break;
+          case "channels.read":
+            result = this.tasks.read(request.payload);
+            break;
+          case "channels.prepareInput":
+            result = this.tasks.prepareInput(request.payload);
+            break;
+          case "channels.writeInput":
+            result = this.tasks.writeInput(request.payload);
+            break;
+          case "channels.releaseInput":
+            result = this.tasks.releaseInput(request.payload);
+            break;
+          case "channels.readOutput":
+            result = this.tasks.readOutput(request.payload);
+            break;
+          case "channels.readDiagnostics":
+            result = this.tasks.readDiagnostics(request.payload);
+            break;
+          case "channels.cancel":
+            result = this.tasks.cancel(request.payload);
+            break;
+          case "channels.release":
+            result = await this.tasks.releasePersisted(request.payload);
+            break;
+          case "channels.list":
+            result = this.tasks.list();
+            break;
+        }
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ChannelTaskError
+            ? error.code
+            : "CHANNEL_TASK_FAILED",
+          error instanceof ChannelTaskError
+            ? error.message
+            : "渠道任务操作失败，请稍后重试"
+        );
+      }
+    }
+    if (request.method === "keys.call") {
+      if (!this.keys)
+        return this.failure(
+          request,
+          "CONFIGURATION_UNAVAILABLE",
+          "渠道存储尚未连接，请重新启动应用"
+        );
+      try {
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: await this.keys.run(request.payload),
+        };
+      } catch (error) {
+        const invalid =
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          error.code === "KEY_STATE_INVALID_REQUEST";
+        return this.failure(
+          request,
+          invalid ? "INVALID_REQUEST" : "KEY_STATE_STORAGE_FAILED",
+          invalid
+            ? "密钥状态操作格式无效"
+            : "密钥状态无法读取或保存，请检查配置文件和目录权限后重试"
+        );
+      }
+    }
+    if (
+      ["configuration.prepareProbe", "configuration.releaseProbe"].includes(
+        request.method
+      )
+    ) {
+      if (!this.models)
+        return this.failure(
+          request,
+          "MODEL_SERVICE_UNAVAILABLE",
+          "后台检查能力尚未连接，请重启应用"
+        );
+      try {
+        const input = request.payload as {
+          profile?: unknown;
+          probeId?: unknown;
+        } | null;
+        if (
+          request.method === "configuration.releaseProbe" &&
+          typeof input?.probeId !== "string"
+        )
+          throw new ChannelTaskError("INVALID_REQUEST", "检查引用格式无效");
+        const result =
+          request.method === "configuration.prepareProbe"
+            ? this.probeDrafts.prepare(input?.profile)
+            : (this.probeDrafts.release(input!.probeId as string) ?? null);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ChannelTaskError ? error.code : "INVALID_REQUEST",
+          error instanceof ChannelTaskError
+            ? error.message
+            : "检查配置无法读取，请重新发起检查"
+        );
+      }
+    }
+    if (!["configuration.load", "configuration.save"].includes(request.method))
+      return this.failure(request, "METHOD_NOT_IMPLEMENTED", "后台方法未实现");
+    if (!this.configuration)
+      return this.failure(
+        request,
+        "CONFIGURATION_UNAVAILABLE",
+        "渠道存储尚未连接，请重新启动应用"
+      );
+    try {
+      let result;
+      if (request.method === "configuration.load")
+        result = await this.configuration.load();
+      else {
+        const input = request.payload as {
+          profiles?: unknown;
+          expectedRevision?: unknown;
+        } | null;
+        if (
+          !input ||
+          !Array.isArray(input.profiles) ||
+          typeof input.expectedRevision !== "string" ||
+          !input.expectedRevision
+        )
+          return this.failure(
+            request,
+            "INVALID_REQUEST",
+            "渠道配置保存请求格式无效"
+          );
+        result = await this.configuration.save(
+          input.profiles,
+          input.expectedRevision
+        );
+      }
+      return {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+        id: request.id,
+        ok: true,
+        result,
+      };
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "LLM_CONFIG_CONFLICT"
+      )
+        return this.failure(
+          request,
+          "LLM_CONFIG_CONFLICT",
+          "渠道配置已更新，请刷新窗口后重新保存"
+        );
+      if (
+        request.method === "configuration.save" &&
+        (error instanceof TypeError ||
+          (error &&
+            typeof error === "object" &&
+            "code" in error &&
+            error.code === "LLM_CONFIG_INVALID"))
+      )
+        return this.failure(
+          request,
+          "INVALID_REQUEST",
+          "渠道配置格式无效，请检查模型与渠道标识后重试"
+        );
+      // Storage/validation failures may contain credential-bearing data. Keep their causes local.
+      return this.failure(
+        request,
+        "LLM_CONFIG_STORAGE_FAILED",
+        "渠道配置无法读取或保存，请检查配置文件、备份和目录权限后重试"
+      );
+    }
+  }
+  shutdown(): Promise<void> {
+    return (this.stopping ??= (async () => {
+      this.probeDrafts.clear();
+      await Promise.all([this.tasks?.shutdown(), this.contexts?.shutdown()]);
+      await this.models?.shutdown();
+      await Promise.allSettled([...this.pending]);
+      await Promise.all([
+        this.configuration?.shutdown(),
+        this.keys?.shutdown(),
+      ]);
+    })());
+  }
+}

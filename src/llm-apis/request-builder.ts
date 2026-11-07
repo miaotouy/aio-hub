@@ -1019,6 +1019,7 @@ export const KNOWN_NON_MODEL_OPTIONS_KEYS = new Set([
   "transportObserver",
   "requestCapture",
   "allowDisabledProfile",
+  "musicAction",
 
   // 通用采样参数 (LlmParameters)
   "temperature",
@@ -1126,9 +1127,11 @@ export const KNOWN_NON_MODEL_OPTIONS_KEYS = new Set([
   "inspectorContext", // LLM Inspector 内部监控上下文，前端专用，绝不能透传到 API body
 
   // 其他任务特有参数
+  "decisionInput",
   "embeddingInput",
   "rerankQuery",
   "rerankDocuments",
+  "rerankTopN",
 ]);
 
 /**

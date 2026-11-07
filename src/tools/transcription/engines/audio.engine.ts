@@ -25,6 +25,7 @@ import { listen } from "@/platform/native/events";
 import { invoke } from "@/platform/native/core";
 import { stat } from "@/platform/native/fs";
 import { computed } from "vue";
+import { getHostCapability } from "@/platform/core/capabilities";
 
 import {
   cleanLlmOutput,
@@ -253,8 +254,8 @@ export class AudioTranscriptionEngine implements ITranscriptionEngine {
         const finalStat = await stat(fullFullPath);
         const networkStrategy = getNetworkStrategy(profileId);
         if (
-          networkStrategy !== "native" &&
-          finalStat.size > FILE_SIZE_THRESHOLD
+          getHostCapability("backgroundJsRuntime").available ||
+          (networkStrategy !== "native" && finalStat.size > FILE_SIZE_THRESHOLD)
         ) {
           audio = {
             kind: "local-file",

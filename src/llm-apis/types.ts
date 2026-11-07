@@ -209,6 +209,8 @@ export function toMediaProgressUpdate(task: {
  * LLM 请求参数
  */
 export interface LlmRequestOptions {
+  /** MiniMax cover preparation shares the selected music channel task. */
+  musicAction?: "cover-preprocess";
   /** 渠道执行已确定用途时保留聊天协议。 */
   _forceChatMode?: boolean;
   profileId: string;
@@ -251,6 +253,9 @@ export interface LlmRequestOptions {
     actualModelId: string;
     providerType: string;
     adapterId?: string;
+    channelType?: string;
+    executionOperation?: import("@aiohub/llm-core").LlmOperation;
+    routeSource?: import("@aiohub/llm-core").ModelRouteSource;
   }) => {
     observer: import("@aiohub/llm-core").TransportObserver;
     complete(response: LlmResponse): void;
@@ -258,10 +263,17 @@ export interface LlmRequestOptions {
   };
 
   // --- 特种模型参数 ---
+  /** Structured decision state and questionnaire; model identity comes from the channel binding. */
+  decisionInput?: Omit<
+    import("@aiohub/llm-core").SystemOneRequest,
+    "model" | "requestId"
+  >;
   /** 嵌入 (Embedding) 输入内容 */
   embeddingInput?: string | string[];
   /** 重排 (Rerank) 查询内容 */
   rerankQuery?: string;
+  /** 重排最多返回的文档数量，默认覆盖全部输入。 */
+  rerankTopN?: number;
   /** 重排 (Rerank) 待排序文档列表 */
   rerankDocuments?: string[] | Array<{ text: string; [key: string]: any }>;
   /**
@@ -549,8 +561,17 @@ export type Annotation = UrlCitation | FileCitation;
  * LLM 响应结果
  */
 export interface LlmResponse {
+  musicCoverPreprocess?: import("./adapters/minimax-music/types").CoverPreprocessResponse;
+  /** Provider discovery response owned by a channel task. */
+  modelList?: import("@aiohub/llm-core").ModelListResponse;
+  /** Structured decision response alongside the common execution attribution. */
+  decision?: import("@aiohub/llm-core").SystemOneResponse;
+  /** 专用语音转写结果，与 content 中的正文一同保留。 */
+  transcription?: import("./transcription-types").TranscriptionResponse;
   channelExecution?: import("@aiohub/llm-core").ChannelExecution;
   content: string;
+  /** 归一化的重排分数与原文档索引。 */
+  rerank?: import("@aiohub/llm-core").RerankResponse;
   usage?: import("@aiohub/llm-core").TokenUsage;
   providerUsage?: import("@aiohub/llm-core").TokenUsage;
   estimatedUsage?: import("@aiohub/llm-core").TokenUsage;
@@ -635,6 +656,7 @@ export interface LlmResponse {
   timings?: Record<string, any>;
   /** 生成的图片列表 */
   images?: Array<{
+    outputRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
     url?: string;
     b64_json?: string | ArrayBuffer;
     revisedPrompt?: string;
@@ -642,6 +664,7 @@ export interface LlmResponse {
   }>;
   /** 生成的视频列表 */
   videos?: Array<{
+    outputRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
     url?: string;
     b64_json?: string | ArrayBuffer;
     id?: string;
@@ -650,6 +673,7 @@ export interface LlmResponse {
   }>;
   /** 生成的音频列表 */
   audios?: Array<{
+    outputRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
     url?: string;
     b64_json?: string | ArrayBuffer;
     format?: string;
@@ -657,4 +681,8 @@ export interface LlmResponse {
   }>;
   /** 降级兼容：生成的音频数据 (Base64 或二进制) */
   audioData?: string | ArrayBuffer;
+  /** Internal task transport references; desktop consumers receive materialized media. */
+  outputEnvelopeRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
+  chatAudioDataRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
+  audioDataRef?: import("../background-runtime/channel-output-protocol").ChannelOutputRef;
 }

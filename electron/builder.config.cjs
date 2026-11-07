@@ -33,7 +33,7 @@ module.exports = {
     "dist"
   ),
   asar: true,
-  asarUnpack: ["native-runtime/**/*.node"],
+  asarUnpack: ["native-runtime/**/*.node", "renderer/tokenizers/**/*"],
   // Host code is bundled; include only explicitly staged Node-API addons.
   beforeBuild: async () => false,
   files: [
@@ -47,6 +47,7 @@ module.exports = {
     "!node_modules/**/*",
   ],
   extraResources: [
+    { from: "dist-electron/background-runtime", to: "background-runtime" },
     { from: "public/canvases", to: "canvases" },
     { from: "public/skills", to: "skills" },
   ],

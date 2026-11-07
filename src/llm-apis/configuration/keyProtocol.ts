@@ -50,7 +50,13 @@ export type KeyCommand =
   | { method: "enabled"; profileId: string; enabled: boolean }
   | { method: "autoDisable"; profileId: string; enabled: boolean }
   | { method: "recovery"; profileId: string; timeMs: number };
+export type ExecutionKeyCommand = Extract<
+  KeyCommand,
+  { method: "pick" | "sync" | "success" | "failure" }
+>;
 export interface KeyStateSnapshot {
+  /** Distinguishes revision sequences after Worker restart. */
+  ownerId?: string;
   revision: number;
   storage: KeyStatesStorage;
 }

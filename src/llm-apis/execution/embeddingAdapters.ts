@@ -54,6 +54,7 @@ export function createEmbeddingAdapters(ports: EmbeddingAdapterPorts) {
       transportOptions: {
         requestId: request.requestId ?? crypto.randomUUID(),
         timeoutMs: options.timeout,
+        observer: options.transportObserver,
         signal: options.signal,
         network: {
           strategy: options.forceProxy ? "proxy" : profile.networkStrategy,

@@ -81,6 +81,7 @@ import { ImageCapture } from "./image-capture";
 import { WindowAutomation } from "./window-automation";
 import { CodeFormatter } from "./code-formatter";
 import { BackgroundRuntime } from "./background-runtime";
+import { spawnBackgroundBun } from "./background-bun-process";
 import { AssetManager } from "./asset-manager";
 import { DocumentConverter } from "./document-converter";
 import { SkillManager } from "./skill-manager";
@@ -109,9 +110,9 @@ import { FFmpegProcesses } from "./ffmpeg";
 import { GitCommands } from "./git";
 import { gitNetworkOptions } from "./git-network";
 import { searchMediaGeneratorData } from "./media-search";
-import { LlmKeyState } from "./llm-key-state";
+import type { LlmKeyState } from "../src/llm-apis/configuration/keyStateRuntime";
 import { LLM_KEY_STATE_EVENT } from "../src/llm-apis/configuration/keyProtocol";
-import { LlmConfiguration } from "./llm-configuration";
+import type { LlmConfiguration } from "../src/llm-apis/configuration/configurationRuntime";
 import { LlmChatPersistence } from "./llm-chat-persistence";
 
 import { PluginPackages } from "./plugin-packages";
@@ -260,8 +261,13 @@ const agentAssets = new AgentAssets({
   trashItem: (value) => shell.trashItem(value),
   inspectMedia: inspectAssetMedia,
 });
-const llmKeyState = new LlmKeyState(app.getPath("userData"), snapshot => publish(LLM_KEY_STATE_EVENT, snapshot));
-const llmConfiguration = new LlmConfiguration(app.getPath("userData"));
+const llmKeyState: Pick<LlmKeyState, "run"> = {
+  run: command => backgroundRuntime.call(0, "keys.call", command) as ReturnType<LlmKeyState["run"]>,
+};
+const llmConfiguration: Pick<LlmConfiguration, "load" | "save"> = {
+  load: () => backgroundRuntime.call(0, "configuration.load", null) as ReturnType<LlmConfiguration["load"]>,
+  save: (profiles, expectedRevision) => backgroundRuntime.call(0, "configuration.save", { profiles, expectedRevision }) as ReturnType<LlmConfiguration["save"]>,
+};
 const llmChatPersistence = new LlmChatPersistence(app.getPath("userData"));
 const llmSearch = new LlmSearch(app.getPath("userData"));
 const directoryTrees = new DirectoryTrees();
@@ -273,7 +279,7 @@ const imageCapture = new ImageCapture(app.getAppPath());
 const backgroundRuntime = new BackgroundRuntime({
   services: createBackgroundHostServices({
     environment: {
-      root: app.getPath("userData"), runtimeRoot: hostRoot,
+      root: app.getPath("userData"), runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked") : hostRoot,
     },
     files: new ContextFilePolicyReader(app.getPath("userData"), async () =>
       ["desktop", "documents", "downloads"].flatMap(name => {
@@ -290,10 +296,8 @@ const backgroundRuntime = new BackgroundRuntime({
     configuration: llmConfiguration,
     keys: llmKeyState,
   }),
-  spawnWorker: () => utilityProcess.fork(
-    path.join(hostRoot, "background-runtime-worker.cjs"), [],
-    { stdio: "pipe", execArgv: [], serviceName: "AIO Hub Background Runtime" }
-  ),
+  onKeyState: snapshot => publish(LLM_KEY_STATE_EVENT, snapshot),
+  spawnWorker: () => spawnBackgroundBun(path.join(app.isPackaged ? process.resourcesPath : hostRoot, "background-runtime")),
 });
 const codeFormatter = new CodeFormatter({
   root: app.getPath("userData"),
@@ -1030,20 +1034,6 @@ function emitMainEvent(event: string, payload?: unknown): boolean {
   if (listening) publish(event, payload, "main");
   return listening;
 }
-async function shutdownBackgroundOwners() {
-  try {
-    await backgroundRuntime.shutdown();
-  } finally {
-    const results = await Promise.allSettled([
-      llmKeyState.shutdown(),
-      llmConfiguration.shutdown(),
-    ]);
-    const failures = results.flatMap((result) =>
-      result.status === "rejected" ? [result.reason] : []
-    );
-    if (failures.length) throw new AggregateError(failures, "后台配置保存失败");
-  }
-}
 const hostShutdown = new HostShutdown({
   snapshot: snapshotWindows,
   stop: () => {
@@ -1057,7 +1047,7 @@ const hostShutdown = new HostShutdown({
       () => directorySearch.shutdown(), () => symlinkMover.shutdown(),
       () => systemPulse.shutdown(), () => webDistillery.shutdown(),
       () => imageCapture.shutdown(), () => windowAutomation.shutdown(),
-      () => codeFormatter.shutdown(), () => shutdownBackgroundOwners(),
+      () => codeFormatter.shutdown(), () => backgroundRuntime.shutdown(),
       () => skillManager.shutdown(), () => llmChatPersistence.shutdown(),
       async () => { try { await recallBackup.shutdown(); } finally { await recall.shutdown(); } },
       () => knowledge.shutdown(), () => pluginPackages.shutdown(),
@@ -1669,7 +1659,9 @@ async function operation(
     case "background.start":
       return backgroundRuntime.start();
     case "background.call":
-      return backgroundRuntime.call(event.sender.id, args.method, args.payload, args.timeoutMs);
+      return backgroundRuntime.call(
+        event.sender.id, args.method, args.payload, args.timeoutMs, args.protocolVersion ?? null
+      );
     case "plugin.resourceUrl":
       return pluginResources.url(
         tokens.get(event.sender.id)!,
@@ -1858,6 +1850,10 @@ ipcMain.handle(
               : "HOST_ERROR",
           message: error instanceof Error ? error.message : String(error),
           capability: (error as { capability?: string })?.capability,
+          retryable:
+            typeof (error as { retryable?: unknown })?.retryable === "boolean"
+              ? (error as { retryable: boolean }).retryable
+              : undefined,
         },
       };
     }
@@ -1941,7 +1937,6 @@ void app
     if (!devOrigin) {
       for (const name of [
         "index.html",
-        "background-js.html",
         "danmaku-overlay.html",
       ]) {
         const html = await fs.readFile(path.join(rendererRoot, name), "utf8");

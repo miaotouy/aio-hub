@@ -105,11 +105,34 @@ export interface CommandMap {
   end_drag_session: CommandDefinition<void, boolean>;
 
   // === 探针与后台运行时 ===
-  background_runtime_ready: CommandDefinition<void, unknown>;
-  background_runtime_heartbeat: CommandDefinition<void, unknown>;
+  background_runtime_start: CommandDefinition<
+    void,
+    {
+      available: boolean;
+      ready: boolean;
+      generation: number;
+      runtimeVersion?: string;
+      lastHeartbeatAt?: number;
+    }
+  >;
+  background_runtime_call: CommandDefinition<
+    {
+      protocolVersion: number;
+      method: string;
+      payload: unknown;
+      timeoutMs: number;
+    },
+    unknown
+  >;
   background_runtime_get_status: CommandDefinition<
     void,
-    { generation: number; alive: boolean }
+    {
+      available: boolean;
+      ready: boolean;
+      generation: number;
+      runtimeVersion?: string;
+      lastHeartbeatAt?: number;
+    }
   >;
   frontend_probe_ready: CommandDefinition<void, unknown>;
   frontend_probe_heartbeat: CommandDefinition<void, unknown>;

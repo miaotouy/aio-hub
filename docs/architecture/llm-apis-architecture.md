@@ -121,7 +121,7 @@ const {
 } = useLlmProfiles();
 ```
 
-Electron 渠道加载和保存通过 `llm.config.load` / `llm.config.save` 交由主进程 [LlmConfiguration](/electron/llm-configuration.ts) 持有。普通结构文件与混淆仓库沿用既有版本；共享 [vault 内核](/src/utils/llm-secret/vault.ts) 负责 revision 配对、历史回退和 v1 兼容。宿主串行事务与目录锁保护多窗口写入，旧 revision 保存返回冲突；退出等待已接收的事务完成。Tauri 与浏览器继续沿用现有存储适配。
+桌面渠道加载和保存通过 `configuration.load/save` 交由共享后台 [LlmConfiguration](/src/llm-apis/configuration/configurationRuntime.ts) 持有，Tauri 与 Electron Bun Worker 装配同一服务。普通结构文件与混淆仓库沿用既有版本；共享 [vault 内核](/src/utils/llm-secret/vault.ts) 负责 revision 配对、历史回退和 v1 兼容。受限存储端口、串行事务与目录锁保护多窗口写入，旧 revision 保存返回冲突；退出等待已接受事务完成。Renderer 为编辑门面，浏览器保留原存储适配。
 
 ### 2.2 多 Key 管理与熔断防御 — [`useLlmKeyManager`](/src/composables/useLlmKeyManager.ts)
 
@@ -133,7 +133,7 @@ Electron 渠道加载和保存通过 `llm.config.load` / `llm.config.save` 交�
 - 历史明文索引在加载时由 `normalizeKeyStatesStorage()` 自动识别并迁移为哈希键，触发即刻回写清洗。
 - 错误信息脱敏：持久化前自动将历史错误与上游返回中的当前明文 Key 替换为 `[redacted-key]`，防止凭据在错误日志或持久化状态中回显泄露。
 
-完整轮询、熔断和恢复策略位于 [共享密钥内核](/src/llm-apis/configuration/keyManager.ts)。Renderer 入口注入响应式状态与原配置存储；Node 按相同服务端口装配。日志中的 Key 标识使用哈希。Electron 的生产 Key 状态由主进程 [LlmKeyState](/electron/llm-key-state.ts) 持有，Renderer 使用 [Key 状态客户端](/src/llm-apis/configuration/keyClient.ts) 保持响应式投影。选 Key 通过异步端口完成；主进程增量更新、原子落盘并广播哈希状态，多窗口共享同一轮询位置与熔断策略。Tauri/浏览器继续注入原配置存储。
+完整轮询、熔断和恢复策略位于 [共享密钥内核](/src/llm-apis/configuration/keyManager.ts)。桌面生产 Key 状态由 Worker 内的 [LlmKeyState](/src/llm-apis/configuration/keyStateRuntime.ts) 持有，Renderer 使用 [Key 状态客户端](/src/llm-apis/configuration/keyClient.ts) 保持响应式投影，模型执行端访问同一所有者。`keys.call` 提交选钥与增量操作，后台原子落盘后经宿主广播哈希状态，多窗口共享轮询位置与熔断策略。投影的所有者标识与 revision 支持 Worker 重建后的客户端对账。正常退出排空已接受事务，浏览器保留原配置存储。
 
 **轮询策略**（[`pickKey()`](/src/llm-apis/configuration/keyManager.ts)）：
 
@@ -228,13 +228,15 @@ sendRequest(options)
 
 ---
 
-### 2.5 Node 执行与传输边界
+### 2.5 桌面后台执行与传输边界
 
-- `adapters/openai/chat-executor.ts` 承接生产 OpenAI 兼容聊天的 DTO 映射、参数语义、流事件和响应映射。原 `chat.ts` 注入桌面 Transport 与请求头模板解析；Node 可注入 `electron/llm-transport.ts`，保持同一 Provider Core 编码/解码。
+- `adapters/openai/chat-executor.ts` 承接生产 OpenAI 兼容聊天的 DTO 映射、参数语义、流事件和响应映射。原 `chat.ts` 注入桌面 Transport 与请求头模板解析；后台共享 `ChannelModelServices` 通过传输端口装配：Electron Bun 使用 `src/background-runtime/host/network/node-transport.ts`，Tauri Bun 使用私有宿主注入的 Rust capability 适配器，保持同一 Provider Core 编码/解码。
 - `transports/transport.ts` 负责共享 JSON、文件引用、multipart 编码、观察器和响应 reader；`desktop.ts` 注入现有桌面 fetch/序列化并保留旧导出。响应解码提前退出时关闭 reader，释放在途连接。
 - Node Transport 复用 Electron HTTP 的重定向、代理和文件展开服务，按执行所有者持有请求。整条响应流受取消、超时和 `dispose()` 控制；预取消请求在密钥选择前结束，取消后的流事件和最终结果丢弃。
 - 错误构造器与分类器位于 `errors.ts`，`common.ts` 保留重导出和平台 fetch。`TimeoutError`、`LlmApiError` 等跨宿主维持同一类型身份。
-- 当前生产聊天仍由 Renderer 服务适配器执行。其他协议、配置/密钥状态所有者以及 Agent 的上下文、状态、工具与审批继续迁入 Worker；持久事件及重放进度见 Electron 迁移执行记录。
+- 桌面模型请求由共享 Bun 的 `ChannelTaskRuntime` 执行，Renderer 负责调用与事件呈现。`useLlmRequest` 的全部用途统一提交后台，浏览器适配器通过 `browser-channel-client.ts` 惰性加载；独立向量入口通过 `browser-embedding-client.ts` 保留浏览器适配。统一 `embeddingInput` 由同一模型中间件处理 Key 状态、诊断和取消，返回维度摘要与 usage；Recall 查询向量缓存未命中也通过独立 Embedding 门面提交逻辑绑定。任务元数据在应用数据根 `llm-runtime/task-records.json` 持久化；Worker 重建后原在途记录为 interrupted，原引用可查询且结果缓存状态显式返回。确认消费的 release 删除持久记录。协议、保留期和错误语义见 [当前渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
+- 设置检查提交自动路由草稿或显式端点意图，由后台解析实际协议；UI 保留费用确认、流式和响应语义校验。模型列表与决策门面的浏览器执行分支分别位于 `browser-model-list-client.ts`、`browser-decision-client.ts`，设置检查的浏览器执行器位于 `browser-probe-executor.ts`，均按宿主能力惰性加载。Inspector 的实际协议、渠道类型、用途与路由来源由后台 capture 返回，设置检查上下文随客户端回放保留。
+- 聊天单节点和多轮编排内核已共享，生产会话状态、上下文接线、Agent 工具循环与审批仍由 Renderer 适配器持有，按 [后台迁移计划](../Plan/llm-channel-backend-runtime-plan.md) 继续交接。
 
 ## 3. 适配器层 (Adapter Layer)
 
@@ -340,7 +342,7 @@ export interface LlmAdapter {
 
 > **重要**：大部分国产/聚合平台通过 `openai-compatible` 协议走 `openAiAdapter`，无需编写独立适配器。只要 API 格式与 OpenAI Chat Completions 一致，只需在 `adapters/index.ts` 添加映射并可在 `llm-presets/` 添加预设即可。
 > Azure 渠道使用 deployment 风格的 Chat Completions / Embeddings；`azureOpenAiAdapter` 复用 OpenAI wire format，同时负责 `{resource}` / `{deployment}`、`api-version` 与 `api-key` 鉴权转换。
-> 结构化决策通过 `system-one-core` 的 `callDecisionApi` 调用，按模型路由选择 `openrouter-decisions` 或 `typesafe-system-one`，共用桌面 Transport 与答案校验。
+> 结构化决策通过 `system-one-core` 的 `callDecisionApi` 调用，桌面请求由后台按模型路由选择 `openrouter-decisions` 或 `typesafe-system-one` 并执行；浏览器适配复用共享协议与答案校验。
 
 #### Jev 1.14 决策接口（2026-10-16 核实）
 

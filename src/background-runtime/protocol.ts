@@ -1,30 +1,50 @@
-export const BACKGROUND_JS_RUNTIME_WINDOW_LABEL = "background-js" as const;
+import type {
+  ChannelCandidateResolution,
+  ChannelProfile,
+  LlmOperation,
+} from "@aiohub/llm-core";
 
-export const BACKGROUND_JS_RUNTIME_EVENTS = {
-  ready: "background-js:ready",
-  request: "background-js:request",
-  response: "background-js:response",
-} as const;
-
-export type BackgroundJsRuntimeReadyPayload = {
-  runtimeVersion: string;
-  generation: number;
-};
+export const BACKGROUND_RUNTIME_PROTOCOL_VERSION = 2;
 
 export type BackgroundJsRuntimeRequest = {
+  protocolVersion: number;
   id: string;
   method: string;
   payload: unknown;
+  timeoutMs?: number;
+};
+
+/** A logical binding against one credential-free routing snapshot. */
+export type BackgroundJsRuntimeCandidateRequest = {
+  profileId: string;
+  modelId: string;
+  operation: LlmOperation;
+  profiles: ChannelProfile[];
+  requiredCapabilities?: string[];
+  allowDisabledProfile?: boolean;
+};
+
+export type BackgroundJsRuntimeCandidateResponse = ChannelCandidateResolution;
+
+export type BackgroundConfigurationSaveRequest = {
+  profiles: import("../types/llm-profiles").LlmProfile[];
+  expectedRevision: string;
+};
+export type BackgroundConfigurationSnapshot =
+  import("../llm-apis/configuration/profiles").LlmProfilesSnapshot;
+
+export type BackgroundJsRuntimeError = {
+  code: string;
+  message: string;
+  retryable: boolean;
 };
 
 export type BackgroundJsRuntimeResponse = {
+  protocolVersion: number;
   id: string;
   ok: boolean;
   result?: unknown;
-  error?: {
-    code: string;
-    message: string;
-  };
+  error?: BackgroundJsRuntimeError;
 };
 
 export type BackgroundJsRuntimeStatus = {
@@ -33,4 +53,10 @@ export type BackgroundJsRuntimeStatus = {
   generation: number;
   runtimeVersion?: string;
   lastHeartbeatAt?: number;
+};
+
+/** Unidirectional projection: key identifiers are hashed, selection stays in its RPC reply. */
+export type BackgroundKeyStateEvent = {
+  type: "key-state";
+  snapshot: import("../llm-apis/configuration/keyProtocol").KeyStateSnapshot;
 };

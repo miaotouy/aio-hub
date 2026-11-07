@@ -1,6 +1,6 @@
 # Recall（思绪）架构说明
 
-> 最后更新：2026-11-05
+> 最后更新：2026-11-07
 
 Recall 是 AIO Hub 的完整语义条目与召回领域。它管理思绪集、原子条目、标签、优先级、向量及检索运行时，不负责文档切片、文件同步或来源回溯；后者属于独立的 Knowledge 文档资料域。
 
@@ -116,6 +116,8 @@ running -> outcome` 状态机。controller 只接受与当前 `runId + configHas
 3. 前端索引编排器调用配置的 Embedding 模型，向量缓存按内容和模型复用结果。
 4. `recall_update_entry_vector` 写入模型隔离的向量表并刷新向量矩阵。
 5. 标签向量通过 `recall_sync_tag_vectors` 更新，HNSW 索引可按需重建。
+
+查询向量由 `VectorCacheManager` 先读取内存及共享后端缓存；未命中时通过 `callEmbeddingApi` 提交所选渠道/模型。桌面端由共用 Bun 的渠道任务读取权威配置、解析虚拟绑定并选择 Key，返回向量后再写缓存。单成员虚拟向量绑定沿用共享空间兼容约束；渠道错误直接交给调用方处理。
 
 ### 4.3 搜索与 Chat 召回
 

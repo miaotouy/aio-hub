@@ -1,0 +1,487 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { ChannelTaskRuntime } from "../src/background-runtime/channel-tasks";
+import type {
+  ChannelTaskRef,
+  ChannelTaskSubmit,
+} from "../src/background-runtime/channel-task-protocol";
+import type { ChannelModelServices } from "../src/llm-apis/execution/modelServices";
+import type { LlmRequestOptions, LlmResponse } from "../src/llm-apis/types";
+
+type Scope = Awaited<ReturnType<ChannelModelServices["createScope"]>>;
+const runtimes: ChannelTaskRuntime[] = [];
+afterEach(async () => {
+  await Promise.all(runtimes.splice(0).map((runtime) => runtime.shutdown()));
+  vi.useRealTimers();
+});
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+};
+function fixture(
+  limits: ConstructorParameters<typeof ChannelTaskRuntime>[1] = {},
+  now?: () => number
+) {
+  const output = deferred<LlmResponse>();
+  let options: LlmRequestOptions | undefined;
+  const sendRequest = vi.fn((input: LlmRequestOptions) => {
+    options = input;
+    return new Promise<LlmResponse>((resolve, reject) => {
+      const abort = () =>
+        reject(
+          Object.assign(new DOMException("cancelled", "AbortError"), {
+            channelExecution: {
+              requested: { profileId: "p", modelId: "m" },
+              actual: { profileId: "p", modelId: "m" },
+              operation: "chat",
+              attempts: [
+                {
+                  profileId: "p",
+                  modelId: "m",
+                  adapterId: "openai",
+                  startedAt: Date.now(),
+                  durationMs: 1,
+                  status: "error",
+                  error: "Bearer fixture-secret",
+                },
+              ],
+            },
+          })
+        );
+      if (input.signal?.aborted) abort();
+      else input.signal?.addEventListener("abort", abort, { once: true });
+      void output.promise.then((value) => {
+        input.signal?.removeEventListener("abort", abort);
+        resolve(value);
+      });
+    });
+  });
+  const scope: Scope = {
+    revision: "config-1",
+    getProfiles: () => [
+      {
+        id: "p",
+        name: "fixture",
+        type: "openai-compatible",
+        enabled: true,
+        baseUrl: "https://fixture.invalid/v1",
+        apiKeys: [],
+        models: [{ id: "m", name: "fixture" }],
+      },
+    ],
+    sendRequest,
+    sendEmbedding: vi.fn(async () => ({
+      data: [],
+      model: "m",
+      usage: { promptTokens: 0, totalTokens: 0 },
+      object: "list" as const,
+    })),
+    dispose: vi.fn(async () => {}),
+  };
+  const createScope = vi.fn(async () => scope);
+  const runtime = new ChannelTaskRuntime({ createScope }, limits, now);
+  runtimes.push(runtime);
+  const input = (): ChannelTaskSubmit => ({
+    ownerId: runtime.ownerId,
+    requestId: `${now?.() ?? Date.now()}:${randomUUID()}`,
+    scope: {
+      headers: {
+        appName: "fixture",
+        appVersion: "1",
+        userAgent: "fixture",
+        secChUa: "",
+        secChUaPlatform: "Windows",
+        acceptLanguage: "zh-CN",
+      },
+    },
+    request: {
+      kind: "chat",
+      options: {
+        profileId: "p",
+        modelId: "m",
+        messages: [{ role: "user", content: "hello" }],
+        stream: true,
+      },
+    },
+  });
+  return {
+    runtime,
+    input,
+    scope,
+    createScope,
+    sendRequest,
+    output,
+    options: () => options!,
+  };
+}
+async function terminal(runtime: ChannelTaskRuntime, ref: ChannelTaskRef) {
+  await vi.waitFor(() =>
+    expect(runtime.read(ref).task.status).not.toMatch(/preparing|running/)
+  );
+  return runtime.read(ref);
+}
+
+// Protects the public admission/replay contract: an uncertain RPC reply must not repeat an upstream request.
+it("acknowledges without waiting for configuration and deduplicates canonical submissions", async () => {
+  const f = fixture(),
+    gate = deferred<Scope>();
+  f.createScope.mockReturnValue(gate.promise);
+  const input = f.input();
+  expect(f.runtime.submit(input).status).toBe("preparing");
+  expect(
+    f.runtime.submit({
+      ...input,
+      scope: {
+        ...input.scope,
+        headers: Object.fromEntries(
+          Object.entries(input.scope.headers).reverse()
+        ),
+      },
+    }).requestId
+  ).toBe(input.requestId);
+  const changed = structuredClone(input);
+  changed.request.options.modelId = "different";
+  expect(() => f.runtime.submit(changed)).toThrow(
+    expect.objectContaining({ code: "TASK_SUBMISSION_CONFLICT" })
+  );
+  input.request.options.modelId = "mutated-after-submit";
+  gate.resolve(f.scope);
+  await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
+  expect(f.options().modelId).toBe("m");
+  f.output.resolve({ content: "answer" });
+  const done = await terminal(f.runtime, input);
+  expect(done).toMatchObject({
+    task: { status: "succeeded", configurationRevision: "config-1" },
+    result: { content: "answer" },
+  });
+  expect(f.runtime.list()).toHaveLength(1);
+  expect(f.scope.dispose).toHaveBeenCalledOnce();
+});
+
+// Protects reconnect/stream replay, bounded buffers and defensive projections independently of UI callback wiring.
+it("replays cursors, replaces gaps with a snapshot and retains the final result for another client", async () => {
+  const f = fixture({ maxEvents: 2 }),
+    input = f.input();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
+  f.options().onStream!("你");
+  const first = f.runtime.read(input);
+  expect(first.events).toMatchObject([
+    { sequence: 1, type: "content", value: "你" },
+  ]);
+  f.options().onStream!("好");
+  f.options().onReasoningStream!("思考");
+  const resumed = f.runtime.read({ ...input, cursor: first.cursor });
+  expect(resumed.events.map((item) => item.sequence)).toEqual([2, 3]);
+  const reconnect = f.runtime.read(input);
+  expect(reconnect).toMatchObject({
+    resetRequired: true,
+    events: [],
+    cursor: 3,
+    snapshot: { content: "你好", reasoningContent: "思考" },
+  });
+  reconnect.snapshot!.content = "mutated";
+  expect(f.runtime.read(input).snapshot!.content).toBe("你好");
+  expect(() => f.runtime.read({ ...input, cursor: 99 })).toThrow(
+    expect.objectContaining({ code: "INVALID_REQUEST" })
+  );
+  f.output.resolve({ content: "你好", reasoningContent: "思考" });
+  const done = await terminal(f.runtime, input);
+  if (done.result && "content" in done.result)
+    done.result.content = "client-mutated";
+  expect(f.runtime.read(input).result).toMatchObject({ content: "你好" });
+  expect(f.runtime.read({ ...input, cursor: 3 }).events).toEqual([]);
+});
+
+// Protects cancellation before/after dispatch, deadlines, and credential-safe attempt attribution.
+it("cancels running work and distinguishes a deadline while retaining sanitized attempt records", async () => {
+  const f = fixture(),
+    input = f.input();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
+  f.options().onStream!("partial");
+  expect(() => f.runtime.release(input)).toThrow(
+    expect.objectContaining({ code: "TASK_STILL_RUNNING" })
+  );
+  f.runtime.cancel(input);
+  f.runtime.cancel(input);
+  const cancelled = await terminal(f.runtime, input);
+  expect(cancelled).toMatchObject({
+    task: { status: "cancelled" },
+    error: {
+      code: "TASK_CANCELLED",
+      channelExecution: {
+        attempts: [{ status: "error", error: "上游请求失败" }],
+      },
+    },
+  });
+  expect(JSON.stringify(cancelled)).not.toContain("fixture-secret");
+  f.runtime.cancel(input);
+  expect(f.runtime.read(input)).toEqual(cancelled);
+  const timed = fixture(),
+    timeoutInput = timed.input();
+  timeoutInput.request.options.timeout = 15;
+  timed.runtime.submit(timeoutInput);
+  expect(await terminal(timed.runtime, timeoutInput)).toMatchObject({
+    task: { status: "failed" },
+    error: { code: "TASK_TIMEOUT" },
+  });
+});
+
+// Protects cancellation in the configuration wait and prevents orphaned late-created scopes.
+it("cancels a preparing task and disposes a scope delivered after cancellation", async () => {
+  const f = fixture(),
+    gate = deferred<Scope>();
+  f.createScope.mockReturnValue(gate.promise);
+  const input = f.input();
+  f.runtime.submit(input);
+  f.runtime.cancel(input);
+  expect(await terminal(f.runtime, input)).toMatchObject({
+    task: { status: "cancelled" },
+  });
+  gate.resolve(f.scope);
+  await vi.waitFor(() => expect(f.scope.dispose).toHaveBeenCalledOnce());
+  expect(f.sendRequest).not.toHaveBeenCalled();
+});
+
+// Protects memory/admission bounds and fences retries across retention expiry and Worker replacement.
+it("bounds admission, releases results, expires old IDs and fences a new Worker", async () => {
+  let clock = 1_800_000_000_000;
+  const f = fixture(
+      { maxTasks: 1, maxActive: 1, retentionMs: 100 },
+      () => clock
+    ),
+    input = f.input();
+  f.runtime.submit(input);
+  expect(() => f.runtime.submit(f.input())).toThrow(
+    expect.objectContaining({ code: "TASK_CAPACITY_REACHED" })
+  );
+  f.output.resolve({ content: "answer" });
+  await terminal(f.runtime, input);
+  expect(f.runtime.release(input).status).toBe("released");
+  expect(f.runtime.read(input).result).toBeUndefined();
+  expect(f.runtime.submit(input).status).toBe("released");
+  const another = f.input();
+  f.runtime.submit(another);
+  await terminal(f.runtime, another);
+  clock += 60_001;
+  expect(f.runtime.list()).toHaveLength(0);
+  expect(() => f.runtime.submit(input)).toThrow(
+    expect.objectContaining({ code: "TASK_SUBMISSION_EXPIRED" })
+  );
+  const newer = fixture({}, () => clock);
+  expect(() => newer.runtime.submit(input)).toThrow(
+    expect.objectContaining({ code: "TASK_OWNER_CHANGED" })
+  );
+  expect(() => newer.runtime.read(input)).toThrow(
+    expect.objectContaining({ code: "TASK_OWNER_CHANGED" })
+  );
+});
+
+// Protects resource failure classification and keeps unbounded response objects out of the task cache.
+it("stops oversized stream snapshots and final results with a bounded, actionable error", async () => {
+  const f = fixture({ snapshotBytes: 60 }),
+    input = f.input();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
+  f.options().onStream!("很长的内容".repeat(30));
+  expect(await terminal(f.runtime, input)).toMatchObject({
+    task: { status: "failed" },
+    error: { code: "TASK_OUTPUT_TOO_LARGE" },
+  });
+  const result = fixture({ resultBytes: 20 }),
+    resultInput = result.input();
+  result.runtime.submit(resultInput);
+  result.output.resolve({ content: "x".repeat(100) });
+  expect(await terminal(result.runtime, resultInput)).toMatchObject({
+    result: undefined,
+    error: { code: "TASK_OUTPUT_TOO_LARGE" },
+  });
+  const binary = fixture(),
+    binaryInput = binary.input();
+  binary.runtime.submit(binaryInput);
+  binary.output.resolve({
+    content: "",
+    toolCalls: new ArrayBuffer(64) as never,
+  });
+  expect(await terminal(binary.runtime, binaryInput)).toMatchObject({
+    result: undefined,
+    error: { code: "TASK_RESPONSE_UNSUPPORTED" },
+  });
+});
+
+// Protects explicit capability separation and graceful shutdown of accepted requests.
+it("rejects credential/callback payloads and drains accepted requests on shutdown", async () => {
+  const f = fixture(),
+    input = f.input();
+  expect(() =>
+    f.runtime.submit({
+      ...input,
+      request: {
+        ...input.request,
+        options: { ...input.request.options, apiKey: "fixture-secret" },
+      },
+    })
+  ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+  expect(() =>
+    f.runtime.submit({
+      ...input,
+      request: {
+        ...input.request,
+        options: { ...input.request.options, onStream: () => {} },
+      },
+    })
+  ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
+  await f.runtime.shutdown();
+  expect(f.runtime.read(input).task.status).toBe("cancelled");
+  expect(() => f.runtime.submit(f.input())).toThrow(
+    expect.objectContaining({ code: "RUNTIME_STOPPED" })
+  );
+  expect(f.scope.dispose).toHaveBeenCalledOnce();
+});
+
+// Protects configured logical bindings: stale client selections must fail before dispatch/key selection.
+it("rejects stale profile/model bindings from the authoritative scope before model execution", async () => {
+  const f = fixture();
+  for (const field of ["profileId", "modelId"] as const) {
+    const input = f.input();
+    if (input.request.kind !== "chat") throw Error("fixture request kind");
+    input.request.options[field] = "stale-binding";
+    f.runtime.submit(input);
+    expect(await terminal(f.runtime, input)).toMatchObject({
+      task: { status: "failed" },
+      error: { code: "CHANNEL_BINDING_INVALID" },
+    });
+  }
+  expect(f.sendRequest).not.toHaveBeenCalled();
+});
+
+// Protects the public DTO boundary: malformed rerank input cannot allocate a model scope.
+it("validates rerank input at admission and accepts requests without chat messages", async () => {
+  const f = fixture();
+  const input = f.input();
+  input.request = {
+    kind: "chat",
+    options: {
+      profileId: "p",
+      modelId: "m",
+      rerankQuery: "question",
+      rerankDocuments: ["first", { text: "second" }],
+      rerankTopN: 1,
+    },
+  };
+  for (const patch of [
+    { rerankQuery: " " },
+    { rerankDocuments: [] },
+    { rerankDocuments: [null] },
+    { rerankTopN: 3 },
+  ]) {
+    expect(() =>
+      f.runtime.submit({
+        ...input,
+        request: {
+          ...input.request,
+          options: { ...input.request.options, ...patch },
+        },
+      })
+    ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+  }
+  expect(f.createScope).not.toHaveBeenCalled();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
+  expect(f.options()).toMatchObject(input.request.options);
+  f.output.resolve({
+    content: "ranked",
+    rerank: { results: [{ index: 1, relevanceScore: 0.9 }] },
+  });
+  expect((await terminal(f.runtime, input)).result).toMatchObject({
+    rerank: { results: [{ index: 1, relevanceScore: 0.9 }] },
+  });
+});
+
+// Malformed audio must fail before configuration/key allocation at the public task boundary.
+it("rejects malformed transcription audio before allocating a model scope", () => {
+  const f = fixture();
+  for (const audio of [
+    { kind: "bytes", data: { 0: 82 } },
+    { kind: "base64", data: "" },
+    { kind: "local-file", path: 12 },
+    { kind: "url", url: "https://fixture.invalid/audio" },
+  ]) {
+    const input = f.input();
+    input.request = {
+      kind: "chat",
+      options: { profileId: "p", modelId: "m", transcriptionInput: { audio } },
+    } as never;
+    expect(() => f.runtime.submit(input)).toThrow(
+      expect.objectContaining({ code: "INVALID_REQUEST" })
+    );
+  }
+  expect(f.createScope).not.toHaveBeenCalled();
+});
+// The task boundary accepts presentation context, never caller-selected network policy.
+it("rejects renderer network policy before allocating a task scope", () => {
+  const f = fixture();
+  for (const policy of [
+    { proxy: { mode: "none" } },
+    { vcpWsUrl: "ws://caller.invalid" },
+  ]) {
+    const input = f.input();
+    expect(() =>
+      f.runtime.submit({
+        ...input,
+        scope: { ...input.scope, ...policy },
+      } as ChannelTaskSubmit)
+    ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+  }
+  expect(f.createScope).not.toHaveBeenCalled();
+});
+
+// Unified embeddings must cross the same task boundary; malformed or mixed-purpose DTOs fail before scope/key allocation.
+it("admits message-free unified embeddings and rejects malformed or conflicting input", async () => {
+  const f = fixture(),
+    input = f.input();
+  input.request = {
+    kind: "chat",
+    options: {
+      profileId: "p",
+      modelId: "m",
+      embeddingInput: ["first", "second"],
+    },
+  };
+  for (const patch of [
+    { embeddingInput: [] },
+    { embeddingInput: [1] },
+    { embeddingInput: null },
+    { rerankQuery: "mixed", rerankDocuments: ["doc"] },
+    { decisionInput: { state: "mixed", questions: {} } },
+  ]) {
+    expect(() =>
+      f.runtime.submit({
+        ...input,
+        request: {
+          kind: "chat",
+          options: { ...input.request.options, ...patch },
+        },
+      })
+    ).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+  }
+  expect(f.createScope).not.toHaveBeenCalled();
+  f.runtime.submit(input);
+  await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
+  expect(f.options()).toMatchObject(input.request.options);
+  f.output.resolve({
+    content: "[Embedding] 已成功生成向量，维度: 2",
+    usage: { promptTokens: 2, completionTokens: 0, totalTokens: 2 },
+  });
+  expect((await terminal(f.runtime, input)).result?.usage).toMatchObject({
+    totalTokens: 2,
+  });
+});

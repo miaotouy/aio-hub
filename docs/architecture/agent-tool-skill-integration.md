@@ -484,14 +484,14 @@ graph TD
 │   任务状态机、快照、持久化、通知 │  只读伴生分栏透视、人工干预叫停│
 ├──────────────────────────────────┴────────────────────────────────┤
 │           Background JS Runtime (PoC / 脱离 UI 视窗)              │
-│   src/background-runtime 独立后台 WebView + Tauri IPC Bridge      │
+│   Tauri 管理 Bun Worker；Electron 使用 Node utility process      │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
 ### 8.1. 后台运行时 (Background JS Runtime Bridge)
 
-- **定位与解耦**: 落地于 `src/background-runtime`，依托 Tauri 后台无头/独立 JS 运行时 Bridge，摆脱主 UI 窗口的生命周期限制，验证脱离 UI 窗口的长效运行。
-- **IPC 通信协议**: 通过 `BACKGROUND_JS_RUNTIME_EVENTS`（`request` / `response` / `ready`）与 Tauri command (`background_runtime_ready`, `background_runtime_heartbeat`) 维持保活心跳与双向消息调度。
+- **定位与解耦**: `src/background-runtime` 定义可移植 Worker 协议和业务入口。Tauri 桌面端以 Rust 子进程适配运行随包分发的 Bun；Electron 使用 Node utility process。两者均脱离 Renderer 窗口生命周期。
+- **IPC 通信协议**: Tauri 通过 stdin/stdout JSON Lines 与 Worker 交换启动、心跳和请求/响应帧；Renderer 经宿主桥调用 `background_runtime_*` 命令。Electron 复用现有主进程 Worker 通道。
 
 ### 8.2. 任务中心与可观测性调度 (Observability & Intervention)
 

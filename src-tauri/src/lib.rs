@@ -269,7 +269,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
 
     let builder = commands::register_commands(builder);
 
-    let run_result = builder
+    let app = builder
         // 设置应用
         .setup(move |app| {
             // 在 Windows 上注册 Deep Link 协议关联
@@ -408,11 +408,6 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
 
             let main_window = commands::dev_control::configure_webview(win_builder).build()?;
 
-            #[cfg(desktop)]
-            if let Err(error) = commands::background_runtime::create_background_runtime_window(app.app_handle()) {
-                log::error!("[BACKGROUND_JS_RUNTIME] 创建隐藏运行时窗口失败: {}", error);
-            }
-
             frontend_monitor::start_frontend_monitor(app.app_handle().clone());
 
             // 如果有保存的配置，用物理坐标精确设置位置（窗口仍隐藏，由前端 show）
@@ -506,10 +501,19 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         })
         // 窗口事件处理
         .on_window_event(handle_global_window_event)
-        // 运行应用
-        .run(context);
+        .build(context)
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        #[cfg(desktop)]
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            let state = app_handle.state::<commands::background_runtime::BackgroundJsRuntimeState>();
+            if state.defer_exit(app_handle.clone(), code.unwrap_or(0)) { api.prevent_exit(); }
+        }
+        #[cfg(not(desktop))]
+        let _ = (app_handle, event);
+    });
 
     // 正常退出时强制提交最后一批记录；错误记录和文件切换期间也会同步数据。
     log::logger().flush();
-    run_result.expect("error while running tauri application");
 }

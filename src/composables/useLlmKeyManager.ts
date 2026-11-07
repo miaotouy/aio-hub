@@ -24,8 +24,9 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createLlmKeyManagerRuntime } from "../llm-apis/configuration/keyManager";
 import { createLlmKeyStateClient } from "../llm-apis/configuration/keyClient";
 import { LLM_KEY_STATE_EVENT } from "../llm-apis/configuration/keyProtocol";
-import { getElectronBridge, request } from "../platform/electron/client";
-import { listen } from "../platform/electron/events";
+import { hasNativeRuntimeMarker } from "../platform/core/env";
+import { backgroundJsRuntimeBridge } from "../services/background-js-runtime-bridge";
+import { listen } from "../platform/native/events";
 export {
   ApiKeyUnavailableError,
   normalizeKeyStatesStorage,
@@ -55,13 +56,13 @@ const keyStates = ref<KeyStatesStorage>({
 });
 const isLoaded = ref(false);
 let runtime: ReturnType<typeof createLlmKeyManagerRuntime> | undefined;
-let electronClient: ReturnType<typeof createLlmKeyStateClient> | undefined;
+let backgroundClient: ReturnType<typeof createLlmKeyStateClient> | undefined;
 
 export function useLlmKeyManager() {
-  if (getElectronBridge()) {
-    electronClient ??= createLlmKeyStateClient({
+  if (hasNativeRuntimeMarker()) {
+    backgroundClient ??= createLlmKeyStateClient({
       state: keyStates,
-      call: (command) => request("llm.keys.call", { command }),
+      call: (command) => backgroundJsRuntimeBridge.call("keys.call", command),
       subscribe: (receive) =>
         listen(LLM_KEY_STATE_EVENT, (event) =>
           receive(
@@ -74,15 +75,13 @@ export function useLlmKeyManager() {
           showToUser: true,
         }),
     });
-    void electronClient
-      .ensureLoaded()
-      .catch((error) =>
-        errorHandler.handle(error, {
-          userMessage: "密钥状态加载失败，请检查配置文件后重试",
-          showToUser: true,
-        })
-      );
-    return electronClient;
+    void backgroundClient.ensureLoaded().catch((error) =>
+      errorHandler.handle(error, {
+        userMessage: "密钥状态加载失败，请检查配置文件后重试",
+        showToUser: true,
+      })
+    );
+    return backgroundClient;
   }
   runtime ??= createLlmKeyManagerRuntime({
     state: keyStates,

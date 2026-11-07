@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type {
+  BackgroundKeyStateEvent,
   BackgroundJsRuntimeRequest,
   BackgroundJsRuntimeResponse,
 } from "../src/background-runtime/protocol";
@@ -22,12 +23,15 @@ import type {
   HostServiceResponse,
 } from "./background-host-protocol";
 
-export const BACKGROUND_RUNTIME_VERSION = "0.5.0-node";
-export const BACKGROUND_HEARTBEAT_INTERVAL_MS = 5_000;
+export {
+  BACKGROUND_RUNTIME_VERSION,
+  BACKGROUND_HEARTBEAT_INTERVAL_MS,
+} from "../src/background-runtime/runtime-version";
 export type BackgroundWorkerMessage =
   | { type: "ready"; runtimeVersion: string }
   | { type: "heartbeat" }
   | { type: "response"; response: BackgroundJsRuntimeResponse }
+  | BackgroundKeyStateEvent
   | HostServiceRequest;
 export type BackgroundHostMessage =
   | HostServiceResponse

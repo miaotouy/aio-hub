@@ -64,8 +64,14 @@ export function createLlmKeyStateClient(ports: KeyClientPorts) {
     for (const edit of edits) edit();
   };
   const receive = (snapshot: KeyStateSnapshot) => {
-    if (disposed || snapshot.revision < base.revision) return;
+    if (
+      disposed ||
+      (snapshot.ownerId === base.ownerId && snapshot.revision < base.revision)
+    )
+      return;
+    if (snapshot.ownerId !== base.ownerId) synced.clear();
     base = {
+      ownerId: snapshot.ownerId,
       revision: snapshot.revision,
       storage: structuredCopy(snapshot.storage),
     };

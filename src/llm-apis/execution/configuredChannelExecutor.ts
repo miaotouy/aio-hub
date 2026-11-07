@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { getKeyHealthActionForError } from "../key-health-policy";
 import { waitForKeyOperation } from "../configuration/keyOperation";
 import {
   executeChannelRequest,
@@ -31,12 +32,17 @@ export type ConfiguredChannelExecutor = <R extends object>(
 /** Channel scheduling and durable key health shared by renderer and Node hosts. */
 export async function executeConfiguredChannelRequest<R extends object>(
   input: ConfiguredChannelRequest<R>,
-  ports: Pick<ModelRequestPorts, "getProfiles" | "keys">
+  ports: Pick<
+    ModelRequestPorts,
+    "getProfiles" | "keys" | "onChannelExecution" | "resolveChannelCandidates"
+  >
 ): Promise<R & { channelExecution: ChannelExecution }> {
   const { pickKey, reportSuccess, reportFailure } = ports.keys;
   const result = await executeChannelRequest({
     ...input,
     getProfiles: ports.getProfiles,
+    onExecution: ports.onChannelExecution,
+    resolveCandidates: ports.resolveChannelCandidates,
     execute: async ({ profile, model, signal, timeoutMs }) => {
       const key = await waitForKeyOperation(() => pickKey(profile), signal);
       signal.throwIfAborted();
@@ -50,7 +56,20 @@ export async function executeConfiguredChannelRequest<R extends object>(
         if (key) await reportSuccess(profile.id, key);
         return response;
       } catch (error) {
-        if (key) await reportFailure(profile.id, key, error);
+        const action = getKeyHealthActionForError(error, signal);
+        if (key && action !== "ignore" && action !== "success")
+          await reportFailure(
+            profile.id,
+            key,
+            error,
+            action === "authentication-failure"
+              ? { forceBroken: true }
+              : action === "transient-failure"
+                ? { treatRateLimitAsImmediateBreak: false }
+                : action === "record-only"
+                  ? { allowAutoDisable: false, countTowardThreshold: false }
+                  : undefined
+          );
         throw error;
       }
     },

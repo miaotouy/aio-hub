@@ -1,6 +1,9 @@
 import {
   executeChannelRequest,
   resolveChannelReplayTarget,
+  resolveModelExecution,
+  type ChannelExecution,
+  type ChannelCandidateResolution,
   type LlmOperation,
 } from "@aiohub/llm-core";
 import { validateVirtualChatTools } from "../../utils/llm-virtual-profile";
@@ -17,6 +20,9 @@ export function getRequestOperation(
   profile?: LlmProfile
 ): LlmOperation {
   const model = profile?.models.find((m) => m.id === options.modelId);
+  if (options.musicAction !== undefined) return "music";
+  if (options.decisionInput !== undefined) return "decision";
+  if (options.transcriptionInput !== undefined) return "transcription";
   if (options.embeddingInput !== undefined) return "embedding";
   if (options.rerankQuery !== undefined) return "rerank";
   if (profile?.type === "virtual" && model?.virtualBindings?.chat)
@@ -69,17 +75,76 @@ export async function sendChannelRequest(
   sendPhysical: (
     options: LlmRequestOptions | MediaGenerationOptions
   ) => Promise<LlmResponse>,
-  getVcpWsUrl: () => string
+  getVcpWsUrl: () => string,
+  resolveCandidates?: (input: {
+    profile: LlmProfile;
+    modelId: string;
+    operation: LlmOperation;
+    profiles: readonly LlmProfile[];
+    requiredCapabilities?: readonly string[];
+    allowDisabledProfile?: boolean;
+  }) => Promise<ChannelCandidateResolution>,
+  onExecution?: (execution: ChannelExecution) => void
 ): Promise<LlmResponse> {
   const profile = getProfiles().find((p) => p.id === options.profileId);
-  if (!profile || profile.type !== "virtual") return sendPhysical(options);
+  if (!profile || profile.type !== "virtual") {
+    if (!profile || !onExecution) return sendPhysical(options);
+    const operation = getRequestOperation(options, profile);
+    const model = profile.models.find(
+      (item) => item.id === options.modelId
+    ) ?? { id: options.modelId };
+    const adapter = resolveModelExecution({ profile, model, operation });
+    const startedAt = Date.now();
+    const target = { profileId: profile.id, modelId: options.modelId };
+    const execution: ChannelExecution = {
+      requested: target,
+      actual: target,
+      operation,
+      attempts: [],
+    };
+    const publish = (status: "success" | "error", error?: unknown) => {
+      execution.attempts = [
+        {
+          ...target,
+          adapterId: adapter.adapterId,
+          startedAt,
+          durationMs: Date.now() - startedAt,
+          status,
+          ...(error
+            ? { error: error instanceof Error ? error.message : String(error) }
+            : {}),
+        },
+      ];
+      try {
+        onExecution(structuredClone(execution));
+      } catch {
+        /* Keep diagnostics independent. */
+      }
+    };
+    try {
+      const response = await sendPhysical(options);
+      publish("success");
+      return { ...response, channelExecution: execution };
+    } catch (error) {
+      publish("error", error);
+      throw error;
+    }
+  }
   if (options.apiKey)
     throw new Error("虚拟渠道使用各成员自身的密钥，请在成员渠道中配置");
   const operation = getRequestOperation(options, profile);
   if (
-    !["chat", "embedding"].includes(operation) ||
-    options.transcriptionInput ||
-    options.rerankQuery !== undefined
+    ![
+      "chat",
+      "embedding",
+      "rerank",
+      "transcription",
+      "decision",
+      "image",
+      "audio",
+      "video",
+      "music",
+    ].includes(operation)
   )
     throw new Error("该用途的虚拟渠道执行尚未开放，请选择对应的物理渠道");
   if (operation === "chat") {
@@ -101,6 +166,7 @@ export async function sendChannelRequest(
   const logicalRequestId = options.requestId ?? crypto.randomUUID();
   const result = await executeChannelRequest({
     pinnedTarget,
+    onExecution,
     profile,
     modelId: options.modelId,
     operation,
@@ -109,6 +175,7 @@ export async function sendChannelRequest(
     timeoutMs: options.timeout,
     allowDisabledProfile: options.allowDisabledProfile,
     requiredCapabilities: getRequestCapabilities(options),
+    resolveCandidates,
     execute: ({
       profile: member,
       model,
@@ -143,7 +210,7 @@ export async function sendChannelRequest(
           ...options.transportObserver,
           onResponseChunk: (event) => {
             if (active()) {
-              markOutput();
+              if (operation === "chat") markOutput();
               options.transportObserver?.onResponseChunk?.(event);
             }
           },

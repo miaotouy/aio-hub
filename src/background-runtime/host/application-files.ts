@@ -1,0 +1,88 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export function absoluteFilePath(value: unknown): string {
+  if (typeof value !== "string" || !value || value.includes("\0"))
+    throw new Error("需要有效的文件路径");
+  if (value.startsWith("file:")) value = fileURLToPath(value);
+  if (!path.isAbsolute(value as string))
+    throw new Error("文件路径必须为绝对路径或指定基目录");
+  return path.normalize(value as string);
+}
+
+/** Resolve existing ancestors too, so a new target cannot escape through a junction. */
+export async function canonicalPath(filename: string): Promise<string> {
+  let current = absoluteFilePath(filename);
+  const suffix: string[] = [];
+  for (;;) {
+    try {
+      return path.join(await fs.realpath(current), ...suffix.reverse());
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      const entry = await fs
+        .lstat(current)
+        .catch((failure: NodeJS.ErrnoException) => {
+          if (failure.code !== "ENOENT") throw failure;
+          return undefined;
+        });
+      if (entry?.isSymbolicLink())
+        throw new Error("路径包含无法解析的符号链接");
+      const parent = path.dirname(current);
+      if (parent === current) throw error;
+      suffix.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+export async function writeAtomic(
+  target: string,
+  content: string | Uint8Array
+): Promise<void> {
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  const temp = target + "." + crypto.randomUUID() + ".tmp";
+  try {
+    await fs.writeFile(temp, content);
+    await fs.rename(temp, target);
+  } finally {
+    await fs.rm(temp, { force: true }).catch(() => {});
+  }
+}
+/** Portable on Windows too: reject ADS, device names and normalization aliases. */
+export function relativeApplicationPath(value: unknown): string {
+  if (typeof value !== "string" || !value || value.length > 4096)
+    throw new Error("需要有效的应用相对路径");
+  const parts = value.split("/");
+  for (const part of parts) {
+    if (
+      !part ||
+      part === "." ||
+      part === ".." ||
+      /[\\:<>"|?*\x00-\x1f]/.test(part) ||
+      /[. ]$/.test(part) ||
+      /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
+    )
+      throw new Error("应用相对路径包含无效名称或越界片段");
+  }
+  return parts.join("/");
+}
+export async function applicationPath(
+  root: string,
+  relative: unknown
+): Promise<string> {
+  const safe = relativeApplicationPath(relative);
+  const target = path.join(root, ...safe.split("/"));
+  const realRoot = await canonicalPath(root);
+  // Comparing against the expected real-root path also rejects links into another module.
+  if (
+    path.relative(
+      path.join(realRoot, ...safe.split("/")),
+      await canonicalPath(target)
+    )
+  )
+    throw new Error("应用路径包含重定向链接，请先处理该链接");
+  return target;
+}

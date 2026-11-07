@@ -83,6 +83,7 @@ export async function request<T = unknown>(
       throw Object.assign(new Error(reply.error.message), {
         code: reply.error.code,
         capability: reply.error.capability,
+        retryable: reply.error.retryable,
       });
     // IPC invoke replies and streamed messages use independent queues. Drain the
     // command's end markers before returning or removing its listeners.

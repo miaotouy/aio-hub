@@ -46,10 +46,21 @@ export interface ChannelAttempt extends ChannelTarget {
   };
 }
 export interface ChannelExecution {
+  /** Revision of the immutable routing snapshot used for this execution. */
+  configurationRevision?: string;
   requested: ChannelTarget;
   actual: ChannelTarget;
   operation: LlmOperation;
   attempts: ChannelAttempt[];
+}
+export interface ChannelCandidateRef {
+  profileId: string;
+  modelId: string;
+  adapterId: string;
+}
+export interface ChannelCandidateResolution {
+  configurationRevision: string;
+  candidates: readonly ChannelCandidateRef[];
 }
 export class ChannelConfigurationError extends Error {
   readonly retryable = false;
@@ -63,12 +74,24 @@ export class ChannelExecutionError extends Error {
   constructor(
     message: string,
     readonly attempts: ChannelAttempt[],
-    readonly cause: unknown
+    readonly cause: unknown,
+    readonly configurationRevision?: string
   ) {
     super(cause instanceof Error ? message + "：" + cause.message : message);
     this.name = "ChannelExecutionError";
   }
 }
+// Native hosts report connection failures as coded errors rather than Fetch TypeError.
+const retryableConnectionCodes = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EPIPE",
+  "ETIMEDOUT",
+]);
 export function isChannelRetryableError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const e = error as {
@@ -94,6 +117,7 @@ export function isChannelRetryableError(error: unknown): boolean {
     );
   return (
     e.name === "TimeoutError" ||
+    (typeof e.code === "string" && retryableConnectionCodes.has(e.code)) ||
     (error instanceof TypeError &&
       /fetch|network|connect/i.test(e.message ?? ""))
   );
@@ -187,6 +211,7 @@ export function resolveChannelCandidates<P extends ChannelProfile>(input: {
     const operationCapability = {
       embedding: "embedding",
       rerank: "rerank",
+      transcription: "asr",
       decision: "decision",
       image: "imageGeneration",
       video: "videoGeneration",
@@ -241,6 +266,16 @@ export async function executeChannelRequest<
   requiredCapabilities?: readonly string[];
   allowDisabledProfile?: boolean;
   pinnedTarget?: ChannelTarget;
+  /** Diagnostics/progress observers cannot alter request execution. */
+  onExecution?: (execution: ChannelExecution) => void;
+  resolveCandidates?: (input: {
+    profile: P;
+    modelId: string;
+    operation: LlmOperation;
+    profiles: readonly P[];
+    requiredCapabilities?: readonly string[];
+    allowDisabledProfile?: boolean;
+  }) => Promise<ChannelCandidateResolution>;
   execute: (target: {
     profile: P;
     model: P["models"][number];
@@ -252,10 +287,36 @@ export async function executeChannelRequest<
 }): Promise<{ response: R; execution: ChannelExecution }> {
   if (input.signal?.aborted)
     throw input.signal.reason ?? new DOMException("已取消", "AbortError");
-  let candidates = resolveChannelCandidates({
-    ...input,
-    profiles: input.getProfiles(),
-  });
+  const profiles = input.getProfiles();
+  const resolution = input.resolveCandidates
+    ? await input.resolveCandidates({
+        profile: input.profile,
+        modelId: input.modelId,
+        operation: input.operation,
+        profiles,
+        requiredCapabilities: input.requiredCapabilities,
+        allowDisabledProfile: input.allowDisabledProfile,
+      })
+    : undefined;
+  const configurationRevision = resolution?.configurationRevision;
+  let candidates = resolution
+    ? resolution.candidates.map((candidate) => {
+        const profile = profiles.find(
+          (item) => item.id === candidate.profileId
+        );
+        const model = profile?.models.find(
+          (item) => item.id === candidate.modelId
+        );
+        if (!profile || !model || typeof candidate.adapterId !== "string")
+          throw new ChannelConfigurationError(
+            "后台渠道解析结果与当前配置不匹配，请重试"
+          );
+        return { profile, model, adapterId: candidate.adapterId };
+      })
+    : resolveChannelCandidates({
+        ...input,
+        profiles,
+      });
   if (input.pinnedTarget) {
     candidates = candidates.filter(
       (candidate) =>
@@ -277,6 +338,24 @@ export async function executeChannelRequest<
   );
   const deadline = Date.now() + budget;
   const attempts: ChannelAttempt[] = [];
+  const publish = () => {
+    const actual = attempts[attempts.length - 1];
+    if (!actual || !input.onExecution) return;
+    try {
+      input.onExecution({
+        ...(configurationRevision ? { configurationRevision } : {}),
+        requested: { profileId: input.profile.id, modelId: input.modelId },
+        actual: { profileId: actual.profileId, modelId: actual.modelId },
+        operation: input.operation,
+        attempts: attempts.map((attempt) => ({
+          ...attempt,
+          decision: attempt.decision ? { ...attempt.decision } : undefined,
+        })),
+      });
+    } catch {
+      /* An observer failure cannot retry or fail an upstream request. */
+    }
+  };
   let lastError: unknown;
   const count = virtual ? Math.min(config!.maxAttempts, candidates.length) : 1;
   for (const candidate of candidates.slice(0, count)) {
@@ -369,9 +448,11 @@ export async function executeChannelRequest<
         durationMs: Date.now() - startedAt,
         status: "success",
       });
+      publish();
       return {
         response,
         execution: {
+          ...(configurationRevision ? { configurationRevision } : {}),
           requested: { profileId: input.profile.id, modelId: input.modelId },
           actual: target,
           operation: input.operation,
@@ -399,13 +480,15 @@ export async function executeChannelRequest<
           reason,
         },
       });
+      publish();
       if (input.signal?.aborted) throw input.signal.reason ?? error;
       if (!virtual) throw error;
       if (hasOutput || !isChannelRetryableError(error))
         throw new ChannelExecutionError(
           "渠道执行中断，请检查请求记录后重试",
           attempts,
-          error
+          error,
+          configurationRevision
         );
     } finally {
       if (timeout !== undefined) clearTimeout(timeout);
@@ -418,7 +501,8 @@ export async function executeChannelRequest<
   throw new ChannelExecutionError(
     "候选渠道均未完成请求，请检查渠道状态",
     attempts,
-    lastError
+    lastError,
+    configurationRevision
   );
 }
 

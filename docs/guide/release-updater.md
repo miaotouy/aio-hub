@@ -162,3 +162,11 @@ Git tag，不写入应用 SemVer。
 ```
 
 `signature` 必须是 `.sig` 文件内容。不能写 `.sig` 文件路径，也不能写 `.sig` 下载 URL。
+
+## 后台资源安装验证（2026-11-07，Windows x64）
+
+Tauri 现有 NSIS 模板已通过独立应用身份的 0.0.1 → 0.0.2 本地安装升级样例。安装器覆盖主程序和 `background-runtime/bun.exe`、`worker.cjs`，原渠道配置 revision、样例凭据与自定义数据目录保持。安装后使用现有 Release 验收构建检查真实窗口：虚拟渠道流式、诊断、取消和退出回收通过。
+
+另将样例安装目录中的 Bun 副本置为无效文件、Worker 换成旧产物，再由同版安装器覆盖，后台恢复 Bun 1.4.4 和共享运行时 `0.28.0-bun-worker`。标准卸载移除程序与卸载/协议注册，专用数据和 DataDir 偏好按保留数据策略保留。
+
+该记录覆盖本地安装器与资源更新；应用内更新的签名、下载与重启流程见前述发布步骤。其余平台和 Electron 的安装升级状态见[渠道后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)。

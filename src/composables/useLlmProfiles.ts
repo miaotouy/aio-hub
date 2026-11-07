@@ -51,7 +51,8 @@ import {
   normalizeLlmProfile,
   type LlmProfilesSnapshot,
 } from "../llm-apis/configuration/profiles";
-import { getElectronBridge, request } from "../platform/electron/client";
+import { hasNativeRuntimeMarker } from "../platform/core/env";
+import { backgroundJsRuntimeBridge } from "../services/background-js-runtime-bridge";
 
 const logger = createModuleLogger("LlmProfiles");
 const errorHandler = createModuleErrorHandler("LlmProfiles");
@@ -94,7 +95,7 @@ export function useLlmProfiles() {
     normalizeLlmProfile(profile, normalizeIconPath);
 
   const persistProfiles = async (nextProfiles: LlmProfile[]) => {
-    if (getElectronBridge()) {
+    if (hasNativeRuntimeMarker()) {
       // Capture before waiting: later edits must not change an already queued write.
       const snapshot = JSON.parse(JSON.stringify(nextProfiles)) as LlmProfile[];
       const task = profileWriteQueue
@@ -102,10 +103,14 @@ export function useLlmProfiles() {
         .then(async () => {
           if (!secretVaultReady)
             throw new Error("渠道配置尚未成功加载，请刷新后重试");
-          const saved = await request<LlmProfilesSnapshot>("llm.config.save", {
-            profiles: snapshot,
-            expectedRevision: committedSecretRevision,
-          });
+          const saved =
+            await backgroundJsRuntimeBridge.call<LlmProfilesSnapshot>(
+              "configuration.save",
+              {
+                profiles: snapshot,
+                expectedRevision: committedSecretRevision,
+              }
+            );
           committedSecretRevision = saved.revision;
         });
       profileWriteQueue = task;
@@ -147,9 +152,12 @@ export function useLlmProfiles() {
       try {
         logger.info("开始加载 LLM 配置");
 
-        if (getElectronBridge()) {
+        if (hasNativeRuntimeMarker()) {
           const snapshot =
-            await request<LlmProfilesSnapshot>("llm.config.load");
+            await backgroundJsRuntimeBridge.call<LlmProfilesSnapshot>(
+              "configuration.load",
+              null
+            );
           profiles.value = snapshot.profiles.map(normalizeProfile);
           committedSecretRevision = snapshot.revision;
           secretVaultReady = true;

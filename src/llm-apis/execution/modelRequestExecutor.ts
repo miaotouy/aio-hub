@@ -13,6 +13,8 @@
 // limitations under the License.
 
 import { waitForKeyOperation } from "../configuration/keyOperation";
+import { getEmbeddingInput } from "../embedding-input";
+import { getTranscriptionInput } from "../transcription-input";
 import type {
   LlmRequestOptions,
   LlmResponse,
@@ -21,7 +23,9 @@ import type {
 import { TimeoutError, isAbortError, isTimeoutError } from "../errors";
 import {
   resolveModelExecution,
+  listAdaptersForOperation,
   decorateLlmError,
+  type ChannelCandidateResolution,
   type LlmOperation,
 } from "@aiohub/llm-core";
 import {
@@ -36,14 +40,28 @@ import type {
   InspectorContextMetadata,
   InspectorToolDiagnostics,
 } from "../../tools/llm-inspector/types/hooks";
-import { sendChannelRequest } from "./channelRequestExecutor";
+import {
+  getRequestOperation,
+  sendChannelRequest,
+} from "./channelRequestExecutor";
 import {
   getContinuationThinkingOptions,
   prepareContinuationMessages,
 } from "../continuation";
 
 export interface ModelRequestPorts {
+  onChannelExecution?: (
+    execution: import("@aiohub/llm-core").ChannelExecution
+  ) => void;
   getProfiles(): LlmProfile[];
+  resolveChannelCandidates?(input: {
+    profile: LlmProfile;
+    modelId: string;
+    operation: LlmOperation;
+    profiles: readonly LlmProfile[];
+    requiredCapabilities?: readonly string[];
+    allowDisabledProfile?: boolean;
+  }): Promise<ChannelCandidateResolution>;
   getVcpWsUrl(): string;
   keys: {
     pickKey(
@@ -125,11 +143,36 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
    * 发送 LLM 请求
    */
   const sendPhysicalRequest = async (
-    options: LlmRequestOptions | MediaGenerationOptions
+    options: LlmRequestOptions | MediaGenerationOptions,
+    profiles: readonly LlmProfile[]
   ): Promise<LlmResponse> => {
     options.signal?.throwIfAborted();
+    const getProfileById = (id: string) =>
+      profiles.find((profile) => profile.id === id);
     let selectedApiKey: string | undefined;
     let requestDispatched = false;
+    let dispatchedTarget:
+      | {
+          baseUrl: string;
+          forceProxy?: boolean;
+          relaxIdCerts?: boolean;
+          http1Only?: boolean;
+          networkStrategy?: "auto" | "native" | "proxy";
+        }
+      | undefined;
+    const markDispatched = (
+      profile: LlmProfile,
+      network: LlmRequestOptions | MediaGenerationOptions
+    ) => {
+      requestDispatched = true;
+      dispatchedTarget = {
+        baseUrl: profile.baseUrl,
+        forceProxy: network.forceProxy,
+        relaxIdCerts: network.relaxIdCerts ?? profile.relaxIdCerts,
+        http1Only: network.http1Only ?? profile.http1Only,
+        networkStrategy: network.networkStrategy ?? profile.networkStrategy,
+      };
+    };
     let capture:
       ReturnType<NonNullable<LlmRequestOptions["requestCapture"]>> | undefined;
 
@@ -239,6 +282,11 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         modelId: options.modelId,
       });
 
+      const embeddingInput =
+        options.embeddingInput !== undefined
+          ? getEmbeddingInput(options)
+          : undefined;
+
       // 获取 API Key：优先使用 options 中显式指定的，否则调用 pickKey
       selectedApiKey =
         options.apiKey ||
@@ -254,106 +302,6 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         apiKeys: selectedApiKey ? [selectedApiKey] : profile.apiKeys || [],
       };
 
-      // 自动分发特种请求 (Embedding)
-      if (model.capabilities?.embedding && options.embeddingInput) {
-        const execution = resolveModelExecution({
-          profile: keyProfile,
-          model,
-          operation: "embedding",
-        });
-        const adapter = adapters[execution.effectiveProfile.type];
-        if (adapter && adapter.embedding) {
-          logger.debug("解析 Embedding 执行路由", {
-            channelType: profile.type,
-            effectiveAdapterId: execution.adapterId,
-            routeSource: execution.routeSource,
-          });
-          requestDispatched = true;
-          const result = await adapter.embedding(execution.effectiveProfile, {
-            modelId: options.modelId,
-            input: options.embeddingInput,
-            timeout: options.timeout,
-            signal: options.signal,
-          });
-          return {
-            content: `[Embedding] 已成功生成向量，维度: ${result.data?.[0]?.embedding?.length || "未知"}`,
-            usage: {
-              promptTokens: result.usage.promptTokens,
-              completionTokens: 0,
-              totalTokens: result.usage.totalTokens,
-            },
-          };
-        }
-      }
-
-      // 自动分发特种请求 (Rerank)
-      // Rerank 比较特殊，通常是自定义端点或者特定的 Provider (如 Cohere)
-      // 如果是 OpenAI 类型的 Provider 但显式标记了 Rerank 且提供了 rerankQuery
-      if (
-        model.capabilities?.rerank &&
-        options.rerankQuery &&
-        profile.type === "openai"
-      ) {
-        // 这里我们可以透传给 callOpenAiCompatibleApi，但需要注意它内部默认拼接了 chat/completions
-        // 更好的做法是增加一个 callOpenAiRerankApi 或者让 openAiUrlHandler 处理
-        // 鉴于目前是测试用途，我们暂且返回一个模拟成功，或者之后在 adapter 里完善
-        return {
-          content: `[Rerank] 模型验证通过。查询: "${options.rerankQuery.substring(0, 20)}..."`,
-        };
-      }
-
-      // 自动分发特种请求 (语音转写 ASR/STT)
-      // 模型具备 asr 能力时，音频走专用 /v1/audio/transcriptions 端点，
-      // 而不是多模态 chat 的 input_audio。适配器按执行路由的协议适配器查找。
-      if (model.capabilities?.asr && options.transcriptionInput) {
-        const execution = resolveModelExecution({
-          profile: keyProfile,
-          model,
-          operation: "chat",
-        });
-        const adapter = adapters[execution.effectiveProfile.type];
-        if (adapter && adapter.transcribe) {
-          logger.debug("解析语音转写执行路由", {
-            channelType: profile.type,
-            effectiveAdapterId: execution.adapterId,
-            routeSource: execution.routeSource,
-          });
-          requestDispatched = true;
-          const transcription = await adapter.transcribe(
-            execution.effectiveProfile,
-            {
-              modelId: options.modelId,
-              audio: options.transcriptionInput.audio,
-              language: options.transcriptionInput.language,
-              prompt: options.transcriptionInput.prompt,
-              hasLocalFile: options.hasLocalFile,
-              timeout: options.timeout,
-              signal: options.signal,
-              requestId: options.requestId,
-              allowDisabledProfile: options.allowDisabledProfile,
-              networkStrategy:
-                options.networkStrategy ?? profile.networkStrategy,
-              forceProxy: options.forceProxy,
-              relaxIdCerts: options.relaxIdCerts ?? profile.relaxIdCerts,
-              http1Only: options.http1Only ?? profile.http1Only,
-              transportObserver: options.transportObserver,
-            }
-          );
-          return { content: transcription.text };
-        }
-        const error = new Error(
-          `模型 "${options.modelId}" 标记了语音转写能力，但渠道适配器未实现 transcribe`
-        );
-        errorHandler.error(error, "语音转写适配器缺失", {
-          context: {
-            profileId: options.profileId,
-            modelId: options.modelId,
-            channelType: profile.type,
-          },
-        });
-        throw error;
-      }
-
       // 补全请求检查：如果不是特种请求，且不是媒体生成请求，必须有 messages
       const isMediaGeneration =
         model.capabilities?.imageGeneration ||
@@ -361,7 +309,15 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         model.capabilities?.audioGeneration ||
         model.capabilities?.musicGeneration;
 
-      if (!options.messages && !isMediaGeneration) {
+      if (
+        !options.messages &&
+        !isMediaGeneration &&
+        options.embeddingInput === undefined &&
+        options.rerankQuery === undefined &&
+        options.transcriptionInput === undefined &&
+        options.decisionInput === undefined &&
+        options.musicAction === undefined
+      ) {
         throw new Error("聊天请求缺少 messages 参数");
       }
 
@@ -392,17 +348,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
       const forceChatMode =
         (options as any)._forceChatMode === true ||
         model.capabilities?.preferChat === true;
-      const operation: LlmOperation = forceChatMode
-        ? "chat"
-        : model.capabilities?.videoGeneration
-          ? "video"
-          : model.capabilities?.imageGeneration
-            ? "image"
-            : model.capabilities?.musicGeneration
-              ? "music"
-              : model.capabilities?.audioGeneration
-                ? "audio"
-                : "chat";
+      const operation = getRequestOperation(options, profile);
       const execution = resolveModelExecution({
         profile: keyProfile,
         model,
@@ -444,6 +390,9 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           actualModelId: options.modelId,
           providerType: effectiveProfile.type,
           adapterId: execution.adapterId,
+          channelType: profile.type,
+          executionOperation: operation,
+          routeSource: execution.routeSource,
         });
       } catch (error) {
         logger.warn("请求诊断初始化失败", error);
@@ -481,6 +430,21 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           }
         : options.transportObserver;
       filteredOptions.transportObserver = combinedObserver;
+      if (options.musicAction !== undefined) {
+        if (effectiveProfile.type !== "minimax-music")
+          throw new Error("翻唱预处理需要选择 MiniMax Music 模型");
+        filteredOptions.musicAction = options.musicAction;
+      }
+      if (operation === "rerank") {
+        filteredOptions.rerankQuery = options.rerankQuery;
+        filteredOptions.rerankDocuments = options.rerankDocuments;
+        if (options.rerankTopN !== undefined)
+          filteredOptions.rerankTopN = options.rerankTopN;
+      }
+      if (operation === "decision")
+        filteredOptions.decisionInput = options.decisionInput;
+      if (operation === "transcription")
+        filteredOptions.transcriptionInput = options.transcriptionInput;
       filteredOptions.onPartialImage = options.onPartialImage;
 
       // 透传异步媒体任务进度回调，filterParametersByCapabilities 不会复制函数字段
@@ -582,12 +546,79 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         hasPrompt: !!(filteredOptions as any).prompt,
       });
 
-      if (
+      if (operation === "embedding") {
+        if (
+          !adapter.embedding ||
+          embeddingInput === undefined ||
+          !listAdaptersForOperation("embedding").includes(execution.adapterId)
+        )
+          throw new Error("该模型尚未配置向量协议，请检查模型路由");
+        markDispatched(effectiveProfile, filteredOptions);
+        const result = await adapter.embedding(effectiveProfile, {
+          modelId: options.modelId,
+          input: embeddingInput,
+          requestId: options.requestId,
+          timeout: options.timeout,
+          signal: options.signal,
+          transportObserver: combinedObserver,
+          forceProxy: filteredOptions.forceProxy,
+          relaxIdCerts: filteredOptions.relaxIdCerts,
+          http1Only: filteredOptions.http1Only,
+        });
+        response = {
+          content: `[Embedding] 已成功生成向量，维度: ${result.data?.[0]?.embedding?.length || "未知"}`,
+          usage: {
+            promptTokens: result.usage.promptTokens,
+            completionTokens: 0,
+            totalTokens: result.usage.totalTokens,
+          },
+        };
+      } else if (operation === "transcription") {
+        if (
+          !model.capabilities?.asr ||
+          !adapter.transcribe ||
+          !listAdaptersForOperation("transcription").includes(
+            execution.adapterId
+          )
+        )
+          throw new Error("该模型尚未配置语音转写协议，请检查模型能力与路由");
+        const input = getTranscriptionInput(filteredOptions);
+        markDispatched(effectiveProfile, filteredOptions);
+        const transcription = await adapter.transcribe(effectiveProfile, {
+          ...filteredOptions,
+          ...input,
+          modelId: options.modelId,
+        });
+        response = { content: transcription.text, transcription };
+      } else if (operation === "decision") {
+        if (
+          !adapter.decision ||
+          !listAdaptersForOperation("decision").includes(execution.adapterId)
+        )
+          throw new Error("该模型尚未配置结构化决策协议，请检查模型路由");
+        markDispatched(effectiveProfile, filteredOptions);
+        response = await adapter.decision(effectiveProfile, filteredOptions);
+      } else if (operation === "rerank") {
+        if (
+          !adapter.rerank ||
+          !listAdaptersForOperation("rerank").includes(execution.adapterId)
+        )
+          throw new Error("该模型尚未配置重排协议，请检查模型路由");
+        markDispatched(effectiveProfile, filteredOptions);
+        response = await adapter.rerank(effectiveProfile, filteredOptions);
+      } else if (options.musicAction !== undefined) {
+        if (!adapter.audio) throw new Error("当前渠道不支持翻唱预处理");
+        markDispatched(effectiveProfile, filteredOptions);
+        response = await adapter.audio(
+          effectiveProfile,
+          filteredOptions as MediaGenerationOptions
+        );
+      } else if (
         !forceChatMode &&
         model.capabilities?.videoGeneration &&
         adapter.video
       ) {
-        requestDispatched = true;
+        markDispatched(effectiveProfile, filteredOptions);
         response = await adapter.video(
           effectiveProfile,
           filteredOptions as MediaGenerationOptions
@@ -597,7 +628,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
         model.capabilities?.imageGeneration &&
         adapter.image
       ) {
-        requestDispatched = true;
+        markDispatched(effectiveProfile, filteredOptions);
         response = await adapter.image(
           effectiveProfile,
           filteredOptions as MediaGenerationOptions
@@ -608,7 +639,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           model.capabilities?.musicGeneration) &&
         adapter.audio
       ) {
-        requestDispatched = true;
+        markDispatched(effectiveProfile, filteredOptions);
         response = await adapter.audio(
           effectiveProfile,
           filteredOptions as MediaGenerationOptions
@@ -632,7 +663,7 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           model,
           options.continuation
         );
-        requestDispatched = true;
+        markDispatched(effectiveProfile, filteredOptions);
         response = await adapter.chat(
           effectiveProfile,
           filteredOptions as LlmRequestOptions
@@ -761,14 +792,13 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           options.requestId &&
           !isTimeoutError(error, options.signal)
         ) {
-          const profile = getProfileById(options.profileId);
-          if (profile?.baseUrl) {
+          if (dispatchedTarget?.baseUrl) {
             // 构造停止端点：/v1/interrupt
             // 需要与 openAiUrlHandler.buildUrl 保持一致的智能路径处理，
             // 避免 baseUrl 已包含 /v1 时产生 /v1/v1/interrupt 的重复路径
-            const baseHost = profile.baseUrl.endsWith("/")
-              ? profile.baseUrl
-              : `${profile.baseUrl}/`;
+            const baseHost = dispatchedTarget.baseUrl.endsWith("/")
+              ? dispatchedTarget.baseUrl
+              : `${dispatchedTarget.baseUrl}/`;
             const hasVersionPath =
               baseHost.includes("/v1") ||
               baseHost.includes("/v2") ||
@@ -799,10 +829,10 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
                 body: JSON.stringify({
                   requestId: options.requestId,
                 }),
-                forceProxy: options.forceProxy,
-                relaxIdCerts: options.relaxIdCerts,
-                http1Only: options.http1Only,
-                networkStrategy: options.networkStrategy,
+                forceProxy: dispatchedTarget.forceProxy,
+                relaxIdCerts: dispatchedTarget.relaxIdCerts,
+                http1Only: dispatchedTarget.http1Only,
+                networkStrategy: dispatchedTarget.networkStrategy,
               },
               5000 // 5 秒超时，interrupt 不应该等太久
             ).catch((e) => {
@@ -843,13 +873,24 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
     }
   };
 
-  const sendRequest = (options: LlmRequestOptions | MediaGenerationOptions) =>
-    sendChannelRequest(
+  const sendRequest = async (
+    options: LlmRequestOptions | MediaGenerationOptions
+  ) => {
+    options.signal?.throwIfAborted();
+    // Persisted profile DTOs are JSON data; this also unwraps Renderer reactive proxies.
+    // Keep credentials, endpoints and model metadata on the same request-local snapshot.
+    const profiles = JSON.parse(
+      JSON.stringify(ports.getProfiles())
+    ) as LlmProfile[];
+    return sendChannelRequest(
       options,
-      ports.getProfiles,
-      sendPhysicalRequest,
-      ports.getVcpWsUrl
+      () => profiles,
+      (request) => sendPhysicalRequest(request, profiles),
+      ports.getVcpWsUrl,
+      ports.resolveChannelCandidates,
+      ports.onChannelExecution
     );
+  };
 
   return {
     sendRequest,

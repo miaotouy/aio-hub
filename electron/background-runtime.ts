@@ -23,10 +23,16 @@ import {
   BACKGROUND_RUNTIME_VERSION,
   type BackgroundWorkerMessage,
 } from "./background-runtime-protocol";
-import type { BackgroundJsRuntimeStatus } from "../src/background-runtime/protocol";
+import {
+  BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+  type BackgroundJsRuntimeStatus,
+} from "../src/background-runtime/protocol";
 
 interface Host {
   spawnWorker(): NativeWorker;
+  onKeyState?(
+    snapshot: import("../src/llm-apis/configuration/keyProtocol").KeyStateSnapshot
+  ): void;
   services?: HostServiceHandler;
   readyTimeoutMs?: number;
   heartbeatTimeoutMs?: number;
@@ -169,18 +175,38 @@ export class BackgroundRuntime {
       } else if (message?.type === "heartbeat" && instance.ready) {
         instance.lastHeartbeat = performance.now();
         instance.lastHeartbeatAt = Date.now();
+      } else if (
+        message?.type === "key-state" &&
+        instance.ready &&
+        !instance.stopping
+      ) {
+        try {
+          this.host.onKeyState?.(message.snapshot);
+        } catch {
+          /* A detached view cannot invalidate a committed key transaction. */
+        }
       } else if (message?.type === "response") {
         const response = message.response;
         const pending = this.pending.get(response.id);
         if (!pending || pending.instance !== instance) return;
         this.pending.delete(response.id);
         clearTimeout(pending.timer);
-        if (response.ok) pending.resolve(response.result);
-        else
+        if (response.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION)
           pending.reject(
             failure(
-              response.error?.code ?? "RUNTIME_CALL_FAILED",
-              response.error?.message ?? "后台运行时请求失败"
+              "PROTOCOL_VERSION_MISMATCH",
+              "后台通信版本不匹配，请重启应用"
+            )
+          );
+        else if (response.ok) pending.resolve(response.result);
+        else
+          pending.reject(
+            Object.assign(
+              failure(
+                response.error?.code ?? "RUNTIME_CALL_FAILED",
+                response.error?.message ?? "后台运行时请求失败"
+              ),
+              { retryable: response.error?.retryable ?? false }
             )
           );
       }
@@ -305,7 +331,7 @@ export class BackgroundRuntime {
         failure("RUNTIME_STOPPED", "后台运行时已停止")
       );
       if (instance.exited) return;
-      const wait = async () => {
+      const wait = async (gracefulWait = false) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           return await Promise.race([
@@ -313,7 +339,7 @@ export class BackgroundRuntime {
             new Promise<false>((resolve) => {
               timer = setTimeout(
                 () => resolve(false),
-                this.host.shutdownTimeoutMs ?? 2_000
+                this.host.shutdownTimeoutMs ?? (gracefulWait ? 10_000 : 2_000)
               );
             }),
           ]);
@@ -324,7 +350,7 @@ export class BackgroundRuntime {
       if (requestShutdown) {
         try {
           instance.worker.postMessage({ type: "shutdown" });
-          if (await wait()) return;
+          if (await wait(true)) return;
         } catch {
           /* Fall through to process termination. */
         }
@@ -364,7 +390,8 @@ export class BackgroundRuntime {
     owner: number,
     method: unknown,
     payload: unknown,
-    timeoutMs: unknown = 30_000
+    timeoutMs: unknown = 30_000,
+    protocolVersion: unknown = BACKGROUND_RUNTIME_PROTOCOL_VERSION
   ): Promise<unknown> {
     if (
       typeof method !== "string" ||
@@ -376,8 +403,35 @@ export class BackgroundRuntime {
       timeoutMs > 120_000
     )
       throw failure("INVALID_ARGUMENT", "后台运行时请求参数无效");
-    if (!["runtime.ping", "runtime.getInfo"].includes(method))
+    if (
+      ![
+        "runtime.ping",
+        "runtime.getInfo",
+        "channels.resolveCandidates",
+        "channels.getTaskInfo",
+        "channels.submit",
+        "channels.read",
+        "channels.readDiagnostics",
+        "channels.readOutput",
+        "channels.prepareInput",
+        "channels.writeInput",
+        "channels.releaseInput",
+        "channels.cancel",
+        "channels.release",
+        "channels.list",
+        "configuration.load",
+        "configuration.save",
+        "configuration.prepareProbe",
+        "configuration.releaseProbe",
+        "keys.call",
+      ].includes(method)
+    )
       throw failure("METHOD_NOT_IMPLEMENTED", "后台运行时方法未实现");
+    if (protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION)
+      throw Object.assign(
+        failure("PROTOCOL_VERSION_MISMATCH", "后台通信版本不匹配，请重启应用"),
+        { retryable: false }
+      );
     const token = this.owners.get(owner) ?? {};
     this.owners.set(owner, token);
     const instance = await this.ensure();
@@ -397,7 +451,12 @@ export class BackgroundRuntime {
       try {
         instance.worker.postMessage({
           type: "request",
-          request: { id, method, payload },
+          request: {
+            protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+            id,
+            method,
+            payload,
+          },
         });
       } catch (error) {
         clearTimeout(timer);

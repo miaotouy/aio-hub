@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
@@ -49,6 +50,27 @@ async function loadDevAsset(source: AssetSource): Promise<CompressedAsset> {
     bytes: await gzipAsync(bytes, { level: 9 }),
     fileName: getFileName(source),
   };
+}
+
+/** Stages the same gzip assets for a filesystem-backed desktop Worker during HMR development. */
+export async function writeBundledTokenizerAssets(rendererRoot: string) {
+  for (const [profileId, { packageName }] of Object.entries(
+    BUILTIN_TOKENIZER_ASSET_SOURCES
+  )) {
+    for (const sourceFileName of [
+      "tokenizer.json",
+      "tokenizer_config.json",
+    ] as const) {
+      const asset = await loadDevAsset({
+        profileId,
+        packageName,
+        sourceFileName,
+      });
+      const target = path.join(rendererRoot, asset.fileName);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, asset.bytes);
+    }
+  }
 }
 
 function createAssetMap(getUrl: (source: AssetSource) => string): string {

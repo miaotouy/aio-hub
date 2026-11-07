@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { buildRustProxyRequest } from "./transports/rustProxyRequest";
 import { invoke } from "@/platform/native/core";
 import {
   fetchElectronLlm,
@@ -432,42 +433,17 @@ export const fetchWithTimeout = async (
       const proxyServer = await ensureProxyServer();
       const appSettingsStore = useAppSettingsStore();
       const settings = appSettingsStore.settings;
-      const proxyHeaders = new Headers(options.headers);
-      if (options.body instanceof FormData) {
-        proxyHeaders.delete("content-type");
-      }
-      proxyHeaders.set("X-Proxy-Token", proxyServer.token);
-      proxyHeaders.set("X-AIO-Target-URL", url);
-      proxyHeaders.set("X-AIO-Proxy-Mode", settings.proxy?.mode || "system");
-      proxyHeaders.set("X-AIO-Proxy-URL", settings.proxy?.customUrl || "");
-      proxyHeaders.set(
-        "X-AIO-Relax-Certs",
-        String(options.relaxIdCerts ?? true)
-      );
-      proxyHeaders.set("X-AIO-HTTP1-Only", String(options.http1Only ?? true));
-      proxyHeaders.set("X-AIO-Streaming", String(options.isStreaming ?? false));
-      proxyHeaders.set("X-AIO-Body-Kind", options.proxyBodyKind || "raw");
-
-      const needsJsonExpansion =
-        options.proxyBodyKind === undefined &&
-        (options.hasLocalFile || hasLocalFileInBody);
-      if (needsJsonExpansion) {
-        proxyHeaders.set("X-AIO-JSON-Expand", "true");
-      }
-      const proxyPath = needsJsonExpansion
-        ? "/proxy/json-expand"
-        : "/proxy/raw";
-      const method = (options.method || "POST").toUpperCase();
-      const proxyResponse = await window.fetch(
-        `http://127.0.0.1:${proxyServer.port}${proxyPath}`,
+      const request = buildRustProxyRequest(
+        url,
+        options,
+        proxyServer,
         {
-          method,
-          headers: proxyHeaders,
-          body:
-            method === "GET" || method === "HEAD" ? undefined : options.body,
-          signal: controller.signal,
-        }
+          mode: settings.proxy?.mode ?? "system",
+          customUrl: settings.proxy?.customUrl,
+        },
+        controller.signal
       );
+      const proxyResponse = await window.fetch(request.url, request.init);
       triggerInspectorResponse(proxyResponse);
       return proxyResponse;
     }

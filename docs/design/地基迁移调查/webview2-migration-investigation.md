@@ -390,7 +390,7 @@ Tauri 进程
 - Skill、插件或 VCP 的纯 JavaScript 调度逻辑
 - 不依赖 DOM、文件句柄或 Node 原生模块的索引和数据处理
 
-第一阶段只迁移浏览器兼容的纯 TypeScript 编排逻辑，不迁移文件系统、数据库、原生插件和网络代理。隐藏页面使用独立的 `background-js.html` 入口，避免加载完整 Vue 应用。Renderer 与 Background JS Runtime 通过类型化 RPC 和事件通信，Rust 负责能力调用、持久化和生命周期协调。
+原隐藏 WebView PoC 已转为随桌面包分发的 Bun Worker：Tauri Rust 管理子进程，通过 stdin/stdout 的 JSON Lines RPC 承载调用；Electron 沿用现有 Node utility process，移动端继续当前运行路径。首期迁入渠道候选解析，传递的路由快照仅包含路由所需模型元数据。密钥、网络、文件和持久化仍由各宿主适配器管理，Agent 会话编排待后续迁移评估。
 
 PoC 首先验证以下行为：
 

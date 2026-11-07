@@ -122,7 +122,13 @@ async function contextRuntime() {
     );
   });
   const environment = await client.call("host.initialize", undefined);
-  runtime = new BackgroundContextServices(client, environment);
+  runtime = new BackgroundContextServices(environment.root, {
+    runtimeRoot: environment.runtimeRoot,
+    getAssetRoot: (signal) =>
+      client!.call("context.assets.root", undefined, signal),
+    getLocalSecurity: (signal) =>
+      client!.call("context.files.policy", undefined, signal),
+  });
   return runtime;
 }
 

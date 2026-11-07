@@ -5,7 +5,10 @@ import { createRequire } from "node:module";
 import { gunzipSync } from "node:zlib";
 import { build, createServer, type ViteDevServer } from "vite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { tokenizerAssetsPlugin } from "../vite/tokenizerAssetPlugin";
+import {
+  tokenizerAssetsPlugin,
+  writeBundledTokenizerAssets,
+} from "../vite/tokenizerAssetPlugin";
 
 const reads = vi.hoisted(() => ({ readFile: vi.fn() }));
 vi.mock("node:fs/promises", async (importOriginal) => ({
@@ -159,6 +162,21 @@ it("builds both gzip assets at their existing paths with the original JSON conte
         ? Buffer.from(asset.source)
         : asset.source;
     expect(gunzipSync(bytes)).toEqual(
+      fs.readFileSync(
+        require.resolve(`@lenml/tokenizer-gpt4/models/${fileName}`)
+      )
+    );
+  }
+}, 30000);
+
+it("stages Worker gzip assets with the same manifest and bytes as the renderer", async () => {
+  await writeBundledTokenizerAssets(root);
+  for (const fileName of ["tokenizer.json", "tokenizer_config.json"]) {
+    expect(
+      gunzipSync(
+        fs.readFileSync(path.join(root, `tokenizers/fixture/${fileName}.gz`))
+      )
+    ).toEqual(
       fs.readFileSync(
         require.resolve(`@lenml/tokenizer-gpt4/models/${fileName}`)
       )

@@ -12,33 +12,41 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { reactive } from "vue";
+import { getHostCapability } from "../platform/core/capabilities";
+import { createDesktopChannelClient } from "../services/desktop-channel-client";
+import type {
+  LlmRequestOptions,
+  MediaGenerationOptions,
+} from "../llm-apis/types";
 import { useLlmProfiles } from "./useLlmProfiles";
-import { useLlmKeyManager } from "./useLlmKeyManager";
-import { createModuleLogger } from "../utils/logger";
-import { createModuleErrorHandler } from "../utils/errorHandler";
-import { fetchWithTimeout } from "../llm-apis/common";
-import { adapters } from "../llm-apis/adapters";
-import { inspectorHookRegistry } from "../tools/llm-inspector/core/hookRegistry";
-import { useVcpStore } from "../tools/vcp-connector/stores/vcpConnectorStore";
-import { createModelRequestExecutor } from "../llm-apis/execution/modelRequestExecutor";
 
-const logger = createModuleLogger("LlmRequest");
-const errorHandler = createModuleErrorHandler("LlmRequest");
-
-/** Renderer host services for the shared model request middleware. */
+/** Desktop requests belong to the application Worker. Browser execution loads on demand. */
 export function useLlmRequest() {
   const { profiles } = useLlmProfiles();
-  const keys = useLlmKeyManager();
-  return createModelRequestExecutor({
-    getProfiles: () => profiles.value,
-    getVcpWsUrl: () => useVcpStore().config.wsUrl,
-    keys,
-    adapters,
-    inspector: inspectorHookRegistry,
-    makeToolDiagnostics: (value) => reactive(value),
-    interruptFetch: fetchWithTimeout,
-    logger,
-    errors: errorHandler,
-  });
+  const background = createDesktopChannelClient();
+  let browser:
+    | Promise<
+        ReturnType<
+          typeof import("../services/browser-channel-client").createBrowserChannelClient
+        >
+      >
+    | undefined;
+  const getBrowser = () =>
+    (browser ??= import("../services/browser-channel-client")
+      .then((module) => module.createBrowserChannelClient())
+      .catch((error) => {
+        browser = undefined;
+        throw error;
+      }));
+  return {
+    async sendRequest(options: LlmRequestOptions | MediaGenerationOptions) {
+      options.signal?.throwIfAborted();
+      if (getHostCapability("backgroundJsRuntime").available)
+        return background.sendRequest(options);
+      return (await getBrowser()).sendRequest(options);
+    },
+    getNetworkStrategy: (profileId: string) =>
+      profiles.value.find((item) => item.id === profileId)?.networkStrategy ??
+      "auto",
+  };
 }

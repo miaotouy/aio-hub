@@ -13,7 +13,10 @@
 // limitations under the License.
 
 import { getElectronBridge, request } from "../electron/client";
-import type { BackgroundJsRuntimeStatus } from "@/background-runtime/protocol";
+import {
+  BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+  type BackgroundJsRuntimeStatus,
+} from "@/background-runtime/protocol";
 
 /** Direct host RPC; Electron's worker never subscribes to renderer-authored events. */
 export function getBackgroundRuntimeHost() {
@@ -21,6 +24,11 @@ export function getBackgroundRuntimeHost() {
   return {
     start: () => request<BackgroundJsRuntimeStatus>("background.start"),
     call: <T>(method: string, payload: unknown, timeoutMs: number) =>
-      request<T>("background.call", { method, payload, timeoutMs }),
+      request<T>("background.call", {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+        method,
+        payload,
+        timeoutMs,
+      }),
   };
 }

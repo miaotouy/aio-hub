@@ -25,7 +25,7 @@ const script = path.join(
 );
 const directories: string[] = [];
 
-function runFixture(local: boolean, fail = false) {
+function runFixture(local: boolean, fail = false, missingRuntime = false) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aiohub-portable-"));
   directories.push(directory);
   fs.writeFileSync(
@@ -44,6 +44,10 @@ function runFixture(local: boolean, fail = false) {
     if (!args.includes("--no-bundle")) throw new Error("Portable builds must skip installers");
     if (${fail}) process.exit(17);
     fs.writeFileSync("src-tauri/target/release/aiohub.exe", "fresh portable executable");
+    const runtime = "src-tauri/target/release/background-runtime";
+    fs.mkdirSync(runtime, { recursive: true });
+    fs.writeFileSync(runtime + "/bun.exe", "fresh Bun executable");
+    if (!${missingRuntime}) fs.writeFileSync(runtime + "/worker.cjs", "fresh Worker bundle");
   `
   );
   const release = path.join(directory, "src-tauri", "target", "release");
@@ -86,7 +90,7 @@ afterEach(() => {
 
 describe("portable build", () => {
   it.each([false, true])(
-    "exports a fresh executable and portable flag without bundling (local=%s)",
+    "exports a fresh executable, Worker resources and portable flag without bundling (local=%s)",
     (local) => {
       const { result, args, portable } = runFixture(local);
       expect(result.status, result.stderr).toBe(0);
@@ -99,10 +103,28 @@ describe("portable build", () => {
         "fresh portable executable"
       );
       expect(
+        fs.readFileSync(
+          path.join(portable, "background-runtime", "bun.exe"),
+          "utf8"
+        )
+      ).toBe("fresh Bun executable");
+      expect(
+        fs.readFileSync(
+          path.join(portable, "background-runtime", "worker.cjs"),
+          "utf8"
+        )
+      ).toBe("fresh Worker bundle");
+      expect(
         fs.readFileSync(path.join(portable, "portable.flag"), "utf8")
       ).toBe("This file enables portable mode for AIO Hub.");
     }
   );
+
+  it("rejects an incomplete runtime before exporting the portable executable", () => {
+    const { result, portable } = runFixture(false, false, true);
+    expect(result.status).toBe(1);
+    expect(fs.existsSync(portable)).toBe(false);
+  });
 
   it("stops exporting when the build fails, even if an old executable exists", () => {
     const { result, portable } = runFixture(false, true);

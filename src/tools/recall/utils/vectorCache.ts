@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { adapters } from "@/llm-apis/adapters";
-import { resolveModelExecution } from "@aiohub/llm-core";
+import { callEmbeddingApi } from "@/llm-apis/embedding";
+import type { LlmProfile } from "@/types/llm-profiles";
 import { createModuleLogger } from "@/utils/logger";
 import { createConfigManager } from "@/utils/configManager";
 import { invoke } from "@/platform/native/core";
@@ -97,7 +97,7 @@ export class VectorCacheManager {
    */
   async getVector(
     query: string,
-    profile: any,
+    profile: LlmProfile,
     modelId: string
   ): Promise<number[]> {
     await this.ensureInitialized();
@@ -136,33 +136,12 @@ export class VectorCacheManager {
       logger.warn("从 Rust 后端获取 Embedding 缓存失败", error);
     }
 
-    let execution;
-    try {
-      execution = resolveModelExecution({
-        profile,
-        model: profile.models?.find(
-          (item: { id: string }) => item.id === modelId
-        ) ?? { id: modelId },
-        operation: "embedding",
-      });
-    } catch {
-      // Keep Recall's existing unsupported-provider error contract while the
-      // shared resolver supplies the richer configuration diagnosis elsewhere.
-      throw new Error(`模型提供商 ${profile.type} 不支持 Embedding`);
-    }
-    const adapter = adapters[execution.effectiveProfile.type];
-    if (!adapter || !adapter.embedding) {
-      throw new Error(
-        `模型提供商 ${execution.effectiveProfile.type} 不支持 Embedding`
-      );
-    }
-
     logger.info("生成查询向量", {
       modelId,
       query: query.substring(0, 20) + "...",
     });
     const startTime = Date.now();
-    const response = await adapter.embedding(execution.effectiveProfile, {
+    const response = await callEmbeddingApi(profile, {
       modelId: modelId,
       input: query,
     });

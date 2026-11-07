@@ -20,6 +20,8 @@ const physical = computed(() =>
 const operations: Array<{ value: LlmOperation; label: string }> = [
   { value: "chat", label: "对话" },
   { value: "embedding", label: "向量" },
+  { value: "rerank", label: "重排" },
+  { value: "transcription", label: "语音转写" },
   { value: "decision", label: "决策" },
 ];
 function updateConfig(key: string, value: unknown) {
@@ -56,6 +58,7 @@ function operationCapabilities(operation: LlmOperation) {
           music: "musicGeneration",
           embedding: "embedding",
           rerank: "rerank",
+          transcription: "asr",
           decision: "decision",
         }[operation]!]: true,
       };

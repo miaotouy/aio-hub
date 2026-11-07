@@ -1,0 +1,208 @@
+import path from "node:path";
+import type {
+  BackgroundModelHostCapabilities,
+  BackgroundContextHostCapabilities,
+  BunHostInitialization,
+} from "./host/capabilities";
+import { BackgroundHostClient } from "./host/client";
+import { createNodeLlmTransport } from "./host/network/node-transport";
+import { createRustProxyLlmTransport } from "./host/network/rust-proxy-transport";
+import { assertRustProxyCapability } from "../llm-apis/transports/rustProxyRequest";
+import { BackgroundRuntimeServices } from "./services";
+import {
+  BACKGROUND_RUNTIME_VERSION,
+  BACKGROUND_HEARTBEAT_INTERVAL_MS,
+} from "./runtime-version";
+import {
+  BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+  type BackgroundJsRuntimeRequest,
+} from "./protocol";
+
+const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const write = (message: unknown) =>
+  process.stdout.write(JSON.stringify(message) + "\n");
+const electronHost = process.env.AIO_BACKGROUND_HOST === "electron";
+const host = electronHost ? new BackgroundHostClient(write) : undefined;
+const runtimeInfo = {
+  runtimeVersion: BACKGROUND_RUNTIME_VERSION,
+  protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+  engine: "bun",
+  bunVersion:
+    (globalThis as typeof globalThis & { Bun?: { version: string } }).Bun
+      ?.version ?? "unknown",
+  pid: process.pid,
+  startedAt: new Date().toISOString(),
+};
+let services: BackgroundRuntimeServices | undefined;
+let closing = false;
+let stopping: Promise<void> | undefined;
+const initialize = (
+  root?: string,
+  network?: BackgroundModelHostCapabilities,
+  context?: BackgroundContextHostCapabilities
+) => {
+  if (services || closing) throw new Error("后台能力已初始化或正在关闭");
+  services = new BackgroundRuntimeServices(
+    root,
+    (snapshot) => write({ type: "key-state", snapshot }),
+    network,
+    context
+  );
+  write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
+};
+const heartbeat = setInterval(
+  () => write({ type: "heartbeat", at: Date.now() }),
+  BACKGROUND_HEARTBEAT_INTERVAL_MS
+);
+function shutdown(code = 0): Promise<void> {
+  if (stopping) return stopping;
+  closing = true;
+  clearInterval(heartbeat);
+  host?.close();
+  stopping = (async () => {
+    try {
+      await services?.shutdown();
+    } catch {
+      code = 1;
+    }
+    process.exitCode = code;
+    process.stdin.destroy();
+  })();
+  return stopping;
+}
+function protocolError(code = "INVALID_REQUEST") {
+  write({
+    type: "protocol-error",
+    error: { code, retryable: false, message: "后台请求格式无效" },
+  });
+}
+function receive(message: unknown) {
+  if (!message || typeof message !== "object")
+    throw new TypeError("Invalid worker frame");
+  const frame = message as Record<string, unknown>;
+  if (frame.type === "shutdown") {
+    void shutdown();
+    return;
+  }
+  if (frame.type === "host-response") {
+    if (
+      !host ||
+      !Number.isSafeInteger(frame.id) ||
+      typeof frame.ok !== "boolean" ||
+      (!frame.ok &&
+        (!frame.error ||
+          typeof frame.error !== "object" ||
+          typeof (frame.error as Record<string, unknown>).code !== "string" ||
+          typeof (frame.error as Record<string, unknown>).message !== "string"))
+    )
+      throw new TypeError("Invalid host reply");
+    host.receive(frame as Parameters<BackgroundHostClient["receive"]>[0]);
+    return;
+  }
+  if (frame.type === "host-initialize") {
+    if (
+      electronHost ||
+      process.env.AIO_BACKGROUND_INITIALIZE !== "1" ||
+      frame.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION
+    )
+      throw new Error("后台初始化协议无效");
+    const initialization = message as BunHostInitialization;
+    assertRustProxyCapability(initialization.network);
+    const capability = {
+      port: initialization.network.port,
+      token: initialization.network.token,
+    };
+    initialize(process.env.AIO_BACKGROUND_DATA_DIR, {
+      createTransport: (scope) =>
+        createRustProxyLlmTransport(capability, scope.proxy),
+    });
+    return;
+  }
+  const request = message as BackgroundJsRuntimeRequest;
+  if (typeof request.id !== "string" || typeof request.method !== "string")
+    throw new TypeError("Invalid worker request");
+  if (!services) throw new Error("后台宿主能力尚未初始化");
+  void services
+    .dispatch(request, runtimeInfo)
+    .then((response) => write({ type: "response", response }));
+}
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk: string) => {
+  if (closing) return;
+  input += chunk;
+  let newline = input.indexOf("\n");
+  while (newline >= 0 && !closing) {
+    const frame = input.slice(0, newline);
+    input = input.slice(newline + 1);
+    if (Buffer.byteLength(frame, "utf8") > MAX_FRAME_BYTES) {
+      protocolError("FRAME_TOO_LARGE");
+      void shutdown(1);
+      return;
+    }
+    if (frame) {
+      try {
+        receive(JSON.parse(frame));
+      } catch {
+        protocolError();
+      }
+    }
+    newline = input.indexOf("\n");
+  }
+  if (Buffer.byteLength(input, "utf8") > MAX_FRAME_BYTES) {
+    protocolError("FRAME_TOO_LARGE");
+    void shutdown(1);
+  }
+});
+process.stdin.on("end", () => {
+  void shutdown();
+});
+process.once("exit", () => host?.close());
+if (host) {
+  void host
+    .call("host.initialize", undefined)
+    .then((environment) => {
+      if (closing) return;
+      if (
+        !environment ||
+        ![environment.root, environment.runtimeRoot].every(
+          (value) =>
+            typeof value === "string" &&
+            path.isAbsolute(value) &&
+            !value.includes("\0")
+        )
+      )
+        throw new Error("后台宿主环境无效");
+      const log = (message: string) =>
+        console.warn("[background-model]", message);
+      initialize(
+        environment.root,
+        {
+          diagnostics: {
+            logger: { debug: log, info: log, warn: log },
+            errors: {
+              error: (_error, message) => log(message),
+              warn: (_error, message) => log(message),
+            },
+          },
+          createTransport: (scope) =>
+            createNodeLlmTransport({
+              getProxy: () => scope.proxy,
+              resolveProxy: (url) =>
+                host.call("llm.proxy.resolve", { url }, scope.signal),
+            }),
+        },
+        {
+          runtimeRoot: environment.runtimeRoot,
+          getAssetRoot: (signal) =>
+            host.call("context.assets.root", undefined, signal),
+          getLocalSecurity: (signal) =>
+            host.call("context.files.policy", undefined, signal),
+        }
+      );
+    })
+    .catch(() => {
+      void shutdown(1);
+    });
+} else if (process.env.AIO_BACKGROUND_INITIALIZE !== "1")
+  initialize(process.env.AIO_BACKGROUND_DATA_DIR);

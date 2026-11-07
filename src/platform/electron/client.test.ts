@@ -47,13 +47,14 @@ describe("Electron renderer IPC contract", () => {
         platform: "electron",
         request: async () => ({
           ok: false,
-          error: { code: "ENOENT", message: "文件已移动" },
+          error: { code: "ENOENT", message: "文件已移动", retryable: false },
         }),
       },
     });
     await expect(request("fs")).rejects.toMatchObject({
       code: "ENOENT",
       message: "文件已移动",
+      retryable: false,
     });
   });
 });

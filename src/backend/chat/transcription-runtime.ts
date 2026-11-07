@@ -41,12 +41,22 @@ import type { TranscriptionRequestPorts } from "../../tools/transcription/core/p
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { BackgroundContextHostCapabilities } from "../../background-runtime/host/capabilities";
 const logger = createModuleLogger("backend/chat/transcription");
-interface ExecuteOptions {
+export interface ExecuteOptions {
   assetId: string;
   /** Supplied by the saved-state chat owner, matching the existing task override semantics. */
   overrideConfig?: Partial<TranscriptionConfig>;
   fallbackModelIdentifier?: string;
   signal?: AbortSignal;
+  beforePublish?(
+    reference: import("../../background-runtime/host/transcription-result").TranscriptionResultReference
+  ): Promise<void>;
+  /** Internal persisted attempt snapshot; never accepted from page RPC. */
+  execution?: {
+    id: string;
+    retryCount: number;
+    createdAt: number;
+    config: TranscriptionConfig;
+  };
 }
 /** Internal execution owner for attachment transcription. Results outlive windows through the native asset catalog. */
 export class ChatTranscriptionRuntime {
@@ -83,6 +93,9 @@ export class ChatTranscriptionRuntime {
       return Promise.reject(new Error("该资产正在转写，请等待当前任务完成"));
     options = {
       ...options,
+      execution: options.execution
+        ? structuredClone(options.execution)
+        : undefined,
       overrideConfig: options.overrideConfig
         ? structuredClone(options.overrideConfig)
         : undefined,
@@ -109,7 +122,9 @@ export class ChatTranscriptionRuntime {
         signal
       ),
       waitForOwnerOperation(() => this.host.getAssetRoot(signal), signal),
-      this.configuration.read("transcription/config.json", signal),
+      options.execution
+        ? null
+        : this.configuration.read("transcription/config.json", signal),
     ]);
     signal.throwIfAborted();
     if (!asset) throw new Error("转写资产已删除");
@@ -121,22 +136,24 @@ export class ChatTranscriptionRuntime {
       !isDocxAssetLike(asset)
     )
       throw new Error("该资产格式暂不支持转写");
-    const config = mergeContextDefaults(
-      DEFAULT_TRANSCRIPTION_CONFIG,
-      saved ?? {}
-    ) as TranscriptionConfig;
+    const config =
+      options.execution?.config ??
+      (mergeContextDefaults(
+        DEFAULT_TRANSCRIPTION_CONFIG,
+        saved ?? {}
+      ) as TranscriptionConfig);
     if (!config.modelIdentifier)
       config.modelIdentifier = options.fallbackModelIdentifier || "";
     const task: TranscriptionTask = {
-      id: crypto.randomUUID(),
+      id: options.execution?.id ?? crypto.randomUUID(),
       assetId: asset.id,
       assetType: asset.type as TranscriptionTask["assetType"],
       path: asset.path,
       mimeType: asset.mimeType,
       filename: asset.name,
       status: "processing",
-      retryCount: 0,
-      createdAt: Date.now(),
+      retryCount: options.execution?.retryCount ?? 0,
+      createdAt: options.execution?.createdAt ?? Date.now(),
       startedAt: Date.now(),
       overrideConfig: options.overrideConfig,
     };
@@ -336,6 +353,7 @@ export class ChatTranscriptionRuntime {
         signal.throwIfAborted();
         // Publication is an admitted write: cancellation drains both bytes and catalog acknowledgement.
         await fs.rename(temporary, filename);
+        await options.beforePublish?.(reference);
         const published = await this.host.publishTranscriptionResult(reference);
         Object.assign(task, {
           status: "completed",

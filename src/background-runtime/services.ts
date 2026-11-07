@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChatTranscriptionTasks } from "../backend/chat/transcription-tasks";
+import { createModuleLogger } from "../backend/logging";
 import { ChatTranscriptionRuntime } from "../backend/chat/transcription-runtime";
 import { ChatSingleNodeRuntime } from "../backend/chat/single-node-runtime";
 import { ChatMaintenanceRuntime } from "../backend/chat/maintenance-runtime";
@@ -52,6 +54,7 @@ export class BackgroundRuntimeServices {
   readonly chatMaintenance?: ChatMaintenanceRuntime;
   readonly chatSingleNodes?: ChatSingleNodeRuntime;
   readonly chatTranscriptions?: ChatTranscriptionRuntime;
+  readonly chatTranscriptionTasks?: ChatTranscriptionTasks;
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
   readonly models?: ChannelModelServices;
@@ -140,6 +143,21 @@ export class BackgroundRuntimeServices {
           createProbeScope: (id, options) =>
             this.models!.createProbeScope(options, this.probeDrafts.take(id)),
         });
+      }
+      if (this.chatTranscriptions && context) {
+        this.chatTranscriptionTasks = new ChatTranscriptionTasks(
+          root,
+          this.chatTranscriptions,
+          context
+        );
+        void this.chatTranscriptionTasks
+          .ready()
+          .catch((error) =>
+            createModuleLogger("backend/chat/transcription-tasks").error(
+              "转写任务恢复失败",
+              error
+            )
+          );
       }
     }
   }
@@ -503,6 +521,7 @@ export class BackgroundRuntimeServices {
       this.http?.shutdown();
       await this.chatSingleNodes?.shutdown();
       await this.chatContexts?.shutdown();
+      await this.chatTranscriptionTasks?.shutdown();
       await this.chatTranscriptions?.shutdown();
       await this.chatMaintenance?.shutdown();
       await this.chatPipelines?.shutdown();

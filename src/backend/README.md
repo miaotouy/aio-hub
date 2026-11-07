@@ -133,11 +133,12 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `../tools/transcription/core/`：五类原生产转写算法与明确的图片、OCR、媒体、资产和请求端口。前端引擎使用薄适配器，DOM 与原生调用留在适配侧。
 - `chat/transcription-runtime.ts`：内部 `runtime.chatTranscriptions` 从保存态配置和宿主资产元数据执行图片、音频、视频、PDF、DOCX，调用后台模型服务，按资产持有执行租约；取消与退出排空模型、图片／PDF、OCR、媒体和已受理发布。正文在 Bun 限量写入并原子替换，发布后的转写资产由原生目录持有。
 - `chat/transcription-media-runtime.ts`：Bun 直接执行 FFmpeg 的检查、探测和转换；复用已有执行计划及受管进程所有者，校验资产根与真实祖先路径，固定作用域内程序来源。临时输出成功后替换成品，失败或取消清理临时文件，已有成品保持可用；同一真实输出路径并发写入返回冲突。
-- 私有 `context.assets.publishTranscription` 仅发布当前资产的转写引用，双宿主校验资产身份、固定目录与字段限额后复用已有资产更新入口和广播。Tauri 衍生数据保留 `warning`，与 Electron 和前端契约一致。
+- 私有 `context.assets.publishTranscription` 发布当前资产的成功引用或终态错误，双宿主校验资产身份、固定目录与字段限额后复用已有资产更新入口和广播，保留更新的转写元数据。Tauri 等待 Catalog 实际写入与同步后确认，强制保存与普通防抖共用写锁。
 - `../background-runtime/context/services.ts`：转写使用独立栅格作用域，借用应用持有的原生图片编解码与 PDF 子进程，复用原长图切分和模型尺寸限制；作用域取消后等待已受理的本地操作释放资源。
 - `../background-runtime/context/ocr.ts`：Bun 直接持有 OCR 作用域。VLM 复用后台模型服务；系统 OCR 通过已有 N-API 绑定调用共享 Rust 实现，每轮识别独立取消；Tesseract 通过受管子进程运行已部署的离线 WASM、Node 线程脚本和语言文件；百度云与自定义 OCR 使用后台网络与代理设置。前端单图 VLM／云端协议复用 `smart-ocr/core/`。
 - Tesseract 子进程最多同时两份，各自限制并发、输入、输出和时长；退出等待进程树清理。云端响应限量读取，凭据模板按字面值替换，错误提示保持可行动的服务信息。
-- 插件 OCR 随插件管理器后台所有权继续交接。持久转写任务、重试调度和聊天发送前的完整转写等待仍待接线；公开转写页面和聊天发送使用既有前端入口。
+- `chat/transcription-tasks.ts` 与 `transcription-journal.ts`：内部 `runtime.chatTranscriptionTasks` 持有 SQLite 任务、操作回执和受理配置快照，管理并发、启动间隔、超时、重试及取消排空；窗口观察与业务取消分别处理。退出保留排队任务，重启将未知识别标记中断；已接受的成功／失败发布继续重放，避免重复识别。记录保存失败停止新调度。
+- 插件 OCR 随插件管理器后台所有权继续交接。聊天发送前的完整转写等待、附件元数据刷新和公开任务入口仍待接线；公开转写页面和聊天发送使用既有前端入口。
 
 ## 验证
 

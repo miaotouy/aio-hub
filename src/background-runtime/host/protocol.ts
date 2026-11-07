@@ -33,7 +33,7 @@ export interface BackgroundHostServices {
     result: import("../../types/asset-management").Asset;
   };
   "context.assets.publishTranscription": {
-    params: import("./transcription-result").TranscriptionResultReference;
+    params: import("./transcription-result").TranscriptionPublication;
     result: import("../../types/asset-management").Asset;
   };
   "context.assets.root": { params: undefined; result: string };

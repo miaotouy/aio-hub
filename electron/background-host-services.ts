@@ -5,7 +5,7 @@ import {
   generatedAssetOptions,
 } from "../src/background-runtime/host/generated-assets";
 import {
-  transcriptionResultReference,
+  transcriptionPublication,
   transcriptionResultPath,
 } from "../src/background-runtime/host/transcription-result";
 import { contextKnowledgeRequest } from "../src/background-runtime/host/context-knowledge";
@@ -33,7 +33,7 @@ export function createBackgroundHostServices(owners: {
       options: import("../src/types/asset-management").AssetImportOptions
     ): Promise<import("../src/types/asset-management").Asset>;
     publishTranscription?(
-      reference: import("../src/background-runtime/host/transcription-result").TranscriptionResultReference
+      reference: import("../src/background-runtime/host/transcription-result").TranscriptionPublication
     ): Promise<import("../src/types/asset-management").Asset>;
     getById?(
       id: string
@@ -82,9 +82,12 @@ export function createBackgroundHostServices(owners: {
       case "context.assets.publishTranscription": {
         if (!owners.assets?.publishTranscription || !owners.assets.getById)
           throw new Error("转写结果服务尚未连接");
-        const input = transcriptionResultReference(request.params);
+        const input = transcriptionPublication(request.params);
         const asset = await owners.assets.getById(input.assetId);
-        if (!asset || transcriptionResultPath(asset) !== input.path)
+        if (
+          !asset ||
+          ("path" in input && transcriptionResultPath(asset) !== input.path)
+        )
           throw new Error("转写结果与当前资产不匹配");
         return owners.assets.publishTranscription(input);
       }

@@ -25,6 +25,8 @@ import os from "node:os";
 import path from "node:path";
 import { AssetManager } from "./asset-manager";
 import { createBackgroundHostServices } from "./background-host-services";
+import { ChatTranscriptionTasks } from "../src/backend/chat/transcription-tasks";
+import { transcriptionResultPath } from "../src/background-runtime/host/transcription-result";
 import { ChatTranscriptionRuntime } from "../src/backend/chat/transcription-runtime";
 import type { Asset } from "../src/types/asset-management";
 import type { LlmRequestOptions } from "../src/llm-apis/common";
@@ -32,6 +34,7 @@ import type { ChannelModelServices } from "../src/llm-apis/execution/modelServic
 let root: string,
   assets: AssetManager,
   runtime: ChatTranscriptionRuntime | undefined,
+  taskOwner: ChatTranscriptionTasks | undefined,
   assetRoot: string;
 const emit = vi.fn();
 const gate = () => {
@@ -69,6 +72,8 @@ beforeEach(async () => {
   );
 });
 afterEach(async () => {
+  await taskOwner?.shutdown();
+  taskOwner = undefined;
   await runtime?.shutdown();
   runtime = undefined;
   const target = path.resolve(root),
@@ -551,3 +556,244 @@ it.skipIf(process.platform !== "win32")(
   },
   90000
 );
+
+function durableOwner(state: ReturnType<typeof owner>) {
+  return (taskOwner = new ChatTranscriptionTasks(root, state.runtime, {
+    getAssetById: async (id) =>
+      (await assets.run("get_asset_by_id", { assetId: id })) as Asset | null,
+    publishTranscriptionResult: (reference) =>
+      state.handler({
+        type: "host-request",
+        id: 1,
+        method: "context.assets.publishTranscription",
+        params: reference,
+      }) as Promise<Asset>,
+  }));
+}
+it("publishes a durable terminal failure through the real catalog and rejects mixed success/failure references", async () => {
+  const input = await importAudio();
+  await fs.writeFile(
+    path.join(root, "transcription/config.json"),
+    JSON.stringify({
+      modelIdentifier: "profile:saved",
+      maxRetries: 0,
+      executionDelay: 0,
+    })
+  );
+  const state = owner(async () => {
+      throw Error("recognition unavailable");
+    }),
+    tasks = durableOwner(state);
+  const receipt = await tasks.admit({
+    operationId: "failed-audio",
+    assetId: input.id,
+  });
+  expect(await tasks.wait(receipt.id)).toMatchObject({
+    status: "error",
+    attempts: 1,
+    error: "recognition unavailable",
+  });
+  const reopened = new AssetManager({
+    root,
+    emit,
+    trashItem: vi.fn(),
+    inspectMedia: async () => ({ metadata: {} }),
+  });
+  const stored = (await reopened.run("get_asset_by_id", {
+    assetId: input.id,
+  })) as Asset;
+  expect(stored.metadata?.derived?.transcription).toMatchObject({
+    error: "recognition unavailable",
+    updatedAt: expect.any(String),
+  });
+  for (const extra of [
+    { path: null },
+    { error: null },
+    { path: `derived/audio/2026/${input.id}/transcription.md` },
+    { provider: "model" },
+    { error: "" },
+    { error: "x".repeat(4097) },
+    { key: "other" },
+  ]) {
+    await expect(
+      state.handler({
+        type: "host-request",
+        id: 2,
+        method: "context.assets.publishTranscription",
+        params: {
+          assetId: input.id,
+          updatedAt: new Date().toISOString(),
+          error: "failed",
+          ...extra,
+        },
+      })
+    ).rejects.toThrow();
+  }
+});
+it("preserves a newer user result when a durable outcome publication arrives late", async () => {
+  const input = await importAudio(),
+    state = owner(async () => ({ content: "done" }));
+  const future = {
+    updatedAt: "2028-01-01T00:00:00.000Z",
+    provider: "manual",
+    path: transcriptionResultPath(input),
+  };
+  await assets.run("update_asset_derived_data", {
+    assetId: input.id,
+    key: "transcription",
+    data: future,
+  });
+  for (const outcome of [
+    { error: "late failure" },
+    { path: future.path, provider: "late model" },
+  ]) {
+    const published = (await state.handler({
+      type: "host-request",
+      id: 2,
+      method: "context.assets.publishTranscription",
+      params: {
+        assetId: input.id,
+        updatedAt: "2026-11-08T00:00:00.000Z",
+        ...outcome,
+      },
+    })) as Asset;
+    expect(published.metadata?.derived?.transcription).toEqual(future);
+  }
+});
+it("retries production transcription with the accepted configuration and keeps its durable task identity", async () => {
+  const input = await importAudio();
+  await fs.writeFile(
+    path.join(root, "transcription/config.json"),
+    JSON.stringify({
+      modelIdentifier: "profile:saved",
+      maxRetries: 1,
+      executionDelay: 0,
+      enableRepetitionDetection: false,
+    })
+  );
+  let calls = 0;
+  const state = owner(async (request) => {
+    expect(request.modelId).toBe("saved");
+    if (calls++ === 0) {
+      await fs.writeFile(
+        path.join(root, "transcription/config.json"),
+        JSON.stringify({ modelIdentifier: "profile:override", maxRetries: 0 })
+      );
+      throw Error("transient");
+    }
+    return { content: "durable transcript" };
+  });
+  const tasks = durableOwner(state),
+    receipt = await tasks.admit({
+      operationId: "retried-audio",
+      assetId: input.id,
+    });
+  const completed = await tasks.wait(receipt.id);
+  expect(completed).toMatchObject({
+    status: "completed",
+    attempts: 2,
+    id: receipt.id,
+  });
+  expect(
+    await fs.readFile(path.join(assetRoot, completed.resultPath!), "utf8")
+  ).toBe("durable transcript");
+  expect(
+    ((await assets.run("get_asset_by_id", { assetId: input.id })) as Asset)
+      .metadata?.derived?.transcription?.provider
+  ).toBe("profile:saved");
+});
+it("recovers a successful publication after restart without another recognition request", async () => {
+  const input = await importAudio();
+  let offline = true;
+  const publicationAttempted = gate();
+  const state = owner(async () => ({ content: "already recognized" }), {
+    beforePublish: async () => {
+      if (offline) {
+        publicationAttempted.resolve();
+        throw Error("catalog unavailable");
+      }
+    },
+  });
+  let tasks = durableOwner(state);
+  const receipt = await tasks.admit({
+    operationId: "publish-recovery",
+    assetId: input.id,
+  });
+  await publicationAttempted.promise;
+  expect(await tasks.get(receipt.id)).toMatchObject({
+    status: "publishingSuccess",
+    attempts: 1,
+  });
+  // Shutdown drains the failed acknowledgement and leaves the publication durable.
+  await tasks.shutdown();
+  offline = false;
+  tasks = durableOwner(state);
+  expect(await tasks.wait(receipt.id)).toMatchObject({
+    status: "completed",
+    attempts: 1,
+  });
+  expect(state.sendRequest).toHaveBeenCalledTimes(1);
+  const reopened = new AssetManager({
+    root,
+    emit,
+    trashItem: vi.fn(),
+    inspectMedia: async () => ({ metadata: {} }),
+  });
+  const stored = (await reopened.run("get_asset_by_id", {
+    assetId: input.id,
+  })) as Asset;
+  expect(
+    await fs.readFile(
+      path.join(assetRoot, stored.metadata!.derived!.transcription!.path!),
+      "utf8"
+    )
+  ).toBe("already recognized");
+});
+it("drains an admitted successful publication when cancellation and shutdown race its acknowledgement", async () => {
+  const input = await importAudio(),
+    entered = gate(),
+    release = gate();
+  const state = owner(
+    async () => ({ content: "retained after cancellation" }),
+    {
+      beforePublish: async () => {
+        entered.resolve();
+        await release.promise;
+      },
+    }
+  );
+  const tasks = durableOwner(state);
+  const receipt = await tasks.admit({
+    operationId: "publish-cancel",
+    assetId: input.id,
+  });
+  await entered.promise;
+  expect(await tasks.get(receipt.id)).toMatchObject({
+    status: "publishingSuccess",
+  });
+  await expect(
+    tasks.admit({ operationId: "competing", assetId: input.id })
+  ).rejects.toThrow("已有转写任务");
+  const cancelled = tasks.cancel(receipt.id).catch((error) => {
+    expect(String(error)).toMatch(/正在退出/);
+  });
+  const closed = tasks.shutdown();
+  let drained = false;
+  void closed.then(() => {
+    drained = true;
+  });
+  await new Promise((done) => setTimeout(done, 20));
+  expect(drained).toBe(false);
+  release.resolve();
+  // Cancellation can finish before shutdown closes the journal, or report that the owner is closing.
+  await cancelled.catch((error) => {
+    expect(String(error)).toMatch(/正在退出/);
+  });
+  await closed;
+  const recovered = durableOwner(state);
+  expect(await recovered.wait(receipt.id)).toMatchObject({
+    status: "completed",
+    attempts: 1,
+  });
+  expect(state.sendRequest).toHaveBeenCalledTimes(1);
+});

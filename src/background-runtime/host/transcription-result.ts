@@ -66,3 +66,43 @@ export function transcriptionResultReference(
       : { warning: input.warning as string }),
   };
 }
+
+export interface TranscriptionFailureReference {
+  assetId: string;
+  updatedAt: string;
+  error: string;
+}
+export type TranscriptionPublication =
+  TranscriptionResultReference | TranscriptionFailureReference;
+/** Terminal failure shares the fixed asset key, with no caller-selected result path. */
+export function transcriptionPublication(
+  value: unknown
+): TranscriptionPublication {
+  if (!value || typeof value !== "object" || !("error" in value))
+    return transcriptionResultReference(value);
+  const input = value as Record<string, unknown>;
+  if (
+    Array.isArray(input) ||
+    Object.keys(input).some(
+      (key) => !["assetId", "updatedAt", "error"].includes(key)
+    ) ||
+    typeof input.assetId !== "string" ||
+    !/^[a-zA-Z0-9_-]{1,256}$/.test(input.assetId) ||
+    typeof input.error !== "string" ||
+    !input.error.trim() ||
+    new TextEncoder().encode(input.error).byteLength > 4096 ||
+    input.error.includes("\0") ||
+    typeof input.updatedAt !== "string" ||
+    input.updatedAt.length > 40 ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+      input.updatedAt
+    ) ||
+    !Number.isFinite(Date.parse(input.updatedAt))
+  )
+    throw new TypeError("转写失败引用无效");
+  return {
+    assetId: input.assetId,
+    error: input.error,
+    updatedAt: input.updatedAt,
+  };
+}

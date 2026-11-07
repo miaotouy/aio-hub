@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
@@ -40,6 +40,7 @@ pub struct AssetCatalog {
     pub base_dir: Arc<RwLock<Option<PathBuf>>>,
     /// 是否有未保存的更改
     pub is_dirty: Arc<RwLock<bool>>,
+    save_lock: Arc<Mutex<()>>,
 }
 
 impl AssetCatalog {
@@ -48,6 +49,7 @@ impl AssetCatalog {
             entries: Arc::new(RwLock::new(HashMap::new())),
             base_dir: Arc::new(RwLock::new(None)),
             is_dirty: Arc::new(RwLock::new(false)),
+            save_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -115,28 +117,46 @@ impl AssetCatalog {
         let entries_arc = self.entries.clone();
         let base_dir_arc = self.base_dir.clone();
         let dirty_arc = self.is_dirty.clone();
+        let save_lock = self.save_lock.clone();
 
         tauri::async_runtime::spawn(async move {
             // 等待 2 秒防抖
             tokio::time::sleep(Duration::from_secs(2)).await;
 
             // 执行保存
-            let result = Self::save_internal(entries_arc, base_dir_arc, dirty_arc);
+            let result =
+                Self::save_internal(entries_arc, base_dir_arc, dirty_arc, save_lock, false);
             if let Err(e) = result {
                 log::error!("[AssetCatalog] 异步保存失败: {}", e);
             }
         });
     }
 
+    /// Private background publications require the actual catalog write acknowledgement.
+    pub(crate) async fn flush(&self) -> Result<(), String> {
+        let entries = self.entries.clone();
+        let base = self.base_dir.clone();
+        let dirty = self.is_dirty.clone();
+        let lock = self.save_lock.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            Self::save_internal(entries, base, dirty, lock, true)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     fn save_internal(
         entries_arc: Arc<RwLock<HashMap<String, CatalogEntry>>>,
         base_dir_arc: Arc<RwLock<Option<PathBuf>>>,
         dirty_arc: Arc<RwLock<bool>>,
+        save_lock: Arc<Mutex<()>>,
+        force: bool,
     ) -> Result<(), String> {
+        let _save = save_lock.lock().map_err(|error| error.to_string())?;
         // 重置脏标记
         {
             let mut dirty = dirty_arc.write().map_err(|e| e.to_string())?;
-            if !*dirty {
+            if !*dirty && !force {
                 return Ok(());
             }
             *dirty = false;
@@ -169,6 +189,10 @@ impl AssetCatalog {
         writer
             .flush()
             .map_err(|e| format!("刷新临时 Catalog 文件缓冲区失败: {}", e))?;
+        writer
+            .get_ref()
+            .sync_all()
+            .map_err(|e| format!("同步 Catalog 文件失败: {e}"))?;
         drop(writer); // 显式关闭文件以释放句柄
 
         fs::rename(&temp_catalog_path, &catalog_path)
@@ -2708,6 +2732,18 @@ pub async fn update_asset_derived_data(
         .get_mut(&asset_id)
         .ok_or_else(|| format!("找不到 ID 为 '{}' 的资产", asset_id))?;
 
+    // Delayed outcome replay must preserve a newer explicit transcription.
+    if key == "transcription" {
+        let current = entry.derived.as_ref().and_then(|map| map.get(&key));
+        if current.is_some_and(|current| {
+            chrono::DateTime::parse_from_rfc3339(&current.updated_at)
+                .ok()
+                .zip(chrono::DateTime::parse_from_rfc3339(&data.updated_at).ok())
+                .is_some_and(|(existing, incoming)| existing > incoming)
+        }) {
+            return Ok(convert_entry_to_asset(entry.clone(), &base_dir));
+        }
+    }
     if entry.derived.is_none() {
         entry.derived = Some(HashMap::new());
     }
@@ -2831,4 +2867,41 @@ pub async fn update_audio_waveform(
     }
 
     Ok(updated)
+}
+
+#[cfg(test)]
+mod transcription_catalog_tests {
+    use super::*;
+    #[tokio::test]
+    async fn forced_publication_flush_retries_a_failed_write_and_persists_without_a_debounce_wait()
+    {
+        let base = std::env::temp_dir().join(format!("aio-catalog-flush-{}", Uuid::new_v4()));
+        fs::create_dir_all(&base).unwrap();
+        let catalog = AssetCatalog::new();
+        *catalog.base_dir.write().unwrap() = Some(base.clone());
+        let path = get_catalog_path(&base).unwrap();
+        // A failed background write may have already cleared its dirty flag.
+        fs::create_dir(&path).unwrap();
+        assert!(catalog.flush().await.is_err());
+        fs::remove_dir(&path).unwrap();
+        let entry: CatalogEntry = serde_json::from_value(serde_json::json!({
+            "id": "asset", "path": "audio/2026/asset.wav", "name": "sample", "size": 3,
+            "mimeType": "audio/wav", "assetType": "audio", "createdAt": "2026-11-08T00:00:00Z",
+            "derived": {"transcription": {"updatedAt": "2026-11-08T00:00:00Z", "error": "recognition failed"}}
+        })).unwrap();
+        catalog
+            .entries
+            .write()
+            .unwrap()
+            .insert("asset".into(), entry);
+        catalog.flush().await.unwrap();
+        let saved: CatalogEntry =
+            serde_json::from_str(fs::read_to_string(&path).unwrap().trim()).unwrap();
+        assert_eq!(
+            saved.derived.unwrap()["transcription"].error.as_deref(),
+            Some("recognition failed")
+        );
+        assert_eq!(base.parent(), Some(std::env::temp_dir().as_path()));
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

@@ -1,0 +1,181 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import path from "node:path";
+import { applicationPath } from "../../background-runtime/host/application-files";
+import { openSessionDatabase, type SessionDatabase } from "./database";
+import type { TranscriptionConfig } from "../../tools/transcription/types";
+export type TranscriptionJobStatus =
+  | "queued"
+  | "processing"
+  | "retrying"
+  | "publishingFailure"
+  | "publishingSuccess"
+  | "completed"
+  | "error"
+  | "cancelled"
+  | "interrupted";
+export interface TranscriptionJobSnapshot {
+  id: string;
+  operationId: string;
+  assetId: string;
+  status: TranscriptionJobStatus;
+  revision: number;
+  createdAt: number;
+  startedAt?: number;
+  completedAt?: number;
+  attempts: number;
+  retryAt?: number;
+  cancelRequested?: boolean;
+  error?: string;
+  publicationError?: string;
+  failureUpdatedAt?: string;
+  resultPath?: string;
+  warning?: string;
+}
+export interface TranscriptionJob extends TranscriptionJobSnapshot {
+  resultReference?: import("../../background-runtime/host/transcription-result").TranscriptionResultReference;
+  fingerprint: string;
+  config: TranscriptionConfig;
+  overrideConfig?: Partial<TranscriptionConfig>;
+  fallbackModelIdentifier?: string;
+}
+export const transcriptionJobTerminal = (job: TranscriptionJobSnapshot) =>
+  ["completed", "error", "cancelled", "interrupted"].includes(job.status);
+const FILE = "transcription/tasks.sqlite";
+/** Private durable queue; it shares the repository's Bun/Node SQLite adapter, not session data. */
+export class TranscriptionJournal {
+  private db?: SessionDatabase;
+  private opening?: Promise<void>;
+  private closing = false;
+  private pending = new Set<Promise<unknown>>();
+  constructor(private root: string) {}
+  private async ready() {
+    if (this.closing) throw Error("转写任务仓储正在退出");
+    await (this.opening ??= (async () => {
+      const filename = await applicationPath(this.root, FILE);
+      await fs.mkdir(path.dirname(filename), { recursive: true });
+      for (const suffix of ["-wal", "-shm", "-journal"])
+        await applicationPath(this.root, FILE + suffix);
+      this.db = await openSessionDatabase(filename);
+      this.db
+        .exec(`CREATE TABLE IF NOT EXISTS transcription_tasks (id TEXT PRIMARY KEY, operation_id TEXT UNIQUE NOT NULL, asset_id TEXT NOT NULL, status TEXT NOT NULL, body_json TEXT NOT NULL);
+        CREATE UNIQUE INDEX IF NOT EXISTS transcription_active_asset ON transcription_tasks(asset_id) WHERE status IN ('queued','processing','retrying','publishingFailure','publishingSuccess');`);
+    })());
+    for (const suffix of ["", "-wal", "-shm", "-journal"])
+      await applicationPath(this.root, FILE + suffix);
+    return this.db!;
+  }
+  private run<T>(action: (db: SessionDatabase) => T): Promise<T> {
+    const task = this.ready().then(action);
+    this.pending.add(task);
+    void task.then(
+      () => this.pending.delete(task),
+      () => this.pending.delete(task)
+    );
+    return task;
+  }
+  private decode(row?: Record<string, unknown>): TranscriptionJob | undefined {
+    return row ? JSON.parse(String(row.body_json)) : undefined;
+  }
+  get(id: string) {
+    return this.run((db) =>
+      this.decode(
+        db
+          .prepare("SELECT body_json FROM transcription_tasks WHERE id=?")
+          .get(id)
+      )
+    );
+  }
+  operation(id: string) {
+    return this.run((db) =>
+      this.decode(
+        db
+          .prepare(
+            "SELECT body_json FROM transcription_tasks WHERE operation_id=?"
+          )
+          .get(id)
+      )
+    );
+  }
+  list() {
+    return this.run((db) =>
+      db
+        .prepare("SELECT body_json FROM transcription_tasks ORDER BY rowid")
+        .all()
+        .map((row) => this.decode(row)!)
+    );
+  }
+  accept(job: TranscriptionJob): Promise<TranscriptionJob> {
+    return this.run((db) => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const prior = this.decode(
+          db
+            .prepare(
+              "SELECT body_json FROM transcription_tasks WHERE operation_id=?"
+            )
+            .get(job.operationId)
+        );
+        if (prior) {
+          if (prior.fingerprint !== job.fingerprint)
+            throw Error("转写操作标识已用于其他请求");
+          db.exec("COMMIT");
+          return prior;
+        }
+        const active = db
+          .prepare(
+            "SELECT id FROM transcription_tasks WHERE asset_id=? AND status IN ('queued','processing','retrying','publishingFailure','publishingSuccess')"
+          )
+          .get(job.assetId);
+        if (active) throw Error("该资产已有转写任务，请等待或取消当前任务");
+        const text = JSON.stringify(job);
+        const usage = db
+          .prepare(
+            "SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(CAST(body_json AS BLOB))),0) AS bytes FROM transcription_tasks"
+          )
+          .get()!;
+        if (
+          Number(usage.count) >= 2000 ||
+          Number(usage.bytes) + Buffer.byteLength(text) > 32 * 1024 * 1024 ||
+          Buffer.byteLength(text) > 1024 * 1024
+        )
+          throw Error("转写任务记录已满，请清理完成的记录后重试");
+        db.prepare(
+          "INSERT INTO transcription_tasks(id,operation_id,asset_id,status,body_json) VALUES(?,?,?,?,?)"
+        ).run(job.id, job.operationId, job.assetId, job.status, text);
+        db.exec("COMMIT");
+        return structuredClone(job);
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    });
+  }
+  save(job: TranscriptionJob): Promise<TranscriptionJob> {
+    return this.run((db) => {
+      const previous = this.decode(
+        db
+          .prepare("SELECT body_json FROM transcription_tasks WHERE id=?")
+          .get(job.id)
+      );
+      if (!previous || previous.revision !== job.revision)
+        throw Error("转写任务记录已变化，请重新读取");
+      const next = { ...job, revision: job.revision + 1 },
+        text = JSON.stringify(next);
+      if (Buffer.byteLength(text) > 1024 * 1024)
+        throw Error("转写任务记录过大");
+      db.prepare(
+        "UPDATE transcription_tasks SET status=?,body_json=? WHERE id=?"
+      ).run(next.status, text, next.id);
+      return structuredClone(next);
+    });
+  }
+  async close() {
+    this.closing = true;
+    await Promise.allSettled(this.pending);
+    await this.opening?.catch(() => {});
+    this.db?.close();
+    this.db = undefined;
+  }
+}

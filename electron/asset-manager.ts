@@ -729,6 +729,13 @@ export class AssetManager {
         for (const field of ["path", "provider", "error", "warning"] as const)
           if (input[field] != null) data[field] = text(input[field]);
         if (data.path) await this.derivedPath(data.path);
+        const current = entry.derived?.[key];
+        if (
+          key === "transcription" &&
+          current &&
+          Date.parse(current.updatedAt) > Date.parse(data.updatedAt)
+        )
+          return this.store.asset(entry);
         entry.derived = { ...entry.derived, [key]: data };
         return this.update(entry);
       }

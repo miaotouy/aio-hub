@@ -1,0 +1,526 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { createModuleLogger } from "../logging";
+import { createHash } from "node:crypto";
+import { stableJson } from "../../shared/runtime/json";
+import { assertJson } from "../tools/types";
+import {
+  ChatContextConfiguration,
+  mergeContextDefaults,
+} from "./context-configuration";
+import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../tools/transcription/defaults";
+import { sanitizeErrorMessage } from "../../tools/transcription/utils/text";
+import { isDocxAssetLike } from "../../utils/document-types";
+import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { transcriptionPublication } from "../../background-runtime/host/transcription-result";
+import {
+  TranscriptionJournal,
+  transcriptionJobTerminal,
+  type TranscriptionJob,
+  type TranscriptionJobSnapshot,
+} from "./transcription-journal";
+import type { TranscriptionConfig } from "../../tools/transcription/types";
+import type { ChatTranscriptionRuntime } from "./transcription-runtime";
+import type { BackgroundContextHostCapabilities } from "../../background-runtime/host/capabilities";
+const logger = createModuleLogger("backend/chat/transcription-tasks");
+export interface TranscriptionAdmission {
+  operationId: string;
+  assetId: string;
+  overrideConfig?: Partial<TranscriptionConfig>;
+  fallbackModelIdentifier?: string;
+}
+const gate = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+const snapshot = (job: TranscriptionJob): TranscriptionJobSnapshot => {
+  const {
+    resultReference: _resultReference,
+    fingerprint: _fingerprint,
+    config: _config,
+    overrideConfig: _override,
+    fallbackModelIdentifier: _fallback,
+    ...value
+  } = job;
+  return structuredClone(value);
+};
+const errorText = (error: unknown) =>
+  sanitizeErrorMessage(
+    error instanceof Error ? error.message : String(error)
+  ).replace(/\0/g, "");
+/** Durable business owner. Leaving a window or cancelling observation never cancels accepted work. */
+export class ChatTranscriptionTasks {
+  readonly journal: TranscriptionJournal;
+  private configuration: ChatContextConfiguration;
+  private opening?: Promise<void>;
+  private tail: Promise<unknown> = Promise.resolve();
+  private active = new Map<
+    string,
+    { controller: AbortController; work: Promise<void> }
+  >();
+  private policy = { maxConcurrentTasks: 2, executionDelay: 300 };
+  private lastStart = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private pumping?: Promise<void>;
+  private repump = false;
+  private changed = gate();
+  private failure?: Error;
+  private stopping?: Promise<void>;
+  private closing = false;
+  constructor(
+    root: string,
+    private executor: Pick<ChatTranscriptionRuntime, "execute">,
+    private host: Pick<
+      BackgroundContextHostCapabilities,
+      "getAssetById" | "publishTranscriptionResult"
+    >
+  ) {
+    this.journal = new TranscriptionJournal(root);
+    this.configuration = new ChatContextConfiguration(root);
+  }
+  private serial<T>(action: () => Promise<T>): Promise<T> {
+    const task = this.tail.then(action);
+    this.tail = task.catch(() => {});
+    return task;
+  }
+  private notify() {
+    const previous = this.changed;
+    this.changed = gate();
+    previous.resolve();
+  }
+  private async save(job: TranscriptionJob) {
+    const next = await this.journal.save(job);
+    this.notify();
+    return next;
+  }
+  private assertRunning() {
+    if (this.closing) throw Error("后台转写任务正在退出");
+    if (this.failure) throw this.failure;
+  }
+  private async loadConfig() {
+    const config = mergeContextDefaults(
+      DEFAULT_TRANSCRIPTION_CONFIG,
+      (await this.configuration.read("transcription/config.json")) ?? {},
+      "转写设置"
+    ) as TranscriptionConfig;
+    if (
+      !Number.isInteger(config.maxConcurrentTasks) ||
+      config.maxConcurrentTasks < 1 ||
+      config.maxConcurrentTasks > 8 ||
+      !Number.isFinite(config.executionDelay) ||
+      config.executionDelay < 0 ||
+      config.executionDelay > 60000
+    )
+      throw Error("转写并发或启动间隔设置无效，请重新保存");
+    this.policy = {
+      maxConcurrentTasks: config.maxConcurrentTasks,
+      executionDelay: config.executionDelay,
+    };
+    return config;
+  }
+  ready() {
+    return (this.opening ??= (async () => {
+      await this.loadConfig();
+      for (const job of await this.journal.list()) {
+        this.lastStart = Math.max(
+          this.lastStart,
+          Math.min(Date.now(), job.startedAt ?? 0)
+        );
+        if (job.status === "processing")
+          await this.save({
+            ...job,
+            status: job.cancelRequested ? "cancelled" : "interrupted",
+            completedAt: Date.now(),
+            error: job.cancelRequested
+              ? undefined
+              : "后台转写已中断，请重新发起任务",
+          });
+      }
+      this.kick();
+    })());
+  }
+  async admit(
+    request: TranscriptionAdmission
+  ): Promise<TranscriptionJobSnapshot> {
+    this.assertRunning();
+    request = structuredClone(request);
+    request = structuredClone(request);
+    assertJson(request);
+    if (
+      ![request.assetId, request.operationId].every(
+        (value) =>
+          typeof value === "string" && /^[a-zA-Z0-9_-]{1,256}$/.test(value)
+      )
+    )
+      throw Error("转写请求标识无效");
+    const fingerprint = createHash("sha256")
+      .update(stableJson(request))
+      .digest("hex");
+    await this.ready();
+    const prior = await this.journal.operation(request.operationId);
+    if (prior) {
+      if (prior.fingerprint !== fingerprint)
+        throw Error("转写操作标识已用于其他请求");
+      return snapshot(prior);
+    }
+    const config = await this.loadConfig();
+    const effective = mergeContextDefaults(
+      config,
+      request.overrideConfig ?? {},
+      "转写覆盖设置"
+    ) as TranscriptionConfig;
+    if (
+      !Number.isInteger(effective.maxRetries) ||
+      effective.maxRetries < 0 ||
+      effective.maxRetries > 10 ||
+      !Number.isFinite(effective.timeout) ||
+      effective.timeout <= 0 ||
+      effective.timeout > 3600 ||
+      ![
+        effective.image.ocrBatchSize ?? 3,
+        effective.document.ocrBatchSize ?? 3,
+      ].every((size) => Number.isInteger(size) && size >= 1 && size <= 64)
+    )
+      throw Error("转写重试、超时或 OCR 分批设置无效，请重新保存");
+    const asset = await this.host.getAssetById?.(request.assetId);
+    if (!asset) throw Error("转写资产已删除");
+    if (
+      !["image", "audio", "video"].includes(asset.type) &&
+      asset.mimeType !== "application/pdf" &&
+      !isDocxAssetLike(asset)
+    )
+      throw Error("该资产格式暂不支持转写");
+    return this.serial(async () => {
+      this.assertRunning();
+      const job = await this.journal.accept({
+        id: crypto.randomUUID(),
+        operationId: request.operationId,
+        assetId: request.assetId,
+        fingerprint,
+        config,
+        ...(request.overrideConfig
+          ? { overrideConfig: request.overrideConfig }
+          : {}),
+        ...(request.fallbackModelIdentifier
+          ? { fallbackModelIdentifier: request.fallbackModelIdentifier }
+          : {}),
+        status: "queued",
+        revision: 1,
+        attempts: 0,
+        createdAt: Date.now(),
+      });
+      this.notify();
+      this.kick();
+      return snapshot(job);
+    });
+  }
+  async get(id: string) {
+    await this.ready();
+    const job = await this.journal.get(id);
+    return job && snapshot(job);
+  }
+  async list() {
+    await this.ready();
+    return (await this.journal.list()).map(snapshot);
+  }
+  async wait(
+    id: string,
+    signal?: AbortSignal
+  ): Promise<TranscriptionJobSnapshot> {
+    await this.ready();
+    for (;;) {
+      signal?.throwIfAborted();
+      const changed = this.changed.promise,
+        job = await this.get(id);
+      if (!job) throw Error("转写任务不存在");
+      if (transcriptionJobTerminal(job)) return job;
+      this.assertRunning();
+      await waitForOwnerOperation(() => changed, signal);
+    }
+  }
+  async cancel(id: string): Promise<TranscriptionJobSnapshot> {
+    await this.ready();
+    await this.serial(async () => {
+      this.assertRunning();
+      const job = await this.journal.get(id);
+      if (!job) throw Error("转写任务不存在");
+      if (
+        transcriptionJobTerminal(job) ||
+        ["publishingFailure", "publishingSuccess"].includes(job.status)
+      )
+        return;
+      const next = await this.save({
+        ...job,
+        cancelRequested: true,
+        ...(job.status === "processing"
+          ? {}
+          : { status: "cancelled" as const, completedAt: Date.now() }),
+      });
+      if (next.status === "processing") this.active.get(id)?.controller.abort();
+    });
+    await this.active.get(id)?.work;
+    this.kick();
+    return (await this.get(id))!;
+  }
+  private kick() {
+    if (this.closing || this.failure) return;
+    if (this.pumping) {
+      this.repump = true;
+      return;
+    }
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    const work = Promise.resolve().then(() => this.pump());
+    this.pumping = work;
+    void work
+      .catch((error) => this.failed(error))
+      .finally(() => {
+        this.pumping = undefined;
+        if (this.repump) {
+          this.repump = false;
+          this.kick();
+        }
+      });
+  }
+  private failed(error: unknown) {
+    if (!this.failure) {
+      logger.error("转写任务状态保存失败", error);
+      this.failure = new Error(
+        "转写任务记录无法保存，请检查数据目录后重新启动应用"
+      );
+      this.notify();
+    }
+  }
+  private schedule(ms: number) {
+    if (!this.closing)
+      this.timer = setTimeout(
+        () => {
+          this.timer = undefined;
+          this.kick();
+        },
+        Math.max(1, ms)
+      );
+  }
+  private async pump() {
+    while (
+      !this.closing &&
+      !this.failure &&
+      this.active.size < this.policy.maxConcurrentTasks
+    ) {
+      const started = await this.serial(async () => {
+        if (this.closing || this.failure) return false;
+        const queued = (await this.journal.list()).filter(
+          (job) =>
+            [
+              "queued",
+              "retrying",
+              "publishingFailure",
+              "publishingSuccess",
+            ].includes(job.status) && !this.active.has(job.id)
+        );
+        if (!queued.length) return false;
+        const now = Date.now();
+        const next = queued.find((job) => (job.retryAt ?? 0) <= now);
+        if (!next) {
+          this.schedule(Math.min(...queued.map((job) => job.retryAt!)) - now);
+          return false;
+        }
+        if (
+          !next.status.startsWith("publishing") &&
+          this.lastStart + this.policy.executionDelay > now
+        ) {
+          this.schedule(this.lastStart + this.policy.executionDelay - now);
+          return false;
+        }
+        const job = next.status.startsWith("publishing")
+          ? next
+          : await this.save({
+              ...next,
+              status: "processing",
+              attempts: next.attempts + 1,
+              startedAt: now,
+              retryAt: undefined,
+            });
+        if (job.status === "processing") this.lastStart = now;
+        const controller = new AbortController();
+        const work = Promise.resolve().then(() =>
+          job.status.startsWith("publishing")
+            ? this.publishOutcome(job)
+            : this.run(job, controller)
+        );
+        this.active.set(job.id, { controller, work });
+        void work
+          .catch((error) => this.failed(error))
+          .finally(() => {
+            this.active.delete(job.id);
+            this.kick();
+          });
+        return true;
+      });
+      if (!started) break;
+    }
+  }
+  private async run(job: TranscriptionJob, controller: AbortController) {
+    const timeout = AbortSignal.timeout(
+        Math.ceil((job.overrideConfig?.timeout ?? job.config.timeout) * 1000)
+      ),
+      signal = AbortSignal.any([controller.signal, timeout]);
+    let output: Awaited<ReturnType<ChatTranscriptionRuntime["execute"]>>;
+    try {
+      output = await this.executor.execute({
+        assetId: job.assetId,
+        overrideConfig: job.overrideConfig,
+        fallbackModelIdentifier: job.fallbackModelIdentifier,
+        signal,
+        beforePublish: async (reference) => {
+          try {
+            await this.serial(async () => {
+              const current = (await this.journal.get(job.id))!;
+              await this.save({
+                ...current,
+                status: "publishingSuccess",
+                resultReference: reference,
+                resultPath: reference.path,
+                warning: reference.warning,
+              });
+            });
+          } catch (error) {
+            this.failed(error);
+            throw error;
+          }
+        },
+        execution: {
+          id: job.id,
+          retryCount: job.attempts - 1,
+          createdAt: job.createdAt,
+          config: job.config,
+        },
+      });
+    } catch (error) {
+      if (this.failure) throw error;
+      let final: TranscriptionJob | undefined;
+      await this.serial(async () => {
+        const current = (await this.journal.get(job.id))!;
+        if (current.status === "publishingSuccess") {
+          await this.save({
+            ...current,
+            publicationError: "转写结果暂时无法保存，将在服务恢复后重试",
+            retryAt: Date.now() + 1000,
+          });
+          return;
+        }
+        if (this.closing || current.cancelRequested) {
+          await this.save({
+            ...current,
+            status: current.cancelRequested ? "cancelled" : "interrupted",
+            completedAt: Date.now(),
+          });
+          return;
+        }
+        const text = timeout.aborted
+          ? "转写请求超时，请稍后重试"
+          : errorText(error) || "转写失败，请检查服务设置后重试";
+        const repetition =
+          job.config.enableRepetitionDetection && text.includes("复读");
+        if (
+          job.attempts <= job.config.maxRetries &&
+          (!repetition || job.attempts < 2)
+        ) {
+          await this.save({
+            ...current,
+            status: "retrying",
+            error: text,
+            retryAt: Date.now() + 1000,
+          });
+          return;
+        }
+        final = await this.save({
+          ...current,
+          status: "publishingFailure",
+          error: text,
+          failureUpdatedAt: new Date().toISOString(),
+        });
+      });
+      if (final) await this.publishOutcome(final);
+      return;
+    }
+    await this.serial(async () => {
+      const current = (await this.journal.get(job.id))!;
+      await this.save({
+        ...current,
+        status: "completed",
+        completedAt: Date.now(),
+        error: undefined,
+        resultPath: output.task.resultPath,
+        warning: output.task.warning,
+      });
+    });
+  }
+  private async publishOutcome(job: TranscriptionJob) {
+    const successful = job.status === "publishingSuccess";
+    let missing = false;
+    try {
+      const asset = await this.host.getAssetById?.(job.assetId);
+      if (asset) {
+        if (!this.host.publishTranscriptionResult)
+          throw Error("转写结果服务尚未连接");
+        await this.host.publishTranscriptionResult(
+          successful
+            ? job.resultReference!
+            : transcriptionPublication({
+                assetId: job.assetId,
+                error: job.error!,
+                updatedAt: job.failureUpdatedAt!,
+              })
+        );
+      } else missing = true;
+    } catch {
+      await this.serial(async () => {
+        const current = (await this.journal.get(job.id))!;
+        await this.save({
+          ...current,
+          publicationError: "转写结果暂时无法保存，将在服务恢复后重试",
+          retryAt: Date.now() + 1000,
+        });
+      });
+      return;
+    }
+    await this.serial(async () => {
+      const current = (await this.journal.get(job.id))!;
+      await this.save({
+        ...current,
+        status: successful && !missing ? "completed" : "error",
+        error: missing
+          ? "转写资产已删除"
+          : successful
+            ? undefined
+            : current.error,
+        completedAt: Date.now(),
+        publicationError: undefined,
+        retryAt: undefined,
+      });
+    });
+  }
+  shutdown() {
+    if (this.stopping) return this.stopping;
+    this.closing = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.notify();
+    for (const active of this.active.values()) active.controller.abort();
+    return (this.stopping = (async () => {
+      await this.opening?.catch(() => {});
+      await this.pumping?.catch(() => {});
+      for (const active of this.active.values()) active.controller.abort();
+      await Promise.allSettled(
+        [...this.active.values()].map((active) => active.work)
+      );
+      await this.tail;
+      await this.journal.close();
+    })());
+  }
+}

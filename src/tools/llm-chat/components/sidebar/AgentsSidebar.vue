@@ -671,7 +671,7 @@ const handleEdit = (agent: ChatAgent) => {
 
 // 保存智能体
 // 使用统一的 AgentEditData 类型，确保字段完整传递
-const handleSaveAgent = (
+const handleSaveAgent = async (
   data: AgentEditData,
   options: { silent?: boolean; agentId?: string } = {}
 ) => {
@@ -680,17 +680,16 @@ const handleSaveAgent = (
     if (!targetId) return;
 
     // 更新模式
-    agentStore.updateAgent(targetId, data);
+    await agentStore.saveAgentFromEditor(data, targetId);
     if (!options.silent) {
       customMessage.success("智能体已更新");
     }
   } else {
     // 创建模式
-    const newAgentId = agentStore.createAgent(
-      data.name,
-      data.profileId,
-      data.modelId,
-      data
+    const newAgentId = await agentStore.saveAgentFromEditor(
+      data,
+      options.agentId || `agent-${crypto.randomUUID()}`,
+      true
     );
     customMessage.success(`智能体 "${data.name}" 创建成功`);
 
@@ -708,7 +707,7 @@ const handleSaveAgent = (
 const handleDelete = (agent: ChatAgent) => {
   const name = agent.displayName || agent.name;
   ElMessageBox.confirm(
-    `确定要删除智能体 "${name}" 吗？文件将被移入回收站。`,
+    `确定要删除智能体 "${name}" 吗？智能体将从列表移除，历史配置与资产保留在本地。`,
     "确认删除",
     {
       confirmButtonText: "删除",
@@ -720,7 +719,7 @@ const handleDelete = (agent: ChatAgent) => {
     .then(async () => {
       try {
         await agentStore.deleteAgent(agent.id);
-        customMessage.success("智能体已删除并移入回收站");
+        customMessage.success("智能体已删除");
       } catch (error) {
         errorHandler.error(error, "删除智能体失败");
       }
@@ -1061,7 +1060,7 @@ const handleImportFromTavernCard = async () => {
       :mode="editDialogMode"
       :agent="editingAgent"
       :initial-data="editDialogInitialData"
-      @save="handleSaveAgent"
+      :save-agent="handleSaveAgent"
     />
 
     <!-- 导出对话框 -->

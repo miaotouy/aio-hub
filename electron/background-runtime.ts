@@ -1,3 +1,4 @@
+import { AGENT_REPOSITORY_METHODS } from "../src/shared/runtime/agents";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -407,6 +408,7 @@ export class BackgroundRuntime {
     if (
       ![
         ...TOOL_RUNTIME_METHODS,
+        ...AGENT_REPOSITORY_METHODS,
         "runtime.ping",
         "runtime.getInfo",
         "channels.resolveCandidates",

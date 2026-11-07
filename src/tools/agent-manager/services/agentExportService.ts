@@ -146,6 +146,7 @@ export async function exportAgents(
         // 使用黑名单模式：排除本地专属字段，其余全部导出
         const {
           id: _id,
+          repositoryRevision: _repositoryRevision,
           profileId: _profileId,
           createdAt: _createdAt,
           lastUsedAt: _lastUsedAt,
@@ -282,6 +283,7 @@ export async function exportAgents(
       const uniqueName = getUniqueFileName(getAgentDisplayName(agent));
       const {
         id: _id,
+        repositoryRevision: _repositoryRevision,
         profileId: _profileId,
         createdAt: _createdAt,
         lastUsedAt: _lastUsedAt,

@@ -127,6 +127,7 @@ describe("agent asset export", () => {
     const agent = {
       id: "agent-1",
       name: "Asset Agent",
+      repositoryRevision: 42,
       icon: "avatar.png",
       modelId: "model-1",
       profileId: "profile-1",
@@ -152,6 +153,9 @@ describe("agent asset export", () => {
 
     const zipBytes = mocks.writeFile.mock.calls[0][1] as Uint8Array;
     const zip = await JSZip.loadAsync(zipBytes);
+    const config = zip.file(/\.agent\.json$/)[0];
+    const exported = JSON.parse(await config.async("string"));
+    expect(exported.agents[0]).not.toHaveProperty("repositoryRevision");
 
     expect(await zip.file("avatar.png")?.async("uint8array")).toEqual(
       new Uint8Array([1, 2, 3])

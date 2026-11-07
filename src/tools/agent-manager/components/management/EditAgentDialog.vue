@@ -52,6 +52,10 @@ import type {
 } from "@/tools/rich-text-renderer/types";
 
 interface Props {
+  saveAgent: (
+    data: AgentEditData,
+    options: { silent?: boolean; agentId: string }
+  ) => void | Promise<void>;
   visible: boolean;
   mode: "create" | "edit";
   agent?: ChatAgent | null;
@@ -72,11 +76,6 @@ interface Props {
 }
 interface Emits {
   (e: "update:visible", value: boolean): void;
-  (
-    e: "save",
-    data: AgentEditData,
-    options?: { silent?: boolean; agentId?: string }
-  ): void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -94,6 +93,7 @@ const agentStore = useAgentStore();
 // 定义表单默认值
 const defaultFormState = {
   id: "",
+  repositoryRevision: null as number | null,
   name: "",
   displayName: "",
   agentVersion: "",
@@ -245,6 +245,7 @@ const loadFormData = async () => {
 const agentListVisible = ref(false);
 const isSwitching = ref(false);
 const activeTab = ref("basic");
+const isSaving = ref(false);
 
 // 切换编辑的智能体
 const switchToAgent = async (targetAgent: ChatAgent) => {
@@ -261,7 +262,10 @@ const switchToAgent = async (targetAgent: ChatAgent) => {
 
   // 先尝试保存当前的修改（静默，显式指定保存到当前正在编辑的 ID）
   if (localAgentId.value) {
-    handleSave({ silent: true, overrideAgentId: localAgentId.value });
+    if (
+      !(await handleSave({ silent: true, overrideAgentId: localAgentId.value }))
+    )
+      return;
   }
 
   // 标记正在切换，防止中间态的误保存
@@ -295,6 +299,8 @@ watch(
       // 每次打开时，如果是编辑模式，尝试从 props 同步初始 ID
       if (props.mode === "edit" && props.agent) {
         localAgentId.value = props.agent.id;
+      } else if (props.mode === "create") {
+        localAgentId.value = `agent-${crypto.randomUUID()}`;
       }
       void loadFormData();
     } else {
@@ -327,11 +333,12 @@ const handleClose = () => {
 };
 
 // 保存智能体
-const handleSave = (
+const handleSave = async (
   options: { silent?: boolean; overrideAgentId?: string } = {}
 ) => {
   // 如果正在切换中，且不是显式指定的 override 保存，则忽略
-  if (isSwitching.value && !options.overrideAgentId) return;
+  if (isSaving.value || (isSwitching.value && !options.overrideAgentId))
+    return false;
 
   if (!editForm.name.trim()) {
     customMessage.warning("智能体名称不能为空");
@@ -343,55 +350,74 @@ const handleSave = (
     return;
   }
 
-  emit(
-    "save",
-    {
-      name: editForm.name,
-      displayName: editForm.displayName || undefined,
-      agentVersion: editForm.agentVersion,
-      description: editForm.description,
-      icon: editForm.icon,
-      avatarHistory: editForm.avatarHistory,
-      profileId: editForm.profileId,
-      modelId: editForm.modelId,
-      userProfileId: editForm.userProfileId,
-      presetMessages: editForm.presetMessages,
-      presetGroups: editForm.presetGroups,
-      greetings: editForm.greetings,
-      defaultGreetingId: editForm.defaultGreetingId,
-      displayPresetCount: editForm.displayPresetCount,
-      parameters: JSON.parse(JSON.stringify(editForm.parameters)),
-      streamEffect: editForm.streamEffect,
-      defaultToolCallCollapsed: editForm.defaultToolCallCollapsed,
-      visualGuideline: editForm.visualGuideline || undefined,
-      llmThinkRules: editForm.llmThinkRules,
-      richTextStyleOptions: editForm.richTextStyleOptions,
-      tags: editForm.tags,
-      category: editForm.category,
-      virtualTimeConfig: editForm.virtualTimeConfig || undefined,
-      regexConfig: editForm.regexConfig,
-      interactionConfig: editForm.interactionConfig,
-      worldbookIds: editForm.worldbookIds,
-      worldbookSettings: editForm.worldbookSettings,
-      assets: editForm.assets,
-      assetGroups: editForm.assetGroups,
-      toolCallConfig: editForm.toolCallConfig,
-      subAgentConfig: editForm.subAgentConfig,
-      recallConfig: editForm.recallConfig,
-      recallSettings: editForm.recallSettings,
-      knowledgeAccess: editForm.knowledgeAccess,
-      extensionConfig: editForm.extensionConfig,
-      quickActionSetIds: editForm.quickActionSetIds,
-      variableConfig: editForm.variableConfig,
-    },
-    {
-      ...options,
-      agentId: options.overrideAgentId || localAgentId.value || undefined,
-    }
-  );
+  const savingFormRequestId = loadFormRequestId;
+  isSaving.value = true;
+  try {
+    await props.saveAgent(
+      {
+        repositoryRevision: editForm.repositoryRevision ?? undefined,
+        name: editForm.name,
+        displayName: editForm.displayName || undefined,
+        agentVersion: editForm.agentVersion,
+        description: editForm.description,
+        icon: editForm.icon,
+        avatarHistory: editForm.avatarHistory,
+        profileId: editForm.profileId,
+        modelId: editForm.modelId,
+        userProfileId: editForm.userProfileId,
+        presetMessages: editForm.presetMessages,
+        presetGroups: editForm.presetGroups,
+        greetings: editForm.greetings,
+        defaultGreetingId: editForm.defaultGreetingId,
+        displayPresetCount: editForm.displayPresetCount,
+        parameters: JSON.parse(JSON.stringify(editForm.parameters)),
+        streamEffect: editForm.streamEffect,
+        defaultToolCallCollapsed: editForm.defaultToolCallCollapsed,
+        visualGuideline: editForm.visualGuideline || undefined,
+        llmThinkRules: editForm.llmThinkRules,
+        richTextStyleOptions: editForm.richTextStyleOptions,
+        tags: editForm.tags,
+        category: editForm.category,
+        virtualTimeConfig: editForm.virtualTimeConfig || undefined,
+        regexConfig: editForm.regexConfig,
+        interactionConfig: editForm.interactionConfig,
+        worldbookIds: editForm.worldbookIds,
+        worldbookSettings: editForm.worldbookSettings,
+        assets: editForm.assets,
+        assetGroups: editForm.assetGroups,
+        toolCallConfig: editForm.toolCallConfig,
+        subAgentConfig: editForm.subAgentConfig,
+        recallConfig: editForm.recallConfig,
+        recallSettings: editForm.recallSettings,
+        knowledgeAccess: editForm.knowledgeAccess,
+        extensionConfig: editForm.extensionConfig,
+        quickActionSetIds: editForm.quickActionSetIds,
+        variableConfig: editForm.variableConfig,
+      },
+      {
+        ...options,
+        agentId:
+          options.overrideAgentId ||
+          localAgentId.value ||
+          `agent-${crypto.randomUUID()}`,
+      }
+    );
 
-  if (!options.silent) {
-    handleClose();
+    if (savingFormRequestId !== loadFormRequestId) return false;
+    editForm.repositoryRevision =
+      agentStore.getAgentById(localAgentId.value || "")?.repositoryRevision ??
+      editForm.repositoryRevision;
+    if (!options.silent) handleClose();
+    return true;
+  } catch (error) {
+    customMessage.error(
+      error instanceof Error
+        ? error.message
+        : "保存智能体失败，请保留草稿并重试"
+    );
+    return false;
+  } finally {
+    isSaving.value = false;
   }
 };
 </script>
@@ -458,6 +484,7 @@ const handleSave = (
           <el-button
             type="primary"
             data-testid="agent-editor-save"
+            :loading="isSaving"
             @click="handleSave()"
           >
             {{ mode === "edit" ? "保存修改" : "立即创建" }}

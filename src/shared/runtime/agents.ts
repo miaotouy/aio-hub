@@ -1,0 +1,65 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { ChatAgent } from "../agents/types";
+
+export interface AgentWriteCommand {
+  operationId: string;
+  expectedRevision: number | null;
+  agent: ChatAgent;
+}
+export interface AgentIdentityCommand {
+  operationId: string;
+  id: string;
+  expectedRevision: number;
+}
+export interface AgentWriteReceipt {
+  id: string;
+  revision: number;
+  deleted: boolean;
+}
+export interface AgentRepositoryIssue {
+  id: string;
+  message: string;
+}
+export interface AgentRepositorySnapshot {
+  agents: ChatAgent[];
+  indexedCount: number;
+  issues: AgentRepositoryIssue[];
+}
+export interface AgentRepositoryRpc {
+  "agents.list": { params: null; result: AgentRepositorySnapshot };
+  "agents.get": { params: { id: string }; result: ChatAgent | null };
+  "agents.save": { params: AgentWriteCommand; result: AgentWriteReceipt };
+  "agents.delete": { params: AgentIdentityCommand; result: AgentWriteReceipt };
+  "agents.refreshFile": {
+    params: AgentIdentityCommand;
+    result: { agent: ChatAgent | null; missing: boolean; removed: false };
+  };
+}
+export const AGENT_REPOSITORY_METHODS = [
+  "agents.list",
+  "agents.get",
+  "agents.save",
+  "agents.delete",
+  "agents.refreshFile",
+] as const satisfies readonly (keyof AgentRepositoryRpc)[];
+export interface AgentRepositoryTransport {
+  call<M extends keyof AgentRepositoryRpc>(
+    method: M,
+    payload: AgentRepositoryRpc[M]["params"]
+  ): Promise<AgentRepositoryRpc[M]["result"]>;
+}
+export function createAgentRepositoryClient(
+  transport: AgentRepositoryTransport
+) {
+  return {
+    list: () => transport.call("agents.list", null),
+    get: (id: string) => transport.call("agents.get", { id }),
+    save: (command: AgentWriteCommand) =>
+      transport.call("agents.save", command),
+    delete: (command: AgentIdentityCommand) =>
+      transport.call("agents.delete", command),
+    refreshFile: (command: AgentIdentityCommand) =>
+      transport.call("agents.refreshFile", command),
+  };
+}

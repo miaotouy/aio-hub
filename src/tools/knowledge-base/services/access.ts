@@ -5,13 +5,11 @@ import type {
   KnowledgeLibrarySummary,
 } from "../types";
 
-export const DEFAULT_AGENT_KNOWLEDGE_ACCESS: AgentKnowledgeAccess = {
-  enabled: false,
-  allowedLibraryIds: [],
-  allowSearchAll: false,
-  allowDocumentRead: false,
-  allowResearch: false,
-};
+export {
+  DEFAULT_AGENT_KNOWLEDGE_ACCESS,
+  normalizeAgentKnowledgeAccess,
+} from "../../../shared/agents/knowledge-access";
+import { normalizeAgentKnowledgeAccess } from "../../../shared/agents/knowledge-access";
 
 export type KnowledgeAccessErrorCode =
   | "KNOWLEDGE_DISABLED"
@@ -38,20 +36,6 @@ export class KnowledgeAccessError extends Error {
     super(message);
     this.name = "KnowledgeAccessError";
   }
-}
-
-export function normalizeAgentKnowledgeAccess(
-  access?: Partial<AgentKnowledgeAccess>
-): AgentKnowledgeAccess {
-  return {
-    ...DEFAULT_AGENT_KNOWLEDGE_ACCESS,
-    ...access,
-    allowedLibraryIds: Array.from(
-      new Set(
-        (access?.allowedLibraryIds ?? []).map((id) => id.trim()).filter(Boolean)
-      )
-    ),
-  };
 }
 
 export function resolveAuthorizedLibraryIds(

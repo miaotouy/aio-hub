@@ -157,14 +157,14 @@ const refreshCurrentAgentFromFile = async () => {
 };
 
 // 保存编辑的智能体
-const handleSaveEdit = (
+const handleSaveEdit = async (
   data: AgentEditData,
   options: { silent?: boolean; agentId?: string } = {}
 ) => {
   const targetId = options.agentId || currentAgentId.value;
   if (!targetId) return;
 
-  agentStore.updateAgent(targetId, data);
+  await agentStore.saveAgentFromEditor(data, targetId);
 
   if (!options.silent) {
     customMessage.success("智能体已更新");
@@ -334,7 +334,7 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
       mode="edit"
       :agent="currentAgent"
       sync-to-chat
-      @save="handleSaveEdit"
+      :save-agent="handleSaveEdit"
     />
 
     <!-- 模型编辑弹窗 -->

@@ -60,6 +60,7 @@ const errorHandler = createModuleErrorHandler("llm-chat/agentImportService");
  */
 function sanitizeImportedAgent(agent: any): any {
   const source = { ...agent };
+  delete source.repositoryRevision;
   migrateAgent(source);
   source.presetMessages = (source.presetMessages ?? []).map(
     (message: import("@/tools/llm-chat/types").ChatMessageNode) =>

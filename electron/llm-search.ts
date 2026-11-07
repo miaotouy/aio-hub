@@ -272,19 +272,41 @@ export class LlmSearch {
   private async *candidates(
     scope: Scope,
     run: SearchRun
-  ): AsyncGenerator<{ path: string; kind: "agent" | "session" }> {
+  ): AsyncGenerator<{
+    path: string;
+    kind: "agent" | "session";
+    repository?: boolean;
+  }> {
     if (scope !== "session") {
-      const root = "agent-manager/agents";
-      for await (const entry of this.entries(root, run)) {
-        if (entry.isFile() && entry.name === "agent.json")
-          yield { path: root + "/agent.json", kind: "agent" };
-        if (!entry.isDirectory()) continue;
-        for await (const file of this.entries(root + "/" + entry.name, run))
-          if (file.isFile() && file.name === "agent.json")
+      const repository = await this.existingPath("agent-manager/repository");
+      const authoritative =
+        repository &&
+        (await fs.stat(repository).then(
+          (stat) => stat.isDirectory(),
+          () => false
+        ));
+      if (authoritative) {
+        const root = "agent-manager/repository";
+        for await (const entry of this.entries(root, run))
+          if (entry.isFile() && entry.name.endsWith(".json"))
             yield {
-              path: root + "/" + entry.name + "/agent.json",
+              path: root + "/" + entry.name,
               kind: "agent",
+              repository: true,
             };
+      } else {
+        const root = "agent-manager/agents";
+        for await (const entry of this.entries(root, run)) {
+          if (entry.isFile() && entry.name === "agent.json")
+            yield { path: root + "/agent.json", kind: "agent" };
+          if (!entry.isDirectory()) continue;
+          for await (const file of this.entries(root + "/" + entry.name, run))
+            if (file.isFile() && file.name === "agent.json")
+              yield {
+                path: root + "/" + entry.name + "/agent.json",
+                kind: "agent",
+              };
+        }
       }
     }
     if (scope !== "agent")
@@ -343,11 +365,22 @@ export class LlmSearch {
           let parsed: JsonObject | undefined;
           try {
             parsed = object(JSON.parse(content));
+            if (candidate.repository)
+              parsed =
+                parsed?.schema === 1 ? object(parsed.document) : undefined;
           } catch {
             /* Concurrent/incomplete or corrupt files do not hide other results. */
           }
           const result =
-            parsed && extract(parsed, candidate.kind, candidate.path, match);
+            parsed &&
+            extract(
+              parsed,
+              candidate.kind,
+              candidate.repository
+                ? `agent-manager/agents/${String(parsed.id)}/agent.json`
+                : candidate.path,
+              match
+            );
           if (result) {
             batch.push(result);
             filesMatched++;

@@ -278,3 +278,47 @@ it("continues searching when concurrent recovery moves an enumerated file during
     spy.mockRestore();
   }
 });
+
+it("searches accepted Agent snapshots and honors deletion while external files are retained", async () => {
+  const { AgentRepository } = await import("../src/backend/agents/repository");
+  const { DEFAULT_AGENT_EXTENSION_CONFIG, DEFAULT_TOOL_CALL_CONFIG } =
+    await import("../src/shared/agents/types");
+  const repository = new AgentRepository(root);
+  await repository.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    agent: {
+      id: "helper",
+      name: "Accepted needle",
+      profileId: "profile",
+      modelId: "model",
+      createdAt: "2026-11-07",
+      parameters: {},
+      presetMessages: [],
+      greetings: [],
+      toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+    },
+  });
+  await write("agent-manager/agents/helper/agent.json", {
+    id: "helper",
+    name: "External draft",
+  });
+  expect((await search({ scope: "agent" })).results).toMatchObject([
+    {
+      id: "helper",
+      title: "Accepted needle",
+      path: "agent-manager/agents/helper/agent.json",
+    },
+  ]);
+  await repository.delete({
+    id: "helper",
+    expectedRevision: 1,
+    operationId: crypto.randomUUID(),
+  });
+  await write("agent-manager/agents/helper/agent.json", {
+    id: "helper",
+    name: "Stale needle",
+  });
+  expect((await search({ scope: "agent" })).results).toEqual([]);
+});

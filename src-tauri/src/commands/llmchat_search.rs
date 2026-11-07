@@ -175,6 +175,26 @@ struct PartialAgent<'a> {
     created_at: Option<Cow<'a, str>>,
 }
 
+// Agent search consumes committed documents, including durable deletion markers.
+#[derive(Deserialize)]
+struct AgentRepositorySearchRecord<'a> {
+    schema: u32,
+    #[serde(borrow)]
+    document: Option<PartialAgent<'a>>,
+}
+
+fn parse_search_agent(content: &str, authoritative: bool) -> Option<PartialAgent<'_>> {
+    if authoritative {
+        let record: AgentRepositorySearchRecord<'_> = serde_json::from_str(content).ok()?;
+        if record.schema != 1 {
+            return None;
+        }
+        record.document
+    } else {
+        serde_json::from_str(content).ok()
+    }
+}
+
 // --- Session 相关数据结构 ---
 
 #[derive(Debug, Deserialize)]
@@ -477,7 +497,13 @@ pub async fn search_llm_data_stream(
         if scope_agent == "session" {
             return;
         }
-        let agents_dir = agent_dir.join(AGENTS_SUBDIR);
+        let repository_dir = agent_dir.join("repository");
+        let authoritative = repository_dir.is_dir();
+        let agents_dir = if authoritative {
+            repository_dir
+        } else {
+            agent_dir.join(AGENTS_SUBDIR)
+        };
         if !agents_dir.exists() {
             return;
         }
@@ -487,7 +513,14 @@ pub async fn search_llm_data_stream(
             .max_depth(2)
             .into_iter()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file() && e.file_name() == "agent.json")
+            .filter(|e| {
+                e.file_type().is_file()
+                    && if authoritative {
+                        e.path().extension().is_some_and(|ext| ext == "json")
+                    } else {
+                        e.file_name() == "agent.json"
+                    }
+            })
             .map(|e| e.path().to_owned())
             .collect();
 
@@ -520,7 +553,7 @@ pub async fn search_llm_data_stream(
                         return None;
                     }
 
-                    let agent = serde_json::from_str::<PartialAgent>(&content).ok()?;
+                    let agent = parse_search_agent(&content, authoritative)?;
                     let mut matches = Vec::new();
 
                     if let Some((ctx, offsets)) = matcher.extract_context(&agent.name, 100) {
@@ -910,7 +943,9 @@ pub async fn cancel_llm_chat_search(
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_manager_data_dir, agent_search_result_path, llm_chat_data_dir};
+    use super::{
+        agent_manager_data_dir, agent_search_result_path, llm_chat_data_dir, parse_search_agent,
+    };
     use std::path::Path;
 
     #[test]
@@ -928,6 +963,20 @@ mod tests {
         assert_eq!(
             agent_search_result_path("agent-1"),
             "agent-manager/agents/agent-1/agent.json"
+        );
+    }
+    #[test]
+    fn searches_accepted_agent_documents_and_honors_deletion() {
+        let active = r#"{"schema":1,"document":{"id":"a","name":"accepted"},"revision":2}"#;
+        assert_eq!(parse_search_agent(active, true).unwrap().name, "accepted");
+        let deleted = r#"{"schema":1,"document":null,"revision":3}"#;
+        assert!(parse_search_agent(deleted, true).is_none());
+        assert!(parse_search_agent(r#"{"id":"a","name":"legacy"}"#, true).is_none());
+        assert_eq!(
+            parse_search_agent(r#"{"id":"a","name":"legacy"}"#, false)
+                .unwrap()
+                .name,
+            "legacy"
         );
     }
 }

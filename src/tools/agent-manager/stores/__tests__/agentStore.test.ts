@@ -317,3 +317,83 @@ describe("agentStore preset persistence", () => {
     expect(store.agents[0].presetMessages).toEqual(disk.presetMessages);
   });
 });
+
+describe("agentStore versioned draft writes", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.resetAllMocks();
+  });
+  it("advances the queued draft baseline only after its own save is acknowledged", async () => {
+    const store = useAgentStore();
+    store.agents = [{ ...agent, name: "First", repositoryRevision: 4 }];
+    const started = deferred(),
+      release = deferred();
+    let revision = 4;
+    storageMocks.persistAgent.mockImplementation(
+      async (snapshot: ChatAgent) => {
+        expect(snapshot.repositoryRevision).toBe(revision);
+        if (revision === 4) {
+          started.resolve();
+          await release.promise;
+        }
+        return { id: snapshot.id, revision: ++revision, deleted: false };
+      }
+    );
+    store.persistAgent(store.agents[0]);
+    await started.promise;
+    store.agents[0].name = "Second";
+    store.persistAgent(store.agents[0]);
+    expect(store.agents[0].repositoryRevision).toBe(4);
+    release.resolve();
+    await vi.waitFor(() => expect(store.agents[0].repositoryRevision).toBe(6));
+    expect(
+      storageMocks.persistAgent.mock.calls.map(([snapshot]) => [
+        snapshot.name,
+        snapshot.repositoryRevision,
+      ])
+    ).toEqual([
+      ["First", 4],
+      ["Second", 5],
+    ]);
+    expect(store.agents[0].name).toBe("Second");
+  });
+  it("retains a rejected stale draft and its baseline for user-directed merge", async () => {
+    const store = useAgentStore();
+    store.agents = [{ ...agent, name: "Unsaved draft", repositoryRevision: 2 }];
+    storageMocks.persistAgent.mockRejectedValue(
+      Object.assign(new Error("conflict"), { code: "AGENT_REVISION_CONFLICT" })
+    );
+    store.persistAgent(store.agents[0]);
+    await vi.waitFor(() =>
+      expect(storageMocks.persistAgent).toHaveBeenCalledTimes(1)
+    );
+    expect(store.agents[0]).toMatchObject({
+      name: "Unsaved draft",
+      repositoryRevision: 2,
+    });
+  });
+});
+
+it("submits the opened editor baseline even when the store has since read a newer version", async () => {
+  setActivePinia(createPinia());
+  vi.resetAllMocks();
+  const store = useAgentStore();
+  store.agents = [
+    { ...agent, name: "Newer accepted name", repositoryRevision: 8 },
+  ];
+  storageMocks.persistAgent.mockRejectedValue(new Error("version conflict"));
+  await expect(
+    store.saveAgentDraft(agent.id, {
+      name: "Old editor draft",
+      repositoryRevision: 7,
+    })
+  ).rejects.toThrow("version conflict");
+  expect(storageMocks.persistAgent.mock.calls[0][0]).toMatchObject({
+    name: "Old editor draft",
+    repositoryRevision: 7,
+  });
+  expect(store.agents[0]).toMatchObject({
+    name: "Newer accepted name",
+    repositoryRevision: 8,
+  });
+});

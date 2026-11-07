@@ -195,22 +195,7 @@ export function provideChatAreaContext(options: {
         silent: options.silent,
       });
 
-      if (bus.windowType === "detached-component") {
-        try {
-          await bus.requestAction("llm-chat:update-agent", {
-            agentId: targetId,
-            updates: data,
-          });
-        } catch (error) {
-          errorHandler.error(error, "请求更新智能体失败");
-        }
-      } else {
-        agentStore.updateAgent(targetId, data);
-      }
-    }
-
-    if (!options.silent) {
-      showEditAgentDialog.value = false;
+      await agentStore.saveAgentFromEditor(data, targetId);
     }
   };
 

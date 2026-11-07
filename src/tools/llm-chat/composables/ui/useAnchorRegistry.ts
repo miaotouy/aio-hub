@@ -1,3 +1,4 @@
+import { USER_PROFILE_TEMPLATE } from "@/shared/agents/migration";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -71,9 +72,7 @@ export const SYSTEM_ANCHORS: AnchorDefinition[] = [
     description: "用户档案内容的插入位置，支持模板编辑",
     isSystem: true,
     hasTemplate: true, // 模板锚点
-    defaultTemplate: `### {{user}}的档案
-
-{{persona}}`,
+    defaultTemplate: USER_PROFILE_TEMPLATE,
     icon: markRaw(User),
     color: "var(--el-color-primary)",
     tagType: "primary",

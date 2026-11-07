@@ -1,6 +1,6 @@
 # Agent Manager（智能体大厅）：架构与数据契约
 
-> 状态：Active | 最后更新：2026-11-04
+> 状态：Active | 最后更新：2026-11-07
 > 关联模块：`src/tools/llm-chat`（编排与参数类型）、`src/tools/st-worldbook-manager`（世界书导入）、`src/tools/sub-agent`（子智能体配置与内置释出）、`src/tools/knowledge-base`（Knowledge 访问权限）
 > 相关架构：[模型参数系统](../llm-chat/docs/architecture/model-parameter-system.md) | [工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)
 > 组件明细：[components/README.md](./components/README.md)
@@ -11,8 +11,8 @@
 
 `agent-manager` 是智能体（`ChatAgent`）实体的唯一属主模块，负责智能体的全生命周期：创建、编辑、复制、删除、导入导出、私有资产管理，以及把配置暴露给 LLM 的工具调用接口。`llm-chat`、`sub-agent` 等模块消费 Agent 数据，但不直接写盘；所有持久化路径由本模块的存储层收口。
 
-- **注册入口**：[agent-manager.registry.ts](./agent-manager.registry.ts) 声明 `id: "agent-manager"` 的 UI 工具（路由 `/agent-manager`，组件 `AgentManager.vue`）。`getMetadata()` 返回空方法列表——对外能力由 `agentManagementService` 以独立 `agentCallable` 方法形式注册（见第 7 节），注册文件本身不承载方法。
-- **数据契约属主**：`types/agent.ts`（`ChatAgent`、`SubAgentConfig`、`AgentAsset` 等）与 `types/agentImportExport.ts`（`ExportableAgent`、`AgentExportFile`、`ParsedAgentImportBundle` 等）。`store` 重新导出导入导出类型以保持向后兼容。
+- **注册入口**：[agent-manager.presentation.ts](./agent-manager.presentation.ts) 声明 `id: "agent-manager"` 的 UI 工具（路由 `/agent-manager`，组件 `AgentManager.vue`）。该入口只登记展示。`agentManagementService` 的工具方法保留为后续后台迁移来源，当前未加入后台工具目录。
+- **数据契约属主**：`types/agent.ts`（`ChatAgent`、`SubAgentConfig`、`AgentAsset` 等）与 `types/agentImportExport.ts`（`ExportableAgent`、`AgentExportFile`、`ParsedAgentImportBundle` 等）。运行时类型和默认值已迁到 `src/shared/agents/types.ts`，原入口继续导出；`store` 继续导出导入导出类型。
 - **存储根**：`getAppConfigDir()` 返回的应用数据根目录下的 `agent-manager/`，不直接调用 `appDataDir()`。
 
 ## 2. 分层结构
@@ -21,7 +21,7 @@
 AgentManager.vue            主页面：列表、搜索、分类过滤、一键开聊
 ├── stores/agentStore.ts    Pinia（llmChatAgent）：状态中心 + 编排导入导出
 │   ├── services/*          导入导出、迁移、资产、Agent 管理方法（纯业务）
-│   └── composables/storage/useAgentStorage.ts   存储层（唯一写盘收口）
+│   └── composables/storage/useAgentStorage.ts   Bun 仓储命令客户端
 └── components/
     ├── management/         生命周期对话框（创建/编辑/升级/迷你列表）
     ├── agent-editor/       核心编辑器：agentEditConfig.ts 页签表 + sections/
@@ -35,7 +35,7 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 - **Store**（[agentStore.ts](./stores/agentStore.ts)）：内存状态 `agents: ChatAgent[]`、按需加载详情（`loadAgentDetails` 以 `parameters !== undefined` 判定详情已加载）、创建时黑名单展开可选字段并补齐默认配置块（`subAgentConfig`、`toolCallConfig`、`recallConfig`、`extensionConfig` 等）。创建/更新/复制时统一剥离遗留字段 `knowledgeBaseConfig` / `knowledgeConfig` / `knowledgeSettings` 并归一 `knowledgeAccess`。
 - **Services**：无状态纯函数为主，导入导出经 Store 入口（`exportAgents` / `preflightImportAgents` / `confirmImportAgents`）调用。
-- **Storage**（[useAgentStorage.ts](./composables/storage/useAgentStorage.ts)）：文件读写、索引管理、迁移触发、保存校验。业务代码不得绕过它直接写 `agent-manager/` 目录。
+- **Storage 客户端**（[useAgentStorage.ts](./composables/storage/useAgentStorage.ts)）：调用 `agents.*`，携带草稿自身版本和操作标识。**权威仓储**在 `src/backend/agents/repository.ts`，由 Bun 执行校验、迁移、并发写入与原子提交；宿主选择存储根。
 
 ## 3. 持久化
 
@@ -43,37 +43,42 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 ```
 {appConfigDir}/agent-manager/
-├── agents-index.json        # 索引：AgentIndexItem[]（仅展示元数据，版本 1.1.0）
-└── agents/
-    └── {agentId}/
-        ├── agent.json       # 完整 ChatAgent 配置（缩进 2 的 JSON）
-        ├── avatar-*.png     # 头像（icon 字段存相对文件名）
-        └── assets/…         # 私有资产（assets 字段存相对路径）
+├── repository/{agentId}.json       # 权威实体：版本、完整配置或删除标记、操作回执
+├── repository.lock                # 跨进程事务锁
+├── repository-backups/{agentId}/…  # 迁移原文与外部配置备份
+├── agents-index.json              # 历史索引，仅供首次迁移读取
+└── agents/{agentId}/
+    ├── agent.json                 # 外部编辑投影
+    ├── avatar-*.png
+    └── assets/…
 ```
 
-索引由 `createConfigManager`（`moduleName: "agent-manager"`，500ms 防抖）管理；`syncIndex()` 扫描 `agents/` 目录与索引比对，新目录自动加载补录，已删除的从索引移除。
+每个权威实体单文件原子替换，版本、配置与操作回执一起提交。列表从权威实体构建；历史索引保留在原位置。`repositoryRevision` 仅附在编辑快照上，落盘正文和导出文件会剥离该字段。
 
 ### 3.2 写入契约
 
-- **严格校验**：`validateAgent()` 要求 `parameters` / `presetMessages` / `greetings` / `toolCallConfig` / `extensionConfig` 等详情字段非 `undefined`，否则拒绝写盘——防止「仅有索引数据的半加载对象」覆盖完整文件。`saveAgents` 批量保存时同样过滤无详情项。
-- **序列化清洗**：写盘前剥离默认上下文压缩提示词（`stripDefaultContextCompressionPromptsFromParameters`）；`icon` 若指向自身 `appdata://agent-manager/agents/{id}/` 前缀则归一为相对文件名。
-- **跳过无效写入**：内容与磁盘一致时跳过（`persistAgent` 强制写入除外）。
-- **删除**：`delete_directory_in_app_data` 将整个智能体目录移入回收站，再更新索引。
-- **复制**：`duplicateAgent` 先通过 `copy_directory_in_app_data` 物理复制整个智能体目录（含头像与资产），失败则中断流程，不产生半成品。
+- **版本比较**：保存携带 `operationId`、`expectedRevision` 和完整配置；创建使用空预期版本。后台拒绝旧版本覆盖，同一操作的相同请求返回原回执，复用操作标识提交不同内容会报冲突。
+- **完整性**：后台要求名称、模型绑定、创建时间及核心详情完整；序列化时移除默认压缩提示词，并归一自身头像路径。
+- **事务**：按宿主数据根串行排队，使用跨进程锁；原子替换权威实体是接受边界。配置投影同步失败时权威数据继续可读，后续读取或保存会重试；列表返回待处理问题。
+- **外部编辑**：正常读取消费权威实体。显式“刷新配置”使用当前编辑版本导入 `agent.json`，保存外部原文备份并产生新版本。检测到未导入的外部修改时，普通保存返回冲突并保留草稿。投影文件缺失时显式刷新返回 `missing`，权威实体继续保留。
+- **删除**：原子保存删除标记并从列表隐藏；配置、资产和备份保留在本地。重启迁移识别删除标记，避免从历史文件恢复已删除实体。恢复入口和历史清理随后续任务中心完善。
+- **复制**：现有界面继续通过宿主复制私有资产目录，新的 Agent 配置提交 Bun 创建；仓储版本随新实体生成。
 
-普通单体保存、`savePresetMessage` 与删除按 Agent ID 共用当前窗口内的写入队列。预设保存核对内存和磁盘的消息版本，写盘成功后按字段合并等待期间发生的本地修改；预设列表按消息 ID 合并，异步 Token 元数据更新同样保留。保存失败继续保留原正文，后续写入可继续执行。
+普通单体保存、预设保存、显式编辑和删除共用当前窗口的 Agent 写队列。队列仅在自己的保存回执成功后更新草稿版本。显式编辑器等待后台保存完成后关闭和提示成功；保存失败继续显示表单，切换对象也等待保存。预设保存继续核对消息版本并合并独立字段修改。
 
-预设组选择由 `utils/presetGroupSelection.ts` 维护：复制保留原选择，新增或移入的启用成员成为当前选择；切换为单选时保留首个启用成员。关闭组时记录并约束恢复选择，重新启用后恢复至多一项。编辑界面和 Store 单体保存共用这份规则。
+预设组选择由 `utils/presetGroupSelection.ts` 维护；界面和 Store 共用同一份选择规则。
 
-### 3.3 全量加载
+### 3.3 加载和搜索
 
-`loadAgents()`（经 `loadAgentsState`）读取索引后并行加载所有 `agent.json`，返回 `agents` 与 `indexedCount`。当索引为空且目录无数据时创建默认智能体；详情暂时不可读时保留磁盘索引而不是清空，读取异常时保留内存状态——避免把临时故障误判为纯净安装。
+`loadAgentsState` 从 Bun 获取完整 Agent 快照、实体计数和问题列表。存在暂不可读的历史实体时保留其计数，避免误建默认 Agent；读取异常保留当前内存状态。Tauri 和 Electron 搜索在仓储建立后读取已接受的配置，识别删除标记；仓储建立前沿用历史文件读取。
+
+当前 Pinia 继续持有编辑投影及导入导出编排。跨窗口旧草稿通过版本冲突提示用户合并；实时变更广播、Agent 工具权限解析、私有资产命令及主聊天编排继续按整体后台重构计划推进。
 
 ## 4. 导入导出
 
 ### 4.1 导出（agentExportService）
 
-导出文件契约：`{ version: 1 | 2, type: "AIO_Agent_Export", agents: ExportableAgent[], requiredFeatures?: string[] }`（含组合正文时使用文件版本 2，正文自身使用结构版本 1），格式 JSON 或 YAML。`ExportableAgent` 通过黑名单剥离 `id` / `profileId` / `createdAt` / `lastUsedAt` 等本地专属字段（批量 file 模式还剥离 `userProfileId` 之外的运行时字段），并清理预设消息的运行时元数据（`lastCalcHash`、`contentTokens`）。
+导出文件契约：`{ version: 1 | 2, type: "AIO_Agent_Export", agents: ExportableAgent[], requiredFeatures?: string[] }`（含组合正文时使用文件版本 2，正文自身使用结构版本 1），格式 JSON 或 YAML。`ExportableAgent` 通过黑名单剥离 `id` / `repositoryRevision` / `profileId` / `createdAt` / `lastUsedAt` 等本地专属字段（批量 file 模式还剥离 `userProfileId` 之外的运行时字段），并清理预设消息的运行时元数据（`lastCalcHash`、`contentTokens`）。
 
 四种 `exportType`：
 
@@ -121,11 +126,9 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 ### 5.3 迁移链
 
-存储层在每次索引/单文件读写前调用 `ensureAgentDataMigrated()`，通过 `runVersionedDataMigration`（迁移 ID `agent-manager`，版本 `cross-module-v2`）执行幂等的跨模块迁移：
+Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/agents` 与 `agents.migrated.bak`，兼容目录实体和旧平文件。当前模块优先；详情损坏时尝试可读的历史来源，原文保存至备份。原有源文件和索引继续保留，私有目录资产按缺失文件补齐，链接路径由应用路径检查拒绝。
 
-1. **llm-chat → agent-manager**：从旧位置 `llm-chat/agents` 与 `llm-chat/agents.migrated.bak` 两个来源向 `agent-manager/agents` 补充迁移——`repairInvalidEntityConfigs` 修复损坏的 `agent.json`、`mergeMissingDirectoryTree` 补齐缺失目录树（忽略 `.migration_in_progress` 标记）、`verifyDirectorySubset` 校验完整性；原数据保留，迁移完成后发通知。
-2. **v1 单文件 → v2 目录**：`runMigration()` 将 `agents/` 下遗留的 `{id}.json` 平文件迁为 `{id}/agent.json` 目录结构，头像一并复制，旧文件移入回收站。
-3. **加载期自愈**（`loadAgent` 内）：强制同步 `agent.id` 与目录名；Windows 盘符 / `file://` 绝对路径头像复制进私有目录并改写为相对文件名；`avatarHistory` 缺失时扫描目录图片重建；分类旧字符串按枚举/中文标签/遗留映射归一；最后执行 `migrateAgent()`（[agentMigrationService.ts](./services/agentMigrationService.ts)）补齐 `extensionConfig` 等缺失配置块并升级 Recall 配置到版本 4 结构。
+共享 `src/shared/agents/migration.ts` 执行核心默认值、模板锚点、分类兼容、Recall 和 Knowledge 权限迁移；前端导入预览通过同一纯迁移器处理。模板锚点元数据由调用端注入，内置用户档案模板共用同一常量。既有外部绝对头像引用保留，迁入私有资产可通过头像选择界面显式完成。
 
 ### 5.4 资产短描述
 

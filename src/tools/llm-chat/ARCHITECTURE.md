@@ -633,7 +633,7 @@ graph TD
 
 - **会话存储**: `sessions-index.json`（索引，含收藏夹元数据 `favoriteFolders`）+ `sessions/{sessionId}.json`（完整数据）。收藏状态变更仅修改索引层，无需读写会话详情文件，确保高性能。
   - **选择槽独立写入**: 批量保存内容与索引元信息时不写入 `currentSessionId`；当前会话选择由独立且串行的写入路径提交。切换会话使用单调递增的请求序号识别过期响应，仅最新请求提交选择；删除或清空全部会话时显式清空选择槽。
-- **智能体存储**: 由 `agent-manager` 持有，位于 `agent-manager/agents-index.json`（索引）+ `agent-manager/agents/{agentId}/`（独立目录，含 `agent.json`、头像和私有资产）。`llm-chat` 只经由 `useAgentStore` 读取和使用。
+- **智能体存储**: 由 Bun 的 Agent 仓储持有，位于 `agent-manager/repository/{agentId}.json`；`agents/{agentId}/agent.json` 用作外部编辑投影，目录继续保存头像和私有资产。`llm-chat` 通过 `useAgentStore` 的命令客户端读取和编辑，保存携带草稿版本；主聊天循环和 Agent 工具权限解析继续迁移。
   - **全量加载与手动刷新**: `loadAgents()` 读取所有完整智能体，避免索引与详情字段不一致；`refreshAgentFromFile()` 可从磁盘重新读取单个智能体并同步索引元数据。
   - **历史路径兼容**: 索引和实体读写前执行版本化收敛迁移；跨 WebView 锁保证同一时刻只有一个迁移者，目标有效文件优先，仅补入旧 `llm-chat/agents/` 或 `agents.migrated.bak/` 中缺失的配置与嵌套资产，成功后以完成标记常量时间跳过后续扫描。旧目录只读保留，资产路径解析继续兼容旧 `appdata://llm-chat/agents/...` 协议头。
 - **用户档案存储**: 由 `user-profile-manager` 持有，位于 `user-profile-manager/user-profiles-index.json`（索引，含 `globalProfileId`）+ `user-profile-manager/user-profiles/{profileId}/profile.json`（完整档案），头像与档案文件放在同一专属目录。`loadProfiles()` 会全量读取完整档案。

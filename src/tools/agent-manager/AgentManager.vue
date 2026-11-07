@@ -115,23 +115,22 @@ const handleEditAgent = async (agent: ChatAgent) => {
   }
 };
 
-const handleSaveAgent = (
+const handleSaveAgent = async (
   data: AgentEditData,
   options: { silent?: boolean; agentId?: string } = {}
 ) => {
   if (editDialogMode.value === "edit") {
     const agentId = options.agentId || selectedAgentForEdit.value?.id;
     if (!agentId) return;
-    agentStore.updateAgent(agentId, data);
+    await agentStore.saveAgentFromEditor(data, agentId);
     if (!options.silent) customMessage.success("智能体已更新");
     return;
   }
 
-  const agentId = agentStore.createAgent(
-    data.name,
-    data.profileId,
-    data.modelId,
-    data
+  const agentId = await agentStore.saveAgentFromEditor(
+    data,
+    options.agentId || `agent-${crypto.randomUUID()}`,
+    true
   );
   void agentStore.ensurePresetAssetsImported(agentId);
   customMessage.success(`智能体 "${data.name}" 创建成功`);
@@ -149,7 +148,7 @@ const handleDuplicateAgent = async (agent: ChatAgent) => {
 const handleDeleteAgent = async (agent: ChatAgent) => {
   try {
     await ElMessageBox.confirm(
-      `确定要删除智能体 "${agent.displayName || agent.name}" 吗？此操作不可撤销。`,
+      `确定要删除智能体 "${agent.displayName || agent.name}" 吗？智能体将从列表移除，历史配置与资产保留在本地。`,
       "提示",
       {
         confirmButtonText: "确定",
@@ -309,7 +308,7 @@ const handleImportAgents = () => {
         v-model:visible="editDialogVisible"
         :mode="editDialogMode"
         :agent="selectedAgentForEdit"
-        @save="handleSaveAgent"
+        :save-agent="handleSaveAgent"
       />
     </div>
   </div>

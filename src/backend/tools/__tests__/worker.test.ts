@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { AgentRepositoryRpc } from "../../../shared/runtime/agents";
 import { it, expect } from "vitest";
 import { spawn, execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -295,5 +296,80 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     );
     if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
       await fs.rm(temp, { recursive: true, force: true });
+  }
+}, 20000);
+
+it("persists versioned Agent RPC writes and retries across a packaged Bun restart", async () => {
+  const { createAgentRepositoryClient } =
+    await import("../../../shared/runtime/agents");
+  const { DEFAULT_AGENT_EXTENSION_CONFIG, DEFAULT_TOOL_CALL_CONFIG } =
+    await import("../../../shared/agents/types");
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-agent-worker-"));
+  const bundle = path.join(temp, "worker.cjs"),
+    data = path.join(temp, "data");
+  let running: Awaited<ReturnType<typeof worker>> | undefined;
+  try {
+    await promisify(execFile)(
+      "bun",
+      [
+        "build",
+        "src/background-runtime/worker.ts",
+        "--target=bun",
+        "--format=cjs",
+        "--minify",
+        "--outfile",
+        bundle,
+      ],
+      { cwd: root, windowsHide: true }
+    );
+    running = await worker(bundle, data);
+    const client = createAgentRepositoryClient({
+      call<M extends keyof AgentRepositoryRpc>(
+        method: M,
+        payload: AgentRepositoryRpc[M]["params"]
+      ) {
+        const frame = JSON.parse(JSON.stringify({ method, payload }));
+        if (!("payload" in frame)) throw new Error("Missing IPC payload");
+        return running!.call<AgentRepositoryRpc[M]["result"]>(
+          method,
+          frame.payload
+        );
+      },
+    });
+    expect(await client.list()).toEqual({
+      agents: [],
+      indexedCount: 0,
+      issues: [],
+    });
+    const command = {
+      operationId: crypto.randomUUID(),
+      expectedRevision: null,
+      agent: {
+        id: "agent-worker",
+        name: "后台 Agent",
+        profileId: "profile",
+        modelId: "model",
+        createdAt: "2026-11-07",
+        parameters: {},
+        presetMessages: [],
+        greetings: [],
+        toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+        extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+      },
+    };
+    const receipt = await client.save(command);
+    await running.stop();
+    running = await worker(bundle, data);
+    expect(await client.save(command)).toEqual(receipt);
+    expect(await client.get(command.agent.id)).toMatchObject({
+      name: "后台 Agent",
+      repositoryRevision: receipt.revision,
+    });
+    await expect(
+      client.save({ ...command, operationId: crypto.randomUUID() })
+    ).rejects.toMatchObject({ code: "AGENT_REVISION_CONFLICT" });
+  } finally {
+    await running?.stop();
+    await fs.rm(temp, { recursive: true, force: true });
   }
 }, 20000);

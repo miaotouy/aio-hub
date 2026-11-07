@@ -1,0 +1,303 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { AgentRepository } from "./repository";
+import { BackendServices } from "../services";
+import {
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  DEFAULT_TOOL_CALL_CONFIG,
+  type ChatAgent,
+} from "../../shared/agents/types";
+
+let root: string;
+const fixture = (id = "agent-1"): ChatAgent => ({
+  id,
+  name: "Agent",
+  profileId: "profile",
+  modelId: "model",
+  createdAt: "2026-11-07T00:00:00Z",
+  parameters: {},
+  presetMessages: [],
+  greetings: [],
+  toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+  extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+});
+async function put(relative: string, value: string | object) {
+  const filename = path.join(root, relative);
+  await fs.mkdir(path.dirname(filename), { recursive: true });
+  await fs.writeFile(
+    filename,
+    typeof value === "string" ? value : JSON.stringify(value),
+    "utf8"
+  );
+  return filename;
+}
+const save = (
+  repository: AgentRepository,
+  agent: ChatAgent,
+  expectedRevision: number | null = agent.repositoryRevision ?? null,
+  operationId = crypto.randomUUID()
+) => repository.save({ agent, expectedRevision, operationId });
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-agents-"));
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+describe("Agent authoritative repository", () => {
+  it("migrates legacy details and assets once, preserving originals and explicit deletion across restarts", async () => {
+    const legacy = {
+      ...fixture(),
+      parameters: undefined,
+      greetings: undefined,
+      category: "编程",
+      icon: "appdata://llm-chat/agents/agent-1/avatar.png",
+    };
+    const original = JSON.stringify(legacy, null, 4);
+    const filename = await put("llm-chat/agents/agent-1/agent.json", original);
+    await put("llm-chat/agents/agent-1/avatar.png", "image-data");
+    const repository = new AgentRepository(root);
+    const loaded = await repository.get("agent-1");
+    expect(loaded).toMatchObject({
+      id: "agent-1",
+      parameters: {},
+      greetings: [],
+      category: "expert",
+      repositoryRevision: 1,
+    });
+    expect(await fs.readFile(filename, "utf8")).toBe(original);
+    expect(
+      await fs.readFile(
+        path.join(root, "agent-manager/agents/agent-1", loaded!.icon!),
+        "utf8"
+      )
+    ).toBe("image-data");
+    expect(
+      await fs.readFile(
+        path.join(root, "agent-manager/agents/agent-1/avatar.png"),
+        "utf8"
+      )
+    ).toBe("image-data");
+    const operationId = crypto.randomUUID();
+    const removed = await repository.delete({
+      id: "agent-1",
+      expectedRevision: 1,
+      operationId,
+    });
+    const restarted = new AgentRepository(root);
+    expect((await restarted.list()).agents).toEqual([]);
+    expect(
+      await restarted.delete({
+        id: "agent-1",
+        expectedRevision: 1,
+        operationId,
+      })
+    ).toEqual(removed);
+    await expect(save(restarted, fixture())).rejects.toMatchObject({
+      code: "AGENT_REVISION_CONFLICT",
+    });
+    expect(await fs.readFile(filename, "utf8")).toBe(original);
+  });
+  it("uses the current module before historical copies and keeps unreadable indexed entities visible as issues", async () => {
+    await put("agent-manager/agents/agent-1.json", {
+      ...fixture(),
+      name: "Current",
+      icon: "legacy.png",
+    });
+    await put("agent-manager/agents/legacy.png", "flat-avatar");
+    await put("llm-chat/agents/agent-1/agent.json", {
+      ...fixture(),
+      name: "Old",
+    });
+    await put("llm-chat/agents/agent-1/assets/old-picture.png", "old-picture");
+    await put("llm-chat/agents/shared-assets/preview.png", "shared-image");
+    await put("agent-manager/agents-index.json", {
+      agents: [{ id: "agent-1" }, { id: "broken" }],
+    });
+    await put("agent-manager/agents/broken/agent.json", "{broken");
+    const result = await new AgentRepository(root).list();
+    expect(result.agents.map((agent) => agent.name)).toEqual(["Current"]);
+    expect(result.indexedCount).toBe(2);
+    expect(
+      await fs.readFile(
+        path.join(root, "agent-manager/agents/agent-1/legacy.png"),
+        "utf8"
+      )
+    ).toBe("flat-avatar");
+    expect(
+      await fs.readFile(
+        path.join(root, "agent-manager/agents/agent-1/assets/old-picture.png"),
+        "utf8"
+      )
+    ).toBe("old-picture");
+    expect(result.issues).toEqual([expect.objectContaining({ id: "broken" })]);
+  });
+  it("serializes separate owners, rejects stale drafts, and replays accepted writes without advancing versions", async () => {
+    const first = new AgentRepository(root),
+      second = new AgentRepository(root);
+    await save(first, fixture());
+    const a = (await first.get("agent-1"))!,
+      b = (await second.get("agent-1"))!;
+    const operationId = crypto.randomUUID();
+    a.name = "A";
+    b.name = "B";
+    const results = await Promise.allSettled([
+      save(first, a, 1, operationId),
+      save(second, b),
+    ]);
+    expect(results.map((result) => result.status)).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    expect(results[1]).toMatchObject({
+      reason: { code: "AGENT_REVISION_CONFLICT" },
+    });
+    expect(
+      await save(
+        second,
+        Object.fromEntries(Object.entries(a).reverse()) as ChatAgent,
+        1,
+        operationId
+      )
+    ).toMatchObject({
+      revision: 2,
+    });
+    await expect(save(second, b, 1, operationId)).rejects.toMatchObject({
+      code: "AGENT_OPERATION_REUSED",
+    });
+    expect(await second.get("agent-1")).toMatchObject({
+      name: "A",
+      repositoryRevision: 2,
+    });
+  });
+  it("imports external edits explicitly with CAS and retains canonical data when the projection is missing", async () => {
+    const repository = new AgentRepository(root);
+    await save(repository, fixture());
+    const draft = (await repository.get("agent-1"))!;
+    const external = { ...fixture(), name: "External" };
+    const filename = await put(
+      "agent-manager/agents/agent-1/agent.json",
+      external
+    );
+    expect((await repository.get("agent-1"))?.name).toBe("Agent");
+    await expect(
+      save(repository, { ...draft, name: "Draft" })
+    ).rejects.toMatchObject({ code: "AGENT_EXTERNAL_CHANGED" });
+    const refreshed = await repository.refreshFile({
+      id: draft.id,
+      expectedRevision: 1,
+      operationId: crypto.randomUUID(),
+    });
+    expect(refreshed.agent).toMatchObject({
+      name: "External",
+      repositoryRevision: 2,
+    });
+    await expect(save(repository, draft)).rejects.toMatchObject({
+      code: "AGENT_REVISION_CONFLICT",
+    });
+    await fs.unlink(filename);
+    expect(
+      await repository.refreshFile({
+        id: draft.id,
+        expectedRevision: 2,
+        operationId: crypto.randomUUID(),
+      })
+    ).toEqual({ agent: null, missing: true, removed: false });
+    expect(await new AgentRepository(root).get(draft.id)).toMatchObject({
+      name: "External",
+      repositoryRevision: 2,
+    });
+  });
+  it("recovers an accepted write after projection I/O failure and backend restart", async () => {
+    const repository = new AgentRepository(root);
+    const rename = fs.rename.bind(fs);
+    const fault = vi
+      .spyOn(fs, "rename")
+      .mockImplementation(async (source, target) => {
+        if (String(target).endsWith(`${path.sep}agent.json`))
+          throw Object.assign(new Error("projection unavailable"), {
+            code: "EACCES",
+          });
+        return rename(source, target);
+      });
+    const agent = fixture();
+    const operationId = crypto.randomUUID();
+    const receipt = await save(repository, agent, null, operationId);
+    expect(receipt.revision).toBe(1);
+    fault.mockRestore();
+    const restarted = new AgentRepository(root);
+    expect(await restarted.get(agent.id)).toMatchObject({
+      name: "Agent",
+      repositoryRevision: 1,
+    });
+    expect(await save(restarted, agent, null, operationId)).toEqual(receipt);
+    expect(
+      JSON.parse(
+        await fs.readFile(
+          path.join(root, "agent-manager/agents/agent-1/agent.json"),
+          "utf8"
+        )
+      )
+    ).toMatchObject({ name: "Agent" });
+    const latest = (await restarted.get(agent.id))!;
+    await save(restarted, { ...latest, name: "Next" });
+    expect(
+      JSON.parse(
+        await fs.readFile(
+          path.join(root, "agent-manager/agents/agent-1/agent.json"),
+          "utf8"
+        )
+      )
+    ).toMatchObject({ name: "Next" });
+  });
+  it("retains the accepted document when an interrupted later write fails before commit", async () => {
+    const repository = new AgentRepository(root);
+    await save(repository, fixture());
+    const draft = (await repository.get("agent-1"))!;
+    const rename = fs.rename.bind(fs);
+    vi.spyOn(fs, "rename").mockImplementation(async (source, target) => {
+      if (String(target).includes(`${path.sep}repository${path.sep}`))
+        throw new Error("disk unavailable");
+      return rename(source, target);
+    });
+    await expect(save(repository, { ...draft, name: "Lost" })).rejects.toThrow(
+      "disk unavailable"
+    );
+    vi.restoreAllMocks();
+    expect(await new AgentRepository(root).get(draft.id)).toMatchObject({
+      name: "Agent",
+      repositoryRevision: 1,
+    });
+  });
+  it("validates completeness and confines RPC identities to the host-owned root", async () => {
+    const services = new BackendServices(root);
+    try {
+      await expect(
+        services.call("agents.save", {
+          operationId: crypto.randomUUID(),
+          expectedRevision: null,
+          agent: { ...fixture(), parameters: undefined },
+        })
+      ).rejects.toMatchObject({ code: "INVALID_AGENT" });
+      await expect(
+        services.call("agents.get", { id: "../escape" })
+      ).rejects.toMatchObject({ code: "INVALID_AGENT_ID" });
+      await services.call("agents.save", {
+        operationId: crypto.randomUUID(),
+        expectedRevision: null,
+        agent: fixture(),
+      });
+      expect(await services.call("agents.list", null)).toMatchObject({
+        indexedCount: 1,
+        agents: [expect.objectContaining({ repositoryRevision: 1 })],
+      });
+    } finally {
+      await services.shutdown();
+    }
+  });
+});

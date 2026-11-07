@@ -125,8 +125,17 @@ struct WorkerResponse {
     protocol_version: u32,
     id: String,
     ok: bool,
+    #[serde(default, deserialize_with = "deserialize_present_value")]
     result: Option<Value>,
     error: Option<WorkerError>,
+}
+
+// Serde's Option maps explicit JSON null to None; successful RPC null must remain a result.
+fn deserialize_present_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -409,7 +418,12 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "tools.query"
+        "agents.list"
+            | "agents.get"
+            | "agents.save"
+            | "agents.delete"
+            | "agents.refreshFile"
+            | "tools.query"
             | "tools.list"
             | "tools.submit"
             | "tools.submitAgent"
@@ -569,4 +583,21 @@ pub async fn background_runtime_get_status(
         runtime_version,
         last_heartbeat_at: Some(state.0.last_heartbeat_at.load(Ordering::SeqCst)),
     })
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::WorkerResponse;
+    use serde_json::Value;
+
+    #[test]
+    fn distinguishes_explicit_null_results_from_missing_results() {
+        let response: WorkerResponse =
+            serde_json::from_str(r#"{"protocolVersion":2,"id":"r1","ok":true,"result":null}"#)
+                .unwrap();
+        assert_eq!(response.result, Some(Value::Null));
+        let missing: WorkerResponse =
+            serde_json::from_str(r#"{"protocolVersion":2,"id":"r1","ok":true}"#).unwrap();
+        assert_eq!(missing.result, None);
+    }
 }

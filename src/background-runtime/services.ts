@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { AgentRepositoryError } from "../backend/agents/repository";
 import { BackendServices } from "../backend/services";
 import { ToolRuntimeError } from "../backend/tools/types";
 import { BackgroundHttpRequests } from "./http-requests";
@@ -117,7 +118,8 @@ export class BackgroundRuntimeServices {
   ): Promise<BackgroundJsRuntimeResponse> {
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
-      request.method.startsWith("tools.")
+      (request.method.startsWith("tools.") ||
+        request.method.startsWith("agents."))
     ) {
       if (!this.backend)
         return this.failure(
@@ -135,7 +137,8 @@ export class BackgroundRuntimeServices {
       } catch (error) {
         return this.failure(
           request,
-          error instanceof ToolRuntimeError
+          error instanceof ToolRuntimeError ||
+            error instanceof AgentRepositoryError
             ? error.code
             : "TOOL_SERVICE_FAILED",
           error instanceof Error ? error.message : "后台工具服务执行失败"

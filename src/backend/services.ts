@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { AgentRepository, AgentRepositoryError } from "./agents/repository";
+import {
+  AGENT_REPOSITORY_METHODS,
+  type AgentRepositoryRpc,
+} from "../shared/runtime/agents";
 
 import { TOOL_RUNTIME_METHODS } from "../shared/runtime/tools";
 import type { ToolRuntimeRpc, ToolTaskCursor } from "../shared/runtime/tools";
@@ -14,10 +19,12 @@ import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
+  readonly agents: AgentRepository;
   readonly registry: BackendToolRegistry;
   readonly tools: BackendToolRuntime;
   private ready: Promise<void>;
   constructor(root: string, loadPolicy?: () => Promise<ContextFilePolicy>) {
+    this.agents = new AgentRepository(root);
     const registry = (this.registry = new BackendToolRegistry(
       createModuleLogger("backend/tools")
     ));
@@ -35,6 +42,30 @@ export class BackendServices {
     void this.ready.catch(() => {});
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if ((AGENT_REPOSITORY_METHODS as readonly string[]).includes(method)) {
+      if (method === "agents.list") return this.agents.list();
+      if (!payload || typeof payload !== "object" || Array.isArray(payload))
+        throw new AgentRepositoryError(
+          "INVALID_AGENT_COMMAND",
+          "智能体操作参数无效"
+        );
+      switch (method as keyof AgentRepositoryRpc) {
+        case "agents.get":
+          return this.agents.get((payload as { id: string }).id);
+        case "agents.save":
+          return this.agents.save(
+            payload as AgentRepositoryRpc["agents.save"]["params"]
+          );
+        case "agents.delete":
+          return this.agents.delete(
+            payload as AgentRepositoryRpc["agents.delete"]["params"]
+          );
+        case "agents.refreshFile":
+          return this.agents.refreshFile(
+            payload as AgentRepositoryRpc["agents.refreshFile"]["params"]
+          );
+      }
+    }
     if (!(TOOL_RUNTIME_METHODS as readonly string[]).includes(method))
       throw new ToolRuntimeError(
         "METHOD_NOT_IMPLEMENTED",

@@ -640,7 +640,7 @@ onMounted(async () => {
       :initial-section="initialEditSection"
       sync-to-chat
       @update:visible="showEditAgentDialog = $event"
-      @save="handleSaveAgent"
+      :save-agent="handleSaveAgent"
     />
 
     <!-- 编辑用户档案对话框 -->

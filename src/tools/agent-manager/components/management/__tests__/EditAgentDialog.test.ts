@@ -6,6 +6,8 @@ import type { AgentEditData, ChatAgent } from "../../../types/agent";
 const mocks = vi.hoisted(() => ({
   agents: new Map<string, ChatAgent>(),
   warning: vi.fn(),
+  error: vi.fn(),
+  save: vi.fn(),
 }));
 vi.mock("../../../stores/agentStore", () => ({
   useAgentStore: () => ({
@@ -28,7 +30,7 @@ vi.mock("@/tools/agent-manager/utils/agentAssetUtils", () => ({
   resolveAgentAvatarPath: () => "",
 }));
 vi.mock("@/utils/customMessage", () => ({
-  customMessage: { warning: mocks.warning },
+  customMessage: { warning: mocks.warning, error: mocks.error },
 }));
 vi.mock("../../agent-editor/AgentEditor.vue", () => ({
   default: {
@@ -50,6 +52,7 @@ const MiniAgentList = (await import("../MiniAgentList.vue")).default;
 function agent(id: string, temperature: number): ChatAgent {
   return {
     id,
+    repositoryRevision: 3,
     name: id,
     profileId: "profile",
     modelId: "model",
@@ -72,6 +75,7 @@ function agent(id: string, temperature: number): ChatAgent {
 function openDialog(props: Record<string, unknown> = {}) {
   return mount(EditAgentDialog, {
     props: {
+      saveAgent: mocks.save,
       visible: true,
       mode: "edit",
       agent: mocks.agents.get("agent-a"),
@@ -103,14 +107,18 @@ describe("agent configuration draft persistence", () => {
     mocks.agents.clear();
     mocks.agents.set("agent-a", agent("agent-a", 0.4));
     mocks.agents.set("agent-b", agent("agent-b", 1.2));
-    mocks.warning.mockClear();
+    vi.clearAllMocks();
+    mocks.save.mockResolvedValue(undefined);
   });
 
   it("discards an unsaved nested draft, then saves and reloads parameters and output options", async () => {
     const original = mocks.agents.get("agent-a")!;
     const wrapper = openDialog({
-      onSave: (data: AgentEditData, options: { agentId: string }) =>
-        mocks.agents.set(options.agentId, { ...original, ...data }),
+      saveAgent: mocks.save.mockImplementation(
+        (data: AgentEditData, options: { agentId: string }) => {
+          mocks.agents.set(options.agentId, { ...original, ...data });
+        }
+      ),
     });
     await flushPromises();
     await wrapper.get("[data-field=temperature]").setValue("0.8");
@@ -120,7 +128,7 @@ describe("agent configuration draft persistence", () => {
       "original"
     );
     await wrapper.get("[data-testid=agent-editor-cancel]").trigger("click");
-    expect(wrapper.emitted("save")).toBeUndefined();
+    expect(mocks.save).not.toHaveBeenCalled();
     await wrapper.setProps({ visible: false });
     await wrapper.setProps({ visible: true });
     await flushPromises();
@@ -135,7 +143,7 @@ describe("agent configuration draft persistence", () => {
       .get("[data-field=visualGuideline]")
       .setValue("saved guideline");
     await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
-    const saved = wrapper.emitted("save")![0][0] as AgentEditData;
+    const saved = mocks.save.mock.calls[0][0] as AgentEditData;
     expect(saved.parameters).toMatchObject({
       temperature: 0.9,
       enabledParameters: ["temperature", "maxTokens"],
@@ -164,7 +172,7 @@ describe("agent configuration draft persistence", () => {
     await flushPromises();
     await wrapper.get("[data-field=temperature]").setValue("0.6");
     await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
-    const saved = wrapper.emitted("save")![0][0] as AgentEditData;
+    const saved = mocks.save.mock.calls[0][0] as AgentEditData;
     expect(saved.parameters?.temperature).toBe(0.6);
     expect(initialData.parameters?.temperature).toBe(0.2);
     expect(saved.parameters?.custom).toEqual(initialData.parameters?.custom);
@@ -179,21 +187,87 @@ describe("agent configuration draft persistence", () => {
       .getComponent(MiniAgentList)
       .vm.$emit("switch", mocks.agents.get("agent-b"));
     await flushPromises();
-    expect(wrapper.emitted("save")![0][1]).toMatchObject({
+    expect(mocks.save.mock.calls[0][1]).toMatchObject({
       agentId: "agent-a",
       silent: true,
     });
     expect(
-      (wrapper.emitted("save")![0][0] as AgentEditData).parameters?.temperature
+      (mocks.save.mock.calls[0][0] as AgentEditData).parameters?.temperature
     ).toBe(0.7);
     expect(
       (wrapper.get("[data-field=temperature]").element as HTMLInputElement)
         .value
     ).toBe("1.2");
     await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
-    expect(wrapper.emitted("save")![1][1]).toMatchObject({
+    expect(mocks.save.mock.calls[1][1]).toMatchObject({
       agentId: "agent-b",
     });
+    wrapper.unmount();
+  });
+  it("keeps a rejected versioned draft open and waits for acknowledgement before switching", async () => {
+    const wrapper = openDialog();
+    await flushPromises();
+    await wrapper.get("[data-field=temperature]").setValue("0.95");
+    mocks.save.mockRejectedValueOnce(new Error("conflict"));
+    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await flushPromises();
+    expect(mocks.save.mock.calls[0][0]).toMatchObject({
+      repositoryRevision: 3,
+      parameters: { temperature: 0.95 },
+    });
+    expect(wrapper.emitted("update:visible")).toBeUndefined();
+    expect(
+      (wrapper.get("[data-field=temperature]").element as HTMLInputElement)
+        .value
+    ).toBe("0.95");
+    let accept!: () => void;
+    mocks.save.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          accept = resolve;
+        })
+    );
+    wrapper
+      .getComponent(MiniAgentList)
+      .vm.$emit("switch", mocks.agents.get("agent-b"));
+    await flushPromises();
+    expect(
+      (wrapper.get("[data-field=temperature]").element as HTMLInputElement)
+        .value
+    ).toBe("0.95");
+    accept();
+    await flushPromises();
+    expect(
+      (wrapper.get("[data-field=temperature]").element as HTMLInputElement)
+        .value
+    ).toBe("1.2");
+    wrapper.unmount();
+  });
+  it("does not close a reopened editor when the previous Agent save finishes", async () => {
+    let accept!: () => void;
+    mocks.save.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          accept = resolve;
+        })
+    );
+    const wrapper = openDialog();
+    await flushPromises();
+    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await flushPromises();
+    await wrapper.setProps({ visible: false });
+    await wrapper.setProps({
+      visible: true,
+      agent: mocks.agents.get("agent-b"),
+    });
+    await flushPromises();
+    accept();
+    await flushPromises();
+    expect(wrapper.emitted("update:visible")).toBeUndefined();
+    expect(
+      (wrapper.get("[data-field=temperature]").element as HTMLInputElement)
+        .value
+    ).toBe("1.2");
     wrapper.unmount();
   });
 });

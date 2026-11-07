@@ -1,0 +1,700 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { stableJson } from "../../shared/runtime/json";
+import type { JsonValue } from "../../shared/runtime/tools";
+import { isAgentId } from "../../shared/agents/identity";
+import { createModuleLogger } from "../logging";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { lock } from "proper-lockfile";
+import {
+  applicationPath,
+  relativeApplicationPath,
+  writeAtomic,
+} from "../../background-runtime/host/application-files";
+import { migrateAgent } from "../../shared/agents/migration";
+import {
+  AgentCategory,
+  AgentCategoryLabels,
+  type ChatAgent,
+} from "../../shared/agents/types";
+import { stripDefaultContextCompressionPromptsFromParameters } from "../../tools/llm-chat/types/llm";
+import type {
+  AgentIdentityCommand,
+  AgentRepositoryIssue,
+  AgentRepositorySnapshot,
+  AgentWriteCommand,
+  AgentWriteReceipt,
+} from "../../shared/runtime/agents";
+
+export class AgentRepositoryError extends Error {
+  constructor(
+    readonly code: string,
+    message: string
+  ) {
+    super(message);
+    this.name = "AgentRepositoryError";
+  }
+}
+interface RecordFile {
+  schema: 1;
+  id: string;
+  revision: number;
+  document: ChatAgent | null;
+  projection: { before: string | null; after: string | null };
+  operations: Record<
+    string,
+    { fingerprint: string; receipt: AgentWriteReceipt }
+  >;
+}
+const queues = new Map<string, Promise<unknown>>();
+const hash = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
+const encoded = (agent: ChatAgent) => JSON.stringify(agent, null, 2);
+const fail = (code: string, message: string): never => {
+  throw new AgentRepositoryError(code, message);
+};
+function identity(value: unknown): asserts value is string {
+  if (!isAgentId(value)) fail("INVALID_AGENT_ID", "智能体标识无效");
+  try {
+    relativeApplicationPath(value);
+  } catch {
+    fail("INVALID_AGENT_ID", "智能体标识无效");
+  }
+}
+function revision(value: unknown, allowNull = false) {
+  if (allowNull && value === null) return;
+  if (!Number.isSafeInteger(value) || (value as number) < 1)
+    fail("INVALID_AGENT_REVISION", "请重新加载智能体后保存");
+}
+function document(value: unknown, id: string): ChatAgent {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    fail("INVALID_AGENT", "智能体配置格式无效");
+  const agent = JSON.parse(JSON.stringify(value)) as ChatAgent;
+  for (const key of ["name", "profileId", "modelId", "createdAt"] as const)
+    if (typeof agent[key] !== "string" || !agent[key].trim())
+      fail("INVALID_AGENT", `智能体配置缺少 ${key}`);
+  if (
+    agent.id !== id ||
+    !agent.parameters ||
+    typeof agent.parameters !== "object" ||
+    Array.isArray(agent.parameters) ||
+    !Array.isArray(agent.presetMessages) ||
+    !Array.isArray(agent.greetings) ||
+    !agent.toolCallConfig ||
+    typeof agent.toolCallConfig !== "object" ||
+    Array.isArray(agent.toolCallConfig) ||
+    !agent.extensionConfig ||
+    typeof agent.extensionConfig !== "object" ||
+    Array.isArray(agent.extensionConfig)
+  )
+    fail("INVALID_AGENT", "智能体详情尚未完整加载，请保留草稿并重新加载");
+  delete agent.repositoryRevision;
+  agent.parameters = stripDefaultContextCompressionPromptsFromParameters(
+    agent.parameters
+  );
+  const prefix = `appdata://agent-manager/agents/${id}/`;
+  if (agent.icon?.trim().startsWith(prefix))
+    agent.icon = agent.icon.trim().slice(prefix.length);
+  return agent;
+}
+/** Per-entity atomic envelope is the acceptance boundary. agent.json is an external-editor projection. */
+export class AgentRepository {
+  private readonly logger = createModuleLogger("backend/agents");
+  private initialized?: Promise<void>;
+  private issues: AgentRepositoryIssue[] = [];
+  constructor(private readonly root: string) {}
+  private filename(id: string) {
+    identity(id);
+    return this.safe(`agent-manager/repository/${id}.json`);
+  }
+  private safe(relative: string) {
+    return applicationPath(this.root, relative);
+  }
+  private projection(id: string) {
+    identity(id);
+    return this.safe(`agent-manager/agents/${id}/agent.json`);
+  }
+  private async optional(relative: string) {
+    try {
+      return await fs.readFile(await this.safe(relative), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  private async transaction<T>(
+    operation: (check: () => Promise<void>) => Promise<T>
+  ): Promise<T> {
+    const key =
+      process.platform === "win32"
+        ? path.resolve(this.root).toLowerCase()
+        : path.resolve(this.root);
+    const task = (queues.get(key) ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        const dir = await this.safe("agent-manager/repository");
+        await fs.mkdir(dir, { recursive: true });
+        let compromised: Error | undefined;
+        const release = await lock(dir, {
+          realpath: false,
+          lockfilePath: await this.safe("agent-manager/repository.lock"),
+          stale: 30000,
+          update: 5000,
+          retries: { retries: 200, factor: 1, minTimeout: 25, maxTimeout: 25 },
+          onCompromised: (error) => {
+            compromised = error;
+          },
+        });
+        const check = async () => {
+          if (compromised)
+            fail("AGENT_LOCK_LOST", "智能体保存锁已失效，请重试");
+          await this.safe("agent-manager/repository");
+          await this.safe("agent-manager/repository.lock");
+        };
+        try {
+          await check();
+          return await operation(check);
+        } finally {
+          await release().catch((error) => {
+            if (!compromised) throw error;
+          });
+        }
+      });
+    queues.set(key, task);
+    void task
+      .finally(() => {
+        if (queues.get(key) === task) queues.delete(key);
+      })
+      .catch(() => {});
+    return task;
+  }
+  private async readRecord(id: string): Promise<RecordFile | null> {
+    identity(id);
+    const raw = await this.optional(`agent-manager/repository/${id}.json`);
+    if (raw === null) return null;
+    try {
+      const record = JSON.parse(raw) as RecordFile;
+      if (
+        record.schema !== 1 ||
+        record.id !== id ||
+        !Number.isSafeInteger(record.revision) ||
+        record.revision < 1 ||
+        !record.operations ||
+        !record.projection
+      )
+        throw new Error();
+      if (record.document) document(record.document, id);
+      else if (record.document !== null) throw new Error();
+      return record;
+    } catch {
+      return fail(
+        "AGENT_RECORD_CORRUPT",
+        "智能体仓储文件损坏，原文件已保留，请检查备份"
+      );
+    }
+  }
+  private async commit(record: RecordFile, check: () => Promise<void>) {
+    await check();
+    await writeAtomic(
+      await this.filename(record.id),
+      JSON.stringify(record, null, 2)
+    );
+  }
+  private snapshot(record: RecordFile): ChatAgent | null {
+    return record.document
+      ? {
+          ...JSON.parse(JSON.stringify(record.document)),
+          repositoryRevision: record.revision,
+        }
+      : null;
+  }
+  private async backup(id: string, raw: string) {
+    const target = await this.safe(
+      `agent-manager/repository-backups/${id}/${hash(raw)}.json`
+    );
+    await writeAtomic(target, raw);
+  }
+  /** Repairs the commit -> projection crash window only while the observed external file matches the accepted base. */
+  private async materialize(record: RecordFile) {
+    if (!record.document) return;
+    const relative = `agent-manager/agents/${record.id}/agent.json`;
+    const raw = await this.optional(relative);
+    const currentHash = raw === null ? null : hash(raw);
+    if (currentHash === record.projection.after) return;
+    if (raw !== null && currentHash !== record.projection.before)
+      fail(
+        "AGENT_EXTERNAL_CHANGED",
+        "配置文件有外部改动，请保留草稿并刷新配置后合并"
+      );
+    if (raw !== null) await this.backup(record.id, raw);
+    await writeAtomic(
+      await this.projection(record.id),
+      encoded(record.document)
+    );
+  }
+  private async migrateOwnedAvatar(agent: ChatAgent, sourceBase: string) {
+    const icon = agent.icon?.trim().replace(/^"(.*)"$/, "$1");
+    if (!icon) return;
+    let source: string, destination: string;
+    if (icon.startsWith("appdata://")) {
+      source = icon.slice("appdata://".length).replace(/\\/g, "/");
+      if (!/^(agent-manager|llm-chat)\/agents\//.test(source)) return;
+      if (source.startsWith(`agent-manager/agents/${agent.id}/`)) return;
+      destination = `avatar-${hash(source).slice(0, 16)}${path.extname(source)}`;
+    } else {
+      if (
+        /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(icon) ||
+        icon.startsWith("/") ||
+        icon.startsWith("\\")
+      )
+        return;
+      source = `${sourceBase}/${icon.replace(/\\/g, "/")}`;
+      destination = icon.replace(/\\/g, "/");
+    }
+    const from = await this.safe(source);
+    const to = await this.safe(
+      `agent-manager/agents/${agent.id}/${destination}`
+    );
+    if (from === to) return;
+    let stat;
+    try {
+      stat = await fs.stat(from);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    if (!stat.isFile()) return;
+    await fs.mkdir(path.dirname(to), { recursive: true });
+    await fs.copyFile(from, to, fs.constants.COPYFILE_EXCL).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    });
+    agent.icon = destination;
+    if (agent.avatarHistory && !agent.avatarHistory.includes(destination))
+      agent.avatarHistory.push(destination);
+  }
+  private async normalize(
+    raw: string,
+    id: string,
+    sourceBase = `agent-manager/agents/${id}`
+  ): Promise<ChatAgent> {
+    const agent = JSON.parse(raw) as ChatAgent;
+    if (!agent || typeof agent !== "object" || Array.isArray(agent))
+      fail("INVALID_AGENT", "智能体配置格式无效");
+    agent.id = id;
+    migrateAgent(agent);
+    if (agent.category) {
+      const labels = Object.entries(AgentCategoryLabels).find(
+        ([, label]) => label === agent.category
+      );
+      const legacy: Record<string, AgentCategory> = {
+        工具: AgentCategory.Workflow,
+        编程: AgentCategory.Expert,
+        写作: AgentCategory.Creative,
+        角色扮演: AgentCategory.Character,
+        助手: AgentCategory.Assistant,
+      };
+      agent.category = (labels?.[0] ??
+        legacy[agent.category] ??
+        agent.category) as AgentCategory;
+    }
+    await this.migrateOwnedAvatar(agent, sourceBase);
+    if (!agent.avatarHistory) {
+      const entries = await this.entries(`agent-manager/agents/${id}`);
+      agent.avatarHistory = entries
+        .filter(
+          (entry) =>
+            entry.isFile() && /\.(png|jpe?g|gif|webp|svg)$/i.test(entry.name)
+        )
+        .map((entry) => entry.name);
+    }
+    return document(agent, id);
+  }
+  private async entries(relative: string) {
+    try {
+      return await fs.readdir(await this.safe(relative), {
+        withFileTypes: true,
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  }
+  private async copyAssets(source: string, destination: string) {
+    for (const entry of await this.entries(source)) {
+      if (
+        entry.name === "agent.json" ||
+        entry.name === ".migration_in_progress"
+      )
+        continue;
+      const from = await this.safe(`${source}/${entry.name}`);
+      const to = await this.safe(`${destination}/${entry.name}`);
+      if (entry.isSymbolicLink())
+        fail("AGENT_ASSET_LINK", "历史智能体资产包含链接，请检查后重新迁移");
+      if (entry.isDirectory())
+        await this.copyAssets(
+          `${source}/${entry.name}`,
+          `${destination}/${entry.name}`
+        );
+      else if (entry.isFile()) {
+        await fs.mkdir(path.dirname(to), { recursive: true });
+        await fs
+          .copyFile(from, to, fs.constants.COPYFILE_EXCL)
+          .catch((error) => {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          });
+      }
+    }
+  }
+  initialize(): Promise<void> {
+    if (!this.initialized) {
+      const pending = this.transaction(async (check) => {
+        this.issues = [];
+        const candidates = new Map<string, string[]>();
+        for (const base of [
+          "agent-manager/agents",
+          "llm-chat/agents",
+          "llm-chat/agents.migrated.bak",
+        ]) {
+          for (const entry of (await this.entries(base)).sort(
+            (a, b) => Number(b.isDirectory()) - Number(a.isDirectory())
+          )) {
+            const id = entry.isDirectory()
+              ? entry.name
+              : entry.isFile() && entry.name.endsWith(".json")
+                ? entry.name.slice(0, -5)
+                : null;
+            if (!id || id.startsWith(".")) continue;
+            try {
+              identity(id);
+            } catch {
+              this.issues.push({
+                id,
+                message: "历史智能体标识无效，原文件已保留",
+              });
+              continue;
+            }
+            if (
+              entry.isDirectory() &&
+              (await this.optional(`${base}/${id}/agent.json`)) === null
+            )
+              continue;
+            const values = candidates.get(id) ?? [];
+            values.push(
+              entry.isDirectory()
+                ? `${base}/${id}/agent.json`
+                : `${base}/${id}.json`
+            );
+            candidates.set(id, values);
+          }
+        }
+        for (const base of ["agent-manager", "llm-chat"]) {
+          const index = await this.optional(`${base}/agents-index.json`);
+          if (!index) continue;
+          const parsed = JSON.parse(index) as {
+            agents?: Array<{ id: string }>;
+          };
+          if (!Array.isArray(parsed.agents))
+            fail("AGENT_INDEX_CORRUPT", "智能体索引格式损坏，原文件已保留");
+          for (const item of parsed.agents!) {
+            identity(item.id);
+            if (!candidates.has(item.id)) candidates.set(item.id, []);
+          }
+        }
+        for (const [id, sources] of candidates) {
+          // Tombstones are retained too: a legacy source can never resurrect an accepted deletion.
+          let existing: RecordFile | null;
+          try {
+            existing = await this.readRecord(id);
+            if (existing?.document === null) continue;
+          } catch (error) {
+            this.issues.push({
+              id,
+              message:
+                error instanceof Error ? error.message : "读取智能体失败",
+            });
+            continue;
+          }
+          for (const source of sources) {
+            if (
+              !source.endsWith("/agent.json") ||
+              source === `agent-manager/agents/${id}/agent.json`
+            )
+              continue;
+            try {
+              await this.copyAssets(
+                source.slice(0, -11),
+                `agent-manager/agents/${id}`
+              );
+            } catch (error) {
+              this.issues.push({
+                id,
+                message:
+                  error instanceof Error
+                    ? error.message
+                    : "历史智能体资产迁移失败，请检查目录权限后重试",
+              });
+            }
+          }
+          if (existing) continue;
+          let migrated = false;
+          for (const source of sources) {
+            const raw = await this.optional(source);
+            if (raw === null) continue;
+            try {
+              const agent = await this.normalize(
+                raw,
+                id,
+                source.slice(0, source.lastIndexOf("/"))
+              );
+              await this.backup(id, raw);
+              const projection = await this.optional(
+                `agent-manager/agents/${id}/agent.json`
+              );
+              const before = projection === null ? null : hash(projection);
+              // Migration leaves the external editor source byte-for-byte intact.
+              await this.commit(
+                {
+                  schema: 1,
+                  id,
+                  revision: 1,
+                  document: agent,
+                  projection: { before, after: before ?? hash(encoded(agent)) },
+                  operations: {},
+                },
+                check
+              );
+              migrated = true;
+              break;
+            } catch (error) {
+              if (
+                error instanceof AgentRepositoryError &&
+                error.code === "AGENT_LOCK_LOST"
+              )
+                throw error;
+            }
+          }
+          if (!migrated)
+            this.issues.push({
+              id,
+              message: "历史智能体详情暂时不可读，原文件已保留",
+            });
+        }
+      });
+      this.initialized = pending;
+      void pending.catch(() => {
+        if (this.initialized === pending) this.initialized = undefined;
+      });
+    }
+    return this.initialized;
+  }
+  async list(): Promise<AgentRepositorySnapshot> {
+    await this.initialize();
+    return this.transaction(async () => {
+      const agents: ChatAgent[] = [];
+      const issues = [...this.issues];
+      for (const entry of await this.entries("agent-manager/repository")) {
+        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+        const id = entry.name.slice(0, -5);
+        try {
+          const record = await this.readRecord(id);
+          if (record?.document) {
+            agents.push(this.snapshot(record)!);
+            await this.materialize(record).catch((error) =>
+              issues.push({
+                id,
+                message:
+                  error instanceof Error ? error.message : "配置文件同步失败",
+              })
+            );
+          }
+        } catch (error) {
+          issues.push({
+            id,
+            message: error instanceof Error ? error.message : "读取智能体失败",
+          });
+        }
+      }
+      return {
+        agents,
+        indexedCount: new Set([
+          ...agents.map((agent) => agent.id),
+          ...issues.map((issue) => issue.id),
+        ]).size,
+        issues,
+      };
+    });
+  }
+  async get(id: string): Promise<ChatAgent | null> {
+    await this.initialize();
+    return this.transaction(async () => {
+      const record = await this.readRecord(id);
+      if (record?.document) await this.materialize(record).catch(() => {});
+      return record ? this.snapshot(record) : null;
+    });
+  }
+  private operation(
+    command: { operationId: string; expectedRevision: number | null },
+    allowCreate = false
+  ) {
+    identity(command.operationId);
+    revision(command.expectedRevision, allowCreate);
+  }
+  private replay(
+    record: RecordFile | null,
+    operationId: string,
+    fingerprint: string
+  ) {
+    const previous = record?.operations[operationId];
+    if (
+      !previous ||
+      !Object.prototype.hasOwnProperty.call(record!.operations, operationId)
+    )
+      return null;
+    if (previous.fingerprint !== fingerprint)
+      fail("AGENT_OPERATION_REUSED", "保存请求标识重复，请重新提交");
+    return previous.receipt;
+  }
+  private compare(record: RecordFile | null, expected: number | null) {
+    if (record?.document === null || (record?.revision ?? null) !== expected)
+      fail(
+        "AGENT_REVISION_CONFLICT",
+        "智能体已在其他窗口更新，请保留草稿并重新加载后合并"
+      );
+  }
+  async save(command: AgentWriteCommand): Promise<AgentWriteReceipt> {
+    this.operation(command, true);
+    identity(command.agent?.id);
+    const agent = document(command.agent, command.agent.id);
+    const fingerprint = hash(
+      stableJson([
+        "save",
+        command.expectedRevision,
+        agent,
+      ] as unknown as JsonValue)
+    );
+    await this.initialize();
+    return this.transaction(async (check) => {
+      const record = await this.readRecord(agent.id);
+      const replay = this.replay(record, command.operationId, fingerprint);
+      if (replay) return replay;
+      this.compare(record, command.expectedRevision);
+      if (record) await this.materialize(record);
+      const external = await this.optional(
+        `agent-manager/agents/${agent.id}/agent.json`
+      );
+      if (!record && external !== null)
+        fail("AGENT_EXTERNAL_CHANGED", "该智能体已有配置文件，请先导入配置");
+      const receipt = {
+        id: agent.id,
+        revision: (record?.revision ?? 0) + 1,
+        deleted: false,
+      };
+      const next: RecordFile = {
+        schema: 1,
+        id: agent.id,
+        revision: receipt.revision,
+        document: agent,
+        projection: {
+          before: external === null ? null : hash(external),
+          after: hash(encoded(agent)),
+        },
+        operations: {
+          ...record?.operations,
+          [command.operationId]: { fingerprint, receipt },
+        },
+      };
+      if (external !== null) await this.backup(agent.id, external);
+      await this.commit(next, check);
+      // The envelope is already durable. A projection failure must not turn acceptance into a reported rejection.
+      await this.materialize(next).catch((error) =>
+        this.logger.warn("智能体已保存，配置文件同步待重试", {
+          id: next.id,
+          error,
+        })
+      );
+      return receipt;
+    });
+  }
+  async delete(command: AgentIdentityCommand): Promise<AgentWriteReceipt> {
+    this.operation(command);
+    identity(command.id);
+    const fingerprint = hash(
+      stableJson(["delete", command.id, command.expectedRevision])
+    );
+    await this.initialize();
+    return this.transaction(async (check) => {
+      const record = await this.readRecord(command.id);
+      const replay = this.replay(record, command.operationId, fingerprint);
+      if (replay) return replay;
+      this.compare(record, command.expectedRevision);
+      if (!record) return fail("AGENT_NOT_FOUND", "智能体已删除");
+      const receipt = {
+        id: command.id,
+        revision: record.revision + 1,
+        deleted: true,
+      };
+      await this.commit(
+        {
+          ...record,
+          revision: receipt.revision,
+          document: null,
+          operations: {
+            ...record.operations,
+            [command.operationId]: { fingerprint, receipt },
+          },
+        },
+        check
+      );
+      return receipt;
+    });
+  }
+  async refreshFile(command: AgentIdentityCommand) {
+    this.operation(command);
+    identity(command.id);
+    await this.initialize();
+    return this.transaction(async (check) => {
+      const record = await this.readRecord(command.id);
+      const fingerprint = hash(
+        stableJson(["refresh", command.id, command.expectedRevision])
+      );
+      if (this.replay(record, command.operationId, fingerprint))
+        return {
+          agent: this.snapshot(record!),
+          missing: false,
+          removed: false as const,
+        };
+      this.compare(record, command.expectedRevision);
+      if (!record) return fail("AGENT_NOT_FOUND", "智能体已删除");
+      const raw = await this.optional(
+        `agent-manager/agents/${command.id}/agent.json`
+      );
+      if (raw === null)
+        return { agent: null, missing: true, removed: false as const };
+      const agent = await this.normalize(raw, command.id);
+      await this.backup(command.id, raw);
+      const receipt = {
+        id: command.id,
+        revision: record.revision + 1,
+        deleted: false,
+      };
+      const next: RecordFile = {
+        ...record,
+        revision: receipt.revision,
+        document: agent,
+        projection: { before: hash(raw), after: hash(raw) },
+        operations: {
+          ...record.operations,
+          [command.operationId]: { fingerprint, receipt },
+        },
+      };
+      await this.commit(next, check);
+      return {
+        agent: this.snapshot(next),
+        missing: false,
+        removed: false as const,
+      };
+    });
+  }
+}

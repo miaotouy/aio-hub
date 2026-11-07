@@ -207,7 +207,8 @@ export const useAgentStore = defineStore("llmChatAgent", {
           ChatAgent,
           "id" | "name" | "profileId" | "modelId" | "createdAt" | "lastUsedAt"
         >
-      > & { customId?: string }
+      > & { customId?: string },
+      persistImmediately = true
     ): string {
       const customId = options?.customId?.trim();
       if (customId && this.getAgentById(customId)) {
@@ -223,6 +224,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
       const now = getLocalISOString();
       const {
         customId: _customId,
+        repositoryRevision: _repositoryRevision,
         knowledgeBaseConfig: _legacyKnowledgeBaseConfig,
         knowledgeConfig: _legacyKnowledgeConfig,
         knowledgeSettings: _legacyKnowledgeSettings,
@@ -296,7 +298,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
       };
 
       this.agents.push(agent);
-      this.persistAgent(agent);
+      if (persistImmediately) this.persistAgent(agent);
 
       logger.info("创建新智能体", {
         agentId,
@@ -306,6 +308,58 @@ export const useAgentStore = defineStore("llmChatAgent", {
         hasPresetMessages: !!options?.presetMessages,
       });
 
+      return agentId;
+    },
+
+    /** Explicit editor saves keep the opened draft baseline and report durable acceptance. */
+    async saveAgentDraft(
+      agentId: string,
+      updates: Partial<ChatAgent>
+    ): Promise<void> {
+      const source = this.agents.find((agent) => agent.id === agentId);
+      if (!source) throw new Error("智能体已删除，请保留草稿并重新加载");
+      const snapshot = copyAgent({
+        ...source,
+        ...updates,
+        repositoryRevision: updates.repositoryRevision,
+        extensionConfig: updates.extensionConfig ?? source.extensionConfig,
+      });
+      reconcilePresetGroupSelection(
+        snapshot.presetMessages ?? [],
+        snapshot.presetGroups
+      );
+      await enqueueAgentWrite(agentId, async () => {
+        const current = this.agents.find((agent) => agent.id === agentId);
+        if (!current) throw new Error("智能体已删除，请保留草稿并重新加载");
+        const before = copyAgent(current);
+        const receipt = await useAgentStorage().persistAgent(snapshot);
+        snapshot.repositoryRevision = receipt.revision;
+        const latest = this.agents.find((agent) => agent.id === agentId);
+        if (latest)
+          Object.assign(latest, mergeAgentSnapshot(snapshot, before, latest));
+      });
+    },
+
+    async saveAgentFromEditor(
+      data: import("../types/agent").AgentEditData,
+      agentId: string,
+      create = false
+    ): Promise<string> {
+      if (create && !this.getAgentById(agentId)) {
+        this.createAgent(
+          data.name,
+          data.profileId,
+          data.modelId,
+          { ...data, customId: agentId },
+          false
+        );
+        await this.saveAgentDraft(
+          agentId,
+          copyAgent(this.getAgentById(agentId)!)
+        );
+      } else {
+        await this.saveAgentDraft(agentId, data);
+      }
       return agentId;
     },
 
@@ -355,6 +409,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
 
       // 深度复制智能体的数据
       const newAgentData = JSON.parse(JSON.stringify(originalAgent));
+      delete newAgentData.repositoryRevision;
       delete newAgentData.knowledgeBaseConfig;
       delete newAgentData.knowledgeConfig;
       delete newAgentData.knowledgeSettings;
@@ -466,7 +521,10 @@ export const useAgentStore = defineStore("llmChatAgent", {
 
       const { deleteAgent } = useAgentStorage();
       await enqueueAgentWrite(agentId, async () => {
-        await deleteAgent(agentId);
+        await deleteAgent(
+          agentId,
+          this.agents.find((item) => item.id === agentId)?.repositoryRevision
+        );
         const currentIndex = this.agents.findIndex(
           (item) => item.id === agentId
         );
@@ -580,7 +638,8 @@ export const useAgentStore = defineStore("llmChatAgent", {
           snapshot.presetGroups,
           next.id
         );
-        await storage.persistAgent(copyAgent(snapshot));
+        const receipt = await storage.persistAgent(copyAgent(snapshot));
+        if (receipt) snapshot.repositoryRevision = receipt.revision;
 
         const current = this.agents.find((item) => item.id === agentId);
         if (!current) return;
@@ -708,12 +767,12 @@ export const useAgentStore = defineStore("llmChatAgent", {
             current.presetMessages ?? [],
             current.presetGroups
           );
-          await persistAgentToStorage(copyAgent(current));
+          const receipt = await persistAgentToStorage(copyAgent(current));
+          if (receipt) current.repositoryRevision = receipt.revision;
         }
       }).catch((error) =>
         errorHandler.handle(error as Error, {
-          userMessage: "持久化智能体失败",
-          showToUser: false,
+          userMessage: "保存智能体失败，请保留草稿并重新加载后合并",
           context: { agentId: agent.id },
         })
       );
@@ -723,14 +782,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
      * 持久化所有智能体到文件（批量操作）
      */
     persistAgents(): void {
-      const { saveAgents } = useAgentStorage();
-      saveAgents(this.agents).catch((error) =>
-        errorHandler.handle(error as Error, {
-          userMessage: "持久化所有智能体失败",
-          showToUser: false,
-          context: { agentCount: this.agents.length },
-        })
-      );
+      for (const agent of this.agents) this.persistAgent(agent);
     },
 
     /**
@@ -742,7 +794,14 @@ export const useAgentStore = defineStore("llmChatAgent", {
       loadAgentsPromise = (async () => {
         try {
           const { loadAgentsState } = useAgentStorage();
-          const { agents, indexedCount } = await loadAgentsState();
+          const { agents, indexedCount, issues } = await loadAgentsState();
+          if (issues?.length)
+            customMessage.warning(
+              issues
+                .map((issue) => issue.message)
+                .filter((value, index, all) => all.indexOf(value) === index)
+                .join("；")
+            );
 
           if (agents.length > 0) {
             this.agents = agents;
@@ -783,7 +842,10 @@ export const useAgentStore = defineStore("llmChatAgent", {
       missing: boolean;
     }> {
       const { refreshAgentFromFile } = useAgentStorage();
-      const result = await refreshAgentFromFile(agentId);
+      const result = await refreshAgentFromFile(
+        agentId,
+        this.agents.find((agent) => agent.id === agentId)?.repositoryRevision
+      );
       const index = this.agents.findIndex((agent) => agent.id === agentId);
 
       if (result.agent) {

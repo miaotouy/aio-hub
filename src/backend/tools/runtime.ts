@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { stableJson as stable } from "../../shared/runtime/json";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   JsonValue,
@@ -26,19 +27,6 @@ import {
 import { validateArguments, assertJson, ToolRuntimeError } from "./types";
 const terminal = (task: ToolTaskSnapshot) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(task.status);
-const stable = (value: JsonValue): string => {
-  if (Array.isArray(value)) return "[" + value.map(stable).join(",") + "]";
-  if (value && typeof value === "object")
-    return (
-      "{" +
-      Object.keys(value)
-        .sort()
-        .map((key) => JSON.stringify(key) + ":" + stable(value[key]))
-        .join(",") +
-      "}"
-    );
-  return JSON.stringify(value);
-};
 const initial = (): ToolRuntimeState => ({
   version: 1,
   settings: { revision: 0, tools: {} },

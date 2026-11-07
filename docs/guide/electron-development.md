@@ -242,7 +242,7 @@ Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程�
 
 同日已安装沿用正式配置的隔离 Debian 样例。安装脚本加载专属 Ubuntu AppArmor profile 后，root/0755 helper 配合 user namespace sandbox 成功启动生产窗口；系统的非特权 user namespace 限制保持启用，Renderer 确认 `Seccomp=2`、`NoNewPrivs=1`。初始安装、0.0.1 → 0.0.2 升级、配置保持、虚拟渠道流式及脱敏诊断、刷新保持 Worker 和在途任务、取消、正常退出回收均通过。移走包内 Worker 后同版本重装可恢复资源；卸载后安装目录、命令链接和 AppArmor profile 清理，隔离数据保留。目录包直接启动仍需对应系统 sandbox 配置；安装脚本会根据环境选择 helper 权限并安装专属 profile。macOS 与真实外部上游对照继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
 
-共享 Bun 网络切换后的 Linux Tauri `0.29.0-bun-worker` 已通过真实窗口的系统/PAC、自定义代理、TLS、文件上传、取消、虚拟回退与刷新对账；验证同时修正 Linux 数据目录重定向影响系统配置来源，以及 SOCKS5 URI 的代理端 DNS 映射。当前 Linux Electron 构建通过，开发依赖中的 `chrome-sandbox` 属主/权限仍阻塞默认 sandbox 预览；本批真实窗口网络复验继续待办，前述安装样例记录对应前批产物。
+共享 Bun 网络切换后的 Linux Tauri `0.29.0-bun-worker` 已通过真实窗口的系统/PAC、自定义代理、TLS、文件上传、取消、虚拟回退与刷新对账；验证同时修正 Linux 数据目录重定向影响系统配置来源，以及 SOCKS5 URI 的代理端 DNS 映射。Linux Electron 随后通过正常安装的独立 Debian `0.0.3` 样例完成新版网络的默认 sandbox 生产窗口复验：15 项网络检查、虚拟 SSE 回退、Embedding、模型列表、脱敏诊断、真实刷新保持与正常退出回收均通过，实际使用安装目录内的 Bun/Worker。开发控制桥保持关闭，页面初始化诊断通过显式 loopback CDP 注入项目采集脚本后核对。验收后正常卸载测试包，原应用保留。开发依赖目录直接预览仍需匹配系统 sandbox 条件，安装版结果对应当前网络实现；macOS 与真实外部上游继续按迁移计划推进。
 
 ## Worker 与 Main 内部服务
 

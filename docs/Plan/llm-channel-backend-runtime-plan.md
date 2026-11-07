@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成双桌面隔离 Debian 安装、升级与资源修复验证，Electron 默认 sandbox 图形启动及宿主退出回收通过；双桌面 Bun 直接网络与 Renderer 低层请求已接通，Windows 双桌面与 Linux Tauri 已完成新版网络的真实窗口复验，Linux Electron 与 macOS 继续推进；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成双桌面隔离 Debian 安装、升级与资源修复验证，Electron 默认 sandbox 图形启动及宿主退出回收通过；双桌面 Bun 直接网络与 Renderer 低层请求已接通，Windows 与 Linux 双桌面已完成新版网络的真实窗口复验，macOS 继续推进；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -20,9 +20,9 @@
 - [x] 沿用现有文件策略与上传边界，在共享传输层保留本地文件引用展开、multipart、流式与取消、超时、压缩解码、HTTP/1.1、请求级 TLS 策略和错误归因。
 - [x] 核对 `common.ts`、Inspector 及其他 Rust LLM proxy 调用者，逐项交接桌面路径，再清理失去消费者的代理启动、端口 / token capability 和适配代码；移动端现有路径按其实际依赖保留。
 - [ ] 复用相关网络契约测试，在真实 Tauri / Electron Bun 后台核对代理 / TLS、文件上传、流式取消与诊断归因，同步实现范围和迁移记录。
-  - Linux Tauri：Bun `0.29.0-bun-worker` 真实生产资源 Debug 窗口已通过系统解析直连、HTTP(S)/SOCKS 自定义代理、TLS 严格/放宽、上传、取消、诊断与虚拟回退；刷新保持在途任务和退出回收通过。独立 KDE/PAC 样例已通过 HTTP、HTTPS、SOCKS5 和 DIRECT 选择；其余宿主与平台继续复验。
+  - Linux Tauri：Bun `0.29.0-bun-worker` 真实生产资源 Debug 窗口已通过系统解析直连、HTTP(S)/SOCKS 自定义代理、TLS 严格/放宽、上传、取消、诊断与虚拟回退；刷新保持在途任务和退出回收通过。独立 KDE/PAC 样例已通过 HTTP、HTTPS、SOCKS5 和 DIRECT 选择；macOS 继续复验。
   - Windows 双桌面：Tauri 生产资源 Debug / WebView2 与 Electron 默认 sandbox 生产资源窗口分别通过同批网络 fixture 的 15 项检查，以及虚拟渠道 SSE 回退、Embedding、模型列表、诊断脱敏、刷新保持与退出回收；证据见末尾 Windows 真实窗口复验记录。
-  - Linux Electron：新版网络的独立 Debian 测试包 `aiohub-electron-runtime-fixture 0.0.3` 已准备并通过包内容检查，待正常安装后进行默认 sandbox 窗口复验；安装入口见末尾记录。
+  - Linux Electron：独立 Debian 测试包 `0.0.3` 正常安装后，默认 sandbox 生产窗口已通过同批 15 项网络检查、虚拟渠道回退、Embedding、模型列表、诊断、刷新保持与退出回收；证据见末尾 Linux 真实窗口复验记录。
 
 ## 当前基线
 
@@ -97,7 +97,7 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - [x] 两端接入同一 Bun 业务运行时和业务协议；完成既有能力交接后再切换 Electron 启动入口，收敛被替代的 Node Worker 路径。
 - [x] 验证 Worker 异常退出后的请求失败表现、中断状态、下一次启动恢复可见记录及应用退出回收；任务执行恢复按专门策略处理。
 - [ ] 补齐 macOS / Linux 的启动、就绪、退出和资源布局验证，核对两端上下文、模型、流式与取消链路；沿用 Bun 加 JS bundle 的交付方式。
-  - Linux x64：Tauri 生产前端 Debug 和 Release Debian 解包运行均已通过就绪、虚拟绑定、模型/向量/决策/列表、诊断、刷新、取消与正常退出；Release 确认使用包内资源路径。Electron 实际目录包和 Debian 包中的 Bun、N-API 图片扩展及 tokenizer 已通过后台执行验证；默认 sandbox 生产窗口与 Main/Worker 生命周期、两端隔离 Debian 安装升级、资源修复及卸载也已通过。
+  - Linux x64：Tauri 生产前端 Debug 和 Release Debian 解包运行均已通过就绪、虚拟绑定、模型/向量/决策/列表、诊断、刷新、取消与正常退出；Release 确认使用包内资源路径。Electron 实际目录包和 Debian 包中的 Bun、N-API 图片扩展及 tokenizer 已通过后台执行验证；默认 sandbox 生产窗口与 Main/Worker 生命周期、两端隔离 Debian 安装升级、资源修复及卸载也已通过。共享 Bun 网络切换后的两端真实窗口复验已完成。
   - 待验：macOS 两端完整链路及安装升级。Linux Tauri 本批使用实际 Release 载荷的隔离包名与安装前缀；原应用身份的桌面入口和就地升级仍需在发行验收中覆盖。
 - [x] 清理已迁入的 Renderer 路由与执行所有权，保留移动端原有适配；同步渠道架构和 Electron/Tauri 开发文档的实际实现范围。
 
@@ -447,4 +447,13 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 经主人授权，使用 `uv cache prune` 清理约 1.6 GiB 失效缓存，并清理 10 月 29 日留下的旧依赖备份及两个 Node 下载归档。旧依赖备份含大量与保留缓存共用的硬链接，本批删除额外释放约 0.33 GiB；现有工作区依赖引用已核对。缓存清理记录为 Linux 检出的 `.tmp/channel-network-linux/cache-cleanup-receipt.json`。
 - 安装包检查发现暂存主程序继承了来源目录的 `0777` 权限，本批在临时打包目录中移除组及其他用户的写权限后重新封包。正常安装沿用 electron-builder 提供的 sandbox helper 权限选择与应用专属 AppArmor profile；系统 sandbox 策略保持原样。
 - 安装包及安装说明位于共享目录 `D:/CodexShared/aio-hub-Ubuntu/.tmp/channel-network-linux-20261107/electron-network-deb/`，VM 对应 `/mnt/hgfs/CodexShared/aio-hub-Ubuntu/.tmp/channel-network-linux-20261107/electron-network-deb/`。最终包为 `AIO-Hub-Electron-0.0.3-linux-amd64.deb`，大小 203,997,616 字节，打包退出 0。包内 Bun 1.4.4、Worker `0.29.0-bun-worker`、应用 ASAR 与原生模块布局已核对，关键文件与暂存内容一致；主程序、Bun 与 helper 为 `0755`，Worker 为 `0644`，应用文件均为 root 所有且无其他用户写权限。证据为共享目录中的 `package-inspection.json`；本批结束时 VM 原生盘可用约 3.4 GiB。
-- VM 的 `sudo -n` 仍返回需要密码，接续需要主人在 VM 终端正常安装该隔离测试包，再运行默认 sandbox 下的真实窗口网络复验。Linux Electron 的新版网络检查保持未完成，macOS 与带鉴权真实外部上游仍沿用原待办。
+- 后续已获得正常安装授权并完成 Linux Electron 新版网络的真实窗口复验，结果见下节。macOS 与带鉴权真实外部上游仍沿用原待办。
+
+## 共享 Bun 网络的 Linux Electron 真实窗口复验（2026-11-07，Linux x64）
+
+- 使用标准包管理器正常安装隔离 Debian 测试包 `aiohub-electron-runtime-fixture 0.0.3`。安装脚本配置应用专属 AppArmor profile，helper 为 root 所有、权限 `0755`；默认 sandbox 生产窗口正常启动，Renderer 的 `Seccomp=2`、`NoNewPrivs=1`，沿用系统的 user namespace 限制。
+- 显式开启 loopback CDP，在独立数据根与系统临时工作目录运行实际安装版。Worker 从 `/opt/AIO Hub Electron Runtime Fixture/resources/background-runtime/bun` 启动，版本为 Bun 1.4.4 / `0.29.0-bun-worker`，父进程为本次应用 Main，生产开发控制桥保持关闭。
+- 复用 Windows 双桌面与 Linux Tauri 的公开 fixture，15 项网络检查全部通过，覆盖直连与控制头过滤、原生系统代理解析、鉴权 HTTP 代理、HTTP CONNECT、HTTPS 代理、SOCKS5 代理端 DNS、TLS 严格拒绝与显式放宽、gzip、重定向、文件引用、multipart、大输入分块、脱敏文件错误，以及等待响应头和流中取消。网络检查结束时，对端确认 16 个请求、5 条代理路径及取消连接释放；2,359,296 字节文件和原始输入上传均按长度与摘要核对。
+- 虚拟渠道 primary 503 → backup 的 SSE 回退通过，结果保留实际成员与两次尝试；独立 Embedding、模型列表和请求诊断脱敏通过。真实页面刷新后 timeOrigin 变化，Worker PID/启动时间及在途 SSE 任务保持，随后取消并释放成功。
+- 安装版默认关闭开发诊断采集，本次通过显式 loopback CDP 复用项目诊断脚本，在页面初始化前安装采集器后重新加载；刷新后的页面初始化诊断为空。正常退出应用返回 0，Main、Worker 和 fixture 服务均已回收。真实窗口截图、网络、渠道、刷新、sandbox 和进程回收结果保存在 Windows 检出的 `.tmp/channel-network/linux-electron-installed-validation/`，Linux 原始记录位于 `.tmp/channel-network-linux/electron-installed-validation/`，共享安装包目录的 `validation/` 保留副本。
+- 验收后正常卸载该隔离测试包，安装目录、命令链接、桌面入口及专属 AppArmor profile 文件已移除，隔离数据和证据保留。原有 `aio-hub 0.6.2-alpha.2` 仍为已安装状态，VM 原生盘可用约 3.4 GiB。Linux 双桌面当前共享 Bun 网络的真实窗口复验至此完成；macOS 与获授权的真实外部上游对照继续待办。

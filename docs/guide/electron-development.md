@@ -202,13 +202,21 @@ Linux 的 agent 启动先复用现有当前用户桌面会话，补齐运行目�
 
 Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程保持；Electron 目录分发包通过真实启动、模型请求与正常退出检查，随包 Bun 另使用实际解包原生模块及 tokenizer 完成长图切片和精确计费验证。Worker 异常退出后的请求失败与配置重新加载也已由真实子进程集成覆盖；持久任务中断记录已在 Windows 双桌面验证。
 
+### Windows NSIS 安装升级验证
+
+2026-11-07 使用当前生产暂存产物及正式 builder 配置的 ASAR / 资源映射，生成独立应用身份、NSIS GUID 与协议的 0.0.1 / 0.0.2 样例安装包。安装位置和 `AIO_DATA_DIR` 均位于 `.tmp/channel-backend-runtime/electron-install-fixture/`，日常安装和数据保持原样。
+
+实际安装、覆盖升级及同版本重装修复通过：真实页面保存物理 / 虚拟渠道后，升级保持配置 revision 和凭据配对，虚拟渠道流式、实际成员归因、脱敏诊断与取消成功。将仅限样例安装目录的 Bun 副本置为无效文件、Worker 换为旧产物后，重装恢复 Bun 1.4.4 / `0.28.0-bun-worker` / RPC 2；Worker 来自安装目录的 `resources/background-runtime/`，父进程为样例主进程。
+
+页面调用通过进程显式开启的 loopback CDP，开发控制桥关闭，默认 sandbox 保持。三次启动均正常退出并回收 Worker / CDP 端口；标准卸载移除主程序、卸载注册及专用协议，独立数据按保留策略保持。详情见[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)。
+
 ### Linux 验证范围与 sandbox 环境
 
 2026-11-07 在 Ubuntu 24.04.4 x64 使用 Bun 1.4.4 完成原生扩展 release 编译、相关后台 27 项测试、前端类型检查、Vite 构建和 Electron 目录包生成。实际从 `release-electron/linux-unpacked/resources/background-runtime/` 启动 Bun/Worker，加载该包 `app.asar.unpacked` 中的图片模块与 gzip tokenizer，通过流式、请求 capture、取消、PNG/JPEG/WebP、精确分词及 Worker 正常退出检查。
 
 同批生成 Debian 包后，从实际解包的 `opt/AIO Hub Electron/resources/` 重复核对后台资源，流式、取消、capture、三种图片格式、精确分词和正常退出均通过。生成包内保留可执行 Bun，原生模块和 tokenizer 位于 `app.asar.unpacked`。
 
-当前 VM 的 Chromium 图形启动被 sandbox 环境阻挡：解压依赖中的 `chrome-sandbox` 缺少 root 所有权与 4755 权限，系统也限制非特权 user namespace。生成的 Debian 包已包含 Ubuntu AppArmor profile，安装脚本会根据 user namespace 可用性配置 sandbox helper。需由环境管理员安装发行包，再验收真实窗口和 Main 生命周期。默认 sandbox 保持启用；目录包后台资源验证与图形宿主验收分别记录。macOS、正式安装及升级覆盖继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
+当前 VM 的 Chromium 图形启动被 sandbox 环境阻挡：解压依赖中的 `chrome-sandbox` 缺少 root 所有权与 4755 权限，系统也限制非特权 user namespace。生成的 Debian 包已包含 Ubuntu AppArmor profile，安装脚本会根据 user namespace 可用性配置 sandbox helper。需由环境管理员安装发行包，再验收真实窗口和 Main 生命周期。默认 sandbox 保持启用；目录包后台资源验证与图形宿主验收分别记录。macOS、Linux 系统安装及升级覆盖继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
 
 ## Worker 与 Main 内部服务
 
@@ -488,16 +496,16 @@ Windows 生产资源已验证合成中英文图片识别、Smart OCR 导入/结�
 
 ### 应用级渠道与凭据事务
 
-Electron 的 `useLlmProfiles` 通过受信任宿主操作 `llm.config.load` / `llm.config.save` 调用 `electron/llm-configuration.ts`。主进程使用本次应用数据根目录，统一维护 `llm-service/profiles.json` 与 `secrets.dat`；保存携带加载时的 revision，过期写入返回可行动的冲突错误。Renderer 的连续保存按顺序提交各自捕获的快照，跨窗口实时配置投影仍待补齐。
+Electron 的 `useLlmProfiles` 通过受信任宿主操作 `llm.config.load` / `llm.config.save` 进入 Main 兼容门面，再转发共享 Worker 的 `configuration.load/save`。Worker 使用本次应用数据根目录，统一维护 `llm-service/profiles.json` 与 `secrets.dat`；保存携带加载时的 revision，过期写入返回可行动的冲突错误。Renderer 的连续保存按顺序提交各自捕获的快照，跨窗口实时配置投影仍待补齐。
 
 原有凭据快照匹配、历史回退及 v1 兼容逻辑位于 `src/utils/llm-secret/vault.ts`，Renderer 存储适配和 Node 原子文件存储复用同一内核。Node 事务具备目录锁、部分提交恢复、可解码备份回退和退出排空；结构文件损坏、凭据与备份缺失或均不可解码时保留文件并返回错误。旧 localStorage 由界面在宿主事务提交成功后清理。
 
-原密钥选择、用户禁用、渠道级熔断、自动恢复及哈希索引逻辑位于 `src/llm-apis/configuration/keyManager.ts`，`useLlmKeyManager` 注入现有响应式状态和存储服务。密钥日志使用哈希标识。Electron 的密钥状态持久化由主进程持有；真实模型请求继续由 Renderer 调度，后续执行所有者通过应用级服务端口接管请求生命周期。
+原密钥选择、用户禁用、渠道级熔断、自动恢复及哈希索引逻辑位于 `src/llm-apis/configuration/keyManager.ts`，`useLlmKeyManager` 注入现有响应式状态和存储服务。密钥日志使用哈希标识。Electron 的配置、密钥状态与模型请求由共享 Bun Worker 持有；Renderer 提交逻辑绑定并消费后台任务结果。`electron/llm-configuration.ts` 与 `electron/llm-key-state.ts` 保留兼容构造器，供宿主适配和既有样例复用。
 
 ### 应用级 Key 状态与窗口投影
 
-主进程 `electron/llm-key-state.ts` 接收受信任操作 `llm.keys.call`，按增量命令维护用户禁用、失败计数、轮询位置和渠道级熔断设置。每笔操作在目录锁内读取既有 `key-states.json`、应用共享密钥策略并原子提交，格式版本保持 `1.1.0`。旧明文索引在加载时迁为哈希，损坏文件保留并返回错误。退出等待已接收事务完成。
+Main 接收受信任操作 `llm.keys.call` 并转发 Worker 的 `keys.call`，共享配置模块按增量命令维护用户禁用、失败计数、轮询位置和渠道级熔断设置。每笔操作在目录锁内读取既有 `key-states.json`、应用共享密钥策略并原子提交，格式版本保持 `1.1.0`。旧明文索引在加载时迁为哈希，损坏文件保留并返回错误。退出等待已接收事务完成。
 
 `keyClient.ts` 为窗口持有响应式投影。设置开关和手动恢复保持同步交互，异步回执和 `llm://key-state` 广播更新权威快照；等待中的本地编辑会在新快照上重放，写入失败时撤回。广播只含哈希状态与进程内递增版本；选中的凭据仅返回申请方。窗口发送同名状态事件会被宿主拒绝。
 
-选 Key 使用模型中间件已选定的有效渠道快照，同样支持未保存密钥列表的显式检查与上层允许的停用渠道检查。异步选 Key 等待可取消；取消后宿主继续收尾已接收事务，模型链路拦住迟到结果与网络派发。Key 成功/失败回报通过主进程提交；模型和旁路渠道入口均等待新的选 Key 边界。真实 Agent 请求及工具循环所有权继续按后台执行阶段迁移。
+选 Key 使用模型中间件已选定的有效渠道快照，同样支持未保存密钥列表的显式检查与上层允许的停用渠道检查。异步选 Key 等待可取消；取消后宿主继续收尾已接收事务，模型链路拦住迟到结果与网络派发。Key 成功/失败回报由 Worker 内部执行链或主进程兼容门面提交；模型和旁路渠道入口均等待新的选 Key 边界。真实 Agent 请求及工具循环所有权继续按后台执行阶段迁移。

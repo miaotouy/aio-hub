@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Linux 已完成 Tauri Release Debian 解包运行与 Electron Debian 包后台资源验证，Electron 图形启动待系统 sandbox 权限就绪；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成 Tauri Release Debian 解包运行与 Electron Debian 包后台资源验证，Electron 图形启动待系统 sandbox 权限就绪；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -26,7 +26,7 @@
 - [ ] Linux Electron 默认 sandbox 下的图形启动及两端系统安装、升级覆盖完成验证。
 - [ ] macOS 桌面包完成 Bun 资源选择、启动与退出验证。
 - [ ] 验证正式安装包中的 Bun/Worker 资源布局与升级覆盖行为。
-  - Windows Tauri 同模板隔离 NSIS 样例已完成安装、覆盖升级、后台资源修复与卸载；页面请求验证使用现有 Release 验收构建。Electron 与其他平台的安装升级继续待验。
+  - Windows Tauri / Electron 同模板隔离 NSIS 样例均已完成安装、覆盖升级、后台资源修复与卸载；Tauri 页面请求验证使用现有 Release 验收构建，Electron 使用普通生产构建。Linux / macOS 安装升级继续待验。
 
 Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，当前交付为 `bun + worker.cjs`。Electron 复用相同入口与 JS bundle，由主进程管理独立 Bun 子进程，并通过私有宿主通道装配上下文、网络和资产策略能力。
 
@@ -350,4 +350,14 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 在应用与 Worker 退出后，将已安装 Bun 副本置为无效文件、Worker 替换为旧产物，再用同一 0.0.2 安装器覆盖。两份资源均恢复可用，实际后台报告 Bun 1.4.4、`0.28.0-bun-worker`、RPC 2，配置 revision 继续保持。
 - 运行进程确认 Bun 从本次安装目录启动，父进程为该样例应用；`dev_control_identity` 返回空。升级与修复后的应用均正常退出码 0，Worker 和 loopback CDP 端口回收。
 - 标准卸载完成，安装文件、卸载注册与样例协议关联已移除；专用样例数据与 DataDir 偏好按保留数据策略保留。原始日志和临时脚本位于上述隔离目录及其父任务目录。
-- 本批覆盖本地 NSIS 安装模板、资源覆盖和数据保持。应用内在线更新沿用发布指南记录；Electron 安装升级及其他平台继续按原范围验证。
+- 本批覆盖本地 NSIS 安装模板、资源覆盖和数据保持。应用内在线更新沿用发布指南记录；Electron 同模板安装升级的后续验证见下一节，其他平台继续按原范围推进。
+
+## Windows Electron NSIS 安装与后台资源覆盖（2026-11-07，Windows x64）
+
+- 当前 `bun run electron:build` 通过 Electron / 前端类型检查、原生扩展准备和 Vite 生产构建。沿用 `electron/builder.config.cjs` 的 ASAR、原生资产与后台资源映射，仅覆盖样例身份、协议、版本、输出目录及安装 UI 选项，生成 0.0.1 / 0.0.2 两份本地 NSIS 安装包。
+- 使用独立应用标识、NSIS GUID 与协议，安装到 `.tmp/channel-backend-runtime/electron-install-fixture/Installed App/`，数据固定到相邻 `Data/`。日常安装及渠道配置保持原样；普通生产构建通过启动参数启用 loopback CDP，开发控制桥保持关闭，Electron sandbox 沿用默认设置。
+- 0.0.1 安装后，真实页面保存物理 / 虚拟渠道与公开样例凭据，通过本地 HTTP 服务完成虚拟渠道 SSE、实际成员归因和脱敏诊断。0.0.2 静默安装覆盖同一路径后，安装注册版本更新，原配置 revision 和凭据配对保持，流式请求、诊断及流中取消通过。
+- 在样例应用与 Worker 均退出后，将安装目录的 Bun 副本置为无效文件、Worker 换为旧产物，再使用同一 0.0.2 安装器覆盖。安装后的真实后台重新报告 Bun 1.4.4、`0.28.0-bun-worker` 与 RPC 2，配置 revision 保持。
+- 三次启动均核对 Worker 可执行文件来自该安装目录的 `resources/background-runtime/bun.exe`，父进程为对应样例 Electron 主进程。应用正常退出码均为 0，Worker 及 CDP 监听端口已回收。
+- 标准卸载后，样例主程序、卸载注册和专用协议关联已移除，独立渠道数据按保留策略保持。原始结果、安装日志与临时脚本位于上述隔离目录及其父任务目录。
+- 本批完成 Windows 双桌面安装模板的后台资源覆盖与数据保持验证。Linux 系统安装及 Electron 图形宿主、macOS 完整链路和带鉴权真实上游请求仍待相应环境接续。

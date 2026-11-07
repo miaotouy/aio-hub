@@ -291,6 +291,7 @@ export class BackgroundRuntime {
         "llm.proxy.resolve",
         "context.files.policy",
         "context.assets.root",
+        "context.assets.importGenerated",
         "context.assets.get",
         "context.recall.run",
         "context.knowledge.listLibraries",

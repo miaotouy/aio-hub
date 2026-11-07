@@ -26,7 +26,7 @@ import type {
 } from "../../types";
 import type { ChatSettings } from "../../types/settings";
 import type { PipelineContext } from "../../types/pipeline";
-import type { SnapshotRecorderContext } from "../../services/requestSnapshotRecorder";
+import type { SnapshotRecorderContext } from "./requestSnapshotRecorder";
 import type {
   SingleNodeExecuteParams,
   SingleNodeExecuteResult,

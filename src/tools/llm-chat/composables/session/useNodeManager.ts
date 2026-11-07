@@ -410,7 +410,21 @@ export function useNodeManager() {
       return { success: false, deletedNodes: [] };
     const plain = JSON.parse(JSON.stringify(session)) as ChatSessionDetail;
     const deletedNodes = deleteTreeNode(plain, nodeId);
-    session.nodes = plain.nodes;
+    // Active generation and queued sends retain node references. Apply the
+    // accepted relation changes without replacing surviving node objects.
+    for (const deleted of deletedNodes) delete session.nodes[deleted.id];
+    for (const [id, updated] of Object.entries(plain.nodes)) {
+      const current = session.nodes[id];
+      if (current.parentId !== updated.parentId)
+        current.parentId = updated.parentId;
+      if (
+        current.childrenIds.length !== updated.childrenIds.length ||
+        current.childrenIds.some(
+          (childId, index) => childId !== updated.childrenIds[index]
+        )
+      )
+        current.childrenIds = updated.childrenIds;
+    }
     session.activeLeafId = plain.activeLeafId;
     BranchNavigator.updateSelectionMemory(session, session.activeLeafId);
     return { success: true, deletedNodes };

@@ -284,6 +284,8 @@ const backgroundRuntime = new BackgroundRuntime({
       })
     ),
     assets: {
+      importGenerated: async (bytes, originalName, options) =>
+        (await assetManager.run("import_asset_from_bytes", { bytes, originalName, options })) as import("../src/types/asset-management").Asset,
       getById: async (id) =>
         (await assetManager.run("get_asset_by_id", { assetId: id })) as
           import("../src/types/asset-management").Asset | null,

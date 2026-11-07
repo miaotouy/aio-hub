@@ -28,6 +28,10 @@ export interface BackgroundHostServices {
     result: unknown;
   };
   "context.files.policy": { params: undefined; result: ContextFilePolicy };
+  "context.assets.importGenerated": {
+    params: import("./generated-assets").GeneratedAssetRequest;
+    result: import("../../types/asset-management").Asset;
+  };
   "context.assets.root": { params: undefined; result: string };
   "context.assets.get": {
     params: { id: string };

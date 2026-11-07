@@ -76,6 +76,14 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `../background-runtime/host/context-knowledge.ts`：私有原生只读通道，仅接受有明确库范围的搜索与分块读取。两种宿主复用编辑器已有资料库所有者；Tauri 首次读取自动初始化，同步初始化调用继续复用同一个所有者。
 - 语义查询使用 `ChannelModelServices` 的保存态模型作用域；取消与服务退出覆盖模型请求、原生读取等待及作用域释放，`auto` 保留关键词降级和原因。研究任务与聊天显式引用的后台编排继续迁移。
 
+## 响应执行服务
+
+- `chat/response-runtime.ts`：应用级响应所有者，为后续主生成任务创建独立作用域。调用方提供已接受会话的保存入口、Token 计算与增量日志，作用域负责流缓冲、收尾、usage、生成附件及释放排空；保存失败经 `flush()` 返回。
+- `../tools/llm-chat/core/execution/responseHandler.ts`：前端与后台共用的生产响应算法，包含续写、交错推理、VCP 段落、计时、空响应诊断和使用统计。流段结束同步发布剩余偏移增量，已关闭段落的帧回调失效。
+- `../shared/assets/inline-data.ts`：可注入的内联数据识别、解码、阈值与链接替换。后台生成资产限单项 32 MiB、每作用域累计 64 MiB／64 项，宿主私有端口固定目录和来源，复用资产目录所有者。
+- `../tools/llm-chat/core/execution/requestSnapshotRecorder.ts`：可注入的物理请求快照捕获，保留渠道尝试、usage、来源和转换投影。前端适配器继续使用现有记录仓储。
+- 主发送编排与持久生成任务继续交接；本批响应服务通过作用域端口等待任务日志、仓储检查点和快照代次接入。执行态对象在检查点处转为严格 JSON DTO，仓储仍负责版本与接受边界。
+
 ## 验证
 
 `bun run test:backend-runtime` 使用独立 Node 测试配置，其中包含真实 Bun CJS Worker 的启动及重启恢复用例。

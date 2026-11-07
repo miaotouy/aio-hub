@@ -20,6 +20,7 @@ pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value)
         }
         "context.knowledge.run" => super::knowledge::run(app, params).await,
         "context.recall.run" => super::recall::run(app, params).await,
+        "context.assets.importGenerated" => super::generated_assets::run(app, params).await,
         "context.assets.root" => get_asset_base_path(app).map(Value::String),
         "context.assets.get" => match params.get("id").and_then(Value::as_str) {
             Some(id) if !id.is_empty() && id.len() <= 256 => {

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { MIME_TYPE_MAP } from "./fileTypeDetector";
+import { MIME_TYPE_MAP } from "./fileTypeMetadata";
 
 // 映射一些特殊情况或别名
 const languageAlias: Record<string, string> = {

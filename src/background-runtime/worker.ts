@@ -165,6 +165,8 @@ function receive(message: unknown) {
           host.call("context.knowledge.listLibraries", undefined, signal),
         getAssetRoot: (signal) =>
           host.call("context.assets.root", undefined, signal),
+        importGeneratedAsset: (request) =>
+          host.call("context.assets.importGenerated", request),
         getAssetById: (id, signal) =>
           host.call("context.assets.get", { id }, signal),
         getLocalSecurity: (signal) =>
@@ -256,6 +258,8 @@ if (electronHost) {
           knowledge: callKnowledge,
           listKnowledgeLibraries: (signal) =>
             host.call("context.knowledge.listLibraries", undefined, signal),
+          importGeneratedAsset: (request) =>
+            host.call("context.assets.importGenerated", request),
           getAssetById: (id, signal) =>
             host.call("context.assets.get", { id }, signal),
           getAssetRoot: (signal) =>

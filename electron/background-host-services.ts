@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  generatedAssetRequest,
+  generatedAssetOptions,
+} from "../src/background-runtime/host/generated-assets";
 import { contextKnowledgeRequest } from "../src/background-runtime/host/context-knowledge";
 
 import { contextRecallRequest } from "../src/background-runtime/host/context-recall";
@@ -19,6 +23,11 @@ export function createBackgroundHostServices(owners: {
   files?: Pick<ContextFilePolicyReader, "load">;
   assets?: {
     getRoot(): Promise<string>;
+    importGenerated?(
+      bytes: Uint8Array,
+      name: string,
+      options: import("../src/types/asset-management").AssetImportOptions
+    ): Promise<import("../src/types/asset-management").Asset>;
     getById?(
       id: string
     ): Promise<import("../src/types/asset-management").Asset | null>;
@@ -53,6 +62,16 @@ export function createBackgroundHostServices(owners: {
       case "context.files.policy":
         if (!owners.files) throw new Error("文件策略服务尚未连接");
         return owners.files.load();
+      case "context.assets.importGenerated": {
+        if (!owners.assets?.importGenerated)
+          throw new Error("生成资产服务尚未连接");
+        const input = generatedAssetRequest(request.params);
+        return owners.assets.importGenerated(
+          Buffer.from(input.base64, "base64"),
+          input.originalName,
+          generatedAssetOptions(input.source)
+        );
+      }
       case "context.assets.get":
         if (
           !owners.assets?.getById ||

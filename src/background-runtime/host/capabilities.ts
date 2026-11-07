@@ -15,6 +15,9 @@ export interface BackgroundContextHostCapabilities {
     signal?: AbortSignal
   ): Promise<import("../../tools/knowledge-base/types").KnowledgeLibrary[]>;
   recall?: import("./context-recall").ContextRecallPort;
+  importGeneratedAsset?(
+    request: import("./generated-assets").GeneratedAssetRequest
+  ): Promise<import("../../types/asset-management").Asset>;
   getAssetRoot(signal?: AbortSignal): Promise<string>;
   getAssetById?(
     id: string,

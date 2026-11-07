@@ -497,3 +497,26 @@ it("exposes only the context Recall command allowlist through the private host p
     await expect(request(params)).rejects.toThrow();
   expect(run).toHaveBeenCalledTimes(1);
 });
+
+it("limits the private Knowledge capability to a parameter-free library directory read", async () => {
+  const run = vi.fn(async () => [{ id: "library" }]);
+  const { start } = setup(
+    createBackgroundHostServices({
+      environment,
+      configuration: { load: vi.fn() },
+      keys: { run: vi.fn() },
+      knowledge: { run },
+    })
+  );
+  const worker = await start();
+  await expect(
+    worker.client.call("context.knowledge.listLibraries", undefined)
+  ).resolves.toEqual([{ id: "library" }]);
+  await expect(
+    worker.client.call("context.knowledge.listLibraries", {
+      command: "knowledge_delete_library",
+    } as never)
+  ).rejects.toThrow();
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledWith("knowledge_list_libraries", {});
+});

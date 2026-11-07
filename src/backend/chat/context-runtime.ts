@@ -320,7 +320,7 @@ export class ChatContextRuntime {
           ...diagnostics,
           ...scope,
           getAttachmentBuffer: attachments.read,
-          convertPdfToImages: async () => contextUnavailable("PDF 页面转换"),
+          convertPdfToImages: scope.convertPdfToImages,
         },
       });
       let enabled = processors

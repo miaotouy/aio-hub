@@ -16,6 +16,9 @@ import type { ContextPreviewData } from "../../tools/llm-chat/types/context";
 import type { Asset } from "../../types/asset-management";
 let runtimeRoot: string, root: string, runtime: BackgroundRuntimeServices;
 let recall: import("../../background-runtime/host/context-recall").ContextRecallPort;
+let listLibraries: () => Promise<
+  import("../../tools/knowledge-base/types").KnowledgeLibrary[]
+>;
 let lookup: (id: string) => Promise<Asset | null>;
 const cleanup = async (directory: string) => {
   const relative = path.relative(os.tmpdir(), directory);
@@ -89,11 +92,13 @@ afterAll(() => cleanup(runtimeRoot));
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-context-preview-"));
   lookup = async () => null;
+  listLibraries = async () => [];
   recall = async () => {
     throw Error("unexpected Recall call");
   };
   runtime = new BackgroundRuntimeServices(root, undefined, undefined, {
     runtimeRoot,
+    listKnowledgeLibraries: () => listLibraries(),
     recall: (command, args, signal) => recall(command, args, signal),
     getAssetRoot: async () => path.join(root, "assets"),
     getAssetById: (id) => lookup(id),
@@ -525,4 +530,61 @@ it("expands saved Recall bindings and macros through the current backend preview
     ok: false,
     error: { code: "CONTEXT_DEPENDENCY_FAILED" },
   });
+});
+
+it("uses accepted Knowledge authorization and current native directory metadata, preserving unavailable/deleted statuses", async () => {
+  const owner = runtime.backend!,
+    agent = await owner.agents.get("agent");
+  if (!agent) throw Error("missing agent");
+  await owner.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      knowledgeAccess: {
+        enabled: true,
+        allowedLibraryIds: ["allowed", "deleted"],
+        allowSearchAll: true,
+        allowDocumentRead: true,
+        allowResearch: false,
+      },
+      presetMessages: [
+        {
+          id: "directory",
+          parentId: null,
+          childrenIds: [],
+          role: "system",
+          content: "{{knowledge_list}}",
+          status: "complete",
+        },
+        ...(agent.presetMessages ?? []),
+      ],
+    },
+  });
+  let name = "Current native library";
+  listLibraries = async () =>
+    [
+      {
+        id: "allowed",
+        name,
+        description: "Live description",
+        documentCount: 3,
+        activeEmbeddingSpaceId: "",
+      },
+      { id: "private", name: "Unrelated private library", documentCount: 9 },
+    ] as import("../../tools/knowledge-base/types").KnowledgeLibrary[];
+  const before = await owner.sessions.get("session");
+  const first = JSON.stringify((await preview()).finalMessages);
+  expect(first).toContain("Current native library");
+  expect(first).toContain("状态=已删除");
+  expect(first).not.toContain("Unrelated private library");
+  name = "Renamed native library";
+  expect(JSON.stringify((await preview()).finalMessages)).toContain(name);
+  listLibraries = async () => {
+    throw Error("repository offline");
+  };
+  expect(JSON.stringify((await preview()).finalMessages)).toContain(
+    "状态=暂时不可用"
+  );
+  expect(await owner.sessions.get("session")).toEqual(before);
 });

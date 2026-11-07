@@ -11,7 +11,6 @@ import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
 } from "../../../shared/agents/types";
 import { createBackendMacroScope } from "../../chat/macros";
-import { ContextDependencyError } from "../../../tools/llm-chat/core/pipeline/errors";
 import { executeContextPipeline } from "../../../tools/llm-chat/core/pipeline/executeContextPipeline";
 import type { PipelineContext } from "../../../tools/llm-chat/types/pipeline";
 
@@ -354,9 +353,9 @@ describe("Bun macro assembly", () => {
       )
     ).rejects.toThrow("provider offline");
     expect(next).not.toHaveBeenCalled();
-    await expect(
-      scope.processText("{{knowledge_list}}")
-    ).rejects.toBeInstanceOf(ContextDependencyError);
+    await expect(scope.processText("{{knowledge_list}} ")).resolves.toBe(
+      "未授权任何 Knowledge 资料库。 "
+    );
     expect(await scope.processText("ordinary {{user}}")).toBe("ordinary User");
     scope.dispose();
   });

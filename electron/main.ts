@@ -273,6 +273,7 @@ const imageCapture = new ImageCapture(app.getAppPath());
 const backgroundRuntime = new BackgroundRuntime({
   services: createBackgroundHostServices({
     recall,
+    knowledge,
     environment: {
       root: app.getPath("userData"), runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked") : hostRoot,
     },

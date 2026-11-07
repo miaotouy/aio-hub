@@ -33,7 +33,11 @@ module.exports = {
     "dist"
   ),
   asar: true,
-  asarUnpack: ["native-runtime/**/*.node", "renderer/tokenizers/**/*"],
+  asarUnpack: [
+    "native-runtime/**/*.node",
+    "renderer/tokenizers/**/*",
+    "pdf-runtime/**/*",
+  ],
   // Host code is bundled; include only explicitly staged Node-API addons.
   beforeBuild: async () => false,
   files: [
@@ -44,6 +48,7 @@ module.exports = {
     "package.json",
     "renderer/**/*",
     "native-runtime/**/*",
+    "pdf-runtime/**/*",
     "!node_modules/**/*",
   ],
   extraResources: [

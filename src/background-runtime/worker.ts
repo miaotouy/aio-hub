@@ -146,6 +146,8 @@ function receive(message: unknown) {
       {
         runtimeRoot: runtimeRoot!,
         recall: callRecall,
+        listKnowledgeLibraries: (signal) =>
+          host.call("context.knowledge.listLibraries", undefined, signal),
         getAssetRoot: (signal) =>
           host.call("context.assets.root", undefined, signal),
         getAssetById: (id, signal) =>
@@ -236,6 +238,8 @@ if (electronHost) {
         {
           runtimeRoot: environment.runtimeRoot,
           recall: callRecall,
+          listKnowledgeLibraries: (signal) =>
+            host.call("context.knowledge.listLibraries", undefined, signal),
           getAssetById: (id, signal) =>
             host.call("context.assets.get", { id }, signal),
           getAssetRoot: (signal) =>

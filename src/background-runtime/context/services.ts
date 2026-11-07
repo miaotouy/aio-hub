@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { NodeContextPdf } from "./pdf";
 import path from "node:path";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { NodeContextAttachments } from "./attachments";
@@ -24,6 +25,7 @@ type ScopeOptions = {
 export class BackgroundContextServices {
   private images: NodeContextImages;
   private tokens: NodeTokenCalculator;
+  private pdf: NodeContextPdf;
   private scopes = new Set<() => void>();
   private preparing = new Set<Promise<unknown>>();
   private closing = false;
@@ -33,6 +35,7 @@ export class BackgroundContextServices {
     private host: BackgroundContextHostCapabilities
   ) {
     this.images = new NodeContextImages(host.runtimeRoot);
+    this.pdf = new NodeContextPdf(host.runtimeRoot);
     this.tokens = new NodeTokenCalculator({
       root,
       bundledAssetsDir: path.join(host.runtimeRoot, "renderer/tokenizers"),
@@ -77,6 +80,11 @@ export class BackgroundContextServices {
         return {
           ...imageScope,
           tokens: calculator,
+          convertPdfToImages: (
+            data: ArrayBuffer | Uint8Array,
+            scale?: number,
+            maxPages?: number
+          ) => this.pdf.convert(data, { scale, maxPages, signal }),
           dispose,
           getAssetById: (id: string) => {
             if (!this.host.getAssetById)
@@ -106,6 +114,7 @@ export class BackgroundContextServices {
     this.stopping = Promise.allSettled([
       ...this.preparing,
       this.images.shutdown(),
+      this.pdf.shutdown(),
     ]).then(() => {});
     return this.stopping;
   }

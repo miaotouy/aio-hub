@@ -1,6 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { registerKnowledgeMacros } from "../../tools/llm-chat/macro-engine/macros/knowledge-runtime";
 import os from "node:os";
 import { version as applicationVersion } from "../../../package.json";
 import type { BackendToolDiscovery } from "../tools/discovery";
@@ -64,6 +66,9 @@ export function createBackendMacroScope(
     userProfile: UserProfile | null;
     signal?: AbortSignal;
     system?: SystemMacroPorts;
+    listKnowledgeLibraries?(
+      signal?: AbortSignal
+    ): Promise<import("../../tools/knowledge-base/types").KnowledgeLibrary[]>;
   }
 ) {
   const { logger, errorHandler, discovery } = options;
@@ -83,6 +88,16 @@ export function createBackendMacroScope(
   registerFunctionMacros(registry);
   registerAssetMacros(registry);
   registerRecallMacros(registry);
+  registerKnowledgeMacros(registry, {
+    loadLibraries: () =>
+      waitForOwnerOperation(() => {
+        if (!options.listKnowledgeLibraries)
+          throw new ContextDependencyError(
+            "知识库目录服务尚未连接，请重启应用后重试"
+          );
+        return options.listKnowledgeLibraries(signal);
+      }, signal),
+  });
   registerSystemMacros(
     registry,
     options.system ?? createNodeSystemMacroPorts(logger)
@@ -114,10 +129,7 @@ export function createBackendMacroScope(
   });
   // These services retain their Renderer owners until their respective domain
   // batches land. Register explicit failures so configured context stays visible.
-  for (const [name, label] of [
-    ["knowledge_list", "知识库目录"],
-    ["cssvar", "主题变量"],
-  ]) {
+  for (const [name, label] of [["cssvar", "主题变量"]]) {
     registry.register({
       name,
       description: label,

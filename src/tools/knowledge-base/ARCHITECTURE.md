@@ -77,8 +77,8 @@ Knowledge 前端不导入 Recall store、entry、priority、tag pool 或 workspa
 ## 4. Chat 与 Agent
 
 - Agent 使用 `knowledgeAccess` 保存 `enabled`、稳定 `allowedLibraryIds`、`allowSearchAll`、`allowDocumentRead` 和 `allowResearch`。
-- `services/access.ts` 是共享授权解析边界，负责 ID 去重、默认值、查询范围校验、越权错误、已删除/暂不可用状态和目录格式。宏、Knowledge 工具、Chat 显式引用与 Agent Manager 必须复用该边界。
-- `{{knowledge_list}}` 在用户指定的预设位置展开授权资料库目录，只读取摘要，不执行检索；宏缺失时不自动注入。名称和状态从资料库真源实时解析，持久化只保存 ID。
+- `core/access.ts` 是可注入的共享授权解析边界，`services/access.ts` 提供前端默认读取适配。该核心负责 ID 去重、默认值、查询范围校验、越权错误、已删除/暂不可用状态和目录格式。宏、Knowledge 工具、Chat 显式引用与 Agent Manager 必须复用该边界。
+- `{{knowledge_list}}` 在用户指定的预设位置展开授权资料库目录，只读取摘要，不执行检索；宏缺失时不自动注入。名称和状态从资料库真源实时解析，持久化只保存 ID。后台保存态上下文复用 `knowledge-runtime.ts` 宏定义，经私有 `context.knowledge.listLibraries` 读取现有宿主资料库所有者，按保存的 Agent 授权过滤摘要。
 - 不注册 `{{knowledge}}` 或 `【knowledge::...】`，上下文管道也没有 Knowledge processor。普通消息和 Agent 授权不会触发 Knowledge 检索。
 - `services/application.ts` 提供独立的 `knowledge.listLibraries`、`knowledge.search`、`knowledge.read` 应用服务：所有入口先从 `ToolContext` 解析 Agent 快照，再校验授权、可用状态和能力权限。`services/research.ts` 只编排这些原子服务，不建立第二套检索或授权路径。
 - `search` 按 library 独立调用底层检索，使不同 Embedding 空间分别生成 query vector 和候选；跨库只按 RRF rank score 融合，原始 score 与 signals 仅用于解释。`auto` 返回实际策略和降级原因，结果按字符预算裁剪并可选补充相邻 chunk。
@@ -95,7 +95,6 @@ Knowledge 前端不导入 Recall store、entry、priority、tag pool 或 workspa
 ## 5. 产品接入状态
 
 配置分层、持久 ingest queue、目录同步、原子版本替换、诊断工作台和二阶研究任务均已进入运行路径。Agent Manager、Chat 和 Knowledge 工作台的访问授权、目录宏、主动工具和结构化引用已按同一契约接入；最终工程检查和真实 Tauri 回归仍以 `docs/Plan/knowledge-base-implementation-checklist.md` 为准。
-
 
 ### Electron 接入验证（2026-11-05）
 

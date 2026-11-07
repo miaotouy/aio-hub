@@ -15,6 +15,10 @@ export interface BackgroundHostServices {
     params: undefined;
     result: { root: string; runtimeRoot: string };
   };
+  "context.knowledge.listLibraries": {
+    params: undefined;
+    result: import("../../tools/knowledge-base/types").KnowledgeLibrary[];
+  };
   "context.recall.run": {
     params: import("./context-recall").ContextRecallRequest;
     result: unknown;

@@ -43,7 +43,8 @@ export class BackendServices {
   constructor(
     root: string,
     loadPolicy?: () => Promise<ContextFilePolicy>,
-    publishUserProfilesChanged?: () => void
+    publishUserProfilesChanged?: () => void,
+    private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"]
   ) {
     this.sessions = new SessionRepository(root);
     this.userProfiles = new UserProfileRepository(
@@ -89,6 +90,7 @@ export class BackendServices {
     const logger = createModuleLogger("backend/chat/macros");
     const scope = createBackendMacroScope({
       discovery,
+      listKnowledgeLibraries: this.listKnowledgeLibraries,
       userProfile,
       signal: combined,
       logger,

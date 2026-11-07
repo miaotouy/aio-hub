@@ -16,46 +16,9 @@ import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("utils/pdfUtils");
 
-// 分辨率限制常量
-const MAX_DIMENSION = 4096; // 单边最大像素数
-const MAX_TOTAL_PIXELS = 16_000_000; // 约 4000x4000，避免 Canvas 超限
-
-export interface PdfPageImage {
-  pageNumber: number;
-  base64: string; // 不带 data URI 前缀的纯 base64
-  width: number;
-  height: number;
-}
-
-/**
- * 计算安全的缩放比例，确保不超过分辨率限制
- */
-function computeSafeScale(
-  originalWidth: number,
-  originalHeight: number,
-  requestedScale: number
-): number {
-  const targetWidth = originalWidth * requestedScale;
-  const targetHeight = originalHeight * requestedScale;
-
-  let safeScale = requestedScale;
-
-  // 检查单边是否超限
-  if (targetWidth > MAX_DIMENSION || targetHeight > MAX_DIMENSION) {
-    const maxSide = Math.max(targetWidth, targetHeight);
-    safeScale = (MAX_DIMENSION / maxSide) * requestedScale;
-  }
-
-  // 检查总像素数是否超限
-  const safeWidth = originalWidth * safeScale;
-  const safeHeight = originalHeight * safeScale;
-  if (safeWidth * safeHeight > MAX_TOTAL_PIXELS) {
-    const ratio = Math.sqrt(MAX_TOTAL_PIXELS / (safeWidth * safeHeight));
-    safeScale *= ratio;
-  }
-
-  return safeScale;
-}
+import { computeSafeScale } from "../shared/pdf/rendering";
+import type { PdfPageImage } from "../shared/pdf/rendering";
+export type { PdfPageImage } from "../shared/pdf/rendering";
 
 /**
  * 将 PDF 二进制数据转换为图片列表

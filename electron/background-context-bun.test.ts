@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { installPdfRuntimeFixture } from "./fixtures/pdf-runtime";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -22,6 +23,7 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
   let child: ReturnType<typeof spawn> | undefined;
   let exited: Promise<number | null> | undefined;
   try {
+    await installPdfRuntimeFixture(runtimeRoot);
     await installBundledTokenizerFixture(
       path.join(runtimeRoot, "renderer/tokenizers")
     );
@@ -41,6 +43,20 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
     const calls: string[] = [];
     let recallReads = 0;
     const handler = createBackgroundHostServices({
+      knowledge: {
+        run: async (command) => {
+          if (command !== "knowledge_list_libraries")
+            throw Error("unexpected knowledge command");
+          return [
+            {
+              id: "allowed",
+              name: "Current Knowledge library",
+              documentCount: 2,
+            },
+            { id: "private", name: "Private library", documentCount: 9 },
+          ];
+        },
+      },
       recall: {
         run: async (command) => {
           if (command !== "recall_get_entries")
@@ -165,6 +181,8 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
         assetName: "fixture image.png",
         previewTokens: 1024,
         formats: ["png", "jpeg", "webp"],
+        pdfImages: true,
+        knowledgeDirectory: true,
         officeImages: true,
         recall: true,
         assembledContent: "Saved in Bun\n\n---\n\nAccepted Agent / Saved model",
@@ -182,6 +200,7 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
           "context.assets.root",
           "context.assets.get",
           "context.recall.run",
+          "context.knowledge.listLibraries",
         ].includes(method)
       )
     ).toBe(true);

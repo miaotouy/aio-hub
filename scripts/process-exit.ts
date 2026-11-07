@@ -14,7 +14,7 @@
 
 /** Validate the exit status after a child process has finished. */
 export function assertProcessSucceeded(
-  child: { exitCode: number | null; signalCode: string | null },
+  child: { exitCode: number | null; signalCode: string | number | null },
   label: string
 ): void {
   if (child.signalCode)

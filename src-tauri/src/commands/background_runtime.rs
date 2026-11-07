@@ -117,6 +117,7 @@ enum WorkerFrame {
     HostRequest {
         id: u64,
         method: String,
+        #[serde(default)]
         params: Value,
     },
 }
@@ -636,9 +637,21 @@ pub async fn background_runtime_get_status(
 
 #[cfg(test)]
 mod response_tests {
-    use super::WorkerResponse;
+    use super::{WorkerFrame, WorkerResponse};
     use serde_json::Value;
 
+    // JSON omits undefined parameters for the private parameter-free read capabilities.
+    #[test]
+    fn accepts_parameter_free_host_requests() {
+        let frame: WorkerFrame = serde_json::from_str(
+            r#"{"type":"host-request","id":1,"method":"context.knowledge.listLibraries"}"#,
+        )
+        .unwrap();
+        match frame {
+            WorkerFrame::HostRequest { params, .. } => assert_eq!(params, Value::Null),
+            _ => panic!("expected host request"),
+        }
+    }
     #[test]
     fn distinguishes_explicit_null_results_from_missing_results() {
         let response: WorkerResponse =

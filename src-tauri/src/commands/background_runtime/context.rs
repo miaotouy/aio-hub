@@ -4,6 +4,15 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value) -> Value {
     let result: Result<Value, String> = match method {
+        "context.knowledge.listLibraries" if params.is_null() => {
+            crate::knowledge::commands::knowledge_list_libraries(
+                app.state::<crate::knowledge::KnowledgeState>(),
+            )
+            .await
+            .and_then(|libraries| {
+                serde_json::to_value(libraries).map_err(|error| error.to_string())
+            })
+        }
         "context.recall.run" => super::recall::run(app, params).await,
         "context.assets.root" => get_asset_base_path(app).map(Value::String),
         "context.assets.get" => match params.get("id").and_then(Value::as_str) {

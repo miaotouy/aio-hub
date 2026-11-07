@@ -23,6 +23,9 @@ export function createBackgroundHostServices(owners: {
     ): Promise<import("../src/types/asset-management").Asset | null>;
   };
   keys: Pick<LlmKeyState, "run">;
+  knowledge?: {
+    run(command: string, args?: Record<string, unknown>): Promise<unknown>;
+  };
   recall?: {
     run(command: string, args: Record<string, unknown>): Promise<unknown>;
   };
@@ -31,6 +34,11 @@ export function createBackgroundHostServices(owners: {
     switch (request.method) {
       case "host.initialize":
         return { ...owners.environment };
+      case "context.knowledge.listLibraries": {
+        if (!owners.knowledge || request.params != null)
+          throw new Error("知识库目录请求无效");
+        return owners.knowledge.run("knowledge_list_libraries", {});
+      }
       case "context.recall.run": {
         if (!owners.recall) throw new Error("召回服务尚未连接");
         const { command, args } = contextRecallRequest(request.params);

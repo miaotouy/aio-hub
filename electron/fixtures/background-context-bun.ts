@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { contextRecallRequest } from "../../src/background-runtime/host/context-recall";
+import { pdfFixture } from "./pdf";
 import assert from "node:assert/strict";
 import JSZip from "jszip";
 import {
@@ -38,6 +39,8 @@ async function main() {
     const { root, runtimeRoot } = environment;
     services = new BackgroundRuntimeServices(root, undefined, undefined, {
       runtimeRoot,
+      listKnowledgeLibraries: (signal) =>
+        host.call("context.knowledge.listLibraries", undefined, signal),
       recall: async <T>(
         command: string,
         args?: Record<string, unknown>,
@@ -404,6 +407,75 @@ async function main() {
       assert.ok(JSON.stringify(result?.finalMessages).includes(expected));
       assert.deepEqual(await owner.sessions.get("session"), before);
     }
+    const accepted = await owner.agents.get("preview-agent");
+    assert.ok(accepted);
+    await owner.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: accepted.repositoryRevision!,
+      agent: {
+        ...accepted,
+        recallConfig: { enabled: false, bindings: [] },
+        knowledgeAccess: {
+          enabled: true,
+          allowedLibraryIds: ["allowed", "deleted"],
+          allowSearchAll: true,
+          allowDocumentRead: true,
+          allowResearch: false,
+        },
+        presetMessages: [
+          {
+            id: "directory",
+            parentId: null,
+            childrenIds: [],
+            content: "{{knowledge_list}}",
+            role: "system",
+            status: "complete",
+          },
+          {
+            id: "history",
+            parentId: null,
+            childrenIds: [],
+            content: "",
+            role: "system",
+            type: "chat_history",
+            status: "complete",
+          },
+        ],
+      },
+    });
+    const pdf = pdfFixture();
+    const pdfPreview = await services.chatContexts!.preview({
+      requestId: crypto.randomUUID(),
+      sessionId: "session",
+      targetNodeId: "user",
+      agent: { id: "preview-agent" },
+      pendingInput: {
+        attachments: [
+          {
+            id: "pdf",
+            name: "pages.pdf",
+            path: "",
+            type: "document",
+            mimeType: "application/pdf",
+            inlineData: {
+              base64: pdf.toString("base64"),
+              mimeType: "application/pdf",
+            },
+          },
+        ],
+      },
+    });
+    assert.ok(pdfPreview);
+    const final = JSON.stringify(pdfPreview.finalMessages);
+    assert.ok(final.includes("Current Knowledge library"));
+    assert.ok(final.includes("状态=已删除"));
+    assert.equal(final.includes("Private library"), false);
+    const pdfParts =
+      pdfPreview.finalMessages?.flatMap((message) =>
+        Array.isArray(message.content) ? message.content : []
+      ) ?? [];
+    assert.equal(pdfParts.filter((part) => part.type === "image").length, 2);
+    assert.deepEqual(await owner.sessions.get("session"), before);
     first.dispose();
     await assert.rejects(async () => first.getAssetById("fixture"));
     await assert.rejects(first.getImageDimensions(original));
@@ -437,6 +509,8 @@ async function main() {
       assetName: metadata?.name,
       previewTokens: preview.statistics.totalTokenCount,
       formats,
+      pdfImages: true,
+      knowledgeDirectory: true,
       officeImages: true,
       recall: true,
       assembledContent: assembled.finalMessages?.at(-1)?.content,

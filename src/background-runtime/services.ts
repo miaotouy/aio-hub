@@ -60,7 +60,8 @@ export class BackgroundRuntimeServices {
       this.backend = new BackendServices(
         root,
         context ? () => context.getLocalSecurity() : undefined,
-        publishUserProfilesChanged
+        publishUserProfilesChanged,
+        context?.listKnowledgeLibraries
       );
       if (context) this.contexts = new BackgroundContextServices(root, context);
       this.keys = new LlmKeyState(

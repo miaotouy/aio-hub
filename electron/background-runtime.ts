@@ -293,6 +293,7 @@ export class BackgroundRuntime {
         "context.assets.root",
         "context.assets.get",
         "context.recall.run",
+        "context.knowledge.listLibraries",
         "llm.keys.execute",
       ].includes(request.method)
     ) {

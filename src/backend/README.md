@@ -50,7 +50,7 @@
 - `chat/macros.ts`：每次组装独立的宏注册表、Agent／用户档案快照与取消信号。复用原有核心、日期、变量、函数、资产及工具宏；系统信息来自 Node 端口。
 - `BackendServices.createAgentMacroScope()`：从后台仓储解析 Agent 与生效档案，退出或释放作用域时取消相关上下文读取。主聊天完整管线和执行任务仍在迁移，此入口供后续后台装配使用。
 
-Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符与目录。知识库目录及 CSS 变量宏的后台端口继续交接；当前后台宏作用域使用这两项能力时返回明确错误。工具上下文等必要依赖的错误使用 `ContextDependencyError` 穿过宏和管线的容错层，阻止缺失上下文的请求继续执行。
+Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符与目录。知识库目录宏按保存态 Agent 授权读取宿主共享的原生资料库摘要，保留已删除／暂不可用状态；CSS 变量宏的后台端口继续交接。工具上下文等必要依赖的错误使用 `ContextDependencyError` 穿过宏和管线的容错层，阻止缺失上下文的请求继续执行。
 
 ## 上下文资源与预览算法
 
@@ -58,7 +58,7 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `../tools/llm-chat/core/context-utils/attachment-resolution.ts` / `preview-runtime.ts`：原有附件选择和预览统计的可注入工厂，端口使用领域契约。前端薄适配器继续供发送侧迁移使用；现有预览入口已改接后台命令。
 - `../shared/chat/anchors.ts`、转写默认值与文本解码核心：可直接由 Bun 加载的共享定义。
 - Tauri 私有宿主通道提供资产根、资产元数据及系统标准目录；文件策略由 Bun 读取现有配置。Electron 提供相同资源能力。
-- 两种宿主复用 `scripts/prepare-context-runtime.ts` 部署原生图片运行库；Tauri 另将内置分词器资产部署到 Worker 资源根，随现有资源映射进入安装包。
+- 两种宿主复用 `scripts/prepare-context-runtime.ts` 部署原生图片运行库与独立 PDF 渲染目录；Tauri 另将内置分词器资产部署到 Worker 资源根，随现有资源映射进入安装包。
 
 ## 保存态上下文预览
 
@@ -67,7 +67,7 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `chat/recall.ts`：作用域内固定保存的 Recall 工作区配置，复用查询预处理、管线准备与占位符格式化；Embedding 通过共享渠道模型服务执行。私有 `context.recall.run` 端口仅开放检索、读取及缓存操作，原生库、索引与缓存由宿主现有 Recall 实例共享持有。
 - `chat/context-attachments.ts`：本次预览的资产元数据、字节、文本解码、Office 解析／插图及已有转写读取；临时图片保留在作用域内。
 - `../shared/runtime/chat-context.ts`：`chat.previewContext` / `chat.cancelContextPreview`。客户端提交身份、目标、可选版本及独立待发送输入；后台生成消息与统计，已保存配置保持后台来源。
-- DOCX 和 Office 插图复用注入式共享算法；读取失败使用 `ContextDependencyError` 结束组装。PDF 页面转换、旧异步工具状态与新转写任务继续交接；完整发送和子 Agent 执行仍待迁移。
+- DOCX 和 Office 插图复用注入式共享算法；读取失败使用 `ContextDependencyError` 结束组装。PDF 页面由受管 Bun 子进程通过部署的 PDF.js 与 Canvas 渲染，字体、CMap 和 WASM 资源随应用分发；限额、排队、取消和退出回收由资源所有者控制。损坏或加密 PDF 沿用原始文档回退，渲染服务或部署失败结束组装。旧异步工具状态与新转写任务继续交接；完整发送和子 Agent 执行仍待迁移。
 
 ## 验证
 

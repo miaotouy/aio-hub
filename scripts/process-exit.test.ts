@@ -30,14 +30,17 @@ describe("completed child process status", () => {
     ).toThrow(/Electron.*3/);
   });
 
-  it("reports signal termination even when the numeric status is absent", () => {
-    expect(() =>
-      assertProcessSucceeded(
-        { exitCode: null, signalCode: "SIGABRT" },
-        "Electron"
-      )
-    ).toThrow(/Electron.*SIGABRT/);
-  });
+  it.each(["SIGABRT", 6])(
+    "reports signal %s when the exit status is absent",
+    (signal) => {
+      expect(() =>
+        assertProcessSucceeded(
+          { exitCode: null, signalCode: signal },
+          "Electron"
+        )
+      ).toThrow(new RegExp(`Electron.*${signal}`));
+    }
+  );
 
   it("rejects an unavailable exit status", () => {
     expect(() =>

@@ -10,6 +10,9 @@ export interface BackgroundModelHostCapabilities {
 /** File and resource capabilities provided by the owning desktop host. */
 export interface BackgroundContextHostCapabilities {
   runtimeRoot: string;
+  listKnowledgeLibraries?(
+    signal?: AbortSignal
+  ): Promise<import("../../tools/knowledge-base/types").KnowledgeLibrary[]>;
   recall?: import("./context-recall").ContextRecallPort;
   getAssetRoot(signal?: AbortSignal): Promise<string>;
   getAssetById?(

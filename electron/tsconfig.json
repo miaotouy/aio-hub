@@ -15,6 +15,11 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["./**/*.ts", "../scripts/electron.ts", "./builder.config.cjs"],
+  "include": [
+    "./**/*.ts",
+    "../scripts/electron.ts",
+    "./builder.config.cjs",
+    "../src/types/prettier-plugins.d.ts"
+  ],
   "exclude": ["./**/*.test.ts"]
 }

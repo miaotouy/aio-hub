@@ -9,6 +9,9 @@ import type { PipelineContext } from "../../../types/pipeline";
 const mocks = vi.hoisted(() => ({
   calculateMessageTokens: vi.fn(async () => ({ count: 1234 })),
   addTask: vi.fn(),
+  preview: vi.fn(),
+  cancel: vi.fn(async () => true),
+  flush: vi.fn(async (_id: string) => {}),
   executePipeline: vi.fn(async (context: PipelineContext) => {
     context.messages = [{ role: "user", content: "preview content" }];
   }),
@@ -29,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   },
   agent: {
     id: "agent",
+    repositoryRevision: 7,
     profileId: "profile",
     modelId: "model",
     parameters: {},
@@ -109,38 +113,99 @@ vi.mock("../useToolCallOrchestrator", () => ({
   useToolCallOrchestrator: vi.fn(),
 }));
 
+vi.mock("@/services/backend-chat-context-client", () => ({
+  backendChatContextClient: { preview: mocks.preview, cancel: mocks.cancel },
+}));
+vi.mock("../../storage/useChatStorageSeparated", () => ({
+  useChatStorageSeparated: () => ({ flushSession: mocks.flush }),
+}));
 import { useChatExecutor } from "../useChatExecutor";
 
-describe("context preview task boundary", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  // Opening history or refreshing token counts must stay observational,
-  // including old media that would require transcription when actually sent.
-  it("returns repeated media-history previews without preparing or waiting for transcription tasks", async () => {
-    const session = {
-      id: "session",
-      nodes: {
-        user: {
-          id: "user",
-          role: "user",
-          content: "image question",
-          attachments: [
-            { id: "image", type: "image", path: "memory/image.png" },
-          ],
-        },
-        assistant: { id: "assistant", role: "assistant", content: "answer" },
-      },
-    } as unknown as ChatSessionDetail;
-    const executor = useChatExecutor();
-    for (let i = 0; i < 2; i++) {
-      const preview = await executor.getContextForPreview(session, "assistant");
-      expect(preview?.finalMessages).toEqual([
-        { role: "user", content: "preview content" },
-      ]);
-      expect(preview?.statistics.totalTokenCount).toBe(17);
-    }
+describe("context preview command boundary", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.preview.mockReset();
+  });
+  const session = {
+    id: "session",
+    repositoryRevision: 3,
+    nodes: { user: { id: "user", role: "user", content: "local text" } },
+  } as unknown as ChatSessionDetail;
+  it("flushes the saved session before forwarding identities and transient raw input", async () => {
+    const response = {
+      finalMessages: [{ role: "user", content: "backend projection" }],
+      statistics: { totalTokenCount: 17 },
+    };
+    mocks.preview.mockResolvedValue(response);
+    const pendingInput = { text: "{{char}}", enableMacroParsing: true };
+    const result = await useChatExecutor().getContextForPreview(
+      session,
+      "user",
+      undefined,
+      { temperature: 0.6 },
+      { pendingInput, purpose: "statistics" }
+    );
+    expect(result).toBe(response);
+    expect(mocks.flush).toHaveBeenCalledWith("session");
+    expect(mocks.flush.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.preview.mock.invocationCallOrder[0]
+    );
+    expect(mocks.preview).toHaveBeenCalledWith({
+      requestId: expect.any(String),
+      sessionId: "session",
+      targetNodeId: "user",
+      expectedSessionRevision: 3,
+      agent: { id: "agent", expectedRevision: 7 },
+      parameterOverrides: { temperature: 0.6 },
+      pendingInput,
+      purpose: "statistics",
+    });
+    expect(mocks.executePipeline).not.toHaveBeenCalled();
     expect(mocks.addTask).not.toHaveBeenCalled();
-    expect(mocks.executePipeline).toHaveBeenCalledTimes(2);
+  });
+  it("cancels superseded requests and suppresses an older response even when cancellation loses the race", async () => {
+    let resolve!: (value: unknown) => void;
+    mocks.preview
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolve = r;
+          })
+      )
+      .mockResolvedValueOnce({
+        finalMessages: [],
+        statistics: { totalTokenCount: 23 },
+      });
+    const executor = useChatExecutor();
+    const old = executor.getContextForPreview(session, "user");
+    await vi.waitFor(() => expect(mocks.preview).toHaveBeenCalledTimes(1));
+    const id = mocks.preview.mock.calls[0][0].requestId;
+    const current = await executor.getContextForPreview(session, "user");
+    resolve({ finalMessages: [], statistics: { totalTokenCount: 1 } });
+    expect(await old).toBeNull();
+    expect(current?.statistics.totalTokenCount).toBe(23);
+    expect(mocks.cancel).toHaveBeenCalledWith(id);
+  });
+  it("skips a superseded request still waiting for a save and propagates save failures", async () => {
+    let release!: () => void;
+    mocks.flush.mockImplementationOnce(
+      () =>
+        new Promise<void>((r) => {
+          release = r;
+        })
+    );
+    mocks.preview.mockResolvedValue({ statistics: { totalTokenCount: 1 } });
+    const executor = useChatExecutor();
+    const old = executor.getContextForPreview(session, "user");
+    await executor.getContextForPreview(session, "user");
+    release();
+    expect(await old).toBeNull();
+    expect(mocks.preview).toHaveBeenCalledTimes(1);
+    mocks.flush.mockRejectedValueOnce(new Error("save conflict"));
+    await expect(
+      executor.getContextForPreview(session, "user")
+    ).rejects.toThrow("save conflict");
+    expect(mocks.preview).toHaveBeenCalledTimes(1);
   });
 });
 

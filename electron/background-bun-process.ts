@@ -7,7 +7,9 @@ import { spawn } from "node:child_process";
 import type { NativeWorker } from "./native-plugins";
 import type { BackgroundHostMessage } from "./background-runtime-protocol";
 
-const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+import { BACKGROUND_RUNTIME_MAX_FRAME_BYTES } from "../src/background-runtime/protocol";
+
+const MAX_FRAME_BYTES = BACKGROUND_RUNTIME_MAX_FRAME_BYTES;
 /** Adapts the private JSON-lines pipe to the existing application-owned lifecycle. */
 export function spawnBackgroundBun(runtimeDirectory: string): NativeWorker {
   const child = spawn(

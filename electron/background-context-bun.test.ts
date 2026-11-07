@@ -141,6 +141,8 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
         assetName: "fixture image.png",
         previewTokens: 1024,
         formats: ["png", "jpeg", "webp"],
+        officeImages: true,
+        assembledContent: "Saved in Bun\n\n---\n\nAccepted Agent / Saved model",
       }),
     ]);
     expect(calls[0]).toBe("host.initialize");

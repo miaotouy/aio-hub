@@ -100,6 +100,8 @@ export class BackendServices {
     });
     return {
       ...scope,
+      agent: structuredClone(discovery.agent),
+      userProfile: userProfile ? structuredClone(userProfile) : undefined,
       dispose() {
         lifetime.abort();
         scope.dispose();

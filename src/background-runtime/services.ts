@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { ChatContextRuntime } from "../backend/chat/context-runtime";
+import { ChatContextError } from "../backend/chat/context-command";
+import { ContextDependencyError } from "../tools/llm-chat/core/pipeline/errors";
+import { CHAT_CONTEXT_METHODS } from "../shared/runtime/chat-context";
 import { UserProfileRepositoryError } from "../backend/user-profiles/repository";
 import { SessionRepositoryError } from "../backend/chat/document";
 import { AgentRepositoryError } from "../backend/agents/repository";
@@ -37,6 +41,7 @@ export class BackgroundRuntimeServices {
   private http?: BackgroundHttpRequests;
   readonly backend?: BackendServices;
   readonly contexts?: BackgroundContextServices;
+  readonly chatContexts?: ChatContextRuntime;
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
   readonly models?: ChannelModelServices;
@@ -65,6 +70,13 @@ export class BackgroundRuntimeServices {
       this.configuration = new LlmConfiguration(
         new NodeConfigurationStorage(root)
       );
+      if (this.contexts)
+        this.chatContexts = new ChatContextRuntime(
+          root,
+          this.backend,
+          this.contexts,
+          this.configuration
+        );
       if (network) {
         if (network.resolveProxy)
           this.http = new BackgroundHttpRequests(network.resolveProxy);
@@ -120,6 +132,44 @@ export class BackgroundRuntimeServices {
     request: BackgroundJsRuntimeRequest,
     runtimeInfo: object
   ): Promise<BackgroundJsRuntimeResponse> {
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (CHAT_CONTEXT_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.chatContexts)
+        return this.failure(
+          request,
+          "CONTEXT_UNAVAILABLE",
+          "后台上下文服务尚未连接，请重新启动应用"
+        );
+      try {
+        const result =
+          request.method === "chat.previewContext"
+            ? await this.chatContexts.preview(request.payload)
+            : this.chatContexts.cancel(request.payload);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        const known =
+          error instanceof ChatContextError ||
+          error instanceof ContextDependencyError ||
+          error instanceof SessionRepositoryError ||
+          error instanceof AgentRepositoryError ||
+          error instanceof UserProfileRepositoryError ||
+          error instanceof ToolRuntimeError;
+        return this.failure(
+          request,
+          known ? error.code : "CONTEXT_PREVIEW_FAILED",
+          known
+            ? error.message
+            : "上下文预览失败，请检查模型、附件和上下文配置后重试"
+        );
+      }
+    }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (request.method.startsWith("tools.") ||
@@ -408,6 +458,7 @@ export class BackgroundRuntimeServices {
     return (this.stopping ??= (async () => {
       this.probeDrafts.clear();
       this.http?.shutdown();
+      await this.chatContexts?.shutdown();
       await Promise.all([
         this.tasks?.shutdown(),
         this.contexts?.shutdown(),

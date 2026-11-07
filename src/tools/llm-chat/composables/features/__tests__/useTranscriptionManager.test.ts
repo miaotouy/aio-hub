@@ -33,6 +33,10 @@ vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
   useAgentStore: () => ({ getAgentById: vi.fn() }),
 }));
 
+vi.mock("../../input/useChatInputManager", () => ({
+  useChatInputManager: () => ({ attachments: { value: [] } }),
+}));
+
 vi.mock("../../settings/useChatSettings", () => ({
   useChatSettings: () => ({ settings: mocks.settings }),
 }));

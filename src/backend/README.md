@@ -55,10 +55,18 @@
 ## 上下文资源与预览算法
 
 - `../background-runtime/context/services.ts`：应用级资源所有者，按组装创建模型／分词器快照、附件、图片和资产元数据作用域，释放或退出会取消等待。
-- `../tools/llm-chat/core/context-utils/attachment-resolution.ts` / `preview-runtime.ts`：原有附件选择和预览统计的可注入工厂，端口使用领域契约。前端薄适配器继续服务现有预览入口，后台组装及 RPC 接线列入下一批。
+- `../tools/llm-chat/core/context-utils/attachment-resolution.ts` / `preview-runtime.ts`：原有附件选择和预览统计的可注入工厂，端口使用领域契约。前端薄适配器继续供发送侧迁移使用；现有预览入口已改接后台命令。
 - `../shared/chat/anchors.ts`、转写默认值与文本解码核心：可直接由 Bun 加载的共享定义。
 - Tauri 私有宿主通道提供资产根、资产元数据及系统标准目录；文件策略由 Bun 读取现有配置。Electron 提供相同资源能力。
 - 两种宿主复用 `scripts/prepare-context-runtime.ts` 部署原生图片运行库；Tauri 另将内置分词器资产部署到 Worker 资源根，随现有资源映射进入安装包。
+
+## 保存态上下文预览
+
+- `chat/context-runtime.ts`：后台预览所有者，从仓储读取会话、已保存 Agent、用户档案及模型，组装生产处理器，托管取消、超时和资源释放。
+- `chat/context-configuration.ts`：现有聊天设置、处理器设置和世界书的只读快照。对应编辑器写入继续迁移，必要资源损坏或缺失会结束本次预览。
+- `chat/context-attachments.ts`：本次预览的资产元数据、字节、文本解码、Office 解析／插图及已有转写读取；临时图片保留在作用域内。
+- `../shared/runtime/chat-context.ts`：`chat.previewContext` / `chat.cancelContextPreview`。客户端提交身份、目标、可选版本及独立待发送输入；后台生成消息与统计，已保存配置保持后台来源。
+- DOCX 和 Office 插图复用注入式共享算法；读取失败使用 `ContextDependencyError` 结束组装。召回、PDF 页面转换、旧异步工具状态与新转写任务继续交接；完整发送和子 Agent 执行仍待迁移。
 
 ## 验证
 

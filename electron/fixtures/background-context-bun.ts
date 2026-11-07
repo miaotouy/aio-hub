@@ -2,6 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import JSZip from "jszip";
+import {
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  DEFAULT_TOOL_CALL_CONFIG,
+} from "../../src/shared/agents/types";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../src/background-runtime/protocol";
+import type { ContextPreviewData } from "../../src/tools/llm-chat/types/context";
 import { createPreviewBuilder } from "../../src/tools/llm-chat/core/context-utils/preview-runtime";
 import { DEFAULT_SETTINGS } from "../../src/tools/llm-chat/config/defaultSettings";
 import { CONTEXT_ANCHORS } from "../../src/shared/chat/anchors";
@@ -191,6 +198,159 @@ async function main() {
     assert.equal(preview.statistics.totalTokenCount, 1024);
     assert.equal(preview.chatHistory[0].content, "hello world");
     assert.equal(preview.agentInfo.modelName, "Saved model");
+    const owner = services.backend!;
+    await owner.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: null,
+      agent: {
+        id: "preview-agent",
+        name: "Accepted Agent",
+        profileId: "profile",
+        modelId: "fixture-gpt4o",
+        parameters: {},
+        createdAt: "2026-11-07",
+        presetMessages: [
+          {
+            id: "history",
+            parentId: null,
+            childrenIds: [],
+            role: "system",
+            content: "",
+            type: "chat_history",
+            status: "complete",
+          },
+        ],
+        greetings: [],
+        toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+        extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+      },
+    });
+    await owner.sessions.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: null,
+      session: {
+        id: "session",
+        name: "Saved",
+        createdAt: "2026-11-07",
+        updatedAt: "2026-11-07",
+        messageCount: 1,
+        rootNodeId: "root",
+        activeLeafId: "user",
+        history: [],
+        historyIndex: -1,
+        nodes: {
+          root: {
+            id: "root",
+            parentId: null,
+            childrenIds: ["user"],
+            content: "",
+            role: "system",
+            status: "complete",
+          },
+          user: {
+            id: "user",
+            parentId: "root",
+            childrenIds: [],
+            content: "Saved in Bun",
+            role: "user",
+            status: "complete",
+          },
+        },
+      },
+    });
+    const savedConfig = await services.configuration!.load();
+    await services.configuration!.save(
+      [
+        {
+          id: "profile",
+          name: "Saved channel",
+          type: "new-api",
+          enabled: true,
+          baseUrl: "https://fixture.invalid",
+          apiKeys: ["fixture-private-key"],
+          models: [{ ...models[0], name: "Saved model" }],
+        },
+      ],
+      savedConfig.revision
+    );
+    const before = await owner.sessions.get("session");
+    const response = await services.dispatch(
+      {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+        id: "preview",
+        method: "chat.previewContext",
+        payload: {
+          requestId: "preview",
+          sessionId: "session",
+          targetNodeId: "user",
+          agent: { id: "preview-agent" },
+          pendingInput: { text: "{{char}} / {{modelName}}" },
+        },
+      },
+      {}
+    );
+    assert.equal(response.ok, true, JSON.stringify(response));
+    const assembled = (response as { result: ContextPreviewData }).result;
+    assert.equal(
+      assembled.finalMessages?.at(-1)?.content,
+      "Saved in Bun\n\n---\n\nAccepted Agent / Saved model"
+    );
+    assert.ok((assembled.statistics.totalTokenCount ?? 0) > 0);
+    assert.equal(
+      JSON.stringify(assembled).includes("fixture-private-key"),
+      false
+    );
+    assert.deepEqual(await owner.sessions.get("session"), before);
+    // Real Office parsing and inline image assembly use the same production processors.
+    for (const text of ["Office first version", "Office changed version"]) {
+      const zip = new JSZip();
+      zip.file(
+        "ppt/slides/slide1.xml",
+        "<p:sld><a:t>" + text + "</a:t></p:sld>"
+      );
+      zip.file(
+        "ppt/media/image1.png",
+        new Uint8Array(longImageFixture().buffer)
+      );
+      const base64 = await zip.generateAsync({ type: "base64" });
+      const mimeType =
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+      const officeResponse = await services.dispatch(
+        {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: crypto.randomUUID(),
+          method: "chat.previewContext",
+          payload: {
+            requestId: crypto.randomUUID(),
+            sessionId: "session",
+            targetNodeId: "user",
+            agent: { id: "preview-agent" },
+            pendingInput: {
+              attachments: [
+                {
+                  id: "same-office-id",
+                  type: "document",
+                  name: "slides.pptx",
+                  path: "",
+                  mimeType,
+                  inlineData: { base64, mimeType },
+                },
+              ],
+            },
+          },
+        },
+        {}
+      );
+      assert.equal(officeResponse.ok, true, JSON.stringify(officeResponse));
+      const value = (officeResponse as { result: ContextPreviewData }).result;
+      assert.ok(JSON.stringify(value.finalMessages).includes(text));
+      const parts =
+        value.finalMessages?.flatMap((message) =>
+          Array.isArray(message.content) ? message.content : []
+        ) ?? [];
+      assert.ok(parts.some((part) => part.type === "image"));
+      assert.deepEqual(await owner.sessions.get("session"), before);
+    }
     first.dispose();
     await assert.rejects(async () => first.getAssetById("fixture"));
     await assert.rejects(first.getImageDimensions(original));
@@ -224,6 +384,8 @@ async function main() {
       assetName: metadata?.name,
       previewTokens: preview.statistics.totalTokenCount,
       formats,
+      officeImages: true,
+      assembledContent: assembled.finalMessages?.at(-1)?.content,
     });
   } finally {
     await services?.shutdown();

@@ -517,6 +517,10 @@ export function useChatStorageSeparated() {
       };
     },
     createDebouncedSave: (delay = 500) => useDebounceFn(saveSessions, delay),
+    flushSession: async (id: string) => {
+      await queues.get(id);
+      await flushPending(id);
+    },
     flushAll: async () => {
       await Promise.all([...queues.values()]);
     },

@@ -987,7 +987,7 @@ export function useChatHandler() {
   /**
    * 获取 LLM 上下文预览数据
    * 支持可选的 pendingInput 参数，用于在预览中包含待发送消息。
-   * 实现原理：将虚拟节点临时注入 session.nodes，走标准上下文管道，结束后清理。
+   * 待发送输入交后台临时组装；会话内容由后台仓储读取。
    */
   const getLlmContextForPreview = async (
     session: ChatSessionDetail,
@@ -995,70 +995,13 @@ export function useChatHandler() {
     historicalAgentId?: string,
     options?: GetContextPreviewOptions
   ): Promise<ContextPreviewData | null> => {
-    const agentStore = useAgentStore();
-    const chatStore = useLlmChatStore();
-    const userProfileStore = useUserProfileStore();
-
-    const sessionIndex = chatStore.sessionIndexMap.get(session.id);
-
-    const pendingInput = options?.pendingInput;
-    const parameterOverrides =
-      options?.parameterOverrides ?? session.parameterOverrides;
-
-    // 处理宏（如果启用且有待发送消息）
-    let processedPendingInput = undefined;
-    if (pendingInput) {
-      const { currentAgentId } = useLlmChatUiState();
-      const currentAgent = agentStore.getAgentById(
-        historicalAgentId || currentAgentId.value || ""
-      );
-      const macroProcessor = new MacroProcessor();
-
-      let processedContent = pendingInput.text;
-      if (pendingInput.text && pendingInput.enableMacroParsing !== false) {
-        const macroContext = buildMacroContext({
-          index: sessionIndex,
-          detail: session,
-          agent: currentAgent ?? undefined,
-          input: pendingInput.text,
-          userProfile:
-            userProfileStore.getEffectiveProfile(currentAgent?.userProfileId) ??
-            undefined,
-        });
-        processedContent = await processMacros(
-          macroProcessor,
-          pendingInput.text,
-          macroContext
-        );
-      }
-
-      processedPendingInput = {
-        ...pendingInput,
-        text: processedContent,
-        originalText:
-          pendingInput.text !== processedContent
-            ? pendingInput.text
-            : undefined,
-      };
-    }
-
-    // 调用标准管道，通过 options 传递 pendingInput
-    const result = await getContextForPreview(
+    return getContextForPreview(
       session,
       nodeId,
       historicalAgentId,
-      parameterOverrides,
-      {
-        purpose: options?.purpose,
-        pendingInput: processedPendingInput,
-      }
+      options?.parameterOverrides,
+      { purpose: options?.purpose, pendingInput: options?.pendingInput }
     );
-
-    // 标记包含待发送消息预览
-    if (result && processedPendingInput) {
-      result.hasPendingInputPreview = true;
-    }
-    return result;
   };
 
   /**

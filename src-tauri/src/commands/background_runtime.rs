@@ -443,6 +443,8 @@ pub async fn background_runtime_call(
             | "agents.save"
             | "agents.delete"
             | "agents.refreshFile"
+            | "chat.previewContext"
+            | "chat.cancelContextPreview"
             | "sessions.list"
             | "sessions.readSnapshots"
             | "sessions.writeSnapshots"

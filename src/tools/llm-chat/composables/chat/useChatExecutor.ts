@@ -33,17 +33,13 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { tokenCalculatorService } from "@/tools/token-calculator/token-calculator.registry";
-import { useContextPipelineStore } from "../../stores/contextPipelineStore";
-import type { PipelineContext } from "../../types/pipeline";
-import { useNodeManager } from "../session/useNodeManager";
-import { useLlmChatStore } from "../../stores/llmChatStore";
+import { backendChatContextClient } from "@/services/backend-chat-context-client";
+import { useChatStorageSeparated } from "../storage/useChatStorageSeparated";
+import type { PendingInputData } from "../../types/context";
 import type { ContextPreviewData } from "../../types/context";
-import { buildPreviewDataFromContext } from "../../core/context-utils/preview-builder";
-import { getContextTokenCalculator } from "../../core/context-utils/token-calculator";
 import { resolveAttachmentsBatch } from "../../core/context-utils/attachment-resolver";
 import { formatVirtualAttachments } from "../../utils/virtualAttachments";
 import { resolveEffectiveImageMaxDimension } from "../../utils/chatTokenUtils";
-import { useAnchorRegistry } from "../ui/useAnchorRegistry";
 import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
 import { resolveChannelToolHandling } from "@/tools/llm-chat/core/tool-calling/channel-tool-handling";
 import { useToolCallOrchestrator } from "./useToolCallOrchestrator";
@@ -303,202 +299,46 @@ export function useChatExecutor() {
     userProfileStore.updateLastUsed(effectiveUserProfile.id);
   };
 
+  let activePreview: string | undefined;
   const getContextForPreview = async (
     session: ChatSessionDetail,
     targetNodeId: string,
     agentId?: string,
     parameterOverrides?: LlmParameters,
-    options?: { pendingInput?: any; purpose?: "statistics" }
+    options?: { pendingInput?: PendingInputData; purpose?: "statistics" }
   ): Promise<ContextPreviewData | null> => {
-    const agentStore = useAgentStore();
-    const nodeManager = useNodeManager();
-    const userProfileStore = useUserProfileStore();
-    const { getProfileById } = useLlmProfiles();
-
-    const targetNode = session.nodes ? session.nodes[targetNodeId] : undefined;
-    const pathToUserNode = nodeManager.getNodePath(session, targetNodeId);
-
-    const historicalProfileId = targetNode?.metadata?.profileId;
-    const historicalModelId = targetNode?.metadata?.modelId;
-    const historicalAgentId = agentId || targetNode?.metadata?.agentId;
-
-    const currentAgentFromStore = historicalAgentId
-      ? agentStore.getAgentById(historicalAgentId)
-      : currentAgentId.value
-        ? agentStore.getAgentById(currentAgentId.value)
-        : null;
-
-    if (!currentAgentFromStore) return null;
-
-    const agentConfigSnippet = agentStore.getAgentConfig(
-      currentAgentFromStore.id,
-      {
+    const requestId = crypto.randomUUID();
+    const previous = activePreview;
+    activePreview = requestId;
+    if (previous)
+      void backendChatContextClient.cancel(previous).catch(() => {});
+    try {
+      await useChatStorageSeparated().flushSession(session.id);
+      if (activePreview !== requestId) return null;
+      const selectedId =
+        agentId ||
+        session.nodes?.[targetNodeId]?.metadata?.agentId ||
+        currentAgentId.value;
+      if (!selectedId) return null;
+      const agent = useAgentStore().getAgentById(selectedId);
+      const preview = await backendChatContextClient.preview({
+        requestId,
+        sessionId: session.id,
+        targetNodeId,
+        expectedSessionRevision: session.repositoryRevision,
+        agent: { id: selectedId, expectedRevision: agent?.repositoryRevision },
         parameterOverrides,
-      }
-    );
-
-    if (!agentConfigSnippet) return null;
-
-    // 优先使用待发送消息中指定的临时模型，否则使用节点元数据中的历史模型，最后回退到 Agent 默认配置
-    const effectiveProfileId =
-      options?.pendingInput?.temporaryModel?.profileId ||
-      historicalProfileId ||
-      agentConfigSnippet.profileId;
-    const effectiveModelId =
-      options?.pendingInput?.temporaryModel?.modelId ||
-      historicalModelId ||
-      agentConfigSnippet.modelId;
-
-    const executionAgent: ChatAgent = {
-      ...currentAgentFromStore,
-      ...agentConfigSnippet,
-      profileId: effectiveProfileId,
-      modelId: effectiveModelId,
-    };
-
-    const effectiveUserProfile = userProfileStore.getEffectiveProfile(
-      currentAgentFromStore?.userProfileId
-    );
-
-    const profile = getProfileById(effectiveProfileId);
-    const model: LlmModelInfo | undefined = profile?.models.find(
-      (m) => m.id === effectiveModelId
-    );
-    const capabilities = model?.capabilities;
-
-    const { settings } = useChatSettings();
-    const chatStore = useLlmChatStore();
-    const sessionIndex = chatStore.sessionIndexMap.get(session.id);
-    if (!sessionIndex) return null;
-
-    const pipelineContext: PipelineContext = {
-      previewPurpose: options?.purpose,
-      messages: [],
-      index: sessionIndex,
-      detail: session,
-      userProfile: effectiveUserProfile || undefined,
-      agentConfig: executionAgent,
-      settings: settings.value,
-      capabilities: capabilities || {},
-      isVcpTextChannel: resolveChannelToolHandling(
-        profile,
-        useVcpStore().config.wsUrl
-      ).isVcpTextChannel,
-      timestamp: targetNode?.timestamp
-        ? new Date(targetNode.timestamp).getTime()
-        : Date.now(),
-      sharedData: new Map<string, any>(),
-      logs: [],
-    };
-
-    if (targetNode) {
-      pipelineContext.sharedData.set("userMessageContent", targetNode.content);
+        pendingInput: options?.pendingInput,
+        purpose: options?.purpose,
+      });
+      return activePreview === requestId ? preview : null;
+    } catch (error) {
+      if ((error as { code?: string })?.code === "CONTEXT_PREVIEW_CANCELED")
+        return null;
+      throw error;
+    } finally {
+      if (activePreview === requestId) activePreview = undefined;
     }
-    if (model) {
-      pipelineContext.sharedData.set("model", model);
-    }
-    if (profile) {
-      pipelineContext.sharedData.set("profile", profile);
-    }
-    pipelineContext.sharedData.set(
-      "transcriptionConfig",
-      settings.value.transcription
-    );
-
-    const worldbookStore = import.meta.env.SSR
-      ? null
-      : (
-          await import("@/tools/st-worldbook-manager/stores/worldbookStore")
-        ).useWorldbookStore();
-    const allWorldbookIds = Array.from(
-      new Set([
-        ...(settings.value.worldbookIds || []),
-        ...(effectiveUserProfile?.worldbookIds || []),
-        ...(executionAgent.worldbookIds || []),
-      ])
-    );
-
-    if (worldbookStore && allWorldbookIds.length > 0) {
-      const loadedWorldbooks =
-        await worldbookStore.getEntriesForAgent(allWorldbookIds);
-      pipelineContext.sharedData.set("loadedWorldbooks", loadedWorldbooks);
-    }
-
-    pipelineContext.sharedData.set("pathToUserNode", pathToUserNode);
-    pipelineContext.sharedData.set("contextPreviewTargetNodeId", targetNodeId);
-    if (options?.pendingInput) {
-      pipelineContext.sharedData.set("pendingInput", options.pendingInput);
-    }
-    const anchorRegistry = useAnchorRegistry();
-    pipelineContext.sharedData.set(
-      "anchorDefinitions",
-      anchorRegistry.getAvailableAnchors()
-    );
-    pipelineContext.sharedData.set("isPreviewMode", true);
-
-    // 预览沿用管线读取已有转写；任务创建和等待留给发送及显式转写操作。
-
-    const contextPipelineStore = useContextPipelineStore();
-    await contextPipelineStore.executePipeline(pipelineContext);
-
-    const basePreviewData = await buildPreviewDataFromContext(pipelineContext);
-
-    // 与 asset-resolver 保持一致：图片按缩放后（模型安全约束 + 用户压缩）的尺寸估算
-    const previewMaxImageDimension = resolveEffectiveImageMaxDimension(
-      pipelineContext.capabilities,
-      pipelineContext.agentConfig?.parameters?.imageCompression
-    );
-
-    const contextTokenCalculator = getContextTokenCalculator(pipelineContext);
-    const finalTokenPromises = pipelineContext.messages.map(async (msg) => {
-      let contentText = "";
-      if (typeof msg.content === "string") {
-        contentText = msg.content;
-      } else if (Array.isArray(msg.content)) {
-        contentText = msg.content
-          .map((p) => (p.type === "text" && p.text ? p.text : ""))
-          .filter(Boolean)
-          .join("\n");
-      }
-      const tokenResult = await contextTokenCalculator.calculateMessageTokens(
-        contentText,
-        effectiveModelId,
-        msg._attachments || [],
-        previewMaxImageDimension !== undefined
-          ? { maxImageDimension: previewMaxImageDimension }
-          : undefined
-      );
-      return tokenResult.count;
-    });
-    const finalTokenCounts = await Promise.all(finalTokenPromises);
-    const finalTotalTokenCount = finalTokenCounts.reduce((a, b) => a + b, 0);
-
-    const postProcessingTokenDelta =
-      (pipelineContext.sharedData.get("postProcessingTokenDelta") as number) ||
-      0;
-    const postProcessingCharDelta =
-      (pipelineContext.sharedData.get("postProcessingCharDelta") as number) ||
-      0;
-
-    const previewData: ContextPreviewData = {
-      ...basePreviewData,
-      finalMessages: pipelineContext.messages.filter(
-        (msg): msg is any => msg.role !== "tool"
-      ),
-      statistics: {
-        ...basePreviewData.statistics,
-        isEstimated:
-          basePreviewData.statistics.isEstimated ||
-          pipelineContext.sharedData.get("hasDeferredMedia") === true,
-        totalTokenCount: finalTotalTokenCount,
-        postProcessingTokenCount: postProcessingTokenDelta,
-        postProcessingCharCount: postProcessingCharDelta,
-      },
-      sessionIndex: pipelineContext.index,
-      sessionDetail: pipelineContext.detail,
-    };
-
-    return previewData;
   };
 
   return {

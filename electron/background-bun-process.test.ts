@@ -1,6 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import { installBundledTokenizerFixture } from "./fixtures/tokenizer-assets";
+import {
+  DEFAULT_TOOL_CALL_CONFIG,
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+} from "../src/shared/agents/types";
+import type { ContextPreviewData } from "../src/tools/llm-chat/types/context";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -225,12 +231,99 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
       enabled: true,
       baseUrl: origin + "/v1",
       apiKeys: ["fixture-key"],
-      models: [{ id: "m", name: "m" }],
+      models: [{ id: "m", name: "m", tokenizerProfileId: "gpt4o" }],
     };
     await call("configuration.save", {
       profiles: [profile],
       expectedRevision: configuration.revision,
     });
+    // Full saved trees and preview projections cross the former 8 MiB pipe limit.
+    await installBundledTokenizerFixture(
+      path.join(root, "renderer/tokenizers")
+    );
+    await call("agents.save", {
+      operationId: crypto.randomUUID(),
+      expectedRevision: null,
+      agent: {
+        id: "preview-agent",
+        name: "Saved Agent",
+        createdAt: "2026-11-07",
+        profileId: "fixture",
+        modelId: "m",
+        parameters: {},
+        presetMessages: [
+          {
+            id: "history",
+            parentId: null,
+            childrenIds: [],
+            content: "",
+            role: "system",
+            type: "chat_history",
+            status: "complete",
+          },
+        ],
+        greetings: [],
+        toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+        extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+      },
+    });
+    const largeSize = 9 * 1024 * 1024;
+    await call("sessions.save", {
+      operationId: crypto.randomUUID(),
+      expectedRevision: null,
+      session: {
+        id: "preview-session",
+        name: "Large saved session",
+        createdAt: "2026-11-07",
+        updatedAt: "2026-11-07",
+        messageCount: 2,
+        rootNodeId: "root",
+        activeLeafId: "user",
+        history: [],
+        historyIndex: -1,
+        nodes: {
+          root: {
+            id: "root",
+            parentId: null,
+            childrenIds: ["user", "other"],
+            content: "",
+            role: "system",
+            status: "complete",
+          },
+          user: {
+            id: "user",
+            parentId: "root",
+            childrenIds: [],
+            content: "Saved selected branch",
+            role: "user",
+            status: "complete",
+          },
+          other: {
+            id: "other",
+            parentId: "root",
+            childrenIds: [],
+            content: "x".repeat(largeSize),
+            role: "assistant",
+            status: "complete",
+          },
+        },
+      },
+    });
+    const projection = await call<ContextPreviewData>("chat.previewContext", {
+      requestId: crypto.randomUUID(),
+      sessionId: "preview-session",
+      targetNodeId: "user",
+      agent: { id: "preview-agent" },
+    });
+    expect(projection.sessionDetail?.nodes.other.content.length).toBe(
+      largeSize
+    );
+    expect(projection.finalMessages?.map((message) => message.content)).toEqual(
+      ["Saved selected branch"]
+    );
+    expect((await call<{ pid: number }>("runtime.getInfo", null)).pid).toBe(
+      info.pid
+    );
     await fs.mkdir(path.join(root, "app-settings"));
     await fs.writeFile(
       path.join(root, "app-settings/settings.json"),

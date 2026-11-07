@@ -18,7 +18,7 @@ import type {
   PipelineContext,
 } from "../../../types/pipeline";
 import type { LlmMessageContent } from "../../../../../llm-apis/common";
-import type { ResizeOptions } from "../../../../../utils/imageProcessor";
+import type { ContextResizeOptions as ResizeOptions } from "../service-ports";
 import type { PipelineAttachment } from "../../../types/pipeline-attachment";
 
 import { runContextOperation } from "../runContextOperation";

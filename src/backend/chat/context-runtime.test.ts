@@ -1,0 +1,458 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { beforeAll, beforeEach, afterEach, afterAll, it, expect } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../background-runtime/protocol";
+import { BackgroundRuntimeServices } from "../../background-runtime/services";
+import { installBundledTokenizerFixture } from "../../../electron/fixtures/tokenizer-assets";
+import {
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  DEFAULT_TOOL_CALL_CONFIG,
+} from "../../shared/agents/types";
+import type { SessionDocument } from "../../shared/runtime/sessions";
+import type { ContextPreviewData } from "../../tools/llm-chat/types/context";
+import type { Asset } from "../../types/asset-management";
+let runtimeRoot: string, root: string, runtime: BackgroundRuntimeServices;
+let lookup: (id: string) => Promise<Asset | null>;
+const cleanup = async (directory: string) => {
+  const relative = path.relative(os.tmpdir(), directory);
+  if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
+    await fs.rm(directory, { recursive: true, force: true });
+};
+const put = async (relative: string, value: unknown) => {
+  const filename = path.join(root, relative);
+  await fs.mkdir(path.dirname(filename), { recursive: true });
+  await fs.writeFile(filename, JSON.stringify(value), "utf8");
+};
+const call = (method: string, payload: unknown) =>
+  runtime.dispatch(
+    {
+      protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+      id: crypto.randomUUID(),
+      method,
+      payload,
+    },
+    {}
+  );
+const command = (extra: object = {}) => ({
+  requestId: crypto.randomUUID(),
+  sessionId: "session",
+  targetNodeId: "user",
+  agent: { id: "agent" },
+  ...extra,
+});
+const preview = async (extra: object = {}) => {
+  const result = await call("chat.previewContext", command(extra));
+  expect(result).toMatchObject({ ok: true });
+  if (!result.ok) throw new Error(result.error?.message);
+  return result.result as ContextPreviewData;
+};
+const session = (): SessionDocument => ({
+  id: "session",
+  name: "Saved session",
+  createdAt: "2026-11-07",
+  updatedAt: "2026-11-07",
+  messageCount: 1,
+  rootNodeId: "root",
+  activeLeafId: "user",
+  history: [],
+  historyIndex: -1,
+  nodes: {
+    root: {
+      id: "root",
+      parentId: null,
+      childrenIds: ["user"],
+      content: "",
+      role: "system",
+      status: "complete",
+    },
+    user: {
+      id: "user",
+      parentId: "root",
+      childrenIds: [],
+      content: "Saved history",
+      role: "user",
+      status: "complete",
+    },
+  },
+});
+beforeAll(async () => {
+  runtimeRoot = await fs.mkdtemp(path.join(os.tmpdir(), "aio-context-assets-"));
+  await installBundledTokenizerFixture(
+    path.join(runtimeRoot, "renderer/tokenizers")
+  );
+}, 30000);
+afterAll(() => cleanup(runtimeRoot));
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-context-preview-"));
+  lookup = async () => null;
+  runtime = new BackgroundRuntimeServices(root, undefined, undefined, {
+    runtimeRoot,
+    getAssetRoot: async () => path.join(root, "assets"),
+    getAssetById: (id) => lookup(id),
+    getLocalSecurity: async () => ({
+      allowedDirectories: [],
+      blackListRules: [],
+      sandboxMode: "whitelist",
+      maxFileSize: 1024 * 1024,
+    }),
+  });
+  const owner = runtime.backend!;
+  await owner.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    agent: {
+      id: "agent",
+      name: "Saved Agent",
+      profileId: "profile",
+      modelId: "model",
+      createdAt: "2026-11-07",
+      parameters: {
+        temperature: 0.4,
+        custom: { enabled: true, params: { kept: "saved", replace: "old" } },
+      },
+      presetMessages: [
+        {
+          id: "preset",
+          parentId: null,
+          childrenIds: [],
+          role: "system",
+          content: "{{char}} greets {{user}}",
+          status: "complete",
+        },
+        {
+          id: "history",
+          parentId: null,
+          childrenIds: [],
+          role: "system",
+          content: "",
+          type: "chat_history",
+          status: "complete",
+        },
+      ],
+      greetings: [],
+      toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+    },
+  });
+  await owner.userProfiles.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    profile: {
+      id: "persona",
+      name: "Saved persona",
+      content: "Persona context",
+      regexConfig: { presets: [] },
+      enabled: true,
+      createdAt: "2026-11-07",
+    },
+  });
+  const settings = await owner.userProfiles.list();
+  await owner.userProfiles.selectGlobal({
+    operationId: crypto.randomUUID(),
+    expectedRevision: settings.settingsRevision,
+    globalProfileId: "persona",
+  });
+  await owner.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    session: session(),
+  });
+  const config = await runtime.configuration!.load();
+  await runtime.configuration!.save(
+    [
+      {
+        id: "profile",
+        name: "Saved channel",
+        type: "new-api",
+        enabled: true,
+        baseUrl: "https://fixture.invalid",
+        apiKeys: ["fixture-secret-never-return"],
+        models: [
+          {
+            id: "model",
+            name: "Saved model",
+            capabilities: {},
+            tokenizerProfileId: "gpt4o",
+          },
+          {
+            id: "temporary",
+            name: "Temporary model",
+            capabilities: {},
+            tokenizerProfileId: "gpt4o",
+          },
+        ],
+      },
+    ],
+    config.revision
+  );
+});
+afterEach(async () => {
+  await runtime.shutdown();
+  await cleanup(root);
+});
+
+it("assembles saved history and Agent/persona macros with transient raw input, leaving storage untouched and secrets private", async () => {
+  const before = await runtime.backend!.sessions.get("session");
+  const result = await preview({
+    pendingInput: { text: "{{char}} / {{user}} / {{modelName}}" },
+    parameterOverrides: {
+      temperature: 0.7,
+      custom: { enabled: false, params: { replace: "new" } },
+    },
+  });
+  expect(result.finalMessages?.map((m) => m.content)).toEqual([
+    "Saved Agent greets Saved persona",
+    "Saved history\n\n---\n\nSaved Agent / Saved persona / Saved model",
+  ]);
+  expect(result.parameters).toMatchObject({
+    temperature: 0.7,
+    custom: { enabled: false, params: { kept: "saved", replace: "new" } },
+  });
+  expect(result.hasPendingInputPreview).toBe(true);
+  expect(result.statistics.totalTokenCount).toBeGreaterThan(0);
+  expect(await runtime.backend!.sessions.get("session")).toEqual(before);
+  expect(JSON.stringify(result)).not.toContain("fixture-secret-never-return");
+  expect((await preview()).finalMessages?.map((m) => m.content)).toEqual([
+    "Saved Agent greets Saved persona",
+    "Saved history",
+  ]);
+});
+
+it("rejects stale saved identities and renderer-prepared authority before assembling", async () => {
+  for (const extra of [
+    { expectedSessionRevision: 999 },
+    { agent: { id: "agent", expectedRevision: 999 } },
+    { messages: [{ role: "system", content: "forged" }] },
+  ]) {
+    const response = await call("chat.previewContext", command(extra));
+    expect(response.ok).toBe(false);
+    if (!response.ok)
+      expect(response.error?.code).toMatch(
+        /VERSION_CONFLICT|REVISION_CONFLICT|INVALID_ARGUMENTS/
+      );
+  }
+});
+
+it("uses historical models until a temporary input model is selected", async () => {
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  saved.detail.nodes.user.metadata = {
+    profileId: "profile",
+    modelId: "temporary",
+  };
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.index.repositoryRevision!,
+    session: { ...saved.index, ...saved.detail },
+  });
+  const historical = await preview({ pendingInput: { text: "{{modelName}}" } });
+  expect(historical.finalMessages?.slice(-1)[0]?.content).toBe(
+    "Saved history\n\n---\n\nTemporary model"
+  );
+  const temporary = await preview({
+    pendingInput: {
+      text: "{{modelName}}",
+      temporaryModel: { profileId: "profile", modelId: "model" },
+    },
+  });
+  expect(temporary.finalMessages?.slice(-1)[0]?.content).toBe(
+    "Saved history\n\n---\n\nSaved model"
+  );
+});
+
+it("loads saved worldbooks and processor selection on each preview", async () => {
+  await put("llm-chat/chat-settings.json", { worldbookIds: ["book"] });
+  await put("st-worldbook-manager/worldbooks-index.json", {
+    worldbooks: [{ id: "book", name: "Saved lore" }],
+  });
+  await put("st-worldbook-manager/worldbooks/book.json", {
+    entries: {
+      "0": {
+        uid: 0,
+        key: [],
+        keysecondary: [],
+        content: "Saved worldbook fact",
+        constant: true,
+        selective: false,
+        order: 100,
+        position: 0,
+        disable: false,
+        probability: 100,
+        depth: 0,
+      },
+    },
+  });
+  expect(JSON.stringify((await preview()).finalMessages)).toContain(
+    "Saved worldbook fact"
+  );
+  await put("llm-chat/pipeline-settings.json", {
+    enabledProcessorIds: ["primary:session-loader"],
+  });
+  const onlyHistory = await preview();
+  expect(onlyHistory.finalMessages?.map((m) => m.content)).toEqual([
+    "Saved history",
+  ]);
+});
+
+it("cancels blocked asset metadata without waiting for the host, while independent previews and shutdown settle", async () => {
+  let started!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  lookup = async () => {
+    started();
+    return new Promise(() => {});
+  };
+  const request = command({
+    pendingInput: {
+      text: "Attachment",
+      attachments: [
+        {
+          id: "blocked",
+          name: "file.txt",
+          type: "document",
+          mimeType: "text/plain",
+          path: "file.txt",
+        },
+      ],
+    },
+  });
+  const blocked = call("chat.previewContext", request);
+  await waiting;
+  expect(
+    await call("chat.cancelContextPreview", { requestId: request.requestId })
+  ).toMatchObject({ ok: true, result: true });
+  expect(await blocked).toMatchObject({
+    ok: false,
+    error: { code: "CONTEXT_PREVIEW_CANCELED" },
+  });
+  expect((await preview()).statistics.totalTokenCount).toBeGreaterThan(0);
+  const pending = call(
+    "chat.previewContext",
+    command({
+      pendingInput: {
+        attachments: [
+          {
+            id: "blocked",
+            name: "file.txt",
+            type: "document",
+            mimeType: "text/plain",
+            path: "file.txt",
+          },
+        ],
+      },
+    })
+  );
+  await runtime.shutdown();
+  expect(await pending).toMatchObject({ ok: false });
+});
+
+it("decodes text and DOCX in the backend, and rejects unreadable required attachment content", async () => {
+  const JSZip = (await import("jszip")).default;
+  const zip = new JSZip();
+  zip.file(
+    "[Content_Types].xml",
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>'
+  );
+  zip.file(
+    "_rels/.rels",
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+  );
+  zip.file(
+    "word/document.xml",
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Office saved text</w:t></w:r></w:p></w:body></w:document>'
+  );
+  const document = await zip.generateAsync({ type: "base64" });
+  const text = Buffer.concat([
+    Buffer.from([255, 254]),
+    Buffer.from("UTF16 attachment", "utf16le"),
+  ]).toString("base64");
+  const attachments = [
+    {
+      id: "text",
+      name: "utf16.txt",
+      type: "document",
+      mimeType: "text/plain",
+      path: "",
+      inlineData: { base64: text, mimeType: "text/plain" },
+    },
+    {
+      id: "docx",
+      name: "fixture.docx",
+      type: "document",
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      path: "",
+      inlineData: {
+        base64: document,
+        mimeType:
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      },
+    },
+  ];
+  const result = await preview({ pendingInput: { attachments } });
+  expect(JSON.stringify(result.finalMessages)).toContain("UTF16 attachment");
+  expect(JSON.stringify(result.finalMessages)).toContain("Office saved text");
+  const missing = await call(
+    "chat.previewContext",
+    command({
+      pendingInput: {
+        attachments: [
+          {
+            id: "missing",
+            name: "missing.txt",
+            type: "document",
+            mimeType: "text/plain",
+            path: "missing.txt",
+          },
+        ],
+      },
+    })
+  );
+  expect(missing).toMatchObject({
+    ok: false,
+    error: { code: "CONTEXT_DEPENDENCY_FAILED" },
+  });
+  await put("llm-chat/chat-settings.json", { requestSettings: "invalid" });
+  expect(await call("chat.previewContext", command())).toMatchObject({
+    ok: false,
+    error: { code: "CONTEXT_DEPENDENCY_FAILED" },
+  });
+});
+
+it("uses persisted transcription metadata and text without starting a transcription job", async () => {
+  const filename = path.join(root, "assets/derived/result.txt");
+  await fs.mkdir(path.dirname(filename), { recursive: true });
+  await fs.writeFile(filename, "Saved transcription content", "utf8");
+  const asset = {
+    id: "transcribed",
+    type: "image",
+    name: "image.png",
+    path: "images/unread.png",
+    mimeType: "image/png",
+    size: 100,
+    sourceModule: "llm-chat",
+    createdAt: "",
+    origins: [],
+    importStatus: "complete",
+    metadata: {
+      derived: {
+        transcription: { path: "derived/result.txt", updatedAt: "now" },
+      },
+    },
+  } satisfies Asset;
+  lookup = async () => asset;
+  const result = await preview({ pendingInput: { attachments: [asset] } });
+  expect(JSON.stringify(result.finalMessages)).toContain(
+    "Saved transcription content"
+  );
+  await fs.rm(filename);
+  expect(
+    await call(
+      "chat.previewContext",
+      command({ pendingInput: { attachments: [asset] } })
+    )
+  ).toMatchObject({ ok: false, error: { code: "CONTEXT_DEPENDENCY_FAILED" } });
+});

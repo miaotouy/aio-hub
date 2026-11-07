@@ -49,6 +49,8 @@ bun scripts/dev-control/cli.ts resize --width 1100 --height 760 --instance elect
 
 Electron 省略实例名称时使用 `AIO_ID_SUFFIX`，未配置时为 `electron-agent`。开发端口默认从 1430 按实例名称分配偏移，可用 `--port <端口>` 或 `AIO_ELECTRON_PORT` 显式设置。控制端口单独分配，限 loopback 监听；实例列表返回 `host` 便于区分宿主。
 
+Linux agent 启动器沿用 Tauri 的当前用户桌面会话解析；经 SSH 启动前先登录桌面。Chromium 仍需可用的系统 sandbox，当前 Ubuntu 验证环境的权限问题见 [Electron 开发指南](./electron-development.md#linux-验证范围与-sandbox-环境)。
+
 每次控制启动均使用独立数据目录，并覆盖本次进程的 `AIO_DATA_DIR`；Electron 的 Chromium profile 随应用数据一起隔离。多窗口共享本次启动身份，各自保留窗口标签。窗口刷新后重新握手；前端初始化异常时，原生身份和启动期诊断仍可用。退出启动器时释放所属应用、Vite 和实例描述，截图及数据留在开发目录。
 
 生产资源预览以 `aiohub://app` 加载，前端控制桥按主进程的显式控制标记启动。分发包关闭该入口。

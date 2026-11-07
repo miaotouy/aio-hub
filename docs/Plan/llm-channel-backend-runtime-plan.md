@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Linux 已完成 Tauri 生产前端 Debug 与 Electron 目录包后台资源验证，Electron 图形启动待系统 sandbox 权限就绪；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -15,12 +15,15 @@
 
 - [x] Tauri 由 Rust 管理应用随包分发的 Bun 子进程，JSON Lines 传递 Worker 请求和响应。
 - [x] Windows x64 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证，并完成 release 安装包启动检查。
-- [ ] macOS、Linux 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证。
+- [x] Linux x64 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证。
+- [ ] macOS 的 Bun 1.4.4 通过 Worker ready、ping 和虚拟渠道候选解析验证。
 - [x] 桌面请求按逻辑绑定提交后台，由后台固定配置并解析候选、选择 Key 和执行请求。
 - [x] 删除 Tauri 隐藏 WebView 入口，Electron 已切换共享 Bun 后台，移动端路径不变。
 - [x] 运行时准备直接读取 ZIP 中的目标 Bun 可执行文件，静态开发启动同步准备资源；Windows 便携版携带 `background-runtime/bun.exe` 与 `worker.cjs`。
 - [x] Tauri / Electron 共用请求分派与错误响应，渠道配置错误按单次 RPC 返回。
-- [ ] macOS、Linux 桌面包完成 Bun 资源选择、启动与退出验证。
+- [x] Linux Electron 目录包内的 Bun/Worker、原生图片扩展与 tokenizer 资源通过实际加载、流式、取消和退出验证。
+- [ ] Linux Electron 默认 sandbox 下的图形启动、Tauri Release 资源布局及两端安装包生命周期完成验证。
+- [ ] macOS 桌面包完成 Bun 资源选择、启动与退出验证。
 - [ ] 验证正式安装包中的 Bun/Worker 资源布局与升级覆盖行为。
 
 Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，当前交付为 `bun + worker.cjs`。Electron 复用相同入口与 JS bundle，由主进程管理独立 Bun 子进程，并通过私有宿主通道装配上下文、网络和资产策略能力。
@@ -79,6 +82,8 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - [x] 两端接入同一 Bun 业务运行时和业务协议；完成既有能力交接后再切换 Electron 启动入口，收敛被替代的 Node Worker 路径。
 - [x] 验证 Worker 异常退出后的请求失败表现、中断状态、下一次启动恢复可见记录及应用退出回收；任务执行恢复按专门策略处理。
 - [ ] 补齐 macOS / Linux 的启动、就绪、退出和资源布局验证，核对两端上下文、模型、流式与取消链路；沿用 Bun 加 JS bundle 的交付方式。
+  - Linux x64：Tauri 生产前端 Debug 已通过就绪、虚拟绑定、模型/向量/决策/列表、诊断、刷新、取消与正常退出；Electron 实际目录包中的 Bun、N-API 图片扩展和 tokenizer 已通过后台执行验证。
+  - 待验：Linux Electron 图形启动与宿主生命周期、Tauri Release 及安装升级；macOS 两端完整链路。当前 Ubuntu 的 Electron 被系统 sandbox 权限阻挡，需由环境管理员完成受支持的安装配置后接续。
 - [x] 清理已迁入的 Renderer 路由与执行所有权，保留移动端原有适配；同步渠道架构和 Electron/Tauri 开发文档的实际实现范围。
 
 ### 3. 聊天与 Agent 任务迁移（后续阶段）
@@ -317,3 +322,12 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 运行时更新为 `0.28.0-bun-worker`，RPC 保持版本 2。真实隔离 Tauri / Electron 各通过六类设置探测、显式端点覆盖、未配置路由提示、模型列表、普通决策和显式协议草稿、取消及 Inspector 对照。探测保持已保存配置和源草稿，刷新保留原 Worker。
 - 后台相关 7 文件 / 86 项、模型列表/决策/设置探测与共享调度器 4 文件 / 41 项通过。前端/Electron 类型检查、Vite 生产构建、平台隔离与 Rust 实际启动编译通过；应用正常退出后两个 Bun Worker 均已回收。
 - 阶段 2 的 Renderer 清理项完成。macOS/Linux 实机、正式安装升级及带鉴权真实上游流式对照继续按原范围验证；聊天与 Agent 所有权、会话状态和无头交付按后续阶段推进。
+
+## Linux 后台与目录包资源验证（2026-11-07，Ubuntu x64）
+
+- 在 Ubuntu 24.04.4 LTS、Linux 7.0.0-38-generic、x86_64 上使用独立原生 worktree、隔离应用数据根和本地 HTTP 样例服务。正式 Bun 1.4.4 通过现有准备脚本下载并校验官方归档；运行时为 `0.28.0-bun-worker`，RPC 为版本 2。
+- 原生图片扩展 release 编译通过；后台进程、上下文、渠道、决策和模型列表 5 文件 / 27 项测试通过，覆盖真实 Bun 管道、取消与重启、PNG/JPEG/WebP、gzip tokenizer 和上下文回收。Linux 前端类型检查、Vite 生产构建及 Electron 目录分发构建通过。
+- 从实际 `release-electron/linux-unpacked/resources/` 启动 Bun/Worker，使用该包 `app.asar.unpacked` 中的原生扩展和 tokenizer：ready、ping、后台配置保存、SSE、请求 capture、取消、三种图片格式及精确分词均通过，Worker 正常退出码为 0。此项验证覆盖包内后台资源，Electron 图形宿主另行验收。
+- 真实 Tauri 生产前端 Debug 使用 Rust 宿主与随构建准备的 Bun 资源，通过物理/虚拟候选、后台流式及实际渠道归因、独立向量、TypeSafe 决策、模型列表和脱敏诊断。刷新后原 PID、启动时间与在途任务保持；按原引用取消成功。应用正常退出后 launcher、Tauri 与 Worker 均已回收。Release 的安装资源目录和升级行为继续保留待验。
+- Electron agent 启动器复用现有 Linux 桌面会话解析，在 SSH 下补齐当前用户的 Wayland/X11、运行目录和会话总线。实际启动已到 Chromium：当前 helper 所有权/权限不满足 SUID sandbox 要求，系统同时限制非特权 user namespace；缺少管理员权限，图形实例尚未启动。保留默认 sandbox，交由环境管理员完成发行包或受支持的 sandbox 配置后继续。
+- 阶段 2 跨平台总项继续保留；macOS、Linux 图形宿主及安装升级、带鉴权真实上游流式对照按原范围接续。日志与临时验证脚本位于 `.tmp/channel-backend-runtime/`。

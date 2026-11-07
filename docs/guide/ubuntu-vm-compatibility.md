@@ -1,6 +1,6 @@
 # Ubuntu 虚拟机兼容性验证
 
-本文记录 Windows 宿主机上的 Ubuntu 测试环境、启动方式及 2026-10-29 的主界面与设置页走查结果。
+本文记录 Windows 宿主机上的 Ubuntu 测试环境、启动方式、主界面与设置页走查，以及 2026-11-07 的 Bun 后台验证。环境表保留初次走查基线，后续批次的版本见对应记录。
 
 ## 环境与工作目录
 
@@ -117,7 +117,6 @@ try {
 
 本机缺少 `h264parse` 所在的 `gstreamer1.0-plugins-bad`。本轮从 Ubuntu 官方包提取解析插件到用户缓存，通过测试实例的 `GST_PLUGIN_PATH_1_0` 完成 CLI 解码对照。后续部署可通过系统包管理器安装该组件；WebView 的播放验收还需覆盖实际资源协议和读取行为。
 
-
 本地播放的入口、授权生命周期、范围读取及 Linux 打包依赖见[本地音视频播放架构](../architecture/local-media-playback.md)。首轮使用用户缓存内的解析插件，最终样例在撤销该环境注入后仍可播放；Debian 系统依赖与 AppImage 媒体框架配置已补齐，安装包部署验证另行进行。
 
 本机 Node 22 安装于 `$HOME/.local/bin`，运行检查和构建时统一使用：
@@ -143,13 +142,13 @@ GNOME/Wayland 下，通过 SSH 调用当前用户的 Mutter RemoteDesktop 与 Sc
 
 支持的操作：
 
-| 操作 | JSON 字段 |
-| --- | --- |
-| 移动 | `{"op":"move","x":100,"y":200}` |
+| 操作           | JSON 字段                                                                         |
+| -------------- | --------------------------------------------------------------------------------- |
+| 移动           | `{"op":"move","x":100,"y":200}`                                                   |
 | 单击/右键/中键 | `{"op":"click","x":100,"y":200,"button":"left"}`，button 可用 `left/right/middle` |
-| 左键拖动 | `{"op":"drag","x":100,"y":200,"toX":300,"toY":250}` |
-| 滚轮 | `{"op":"scroll","dx":0,"dy":200}`，在当前客体指针位置滚动 |
-| 按键 | `{"op":"key","key":"Escape"}`，可用 Escape、Return、Tab、space、四方向键 |
+| 左键拖动       | `{"op":"drag","x":100,"y":200,"toX":300,"toY":250}`                               |
+| 滚轮           | `{"op":"scroll","dx":0,"dy":200}`，在当前客体指针位置滚动                         |
+| 按键           | `{"op":"key","key":"Escape"}`，可用 Escape、Return、Tab、space、四方向键          |
 
 批次最多 64 步，输入 JSON 上限 64 KiB。所有动作先完成参数与显示器边界检查，之后才发送输入；同一桌面上的批次串行执行。异常时释放已按下的按钮/按键并停止临时会话。失败输出的 `error.details.completed` 记录已经完成的动作数，重试前核对客体状态。
 
@@ -190,3 +189,13 @@ env -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE ./aiohu
 ```
 
 崩溃堆栈、客体原生输入前后对照、实际播放画面与验证范围见[崩溃专项](../Plan/ubuntu-webkit-crash-investigation-20261030.md)。
+
+## 2026-11-07 Bun 渠道后台验证
+
+本批使用 Ubuntu 24.04.4 LTS、内核 7.0.0-38-generic、Bun 1.4.4、Node 22.22.0 和 Cargo 1.99.1。为保留原检出分支，当前源码在独立原生 worktree `/home/mty/aiohub-runtime-20261107` 构建；运行验证使用独立数据根和本地 HTTP 样例服务。
+
+- Tauri 生产前端 Debug 通过真实 Rust/Bun 请求链：物理/虚拟候选、SSE、Embedding、TypeSafe 决策、模型列表及脱敏诊断；刷新保持原后台与在途任务，取消及正常退出回收通过。Debug 使用构建工作区的运行时资源，Release 安装资源路径继续待验。
+- 原生图片扩展 release、后台 27 项测试、前端类型检查、Vite 和 Electron 目录分发构建通过。实际目录包内 Bun/Worker、N-API 图片扩展及 gzip tokenizer 通过流式、取消、三种图片格式、精确分词和退出检查。
+- Electron 的 `--agent` 启动与 Tauri 共用当前用户桌面会话解析。当前 VM 图形启动在 Chromium sandbox 权限检查处停止：依赖内 helper 缺少 root/4755 配置，非特权 user namespace 也受系统限制。需由管理员完成受支持的安装配置后继续窗口验收。
+
+完整状态与剩余平台范围见[渠道后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md#linux-后台与目录包资源验证2026-11-07ubuntu-x64)。

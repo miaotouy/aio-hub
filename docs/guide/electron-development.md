@@ -1,6 +1,6 @@
 # Electron 桌面开发
 
-> 当前阶段：基础宿主、本地分发、模型传输、共享资产、技能与工作区适配已接入，领域后端持续迁移，后台 Node 运行时基础已接入，2026-11-05。Tauri 开发与发布入口继续保留。
+> 当前阶段：基础宿主、本地分发、模型传输、共享资产、技能与工作区适配已接入，领域后端持续迁移，模型与上下文已接入共享 Bun 后台，2026-11-07。Tauri 开发与发布入口继续保留。
 
 ## 启动与构建
 
@@ -147,6 +147,8 @@ preload 使用 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: fa
 
 这仍是拥有桌面文件能力的可信应用渲染器。新引入的远程内容和不可信插件需要单独的权限模型，不能获得该 preload。
 
+Linux 的 agent 启动先复用现有当前用户桌面会话，补齐运行目录、Wayland/X11 和会话总线；通过 SSH 操作前先登录目标桌面。
+
 日常界面验证使用 Dev Control：`bun run electron:dev -- --agent --agent-instance electron-demo`，再通过 `bun scripts/dev-control/cli.ts` 操作窗口、读取结构和截图。生产资源可用 `electron:preview -- --agent` 运行。启动器负责隔离数据、分配 loopback CDP 端口、发布实例与退出清理；窗口身份通过受控 IPC 获取。具体命令见[开发界面控制指南](./dev-control.md#electron-开发控制)。需要主进程专项验证时，可继续使用 Playwright Electron。
 
 详见[平台架构](../architecture/platform-bridge-architecture.md)和[迁移总纲](../Plan/electron-migration-master-plan.md)。
@@ -198,13 +200,19 @@ preload 使用 `contextIsolation: true`、`sandbox: true`、`nodeIntegration: fa
 
 开发态资源位于 `.dev-data/electron/app/background-runtime/`，原生模块和 `renderer/tokenizers/` 位于宿主根；HMR 启动复用 Vite 资产生成器准备 gzip tokenizer。目录/安装包中，Bun 与 Worker 位于 `resources/background-runtime/`，原生模块与 tokenizer 通过 ASAR 解包规则落入 `resources/app.asar.unpacked/`，Main 将该真实目录作为上下文资源根。Web 前端继续通过既有资源协议读取相同资产。
 
-Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程保持；Electron 目录分发包通过真实启动、模型请求与正常退出检查，随包 Bun 另使用实际解包原生模块及 tokenizer 完成长图切片和精确计费验证。Worker 异常退出后的请求失败与配置重新加载也已由真实子进程集成覆盖；持久任务记录恢复继续按迁移计划实施。
+Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程保持；Electron 目录分发包通过真实启动、模型请求与正常退出检查，随包 Bun 另使用实际解包原生模块及 tokenizer 完成长图切片和精确计费验证。Worker 异常退出后的请求失败与配置重新加载也已由真实子进程集成覆盖；持久任务中断记录已在 Windows 双桌面验证。
+
+### Linux 验证范围与 sandbox 环境
+
+2026-11-07 在 Ubuntu 24.04.4 x64 使用 Bun 1.4.4 完成原生扩展 release 编译、相关后台 27 项测试、前端类型检查、Vite 构建和 Electron 目录包生成。实际从 `release-electron/linux-unpacked/resources/background-runtime/` 启动 Bun/Worker，加载该包 `app.asar.unpacked` 中的图片模块与 gzip tokenizer，通过流式、请求 capture、取消、PNG/JPEG/WebP、精确分词及 Worker 正常退出检查。
+
+当前 VM 的 Chromium 图形启动被 sandbox 环境阻挡：解压依赖中的 `chrome-sandbox` 缺少 root 所有权与 4755 权限，系统也限制非特权 user namespace。需由环境管理员完成受支持的发行包安装或 sandbox 配置，再验收真实窗口和 Main 生命周期。默认 sandbox 保持启用；目录包后台资源验证与图形宿主验收分别记录。macOS、正式安装及升级覆盖继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
 
 ## Worker 与 Main 内部服务
 
 `src/background-runtime/host/protocol.ts` 定义独立于页面 RPC 的内部消息，Electron 旧路径保留兼容导出。`BackgroundHostClient` 经私有 stdin/stdout 通道调用 `host.initialize`、`llm.configuration.load`、`llm.keys.execute`、`context.files.policy`、`context.assets.root` 和 `llm.proxy.resolve`。生产共享 `ChannelModelServices` 直接访问 Worker 内的配置与 Key 所有者；Main 的兼容配置和 Key 入口转发同一 Worker，`createBackgroundHostServices` 保留兼容转发能力；执行端 Key 端口可直接交给共享模型中间件。渠道快照按调用加载，初始化只返回应用数据根与运行目录。设置页的 Chat / Embedding / Rerank / Decision 探测通过 `configuration.prepareProbe/releaseProbe` 交接有期限的敏感草稿；普通 `channels.submit` 只携带 `probeId`。模型列表与列表探测同样通过草稿引用进入 `models` 任务，返回 Provider 模型投影及原始列表，前端继续物化导入元数据。草稿复用正式任务调度与模型执行器，保持原保存配置及常规 Key 状态，支持禁用渠道、显式 Key 和端点覆盖。生产模型服务还通过 `NodeModelPreferences` 读取该数据根内的代理与 VCP 偏好，并在 scope 内固定投影；新 scope 使用最新已保存值。Renderer 提交的 scope 只含请求头呈现身份，代理/VCP 策略字段在任务入口拒绝。文件损坏时返回可行动的 `MODEL_PREFERENCES_INVALID`，重新保存配置后可重试。
 
-运行时版本为 `0.25.0-bun-worker`，共享 RPC 协议为版本 2。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
+运行时版本为 `0.28.0-bun-worker`，共享 RPC 协议为版本 2。启用内部服务时，Worker 完成初始化后才允许报告 ready；生产启动沿用这一握手。内部 Key 操作限于选择、同步、成功和失败，回复只包含选择结果或不可用原因。Worker 发布哈希状态投影，Main 广播到窗口现有订阅；投影携带所有者标识和递增 revision，后台重启后客户端继续对账。页面 `background.call` 在 Main 层限定为诊断、渠道候选解析、配置与 Key 操作及渠道任务方法，并校验 Renderer 提交的协议版本。
 
 同步媒体调用保留图片编辑/遮罩、虚拟 image/audio 主备和实际音频格式。大输入由 `channels.prepareInput/writeInput/releaseInput` 交接，单份最多 64 MiB、待传输合计 256 MiB；超过 512 KiB 的 options 以 192 KiB 分块上传，submit 仅带任务引用与模型绑定。Windows 隔离实例已验证大 Blob/文件引用、五类图片协议、语音二进制、草稿探测、取消/超时，以及刷新后用原引用取回后台完成的图片。媒体任务队列与资产持久化沿用现有消费者。
 

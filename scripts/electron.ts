@@ -21,6 +21,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { captureBuildLog } from "./build-log";
 import { prepareDevControl } from "./dev-control/launch";
+import { prepareLinuxDesktop } from "./dev-control/linux-environment";
 import { INSTANCE_ID_PATTERN } from "./dev-control/protocol";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mode = process.argv[2] ?? "dev";
@@ -66,6 +67,7 @@ const port = Number(
 );
 // Child processes opt in only through this launcher invocation.
 process.env.AIO_DEV_CONTROL = agent ? "1" : "0";
+if (agent) prepareLinuxDesktop();
 if (!Number.isInteger(port) || port < 1024 || port > 65534)
   throw new Error("开发端口需在 1024–65534 之间");
 const output = path.join(

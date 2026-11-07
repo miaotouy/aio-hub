@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成双桌面隔离 Debian 安装、升级与资源修复验证，Electron 默认 sandbox 图形启动及宿主退出回收通过；双桌面 Bun 直接网络与 Renderer 低层请求已接通，Linux Tauri 已完成新版网络的真实窗口复验，Electron 与其他平台继续推进；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 已交接桌面 Chat、独立及统一请求 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、模型列表、同步图片/语音生成、视频/音乐任务、大预览帧与诊断链路，公开上游模型列表与代理/TLS 已对照，继续验证带鉴权上游流式请求；阶段 2 已完成共享上下文、Windows 双桌面 Bun 入口、持久任务中断记录与 Renderer 渠道执行边界清理；Windows 双桌面 NSIS 安装、升级与资源修复已验证；Linux 已完成双桌面隔离 Debian 安装、升级与资源修复验证，Electron 默认 sandbox 图形启动及宿主退出回收通过；双桌面 Bun 直接网络与 Renderer 低层请求已接通，Windows 双桌面与 Linux Tauri 已完成新版网络的真实窗口复验，Linux Electron 与 macOS 继续推进；2026-11-07 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -20,7 +20,8 @@
 - [x] 沿用现有文件策略与上传边界，在共享传输层保留本地文件引用展开、multipart、流式与取消、超时、压缩解码、HTTP/1.1、请求级 TLS 策略和错误归因。
 - [x] 核对 `common.ts`、Inspector 及其他 Rust LLM proxy 调用者，逐项交接桌面路径，再清理失去消费者的代理启动、端口 / token capability 和适配代码；移动端现有路径按其实际依赖保留。
 - [ ] 复用相关网络契约测试，在真实 Tauri / Electron Bun 后台核对代理 / TLS、文件上传、流式取消与诊断归因，同步实现范围和迁移记录。
-  - Linux Tauri：Bun `0.29.0-bun-worker` 真实生产资源 Debug 窗口已通过系统解析直连、HTTP(S)/SOCKS 自定义代理、TLS 严格/放宽、上传、取消、诊断与虚拟回退；刷新保持在途任务和退出回收通过。独立 KDE/PAC 样例已通过 HTTP、HTTPS、SOCKS5 和 DIRECT 选择；Electron 与其他平台继续复验。
+  - Linux Tauri：Bun `0.29.0-bun-worker` 真实生产资源 Debug 窗口已通过系统解析直连、HTTP(S)/SOCKS 自定义代理、TLS 严格/放宽、上传、取消、诊断与虚拟回退；刷新保持在途任务和退出回收通过。独立 KDE/PAC 样例已通过 HTTP、HTTPS、SOCKS5 和 DIRECT 选择；其余宿主与平台继续复验。
+  - Windows 双桌面：Tauri 生产资源 Debug / WebView2 与 Electron 默认 sandbox 生产资源窗口分别通过同批网络 fixture 的 15 项检查，以及虚拟渠道 SSE 回退、Embedding、模型列表、诊断脱敏、刷新保持与退出回收；证据见末尾 Windows 真实窗口复验记录。
 
 ## 当前基线
 
@@ -423,6 +424,17 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 独立原生探针同样完成 Low → Medium → Low 对照：窗口站创建依次为错误 5、成功、错误 5。在另一个自建目录上仅设置可继承 Medium 标签，未使用 `/T`，其子探针继承更新后成功，目录 DACL 保持不变。当前失败的因果已由完整性标签的可逆实验确认。
 - 定位阶段仅修改自建 fixture 的标签。标签审计与实验记录位于 `.tmp/channel-network/security-label-audit.json`、`integrity-isolation-20261107/{native-label-comparison,electron-label-comparison,directory-inheritance-comparison}.json`；DSH 安装包相关静态源码摘录保存在 `.tmp/channel-network/dsh-static-acl/`。
 - 经主人明确许可，已备份工作区根与关键运行文件的标签和 DACL，在工作区根执行 `icacls "<工作区根>" /setintegritylevel "(OI)(CI)Medium"`，由继承机制传播，命令返回 0。工作区根、`node_modules`、原 Electron EXE、目录版应用 EXE 与 `.git` 的标签均已为 Medium，以上抽查对象 DACL 保持不变。备份保存在工作区外的系统临时目录，位置记录于 `.tmp/channel-network/integrity-recovery-location.txt`。
-- 恢复后，原位置 Electron 的 `--version` 退出 0 并输出 `v45.2.1`；直接复用已有生产构建，以隔离实例 `channel-integrity-recovery` 启动预览，真实窗口首页就绪，启动诊断为空。经应用正常退出入口关闭后，启动器退出 0。证据为 `.tmp/channel-network/electron-original-after-integrity-repair.json`、`windows-preview-integrity-recovery.log` 与 `integrity-recovery-{windows,diagnostics,screenshot,exit-request}.json`。该检查覆盖本次权限修复与原生启动恢复，完整窗口网络验收继续接续。
+- 恢复后，原位置 Electron 的 `--version` 退出 0 并输出 `v45.2.1`；直接复用已有生产构建，以隔离实例 `channel-integrity-recovery` 启动预览，真实窗口首页就绪，启动诊断为空。经应用正常退出入口关闭后，启动器退出 0。证据为 `.tmp/channel-network/electron-original-after-integrity-repair.json`、`windows-preview-integrity-recovery.log` 与 `integrity-recovery-{windows,diagnostics,screenshot,exit-request}.json`。该检查覆盖本次权限修复与原生启动恢复；随后完成的 Windows 双桌面网络验收见末尾记录。
 - 核对 DSH 的实际配置与执行分支：该版本 Windows `workspace-write` 的 Low 标签行为固定，后端配置缺少独立的标签开关；会话可通过 `/permission` 查看与切换预设。`danger-full-access` 分支跳过 ACL confinement，但内置预设同时设置 `approval: never`，文件沙箱与审批边界随之改变；`permission.defaultPreset` 只影响未来会话。切换模式及退出均会保留已有工作区授权与标签。相关安装包源码与摘录保存在 `.tmp/channel-network/dsh-config-static/`，本轮 DSH 配置保持原样。
-- 接续：Windows 原工作区的默认 sandbox 原生启动已恢复，可继续真实 Electron 窗口网络验收。后续让 DSH 在该目录执行 `workspace-write` 可能重新设置 Low 标签，需安排独立工作副本或隔离运行环境。Linux 继续使用正确安装 sandbox helper 的运行环境；macOS 真实运行环境与授权测试渠道仍待提供。本批保留对应未完成项。
+- 接续：Windows 双桌面新版网络已完成下述真实窗口复验。后续让 DSH 在该目录执行 `workspace-write` 可能重新设置 Low 标签，需安排独立工作副本或隔离运行环境。Linux Electron 继续使用正确安装 sandbox helper 的运行环境；macOS 真实运行环境与授权测试渠道仍待提供。本批保留对应未完成项。
+
+## 共享 Bun 网络的 Windows 真实窗口复验（2026-11-07，Windows x64）
+
+- 工作区 Medium 标签恢复后，Electron 直接复用已有生产构建，以独立数据根和默认 sandbox 启动。Dev Control 通过显式开启的 loopback CDP 访问真实窗口，Worker 为 Bun 1.4.4 / `0.29.0-bun-worker`。
+- Electron 通过本地公开 fixture 核对直连与控制头过滤、Windows 原生系统代理解析后的 loopback 直连、带鉴权 HTTP 代理、HTTP CONNECT、HTTPS 代理、SOCKS5 代理端 DNS、自签名 TLS 的严格拒绝与显式放宽、gzip 解码及重定向终态。对端记录收到 16 个请求与 5 条代理路径。
+- 2,359,296 字节文件引用上传及大原始输入分块上传均按对端接收的字节长度和摘要确认；multipart 保留文件及文本字段，缺失本地文件返回脱敏错误。等待响应头及接收首段流字节后的取消均及时返回，对端确认连接已关闭。上述网络行为共 15 项。
+- 渠道通过 primary 503 → backup 的 SSE 回退，执行记录保留实际成员与两次尝试；独立 Embedding、模型列表及请求诊断脱敏通过。在渠道 SSE 运行期间真实刷新页面，确认 timeOrigin 变化、Worker PID/启动时间与在途任务保留，随后取消并释放成功。应用正常退出后宿主与 Worker 均已回收，启动器退出 0。
+- Electron 证据位于 `.tmp/channel-network/windows-runtime-validation/`，包含网络、渠道、刷新、启动诊断、进程回收和汇总记录；本批使用独立开发实例，原用户配置保持原样。
+- Windows Tauri 重新准备当前 Bun/Worker，完成 Vite 生产构建及含生产资源的 Debug 原生构建；保留既有 `SearchStopReason::Busy` 未使用警告。以独立数据根运行 WebView2 窗口，复用同一上游与代理 fixture，15 项网络行为全部通过；虚拟主备 SSE、实际成员与尝试记录、Embedding、模型列表、脱敏诊断、真实刷新、Worker/在途任务保持和流中取消同样通过。正常应用退出后宿主与 Worker 均回收，启动器退出 0。证据位于 `.tmp/channel-network/windows-tauri-validation/`。
+- Windows Tauri 的生产资源验证使用临时启动器复用 `prepareDevControl` 和项目控制会话模块；该平台的资源 origin 为 `http://tauri.localhost`。正式独立运行 CLI 当前仅面向 Linux，临时驱动严格固定本次实例与 loopback 端点，沿用页面身份、启动身份和 PID 校验。启动器与驱动均位于 `.tmp/channel-network/`，正式 Dev Control 能力范围保持原样。两端真实页面启动诊断为空。
+- Linux 原生验证检出当前为 `803982632`，业务源码与本批一致。再次检查开发依赖 helper 仍为当前用户所有，默认 sandbox 预览条件尚未满足；VM 的 `sudo -n` 返回需要密码，未修改 helper、AppArmor 或系统 user namespace 策略。Linux Electron 当前网络复验继续等待正式安装环境；macOS 和带鉴权真实外部上游仍按原待办保留。

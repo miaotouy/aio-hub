@@ -230,6 +230,10 @@ Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程�
 
 页面调用通过进程显式开启的 loopback CDP，开发控制桥关闭，默认 sandbox 保持。三次启动均正常退出并回收 Worker / CDP 端口；标准卸载移除主程序、卸载注册及专用协议，独立数据按保留策略保持。详情见[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)。
 
+### Windows 共享 Bun 网络验证
+
+2026-11-07 在 Windows 10 x64 的真实 Electron 生产资源窗口完成共享 Bun 网络复验。默认 sandbox 下，Bun 1.4.4 / `0.29.0-bun-worker` 已通过直连、系统代理解析、自定义 HTTP(S)/SOCKS5 代理、TLS 策略、文件与 multipart 上传、流式取消、gzip 与重定向。虚拟渠道 SSE 回退、Embedding、模型列表、脱敏诊断，以及真实刷新后的 Worker/在途任务保留和正常退出回收也已通过。检查使用独立数据根和本地公开上游 fixture；带鉴权真实外部上游对照继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
+
 ### Linux 验证范围与 sandbox 环境
 
 2026-11-07 在 Ubuntu 24.04.4 x64 使用 Bun 1.4.4 完成原生扩展 release 编译、相关后台 27 项测试、前端类型检查、Vite 构建和 Electron 目录包生成。实际从 `release-electron/linux-unpacked/resources/background-runtime/` 启动 Bun/Worker，加载该包 `app.asar.unpacked` 中的图片模块与 gzip tokenizer，通过流式、请求 capture、取消、PNG/JPEG/WebP、精确分词及 Worker 正常退出检查。

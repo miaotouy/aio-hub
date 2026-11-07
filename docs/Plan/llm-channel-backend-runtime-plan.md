@@ -413,5 +413,8 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 ## 当前验收接续（2026-11-07，Windows x64）
 
 - Windows 已重新运行 `bun run electron:build`，类型检查、原生扩展准备及 Vite 生产构建通过。当前 `dist-electron/background-runtime/` 为 Bun 1.4.4 / `0.29.0-bun-worker`，构建后的 Worker 已包含系统 SOCKS5 URI 到代理端 DNS 的映射。
-- 当前产物通过独立实例尝试正常预览，Electron 在开发桥 ready 前返回退出码 3；开启 Chromium 日志仍未得到进一步原因。启动器已清理所属实例，Dev Control 实例列表为空。日志在 `.tmp/channel-network/windows-current-preview.log`，构建日志在 `.tmp/channel-network/windows-electron-fixed-build.log`。
-- 接续窗口验收：在普通桌面终端进入当前仓库，运行 `bun run electron:preview -- --agent --agent-instance probe-owner-network-review`，保留该终端与应用运行；Agent 再连接这个隔离实例执行网络驱动。若同样返回退出码 3，保留该终端输出用于区分宿主环境与应用启动问题。Linux 默认 sandbox 的 helper 配置、macOS 真实运行环境及授权测试渠道仍按上述待办推进。
+- 主人在独立桌面终端运行预览，同样得到退出码 3；随后跳过应用入口直接运行 Electron 45.2.1 的 `--version` 与 `--help`，也返回 3。相同二进制在 `ELECTRON_RUN_AS_NODE=1` 下执行版本与脚本均返回 0。此前将问题仅归因于 Agent 执行身份的判断已撤回。
+- 原生调试器捕获到 Chromium 创建沙箱窗口站的失败：`CreateWindowStationW` 返回空句柄，Win32 错误为 5（拒绝访问），NTSTATUS 为 `0xC0000022`；该路径向上传递 `SBOX_ERROR_CANNOT_CREATE_WINSTATION`（12），随后触发启动中止。失败发生在应用 JS 与开发桥加载前；当前证据将排查范围定位到宿主会话的窗口站创建权限。开启 Chromium 日志时仍未生成更早的有效日志。
+- Windows 原生断点与返回值证据位于 `.tmp/channel-network/electron-native-debug-early.log`、`electron-winstation-debug.log`、`electron-winstation-error.log`。当前预览复验仍返回启动器退出码 1，错误保留 Electron 退出码 3；日志在 `.tmp/channel-network/windows-preview-signal-fix.log`。
+- 修复启动器对信号中止的误判：构建子进程与应用预览统一检查数字退出码和终止信号。四项相关回归与 Electron 类型检查通过；Ubuntu 同一生产资源预览因既有 helper 配置收到 `SIGTRAP` 时，启动器现明确返回 1 并报告信号。VM 日志在 `.tmp/channel-network-linux/electron-preview-signal-fix.log`，本轮未修改沙箱或宿主权限配置。
+- 接续条件：Windows 宿主会话恢复正常沙箱窗口站创建能力，或 Linux 使用已正确安装 sandbox helper 的运行环境后，继续真实 Electron 窗口网络验收。macOS 真实运行环境与授权测试渠道仍待提供；本批保留对应未完成项。

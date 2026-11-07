@@ -24,6 +24,16 @@ bun run electron:preview
 
 构建先执行主进程和前端类型检查、准备前端库，再在 `dist-electron/` 生成主进程、沙箱 preload、现有 Vue 前端产物、图标与运行清单；版本读取根 `package.json`。预览直接加载该目录，使用 `aiohub://app/` 协议，覆盖深层路由刷新与绝对资源路径。
 
+### 启动中止排查
+
+启动器会将非零退出码和终止信号报告为失败，错误保留命令或进程名称；主动关闭开发实例沿用正常清理流程。
+
+应用尚未就绪就退出时，先对当前依赖中的 Electron 执行 `--version`，再用相同二进制的 `ELECTRON_RUN_AS_NODE=1` 模式比较基础运行情况。前者失败、后者成功时，优先查看 Chromium 原生初始化与宿主会话，避免重复构建应用。比较完成后清除该环境变量，恢复普通 Electron 启动。
+
+Windows 可用 `--enable-logging=file --log-file=<绝对路径>` 收集 Chromium 日志；沙箱初始化早于部分日志设施，日志为空时可用原生调试器定位失败的系统调用。2026-11-07 的退出码 3 已捕获到 `CreateWindowStationW` 返回错误 5，证据及验收接续见[渠道后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)。
+
+Linux 的 sandbox helper 由运行时安装环境维护。默认沙箱启动失败时保留原始错误与信号，按安装环境修复后继续窗口验收。
+
 ### 双击脚本
 
 根目录的脚本会先切换到项目目录，支持从资源管理器或其他工作目录启动。Windows 构建脚本执行完会保留终端，方便查看产物位置和错误；命令行参数会继续传给 Bun 入口。

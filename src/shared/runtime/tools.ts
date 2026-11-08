@@ -108,7 +108,7 @@ export interface ToolTaskSnapshot {
   updatedAt: number;
   result?: JsonValue;
   error?: { code: string; message: string };
-  progress?: { message: string; value?: number };
+  progress?: { message: string; value?: number; data?: JsonValue };
   /** Backend-selected descriptive parameters for audit views; null records capture being disabled. */
   requestSummary?: ToolArguments | null;
   approval?: ToolApproval;
@@ -177,6 +177,10 @@ export interface ToolRuntimeRpc {
   };
   "tools.listTasks": { params: null; result: ToolTaskSnapshot[] };
   "tools.cancel": { params: { taskId: string }; result: ToolTaskSnapshot };
+  "tools.cancelAndDrain": {
+    params: { taskId: string };
+    result: ToolTaskSnapshot;
+  };
   "tools.listApprovals": { params: null; result: ToolTaskSnapshot[] };
   "tools.resolveApproval": {
     params: ToolApprovalDecision;
@@ -207,6 +211,7 @@ export const TOOL_RUNTIME_METHODS = [
   "tools.getTask",
   "tools.listTasks",
   "tools.cancel",
+  "tools.cancelAndDrain",
   "tools.listApprovals",
   "tools.resolveApproval",
   "tools.getToolSettings",

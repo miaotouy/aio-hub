@@ -119,20 +119,20 @@ API v3 普通 Sidecar 每次调用都会启动新进程，因此每个请求都�
 - **`startupMethod`** (可选): 进程启动后自动执行的健康检查或初始化方法。推荐使用 `healthCheck` / `warmup` 这类语义明确的方法，避免复用业务方法和空参数伪造检查。
 - **`startupParams`** (可选): 初始化方法所需的参数。
 
-API v3 宿主会在首次启动请求的 `params` 中覆盖注入 `hostContext.pluginApiVersion` 和 `hostContext.sidecarProtocolVersion`。插件不能信任 manifest 自己声明的同名字段；每个新进程的首次启动检查必须验证宿主注入值，完成后普通业务调用不要求重复携带该字段。
+API v3 宿主会在启动方法的每次调用中向 `params` 覆盖注入 `hostContext.pluginApiVersion` 和 `hostContext.sidecarProtocolVersion`。插件不能信任 manifest 自己声明的同名字段；每个新进程的首次启动检查必须验证宿主注入值，完成后普通业务调用不要求重复携带该字段。
 
 ### 进程生命周期
 
 - **启动**: 当插件被启用（`enable`）时，主应用会自动启动常驻进程，并保持其 `stdin`、`stdout`、`stderr` 句柄。
 - **退出**: 当插件被禁用（`disable`）或应用关闭时，主应用会向常驻进程的 `stdin` 发送 `shutdown` 指令。常驻进程应在收到指令后优雅退出，超时（默认 5 秒）未退出则会被主应用强制 kill。
 - **命令超时恢复**: request 模式单条常驻命令默认最多等待 300 秒。API v3 长任务应使用 job 模式，以合法进度刷新无进度超时；取消宽限期结束仍无终态时才重启 sidecar。
-- **进程代际**: 每次 spawn 都生成 `generationId`。pending request、stdout reader 和前端事件只属于该代际，旧进程的迟到输出不能完成新进程请求。强制终止后先等待子进程退出，再启动同 `pluginId` 的新进程；Broker 转发同时校验源、目标 generation，等待 I/O 时不持有全局进程表锁，旧代际不得转发、回写或完成新代际请求。
+- **进程代际**: 每次 spawn 都生成 `generationId`。pending request、stdout reader 和后台事件监听只属于该代际，旧进程的迟到输出不能完成新进程请求。强制终止后先等待子进程退出，再启动同 `pluginId` 的新进程；Broker 转发同时校验源、目标 generation，等待 I/O 时不持有全局进程表锁，旧代际不得转发、回写或完成新代际请求。
 
 ### JSON-RPC 通信协议规范
 
 常驻 Sidecar 进程通过 `stdin` 接收命令，并通过 `stdout` 输出响应或主动推送事件。
 
-#### 前端 → Sidecar (命令格式)
+#### 后台 → Sidecar (命令格式)
 
 ```typescript
 interface ResidentCommand {
@@ -142,7 +142,7 @@ interface ResidentCommand {
 }
 ```
 
-#### Sidecar → 前端 (响应与事件格式)
+#### Sidecar → 后台 (响应与事件格式)
 
 所有输出必须是**单行 JSON**（JSON Lines 格式）：
 
@@ -152,7 +152,7 @@ type SidecarOutput =
   | { type: "event"; event: string; data: unknown };
 ```
 
-`progress` 是非终态消息，不会完成或移除对应的 pending 请求；只有同一 `id` 的 `result` 或 `error` 会结束本次命令。需要跨窗口或业务级关联部分结果时，可在无 `id` 的自定义事件 `data` 中携带调用方生成的流标识。
+`progress` 是非终态消息，不会完成或移除对应的 pending 请求；只有同一 `id` 的 `result` 或 `error` 会结束本次命令。请求型 OCR 在无 `id` 的进度事件 `data` 中携带后台生成的 `streamId`，用于关联当前代际及识别调用。窗口从目标任务快照读取规范化结果。
 
 ### API 版本与兼容边界
 
@@ -171,6 +171,12 @@ type SidecarOutput =
 ### API v3 长任务
 
 长任务的提交命令应立即以 `result` 返回 `{ accepted: true, jobId }`。实际完成、失败和取消通过无请求 ID 的命名事件报告，所有事件必须携带同一 `jobId`。宿主取消后必须等待取消终态或确认 sidecar 已重启，才能释放任务使用的临时文件。`maxBatchSize` 是插件运行时能力描述，不授权宿主二次分片；job 模式必须声明流式结果和常驻事件通道。
+
+后台作业所有者按插件串行执行，等待实际终态后再完成宿主方法调用；插件线上的提交回执保持上述格式。提交 ACK 与取消 ACK 默认最多等待 30 秒，取消等待终态的宽限期默认 30 秒；长时间没有合法进度时先取消，再按同样规则回收进程。完成事件即使早于 ACK 到达，也要通过 ACK 校验后才能成功。
+
+OCR 作业能力需声明四个独立事件和取消方法，详细配置见[插件异步任务架构](../../architecture/plugin-async-task-support.md#api-v3-作业协议)。调用方使用 `tools.cancelAndDrain` 等待后台实际收尾，再释放任务输入。
+
+下面是 request 模式的响应示例；job 的提交命令使用 ACK，后续结果通过包含 `jobId` 的命名事件报告。
 
 **进度事件（带 id）**：
 
@@ -194,7 +200,7 @@ type SidecarOutput =
 { "id": 42, "type": "error", "data": "模型文件损坏" }
 ```
 
-**主动推送事件（无 id）**：用于向前端实时推送状态变更、日志等。
+**主动推送事件（无 id）**：后台消费状态与作业事件，窗口通过任务快照和运行投影观察；原始进程日志由后台持有。
 
 ```json
 {

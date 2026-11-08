@@ -6,6 +6,7 @@ import {
 } from "./skills/management";
 import { createAssetManagementTool } from "./assets/management";
 import type { AssetManagementPort } from "../background-runtime/host/asset-management";
+import { createPluginOcrTool } from "./plugins/ocr";
 import { createPluginPackageTool } from "./plugins/packages";
 import { BackendPluginRuntime } from "./plugins/runtime";
 import { PluginManagement } from "./plugins/management";
@@ -237,6 +238,7 @@ export class BackendServices {
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
         createPluginPackageTool(root, plugins, pluginRuntime, recycleFile),
+        createPluginOcrTool(plugins, pluginRuntime, registry),
         ...(skills ? createSkillTools(root, skills) : []),
         ...(assets ? [createAssetManagementTool(assets)] : []),
         fileTool,
@@ -740,11 +742,16 @@ export class BackendServices {
           payload as unknown as ToolRuntimeRpc["tools.submit"]["params"]
         );
       case "tools.getTask":
-      case "tools.cancel": {
+      case "tools.cancel":
+      case "tools.cancelAndDrain": {
         assertArguments(payload);
         if (typeof payload.taskId !== "string" || !payload.taskId)
           throw new ToolRuntimeError("INVALID_ARGUMENTS", "请选择工具任务");
         if (method === "tools.cancel") return this.tools.cancel(payload.taskId);
+        if (method === "tools.cancelAndDrain") {
+          await this.tools.cancelAndDrain(payload.taskId);
+          return (await this.tools.read(payload.taskId)).snapshot;
+        }
         return this.tools.read(
           payload.taskId,
           payload.cursor as unknown as ToolTaskCursor | undefined

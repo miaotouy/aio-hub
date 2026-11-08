@@ -37,8 +37,10 @@ import {
   assertJson,
   type ToolService,
   type ToolServiceScope,
+  type ToolCallContext,
   ToolRuntimeError,
 } from "../tools/types";
+import { SidecarJobOwner, jobDefinition } from "./jobs";
 import { BackendToolRegistry } from "../tools/registry";
 import { PluginManagement } from "./management";
 import {
@@ -69,13 +71,32 @@ export class BackendPluginRuntime {
   private error?: string;
   private failures: PluginRuntimeEntry[] = [];
   private stopping?: Promise<void>;
+  private jobs: SidecarJobOwner;
+  private eventObservers = new Set<
+    (
+      id: string,
+      generation: string,
+      type: string,
+      name: string | null,
+      raw: string
+    ) => void
+  >();
   constructor(
     private root: string,
     private management: PluginManagement,
     private registry: BackendToolRegistry,
     private changed?: () => void,
-    options?: { commandTimeoutMs?: number; shutdownGraceMs?: number }
+    options?: {
+      commandTimeoutMs?: number;
+      shutdownGraceMs?: number;
+      jobCancelGraceMs?: number;
+      jobAckTimeoutMs?: number;
+    }
   ) {
+    this.jobs = new SidecarJobOwner(
+      options?.jobCancelGraceMs,
+      options?.jobAckTimeoutMs
+    );
     this.engine = new SidecarEngine({
       ...options,
       ownedProcessTree: true,
@@ -92,7 +113,26 @@ export class BackendPluginRuntime {
           plugin_id: string;
           generation_id?: string;
           event_type: string;
+          event_name?: string | null;
+          data: string;
         };
+        if (name === "sidecar-resident-event" && event.generation_id) {
+          this.jobs.receive(
+            event.plugin_id,
+            event.generation_id,
+            event.event_type,
+            event.event_name ?? null,
+            event.data
+          );
+          for (const observer of this.eventObservers)
+            observer(
+              event.plugin_id,
+              event.generation_id,
+              event.event_type,
+              event.event_name ?? null,
+              event.data
+            );
+        }
         const current = this.loaded.get(event.plugin_id);
         if (
           current &&
@@ -249,6 +289,12 @@ export class BackendPluginRuntime {
     };
   }
   private compatible(entry: PluginCatalogEntry) {
+    for (const contribution of entry.manifest.contributions ?? [])
+      if (contribution.type === "ocr-engine")
+        jobDefinition(
+          entry.manifest,
+          (contribution as PluginOcrEngineContribution).method
+        );
     const host = entry.manifest.host;
     if (!isPluginApiVersionSupported(host.apiVersion))
       pluginError(
@@ -275,15 +321,7 @@ export class BackendPluginRuntime {
     }
   }
   private supported(entry: PluginCatalogEntry) {
-    return (
-      entry.manifest.type === "sidecar" &&
-      !entry.manifest.contributions?.some(
-        (c) =>
-          c.type === "ocr-engine" &&
-          (c.capabilities as PluginOcrEngineContribution["capabilities"])
-            ?.executionMode === "job"
-      )
-    );
+    return entry.manifest.type === "sidecar";
   }
   private async reconcile() {
     const catalog = await this.management.readCatalog();
@@ -417,10 +455,10 @@ export class BackendPluginRuntime {
         return {
           metadata,
           completionBound: true,
-          timeoutMs: 300000,
+          timeoutMs: jobDefinition(entry.manifest, method.name) ? null : 300000,
           summarizeRequest: () => null,
           invoke: (args, context) =>
-            this.invoke(current, method.name, args, context.signal),
+            this.invoke(current, method.name, args, context),
         };
       }),
       initialize: async (scope) => {
@@ -547,15 +585,112 @@ export class BackendPluginRuntime {
     current: Loaded,
     method: string,
     params: ToolArguments,
-    signal: AbortSignal
+    context: ToolCallContext
   ) {
-    const active = AbortSignal.any([signal, this.lifetime.signal]);
+    if (method === current.entry.manifest.sidecar?.startupMethod)
+      params = { ...params, hostContext: { ...createSidecarHostContext() } };
+    const active = AbortSignal.any([context.signal, this.lifetime.signal]);
     active.throwIfAborted();
+    let unobserve = () => {};
+    let observerFailure: unknown;
     try {
+      const definition = jobDefinition(current.entry.manifest, method);
+      let jobGeneration: string | undefined;
+      if (definition)
+        return await this.jobs.run(
+          current.entry.id,
+          definition,
+          method,
+          params,
+          { ...context, signal: active },
+          {
+            start: async () => {
+              await this.resident(current, active);
+              jobGeneration = current.generation!;
+              return jobGeneration;
+            },
+            send: async (name, args, signal) => {
+              if (
+                this.engine.residentGeneration(current.entry.id) !==
+                jobGeneration
+              )
+                pluginError(
+                  "PLUGIN_JOB_GENERATION_CHANGED",
+                  "OCR 插件进程已更新，请重试"
+                );
+              return this.response(
+                await this.engine.run(
+                  0,
+                  "sidecar_send_command",
+                  { pluginId: current.entry.id, method: name, params: args },
+                  AbortSignal.any([signal, this.lifetime.signal])
+                )
+              );
+            },
+            stop: async () => {
+              const currentGeneration = this.engine.residentGeneration(
+                current.entry.id
+              );
+              if (currentGeneration && currentGeneration !== jobGeneration)
+                return;
+              await this.engine.stopPlugin(current.entry.id);
+            },
+          }
+        );
       let raw: unknown;
       if (current.entry.manifest.sidecar?.resident) {
         await this.resident(current, active);
         active.throwIfAborted();
+        const generation = current.generation;
+        const events = (current.entry.manifest.contributions ?? [])
+          .filter(
+            (c): c is PluginOcrEngineContribution =>
+              c.type === "ocr-engine" &&
+              (c as PluginOcrEngineContribution).method === method &&
+              (c as PluginOcrEngineContribution).capabilities
+                ?.streamingResults === true
+          )
+          .map((c) => c.capabilities?.progressEvent);
+        const observer = (
+          id: string,
+          source: string,
+          type: string,
+          name: string | null,
+          text: string
+        ) => {
+          if (
+            id !== current.entry.id ||
+            source !== generation ||
+            type !== "event" ||
+            !events.includes(name ?? undefined) ||
+            typeof params.streamId !== "string"
+          )
+            return;
+          let value: ToolArguments;
+          try {
+            const frame = JSON.parse(text);
+            assertArguments(frame);
+            assertArguments(frame.data);
+            value = frame.data;
+          } catch {
+            return;
+          }
+          if (
+            value.streamId !== params.streamId ||
+            !Array.isArray(value.results)
+          )
+            return;
+          try {
+            context.reportProgress("正在识别图片", undefined, value);
+          } catch (error) {
+            observerFailure = error;
+            void this.engine.stopPlugin(id).catch(() => {});
+          }
+        };
+        this.eventObservers.add(observer);
+        unobserve = () => {
+          this.eventObservers.delete(observer);
+        };
         raw = await this.engine.run(
           0,
           "sidecar_send_command",
@@ -604,12 +739,15 @@ export class BackendPluginRuntime {
           active.aborted ? undefined : "插件进程暂时不可用，请刷新后重试"
         );
       }
-      active.throwIfAborted();
+      if (observerFailure) throw observerFailure;
       if (error instanceof ToolRuntimeError) throw error;
+      active.throwIfAborted();
       pluginError(
         "PLUGIN_EXECUTION_FAILED",
         "插件调用未完成，请检查插件运行状态后重试"
       );
+    } finally {
+      unobserve();
     }
   }
   private async remove(current: Loaded) {

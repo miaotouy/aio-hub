@@ -28,6 +28,8 @@ import { createBackgroundHostServices } from "./background-host-services";
 import { ChatTranscriptionTasks } from "../src/backend/chat/transcription-tasks";
 import { transcriptionResultPath } from "../src/background-runtime/host/transcription-result";
 import { ChatTranscriptionRuntime } from "../src/backend/chat/transcription-runtime";
+import type { PluginOcrRunner } from "../src/shared/runtime/plugin-ocr-client";
+import type { OcrExtension } from "../src/tools/smart-ocr/platform/types";
 import type { Asset } from "../src/types/asset-management";
 import type { LlmRequestOptions } from "../src/llm-apis/common";
 import type { ChannelModelServices } from "../src/llm-apis/execution/modelServices";
@@ -95,6 +97,8 @@ function owner(
     beforePublish?: () => Promise<void>;
     raster?: boolean;
     capabilities?: LlmModelInfo["capabilities"];
+    pluginOcr?: PluginOcrRunner;
+    extensions?: OcrExtension[];
   } = {}
 ) {
   const sendRequest = vi.fn(send),
@@ -158,7 +162,12 @@ function owner(
           params: reference,
         }) as Promise<Asset>,
     },
-    () => models
+    () => models,
+    undefined,
+    undefined,
+    undefined,
+    options.pluginOcr,
+    async () => options.extensions ?? []
   );
   return { runtime, sendRequest, dispose, handler };
 }
@@ -796,4 +805,66 @@ it("drains an admitted successful publication when cancellation and shutdown rac
     attempts: 1,
   });
   expect(state.sendRequest).toHaveBeenCalledTimes(1);
+});
+
+it("resolves a saved plugin extension in the backend image pipeline and publishes its OCR transcript", async () => {
+  const asset = (await assets.run("import_asset_from_bytes", {
+    bytes: new Uint8Array(pngFixture(20, 20, () => [0, 0, 0, 255]).buffer),
+    originalName: "plugin-image.png",
+    options: { generateThumbnail: false },
+  })) as Asset;
+  const pluginOcr: PluginOcrRunner = vi.fn(async (images) =>
+    images.map((image) => ({
+      blockId: image.id,
+      imageId: image.groupId ?? image.id,
+      text: "plugin transcript",
+      status: "success" as const,
+    }))
+  );
+  const state = owner(async () => ({ content: "unused" }), {
+    raster: true,
+    pluginOcr,
+    extensions: [
+      {
+        id: "ocr:primary",
+        pluginId: "ocr",
+        contributionId: "primary",
+        pluginName: "OCR",
+        name: "OCR",
+        method: "submit",
+        modelProfiles: [{ id: "mobile", name: "Mobile" }],
+        defaultModelProfile: "mobile",
+        languages: [{ id: "en", name: "English" }],
+        defaultLanguage: "en",
+        enabled: true,
+        broken: false,
+      },
+    ],
+  });
+  const result = await state.runtime.execute({
+    assetId: asset.id,
+    overrideConfig: {
+      enableImageSlicer: false,
+      image: {
+        mode: "ocr",
+        ocrEngineType: "plugin",
+        ocrPluginExtensionId: "ocr:primary",
+      },
+    },
+  });
+  expect(pluginOcr).toHaveBeenCalledWith(
+    expect.any(Array),
+    {
+      type: "plugin",
+      pluginId: "ocr",
+      contributionId: "primary",
+      modelProfile: "mobile",
+      language: "en",
+    },
+    expect.objectContaining({ signal: expect.any(AbortSignal) })
+  );
+  expect(
+    await fs.readFile(path.join(assetRoot, result.task.resultPath!), "utf8")
+  ).toBe("plugin transcript");
+  expect(state.sendRequest).not.toHaveBeenCalled();
 });

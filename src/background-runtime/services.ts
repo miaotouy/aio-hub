@@ -1,5 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createPluginOcrClient } from "../shared/runtime/plugin-ocr-client";
+import { createBackendToolsClient } from "../shared/runtime/tool-client";
+import type { ToolRuntimeRpc } from "../shared/runtime/tools";
 import { RecallBackup } from "./recall/backup";
 import {
   RECALL_BACKUP_HOST_METHOD,
@@ -194,13 +197,27 @@ export class BackgroundRuntimeServices {
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);
+        const pluginOcr = createPluginOcrClient(
+          createBackendToolsClient({
+            call: async <M extends keyof ToolRuntimeRpc>(
+              method: M,
+              payload: ToolRuntimeRpc[M]["params"]
+            ) =>
+              (await this.backend!.call(
+                method,
+                payload
+              )) as ToolRuntimeRpc[M]["result"],
+          })
+        );
         this.chatTranscriptions = new ChatTranscriptionRuntime(
           root,
           context,
           () => this.models,
           undefined,
           this.contexts,
-          network?.resolveProxy
+          network?.resolveProxy,
+          pluginOcr.recognize,
+          pluginOcr.list
         );
       }
       this.keys = new LlmKeyState(

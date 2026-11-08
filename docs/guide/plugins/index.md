@@ -2,7 +2,7 @@
 
 本系列文档介绍如何为 AIO Hub 开发插件。
 
-当前桌面重构已接通共享后台清单、配置仓储及请求型 Sidecar 的后台工具运行；窗口管理投影与插件包预检、安装替换、卸载已接后台任务；包操作已接中断恢复和隔离回收；作业事件、JS／Native 执行及上下文贡献的交接进度见[实施计划](../../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)。
+当前桌面重构已接通共享后台清单、配置仓储及请求型／OCR 作业型 Sidecar 运行；窗口管理投影与插件包预检、安装替换、卸载已接后台任务；包操作已接中断恢复和隔离回收，OCR 作业终态、取消排空及图片／PDF 转写已接共享后台。JS／Native 执行及上下文贡献的交接进度见[实施计划](../../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)。
 
 ## 插件系统概述
 
@@ -215,7 +215,7 @@ await context.settings.set("enableCache", false);
 
 使用 `bun run dev` 时，Bun 读取 `plugins/` 下的开发清单，窗口使用独立的 `-dev` 身份展示保存策略及实际状态。修改清单后在插件管理中刷新，后台重新校验配置与平台入口，并按来源修订收敛运行资源。Vue 展示组件沿用 Vite HMR。
 
-当前请求型 Sidecar 已接后台运行。作业型 Sidecar、JavaScript 与 Native 执行显示待接状态，具体进度见本页开头的实施计划。开发源码可在管理界面修改启用策略；包安装与卸载面向应用安装目录。
+当前请求型 Sidecar 与声明完整 API v3 协议的 OCR 作业已接后台运行。JavaScript 与 Native 执行显示待接状态，具体进度见本页开头的实施计划。开发源码可在管理界面修改启用策略；包安装与卸载面向应用安装目录。
 
 ### 调试
 

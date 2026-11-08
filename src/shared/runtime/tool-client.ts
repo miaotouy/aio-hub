@@ -175,6 +175,8 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
         ...(cursor ? { cursor } : {}),
       }),
     cancel: (taskId: string) => transport.call("tools.cancel", { taskId }),
+    cancelAndDrain: (taskId: string) =>
+      transport.call("tools.cancelAndDrain", { taskId }),
     waitForTask,
     async execute<T = JsonValue>(
       toolId: string,

@@ -405,7 +405,7 @@ it("restarts settings-dependent residents, preserves failed configuration bytes 
   await runtime.refresh();
   expect((await call("resident")).status).toBe("completed");
 });
-it("keeps JS/native as pending and refuses incompatible sidecars without running their code", async () => {
+it("keeps JS/native pending and diagnoses incompatible sidecars and incomplete job protocols", async () => {
   await fixture("future", true, false, {
     host: { appVersion: "*", apiVersion: 999 },
   });
@@ -429,7 +429,7 @@ it("keeps JS/native as pending and refuses incompatible sidecars without running
     ])
   );
   expect(runtime.snapshot().entries.find((p) => p.id === "job")?.status).toBe(
-    "pending"
+    "failed"
   );
   expect(registry.list()).toEqual([]);
 });

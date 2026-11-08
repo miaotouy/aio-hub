@@ -219,7 +219,16 @@ export class BackendToolRuntime {
       sequence: ++this.sequence,
       taskId: task.id,
       kind,
-      ...(task.progress ? { progress: structuredClone(task.progress) } : {}),
+      ...(task.progress
+        ? {
+            progress: {
+              message: task.progress.message,
+              ...(task.progress.value === undefined
+                ? {}
+                : { value: task.progress.value }),
+            },
+          }
+        : {}),
     });
     if (this.events.length > 256) this.events.shift();
   }
@@ -658,7 +667,7 @@ export class BackendToolRuntime {
             );
             await boundary?.authorize();
           },
-          reportProgress: (message, value) => {
+          reportProgress: (message, value, data) => {
             if (controller.signal.aborted || terminal(this.current(id))) return;
             if (
               typeof message !== "string" ||
@@ -666,10 +675,19 @@ export class BackendToolRuntime {
                 (!Number.isFinite(value) || value < 0 || value > 1))
             )
               return;
+            if (data !== undefined) {
+              assertJson(data);
+              if (Buffer.byteLength(JSON.stringify(data)) > 4 * 1024 ** 2)
+                throw new ToolRuntimeError(
+                  "TASK_PROGRESS_TOO_LARGE",
+                  "工具进度数据过大"
+                );
+            }
             const task = this.current(id);
             task.progress = {
               message: message.slice(0, 1000),
               ...(value === undefined ? {} : { value }),
+              ...(data === undefined ? {} : { data: structuredClone(data) }),
             };
             this.publish(task, "progress");
           },
@@ -725,7 +743,10 @@ export class BackendToolRuntime {
                     : "工具执行失败",
             },
           },
-          recovery
+          recovery ||
+            (cancelled &&
+              reason instanceof ToolRuntimeError &&
+              reason.details !== undefined)
         );
       } catch (failure) {
         const snapshot = structuredClone(this.current(id));

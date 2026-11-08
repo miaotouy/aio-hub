@@ -9,6 +9,7 @@ import {
   mergeContextDefaults,
 } from "./context-configuration";
 import { BackgroundContextServices } from "../../background-runtime/context/services";
+import type { PluginOcrRunner } from "../../shared/runtime/plugin-ocr-client";
 import { NodeTranscriptionOcr } from "../../background-runtime/context/ocr";
 import { ImageTranscriptionEngineCore } from "../../tools/transcription/core/image";
 import { PdfTranscriptionEngineCore } from "../../tools/transcription/core/pdf";
@@ -77,12 +78,23 @@ export class ChatTranscriptionRuntime {
     private models: () => Pick<ChannelModelServices, "createScope"> | undefined,
     media?: ChatTranscriptionMediaRuntime,
     resources?: BackgroundContextServices,
-    resolveProxy?: (url: string) => Promise<string>
+    resolveProxy?: (url: string) => Promise<string>,
+    pluginOcr?: PluginOcrRunner,
+    private pluginExtensions?: () => Promise<
+      import("../../tools/smart-ocr/platform/types").OcrExtension[]
+    >
   ) {
     this.configuration = new ChatContextConfiguration(root);
     this.resources = resources ?? new BackgroundContextServices(root, host);
     this.ownsResources = !resources;
-    this.ocr = new NodeTranscriptionOcr(root, host.runtimeRoot, resolveProxy);
+    this.ocr = new NodeTranscriptionOcr(
+      root,
+      host.runtimeRoot,
+      resolveProxy,
+      undefined,
+      undefined,
+      pluginOcr
+    );
     this.media = media ?? new ChatTranscriptionMediaRuntime(root, host);
   }
   execute(options: ExecuteOptions) {
@@ -268,8 +280,11 @@ export class ChatTranscriptionRuntime {
                 : `ocr:${config.type}`;
           return ocrScope!.runOcr(blocks, config, options);
         };
+        const extensions = await this.pluginExtensions?.();
+        signal.throwIfAborted();
         const registry = {
           ...ocrScope,
+          listOcrExtensions: () => extensions ?? [],
           runOcr,
           sliceImage: async (
             buffer: ArrayBuffer,

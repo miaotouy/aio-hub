@@ -22,6 +22,8 @@ import type {
 import type { OcrRunOptions } from "../../tools/smart-ocr/platform/types";
 import type { OcrProfile } from "../../tools/smart-ocr/platform/cloud/types";
 import type { ImageTranscriptionPorts } from "../../tools/transcription/core/ports";
+import type { PluginOcrRunner } from "../../shared/runtime/plugin-ocr-client";
+import { imageBlockToOcrImage } from "../../tools/smart-ocr/platform/adapters/image-input";
 interface NativeRuntime {
   run(command: string, configuration: string): Promise<string>;
   cancel(): void;
@@ -51,7 +53,8 @@ export class NodeTranscriptionOcr {
     private resolveProxy?: (url: string) => Promise<string>,
     private run: CapturedProcess = runCapturedProcess,
     private loadAddon = (filename: string): Addon =>
-      createRequire(import.meta.url)(filename)
+      createRequire(import.meta.url)(filename),
+    private pluginOcr?: PluginOcrRunner
   ) {
     this.configuration = new ChatContextConfiguration(root);
     this.preferences = new NodeModelPreferences(root);
@@ -144,8 +147,14 @@ export class NodeTranscriptionOcr {
       }));
       if (!blocks.length) return results;
       options.onProgress?.(results);
-      if (config.type === "plugin")
-        throw new Error("OCR 插件执行尚待接入后台，请使用已有转写入口");
+      if (config.type === "plugin") {
+        if (!this.pluginOcr)
+          throw new Error("OCR 插件服务暂不可用，请检查插件运行状态后重试");
+        return this.pluginOcr(blocks.map(imageBlockToOcrImage), config, {
+          ...options,
+          signal: combined,
+        });
+      }
       if (config.type === "tesseract") {
         const output = await this.recognizeTesseract(
           images,

@@ -691,6 +691,7 @@ pub async fn background_runtime_call(
             | "tools.getTask"
             | "tools.listTasks"
             | "tools.cancel"
+            | "tools.cancelAndDrain"
             | "tools.listApprovals"
             | "tools.resolveApproval"
             | "plugins.readRuntime"

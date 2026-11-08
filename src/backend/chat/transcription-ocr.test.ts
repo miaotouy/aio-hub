@@ -326,3 +326,51 @@ it("drains admitted parallel recognition when a progress observer fails", async 
   second.resolve();
   await Promise.all([rejected, disposal]);
 });
+it("uses the shared plugin OCR runner for attachment images and drains it before releasing its scope", async () => {
+  const started = gate(),
+    release = gate();
+  let active: AbortSignal | undefined;
+  const plugin = vi.fn(async (_images, _config, options) => {
+    active = options.signal;
+    started.resolve();
+    await release.promise;
+    options.signal.throwIfAborted();
+    return [
+      {
+        blockId: "one",
+        imageId: "asset",
+        text: "plugin text",
+        status: "success" as const,
+      },
+    ];
+  });
+  owner = new NodeTranscriptionOcr(
+    root,
+    root,
+    undefined,
+    undefined,
+    undefined,
+    plugin
+  );
+  const scope = owner.createScope(ports());
+  const work = scope.runOcr([block()], {
+    type: "plugin",
+    pluginId: "ocr",
+    contributionId: "primary",
+  });
+  const rejected = expect(work).rejects.toThrow();
+  await started.promise;
+  let disposed = false;
+  const disposal = scope.dispose().then(() => {
+    disposed = true;
+  });
+  expect(active?.aborted).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(disposed).toBe(false);
+  expect(plugin.mock.calls[0][0]).toMatchObject([
+    { id: "one", groupId: "asset", dataUrl: "data:image/png;base64,AQID" },
+  ]);
+  release.resolve();
+  await rejected;
+  await disposal;
+});

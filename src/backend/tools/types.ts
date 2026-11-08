@@ -41,7 +41,7 @@ export interface ToolCallContext {
   ): Promise<void>;
   /** Related capability checks use the accepted saved Agent policy. */
   authorizeMethod?(method: string): void;
-  reportProgress(message: string, value?: number): void;
+  reportProgress(message: string, value?: number, data?: JsonValue): void;
   /** A backend-created request; the invocation signal also covers service shutdown. */
   requestApproval(
     prompt: ToolApprovalPrompt,

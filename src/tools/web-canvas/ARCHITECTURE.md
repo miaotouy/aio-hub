@@ -2,20 +2,20 @@
 
 ## 1. 当前所有权
 
-画布以物理项目目录为保存态，支持 VS Code 等外部编辑器。文件读写、Agent 编辑候选、审批保存与候选恢复由共享 Bun 后台持有；各窗口读取同一份文件投影。
+画布以物理项目目录为保存态，支持 VS Code 等外部编辑器。项目与模板、索引修复、Git 检查点、文件读写和审批候选由共享 Bun 后台持有，各窗口读取同一份投影。
 
-| 领域                                     | 当前所有者与入口                                                                |
-| ---------------------------------------- | ------------------------------------------------------------------------------- |
-| 文本文件、目录树、版本快照               | `src/backend/canvas/files.ts`                                                   |
-| Agent 文件工具与候选审批                 | `src/backend/canvas/tool.ts`，在 `BackendServices` 注册 `web-canvas`            |
-| 窗口文件客户端                           | `src/services/backend-canvas-files-client.ts`，复用 `tools.query/submit`        |
-| 单文件草稿                               | `state/fileDraft.ts`；固定文件身份、接受版本及未确认命令                        |
-| 候选差异展示                             | `components/CanvasCandidateDiff.vue`；聊天审批、子任务审批和工具任务页共用      |
-| 模板、项目创建／删除／修复、元数据与索引 | 窗口 `CanvasService`、`useTemplateRegistry`、`CanvasIndexManager`，待接共享后台 |
-| Git 状态、提交与丢弃                     | 窗口 `GitInternalService`，待接版本化检查点                                     |
-| 预览运行时错误                           | 窗口 `useCanvasErrors` 与现有消息总线，待接后台                                 |
+| 领域                                     | 当前所有者与入口                                                           |
+| ---------------------------------------- | -------------------------------------------------------------------------- |
+| 文本文件、目录树、版本快照               | `src/backend/canvas/files.ts`                                              |
+| Agent 文件工具与候选审批                 | `src/backend/canvas/tool.ts`，在 `BackendServices` 注册 `web-canvas`       |
+| 窗口文件客户端                           | `src/services/backend-canvas-files-client.ts`，复用 `tools.query/submit`   |
+| 单文件草稿                               | `state/fileDraft.ts`；固定文件身份、接受版本及未确认命令                   |
+| 候选差异展示                             | `components/CanvasCandidateDiff.vue`；聊天审批、子任务审批和工具任务页共用 |
+| 模板、项目创建／删除／修复、元数据与索引 | `src/backend/canvas/projects.ts`、`templates.ts`                           |
+| Git 状态、提交与丢弃                     | `src/backend/canvas/checkpoints.ts`，通过项目队列发布检查点                |
+| 预览运行时错误                           | 窗口 `useCanvasErrors` 与现有消息总线，待接后台                            |
 
-旧 `CanvasAgentService`、窗口 `CanvasRegistry`、内存审批钩子及文件动作代理已退出。项目／Git／运行时错误继续按[整体实施方案](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)交接；后台 Agent 目录当前提供文件能力。
+旧窗口 Agent、项目、模板与 Git 文件系统所有者已退出。运行时错误继续按[整体实施方案](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)交接；后台 Agent 目录当前提供文件能力。
 
 ## 2. 存储与版本
 
@@ -23,14 +23,18 @@
 
 ```text
 {appDataRoot}/
-├── backend/canvas-files.sqlite     # 候选、写盘日志与接受回执
+├── backend/canvas-files.sqlite     # 文件候选、写盘日志与接受回执
+├── backend/canvas-projects.sqlite  # 项目操作日志、迁移标记与接受回执
 └── canvases/
     ├── projects.json               # 现有项目索引
     ├── projects/{canvasId}/
     │   ├── .canvas.json            # 项目元数据
     │   ├── .git/                   # 独立 Git 仓库
     │   └── ...                    # 实际项目文件
-    └── templates/{builtin|user}/
+    ├── templates/user/             # 用户模板
+    ├── staging/{operationHash}/    # 私有准备目录
+    ├── recycle/{operationHash}/    # 删除及检查点前的完整项目
+    └── backups/                   # 旧索引与损坏元数据原字节
 ```
 
 - 项目 ID 使用 `cp_yyyyMMdd_六位短码`。可移植路径规则共用 `src/shared/canvas/paths.ts`，校验相对路径、保留名称、Windows ADS、控制字符及越界片段；`.git`、`.canvas.json` 留给项目管理。
@@ -93,18 +97,26 @@ Agent 的项目身份取自调用参数 `canvasId`，省略时读取已保存的
 
 每个项目有独立 `.canvas.json` 与 Git 仓库。元数据包含 ID、名称、创建／更新时间、相对根目录、入口文件、模板 ID、文件数量及扩展配置；项目索引保存列表字段和 `projects/{id}` 相对位置。
 
-模板系统当前由窗口维护：
+后台从宿主提供的资源根读取内置模板，从应用数据根的 `canvases/templates/user` 读取用户模板。两类同名模板以来源及目录 ID 区分，窗口收到模板定义、选择键和固定版本。模板版本包含清单及全部资源的物理身份，创建时复核同一版本；文本与二进制文件均按原字节复制。
 
-1. `useTemplateRegistry.initBuiltinTemplates()` 从随应用部署的 `canvases/templates/builtin` 同步模板到应用数据目录。
-2. 按 `template.json` 的版本更新内置模板，用户模板保存在 `templates/user`。
-3. `CanvasService.createCanvas()` 递归复制 `files/` 中的文本及二进制资源。
-4. 初始化项目 Git、创建首次提交，然后保存元数据与索引。
+创建命令先在私有暂存目录完成模板复制、Git 初始化、首次提交及元数据，再记录可发布操作，改名到项目目录后保存索引。Electron 开发启动器与安装包、Tauri 开发与资源包均提供明确的内置模板目录；历史应用数据目录中的内置模板保持原样，当前内置目录以随应用部署的资源为准。
 
-健康检查比较索引与项目目录，识别丢失、未索引和损坏项目；删除沿用安全回收站。模板资源装配、项目命令的版本与幂等回执、索引修复及目录所有权是下一阶段主线。2026-11-09 隔离 Electron 开发实例的内置模板列表为空，随该主线检查资源路径；本批文件闭环使用既有项目验证。
+项目快照覆盖元数据、Git 和全部物理文件，并加入该项目的索引条目版本。删除与修复在用户确认前固定版本；发布前再次复核。其他项目的索引更新可合并，所选项目的外部改动触发冲突。项目操作与文件写入共享串行队列。
 
-## 6. Git 与运行时错误
+- 删除把完整目录移入私有恢复目录，再更新索引。恢复复核回收目录、当前目标和所选索引条目；恢复成功及原操作状态在同一事务确认。
+- 首次接管备份旧索引原字节；元数据及索引扩展字段在适用操作中保留。目录扫描展示健康、缺失、未索引及元数据损坏状态。
+- 索引损坏时展示可读取的磁盘项目，保留来源文件，用户确认后按列表版本重建索引并另存原字节。
+- 元数据修复使用索引保存的创建时间，要求用户确认实际存在的入口文件，损坏原字节另行保留。
 
-`GitInternalService` 适配宿主文件 API，提供 init、add、commit、checkout、log 与 statusMatrix。`canvasStore` 当前据 `[filepath, HEAD, WORKDIR, STAGE]` 计算变更，更新列表及文件数量缓存。Git 提交和丢弃继续走现有窗口入口，后续迁入具备固定工作区版本和幂等确认的后台检查点。
+窗口使用 `backend-canvas-projects-client.ts` 提交持久任务，成功回执确认后更新列表。创建草稿及未确认命令保留原操作身份；已保存但投影刷新失败时提示刷新。通用任务取消或恢复终态到达后，客户端还会排队读取领域接受回执，确认已发布结果，避免重复创建。
+
+## 6. Git 检查点与运行时错误
+
+Git 状态查询由后台执行，关闭索引统计回写。提交与丢弃固定整个项目版本，在私有完整副本中完成 Git 操作，再复核项目、Git 锁与索引，依次把旧工作区移入恢复目录、把准备好的工作区移到项目路径。提交支持新增、修改及删除文件；丢弃前的工作文件、未跟踪二进制文件及 Git 状态均保存在完整旧目录中。
+
+检查点发布包含两次同卷目录改名。后台查询及写入在同一队列等待发布结束；外部编辑器可能观察到短暂的路径切换。首个物理发布后，取消等待当前操作收尾。替换中断时保留两侧目录，恢复面板固定当前现场版本后显式恢复；后台重启只分类现场与确认已完成回执。恢复现有项目时，当前版本也转入新的恢复目录。
+
+项目快照限制 40 层、10,000 项、单个二进制文件 64 MiB、总量 256 MiB，包含内部 Git 数据。完整副本检查点优先保证可恢复性；历史目录保留、容量回收及统一归档随整体方案继续施工。全局外部写入与目录改名间的操作系统级竞态仍纳入文件卷阶段。
 
 预览注入脚本捕获 console、window.onerror 和 unhandledrejection。`CanvasWindow` 校验来源后记录本窗口错误，并沿 `canvas:runtime-error` 回传到现有窗口投影；`useCanvasErrors` 负责去重、限量与过期处理。后台上下文当前只注入项目与文件信息，运行时错误上下文随该领域接管恢复。
 
@@ -118,8 +130,8 @@ Agent 的项目身份取自调用参数 `canvasId`，省略时读取已保存的
 
 - `canvasStore.config` 当前通过 `useLocalStorage<CanvasConfig>("aio-canvas-config", DEFAULT_CANVAS_CONFIG)` 保存窗口偏好，包括预览行为、编辑器设置、VS Code 路径及默认模板。
 - 项目配置保存在 `.canvas.json`，列表索引保存在 `canvases/projects.json`。
-- Agent 文件工具读取其已保存的 `canvasId` 绑定；配置、运行时错误和项目管理的剩余归属迁移在整体方案中跟踪。
+- Agent 文件工具读取其已保存的 `canvasId` 绑定；配置与运行时错误的剩余归属迁移在整体方案中跟踪。
 
 ## 9. 相关验证
 
-后台测试覆盖审批前物理文件、批准／拒绝／取消、外部同内容更新、竞争候选、原字节与 BOM、非法编码与链接边界、写盘中断的现场分类、重启回执、候选恢复和公开 RPC。窗口测试覆盖固定版本草稿、回执丢失重试、保存期间继续输入、迟到状态隔离与候选资源内联；真实宿主走查检查编辑、审批、恢复及独立预览。
+后台测试覆盖审批前物理文件、批准／拒绝／取消、外部同内容更新、竞争候选、原字节与 BOM、非法编码与链接边界、写盘中断的现场分类、重启回执、候选恢复和公开 RPC。窗口测试覆盖固定版本草稿、回执丢失重试、保存期间继续输入、迟到状态隔离与候选资源内联；项目回归覆盖二进制模板、原字节迁移、扩展字段、创建／删除／Git 检查点、固定版本冲突、目录替换中断、取消收尾与接受回执恢复。真实宿主走查检查模板创建、跨窗口列表、编辑、提交、丢弃、删除及恢复。

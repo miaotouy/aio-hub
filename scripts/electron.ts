@@ -106,6 +106,13 @@ async function buildHost() {
     throw new Error("内置技能输出目录无效");
   await rm(skillsOutput, { recursive: true, force: true });
   await cp(path.join(root, "public/skills"), skillsOutput, { recursive: true });
+  const canvasesOutput = path.join(output, "canvases");
+  if (path.dirname(canvasesOutput) !== output)
+    throw new Error("Invalid canvas resource output");
+  await rm(canvasesOutput, { recursive: true, force: true });
+  await cp(path.join(root, "public/canvases"), canvasesOutput, {
+    recursive: true,
+  });
   for (const name of [
     "main",
     "preload",

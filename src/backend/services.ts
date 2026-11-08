@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { CanvasFiles } from "./canvas/files";
+import { CanvasProjects } from "./canvas/projects";
 import { createCanvasFileTool } from "./canvas/tool";
 import {
   createSkillTools,
@@ -129,7 +130,8 @@ export class BackendServices {
     publishStartupChanged?: () => void,
     publishPluginsChanged?: () => void,
     pluginDevelopmentRoot?: string,
-    publishCanvasChanged?: () => void
+    publishCanvasChanged?: () => void,
+    canvasTemplateRoot?: string
   ) {
     const plugins = (this.plugins = new PluginManagement(
       root,
@@ -238,6 +240,13 @@ export class BackendServices {
           await disposeFiles?.();
         }
       };
+      const canvasFiles = new CanvasFiles(root, publishCanvasChanged);
+      const canvasProjects = new CanvasProjects(
+        root,
+        canvasFiles,
+        canvasTemplateRoot,
+        publishCanvasChanged
+      );
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
@@ -246,7 +255,7 @@ export class BackendServices {
         ...(skills ? createSkillTools(root, skills) : []),
         ...(assets ? [createAssetManagementTool(assets)] : []),
         fileTool,
-        createCanvasFileTool(new CanvasFiles(root, publishCanvasChanged)),
+        createCanvasFileTool(canvasFiles, canvasProjects),
         vcpRuntime.approvalTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries

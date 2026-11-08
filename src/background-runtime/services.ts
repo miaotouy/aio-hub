@@ -235,7 +235,8 @@ export class BackgroundRuntimeServices {
           publishPipelineSettingsChanged?.();
         },
         context?.pluginDevelopmentRoot,
-        publishCanvasFilesChanged
+        publishCanvasFilesChanged,
+        context?.canvasTemplateRoot
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);

@@ -106,6 +106,9 @@ export class CanvasFiles {
       }
     })());
   }
+  exclusive<T>(operation: () => Promise<T>): Promise<T> {
+    return this.serial(operation);
+  }
   private async serial<T>(operation: () => Promise<T>): Promise<T> {
     await this.initialize();
     if (this.closing) fail("CANVAS_STOPPED", "画布服务正在退出");

@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElSelect, ElOption, ElButton } from "element-plus";
 import { Plus, Eye, FolderOpen, X } from "lucide-vue-next";
@@ -28,6 +28,8 @@ import { createModuleLogger } from "@/utils/logger";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 
+import { reportCanvasError } from "@/tools/web-canvas/utils/reportError";
+const creatingCanvas = ref(false);
 const logger = createModuleLogger("llm-chat/MiniCanvasControl");
 const router = useRouter();
 const agentStore = useAgentStore();
@@ -96,11 +98,18 @@ function bindCanvas(canvasId: string | null) {
  * 新建画布并绑定
  */
 async function handleCreateCanvas() {
-  if (!canvasStore) return;
-  const title = `canvas_${formatDateTime(new Date(), "yyyyMMdd_HHmmss")}`;
-  const metadata = await canvasStore.createCanvas(title);
-  if (metadata) {
-    bindCanvas(metadata.id);
+  if (!canvasStore || creatingCanvas.value) return;
+  creatingCanvas.value = true;
+  try {
+    const title = `canvas_${formatDateTime(new Date(), "yyyyMMdd_HHmmss")}`;
+    const metadata = await canvasStore.createCanvas(title);
+    if (metadata) {
+      bindCanvas(metadata.id);
+    }
+  } catch (error) {
+    reportCanvasError(error, "创建画布失败");
+  } finally {
+    creatingCanvas.value = false;
   }
 }
 
@@ -121,21 +130,10 @@ function handleManage() {
   router.push(toolPath);
 }
 
-// 监听自动创建事件
 onMounted(() => {
-  const handler = (e: Event) => {
-    const customEvent = e as CustomEvent;
-    const { canvasId } = customEvent.detail;
-    bindCanvas(canvasId);
-  };
-  window.addEventListener("canvas:auto-created", handler);
-
-  onUnmounted(() => {
-    window.removeEventListener("canvas:auto-created", handler);
-  });
-
-  // 确保列表已加载
-  canvasStore?.loadCanvasList();
+  void canvasStore
+    ?.loadCanvasList()
+    .catch((error) => reportCanvasError(error, "加载画布项目失败"));
 });
 </script>
 
@@ -176,7 +174,11 @@ onMounted(() => {
         </el-button>
       </div>
       <div class="control-footer">
-        <el-button size="small" @click="handleCreateCanvas">
+        <el-button
+          size="small"
+          :loading="creatingCanvas"
+          @click="handleCreateCanvas"
+        >
           <template #icon><Plus :size="14" /></template>
           新建
         </el-button>

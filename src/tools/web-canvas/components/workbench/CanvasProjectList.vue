@@ -64,16 +64,8 @@ const filteredCanvases = computed(() => {
       </div>
     </template>
 
-    <div v-else class="empty-state">
-      <el-empty
-        :description="
-          searchQuery ? '没有找到匹配的画布' : '还没有画布，快去创建一个吧！'
-        "
-      >
-        <template v-if="!searchQuery" #extra>
-          <slot name="empty-action"></slot>
-        </template>
-      </el-empty>
+    <div v-else class="empty-state" role="status">
+      {{ searchQuery ? "没有找到匹配的画布" : "暂无画布项目" }}
     </div>
   </div>
 </template>
@@ -109,9 +101,10 @@ const filteredCanvases = computed(() => {
 }
 
 .empty-state {
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  padding: 16px;
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 8px;
+  color: var(--el-text-color-secondary);
+  background: var(--input-bg);
 }
 </style>

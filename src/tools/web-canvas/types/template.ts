@@ -48,15 +48,3 @@ export interface CanvasTemplateDef {
   /** 图标 Emoji 或 SVG 路径 */
   icon?: string;
 }
-
-/** 运行时使用的模板对象（加载后附加来源信息） */
-export interface ResolvedTemplate extends CanvasTemplateDef {
-  /** 来源：builtin | user */
-  source: TemplateSource;
-  /** 模板包在磁盘上的绝对路径 */
-  bundlePath: string;
-  /** files/ 目录的绝对路径 */
-  filesPath: string;
-  /** 缩略图的绝对路径（如果有） */
-  previewPath?: string;
-}

@@ -229,6 +229,7 @@ const backgroundRuntime = new BackgroundRuntime({
     environment: {
       assetStorageEnabled: true,
       appVersion: app.getVersion(),
+      canvasTemplateRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "canvases/templates/builtin"),
       pluginDevelopmentRoot: app.isPackaged ? undefined : process.env.AIO_PLUGIN_DEVELOPMENT_ROOT,
       root: app.getPath("userData"), runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked") : hostRoot,
     },

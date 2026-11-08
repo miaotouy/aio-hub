@@ -16,7 +16,6 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { ElMessageBox } from "element-plus";
 import { Check, X, Plus, FileEdit, AlertCircle, Trash2 } from "lucide-vue-next";
 import FileIcon from "@/components/common/FileIcon.vue";
 
@@ -44,22 +43,7 @@ const fileList = computed(() => {
 
 const hasChanges = computed(() => fileList.value.length > 0);
 
-const handleDiscard = () => {
-  ElMessageBox.confirm(
-    "确定要丢弃所有未提交的更改吗？此操作不可撤销。",
-    "提示",
-    {
-      confirmButtonText: "确定丢弃",
-      cancelButtonText: "取消",
-      type: "warning",
-      lockScroll: false,
-    }
-  )
-    .then(() => {
-      emit("discard");
-    })
-    .catch(() => {});
-};
+const handleDiscard = () => emit("discard");
 </script>
 
 <template>

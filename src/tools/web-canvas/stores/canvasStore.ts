@@ -16,20 +16,27 @@ import { defineStore } from "pinia";
 import { listen } from "@/platform/native/events";
 import { ref, computed } from "vue";
 import { useLocalStorage } from "@vueuse/core";
-import type { CanvasMetadata, CanvasListItem, CanvasFileNode } from "../types";
+import type { CanvasListItem, CanvasFileNode } from "../types";
 import { DEFAULT_CANVAS_CONFIG } from "../config";
 import type { CanvasConfig } from "../types/config";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { Command } from "@/platform/native/shell";
+import { revealItemInDir } from "@/platform/native/opener";
 import { useCanvasStorage } from "../composables/useCanvasStorage";
-import { GitInternalService } from "../services/GitInternalService";
-import { canvasIndexManager } from "../services/CanvasIndexManager";
+
+import { backendCanvasProjectsClient } from "@/services/backend-canvas-projects-client";
+import type {
+  CanvasProjectCatalog,
+  CanvasTemplateOption,
+  CanvasProjectRecovery,
+} from "@/shared/canvas/projects";
 import { useCanvasErrors } from "../composables/useCanvasErrors";
-import { CanvasService } from "../services/CanvasService";
+import { ElMessageBox } from "element-plus";
 import { backendCanvasFilesClient } from "@/services/backend-canvas-files-client";
-import { formatDateTime } from "@/utils/time";
+
 import { customMessage } from "@/utils/customMessage";
+import { reportCanvasError } from "../utils/reportError";
 
 const logger = createModuleLogger("Canvas/Store");
 const errorHandler = createModuleErrorHandler("Canvas/Store");
@@ -75,7 +82,55 @@ export const useCanvasStore = defineStore("canvas", () => {
 
   // --- 子模块 ---
   const errorModule = useCanvasErrors(config);
-  const canvasService = new CanvasService(storage);
+  const projectCatalog = ref<CanvasProjectCatalog | null>(null);
+  const pendingCommands = new Map<
+    string,
+    { method: string; args: Record<string, string>; id: string }
+  >();
+  const pendingCreation = ref<{
+    name: string;
+    templateKey: string;
+    templateRevision: string;
+  } | null>(null);
+  async function command(
+    slot: string,
+    method: string,
+    args: Record<string, string>
+  ) {
+    const previous = pendingCommands.get(slot);
+    if (
+      previous &&
+      (previous.method !== method || previous.args.action !== args.action)
+    )
+      throw new Error("上次操作结果待确认，请先重试原操作");
+    const pending = previous ?? {
+      method,
+      args: { ...args },
+      id: crypto.randomUUID(),
+    };
+    pendingCommands.set(slot, pending);
+    try {
+      const receipt = await backendCanvasProjectsClient.execute(
+        pending.method,
+        pending.args,
+        pending.id
+      );
+      pendingCommands.delete(slot);
+      return receipt;
+    } catch (error) {
+      if ((error as { taskSnapshot?: unknown })?.taskSnapshot)
+        pendingCommands.delete(slot);
+      throw error;
+    }
+  }
+  async function refreshProjectsAfterReceipt() {
+    try {
+      await loadCanvasList();
+    } catch (error) {
+      logger.warn("项目已保存，列表刷新失败", error);
+      customMessage.warning("项目已保存，请刷新列表查看");
+    }
+  }
 
   // --- 计算属性 ---
 
@@ -112,6 +167,7 @@ export const useCanvasStore = defineStore("canvas", () => {
     stopWatchingCanvasFiles();
     try {
       const unlisten = await listen("canvas-files://changed", () => {
+        if (activeCanvasId.value !== canvasId) return;
         if (externalChangeTimer) clearTimeout(externalChangeTimer);
         externalChangeTimer = setTimeout(() => {
           externalChangeTimer = null;
@@ -122,6 +178,10 @@ export const useCanvasStore = defineStore("canvas", () => {
           emitFileChanged(canvasId, "*");
         }, 300);
       });
+      if (activeCanvasId.value !== canvasId) {
+        unlisten();
+        return;
+      }
       stopCanvasFileWatch = unlisten;
       watchedCanvasId = canvasId;
     } catch (error) {
@@ -150,14 +210,12 @@ export const useCanvasStore = defineStore("canvas", () => {
    * 刷新 Git 状态
    */
   async function refreshGitStatus(canvasId: string) {
-    const basePath = await storage.getCanvasBasePath(canvasId);
-    const gitService = new GitInternalService(basePath);
-    const matrix = await gitService.statusMatrix();
+    const matrix = await backendCanvasProjectsClient.gitStatus(canvasId);
 
     const dirty = new Map<string, string>();
     if (matrix) {
-      for (const [filepath, head, workdir] of matrix) {
-        if (head !== workdir) {
+      for (const [filepath, head, workdir, stage] of matrix) {
+        if (head !== workdir || stage !== head) {
           if (head === 0 && workdir === 2) dirty.set(filepath, "new");
           else if (head === 1 && workdir === 2) dirty.set(filepath, "modified");
           else if (head === 1 && workdir === 0) dirty.set(filepath, "deleted");
@@ -192,17 +250,6 @@ export const useCanvasStore = defineStore("canvas", () => {
       const totalCount = countFiles(tree);
       if (item.metadata.fileCount !== totalCount) {
         item.metadata.fileCount = totalCount;
-        // 异步更新磁盘元数据
-        storage.readCanvasMetadata(canvasId).then((meta) => {
-          if (meta) {
-            meta.fileCount = totalCount;
-            storage.writeCanvasMetadata(canvasId, meta);
-            canvasIndexManager.upsertProject({
-              ...meta,
-              relPath: `projects/${canvasId}`,
-            });
-          }
-        });
       }
     }
   }
@@ -210,39 +257,36 @@ export const useCanvasStore = defineStore("canvas", () => {
   /**
    * 加载所有画布列表
    */
+  let listGeneration = 0;
   async function loadCanvasList() {
+    const generation = ++listGeneration;
     isLoading.value = true;
     try {
-      // 1. 从索引加载
-      const index = await canvasIndexManager.loadIndex();
-
-      // 2. 初步映射
-      canvasList.value = index.projects.map((p) => ({
-        metadata: {
-          id: p.id,
-          name: p.name,
-          description: p.description,
-          updatedAt: p.updatedAt,
-          createdAt: p.createdAt || p.updatedAt,
-          basePath: p.id,
-          fileCount: p.fileCount || 0,
-          previewUrl: p.previewUrl,
-          entryFile: "index.html",
-        } as CanvasMetadata,
-        status: p.id === activeCanvasId.value ? "open" : "idle",
-        dirtyFileCount: 0,
-        health: "healthy",
+      const catalog = await backendCanvasProjectsClient.list();
+      if (generation !== listGeneration) return;
+      projectCatalog.value = catalog;
+      canvasList.value = catalog.projects.map((item) => ({
+        ...item,
+        status: item.metadata.id === activeCanvasId.value ? "open" : "idle",
       }));
-
-      // 3. 异步启动健康检查
-      performHealthCheck();
-
+      if (
+        activeCanvasId.value &&
+        !canvasList.value.some(
+          (item) =>
+            item.metadata.id === activeCanvasId.value &&
+            item.health !== "missing"
+        )
+      ) {
+        activeCanvasId.value = null;
+        activeFile.value = null;
+        stopWatchingCanvasFiles();
+      }
       // 如果有激活的画布，刷新其状态
       if (activeCanvasId.value) {
         await refreshGitStatus(activeCanvasId.value);
       }
     } finally {
-      isLoading.value = false;
+      if (generation === listGeneration) isLoading.value = false;
     }
   }
 
@@ -250,58 +294,65 @@ export const useCanvasStore = defineStore("canvas", () => {
    * 执行健康检查
    */
   async function performHealthCheck() {
-    canvasList.value = await canvasService.performHealthCheck(canvasList.value);
+    await loadCanvasList();
   }
 
-  /**
-   * 确保当前有激活的画布，如果没有则自动创建一个
-   */
-  async function ensureActiveCanvas(): Promise<string> {
-    if (activeCanvasId.value) return activeCanvasId.value;
-
-    const metadata = await createCanvas(
-      `canvas_${formatDateTime(new Date(), "yyyyMMdd_HHmmss")}`
-    );
-    if (!metadata) {
-      throw new Error("自动创建画布失败");
+  async function createCanvas(title: string, template?: CanvasTemplateOption) {
+    if (!pendingCreation.value) {
+      const selected =
+        template ??
+        (await backendCanvasProjectsClient.templates()).templates.find(
+          (item) => item.key === "builtin:blank-html"
+        );
+      if (!selected) throw new Error("默认模板缺失，请在画布面板检查模板资源");
+      pendingCreation.value = {
+        name: title,
+        templateKey: selected.key,
+        templateRevision: selected.revision,
+      };
     }
-
-    // 通过 DOM 事件通知外部
-    window.dispatchEvent(
-      new CustomEvent("canvas:auto-created", {
-        detail: { canvasId: metadata.id },
-      })
-    );
-
-    return metadata.id;
-  }
-
-  /**
-   * 创建新画布
-   */
-  async function createCanvas(title: string, templateId?: string) {
-    return await errorHandler.wrapAsync(
-      async () => {
-        const metadata = await canvasService.createCanvas(title, templateId);
-
-        // 更新列表并打开
-        await loadCanvasList();
-        await openCanvas(metadata.id);
-
-        return metadata;
-      },
-      { userMessage: "创建画布失败" }
-    );
+    try {
+      const receipt = await command("create", "create_canvas_project", {
+        ...pendingCreation.value,
+      });
+      pendingCreation.value = null;
+      const metadata = receipt.metadata;
+      if (!metadata) throw new Error("项目创建回执缺少元数据，请刷新项目列表");
+      await refreshProjectsAfterReceipt();
+      try {
+        await openCanvas(receipt.canvasId);
+      } catch (error) {
+        logger.warn("项目已创建，打开失败", error);
+        customMessage.warning("项目已创建，请从列表重新打开");
+      }
+      return metadata;
+    } catch (error) {
+      if (!pendingCommands.has("create")) pendingCreation.value = null;
+      throw error;
+    }
   }
 
   /**
    * 打开画布
    */
+  let openGeneration = 0;
   async function openCanvas(canvasId: string) {
-    activeCanvasId.value = canvasId;
+    const generation = ++openGeneration;
+    const previousSelection = activeCanvasId.value;
 
     // 重新读取元数据以确保信息最新
     const metadata = await storage.readCanvasMetadata(canvasId);
+    if (
+      generation !== openGeneration ||
+      activeCanvasId.value !== previousSelection
+    )
+      return;
+    if (!metadata)
+      throw Object.assign(
+        new Error("项目目录或元数据异常，请先在项目列表中修复"),
+        { code: "CANVAS_PROJECT_INVALID" }
+      );
+    activeCanvasId.value = canvasId;
     if (metadata) {
       const item = canvasList.value.find((c) => c.metadata.id === canvasId);
       if (item) {
@@ -310,7 +361,11 @@ export const useCanvasStore = defineStore("canvas", () => {
     }
 
     await refreshGitStatus(canvasId);
+    if (generation !== openGeneration || activeCanvasId.value !== canvasId)
+      return;
     await startWatchingCanvasFiles(canvasId);
+    if (generation !== openGeneration || activeCanvasId.value !== canvasId)
+      return;
 
     // 更新列表中的状态
     canvasList.value.forEach((item) => {
@@ -345,99 +400,83 @@ export const useCanvasStore = defineStore("canvas", () => {
    * 删除画布
    */
   async function deleteCanvas(canvasId: string) {
-    return await errorHandler.wrapAsync(
-      async () => {
-        // 1. 磁盘删除
-        if (watchedCanvasId === canvasId) {
-          stopWatchingCanvasFiles();
+    const snapshot = await backendCanvasProjectsClient.read(canvasId);
+    try {
+      await ElMessageBox.confirm(
+        `删除画布「${snapshot.metadata.name}」？项目将保留在恢复目录。`,
+        "删除画布",
+        {
+          confirmButtonText: "删除",
+          cancelButtonText: "取消",
+          type: "warning",
+          lockScroll: false,
         }
-        await storage.deleteCanvas(canvasId);
-
-        // 2. 索引删除
-        await canvasIndexManager.removeProject(canvasId);
-
-        if (activeCanvasId.value === canvasId) {
-          activeCanvasId.value = null;
-          const nextDirtyFilesByCanvas = new Map(dirtyFilesByCanvas.value);
-          nextDirtyFilesByCanvas.delete(canvasId);
-          dirtyFilesByCanvas.value = nextDirtyFilesByCanvas;
-        }
-        await loadCanvasList();
-      },
-      { userMessage: "删除画布失败" }
-    );
+      );
+    } catch {
+      return false;
+    }
+    await command("delete:" + canvasId, "change_canvas_project", {
+      canvasId,
+      expectedRevision: snapshot.revision,
+      action: "delete",
+    });
+    if (watchedCanvasId === canvasId) stopWatchingCanvasFiles();
+    if (activeCanvasId.value === canvasId) {
+      activeCanvasId.value = null;
+      activeFile.value = null;
+    }
+    const next = new Map(dirtyFilesByCanvas.value);
+    next.delete(canvasId);
+    dirtyFilesByCanvas.value = next;
+    await refreshProjectsAfterReceipt();
+    return true;
   }
 
   /**
    * 提交更改到物理磁盘并创建 Git 提交
    */
-  async function commitChanges(canvasId: string, message?: string) {
-    return await errorHandler.wrapAsync(
-      async () => {
-        const basePath = await storage.getCanvasBasePath(canvasId);
-        const gitService = new GitInternalService(basePath);
-        const matrix = await gitService.statusMatrix();
-
-        if (!matrix) return;
-
-        const filesToAdd = matrix
-          .filter(([_, head, workdir]) => head !== workdir)
-          .map(([filepath]) => filepath);
-
-        if (filesToAdd.length === 0) return;
-
-        logger.info("正在提交画布更改", {
-          canvasId,
-          fileCount: filesToAdd.length,
-        });
-
-        // 1. 执行 Git 提交
-        await gitService.add(filesToAdd);
-        await gitService.commit(message || `Update ${filesToAdd.length} files`);
-
-        // 2. 更新元数据 (updatedAt)
-        const now = Date.now();
-        const metadata = await storage.readCanvasMetadata(canvasId);
-        if (metadata) {
-          metadata.updatedAt = now;
-          await storage.writeCanvasMetadata(canvasId, metadata);
-
-          // 同时更新索引
-          await canvasIndexManager.upsertProject({
-            id: canvasId,
-            name: metadata.name,
-            description: metadata.description,
-            createdAt: metadata.createdAt,
-            updatedAt: now,
-            relPath: `projects/${canvasId}`,
-            fileCount: metadata.fileCount,
-            previewUrl: metadata.previewUrl,
-          });
-        }
-
-        // 3. 刷新状态
-        await refreshGitStatus(canvasId);
-        await loadCanvasList();
-      },
-      { userMessage: "保存更改失败" }
-    );
+  async function checkpoint(
+    canvasId: string,
+    action: "commit" | "discard",
+    message?: string
+  ) {
+    const snapshot = await backendCanvasProjectsClient.read(canvasId);
+    if (action === "discard") {
+      try {
+        await ElMessageBox.confirm(
+          "丢弃工作区更改并回到上次提交？操作前的项目会保留在恢复记录中。",
+          "丢弃更改",
+          { lockScroll: false, type: "warning" }
+        );
+      } catch {
+        return null;
+      }
+    }
+    await command("checkpoint:" + canvasId, "checkpoint_canvas_project", {
+      canvasId,
+      action,
+      expectedRevision: snapshot.revision,
+      ...(message ? { message } : {}),
+    });
+    emitFileChanged(canvasId, "*");
+    await refreshProjectsAfterReceipt();
+    return true;
   }
-
-  /**
-   * 丢弃所有未提交的更改
-   */
+  async function commitChanges(canvasId: string, message?: string) {
+    try {
+      return await checkpoint(canvasId, "commit", message);
+    } catch (error) {
+      reportCanvasError(error, "保存更改失败");
+      return null;
+    }
+  }
   async function discardChanges(canvasId: string) {
-    return await errorHandler.wrapAsync(
-      async () => {
-        const basePath = await storage.getCanvasBasePath(canvasId);
-        const gitService = new GitInternalService(basePath);
-        await gitService.checkout([]);
-        await refreshGitStatus(canvasId);
-        emitFileChanged(canvasId, "*");
-        logger.info("已丢弃未提交的更改", { canvasId });
-      },
-      { userMessage: "丢弃更改失败" }
-    );
+    try {
+      return await checkpoint(canvasId, "discard");
+    } catch (error) {
+      reportCanvasError(error, "丢弃更改失败");
+      return null;
+    }
   }
 
   /**
@@ -465,13 +504,76 @@ export const useCanvasStore = defineStore("canvas", () => {
     canvasId: string,
     action: "remove_index" | "reindex" | "restore_metadata"
   ) {
-    return await errorHandler.wrapAsync(
-      async () => {
-        await canvasService.repairProject(canvasId, action);
-        await loadCanvasList();
-      },
-      { userMessage: "修复项目失败" }
+    const snapshot = await backendCanvasProjectsClient.read(canvasId);
+    let entryFile: string | undefined;
+    if (action === "restore_metadata") {
+      try {
+        entryFile = (
+          await ElMessageBox.prompt(
+            "确认恢复后的入口文件，项目原有元数据会保留备份。",
+            "恢复项目元数据",
+            {
+              inputValue: snapshot.metadata.entryFile,
+              inputValidator: (value) => !!value.trim() || "请输入入口文件",
+              lockScroll: false,
+            }
+          )
+        ).value;
+      } catch {
+        return false;
+      }
+    }
+    await command("repair:" + canvasId, "change_canvas_project", {
+      canvasId,
+      action,
+      expectedRevision: snapshot.revision,
+      ...(entryFile ? { entryFile } : {}),
+    });
+    await refreshProjectsAfterReceipt();
+    return true;
+  }
+  async function restoreProject(recovery: CanvasProjectRecovery) {
+    if (!recovery.revision) throw new Error("恢复目录已变化，请刷新后重试");
+    try {
+      await ElMessageBox.confirm(
+        `恢复「${recovery.name}」？当前项目也会保留在恢复目录。`,
+        "恢复画布",
+        { lockScroll: false, type: "warning" }
+      );
+    } catch {
+      return false;
+    }
+    await command("restore:" + recovery.operationId, "restore_canvas_project", {
+      operationId: recovery.operationId,
+      expectedRevision: recovery.revision,
+    });
+    await refreshProjectsAfterReceipt();
+    return true;
+  }
+  async function inspectRecovery(recovery: CanvasProjectRecovery) {
+    const location = await backendCanvasProjectsClient.recoveryLocation(
+      recovery.operationId
     );
+    if (!location) throw new Error("保留文件已移动，请扫描后重试");
+    await revealItemInDir(location);
+  }
+  async function rebuildIndex() {
+    const catalog = projectCatalog.value;
+    if (!catalog) return false;
+    try {
+      await ElMessageBox.confirm(
+        "将根据可读取的项目重建索引。当前索引会保留备份，请先检查列表中的异常项目。",
+        "重建项目索引",
+        { lockScroll: false, type: "warning" }
+      );
+    } catch {
+      return false;
+    }
+    await command("rebuild", "rebuild_canvas_index", {
+      expectedRevision: catalog.revision,
+    });
+    await refreshProjectsAfterReceipt();
+    return true;
   }
 
   /**
@@ -517,7 +619,11 @@ export const useCanvasStore = defineStore("canvas", () => {
     emitFileChanged,
     refreshGitStatus,
     loadCanvasList,
-    ensureActiveCanvas,
+    projectCatalog,
+    pendingCreation,
+    restoreProject,
+    inspectRecovery,
+    rebuildIndex,
     createCanvas,
     openCanvas,
     openPreviewWindow,

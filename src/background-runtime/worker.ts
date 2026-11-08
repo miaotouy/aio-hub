@@ -227,6 +227,10 @@ function receive(message: unknown) {
       },
       {
         runtimeRoot: runtimeRoot!,
+        canvasTemplateRoot:
+          typeof frame.canvasTemplateRoot === "string"
+            ? frame.canvasTemplateRoot
+            : undefined,
         pluginDevelopmentRoot:
           typeof frame.pluginDevelopmentRoot === "string"
             ? frame.pluginDevelopmentRoot
@@ -341,6 +345,7 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
+          canvasTemplateRoot: environment.canvasTemplateRoot,
           pluginDevelopmentRoot: environment.pluginDevelopmentRoot,
           ...assetOwnership(environment),
           manageAssets: (request) =>

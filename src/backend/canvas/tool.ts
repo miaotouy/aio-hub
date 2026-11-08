@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
 import { CanvasFiles } from "./files";
+import type { CanvasProjects } from "./projects";
+import { canvasProjectMethods } from "./project-tool";
 import { stableJson } from "../../shared/runtime/json";
 import {
   assertCanvasId,
@@ -39,7 +41,10 @@ function identity(
     );
   }
 }
-export function createCanvasFileTool(files: CanvasFiles): ToolService {
+export function createCanvasFileTool(
+  files: CanvasFiles,
+  projects?: CanvasProjects
+): ToolService {
   const canvasIdParameter = {
     name: "canvasId",
     type: "string",
@@ -191,9 +196,19 @@ export function createCanvasFileTool(files: CanvasFiles): ToolService {
     name: "Web Canvas",
     description: "版本保护的画布文件编辑、候选预览与审批保存",
     defaultSettings: { canvasId: "" },
-    initialize: () => files.initialize(),
-    dispose: () => files.close(),
+    initialize: async () => {
+      await files.initialize();
+      await projects?.initialize();
+    },
+    dispose: async () => {
+      try {
+        await files.close();
+      } finally {
+        await projects?.close();
+      }
+    },
     methods: [
+      ...(projects ? canvasProjectMethods(projects) : []),
       {
         kind: "query",
         metadata: {

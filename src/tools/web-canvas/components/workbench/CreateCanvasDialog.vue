@@ -19,10 +19,11 @@ import { ref, nextTick, computed } from "vue";
 import { Check } from "@element-plus/icons-vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { useCanvasStore } from "../../stores/canvasStore";
-import { useTemplateRegistry } from "../../composables/useTemplateRegistry";
-import type { ResolvedTemplate, TemplateCategory } from "../../types/template";
+import { backendCanvasProjectsClient } from "@/services/backend-canvas-projects-client";
+import type { TemplateCategory } from "../../types/template";
+import type { CanvasTemplateOption } from "@/shared/canvas/projects";
 import type { CanvasMetadata } from "../../types";
-import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { reportCanvasError } from "@/tools/web-canvas/utils/reportError";
 import { customMessage } from "@/utils/customMessage";
 import { formatDateTime } from "@/utils/time";
 
@@ -32,11 +33,10 @@ const emit = defineEmits<{
   (e: "created", metadata: CanvasMetadata): void;
 }>();
 const store = useCanvasStore();
-const registry = useTemplateRegistry();
-const errorHandler = createModuleErrorHandler("Canvas/CreateDialog");
+const templateIssues = ref<string[]>([]);
 
 const title = ref("");
-const templates = ref<ResolvedTemplate[]>([]);
+const templates = ref<CanvasTemplateOption[]>([]);
 const selectedTemplateId = ref("");
 const activeCategory = ref<TemplateCategory | "all">("all");
 const isCreating = ref(false);
@@ -66,12 +66,30 @@ const filteredTemplates = computed(() => {
 });
 
 const handleOpen = async () => {
-  title.value = `canvas_${formatDateTime(new Date(), "yyyyMMdd_HHmmss")}`;
+  if (!title.value)
+    title.value = `canvas_${formatDateTime(new Date(), "yyyyMMdd_HHmmss")}`;
 
   // 加载模板
-  templates.value = await registry.getAllTemplates();
-  if (templates.value.length > 0 && !selectedTemplateId.value) {
-    selectedTemplateId.value = templates.value[0].id;
+  try {
+    const result = await backendCanvasProjectsClient.templates();
+    templates.value = result.templates;
+    templateIssues.value = result.issues;
+  } catch (error) {
+    reportCanvasError(error, "加载画布模板失败");
+    return;
+  }
+  if (store.pendingCreation) {
+    title.value = store.pendingCreation.name;
+    selectedTemplateId.value = store.pendingCreation.templateKey;
+  }
+  if (
+    templates.value.length > 0 &&
+    !store.pendingCreation &&
+    !templates.value.some(
+      (template) => template.key === selectedTemplateId.value
+    )
+  ) {
+    selectedTemplateId.value = templates.value[0].key;
   }
 
   nextTick(() => {
@@ -80,24 +98,37 @@ const handleOpen = async () => {
 };
 
 const handleCreate = async () => {
+  if (isCreating.value) return;
   if (!title.value.trim()) {
     customMessage.warning("请输入画布标题");
     return;
   }
 
+  if (
+    !store.pendingCreation &&
+    !templates.value.some(
+      (template) => template.key === selectedTemplateId.value
+    )
+  ) {
+    customMessage.warning("请选择可用模板");
+    return;
+  }
   isCreating.value = true;
   try {
     const metadata = await store.createCanvas(
       title.value.trim(),
-      selectedTemplateId.value
+      templates.value.find(
+        (template) => template.key === selectedTemplateId.value
+      )
     );
     if (metadata) {
       customMessage.success("画布创建成功");
       emit("created", metadata);
       visible.value = false;
+      title.value = "";
     }
   } catch (error) {
-    errorHandler.error(error, "创建画布失败");
+    reportCanvasError(error, "创建画布失败");
   } finally {
     isCreating.value = false;
   }
@@ -113,11 +144,25 @@ const handleCreate = async () => {
     @open="handleOpen"
   >
     <div class="create-canvas-form">
+      <el-alert
+        v-for="issue in templateIssues"
+        :key="issue"
+        :title="issue"
+        type="warning"
+        :closable="false"
+      />
+      <el-alert
+        v-if="store.pendingCreation"
+        title="上次创建结果待确认，重试会继续查询同一次操作。"
+        type="info"
+        :closable="false"
+      />
       <div class="form-item">
         <label>项目名称</label>
         <el-input
           ref="titleInputRef"
           v-model="title"
+          :disabled="isCreating || !!store.pendingCreation"
           placeholder="输入画布标题..."
           @keyup.enter="handleCreate"
         />
@@ -142,10 +187,14 @@ const handleCreate = async () => {
         <div class="template-grid">
           <div
             v-for="template in filteredTemplates"
-            :key="template.id"
+            :key="template.key"
             class="template-card"
-            :class="{ active: selectedTemplateId === template.id }"
-            @click="selectedTemplateId = template.id"
+            :class="{ active: selectedTemplateId === template.key }"
+            @click="
+              !isCreating &&
+              !store.pendingCreation &&
+              (selectedTemplateId = template.key)
+            "
           >
             <div class="template-icon">
               <span>{{
@@ -166,7 +215,7 @@ const handleCreate = async () => {
               </div>
               <div class="template-desc">{{ template.description }}</div>
             </div>
-            <div class="check-mark" v-if="selectedTemplateId === template.id">
+            <div class="check-mark" v-if="selectedTemplateId === template.key">
               <el-icon><Check /></el-icon>
             </div>
           </div>

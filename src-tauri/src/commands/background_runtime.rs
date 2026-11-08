@@ -330,6 +330,11 @@ async fn start_locked(
     let initialization = serde_json::json!({
         "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION,
         "assetStorageEnabled": true, "appVersion": app.package_info().version.to_string(),
+        "canvasTemplateRoot": if cfg!(debug_assertions) {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("public/canvases/templates/builtin")
+        } else {
+            app.path().resource_dir().map_err(|error| error.to_string())?.join("canvases/templates/builtin")
+        },
         "pluginDevelopmentRoot": if cfg!(debug_assertions) { Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("plugins")) } else { None }
     });
     stdin

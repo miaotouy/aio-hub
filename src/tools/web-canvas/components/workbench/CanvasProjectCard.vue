@@ -29,7 +29,6 @@ import {
 import { formatDistanceToNow } from "date-fns";
 import { zhCN } from "date-fns/locale";
 import type { CanvasListItem } from "../../types";
-import { ElMessageBox } from "element-plus";
 
 const props = defineProps<{
   canvas: CanvasListItem;
@@ -97,24 +96,7 @@ const healthStatus = computed(() => {
   };
 });
 
-const handleDelete = async () => {
-  try {
-    await ElMessageBox.confirm(
-      `确定要删除画布 "${props.canvas.metadata.name}" 吗？此操作不可撤销。`,
-      "删除确认",
-      {
-        confirmButtonText: "确定删除",
-        cancelButtonText: "取消",
-        type: "warning",
-        confirmButtonClass: "el-button--danger",
-        lockScroll: false,
-      }
-    );
-    emit("delete");
-  } catch {
-    // 用户取消
-  }
-};
+const handleDelete = () => emit("delete");
 </script>
 
 <template>

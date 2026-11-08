@@ -17,6 +17,7 @@ import { FILE_TRANSFER_METHODS } from "../src/shared/file-operator/transfers";
 import { FILE_OPERATOR_SETTINGS_METHODS } from "../src/shared/file-operator/settings";
 import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
 import { CHAT_INPUT_METHODS } from "../src/shared/runtime/chat-input";
+import { CHAT_COMPRESSION_METHODS } from "../src/shared/runtime/chat-compression";
 import { CHAT_TOKEN_METHODS } from "../src/shared/runtime/chat-tokens";
 import { CHAT_CONTEXT_METHODS } from "../src/shared/runtime/chat-context";
 import { USER_PROFILE_REPOSITORY_METHODS } from "../src/shared/runtime/user-profiles";
@@ -446,6 +447,7 @@ export class BackgroundRuntime {
         ...SESSION_REPOSITORY_METHODS,
         ...CHAT_CONTEXT_METHODS,
         ...CHAT_TOKEN_METHODS,
+        ...CHAT_COMPRESSION_METHODS,
         ...CHAT_INPUT_METHODS,
         ...CHAT_GENERATION_METHODS,
         ...SUB_AGENT_METHODS,

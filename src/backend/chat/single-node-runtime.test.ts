@@ -4,6 +4,10 @@ import { beforeAll, beforeEach, afterEach, afterAll, it, expect } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import {
+  createChatCompressionClient,
+  type ChatCompressionRpc,
+} from "../../shared/runtime/chat-compression";
 import { SessionRepository } from "./repository";
 import { BackgroundRuntimeServices } from "../../background-runtime/services";
 import { installBundledTokenizerFixture } from "../../../electron/fixtures/tokenizer-assets";
@@ -40,6 +44,7 @@ let knowledgeInvoke: ContextKnowledgePort;
 let frames: (options: TransportOptions) => AsyncIterable<string>;
 let requests: WireRequest[];
 let nonStreamReply: string;
+let maintenanceReply: (() => Promise<string>) | undefined;
 let asrReply: (() => Promise<string>) | undefined;
 const frame = (
   id: string,
@@ -70,7 +75,12 @@ const send: LlmTransport["send"] = async (request, options) => {
         yield JSON.stringify({
           choices: [
             {
-              message: { role: "assistant", content: nonStreamReply },
+              message: {
+                role: "assistant",
+                content: maintenanceReply
+                  ? await maintenanceReply()
+                  : nonStreamReply,
+              },
               finish_reason: "stop",
             },
           ],
@@ -160,6 +170,7 @@ afterAll(() => cleanup(runtimeRoot));
 beforeEach(async () => {
   requests = [];
   nonStreamReply = "Maintenance response";
+  maintenanceReply = undefined;
   frames = async function* () {
     yield frame("chatcmpl-answer", { content: "answer" });
     yield "data: [DONE]\n\n";
@@ -2188,4 +2199,348 @@ it("replies from an explicit tool result without replaying the failed assistant 
   });
   expect(JSON.stringify(requests[0].body)).toContain("Persisted tool evidence");
   expect(requests).toHaveLength(1);
+});
+
+const compressions = createChatCompressionClient({
+  async call<M extends keyof ChatCompressionRpc>(
+    method: M,
+    payload: ChatCompressionRpc[M]["params"]
+  ) {
+    const reply = await runtime.dispatch(
+      {
+        protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+        id: crypto.randomUUID(),
+        method,
+        payload,
+      },
+      {}
+    );
+    if (!reply.ok)
+      throw Object.assign(new Error(reply.error!.message), {
+        code: reply.error!.code,
+      });
+    return reply.result as ChatCompressionRpc[M]["result"];
+  },
+});
+async function heldCompression(activeLeafId?: string) {
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      parameters: {
+        ...agent.parameters,
+        contextCompression: {
+          enabled: true,
+          autoTrigger: false,
+          summaryPrompt: "Summarize {context}",
+          protectRecentCount: 1,
+          compressCount: 1,
+        },
+      },
+    },
+  });
+  const entered = deferred<void>(),
+    release = deferred<string>();
+  maintenanceReply = () => {
+    entered.resolve();
+    return release.promise;
+  };
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  const command = {
+    operationId: crypto.randomUUID(),
+    sessionId: "session",
+    expectedSessionRevision: saved.index.repositoryRevision!,
+    agent: { id: "agent" },
+    ...(activeLeafId ? { activeLeafId } : { targetNodeId: "user" }),
+  };
+  const task = await compressions.submit(command);
+  await entered.promise;
+  return { task, command, release };
+}
+async function compressionStatus(status: string) {
+  await expect
+    .poll(async () => (await compressions.list("session"))[0]?.status, {
+      timeout: 10000,
+    })
+    .toBe(status);
+  return (await compressions.list("session"))[0];
+}
+it("owns public manual compression across receipt replay and new accepted questions, then recovers its committed result after restart", async () => {
+  await editSession((saved) => {
+    saved.nodes.user.virtualAttachments = [
+      {
+        id: "history-material",
+        kind: "text",
+        text: "Exact compressed material",
+        title: "Material",
+      },
+    ];
+  });
+  const { task, command, release } = await heldCompression();
+  expect(await compressions.submit(command)).toMatchObject({
+    id: task.id,
+    status: "running",
+  });
+  expect(requests).toHaveLength(1);
+  expect(JSON.stringify(requests[0].body)).toContain(
+    "Exact compressed material"
+  );
+  const pending = await generations.submit(
+    await generationCommand({
+      mode: "send",
+      targetNodeId: "user",
+      input: { text: "A question accepted during compression" },
+    })
+  );
+  expect(requests).toHaveLength(1);
+  expect(
+    (await runtime.backend!.sessions.get("session"))!.detail.nodes[
+      pending.userNodeId!
+    ].content
+  ).toBe("A question accepted during compression");
+  release.resolve("Committed shared summary");
+  await completed(pending.id);
+  const compressed = await compressionStatus("completed");
+  expect(compressed.result).toMatchObject({ success: true, messageCount: 1 });
+  const snapshot = (await runtime.backend!.sessions.get("session"))!;
+  const summaries = Object.values(snapshot.detail.nodes).filter(
+    (node) => node.metadata?.isCompressionNode
+  );
+  expect(summaries).toHaveLength(1);
+  expect(snapshot.detail.nodes[pending.userNodeId!].parentId).toBe(
+    summaries[0].id
+  );
+  expect(JSON.stringify(requests[1].body)).toContain(
+    "Committed shared summary"
+  );
+  expect(JSON.stringify(requests[1].body)).toContain(
+    "A question accepted during compression"
+  );
+  expect(snapshot.detail.nodes.user.content).toBe("Saved history");
+  expect(await compressions.submit(command)).toMatchObject({
+    id: task.id,
+    status: "completed",
+  });
+  const archive = await runtime.backend!.sessions.exportRepository();
+  await editSession((saved) => {
+    saved.name = "Newer local title";
+  });
+  await runtime.backend!.sessions.importRepository({
+    operationId: crypto.randomUUID(),
+    relative: path.relative(root, archive).split(path.sep).join("/"),
+    merge: false,
+  });
+  expect(await compressions.submit(command)).toMatchObject({
+    id: task.id,
+    status: "completed",
+  });
+  await runtime.shutdown();
+  runtime = createRuntime();
+  expect((await compressions.list("session"))[0]).toMatchObject({
+    id: task.id,
+    status: "completed",
+    result: { success: true },
+  });
+  expect(
+    (await runtime.backend!.sessions.get("session"))!.detail.nodes[
+      summaries[0].id
+    ].content
+  ).toBe("Committed shared summary");
+  expect(requests).toHaveLength(2);
+});
+it("cancels accepted manual compression without saving a late summary", async () => {
+  const before = (await runtime.backend!.sessions.get("session"))!.contentHash;
+  const { task, release } = await heldCompression();
+  expect(await compressions.cancel(task.id)).toMatchObject({
+    status: "cancelled",
+    result: { failureReason: "cancelled" },
+  });
+  try {
+    await runtime.chatMaintenance!.waitForContextCompression(
+      "session",
+      AbortSignal.timeout(3000)
+    );
+  } finally {
+    release.resolve("Late summary");
+  }
+  expect((await runtime.backend!.sessions.get("session"))!.contentHash).toBe(
+    before
+  );
+  expect(await compressions.cancel(task.id)).toMatchObject({
+    status: "cancelled",
+  });
+});
+it("preserves concurrent source edits and rejects their stale summary atomically", async () => {
+  const { release } = await heldCompression();
+  await editSession((saved) => {
+    saved.nodes.user.content = "Authoritative newer edit";
+  });
+  release.resolve("Summary of the old source");
+  const failed = await compressionStatus("failed");
+  expect(failed.error).toContain("新编辑");
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  expect(saved.detail.nodes.user.content).toBe("Authoritative newer edit");
+  expect(
+    Object.values(saved.detail.nodes).filter(
+      (node) => node.metadata?.isCompressionNode
+    )
+  ).toHaveLength(0);
+});
+it("persists interrupted compression on shutdown and rejects malformed or stale public commands", async () => {
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  const command = {
+    operationId: crypto.randomUUID(),
+    sessionId: "session",
+    expectedSessionRevision: saved.index.repositoryRevision!,
+    agent: { id: "agent" },
+    targetNodeId: "user",
+  };
+  await expect(
+    compressions.submit({
+      ...command,
+      expectedSessionRevision: command.expectedSessionRevision + 1,
+    })
+  ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
+  await expect(
+    compressions.submit({
+      ...command,
+      agent: { id: "agent", parameters: {} },
+    } as never)
+  ).rejects.toMatchObject({ code: "INVALID_COMPRESSION_COMMAND" });
+  const { task, release } = await heldCompression();
+  const stopping = runtime.shutdown();
+  release.resolve("Late shutdown result");
+  await stopping;
+  runtime = createRuntime();
+  expect((await compressions.list("session"))[0]).toMatchObject({
+    id: task.id,
+    status: "interrupted",
+  });
+  expect(
+    Object.values(
+      (await runtime.backend!.sessions.get("session"))!.detail.nodes
+    ).filter((node) => node.metadata?.isCompressionNode)
+  ).toHaveLength(0);
+});
+
+it("restores interrupted compression receipts while isolating the old owner's late summary", async () => {
+  const { task, command, release } = await heldCompression();
+  const archive = await runtime.backend!.sessions.exportRepository();
+  await editSession((saved) => {
+    saved.nodes.user.content = "Later local content";
+  });
+  await runtime.backend!.sessions.importRepository({
+    operationId: crypto.randomUUID(),
+    relative: path.relative(root, archive).split(path.sep).join("/"),
+    merge: false,
+  });
+  expect((await compressions.list("session"))[0]).toMatchObject({
+    id: task.id,
+    status: "interrupted",
+  });
+  release.resolve("Discarded pre-restore summary");
+  await runtime.chatMaintenance!.waitForContextCompression("session");
+  expect(await compressions.submit(command)).toMatchObject({
+    id: task.id,
+    status: "interrupted",
+  });
+  const restored = (await runtime.backend!.sessions.get("session"))!;
+  expect(restored.detail.nodes.user.content).toBe("Saved history");
+  expect(
+    Object.values(restored.detail.nodes).filter(
+      (node) => node.metadata?.isCompressionNode
+    )
+  ).toHaveLength(0);
+});
+it("retains the compression receipt after deleting its session without recreating the deleted tree", async () => {
+  const { task, release } = await heldCompression();
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  await runtime.backend!.sessions.delete({
+    operationId: crypto.randomUUID(),
+    id: "session",
+    expectedRevision: saved.index.repositoryRevision!,
+  });
+  try {
+    await runtime.chatMaintenance!.waitForContextCompression(
+      "session",
+      AbortSignal.timeout(3000)
+    );
+  } finally {
+    release.resolve("Late deleted-session summary");
+  }
+  expect((await compressions.list("session"))[0]).toMatchObject({
+    id: task.id,
+    status: "interrupted",
+  });
+  expect(await runtime.backend!.sessions.get("session")).toBeNull();
+});
+
+it("recovers an orphan durable compression acceptance as interrupted before serving observers", async () => {
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  const task = await runtime.backend!.sessions.compressions.accept({
+    operationId: crypto.randomUUID(),
+    sessionId: "session",
+    expectedSessionRevision: saved.index.repositoryRevision!,
+    agent: { id: "agent" },
+    targetNodeId: "user",
+  });
+  await runtime.shutdown();
+  runtime = createRuntime();
+  expect((await compressions.list("session"))[0]).toMatchObject({
+    id: task.id,
+    status: "interrupted",
+    result: { success: false, failureReason: "cancelled" },
+  });
+  expect(requests).toHaveLength(0);
+});
+
+it("compresses the window-selected branch with its protected range while preserving the saved sibling branch", async () => {
+  await editSession((saved) => {
+    let previous = "user";
+    for (const [id, role] of [
+      ["old-answer", "assistant"],
+      ["follow-question", "user"],
+      ["latest-answer", "assistant"],
+    ] as const) {
+      saved.nodes[previous].childrenIds.push(id);
+      saved.nodes[id] = {
+        id,
+        parentId: previous,
+        childrenIds: [],
+        role,
+        content: id,
+        status: "complete",
+      };
+      previous = id;
+    }
+    saved.nodes.root.childrenIds.push("other");
+    saved.nodes.other = {
+      id: "other",
+      parentId: "root",
+      childrenIds: [],
+      role: "user",
+      content: "Unrelated newer branch",
+      status: "complete",
+      timestamp: "2027-01-01",
+    };
+  });
+  const { release } = await heldCompression("latest-answer");
+  expect(JSON.stringify(requests[0].body)).toContain("Saved history");
+  expect(JSON.stringify(requests[0].body)).not.toContain(
+    "Unrelated newer branch"
+  );
+  release.resolve("Selected branch summary");
+  await compressionStatus("completed");
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  const summary = Object.values(saved.detail.nodes).find(
+    (node) => node.metadata?.isCompressionNode
+  )!;
+  expect(summary.metadata?.compressedNodeIds).toEqual(["user"]);
+  expect(saved.detail.nodes["old-answer"].parentId).toBe(summary.id);
+  expect(saved.detail.nodes.other).toMatchObject({
+    parentId: "root",
+    content: "Unrelated newer branch",
+  });
 });

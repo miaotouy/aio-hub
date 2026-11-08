@@ -23,6 +23,8 @@ import { ChatTranscriptionTasks } from "../backend/chat/transcription-tasks";
 import { createModuleLogger } from "../backend/logging";
 import { ChatTranscriptionRuntime } from "../backend/chat/transcription-runtime";
 import { ChatSingleNodeRuntime } from "../backend/chat/single-node-runtime";
+import { ChatCompressionRuntime } from "../backend/chat/compression-runtime";
+import { CHAT_COMPRESSION_METHODS } from "../shared/runtime/chat-compression";
 import { ChatMaintenanceRuntime } from "../backend/chat/maintenance-runtime";
 import { ChatResponseRuntime } from "../backend/chat/response-runtime";
 import { ChatPipelineRuntime } from "../backend/chat/pipeline-runtime";
@@ -76,6 +78,7 @@ export class BackgroundRuntimeServices {
   readonly chatPipelines?: ChatPipelineRuntime;
   readonly chatResponses?: ChatResponseRuntime;
   readonly chatMaintenance?: ChatMaintenanceRuntime;
+  readonly chatCompressions?: ChatCompressionRuntime;
   readonly chatSingleNodes?: ChatSingleNodeRuntime;
   readonly chatGenerations?: ChatGenerationRuntime;
   readonly subAgents?: SubAgentRuntime;
@@ -151,6 +154,11 @@ export class BackgroundRuntimeServices {
         this.chatMaintenance = new ChatMaintenanceRuntime(
           root,
           () => this.models
+        );
+        this.chatCompressions = new ChatCompressionRuntime(
+          this.backend,
+          this.chatPipelines,
+          this.chatMaintenance
         );
         this.chatContexts = new ChatContextRuntime(
           this.backend,
@@ -364,6 +372,42 @@ export class BackgroundRuntimeServices {
           request,
           known ? error.code : "CHAT_GENERATION_FAILED",
           known ? error.message : "生成请求失败，请检查会话和模型设置后重试"
+        );
+      }
+    }
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (CHAT_COMPRESSION_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.chatCompressions)
+        return this.failure(
+          request,
+          "CONTEXT_UNAVAILABLE",
+          "后台压缩服务尚未连接，请重新启动应用"
+        );
+      try {
+        const result =
+          request.method === "chat.submitCompression"
+            ? await this.chatCompressions.submit(request.payload)
+            : request.method === "chat.listCompressions"
+              ? await this.chatCompressions.list(request.payload)
+              : await this.chatCompressions.cancel(request.payload);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        const known =
+          error instanceof SessionRepositoryError ||
+          error instanceof AgentRepositoryError ||
+          error instanceof ContextDependencyError ||
+          error instanceof ToolRuntimeError;
+        return this.failure(
+          request,
+          known ? error.code : "COMPRESSION_FAILED",
+          known ? error.message : "上下文压缩失败，请检查会话和模型设置后重试"
         );
       }
     }
@@ -734,6 +778,7 @@ export class BackgroundRuntimeServices {
       this.probeDrafts.clear();
       this.http?.shutdown();
       await this.subAgents?.shutdown();
+      await this.chatCompressions?.shutdown();
       await this.chatGenerations?.shutdown();
       await this.chatSingleNodes?.shutdown();
       await this.chatContexts?.shutdown();

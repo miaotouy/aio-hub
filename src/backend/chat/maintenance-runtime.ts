@@ -25,6 +25,7 @@ const logger = createModuleLogger("backend/chat/maintenance");
 export interface ChatMaintenanceScopeOptions {
   pipeline: ChatPipelineScope;
   signal?: AbortSignal;
+  onCompressionProgress?(messageCount: number): void;
   getContextStats?(): { totalTokenCount?: number } | null | undefined;
   /** The session actor persists the supplied draft before publishing it. */
   persistSession(
@@ -89,6 +90,10 @@ export class ChatMaintenanceRuntime {
       promise: Promise<CompressionResult>;
       view: ContextCompressionTaskView;
     }
+  >();
+  private heldCompressions = new Map<
+    string,
+    { completion: Promise<unknown>; cancel(): void }
   >();
   private namingSessions = new Set<string>();
   private unsupportedTitleModels = new Set<string>();
@@ -294,6 +299,7 @@ export class ChatMaintenanceRuntime {
               operation(combined, (count) => {
                 view.messageCount = count;
                 view.visible = true;
+                options.onCompressionProgress?.(count);
               }),
             persistSession: (nextIndex, nextDetail) =>
               saveDraft(
@@ -413,11 +419,26 @@ export class ChatMaintenanceRuntime {
     );
     return opening;
   }
+  holdCompression(
+    sessionId: string,
+    completion: Promise<unknown>,
+    cancel: () => void
+  ) {
+    if (this.heldCompressions.has(sessionId))
+      fail("COMPRESSION_BUSY", "此会话正在压缩，请等待完成后重试");
+    const entry = { completion, cancel };
+    this.heldCompressions.set(sessionId, entry);
+    return () => {
+      if (this.heldCompressions.get(sessionId) === entry)
+        this.heldCompressions.delete(sessionId);
+    };
+  }
   getCompressionState(sessionId: string) {
     const task = this.compressionTasks.get(sessionId);
     return task ? { ...task.view } : null;
   }
   cancelCompression(sessionId: string) {
+    this.heldCompressions.get(sessionId)?.cancel();
     this.compressionTasks.get(sessionId)?.controller.abort();
   }
   async waitForContextCompression(
@@ -425,18 +446,24 @@ export class ChatMaintenanceRuntime {
     signal?: AbortSignal
   ): Promise<boolean> {
     signal?.throwIfAborted();
-    const task = this.compressionTasks.get(sessionId);
+    const task =
+      this.heldCompressions.get(sessionId)?.completion ??
+      this.compressionTasks.get(sessionId)?.promise;
     if (!task) return false;
-    await awaitWithSignal(task.promise, signal);
+    await awaitWithSignal(task, signal);
     signal?.throwIfAborted();
     return true;
   }
   shutdown(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.closing = true;
+    for (const task of this.heldCompressions.values()) task.cancel();
     for (const lifetime of this.lifetimes)
       lifetime.abort(new DOMException("会话维护服务已退出", "AbortError"));
     return (this.stopping = (async () => {
+      await Promise.allSettled(
+        [...this.heldCompressions.values()].map((task) => task.completion)
+      );
       await Promise.allSettled(this.preparing);
       await Promise.allSettled([...this.scopes].map((dispose) => dispose()));
     })());

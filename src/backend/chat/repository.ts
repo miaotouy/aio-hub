@@ -8,6 +8,10 @@ import { restoreSubAgentsNow } from "../sub-agents/archive";
 import type { SubAgentAppendCommand } from "../sub-agents/journal";
 import { SubAgentJournal, SUB_AGENT_SCHEMA } from "../sub-agents/journal";
 import { resetTreeHistory } from "../../shared/chat/history";
+import {
+  ChatCompressionJournal,
+  COMPRESSION_SCHEMA,
+} from "./compression-journal";
 import { RequestSnapshotJournal } from "./request-snapshot-journal";
 import { ChatGenerationJournal, GENERATION_SCHEMA } from "./generation-journal";
 import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
@@ -86,6 +90,7 @@ export class SessionRepository {
   }
   readonly snapshots: RequestSnapshotJournal;
   readonly generations: ChatGenerationJournal;
+  readonly compressions: ChatCompressionJournal;
   readonly subAgents: SubAgentJournal;
   constructor(private readonly root: string) {
     this.snapshots = new RequestSnapshotJournal({
@@ -122,6 +127,7 @@ export class SessionRepository {
       put: (document, revision) => this.put(document, revision),
     };
     this.generations = new ChatGenerationJournal(ports);
+    this.compressions = new ChatCompressionJournal(ports);
     this.subAgents = new SubAgentJournal({
       ...ports,
       appendMessageNow: (command) =>
@@ -208,6 +214,7 @@ export class SessionRepository {
       CREATE TABLE IF NOT EXISTS request_snapshots(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body_json TEXT);
       CREATE TABLE IF NOT EXISTS exports(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, content_hash TEXT NOT NULL);
       ${GENERATION_SCHEMA}
+      ${COMPRESSION_SCHEMA}
       ${SUB_AGENT_SCHEMA}
       PRAGMA user_version=2;
     `)
@@ -871,6 +878,10 @@ export class SessionRepository {
         input.id,
         "会话已删除，本次生成已中断"
       );
+      this.compressions.interruptSessionNow(
+        input.id,
+        "会话已删除，本次压缩已中断"
+      );
       this.database
         .prepare(
           "UPDATE sessions SET revision=?, document_json=NULL WHERE id=?"
@@ -1250,13 +1261,21 @@ export class SessionRepository {
             importedIds,
             !input.merge
           );
+          const skippedCompressions = this.compressions.importFromArchiveNow(
+            importedIds,
+            !input.merge
+          );
           restoreSubAgentsNow(db, importedIds, !input.merge);
           for (const operation of operations) {
             const current = db
               .prepare("SELECT fingerprint FROM operations WHERE id=?")
               .get(operation.id);
             // Merge preserves existing sessions. A skipped run must not leave a new orphan receipt.
-            if (!current && skippedGenerations.has(String(operation.id)))
+            if (
+              !current &&
+              (skippedGenerations.has(String(operation.id)) ||
+                skippedCompressions.has(String(operation.id)))
+            )
               continue;
             if (current && current.fingerprint !== operation.fingerprint)
               fail(

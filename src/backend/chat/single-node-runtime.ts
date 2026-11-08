@@ -453,8 +453,14 @@ export class ChatSingleNodeRuntime {
             executeSingleNode: execute,
             ...tools,
             requestApproval,
-            waitForContextCompression: (id, callerSignal) =>
-              this.maintenance.waitForContextCompression(id, callerSignal),
+            waitForContextCompression: async (id, callerSignal) => {
+              const waited = await this.maintenance.waitForContextCompression(
+                id,
+                callerSignal
+              );
+              if (waited) await owner.refreshSession();
+              return waited;
+            },
             getNodePath: executionNodes.getNodePath,
             updateActiveLeaf: executionNodes.updateActiveLeaf,
             persistSession: async (session) => {

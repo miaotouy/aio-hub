@@ -87,6 +87,7 @@ export interface ChatGenerationSessionScope {
   readonly signal: AbortSignal;
   start(): Promise<void>;
   setWaitingApproval(waiting: boolean): Promise<void>;
+  refreshSession(): Promise<void>;
   persistSession(session: ChatSessionDetail): Promise<void>;
   replaceOutput(session: ChatSessionDetail, nodeIds: string[]): Promise<void>;
   append(delta: ChatStreamDelta): Promise<void>;
@@ -455,6 +456,22 @@ export class ChatGenerationSessionRuntime {
       setWaitingApproval: (waiting) =>
         persist(lane.session, waiting ? "waitingApproval" : "running"),
       persistSession: (input) => persist(input),
+      refreshSession: () =>
+        this.serial(lane.run.sessionId, async () => {
+          this.admit(lane);
+          const saved = await this.repository.get(lane.run.sessionId);
+          this.admit(lane);
+          if (!saved) fail("SESSION_NOT_FOUND", "会话已删除");
+          const latest = normalizeDocument({ ...saved.index, ...saved.detail });
+          const merged = mergeGenerationSession(
+            lane.base,
+            lane.session,
+            latest,
+            lane.output
+          );
+          refreshSession(lane.session, merged);
+          lane.base = latest;
+        }),
       replaceOutput: (input, nodeIds) =>
         persist(input, undefined, [...nodeIds]),
       append,

@@ -124,6 +124,8 @@ export class BackendToolRuntime {
           !Number.isSafeInteger(task.updatedAt)
         )
           throw new ToolRuntimeError("INVALID_STORAGE", "工具任务记录格式无效");
+        if (task.requestSummary !== undefined && task.requestSummary !== null)
+          validateArguments(task.requestSummary);
         if (task.owner !== undefined) this.validateOwner(task.owner);
         if (task.approval) {
           const approval = task.approval;
@@ -389,14 +391,20 @@ export class BackendToolRuntime {
         ...(policy?.toolSettings?.[input.toolId] ?? {}),
       });
       // Validate the same effective arguments that will be used for approval and invocation.
+      let requestArgs = input.args;
       if (caller)
-        this.registry.prepare(
+        requestArgs = this.registry.prepare(
           input.toolId,
           input.method,
           input.args,
           executionSettings,
           "protocol"
-        );
+        ).args;
+      const requestSummary = await this.registry.summarizeRequest(
+        input.toolId,
+        input.method,
+        requestArgs
+      );
       const now = Date.now();
       const snapshot: ToolTaskSnapshot = {
         id: randomUUID(),
@@ -404,6 +412,7 @@ export class BackendToolRuntime {
         toolId: input.toolId,
         method: input.method,
         status: "accepted",
+        ...(requestSummary === undefined ? {} : { requestSummary }),
         ...(caller ? { caller } : {}),
         ...(owner ? { owner } : {}),
         ...(admission
@@ -669,6 +678,19 @@ export class BackendToolRuntime {
           (task) => task.owner?.generationId === generationId && task.approval
         )
         .map((task) => ({ taskId: task.id, approval: task.approval! }))
+    );
+  }
+  /** Internal, synchronous read projection avoids copying file bodies into unrelated UI snapshots. */
+  async projectTasks<T>(
+    select: (tasks: readonly ToolTaskSnapshot[]) => T
+  ): Promise<T> {
+    await this.initialize();
+    return structuredClone(
+      select(
+        this.state.tasks.map(
+          (record) => this.unsaved.get(record.snapshot.id) ?? record.snapshot
+        )
+      )
     );
   }
   async list() {

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { FileOperatorAuditSnapshot } from "../../../shared/file-operator/settings";
 import type { AgentRepositoryRpc } from "../../../shared/runtime/agents";
 import { it, expect } from "vitest";
 import { spawn, execFile } from "node:child_process";
@@ -222,6 +223,18 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       result: { success: true },
     });
     expect(await fs.readFile(filename, "utf8")).toBe("accepted once\n");
+    const fileAudit = await running.call<FileOperatorAuditSnapshot>(
+      "fileOperator.readAudit",
+      null
+    );
+    expect(fileAudit.entries).toEqual([
+      {
+        timestamp: fileResult.snapshot.updatedAt,
+        method: "追加内容到文件",
+        params: { 路径: filename, 内容字节数: 14, 文件字节数: 14 },
+        result: { success: true, message: "操作已完成" },
+      },
+    ]);
     await running.stop();
     running = await worker(bundle, data);
     expect(await client.submit(fileCommand)).toMatchObject({
@@ -229,6 +242,24 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       status: "completed",
     });
     expect(await fs.readFile(filename, "utf8")).toBe("accepted once\n");
+    expect(await running.call("fileOperator.readAudit", null)).toEqual(
+      fileAudit
+    );
+    await running.call("fileOperator.clearAudit", {
+      operationId: "clear-file-audit",
+      expectedAuditRevision: fileAudit.revision,
+    });
+    expect(
+      (
+        await running.call<FileOperatorAuditSnapshot>(
+          "fileOperator.readAudit",
+          null
+        )
+      ).entries
+    ).toEqual([]);
+    expect((await client.read(fileReceipt.id)).snapshot.status).toBe(
+      "completed"
+    );
     expect(
       await running.call("userProfiles.save", profileCommand)
     ).toMatchObject({ revision: 1 });

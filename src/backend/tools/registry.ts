@@ -380,6 +380,26 @@ export class BackendToolRegistry {
     }
     return { metadata: structuredClone(method.metadata), args: effective };
   }
+  async summarizeRequest(
+    id: string,
+    name: string,
+    args: ToolArguments
+  ): Promise<ToolArguments | null | undefined> {
+    const method = this.entry(id).service.methods.find(
+      (method) => method.metadata.name === name
+    );
+    if (!method?.summarizeRequest) return undefined;
+    const summary = await method.summarizeRequest(structuredClone(args));
+    if (summary !== null) {
+      assertArguments(summary);
+      if (Buffer.byteLength(JSON.stringify(summary)) > 16384)
+        throw new ToolRuntimeError(
+          "INVALID_REQUEST_SUMMARY",
+          "工具操作摘要过大"
+        );
+    }
+    return structuredClone(summary);
+  }
   async execute(
     id: string,
     name: string,

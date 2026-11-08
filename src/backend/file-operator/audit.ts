@@ -1,0 +1,154 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type {
+  ToolArguments,
+  ToolTaskSnapshot,
+} from "../../shared/runtime/tools";
+import type { OperationLogEntry } from "../../tools/aio-file-operator/types";
+import { fileOperatorMethods } from "../../shared/tools/file-operator-methods";
+
+/** Clearing hides only records settled in that snapshot; in-flight calls remain observable. */
+export interface FileTaskAuditPosition {
+  through: string;
+  pending: string[];
+}
+const settled = (task: ToolTaskSnapshot) =>
+  ["completed", "failed", "cancelled", "interrupted"].includes(task.status);
+const labels = new Map(
+  fileOperatorMethods.map((method) => [
+    method.name,
+    method.displayName ?? method.name,
+  ])
+);
+const clean = (value: string, limit = 1024) =>
+  value.replace(/[\x00-\x1f]/g, " ").slice(0, limit);
+
+/** Explicit allowlist, independent of the Agent method's extensible argument bag. */
+export function summarizeFileRequest(
+  args: Readonly<ToolArguments>
+): ToolArguments {
+  const summary: ToolArguments = {};
+  for (const [field, label] of [
+    ["path", "路径"],
+    ["sourcePath", "源路径"],
+    ["targetPath", "目标路径"],
+    ["directoryPath", "搜索目录"],
+    ["pattern", "文件名模式"],
+  ]) {
+    const value = args[field];
+    if (typeof value === "string")
+      summary[label] = clean(value, field === "pattern" ? 256 : 1024);
+  }
+  for (const [field, label] of [
+    ["startLine", "起始行"],
+    ["endLine", "结束行"],
+    ["maxResults", "结果上限"],
+  ]) {
+    const value = args[field];
+    if (typeof value === "number" && Number.isSafeInteger(value))
+      summary[label] = value;
+  }
+  for (const [field, label] of [
+    ["allowOverwrite", "允许覆盖"],
+    ["recursive", "递归搜索"],
+  ]) {
+    if (typeof args[field] === "boolean")
+      summary[label] = args[field] ? "是" : "否";
+  }
+  for (const [field, label] of [
+    ["content", "内容字节数"],
+    ["search", "搜索文本字节数"],
+    ["replace", "替换文本字节数"],
+  ]) {
+    if (typeof args[field] === "string")
+      summary[label] = Buffer.byteLength(args[field], "utf8");
+  }
+  return summary;
+}
+const failures: Record<string, string> = {
+  FILE_POLICY_CHANGED: "文件安全规则已变更，请重新发起操作",
+  FILE_PATH_CHANGED: "文件路径已变化，请重新发起操作",
+  FILE_CHANGED: "文件内容已变化，请重新读取后重试",
+  FILE_NOT_FOUND: "待操作的文件已不存在，请检查路径",
+  FILE_MOVE_SOURCE_RETAINED: "目标已发布，部分源内容保留，请检查两处路径",
+  FILE_PERMISSION_REQUIRED: "文件操作需要审批，请重新发起并确认",
+  PERMISSION_DENIED: "文件访问被安全规则拦截，请检查允许目录和路径规则",
+  APPROVAL_DENIED: "文件操作审批已拒绝",
+  INVALID_FILE_PATH: "文件路径无效或过长，请检查路径",
+  INVALID_FILE: "请选择普通文件后重试",
+  BINARY_FILE: "请选择文本、文档或媒体文件",
+  RESULT_NOT_SAVED: "执行结果保存失败，请检查文件状态后重新发起",
+};
+function project(task: ToolTaskSnapshot): OperationLogEntry {
+  // Old tasks had no argument summary; recover only approved path/size fields from their result.
+  const value = task.result;
+  const data =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? value.data
+      : undefined;
+  const object =
+    data && typeof data === "object" && !Array.isArray(data) ? data : {};
+  const historical: ToolArguments = {};
+  for (const field of [
+    "path",
+    "sourcePath",
+    "targetPath",
+    "directoryPath",
+    "pattern",
+  ])
+    if (typeof object[field] === "string") historical[field] = object[field];
+  const params = task.requestSummary ?? summarizeFileRequest(historical);
+  const safeParams = { ...params };
+  if (
+    typeof object.path === "string" &&
+    safeParams["路径"] !== clean(object.path)
+  )
+    safeParams["实际路径"] = clean(object.path);
+  if (typeof object.size === "number" && Number.isSafeInteger(object.size))
+    safeParams["文件字节数"] = object.size;
+  const success = task.status === "completed";
+  return {
+    timestamp: task.updatedAt,
+    method: labels.get(task.method) ?? "文件操作",
+    params: safeParams,
+    result: {
+      success,
+      message: success
+        ? "操作已完成"
+        : task.status === "cancelled"
+          ? "操作已取消"
+          : task.status === "interrupted"
+            ? "操作已中断，请确认文件状态后重试"
+            : (failures[task.error?.code ?? ""] ??
+              "文件操作失败，请检查路径、权限和文件状态后重试"),
+    },
+  };
+}
+export function fileTaskAudit(
+  tasks: readonly ToolTaskSnapshot[],
+  position?: FileTaskAuditPosition
+): Array<{ id: string; entry: OperationLogEntry }> {
+  const through = position
+    ? tasks.findIndex((task) => task.id === position.through)
+    : -1;
+  const pending = new Set(position?.pending);
+  return tasks.flatMap((task, index) =>
+    task.toolId === "aio-file-operator" &&
+    settled(task) &&
+    task.requestSummary !== null &&
+    (index > through || pending.has(task.id))
+      ? [{ id: task.id, entry: project(task) }]
+      : []
+  );
+}
+export function clearedFileTaskAudit(
+  tasks: readonly ToolTaskSnapshot[]
+): FileTaskAuditPosition | undefined {
+  if (!tasks.length) return undefined;
+  return {
+    through: tasks[tasks.length - 1].id,
+    pending: tasks
+      .filter((task) => task.toolId === "aio-file-operator" && !settled(task))
+      .map((task) => task.id),
+  };
+}

@@ -11,12 +11,21 @@ export interface FileOperatorSettingsSnapshot {
   securityAudit: OperationLogEntry[];
   auditRevision: string;
 }
+export interface FileOperatorAuditSnapshot {
+  entries: OperationLogEntry[];
+  revision: string;
+}
 export interface FileOperatorSettingsSave {
   operationId: string;
   expectedRevision: string;
   config: AioFileOperatorConfig;
 }
 export interface FileOperatorSettingsRpc {
+  "fileOperator.readAudit": { params: null; result: FileOperatorAuditSnapshot };
+  "fileOperator.clearAudit": {
+    params: { operationId: string; expectedAuditRevision: string };
+    result: null;
+  };
   "fileOperator.readSettings": {
     params: null;
     result: FileOperatorSettingsSnapshot;
@@ -32,6 +41,8 @@ export interface FileOperatorSettingsRpc {
   };
 }
 export const FILE_OPERATOR_SETTINGS_METHODS = [
+  "fileOperator.readAudit",
+  "fileOperator.clearAudit",
   "fileOperator.readSettings",
   "fileOperator.saveSettings",
   "fileOperator.defaultDirectories",
@@ -44,6 +55,10 @@ export function createFileOperatorSettingsClient(transport: {
   ): Promise<FileOperatorSettingsRpc[M]["result"]>;
 }) {
   return {
+    readAudit: () => transport.call("fileOperator.readAudit", null),
+    clearAudit: (
+      command: FileOperatorSettingsRpc["fileOperator.clearAudit"]["params"]
+    ) => transport.call("fileOperator.clearAudit", command),
     read: () => transport.call("fileOperator.readSettings", null),
     save: (command: FileOperatorSettingsSave) =>
       transport.call("fileOperator.saveSettings", command),

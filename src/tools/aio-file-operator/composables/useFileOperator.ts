@@ -20,7 +20,10 @@ import { useVcpDistributedStore } from "@/tools/vcp-connector/stores/vcpDistribu
 import * as actions from "../actions";
 import { DEFAULT_CONFIG } from "../config";
 import { fileOperatorSettingsClient } from "@/services/file-operator-settings-client";
-import type { FileOperatorSettingsSnapshot } from "@/shared/file-operator/settings";
+import type {
+  FileOperatorAuditSnapshot,
+  FileOperatorSettingsSnapshot,
+} from "@/shared/file-operator/settings";
 import type { AioFileOperatorConfig, OperationLogEntry } from "../types";
 
 const errorHandler = createModuleErrorHandler("AioFileOperator/UI");
@@ -41,11 +44,13 @@ export function useFileOperator() {
   const maxFileSizeMB = ref(10);
   const logs = ref<OperationLogEntry[]>([]);
   let settings: FileOperatorSettingsSnapshot | undefined;
+  let audit: FileOperatorAuditSnapshot | undefined;
+  const auditError = ref("");
   const settingsError = ref("");
   const loadingSettings = ref(false);
   let legacyLogs: OperationLogEntry[] = [];
   const updateLogs = () => {
-    logs.value = [...legacyLogs, ...(settings?.securityAudit ?? [])]
+    logs.value = [...legacyLogs, ...(audit?.entries ?? [])]
       .sort((a, b) => a.timestamp - b.timestamp)
       .slice(-100);
   };
@@ -105,7 +110,7 @@ export function useFileOperator() {
       settings = await fileOperatorSettingsClient.read();
       config.value = settings.config;
       workingDirectory.value = settings.workspace;
-      updateLogs();
+      await refreshLogs();
       maxFileSizeMB.value = Math.round(config.value.maxFileSize / 1024 / 1024);
       settingsError.value = "";
     } catch (error) {
@@ -132,11 +137,9 @@ export function useFileOperator() {
           expectedRevision: settings.revision,
           config: draft,
         });
-        settings = { ...settings, revision: receipt.revision };
-        const latest = await fileOperatorSettingsClient.read();
-        settings = { ...latest, config: draft, revision: receipt.revision };
+        settings = { ...settings, config: draft, revision: receipt.revision };
         settingsError.value = "";
-        updateLogs();
+        await refreshLogs();
         return true;
       } catch (error) {
         settingsError.value =
@@ -294,20 +297,21 @@ export function useFileOperator() {
 
   // 刷新日志
   async function refreshLogs() {
-    const [previousLogs, snapshot] = await Promise.all([
-      actions.getOperationLogs(),
-      fileOperatorSettingsClient.read(),
-    ]);
-    legacyLogs = previousLogs;
-    // Reading audit updates never advances the configuration token behind an unsaved draft.
-    settings = settings
-      ? {
-          ...settings,
-          securityAudit: snapshot.securityAudit,
-          auditRevision: snapshot.auditRevision,
-        }
-      : snapshot;
-    updateLogs();
+    try {
+      const [previousLogs, snapshot] = await Promise.all([
+        actions.getOperationLogs(),
+        fileOperatorSettingsClient.readAudit(),
+      ]);
+      legacyLogs = previousLogs;
+      // Audit observations never change the configuration version associated with an edited draft.
+      audit = snapshot;
+      updateLogs();
+      auditError.value = "";
+    } catch (error) {
+      auditError.value =
+        error instanceof Error ? error.message : "加载文件日志失败，请刷新重试";
+      errorHandler.handle(error as Error, { showToUser: false });
+    }
   }
   let disposed = false;
   let pollTimer: ReturnType<typeof setTimeout>;
@@ -328,18 +332,27 @@ export function useFileOperator() {
 
   // 清空日志
   async function clearLogs() {
-    const snapshot = settings ?? (await fileOperatorSettingsClient.read());
-    await fileOperatorSettingsClient.clearSecurityAudit({
-      operationId: crypto.randomUUID(),
-      expectedAuditRevision: snapshot.auditRevision,
-    });
-    await actions.clearLogs();
-    await refreshLogs();
+    try {
+      const snapshot = audit ?? (await fileOperatorSettingsClient.readAudit());
+      await fileOperatorSettingsClient.clearAudit({
+        operationId: crypto.randomUUID(),
+        expectedAuditRevision: snapshot.revision,
+      });
+      await actions.clearLogs();
+      await refreshLogs();
+    } catch (error) {
+      auditError.value =
+        error instanceof Error
+          ? error.message
+          : "清空文件日志失败，请刷新后重试";
+      errorHandler.handle(error as Error, { userMessage: auditError.value });
+    }
   }
 
   return {
     config,
     settingsError,
+    auditError,
     loadingSettings,
     workingDirectory,
     maxFileSizeMB,

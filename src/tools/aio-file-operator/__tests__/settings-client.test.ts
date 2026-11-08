@@ -1,17 +1,21 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { effectScope } from "vue";
-import { afterEach, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { FileOperatorSettingsSnapshot } from "@/shared/file-operator/settings";
 import type { AioFileOperatorConfig } from "../types";
 const state = vi.hoisted(() => ({
   read: vi.fn(),
   save: vi.fn(),
+  readAudit: vi.fn(),
+  clearAudit: vi.fn(),
   errors: vi.fn(),
 }));
 vi.mock("@/services/file-operator-settings-client", () => ({
   fileOperatorSettingsClient: {
     read: state.read,
+    readAudit: state.readAudit,
+    clearAudit: state.clearAudit,
     save: state.save,
     defaultDirectories: vi.fn(),
     clearSecurityAudit: vi.fn(),
@@ -34,6 +38,10 @@ vi.mock("@/utils/errorHandler", () => ({
 }));
 import { useFileOperator } from "../composables/useFileOperator";
 let scope: ReturnType<typeof effectScope> | undefined;
+beforeEach(() => {
+  state.readAudit.mockResolvedValue({ entries: [], revision: "audit" });
+  state.clearAudit.mockResolvedValue(null);
+});
 afterEach(() => {
   scope?.stop();
   vi.clearAllMocks();
@@ -123,4 +131,50 @@ it("serializes rapid edits using immutable submitted drafts and advances only it
   ).toEqual([20, 30]);
   expect(current.config.maxFileSize).toBe(30);
   expect(owner.config.value.maxFileSize).toBe(40);
+});
+
+// Protects the observed-audit clearing contract and separates audit refresh from unsaved configuration.
+it("preserves displayed rows and configuration drafts on clear conflict, then clears the refreshed revision", async () => {
+  const saved = snapshot();
+  const entry = {
+    timestamp: 1,
+    method: "读取文件",
+    params: { 路径: "C:/notes.txt" },
+    result: { success: true, message: "操作已完成" },
+  };
+  state.read.mockResolvedValue(saved);
+  state.readAudit.mockResolvedValue({
+    entries: [entry],
+    revision: "audit-one",
+  });
+  const view = ui();
+  await view.loadConfig();
+  view.config.value.maxFileSize = 99;
+  state.clearAudit.mockRejectedValueOnce(
+    Error("文件日志已有更新，请刷新后确认清空")
+  );
+  await view.clearLogs();
+  expect(view.logs.value).toEqual([entry]);
+  expect(view.auditError.value).toContain("文件日志已有更新");
+  expect(view.config.value.maxFileSize).toBe(99);
+  state.readAudit.mockResolvedValue({
+    entries: [entry],
+    revision: "audit-two",
+  });
+  await view.refreshLogs();
+  state.readAudit.mockResolvedValue({ entries: [], revision: "empty" });
+  await view.clearLogs();
+  expect(state.clearAudit).toHaveBeenLastCalledWith({
+    operationId: expect.any(String),
+    expectedAuditRevision: "audit-two",
+  });
+  expect(view.logs.value).toEqual([]);
+  expect(view.auditError.value).toBe("");
+  state.save.mockResolvedValue({ revision: "saved" });
+  await view.saveConfig();
+  expect(state.save).toHaveBeenLastCalledWith({
+    operationId: expect.any(String),
+    expectedRevision: "one",
+    config: expect.objectContaining({ maxFileSize: 99 }),
+  });
 });

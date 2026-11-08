@@ -38,12 +38,16 @@ import { createModuleLogger } from "./logging";
 import { BackendToolRegistry } from "./tools/registry";
 import { BackendToolRuntime } from "./tools/runtime";
 import { NodeToolRuntimeStorage } from "./tools/node-storage";
-import { FileOperatorSettingsRepository } from "./file-operator/settings";
+import {
+  projectFileTaskAudit,
+  FileOperatorSettingsRepository,
+} from "./file-operator/settings";
 import {
   FILE_OPERATOR_SETTINGS_METHODS,
   type FileOperatorSettingsRpc,
 } from "../shared/file-operator/settings";
 import { createFileOperatorTool } from "./file-operator/runtime";
+import { summarizeFileRequest } from "./file-operator/audit";
 import { NodeToolFileAccess } from "./tools/files";
 import { createBuiltinTools } from "./tools/builtins";
 import { createProcessTool } from "./tools/process";
@@ -102,6 +106,10 @@ export class BackendServices {
           loadPolicy,
           recycle: recycleFile,
           extractPdfText,
+          summarizeRequest: async (_method, args) =>
+            (await this.fileSettings.read()).config.enableAuditLog
+              ? summarizeFileRequest(args)
+              : null,
         }),
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries
@@ -205,7 +213,20 @@ export class BackendServices {
         return this.fileSettings.read();
       if (method === "fileOperator.defaultDirectories")
         return this.fileSettings.defaultDirectories();
+      const source = (
+        position?: import("./file-operator/audit").FileTaskAuditPosition
+      ) =>
+        this.tools.projectTasks((tasks) =>
+          projectFileTaskAudit(tasks, position)
+        );
+      if (method === "fileOperator.readAudit")
+        return this.fileSettings.readAudit(source);
       assertArguments(payload);
+      if (method === "fileOperator.clearAudit")
+        return this.fileSettings.clearAudit(
+          payload as unknown as FileOperatorSettingsRpc["fileOperator.clearAudit"]["params"],
+          source
+        );
       if (method === "fileOperator.saveSettings")
         return this.fileSettings.save(
           payload as unknown as FileOperatorSettingsRpc["fileOperator.saveSettings"]["params"]

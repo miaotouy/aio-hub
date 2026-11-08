@@ -30,6 +30,10 @@ import { relocate } from "./transfer";
 import { presentFileOperationResult } from "../../tools/aio-file-operator/utils/agentResult";
 
 export interface FileOperatorPorts {
+  summarizeRequest?(
+    method: string,
+    args: Readonly<ToolArguments>
+  ): Promise<ToolArguments | null>;
   extractPdfText?(
     data: Uint8Array,
     signal: AbortSignal
@@ -700,6 +704,12 @@ export function createFileOperatorTool(
         ],
       },
       timeoutMs: null,
+      ...(ports.summarizeRequest
+        ? {
+            summarizeRequest: (args: Readonly<ToolArguments>) =>
+              ports.summarizeRequest!(metadata.name, args),
+          }
+        : {}),
       invoke: (args, context) => invoke(metadata.name, args, context),
     })),
     async getExtraPromptContext(_settings, signal) {

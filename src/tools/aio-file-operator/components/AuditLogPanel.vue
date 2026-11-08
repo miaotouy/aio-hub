@@ -84,10 +84,16 @@
                 >
               </div>
             </template>
-            <div v-else class="detail-row">
-              <span class="detail-label">参数:</span>
-              <code class="detail-value">{{ JSON.stringify(log.params) }}</code>
-            </div>
+            <template v-else>
+              <div
+                v-for="(value, name) in log.params"
+                :key="name"
+                class="detail-row"
+              >
+                <span class="detail-label">{{ parameterLabel(name) }}:</span>
+                <code class="detail-value">{{ formatParameter(value) }}</code>
+              </div>
+            </template>
             <div class="detail-row">
               <span class="detail-label">结果:</span>
               <span
@@ -127,6 +133,26 @@ function clearLogs() {
 
 function toggleCollapse() {
   emit("update:isCollapsed", !props.isCollapsed);
+}
+
+const parameterLabels: Record<string, string> = {
+  path: "路径",
+  sourcePath: "源路径",
+  targetPath: "目标路径",
+  directoryPath: "搜索目录",
+  startLine: "起始行",
+  endLine: "结束行",
+  pattern: "文件名模式",
+  recursive: "递归搜索",
+  maxResults: "结果上限",
+  allowOverwrite: "允许覆盖",
+  contentLength: "内容字符数",
+};
+const parameterLabel = (name: string) => parameterLabels[name] ?? name;
+function formatParameter(value: unknown) {
+  if (typeof value === "string") return value;
+  if (typeof value === "boolean") return value ? "是" : "否";
+  return JSON.stringify(value);
 }
 
 // 格式化时间
@@ -254,7 +280,8 @@ function formatTime(timestamp: number): string {
 .detail-label {
   color: var(--el-text-color-secondary);
   font-weight: 500;
-  width: 35px;
+  min-width: 35px;
+  max-width: 110px;
   flex-shrink: 0;
 }
 

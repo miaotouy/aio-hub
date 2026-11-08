@@ -1,0 +1,271 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { BackendServices } from "../services";
+import { NodeToolRuntimeStorage } from "../tools/node-storage";
+import type {
+  ToolArguments,
+  ToolTaskSnapshot,
+} from "../../shared/runtime/tools";
+import type { FileOperatorAuditSnapshot } from "../../shared/file-operator/settings";
+let root: string;
+let services: BackendServices;
+beforeEach(async () => {
+  root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "aio-file-audit-"))
+  );
+  services = new BackendServices(root);
+  await services.initialize();
+});
+afterEach(async () => {
+  await services.shutdown();
+  vi.restoreAllMocks();
+  await fs.rm(root, { recursive: true, force: true });
+});
+const filename = () => path.join(root, "workspace", "note.txt");
+async function audit() {
+  return (await services.call(
+    "fileOperator.readAudit",
+    null
+  )) as FileOperatorAuditSnapshot;
+}
+async function settings(update: Record<string, unknown>) {
+  const current = await services.fileSettings.read();
+  return services.fileSettings.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: current.revision,
+    config: { ...current.config, ...update },
+  });
+}
+async function wait(
+  task: ToolTaskSnapshot,
+  status?: ToolTaskSnapshot["status"]
+) {
+  for (let index = 0; index < 300; index++) {
+    const snapshot = (await services.tools.read(task.id)).snapshot;
+    if (
+      status
+        ? snapshot.status === status
+        : ["completed", "failed", "cancelled", "interrupted"].includes(
+            snapshot.status
+          )
+    )
+      return snapshot;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw Error("文件任务未到达预期状态");
+}
+async function submit(
+  method: string,
+  args: ToolArguments,
+  operationId = crypto.randomUUID()
+) {
+  const command = { operationId, toolId: "aio-file-operator", method, args };
+  const task = await services.tools.submitUser(command);
+  return { command, task: await wait(task) };
+}
+// Protects the public audit payload, capture-time switch, durable receipt and reconnect contract.
+it("projects accepted file outcomes and bounded descriptive parameters without returning file bodies, and preserves capture decisions across restart", async () => {
+  const secret = "private document body\n";
+  const written = await submit("write_file", {
+    path: filename(),
+    content: secret,
+    allowOverwrite: true,
+  } as ToolArguments);
+  expect(written.task.status).toBe("completed");
+  expect((await audit()).entries).toEqual([
+    {
+      timestamp: written.task.updatedAt,
+      method: "安全写入文件",
+      params: {
+        路径: filename(),
+        允许覆盖: "是",
+        内容字节数: Buffer.byteLength(secret),
+        文件字节数: Buffer.byteLength(secret),
+      },
+      result: { success: true, message: "操作已完成" },
+    },
+  ]);
+  const read = await submit("read_file", {
+    path: filename(),
+    startLine: 1,
+    endLine: 1,
+  });
+  const failed = await submit("read_file", {
+    path: path.join(root, "outside.txt"),
+  });
+  expect(failed.task.status).toBe("failed");
+  await services.tools.submitUser(written.command);
+  await settings({ enableAuditLog: false });
+  const hidden = await submit("read_file", { path: filename() });
+  await settings({ enableAuditLog: true });
+  expect(hidden.task.requestSummary).toBe(null);
+  const before = await audit();
+  expect(before.entries).toHaveLength(3);
+  expect(
+    before.entries.find(
+      (entry) =>
+        entry.timestamp === failed.task.updatedAt && !entry.result.success
+    )?.params
+  ).toEqual({ 路径: path.join(root, "outside.txt") });
+  expect(
+    before.entries.find(
+      (entry) => entry.method === "读取文件" && entry.result.success
+    )?.params
+  ).toMatchObject({ 起始行: 1, 结束行: 1 });
+  expect(
+    (await services.tools.read(read.task.id)).snapshot.result
+  ).toMatchObject({ data: { content: secret } });
+  await services.shutdown();
+  services = new BackendServices(root);
+  await services.initialize();
+  expect(await audit()).toEqual(before);
+  expect((await services.tools.submitUser(written.command)).id).toBe(
+    written.task.id
+  );
+});
+// Protects concurrent completion and clearing: accepted work and general task records survive a page-level clear.
+it("clears the observed audit atomically, retains in-flight approvals and later outcomes, and rejects stale clears without deleting task receipts", async () => {
+  await fs.mkdir(path.dirname(filename()), { recursive: true });
+  await fs.writeFile(filename(), "approved\n");
+  await settings({
+    sandboxMode: "blacklist",
+    blackListRules: [{ id: "approval", path: filename(), type: "approve" }],
+  });
+  const accepted = await services.tools.submitUser({
+    operationId: crypto.randomUUID(),
+    toolId: "aio-file-operator",
+    method: "read_file",
+    args: { path: filename() },
+  });
+  const waiting = await wait(accepted, "waitingApproval");
+  const observed = await audit();
+  expect(observed.entries.length).toBeGreaterThan(0);
+  const clear = {
+    operationId: crypto.randomUUID(),
+    expectedAuditRevision: observed.revision,
+  };
+  const configRevision = (await services.fileSettings.read()).revision;
+  await services.call("fileOperator.clearAudit", clear);
+  expect((await audit()).entries).toEqual([]);
+  expect((await services.fileSettings.read()).revision).toBe(configRevision);
+  await services.tools.resolveApproval({
+    taskId: waiting.id,
+    approvalId: waiting.approval!.id,
+    decision: "approve",
+  });
+  const finished = await wait(accepted);
+  expect(finished.status).toBe("completed");
+  const later = await audit();
+  expect(later.entries).toHaveLength(1);
+  expect(later.entries[0].result.success).toBe(true);
+  await expect(
+    services.call("fileOperator.clearAudit", {
+      ...clear,
+      operationId: crypto.randomUUID(),
+    })
+  ).rejects.toMatchObject({ code: "FILE_AUDIT_CONFLICT" });
+  await services.call("fileOperator.clearAudit", clear);
+  expect(await audit()).toEqual(later);
+  expect(
+    (await services.tools.read(finished.id)).snapshot.result
+  ).toMatchObject({ data: { content: "approved\n" } });
+  await services.shutdown();
+  services = new BackendServices(root);
+  await services.initialize();
+  expect(await audit()).toEqual(later);
+});
+it("projects bounded historical task results and keeps older rows hidden after clear and restart while new calls remain visible", async () => {
+  await services.shutdown();
+  const tasks = Array.from({ length: 105 }, (_, index) => ({
+    fingerprint: "a".repeat(64),
+    snapshot: {
+      id: `historical-${index}`,
+      operationId: `old-${index}`,
+      toolId: "aio-file-operator",
+      method: "read_file",
+      status: "completed" as const,
+      createdAt: index,
+      updatedAt: index,
+      result: {
+        success: true,
+        message: "old body in message",
+        data: {
+          path: filename(),
+          content: "old body",
+          contentHash: "secret-version",
+        },
+      },
+    },
+  }));
+  await new NodeToolRuntimeStorage(root).write({
+    version: 1,
+    settings: { revision: 0, tools: {} },
+    tasks,
+  });
+  services = new BackendServices(root);
+  await services.initialize();
+  const history = await audit();
+  expect(history.entries).toHaveLength(100);
+  expect(history.entries[0]).toEqual({
+    timestamp: 5,
+    method: "读取文件",
+    params: { 路径: filename() },
+    result: { success: true, message: "操作已完成" },
+  });
+  await services.call("fileOperator.clearAudit", {
+    operationId: crypto.randomUUID(),
+    expectedAuditRevision: history.revision,
+  });
+  const created = await submit("path_exists", { path: filename() });
+  expect(created.task.status).toBe("completed");
+  await services.shutdown();
+  services = new BackendServices(root);
+  await services.initialize();
+  expect((await audit()).entries).toHaveLength(1);
+  expect((await audit()).entries[0].method).toBe("检查路径是否存在");
+  expect(await services.tools.list()).toHaveLength(106);
+});
+
+// Identical rows can share a clock tick; clearing must still notice a newly settled task.
+it("rejects an old clear when the latest hundred summaries look identical but belong to newer tasks", async () => {
+  await services.shutdown();
+  const now = Date.now();
+  const tasks = Array.from({ length: 100 }, (_, index) => ({
+    fingerprint: "b".repeat(64),
+    snapshot: {
+      id: "same-" + index,
+      operationId: "same-op-" + index,
+      toolId: "aio-file-operator",
+      method: "path_exists",
+      status: "completed" as const,
+      createdAt: now,
+      updatedAt: now,
+      requestSummary: { 路径: filename() },
+      result: { success: true, data: { path: filename(), exists: false } },
+    },
+  }));
+  await new NodeToolRuntimeStorage(root).write({
+    version: 1,
+    settings: { revision: 0, tools: {} },
+    tasks,
+  });
+  services = new BackendServices(root);
+  await services.initialize();
+  const old = await audit();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const next = await submit("path_exists", { path: filename() });
+  expect(next.task.status).toBe("completed");
+  const current = await audit();
+  expect(current.entries).toEqual(old.entries);
+  await expect(
+    services.call("fileOperator.clearAudit", {
+      operationId: crypto.randomUUID(),
+      expectedAuditRevision: old.revision,
+    })
+  ).rejects.toMatchObject({ code: "FILE_AUDIT_CONFLICT" });
+  expect(await audit()).toEqual(current);
+});

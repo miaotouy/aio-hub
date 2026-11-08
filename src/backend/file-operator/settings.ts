@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import lockfile from "proper-lockfile";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   applicationPath,
   writeAtomic,
@@ -20,6 +20,13 @@ import type {
   FileOperatorSettingsSave,
   FileOperatorSettingsSnapshot,
 } from "../../shared/file-operator/settings";
+import {
+  fileTaskAudit,
+  clearedFileTaskAudit,
+  type FileTaskAuditPosition,
+} from "./audit";
+import type { ToolTaskSnapshot } from "../../shared/runtime/tools";
+import type { FileOperatorAuditSnapshot } from "../../shared/file-operator/settings";
 import { getSecurityChanges } from "../../shared/file-operator/security-changes";
 import { assertJson, ToolRuntimeError } from "../tools/types";
 const FILE = "aio-file-operator/config.json";
@@ -32,6 +39,8 @@ interface State {
   version: 1;
   operations: Array<{ id: string; fingerprint: string; revision: string }>;
   securityAudit: OperationLogEntry[];
+  securityAuditGeneration?: string;
+  taskAuditPosition?: FileTaskAuditPosition;
 }
 function fail(code: string, message: string): never {
   throw new ToolRuntimeError(code, message);
@@ -43,6 +52,26 @@ function identity(value: unknown): asserts value is string {
 function revision(value: unknown): asserts value is string {
   if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))
     fail("FILE_SETTINGS_INVALID", "请重新加载文件安全配置后重试");
+}
+export type FileTaskAuditSource = (
+  position?: FileTaskAuditPosition
+) => Promise<{
+  entries: OperationLogEntry[];
+  revision: string;
+  position?: FileTaskAuditPosition;
+}>;
+export function projectFileTaskAudit(
+  tasks: readonly ToolTaskSnapshot[],
+  position?: FileTaskAuditPosition
+) {
+  const records = fileTaskAudit(tasks, position)
+    .sort((a, b) => a.entry.timestamp - b.entry.timestamp)
+    .slice(-100);
+  return {
+    entries: records.map((record) => record.entry),
+    revision: hash(records),
+    position: clearedFileTaskAudit(tasks),
+  };
 }
 /** One atomic flat document preserves the existing native policy readers. */
 export class FileOperatorSettingsRepository {
@@ -131,6 +160,20 @@ export class FileOperatorSettingsRepository {
         "FILE_SETTINGS_CORRUPT",
         "文件配置的保存记录损坏，原文件已保留，请检查备份"
       );
+    if (state.securityAuditGeneration !== undefined)
+      identity(state.securityAuditGeneration);
+    if (state.taskAuditPosition !== undefined) {
+      identity(state.taskAuditPosition?.through);
+      if (
+        !Array.isArray(state.taskAuditPosition.pending) ||
+        state.taskAuditPosition.pending.length > 4096
+      )
+        fail(
+          "FILE_SETTINGS_CORRUPT",
+          "文件日志的清空记录损坏，原文件已保留，请检查备份"
+        );
+      state.taskAuditPosition.pending.forEach(identity);
+    }
     for (const op of state.operations) {
       identity(op?.id);
       revision(op?.fingerprint);
@@ -201,7 +244,10 @@ export class FileOperatorSettingsRepository {
       revision: hash(config),
       workspace: await applicationPath(this.root, "workspace"),
       securityAudit: structuredClone(state.securityAudit),
-      auditRevision: hash(state.securityAudit),
+      auditRevision: hash([
+        state.securityAuditGeneration ?? null,
+        state.securityAudit,
+      ]),
     };
   }
   read() {
@@ -220,6 +266,7 @@ export class FileOperatorSettingsRepository {
     config: AioFileOperatorConfig,
     state: State
   ) {
+    this.state({ [META]: state });
     const text = JSON.stringify(
       { ...loaded, ...config, [META]: state },
       null,
@@ -317,6 +364,7 @@ export class FileOperatorSettingsRepository {
                       }[config.overwritePolicy],
               },
             });
+        if (changes.length) state.securityAuditGeneration = randomUUID();
         for (const change of changes)
           state.securityAudit.push({
             ...change,
@@ -358,6 +406,7 @@ export class FileOperatorSettingsRepository {
       if (snapshot.auditRevision !== frozen.expectedAuditRevision)
         fail("FILE_AUDIT_CONFLICT", "安全日志已有更新，请刷新后确认清空");
       state.securityAudit = [];
+      state.securityAuditGeneration = randomUUID();
       state.operations.push({
         id: frozen.operationId,
         fingerprint,
@@ -365,6 +414,79 @@ export class FileOperatorSettingsRepository {
       });
       state.operations = state.operations.slice(-128);
       await this.persist(loaded, raw, snapshot.config, state);
+      return null;
+    });
+  }
+  private async audit(
+    loaded: Record<string, unknown>,
+    source: FileTaskAuditSource
+  ) {
+    const state = this.state(loaded);
+    const tasks = await source(state.taskAuditPosition);
+    const entries = [...state.securityAudit, ...tasks.entries]
+      .sort((a, b) => a.timestamp - b.timestamp)
+      .slice(-100);
+    return {
+      snapshot: {
+        entries,
+        revision: hash([
+          state.securityAuditGeneration ?? null,
+          tasks.revision,
+          entries,
+        ]),
+      } satisfies FileOperatorAuditSnapshot,
+      tasks,
+    };
+  }
+  readAudit(source: FileTaskAuditSource): Promise<FileOperatorAuditSnapshot> {
+    return this.serial(
+      async () =>
+        (
+          await this.audit(
+            (await readFileOperatorDocument(this.root)).loaded,
+            source
+          )
+        ).snapshot
+    );
+  }
+  clearAudit(
+    command: { operationId: string; expectedAuditRevision: string },
+    source: FileTaskAuditSource
+  ) {
+    assertJson(command);
+    const frozen = structuredClone(command);
+    return this.serial(async () => {
+      identity(frozen?.operationId);
+      revision(frozen?.expectedAuditRevision);
+      const { loaded, raw } = await readFileOperatorDocument(this.root);
+      const state = this.state(loaded);
+      const fingerprint = hash([
+        "clearFileAudit",
+        frozen.expectedAuditRevision,
+      ]);
+      const prior = state.operations.find((op) => op.id === frozen.operationId);
+      if (prior) {
+        if (prior.fingerprint !== fingerprint)
+          fail(
+            "FILE_SETTINGS_OPERATION_CONFLICT",
+            "操作标识已用于其他内容，请刷新后重试"
+          );
+        return null;
+      }
+      const { snapshot, tasks } = await this.audit(loaded, source);
+      if (snapshot.revision !== frozen.expectedAuditRevision)
+        fail("FILE_AUDIT_CONFLICT", "文件日志已有更新，请刷新后确认清空");
+      const config = await this.configuration(loaded);
+      state.securityAudit = [];
+      state.securityAuditGeneration = randomUUID();
+      state.taskAuditPosition = tasks.position;
+      state.operations.push({
+        id: frozen.operationId,
+        fingerprint,
+        revision: hash(config),
+      });
+      state.operations = state.operations.slice(-128);
+      await this.persist(loaded, raw, config, state);
       return null;
     });
   }

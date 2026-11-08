@@ -51,6 +51,10 @@ export interface ToolMethod {
   /** null keeps the lease cancellable while the service manages execution timeouts. */
   timeoutMs?: number | null;
   metadata: ToolMethodDescriptor;
+  /** Safe, bounded descriptive arguments retained with a task; null deliberately disables its audit projection. */
+  summarizeRequest?(
+    args: Readonly<ToolArguments>
+  ): ToolArguments | null | Promise<ToolArguments | null>;
   invoke(
     args: ToolArguments,
     context: ToolCallContext

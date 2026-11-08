@@ -467,7 +467,9 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "fileOperator.readSettings"
+        "fileOperator.readAudit"
+            | "fileOperator.clearAudit"
+            | "fileOperator.readSettings"
             | "fileOperator.saveSettings"
             | "fileOperator.defaultDirectories"
             | "fileOperator.clearSecurityAudit"

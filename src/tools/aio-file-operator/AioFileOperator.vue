@@ -40,6 +40,15 @@
       :closable="false"
     />
 
+    <el-alert
+      v-if="auditError"
+      :title="auditError"
+      type="error"
+      :closable="false"
+    >
+      <el-button size="small" @click="refreshLogs">刷新日志</el-button>
+    </el-alert>
+
     <!-- 主体内容 -->
     <div class="main-content">
       <!-- 左侧配置面板 -->
@@ -106,6 +115,7 @@ import AuditLogPanel from "./components/AuditLogPanel.vue";
 const {
   config,
   settingsError,
+  auditError,
   loadingSettings,
   workingDirectory,
   maxFileSizeMB,
@@ -162,7 +172,6 @@ watch(isDragging, (newVal) => {
 // 初始化
 onMounted(async () => {
   await loadConfig();
-  await refreshLogs();
   if (config.value.logPanelWidth) {
     logPanelWidthRef.value = config.value.logPanelWidth;
   }

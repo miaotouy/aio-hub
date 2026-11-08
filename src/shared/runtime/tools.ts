@@ -101,6 +101,8 @@ export interface ToolTaskSnapshot {
   result?: JsonValue;
   error?: { code: string; message: string };
   progress?: { message: string; value?: number };
+  /** Backend-selected descriptive parameters for audit views; null records capture being disabled. */
+  requestSummary?: ToolArguments | null;
   approval?: ToolApproval;
   caller?: "agent" | "user";
   agent?: { id: string; revision: number };

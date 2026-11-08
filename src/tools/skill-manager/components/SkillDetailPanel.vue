@@ -318,16 +318,6 @@ async function handleReset() {
 
     await SkillService.resetSkillToBuiltin(props.manifest.name);
 
-    // 更新安装记录的时间戳
-    const info = store.getInstallInfo(props.manifest.name);
-    if (info) {
-      await store.updateInstallRecord(props.manifest.name, {
-        ...info,
-        installedAt: new Date().toISOString(),
-        userModified: false,
-      });
-    }
-
     customMessage.success("技能已重置为默认版本");
     // 通知父组件重新扫描技能清单
     emit("refresh");
@@ -368,17 +358,6 @@ async function handleSaveFile() {
       editingFileContent.value
     );
     if (success) {
-      // 标记用户已修改
-      if (isFromBuiltin.value) {
-        const info = store.getInstallInfo(props.manifest.name);
-        if (info) {
-          await store.updateInstallRecord(props.manifest.name, {
-            ...info,
-            userModified: true,
-          });
-        }
-      }
-
       customMessage.success("文件已保存");
       // 如果编辑的是 SKILL.md，可能需要刷新 manifest（这里简单处理，实际可能需要通知父组件重扫）
       if (editingFilePath.value.toLowerCase() === "skill.md") {

@@ -3,6 +3,7 @@
 /** Human management commands. Agent-facing skill methods are disclosed separately. */
 export const SKILL_QUERY_COMMANDS = [
   "get_skill_settings",
+  "read_skill_environment",
   "get_all_skill_manifests",
   "get_well_known_skill_paths",
   "read_skill_resource",
@@ -15,6 +16,10 @@ export const SKILL_QUERY_COMMANDS = [
 ] as const;
 export const SKILL_TASK_COMMANDS = [
   "save_skill_settings",
+  "migrate_skill_environment",
+  "save_skill_environment",
+  "sync_skill_environment",
+  "reset_skill_environment",
   "write_skill_resource",
   "run_skill_script",
   "install_builtin_skill",

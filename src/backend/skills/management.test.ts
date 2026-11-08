@@ -165,7 +165,6 @@ it("cancels running scripts and queued writes while retaining physical process o
     command("run_skill_script", {
       skillId: "demo",
       scriptName: "run.js",
-      runtimeSettings: { javascript: { command: process.execPath } },
     })
   );
   try {
@@ -232,7 +231,12 @@ it("recreates its resource owner after a management-service disable/enable cycle
 });
 
 it("saves versioned settings through durable management receipts without copying environment values into task storage", async () => {
+  await fs.writeFile(
+    path.join(source, ".env.example"),
+    "FIXTURE_PRIVATE=placeholder\n"
+  );
   const client = connect();
+  await client.execute(id, "install_skill_from_dir", { sourceDir: source });
   const initial = await client.query<
     import("../../shared/runtime/skill-settings").SkillSettingsSnapshot
   >(id, "get_skill_settings", {});
@@ -256,6 +260,27 @@ it("saves versioned settings through durable management receipts without copying
   expect(await client.query(id, "get_skill_settings", {})).toMatchObject({
     revision: accepted.revision,
     config: { enabled: false, skillEnvVars: args.config.skillEnvVars },
+  });
+  expect(
+    await fs.readFile(path.join(root, "backend", "tool-runtime.json"), "utf8")
+  ).not.toContain("fixture-config-private-value");
+  expect(
+    await client.execute(id, "migrate_skill_environment", { skillId: "demo" })
+  ).toBe(true);
+  expect(
+    await client.query(id, "read_skill_environment", { skillId: "demo" })
+  ).toMatchObject({
+    variables: args.config.skillEnvVars.demo,
+    example: {
+      exists: true,
+      definitions: [
+        {
+          key: "FIXTURE_PRIVATE",
+          defaultValue: "placeholder",
+          description: "",
+        },
+      ],
+    },
   });
   expect(
     await fs.readFile(path.join(root, "backend", "tool-runtime.json"), "utf8")

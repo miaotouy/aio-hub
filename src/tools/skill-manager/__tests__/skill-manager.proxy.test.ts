@@ -16,63 +16,56 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { SkillManagerProxy } from "../services/SkillManagerProxy";
 import type { SkillManifest } from "../types";
 
-const {
-  mockStore,
-  mockReadResource,
-  mockListDirectory,
-  mockRunScript,
-  mockGetEnvVarsForExecution,
-} = vi.hoisted(() => {
-  const manifest: SkillManifest = {
-    name: "demo-skill",
-    description: "Demo skill for tests",
-    instructions: "Use this skill carefully.",
-    basePath: "C:/skills/demo-skill",
-    source: "user",
-    license: "MIT",
-    scripts: [
-      {
-        name: "hello",
-        relativePath: "scripts/hello.js",
-        language: "javascript",
-        description: "Say hello",
-        size: 512,
-      },
-    ],
-    files: [
-      {
-        name: "guide.md",
-        relativePath: "references/guide.md",
-        size: 2048,
-        mimeType: "text/markdown",
-      },
-    ],
-  };
+const { mockStore, mockReadResource, mockListDirectory, mockRunScript } =
+  vi.hoisted(() => {
+    const manifest: SkillManifest = {
+      name: "demo-skill",
+      description: "Demo skill for tests",
+      instructions: "Use this skill carefully.",
+      basePath: "C:/skills/demo-skill",
+      source: "user",
+      license: "MIT",
+      scripts: [
+        {
+          name: "hello",
+          relativePath: "scripts/hello.js",
+          language: "javascript",
+          description: "Say hello",
+          size: 512,
+        },
+      ],
+      files: [
+        {
+          name: "guide.md",
+          relativePath: "references/guide.md",
+          size: 2048,
+          mimeType: "text/markdown",
+        },
+      ],
+    };
 
-  return {
-    mockStore: {
-      config: {
-        runtimeSettings: {
-          javascript: { command: "C:/tools/bun.exe" },
-          python: { command: "python.exe" },
-          shell: { command: "bash" },
-          powershell: { command: "powershell.exe" },
+    return {
+      mockStore: {
+        config: {
+          runtimeSettings: {
+            javascript: { command: "C:/tools/bun.exe" },
+            python: { command: "python.exe" },
+            shell: { command: "bash" },
+            powershell: { command: "powershell.exe" },
+          },
+          terminalPreferences: {
+            defaultShell: "powershell",
+            commandChainStyle: "semicolon",
+          },
         },
-        terminalPreferences: {
-          defaultShell: "powershell",
-          commandChainStyle: "semicolon",
-        },
+        manifests: [manifest],
+        enabledManifests: [manifest],
       },
-      manifests: [manifest],
-      enabledManifests: [manifest],
-      getSkillEnvVars: vi.fn(() => ({ FROM_CONFIG: "1" })),
-    },
-    mockReadResource: vi.fn(),
-    mockListDirectory: vi.fn(),
-    mockRunScript: vi.fn(),
-    mockGetEnvVarsForExecution: vi.fn(),
-  };
-});
+      mockReadResource: vi.fn(),
+      mockListDirectory: vi.fn(),
+      mockRunScript: vi.fn(),
+    };
+  });
 
 vi.mock("@/platform/native/os", () => ({
   type: vi.fn(() => "windows"),
@@ -93,10 +86,6 @@ vi.mock("../services/SkillService", () => ({
   },
 }));
 
-vi.mock("../services/envFileManager", () => ({
-  getEnvVarsForExecution: mockGetEnvVarsForExecution,
-}));
-
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({
     debug: vi.fn(),
@@ -111,9 +100,6 @@ describe("skill-manager proxy", () => {
     mockReadResource.mockReset();
     mockListDirectory.mockReset();
     mockRunScript.mockReset();
-    mockGetEnvVarsForExecution.mockReset();
-    mockStore.getSkillEnvVars.mockClear();
-    mockGetEnvVarsForExecution.mockResolvedValue({ FROM_ENV: "2" });
   });
 
   it("getMetadata 应暴露通用工具并动态挂载 activate_<skill> 方法", async () => {
@@ -138,7 +124,7 @@ describe("skill-manager proxy", () => {
     expect(instructions).toContain("bun.exe, python.exe, bash, powershell.exe");
   });
 
-  it("skill_run_script 应合并环境变量并格式化成功、失败和 null 结果", async () => {
+  it("skill_run_script 应委托后台并格式化成功、失败和 null 结果", async () => {
     mockRunScript.mockResolvedValueOnce({
       success: true,
       stdout: "hello\n",
@@ -155,16 +141,10 @@ describe("skill-manager proxy", () => {
         args: "--name Codex",
       })
     ).resolves.toBe("hello\n");
-    expect(mockStore.getSkillEnvVars).toHaveBeenCalledWith("demo-skill");
-    expect(mockGetEnvVarsForExecution).toHaveBeenCalledWith("demo-skill", {
-      FROM_CONFIG: "1",
-    });
     expect(mockRunScript).toHaveBeenCalledWith(
       "demo-skill",
       "hello",
-      "--name Codex",
-      mockStore.config.runtimeSettings,
-      { FROM_ENV: "2" }
+      "--name Codex"
     );
 
     mockRunScript.mockResolvedValueOnce({

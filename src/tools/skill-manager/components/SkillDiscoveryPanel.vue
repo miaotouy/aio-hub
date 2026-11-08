@@ -177,8 +177,6 @@ async function loadAvailableSkills() {
   try {
     // 目前只实现了内置源
     availableSkills.value = await SkillService.listBuiltinSkills();
-    // 同步安装记录：清理已被卸载的内置 skill 的记录，确保状态正确
-    await store.syncInstallRecords();
   } finally {
     loading.value = false;
   }
@@ -225,11 +223,6 @@ async function handleInstall(skill: AvailableSkill) {
     const success = await SkillService.installBuiltinSkill(skill.id);
     if (success) {
       customMessage.success(`技能 "${skill.name}" 安装成功`);
-      // 更新安装记录
-      await store.updateInstallRecord(skill.id, {
-        version: skill.version,
-        installedAt: new Date().toISOString(),
-      });
       // 触发应用刷新以加载新技能
       // 这里通过 store 的 manifests 更新来同步状态
       // 实际上应该触发 SkillManagerPage 的 handleRefresh

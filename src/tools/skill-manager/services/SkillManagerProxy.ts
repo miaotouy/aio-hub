@@ -18,15 +18,13 @@
  * 单例 ToolRegistry（id: "skill:system"）。
  * 1. 动态披露：根据已启用的 Skill 动态生成 activate_<name> 方法。
  * 2. 通用工具：向 Agent 暴露操作任意 Skill 资源的通用工具（脚本执行、文件读取）。
- * 所有核心操作均委托给 Rust 后端执行。
+ * 所有核心操作均委托给共享后台执行。
  */
 import { type, platform, arch, version } from "@/platform/native/os";
 import type { ToolRegistry, ServiceMetadata } from "@/services/types";
-import type { RuntimeSettings } from "../types";
 import { useSkillManagerStore } from "../stores/skillManagerStore";
 import { createModuleLogger } from "@/utils/logger";
 import { SkillService } from "./SkillService";
-import { getEnvVarsForExecution } from "./envFileManager";
 
 import { resolveTerminalEnvironment } from "../utils/hostEnvironment";
 
@@ -159,13 +157,7 @@ export class SkillManagerProxy implements ToolRegistry {
     return { methods };
   }
 
-  // ---- 方法实现（全部委托给 Rust 命令） ----
-
-  /** 从 Store 获取运行时配置 */
-  private getRuntimeSettings(): RuntimeSettings {
-    const store = useSkillManagerStore();
-    return store.config.runtimeSettings;
-  }
+  // ---- 方法实现（委托给共享后台） ----
 
   async skill_run_script(args: Record<string, string>): Promise<string> {
     const { skill_id, script_name, args: scriptArgs } = args;
@@ -173,19 +165,10 @@ export class SkillManagerProxy implements ToolRegistry {
       args: scriptArgs,
     });
 
-    const store = useSkillManagerStore();
-    const runtimeSettings = this.getRuntimeSettings();
-
-    // 从 .env 文件读取环境变量，fallback 到 config 中的旧数据
-    const configFallback = store.getSkillEnvVars(skill_id);
-    const envVars = await getEnvVarsForExecution(skill_id, configFallback);
-
     const result = await SkillService.runScript(
       skill_id,
       script_name,
-      scriptArgs ?? "",
-      runtimeSettings,
-      envVars
+      scriptArgs ?? ""
     );
 
     if (!result) return "脚本执行出错，请查看日志。";

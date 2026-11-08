@@ -12,6 +12,7 @@ import { readSkillConfig, validateSkillConfig, object } from "./config";
 import { assertJson, ToolRuntimeError } from "../tools/types";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import type {
+  SkillManagerConfig,
   SkillSettingsSave,
   SkillSettingsSnapshot,
 } from "../../shared/runtime/skill-settings";
@@ -130,24 +131,21 @@ export class SkillSettingsRepository {
     if (this.closing) fail("SKILL_SETTINGS_STOPPED", "技能配置服务正在退出");
     return this.snapshot((await this.document(signal)).value);
   }
-  async save(value: unknown) {
+
+  private notify() {
+    try {
+      this.changed?.();
+    } catch {
+      /* A committed update remains accepted. */
+    }
+  }
+  private serial<T>(
+    action: (check: () => Promise<void>) => Promise<T>
+  ): Promise<T> {
     if (this.closing)
       return Promise.reject(
         new SkillSettingsError("SKILL_SETTINGS_STOPPED", "技能配置服务正在退出")
       );
-    assertJson(value);
-    const command = structuredClone(value) as unknown as SkillSettingsSave;
-    if (
-      !object(command) ||
-      Object.keys(command).some(
-        (k) => !["operationId", "expectedRevision", "config"].includes(k)
-      ) ||
-      !isEntityId(command.operationId) ||
-      !revision(command.expectedRevision) ||
-      !object(command.config)
-    )
-      fail("SKILL_SETTINGS_INVALID", "请完整加载技能配置后保存");
-    command.config = validateSkillConfig(command.config);
     const key =
       process.platform === "win32"
         ? path.resolve(this.root).toLowerCase()
@@ -184,65 +182,7 @@ export class SkillSettingsRepository {
         };
         try {
           await check();
-          const { raw, value } = await this.document(),
-            before = this.snapshot(value),
-            state = this.state(value);
-          const fingerprint = hash([command.expectedRevision, command.config]);
-          const prior = state.operations.find(
-            (op) => op.id === command.operationId
-          );
-          if (prior) {
-            if (prior.fingerprint !== fingerprint)
-              fail(
-                "SKILL_SETTINGS_OPERATION_CONFLICT",
-                "此保存操作已用于其他内容，请重新加载后保存"
-              );
-            return { revision: prior.revision };
-          }
-          if (before.revision !== command.expectedRevision)
-            fail(
-              "SKILL_SETTINGS_CONFLICT",
-              "技能已在其他窗口更新，请保留当前编辑并重新加载"
-            );
-          state.generation = randomUUID();
-          const next = {
-            ...value,
-            version: value.version ?? "1.0.0",
-            ...command.config,
-            [META]: state,
-          };
-          const result = { revision: this.revision(next) };
-          state.operations.push({
-            id: command.operationId,
-            fingerprint,
-            ...result,
-          });
-          state.operations = state.operations.slice(-128);
-          const text = JSON.stringify(next, null, 2);
-          if (Buffer.byteLength(text) > 1024 * 1024)
-            fail("SKILL_SETTINGS_INVALID", "技能配置过大，请精简后重试");
-          if ((await this.document()).raw !== raw)
-            fail(
-              "SKILL_SETTINGS_CONFLICT",
-              "技能配置已有外部更新，请保留当前编辑并重新加载"
-            );
-          if (raw !== null && value[META] === undefined)
-            await writeAtomic(
-              await applicationPath(
-                this.root,
-                `skill-manager/backups/config-${hash(raw)}.json`
-              ),
-              raw
-            );
-          await check();
-          await writeAtomic(await applicationPath(this.root, FILE), text);
-          await applicationPath(this.root, FILE);
-          try {
-            this.changed?.();
-          } catch {
-            /* Observers cannot reject an accepted edit. */
-          }
-          return result;
+          return await action(check);
         } finally {
           await release().catch((error) => {
             if (!compromised) throw error;
@@ -258,6 +198,124 @@ export class SkillSettingsRepository {
       })
       .catch(() => {});
     return task;
+  }
+  private async prepare(
+    raw: string | null,
+    value: Record<string, unknown>,
+    next: Record<string, unknown>,
+    check: () => Promise<void>
+  ) {
+    const content = JSON.stringify(next, null, 2);
+    if (Buffer.byteLength(content) > 1024 * 1024)
+      fail("SKILL_SETTINGS_INVALID", "技能配置过大，请精简后重试");
+    if ((await this.document()).raw !== raw)
+      fail(
+        "SKILL_SETTINGS_CONFLICT",
+        "技能配置已有外部更新，请保留当前编辑并重新加载"
+      );
+    if (raw !== null && value[META] === undefined)
+      await writeAtomic(
+        await applicationPath(
+          this.root,
+          "skill-manager/backups/config-" + hash(raw) + ".json"
+        ),
+        raw
+      );
+    await check();
+    return { relative: FILE, content };
+  }
+  async save(value: unknown) {
+    if (this.closing) fail("SKILL_SETTINGS_STOPPED", "技能配置服务正在退出");
+    assertJson(value);
+    const command = structuredClone(value) as unknown as SkillSettingsSave;
+    if (
+      !object(command) ||
+      Object.keys(command).some(
+        (k) => !["operationId", "expectedRevision", "config"].includes(k)
+      ) ||
+      !isEntityId(command.operationId) ||
+      !revision(command.expectedRevision) ||
+      !object(command.config)
+    )
+      fail("SKILL_SETTINGS_INVALID", "请完整加载技能配置后保存");
+    command.config = validateSkillConfig(command.config);
+    return this.serial(async (check) => {
+      const { raw, value } = await this.document(),
+        before = this.snapshot(value),
+        state = this.state(value);
+      const fingerprint = hash([command.expectedRevision, command.config]);
+      const prior = state.operations.find(
+        (op) => op.id === command.operationId
+      );
+      if (prior) {
+        if (prior.fingerprint !== fingerprint)
+          fail(
+            "SKILL_SETTINGS_OPERATION_CONFLICT",
+            "此保存操作已用于其他内容，请重新加载后保存"
+          );
+        return { revision: prior.revision };
+      }
+      if (before.revision !== command.expectedRevision)
+        fail(
+          "SKILL_SETTINGS_CONFLICT",
+          "技能已在其他窗口更新，请保留当前编辑并重新加载"
+        );
+      state.generation = randomUUID();
+      const next = {
+        ...value,
+        version: value.version ?? "1.0.0",
+        ...command.config,
+        [META]: state,
+      };
+      const result = { revision: this.revision(next) };
+      state.operations.push({
+        id: command.operationId,
+        fingerprint,
+        ...result,
+      });
+      state.operations = state.operations.slice(-128);
+      const prepared = await this.prepare(raw, value, next, check);
+      await writeAtomic(
+        await applicationPath(this.root, prepared.relative),
+        prepared.content
+      );
+      this.notify();
+      return result;
+    });
+  }
+  /** Internal domain transaction: the caller includes the prepared config in its rollback set. */
+  transact<T>(
+    mutate: (config: SkillManagerConfig) => void | Promise<void>,
+    commit: (config?: { relative: string; content: string }) => Promise<T>
+  ): Promise<T> {
+    return this.serial(async (check) => {
+      const { raw, value } = await this.document(),
+        before = this.snapshot(value);
+      const config = structuredClone(before.config);
+      await mutate(config);
+      const normalized = validateSkillConfig(config);
+      if (hash(normalized) === hash(before.config)) {
+        if ((await this.document()).raw !== raw)
+          fail(
+            "SKILL_SETTINGS_CONFLICT",
+            "技能配置已有外部更新，请重新加载后重试"
+          );
+        await check();
+        return await commit();
+      }
+      const state = this.state(value);
+      state.generation = randomUUID();
+      const next = {
+        ...value,
+        version: value.version ?? "1.0.0",
+        ...normalized,
+        [META]: state,
+      };
+      const prepared = await this.prepare(raw, value, next, check);
+      const result = await commit(prepared);
+      this.notify();
+      return result;
+    });
   }
   async shutdown() {
     this.closing = true;

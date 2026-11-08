@@ -80,6 +80,20 @@ async function bundle(
     },
   }) as Promise<BundleMetadata>;
 }
+async function configureRuntime() {
+  const saved = await service.settings.read();
+  await service.settings.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.revision,
+    config: {
+      ...saved.config,
+      runtimeSettings: {
+        ...saved.config.runtimeSettings,
+        javascript: { command: process.execPath },
+      },
+    },
+  });
+}
 async function zipFile(entries: Record<string, string>, name = "package.zip") {
   const zip = new JSZip();
   for (const [file, data] of Object.entries(entries)) zip.file(file, data);
@@ -194,7 +208,7 @@ describe("Shared skill workflows", () => {
       path.join(external, "ext"),
       process.platform === "win32" ? "junction" : "dir"
     );
-    await fs.mkdir(path.join(root, "skill-manager"));
+    await fs.mkdir(path.join(root, "skill-manager"), { recursive: true });
     await fs.writeFile(
       path.join(root, "skill-manager/config.json"),
       JSON.stringify({
@@ -577,12 +591,16 @@ describe("Shared skill workflows", () => {
     const script =
       "console.log(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),env:process.env.AIO_TEST_ENV}));process.stderr.write('diagnostic');process.exitCode=Number(process.env.AIO_TEST_EXIT||0)";
     await install(await local("runner", { "scripts/main.js": script }));
+    await configureRuntime();
+    await service.run("write_skill_resource", {
+      skillId: "runner",
+      relativePath: ".env",
+      content: "AIO_TEST_ENV=fixture\nAIO_TEST_EXIT=0\n",
+    });
     const args = {
       skillId: "runner",
       scriptName: "main.js",
       args: '"中文 value" "" "C:\\folder\\file" & ; $(echo)',
-      runtimeSettings: { javascript: { command: process.execPath } },
-      envVars: { AIO_TEST_ENV: "fixture", AIO_TEST_EXIT: "0" },
     };
     let result = (await service.run(
       "run_skill_script",
@@ -595,10 +613,12 @@ describe("Shared skill workflows", () => {
       env: "fixture",
     });
     expect(result.stderr).toBe("diagnostic");
-    result = (await service.run("run_skill_script", {
-      ...args,
-      envVars: { ...args.envVars, AIO_TEST_EXIT: "7" },
-    })) as SkillScriptResult;
+    await service.run("write_skill_resource", {
+      skillId: "runner",
+      relativePath: ".env",
+      content: "AIO_TEST_ENV=fixture\nAIO_TEST_EXIT=7\n",
+    });
+    result = (await service.run("run_skill_script", args)) as SkillScriptResult;
     expect(result).toMatchObject({
       success: false,
       exitCode: 7,
@@ -617,10 +637,8 @@ describe("Shared skill workflows", () => {
           "require('fs').writeFileSync('started','yes');setInterval(()=>{},1000)",
       })
     );
-    const args = {
-      skillId: "runner",
-      runtimeSettings: { javascript: { command: process.execPath } },
-    };
+    await configureRuntime();
+    const args = { skillId: "runner" };
     await expect(
       service.run("run_skill_script", { ...args, scriptName: "output.js" })
     ).rejects.toThrow("输出过多");

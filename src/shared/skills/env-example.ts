@@ -94,7 +94,7 @@ export function parseEnvExample(content: string): EnvVarDefinition[] {
         key,
         defaultValue: value,
         description: pendingComments.join(" "),
-        group: currentGroup,
+        ...(currentGroup === undefined ? {} : { group: currentGroup }),
       });
       pendingComments = [];
     }
@@ -159,24 +159,6 @@ export function serializeEnvFile(
   }
 
   return lines.join("\n") + "\n";
-}
-
-/**
- * 解析 .env 文件内容为 key-value 对
- */
-export function parseEnvFile(content: string): Record<string, string> {
-  const vars: Record<string, string> = {};
-  for (const line of content.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-
-    const match = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (match) {
-      const [, key, rawValue] = match;
-      vars[key] = rawValue.replace(/^["']|["']$/g, "").trim();
-    }
-  }
-  return vars;
 }
 
 /**

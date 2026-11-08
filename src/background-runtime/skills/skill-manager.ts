@@ -12,15 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { SkillSettingsRepository } from "../../backend/skills/settings";
+import type { SkillManagerConfig } from "../../shared/runtime/skill-settings";
+import { createModuleLogger } from "../../backend/logging";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { applicationPath } from "../host/application-files";
-import {
-  absoluteFilePath as filePath,
-  writeAtomic,
-} from "../host/application-files";
+import { absoluteFilePath as filePath } from "../host/application-files";
 import {
   component,
   copySkillTree,
@@ -32,6 +32,11 @@ import {
   skillPath,
 } from "./skill-files";
 import { SkillPackages } from "./skill-packages";
+import {
+  readSkillEnvironment,
+  serializeSkillEnvironment,
+} from "./skill-environment";
+import { ToolRuntimeError } from "../../backend/tools/types";
 import { executeSkillScript } from "./skill-runtime";
 import {
   runCapturedProcess,
@@ -51,16 +56,21 @@ export interface SkillHost {
   run?: CapturedProcess;
   platform?: NodeJS.Platform;
   home?: string;
+  settingsChanged?(): void;
 }
 interface Installation {
   source: string;
   name: string;
   replace?: boolean;
   builtin?: boolean;
+  version?: string;
 }
 interface Change {
   relative: string;
   staged?: string;
+  resourceRoot?: string;
+  createOnly?: boolean;
+  atomicFile?: boolean;
 }
 function text(value: unknown): string {
   if (typeof value !== "string" || !value || value.includes("\0"))
@@ -72,7 +82,9 @@ function record(value: unknown): Record<string, unknown> {
     throw new Error("技能参数格式无效");
   return value as Record<string, unknown>;
 }
+const logger = createModuleLogger("backend/skills");
 export class SkillManager {
+  readonly settings: SkillSettingsRepository;
   private queue = Promise.resolve<unknown>(undefined);
   private pendingOperations = 0;
   private controller = new AbortController();
@@ -95,6 +107,10 @@ export class SkillManager {
     return task;
   };
   constructor(private host: SkillHost) {
+    this.settings = new SkillSettingsRepository(
+      host.root,
+      host.settingsChanged
+    );
     const operationSignal = () =>
       this.operationSignal ?? this.controller.signal;
     this.packages = new SkillPackages({
@@ -115,6 +131,7 @@ export class SkillManager {
   async shutdown() {
     this.controller.abort();
     await Promise.allSettled([this.queue, ...this.processes]);
+    await this.settings.shutdown();
     await this.packages.dispose();
   }
   run(
@@ -263,14 +280,14 @@ export class SkillManager {
   private async transaction(
     install: Installation[],
     remove: string[] = [],
-    bundle?: BundleMetadata
+    bundle?: BundleMetadata,
+    rename?: { from: string; to: string },
+    removeBundle?: string
   ) {
     const relative = "work/skill-install/" + randomUUID();
     const workspace = await this.target(relative);
     await fs.mkdir(workspace, { recursive: true });
-    const changes: Change[] = [],
-      applied: { relative: string; backup?: string; inserted: boolean }[] = [];
-    let recoverable = true;
+    const changes: Change[] = [];
     try {
       const selected = new Set<string>();
       const existing = await listSkillRoots(await this.target("skills"));
@@ -300,8 +317,9 @@ export class SkillManager {
           ),
           "utf8"
         );
-        if (!(await parseSkill(staged, "user")))
-          throw new Error("复制后的技能校验失败: " + id);
+        const copied = await parseSkill(staged, "user");
+        item.version = copied?.metadata?.version ?? "1.0.0";
+        if (!copied) throw new Error("复制后的技能校验失败: " + id);
         changes.push({ relative: "skills/" + id, staged });
       }
       for (const id of remove)
@@ -345,52 +363,279 @@ export class SkillManager {
           staged,
         });
       }
-      // Dropping a bundle is separate from removing its remaining, currently-owned skills.
-      if (!install.length && bundle === undefined && remove.length === 0)
-        return;
+      if (
+        removeBundle &&
+        !changes.some(
+          (c) => c.relative === "skills/_bundles/" + removeBundle + ".json"
+        )
+      )
+        changes.push({
+          relative: "skills/_bundles/" + component(removeBundle) + ".json",
+        });
+      await this.settings.transact(
+        (config) => {
+          const renamedEnv = rename
+            ? config.skillEnvVars[rename.from]
+            : undefined;
+          const wasDisabled = rename
+            ? config.disabledSkillIds.includes(rename.from)
+            : false;
+          config.disabledSkillIds = config.disabledSkillIds.filter(
+            (id) => !remove.includes(id)
+          );
+          for (const id of remove) {
+            delete config.skillEnvVars[id];
+            delete config.builtinInstallRecords[id];
+          }
+          if (rename) {
+            if (wasDisabled && !config.disabledSkillIds.includes(rename.to))
+              config.disabledSkillIds.push(rename.to);
+            if (renamedEnv) config.skillEnvVars[rename.to] = renamedEnv;
+          }
+          for (const item of install) {
+            if (item.builtin && item.replace)
+              delete config.skillEnvVars[item.name];
+            if (item.builtin)
+              config.builtinInstallRecords[item.name] = {
+                version: item.version!,
+                installedAt: new Date().toISOString(),
+                userModified: false,
+              };
+            else delete config.builtinInstallRecords[item.name];
+          }
+          const dropped = oldBundles
+            .filter(
+              (old) =>
+                old.name !== bundle?.name &&
+                old.skillIds.length > 0 &&
+                old.skillIds.every((id) => replaced.has(id))
+            )
+            .map((old) => old.name);
+          if (removeBundle) dropped.push(removeBundle);
+          config.disabledBundleIds = config.disabledBundleIds.filter(
+            (id) => !dropped.includes(id)
+          );
+        },
+        async (prepared) => {
+          if (prepared)
+            changes.push({
+              relative: prepared.relative,
+              atomicFile: true,
+              staged: await this.stage(
+                workspace,
+                "configuration",
+                prepared.content
+              ),
+            });
+          await this.applyChanges(workspace, changes);
+        }
+      );
+    } finally {
+      // Failed rollback retains its recovery workspace; cleanup never changes an accepted result.
+      if (!this.recoveryWorkspaces.has(workspace))
+        await fs
+          .rm(workspace, { recursive: true, force: true })
+          .catch((error) => logger.warn("技能临时目录清理失败", error));
+    }
+  }
+  private recoveryWorkspaces = new Set<string>();
+  private destination(change: Change) {
+    return change.resourceRoot
+      ? skillPath(change.resourceRoot, change.relative)
+      : this.target(change.relative);
+  }
+  private async stage(workspace: string, name: string, content: string) {
+    const staged = path.join(workspace, name);
+    await fs.writeFile(staged, content, "utf8");
+    return staged;
+  }
+  private async replaceFile(
+    staged: string,
+    destination: string,
+    createOnly = false
+  ) {
+    const temporary = destination + "." + randomUUID() + ".tmp";
+    try {
+      await fs.copyFile(staged, temporary, 1 /* COPYFILE_EXCL */);
+      if (createOnly) await fs.link(temporary, destination);
+      else await fs.rename(temporary, destination);
+    } finally {
+      await fs.rm(temporary, { force: true }).catch(() => {});
+    }
+  }
+  private async applyChanges(workspace: string, changes: Change[]) {
+    const applied: { change: Change; backup?: string; inserted: boolean }[] =
+      [];
+    try {
       for (const [index, change] of changes.entries()) {
-        const destination = await this.target(change.relative);
+        const destination = await this.destination(change);
         await fs.mkdir(path.dirname(destination), { recursive: true });
         const exists = await fs
           .lstat(destination)
           .catch((error: NodeJS.ErrnoException) => {
-            if (error.code === "ENOENT") return;
-            throw error;
+            if (error.code !== "ENOENT") throw error;
+            return undefined;
           });
+        if (change.createOnly && exists)
+          throw new Error("环境变量文件已创建，请重新加载后重试");
         const backup = exists
           ? path.join(workspace, "old-" + index)
           : undefined;
-        if (backup) await fs.rename(destination, backup);
-        const state = { relative: change.relative, backup, inserted: false };
+        if (backup) {
+          if (change.atomicFile) await fs.copyFile(destination, backup);
+          else await fs.rename(destination, backup);
+        }
+        const state = { change, backup, inserted: false };
         applied.push(state);
         if (change.staged) {
-          await fs.rename(change.staged, destination);
+          // Exclusive creation protects an existing empty .env too, including external writers.
+          if (change.atomicFile || change.createOnly)
+            await this.replaceFile(
+              change.staged,
+              destination,
+              change.createOnly
+            );
+          else await fs.rename(change.staged, destination);
           state.inserted = true;
         }
       }
     } catch (error) {
-      for (const change of applied.reverse())
+      let failed = false;
+      for (const state of applied.reverse())
         try {
-          const destination = await this.target(change.relative);
-          if (change.inserted)
-            await fs.rm(destination, { recursive: true, force: true });
-          if (change.backup) await fs.rename(change.backup, destination);
+          const destination = await this.destination(state.change);
+          if (state.change.atomicFile && state.backup)
+            await this.replaceFile(state.backup, destination);
+          else {
+            if (state.inserted)
+              await fs.rm(destination, { recursive: true, force: true });
+            if (state.backup) await fs.rename(state.backup, destination);
+          }
         } catch {
-          recoverable = false;
+          failed = true;
         }
-      if (!recoverable)
+      if (failed) {
+        this.recoveryWorkspaces.add(workspace);
         throw Object.assign(
-          new Error("技能安装恢复未完成，请保留恢复目录并重试: " + workspace),
+          new Error("技能操作恢复未完成，请保留恢复目录并重试: " + workspace),
           { cause: error }
         );
+      }
       throw error;
-    } finally {
-      if (recoverable)
-        await fs.rm(await this.target(relative), {
-          recursive: true,
-          force: true,
-        });
     }
+  }
+  private async resourceTransaction(
+    manifest: SkillManifest,
+    relative: string,
+    content: string | ((config: SkillManagerConfig) => Promise<string | null>),
+    mutate: (config: SkillManagerConfig) => void,
+    createOnly = false
+  ) {
+    const workspace = await this.target("work/skill-install/" + randomUUID());
+    await fs.mkdir(workspace, { recursive: true });
+    try {
+      let resolved: string | null = null;
+      await this.settings.transact(
+        async (config) => {
+          resolved =
+            typeof content === "string" ? content : await content(config);
+          if (resolved !== null) {
+            if (Buffer.byteLength(resolved) > 8 * 1024 ** 2)
+              throw new Error("技能文本超出大小上限");
+            mutate(config);
+          }
+        },
+        async (prepared) => {
+          if (resolved === null) return;
+          const changes: Change[] = [
+            {
+              relative,
+              resourceRoot: manifest.basePath,
+              atomicFile: true,
+              createOnly,
+              staged: await this.stage(workspace, "resource", resolved),
+            },
+          ];
+          if (prepared)
+            changes.push({
+              relative: prepared.relative,
+              atomicFile: true,
+              staged: await this.stage(
+                workspace,
+                "configuration",
+                prepared.content
+              ),
+            });
+          await this.applyChanges(workspace, changes);
+        }
+      );
+      return resolved !== null;
+    } finally {
+      if (!this.recoveryWorkspaces.has(workspace))
+        await fs
+          .rm(workspace, { recursive: true, force: true })
+          .catch((error) => logger.warn("技能临时目录清理失败", error));
+    }
+  }
+  private async migrateEnvironment(manifest: SkillManifest) {
+    return await this.resourceTransaction(
+      manifest,
+      ".env",
+      async (config) => {
+        const previous = config.skillEnvVars[manifest.name];
+        if (!previous || !Object.keys(previous).length) return null;
+        const environment = await readSkillEnvironment(manifest);
+        if (environment.exists) return null;
+        return serializeSkillEnvironment(
+          previous,
+          environment.example.definitions
+        );
+      },
+      (config) => {
+        delete config.skillEnvVars[manifest.name];
+      },
+      true
+    );
+  }
+  private async writeEnvironment(
+    manifest: SkillManifest,
+    args: Record<string, unknown>,
+    mode: string
+  ) {
+    let addedKeys: string[] = [];
+    await this.resourceTransaction(
+      manifest,
+      ".env",
+      async () => {
+        const current = await readSkillEnvironment(manifest);
+        if (args.expectedRevision !== current.revision)
+          throw new ToolRuntimeError(
+            "SKILL_ENV_CONFLICT",
+            "环境变量已更新，当前编辑已保留，请重新加载后再保存"
+          );
+        let variables = current.variables;
+        if (mode === "save_skill_environment")
+          variables = record(args.variables) as Record<string, string>;
+        else {
+          variables = { ...variables };
+          for (const def of current.example.definitions) {
+            if (!(def.key in variables)) addedKeys.push(def.key);
+            if (mode === "reset_skill_environment" || !(def.key in variables))
+              variables[def.key] = def.defaultValue;
+          }
+        }
+        return serializeSkillEnvironment(
+          variables,
+          current.example.definitions
+        );
+      },
+      (config) => {
+        delete config.skillEnvVars[manifest.name];
+        const info = config.builtinInstallRecords[manifest.name];
+        if (info) info.userModified = true;
+      }
+    );
+    return { addedKeys };
   }
   private async installSingle(
     source: string,
@@ -473,12 +718,14 @@ export class SkillManager {
           Buffer.byteLength(args.content) > 8 * 1024 ** 2
         )
           throw new Error("技能文本超出大小上限");
-        await writeAtomic(
-          await skillPath(
-            manifest.basePath,
-            text(args.relativePath).replace(/\\/g, "/")
-          ),
-          args.content
+        await this.resourceTransaction(
+          manifest,
+          text(args.relativePath).replace(/\\/g, "/"),
+          args.content,
+          (config) => {
+            const info = config.builtinInstallRecords[manifest.name];
+            if (info) info.userModified = true;
+          }
         );
         return;
       }
@@ -492,14 +739,40 @@ export class SkillManager {
           : manifest.basePath;
         return (await fs.readdir(directory)).sort();
       }
-      case "run_skill_script":
-        return executeSkillScript(
+      case "read_skill_environment":
+        return readSkillEnvironment(await this.manifest(args.skillId));
+      case "migrate_skill_environment":
+        return this.migrateEnvironment(await this.manifest(args.skillId));
+      case "save_skill_environment":
+      case "sync_skill_environment":
+      case "reset_skill_environment":
+        return this.writeEnvironment(
           await this.manifest(args.skillId),
           args,
+          name
+        );
+      case "run_skill_script": {
+        if (args.runtimeSettings !== undefined || args.envVars !== undefined)
+          throw new ToolRuntimeError(
+            "SKILL_ARGUMENTS_INVALID",
+            "脚本运行环境由技能保存配置提供，请更新调用参数"
+          );
+        const manifest = await this.manifest(args.skillId);
+        await this.migrateEnvironment(manifest);
+        const saved = await this.settings.read();
+        const environment = await readSkillEnvironment(manifest);
+        return executeSkillScript(
+          manifest,
+          {
+            ...args,
+            runtimeSettings: saved.config.runtimeSettings,
+            envVars: environment.variables,
+          },
           this.runProcess,
           this.operationSignal ?? this.controller.signal,
           this.host.platform ?? process.platform
         );
+      }
       case "list_builtin_skills":
         return this.builtinList();
       case "get_builtin_skill_version": {
@@ -573,7 +846,9 @@ export class SkillManager {
         if (newName === manifest.name) return;
         await this.transaction(
           [{ source: manifest.basePath, name: newName }],
-          [manifest.name]
+          [manifest.name],
+          undefined,
+          { from: manifest.name, to: newName }
         );
         return;
       }
@@ -626,13 +901,13 @@ export class SkillManager {
           bundles = await this.bundles();
         const bundle = bundles.find((item) => item.name === bundleName);
         if (!bundle) throw new Error("未找到技能集合: " + bundleName);
-        // Transactions remove ownership records once all of their skill IDs have been removed.
-        if (bundle.skillIds.length) await this.transaction([], bundle.skillIds);
-        else
-          await fs.rm(
-            await this.target("skills/_bundles/" + bundleName + ".json"),
-            { force: true }
-          );
+        await this.transaction(
+          [],
+          bundle.skillIds,
+          undefined,
+          undefined,
+          bundleName
+        );
         return;
       }
       default:

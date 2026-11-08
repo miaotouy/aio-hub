@@ -15,13 +15,30 @@
 -->
 
 <template>
-  <div class="env-container">
+  <el-form
+    class="env-container"
+    :disabled="envLoading || envSaving || envSyncing"
+  >
     <!-- 顶部常驻区域 -->
     <div class="env-header-sticky">
       <div class="env-description">
         <p>为此技能的脚本执行配置环境变量。脚本运行时会自动注入这些变量。</p>
       </div>
 
+      <el-alert
+        v-if="envError"
+        :title="envError"
+        type="error"
+        :closable="false"
+        show-icon
+      />
+      <el-button
+        v-if="envError"
+        size="small"
+        :disabled="envLoading || envSaving"
+        @click="loadEnvData"
+        >重新加载环境变量</el-button
+      >
       <!-- 迁移提示 -->
       <el-alert
         v-if="envMigrated"
@@ -40,10 +57,17 @@
           :icon="Save"
           @click="handleSaveEnv"
           :loading="envSaving"
+          :disabled="!environmentRevision"
         >
           保存配置
         </el-button>
-        <el-button size="small" :icon="Plus" plain @click="addCustomEnvEntry">
+        <el-button
+          size="small"
+          :icon="Plus"
+          plain
+          :disabled="!environmentRevision"
+          @click="addCustomEnvEntry"
+        >
           添加自定义变量
         </el-button>
         <template v-if="envExampleResult.exists">
@@ -53,6 +77,7 @@
             plain
             @click="handleSyncFromExample"
             :loading="envSyncing"
+            :disabled="!environmentRevision"
           >
             同步变量项
           </el-button>
@@ -61,6 +86,7 @@
             :icon="RotateCcw"
             plain
             @click="handleResetDefaults"
+            :disabled="!environmentRevision"
           >
             还原默认值
           </el-button>
@@ -153,35 +179,48 @@
         </div>
       </div>
     </div>
-  </div>
+  </el-form>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, onBeforeUnmount } from "vue";
 import { Plus, RotateCcw, RefreshCw, X, Save } from "lucide-vue-next";
 import { ElMessageBox } from "element-plus";
-import { useSkillManagerStore } from "../stores/skillManagerStore";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import {
   isSensitiveVar,
   type EnvVarDefinition,
-} from "../services/envExampleParser";
+} from "@/shared/skills/env-example";
 import {
-  loadEnvExample,
-  loadEnvFile,
+  loadEnvironment,
   saveEnvFile,
-  migrateFromConfig,
+  migrateEnvironment,
   syncFromExample,
   resetToDefaults,
 } from "../services/envFileManager";
-import type { EnvExampleParseResult } from "../services/envExampleParser";
+import type { EnvExampleParseResult } from "@/shared/skills/env-example";
 import type { SkillManifest } from "../types";
 
 const props = defineProps<{
   manifest: SkillManifest;
 }>();
 
-const store = useSkillManagerStore();
+const errors = createModuleErrorHandler("skill-manager/environment");
+const envLoading = ref(false),
+  envError = ref(""),
+  environmentRevision = ref("");
+let loadVersion = 0;
+onBeforeUnmount(() => {
+  loadVersion++;
+});
+function report(error: unknown) {
+  envError.value =
+    error instanceof Error
+      ? error.message
+      : "环境变量暂时无法读取或保存，请重试";
+  errors.handle(error, { showToUser: false });
+}
 
 interface EnvEntry {
   key: string;
@@ -228,47 +267,43 @@ const envGroups = computed(() => {
 async function loadEnvData() {
   const skillId = props.manifest.name;
 
-  // 1. 加载 .env.example
-  envExampleResult.value = await loadEnvExample(skillId);
+  const version = ++loadVersion;
+  envLoading.value = true;
+  envError.value = "";
+  try {
+    const migrated = await migrateEnvironment(skillId);
+    const snapshot = await loadEnvironment(skillId);
+    if (version !== loadVersion || skillId !== props.manifest.name) return;
+    envMigrated.value ||= migrated;
+    envExampleResult.value = snapshot.example;
+    environmentRevision.value = snapshot.revision;
+    const fileVars = snapshot.variables;
 
-  // 2. 尝试迁移旧数据
-  const configVars = store.getSkillEnvVars(skillId);
-  if (Object.keys(configVars).length > 0) {
-    const migrated = await migrateFromConfig(
-      skillId,
-      configVars,
-      envExampleResult.value.definitions
+    // 4. 分离 definitions 中的变量和自定义变量
+    const definedKeys = new Set(
+      envExampleResult.value.definitions.map((d) => d.key)
     );
-    if (migrated) {
-      envMigrated.value = true;
-      // 清理 config 中的旧数据
-      await store.setSkillEnvVars(skillId, {});
+
+    // 填充 definitions 对应的值
+    const values: Record<string, string> = {};
+    for (const def of envExampleResult.value.definitions) {
+      values[def.key] = fileVars[def.key] ?? def.defaultValue;
     }
-  }
+    envValues.value = values;
 
-  // 3. 加载 .env 文件
-  const fileVars = await loadEnvFile(skillId);
-
-  // 4. 分离 definitions 中的变量和自定义变量
-  const definedKeys = new Set(
-    envExampleResult.value.definitions.map((d) => d.key)
-  );
-
-  // 填充 definitions 对应的值
-  const values: Record<string, string> = {};
-  for (const def of envExampleResult.value.definitions) {
-    values[def.key] = fileVars[def.key] ?? def.defaultValue;
-  }
-  envValues.value = values;
-
-  // 填充自定义变量
-  const customEntries: EnvEntry[] = [];
-  for (const [key, value] of Object.entries(fileVars)) {
-    if (!definedKeys.has(key)) {
-      customEntries.push({ key, value });
+    // 填充自定义变量
+    const customEntries: EnvEntry[] = [];
+    for (const [key, value] of Object.entries(fileVars)) {
+      if (!definedKeys.has(key)) {
+        customEntries.push({ key, value });
+      }
     }
+    customEnvEntries.value = customEntries;
+  } catch (error) {
+    if (version === loadVersion) report(error);
+  } finally {
+    if (version === loadVersion) envLoading.value = false;
   }
-  customEnvEntries.value = customEntries;
 }
 
 function addCustomEnvEntry() {
@@ -281,6 +316,8 @@ function removeCustomEnvEntry(index: number) {
 
 /** 保存环境变量到 .env 文件 */
 async function handleSaveEnv() {
+  const skillId = props.manifest.name,
+    version = loadVersion;
   envSaving.value = true;
   try {
     // 合并所有变量
@@ -292,13 +329,13 @@ async function handleSaveEnv() {
       }
     }
 
-    const defs = envExampleResult.value.exists
-      ? envExampleResult.value.definitions
-      : undefined;
-    const success = await saveEnvFile(props.manifest.name, allVars, defs);
-    if (success) {
+    await saveEnvFile(skillId, allVars, environmentRevision.value);
+    if (version === loadVersion && skillId === props.manifest.name) {
       customMessage.success("环境变量已保存到 .env 文件");
+      await loadEnvData();
     }
+  } catch (error) {
+    if (version === loadVersion) report(error);
   } finally {
     envSaving.value = false;
   }
@@ -306,18 +343,21 @@ async function handleSaveEnv() {
 
 /** 同步 .env.example 中的变量项 */
 async function handleSyncFromExample() {
+  const skillId = props.manifest.name,
+    version = loadVersion;
   envSyncing.value = true;
   try {
-    const addedKeys = await syncFromExample(
-      props.manifest.name,
-      envExampleResult.value.definitions
-    );
+    const addedKeys = await syncFromExample(skillId, environmentRevision.value);
+    if (version !== loadVersion || skillId !== props.manifest.name) return;
     if (addedKeys.length > 0) {
       customMessage.success(`已补充 ${addedKeys.length} 个新变量`);
       await loadEnvData();
     } else {
       customMessage.info("所有变量已是最新，无需同步");
+      await loadEnvData();
     }
+  } catch (error) {
+    if (version === loadVersion) report(error);
   } finally {
     envSyncing.value = false;
   }
@@ -325,6 +365,9 @@ async function handleSyncFromExample() {
 
 /** 还原默认值 */
 async function handleResetDefaults() {
+  const skillId = props.manifest.name,
+    revision = environmentRevision.value,
+    version = loadVersion;
   try {
     await ElMessageBox.confirm(
       "确定要将所有变量值重置为 .env.example 中的默认值吗？自定义变量不受影响。",
@@ -337,16 +380,17 @@ async function handleResetDefaults() {
       }
     );
 
-    const success = await resetToDefaults(
-      props.manifest.name,
-      envExampleResult.value.definitions
-    );
-    if (success) {
-      customMessage.success("已还原为默认值");
-      await loadEnvData();
-    }
-  } catch {
-    // 用户取消
+    if (version !== loadVersion || skillId !== props.manifest.name) return;
+    envSaving.value = true;
+    await resetToDefaults(skillId, revision);
+    if (version !== loadVersion || skillId !== props.manifest.name) return;
+    customMessage.success("已还原为默认值");
+    await loadEnvData();
+  } catch (error) {
+    if (version === loadVersion && error !== "cancel" && error !== "close")
+      report(error);
+  } finally {
+    envSaving.value = false;
   }
 }
 
@@ -355,7 +399,11 @@ watch(
   () => props.manifest.name,
   () => {
     envMigrated.value = false;
-    loadEnvData();
+    environmentRevision.value = "";
+    envExampleResult.value = { exists: false, definitions: [] };
+    envValues.value = {};
+    customEnvEntries.value = [];
+    void loadEnvData();
   },
   { immediate: true }
 );

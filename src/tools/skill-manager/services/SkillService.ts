@@ -17,7 +17,6 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
 import type {
   SkillScriptResult,
-  RuntimeSettings,
   SkillManifest,
   AvailableSkillInfo,
 } from "../types";
@@ -96,17 +95,13 @@ export const SkillService = {
   async runScript(
     skillId: string,
     scriptName: string,
-    args: string = "",
-    runtimeSettings: RuntimeSettings,
-    envVars?: Record<string, string>
+    args: string = ""
   ): Promise<SkillScriptResult | null> {
     return await errorHandler.wrapAsync(async () => {
       return await invokeSkill<SkillScriptResult>("run_skill_script", {
         skillId,
         scriptName,
         args,
-        runtimeSettings,
-        envVars: envVars && Object.keys(envVars).length > 0 ? envVars : null,
       });
     });
   },

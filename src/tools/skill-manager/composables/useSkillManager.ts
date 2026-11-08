@@ -78,8 +78,7 @@ export function useSkillManager() {
 
     if (result === null) return false;
 
-    // 从 store 中移除（包括清理 builtinInstallRecords）
-    await store.removeSkill(name);
+    await initialize();
     return true;
   }
 
@@ -100,9 +99,6 @@ export function useSkillManager() {
 
     if (result === null) return false;
 
-    // 同步 Store 中的配置（如禁用状态）
-    await store.renameSkill(oldName, newName);
-
     // 刷新列表以同步状态
     await initialize();
     return true;
@@ -121,9 +117,6 @@ export function useSkillManager() {
     );
 
     if (result === null) return false;
-
-    // 从 store 中移除
-    await store.removeBundle(bundleName);
 
     // 刷新列表以同步状态
     await initialize();

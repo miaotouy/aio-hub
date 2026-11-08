@@ -15,7 +15,14 @@
 -->
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from "vue";
+import {
+  ref,
+  shallowReactive,
+  computed,
+  onMounted,
+  onUnmounted,
+  watch,
+} from "vue";
 import {
   ArrowLeft,
   Save,
@@ -32,6 +39,15 @@ import CanvasFileTree from "../sidebar/CanvasFileTree.vue";
 import PendingChangesBar from "../shared/PendingChangesBar.vue";
 import CanvasMonacoEditor from "../editor/CanvasMonacoEditor.vue";
 import { debounce } from "lodash-es";
+import { ElMessageBox } from "element-plus";
+import { listen } from "@/platform/native/events";
+import { backendCanvasFilesClient } from "@/services/backend-canvas-files-client";
+import type {
+  CanvasFileState,
+  CanvasFileSnapshot,
+} from "@/shared/canvas/files";
+import { CanvasFileDraft } from "../../state/fileDraft";
+import CanvasCandidateDiff from "../CanvasCandidateDiff.vue";
 import { customMessage } from "@/utils/customMessage";
 import { useCanvasWindowManager } from "../../composables/useCanvasWindowManager";
 
@@ -51,7 +67,6 @@ const sidebarWidth = ref(240);
 const isSidebarVisible = ref(true);
 const openTabs = ref<string[]>([]); // 存储文件路径
 const activeTab = ref<string | null>(null);
-const fileContent = ref<string>("");
 const isFileLoading = ref(false);
 
 // --- 计算属性 ---
@@ -83,140 +98,245 @@ const currentLanguage = computed(() => {
   return EXT_LANGUAGE_MAP[ext] || "text";
 });
 
-// --- 方法 ---
-
-const loadFileTree = async () => {
-  fileTree.value = await store.getFileTree(props.canvasId);
+// Drafts retain the identity and accepted revision of each open file.
+const drafts = shallowReactive(new Map<string, CanvasFileDraft>());
+const draftKey = (path: string) => props.canvasId + "/" + path;
+const activeDraft = computed(() =>
+  activeTab.value ? drafts.get(draftKey(activeTab.value)) : undefined
+);
+const state = ref<CanvasFileState>();
+const stateError = ref("");
+let alive = true,
+  stateGeneration = 0,
+  fileGeneration = 0;
+const recovery = ref<CanvasFileState["candidates"][number]>();
+const recoveryFile = ref<CanvasFileSnapshot>();
+const recoveryOpen = ref(false),
+  restoring = ref(false),
+  recoveryError = ref("");
+let recoveryCommand: { id: string; file: CanvasFileSnapshot } | undefined;
+const labels: Record<string, string> = {
+  pending: "等待审批",
+  denied: "已拒绝",
+  cancelled: "已取消",
+  conflict: "文件冲突",
+  interrupted: "等待恢复",
 };
-
-const handleSelectFile = async (path: string) => {
-  if (path !== activeTab.value) {
-    await flushPendingWrite();
+async function loadFileTree() {
+  const id = props.canvasId,
+    request = ++stateGeneration;
+  try {
+    const value = await backendCanvasFilesClient.state(id);
+    if (!alive || request !== stateGeneration || id !== props.canvasId) return;
+    state.value = value;
+    fileTree.value = value.files;
+    stateError.value = "";
+  } catch (error) {
+    if (alive && request === stateGeneration)
+      stateError.value =
+        error instanceof Error ? error.message : "文件状态读取失败，请重试";
   }
-  if (!openTabs.value.includes(path)) {
-    openTabs.value.push(path);
-  }
-  activeTab.value = path;
-};
-
-const closeTab = async (path: string) => {
-  if (path === activeTab.value) {
-    await flushPendingWrite();
-  }
-  const index = openTabs.value.indexOf(path);
-  if (index !== -1) {
-    openTabs.value.splice(index, 1);
-    if (activeTab.value === path) {
-      activeTab.value = openTabs.value[openTabs.value.length - 1] || null;
-    }
-  }
-};
-
-const loadActiveFileContent = async () => {
-  if (!activeTab.value) {
-    fileContent.value = "";
-    return;
-  }
-
+}
+async function loadActiveFileContent() {
+  const id = props.canvasId,
+    path = activeTab.value,
+    request = ++fileGeneration;
+  if (!path) return;
   isFileLoading.value = true;
   try {
-    const content = await store.readCanvasFileAsync(
-      props.canvasId,
-      activeTab.value
-    );
-    fileContent.value = content || "";
-  } finally {
-    isFileLoading.value = false;
-  }
-};
-
-interface PendingFileWrite {
-  canvasId: string;
-  filepath: string;
-  content: string;
-}
-
-// 防抖任务必须捕获原始文件路径，不能在回调执行时读取已切换的 activeTab。
-const debouncedWriteFile = debounce(async (write: PendingFileWrite) => {
-  await store.writeFilePhysical(write.canvasId, write.filepath, write.content);
-  await loadFileTree();
-}, 500);
-
-async function flushPendingWrite() {
-  await debouncedWriteFile.flush();
-}
-
-const handleContentChange = (content: string) => {
-  fileContent.value = content;
-  const filepath = activeTab.value;
-  if (!filepath) return;
-  debouncedWriteFile({ canvasId: props.canvasId, filepath, content });
-};
-
-const handleCommit = async () => {
-  await flushPendingWrite();
-  await store.commitChanges(props.canvasId);
-  customMessage.success("更改已提交");
-  loadFileTree();
-};
-
-const handleDiscard = async () => {
-  debouncedWriteFile.cancel();
-  await store.discardChanges(props.canvasId);
-  customMessage.info("已丢弃更改");
-  loadFileTree();
-  // 重新加载当前文件内容
-  await loadActiveFileContent();
-};
-
-const windowManager = useCanvasWindowManager();
-
-const handlePreview = async () => {
-  const canvasId = props.canvasId;
-  if (!canvasId) return;
-
-  await windowManager.openPreviewWindow(
-    canvasId,
-    `Canvas: ${activeCanvas.value?.metadata.name || "Preview"}`
-  );
-};
-
-// --- 生命周期与监听 ---
-
-let stopFileChangedListener: (() => void) | null = null;
-
-onMounted(() => {
-  loadFileTree();
-  // 默认打开入口文件
-  if (activeCanvas.value?.metadata.entryFile) {
-    handleSelectFile(activeCanvas.value.metadata.entryFile);
-  }
-
-  // 监听文件变更事件 (如 AI 写入)
-  stopFileChangedListener = store.onFileChanged((canvasId, filepath) => {
+    const file = await backendCanvasFilesClient.read(id, path);
     if (
-      canvasId === props.canvasId &&
-      (filepath === "*" || filepath === activeTab.value)
-    ) {
-      loadActiveFileContent();
+      !alive ||
+      request !== fileGeneration ||
+      id !== props.canvasId ||
+      path !== activeTab.value
+    )
+      return;
+    const key = draftKey(path),
+      existing = drafts.get(key);
+    if (existing) existing.observe(file);
+    else
+      drafts.set(
+        key,
+        shallowReactive(
+          new CanvasFileDraft(file, backendCanvasFilesClient.save)
+        )
+      );
+  } catch (error) {
+    if (alive && request === fileGeneration)
+      stateError.value =
+        error instanceof Error ? error.message : "文件读取失败，请重试";
+  } finally {
+    if (request === fileGeneration) isFileLoading.value = false;
+  }
+}
+async function saveDraft(draft: CanvasFileDraft) {
+  const saved = await draft.save();
+  if (saved && alive) {
+    try {
+      // Refresh after the exact receipt, so notifications observed while saving
+      // cannot leave a clean buffer displaying an older accepted version.
+      draft.observe(
+        await backendCanvasFilesClient.read(
+          draft.file.canvasId,
+          draft.file.path
+        )
+      );
+      await loadFileTree();
+    } catch (error) {
+      draft.error =
+        error instanceof Error
+          ? error.message
+          : "保存已确认，最新文件读取失败，请重新加载";
     }
-    if (canvasId === props.canvasId) {
-      loadFileTree();
-    }
-  });
-});
-
-watch(activeTab, (newTab) => {
-  loadActiveFileContent();
-  store.activeFile = newTab;
-});
-
-onUnmounted(() => {
-  stopFileChangedListener?.();
-  stopFileChangedListener = null;
-  // 路由切换不能让旧编辑器的异步防抖任务写入后来打开的文件。
-  void flushPendingWrite();
+  }
+  return saved && !draft.dirty;
+}
+const debouncedWriteFile = debounce((draft: CanvasFileDraft) => {
+  void saveDraft(draft);
+}, 500);
+async function flushPendingWrite() {
   debouncedWriteFile.cancel();
+  const results = await Promise.all(
+    [...drafts.values()]
+      .filter((draft) => draft.dirty || draft.saving)
+      .map((draft) => saveDraft(draft))
+  );
+  return results.every(Boolean);
+}
+async function handleSelectFile(path: string) {
+  if (path !== activeTab.value && !(await flushPendingWrite())) return;
+  if (!openTabs.value.includes(path)) openTabs.value.push(path);
+  activeTab.value = path;
+}
+async function closeTab(path: string) {
+  const draft = drafts.get(draftKey(path));
+  if (draft && !(await saveDraft(draft))) return;
+  openTabs.value = openTabs.value.filter((value) => value !== path);
+  if (activeTab.value === path)
+    activeTab.value = openTabs.value[openTabs.value.length - 1] ?? null;
+}
+function handleContentChange(content: string) {
+  const draft = activeDraft.value;
+  if (!draft) return;
+  draft.content = content;
+  debouncedWriteFile(draft);
+}
+async function reloadDraft() {
+  const draft = activeDraft.value;
+  if (draft?.dirty) {
+    try {
+      await ElMessageBox.confirm(
+        "重新加载会丢弃这个文件的本地草稿，是否继续？",
+        "重新加载文件",
+        {
+          lockScroll: false,
+          confirmButtonText: "重新加载",
+          cancelButtonText: "保留草稿",
+        }
+      );
+    } catch {
+      return;
+    }
+  }
+  if (activeTab.value) drafts.delete(draftKey(activeTab.value));
+  await loadActiveFileContent();
+}
+async function handleBack() {
+  if (await flushPendingWrite()) emit("back");
+}
+async function handleCommit() {
+  if (!(await flushPendingWrite())) return;
+  if ((await store.commitChanges(props.canvasId)) === null) return;
+  customMessage.success("更改已提交");
+  await loadFileTree();
+}
+async function handleDiscard() {
+  debouncedWriteFile.cancel();
+  if ([...drafts.values()].some((draft) => draft.dirty)) {
+    customMessage.warning("请先保存草稿，或在文件中确认重新加载");
+    return;
+  }
+  if ((await store.discardChanges(props.canvasId)) === null) return;
+  customMessage.info("已丢弃更改");
+  await loadFileTree();
+  await loadActiveFileContent();
+}
+function showRecovery(candidate: CanvasFileState["candidates"][number]) {
+  recovery.value = candidate;
+  recoveryFile.value = undefined;
+  recoveryError.value = "";
+  recoveryCommand = undefined;
+  recoveryOpen.value = true;
+}
+async function restoreCandidate() {
+  if (!recovery.value || !recoveryFile.value || restoring.value) return;
+  const candidate = recovery.value;
+  restoring.value = true;
+  recoveryError.value = "";
+  try {
+    recoveryCommand ??= { id: crypto.randomUUID(), file: recoveryFile.value };
+    await backendCanvasFilesClient.restore(
+      candidate.id,
+      recoveryCommand.file,
+      recoveryCommand.id
+    );
+    recoveryOpen.value = false;
+    await loadFileTree();
+    await loadActiveFileContent();
+  } catch (error) {
+    recoveryError.value =
+      error instanceof Error ? error.message : "候选恢复失败，请重试";
+  } finally {
+    restoring.value = false;
+  }
+}
+const windowManager = useCanvasWindowManager();
+async function handlePreview() {
+  await windowManager.openPreviewWindow(
+    props.canvasId,
+    "Canvas: " + (activeCanvas.value?.metadata.name || "Preview")
+  );
+}
+let stopBackend: (() => void) | undefined;
+onMounted(async () => {
+  try {
+    const unlisten = await listen("canvas-files://changed", () => {
+      void loadFileTree();
+      void loadActiveFileContent();
+    });
+    if (!alive) {
+      unlisten();
+      return;
+    }
+    stopBackend = unlisten;
+  } catch (error) {
+    stateError.value =
+      error instanceof Error ? error.message : "文件通知连接失败，请刷新重试";
+  }
+  await loadFileTree();
+  const entry = state.value?.metadata.entryFile;
+  if (entry && !activeTab.value) await handleSelectFile(entry);
+});
+watch(activeTab, (value) => {
+  void loadActiveFileContent();
+  store.activeFile = value;
+});
+watch(
+  () => props.canvasId,
+  () => {
+    activeTab.value = null;
+    openTabs.value = [];
+    void loadFileTree();
+  }
+);
+onUnmounted(() => {
+  alive = false;
+  ++stateGeneration;
+  ++fileGeneration;
+  stopBackend?.();
+  debouncedWriteFile.cancel();
+  void flushPendingWrite();
 });
 </script>
 
@@ -225,7 +345,7 @@ onUnmounted(() => {
     <!-- 顶部工具栏 -->
     <header class="editor-header">
       <div class="header-left">
-        <el-button link :icon="ArrowLeft" @click="emit('back')">返回</el-button>
+        <el-button link :icon="ArrowLeft" @click="handleBack">返回</el-button>
         <div class="divider"></div>
         <div class="canvas-info">
           <FileCode :size="18" class="canvas-icon" />
@@ -241,7 +361,7 @@ onUnmounted(() => {
             :key="path"
             class="tab-item"
             :class="{ 'is-active': activeTab === path }"
-            @click="activeTab = path"
+            @click="handleSelectFile(path)"
           >
             <span class="tab-name">{{ path.split("/").pop() }}</span>
             <el-icon class="close-icon" @click.stop="closeTab(path)"
@@ -268,6 +388,9 @@ onUnmounted(() => {
       </div>
     </header>
 
+    <div v-if="stateError" class="file-alert" role="alert">
+      {{ stateError }} <el-button link @click="loadFileTree">重试</el-button>
+    </div>
     <div class="editor-body">
       <!-- 左侧边栏 -->
       <aside
@@ -288,6 +411,24 @@ onUnmounted(() => {
           </div>
         </div>
 
+        <div class="sidebar-section candidate-list">
+          <div class="section-header">
+            <span>候选与恢复</span
+            ><el-button link @click="loadFileTree">刷新</el-button>
+          </div>
+          <p v-if="!state?.candidates.length" class="candidate-empty">
+            暂无待处理改动
+          </p>
+          <button
+            v-for="candidate in state?.candidates"
+            :key="candidate.id"
+            class="candidate-row"
+            @click="showRecovery(candidate)"
+          >
+            <span>{{ candidate.path }}</span
+            ><small>{{ labels[candidate.status] }}</small>
+          </button>
+        </div>
         <div class="sidebar-section changes">
           <PendingChangesBar
             :canvas-id="canvasId"
@@ -307,8 +448,33 @@ onUnmounted(() => {
       <!-- 编辑器区域 -->
       <main class="editor-main">
         <template v-if="activeTab">
+          <div class="file-save-bar">
+            <span>{{
+              isFileLoading
+                ? "正在读取…"
+                : activeDraft?.saving
+                  ? "正在保存…"
+                  : activeDraft?.dirty
+                    ? "草稿待保存"
+                    : "已保存"
+            }}</span>
+            <el-button
+              link
+              :disabled="!activeDraft || activeDraft.saving"
+              @click="activeDraft && saveDraft(activeDraft)"
+              >保存</el-button
+            >
+            <el-button link :disabled="activeDraft?.saving" @click="reloadDraft"
+              >重新加载</el-button
+            >
+          </div>
+          <div v-if="activeDraft?.error" class="file-alert" role="alert">
+            {{ activeDraft.error
+            }}<el-button link @click="activeDraft?.save()">重试</el-button>
+          </div>
           <CanvasMonacoEditor
-            v-model="fileContent"
+            v-if="activeDraft"
+            :model-value="activeDraft.content"
             :canvas-id="canvasId"
             :filepath="activeTab"
             :language="currentLanguage"
@@ -324,6 +490,39 @@ onUnmounted(() => {
       </main>
     </div>
 
+    <el-dialog
+      v-model="recoveryOpen"
+      title="候选改动"
+      append-to-body
+      destroy-on-close
+      width="min(1000px, 90vw)"
+      :lock-scroll="false"
+      :close-on-click-modal="false"
+    >
+      <template v-if="recovery">
+        <p>
+          {{ labels[recovery.status]
+          }}<span v-if="recovery.error"> · {{ recovery.error }}</span>
+        </p>
+        <CanvasCandidateDiff
+          :key="recovery.id"
+          :candidate-id="recovery.id"
+          compare-current
+          @loaded="recoveryFile = $event"
+        />
+        <p v-if="recoveryError" role="alert">{{ recoveryError }}</p>
+      </template>
+      <template #footer
+        ><el-button @click="recoveryOpen = false">关闭</el-button
+        ><el-button
+          type="primary"
+          :loading="restoring"
+          :disabled="!recoveryFile || recovery?.status === 'pending'"
+          @click="restoreCandidate"
+          >将候选内容保存到当前文件</el-button
+        ></template
+      >
+    </el-dialog>
     <!-- 底部状态栏 -->
     <footer class="editor-footer">
       <div class="footer-left">
@@ -342,6 +541,59 @@ onUnmounted(() => {
 </template>
 
 <style scoped lang="scss">
+.file-alert {
+  padding: 8px 12px;
+  color: var(--error-color);
+  background: var(--bg-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.file-save-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+}
+.canvas-editor-panel .candidate-list {
+  max-height: 35%;
+  overflow: auto;
+}
+.candidate-list .section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border-color);
+  font-size: 12px;
+}
+.candidate-empty {
+  padding: 0 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.candidate-row {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  border: 0;
+  padding: 8px 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.candidate-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.candidate-row small {
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
 .canvas-editor-panel {
   width: 100%;
   height: 100%;

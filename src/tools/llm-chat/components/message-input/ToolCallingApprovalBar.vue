@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   Play,
@@ -337,7 +338,14 @@ const handleRejectAll = () =>
                 {{ item.request.validation.reason || "解析或验证错误" }}
               </div>
             </div>
-            <div class="item-args" v-if="item.request.args">
+            <CanvasCandidateDiff
+              v-if="
+                item.request.args?.type === 'canvasFileEdit' &&
+                typeof item.request.args.candidateId === 'string'
+              "
+              :candidate-id="item.request.args.candidateId"
+            />
+            <div class="item-args" v-else-if="item.request.args">
               <ChevronRight :size="12" />
               <span class="args-preview">
                 {{

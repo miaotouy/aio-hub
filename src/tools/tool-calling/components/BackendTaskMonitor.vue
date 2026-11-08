@@ -1,5 +1,6 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) · SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
 import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { backendToolsClient } from "@/services/backend-tools-client";
 import { toolCatalog } from "@/services/tool-catalog";
@@ -137,7 +138,14 @@ onUnmounted(() => {
             class="task-approval"
           >
             <h4>{{ selected.approval.title }}</h4>
-            <template v-if="processApproval">
+            <CanvasCandidateDiff
+              v-if="
+                selected.approval.details.type === 'canvasFileEdit' &&
+                typeof selected.approval.details.candidateId === 'string'
+              "
+              :candidate-id="selected.approval.details.candidateId"
+            />
+            <template v-else-if="processApproval">
               <p>{{ processApproval.permission }}</p>
               <dl class="approval-fields">
                 <dt>程序</dt>

@@ -114,3 +114,7 @@ export type BackgroundPluginsChangedEvent = { type: "plugins-changed" };
 export type BackgroundRecallWorkspaceChangedEvent = {
   type: "recall-workspace-changed";
 };
+
+export type BackgroundCanvasFilesChangedEvent = {
+  type: "canvas-files-changed";
+};

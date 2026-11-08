@@ -141,6 +141,7 @@ enum WorkerFrame {
     ChatSettingsChanged {},
     WorldbooksChanged {},
     RecallWorkspaceChanged {},
+    CanvasFilesChanged {},
     SkillSettingsChanged {},
     VcpSettingsChanged {},
     VcpRuntimeChanged {},
@@ -455,6 +456,9 @@ async fn start_locked(
                 Ok(WorkerFrame::SkillSettingsChanged {}) => {
                     let _ = reader_app.emit("skill-settings://changed", ());
                 }
+                Ok(WorkerFrame::CanvasFilesChanged {}) => {
+                    let _ = reader_app.emit("canvas-files://changed", ());
+                }
                 Ok(WorkerFrame::RecallWorkspaceChanged {}) => {
                     let _ = reader_app.emit("recall-workspace://changed", ());
                 }
@@ -548,6 +552,7 @@ async fn start_locked(
                 | WorkerFrame::ChatSettingsChanged {}
                 | WorkerFrame::WorldbooksChanged {}
                 | WorkerFrame::RecallWorkspaceChanged {}
+                | WorkerFrame::CanvasFilesChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
                     return Err("后台 Worker 在就绪前返回了请求结果".into());

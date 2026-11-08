@@ -27,6 +27,10 @@
       @close="closeWindow"
     />
 
+    <p v-if="fileStateError" role="alert">
+      {{ fileStateError }}
+      <el-button link @click="refreshFiles">重试</el-button>
+    </p>
     <!-- 主预览区域 -->
     <div class="preview-container">
       <CanvasPreviewPane
@@ -75,12 +79,16 @@ const attrs = useAttrs();
 const windowSyncBus = useWindowSyncBus();
 
 // 1. 状态同步消费者
+const activeCanvasId = ref<string | null>(
+  (attrs["canvas-id"] as string) || null
+);
 const {
+  error: fileStateError,
+  refresh: refreshFiles,
   activeCanvasId: syncedId,
   lastFileChangeTimestamp,
   previewOverrides,
-} = useCanvasStateConsumer();
-const activeCanvasId = ref<string | null>(null);
+} = useCanvasStateConsumer(() => activeCanvasId.value);
 
 // 调试日志：检查状态来源
 onMounted(() => {
@@ -95,7 +103,7 @@ onMounted(() => {
 watch(
   [syncedId, () => attrs["canvas-id"]],
   ([sId, aId]) => {
-    const finalId = sId || (aId as string) || null;
+    const finalId = (aId as string) || sId || null;
     if (finalId !== activeCanvasId.value) {
       logger.info("CanvasWindow ID 更新", { sId, aId, finalId });
       activeCanvasId.value = finalId;

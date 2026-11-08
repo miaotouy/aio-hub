@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { CanvasFiles } from "./canvas/files";
+import { createCanvasFileTool } from "./canvas/tool";
 import {
   createSkillTools,
   type SkillManagementPorts,
@@ -126,7 +128,8 @@ export class BackendServices {
     publishToolSettingsChanged?: () => void,
     publishStartupChanged?: () => void,
     publishPluginsChanged?: () => void,
-    pluginDevelopmentRoot?: string
+    pluginDevelopmentRoot?: string,
+    publishCanvasChanged?: () => void
   ) {
     const plugins = (this.plugins = new PluginManagement(
       root,
@@ -243,6 +246,7 @@ export class BackendServices {
         ...(skills ? createSkillTools(root, skills) : []),
         ...(assets ? [createAssetManagementTool(assets)] : []),
         fileTool,
+        createCanvasFileTool(new CanvasFiles(root, publishCanvasChanged)),
         vcpRuntime.approvalTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries

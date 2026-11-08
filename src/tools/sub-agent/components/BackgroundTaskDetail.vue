@@ -20,6 +20,7 @@
 -->
 
 <script setup lang="ts">
+import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
 import { computed, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import {
@@ -511,7 +512,14 @@ async function handleCancelTask(): Promise<void> {
                 >正在审核…</span
               >
             </div>
-            <pre v-if="item.argsText" class="approval-item-args">{{
+            <CanvasCandidateDiff
+              v-if="
+                item.approval.details.type === 'canvasFileEdit' &&
+                typeof item.approval.details.candidateId === 'string'
+              "
+              :candidate-id="item.approval.details.candidateId"
+            />
+            <pre v-else-if="item.argsText" class="approval-item-args">{{
               item.argsText
             }}</pre>
             <div

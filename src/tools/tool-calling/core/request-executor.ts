@@ -184,12 +184,23 @@ async function executeSingle(
             ) => {
               const approval = current.approval!;
               const details = approval.details;
-              const result = await options.onBeforeExecute!(request, {
+              const projected =
+                details.type === "canvasFileEdit"
+                  ? {
+                      ...request,
+                      args: {
+                        type: "canvasFileEdit",
+                        candidateId: String(details.candidateId),
+                        path: String(details.path),
+                      },
+                    }
+                  : request;
+              const result = await options.onBeforeExecute!(projected, {
                 backendPolicyOwned: approval.policyOwner === "backend",
                 backendAudit: approval.audit,
                 forceApproval: approval.kind !== "tool",
                 effectiveArgs: (approval.kind === "tool"
-                  ? details.args
+                  ? (details.args ?? details)
                   : details) as Record<string, unknown>,
                 toolDescription:
                   typeof details.description === "string"

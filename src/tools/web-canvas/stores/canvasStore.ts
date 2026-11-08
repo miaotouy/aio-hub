@@ -13,7 +13,8 @@
 // limitations under the License.
 
 import { defineStore } from "pinia";
-import { ref, reactive, computed } from "vue";
+import { listen } from "@/platform/native/events";
+import { ref, computed } from "vue";
 import { useLocalStorage } from "@vueuse/core";
 import type { CanvasMetadata, CanvasListItem, CanvasFileNode } from "../types";
 import { DEFAULT_CANVAS_CONFIG } from "../config";
@@ -26,7 +27,7 @@ import { GitInternalService } from "../services/GitInternalService";
 import { canvasIndexManager } from "../services/CanvasIndexManager";
 import { useCanvasErrors } from "../composables/useCanvasErrors";
 import { CanvasService } from "../services/CanvasService";
-import { applySearchReplaceDiff } from "../utils/diff";
+import { backendCanvasFilesClient } from "@/services/backend-canvas-files-client";
 import { formatDateTime } from "@/utils/time";
 import { customMessage } from "@/utils/customMessage";
 
@@ -35,33 +36,7 @@ const errorHandler = createModuleErrorHandler("Canvas/Store");
 
 // 文件变更事件 system
 type FileChangeHandler = (canvasId: string, filepath: string) => void;
-type PreviewOverlayHandler = (
-  canvasId: string,
-  files: Record<string, string>
-) => void;
-
-export type CanvasPreviewMutation =
-  | {
-      type: "write";
-      path: string;
-      content: string;
-    }
-  | {
-      type: "diff";
-      path: string;
-      search: string;
-      replace: string;
-      startLine?: number;
-    };
-
-interface CanvasPreviewRequest {
-  canvasId: string;
-  affectedFiles: string[];
-  mutation?: CanvasPreviewMutation;
-}
-
 const fileChangeHandlers = new Set<FileChangeHandler>();
-const previewOverlayHandlers = new Set<PreviewOverlayHandler>();
 
 export const useCanvasStore = defineStore("canvas", () => {
   const storage = useCanvasStorage();
@@ -102,11 +77,6 @@ export const useCanvasStore = defineStore("canvas", () => {
   const errorModule = useCanvasErrors(config);
   const canvasService = new CanvasService(storage);
 
-  // 审批系统轻量级映射
-  const previewRequests = reactive<Record<string, CanvasPreviewRequest>>({});
-  // 审批阶段的内存预览覆盖层。它只用于渲染，不会写入画布目录。
-  const previewOverlays = reactive<Record<string, Record<string, string>>>({});
-
   // --- 计算属性 ---
 
   // 当前激活的画布对象
@@ -126,13 +96,6 @@ export const useCanvasStore = defineStore("canvas", () => {
   let stopCanvasFileWatch: (() => void) | null = null;
   let externalChangeTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function isInternalCanvasPath(path: string): boolean {
-    const normalized = path.replace(/\\/g, "/");
-    return (
-      normalized.includes("/.git/") || normalized.endsWith("/.canvas.json")
-    );
-  }
-
   function stopWatchingCanvasFiles() {
     stopCanvasFileWatch?.();
     stopCanvasFileWatch = null;
@@ -148,22 +111,18 @@ export const useCanvasStore = defineStore("canvas", () => {
 
     stopWatchingCanvasFiles();
     try {
-      stopCanvasFileWatch = await storage.watchCanvasFiles(
-        canvasId,
-        (paths) => {
-          if (!paths.some((path) => !isInternalCanvasPath(path))) return;
-
-          if (externalChangeTimer) clearTimeout(externalChangeTimer);
-          externalChangeTimer = setTimeout(async () => {
-            externalChangeTimer = null;
-            // watcher 同时会收到本应用的写入事件；重复刷新是幂等的，
-            // 但统一从磁盘刷新可确保外部编辑器修改也被正确同步。
-            errorModule.markErrorsAsStale(canvasId);
-            await refreshGitStatus(canvasId);
-            emitFileChanged(canvasId, "*");
-          }, 300);
-        }
-      );
+      const unlisten = await listen("canvas-files://changed", () => {
+        if (externalChangeTimer) clearTimeout(externalChangeTimer);
+        externalChangeTimer = setTimeout(() => {
+          externalChangeTimer = null;
+          errorModule.markErrorsAsStale(canvasId);
+          void refreshGitStatus(canvasId).catch((error) =>
+            logger.warn("画布 Git 状态刷新失败", error)
+          );
+          emitFileChanged(canvasId, "*");
+        }, 300);
+      });
+      stopCanvasFileWatch = unlisten;
       watchedCanvasId = canvasId;
     } catch (error) {
       logger.warn("启动画布文件监听失败", { canvasId, error });
@@ -221,7 +180,7 @@ export const useCanvasStore = defineStore("canvas", () => {
       }
 
       // 顺便更新文件总数（如果发生了文件增删）
-      const tree = await storage.getCanvasFileTree(canvasId);
+      const tree = (await backendCanvasFilesClient.state(canvasId)).files;
       const countFiles = (nodes: CanvasFileNode[]): number => {
         let count = 0;
         for (const node of nodes) {
@@ -410,81 +369,6 @@ export const useCanvasStore = defineStore("canvas", () => {
   }
 
   /**
-   * 异步读取物理文件内容
-   */
-  async function readCanvasFileAsync(
-    canvasId: string,
-    filepath: string
-  ): Promise<string | null> {
-    return await storage.readPhysicalFile(canvasId, filepath);
-  }
-
-  /**
-   * 直接物理写入
-   */
-  async function writeFilePhysical(
-    canvasId: string,
-    filepath: string,
-    content: string
-  ) {
-    await storage.writePhysicalFile(canvasId, filepath, content);
-    emitFileChanged(canvasId, filepath);
-
-    // 标记错误为过期
-    errorModule.markErrorsAsStale(canvasId);
-
-    await refreshGitStatus(canvasId);
-  }
-
-  /**
-   * 应用 Search/Replace Diff 到物理文件
-   */
-  async function applyDiff(
-    canvasId: string,
-    filepath: string,
-    search: string,
-    replace: string,
-    startLine?: number
-  ) {
-    return await errorHandler.wrapAsync(
-      async () => {
-        const originalContent =
-          (await storage.readPhysicalFile(canvasId, filepath)) || "";
-        const result = applySearchReplaceDiff(
-          originalContent,
-          search,
-          replace,
-          {
-            startLine,
-          }
-        );
-        const newContent = result.content;
-
-        if (newContent === originalContent) {
-          logger.warn("Diff 应用后内容无变化", { filepath });
-          return result;
-        }
-
-        await storage.writePhysicalFile(canvasId, filepath, newContent);
-        emitFileChanged(canvasId, filepath);
-
-        // 标记错误为过期
-        errorModule.markErrorsAsStale(canvasId);
-
-        await refreshGitStatus(canvasId);
-        logger.info("Diff 已应用到物理文件", {
-          filepath,
-          strategy: result.strategy,
-          confidence: result.confidence,
-          duplicates: result.duplicateCount,
-        });
-
-        return result;
-      },
-      { userMessage: "应用更改失败" }
-    );
-  }
-  /**
    * 提交更改到物理磁盘并创建 Git 提交
    */
   async function commitChanges(canvasId: string, message?: string) {
@@ -560,7 +444,7 @@ export const useCanvasStore = defineStore("canvas", () => {
    * 获取文件树
    */
   async function getFileTree(canvasId: string): Promise<CanvasFileNode[]> {
-    const physicalTree = await storage.getCanvasFileTree(canvasId);
+    const physicalTree = (await backendCanvasFilesClient.state(canvasId)).files;
     const dirty = getDirtyFiles(canvasId);
 
     const markStatus = (nodes: CanvasFileNode[]): CanvasFileNode[] => {
@@ -572,68 +456,6 @@ export const useCanvasStore = defineStore("canvas", () => {
     };
 
     return markStatus(physicalTree);
-  }
-
-  /**
-   * 审批系统支持
-   */
-  function registerPreviewRequest(
-    requestId: string,
-    canvasId: string,
-    files: string[],
-    mutation?: CanvasPreviewMutation
-  ) {
-    previewRequests[requestId] = {
-      canvasId,
-      affectedFiles: files,
-      mutation,
-    };
-  }
-
-  function getPreviewRequest(requestId: string) {
-    return previewRequests[requestId] || null;
-  }
-
-  function getPreviewRequestsForCanvas(canvasId: string) {
-    return Object.entries(previewRequests)
-      .filter(([, request]) => request.canvasId === canvasId)
-      .map(([requestId, request]) => ({ requestId, ...request }));
-  }
-
-  function removePreviewRequest(requestId: string) {
-    delete previewRequests[requestId];
-  }
-
-  function consumePreviewMutation(
-    canvasId: string,
-    mutation: CanvasPreviewMutation
-  ) {
-    const request = Object.entries(previewRequests).find(
-      ([, candidate]) =>
-        candidate.canvasId === canvasId &&
-        JSON.stringify(candidate.mutation) === JSON.stringify(mutation)
-    );
-    if (request) {
-      delete previewRequests[request[0]];
-    }
-  }
-
-  function onPreviewOverlayChanged(handler: PreviewOverlayHandler) {
-    previewOverlayHandlers.add(handler);
-    return () => previewOverlayHandlers.delete(handler);
-  }
-
-  function setPreviewOverlay(canvasId: string, files: Record<string, string>) {
-    previewOverlays[canvasId] = files;
-    previewOverlayHandlers.forEach((handler) => handler(canvasId, files));
-  }
-
-  function getPreviewOverlay(canvasId: string) {
-    return previewOverlays[canvasId] || {};
-  }
-
-  function getPreviewOverlayCanvasIds() {
-    return Object.keys(previewOverlays);
   }
 
   /**
@@ -700,21 +522,9 @@ export const useCanvasStore = defineStore("canvas", () => {
     openCanvas,
     openPreviewWindow,
     deleteCanvas,
-    readCanvasFileAsync,
-    writeFilePhysical,
-    applyDiff,
     commitChanges,
     discardChanges,
     getFileTree,
-    registerPreviewRequest,
-    getPreviewRequest,
-    getPreviewRequestsForCanvas,
-    removePreviewRequest,
-    consumePreviewMutation,
-    onPreviewOverlayChanged,
-    setPreviewOverlay,
-    getPreviewOverlay,
-    getPreviewOverlayCanvasIds,
     repairProject,
     performHealthCheck,
     openInVSCode,

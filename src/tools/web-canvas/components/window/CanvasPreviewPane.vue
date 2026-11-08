@@ -35,8 +35,9 @@
 import { ref, onMounted, onUnmounted } from "vue";
 import { Loader2 } from "lucide-vue-next";
 
-defineProps<{
+const props = defineProps<{
   previewSrc: string;
+  sessionId: string;
   previewSrcdoc?: string;
   isRefreshing: boolean;
 }>();
@@ -52,7 +53,8 @@ defineExpose({
   iframe: iframeRef,
 });
 
-interface CanvasPreviewMessage {
+export interface CanvasPreviewMessage {
+  sessionId: string;
   type: "canvas-console" | "canvas-runtime-error";
   level?: "log" | "warn" | "error" | "info";
   args?: string[];
@@ -77,6 +79,8 @@ function sanitizePreviewMessage(data: unknown): CanvasPreviewMessage | null {
   if (!data || typeof data !== "object") return null;
 
   const payload = data as Record<string, unknown>;
+  if (!props.sessionId || payload.sessionId !== props.sessionId) return null;
+  const sessionId = props.sessionId;
   const type = payload.type;
   if (type !== "canvas-console" && type !== "canvas-runtime-error") {
     return null;
@@ -102,13 +106,14 @@ function sanitizePreviewMessage(data: unknown): CanvasPreviewMessage | null {
           .slice(0, MAX_CONSOLE_ARGS)
           .map((arg) => arg.slice(0, MAX_MESSAGE_LENGTH))
       : [];
-    return { type, level: safeLevel, args, timestamp };
+    return { sessionId, type, level: safeLevel, args, timestamp };
   }
 
   const message = boundedText(payload.message, MAX_MESSAGE_LENGTH);
   if (!message) return null;
 
   return {
+    sessionId,
     type,
     level: safeLevel,
     message,

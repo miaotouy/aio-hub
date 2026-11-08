@@ -10,6 +10,8 @@ export function useCanvasStateConsumer(selected?: () => string | null) {
   const activeCanvasId = ref<string | null>(null);
   const lastFileChangeTimestamp = ref(0);
   const previewOverrides = ref<Record<string, string>>({});
+  const previewRevision = ref("");
+  const previewEntryFile = ref("index.html");
   const error = ref("");
   let cleanupBus: (() => void) | undefined;
   let stop: WatchStopHandle | undefined;
@@ -28,6 +30,8 @@ export function useCanvasStateConsumer(selected?: () => string | null) {
       const state = await backendCanvasFilesClient.state(current);
       if (!initialized || request !== generation || current !== id()) return;
       previewOverrides.value = state.preview;
+      previewRevision.value = state.revision;
+      previewEntryFile.value = state.metadata?.entryFile || "index.html";
       error.value = "";
       lastFileChangeTimestamp.value = Date.now();
     } catch (failure) {
@@ -66,6 +70,7 @@ export function useCanvasStateConsumer(selected?: () => string | null) {
         id,
         () => {
           previewOverrides.value = {};
+          previewRevision.value = "";
           void refresh();
         },
         { immediate: true }
@@ -91,6 +96,8 @@ export function useCanvasStateConsumer(selected?: () => string | null) {
     activeCanvasId,
     lastFileChangeTimestamp,
     previewOverrides,
+    previewRevision,
+    previewEntryFile,
     error,
     refresh,
     initialize,

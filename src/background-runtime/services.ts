@@ -152,7 +152,8 @@ export class BackgroundRuntimeServices {
     publishChatSettingsChanged?: () => void,
     publishWorldbooksChanged?: () => void,
     publishRecallWorkspaceChanged?: () => void,
-    publishCanvasFilesChanged?: () => void
+    publishCanvasFilesChanged?: () => void,
+    publishCanvasRuntimeChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -236,7 +237,8 @@ export class BackgroundRuntimeServices {
         },
         context?.pluginDevelopmentRoot,
         publishCanvasFilesChanged,
-        context?.canvasTemplateRoot
+        context?.canvasTemplateRoot,
+        publishCanvasRuntimeChanged
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);

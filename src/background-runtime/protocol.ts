@@ -115,6 +115,10 @@ export type BackgroundRecallWorkspaceChangedEvent = {
   type: "recall-workspace-changed";
 };
 
+export type BackgroundCanvasRuntimeChangedEvent = {
+  type: "canvas-runtime-changed";
+};
+
 export type BackgroundCanvasFilesChangedEvent = {
   type: "canvas-files-changed";
 };

@@ -31,7 +31,6 @@ import type {
   CanvasTemplateOption,
   CanvasProjectRecovery,
 } from "@/shared/canvas/projects";
-import { useCanvasErrors } from "../composables/useCanvasErrors";
 import { ElMessageBox } from "element-plus";
 import { backendCanvasFilesClient } from "@/services/backend-canvas-files-client";
 
@@ -81,7 +80,6 @@ export const useCanvasStore = defineStore("canvas", () => {
   }
 
   // --- 子模块 ---
-  const errorModule = useCanvasErrors(config);
   const projectCatalog = ref<CanvasProjectCatalog | null>(null);
   const pendingCommands = new Map<
     string,
@@ -171,7 +169,6 @@ export const useCanvasStore = defineStore("canvas", () => {
         if (externalChangeTimer) clearTimeout(externalChangeTimer);
         externalChangeTimer = setTimeout(() => {
           externalChangeTimer = null;
-          errorModule.markErrorsAsStale(canvasId);
           void refreshGitStatus(canvasId).catch((error) =>
             logger.warn("画布 Git 状态刷新失败", error)
           );
@@ -635,13 +632,6 @@ export const useCanvasStore = defineStore("canvas", () => {
     performHealthCheck,
     openInVSCode,
     // 运行时错误管理（转发子模块）
-    runtimeErrors: errorModule.runtimeErrors,
-    addRuntimeError: errorModule.addRuntimeError,
-    clearRuntimeErrors: errorModule.clearRuntimeErrors,
-    markErrorsAsStale: errorModule.markErrorsAsStale,
-    clearStaleRuntimeErrors: errorModule.clearStaleRuntimeErrors,
-    getActiveRuntimeErrors: errorModule.getActiveRuntimeErrors,
-    getFormattedErrorContext: errorModule.getFormattedErrorContext,
     // 配置
     config,
     resetConfig,

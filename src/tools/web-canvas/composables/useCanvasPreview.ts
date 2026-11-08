@@ -92,8 +92,15 @@ export function useCanvasPreview(options: {
   entryFile?: () => string;
   readFile: (canvasId: string, path: string) => Promise<string | null>;
   previewOverrides?: () => Record<string, string>;
+  previewRevision?: () => string;
+  beginPreview?: (
+    canvasId: string,
+    revision: string,
+    generation: number
+  ) => Promise<string>;
 }) {
   const previewSrc = ref("");
+  const previewSessionId = ref("");
   const previewSrcdoc = ref("");
   const isRefreshing = ref(false);
   const consoleMessages = ref<ConsoleMessage[]>([]);
@@ -106,12 +113,15 @@ export function useCanvasPreview(options: {
    */
   const refreshPreview = debounce(async () => {
     const current = ++generation;
+    isRefreshing.value = true;
     try {
       const canvasId = options.canvasId();
       const path = options.basePath();
       const entry = options.entryFile?.() || "index.html";
+      const revision = options.previewRevision?.() || "";
+      const overrides = options.previewOverrides?.() || {};
 
-      if (!canvasId || !path) return;
+      if (!canvasId || !path || (options.beginPreview && !revision)) return;
 
       // 读取入口文件内容
       const entryContent = await options.readFile(canvasId, entry);
@@ -122,12 +132,12 @@ export function useCanvasPreview(options: {
         return;
       }
 
-      let content = inlinePreviewOverrides(
-        entryContent,
-        entry,
-        options.previewOverrides?.() || {}
-      );
+      let content = inlinePreviewOverrides(entryContent, entry, overrides);
 
+      const sessionId = options.beginPreview
+        ? await options.beginPreview(canvasId, revision, current)
+        : crypto.randomUUID();
+      if (disposed || current !== generation) return;
       const source = await htmlPreview.render(
         { canvasId, basePath: path },
         (finalBaseUrl) => {
@@ -148,6 +158,7 @@ export function useCanvasPreview(options: {
           function sendToHost(level, args) {
             window.parent.postMessage({
               type: 'canvas-console',
+              sessionId: ${JSON.stringify(sessionId)},
               level: level,
               args: Array.from(args).map(arg => {
                 try { return typeof arg === 'object' ? JSON.stringify(arg) : String(arg); }
@@ -157,13 +168,22 @@ export function useCanvasPreview(options: {
             }, '*');
           }
 
+          function normalizeSource(value) {
+            if (typeof value !== "string") return value;
+            return value.split(window.location.href).join(${JSON.stringify(entry)}).split(${JSON.stringify(finalBaseUrl)}).join("");
+          }
+
           function sendErrorToHost(errorData) {
             // 避免发送空消息
             if (!errorData.message) return;
             
             window.parent.postMessage({
               type: 'canvas-runtime-error',
+              sessionId: ${JSON.stringify(sessionId)},
               ...errorData,
+              message: normalizeSource(errorData.message),
+              filename: normalizeSource(errorData.filename),
+              stack: normalizeSource(errorData.stack),
               timestamp: Date.now()
             }, '*');
           }
@@ -255,11 +275,14 @@ export function useCanvasPreview(options: {
         }
       );
       if (disposed || current !== generation) return;
+      previewSessionId.value = sessionId;
       previewSrcdoc.value = source.srcdoc;
       previewSrc.value = source.src;
     } catch (error) {
       if (!disposed && current === generation)
         errorHandler.error(error, "更新画布预览失败");
+    } finally {
+      if (current === generation) isRefreshing.value = false;
     }
   }, 300);
   onScopeDispose(() => {
@@ -287,6 +310,7 @@ export function useCanvasPreview(options: {
 
   return {
     previewSrc,
+    previewSessionId,
     previewSrcdoc,
     isRefreshing,
     consoleMessages,

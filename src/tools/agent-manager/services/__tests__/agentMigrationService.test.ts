@@ -195,3 +195,26 @@ describe("agent recall migration", () => {
     expect(migrateAgent(agent)).toBe(false);
   });
 });
+
+it("migrates Canvas diagnostics overrides while retaining extension fields and newer explicit values", () => {
+  const agent = legacyAgent();
+  agent.toolCallConfig!.toolSettings = {
+    "web-canvas": {
+      canvasId: "canvas",
+      maxRuntimeErrors: 4,
+      config: {
+        maxRuntimeErrors: 20,
+        autoIncludeErrors: false,
+        extension: "keep",
+      },
+    },
+  };
+  migrateAgent(agent);
+  expect(agent.toolCallConfig!.toolSettings!["web-canvas"]).toEqual({
+    canvasId: "canvas",
+    maxRuntimeErrors: 4,
+    autoIncludeErrors: false,
+    config: { extension: "keep" },
+  });
+  expect(migrateAgent(agent)).toBe(false);
+});

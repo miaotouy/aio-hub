@@ -34,6 +34,7 @@ export interface CanvasFileReceipt {
   file: Omit<CanvasFileSnapshot, "content">;
 }
 export interface CanvasFileState {
+  revision: string;
   metadata: CanvasMetadata;
   files: CanvasFileNode[];
   candidates: Omit<CanvasCandidate, "before" | "after">[];

@@ -29,7 +29,13 @@ it("subscribes before reading and drops a late canvas response; notifications re
   const stale = deferred<{ preview: object }>();
   const selected = ref("first");
   mocks.state.mockImplementation(async (id: string) =>
-    id === "first" ? stale.promise : { preview: { "index.html": id } }
+    id === "first"
+      ? stale.promise
+      : {
+          preview: { "index.html": id },
+          revision: id,
+          metadata: { entryFile: id + ".html" },
+        }
   );
   let consumer!: ReturnType<typeof useCanvasStateConsumer>;
   const wrapper = mount(
@@ -48,6 +54,8 @@ it("subscribes before reading and drops a late canvas response; notifications re
   stale.resolve({ preview: { "index.html": "stale" } });
   await flushPromises();
   expect(consumer.previewOverrides.value).toEqual({ "index.html": "second" });
+  expect(consumer.previewRevision.value).toBe("second");
+  expect(consumer.previewEntryFile.value).toBe("second.html");
   mocks.state.mockResolvedValue({ preview: { "style.css": "body{}" } });
   mocks.changed?.();
   await flushPromises();

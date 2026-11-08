@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CanvasFiles } from "./canvas/files";
 import { CanvasProjects } from "./canvas/projects";
+import { CanvasRuntime } from "./canvas/runtime";
 import { createCanvasFileTool } from "./canvas/tool";
 import {
   createSkillTools,
@@ -131,7 +132,8 @@ export class BackendServices {
     publishPluginsChanged?: () => void,
     pluginDevelopmentRoot?: string,
     publishCanvasChanged?: () => void,
-    canvasTemplateRoot?: string
+    canvasTemplateRoot?: string,
+    publishCanvasRuntimeChanged?: () => void
   ) {
     const plugins = (this.plugins = new PluginManagement(
       root,
@@ -255,7 +257,11 @@ export class BackendServices {
         ...(skills ? createSkillTools(root, skills) : []),
         ...(assets ? [createAssetManagementTool(assets)] : []),
         fileTool,
-        createCanvasFileTool(canvasFiles, canvasProjects),
+        createCanvasFileTool(
+          canvasFiles,
+          canvasProjects,
+          new CanvasRuntime(root, canvasFiles, publishCanvasRuntimeChanged)
+        ),
         vcpRuntime.approvalTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries

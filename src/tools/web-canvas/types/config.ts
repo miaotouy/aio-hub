@@ -16,10 +16,6 @@
  * Canvas 工具配置接口
  */
 export interface CanvasConfig {
-  // 运行时错误相关
-  maxRuntimeErrors: number;
-  autoIncludeErrors: boolean;
-
   // 预览行为
   autoOpenPreview: boolean;
   previewRefreshDelay: number; // 毫秒

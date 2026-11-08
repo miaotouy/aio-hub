@@ -504,6 +504,7 @@ export class CanvasFiles {
       const metadata = await this.metadata(id),
         base = await this.projectPath(id);
       let count = 0;
+      const versions: unknown[] = [];
       const walk = async (
         dir: string,
         prefix = "",
@@ -525,14 +526,22 @@ export class CanvasFiles {
             fail("CANVAS_TREE_TOO_LARGE", "项目文件过多，请拆分项目后重试");
           const relative = prefix + entry.name;
           const target = await this.filePath(id, relative),
-            stat = await fs.lstat(target);
+            stat = await fs.lstat(target, { bigint: true });
+          versions.push([
+            relative,
+            String(stat.ino),
+            String(stat.dev),
+            String(stat.size),
+            String(stat.mtimeNs),
+            String(stat.ctimeNs),
+          ]);
           if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory()))
             fail("CANVAS_PATH_INVALID", "项目包含链接或特殊文件，请移除后重试");
           result.push({
             name: entry.name,
             path: relative,
             isDirectory: stat.isDirectory(),
-            size: stat.size,
+            size: Number(stat.size),
             status: "clean",
             ...(stat.isDirectory()
               ? { children: await walk(target, relative + "/", depth + 1) }
@@ -567,6 +576,9 @@ export class CanvasFiles {
           preview[candidate.path] = candidate.after;
       }
       return {
+        revision: hash(
+          JSON.stringify([metadata, versions, preview, summaries])
+        ),
         metadata,
         files,
         candidates: summaries,

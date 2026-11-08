@@ -143,9 +143,11 @@ const initialize = (
     () => write({ type: "chat-settings-changed" }),
     () => write({ type: "worldbooks-changed" }),
     () => write({ type: "recall-workspace-changed" }),
-    () => write({ type: "canvas-files-changed" })
+    () => write({ type: "canvas-files-changed" }),
+    () => write({ type: "canvas-runtime-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
+  write({ type: "canvas-runtime-changed" });
 };
 const heartbeat = setInterval(
   () => write({ type: "heartbeat", at: Date.now() }),

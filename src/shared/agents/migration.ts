@@ -188,6 +188,29 @@ export function createAgentMigrator(
     // 8. 清理未发布的 Knowledge 阶段性字段，正式授权只使用 knowledgeAccess。
     if (migrateKnowledgeAccess(agent)) hasChanges = true;
 
+    const canvas = agent.toolCallConfig?.toolSettings?.["web-canvas"];
+    const legacyCanvas = canvas?.config;
+    if (
+      canvas &&
+      legacyCanvas &&
+      typeof legacyCanvas === "object" &&
+      !Array.isArray(legacyCanvas)
+    ) {
+      for (const key of ["maxRuntimeErrors", "autoIncludeErrors"] as const) {
+        const value = legacyCanvas[key];
+        if (
+          (key === "autoIncludeErrors" && typeof value === "boolean") ||
+          (key === "maxRuntimeErrors" &&
+            typeof value === "number" &&
+            Number.isFinite(value))
+        ) {
+          if (canvas[key] === undefined) canvas[key] = value;
+          delete legacyCanvas[key];
+          hasChanges = true;
+        }
+      }
+      if (!Object.keys(legacyCanvas).length) delete canvas.config;
+    }
     return hasChanges;
   }
 

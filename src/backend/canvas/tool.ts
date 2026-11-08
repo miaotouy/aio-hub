@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { CanvasFiles } from "./files";
 import type { CanvasProjects } from "./projects";
 import { canvasProjectMethods } from "./project-tool";
+import type { CanvasRuntime } from "./runtime";
+import { canvasRuntimeMethods, runtimeContext } from "./runtime-tool";
 import { stableJson } from "../../shared/runtime/json";
 import {
   assertCanvasId,
@@ -43,7 +45,8 @@ function identity(
 }
 export function createCanvasFileTool(
   files: CanvasFiles,
-  projects?: CanvasProjects
+  projects?: CanvasProjects,
+  runtime?: CanvasRuntime
 ): ToolService {
   const canvasIdParameter = {
     name: "canvasId",
@@ -196,19 +199,46 @@ export function createCanvasFileTool(
     name: "Web Canvas",
     description: "版本保护的画布文件编辑、候选预览与审批保存",
     defaultSettings: { canvasId: "" },
+    settingsFields: [
+      {
+        name: "canvasId",
+        type: "string",
+        label: "绑定画布 ID",
+        defaultValue: "",
+      },
+      {
+        name: "maxRuntimeErrors",
+        type: "integer",
+        label: "上下文错误数量",
+        description: "0–50 条；预览错误统一保留最近记录",
+        defaultValue: 10,
+      },
+      {
+        name: "autoIncludeErrors",
+        type: "boolean",
+        label: "自动包含预览错误",
+        defaultValue: true,
+      },
+    ],
     initialize: async () => {
       await files.initialize();
       await projects?.initialize();
+      await runtime?.initialize();
     },
     dispose: async () => {
       try {
-        await files.close();
+        try {
+          await runtime?.close();
+        } finally {
+          await files.close();
+        }
       } finally {
         await projects?.close();
       }
     },
     methods: [
       ...(projects ? canvasProjectMethods(projects) : []),
+      ...(runtime ? canvasRuntimeMethods(runtime, identity) : []),
       {
         kind: "query",
         metadata: {
@@ -346,8 +376,19 @@ export function createCanvasFileTool(
         }
       };
       visit(state.files);
+      const errors = runtime
+        ? await runtimeContext(
+            runtime,
+            state.metadata.id,
+            settings,
+            state.revision
+          )
+        : "";
       signal.throwIfAborted();
-      return `Canvas Project: ${state.metadata.name}\nCanvas ID: ${state.metadata.id}\nEntry File: ${state.metadata.entryFile}\nFiles:\n${lines.join("\n")}\nPending file edits: ${state.candidates.filter((candidate) => candidate.status === "pending").length}\nRead a file before editing to obtain its version. Proposed edits are previewed before approval; accepted edits are saved by the shared canvas owner.`;
+      return (
+        errors +
+        `Canvas Project: ${state.metadata.name}\nCanvas ID: ${state.metadata.id}\nEntry File: ${state.metadata.entryFile}\nFiles:\n${lines.join("\n")}\nPending file edits: ${state.candidates.filter((candidate) => candidate.status === "pending").length}\nRead a file before editing to obtain its version. Proposed edits are previewed before approval; accepted edits are saved by the shared canvas owner.`
+      );
     },
   };
 }

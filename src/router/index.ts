@@ -158,8 +158,10 @@ export function initDynamicRoutes() {
 export function refreshCurrentRoute() {
   const { fullPath, matched } = router.currentRoute.value;
   // 如果当前没有匹配到路由，或者匹配到了 fallback，则尝试重新导航到当前路径
+  // The initial navigation still owns the actual URL while currentRoute is START_LOCATION.
+  // Redirecting its placeholder path here loses dedicated-window routes on reload.
   if (
-    matched.length === 0 ||
+    matched.length > 0 &&
     matched.some((m) => m.name === "NotFound" || !m.components?.default)
   ) {
     router.replace(fullPath);

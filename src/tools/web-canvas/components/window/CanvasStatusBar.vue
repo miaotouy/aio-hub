@@ -38,17 +38,17 @@
         popper-class="canvas-error-popover"
       >
         <template #reference>
-          <div class="error-badge">
+          <button type="button" class="error-badge" aria-label="查看预览错误">
             <AlertCircle :size="12" />
             <span>{{ errorCount }}</span>
-          </div>
+          </button>
         </template>
 
         <div class="error-details">
           <div class="error-header">
-            <span>Runtime Errors ({{ errorCount }})</span>
+            <span>预览错误（{{ errorCount }}）</span>
             <el-button link type="primary" size="small" @click="clearErrors"
-              >Clear</el-button
+              >清空</el-button
             >
           </div>
           <el-scrollbar max-height="300px">
@@ -70,13 +70,17 @@
         </div>
       </el-popover>
     </div>
+    <span v-if="runtime.error.value" role="alert"
+      >{{ runtime.error.value }}
+      <el-button link @click="runtime.refresh">重试</el-button></span
+    >
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
 import { FileText, AlertCircle } from "lucide-vue-next";
-import { useCanvasStore } from "../../stores/canvasStore";
+import { useCanvasErrors } from "../../composables/useCanvasErrors";
 
 const props = defineProps<{
   canvasId: string;
@@ -85,14 +89,14 @@ const props = defineProps<{
   pendingCount: number;
 }>();
 
-const canvasStore = useCanvasStore();
+const runtime = useCanvasErrors(() => props.canvasId);
 const errors = computed(() =>
-  canvasStore.getActiveRuntimeErrors(props.canvasId)
+  runtime.snapshot.value.errors.filter((error) => !error.stale)
 );
 const errorCount = computed(() => errors.value.length);
 
 function clearErrors() {
-  canvasStore.clearRuntimeErrors(props.canvasId);
+  void runtime.clear();
 }
 </script>
 
@@ -127,6 +131,9 @@ function clearErrors() {
 
 .pending-badge,
 .error-badge {
+  border: 0;
+  background: transparent;
+  font: inherit;
   display: flex;
   align-items: center;
   gap: 6px;

@@ -73,6 +73,7 @@ interface Host {
   onChatSettingsChanged?(): void;
   onRecallWorkspaceChanged?(): void;
   onCanvasFilesChanged?(): void;
+  onCanvasRuntimeChanged?(): void;
   onWorldbooksChanged?(): void;
   onSkillSettingsChanged?(): void;
   onVcpSettingsChanged?(): void;
@@ -292,13 +293,16 @@ export class BackgroundRuntime {
         (message?.type === "chat-pipeline-settings-changed" ||
           message?.type === "recall-workspace-changed" ||
           message?.type === "canvas-files-changed" ||
+          message?.type === "canvas-runtime-changed" ||
           message?.type === "chat-settings-changed" ||
           message?.type === "worldbooks-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          if (message.type === "canvas-files-changed")
+          if (message.type === "canvas-runtime-changed")
+            this.host.onCanvasRuntimeChanged?.();
+          else if (message.type === "canvas-files-changed")
             this.host.onCanvasFilesChanged?.();
           else if (message.type === "recall-workspace-changed")
             this.host.onRecallWorkspaceChanged?.();

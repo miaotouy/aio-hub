@@ -49,3 +49,35 @@ it("inlines candidate HTML, CSS and JS in the isolated preview", async () => {
     vi.useRealTimers();
   }
 });
+
+it("does not publish an earlier render after a newer preview registration completes", async () => {
+  vi.useFakeTimers();
+  try {
+    let finish!: (value: string) => void;
+    let calls = 0;
+    const preview = useCanvasPreview({
+      canvasId: () => "cp_20260811_abc123",
+      basePath: () => "C:/canvas",
+      readFile: async () => "<html><head></head><body>preview</body></html>",
+      previewRevision: () => "saved",
+      beginPreview: async () =>
+        ++calls === 1
+          ? new Promise<string>((resolve) => {
+              finish = resolve;
+            })
+          : "new-render",
+    });
+    preview.refreshPreview();
+    await vi.advanceTimersByTimeAsync(300);
+    preview.refreshPreview();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(preview.previewSessionId.value).toBe("new-render");
+    finish("old-render");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(preview.previewSessionId.value).toBe("new-render");
+    expect(preview.previewSrcdoc.value).toContain('sessionId: "new-render"');
+  } finally {
+    vi.useRealTimers();
+  }
+});

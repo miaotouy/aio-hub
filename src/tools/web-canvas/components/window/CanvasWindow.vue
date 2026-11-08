@@ -27,6 +27,10 @@
       @close="closeWindow"
     />
 
+    <p v-if="runtimeReportError" role="alert">
+      {{ runtimeReportError }}
+      <el-button link @click="forceRefresh">刷新预览</el-button>
+    </p>
     <p v-if="fileStateError" role="alert">
       {{ fileStateError }}
       <el-button link @click="refreshFiles">重试</el-button>
@@ -36,10 +40,10 @@
       <CanvasPreviewPane
         ref="previewPaneRef"
         :preview-src="previewSrc"
+        :session-id="previewSessionId"
         :preview-srcdoc="previewSrcdoc"
         :is-refreshing="isRefreshing"
         @console-message="handleConsoleMessage"
-        @load="onPreviewLoad"
       />
     </div>
 
@@ -47,11 +51,7 @@
     <CanvasStatusBar
       v-if="showStatusBar"
       :canvas-id="activeCanvasId || ''"
-      :current-file="
-        canvasStore.activeFile ||
-        activeCanvas?.metadata.entryFile ||
-        'index.html'
-      "
+      :current-file="canvasStore.activeFile || previewEntryFile || 'index.html'"
       :file-count="activeCanvas?.metadata.fileCount || 0"
       :pending-count="dirtyFilesCount"
     />
@@ -72,11 +72,15 @@ import CanvasPreviewPane from "./CanvasPreviewPane.vue";
 import CanvasTitleBar from "./CanvasTitleBar.vue";
 import CanvasStatusBar from "./CanvasStatusBar.vue";
 import { createModuleLogger } from "@/utils/logger";
-import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
+import { backendCanvasRuntimeClient } from "@/services/backend-canvas-runtime-client";
+import type { CanvasPreviewMessage } from "./CanvasPreviewPane.vue";
 
 const logger = createModuleLogger("Canvas/Window");
 const attrs = useAttrs();
-const windowSyncBus = useWindowSyncBus();
+const previewOwner = crypto.randomUUID();
+let reportSequence = 0,
+  reportsInFlight = 0;
+const runtimeReportError = ref("");
 
 // 1. 状态同步消费者
 const activeCanvasId = ref<string | null>(
@@ -88,6 +92,8 @@ const {
   activeCanvasId: syncedId,
   lastFileChangeTimestamp,
   previewOverrides,
+  previewRevision,
+  previewEntryFile,
 } = useCanvasStateConsumer(() => activeCanvasId.value);
 
 // 调试日志：检查状态来源
@@ -121,6 +127,7 @@ const canvasBasePath = ref<string | null>(null);
 // 3. 预览引擎
 const {
   previewSrc,
+  previewSessionId,
   previewSrcdoc,
   isRefreshing,
   consoleMessages,
@@ -132,6 +139,23 @@ const {
   readFile: async (id, path) =>
     previewOverrides.value[path] ?? (await storage.readPhysicalFile(id, path)),
   previewOverrides: () => previewOverrides.value,
+  previewRevision: () => previewRevision.value,
+  entryFile: () => previewEntryFile.value,
+  beginPreview: async (id, revision, generation) => {
+    const result = await backendCanvasRuntimeClient.begin(
+      id,
+      revision,
+      previewOwner,
+      generation,
+      crypto.randomUUID()
+    );
+    runtimeReportError.value = "";
+    return result.id;
+  },
+});
+
+watch(previewSessionId, () => {
+  runtimeReportError.value = "";
 });
 
 // 4. UI 状态
@@ -160,6 +184,7 @@ watch(
         storage.getCanvasBasePath(newId),
       ]);
 
+      if (activeCanvasId.value !== newId) return;
       if (metadata) {
         activeCanvas.value = { metadata };
       }
@@ -179,49 +204,44 @@ watch(lastFileChangeTimestamp, () => {
   refreshPreview();
 });
 
-function handleConsoleMessage(payload: any) {
-  // 处理运行时错误
-  if (payload.type === "canvas-runtime-error" && activeCanvasId.value) {
-    const runtimeError = {
-      canvasId: activeCanvasId.value,
-      level: payload.level,
-      message: payload.message,
-      filename: payload.filename,
-      lineno: payload.lineno,
-      colno: payload.colno,
-      stack: payload.stack,
-      timestamp: payload.timestamp,
-    } as const;
-    canvasStore.addRuntimeError(runtimeError);
-
-    // 独立预览窗口拥有自己的 Pinia 实例；显式回传到主窗口，
-    // 才能被 Agent 的 getExtraPromptContext 读取。
-    void windowSyncBus.syncState(
-      "canvas:runtime-error" as any,
-      runtimeError,
-      runtimeError.timestamp,
-      true,
-      "main"
-    );
+function handleConsoleMessage(payload: CanvasPreviewMessage) {
+  if (payload.type === "canvas-runtime-error") {
+    if (reportsInFlight >= 20) {
+      runtimeReportError.value = "预览错误较多，部分记录已跳过，请修复后刷新";
+      return;
+    }
+    reportsInFlight++;
+    void backendCanvasRuntimeClient
+      .report(payload.sessionId, String(++reportSequence), {
+        level:
+          payload.level === "warn" || payload.level === "info"
+            ? payload.level
+            : "error",
+        message: payload.message || "预览运行错误",
+        filename: payload.filename,
+        lineno: payload.lineno,
+        colno: payload.colno,
+        stack: payload.stack,
+      })
+      .catch((error) => {
+        if (payload.sessionId !== previewSessionId.value) return;
+        if (!runtimeReportError.value) logger.warn("保存预览错误失败", error);
+        runtimeReportError.value = "预览错误保存失败，请刷新预览后重试";
+      })
+      .finally(() => reportsInFlight--);
     return;
   }
 
   // 处理控制台消息
   const msg: ConsoleMessage = {
     id: Math.random().toString(36).slice(2),
-    level: payload.level,
-    args: payload.args,
+    level: payload.level || "log",
+    args: payload.args || [],
     timestamp: payload.timestamp,
   };
   consoleMessages.value.push(msg);
   if (consoleMessages.value.length > 100) {
     consoleMessages.value.shift();
-  }
-}
-
-function onPreviewLoad() {
-  if (activeCanvasId.value) {
-    canvasStore.clearStaleRuntimeErrors(activeCanvasId.value);
   }
 }
 

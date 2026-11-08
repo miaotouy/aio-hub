@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { useCanvasStore } from "../stores/canvasStore";
+import BackendToolSettingsForm from "@/components/common/BackendToolSettingsForm.vue";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import { canvasSettingsConfig } from "../config";
 import { ElMessageBox } from "element-plus";
@@ -48,7 +49,7 @@ const handleUpdate = (newConfig: any) => {
 const handleReset = async () => {
   try {
     await ElMessageBox.confirm(
-      "确定要将所有画布设置重置为默认值吗？此操作不可撤销。",
+      "确定将当前窗口的预览与编辑器偏好重置为默认值吗？",
       "重置确认",
       {
         confirmButtonText: "确定重置",
@@ -58,7 +59,7 @@ const handleReset = async () => {
       }
     );
     store.resetConfig();
-    customMessage.success("设置已重置为默认值");
+    customMessage.success("窗口偏好已重置");
   } catch {
     // 用户取消
   }
@@ -71,13 +72,14 @@ const handleReset = async () => {
       <div class="settings-header">
         <div class="header-info">
           <h3 class="header-title">画布配置</h3>
-          <p class="header-desc">配置 Agent 协作策略、预览行为及编辑器偏好</p>
+          <p class="header-desc">共享协作配置与当前窗口的预览、编辑器偏好</p>
         </div>
         <el-button :icon="RotateCcw" @click="handleReset" plain type="danger">
-          一键重置
+          重置偏好
         </el-button>
       </div>
 
+      <BackendToolSettingsForm tool-id="web-canvas" />
       <el-collapse v-model="activeCollapse">
         <el-collapse-item
           v-for="section in canvasSettingsConfig"

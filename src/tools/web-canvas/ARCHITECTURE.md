@@ -13,9 +13,9 @@
 | 候选差异展示                             | `components/CanvasCandidateDiff.vue`；聊天审批、子任务审批和工具任务页共用 |
 | 模板、项目创建／删除／修复、元数据与索引 | `src/backend/canvas/projects.ts`、`templates.ts`                           |
 | Git 状态、提交与丢弃                     | `src/backend/canvas/checkpoints.ts`，通过项目队列发布检查点                |
-| 预览运行时错误                           | 窗口 `useCanvasErrors` 与现有消息总线，待接后台                            |
+| 预览运行时错误                           | `src/backend/canvas/runtime.ts`；窗口采集与共享查询投影                    |
 
-旧窗口 Agent、项目、模板与 Git 文件系统所有者已退出。运行时错误继续按[整体实施方案](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)交接；后台 Agent 目录当前提供文件能力。
+旧窗口 Agent、项目、模板与 Git 文件系统所有者已退出。预览错误与文件能力共用后台工具目录，归档与保留策略按[整体实施方案](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)继续收口。
 
 ## 2. 存储与版本
 
@@ -25,6 +25,7 @@
 {appDataRoot}/
 ├── backend/canvas-files.sqlite     # 文件候选、写盘日志与接受回执
 ├── backend/canvas-projects.sqlite  # 项目操作日志、迁移标记与接受回执
+├── backend/canvas-runtime.sqlite   # 预览身份、错误记录与限量事件回执
 └── canvases/
     ├── projects.json               # 现有项目索引
     ├── projects/{canvasId}/
@@ -118,7 +119,13 @@ Git 状态查询由后台执行，关闭索引统计回写。提交与丢弃固�
 
 项目快照限制 40 层、10,000 项、单个二进制文件 64 MiB、总量 256 MiB，包含内部 Git 数据。完整副本检查点优先保证可恢复性；历史目录保留、容量回收及统一归档随整体方案继续施工。全局外部写入与目录改名间的操作系统级竞态仍纳入文件卷阶段。
 
-预览注入脚本捕获 console、window.onerror 和 unhandledrejection。`CanvasWindow` 校验来源后记录本窗口错误，并沿 `canvas:runtime-error` 回传到现有窗口投影；`useCanvasErrors` 负责去重、限量与过期处理。后台上下文当前只注入项目与文件信息，运行时错误上下文随该领域接管恢复。
+预览注入脚本捕获 console、window.onerror 和 unhandledrejection；窗口负责实际 WebView 采集。后台 `runtime.ts` 保存预览身份、文件／候选版本与错误，关闭采集窗口后仍可查询已接受记录。预览登记、错误上报及清空通过用户专属持久任务执行，请求正文关闭通用审计；Agent 可调用 `read_canvas_runtime_errors` 查询。
+
+- 文件状态版本覆盖项目元数据、物理文件身份／纳秒时间与候选状态。渲染先固定此版本并登记预览，iframe 消息同时校验来源、opaque origin 和当前渲染身份；旧页面与迟到渲染保持隔离。预览专用资源地址转为项目路径后入库。
+- 同一采集器的新渲染使旧段过期；文件或候选变化后，旧版本错误退出活动上下文。后台重启保留历史错误并将旧段标为过期。跨采集窗口的同级别、消息、位置与堆栈去重。
+- 单项目保留最近 100 条、全局 2,000 条错误，保留 512 个预览段及 4,000 项限量事件回执。消息／文件名限 8,000 字符、堆栈限 16,000 字符；接收时间由后台记录。窗口限制并发上报，并提供溢出或保存失败提示。清空固定展示版本，新错误到达后拒绝旧清空；已确认事件重试保持幂等。
+- 双宿主 `canvas-runtime://changed` 独立发布无载荷通知，错误更新只刷新错误投影。文件变更通知同时刷新预览和错误有效性。状态栏订阅早于读取，读取与清空失败可重试，迟到响应保持项目隔离。
+- 后台上下文使用同一查询快照，只包含活动错误；数量限制为 0–50，诊断段限 16,000 字符，堆栈取前两行。项目输出标记为不可信数据；共享工具设置与 Agent 覆盖控制开关和数量。
 
 ## 7. Search/Replace 引擎
 
@@ -130,7 +137,7 @@ Git 状态查询由后台执行，关闭索引统计回写。提交与丢弃固�
 
 - `canvasStore.config` 当前通过 `useLocalStorage<CanvasConfig>("aio-canvas-config", DEFAULT_CANVAS_CONFIG)` 保存窗口偏好，包括预览行为、编辑器设置、VS Code 路径及默认模板。
 - 项目配置保存在 `.canvas.json`，列表索引保存在 `canvases/projects.json`。
-- Agent 文件工具读取其已保存的 `canvasId` 绑定；配置与运行时错误的剩余归属迁移在整体方案中跟踪。
+- `canvasId`、`maxRuntimeErrors`、`autoIncludeErrors` 使用既有版本化共享工具配置；Agent 可保存覆盖值。旧 Agent 的 `config` 内诊断字段迁为直接字段，扩展字段保留；画布设置面板复用共享工具表单。
 
 ## 9. 相关验证
 

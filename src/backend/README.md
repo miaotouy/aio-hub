@@ -155,3 +155,10 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 ## 验证
 
 `bun run test:backend-runtime` 使用独立 Node 测试配置，其中包含真实 Bun CJS Worker 的启动及重启恢复用例。
+
+## 插件清单与保存态
+
+- `plugins/catalog.ts`：读取安装目录及宿主指定的开发目录，返回数据型目录和逐项诊断。开发身份以 `-dev` 隔离；路径、读取限额与重复身份检查在后台执行。目录中的私密／内部默认值隐藏，专用配置快照返回完整 Schema。
+- `plugins/management.ts`：持有插件配置及启停策略的读取、版本保存、文件锁、操作回执与退出排空。沿用既有配置位置，首次保存备份原始字节，默认值按当前 Schema 补齐，未知字段与私有状态保留。
+- `../shared/runtime/plugins.ts`：`plugins.catalog/readSettings/saveSettings/readStates/saveStates` DTO。两宿主广播无载荷 `plugins://changed`；窗口 SDK 只提交命令，生产表单持有按插件隔离的编辑稿和未确认操作。
+- 插件可执行宿主、工具定义、上下文贡献与安装／卸载领域事务继续交接，进度见整体实施计划第 74 节。当前窗口适配器保留为迁移来源。

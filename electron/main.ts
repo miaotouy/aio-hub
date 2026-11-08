@@ -266,6 +266,7 @@ const backgroundRuntime = new BackgroundRuntime({
     environment: {
       assetStorageEnabled: true,
       appVersion: app.getVersion(),
+      pluginDevelopmentRoot: app.isPackaged ? undefined : process.env.AIO_PLUGIN_DEVELOPMENT_ROOT,
       root: app.getPath("userData"), runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked") : hostRoot,
     },
     files: new ContextFilePolicyReader(app.getPath("userData"), async () =>
@@ -292,6 +293,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onVcpEmoticonsChanged: () => publish('vcp-emoticons://changed', null),
   onToolSettingsChanged: () => publish('tool-settings://changed', null),
   onStartupChanged: () => publish('startup://changed', null),
+  onPluginsChanged: () => publish('plugins://changed', null),
   onKeyState: snapshot => publish(LLM_KEY_STATE_EVENT, snapshot),
   spawnWorker: () => spawnBackgroundBun(path.join(app.isPackaged ? process.resourcesPath : hostRoot, "background-runtime")),
 });

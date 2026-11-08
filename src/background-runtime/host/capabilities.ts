@@ -10,6 +10,7 @@ export interface BackgroundModelHostCapabilities {
 /** File and resource capabilities provided by the owning desktop host. */
 export interface BackgroundContextHostCapabilities {
   runtimeRoot: string;
+  pluginDevelopmentRoot?: string;
   recallBackup?: {
     port: import("./recall-backup").NativeRecallBackupPort;
     appVersion: string;

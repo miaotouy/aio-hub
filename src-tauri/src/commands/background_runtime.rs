@@ -144,6 +144,7 @@ enum WorkerFrame {
     VcpEmoticonsChanged {},
     ToolSettingsChanged {},
     StartupChanged {},
+    PluginsChanged {},
     KeyState {
         snapshot: Value,
     },
@@ -324,7 +325,8 @@ async fn start_locked(
         .ok_or_else(|| "后台 Worker 标准输出不可用".to_string())?;
     let initialization = serde_json::json!({
         "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION,
-        "assetStorageEnabled": true, "appVersion": app.package_info().version.to_string()
+        "assetStorageEnabled": true, "appVersion": app.package_info().version.to_string(),
+        "pluginDevelopmentRoot": if cfg!(debug_assertions) { Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("plugins")) } else { None }
     });
     stdin
         .write_all(format!("{}\n", initialization).as_bytes())
@@ -429,6 +431,9 @@ async fn start_locked(
                 Ok(WorkerFrame::UserProfilesChanged {}) => {
                     let _ = reader_app.emit("user-profiles://changed", ());
                 }
+                Ok(WorkerFrame::PluginsChanged {}) => {
+                    let _ = reader_app.emit("plugins://changed", ());
+                }
                 Ok(WorkerFrame::StartupChanged {}) => {
                     let _ = reader_app.emit("startup://changed", ());
                 }
@@ -526,6 +531,7 @@ async fn start_locked(
                 | WorkerFrame::VcpEmoticonsChanged {}
                 | WorkerFrame::ToolSettingsChanged {}
                 | WorkerFrame::StartupChanged {}
+                | WorkerFrame::PluginsChanged {}
                 | WorkerFrame::ChatPipelineSettingsChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
@@ -687,6 +693,11 @@ pub async fn background_runtime_call(
             | "tools.cancel"
             | "tools.listApprovals"
             | "tools.resolveApproval"
+            | "plugins.catalog"
+            | "plugins.readSettings"
+            | "plugins.saveSettings"
+            | "plugins.readStates"
+            | "plugins.saveStates"
             | "startup.read"
             | "startup.setEnabled"
             | "tools.getToolSettings"

@@ -26,8 +26,10 @@ declare global {
 }
 
 import { path } from "@/platform/native/sdk";
+import { backendPluginClient } from "./backend-plugin-client";
+import type { PluginCatalogSnapshot } from "../shared/runtime/plugins";
 import { getAppConfigDir } from "@/utils/appPath";
-import { readTextFile, readDir, exists } from "@/platform/native/fs";
+import { exists } from "@/platform/native/fs";
 import { arch, platform } from "@/platform/native/os";
 import { satisfies } from "compare-versions";
 import type {
@@ -64,6 +66,7 @@ const errorHandler = createModuleErrorHandler("services/plugin-loader");
  */
 export class PluginLoader {
   private devMode: boolean;
+  private catalog?: PluginCatalogSnapshot;
   private devPluginsDir: string;
   private prodPluginsDir: string | null = null;
 
@@ -85,11 +88,16 @@ export class PluginLoader {
    * 加载所有插件
    */
   async loadAll(): Promise<PluginLoadResult> {
+    this.catalog = await backendPluginClient.catalog();
     logger.info("开始加载所有插件");
 
     const result: PluginLoadResult = {
       plugins: [],
-      failed: [],
+      failed: this.catalog.failures.map((f) => ({
+        id: f.id,
+        path: "",
+        error: new Error(f.message),
+      })),
     };
 
     // 开发模式：同时加载开发和生产插件
@@ -108,7 +116,9 @@ export class PluginLoader {
       });
     } else {
       // 生产模式：仅加载生产插件
-      return await this.loadProdPlugins();
+      const installed = await this.loadProdPlugins();
+      installed.failed.push(...result.failed);
+      return installed;
     }
 
     return result;
@@ -128,10 +138,6 @@ export class PluginLoader {
     try {
       // 使用 Vite 的 import.meta.glob 扫描插件目录
       // 基于 manifest.json 来发现所有插件（包括 JS 和 Sidecar）
-      const manifestModules = import.meta.glob<{
-        default: PluginManifest;
-      }>("/plugins/*/manifest.json", { eager: false });
-
       // 扫描 JS 插件的入口文件
       const pluginModules = import.meta.glob<{
         default: JsPluginExport;
@@ -162,7 +168,12 @@ export class PluginLoader {
       });
 
       // 使用 manifest.json 作为插件发现的基础
-      const manifestPaths = Object.keys(manifestModules);
+      const developmentEntries = (
+        this.catalog ?? (await backendPluginClient.catalog())
+      ).entries.filter((e) => e.devMode);
+      const manifestPaths = developmentEntries.map(
+        (e) => "/" + e.installPath + "/manifest.json"
+      );
       logger.info(`发现 ${manifestPaths.length} 个开发插件`, {
         paths: manifestPaths,
       });
@@ -173,8 +184,9 @@ export class PluginLoader {
 
         try {
           // 加载 manifest
-          const manifestModule = await manifestModules[manifestPath]();
-          const manifest = manifestModule.default;
+          const manifest = developmentEntries.find(
+            (e) => "/" + e.installPath + "/manifest.json" === manifestPath
+          )!.manifest;
 
           // 开发模式下的安装路径（去掉 /manifest.json 和开头的 /）
           const devInstallPath = manifestPath.startsWith("/")
@@ -292,36 +304,12 @@ export class PluginLoader {
     }
 
     try {
-      // 检查插件目录是否存在
-      const dirExists = await exists(this.prodPluginsDir);
-      if (!dirExists) {
-        logger.warn("插件目录不存在，跳过加载", { dir: this.prodPluginsDir });
-        return result;
-      }
-
-      // 读取插件目录
-      const entries = await readDir(this.prodPluginsDir);
-
-      // 遍历每个插件目录
-      for (const entry of entries) {
-        if (!entry.isDirectory) continue;
-
-        const pluginId = entry.name;
-        const pluginPath = await path.join(this.prodPluginsDir, pluginId);
-
+      const catalog = this.catalog ?? (await backendPluginClient.catalog());
+      for (const entry of catalog.entries.filter((e) => !e.devMode)) {
+        const pluginId = entry.id,
+          pluginPath = entry.installPath;
         try {
-          // 读取 manifest.json
-          const manifestPath = await path.join(pluginPath, "manifest.json");
-          const manifestExists = await exists(manifestPath);
-
-          if (!manifestExists) {
-            logger.warn(`插件目录缺少 manifest.json: ${pluginId}`);
-            continue;
-          }
-
-          const manifestContent = await readTextFile(manifestPath);
-          const manifest: PluginManifest = JSON.parse(manifestContent);
-
+          const manifest = entry.manifest;
           // 根据插件类型加载
           if (manifest.type === "javascript") {
             // 加载 JS 插件

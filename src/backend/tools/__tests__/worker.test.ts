@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type {
+  PluginSettingsSnapshot,
+  PluginStatesSnapshot,
+} from "../../../shared/runtime/plugins";
 import type { StartupSnapshot } from "../../../shared/runtime/startup";
 import type { FileOperatorAuditSnapshot } from "../../../shared/file-operator/settings";
 import type { AgentRepositoryRpc } from "../../../shared/runtime/agents";
@@ -138,7 +142,47 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       ],
       { cwd: root, windowsHide: true }
     );
+    const pluginDirectory = path.join(data, "plugins/plugin-fixture");
+    await fs.mkdir(pluginDirectory, { recursive: true });
+    await fs.writeFile(
+      path.join(pluginDirectory, "manifest.json"),
+      JSON.stringify({
+        id: "plugin-fixture",
+        name: "Plugin Fixture",
+        version: "1.0.0",
+        type: "javascript",
+        main: "index.js",
+        host: { appVersion: "*", apiVersion: 3 },
+        settingsSchema: {
+          version: "1",
+          properties: {
+            flag: { type: "boolean", default: true, label: "Flag" },
+          },
+        },
+      })
+    );
     running = await worker(bundle, data);
+    const pluginBefore = await running.call<PluginSettingsSnapshot>(
+      "plugins.readSettings",
+      { id: "plugin-fixture" }
+    );
+    const pluginCommand = {
+      id: "plugin-fixture",
+      operationId: "save-plugin-fixture",
+      expectedRevision: pluginBefore.revision,
+      schemaRevision: pluginBefore.schemaRevision,
+      values: { flag: false, privateState: { retained: true } },
+    };
+    await running.call("plugins.saveSettings", pluginCommand);
+    const pluginStates = await running.call<PluginStatesSnapshot>(
+      "plugins.readStates",
+      null
+    );
+    await running.call("plugins.saveStates", {
+      operationId: "disable-plugin-fixture",
+      expectedRevision: pluginStates.revision,
+      states: { "plugin-fixture": false },
+    });
     const profileCommand = {
       operationId: "save-persona",
       expectedRevision: null,
@@ -271,6 +315,14 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     });
     await running.stop();
     running = await worker(bundle, data);
+    expect(
+      await running.call("plugins.saveSettings", pluginCommand)
+    ).toMatchObject({
+      values: { flag: false, privateState: { retained: true } },
+    });
+    expect(await running.call("plugins.readStates", null)).toMatchObject({
+      enabledStates: { "plugin-fixture": false },
+    });
     expect(
       (
         await observe(

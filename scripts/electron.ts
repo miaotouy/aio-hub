@@ -197,6 +197,8 @@ let stopping = false;
 let control: Awaited<ReturnType<typeof prepareDevControl>> | undefined;
 const env: NodeJS.ProcessEnv = { ...process.env, AIO_DESKTOP_HOST: "electron" };
 delete env.ELECTRON_RUN_AS_NODE;
+if (mode === "dev") env.AIO_PLUGIN_DEVELOPMENT_ROOT = path.join(root, "plugins");
+else delete env.AIO_PLUGIN_DEVELOPMENT_ROOT;
 // The shared Vue type graph exceeds Node's default 4 GiB heap on this project.
 if (
   (mode === "build" || mode === "package") &&

@@ -6,6 +6,12 @@ import {
 } from "./skills/management";
 import { createAssetManagementTool } from "./assets/management";
 import type { AssetManagementPort } from "../background-runtime/host/asset-management";
+import { PluginManagement } from "./plugins/management";
+import {
+  PLUGIN_MANAGEMENT_METHODS,
+  type PluginSettingsSave,
+  type PluginStatesSave,
+} from "../shared/runtime/plugins";
 import { BackendStartupRuntime } from "./startup/runtime";
 import {
   STARTUP_METHODS,
@@ -80,6 +86,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
   readonly startup: BackendStartupRuntime;
+  readonly plugins: PluginManagement;
   readonly fileSettings: FileOperatorSettingsRepository;
   readonly fileTransfers: FileTransferRuntime;
   readonly vcpEmoticons: VcpEmoticonIndex;
@@ -113,8 +120,15 @@ export class BackendServices {
     publishVcpRuntimeChanged?: () => void,
     publishVcpEmoticonsChanged?: () => void,
     publishToolSettingsChanged?: () => void,
-    publishStartupChanged?: () => void
+    publishStartupChanged?: () => void,
+    publishPluginsChanged?: () => void,
+    pluginDevelopmentRoot?: string
   ) {
+    this.plugins = new PluginManagement(
+      root,
+      pluginDevelopmentRoot,
+      publishPluginsChanged
+    );
     this.vcpSettings = new VcpSettingsRepository(root, () => {
       try {
         publishVcpSettingsChanged?.();
@@ -311,6 +325,29 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if ((PLUGIN_MANAGEMENT_METHODS as readonly string[]).includes(method)) {
+      if (method === "plugins.catalog" || method === "plugins.readStates") {
+        if (payload !== null)
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "插件查询无需参数");
+        return method === "plugins.catalog"
+          ? this.plugins.readCatalog()
+          : this.plugins.readStates();
+      }
+      assertArguments(payload);
+      if (method === "plugins.readSettings") {
+        if (
+          Object.keys(payload).some((k) => k !== "id") ||
+          typeof payload.id !== "string"
+        )
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "请选择插件");
+        return this.plugins.readSettings(payload.id);
+      }
+      if (method === "plugins.saveSettings")
+        return this.plugins.saveSettings(
+          payload as unknown as PluginSettingsSave
+        );
+      return this.plugins.saveStates(payload as unknown as PluginStatesSave);
+    }
     if ((STARTUP_METHODS as readonly string[]).includes(method)) {
       await this.ready;
       if (method === "startup.read") {
@@ -711,6 +748,7 @@ export class BackendServices {
         await this.userProfiles.close();
         await this.fileSettings.close();
         await this.vcpSettings.shutdown();
+        await this.plugins.shutdown();
       }
     }
   }

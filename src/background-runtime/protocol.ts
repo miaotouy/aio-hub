@@ -102,3 +102,5 @@ export type BackgroundToolSettingsChangedEvent = {
 };
 
 export type BackgroundStartupChangedEvent = { type: "startup-changed" };
+
+export type BackgroundPluginsChangedEvent = { type: "plugins-changed" };

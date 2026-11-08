@@ -16,6 +16,7 @@ export interface BackgroundHostServices {
     result: {
       root: string;
       runtimeRoot: string;
+      pluginDevelopmentRoot?: string;
       assetStorageEnabled?: true;
       appVersion?: string;
     };

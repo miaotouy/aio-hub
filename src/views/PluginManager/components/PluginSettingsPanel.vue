@@ -15,23 +15,16 @@
 -->
 
 <script setup lang="ts">
-import { ref, watch, computed } from "vue";
-import { pluginConfigService } from "@/services/plugin-config.service";
+import { computed } from "vue";
+import { usePluginSettingsEditor } from "../composables/usePluginSettingsEditor";
 import type {
   PluginProxy,
   SettingsSchema,
   SettingsProperty,
 } from "@/services/plugin-types";
 import type { SettingItem } from "@/types/settings-renderer";
-import { createModuleLogger } from "@/utils/logger";
-import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
-
-const logger = createModuleLogger("PluginManager/PluginSettingsPanel");
-const errorHandler = createModuleErrorHandler(
-  "PluginManager/PluginSettingsPanel"
-);
 
 // Props
 interface Props {
@@ -40,16 +33,14 @@ interface Props {
 
 const props = defineProps<Props>();
 
-// 内部配置数据
-const formData = ref<Record<string, any>>({});
-const originalData = ref<Record<string, any>>({});
-const loading = ref(false);
-const saving = ref(false);
-
-// 计算属性：配置模式
-const settingsSchema = computed<SettingsSchema | undefined>(() => {
-  return props.plugin?.manifest.settingsSchema;
-});
+const settings = usePluginSettingsEditor(() => props.plugin?.id);
+const editor = settings.state;
+const formData = computed(() => editor.value?.draft ?? {});
+const loading = computed(() => editor.value?.loading ?? false);
+const saving = computed(() => editor.value?.saving ?? false);
+const settingsSchema = computed<SettingsSchema | undefined>(
+  () => editor.value?.snapshot?.schema
+);
 
 // 计算属性：配置项列表（转换为 SettingItem 数组）
 const settingsItems = computed<SettingItem[]>(() => {
@@ -122,101 +113,15 @@ const settingsItems = computed<SettingItem[]>(() => {
       } as SettingItem;
     });
 });
-/**
- * 加载插件配置
- */
-async function loadConfig() {
-  if (!props.plugin) return;
-
-  loading.value = true;
-  try {
-    const config = await pluginConfigService.getAll(props.plugin.id);
-    if (config) {
-      formData.value = { ...config };
-      originalData.value = { ...config };
-    } else {
-      // 如果没有配置，使用默认值
-      const defaultConfig: Record<string, any> = {};
-      if (settingsSchema.value) {
-        for (const [key, property] of Object.entries(
-          settingsSchema.value.properties
-        )) {
-          // 兼容新旧格式
-          if ("defaultValue" in property) {
-            // SettingItem 格式
-            defaultConfig[key] = property.defaultValue;
-          } else if ("default" in property) {
-            // SettingsProperty 格式
-            defaultConfig[key] = (property as SettingsProperty).default;
-          }
-        }
-      }
-      formData.value = defaultConfig;
-      originalData.value = { ...defaultConfig };
-    }
-    logger.debug("配置加载完成", {
-      pluginId: props.plugin.id,
-      config: formData.value,
-    });
-  } catch (error) {
-    errorHandler.error(error as Error, "加载配置失败", {
-      context: { pluginId: props.plugin.id },
-    });
-  } finally {
-    loading.value = false;
-  }
+function handleSettingsUpdate(value: Record<string, unknown>) {
+  settings.update(value);
 }
-
-/**
- * 处理设置更新
- */
-function handleSettingsUpdate(newSettings: any) {
-  formData.value = newSettings;
-}
-
-/**
- * 取消修改
- */
 function cancelChanges() {
-  formData.value = { ...originalData.value };
-  customMessage.info("已取消修改");
+  void settings.reload();
 }
-
-/**
- * 保存配置
- */
 async function saveConfig() {
-  if (!props.plugin) return;
-
-  saving.value = true;
-  try {
-    // 逐个保存配置项
-    for (const [key, value] of Object.entries(formData.value)) {
-      await pluginConfigService.setValue(props.plugin.id, key, value);
-    }
-
-    originalData.value = { ...formData.value };
-    customMessage.success("配置已保存");
-    logger.info("配置保存成功", { pluginId: props.plugin.id });
-  } catch (error) {
-    errorHandler.error(error as Error, "保存配置失败", {
-      context: { pluginId: props.plugin.id },
-    });
-  } finally {
-    saving.value = false;
-  }
+  if (await settings.save()) customMessage.success("配置已保存");
 }
-
-// 监听 plugin 变化，加载配置
-watch(
-  () => props.plugin,
-  (newPlugin) => {
-    if (newPlugin) {
-      loadConfig();
-    }
-  },
-  { immediate: true }
-);
 </script>
 
 <template>
@@ -225,7 +130,24 @@ watch(
       <el-empty description="请选择一个插件以查看其配置" :image-size="100" />
     </div>
 
-    <div v-else-if="loading" class="loading-container">
+    <div v-if="editor?.error" class="settings-notice">
+      <el-alert :title="editor.error" type="warning" :closable="false" />
+      <div class="notice-actions">
+        <el-button
+          v-if="editor.pending"
+          size="small"
+          :loading="saving"
+          @click="saveConfig"
+          >重试保存</el-button
+        ><el-button
+          size="small"
+          :disabled="loading || saving"
+          @click="cancelChanges"
+          >重新加载配置</el-button
+        >
+      </div>
+    </div>
+    <div v-if="loading && !editor?.snapshot" class="loading-container">
       <el-icon class="is-loading" :size="32">
         <i-ep-loading />
       </el-icon>
@@ -233,25 +155,44 @@ watch(
     </div>
 
     <div
-      v-else-if="!settingsSchema || settingsItems.length === 0"
+      v-else-if="plugin && (!settingsSchema || settingsItems.length === 0)"
       class="empty-state"
     >
       <el-empty description="该插件没有可配置项" :image-size="100" />
     </div>
 
-    <div v-else class="settings-content">
+    <div v-else-if="plugin && editor?.snapshot" class="settings-content">
       <div class="settings-header">
         <h3 class="settings-title">{{ plugin.name }} - 设置</h3>
         <div class="header-actions">
-          <el-button @click="cancelChanges"> 取消 </el-button>
-          <el-button type="primary" :loading="saving" @click="saveConfig">
+          <el-button :disabled="loading || saving" @click="cancelChanges">
+            重新加载
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="saving"
+            :disabled="loading || !!editor?.pending"
+            @click="saveConfig"
+          >
             保存配置
           </el-button>
         </div>
       </div>
 
-      <div class="settings-form-wrapper">
-        <el-form :model="formData" label-position="top" class="settings-form">
+      <div v-if="editor?.updated && editor.dirty" class="settings-notice">
+        <el-alert
+          title="配置已更新，当前修改已保留。请重新加载后保存。"
+          type="info"
+          :closable="false"
+        />
+      </div>
+      <div class="settings-form-wrapper" @input.capture="settings.touch">
+        <el-form
+          :model="formData"
+          :disabled="loading || saving || !!editor?.pending"
+          label-position="top"
+          class="settings-form"
+        >
           <SettingListRenderer
             :items="settingsItems"
             :settings="formData"
@@ -264,6 +205,14 @@ watch(
 </template>
 
 <style scoped>
+.settings-notice {
+  padding: 12px 20px;
+}
+.notice-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
 .plugin-settings-panel {
   height: 100%;
   display: flex;

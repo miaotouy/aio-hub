@@ -2,6 +2,8 @@
 
 本系列文档介绍如何为 AIO Hub 开发插件。
 
+当前桌面重构已接通共享后台清单与配置仓储；可执行插件宿主与安装生命周期的交接进度见[实施计划](../../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)。
+
 ## 插件系统概述
 
 AIO Hub 的插件系统基于现有的服务架构，支持三种类型的插件：
@@ -18,7 +20,7 @@ AIO Hub 的插件系统基于现有的服务架构，支持三种类型的插件
 
 ### 共用宿主开发服务
 
-插件源码仍由主仓库的 Vite 开发服务加载：开发加载器扫描 `plugins/*/manifest.json`、`plugins/*/index.ts` 和 `plugins/*/*.vue`，Vue 组件及其相对导入继续参与宿主 HMR。日常联调只需启动宿主 `bun run dev`，插件无需单独启动 Vite。
+插件清单由 Bun 扫描宿主指定的开发目录，开发项使用独立的 `-dev` 配置身份。Vite 继续索引 `plugins/*/index.ts` 和 `plugins/*/*.vue`，Vue 组件及其相对导入参与宿主 HMR。日常联调只需启动宿主 `bun run dev`，插件无需单独启动 Vite。
 
 独立依赖安装只改变包管理边界。宿主 Vite 通过 `resolve.dedupe` 让插件与宿主共用 Vue 运行时；插件发布时再运行自身的构建脚本。
 
@@ -123,7 +125,7 @@ if (result.success) {
 
 ## 插件配置系统
 
-AIO Hub 提供了统一、健壮且类型安全的配置管理机制。插件的所有配置需求都在 `manifest.json` 中明确声明，作为唯一的"事实来源"。
+插件配置由共享 Bun 后台读取和保存。`manifest.json` 中的 `settingsSchema` 定义公开字段和默认值，插件私有状态与公开设置共用独立配置文件。
 
 ### 声明配置 Schema (`settingsSchema`)
 
@@ -172,15 +174,19 @@ AIO Hub 提供了统一、健壮且类型安全的配置管理机制。插件的
 ### 配置存储与隔离
 
 - **存储路径**: `{appDataDir}/plugins-config/{plugin-id}/config.json`
-- **卸载清理**: 卸载插件时自动删除对应配置目录。
+- **启停策略**: `{appDataDir}/plugin-manager/plugin-states.json`，离线插件的既有记录继续保留。
+- **保存与备份**: 窗口提交插件身份、配置修订、Schema 修订及操作身份，后台校验并原子保存。首次后台保存前备份原始字节；POSIX 配置与备份权限为 0600。
+- **卸载后的配置**: 配置目录独立保留，便于重装恢复。
 
 ### 配置自动迁移
 
-当检测到已保存配置版本低于 manifest 中的版本时，自动执行智能合并：
+读取配置时按当前 Schema 补齐默认值，用户保存后写入当前配置版本：
 
 1. **保留用户数据**: 用户已修改的配置项值会被保留。
 2. **添加新配置**: 新增的配置项及其默认值会被自动加入。
-3. **移除旧配置**: 新版 Schema 中已不存在的旧配置项会被舍弃。
+3. **保留私有与历史字段**: 插件私有状态、离线字段与扩展元数据继续保留。公开表单按当前 Schema 展示，`internal` 或隐藏项通过插件内部 API 使用。
+
+配置表单保留未保存编辑；外部变更、版本冲突和未确认保存提供重试与重新加载入口。Schema 更新后重新加载最新字段再保存。
 
 ### 插件内部 API
 
@@ -193,7 +199,7 @@ const apiKey = await context.settings.get("apiKey");
 // 获取所有配置
 const allSettings = await context.settings.getAll();
 
-// 更新配置（自动防抖保存）
+// 更新配置，等待后台持久保存回执
 await context.settings.set("enableCache", false);
 ```
 

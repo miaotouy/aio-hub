@@ -138,7 +138,8 @@ const initialize = (
     () => write({ type: "vcp-runtime-changed" }),
     () => write({ type: "vcp-emoticons-changed" }),
     () => write({ type: "tool-settings-changed" }),
-    () => write({ type: "startup-changed" })
+    () => write({ type: "startup-changed" }),
+    () => write({ type: "plugins-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
 };
@@ -222,6 +223,10 @@ function receive(message: unknown) {
       },
       {
         runtimeRoot: runtimeRoot!,
+        pluginDevelopmentRoot:
+          typeof frame.pluginDevelopmentRoot === "string"
+            ? frame.pluginDevelopmentRoot
+            : undefined,
         ...assetOwnership(frame),
         manageAssets: (request) =>
           host.call("context.assets.manage", request, undefined, {
@@ -332,6 +337,7 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
+          pluginDevelopmentRoot: environment.pluginDevelopmentRoot,
           ...assetOwnership(environment),
           manageAssets: (request) =>
             host.call("context.assets.manage", request, undefined, {

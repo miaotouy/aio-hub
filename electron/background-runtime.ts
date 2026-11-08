@@ -12,6 +12,7 @@ import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { PLUGIN_MANAGEMENT_METHODS } from "../src/shared/runtime/plugins";
 import { STARTUP_METHODS } from "../src/shared/runtime/startup";
 import { VCP_EMOTICON_METHODS } from "../src/shared/vcp/emoticons";
 import { VCP_RUNTIME_METHODS } from "../src/shared/vcp/runtime";
@@ -72,6 +73,7 @@ interface Host {
   onVcpEmoticonsChanged?(): void;
   onToolSettingsChanged?(): void;
   onStartupChanged?(): void;
+  onPluginsChanged?(): void;
   onKeyState?(
     snapshot: import("../src/llm-apis/configuration/keyProtocol").KeyStateSnapshot
   ): void;
@@ -257,12 +259,14 @@ export class BackgroundRuntime {
           message?.type === "vcp-runtime-changed" ||
           message?.type === "vcp-emoticons-changed" ||
           message?.type === "tool-settings-changed" ||
-          message?.type === "startup-changed") &&
+          message?.type === "startup-changed" ||
+          message?.type === "plugins-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          if (message.type === "startup-changed") this.host.onStartupChanged?.();
+          if (message.type === "plugins-changed") this.host.onPluginsChanged?.();
+          else if (message.type === "startup-changed") this.host.onStartupChanged?.();
           else if (message.type === "tool-settings-changed")
             this.host.onToolSettingsChanged?.();
           else if (message.type === "vcp-emoticons-changed")
@@ -578,6 +582,7 @@ export class BackgroundRuntime {
       ![
         ...TOOL_RUNTIME_METHODS,
         ...STARTUP_METHODS,
+        ...PLUGIN_MANAGEMENT_METHODS,
         ...FILE_OPERATOR_SETTINGS_METHODS,
         ...FILE_TRANSFER_METHODS,
         ...VCP_TOOL_METHODS,

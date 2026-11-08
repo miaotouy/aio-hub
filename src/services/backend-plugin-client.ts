@@ -16,6 +16,8 @@ function call<M extends keyof PluginManagementRpc>(
   );
 }
 export const backendPluginClient = {
+  readRuntime: () => call("plugins.readRuntime", null),
+  refreshRuntime: () => call("plugins.refreshRuntime", null),
   catalog: () => call("plugins.catalog", null),
   readSettings: (id: string) => call("plugins.readSettings", { id }),
   saveSettings: (command: PluginSettingsSave) =>

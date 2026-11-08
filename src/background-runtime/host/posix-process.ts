@@ -28,6 +28,7 @@ process.on('SIGTERM', () => finish(143));
 process.on('SIGINT', () => finish(130));
 try {
   child = spawn(launch.executable, launch.args, { detached: true, stdio: 'inherit' });
+  child.on('spawn', () => { if (launch.readyMarker) process.stderr.write(launch.readyMarker + '\n'); });
   child.on('error', error => {
     process.stderr.write(launch.failureMarker + error.message + '\n');
     finish(125);
@@ -39,14 +40,18 @@ try {
 }
 `;
 
-export function posixProcessCommand(executable: string, args: string[]) {
+export function posixProcessCommand(
+  executable: string,
+  args: string[],
+  readyMarker?: string
+) {
   const failureMarker = "AIO_PROCESS_FAILURE_" + randomUUID() + ":";
   return {
     executable: process.execPath,
     args: ["-e", supervisor],
     env: {
       AIO_MANAGED_PROCESS: Buffer.from(
-        JSON.stringify({ executable, args, failureMarker }),
+        JSON.stringify({ executable, args, failureMarker, readyMarker }),
         "utf8"
       ).toString("base64"),
     },

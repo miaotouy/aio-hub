@@ -693,6 +693,8 @@ pub async fn background_runtime_call(
             | "tools.cancel"
             | "tools.listApprovals"
             | "tools.resolveApproval"
+            | "plugins.readRuntime"
+            | "plugins.refreshRuntime"
             | "plugins.catalog"
             | "plugins.readSettings"
             | "plugins.saveSettings"

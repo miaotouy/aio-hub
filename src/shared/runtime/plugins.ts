@@ -39,7 +39,21 @@ export interface PluginStatesSave {
   expectedRevision: string;
   states: Record<string, boolean | null>;
 }
+export interface PluginRuntimeEntry {
+  id: string;
+  enabled: boolean;
+  status:
+    "starting" | "running" | "stopped" | "disabled" | "failed" | "pending";
+  error?: string;
+}
+export interface PluginRuntimeSnapshot {
+  generation: string;
+  entries: PluginRuntimeEntry[];
+  error?: string;
+}
 export interface PluginManagementRpc {
+  "plugins.readRuntime": { params: null; result: PluginRuntimeSnapshot };
+  "plugins.refreshRuntime": { params: null; result: PluginRuntimeSnapshot };
   "plugins.catalog": { params: null; result: PluginCatalogSnapshot };
   "plugins.readSettings": {
     params: { id: string };
@@ -56,6 +70,8 @@ export interface PluginManagementRpc {
   };
 }
 export const PLUGIN_MANAGEMENT_METHODS = [
+  "plugins.readRuntime",
+  "plugins.refreshRuntime",
   "plugins.catalog",
   "plugins.readSettings",
   "plugins.saveSettings",

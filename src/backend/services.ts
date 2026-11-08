@@ -6,6 +6,7 @@ import {
 } from "./skills/management";
 import { createAssetManagementTool } from "./assets/management";
 import type { AssetManagementPort } from "../background-runtime/host/asset-management";
+import { BackendPluginRuntime } from "./plugins/runtime";
 import { PluginManagement } from "./plugins/management";
 import {
   PLUGIN_MANAGEMENT_METHODS,
@@ -87,6 +88,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 export class BackendServices {
   readonly startup: BackendStartupRuntime;
   readonly plugins: PluginManagement;
+  readonly pluginRuntime: BackendPluginRuntime;
   readonly fileSettings: FileOperatorSettingsRepository;
   readonly fileTransfers: FileTransferRuntime;
   readonly vcpEmoticons: VcpEmoticonIndex;
@@ -124,11 +126,15 @@ export class BackendServices {
     publishPluginsChanged?: () => void,
     pluginDevelopmentRoot?: string
   ) {
-    this.plugins = new PluginManagement(
-      root,
-      pluginDevelopmentRoot,
-      publishPluginsChanged
-    );
+    this.plugins = new PluginManagement(root, pluginDevelopmentRoot, () => {
+      try {
+        publishPluginsChanged?.();
+      } finally {
+        void Promise.resolve()
+          .then(() => this.pluginRuntime?.refresh())
+          .catch(() => {});
+      }
+    });
     this.vcpSettings = new VcpSettingsRepository(root, () => {
       try {
         publishVcpSettingsChanged?.();
@@ -153,6 +159,12 @@ export class BackendServices {
     this.agents = new AgentRepository(root);
     const registry = (this.registry = new BackendToolRegistry(
       createModuleLogger("backend/tools")
+    ));
+    const pluginRuntime = (this.pluginRuntime = new BackendPluginRuntime(
+      root,
+      this.plugins,
+      registry,
+      publishPluginsChanged
     ));
     const tools = (this.tools = new BackendToolRuntime(
       this.registry,
@@ -232,6 +244,8 @@ export class BackendServices {
           : [])
       );
       await tools.initialize();
+      // Core APIs become available while plugin initialization runs under its own lifetime.
+      void pluginRuntime.refresh().catch(() => {});
     })();
     void this.ready.catch(() => {});
     this.chatTools = new ChatToolCycleRuntime(
@@ -325,6 +339,17 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if (
+      method === "plugins.readRuntime" ||
+      method === "plugins.refreshRuntime"
+    ) {
+      if (payload !== null)
+        throw new ToolRuntimeError("INVALID_ARGUMENTS", "插件运行查询无需参数");
+      await this.ready;
+      return method === "plugins.readRuntime"
+        ? this.pluginRuntime.snapshot()
+        : this.pluginRuntime.refresh();
+    }
     if ((PLUGIN_MANAGEMENT_METHODS as readonly string[]).includes(method)) {
       if (method === "plugins.catalog" || method === "plugins.readStates") {
         if (payload !== null)
@@ -722,7 +747,12 @@ export class BackendServices {
   async shutdown() {
     this.contextLifetime.abort();
     try {
-      await this.ready;
+      try {
+        await this.ready;
+      } finally {
+        await this.pluginRuntime.shutdown();
+      }
+    } finally {
       try {
         try {
           try {
@@ -735,20 +765,22 @@ export class BackendServices {
         }
       } finally {
         try {
-          await this.chatSessions.shutdown();
+          try {
+            await this.chatSessions.shutdown();
+          } finally {
+            await this.tools.shutdown();
+          }
         } finally {
-          await this.tools.shutdown();
+          try {
+            await this.registry.shutdown();
+          } finally {
+            await this.sessions.close();
+            await this.userProfiles.close();
+            await this.fileSettings.close();
+            await this.vcpSettings.shutdown();
+            await this.plugins.shutdown();
+          }
         }
-      }
-    } finally {
-      try {
-        await this.registry.shutdown();
-      } finally {
-        await this.sessions.close();
-        await this.userProfiles.close();
-        await this.fileSettings.close();
-        await this.vcpSettings.shutdown();
-        await this.plugins.shutdown();
       }
     }
   }

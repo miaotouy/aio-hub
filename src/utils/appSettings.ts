@@ -17,6 +17,10 @@
  * 使用 Tauri 文件系统存储配置
  */
 
+import {
+  defaultEnvironmentSettings,
+  type EnvironmentSettings,
+} from "../shared/runtime/environment";
 import { createConfigManager } from "./configManager";
 import type { StartupTaskState } from "@/shared/runtime/startup";
 import type { UserCssSettings } from "@/types/css-override";
@@ -302,42 +306,12 @@ export interface DownloadSettings {
   showDownloadButtonInTitleBar: boolean; // 是否在标题栏显示下载按钮
 }
 
-export interface EnvironmentRuntimeSettings {
-  javascriptCommand?: string;
-  pythonCommand?: string;
-  shellCommand?: string;
-  powershellCommand?: string;
-}
-
-export interface DocumentConverterEnvironmentSettings {
-  libreOfficePath?: string;
-  abiWordPath?: string;
-}
-
-export interface EnvironmentSettings {
-  ffmpegPath?: string;
-  ffprobePath?: string;
-  gitPath?: string;
-  runtimes?: EnvironmentRuntimeSettings;
-  documentConverters?: DocumentConverterEnvironmentSettings;
-}
-
-export const defaultEnvironmentSettings: EnvironmentSettings = {
-  ffmpegPath: "ffmpeg",
-  ffprobePath: "ffprobe",
-  gitPath: "git",
-  runtimes: {
-    javascriptCommand: "",
-    pythonCommand: "",
-    shellCommand: "",
-    powershellCommand: "",
-  },
-  documentConverters: {
-    libreOfficePath: "",
-    abiWordPath: "",
-  },
-};
-
+export { defaultEnvironmentSettings } from "../shared/runtime/environment";
+export type {
+  EnvironmentRuntimeSettings,
+  DocumentConverterEnvironmentSettings,
+  EnvironmentSettings,
+} from "../shared/runtime/environment";
 // 默认设置
 export const defaultAppSettings: AppSettings = {
   sidebarCollapsed: false,

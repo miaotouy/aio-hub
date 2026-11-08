@@ -224,7 +224,7 @@ it("shares a resident process but cancels only a removed window's pending reques
     message: expect.stringContaining("取消"),
   });
   const reply = await send("echo", { value: 2 }, 2);
-  await expect(send("echo", {}, 3)).rejects.toThrow("当前窗口");
+  await expect(send("echo", {}, 3)).rejects.toThrow("当前调用方尚未启动");
   await service.run(2, "sidecar_kill_resident", { pluginId: spec.pluginId });
   expect(await alive(reply.data.pid)).toBe(false);
   expect(
@@ -266,7 +266,7 @@ it("forwards Broker requests only between sidecars acquired by the same window",
   });
   await spawn(await fixture("private"), 2);
   const denied = await send("forward", { target: "private" });
-  expect(denied.data.error).toContain("当前窗口");
+  expect(denied.data.error).toContain("尚未启用");
 });
 it("stops running work before recycling the plugin and prevents a queued restart", async () => {
   const spec = await fixture();

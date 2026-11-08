@@ -497,7 +497,7 @@ export class SidecarPluginAdapter implements PluginProxy {
   }
 
   private isResidentRecoverable(error: unknown): boolean {
-    return /命令执行超时|Sidecar 进程已退出|常驻进程未启动|当前窗口尚未启动/.test(
+    return /命令执行超时|Sidecar 进程已退出|常驻进程未启动|当前(?:窗口|调用方)尚未启动/.test(
       String(error)
     );
   }

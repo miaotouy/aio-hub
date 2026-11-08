@@ -196,6 +196,7 @@ export class PluginCatalog {
       pluginError("PLUGIN_HOST_INVALID", "插件开发目录需要绝对路径");
   }
   private async entries() {
+    const sources = new Map<string, string>();
     const entries: PluginCatalogEntry[] = [],
       failures: PluginCatalogSnapshot["failures"] = [];
     for (const origin of [
@@ -235,6 +236,10 @@ export class PluginCatalog {
           pluginId(id);
           if (!origin.dev && child.name !== data.id)
             pluginError("PLUGIN_MANIFEST_INVALID", "插件目录与清单标识不一致");
+          sources.set(
+            id,
+            path.dirname(await applicationPath(origin.root, relative))
+          );
           entries.push({
             id,
             manifest: data,
@@ -263,7 +268,7 @@ export class PluginCatalog {
     }
     if (Buffer.byteLength(JSON.stringify(entries)) > 8 * 1024 * 1024)
       pluginError("PLUGIN_CATALOG_FULL", "插件清单内容过多，请先整理目录");
-    return { entries, failures };
+    return { entries, failures, sources };
   }
   async get(id: string) {
     pluginId(id);
@@ -275,6 +280,18 @@ export class PluginCatalog {
         "插件清单暂时不可用，请刷新插件列表后重试"
       );
     return entry;
+  }
+  /** Private, host-approved source. Public development paths remain presentation URLs. */
+  async runtimeSource(id: string, revision: string) {
+    pluginId(id);
+    const catalog = await this.entries();
+    const entry = catalog.entries.find((e) => e.id === id);
+    if (!entry || entry.revision !== revision)
+      pluginError(
+        "PLUGIN_SOURCE_CHANGED",
+        "插件文件已变化，请刷新插件列表后重试"
+      );
+    return { entry, directory: catalog.sources.get(id)! };
   }
   async read(): Promise<PluginCatalogSnapshot> {
     const catalog = await this.entries();
@@ -296,6 +313,6 @@ export class PluginCatalog {
           delete data.defaultValue;
         }
       }
-    return catalog;
+    return { entries: catalog.entries, failures: catalog.failures };
   }
 }

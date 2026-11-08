@@ -1,0 +1,457 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { BackendPluginRuntime } from "./runtime";
+import { PluginManagement } from "./management";
+import { BackendToolRegistry } from "../tools/registry";
+import { BackendToolRuntime } from "../tools/runtime";
+import { NodeToolRuntimeStorage } from "../tools/node-storage";
+import type {
+  ToolArguments,
+  ToolTaskSnapshot,
+} from "../../shared/runtime/tools";
+import type { ToolLogger } from "../tools/types";
+let root: string,
+  dev: string,
+  registry: BackendToolRegistry,
+  tools: BackendToolRuntime,
+  management: PluginManagement,
+  runtime: BackendPluginRuntime;
+const logger: ToolLogger = { info() {}, debug() {}, warn() {}, error() {} };
+const code = `
+const fs=require('node:fs'), {spawn}=require('node:child_process'), rl=require('node:readline');
+let start;
+function out(p,type,data) { process.stdout.write(JSON.stringify({id:p.id,type,data})+'\\n'); }
+function work(p) {
+ if(p.type==='event'&&p.event==='forward_result') {out({id:p.data.id},'result',p.data);return;}
+ if(p.method==='forward') {process.stdout.write(JSON.stringify({id:p.id,type:'forward',target:p.params.key,method:'echo',params:{}})+'\\n');return;}
+ if(p.method==='shutdown') process.exit(0);
+ if(p.method==='initialize') {start=p.params;out(p,'result',{ok:true});return;}
+ if(p.method==='silent') { process.exit(0); }
+ if(p.method==='fail') {out(p,'error','private-error-detail'); if(!p.id)process.exit(0);return;}
+ if(p.method==='crash') {process.stderr.write('private-error-detail');process.exit(9);}
+ if(p.method==='hang') {
+   const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});
+   fs.writeFileSync('running-'+p.params.key+'.json',JSON.stringify({pid:process.pid,child:child.pid}));return;
+ }
+ const data={pid:process.pid,cwd:process.cwd(),dataDir:process.env.AIOHUB_PLUGIN_DATA_DIR,params:p.params,settings:p.settings,environment:p.environment,hostContext:p.hostContext,start};
+ // Remove absent properties before serializing a normal protocol response.
+ out(p,'result',data);
+ if(!p.id)process.exit(0);
+}
+if(process.argv[2]==='oneshot') {let v='';process.stdin.on('data',c=>v+=c);process.stdin.on('end',()=>work(JSON.parse(v)));}
+else rl.createInterface({input:process.stdin}).on('line',v=>work(JSON.parse(v)));
+`;
+const methods = ["echo", "hang", "fail", "crash", "silent", "forward"].map(
+  (name) => ({
+    name,
+    agentCallable: true,
+    parameters: [{ name: "key", type: "string", required: false }],
+    returnType: "object",
+  })
+);
+async function fixture(
+  id: string,
+  resident = false,
+  development = false,
+  patch: Record<string, unknown> = {}
+) {
+  const folder = path.join(development ? dev : path.join(root, "plugins"), id);
+  await fs.mkdir(path.join(folder, "bin"), { recursive: true });
+  const executable = path.join(folder, "bin", path.basename(process.execPath));
+  await fs
+    .link(process.execPath, executable)
+    .catch(() => fs.copyFile(process.execPath, executable));
+  await fs.writeFile(path.join(folder, "worker.cjs"), code);
+  const manifest = {
+    id,
+    name: id,
+    version: "1",
+    description: "Test",
+    author: "Test",
+    type: "sidecar",
+    host: { appVersion: "*", apiVersion: 3 },
+    methods,
+    sidecar: {
+      resident,
+      startupMethod: resident ? "initialize" : undefined,
+      startupParams: { cold: true },
+      executable: {
+        [`${process.platform}-${process.arch}`]:
+          "bin/" + path.basename(executable),
+      },
+      args: ["worker.cjs", resident ? "resident" : "oneshot"],
+    },
+    settingsSchema: {
+      version: "1",
+      properties: {
+        flag: { type: "boolean", default: true, label: "Flag" },
+        secret: {
+          type: "string",
+          default: "private-default",
+          secret: true,
+          label: "Secret",
+        },
+      },
+    },
+    ...patch,
+  };
+  await fs.writeFile(
+    path.join(folder, "manifest.json"),
+    JSON.stringify(manifest)
+  );
+  return folder;
+}
+async function wait<T>(
+  read: () => Promise<T>,
+  match: (value: T) => boolean
+): Promise<T> {
+  for (let i = 0; i < 250; i++) {
+    const value = await read();
+    if (match(value)) return value;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error("fixture did not settle");
+}
+const terminal = (s: ToolTaskSnapshot) =>
+  ["completed", "failed", "cancelled", "interrupted"].includes(s.status);
+async function call(id: string, method = "echo", args: ToolArguments = {}) {
+  const receipt = await tools.submitUser({
+    operationId: crypto.randomUUID(),
+    toolId: id,
+    method,
+    args,
+  });
+  return wait(async () => (await tools.read(receipt.id)).snapshot, terminal);
+}
+async function policy(states: Record<string, boolean>) {
+  await management.saveStates({
+    operationId: crypto.randomUUID(),
+    expectedRevision: (await management.readStates()).revision,
+    states,
+  });
+  return runtime.refresh();
+}
+async function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  if (process.platform !== "linux") return true;
+  const stat = await fs.readFile(`/proc/${pid}/stat`, "utf8").catch(() => "");
+  return !!stat && !/^[ZX]/.test(stat.slice(stat.lastIndexOf(")") + 2));
+}
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-plugin-owner-"));
+  dev = path.join(root, "workspace-plugins");
+  registry = new BackendToolRegistry(logger);
+  tools = new BackendToolRuntime(registry, new NodeToolRuntimeStorage(root));
+  management = new PluginManagement(root, dev);
+  runtime = new BackendPluginRuntime(root, management, registry, undefined, {
+    commandTimeoutMs: 2000,
+    shutdownGraceMs: 100,
+  });
+  await tools.initialize();
+});
+afterEach(async () => {
+  await runtime.shutdown();
+  await tools.shutdown();
+  await registry.shutdown();
+  await management.shutdown();
+  // root is mkdtemp's explicit test workspace; all children are test fixtures.
+  await fs.rm(root, { recursive: true, force: true });
+});
+it("admits declared sidecar methods through durable user tasks and supplies only saved plugin/environment inputs", async () => {
+  const folder = await fixture("one");
+  await fs.mkdir(path.join(root, "app-settings"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "app-settings/settings.json"),
+    JSON.stringify({
+      environment: {
+        ffmpegPath: "custom-ffmpeg",
+        runtimes: { pythonCommand: "python3" },
+        private: "application-secret",
+      },
+      unrelated: "application-secret",
+    })
+  );
+  const saved = await management.readSettings("one");
+  await management.saveSettings({
+    id: "one",
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.revision,
+    schemaRevision: saved.schemaRevision,
+    values: { flag: false },
+  });
+  await runtime.refresh();
+  expect(registry.list()).toMatchObject([{ id: "one", enabled: true }]);
+  expect(registry.list()[0].methods).toContainEqual(
+    expect.objectContaining({ name: "echo", agentCallable: true })
+  );
+  const result = await call("one", "echo", { key: "private-argument" });
+  expect(result).toMatchObject({
+    status: "completed",
+    requestSummary: null,
+    result: {
+      cwd: folder,
+      dataDir: path.join(root, "plugins-data/one"),
+      params: { key: "private-argument" },
+      settings: { flag: false, secret: "private-default" },
+      environment: {
+        ffmpegPath: "custom-ffmpeg",
+        runtimes: { pythonCommand: "python3" },
+      },
+      hostContext: { pluginApiVersion: 3, sidecarProtocolVersion: 3 },
+    },
+  });
+  expect(JSON.stringify(result.result)).not.toContain("application-secret");
+  expect((await call("one", "fail")).error).toMatchObject({
+    code: "PLUGIN_CALL_FAILED",
+  });
+  expect(JSON.stringify(await tools.list())).not.toContain(
+    "private-error-detail"
+  );
+  expect((await call("one", "silent")).status).toBe("failed");
+  await expect(
+    tools.submitUser({
+      operationId: crypto.randomUUID(),
+      toolId: "one",
+      method: "undeclared",
+      args: {},
+    })
+  ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
+});
+it("initializes resident code once per backend lifetime, isolates dev identity and recovers after crash without replaying a failed call", async () => {
+  await fixture("resident", true);
+  await fixture("resident", true, true);
+  await runtime.refresh();
+  const a = await call("resident"),
+    b = await call("resident-dev");
+  expect(a.result).toMatchObject({
+    start: {
+      cold: true,
+      hostContext: { pluginApiVersion: 3, sidecarProtocolVersion: 3 },
+    },
+    dataDir: path.join(root, "plugins-data/resident"),
+  });
+  expect(b.result).toMatchObject({
+    dataDir: path.join(root, "plugins-data/resident-dev"),
+  });
+  const pid = (a.result as { pid: number }).pid;
+  expect((b.result as { pid: number }).pid).not.toBe(pid);
+  await runtime.refresh();
+  expect((await call("resident")).result).toMatchObject({ pid });
+  const crash = await call("resident", "crash");
+  expect(crash.status).toBe("failed");
+  expect(
+    runtime.snapshot().entries.find((p) => p.id === "resident")?.status
+  ).toBe("failed");
+  const recovered = await call("resident");
+  expect(recovered.status).toBe("completed");
+  expect((recovered.result as { pid: number }).pid).not.toBe(pid);
+  expect((await call("resident-dev")).result).toMatchObject({
+    pid: (b.result as { pid: number }).pid,
+  });
+});
+it("routes development Broker targets to the development identity while keeping installed peers separate", async () => {
+  await fixture("target", true);
+  await fixture("target", true, true);
+  await fixture("source", true, true);
+  await runtime.refresh();
+  const installed = (await call("target")).result as { pid: number };
+  const development = (await call("target-dev")).result as { pid: number };
+  const forwarded = await call("source-dev", "forward", { key: "target" });
+  expect(forwarded).toMatchObject({
+    status: "completed",
+    result: { error: null, result: { pid: development.pid } },
+  });
+  expect(development.pid).not.toBe(installed.pid);
+});
+it.each([false, true])(
+  "cancels a %s resident call only after its spawned process tree is gone",
+  async (resident) => {
+    const folder = await fixture("work", resident);
+    await runtime.refresh();
+    const receipt = await tools.submitUser({
+      operationId: crypto.randomUUID(),
+      toolId: "work",
+      method: "hang",
+      args: { key: "cancel" },
+    });
+    const pids = JSON.parse(
+      await wait(
+        () =>
+          fs
+            .readFile(path.join(folder, "running-cancel.json"), "utf8")
+            .catch(() => ""),
+        Boolean
+      )
+    ) as { pid: number; child: number };
+    await tools.cancelAndDrain(receipt.id);
+    const result = await wait(
+      async () => (await tools.read(receipt.id)).snapshot,
+      terminal
+    );
+    expect(result.status).toBe("cancelled");
+    expect(await alive(pids.pid)).toBe(false);
+    expect(await alive(pids.child)).toBe(false);
+    if (resident)
+      expect(
+        runtime.snapshot().entries.find((p) => p.id === "work")?.status
+      ).toBe("stopped");
+  }
+);
+it("applies plugin policy and persisted tool availability before code starts, and drains accepted work when disabled", async () => {
+  const folder = await fixture("resident", true);
+  await policy({ resident: false });
+  expect(registry.list()).toEqual([]);
+  await registry.configureAvailability({ resident: { enabled: false } });
+  await policy({ resident: true });
+  expect(runtime.snapshot().entries).toMatchObject([
+    { id: "resident", enabled: true, status: "stopped" },
+  ]);
+  await registry.configureAvailability({});
+  const result = await call("resident");
+  const pid = (result.result as { pid: number }).pid;
+  const receipt = await tools.submitUser({
+    operationId: crypto.randomUUID(),
+    toolId: "resident",
+    method: "hang",
+    args: { key: "disable" },
+  });
+  const pids = JSON.parse(
+    await wait(
+      () =>
+        fs
+          .readFile(path.join(folder, "running-disable.json"), "utf8")
+          .catch(() => ""),
+      Boolean
+    )
+  );
+  await policy({ resident: false });
+  expect(await alive(pid)).toBe(false);
+  expect(await alive(pids.child)).toBe(false);
+  await wait(async () => (await tools.read(receipt.id)).snapshot, terminal);
+  expect(registry.list()).toEqual([]);
+  expect(runtime.snapshot().entries).toMatchObject([
+    { id: "resident", status: "disabled" },
+  ]);
+});
+it("rejects changed or redirected code sources and reports unrelated corrupt plugins without blocking healthy tools", async () => {
+  const folder = await fixture("guard");
+  await fixture("healthy");
+  await fs.mkdir(path.join(root, "plugins/broken"), { recursive: true });
+  await fs.writeFile(path.join(root, "plugins/broken/manifest.json"), "{");
+  await runtime.refresh();
+  expect(
+    runtime.snapshot().entries.find((p) => p.id === "broken")?.status
+  ).toBe("failed");
+  const filename = path.join(folder, "manifest.json");
+  const original = await fs.readFile(filename, "utf8");
+  await fs.writeFile(
+    filename,
+    original.replace('"version":"1"', '"version":"2"')
+  );
+  expect((await call("guard")).status).toBe("failed");
+  expect((await call("healthy")).status).toBe("completed");
+  await fs.writeFile(filename, original);
+  const bin = path.join(folder, "bin");
+  await fs.rename(bin, bin + "-real");
+  await fs.symlink(
+    bin + "-real",
+    bin,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  expect((await call("guard")).status).toBe("failed");
+  await runtime.refresh();
+  expect(runtime.snapshot().entries.find((p) => p.id === "guard")?.status).toBe(
+    "failed"
+  );
+});
+it("restarts settings-dependent residents, preserves failed configuration bytes and recovers after repair", async () => {
+  await fixture("resident", true);
+  await fixture("healthy");
+  await runtime.refresh();
+  const original = (await call("resident")).result as { pid: number };
+  const s = await management.readSettings("resident");
+  await management.saveSettings({
+    id: "resident",
+    operationId: crypto.randomUUID(),
+    expectedRevision: s.revision,
+    schemaRevision: s.schemaRevision,
+    values: { flag: false },
+  });
+  await runtime.refresh();
+  const updated = (await call("resident")).result as { pid: number };
+  expect(updated.pid).not.toBe(original.pid);
+  expect(await alive(original.pid)).toBe(false);
+  const file = path.join(root, "plugins-config/resident/config.json"),
+    bytes = await fs.readFile(file);
+  await fs.writeFile(file, "{broken");
+  await runtime.refresh();
+  expect(await alive(updated.pid)).toBe(false);
+  expect(await fs.readFile(file, "utf8")).toBe("{broken");
+  expect((await call("healthy")).status).toBe("completed");
+  await fs.writeFile(file, bytes);
+  await runtime.refresh();
+  expect((await call("resident")).status).toBe("completed");
+});
+it("keeps JS/native as pending and refuses incompatible sidecars without running their code", async () => {
+  await fixture("future", true, false, {
+    host: { appVersion: "*", apiVersion: 999 },
+  });
+  await fixture("js", false, false, { type: "javascript", main: "worker.cjs" });
+  await fixture("job", true, false, {
+    contributions: [
+      {
+        type: "ocr-engine",
+        id: "job",
+        name: "Job",
+        method: "echo",
+        capabilities: { executionMode: "job" },
+      },
+    ],
+  });
+  await runtime.refresh();
+  expect(runtime.snapshot().entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: "future", status: "failed" }),
+      expect.objectContaining({ id: "js", status: "pending" }),
+    ])
+  );
+  expect(runtime.snapshot().entries.find((p) => p.id === "job")?.status).toBe(
+    "pending"
+  );
+  expect(registry.list()).toEqual([]);
+});
+it("shuts down backend-owned residents and pending one-shot descendants before returning", async () => {
+  const one = await fixture("one");
+  await fixture("resident", true);
+  await runtime.refresh();
+  const resident = (await call("resident")).result as { pid: number };
+  const receipt = await tools.submitUser({
+    operationId: crypto.randomUUID(),
+    toolId: "one",
+    method: "hang",
+    args: { key: "shutdown" },
+  });
+  const pids = JSON.parse(
+    await wait(
+      () =>
+        fs
+          .readFile(path.join(one, "running-shutdown.json"), "utf8")
+          .catch(() => ""),
+      Boolean
+    )
+  );
+  await runtime.shutdown();
+  expect(await alive(resident.pid)).toBe(false);
+  expect(await alive(pids.pid)).toBe(false);
+  expect(await alive(pids.child)).toBe(false);
+  await wait(async () => (await tools.read(receipt.id)).snapshot, terminal);
+  expect(() => runtime.refresh()).toThrow();
+});

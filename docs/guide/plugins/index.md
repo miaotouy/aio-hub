@@ -2,7 +2,7 @@
 
 本系列文档介绍如何为 AIO Hub 开发插件。
 
-当前桌面重构已接通共享后台清单与配置仓储；可执行插件宿主与安装生命周期的交接进度见[实施计划](../../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)。
+当前桌面重构已接通共享后台清单、配置仓储及请求型 Sidecar 的后台工具运行；插件管理界面投影、作业事件、JS／Native 执行与安装生命周期的交接进度见[实施计划](../../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)。
 
 ## 插件系统概述
 

@@ -783,3 +783,160 @@ it("keeps accepted session trees and receipts across a packaged Bun restart", as
     await fs.rm(temp, { recursive: true, force: true });
   }
 }, 40000);
+
+it("starts sidecars from saved policy in the packaged Bun owner and reaps their descendants after an owner crash", async () => {
+  const temp = await fs.mkdtemp(
+    path.join(os.tmpdir(), "aiohub-plugin-worker-")
+  );
+  const bundle = path.join(temp, "worker.cjs"),
+    data = path.join(temp, "data"),
+    plugin = path.join(data, "plugins/worker-sidecar");
+  let running: Awaited<ReturnType<typeof worker>> | undefined;
+  const alive = async (pid: number) => {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+    if (process.platform !== "linux") return true;
+    const stat = await fs.readFile(`/proc/${pid}/stat`, "utf8").catch(() => "");
+    return !!stat && !/^[ZX]/.test(stat.slice(stat.lastIndexOf(")") + 2));
+  };
+  try {
+    await promisify(execFile)(
+      "bun",
+      [
+        "build",
+        "src/background-runtime/worker.ts",
+        "--target=bun",
+        "--format=cjs",
+        "--minify",
+        "--outfile",
+        bundle,
+      ],
+      { cwd: root, windowsHide: true }
+    );
+    await fs.mkdir(path.join(plugin, "bin"), { recursive: true });
+    const binary = path.join(plugin, "bin", path.basename(process.execPath));
+    await fs
+      .link(process.execPath, binary)
+      .catch(() => fs.copyFile(process.execPath, binary));
+    await fs.writeFile(
+      path.join(plugin, "sidecar.cjs"),
+      `
+const fs=require('node:fs'),{spawn}=require('node:child_process');
+fs.appendFileSync('starts.txt',process.pid+'\\n');
+require('node:readline').createInterface({input:process.stdin}).on('line',l=>{
+ const p=JSON.parse(l);if(p.method==='shutdown')process.exit(0);
+ if(p.method==='hang'){const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});fs.writeFileSync('pending.json',JSON.stringify({pid:process.pid,child:child.pid}));return;}
+ process.stdout.write(JSON.stringify({id:p.id,type:'result',data:{pid:process.pid}})+'\\n');
+});`
+    );
+    await fs.writeFile(
+      path.join(plugin, "manifest.json"),
+      JSON.stringify({
+        id: "worker-sidecar",
+        name: "Worker Sidecar",
+        version: "1",
+        type: "sidecar",
+        host: { appVersion: "*", apiVersion: 3 },
+        sidecar: {
+          resident: true,
+          executable: {
+            [`${process.platform}-${process.arch}`]:
+              "bin/" + path.basename(binary),
+          },
+          args: ["sidecar.cjs"],
+        },
+        methods: ["echo", "hang"].map((name) => ({
+          name,
+          parameters: [],
+          returnType: "object",
+          agentCallable: true,
+        })),
+      })
+    );
+    running = await worker(bundle, data);
+    const read = () =>
+      running!.call<{ entries: Array<{ id: string; status: string }> }>(
+        "plugins.readRuntime",
+        null
+      );
+    await observe(read, (s) =>
+      s.entries.some((p) => p.id === "worker-sidecar" && p.status === "running")
+    );
+    const receipt = await running.call<ToolTaskSnapshot>("tools.submitUser", {
+      operationId: "pending-sidecar",
+      toolId: "worker-sidecar",
+      method: "hang",
+      args: {},
+    });
+    const pids = JSON.parse(
+      await observe(
+        () =>
+          fs
+            .readFile(path.join(plugin, "pending.json"), "utf8")
+            .catch(() => ""),
+        Boolean
+      )
+    );
+    await running.crash();
+    await observe(
+      async () => !(await alive(pids.pid)) && !(await alive(pids.child)),
+      Boolean
+    );
+    running = await worker(bundle, data);
+    await observe(read, (s) =>
+      s.entries.some((p) => p.id === "worker-sidecar" && p.status === "running")
+    );
+    expect(
+      (
+        await running.call<{ snapshot: ToolTaskSnapshot }>("tools.getTask", {
+          taskId: receipt.id,
+        })
+      ).snapshot.status
+    ).toBe("interrupted");
+    const healthy = await running.call<ToolTaskSnapshot>("tools.submitUser", {
+      operationId: "after-crash-sidecar",
+      toolId: "worker-sidecar",
+      method: "echo",
+      args: {},
+    });
+    await observe(
+      () =>
+        running!.call<{ snapshot: ToolTaskSnapshot }>("tools.getTask", {
+          taskId: healthy.id,
+        }),
+      (r) => r.snapshot.status === "completed"
+    );
+    const state = await running.call<PluginStatesSnapshot>(
+      "plugins.readStates",
+      null
+    );
+    await running.call("plugins.saveStates", {
+      operationId: "disable-worker-sidecar",
+      expectedRevision: state.revision,
+      states: { "worker-sidecar": false },
+    });
+    await observe(read, (s) =>
+      s.entries.some(
+        (p) => p.id === "worker-sidecar" && p.status === "disabled"
+      )
+    );
+    const starts = await fs.readFile(path.join(plugin, "starts.txt"), "utf8");
+    expect(starts.trim().split(/\r?\n/)).toHaveLength(2);
+    await running.stop();
+    running = await worker(bundle, data);
+    await observe(read, (s) =>
+      s.entries.some(
+        (p) => p.id === "worker-sidecar" && p.status === "disabled"
+      )
+    );
+    expect(await fs.readFile(path.join(plugin, "starts.txt"), "utf8")).toBe(
+      starts
+    );
+  } finally {
+    await running?.stop();
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+}, 40000);

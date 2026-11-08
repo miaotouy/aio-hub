@@ -87,7 +87,7 @@ public static class AioManagedProcess {
     }
     return result.Append('\\', slashes * 2).Append('"').ToString();
   }
-  public static int Run(string executable, string[] args, int parentId) {
+  public static int Run(string executable, string[] args, int parentId, string readyMarker) {
     IntPtr job = CreateJobObjectW(IntPtr.Zero, null);
     Check(job != IntPtr.Zero, "CreateJobObject");
     IntPtr parent = IntPtr.Zero;
@@ -106,6 +106,7 @@ public static class AioManagedProcess {
         0x08000004, IntPtr.Zero, null, ref startup, out process), "CreateProcess");
       Check(AssignProcessToJobObject(job, process.Process), "AssignProcessToJobObject");
       Check(ResumeThread(process.Thread) != uint.MaxValue, "ResumeThread");
+      if (!String.IsNullOrEmpty(readyMarker)) Console.Error.WriteLine(readyMarker);
       uint wait = WaitForMultipleObjects(2, new IntPtr[] { process.Process, parent }, false, uint.MaxValue);
       if (wait == 1) throw new Exception("The process owner has stopped");
       Check(wait == 0, "WaitForMultipleObjects");
@@ -123,7 +124,7 @@ public static class AioManagedProcess {
 }
 "@
   $compiler.TempFiles.Delete()
-  exit ([AioManagedProcess]::Run([string]$launch.executable, [string[]]$launch.args, [int]$launch.parentId))
+  exit ([AioManagedProcess]::Run([string]$launch.executable, [string[]]$launch.args, [int]$launch.parentId, [string]$launch.readyMarker))
 } catch {
   if ($null -ne $compiler) { $compiler.TempFiles.Delete() }
   [Console]::Error.WriteLine([string]$launch.failureMarker + $_.Exception.Message)
@@ -131,10 +132,20 @@ public static class AioManagedProcess {
 }
 `;
 
-export function windowsJobCommand(executable: string, args: string[]) {
+export function windowsJobCommand(
+  executable: string,
+  args: string[],
+  readyMarker?: string
+) {
   const failureMarker = "AIO_PROCESS_FAILURE_" + randomUUID() + ":";
   const encoded = Buffer.from(
-    JSON.stringify({ executable, args, parentId: process.pid, failureMarker }),
+    JSON.stringify({
+      executable,
+      args,
+      parentId: process.pid,
+      failureMarker,
+      readyMarker,
+    }),
     "utf8"
   ).toString("base64");
   if (encoded.length > 24000)

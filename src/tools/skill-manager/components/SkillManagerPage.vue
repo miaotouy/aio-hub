@@ -96,7 +96,6 @@
         <div class="page-content" :key="'skills-content'">
           <SkillListPanel
             :manifests="store.manifests"
-            :active-skill-names="store.activeSkillNames"
             :disabled-ids="store.config.disabledSkillIds"
             :selected-name="selectedManifest?.name"
             @select="handleSkillSelect"
@@ -106,7 +105,6 @@
           <SkillDetailPanel
             v-if="selectedManifest"
             :manifest="selectedManifest"
-            :is-active="store.isSkillActive(selectedManifest.name)"
             :is-enabled="store.isSkillEnabled(selectedManifest.name)"
             @toggle="handleToggleSkill"
             @uninstall="handleUninstallSkill"

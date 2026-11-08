@@ -116,7 +116,7 @@ export function createToolFixtureWithPolicy(
               payload as ToolRuntimeRpc["tools.describeAgent"]["params"]
             );
           case "tools.list":
-            return registry.list();
+            return registry.describe();
           case "tools.submit":
             return runtime.submit(
               payload as ToolRuntimeRpc["tools.submit"]["params"]
@@ -168,6 +168,7 @@ export function createToolFixtureWithPolicy(
   };
   return {
     agents,
+    discovery,
     saveAgent,
     registry,
     runtime,

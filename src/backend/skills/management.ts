@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createSkillAgentTool } from "./agent-tool";
 import {
   SkillManager,
   type SkillHost,
@@ -14,12 +15,12 @@ import { ToolRuntimeError, type ToolService } from "../tools/types";
 
 export type SkillManagementPorts = Omit<SkillHost, "root">;
 /** One queue, preparation-workspace set and process owner per application. */
-export function createSkillManagementTool(
+export function createSkillTools(
   root: string,
   ports: SkillManagementPorts
-): ToolService {
+): ToolService[] {
   let manager: SkillManager | undefined;
-  return {
+  const management: ToolService = {
     id: SKILL_MANAGEMENT_TOOL_ID,
     name: "技能管理",
     description: "扫描、安装及管理技能资源",
@@ -66,4 +67,15 @@ export function createSkillManagementTool(
       await owner?.shutdown();
     },
   };
+  return [
+    management,
+    createSkillAgentTool(() => {
+      if (!manager)
+        throw new ToolRuntimeError(
+          "SKILL_UNAVAILABLE",
+          "技能服务尚未启动，请重试"
+        );
+      return manager;
+    }),
+  ];
 }

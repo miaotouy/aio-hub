@@ -14,8 +14,8 @@ import {
 import type { ToolMethod } from "../tools/types";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 let root: string, backend: BackendServices, agent: ChatAgent;
-const request = (method = "echo", text = "hello") =>
-  `<<<[TOOL_REQUEST]>>>\ntool_name:「始」cycle-fixture「末」,\ncommand:「始」${method}「末」,\ntext:「始」${text}「末」\n<<<[END_TOOL_REQUEST]>>>`;
+const request = (method = "echo", text = "hello", toolId = "cycle-fixture") =>
+  `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${toolId}「末」,\ncommand:「始」${method}「末」,\ntext:「始」${text}「末」\n<<<[END_TOOL_REQUEST]>>>`;
 const method = (
   name: string,
   invoke: ToolMethod["invoke"],
@@ -163,18 +163,19 @@ it("runs production VCP parsing, typed task admission and result formatting unde
     executionMetadata: { sourceCount: 2 },
   }));
   await backend.registry.register({
-    id: "cycle-fixture",
+    id: "cycle:fixture",
     name: "Fixture",
-    methods: [method("echo", invoke)],
+    methods: [],
+    getMethods: async () => [method("echo", invoke)],
   });
   const { owner, scope } = await accept();
   const result = await run(
     scope,
     "```\n" +
-      request("echo", "ignored") +
+      request("echo", "ignored", "cycle:fixture") +
       "\n```\n" +
-      request("echo", "first") +
-      request("echo", "second")
+      request("echo", "first", "cycle:fixture") +
+      request("echo", "second", "cycle:fixture")
   );
   expect(result.parsedRequests).toHaveLength(2);
   expect(result.executionResults).toMatchObject([

@@ -37,4 +37,5 @@ export const SKILL_TASK_COMMANDS = [
 ] as const;
 export type SkillCommand =
   (typeof SKILL_QUERY_COMMANDS)[number] | (typeof SKILL_TASK_COMMANDS)[number];
+export const SKILL_AGENT_TOOL_ID = "skill:system";
 export const SKILL_MANAGEMENT_TOOL_ID = "skill-manager";

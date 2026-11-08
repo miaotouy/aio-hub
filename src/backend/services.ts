@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import {
-  createSkillManagementTool,
+  createSkillTools,
   type SkillManagementPorts,
 } from "./skills/management";
 import { BackendVcpTools } from "./vcp/tools";
@@ -147,7 +147,7 @@ export class BackendServices {
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
-        ...(skills ? [createSkillManagementTool(root, skills)] : []),
+        ...(skills ? createSkillTools(root, skills) : []),
         fileTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries
@@ -508,7 +508,7 @@ export class BackendServices {
           payload as ToolRuntimeRpc["tools.describeAgent"]["params"]
         );
       case "tools.list":
-        return this.registry.list();
+        return this.registry.describe();
       case "tools.listTasks":
         return this.tools.list();
       case "tools.listApprovals":

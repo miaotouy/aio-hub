@@ -6,10 +6,10 @@
 
 `skill-manager` 管理符合 [Agent Skills 规范](https://agentskills.io/llms.txt) 的本地技能、外部扫描目录、内置模板和集合包。Tauri 与 Electron 共用 Bun 后台的文件、包和脚本所有者，窗口负责列表、详情、编辑及人工操作。
 
-当前接线分为两部分：
+当前运行所有者统一在共享后台：
 
 - **已交后台**：扫描与清单解析、资源读写、目录浏览、内置模板、ZIP／Git 包准备、单技能及集合包安装、重命名、卸载、脚本进程、取消与临时工作区回收；配置读取、版本保存、兼容备份与跨窗口通知；安装领域联动、环境变量迁移及版本编辑、脚本保存态。
-- **继续交接**：保存态启用策略，以及 `skill:system` 的动态激活方法、权限与 Agent 工具目录。旧 `SkillBridgeFactory`／`SkillManagerProxy` 保留为迁移来源；管理页刷新只更新读取投影。
+- **Agent 目录**：`skill:system` 动态披露与保存态策略、资源／脚本授权共用管理服务的文件、配置及进程所有者。旧窗口工厂、代理和激活标记已移除，工作台刷新只更新读取投影。
 
 技能与集合包继续使用既有文件布局，本批沿用原配置结构和安装内容。
 
@@ -22,6 +22,8 @@
 | `src/shared/runtime/skills.ts`                       | 管理方法目录、查询／任务分类和服务身份           |
 | `src/backend/skills/settings.ts`                     | 配置仓储、兼容读取、版本保存、备份及保存回执     |
 | `src/shared/runtime/skill-settings.ts`               | 配置类型、默认投影与保存契约                     |
+| `src/backend/skills/agent-tool.ts`                   | Agent 动态方法、能力关联授权及持久任务接线       |
+| `src/background-runtime/skills/skill-agent.ts`       | 激活指令、资源索引及后台宿主环境披露             |
 | `src/backend/skills/management.ts`                   | 装配管理服务、方法租约、任务及退出生命周期       |
 | `src/background-runtime/skills/skill-manager.ts`     | 单进程操作队列、安装事务、包与子进程所有者       |
 | `src/background-runtime/skills/skill-files.ts`       | 路径约束、frontmatter、资源索引和有界目录扫描    |
@@ -29,7 +31,7 @@
 | `src/background-runtime/skills/skill-environment.ts` | 环境快照、dotenv 解析及无损序列化                |
 | `src/background-runtime/skills/skill-runtime.ts`     | 运行时探测、参数拆分及脚本执行                   |
 
-`BackendServices` 注册管理服务。两端宿主只通过私有 `context.skills.builtinRoot` 能力提供打包模板目录；应用数据根沿用后台初始化时的宿主路径。生产代码已移除独立 Electron Skill 实例和 Rust Skill 命令实现。
+`BackendServices` 通过 `createSkillTools` 注册管理和 Agent 服务；`skill:system` 声明对 `skill-manager` 的依赖，复用同一个所有者。两端宿主只通过私有 `context.skills.builtinRoot` 能力提供打包模板目录；应用数据根沿用后台初始化时的宿主路径。生产代码已移除独立 Electron Skill 实例和 Rust Skill 命令实现。
 
 ### 2.1 工作区
 
@@ -40,7 +42,7 @@
 
 ## 3. 查询与任务
 
-管理服务 ID 为 `skill-manager`，当前管理方法面向工作台。Agent 能力随后续 `skill:system` 专项接入保存态策略与权限。
+管理服务 ID 为 `skill-manager`，方法面向人工工作台。Agent 服务 ID 为 `skill:system`，公开动态 `activate_<name>` 与 `skill_read_file`、`skill_list_dir`、`skill_run_script`。这些方法通过既有工具任务、保存态 Agent 准入和后台审批执行。
 
 ### 3.1 临时查询
 
@@ -92,7 +94,9 @@
 
 `SkillManifest` 保留 camelCase 数据契约，包含名称、摘要、完整指令、来源、资源索引及脚本索引。扫描通过 YAML frontmatter 解析清单。
 
-Agent 的目标披露方式继续沿用：摘要进入 `activate_<name>` 方法描述，激活后返回完整指令及资源索引，再通过读取／目录／脚本工具按需消费资源。动态目录与授权生命周期列入后续接线，沿用既有 `skill:system` 方法身份。
+Agent 的目标披露方式继续沿用：摘要进入 `activate_<name>` 方法描述，激活后返回完整指令及资源索引，再通过读取／目录／脚本工具按需消费资源。目录读取在资源租约内按当前保存的总开关、技能／集合禁用项和显式外部目录生成；同一上下文装配持有发现时快照。执行前重新解析技能及保存态策略，审批等待或排队期间停用的技能会拒绝执行。脚本运行期间目录读取独立进行。同名技能以本地目录、外部路径配置顺序解析，禁用状态与实际调用保持同一身份。
+
+通用资源／脚本方法同时检查当前 Agent 的激活方法绑定。关闭某技能的 `activate_<name>` 后，通用方法也会拒绝访问该技能；审批策略和 Agent 版本沿用已接受任务的保存态快照。激活返回的指令与结果归相应生成上下文，工作台只展示技能启用状态。
 
 ## 5. 路径、安装与执行边界
 
@@ -100,6 +104,7 @@ Agent 的目标披露方式继续沿用：摘要进入 `activate_<name>` 方法�
 
 - 应用内目标通过 `applicationPath` 解析真实祖先，资源按技能目录校验，拒绝路径逃逸与目录内重定向链接。
 - 外部扫描根允许用户显式选择链接目录；其资源仍受所选真实根约束。
+- Agent 文件读取限定为 SKILL.md 及已扫描资源，目录浏览仅列出公开索引；隐藏文件、依赖目录及忽略项保持管理侧用途。脚本参数采用 scripts/ 下的相对路径，嵌套脚本保留完整路径。文本读取继续执行 UTF-8、二进制及大小检查。
 - ZIP 在安装前校验路径、链接类型、大小、数量及大小写碰撞。安装先暂存和校验，再切换完整目录及集合包记录；失败按事务备份恢复。
 - 内置模板先复制到用户技能目录再编辑；集合包按所有权记录整体管理。
 - 清理只回收后台签发的准备工作区。正常退出排空活动操作后回收未认领的工作区，本地安装来源与已安装技能继续保留。
@@ -113,6 +118,7 @@ Agent 的目标披露方式继续沿用：摘要进入 `activate_<name>` 方法�
 ## 6. 验证入口
 
 - `src/backend/skills/manager.test.ts`：共享扫描、资源、包、安装事务、路径安全、真实脚本及工作区回收。
+- `src/backend/skills/agent.test.ts`：保存态动态发现、程序集快照、能力关联授权、索引边界、审批复核、保存态脚本、取消排空及回执恢复。
 - `src/backend/skills/domain.test.ts`：领域配置联动、联合回滚、环境迁移与独占竞争、无损往返、版本编辑及保存态脚本。
 - `src/backend/skills/settings.test.ts`：旧数据读取与备份、版本冲突、保存回放、路径约束及退出排空。
 - `src/tools/skill-manager/__tests__/skill-settings-state.test.ts`：未确认回执重试、保存期间编辑、跨窗口失效、冲突及迟到读取隔离。

@@ -56,7 +56,6 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
   const manifests = ref<SkillManifest[]>([]);
   const bundles = ref<BundleMetadata[]>([]);
   const scanStatus = ref<"idle" | "scanning" | "ready" | "error">("idle");
-  const activeSkillNames = ref<Set<string>>(new Set());
 
   /** 已启用的 Skill 清单（过滤掉禁用的，以及所属 Bundle 被禁用的） */
   const enabledManifests = computed(() => {
@@ -99,27 +98,11 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
   /** 设置已扫描的清单 */
   function setManifests(list: SkillManifest[]) {
     manifests.value = list;
-    activeSkillNames.value = new Set(
-      [...activeSkillNames.value].filter((name) =>
-        list.some((manifest) => manifest.name === name)
-      )
-    );
   }
 
   /** 设置扫描状态 */
   function setScanStatus(status: "idle" | "scanning" | "ready" | "error") {
     scanStatus.value = status;
-  }
-
-  /** 设置技能激活状态 */
-  function setSkillActive(name: string, active: boolean) {
-    const newSet = new Set(activeSkillNames.value);
-    if (active) {
-      newSet.add(name);
-    } else {
-      newSet.delete(name);
-    }
-    activeSkillNames.value = newSet;
   }
 
   /** 切换技能启用/禁用 */
@@ -164,11 +147,6 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
     return !config.value.disabledSkillIds.includes(name);
   }
 
-  /** 判断技能是否已激活 */
-  function isSkillActive(name: string): boolean {
-    return activeSkillNames.value.has(name);
-  }
-
   /** 判断是否为内置释出的 Skill */
   function isBuiltinInstalled(skillName: string): boolean {
     return (
@@ -180,11 +158,6 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
   /** 获取安装信息 */
   function getInstallInfo(skillName: string): BuiltinInstallInfo | undefined {
     return config.value.builtinInstallRecords[skillName];
-  }
-
-  /** 重置激活状态（对话轮次结束） */
-  function resetActivation() {
-    activeSkillNames.value = new Set();
   }
 
   return {
@@ -200,7 +173,6 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
     manifests,
     bundles,
     scanStatus,
-    activeSkillNames,
     enabledManifests,
     installedSkillNames,
     loadConfig,
@@ -208,14 +180,11 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
     updateConfig,
     setManifests,
     setScanStatus,
-    setSkillActive,
     toggleSkill,
     toggleBundle,
     isBundleEnabled,
     getBundleForSkill,
     isSkillEnabled,
-    isSkillActive,
-    resetActivation,
     isBuiltinInstalled,
     getInstallInfo,
   };

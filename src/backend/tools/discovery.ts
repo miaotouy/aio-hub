@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { isToolId } from "../../shared/runtime/tool-id";
 import type {
   ToolAgentReference,
   ToolDescriptor,
@@ -27,10 +28,7 @@ function validateSelection(input: Selection) {
     input.includeToolIds !== undefined &&
     (!Array.isArray(input.includeToolIds) ||
       input.includeToolIds.length > 1000 ||
-      input.includeToolIds.some(
-        (id) =>
-          typeof id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id)
-      ))
+      input.includeToolIds.some((id) => !isToolId(id)))
   )
     throw new ToolRuntimeError("INVALID_ARGUMENTS", "工具列表无效，请重新选择");
 }
@@ -69,7 +67,7 @@ export class BackendToolDiscovery {
     const agent = await resolveSavedAgent(this.agents, reference);
     signal?.throwIfAborted();
     const { policy } = admitAgentSnapshot(agent);
-    const catalog = this.registry.list();
+    const catalog = await this.registry.describe(undefined, signal);
     const protocol = agent.toolCallConfig!.protocol || "vcp";
     const assertRegisteredBindings = (includeExtensions: boolean) => {
       const bindings = [

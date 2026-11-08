@@ -847,3 +847,42 @@ it.each(["deny", "cancel", "disable", "shutdown"] as const)(
     }
   }
 );
+
+it("keeps dynamic discovery under its service lease when its observer cancels", async () => {
+  const entered = deferred(),
+    release = deferred(),
+    cleanup = vi.fn();
+  const registry = new BackendToolRegistry(logger);
+  await registry.register(
+    service("dynamic:catalog", {
+      initialize(scope) {
+        scope.defer(cleanup);
+      },
+      async getMethods(signal) {
+        entered.resolve();
+        await release.promise;
+        signal.throwIfAborted();
+        return [];
+      },
+    })
+  );
+  await registry.configureAvailability({});
+  const observer = new AbortController();
+  const discovery = registry.describe("dynamic:catalog", observer.signal);
+  await entered.promise;
+  observer.abort(new Error("observer detached"));
+  await expect(discovery).rejects.toThrow("observer detached");
+  let closed = false;
+  const shutdown = registry.shutdown().then(() => {
+    closed = true;
+  });
+  try {
+    await new Promise((done) => setTimeout(done, 10));
+    expect(closed).toBe(false);
+    expect(cleanup).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+  }
+  await shutdown;
+  expect(cleanup).toHaveBeenCalledOnce();
+});

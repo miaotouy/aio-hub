@@ -203,14 +203,22 @@ it("recreates its resource owner after a management-service disable/enable cycle
   const settings = await client.getSettings();
   const disabled = await client.saveSettings({
     ...settings,
-    tools: { ...settings.tools, [id]: { enabled: false, settings: {} } },
+    tools: {
+      ...settings.tools,
+      [id]: { enabled: false, settings: {} },
+      "skill:system": { enabled: false, settings: {} },
+    },
   });
   await expect(
     client.query(id, "get_all_skill_manifests", {})
   ).rejects.toMatchObject({ code: "TOOL_DISABLED" });
   await client.saveSettings({
     ...disabled,
-    tools: { ...disabled.tools, [id]: { enabled: true, settings: {} } },
+    tools: {
+      ...disabled.tools,
+      [id]: { enabled: true, settings: {} },
+      "skill:system": { enabled: true, settings: {} },
+    },
   });
   expect(
     (

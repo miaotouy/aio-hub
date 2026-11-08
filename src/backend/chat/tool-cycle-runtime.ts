@@ -146,7 +146,7 @@ export class ChatToolCycleRuntime {
       refresh: async () => {
         await this.ready();
         signal.throwIfAborted();
-        catalog = this.registry.list();
+        catalog = await this.registry.describe(undefined, signal);
       },
       validateRequest: (request) =>
         validateToolRequest(request, (id) =>

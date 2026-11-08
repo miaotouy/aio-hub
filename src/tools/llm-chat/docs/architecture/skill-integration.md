@@ -1,20 +1,32 @@
-# 技能系统集成 (Skill System Integration)
+# 技能系统集成
 
-系统通过 `skill-manager` 模块引入了对 Agent Skills 规范的支持，将外部 Skill 包作为一种特殊的工具能力注入到对话中。
+> 更新日期：2026-11-08。管理侧与 Agent 侧共用 Bun 后台，整体接线见 [Skill Manager 架构](../../../skill-manager/ARCHITECTURE.md)。
 
-## 1. 渐进式披露 (Progressive Disclosure)
+## 1. 渐进披露与动态目录
 
-遵循 [Agent Skills 规范](https://agentskills.io/llms.txt)。初始仅向 LLM 展示 Skill 的摘要（通过 `activate_<name>` 方法描述），只有当模型决定调用该 Skill 时，才会返回完整的 `SKILL.md` 指令、资源索引和宿主环境信息。
+后台 `skill:system` 服务根据已保存的 Skill 配置和当前目录生成方法：
 
-## 2. 工具桥接
+- `activate_<name>`：描述中提供技能摘要；调用后返回完整指令、资源及脚本索引、宿主环境和保存的终端偏好。
+- `skill_read_file`：按索引读取技能文本资源。
+- `skill_list_dir`：按索引浏览文件及子目录。
+- `skill_run_script`：执行技能 `scripts/` 下的公开脚本。
 
-`SkillManagerProxy` 充当了 Skill 能力与 `tool-calling` 系统之间的桥梁，动态生成工具定义并处理脚本执行请求。
+同一上下文装配持有发现时快照。新发现与执行重新读取后台保存态，总开关、技能与集合禁用项、外部扫描目录由后台判断。窗口只维护编辑及阅读投影。
 
-## 3. `skill_read_file` 资源感知工具
+## 2. 资源与执行授权
 
-模型可以通过通用工具按需读取 Skill 目录内的具体文档或代码，实现深度的上下文感知。
+工具调用经过已保存 Agent 的工具、方法绑定及审批策略。通用资源／脚本方法还检查目标技能的激活方法权限。实际操作开始时再检查领域启用状态，审批等待或排队期间停用的技能会拒绝执行。
 
-- **工具定义注册位置**: 在 [`SkillManagerProxy.getMetadata()`](../../../skill-manager/services/SkillManagerProxy.ts:63) 中静态注册到 `methods` 数组，工具 ID 隶属于 `id: "skill:system"` 这个全局 `ToolRegistry`；参数为 `skill_id` + `path` 两个必填 string，返回 `Promise<string>` 文本内容。
-- **安全约束（路径白名单）**: **前端代码层无显式路径白名单校验**——`SkillManagerProxy` 仅做参数透传，所有路径合法性由底层 Rust 命令 `read_skill_resource` 把关（依赖 Tauri 文件系统沙箱与 Skill 目录的物理隔离）。如需在前端加强校验，可在 [`SkillService.readResource()`](../../../skill-manager/services/SkillService.ts) 内增加路径前缀检查。
-- **二进制 / 大文件处理**: **当前实现没有专门的二进制识别与大文件分段策略**——所有读取请求都直接调用 Rust 命令读取整个文件内容；二进制文件（如图片、音频）通常返回空字符串或乱码，需要 LLM 自行避免请求；超大文本文件可能造成响应延迟，建议工具描述明确"仅适用于文本类资源"。
-- **与 `agent-asset://` 协议的边界**: 两者**作用域完全独立**——`skill_read_file` 读取 **Skill 目录内的文档/代码**（位于 `{appConfigDir}/skill-manager/skills/{skill_id}/...`），主要供模型理解 Skill 用法；`agent-asset://` 协议读取 **Agent 私有的媒体资产**（位于 `{appConfigDir}/agent-manager/agents/{agent_id}/assets/...`，详见 [`agent-assets.md`](./agent-assets.md)），主要供消息内联渲染。两者不共享路径、不共享权限、不互相暴露。
+`skill_read_file` 接受 `skill_id` 和 `path`，读取 SKILL.md 或公开索引中的文本文件，保持空文本原值。目录查询只展示索引资源；隐藏文件和忽略项归管理入口处理。底层继续校验真实技能根、链接、UTF-8、二进制及大小上限。
+
+`skill_run_script` 接受 `skill_id`、`script_name` 和可选 `args`。脚本名称使用 `scripts/` 下的相对路径，支持嵌套目录。运行引擎与环境变量从后台保存态读取，参数按字面值拆分。脚本使用宿主账户权限，安装及执行前应确认来源。
+
+## 3. 后台任务与生命周期
+
+管理工作台与 Agent 服务复用同一个文件、配置和进程所有者。Agent 操作进入持久工具任务，沿用审批、超时、取消和进程树排空；窗口刷新后可继续观察回执。宿主退出停止实际工作，重启恢复任务记录并标识中断。
+
+动态目录读取持有服务资源租约，脚本运行期间仍可读取目录。关闭观察者时资源所有者继续等待实际调用结束，再完成服务回收。生产聊天工具循环持有对应生成身份及父任务关系。
+
+## 4. 与 Agent 媒体资产的边界
+
+Skill 资源用于模型按需理解技能文档与代码。`agent-asset://` 用于 Agent 私有媒体资产的消息内联展示，相关路径与授权由资产服务负责，详见 [Agent 资产](./agent-assets.md)。

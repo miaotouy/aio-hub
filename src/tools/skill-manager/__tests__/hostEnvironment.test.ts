@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { describe, expect, it } from "vitest";
-import { resolveTerminalEnvironment } from "../utils/hostEnvironment";
+import { resolveTerminalEnvironment } from "@/shared/skills/host-environment";
 
 // 环境上下文是模型生成宿主命令的输入，自动偏好需遵循平台，显式偏好需保留。
 describe("技能宿主终端环境", () => {

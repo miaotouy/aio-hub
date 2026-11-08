@@ -38,7 +38,7 @@ export class BackendVcpTools {
     )
       throw new ToolRuntimeError("VCP_REQUEST_INVALID", "VCP 工具来源无效");
     const command = structuredClone(input);
-    const catalog = this.tools.registry.list();
+    const catalog = await this.tools.registry.describe();
     const tool =
       catalog.find((x) => x.id === command.toolId) ??
       catalog.find((x) => x.id === command.toolId.replace(/_/g, "-"));

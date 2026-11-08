@@ -202,7 +202,6 @@ import SkillDetailFiles from "./SkillDetailFiles.vue";
 
 const props = defineProps<{
   manifest: SkillManifest;
-  isActive: boolean;
   isEnabled: boolean;
 }>();
 

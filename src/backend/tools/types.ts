@@ -39,6 +39,8 @@ export interface ToolCallContext {
     method: ToolMethodDescriptor,
     signal: AbortSignal
   ): Promise<void>;
+  /** Related capability checks use the accepted saved Agent policy. */
+  authorizeMethod?(method: string): void;
   reportProgress(message: string, value?: number): void;
   /** A backend-created request; the invocation signal also covers service shutdown. */
   requestApproval(
@@ -67,6 +69,8 @@ export interface ToolService {
   dependencies?: string[];
   methods: ToolMethod[];
   defaultSettings?: ToolArguments;
+  /** Refresh domain-owned dynamic methods under the service resource lease. */
+  getMethods?(signal: AbortSignal): Promise<ToolMethod[]>;
   initialize?(scope: ToolServiceScope): void | Promise<void>;
   start?(): void | Promise<void>;
   dispose?(): void | Promise<void>;

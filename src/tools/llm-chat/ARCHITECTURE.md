@@ -330,7 +330,7 @@ graph TD
 系统通过 `skill-manager` 模块提供对 Agent Skills 规范的支持，将外部 Skill 包作为一种特殊的工具能力注入到对话中。
 
 - **渐进式披露 (Progressive Disclosure)**: 初始仅向 LLM 展示 Skill 的摘要，只有当模型决定调用该 Skill 时才返回完整指令。
-- **工具桥接**: `SkillManagerProxy` 充当 Skill 能力与 `tool-calling` 系统之间的桥梁。
+- **工具桥接**: 共享后台的 `skill:system` 服务向工具循环提供动态技能方法，与管理工作台共用文件、配置和进程所有者。
 - **`skill_read_file` 资源感知工具**: 模型可以通过通用工具按需读取 Skill 目录内的具体文档或代码。
 
 详见 [`skill-integration.md`](./docs/architecture/skill-integration.md)。

@@ -387,9 +387,9 @@ export class BackendToolRuntime {
       if (admission && recentUserMessage !== undefined)
         admission.recentUserMessage = recentUserMessage;
       const policy = admission?.policy;
-      const descriptor = this.registry
-        .list()
-        .find((tool) => tool.id === input.toolId);
+      const descriptor = (await this.registry.describe(input.toolId)).find(
+        (tool) => tool.id === input.toolId
+      );
       if (!descriptor)
         throw new ToolRuntimeError(
           "TOOL_NOT_FOUND",
@@ -566,7 +566,13 @@ export class BackendToolRuntime {
         {
           taskId: id,
           signal: controller.signal,
-          ...(admission ? { agent: structuredClone(admission.agent) } : {}),
+          ...(admission
+            ? {
+                agent: structuredClone(admission.agent),
+                authorizeMethod: (method: string) =>
+                  assertAgentBinding(admission.policy, command.toolId, method),
+              }
+            : {}),
           settings,
           ...(policy?.timeout ? { timeoutMs: policy.timeout } : {}),
           ...(policy || boundary

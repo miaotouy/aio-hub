@@ -1,6 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { isToolId } from "../../shared/runtime/tool-id";
+import type { ToolMethod } from "./types";
 import { ServiceScope } from "./scope";
 import {
   ToolCleanupError,
@@ -21,6 +23,7 @@ import type {
 } from "../../shared/runtime/tools";
 interface Entry {
   service: ToolService;
+  methods?: ToolMethod[];
   scope?: ServiceScope;
   state: "stopped" | "starting" | "running" | "stopping";
   calls: Set<Promise<unknown>>;
@@ -45,13 +48,38 @@ export class BackendToolRegistry {
       throw new ToolRuntimeError("TOOL_NOT_FOUND", "工具尚未接入后台：" + id);
     return entry;
   }
+  private validateMethods(id: string, values: ToolMethod[]) {
+    const methods = new Set<string>();
+    for (const method of values) {
+      if (
+        method.timeoutMs !== undefined &&
+        method.timeoutMs !== null &&
+        (!Number.isSafeInteger(method.timeoutMs) ||
+          method.timeoutMs <= 0 ||
+          method.timeoutMs > 2147483647)
+      )
+        throw new ToolRuntimeError("INVALID_TIMEOUT", "工具超时配置无效");
+      const name = method.metadata.name;
+      if (
+        !name ||
+        ["__proto__", "constructor", "prototype", "then"].includes(name) ||
+        methods.has(name)
+      )
+        throw new ToolRuntimeError(
+          "INVALID_METHOD",
+          "工具方法标识无效或重复：" + id
+        );
+      assertJson(method.metadata);
+      methods.add(name);
+    }
+  }
   private async add(services: ToolService[]): Promise<void> {
     if (this.closing)
       throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
     const ids = new Set<string>();
     for (const service of services) {
       if (
-        !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(service.id) ||
+        !isToolId(service.id) ||
         ids.has(service.id) ||
         this.entries.has(service.id)
       )
@@ -61,29 +89,7 @@ export class BackendToolRegistry {
         );
       ids.add(service.id);
       if (service.defaultSettings) assertArguments(service.defaultSettings);
-      const methods = new Set<string>();
-      for (const method of service.methods) {
-        if (
-          method.timeoutMs !== undefined &&
-          method.timeoutMs !== null &&
-          (!Number.isSafeInteger(method.timeoutMs) ||
-            method.timeoutMs <= 0 ||
-            method.timeoutMs > 2147483647)
-        )
-          throw new ToolRuntimeError("INVALID_TIMEOUT", "工具超时配置无效");
-        const name = method.metadata.name;
-        if (
-          !name ||
-          ["__proto__", "constructor", "prototype", "then"].includes(name) ||
-          methods.has(name)
-        )
-          throw new ToolRuntimeError(
-            "INVALID_METHOD",
-            "工具方法标识无效或重复：" + service.id
-          );
-        assertJson(method.metadata);
-        methods.add(name);
-      }
+      this.validateMethods(service.id, service.methods);
     }
     for (const service of services)
       this.entries.set(service.id, {
@@ -283,15 +289,45 @@ export class BackendToolRegistry {
       }
     });
   }
+  /** Refresh live domain providers under their resource leases. */
+  async describe(
+    id?: string,
+    signal = new AbortController().signal,
+    taskId?: string
+  ): Promise<ToolDescriptor[]> {
+    const entries = id ? [this.entry(id)] : [...this.entries.values()];
+    await Promise.all(
+      entries
+        .filter(
+          (entry) => entry.state === "running" && entry.service.getMethods
+        )
+        .map((entry) =>
+          this.withLease(
+            entry,
+            signal,
+            120000,
+            async (active) => {
+              const methods = await entry.service.getMethods!(active);
+              active.throwIfAborted();
+              this.validateMethods(entry.service.id, methods);
+              entry.methods = methods;
+            },
+            taskId
+          )
+        )
+    );
+    signal.throwIfAborted();
+    return this.list();
+  }
   list(): ToolDescriptor[] {
-    return [...this.entries.values()].map(({ service, state }) => ({
+    return [...this.entries.values()].map(({ service, state, methods }) => ({
       id: service.id,
       name: service.name,
       ...(service.description ? { description: service.description } : {}),
       enabled: state === "running",
       dependencies: [...(service.dependencies ?? [])],
       methods: structuredClone(
-        service.methods.map((method) => method.metadata)
+        (methods ?? service.methods).map((method) => method.metadata)
       ),
       hasContext: !!service.getExtraPromptContext,
       ...(() => {
@@ -315,7 +351,7 @@ export class BackendToolRegistry {
         "TOOL_DISABLED",
         "工具已停用：" + entry.service.name
       );
-    const method = entry.service.methods.find(
+    const method = (entry.methods ?? entry.service.methods).find(
       (method) => method.metadata.name === name
     );
     if (
@@ -390,9 +426,9 @@ export class BackendToolRegistry {
     name: string,
     args: ToolArguments
   ): Promise<ToolArguments | null | undefined> {
-    const method = this.entry(id).service.methods.find(
-      (method) => method.metadata.name === name
-    );
+    const method = (
+      this.entry(id).methods ?? this.entry(id).service.methods
+    ).find((method) => method.metadata.name === name);
     if (!method?.summarizeRequest) return undefined;
     const summary = await method.summarizeRequest(structuredClone(args));
     if (summary !== null) {
@@ -413,8 +449,9 @@ export class BackendToolRegistry {
     caller: "user" | "agent" | "protocol" | "distributed" = "user"
   ): Promise<JsonValue> {
     const entry = this.entry(id);
+    await this.describe(id, context.signal, context.taskId);
     const prepared = this.prepare(id, name, args, context.settings, caller);
-    const method = entry.service.methods.find(
+    const method = (entry.methods ?? entry.service.methods).find(
       (method) => method.metadata.name === name
     )!;
     return this.withLease(
@@ -555,9 +592,10 @@ export class BackendToolRegistry {
     args: ToolArguments,
     context: ToolCallContext
   ) {
-    const method = this.entry(id).service.methods.find(
-      (method) => method.metadata.name === name
-    );
+    await this.describe(id, context.signal, context.taskId);
+    const method = (
+      this.entry(id).methods ?? this.entry(id).service.methods
+    ).find((method) => method.metadata.name === name);
     if (method?.kind !== "query")
       throw new ToolRuntimeError(
         "METHOD_NOT_ALLOWED",

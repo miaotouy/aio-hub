@@ -19,7 +19,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
-import { applicationPath } from "../host/application-files";
+import { skillInstruction } from "./skill-agent";
+import {
+  applicationPath,
+  relativeApplicationPath,
+} from "../host/application-files";
 import { absoluteFilePath as filePath } from "../host/application-files";
 import {
   component,
@@ -139,6 +143,12 @@ export class SkillManager {
     args: Record<string, unknown> = {},
     signal?: AbortSignal
   ): Promise<unknown> {
+    return this.enqueue(() => this.dispatch(name, args), signal);
+  }
+  private enqueue<T>(
+    action: () => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
     if (this.controller.signal.aborted)
       return Promise.reject(new Error("技能服务正在退出"));
     if (this.pendingOperations >= 256)
@@ -154,7 +164,7 @@ export class SkillManager {
           ...(signal ? [signal] : []),
         ]);
         try {
-          return await this.dispatch(name, args);
+          return await action();
         } finally {
           this.operationSignal = undefined;
         }
@@ -252,6 +262,118 @@ export class SkillManager {
     const manifest = (await this.all()).find((item) => item.name === id);
     if (!manifest) throw new Error("未找到技能: " + id);
     return manifest;
+  }
+  /** Discovery reads do not wait behind a running script. Invocation rechecks saved policy. */
+  async agentCatalog(signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const { config } = await this.settings.read(signal);
+    const unique = new Map<string, SkillManifest>();
+    if (config.enabled)
+      for (const manifest of await this.all(
+        config.externalScanEnabled ? config.externalScanPaths : []
+      ))
+        if (!unique.has(manifest.name)) unique.set(manifest.name, manifest);
+    // Match management identity resolution: local roots precede configured external roots.
+    const manifests = [...unique.values()].filter(
+      (manifest) =>
+        !config.disabledSkillIds.includes(manifest.name) &&
+        !(
+          manifest.source.startsWith("bundle:") &&
+          config.disabledBundleIds.includes(manifest.source.slice(7))
+        )
+    );
+    signal?.throwIfAborted();
+    return { config, manifests };
+  }
+  agentInvoke(
+    method: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<string> {
+    return this.enqueue(async () => {
+      const { config, manifests } = await this.agentCatalog(
+        this.operationSignal
+      );
+      const id = method.startsWith("activate_")
+        ? method.slice(9)
+        : skillName(args.skill_id);
+      const manifest = manifests.find((item) => item.name === id);
+      if (!manifest)
+        throw new ToolRuntimeError(
+          "SKILL_DISABLED",
+          "技能已停用或已移除，请刷新工具目录"
+        );
+      if (method.startsWith("activate_"))
+        return skillInstruction(
+          manifest,
+          config,
+          this.host.platform ?? process.platform
+        );
+      const index = new Set([
+        "SKILL.md",
+        ...manifest.files.map((file) => file.relativePath),
+      ]);
+      if (method === "skill_read_file") {
+        const relative = relativeApplicationPath(
+          text(args.path).replace(/\\/g, "/")
+        );
+        if (!index.has(relative))
+          throw new ToolRuntimeError(
+            "SKILL_RESOURCE_UNAVAILABLE",
+            "请选择技能资源索引中的文件"
+          );
+        return readSkillText(await skillPath(manifest.basePath, relative));
+      }
+      if (method === "skill_list_dir") {
+        const directory =
+          args.sub_dir === undefined || args.sub_dir === ""
+            ? ""
+            : relativeApplicationPath(text(args.sub_dir).replace(/\\/g, "/"));
+        const prefix = directory ? directory + "/" : "";
+        const entries = [
+          ...new Set(
+            [...index]
+              .filter((file) => file.startsWith(prefix))
+              .map((file) => file.slice(prefix.length).split("/")[0])
+          ),
+        ].sort();
+        if (directory && !entries.length)
+          throw new ToolRuntimeError(
+            "SKILL_RESOURCE_UNAVAILABLE",
+            "请选择技能资源索引中的目录"
+          );
+        return entries.length
+          ? entries.map((entry) => "- " + entry).join("\n")
+          : "目录为空";
+      }
+      if (method === "skill_run_script") {
+        const scriptName = relativeApplicationPath(
+          text(args.script_name).replace(/\\/g, "/")
+        );
+        if (
+          !manifest.scripts.some(
+            (script) => script.relativePath === "scripts/" + scriptName
+          )
+        )
+          throw new ToolRuntimeError(
+            "SKILL_RESOURCE_UNAVAILABLE",
+            "请选择技能资源索引中的脚本"
+          );
+        const result = await this.executeScript(manifest, {
+          scriptName,
+          args: args.args ?? "",
+        });
+        if (!result.success)
+          return (
+            "脚本执行失败（exit code: " +
+            result.exitCode +
+            "）\nstderr: " +
+            result.stderr
+          );
+        return result.stdout || "脚本执行完成（无输出）";
+      }
+      throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "技能方法未开放调用");
+    }, signal);
   }
   private async own(value: unknown): Promise<SkillManifest> {
     const manifest = await this.manifest(value);
@@ -650,6 +772,25 @@ export class SkillManager {
     await this.transaction([{ source: actual, name, builtin, replace }]);
     return (await parseSkill(await this.target("skills/" + name), "user"))!;
   }
+  private async executeScript(
+    manifest: SkillManifest,
+    args: Record<string, unknown>
+  ) {
+    await this.migrateEnvironment(manifest);
+    const saved = await this.settings.read();
+    const environment = await readSkillEnvironment(manifest);
+    return executeSkillScript(
+      manifest,
+      {
+        ...args,
+        runtimeSettings: saved.config.runtimeSettings,
+        envVars: environment.variables,
+      },
+      this.runProcess,
+      this.operationSignal ?? this.controller.signal,
+      this.host.platform ?? process.platform
+    );
+  }
   private async builtinRoot(): Promise<string> {
     return filePath(
       typeof this.host.builtinRoot === "string"
@@ -758,20 +899,7 @@ export class SkillManager {
             "脚本运行环境由技能保存配置提供，请更新调用参数"
           );
         const manifest = await this.manifest(args.skillId);
-        await this.migrateEnvironment(manifest);
-        const saved = await this.settings.read();
-        const environment = await readSkillEnvironment(manifest);
-        return executeSkillScript(
-          manifest,
-          {
-            ...args,
-            runtimeSettings: saved.config.runtimeSettings,
-            envVars: environment.variables,
-          },
-          this.runProcess,
-          this.operationSignal ?? this.controller.signal,
-          this.host.platform ?? process.platform
-        );
+        return this.executeScript(manifest, args);
       }
       case "list_builtin_skills":
         return this.builtinList();

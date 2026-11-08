@@ -127,9 +127,6 @@
                 <span v-if="manifest.scripts.length > 0" class="meta-item">
                   {{ manifest.scripts.length }} 个脚本
                 </span>
-                <span v-if="isActive(manifest.name)" class="meta-item active"
-                  >已激活</span
-                >
                 <span
                   v-if="!isSkillEnabled(manifest.name)"
                   class="meta-item disabled-tag"
@@ -171,7 +168,6 @@ const { uninstallBundle } = useSkillManager();
 
 const props = defineProps<{
   manifests: SkillManifest[];
-  activeSkillNames: Set<string>;
   disabledIds: string[];
   selectedName?: string;
 }>();
@@ -326,10 +322,6 @@ const groupedSkills = computed(() => {
 
   return groups;
 });
-
-function isActive(name: string): boolean {
-  return props.activeSkillNames.has(name);
-}
 
 function isSkillEnabled(name: string): boolean {
   return !props.disabledIds.includes(name);
@@ -564,10 +556,6 @@ function isSkillEnabled(name: string): boolean {
 .meta-item {
   font-size: 11px;
   color: var(--text-color-secondary);
-}
-
-.meta-item.active {
-  color: var(--el-color-success);
 }
 
 .meta-item.disabled-tag {

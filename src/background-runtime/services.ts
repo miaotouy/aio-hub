@@ -123,7 +123,8 @@ export class BackgroundRuntimeServices {
     publishPipelineSettingsChanged?: () => void,
     publishSkillSettingsChanged?: () => void,
     publishVcpSettingsChanged?: () => void,
-    publishVcpRuntimeChanged?: () => void
+    publishVcpRuntimeChanged?: () => void,
+    publishVcpEmoticonsChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -181,7 +182,8 @@ export class BackgroundRuntimeServices {
           : undefined,
         context?.manageAssets,
         publishVcpSettingsChanged,
-        publishVcpRuntimeChanged
+        publishVcpRuntimeChanged,
+        publishVcpEmoticonsChanged
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);
@@ -697,6 +699,7 @@ export class BackgroundRuntimeServices {
         request.method.startsWith("vcpTools.") ||
         request.method.startsWith("vcpSettings.") ||
         request.method.startsWith("vcpRuntime.") ||
+        request.method.startsWith("vcpEmoticons.") ||
         request.method.startsWith("userProfiles.") ||
         request.method.startsWith("sessions."))
     ) {

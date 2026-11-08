@@ -314,6 +314,7 @@ it.each([
   ["skill-settings-changed", "onSkillSettingsChanged"],
   ["vcp-settings-changed", "onVcpSettingsChanged"],
   ["vcp-runtime-changed", "onVcpRuntimeChanged"],
+  ["vcp-emoticons-changed", "onVcpEmoticonsChanged"],
   ["user-profiles-changed", "onUserProfilesChanged"],
   ["chat-pipeline-settings-changed", "onPipelineSettingsChanged"],
 ] as const)(
@@ -483,3 +484,24 @@ it.each([false, true])(
     }
   }
 );
+
+it("routes VCP settings, controls and relative index requests through the shared Worker", async () => {
+  await start();
+  const methods = [
+    "vcpSettings.read",
+    "vcpSettings.save",
+    "vcpRuntime.read",
+    "vcpRuntime.disconnect",
+    "vcpEmoticons.read",
+    "vcpEmoticons.refresh",
+  ];
+  for (let i = 0; i < methods.length; i++) {
+    const pending = runtime.call(10, methods[i], {});
+    await flush();
+    expect(workers[0]!.postMessage.mock.calls[i]![0].request.method).toBe(
+      methods[i]
+    );
+    workers[0]!.reply(i, { accepted: i });
+    await expect(pending).resolves.toEqual({ accepted: i });
+  }
+});

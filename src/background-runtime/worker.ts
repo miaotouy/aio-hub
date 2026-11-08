@@ -135,7 +135,8 @@ const initialize = (
     () => write({ type: "chat-pipeline-settings-changed" }),
     () => write({ type: "skill-settings-changed" }),
     () => write({ type: "vcp-settings-changed" }),
-    () => write({ type: "vcp-runtime-changed" })
+    () => write({ type: "vcp-runtime-changed" }),
+    () => write({ type: "vcp-emoticons-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
 };

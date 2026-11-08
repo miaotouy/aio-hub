@@ -12,6 +12,8 @@ import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { VCP_EMOTICON_METHODS } from "../src/shared/vcp/emoticons";
+import { VCP_RUNTIME_METHODS } from "../src/shared/vcp/runtime";
 import { VCP_TOOL_METHODS } from "../src/shared/vcp/tools";
 import { FILE_TRANSFER_METHODS } from "../src/shared/file-operator/transfers";
 import { FILE_OPERATOR_SETTINGS_METHODS } from "../src/shared/file-operator/settings";
@@ -66,6 +68,7 @@ interface Host {
   onSkillSettingsChanged?(): void;
   onVcpSettingsChanged?(): void;
   onVcpRuntimeChanged?(): void;
+  onVcpEmoticonsChanged?(): void;
   onKeyState?(
     snapshot: import("../src/llm-apis/configuration/keyProtocol").KeyStateSnapshot
   ): void;
@@ -248,12 +251,15 @@ export class BackgroundRuntime {
       } else if (
         (message?.type === "skill-settings-changed" ||
           message?.type === "vcp-settings-changed" ||
-          message?.type === "vcp-runtime-changed") &&
+          message?.type === "vcp-runtime-changed" ||
+          message?.type === "vcp-emoticons-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          if (message.type === "vcp-runtime-changed")
+          if (message.type === "vcp-emoticons-changed")
+            this.host.onVcpEmoticonsChanged?.();
+          else if (message.type === "vcp-runtime-changed")
             this.host.onVcpRuntimeChanged?.();
           else if (message.type === "vcp-settings-changed")
             this.host.onVcpSettingsChanged?.();
@@ -566,6 +572,10 @@ export class BackgroundRuntime {
         ...FILE_OPERATOR_SETTINGS_METHODS,
         ...FILE_TRANSFER_METHODS,
         ...VCP_TOOL_METHODS,
+        ...VCP_RUNTIME_METHODS,
+        ...VCP_EMOTICON_METHODS,
+        "vcpSettings.read",
+        "vcpSettings.save",
         ...AGENT_REPOSITORY_METHODS,
         ...USER_PROFILE_REPOSITORY_METHODS,
         ...SESSION_REPOSITORY_METHODS,

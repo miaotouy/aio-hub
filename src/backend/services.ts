@@ -6,6 +6,8 @@ import {
 } from "./skills/management";
 import { createAssetManagementTool } from "./assets/management";
 import type { AssetManagementPort } from "../background-runtime/host/asset-management";
+import { VcpEmoticonIndex } from "./vcp/emoticons";
+import { VCP_EMOTICON_METHODS } from "../shared/vcp/emoticons";
 import { VcpRuntime } from "./vcp/runtime";
 import { VCP_RUNTIME_METHODS } from "../shared/vcp/runtime";
 import { VcpSettingsRepository } from "./vcp/settings";
@@ -74,6 +76,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 export class BackendServices {
   readonly fileSettings: FileOperatorSettingsRepository;
   readonly fileTransfers: FileTransferRuntime;
+  readonly vcpEmoticons: VcpEmoticonIndex;
   readonly vcpRuntime: VcpRuntime;
   readonly vcpSettings: VcpSettingsRepository;
   readonly vcpTools: BackendVcpTools;
@@ -101,13 +104,15 @@ export class BackendServices {
     skills?: SkillManagementPorts,
     assets?: AssetManagementPort,
     publishVcpSettingsChanged?: () => void,
-    publishVcpRuntimeChanged?: () => void
+    publishVcpRuntimeChanged?: () => void,
+    publishVcpEmoticonsChanged?: () => void
   ) {
     this.vcpSettings = new VcpSettingsRepository(root, () => {
       try {
         publishVcpSettingsChanged?.();
       } finally {
         void this.vcpRuntime?.settingsChanged();
+        void this.vcpEmoticons?.settingsChanged();
       }
     });
     this.fileSettings = new FileOperatorSettingsRepository(
@@ -141,6 +146,11 @@ export class BackendServices {
       call: (method, payload) => this.call(method, payload),
       changed: publishVcpRuntimeChanged,
     }));
+    this.vcpEmoticons = new VcpEmoticonIndex(
+      root,
+      this.vcpSettings,
+      publishVcpEmoticonsChanged
+    );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {
       await sessions.generations.recover();
@@ -200,6 +210,7 @@ export class BackendServices {
       () => this.ready
     );
     void this.ready.then(() => this.vcpRuntime.start()).catch(() => {});
+    void this.ready.then(() => this.vcpEmoticons.start()).catch(() => {});
     this.chatSessions = new ChatGenerationSessionRuntime(
       sessions,
       () => this.ready
@@ -271,6 +282,18 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if ((VCP_EMOTICON_METHODS as readonly string[]).includes(method)) {
+      assertArguments(payload);
+      if (Object.keys(payload).length)
+        throw new ToolRuntimeError(
+          "INVALID_ARGUMENTS",
+          "表情包索引操作无需参数"
+        );
+      await this.ready;
+      return method === "vcpEmoticons.read"
+        ? this.vcpEmoticons.read()
+        : this.vcpEmoticons.refresh();
+    }
     if ((VCP_RUNTIME_METHODS as readonly string[]).includes(method)) {
       await this.ready;
       return this.vcpRuntime.call(method, payload);
@@ -610,7 +633,11 @@ export class BackendServices {
     try {
       await this.ready;
       try {
-        await this.vcpRuntime.shutdown();
+        try {
+          await this.vcpRuntime.shutdown();
+        } finally {
+          await this.vcpEmoticons.shutdown();
+        }
       } finally {
         try {
           await this.chatSessions.shutdown();

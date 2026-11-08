@@ -141,6 +141,7 @@ enum WorkerFrame {
     SkillSettingsChanged {},
     VcpSettingsChanged {},
     VcpRuntimeChanged {},
+    VcpEmoticonsChanged {},
     KeyState {
         snapshot: Value,
     },
@@ -426,6 +427,9 @@ async fn start_locked(
                 Ok(WorkerFrame::UserProfilesChanged {}) => {
                     let _ = reader_app.emit("user-profiles://changed", ());
                 }
+                Ok(WorkerFrame::VcpEmoticonsChanged {}) => {
+                    let _ = reader_app.emit("vcp-emoticons://changed", ());
+                }
                 Ok(WorkerFrame::VcpRuntimeChanged {}) => {
                     let _ = reader_app.emit("vcp-runtime://changed", ());
                 }
@@ -511,6 +515,7 @@ async fn start_locked(
                 | WorkerFrame::SkillSettingsChanged {}
                 | WorkerFrame::VcpSettingsChanged {}
                 | WorkerFrame::VcpRuntimeChanged {}
+                | WorkerFrame::VcpEmoticonsChanged {}
                 | WorkerFrame::ChatPipelineSettingsChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
@@ -581,7 +586,9 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "vcpRuntime.read"
+        "vcpEmoticons.read"
+            | "vcpEmoticons.refresh"
+            | "vcpRuntime.read"
             | "vcpRuntime.connect"
             | "vcpRuntime.disconnect"
             | "vcpRuntime.reconnect"

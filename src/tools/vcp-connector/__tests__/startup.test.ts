@@ -70,11 +70,6 @@ vi.mock("@/utils/customMessage", () => ({
     error: vi.fn(),
   },
 }));
-vi.mock("../services/vcpEmoticonService", () => ({
-  loadFromDisk: vi.fn(async () => {}),
-  refresh: vi.fn(async () => {}),
-  clearLibrary: vi.fn(),
-}));
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { useVcpStore } from "../stores/vcpConnectorStore";
 import { useVcpRuntimeStore } from "../stores/vcpRuntimeStore";

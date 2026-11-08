@@ -54,6 +54,26 @@
         </div>
 
         <div class="form-item">
+          <label class="form-label">表情包索引</label>
+          <div class="path-input-row">
+            <span>{{ emoticonStatus }}</span>
+            <el-button
+              size="small"
+              :loading="refreshingEmoticons"
+              :disabled="!store.config.vcpPath"
+              @click="refreshEmoticons"
+              >刷新索引</el-button
+            >
+          </div>
+          <el-alert
+            v-if="emoticonError"
+            :title="emoticonError"
+            type="warning"
+            :closable="false"
+          />
+        </div>
+
+        <div class="form-item">
           <label class="form-label">WebSocket 地址</label>
           <el-input
             :model-value="store.config.wsUrl"
@@ -193,6 +213,25 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { invoke } from "@/platform/native/core";
 import { open } from "@/platform/native/dialog";
 
+import { getVcpEmoticonProjection } from "../../services/vcpEmoticonService";
+const emoticons = getVcpEmoticonProjection();
+const { snapshot: emoticonSnapshot, error: emoticonError } = emoticons;
+const refreshingEmoticons = ref(false);
+const emoticonStatus = computed(() => {
+  const value = emoticonSnapshot.value;
+  if (!value) return "正在加载";
+  if (value.status === "scanning") return "正在扫描";
+  if (value.status === "idle") return "配置 VCP 目录后自动建立索引";
+  return value.items.length + " 张图片";
+});
+async function refreshEmoticons() {
+  refreshingEmoticons.value = true;
+  try {
+    if (await store.flushSettings()) await emoticons.refresh();
+  } finally {
+    refreshingEmoticons.value = false;
+  }
+}
 const store = useVcpStore();
 const router = useRouter();
 const { connect, disconnect, isConnecting, connectionStatus } =

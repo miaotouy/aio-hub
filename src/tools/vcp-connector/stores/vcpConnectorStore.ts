@@ -34,11 +34,6 @@ import {
 import { useDetachedManager } from "@/composables/useDetachedManager";
 import { useNotification } from "@/composables/useNotification";
 import { customMessage } from "@/utils/customMessage";
-import {
-  loadFromDisk as loadEmoticonFromDisk,
-  refresh as refreshEmoticonLibrary,
-  clearLibrary as clearEmoticonLibrary,
-} from "../services/vcpEmoticonService";
 import { tryParseStructuredContent } from "../utils/contentFormatter";
 import { defaultVcpConfig } from "@/shared/vcp/settings";
 import { useVcpSettings } from "./vcpSettingsState";
@@ -227,18 +222,6 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     settings.update(newConfig);
   }
 
-  watch(settings.savedConfig, (next, before) => {
-    if (!next || !before) return;
-    if (
-      next.vcpPath !== before.vcpPath ||
-      next.vcpImageKey !== before.vcpImageKey ||
-      next.wsUrl !== before.wsUrl
-    ) {
-      clearEmoticonLibrary();
-      if (next.vcpPath && next.vcpImageKey && next.wsUrl)
-        void refreshEmoticonLibrary(next).catch(() => {});
-    }
-  });
   function updateNotificationMode(
     type: Exclude<VcpMessageType, "UNKNOWN">,
     mode?: VcpNotificationMode
@@ -451,15 +434,6 @@ export const useVcpStore = defineStore("vcp-connector", () => {
   }
   const initPromise = (async () => {
     await Promise.all([settings.initialize(), runtime.initPromise]);
-    if (settings.ready.value) {
-      await loadEmoticonFromDisk(savedConfig.value);
-      if (
-        savedConfig.value.vcpPath &&
-        savedConfig.value.vcpImageKey &&
-        savedConfig.value.wsUrl
-      )
-        void refreshEmoticonLibrary(savedConfig.value).catch(() => {});
-    }
   })().catch((error) => logger.error("VCP 初始化失败", error));
   return {
     config,

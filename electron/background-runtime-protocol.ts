@@ -18,6 +18,7 @@ import type {
   BackgroundSkillSettingsChangedEvent,
   BackgroundVcpSettingsChangedEvent,
   BackgroundVcpRuntimeChangedEvent,
+  BackgroundVcpEmoticonsChangedEvent,
   BackgroundKeyStateEvent,
   BackgroundChatPipelineSettingsChangedEvent,
   BackgroundUserProfilesChangedEvent,
@@ -45,6 +46,7 @@ export type BackgroundWorkerMessage =
   | BackgroundSkillSettingsChangedEvent
   | BackgroundVcpSettingsChangedEvent
   | BackgroundVcpRuntimeChangedEvent
+  | BackgroundVcpEmoticonsChangedEvent
   | BackgroundKeyStateEvent
   | HostServiceRequest;
 export type BackgroundHostMessage =

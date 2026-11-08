@@ -299,13 +299,12 @@ const handleImageError = async () => {
     }
   }
 };
-// 性能优化：使用 watchEffect 替代 watch，避免不必要的重复触发
-// 只在 src 真正变化时才重新解析
+// 同步解析依赖只读索引投影；加载完成和凭证更新会重新解析已有图片。
 let lastSrc = "";
 let isActive = true; // 组件激活状态
 
 watch(
-  () => props.src,
+  () => fixVcpEmoticonUrl(props.src),
   (newSrc) => {
     if (!isActive) return; // 组件已停用，跳过
     if (newSrc !== lastSrc) {

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { abortable } from "../runtime/abort";
 import type {
   createBackendToolsClient,
   ToolTaskObserver,
@@ -24,16 +25,6 @@ function pause(signal: AbortSignal) {
     };
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();
-  });
-}
-function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) abort();
-    void promise
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", abort));
   });
 }
 export function createFileTransferClient(

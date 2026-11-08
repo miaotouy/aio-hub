@@ -36,6 +36,12 @@ const initial = (): ToolRuntimeState => ({
   settings: { revision: 0, tools: {} },
   tasks: [],
 });
+export interface DistributedTaskBoundary {
+  identity: JsonValue;
+  source: NonNullable<ToolTaskSnapshot["source"]>;
+  timeoutMs: number;
+  authorize(): Promise<void>;
+}
 interface ActiveTask {
   controller: AbortController;
   done: Promise<void>;
@@ -262,6 +268,13 @@ export class BackendToolRuntime {
   submit(command: ToolTaskCommand): Promise<ToolTaskSnapshot> {
     return this.submitTask(command);
   }
+  /** Only trusted backend protocol adapters construct the execution boundary. */
+  submitDistributed(
+    command: ToolTaskCommand,
+    boundary: DistributedTaskBoundary
+  ) {
+    return this.submitTask(command, "vcp", undefined, undefined, boundary);
+  }
   submitUser(command: ToolTaskCommand): Promise<ToolTaskSnapshot> {
     return this.submitTask(command, "user");
   }
@@ -313,9 +326,10 @@ export class BackendToolRuntime {
   }
   private async submitTask(
     command: ToolTaskCommand | ToolAgentTaskCommand,
-    caller?: "agent" | "user",
+    caller?: "agent" | "user" | "vcp",
     owner?: ToolTaskOwner,
-    recentUserMessage?: string
+    recentUserMessage?: string,
+    boundary?: DistributedTaskBoundary
   ): Promise<ToolTaskSnapshot> {
     validateArguments(command);
     if (
@@ -335,11 +349,13 @@ export class BackendToolRuntime {
     const fingerprint = createHash("sha256")
       .update(
         stable(
-          (owner
-            ? { caller, command: input, owner }
-            : caller
-              ? { caller, command: input }
-              : input) as unknown as JsonValue
+          (boundary
+            ? { caller, command: input, source: boundary.identity }
+            : owner
+              ? { caller, command: input, owner }
+              : caller
+                ? { caller, command: input }
+                : input) as unknown as JsonValue
         )
       )
       .digest("hex");
@@ -360,6 +376,7 @@ export class BackendToolRuntime {
           fresh: false,
         };
       }
+      await boundary?.authorize();
       // Check durable receipts before reading mutable Agent state. Retrying an
       // accepted operation keeps its original policy, even after edits/deletion.
       if (caller === "agent")
@@ -383,7 +400,12 @@ export class BackendToolRuntime {
       const method = descriptor.methods.find(
         (method) => method.name === input.method
       );
-      if (!method || (caller && !method.agentCallable))
+      if (
+        !method ||
+        (caller &&
+          !method.agentCallable &&
+          !(caller === "vcp" && method.distributedExposed))
+      )
         throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "工具方法未开放调用");
       if (policy) assertAgentBinding(policy, input.toolId, input.method);
       executionSettings = structuredClone({
@@ -398,13 +420,17 @@ export class BackendToolRuntime {
           input.method,
           input.args,
           executionSettings,
-          "protocol"
+          caller === "vcp" ? "distributed" : "protocol"
         ).args;
-      const requestSummary = await this.registry.summarizeRequest(
+      const selectedSummary = await this.registry.summarizeRequest(
         input.toolId,
         input.method,
         requestArgs
       );
+      const requestSummary =
+        selectedSummary && boundary
+          ? { ...selectedSummary, 接收端: boundary.source.server }
+          : selectedSummary;
       const now = Date.now();
       const snapshot: ToolTaskSnapshot = {
         id: randomUUID(),
@@ -414,6 +440,7 @@ export class BackendToolRuntime {
         status: "accepted",
         ...(requestSummary === undefined ? {} : { requestSummary }),
         ...(caller ? { caller } : {}),
+        ...(boundary ? { source: structuredClone(boundary.source) } : {}),
         ...(owner ? { owner } : {}),
         ...(admission
           ? {
@@ -451,7 +478,8 @@ export class BackendToolRuntime {
           input,
           executionSettings,
           caller,
-          admission
+          admission,
+          boundary
         );
     }
     return receipt.snapshot;
@@ -460,20 +488,38 @@ export class BackendToolRuntime {
     id: string,
     command: ToolTaskCommand,
     settings: ToolArguments,
-    caller?: "agent" | "user",
-    admission?: AgentToolAdmission
+    caller?: "agent" | "user" | "vcp",
+    admission?: AgentToolAdmission,
+    boundary?: DistributedTaskBoundary
   ) {
     const controller = new AbortController();
     const active: ActiveTask = { controller, done: Promise.resolve() };
     this.running.set(id, active);
+    const timer = boundary
+      ? setTimeout(
+          () =>
+            controller.abort(
+              new ToolRuntimeError(
+                "DISTRIBUTED_TOOL_TIMEOUT",
+                "分布式调用等待超时，请重试"
+              )
+            ),
+          boundary.timeoutMs
+        )
+      : undefined;
+    timer?.unref?.();
     active.done = this.run(
       id,
       command,
       controller,
       settings,
       caller,
-      admission
-    ).finally(() => this.running.delete(id));
+      admission,
+      boundary
+    ).finally(() => {
+      clearTimeout(timer);
+      this.running.delete(id);
+    });
     // Storage failures remain observable through flush/shutdown and the task snapshot.
     void active.done.catch(() => {});
   }
@@ -504,8 +550,9 @@ export class BackendToolRuntime {
     command: ToolTaskCommand,
     controller: AbortController,
     settings: ToolArguments,
-    caller?: "agent" | "user",
-    admission?: AgentToolAdmission
+    caller?: "agent" | "user" | "vcp",
+    admission?: AgentToolAdmission,
+    boundary?: DistributedTaskBoundary
   ) {
     const policy = admission?.policy;
     try {
@@ -522,13 +569,15 @@ export class BackendToolRuntime {
           ...(admission ? { agent: structuredClone(admission.agent) } : {}),
           settings,
           ...(policy?.timeout ? { timeoutMs: policy.timeout } : {}),
-          ...(policy
+          ...(policy || boundary
             ? {
                 beforeInvoke: async (
                   args: ToolArguments,
                   method: import("../../shared/runtime/tools").ToolMethodDescriptor,
                   signal: AbortSignal
                 ) => {
+                  await boundary?.authorize();
+                  if (!policy) return;
                   if (
                     method.approval === "always" ||
                     isRuleApproved(policy, command.toolId, command.method)
@@ -555,8 +604,23 @@ export class BackendToolRuntime {
                 },
               }
             : {}),
-          requestApproval: (prompt, signal) =>
-            this.requestApproval(id, prompt, signal),
+          requestApproval: async (prompt, signal) => {
+            await boundary?.authorize();
+            await this.requestApproval(
+              id,
+              boundary
+                ? {
+                    ...prompt,
+                    details: {
+                      ...prompt.details,
+                      接收端: boundary.source.server,
+                    },
+                  }
+                : prompt,
+              signal
+            );
+            await boundary?.authorize();
+          },
           reportProgress: (message, value) => {
             if (controller.signal.aborted || terminal(this.current(id))) return;
             if (
@@ -573,7 +637,7 @@ export class BackendToolRuntime {
             this.publish(task, "progress");
           },
         },
-        caller ? "protocol" : "user"
+        caller === "vcp" ? "distributed" : caller ? "protocol" : "user"
       );
       controller.signal.throwIfAborted();
       await this.update(id, {
@@ -590,23 +654,27 @@ export class BackendToolRuntime {
           : {}),
       });
     } catch (error) {
-      const cancelled = controller.signal.aborted;
+      const deadline =
+        controller.signal.reason instanceof ToolRuntimeError &&
+        controller.signal.reason.code === "DISTRIBUTED_TOOL_TIMEOUT";
+      const reason = deadline ? controller.signal.reason : error;
+      const cancelled = controller.signal.aborted && !deadline;
       try {
         await this.update(id, {
           status: cancelled ? "cancelled" : "failed",
-          ...(error instanceof ToolRuntimeError && error.details !== undefined
-            ? { result: error.details }
+          ...(reason instanceof ToolRuntimeError && reason.details !== undefined
+            ? { result: reason.details }
             : {}),
           error: {
             code: cancelled
               ? "TASK_CANCELLED"
-              : error instanceof ToolRuntimeError
-                ? error.code
+              : reason instanceof ToolRuntimeError
+                ? reason.code
                 : "TOOL_EXECUTION_FAILED",
             message: cancelled
               ? "任务已取消"
-              : error instanceof Error
-                ? error.message
+              : reason instanceof Error
+                ? reason.message
                 : "工具执行失败",
           },
         });

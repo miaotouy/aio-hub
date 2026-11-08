@@ -17,9 +17,8 @@ import { useVcpStore } from "../stores/vcpConnectorStore";
 import { useVcpDistributedStore } from "../stores/vcpDistributedStore";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { toolRegistryManager } from "@/services/registry";
+import { toolCatalog } from "@/services/tool-catalog";
 import { invoke } from "@/platform/native/core";
-import { createToolDiscoveryService } from "../../tool-calling/core/discovery";
 import { useToolsStore } from "@/stores/tools";
 import {
   buildMethodDescription,
@@ -63,7 +62,7 @@ export const BUILTIN_VCP_TOOLS: VcpToolManifest[] = [
       properties: {
         fileUrl: {
           type: "string",
-          description: "文件的 URL (file:// 或 appdata://)",
+          description: "本机文件的 file:// URL",
         },
       },
       required: ["fileUrl"],
@@ -76,10 +75,18 @@ export const BUILTIN_VCP_TOOLS: VcpToolManifest[] = [
  * 排除掉本身就是通过 VCP 桥接进来的工具，防止循环暴露
  */
 export function getExposableTools() {
-  const discovery = createToolDiscoveryService();
-  return discovery
-    .getDiscoveredMethods(() => true)
-    .filter((tool) => !tool.toolId.startsWith("vcp:"));
+  return toolCatalog
+    .list()
+    .filter((tool) => tool.enabled && !tool.id.startsWith("vcp:"))
+    .map((tool) => ({
+      toolId: tool.id,
+      toolName: tool.name,
+      toolDescription: tool.description,
+      methods: tool.methods.filter(
+        (method) => method.agentCallable || method.distributedExposed
+      ),
+    }))
+    .filter((tool) => tool.methods.length > 0);
 }
 
 export function useVcpDistributedNode() {
@@ -130,23 +137,15 @@ export function useVcpDistributedNode() {
     // 2. 处理手动指定的 (exposedToolIds)
     for (const fullId of exposedIds) {
       const [toolId, methodName] = fullId.split(":");
-      try {
-        const registry = toolRegistryManager.getRegistry(toolId);
-        const metadata = registry.getMetadata?.();
-        const method = metadata?.methods.find((m) => m.name === methodName);
-        if (method) {
-          if (!toolMethodsMap.has(toolId)) {
-            toolMethodsMap.set(toolId, []);
-          }
-          // 避免重复添加
-          const methods = toolMethodsMap.get(toolId)!;
-          if (!methods.some((m) => m.name === method.name)) {
-            methods.push(method);
-          }
-        }
-      } catch (e) {
-        logger.warn(`Failed to resolve manual tool: ${fullId}`);
-      }
+      if (disabledIds.has(fullId)) continue;
+      const method = allExposable
+        .find((tool) => tool.toolId === toolId)
+        ?.methods.find((method) => method.name === methodName);
+      if (!method) continue;
+      if (!toolMethodsMap.has(toolId)) toolMethodsMap.set(toolId, []);
+      const methods = toolMethodsMap.get(toolId)!;
+      if (!methods.some((item) => item.name === method.name))
+        methods.push(method);
     }
 
     // 3. 转换为 VcpToolManifest（每个 toolId 一个 manifest，包含多个 command）

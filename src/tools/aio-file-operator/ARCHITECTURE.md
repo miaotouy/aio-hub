@@ -47,7 +47,7 @@ src/tools/aio-file-operator/
 
 ## 3. 架构概览
 
-生产 Agent：`tools.submitAgent → BackendToolRuntime → createFileOperatorTool → Bun fs / 共享解析器`。需要路径审批时，后台任务保留待处理请求；窗口结算后继续执行。删除转发宿主私有 `context.files.recycle`，由 Tauri Rust 或 Electron Main 再次检查并移入系统回收站。
+生产 Agent：`tools.submitAgent → BackendToolRuntime → createFileOperatorTool → Bun fs / 共享解析器`。VCP 普通文件调用经 `vcpTools.submit` 复用同一后台文件服务，保存态分布式暴露检查与路径审批均由后台持有。需要路径审批时，后台任务保留待处理请求；窗口结算后继续执行。删除转发宿主私有 `context.files.recycle`，由 Tauri Rust 或 Electron Main 再次检查并移入系统回收站。
 
 以下图展示仍在迁移的 Registry／actions 兼容链；生产 Agent 使用上述后台链路，原始文件外传见第 3.1 节。
 

@@ -400,6 +400,7 @@ export class BackgroundRuntimeServices {
       (request.method.startsWith("tools.") ||
         request.method.startsWith("agents.") ||
         request.method.startsWith("fileOperator.") ||
+        request.method.startsWith("vcpTools.") ||
         request.method.startsWith("userProfiles.") ||
         request.method.startsWith("sessions."))
     ) {

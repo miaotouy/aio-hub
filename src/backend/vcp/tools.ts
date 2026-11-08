@@ -1,0 +1,114 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { createHash } from "node:crypto";
+import { assertArguments, ToolRuntimeError } from "../tools/types";
+import type { BackendToolRuntime } from "../tools/runtime";
+import type { VcpToolCommand } from "../../shared/vcp/tools";
+import { readVcpDistributedConfig } from "./config";
+import { transferSourceLabel } from "../../shared/file-operator/transfers";
+export class BackendVcpTools {
+  constructor(
+    private root: string,
+    private tools: BackendToolRuntime,
+    private lifetimeMs = 115000
+  ) {}
+  async submit(value: unknown) {
+    assertArguments(value);
+    const input = value as unknown as VcpToolCommand;
+    if (
+      Object.keys(value).some(
+        (key) => !["toolId", "method", "args", "source"].includes(key)
+      ) ||
+      [input.toolId, input.method].some(
+        (v) => typeof v !== "string" || !v || v.length > 256
+      ) ||
+      !input.source ||
+      [input.source.serverId, input.source.requestId].some(
+        (v) => typeof v !== "string" || !v || v.length > 4096
+      )
+    )
+      throw new ToolRuntimeError("VCP_REQUEST_INVALID", "VCP 工具请求参数无效");
+    assertArguments(input.args);
+    assertArguments(input.source);
+    if (
+      Object.keys(input.source).some(
+        (key) => !["serverId", "requestId"].includes(key)
+      ) ||
+      input.source.requestId.length > 256
+    )
+      throw new ToolRuntimeError("VCP_REQUEST_INVALID", "VCP 工具来源无效");
+    const command = structuredClone(input);
+    const catalog = this.tools.registry.list();
+    const tool =
+      catalog.find((x) => x.id === command.toolId) ??
+      catalog.find((x) => x.id === command.toolId.replace(/_/g, "-"));
+    if (!tool || tool.id.startsWith("vcp:"))
+      throw new ToolRuntimeError(
+        "TOOL_NOT_FOUND",
+        "工具尚未接入后台：" + command.toolId
+      );
+    const method = tool.methods.find(
+      (x) =>
+        x.name === command.method ||
+        x.protocolConfig?.vcpCommand?.trim() === command.method
+    );
+    if (!method || !(method.agentCallable || method.distributedExposed))
+      throw new ToolRuntimeError(
+        "METHOD_NOT_ALLOWED",
+        "工具方法未开放分布式调用"
+      );
+    const authorize = async () => {
+      const config = await readVcpDistributedConfig(this.root);
+      const fullId = `${tool.id}:${method.name}`;
+      const current = this.tools.registry.list().find((x) => x.id === tool.id);
+      if (!current?.enabled)
+        throw new ToolRuntimeError("TOOL_DISABLED", "工具已停用");
+      if (!(
+        current.methods.find((x) => x.name === method.name)?.agentCallable ||
+        current.methods.find((x) => x.name === method.name)?.distributedExposed
+      ))
+        throw new ToolRuntimeError(
+          "METHOD_NOT_ALLOWED",
+          "工具方法已停止分布式调用"
+        );
+      if (
+        config.disabledToolIds?.includes(fullId) ||
+        !(
+          config.autoRegisterTools !== false ||
+          config.exposedToolIds?.includes(fullId)
+        )
+      )
+        throw new ToolRuntimeError(
+          "VCP_METHOD_NOT_EXPOSED",
+          "工具方法尚未暴露或已关闭分布式调用"
+        );
+    };
+    return this.tools.submitDistributed(
+      {
+        operationId:
+          "vcp-" +
+          createHash("sha256")
+            .update(
+              JSON.stringify([
+                command.source.serverId,
+                command.source.requestId,
+              ])
+            )
+            .digest("hex"),
+        toolId: tool.id,
+        method: method.name,
+        args: command.args,
+      },
+      {
+        identity: { ...command.source },
+        source: {
+          kind: "vcp",
+          server: transferSourceLabel(command.source.serverId),
+          requestId: command.source.requestId,
+        },
+        timeoutMs: this.lifetimeMs,
+        authorize,
+      }
+    );
+  }
+}

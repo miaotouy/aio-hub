@@ -467,7 +467,8 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "fileOperator.prepareTransfer"
+        "vcpTools.submit"
+            | "fileOperator.prepareTransfer"
             | "fileOperator.readTransferChunk"
             | "fileOperator.closeTransfer"
             | "fileOperator.readAudit"

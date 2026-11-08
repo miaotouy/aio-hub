@@ -1,37 +1,18 @@
 import { presentFileOperationResult } from "@/tools/aio-file-operator/utils/agentResult";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
 const {
   readTransfer,
+  executeTool,
   requestApproval,
   cancelExternalRequests,
   distributedConfig,
-  toolRegistryManager,
-  registry,
 } = vi.hoisted(() => ({
   readTransfer: vi.fn(),
+  executeTool: vi.fn(),
   requestApproval: vi.fn(),
   cancelExternalRequests: vi.fn(),
-  distributedConfig: {
-    externalFileTransferEnabled: true,
-    autoRegisterTools: true,
-    exposedToolIds: [] as string[],
-    disabledToolIds: [] as string[],
-  },
-  toolRegistryManager: {
-    hasTool: vi.fn(() => false),
-    getRegistry: vi.fn(),
-    getAllToolIds: vi.fn(() => [] as string[]),
-  },
-  registry: {
-    getMetadata: vi.fn(() => ({
-      methods: [{ name: "read_file", agentCallable: true }],
-    })),
-    read_file: vi.fn(),
-    checkSecurityPolicy: vi.fn(),
-  },
+  distributedConfig: { externalFileTransferEnabled: true },
 }));
-
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({
     debug: vi.fn(),
@@ -43,9 +24,6 @@ vi.mock("@/utils/logger", () => ({
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ error: vi.fn() }),
 }));
-vi.mock("@/services/registry", () => ({
-  toolRegistryManager,
-}));
 vi.mock("../services/VcpBridgeFactory", () => ({
   vcpBridgeFactory: {
     handleManifestsResponse: vi.fn(),
@@ -53,9 +31,11 @@ vi.mock("../services/VcpBridgeFactory", () => ({
     handleToolStatus: vi.fn(),
   },
 }));
-
 vi.mock("@/services/file-operator-transfer-client", () => ({
   fileTransferClient: { read: readTransfer },
+}));
+vi.mock("@/services/vcp-tool-client", () => ({
+  vcpToolClient: { execute: executeTool },
 }));
 vi.mock("../stores/vcpDistributedStore", () => ({
   useVcpDistributedStore: () => ({ config: distributedConfig }),
@@ -63,9 +43,7 @@ vi.mock("../stores/vcpDistributedStore", () => ({
 vi.mock("@/tools/llm-chat/stores/toolCallingStore", () => ({
   useToolCallingStore: () => ({ requestApproval, cancelExternalRequests }),
 }));
-
 import { VcpNodeProtocol } from "../services/vcpNodeProtocol";
-
 describe("VcpNodeProtocol internal_request_file", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -157,99 +135,69 @@ describe("VcpNodeProtocol internal_request_file", () => {
   });
 });
 
-describe("VcpNodeProtocol distributed tool execution", () => {
+describe("VcpNodeProtocol backend tool execution", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    executeTool.mockReset().mockResolvedValue({ success: true });
     distributedConfig.externalFileTransferEnabled = true;
-    distributedConfig.autoRegisterTools = true;
-    distributedConfig.exposedToolIds = [];
-    distributedConfig.disabledToolIds = [];
-    toolRegistryManager.hasTool.mockReturnValue(true);
-    toolRegistryManager.getRegistry.mockReturnValue(registry);
-    toolRegistryManager.getAllToolIds.mockReturnValue(["aio-file-operator"]);
-    registry.getMetadata.mockReturnValue({
-      methods: [{ name: "read_file", agentCallable: true }],
-    });
-    registry.checkSecurityPolicy
-      .mockReset()
-      .mockResolvedValue({ status: "allow" });
-    registry.read_file.mockImplementation(async (args: any, context: any) => ({
-      path: args.path,
-      requestId: context.requestId,
-    }));
   });
-
-  it("支持 command1/path1 形式的批量调用并聚合结果", async () => {
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-
-    await protocol.handleExecuteTool({
-      requestId: "req-batch",
-      toolName: "aio-file-operator",
-      toolArgs: {
-        command1: "read_file",
-        path1: "G:/work/one.md",
-        command2: "read_file",
-        path2: "G:/work/two.md",
+  async function run(
+    toolArgs: any,
+    requestId = "request",
+    toolName = "aio_file_operator"
+  ) {
+    const send = vi.fn();
+    const protocol = new VcpNodeProtocol(send, "wss://fixture.invalid/ws");
+    await protocol.handleExecuteTool({ requestId, toolName, toolArgs });
+    return send.mock.calls[0][0].data;
+  }
+  it("forwards textual arguments and aliases to the backend with separate ordered batch request identities", async () => {
+    executeTool.mockResolvedValueOnce("first").mockResolvedValueOnce("second");
+    const wire = await run(
+      {
+        command1: "ReadFile",
+        path1: "G:/one",
+        startLine1: "2",
+        command2: "append_file",
+        path2: "G:/two",
+        content2: "body",
       },
-    });
-
-    expect(registry.read_file).toHaveBeenCalledTimes(2);
-    expect(registry.read_file).toHaveBeenNthCalledWith(
+      "batch"
+    );
+    expect(executeTool).toHaveBeenNthCalledWith(
       1,
-      { path: "G:/work/one.md" },
-      expect.objectContaining({ requestId: "req-batch_1" })
-    );
-    expect(registry.read_file).toHaveBeenNthCalledWith(
-      2,
-      { path: "G:/work/two.md" },
-      expect.objectContaining({ requestId: "req-batch_2" })
-    );
-    expect(sendJson).toHaveBeenCalledWith(
+      {
+        toolId: "aio_file_operator",
+        method: "ReadFile",
+        args: { path: "G:/one", startLine: "2" },
+        source: { serverId: "wss://fixture.invalid/ws", requestId: "batch_1" },
+      },
       expect.objectContaining({
-        type: "tool_result",
-        data: expect.objectContaining({
-          request_id: "req-batch",
-          status: "success",
-          result: {
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify({
-                  path: "G:/work/one.md",
-                  requestId: "req-batch_1",
-                }),
-              },
-              {
-                type: "text",
-                text: JSON.stringify({
-                  path: "G:/work/two.md",
-                  requestId: "req-batch_2",
-                }),
-              },
-            ],
-          },
-        }),
+        signal: expect.any(AbortSignal),
+        onApproval: expect.any(Function),
       })
     );
-  });
-
-  // Protect the consumer contract: VCP must receive typed text blocks for pure text and mixed batches.
-  it("文件目录与读取批次按顺序回传可读文本块", async () => {
-    registry.getMetadata.mockReturnValue({
-      methods: [
-        { name: "list_directory", agentCallable: true },
-        { name: "read_file", agentCallable: true },
-      ],
+    expect(executeTool.mock.calls[1][0]).toEqual({
+      toolId: "aio_file_operator",
+      method: "append_file",
+      args: { path: "G:/two", content: "body" },
+      source: { serverId: "wss://fixture.invalid/ws", requestId: "batch_2" },
     });
-    const directoryResult = presentFileOperationResult({
+    expect(wire.result.content).toEqual([
+      { type: "text", text: "first" },
+      { type: "text", text: "second" },
+    ]);
+  });
+  it("preserves authored file content and ordered directory results in the VCP content field", async () => {
+    const body = '  # body\r\npath="G:\\work"\r\n';
+    const directory = presentFileOperationResult({
       success: true,
-      message: "目录 G:/work（1 项）",
+      message: "directory",
       data: {
         entries: [
           {
             name: "notes.md",
-            path: "G:/work/notes.md",
+            path: "G:/notes.md",
             size: 2048,
             isDirectory: false,
             modified: null,
@@ -258,436 +206,229 @@ describe("VcpNodeProtocol distributed tool execution", () => {
         ],
       },
     });
-    const body = '  # 内容\r\npath="G:\\work"\r\n';
-    const readResult = presentFileOperationResult({
+    const file = presentFileOperationResult({
       success: true,
-      message: "读取 G:/work/notes.md",
-      data: { content: body, size: 2048 },
-    });
-    Object.assign(registry, {
-      list_directory: vi.fn().mockResolvedValue(directoryResult),
-    });
-    registry.read_file.mockResolvedValue(readResult);
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-    await protocol.handleExecuteTool({
-      requestId: "readable-batch",
-      toolName: "aio-file-operator",
-      toolArgs: {
-        command1: "list_directory",
-        path1: "G:/work",
-        command2: "read_file",
-        path2: "G:/work/notes.md",
-      },
-    });
-    expect(sendJson.mock.calls[0][0].data.result.content).toEqual([
-      ...directoryResult.content!,
-      ...readResult.content!,
-    ]);
-    const [directory, file] = sendJson.mock.calls[0][0].data.result.content;
-    expect(directory.text).toContain("| notes.md | 文件 | 2 KB |");
-    expect(file.text.endsWith(body)).toBe(true);
-  });
-
-  it("单次文件读取避免 data.content 遮蔽顶层文本内容块", async () => {
-    const body = "  第一行\r\nC:\\work\r\n";
-    const result = presentFileOperationResult({
-      success: true,
-      message: "已读取",
+      message: "read",
       data: { content: body, size: 32 },
     });
-    registry.read_file.mockResolvedValue(result);
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-    await protocol.handleExecuteTool({
-      requestId: "single-text",
-      toolName: "aio-file-operator",
-      toolArgs: { command: "read_file", path: "G:/work/a.md" },
+    executeTool.mockResolvedValueOnce(directory).mockResolvedValueOnce(file);
+    const wire = await run({
+      command1: "list_directory",
+      path1: "G:/",
+      command2: "read_file",
+      path2: "G:/notes.md",
     });
-    const wire = sendJson.mock.calls[0][0].data.result;
-    // Mirror the VCP consumer's documented content selection, not internal DTO fields.
-    const selected = wire.data?.content || wire.content;
-    expect(selected).toEqual(result.content);
-    expect(selected[0].text.endsWith(body)).toBe(true);
-  });
-
-  it("纯文本信封解包后回传正文，业务失败保留到批次状态", async () => {
-    registry.read_file.mockResolvedValueOnce({
-      result: "第一行\n第二行",
-      executionMetadata: { auditId: "local-only" },
-    });
-    registry.read_file.mockResolvedValueOnce(
-      presentFileOperationResult({
-        success: false,
-        message: "文件不存在：G:/work/missing.md",
-      })
+    expect(wire.result.content).toEqual([
+      ...directory.content!,
+      ...file.content!,
+    ]);
+    expect(wire.result.content[1].text.endsWith(body)).toBe(true);
+    executeTool.mockResolvedValueOnce(file);
+    const single = await run({ command: "read_file", path: "G:/notes.md" });
+    expect(single.result.data?.content || single.result.content).toEqual(
+      file.content
     );
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-    await protocol.handleExecuteTool({
-      requestId: "wrapped-text",
-      toolName: "aio-file-operator",
-      toolArgs: {
-        command1: "read_file",
-        path1: "G:/work/notes.md",
-        command2: "read_file",
-        path2: "G:/work/missing.md",
-      },
+  });
+  it("unwraps result envelopes and carries business failure into batch status", async () => {
+    executeTool
+      .mockResolvedValueOnce({
+        result: "line one\nline two",
+        executionMetadata: { auditId: "local" },
+      })
+      .mockResolvedValueOnce(
+        presentFileOperationResult({ success: false, message: "file missing" })
+      );
+    const wire = await run({
+      command1: "read_file",
+      path1: "G:/one",
+      command2: "read_file",
+      path2: "G:/two",
     });
-    expect(sendJson.mock.calls[0][0].data.result).toEqual({
+    expect(wire.result).toEqual({
       success: false,
       content: [
-        { type: "text", text: "第一行\n第二行" },
-        { type: "text", text: "操作失败：文件不存在：G:/work/missing.md" },
+        { type: "text", text: "line one\nline two" },
+        { type: "text", text: "操作失败：file missing" },
       ],
     });
   });
-
-  it("可读媒体结果复用文本块并保留一次安全传输", async () => {
-    const media = mockMedia();
-    const result = presentFileOperationResult({
-      success: true,
-      message: "已读取图片",
-      data: { mimeType: "image/png", size: 2 },
-      localMedia: [media],
-    });
-    registry.read_file.mockResolvedValue(result);
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-    await protocol.handleExecuteTool({
-      requestId: "readable-media",
-      toolName: "aio-file-operator",
-      toolArgs: { command: "read_file", path: media.path },
-    });
-    expect(readTransfer).toHaveBeenCalledTimes(1);
-    expect(sendJson.mock.calls[0][0].data.result.content).toEqual([
-      ...result.content!,
-      { type: "image_url", image_url: { url: "data:image/png;base64,b2s=" } },
-    ]);
-  });
-
-  // 保护分布式入口的公开权限契约：被拦截/未授权的调用不得执行工具方法。
-  it.each(["block", "invalid"])("安全策略 %s 时停止调用", async (status) => {
-    registry.checkSecurityPolicy.mockResolvedValue({ status });
-    const send = vi.fn();
-    await new VcpNodeProtocol(send).handleExecuteTool({
-      requestId: "blocked",
-      toolName: "aio-file-operator",
-      toolArgs: { command: "read_file", path: "G:/work/file.md" },
-    });
-    expect(registry.read_file).not.toHaveBeenCalled();
-    expect(send.mock.calls[0][0].data.status).toBe("error");
-  });
-
-  it.each(["approved", "rejected"])(
-    "审批区等待明确结果 %s 后决定是否执行",
+  it.each(["approve", "deny"] as const)(
+    "presents the backend approval identity and forwards its %s decision",
     async (decision) => {
-      registry.checkSecurityPolicy.mockResolvedValue({ status: "approve" });
-      let finish!: (value: string) => void;
-      requestApproval.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          })
+      requestApproval.mockResolvedValueOnce(
+        decision === "approve" ? "approved" : "rejected"
       );
-      const send = vi.fn();
-      const execution = new VcpNodeProtocol(send, "server-1").handleExecuteTool(
-        {
-          requestId: "approval",
-          toolName: "aio-file-operator",
-          toolArgs: { command: "read_file", path: "G:/work/file.md" },
-        }
-      );
-      await vi.waitFor(() => expect(requestApproval).toHaveBeenCalled());
-      expect(registry.read_file).not.toHaveBeenCalled();
+      let selected;
+      executeTool.mockImplementationOnce(async (_command, observer) => {
+        selected = await observer.onApproval(
+          {
+            toolId: "aio-file-operator",
+            method: "read_file",
+            approval: {
+              id: "durable-permission",
+              title: "文件路径需要授权",
+              details: { paths: ["G:/note"], 接收端: "wss://fixture.invalid" },
+            },
+          },
+          new AbortController().signal
+        );
+        if (selected === "deny") throw Error("用户拒绝操作");
+        return { success: true };
+      });
+      const wire = await run({ command: "read_file", path: "G:/note" });
+      expect(selected).toBe(decision);
+      expect(requestApproval.mock.calls[0][1]).toMatchObject({
+        requestId: "durable-permission",
+        args: { 接收端: "wss://fixture.invalid" },
+      });
+      expect(requestApproval.mock.calls[0][2]).toBe("durable-permission");
       expect(requestApproval.mock.calls[0][3]).toMatchObject({
+        source: "vcp-node",
         forceApproval: true,
         skipArbitration: true,
-        source: "vcp-node",
-        timeoutMs: 115000,
       });
-      finish(decision);
-      await execution;
-      expect(registry.read_file).toHaveBeenCalledTimes(
-        decision === "approved" ? 1 : 0
-      );
-      expect(send.mock.calls[0][0].data.status).toBe(
-        decision === "approved" ? "success" : "error"
-      );
+      expect(wire.status).toBe(decision === "approve" ? "success" : "error");
     }
   );
-
-  it("审批超时后即使迟到批准也不执行", async () => {
-    vi.useFakeTimers();
-    try {
-      registry.checkSecurityPolicy.mockResolvedValue({ status: "approve" });
-      let finish!: (value: string) => void;
-      requestApproval.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          })
-      );
-      const send = vi.fn();
-      const execution = new VcpNodeProtocol(send).handleExecuteTool({
-        requestId: "timeout",
-        toolName: "aio-file-operator",
-        toolArgs: { command: "read_file", path: "G:/work/file.md" },
-      });
-      await vi.advanceTimersByTimeAsync(115001);
-      await execution;
-      finish("approved");
-      await vi.advanceTimersByTimeAsync(0);
-      expect(registry.read_file).not.toHaveBeenCalled();
-      expect(send.mock.calls[0][0].data.status).toBe("error");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("等待审批期间取消请求或新增死区均停止执行", async () => {
-    for (const cancel of [true, false]) {
-      registry.read_file.mockClear();
-      registry.checkSecurityPolicy
-        .mockReset()
-        .mockResolvedValueOnce({ status: "approve" })
-        .mockResolvedValue({ status: "block" });
-      requestApproval.mockImplementation(async () => {
-        if (cancel) protocol.handleCancelTool("cancel");
-        return "approved";
-      });
-      const protocol = new VcpNodeProtocol(vi.fn());
-      await protocol.handleExecuteTool({
-        requestId: "cancel",
-        toolName: "aio-file-operator",
-        toolArgs: { command: "read_file", path: "G:/work/file.md" },
-      });
-      expect(registry.read_file).not.toHaveBeenCalled();
-    }
-  });
-
-  function mockMedia(
-    type: "image" | "audio" | "video" = "image",
-    mimeType = "image/png"
-  ) {
-    const media = {
-      id: "media-1",
-      type,
+  function media(type = "image", mimeType = "image/png") {
+    const ref = {
+      id: "media",
       name: "sample",
-      path: "G:/work/sample",
+      path: "G:/sample",
+      type,
       mimeType,
       size: 2,
       approvalGranted: true,
     };
-    registry.read_file.mockResolvedValue({
-      success: true,
-      message: "media ready",
-      localMedia: [media],
-    });
     readTransfer.mockResolvedValue({
-      normalizedPath: media.path,
+      normalizedPath: ref.path,
       size: 2,
       mimeType,
       fileData: "b2s=",
     });
-    return media;
+    return ref;
   }
-
   it.each([
     ["image", "image/png"],
     ["audio", "audio/wav"],
     ["video", "video/mp4"],
-  ] as const)(
-    "一次分布式读取返回 %s 媒体字节供 VCP 模型消费",
+  ])(
+    "transports backend %s references through the independent file-transfer task",
     async (type, mimeType) => {
-      const media = mockMedia(type, mimeType);
-      const sendJson = vi.fn();
-      const protocol = new VcpNodeProtocol(sendJson, "vcp-server");
-      await protocol.handleExecuteTool({
-        requestId: "req-media",
-        toolName: "aio-file-operator",
-        toolArgs: { command: "read_file", path: media.path },
+      const ref = media(type, mimeType);
+      const value = presentFileOperationResult({
+        success: true,
+        message: "media ready",
+        data: { mimeType, size: 2 },
+        localMedia: [ref as any],
       });
-      expect(readTransfer).toHaveBeenCalledWith(
-        {
-          operationId: expect.any(String),
-          path: media.path,
-          source: {
-            type: "vcp",
-            serverId: "vcp-server",
-            requestId: "req-media",
-          },
-        },
-        expect.objectContaining({
-          signal: expect.any(AbortSignal),
-          onApproval: expect.any(Function),
-        })
-      );
-      expect(sendJson).toHaveBeenCalledTimes(1);
-      const { data } = sendJson.mock.calls[0][0];
-      expect(data.status).toBe("success");
-      expect(data.result.content).toEqual([
-        {
-          type: "text",
-          text: JSON.stringify({ success: true, message: "media ready" }),
-        },
+      executeTool.mockResolvedValueOnce(value);
+      const wire = await run({ command: "read_file", path: ref.path });
+      expect(wire.result.content).toEqual([
+        ...value.content!,
         {
           type: "image_url",
-          image_url: { url: "data:" + mimeType + ";base64,b2s=" },
+          image_url: { url: `data:${mimeType};base64,b2s=` },
         },
       ]);
-      expect(data.result.localMedia).toBeUndefined();
+      expect(readTransfer).toHaveBeenCalledOnce();
+      expect(wire.result.localMedia).toBeUndefined();
     }
   );
-
-  it("混合批量读取在顶层 content 合并文本和图片", async () => {
-    const media = mockMedia();
-    registry.read_file.mockResolvedValueOnce({
-      success: true,
-      data: { content: "notes" },
+  it("combines text and enveloped media batches in order", async () => {
+    const ref = media();
+    executeTool
+      .mockResolvedValueOnce("body")
+      .mockResolvedValueOnce({
+        result: { success: true, message: "image" },
+        executionMetadata: {},
+        localMedia: [ref],
+      });
+    const wire = await run({
+      command1: "read_file",
+      path1: "G:/note",
+      command2: "read_file",
+      path2: ref.path,
     });
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-    await protocol.handleExecuteTool({
-      requestId: "req-mixed",
-      toolName: "aio-file-operator",
-      toolArgs: {
-        command1: "read_file",
-        path1: "G:/work/notes.txt",
-        command2: "read_file",
-        path2: media.path,
-      },
-    });
-    expect(sendJson.mock.calls[0][0].data.result.content).toEqual([
-      {
-        type: "text",
-        text: JSON.stringify({ success: true, data: { content: "notes" } }),
-      },
-      {
-        type: "text",
-        text: JSON.stringify({ success: true, message: "media ready" }),
-      },
-      { type: "image_url", image_url: { url: "data:image/png;base64,b2s=" } },
+    expect(wire.result.content.map((x: any) => x.type)).toEqual([
+      "text",
+      "text",
+      "image_url",
     ]);
+    expect(wire.result.content[0].text).toBe("body");
   });
-
-  it("媒体引用的审批标记不能代替分布式外传审批", async () => {
-    const media = mockMedia();
-    requestApproval.mockResolvedValue("rejected");
+  it("keeps local media authorization separate from backend external-transfer approval", async () => {
+    const ref = media();
+    executeTool.mockResolvedValueOnce({ success: true, localMedia: [ref] });
+    requestApproval.mockResolvedValueOnce("rejected");
     readTransfer.mockImplementationOnce(async (_command, observer) => {
-      const decision = await observer.onApproval(
+      const choice = await observer.onApproval(
         {
           approval: {
-            id: "backend-permission",
+            id: "file-permission",
             title: "确认 VCP 文件外传",
-            details: { 路径: media.path },
+            details: { 路径: ref.path },
           },
         },
         new AbortController().signal
       );
-      if (decision === "deny") throw Error("用户拒绝了外部文件传输请求");
+      if (choice === "deny") throw Error("用户拒绝外传");
     });
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-    await protocol.handleExecuteTool({
-      requestId: "req-denied",
-      toolName: "aio-file-operator",
-      toolArgs: { command: "read_file", path: media.path },
-    });
-    expect(requestApproval).toHaveBeenCalledTimes(1);
-    expect(readTransfer).toHaveBeenCalledTimes(1);
-    expect(sendJson.mock.calls[0][0].data).toMatchObject({
+    const wire = await run({ command: "read_file", path: ref.path });
+    expect(requestApproval).toHaveBeenCalledOnce();
+    expect(wire).toMatchObject({
       status: "error",
       error: expect.stringContaining("拒绝"),
     });
   });
-
-  it("关闭外部传输时媒体读取返回明确错误", async () => {
-    const media = mockMedia();
-    distributedConfig.externalFileTransferEnabled = false;
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-    await protocol.handleExecuteTool({
-      requestId: "req-media-disabled",
-      toolName: "aio-file-operator",
-      toolArgs: { command: "read_file", path: media.path },
+  it("returns saved-policy and file-transfer failures without a metadata-only success", async () => {
+    executeTool.mockRejectedValueOnce(Error("工具未暴露"));
+    expect(await run({ command: "read_file", path: "G:/note" })).toMatchObject({
+      status: "error",
+      error: "工具未暴露",
     });
-    expect(readTransfer).not.toHaveBeenCalled();
-    expect(sendJson.mock.calls[0][0].data).toMatchObject({
+    const ref = media();
+    executeTool.mockResolvedValueOnce({ localMedia: [ref] });
+    distributedConfig.externalFileTransferEnabled = false;
+    expect(await run({ command: "read_file", path: ref.path })).toMatchObject({
       status: "error",
       error: expect.stringContaining("关闭"),
     });
-  });
-
-  it("结构化返回信封中的媒体与文本一起传给 VCP", async () => {
-    const media = mockMedia();
-    registry.read_file.mockResolvedValue({
-      result: { success: true, message: "wrapped" },
-      localMedia: [media],
-      executionMetadata: { auditId: "audit-1" },
-    });
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-    await protocol.handleExecuteTool({
-      requestId: "req-wrapped",
-      toolName: "aio-file-operator",
-      toolArgs: { command: "read_file", path: media.path },
-    });
-    expect(sendJson.mock.calls[0][0].data.result.content).toEqual([
-      {
-        type: "text",
-        text: JSON.stringify({ success: true, message: "wrapped" }),
-      },
-      { type: "image_url", image_url: { url: "data:image/png;base64,b2s=" } },
-    ]);
-  });
-
-  it("原文件读取失败时返回错误而非只有元数据的成功结果", async () => {
-    const media = mockMedia();
-    readTransfer.mockRejectedValue(new Error("文件已删除"));
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-    await protocol.handleExecuteTool({
-      requestId: "req-missing",
-      toolName: "aio-file-operator",
-      toolArgs: { command: "read_file", path: media.path },
-    });
-    expect(sendJson).toHaveBeenCalledTimes(1);
-    expect(sendJson.mock.calls[0][0].data).toMatchObject({
+    distributedConfig.externalFileTransferEnabled = true;
+    executeTool.mockResolvedValueOnce({ localMedia: [ref] });
+    readTransfer.mockRejectedValueOnce(Error("文件已删除"));
+    expect(await run({ command: "read_file", path: ref.path })).toMatchObject({
       status: "error",
       error: "文件已删除",
     });
   });
-
-  it("后台外传等待期间取消请求后停止回传", async () => {
-    const media = mockMedia();
+  it("propagates remote cancellation to the backend observer and stops result delivery", async () => {
     let ready!: () => void;
-    const started = new Promise<void>((resolve) => {
-      ready = resolve;
-    });
-    readTransfer.mockImplementationOnce(
+    const started = new Promise<void>((resolve) => (ready = resolve));
+    executeTool.mockImplementationOnce(
       (_command, observer) =>
         new Promise((_resolve, reject) => {
           ready();
           observer.signal.addEventListener(
             "abort",
-            () => reject(Error("外传已取消")),
+            () => reject(Error("已取消")),
             { once: true }
           );
         })
     );
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-    const execution = protocol.handleExecuteTool({
-      requestId: "req-cancel",
+    const send = vi.fn(),
+      protocol = new VcpNodeProtocol(send);
+    const work = protocol.handleExecuteTool({
+      requestId: "cancel",
       toolName: "aio-file-operator",
-      toolArgs: { command: "read_file", path: media.path },
+      toolArgs: { command: "read_file", path: "G:/note" },
     });
     await started;
-    expect(protocol.handleCancelTool("req-cancel")).toBe(true);
-    await execution;
-    expect(readTransfer).toHaveBeenCalledTimes(1);
-    expect(sendJson).toHaveBeenCalledTimes(1);
-    expect(sendJson.mock.calls[0][0].data.status).toBe("error");
+    expect(protocol.handleCancelTool("cancel")).toBe(true);
+    await work;
+    expect(send.mock.calls[0][0].data).toMatchObject({
+      status: "error",
+      error: "已取消",
+    });
   });
 });

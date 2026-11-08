@@ -26,7 +26,7 @@
 - `src/backend/services.ts`：私有命令与通用工具任务装配。
 - `src/tools/vcp-connector/components/distributed/NodeStatusPanel.vue`：能力开关。
 
-旧 `actions.ts` 外传入口已移除；Rust 的旧检查／读取命令暂留兼容注册。其他分布式注册工具执行、节点配置保存及连接生命周期继续按整体重构计划交接。
+旧 `actions.ts` 外传入口已移除；Rust 的旧检查／读取命令暂留兼容注册。普通分布式工具已通过 `vcpTools.submit` 进入后台任务，再按媒体引用建立独立外传任务。节点配置保存及连接生命周期继续按整体重构计划交接。
 
 ## 已验证范围
 

@@ -17,6 +17,7 @@ export interface ToolMethodDescriptor {
   displayName?: string;
   description?: string;
   agentCallable?: boolean;
+  distributedExposed?: boolean;
   /** A domain-owned permission request supersedes the routine tool confirmation. */
   approval?: "always";
   example?: string;
@@ -104,7 +105,8 @@ export interface ToolTaskSnapshot {
   /** Backend-selected descriptive parameters for audit views; null records capture being disabled. */
   requestSummary?: ToolArguments | null;
   approval?: ToolApproval;
-  caller?: "agent" | "user";
+  caller?: "agent" | "user" | "vcp";
+  source?: { kind: "vcp"; server: string; requestId: string };
   agent?: { id: string; revision: number };
   approvalOrigin?: import("../../services/decision-arbiter/types").ArbiterAuditInfo["origin"];
   owner?: ToolTaskOwner;

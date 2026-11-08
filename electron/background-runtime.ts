@@ -12,6 +12,7 @@ import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { VCP_TOOL_METHODS } from "../src/shared/vcp/tools";
 import { FILE_TRANSFER_METHODS } from "../src/shared/file-operator/transfers";
 import { FILE_OPERATOR_SETTINGS_METHODS } from "../src/shared/file-operator/settings";
 import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
@@ -438,6 +439,7 @@ export class BackgroundRuntime {
         ...TOOL_RUNTIME_METHODS,
         ...FILE_OPERATOR_SETTINGS_METHODS,
         ...FILE_TRANSFER_METHODS,
+        ...VCP_TOOL_METHODS,
         ...AGENT_REPOSITORY_METHODS,
         ...USER_PROFILE_REPOSITORY_METHODS,
         ...SESSION_REPOSITORY_METHODS,

@@ -232,7 +232,6 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
 import { useVcpDistributedStore } from "../../stores/vcpDistributedStore";
-import { toolRegistryManager } from "@/services/registry";
 import { CheckCircle2, Clock, ChevronRight } from "lucide-vue-next";
 import {
   BUILTIN_VCP_TOOLS,
@@ -340,23 +339,12 @@ const displayTools = computed(() => {
     if (!alreadyAutoDiscovered) {
       entry = getOrCreateTool(toolId, false, false);
 
-      let description = "";
-      let displayName = methodName;
-      let toolDisplayName = toolId;
-      try {
-        const registry = toolRegistryManager.getRegistry(toolId);
-        const metadata = registry.getMetadata?.();
-        const method = metadata?.methods.find((m) => m.name === methodName);
-        description = method?.description || "";
-        displayName = method?.displayName || methodName;
-        // 从 registry 实例获取工具名称
-        toolDisplayName = registry.name || toolId;
-      } catch (e) {}
-
-      // 设置工具的显示名称
-      if (!entry.displayName) {
-        entry.displayName = toolDisplayName;
-      }
+      const tool = exposableTools.find((tool) => tool.toolId === toolId)!;
+      const method = tool.methods.find((method) => method.name === methodName);
+      if (!method) continue;
+      const description = method.description || "";
+      const displayName = method.displayName || methodName;
+      if (!entry.displayName) entry.displayName = tool.toolName;
 
       entry.methods.push({
         name: methodName,
@@ -398,16 +386,10 @@ const displayTools = computed(() => {
         }
       }
     }
-    // 从 registry 获取工具的显示名称（如果还没有）
-    if (!tool.displayName && !tool.isBuiltin) {
-      try {
-        const registry = toolRegistryManager.getRegistry(tool.toolId);
-        // 从 registry 实例获取工具名称
-        tool.displayName = registry.name || tool.toolId;
-      } catch (e) {
-        tool.displayName = tool.toolId;
-      }
-    }
+    if (!tool.displayName && !tool.isBuiltin)
+      tool.displayName =
+        exposableTools.find((item) => item.toolId === tool.toolId)?.toolName ||
+        tool.toolId;
     // 注入工具版本号
     tool.version = toolVersionMap.get(tool.toolId) || "";
   });

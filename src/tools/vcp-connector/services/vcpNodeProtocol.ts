@@ -15,7 +15,7 @@
 import { createModuleLogger } from "@/utils/logger";
 import { getToolResultContent, stringifyToolResult } from "@/utils/toolResult";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { toolRegistryManager } from "@/services/registry";
+import { vcpToolClient } from "@/services/vcp-tool-client";
 import { useVcpDistributedStore } from "../stores/vcpDistributedStore";
 import { vcpBridgeFactory } from "./VcpBridgeFactory";
 import { useToolCallingStore } from "@/tools/llm-chat/stores/toolCallingStore";
@@ -29,7 +29,6 @@ import type {
   VcpToolApprovalRequest,
 } from "../types/distributed";
 import type {
-  ToolContext,
   ToolMethodResult,
   ToolResultWithLocalMedia,
   ToolResultContent,
@@ -368,161 +367,50 @@ export class VcpNodeProtocol {
       );
     }
 
-    logger.debug(`Executing VCP tool: ${rawToolId}.${rawMethodName}`);
-
-    // 分布式协议会将连字符转为下划线，这里需要尝试转回连字符格式。
-    let toolId = rawToolId;
-    let registry = null;
-    if (toolRegistryManager.hasTool(toolId)) {
-      registry = toolRegistryManager.getRegistry(toolId);
-    } else {
-      const hyphenId = toolId.replace(/_/g, "-");
-      if (toolRegistryManager.hasTool(hyphenId)) {
-        toolId = hyphenId;
-        registry = toolRegistryManager.getRegistry(toolId);
-        logger.debug(
-          `Resolved toolId through hyphen conversion: ${rawToolId} -> ${toolId}`
-        );
-      }
-    }
-
-    if (!registry) {
-      const availableTools = toolRegistryManager.getAllToolIds().join(", ");
-      throw new Error(
-        `工具 "${rawToolId}" 尚未注册。可用的工具: ${availableTools}`
-      );
-    }
-
-    const distStore = useVcpDistributedStore();
-    const metadata = registry.getMetadata?.();
-    const method = metadata?.methods.find(
-      (m) =>
-        m.name === rawMethodName ||
-        m.protocolConfig?.vcpCommand?.trim() === rawMethodName
-    );
-    if (!method) {
-      throw new Error(`Method ${rawMethodName} not found in tool ${toolId}`);
-    }
-
-    const resolvedMethodName = method.name;
-    const fullId = `${toolId}:${resolvedMethodName}`;
-    const isAutoRegister = distStore.config.autoRegisterTools;
-    const isDisabled = (distStore.config.disabledToolIds || []).includes(
-      fullId
-    );
-    const isManuallyExposed = (distStore.config.exposedToolIds || []).includes(
-      fullId
-    );
-    const isAllowed =
-      (isAutoRegister &&
-        (method.agentCallable || method.distributedExposed) &&
-        !isDisabled) ||
-      isManuallyExposed;
-
-    if (!isAllowed) {
-      throw new Error(
-        `Method ${resolvedMethodName} in tool ${toolId} is not exposed or is disabled for distributed calling`
-      );
-    }
-
-    const service = registry as any;
-    if (typeof service[resolvedMethodName] !== "function") {
-      throw new Error(
-        `Method ${resolvedMethodName} not implemented in tool ${toolId}`
-      );
-    }
-
-    const context: ToolContext = {
-      isAsync: false,
-      requestId,
-      signal,
-      reportStatus: (message: string) => {
-        logger.debug(`Distributed tool progress: ${toolId}`, {
-          requestId,
-          methodName: resolvedMethodName,
-          message,
-        });
-      },
-    };
-
-    const args = stripProtocolArgs(toolArgs);
-    // VCP 文本参数保留字符串；按方法声明适配数值，再执行安全检查与审批。
-    for (const parameter of method.parameters ?? []) {
-      const value = args[parameter.name];
-      if (
-        parameter.type === "number" &&
-        typeof value === "string" &&
-        value.trim()
-      ) {
-        const number = Number(value);
-        if (Number.isFinite(number)) args[parameter.name] = number;
-      }
-    }
     return await withDistributedTimeout(
       (async () => {
-        signal.throwIfAborted();
-        if (typeof registry.checkSecurityPolicy === "function") {
-          const policy = await registry.checkSecurityPolicy(
-            resolvedMethodName,
-            args
-          );
-          signal.throwIfAborted();
-          if (
-            !policy ||
-            !["allow", "approve", "block"].includes(policy.status)
-          ) {
-            throw new Error("工具安全检查失败，请重试");
-          }
-          if (policy.status === "block") {
-            throw new Error(policy.message || "当前路径禁止访问");
-          }
-          if (policy.status === "approve") {
-            const approvalId = `vcp-operation:${this.serverId}:${requestId}`;
-            const decision = await useToolCallingStore().requestApproval(
-              `vcp-operation:${this.serverId}`,
-              {
-                requestId: approvalId,
-                toolId,
-                methodName: resolvedMethodName,
-                toolName: registry.name || toolId,
-                args,
-                rawBlock: JSON.stringify(args, null, 2),
-              },
-              approvalId,
-              {
-                signal,
-                timeoutMs: DISTRIBUTED_TOOL_TIMEOUT_MS,
-                source: "vcp-node",
-                forceApproval: true,
-                skipArbitration: true,
-                effectiveArgs: args,
-                toolDescription: method.description,
-              }
-            );
-            signal.throwIfAborted();
-            if (decision !== "approved")
-              throw new Error("用户未批准文件操作请求");
-            context.securityApprovalGranted = true;
-            // 等待期间规则可能改变，执行前重新检查死区与递归边界。
-            const recheck = await registry.checkSecurityPolicy(
-              resolvedMethodName,
-              args
-            );
-            if (!recheck || !["allow", "approve"].includes(recheck.status)) {
-              throw new Error(
-                recheck?.message || "工具安全规则已变更，请重新发起请求"
+        const value = await vcpToolClient.execute(
+          {
+            toolId: rawToolId,
+            method: rawMethodName,
+            args: stripProtocolArgs(toolArgs),
+            source: { serverId: this.serverId, requestId },
+          },
+          {
+            signal,
+            onApproval: async (task, approvalSignal) => {
+              const approval = task.approval!;
+              const choice = await useToolCallingStore().requestApproval(
+                `vcp-operation:${this.serverId}`,
+                {
+                  requestId: approval.id,
+                  toolId: task.toolId,
+                  methodName: task.method,
+                  toolName: approval.title,
+                  args: Object.fromEntries(
+                    Object.entries(approval.details).map(([key, value]) => [
+                      key,
+                      typeof value === "string" ? value : JSON.stringify(value),
+                    ])
+                  ),
+                  rawBlock: JSON.stringify(approval.details, null, 2),
+                },
+                approval.id,
+                {
+                  signal: approvalSignal,
+                  timeoutMs: DISTRIBUTED_TOOL_TIMEOUT_MS,
+                  source: "vcp-node",
+                  forceApproval: true,
+                  skipArbitration: true,
+                }
               );
-            }
+              return choice === "approved" ? "approve" : "deny";
+            },
           }
-        }
-        signal.throwIfAborted();
-        return await this.prepareDistributedToolResult(
-          await service[resolvedMethodName](args, context),
-          requestId,
-          signal
         );
+        return this.prepareDistributedToolResult(value, requestId, signal);
       })(),
-      `${toolId}.${resolvedMethodName}`,
+      `${rawToolId}.${rawMethodName}`,
       onTimeout
     );
   }
@@ -597,7 +485,7 @@ export class VcpNodeProtocol {
   public async handleExecuteTool(request: ExecuteToolRequest | any) {
     const { requestId, toolName, toolArgs } =
       normalizeExecuteToolRequest(request);
-    logger.info(`Executing tool: ${toolName}`, { requestId, toolArgs });
+    logger.info(`Executing tool: ${toolName}`, { requestId });
 
     const abortController = new AbortController();
     this.inFlightControllers.set(requestId, abortController);

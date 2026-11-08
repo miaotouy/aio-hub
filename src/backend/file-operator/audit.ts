@@ -77,6 +77,9 @@ export function summarizeFileRequest(
   return summary;
 }
 const failures: Record<string, string> = {
+  VCP_METHOD_NOT_EXPOSED: "分布式调用已关闭，请检查节点暴露设置",
+  VCP_CONFIG_INVALID: "节点配置无效，请检查并重新保存",
+  DISTRIBUTED_TOOL_TIMEOUT: "分布式调用超时，请确认文件状态后重试",
   FILE_TRANSFER_DISABLED: "节点已关闭外部文件传输",
   FILE_TRANSFER_TIMEOUT: "文件外传等待超时，请重新发起",
   FILE_TRANSFER_BUSY: "外传请求较多，请稍后重试",

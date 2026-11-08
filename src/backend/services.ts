@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { BackendVcpTools } from "./vcp/tools";
 import { createSubAgentTool } from "./sub-agents/tool";
 import type { SubAgentRuntime } from "./sub-agents/runtime";
 import { BackendToolApprovalPolicy } from "./tools/approval-policy";
@@ -64,6 +65,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 export class BackendServices {
   readonly fileSettings: FileOperatorSettingsRepository;
   readonly fileTransfers: FileTransferRuntime;
+  readonly vcpTools: BackendVcpTools;
   readonly sessions: SessionRepository;
   readonly chatSessions: ChatGenerationSessionRuntime;
   readonly chatTools: ChatToolCycleRuntime;
@@ -109,6 +111,7 @@ export class BackendServices {
       this.agents,
       new BackendToolApprovalPolicy(root, models ?? (() => undefined))
     ));
+    this.vcpTools = new BackendVcpTools(root, tools);
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {
       await sessions.generations.recover();
@@ -235,6 +238,10 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if (method === "vcpTools.submit") {
+      await this.ready;
+      return this.vcpTools.submit(payload);
+    }
     if ((FILE_TRANSFER_METHODS as readonly string[]).includes(method)) {
       assertArguments(payload);
       await this.ready;

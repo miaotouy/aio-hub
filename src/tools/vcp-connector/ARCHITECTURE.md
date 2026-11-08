@@ -1,6 +1,6 @@
 # VCP Connector: 架构与开发者指南
 
-> 最后更新：2026-11-01
+> 最后更新：2026-11-08
 
 本文档描述 `vcp-connector` 模块的内部架构、设计理念与数据流，为后续开发和维护提供清晰指引。
 
@@ -68,10 +68,18 @@ VCP 服务器广播的消息分为六种类型，每种对应不同的 AI 运行
 
 分布式节点通过以下机制将 AIO 的工具暴露给 VCP 网络：
 
-1. **自动发现**: 扫描所有标记为 `agentCallable` 或 `distributedExposed` 的工具方法。
-2. **手动指定**: 通过 `exposedToolIds` 列表额外添加。
+1. **自动发现**: 从后台目录投影读取已启用服务的 `agentCallable` 或 `distributedExposed` 方法。
+2. **手动指定**: 通过 `exposedToolIds` 选择后台目录中的可分布式调用方法；`disabledToolIds` 优先关闭对应方法。
 3. **黑名单排除**: 通过 `disabledToolIds` 列表禁用特定工具。
 4. **内置工具**: `internal_request_file` 按节点的原始文件外传开关暴露。
+
+#### 后台分布式执行
+
+`VcpNodeProtocol` 通过 `vcpTools.submit` 提交请求。Bun 按工具 ID／命令别名解析后台方法，复用参数类型转换、全局设置与领域执行；保存态分布式配置决定暴露范围，受理、执行及领域审批前后均检查当前权限。内部方法保持独立私有入口。
+
+同一接收端与请求身份派生稳定操作身份，重试复用持久任务与结果；参数冲突报错。任务记录来源为 VCP，接收端展示 origin，完整连接地址仅参与临时执行及指纹。文件审计复用任务摘要。
+
+窗口负责协议拆包、后台审批展示及结果包装。手动暴露清单与选择界面均使用后台目录投影，原窗口 Registry 执行链已移除。节点配置保存与 WebSocket 所有权继续按整体计划交接。
 
 #### 2.3.2. 桥接工具 (VCP -> AIO)
 
@@ -94,7 +102,7 @@ VCP 服务器广播的消息分为六种类型，每种对应不同的 AI 运行
 
 AIO 暴露给 VCP 主服务器的分布式工具 manifest 会在 `communication.timeout` 中声明 120 秒超时，避免 VCP 主服务器按默认 60 秒提前判定长耗时文件、目录或解析操作失败。AIO 节点本地执行侧保留略短的 115 秒保护，确保真正卡住时由 AIO 先回传明确的 `tool_result` 错误。
 
-分布式工具注册能力声明 `cancelTool`，协议消息类型支持 `cancel_tool`，服务端可按 `requestId` 取消在途执行。`VcpNodeProtocol` 为每个请求维护 `AbortController`，分布式超时会先 abort 再返回错误；WebSocket 断开时批量终止该节点的所有在途调用，并在 finally 中清理映射。
+分布式工具注册能力声明 `cancelTool`，协议消息类型支持 `cancel_tool`，服务端可按 `requestId` 取消在途执行。协议控制器的显式取消、断线和超时转交后台任务取消；受理回执迟到时继续补发取消。每个后台任务另持有 115 秒期限，覆盖审批等待与执行；页面刷新后任务继续持有待处理审批或执行，应用重启保留终态／中断回执。原页面的连接回调随页面释放。
 
 远程工具若需要真正释放文件扫描、网络请求或其他长任务资源，必须消费传入的 `ToolContext.signal`；仅依赖 VCP 返回错误不能保证本地任务停止。
 
@@ -107,7 +115,7 @@ AIO 暴露给 VCP 主服务器的分布式工具 manifest 会在 `communication.
 - 批次中包含显式 `success: false` 的业务结果时，聚合结果保留失败标记。
 - 媒体读取与 `internal_request_file` 共用 Bun 安全外传入口。后台持有文件描述符、保存态开关、沙箱、路径规则、大小限制及持久任务审批；每块读取前后复检。同一接收端跨窗口统一限制 2 并发、每分钟 20 次，115 秒到期回收。窗口展示后台审批并组装分块结果，审计展示接收端 origin。引用中的本地审批标记与外传授权独立，审批区仍需确认外传。
 - 安全读取与结果转换计入分布式执行超时，取消后停止后续读取；文件不可访问、权限拒绝或传输关闭时回传明确错误。任务仅保存路径、大小、MIME 与结果；原始字节经有界 RPC 传给协议适配器。详见 [内置文件请求](docs/internal-file-request.md)。
-- 其他已注册工具的分布式执行仍走现有 Registry；节点配置的窗口保存链及 WebSocket 生命周期后续交接。
+- 普通工具执行通过后台任务，媒体引用另外建立安全外传任务。节点配置的窗口保存链及 WebSocket 生命周期继续交接。
 
 协议依据：VCPToolBox 的 `modules/vcpLoop/toolExecutor.js`（`_formatResult`）、`modules/handlers/streamHandler.js` 与 `nonStreamHandler.js` 的工具媒体管道，以及 `Plugin/UrlFetch/UrlFetch.js` 的本地图片返回格式。
 
@@ -213,10 +221,10 @@ graph TB
         end
 
         subgraph External ["外部依赖"]
-            TRM[toolRegistryManager<br/>工具注册中心]
-            TDS[tool-calling/discovery<br/>工具发现服务]
+            TRM[Bun 工具后台<br/>任务 / 审批 / 执行]
+            TDS[后台工具目录投影]
             TMG[taskManager<br/>异步任务管理]
-            TAURI[Tauri API<br/>文件读取 / IP 获取]
+            TAURI[平台宿主<br/>IP 获取]
         end
 
         VC --> MMP & DNP
@@ -271,30 +279,31 @@ sequenceDiagram
     participant DWS as Distributed WebSocket
     participant Store as vcpConnectorStore
     participant Proto as VcpNodeProtocol
-    participant Registry as toolRegistryManager
-    participant Tool as 目标工具
+    participant Backend as Bun 工具任务
+    participant Tool as 后台领域服务
 
     Note over DWS,Store: 连接建立阶段
     DWS->>Store: onopen
     Store->>Store: 创建 VcpNodeProtocol 实例
     Store->>Proto: 绑定 sendJson 回调
-
-    Note over Proto,Tool: 工具注册阶段
-    Proto->>VCP: register_tools (工具清单)
+    Proto->>VCP: register_tools (后台目录投影)
     VCP-->>Store: register_tools_ack + nodeId（可选）
-    Note over Store: 若 VCP 实现不返回 ack，AIO 会短延迟后兼容确认本次清单
 
     Note over VCP,Tool: 远程调用阶段
     VCP->>Store: execute_tool (requestId, tool_name, command, args)
     Store->>Proto: handleExecuteTool()
-    Proto->>Proto: 解析 tool_name & command
-    Proto->>Registry: getRegistry(tool_name)
-    Registry-->>Proto: ToolRegistry 实例
-    Proto->>Proto: 校验 distributedExposed
-    Proto->>Registry: checkSecurityPolicy(command, args)
-    Note over Proto,Tool: 死区拒绝；审批区等待本机人工确认（115 秒），批准后复检规则
-    Proto->>Tool: 执行方法(args, context.signal)
-    Tool-->>Proto: 返回结果
+    Proto->>Backend: vcpTools.submit（参数与来源）
+    Backend->>Backend: 保存态暴露检查、别名与参数转换、持久受理
+    Backend->>Tool: 执行方法
+    opt 领域路径或进程审批
+        Tool->>Backend: requestApproval
+        Backend-->>Proto: 待审批任务
+        Proto->>Backend: 结算后台审批
+        Backend->>Backend: 复检分布式暴露配置
+        Backend-->>Tool: 继续执行
+    end
+    Tool-->>Backend: 保存执行结果
+    Backend-->>Proto: 任务结果
     Proto->>VCP: tool_result (requestId, status, result)
 ```
 
@@ -311,7 +320,7 @@ execute_tool.toolArgs = {
 }
 ```
 
-`VcpNodeProtocol` 在安全检查前按方法元数据将有效的数值字符串转换为数字，供行号等数值参数使用。强制安全审批通过后，将实际授权写入 `ToolContext.securityApprovalGranted`，供文件操作层在排队结束后复检。批量调用按数字后缀拆分参数，非索引参数复制到每一项；每一项使用 `${requestId}_1`、`${requestId}_2` 等内部请求 ID 执行，最后通过原始 `requestId` 返回结果数组。这样既复用单次工具的权限和注册校验，又不会向 VCP 服务器发送无法匹配原始请求 ID 的多个响应。
+协议层按数字后缀拆分批次，非索引参数复制到每一项；每项使用 `${requestId}_1`、`${requestId}_2` 等来源请求身份受理独立后台任务。Bun 按方法声明转换数值、布尔和 JSON 参数，领域服务持有路径或进程审批。批次依次观察任务，最后以原始 `requestId` 回传顺序合并的 `content` 内容块。
 
 ### 4.4. 心跳与 IP 上报流
 

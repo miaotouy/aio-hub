@@ -278,6 +278,34 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       "accepted once\n"
     );
     expect(transferred.size).toBe(14);
+    const vcpRequest = {
+      toolId: "aio_file_operator",
+      method: "append_file",
+      args: { path: filename, content: "distributed once\n" },
+      source: {
+        serverId: "wss://fixture.invalid/ws?private=hidden",
+        requestId: "worker-vcp",
+      },
+    };
+    const vcpReceipt = await running.call<ToolTaskSnapshot>(
+      "vcpTools.submit",
+      vcpRequest
+    );
+    expect(await client.waitForTask(vcpReceipt.id)).toMatchObject({
+      status: "completed",
+      caller: "vcp",
+      source: {
+        kind: "vcp",
+        server: "wss://fixture.invalid",
+        requestId: "worker-vcp",
+      },
+    });
+    expect(
+      (await running.call<ToolTaskSnapshot>("vcpTools.submit", vcpRequest)).id
+    ).toBe(vcpReceipt.id);
+    expect(await fs.readFile(filename, "utf8")).toBe(
+      "accepted once\ndistributed once\n"
+    );
     expect(
       await running.call("userProfiles.save", profileCommand)
     ).toMatchObject({ revision: 1 });

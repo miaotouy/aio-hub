@@ -51,7 +51,12 @@
 
       <div class="config-row">
         <div class="form-item">
-          <el-checkbox v-model="store.autoConnect"> 自动连接 </el-checkbox>
+          <el-checkbox
+            v-model="store.autoConnect"
+            :disabled="!store.startupReady || store.startupBusy"
+          >
+            自动连接
+          </el-checkbox>
         </div>
         <div class="form-item">
           <el-checkbox
@@ -75,6 +80,7 @@
         </div>
       </div>
 
+      <StartupSettingsNotice />
       <div class="form-item">
         <div class="button-group">
           <el-button
@@ -120,6 +126,7 @@
 </template>
 
 <script setup lang="ts">
+import StartupSettingsNotice from "@/components/common/StartupSettingsNotice.vue";
 import { computed } from "vue";
 import { Link } from "lucide-vue-next";
 import { useVcpStore } from "../../stores/vcpConnectorStore";

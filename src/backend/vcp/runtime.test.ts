@@ -10,6 +10,7 @@ import { vcpEndpointUrl } from "./runtime";
 import type { ToolTaskSnapshot } from "../../shared/runtime/tools";
 class FixtureSocket {
   static sockets: FixtureSocket[] = [];
+  static autoOpen = true;
   readyState = 0;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
@@ -18,10 +19,11 @@ class FixtureSocket {
   frames: any[] = [];
   constructor(readonly url: string) {
     FixtureSocket.sockets.push(this);
-    queueMicrotask(() => {
-      this.readyState = 1;
-      this.onopen?.();
-    });
+    if (FixtureSocket.autoOpen)
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
   }
   send(content: string) {
     this.frames.push(JSON.parse(content));
@@ -112,6 +114,7 @@ async function manifests(secret = false) {
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-vcp-runtime-"));
   FixtureSocket.sockets = [];
+  FixtureSocket.autoOpen = true;
   vi.stubGlobal("WebSocket", FixtureSocket);
   services = new BackendServices(root);
   await services.initialize();
@@ -340,47 +343,71 @@ it("normalizes existing endpoint URLs and encodes credentials", () => {
     "wss://fixture.invalid/root/vcp-distributed-server/VCP_Key=a%2Fb%20%3F%23"
   );
 });
-it("uses the saved global startup switch for boot and rechecks it before queued retries", async () => {
-  const dir = path.join(root, "app-settings");
-  await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(
-    path.join(dir, "settings.json"),
-    JSON.stringify({ startupTasks: { "vcp-connector": { enabled: true } } })
-  );
+it("uses managed startup policy for boot and rechecks it before queued retries", async () => {
+  async function enabled(value: boolean) {
+    const task = (await services.startup.read()).tasks[0];
+    await services.startup.setEnabled({
+      id: task.id,
+      expectedRevision: task.revision,
+      operationId: crypto.randomUUID(),
+      enabled: value,
+    });
+  }
+  await enabled(true);
   await services.shutdown();
   services = new BackendServices(root);
   await services.initialize();
   await services.vcpRuntime.start();
   await until(state, (s) => s.endpoints.distributed === "connected");
+  await services.startup.start();
+  expect((await services.startup.read()).tasks[0].execution?.status).toBe(
+    "completed"
+  );
   expect(FixtureSocket.sockets).toHaveLength(3);
-  vi.useFakeTimers();
-  try {
-    socket().end();
-    await fs.writeFile(
-      path.join(dir, "settings.json"),
-      JSON.stringify({ startupTasks: { "vcp-connector": { enabled: false } } })
-    );
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(FixtureSocket.sockets).toHaveLength(3);
-    expect((await state()).endpoints.distributed).toBe("disconnected");
-    await services.vcpRuntime.connect();
-    expect(FixtureSocket.sockets).toHaveLength(4);
-    await fs.writeFile(
-      path.join(dir, "settings.json"),
-      JSON.stringify({ startupTasks: { "vcp-connector": { enabled: true } } })
-    );
-    socket().end();
-    await vi.advanceTimersByTimeAsync(2000);
-    vi.useRealTimers();
-    await until(
-      () => FixtureSocket.sockets.length,
-      (n) => n === 5
-    );
-    expect(FixtureSocket.sockets).toHaveLength(5);
-    expect((await state()).endpoints.distributed).toBe("connected");
-  } finally {
-    vi.useRealTimers();
-  }
+  socket().end();
+  await enabled(false);
+  await new Promise((done) => setTimeout(done, 2100));
+  expect(FixtureSocket.sockets).toHaveLength(3);
+  await services.vcpRuntime.connect();
+  expect(FixtureSocket.sockets).toHaveLength(4);
+  await enabled(true);
+  socket().end();
+  await until(
+    () => FixtureSocket.sockets.length,
+    (n) => n === 5
+  );
+  expect((await state()).endpoints.distributed).toBe("connected");
+});
+// Protects manual takeover while automatic startup is still connecting.
+it("keeps manual connections alive when they supersede a pending startup attempt", async () => {
+  const task = (await services.startup.read()).tasks[0];
+  await services.startup.setEnabled({
+    id: task.id,
+    operationId: crypto.randomUUID(),
+    expectedRevision: task.revision,
+    enabled: true,
+  });
+  await services.shutdown();
+  FixtureSocket.autoOpen = false;
+  services = new BackendServices(root);
+  await services.initialize();
+  await until(
+    () => FixtureSocket.sockets.length,
+    (n) => n === 3
+  );
+  FixtureSocket.autoOpen = true;
+  await services.vcpRuntime.connect();
+  await until(state, (s) =>
+    Object.values(s.endpoints).every((v) => v === "connected")
+  );
+  await services.startup.start();
+  const after = (await services.startup.read()).tasks[0];
+  expect(after.execution?.status).toBe("cancelled");
+  expect(after.state).toMatchObject({ enabled: true, consecutiveFailures: 0 });
+  expect((await state()).desired).toBe(true);
+  expect(FixtureSocket.sockets.filter((s) => s.readyState === 1)).toHaveLength(
+    3
+  );
 });
 it("drains the previous physical generation before opening its replacement", async () => {
   await connect();

@@ -170,8 +170,14 @@
         </div>
 
         <div class="form-item">
-          <el-checkbox v-model="store.autoConnect"> 自动连接 </el-checkbox>
+          <el-checkbox
+            v-model="store.autoConnect"
+            :disabled="!store.startupReady || store.startupBusy"
+          >
+            自动连接
+          </el-checkbox>
         </div>
+        <StartupSettingsNotice />
 
         <div class="form-item">
           <el-button
@@ -202,6 +208,7 @@
 </template>
 
 <script setup lang="ts">
+import StartupSettingsNotice from "@/components/common/StartupSettingsNotice.vue";
 import VcpSettingsNotice from "../VcpSettingsNotice.vue";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";

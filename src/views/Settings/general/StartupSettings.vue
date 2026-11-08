@@ -22,72 +22,59 @@ import {
   CircleCheck,
   Timer,
 } from "@element-plus/icons-vue";
-import { toolRegistryManager } from "@/services/registry";
-import { startupManager } from "@/services/startup-manager";
-import type { StartupTaskState } from "@/utils/appSettings";
-
-const props = defineProps<{
-  startupTasks?: Record<string, StartupTaskState>;
-}>();
-
-const emit = defineEmits(["update:startupTasks"]);
-
-const startupTasks = computed({
-  get: () => props.startupTasks || {},
-  set: (value) => emit("update:startupTasks", value),
-});
-
-// 获取所有支持启动项的工具
-const toolsWithStartup = computed(() => {
-  return toolRegistryManager
-    .getAllTools()
-    .filter((tool) => !!tool.startupConfig)
-    .map((tool) => ({
-      id: tool.id,
-      config: tool.startupConfig!,
-      state: startupTasks.value[tool.id] || {
-        enabled: tool.startupConfig!.defaultEnabled ?? false,
-        consecutiveFailures: 0,
-      },
-    }));
-});
-
-// 获取上次执行结果（响应式，startupManager.results 是 readonly ref）
-const executionResults = computed(() => {
-  const resultMap = new Map();
-  startupManager.results.value.forEach((r) => resultMap.set(r.toolId, r));
-  return resultMap;
-});
-
+import { useStartupStore } from "@/stores/startupStore";
+import StartupSettingsNotice from "@/components/common/StartupSettingsNotice.vue";
+const startup = useStartupStore();
+const toolsWithStartup = computed(() =>
+  (startup.snapshot?.tasks ?? []).map((task) => ({
+    ...task,
+    config: { label: task.label, description: task.description },
+  }))
+);
+const executionResults = computed(
+  () =>
+    new Map(
+      (startup.snapshot?.tasks ?? []).flatMap((task) =>
+        task.execution
+          ? ([
+              [
+                task.id,
+                {
+                  ...task.execution,
+                  success: task.execution.status === "completed",
+                  error:
+                    task.execution.status === "running"
+                      ? "正在启动"
+                      : task.execution.status === "cancelled"
+                        ? "已取消"
+                        : task.execution.error,
+                },
+              ],
+            ] as const)
+          : []
+      )
+    )
+);
 const toggleTask = (toolId: string, enabled: boolean) => {
-  const newTasks = { ...startupTasks.value };
-  if (!newTasks[toolId]) {
-    newTasks[toolId] = {
-      enabled,
-      consecutiveFailures: 0,
-      autoDisabled: false,
-    };
-  } else {
-    newTasks[toolId] = {
-      ...newTasks[toolId],
-      enabled,
-      // 如果手动启用，重置熔断状态
-      autoDisabled: enabled ? false : (newTasks[toolId].autoDisabled ?? false),
-      consecutiveFailures: enabled ? 0 : newTasks[toolId].consecutiveFailures,
-    };
-  }
-  startupTasks.value = newTasks;
+  void startup.setEnabled(toolId, enabled);
 };
-
-const formatDuration = (ms: number) => {
-  if (ms < 1000) return `${ms}ms`;
-  return `${(ms / 1000).toFixed(2)}s`;
-};
+const formatDuration = (ms: number) =>
+  ms < 1000 ? ms + "ms" : (ms / 1000).toFixed(2) + "s";
 </script>
 
 <template>
-  <div class="startup-settings">
-    <div v-if="toolsWithStartup.length === 0" class="no-tasks">
+  <div class="startup-settings" v-loading="startup.loading">
+    <StartupSettingsNotice />
+    <div class="startup-toolbar">
+      <span>修改将在下次应用启动时执行。</span
+      ><el-button
+        size="small"
+        :disabled="startup.saving || startup.loading"
+        @click="startup.reload"
+        >重新加载</el-button
+      >
+    </div>
+    <div v-if="startup.ready && toolsWithStartup.length === 0" class="no-tasks">
       <el-empty description="暂无支持自启动的模块" :image-size="60" />
     </div>
 
@@ -116,6 +103,7 @@ const formatDuration = (ms: number) => {
         <div class="item-action">
           <el-switch
             :model-value="item.state.enabled"
+            :disabled="!startup.ready || startup.loading || startup.saving"
             @update:model-value="
               (val: any) => toggleTask(item.id, val as boolean)
             "
@@ -127,10 +115,26 @@ const formatDuration = (ms: number) => {
       <div v-if="executionResults.has(item.id)" class="item-status">
         <div
           class="status-detail"
-          :class="executionResults.get(item.id)!.success ? 'success' : 'error'"
+          :class="
+            ['running', 'cancelled'].includes(
+              executionResults.get(item.id)!.status
+            )
+              ? 'pending'
+              : executionResults.get(item.id)!.success
+                ? 'success'
+                : 'error'
+          "
         >
           <el-icon v-if="executionResults.get(item.id)!.success"
             ><CircleCheck
+          /></el-icon>
+          <el-icon
+            v-else-if="executionResults.get(item.id)!.status === 'running'"
+            ><Timer
+          /></el-icon>
+          <el-icon
+            v-else-if="executionResults.get(item.id)!.status === 'cancelled'"
+            ><InfoFilled
           /></el-icon>
           <el-icon v-else><Warning /></el-icon>
           <span>{{
@@ -151,7 +155,7 @@ const formatDuration = (ms: number) => {
       <!-- 熔断信息提示 -->
       <div v-if="item.state.autoDisabled" class="breaker-info">
         <el-alert
-          :title="`由于连续 ${item.state.consecutiveFailures} 次启动失败，该项已被熔断。`"
+          :title="`连续 ${item.state.consecutiveFailures} 次启动失败，已自动关闭。`"
           type="error"
           :description="
             item.state.lastError ? `错误信息: ${item.state.lastError}` : ''
@@ -165,13 +169,21 @@ const formatDuration = (ms: number) => {
     <div class="startup-tips">
       <el-icon><InfoFilled /></el-icon>
       <span
-        >自启动任务在应用启动时异步并行执行，若某项任务连续多次失败将触发熔断机制以保护应用。</span
+        >启动任务由后台执行。连续失败后会自动关闭，修正配置后可重新开启。</span
       >
     </div>
   </div>
 </template>
 
 <style scoped>
+.startup-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+}
 .startup-settings {
   display: flex;
   flex-direction: column;
@@ -254,6 +266,10 @@ const formatDuration = (ms: number) => {
 
 .status-detail.success {
   color: var(--el-color-success);
+}
+
+.status-detail.pending {
+  color: var(--text-color-secondary);
 }
 
 .status-detail.error {

@@ -34,6 +34,7 @@ import { useToolsStore } from "@/stores/tools";
 import { useTheme } from "../composables/useTheme";
 import { useLogConfig } from "../composables/useLogConfig";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
+import { useStartupStore } from "@/stores/startupStore";
 import { relaunch } from "@/platform/native/process";
 
 const errorHandler = createModuleErrorHandler("Settings");
@@ -43,6 +44,7 @@ const toolsStore = useToolsStore();
 const route = useRoute();
 const router = useRouter();
 const appSettingsStore = useAppSettingsStore();
+const startupStore = useStartupStore();
 const isLoading = ref(true);
 
 const { width } = useWindowSize();
@@ -127,8 +129,9 @@ const handleReset = async () => {
 // 在导入配置成功后重新加载设置
 const onConfigImported = async (resultMessage: string) => {
   try {
-    // 重新加载应用设置以反映变化
+    // 导入后重新读取应用设置与后台启动策略。
     await appSettingsStore.load();
+    await startupStore.reload();
 
     // 应用主题
     applyThemeFromComposable(settings.value.theme || "auto");
@@ -475,10 +478,6 @@ onUnmounted(() => {
                 <component
                   v-else-if="moduleId === 'startup'"
                   :is="getModule(moduleId)?.component"
-                  :startup-tasks="settings.startupTasks"
-                  @update:startup-tasks="
-                    (val: any) => appSettingsStore.update({ startupTasks: val })
-                  "
                 />
 
                 <!-- 主题色配置 -->

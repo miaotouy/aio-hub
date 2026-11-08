@@ -129,7 +129,7 @@ export const useAppInitStore = defineStore("appInit", () => {
         await userProfileStore.loadProfiles();
       });
 
-      schedulePostReadyTask("执行启动任务", () => startupManager.run());
+      schedulePostReadyTask("加载启动任务状态", () => startupManager.run());
 
       schedulePostReadyTask("初始化分离窗口管理器", async () => {
         const detachedManager = useDetachedManager();

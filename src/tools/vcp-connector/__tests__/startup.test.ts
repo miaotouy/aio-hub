@@ -1,16 +1,27 @@
 import { createPinia, disposePinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
+import { flushPromises } from "@vue/test-utils";
 import type { VcpRuntimeSnapshot } from "@/shared/vcp/runtime";
-const { loadConfig, saveConfig, readRuntime, command, clear, handlers } =
-  vi.hoisted(() => ({
-    loadConfig: vi.fn(),
-    saveConfig: vi.fn(),
-    readRuntime: vi.fn(),
-    command: vi.fn(),
-    clear: vi.fn(),
-    handlers: new Map<string, () => void>(),
-  }));
+const {
+  loadConfig,
+  saveConfig,
+  readRuntime,
+  command,
+  clear,
+  readStartup,
+  saveStartup,
+  handlers,
+} = vi.hoisted(() => ({
+  loadConfig: vi.fn(),
+  saveConfig: vi.fn(),
+  readRuntime: vi.fn(),
+  command: vi.fn(),
+  clear: vi.fn(),
+  readStartup: vi.fn(),
+  saveStartup: vi.fn(),
+  handlers: new Map<string, () => void>(),
+}));
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({
     debug: vi.fn(),
@@ -34,6 +45,9 @@ vi.mock("@/platform/native/events", () => ({
     handlers.set(name, handler);
     return () => handlers.delete(name);
   },
+}));
+vi.mock("@/services/backend-startup-client", () => ({
+  backendStartupClient: { read: readStartup, setEnabled: saveStartup },
 }));
 vi.mock("@/services/backend-vcp-runtime-client", () => ({
   vcpRuntimeClient: { read: readRuntime, command, clear },
@@ -70,7 +84,7 @@ vi.mock("@/utils/customMessage", () => ({
     error: vi.fn(),
   },
 }));
-import { useAppSettingsStore } from "@/stores/appSettingsStore";
+import { useStartupStore } from "@/stores/startupStore";
 import { useVcpStore } from "../stores/vcpConnectorStore";
 import { useVcpRuntimeStore } from "../stores/vcpRuntimeStore";
 import { VcpConnectorRegistry } from "../vcp-connector.registry";
@@ -128,6 +142,23 @@ describe("VCP window projection", () => {
     readRuntime.mockImplementation(async () => snapshot());
     command.mockImplementation(async () => snapshot());
     clear.mockResolvedValue({ sequence: 1 });
+    const startup = (enabled = false) => ({
+      generation: "fixture",
+      tasks: [
+        {
+          id: "vcp-connector",
+          label: "VCP",
+          revision: "saved",
+          state: { enabled, consecutiveFailures: 0 },
+        },
+      ],
+    });
+    readStartup.mockResolvedValue(startup());
+    saveStartup.mockImplementation(async (command) => {
+      const next = startup(command.enabled);
+      readStartup.mockResolvedValue(next);
+      return next;
+    });
   });
   afterEach(() => {
     disposePinia(pinia);
@@ -160,18 +191,20 @@ describe("VCP window projection", () => {
     await new VcpConnectorRegistry().onStartup();
     expect(command.mock.calls).toEqual([["disconnect"]]);
   });
-  it("uses the global startup switch while manual control remains independent", async () => {
+  it("uses the shared backend startup switch while manual connection remains independent", async () => {
     const store = useVcpStore();
     await store.initPromise;
-    const settings = useAppSettingsStore();
-    const other = { enabled: true, consecutiveFailures: 2 };
-    settings.update({ startupTasks: { other } });
-    store.autoConnect = true;
-    expect(settings.settings.startupTasks?.["vcp-connector"].enabled).toBe(
-      true
-    );
+    const startup = useStartupStore();
+    await startup.setEnabled("vcp-connector", true);
+    expect(store.autoConnect).toBe(true);
     store.autoConnect = false;
-    expect(settings.settings.startupTasks?.other).toEqual(other);
+    await flushPromises();
+    expect(saveStartup.mock.calls[1][0]).toMatchObject({
+      id: "vcp-connector",
+      enabled: false,
+      expectedRevision: "saved",
+    });
+    expect(store.autoConnect).toBe(false);
     await store.connect();
     expect(command).toHaveBeenCalledWith("connect");
   });

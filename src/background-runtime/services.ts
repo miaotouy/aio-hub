@@ -125,7 +125,8 @@ export class BackgroundRuntimeServices {
     publishVcpSettingsChanged?: () => void,
     publishVcpRuntimeChanged?: () => void,
     publishVcpEmoticonsChanged?: () => void,
-    publishToolSettingsChanged?: () => void
+    publishToolSettingsChanged?: () => void,
+    publishStartupChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -185,7 +186,8 @@ export class BackgroundRuntimeServices {
         publishVcpSettingsChanged,
         publishVcpRuntimeChanged,
         publishVcpEmoticonsChanged,
-        publishToolSettingsChanged
+        publishToolSettingsChanged,
+        publishStartupChanged
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);
@@ -696,6 +698,7 @@ export class BackgroundRuntimeServices {
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (request.method.startsWith("tools.") ||
+        request.method.startsWith("startup.") ||
         request.method.startsWith("agents.") ||
         request.method.startsWith("fileOperator.") ||
         request.method.startsWith("vcpTools.") ||

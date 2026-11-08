@@ -18,6 +18,7 @@
  */
 
 import { createConfigManager } from "./configManager";
+import type { StartupTaskState } from "@/shared/runtime/startup";
 import type { UserCssSettings } from "@/types/css-override";
 
 // 壁纸模式类型
@@ -196,6 +197,7 @@ export interface AppSettings {
   proxy?: ProxySettings;
 
   // 启动项配置
+  /** Legacy import source; current startup policy is owned by the backend. */
   startupTasks?: Record<string, StartupTaskState>;
 
   // 时区设置
@@ -283,16 +285,7 @@ export type SidebarMode = "sidebar" | "drawer" | "dropdown";
 // 代理模式类型
 export type ProxyMode = "none" | "system" | "custom";
 
-export interface StartupTaskState {
-  /** 用户设置的开启状态 */
-  enabled: boolean;
-  /** 连续失败次数 */
-  consecutiveFailures: number;
-  /** 最近一次错误描述 */
-  lastError?: string;
-  /** 是否被系统自动禁用（熔断） */
-  autoDisabled?: boolean;
-}
+export type { StartupTaskState } from "@/shared/runtime/startup";
 
 // 代理设置接口
 export interface ProxySettings {

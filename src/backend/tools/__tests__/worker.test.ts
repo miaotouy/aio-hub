@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { StartupSnapshot } from "../../../shared/runtime/startup";
 import type { FileOperatorAuditSnapshot } from "../../../shared/file-operator/settings";
 import type { AgentRepositoryRpc } from "../../../shared/runtime/agents";
 import { it, expect } from "vitest";
@@ -260,8 +261,24 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
         result: { success: true, message: "操作已完成" },
       },
     ]);
+    const startup = (await running.call<StartupSnapshot>("startup.read", null))
+      .tasks[0];
+    await running.call("startup.setEnabled", {
+      id: startup.id,
+      operationId: crypto.randomUUID(),
+      expectedRevision: startup.revision,
+      enabled: true,
+    });
     await running.stop();
     running = await worker(bundle, data);
+    expect(
+      (
+        await observe(
+          () => running!.call<StartupSnapshot>("startup.read", null),
+          (v) => v.tasks[0].state.consecutiveFailures === 1
+        )
+      ).tasks[0].execution?.status
+    ).toBe("failed");
     expect(await client.submit(fileCommand)).toMatchObject({
       id: fileReceipt.id,
       status: "completed",
@@ -285,6 +302,14 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     expect(await fs.readFile(legacyFile, "utf8")).toBe(legacyBytes);
     await running.stop();
     running = await worker(bundle, data);
+    expect(
+      (
+        await observe(
+          () => running!.call<StartupSnapshot>("startup.read", null),
+          (v) => v.tasks[0].state.consecutiveFailures === 2
+        )
+      ).tasks[0].state.enabled
+    ).toBe(true);
     expect(
       (
         await running.call<FileOperatorAuditSnapshot>(

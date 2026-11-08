@@ -15,7 +15,7 @@
 import { defineStore } from "pinia";
 import { ref, computed, shallowRef, watch } from "vue";
 import { createModuleLogger } from "@/utils/logger";
-import { useAppSettingsStore } from "@/stores/appSettingsStore";
+import { useStartupStore } from "@/stores/startupStore";
 import {
   VcpMessage,
   VcpMessageType,
@@ -41,27 +41,13 @@ import { useVcpRuntimeStore } from "./vcpRuntimeStore";
 const logger = createModuleLogger("vcp-connector/store");
 
 export const useVcpStore = defineStore("vcp-connector", () => {
-  const appSettingsStore = useAppSettingsStore();
+  const startup = useStartupStore();
   const autoConnect = computed({
     get: () =>
-      appSettingsStore.settings.startupTasks?.["vcp-connector"]?.enabled ??
-      false,
+      startup.snapshot?.tasks.find((t) => t.id === "vcp-connector")?.state
+        .enabled ?? false,
     set: (enabled: boolean) => {
-      const tasks = appSettingsStore.settings.startupTasks ?? {};
-      const state = tasks["vcp-connector"];
-      appSettingsStore.update({
-        startupTasks: {
-          ...tasks,
-          "vcp-connector": {
-            ...state,
-            enabled,
-            consecutiveFailures: enabled
-              ? 0
-              : (state?.consecutiveFailures ?? 0),
-            autoDisabled: enabled ? false : (state?.autoDisabled ?? false),
-          },
-        },
-      });
+      void startup.setEnabled("vcp-connector", enabled);
     },
   });
 
@@ -433,7 +419,11 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     return runtime.reload();
   }
   const initPromise = (async () => {
-    await Promise.all([settings.initialize(), runtime.initPromise]);
+    await Promise.all([
+      settings.initialize(),
+      runtime.initPromise,
+      startup.initPromise,
+    ]);
   })().catch((error) => logger.error("VCP 初始化失败", error));
   return {
     config,
@@ -448,6 +438,8 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     reloadSettings: settings.reload,
     flushSettings: settings.flush,
     autoConnect,
+    startupReady: computed(() => startup.ready),
+    startupBusy: computed(() => startup.loading || startup.saving),
     isDetachedMonitor,
     isMonitorDetached,
     runtimeLoading: computed(() => runtime.loading),

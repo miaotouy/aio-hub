@@ -6,6 +6,11 @@ import {
 } from "./skills/management";
 import { createAssetManagementTool } from "./assets/management";
 import type { AssetManagementPort } from "../background-runtime/host/asset-management";
+import { BackendStartupRuntime } from "./startup/runtime";
+import {
+  STARTUP_METHODS,
+  type StartupEnableCommand,
+} from "../shared/runtime/startup";
 import { VcpEmoticonIndex } from "./vcp/emoticons";
 import { VCP_EMOTICON_METHODS } from "../shared/vcp/emoticons";
 import { VcpRuntime } from "./vcp/runtime";
@@ -74,6 +79,7 @@ import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
+  readonly startup: BackendStartupRuntime;
   readonly fileSettings: FileOperatorSettingsRepository;
   readonly fileTransfers: FileTransferRuntime;
   readonly vcpEmoticons: VcpEmoticonIndex;
@@ -106,7 +112,8 @@ export class BackendServices {
     publishVcpSettingsChanged?: () => void,
     publishVcpRuntimeChanged?: () => void,
     publishVcpEmoticonsChanged?: () => void,
-    publishToolSettingsChanged?: () => void
+    publishToolSettingsChanged?: () => void,
+    publishStartupChanged?: () => void
   ) {
     this.vcpSettings = new VcpSettingsRepository(root, () => {
       try {
@@ -147,7 +154,20 @@ export class BackendServices {
       tools,
       call: (method, payload) => this.call(method, payload),
       changed: publishVcpRuntimeChanged,
+      autoConnect: () => this.startup.isEnabled("vcp-connector"),
     }));
+    this.startup = new BackendStartupRuntime(
+      root,
+      [
+        {
+          id: "vcp-connector",
+          label: "VCP 自动连接",
+          description: "应用启动时连接已配置的 VCP 服务",
+          run: (signal) => vcpRuntime.connectAtStartup(signal),
+        },
+      ],
+      publishStartupChanged
+    );
     this.vcpEmoticons = new VcpEmoticonIndex(
       root,
       this.vcpSettings,
@@ -211,7 +231,14 @@ export class BackendServices {
       }),
       () => this.ready
     );
-    void this.ready.then(() => this.vcpRuntime.start()).catch(() => {});
+    void this.ready
+      .then(async () => {
+        await this.vcpRuntime.start();
+        await this.startup.start();
+      })
+      .catch((error) =>
+        createModuleLogger("backend/startup").error("启动项执行未完成", error)
+      );
     void this.ready.then(() => this.vcpEmoticons.start()).catch(() => {});
     this.chatSessions = new ChatGenerationSessionRuntime(
       sessions,
@@ -284,6 +311,18 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if ((STARTUP_METHODS as readonly string[]).includes(method)) {
+      await this.ready;
+      if (method === "startup.read") {
+        if (payload !== null)
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "启动项查询无需参数");
+        return this.startup.read();
+      }
+      assertArguments(payload);
+      return this.startup.setEnabled(
+        payload as unknown as StartupEnableCommand
+      );
+    }
     if ((VCP_EMOTICON_METHODS as readonly string[]).includes(method)) {
       assertArguments(payload);
       if (Object.keys(payload).length)
@@ -649,7 +688,11 @@ export class BackendServices {
       await this.ready;
       try {
         try {
-          await this.vcpRuntime.shutdown();
+          try {
+            await this.startup.shutdown();
+          } finally {
+            await this.vcpRuntime.shutdown();
+          }
         } finally {
           await this.vcpEmoticons.shutdown();
         }

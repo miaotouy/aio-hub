@@ -1,9 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import fs from "node:fs/promises";
 import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
-import { applicationPath } from "../../background-runtime/host/application-files";
 import { VcpNodeProtocol } from "../../shared/vcp/node-protocol";
 import { VCP_MESSAGE_TYPES, type VcpMessage } from "../../shared/vcp/messages";
 import type { VcpConfig } from "../../shared/vcp/settings";
@@ -47,6 +45,7 @@ export interface VcpRuntimePorts {
   socket?(url: string): WebSocket;
   retryMs?: number;
   heartbeatMs?: number;
+  autoConnect?(): Promise<boolean>;
 }
 export function vcpEndpointUrl(
   config: Pick<VcpConfig, "wsUrl" | "vcpKey">,
@@ -111,6 +110,7 @@ export class VcpRuntime {
   private lifecycle: Promise<unknown> = Promise.resolve();
   private closing = false;
   private epoch = 0;
+  private intent = 0;
   private config?: VcpConfig;
   private eventTimer?: ReturnType<typeof setTimeout>;
   private registerTimer?: ReturnType<typeof setTimeout>;
@@ -119,7 +119,7 @@ export class VcpRuntime {
   private registrationPending = false;
   private initial?: Promise<void>;
   constructor(
-    private root: string,
+    root: string,
     private ports: VcpRuntimePorts
   ) {
     this.history = new VcpHistory(root, () => this.changed());
@@ -191,51 +191,14 @@ export class VcpRuntime {
       }
     }, 40);
   }
-  private async autoConnect() {
-    let file;
-    try {
-      file = await fs.open(
-        await applicationPath(this.root, "app-settings/settings.json"),
-        "r"
-      );
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
-      throw e;
-    }
-    try {
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw Error();
-      const bytes = Buffer.alloc(2 * 1024 * 1024 + 1);
-      let size = 0;
-      while (size < bytes.length) {
-        const n = await file.read(bytes, size, bytes.length - size, null);
-        if (!n.bytesRead) break;
-        size += n.bytesRead;
-      }
-      if (size > 2 * 1024 * 1024) throw Error();
-      const value = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true })
-          .decode(bytes.subarray(0, size))
-          .replace(/^\uFEFF/, "")
-      );
-      const enabled = value?.startupTasks?.["vcp-connector"]?.enabled;
-      if (enabled !== undefined && typeof enabled !== "boolean") throw Error();
-      return enabled === true;
-    } catch {
-      throw new ToolRuntimeError(
-        "VCP_STARTUP_CONFIG_INVALID",
-        "VCP 启动项读取失败，请在全局设置中重新保存启动项"
-      );
-    } finally {
-      await file.close();
-    }
+  private autoConnect() {
+    return this.ports.autoConnect?.() ?? Promise.resolve(false);
   }
   start() {
     return (this.initial ??= this.track(
       (async () => {
         try {
           await this.history.initialize();
-          if (await this.autoConnect()) await this.connect();
         } catch (error) {
           this.fail(error);
         }
@@ -282,6 +245,7 @@ export class VcpRuntime {
     });
   }
   async connect() {
+    this.intent++;
     return this.serial(async () => {
       if (this.closing)
         throw new ToolRuntimeError("VCP_RUNTIME_STOPPED", "VCP 服务正在退出");
@@ -330,7 +294,50 @@ export class VcpRuntime {
       this.changed();
     });
   }
+  async connectAtStartup(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const intent = this.intent + 1;
+    try {
+      await this.connect();
+      while (true) {
+        signal.throwIfAborted();
+        if (this.intent !== intent || !this.state.desired)
+          throw new ToolRuntimeError(
+            "STARTUP_SUPERSEDED",
+            "启动连接已由手动操作接管"
+          );
+        const selected =
+          this.config!.mode === "observer"
+            ? ["observer", "log"]
+            : this.config!.mode === "distributed"
+              ? ["distributed"]
+              : endpoints;
+        if (
+          selected.every(
+            (e) => this.state.endpoints[e as VcpEndpoint] === "connected"
+          )
+        )
+          return;
+        await new Promise<void>((done, reject) => {
+          const abort = () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          };
+          const timer = setTimeout(() => {
+            signal.removeEventListener("abort", abort);
+            done();
+          }, 25);
+          signal.addEventListener("abort", abort, { once: true });
+          if (signal.aborted) abort();
+        });
+      }
+    } catch (error) {
+      if (this.intent === intent && signal.aborted) await this.disconnect();
+      throw error;
+    }
+  }
   async disconnect() {
+    this.intent++;
     return this.serial(async () => {
       this.state.desired = false;
       await this.retireAll();
@@ -357,6 +364,7 @@ export class VcpRuntime {
                 next[k as keyof VcpConfig]
             )
           ) {
+            this.intent++;
             await this.retireAll();
             await this.drainRetired();
             this.config = next;

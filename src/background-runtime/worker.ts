@@ -137,7 +137,8 @@ const initialize = (
     () => write({ type: "vcp-settings-changed" }),
     () => write({ type: "vcp-runtime-changed" }),
     () => write({ type: "vcp-emoticons-changed" }),
-    () => write({ type: "tool-settings-changed" })
+    () => write({ type: "tool-settings-changed" }),
+    () => write({ type: "startup-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
 };

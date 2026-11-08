@@ -291,6 +291,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onVcpRuntimeChanged: () => publish('vcp-runtime://changed', null),
   onVcpEmoticonsChanged: () => publish('vcp-emoticons://changed', null),
   onToolSettingsChanged: () => publish('tool-settings://changed', null),
+  onStartupChanged: () => publish('startup://changed', null),
   onKeyState: snapshot => publish(LLM_KEY_STATE_EVENT, snapshot),
   spawnWorker: () => spawnBackgroundBun(path.join(app.isPackaged ? process.resourcesPath : hostRoot, "background-runtime")),
 });

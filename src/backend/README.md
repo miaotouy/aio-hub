@@ -36,6 +36,13 @@
 
 新服务在后台定义和装配，界面贡献位于 `src/tools/{toolId}/{toolId}.presentation.ts`，展示注册表位于 `src/presentation/tools.ts`。已有原生能力经宿主端口接入，业务数据和任务终态由后台提交。
 
+## 启动任务
+
+- `startup/runtime.ts`：后台代唯一的启动执行所有者，装配类型化任务、预算、取消、失败策略与退出排空。当前任务为 VCP 自动连接；手动接管按取消结算，连续三次失败自动关闭，手动开启恢复计数。
+- `startup/repository.ts`：独占 `backend/startup/owner.lock` 并原子保存 `tasks.json`。首次迁移旧应用设置中的启动项，备份原字节、保留未知记录与字段；POSIX 状态和备份权限为 0600。中断记录在下代初始化时结算。
+- `../shared/runtime/startup.ts`：目录／执行快照与 `startup.read/setEnabled` 契约。保存复核任务版本，稳定操作身份回放已接受的策略变更。两宿主广播无载荷 `startup://changed`，窗口只投影和提交人工操作；开启在下次应用启动执行。
+- VCP 异常断线重试从同一后台策略读取，窗口刷新保持后台代与连接。旧 `startupManager` SDK 导出保留读取兼容门面。
+
 ## 会话、Agent 与用户档案仓储
 
 - `chat/repository.ts`：`sessions.mutateTree` 按预期版本执行用户树编辑、Undo/Redo 和历史重置，内容、索引与小型回执在同一事务接受；新节点身份随回执持久保存。纯树操作和历史回放位于 `shared/chat/`，前端只在未保存新会话草稿中复用。

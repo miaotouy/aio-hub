@@ -29,7 +29,12 @@ vi.mock("../../../composables/settings/useChatSettings", async () => {
     },
   });
   return {
-    useChatSettings: () => ({ settings, saveMessageToolbarLayout: vi.fn() }),
+    useChatSettings: () => ({
+      settings,
+      revision: ref("saved"),
+      loadSettings: vi.fn(async () => {}),
+      saveMessageToolbarLayout: vi.fn(async () => ({ revision: "saved" })),
+    }),
   };
 });
 vi.mock("../../../stores/llmChatStore", () => ({

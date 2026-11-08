@@ -1,126 +1,160 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
-import { nextTick, ref } from "vue";
+// SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest";
-import type {
-  StateSyncPayload,
-  StateSyncBatchPayload,
-} from "@/types/window-sync";
-const mocks = vi.hoisted(() => ({ getBus: vi.fn() }));
-vi.mock("@/composables/useWindowSyncBus", () => ({
-  useWindowSyncBus: mocks.getBus,
-}));
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn() }),
-}));
-vi.mock("@/utils/errorHandler", () => ({
-  createModuleErrorHandler: () => ({ handle: vi.fn() }),
-}));
-import { VersionGenerator } from "@/utils/sync-helpers";
-import { useStateSyncEngine } from "@/composables/useStateSyncEngine";
-import { createChatSyncConfig, CHAT_STATE_KEYS } from "../../types/sync";
+import { createChatSettingsState } from "../../composables/settings/chat-settings-state";
 import { createCompactToolbarLayout } from "../inputToolbar";
-
-// Protects cross-window choices after a window opens between two layout saves.
-// Exercises delivered state rather than checking transport flags or component structure.
-describe("input toolbar window synchronization", () => {
-  it("restores defaults and applies further visibility/order changes after an initial snapshot", async () => {
-    // Keep transport ordering deterministic; wall-clock randomness is outside this contract.
-    let version = 0;
-    const versions = vi
-      .spyOn(VersionGenerator, "next")
-      .mockImplementation(() => ++version);
-    const handlers = new Map<string, (payload: any, message: any) => void>();
-    const mainBus = {
-      windowType: "main",
-      hasDownstreamWindows: ref(false),
-      onInitialStateRequest: vi.fn(),
-      onReconnect: vi.fn(),
-      onMessage: vi.fn(() => () => {}),
-      syncState: vi.fn(async (stateType, data, version, isFull) => {
-        const payload: StateSyncPayload = {
-          stateType,
-          version,
-          isFull,
-          ...(isFull ? { data } : { patches: data }),
-        };
-        handlers.get("state-sync")!(JSON.parse(JSON.stringify(payload)), {});
-        await nextTick();
-      }),
-      syncStateBatch: vi.fn(async (states: StateSyncPayload[]) => {
-        handlers.get("state-sync-batch")!(
-          JSON.parse(JSON.stringify({ states })) as StateSyncBatchPayload,
-          {}
-        );
-        await nextTick();
-      }),
-    };
-    const source = ref({
-      uiPreferences: {
-        inputToolbar: createCompactToolbarLayout(),
-        fontSize: 14,
-      },
-    });
-    mocks.getBus.mockReturnValue(mainBus);
-    const publisher = useStateSyncEngine(
-      source,
-      createChatSyncConfig(CHAT_STATE_KEYS.SETTINGS)
-    );
-    source.value.uiPreferences.inputToolbar = {
+import { DEFAULT_SETTINGS } from "../defaultSettings";
+import type { ChatSettingsSave } from "../../../../shared/runtime/chat-settings";
+function fixture() {
+  let settings = structuredClone(DEFAULT_SETTINGS),
+    version = 0;
+  const client = {
+    read: async () => ({
+      settings: structuredClone(settings),
+      revision: String(version),
+    }),
+    save: async (command: ChatSettingsSave) => {
+      if (command.expectedRevision !== String(version))
+        throw Object.assign(new Error("设置已更新，当前编辑已保留"), {
+          code: "CHAT_SETTINGS_CONFLICT",
+        });
+      settings = structuredClone(command.settings);
+      return { revision: String(++version) };
+    },
+  };
+  return {
+    client,
+    first: createChatSettingsState(client),
+    second: createChatSettingsState(client),
+  };
+}
+// Protect new-window initialization, ordered layout arrays and stale editor isolation through the owner.
+describe("input toolbar shared settings", () => {
+  it("restores defaults and follows visibility/order changes after the initial snapshot without a main window", async () => {
+    const { first, second } = fixture();
+    await first.loadSettings();
+    await first.saveInputToolbarLayout({
       ...createCompactToolbarLayout(),
       statusIds: ["input-tokens", "canvas"],
       groupQuickActionsBySet: true,
-    };
-    await nextTick();
-    await publisher.manualPush(false);
-
-    const target = ref({
-      uiPreferences: {
-        inputToolbar: createCompactToolbarLayout(),
-        fontSize: 14,
-      },
     });
-    mocks.getBus.mockReturnValue({
-      windowType: "detached-component",
-      onMessage: (
-        type: string,
-        handler: (payload: any, message: any) => void
-      ) => {
-        handlers.set(type, handler);
-        return () => handlers.delete(type);
+    await second.loadSettings();
+    expect(second.settings.value).toEqual(first.settings.value);
+    for (const layout of [
+      createCompactToolbarLayout(),
+      {
+        ...createCompactToolbarLayout(),
+        statusIds: ["canvas", "input-tokens"],
       },
-    });
-    const receiver = useStateSyncEngine(
-      target,
-      createChatSyncConfig(CHAT_STATE_KEYS.SETTINGS)
-    );
-    try {
-      mainBus.hasDownstreamWindows.value = true;
-      await mainBus.onInitialStateRequest.mock.calls[0][0]("detached-input");
-      expect(target.value).toEqual(source.value);
-      source.value.uiPreferences.inputToolbar = createCompactToolbarLayout();
-      await nextTick();
-      await publisher.manualPush(false);
-      expect(target.value).toEqual(source.value);
-
-      source.value.uiPreferences.inputToolbar.statusIds = [
-        "canvas",
-        "input-tokens",
-      ];
-      await nextTick();
-      await publisher.manualPush(false);
-      expect(target.value.uiPreferences.inputToolbar.statusIds).toEqual([
-        "canvas",
-        "input-tokens",
-      ]);
-      source.value.uiPreferences.inputToolbar.statusIds = [];
-      await nextTick();
-      await publisher.manualPush(false);
-      expect(target.value).toEqual(source.value);
-      expect(target.value.uiPreferences.inputToolbar.statusIds).toEqual([]);
-    } finally {
-      publisher.cleanup();
-      receiver.cleanup();
-      versions.mockRestore();
+      { ...createCompactToolbarLayout(), statusIds: [] },
+    ]) {
+      await first.saveInputToolbarLayout(layout);
+      await second.refresh();
+      expect(second.settings.value.uiPreferences.inputToolbar).toEqual(layout);
     }
+  });
+  it("rejects an old form version even after its window has observed another edit", async () => {
+    const { first, second } = fixture();
+    await Promise.all([first.loadSettings(), second.loadSettings()]);
+    const editorVersion = second.revision.value!;
+    const draft = { ...createCompactToolbarLayout(), statusIds: [] };
+    await first.updateSettings({
+      requestSettings: {
+        ...first.settings.value.requestSettings,
+        timeout: 90000,
+      },
+    });
+    await second.refresh();
+    await expect(
+      second.saveInputToolbarLayout(draft, editorVersion)
+    ).rejects.toMatchObject({ code: "CHAT_SETTINGS_CONFLICT" });
+    expect(second.settings.value.requestSettings.timeout).toBe(90000);
+    expect(draft.statusIds).toEqual([]);
+    await second.refresh();
+    expect(second.settings.value).toEqual(first.settings.value);
+  });
+  it("keeps an accepted local save when an earlier read completes late", async () => {
+    const { client } = fixture();
+    let release!: (value: Awaited<ReturnType<typeof client.read>>) => void;
+    let slow = false;
+    const state = createChatSettingsState({
+      ...client,
+      read: () =>
+        slow
+          ? new Promise((resolve) => {
+              release = resolve;
+            })
+          : client.read(),
+    });
+    await state.loadSettings();
+    const prior = await client.read();
+    slow = true;
+    const reading = state.refresh();
+    await state.updateSettings({ worldbookIds: ["book"] });
+    release(prior);
+    await reading;
+    expect(state.settings.value.worldbookIds).toEqual(["book"]);
+    expect(state.revision.value).toBe("1");
+  });
+  it("waits for concurrent initial reads before the first edit", async () => {
+    const { client } = fixture();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const save = vi.fn(client.save);
+    const state = createChatSettingsState({
+      read: async () => {
+        await gate;
+        return client.read();
+      },
+      save,
+    });
+    const first = state.loadSettings();
+    const second = state.loadSettings();
+    const edit = state.updateSettings({ worldbookIds: ["book"] });
+    await Promise.resolve();
+    expect(save).not.toHaveBeenCalled();
+    release();
+    await Promise.all([first, second, edit]);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][0].expectedRevision).toBe("0");
+    expect(state.settings.value.worldbookIds).toEqual(["book"]);
+  });
+  it("refreshes the current owner projection after replaying a lost receipt", async () => {
+    const { client, second } = fixture();
+    let receipt: { revision: string } | undefined;
+    const save = vi.fn(async (command: ChatSettingsSave) => {
+      if (receipt) return receipt;
+      receipt = await client.save(command);
+      throw new Error("reply lost");
+    });
+    const first = createChatSettingsState({ ...client, save });
+    await first.loadSettings();
+    await expect(
+      first.updateSettings({ worldbookIds: ["first"] })
+    ).rejects.toThrow("reply lost");
+    await second.loadSettings();
+    await second.updateSettings({ worldbookIds: ["second"] });
+    expect(await first.updateSettings({ worldbookIds: ["first"] })).toEqual({
+      revision: "1",
+    });
+    expect(save.mock.calls[0][0]).toEqual(save.mock.calls[1][0]);
+    expect(first.settings.value.worldbookIds).toEqual(["second"]);
+    expect(first.revision.value).toBe("2");
+  });
+  it("merges queued field edits without replaying an old preference snapshot", async () => {
+    const { first } = fixture();
+    await first.loadSettings();
+    await Promise.all([
+      first.updateSettings({ graphView: { showBackground: false } }),
+      first.updateSettings({ graphView: { showMiniMap: false } }),
+    ]);
+    expect(first.settings.value.graphView).toMatchObject({
+      showBackground: false,
+      showMiniMap: false,
+    });
+    await first.refresh();
+    expect(first.revision.value).toBe("2");
   });
 });

@@ -18,6 +18,11 @@ import {
   ChatPipelineSettingsRepository,
   ChatPipelineSettingsError,
 } from "../backend/chat/pipeline-settings";
+import {
+  ChatSettingsRepository,
+  ChatSettingsError,
+} from "../backend/chat/settings-repository";
+import { CHAT_SETTINGS_METHODS } from "../shared/runtime/chat-settings";
 import { CHAT_PIPELINE_SETTINGS_METHODS } from "../shared/runtime/chat-pipeline-settings";
 import { ChatAttachmentTextRuntime } from "../backend/chat/attachment-text-runtime";
 import { CHAT_ATTACHMENT_TEXT_METHODS } from "../shared/runtime/chat-attachment-text";
@@ -97,6 +102,7 @@ export class BackgroundRuntimeServices {
   readonly contexts?: BackgroundContextServices;
   readonly chatContexts?: ChatContextRuntime;
   readonly chatPipelineSettings?: ChatPipelineSettingsRepository;
+  readonly chatSettings?: ChatSettingsRepository;
   readonly chatTokens?: ChatTokenRuntime;
   readonly chatAttachmentText?: ChatAttachmentTextRuntime;
   readonly chatInput?: ChatInputCompletionRuntime;
@@ -130,7 +136,8 @@ export class BackgroundRuntimeServices {
     publishVcpEmoticonsChanged?: () => void,
     publishToolSettingsChanged?: () => void,
     publishStartupChanged?: () => void,
-    publishPluginsChanged?: () => void
+    publishPluginsChanged?: () => void,
+    publishChatSettingsChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -146,6 +153,10 @@ export class BackgroundRuntimeServices {
           );
         }
       }
+      this.chatSettings = new ChatSettingsRepository(
+        root,
+        publishChatSettingsChanged
+      );
       this.chatPipelineSettings = new ChatPipelineSettingsRepository(
         root,
         publishPipelineSettingsChanged,
@@ -643,6 +654,44 @@ export class BackgroundRuntimeServices {
     }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (CHAT_SETTINGS_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.chatSettings)
+        return this.failure(
+          request,
+          "CHAT_SETTINGS_UNAVAILABLE",
+          "后台聊天设置服务尚未连接，请重新启动应用"
+        );
+      try {
+        if (request.method === "chat.readSettings" && request.payload !== null)
+          throw new ChatSettingsError(
+            "CHAT_SETTINGS_INVALID",
+            "读取聊天设置时请勿附带执行参数"
+          );
+        const result =
+          request.method === "chat.readSettings"
+            ? await this.chatSettings.read()
+            : await this.chatSettings.save(request.payload);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ChatSettingsError
+            ? error.code
+            : "CHAT_SETTINGS_FAILED",
+          error instanceof ChatSettingsError
+            ? error.message
+            : "聊天设置无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
+    }
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (CHAT_PIPELINE_SETTINGS_METHODS as readonly string[]).includes(
         request.method
       )
@@ -1030,6 +1079,7 @@ export class BackgroundRuntimeServices {
       await this.chatTranscriptions?.shutdown();
       await this.chatMaintenance?.shutdown();
       await this.chatPipelines?.shutdown();
+      await this.chatSettings?.shutdown();
       await this.chatPipelineSettings?.shutdown();
       await this.chatResponses?.shutdown();
       await Promise.all([

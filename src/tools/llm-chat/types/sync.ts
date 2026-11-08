@@ -41,7 +41,6 @@ export type LlmChatStateKey =
   | "chat-is-sending" // 是否正在发送消息
   | "chat-generating-nodes" // 正在生成的节点集合
   | "chat-input-state" // 输入框状态（文本内容）
-  | "chat-settings" // 聊天设置（UI偏好、快捷键等）
   | "chat-worldbook-index" // 世界书索引列表
   | "chat-quick-action-index" // 快捷操作索引列表
   | "chat-tool-pending-requests" // 工具调用待处理请求
@@ -63,7 +62,6 @@ export const CHAT_STATE_KEYS = {
   IS_SENDING: "chat-is-sending" as const,
   GENERATING_NODES: "chat-generating-nodes" as const,
   INPUT_STATE: "chat-input-state" as const,
-  SETTINGS: "chat-settings" as const,
   WORLDBOOK_INDEX: "chat-worldbook-index" as const,
   QUICK_ACTION_INDEX: "chat-quick-action-index" as const,
   TOOL_PENDING_REQUESTS: "chat-tool-pending-requests" as const,
@@ -155,11 +153,8 @@ export function createChatSyncConfig<K extends LlmChatStateKey>(stateKey: K) {
     stateKey,
     autoPush: true,
     autoReceive: true,
-    // 聊天偏好使用完整快照，保证新窗口初始同步后，布局数组的增删与排序一致。
     enableDelta:
-      !isLargeArray &&
-      stateKey !== CHAT_STATE_KEYS.SETTINGS &&
-      stateKey !== CHAT_STATE_KEYS.CURRENT_SESSION_DATA,
+      !isLargeArray && stateKey !== CHAT_STATE_KEYS.CURRENT_SESSION_DATA,
     deltaThreshold: 0.5,
     debounce: 100,
     requestOnMount: true, // 分离窗口启动时自动请求初始状态

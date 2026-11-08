@@ -24,6 +24,7 @@ import type {
   BackgroundPluginsChangedEvent,
   BackgroundKeyStateEvent,
   BackgroundChatPipelineSettingsChangedEvent,
+  BackgroundChatSettingsChangedEvent,
   BackgroundUserProfilesChangedEvent,
   BackgroundJsRuntimeRequest,
   BackgroundJsRuntimeResponse,
@@ -44,6 +45,7 @@ export type BackgroundWorkerMessage =
   | { type: "response"; response: BackgroundJsRuntimeResponse }
   | BackgroundUserProfilesChangedEvent
   | BackgroundChatPipelineSettingsChangedEvent
+  | BackgroundChatSettingsChangedEvent
   | BackgroundRecallBackupProgressEvent
   | BackgroundAssetEvent
   | BackgroundSkillSettingsChangedEvent

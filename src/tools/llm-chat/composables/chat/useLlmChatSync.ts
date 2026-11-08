@@ -32,7 +32,6 @@ import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useWorldbookStore } from "@/tools/st-worldbook-manager/stores/worldbookStore";
 import { useDetachedManager } from "@/composables/useDetachedManager";
 import { useLlmChatUiState } from "../ui/useLlmChatUiState";
-import { useChatSettings } from "../settings/useChatSettings";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useStateSyncEngine } from "@/composables/useStateSyncEngine";
 import { useToolCallingStore } from "../../stores/toolCallingStore";
@@ -48,7 +47,6 @@ export function useLlmChatSync() {
   const agentStore = useAgentStore();
   const worldbookStore = useWorldbookStore();
   const { currentAgentId } = useLlmChatUiState();
-  const { settings } = useChatSettings();
   const toolCallingStore = useToolCallingStore();
   const bus = useWindowSyncBus();
 
@@ -238,8 +236,6 @@ export function useLlmChatSync() {
       generatingNodesArray as Ref<string[]>,
       CHAT_STATE_KEYS.GENERATING_NODES
     );
-    // 同步聊天设置（UI偏好、快捷键等）
-    createStateEngine(settings, CHAT_STATE_KEYS.SETTINGS);
     // 同步工具调用请求
     createStateEngine(
       toolPendingRequests as Ref<any[]>,
@@ -248,20 +244,6 @@ export function useLlmChatSync() {
 
     // 同步世界书索引
     worldbookStore.initializeSync();
-
-    // 【重要】在非主窗口中，监听同步过来的 settings 变化
-    if (bus.windowType !== "main") {
-      watch(
-        settings,
-        (newSettings) => {
-          logger.info("分离窗口接收到设置同步", {
-            isStreaming: newSettings.uiPreferences.isStreaming,
-            windowType: bus.windowType,
-          });
-        },
-        { deep: true, immediate: true }
-      );
-    }
 
     // 当组件被重新附加时，强制进行一次全量状态广播
     if (bus.windowType === "main" || bus.windowType === "detached-tool") {
@@ -288,7 +270,6 @@ export function useLlmChatSync() {
     logger.info("LLM Chat 同步引擎已初始化", {
       windowType: bus.windowType,
       states: Object.values(CHAT_STATE_KEYS),
-      currentStreamingState: settings.value.uiPreferences.isStreaming,
     });
 
     isInitialized = true;
@@ -367,13 +348,6 @@ export function useLlmChatSync() {
             useMessageInputStore().toolbarCustomizeVisible = true;
           }
         );
-      case "update-message-toolbar-layout":
-        return useChatSettings().saveMessageToolbarLayout(params.layout);
-      case "update-input-toolbar-layout":
-        return useChatSettings().saveInputToolbarLayout(params.layout);
-      case "update-chat-settings":
-        const { updateSettings } = useChatSettings();
-        return updateSettings(params.updates);
       case "get-session-detail":
         return store
           .ensureSessionDetailLoaded(params.sessionId)

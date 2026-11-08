@@ -68,6 +68,10 @@ export type BackgroundUserProfilesChangedEvent = {
   type: "user-profiles-changed";
 };
 
+export type BackgroundChatSettingsChangedEvent = {
+  type: "chat-settings-changed";
+};
+
 export type BackgroundChatPipelineSettingsChangedEvent = {
   type: "chat-pipeline-settings-changed";
 };

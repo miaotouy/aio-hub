@@ -21,6 +21,7 @@ import { FILE_TRANSFER_METHODS } from "../src/shared/file-operator/transfers";
 import { FILE_OPERATOR_SETTINGS_METHODS } from "../src/shared/file-operator/settings";
 import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
 import { CHAT_INPUT_METHODS } from "../src/shared/runtime/chat-input";
+import { CHAT_SETTINGS_METHODS } from "../src/shared/runtime/chat-settings";
 import { CHAT_PIPELINE_SETTINGS_METHODS } from "../src/shared/runtime/chat-pipeline-settings";
 import { CHAT_COMPRESSION_METHODS } from "../src/shared/runtime/chat-compression";
 import { CHAT_ATTACHMENT_TEXT_METHODS } from "../src/shared/runtime/chat-attachment-text";
@@ -67,6 +68,7 @@ interface Host {
   spawnWorker(): NativeWorker;
   onUserProfilesChanged?(): void;
   onPipelineSettingsChanged?(): void;
+  onChatSettingsChanged?(): void;
   onSkillSettingsChanged?(): void;
   onVcpSettingsChanged?(): void;
   onVcpRuntimeChanged?(): void;
@@ -280,12 +282,15 @@ export class BackgroundRuntime {
           /* Observer only. */
         }
       } else if (
-        message?.type === "chat-pipeline-settings-changed" &&
+        (message?.type === "chat-pipeline-settings-changed" ||
+          message?.type === "chat-settings-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          this.host.onPipelineSettingsChanged?.();
+          if (message.type === "chat-settings-changed")
+            this.host.onChatSettingsChanged?.();
+          else this.host.onPipelineSettingsChanged?.();
         } catch {
           /* Observer errors do not invalidate a committed setting. */
         }
@@ -595,6 +600,7 @@ export class BackgroundRuntime {
         ...SESSION_REPOSITORY_METHODS,
         ...CHAT_CONTEXT_METHODS,
         ...CHAT_PIPELINE_SETTINGS_METHODS,
+        ...CHAT_SETTINGS_METHODS,
         ...CHAT_TOKEN_METHODS,
         ...CHAT_ATTACHMENT_TEXT_METHODS,
         ...CHAT_COMPRESSION_METHODS,

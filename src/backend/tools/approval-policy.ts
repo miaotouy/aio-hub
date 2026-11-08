@@ -44,11 +44,8 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
     this.configuration = new ChatContextConfiguration(root);
   }
   async getManualTimeout(signal: AbortSignal): Promise<number | null> {
-    const saved = await this.configuration.read(
-      "llm-chat/chat-settings.json",
-      signal
-    );
-    const ui = saved?.uiPreferences as Record<string, unknown> | undefined;
+    const saved = await this.configuration.loadSettings(signal);
+    const ui = saved.uiPreferences;
     return ui?.toolApprovalTimeoutEnabled === true
       ? configuredApprovalTimeoutMs(ui.toolApprovalTimeoutSeconds)
       : null;

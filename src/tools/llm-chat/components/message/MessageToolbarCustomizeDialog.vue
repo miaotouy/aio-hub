@@ -83,8 +83,11 @@ async function save() {
   try {
     await props.saveLayout(normalizeMessageToolbarLayout(draft.value));
     emit("update:modelValue", false);
-  } catch {
-    saveError.value = "布局保存失败，修改已保留，请重试。";
+  } catch (error) {
+    saveError.value =
+      error instanceof Error
+        ? error.message
+        : "布局保存失败，修改已保留，请重试。";
   } finally {
     saving.value = false;
   }

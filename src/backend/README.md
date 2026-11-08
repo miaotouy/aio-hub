@@ -80,7 +80,8 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 
 - `chat/context-runtime.ts`：后台预览所有者，从仓储读取会话和目标，通过共享管线作用域组装，持有待发送输入、预览标记、统计、取消与超时。
 - `chat/pipeline-runtime.ts`：预览和实际执行共用的保存态管线作用域，固定 Agent／档案／渠道模型、聊天与处理器设置、宏、Recall 和附件端口；执行调用保留生产语义，作用域按序复用并托管释放。
-- `chat/context-configuration.ts`：现有聊天设置、处理器设置和世界书的只读快照。对应编辑器写入继续迁移，必要资源损坏或缺失会结束本次预览。
+- `chat/settings-repository.ts`：共享聊天设置的版本化所有者，沿用 `llm-chat/chat-settings.json`，跨仓储锁与原子发布、最近操作回执、原字节备份及未知字段保留；每次接受保存产生新版本。`chat.readSettings` / `chat.saveSettings` 和 `chat-settings://changed` 无载荷通知供各窗口直接访问，草稿版本由编辑器固定。
+- `chat/context-configuration.ts`：从共享仓储读取聊天设置，处理器设置和世界书沿保存态快照组装，必要资源损坏或缺失会结束本次预览。世界书编辑写入及旧聊天知识库缓存配置向 Recall 工作区的兼容迁移继续施工。
 - `chat/recall.ts`：作用域内固定保存的 Recall 工作区配置，复用查询预处理、管线准备与占位符格式化；Embedding 通过共享渠道模型服务执行。私有 `context.recall.run` 端口仅开放检索、读取及缓存操作，原生库、索引与缓存由宿主现有 Recall 实例共享持有。
 - `chat/context-attachments.ts`：本次预览的资产元数据、字节、文本解码、Office 解析／插图及已有转写读取；临时图片保留在作用域内。
 - `../shared/runtime/chat-context.ts`：`chat.previewContext` / `chat.cancelContextPreview`。客户端提交身份、目标、可选版本及独立待发送输入；后台生成消息与统计，已保存配置保持后台来源。

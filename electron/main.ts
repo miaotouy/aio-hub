@@ -250,6 +250,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onAssetEvent: (event, payload) => publish(event, payload),
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),
+  onChatSettingsChanged: () => publish('chat-settings://changed', null),
   onSkillSettingsChanged: () => publish('skill-settings://changed', null),
   onVcpSettingsChanged: () => publish('vcp-settings://changed', null),
   onVcpRuntimeChanged: () => publish('vcp-runtime://changed', null),

@@ -91,10 +91,11 @@ const toggleStreaming = () => {
   if (!isCurrentBranchGenerating.value) {
     updateSettings({
       uiPreferences: {
-        ...settings.value.uiPreferences,
         isStreaming: !isStreamingEnabled.value,
       },
-    });
+    }).catch((error) =>
+      errorHandler.error(error, "流式输出设置保存失败，请重试")
+    );
   }
 };
 

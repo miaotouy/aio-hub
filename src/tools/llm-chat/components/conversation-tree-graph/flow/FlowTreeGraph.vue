@@ -450,28 +450,54 @@
     >
       <div class="view-settings-list">
         <div class="view-setting-item">
-          <el-checkbox v-model="viewSettings.showBackground"
+          <el-checkbox
+            :model-value="viewSettings.showBackground"
+            @update:model-value="
+              (value: boolean | string | number) =>
+                updateGraphSetting('showBackground', Boolean(value))
+            "
             >显示背景网格</el-checkbox
           >
         </div>
         <div class="view-setting-item">
-          <el-checkbox v-model="viewSettings.showMiniMap"
+          <el-checkbox
+            :model-value="viewSettings.showMiniMap"
+            @update:model-value="
+              (value: boolean | string | number) =>
+                updateGraphSetting('showMiniMap', Boolean(value))
+            "
             >显示小地图</el-checkbox
           >
         </div>
         <div class="view-setting-item">
-          <el-checkbox v-model="viewSettings.showControls"
+          <el-checkbox
+            :model-value="viewSettings.showControls"
+            @update:model-value="
+              (value: boolean | string | number) =>
+                updateGraphSetting('showControls', Boolean(value))
+            "
             >显示控制器</el-checkbox
           >
         </div>
         <div class="view-setting-item">
-          <el-checkbox v-model="viewSettings.showHud">显示信息面板</el-checkbox>
+          <el-checkbox
+            :model-value="viewSettings.showHud"
+            @update:model-value="
+              (value: boolean | string | number) =>
+                updateGraphSetting('showHud', Boolean(value))
+            "
+            >显示信息面板</el-checkbox
+          >
         </div>
         <el-divider style="margin: 8px 0" />
         <div class="view-setting-item mode-setting">
           <span class="setting-label">默认布局模式</span>
           <el-select
-            v-model="viewSettings.defaultLayoutMode"
+            :model-value="viewSettings.defaultLayoutMode"
+            @update:model-value="
+              (value: 'tree' | 'physics' | 'static') =>
+                updateGraphSetting('defaultLayoutMode', value)
+            "
             size="small"
             style="width: 160px"
           >
@@ -539,6 +565,8 @@ import {
   Operation,
 } from "@element-plus/icons-vue";
 import customMessage from "@/utils/customMessage";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+import type { ChatSettings } from "../../../types/settings";
 import type { ChatSessionDetail, ChatMessageNode } from "../../../types";
 import { useFlowTreeGraph } from "./composables/useFlowTreeGraph";
 import { useGraphStats } from "./composables/useGraphStats";
@@ -627,39 +655,25 @@ const {
   settings: chatSettings,
   updateSettings,
   loadSettings,
-  saveSettings,
 } = useChatSettings();
-
-// 确保聊天设置已加载
-loadSettings();
-
-// 视图设置状态 (从全局聊天设置中获取)
+const settingsErrors = createModuleErrorHandler("FlowTreeGraph");
+void loadSettings().catch((error) =>
+  settingsErrors.error(error, "聊天设置加载失败")
+);
 const viewSettings = computed(() => chatSettings.value.graphView);
-
-// 使用说明弹窗状态
 const isUsageGuideVisible = ref(false);
-
-// 控制栏展开状态
+function updateGraphSetting<K extends keyof ChatSettings["graphView"]>(
+  key: K,
+  value: ChatSettings["graphView"][K]
+) {
+  void updateSettings({ graphView: { [key]: value } }).catch((error) =>
+    settingsErrors.error(error, "关系图设置保存失败，请重试")
+  );
+}
 const isControlsExpanded = computed({
   get: () => chatSettings.value.graphView.isControlsExpanded,
-  set: (val) => {
-    updateSettings({
-      graphView: {
-        ...chatSettings.value.graphView,
-        isControlsExpanded: val,
-      },
-    });
-  },
+  set: (value) => updateGraphSetting("isControlsExpanded", value),
 });
-
-// 监听视图设置的深层变化并持久化
-watch(
-  () => chatSettings.value.graphView,
-  () => {
-    saveSettings();
-  },
-  { deep: true }
-);
 
 const historyBtnRef = ref();
 const historyPanelVisible = ref(false);
@@ -919,17 +933,19 @@ const copyDebugInfo = () => {
 
     // 复制到剪贴板
     const jsonString = JSON.stringify(debugInfo, null, 2);
-    getBrowserClipboard().writeText(jsonString).then(
-      () => {
-        customMessage.success(
-          `已复制调试信息 (${nodesInfo.length} 节点, ${linksInfo.length} 连线)`
-        );
-      },
-      (err) => {
-        console.error("复制失败:", err);
-        customMessage.error("复制失败，请查看控制台");
-      }
-    );
+    getBrowserClipboard()
+      .writeText(jsonString)
+      .then(
+        () => {
+          customMessage.success(
+            `已复制调试信息 (${nodesInfo.length} 节点, ${linksInfo.length} 连线)`
+          );
+        },
+        (err) => {
+          console.error("复制失败:", err);
+          customMessage.error("复制失败，请查看控制台");
+        }
+      );
   } catch (error) {
     console.error("生成调试信息时出错:", error);
     customMessage.error("生成调试信息失败");

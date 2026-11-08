@@ -8,39 +8,16 @@ import {
 import type { ContextProcessorDescriptor } from "../../tools/llm-chat/types/pipeline";
 import fs from "node:fs/promises";
 import { ChatPipelineSettingsRepository } from "./pipeline-settings";
+import { ChatSettingsRepository } from "./settings-repository";
 import { setTimeout as delay } from "node:timers/promises";
 import { applicationPath } from "../../background-runtime/host/application-files";
-import { DEFAULT_SETTINGS } from "../../tools/llm-chat/config/defaultSettings";
-import { normalizeContinuationSettings } from "../../llm-apis/continuation";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
-import type { ChatSettings } from "../../tools/llm-chat/types/settings";
 import type { STWorldbook } from "../../tools/st-worldbook-manager/types/worldbook";
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
-export function mergeContextDefaults(
-  base: unknown,
-  saved: unknown,
-  label = "聊天设置"
-): unknown {
-  if (saved === undefined || saved === null) return structuredClone(base);
-  if (
-    base !== undefined &&
-    base !== null &&
-    (Array.isArray(base)
-      ? !Array.isArray(saved)
-      : typeof saved !== typeof base || (object(base) && !object(saved)))
-  )
-    throw new ContextDependencyError(label + "格式无效，请重新保存设置");
-  if (!object(base) || !object(saved)) return structuredClone(saved);
-  const result = Object.create(null) as Record<string, unknown>;
-  for (const key of new Set([...Object.keys(base), ...Object.keys(saved)])) {
-    if (["__proto__", "constructor", "prototype"].includes(key)) continue;
-    result[key] = mergeContextDefaults(base[key], saved[key], label);
-  }
-  return result;
-}
-/** Read-only snapshots while the corresponding settings/worldbook editors migrate. */
+export { mergeContextDefaults } from "../../shared/chat/settings";
+/** Saved execution settings share the versioned owner; worldbook editors continue migrating. */
 export class ChatContextConfiguration {
   constructor(private root: string) {}
   async read(
@@ -102,14 +79,17 @@ export class ChatContextConfiguration {
     }
   }
   async loadSettings(signal?: AbortSignal) {
-    const settings = await this.read("llm-chat/chat-settings.json", signal);
-    const merged = mergeContextDefaults(
-      DEFAULT_SETTINGS,
-      settings ?? {}
-    ) as ChatSettings;
-    merged.continuation = normalizeContinuationSettings(merged.continuation);
-    return merged;
+    try {
+      return (await new ChatSettingsRepository(this.root).read(signal))
+        .settings;
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw new ContextDependencyError("聊天设置读取失败，请检查并重新加载", {
+        cause: error,
+      });
+    }
   }
+
   async load(
     signal?: AbortSignal,
     catalogue: ContextProcessorDescriptor[] = [],

@@ -14,7 +14,6 @@ import {
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { useMessageInputStore } from "../../../stores/messageInputStore";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
-import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { INPUT_TOOLBAR_ACTIONS } from "./inputToolbarActions";
 import { INPUT_TOOLBAR_STATUSES } from "./inputToolbarStatuses";
 import {
@@ -25,10 +24,11 @@ import {
 } from "../../../config/inputToolbar";
 import type { InputToolbarLayout } from "../../../types/input-toolbar";
 
-const props = defineProps<{ isDetached?: boolean }>();
+defineProps<{ isDetached?: boolean }>();
 const inputStore = useMessageInputStore();
-const { settings, saveInputToolbarLayout } = useChatSettings();
-const bus = useWindowSyncBus();
+const { settings, revision, loadSettings, saveInputToolbarLayout } =
+  useChatSettings();
+const draftRevision = ref<string | null>(null);
 const draft = ref<InputToolbarLayout>(createCompactToolbarLayout());
 const search = ref("");
 const section = ref("actions");
@@ -98,8 +98,15 @@ const menuActions = computed(() =>
 );
 watch(
   () => inputStore.toolbarCustomizeVisible,
-  (visible) => {
+  async (visible) => {
     if (!visible) return;
+    try {
+      await loadSettings();
+    } catch {
+      saveError.value = "聊天设置加载失败，请关闭后重试";
+      return;
+    }
+    draftRevision.value = revision.value;
     draft.value = normalizeInputToolbarLayout(
       settings.value.uiPreferences.inputToolbar
     );
@@ -144,14 +151,14 @@ async function save() {
   saveError.value = "";
   try {
     const layout = normalizeInputToolbarLayout(draft.value);
-    if (props.isDetached)
-      await bus.requestAction("llm-chat:update-input-toolbar-layout", {
-        layout,
-      });
-    else await saveInputToolbarLayout(layout);
+    if (!draftRevision.value) throw new Error("聊天设置尚未加载");
+    await saveInputToolbarLayout(layout, draftRevision.value);
     inputStore.toolbarCustomizeVisible = false;
-  } catch {
-    saveError.value = "布局保存失败，修改已保留，请重试。";
+  } catch (error) {
+    saveError.value =
+      error instanceof Error
+        ? error.message
+        : "布局保存失败，修改已保留，请重试。";
   } finally {
     saving.value = false;
   }

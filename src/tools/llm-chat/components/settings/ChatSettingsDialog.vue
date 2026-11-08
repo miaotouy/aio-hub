@@ -122,9 +122,13 @@
             </template>
             <template v-else-if="saveStatus === 'error'">
               <el-icon><CircleClose /></el-icon>
-              <span>保存失败</span>
+              <span>{{ saveError || "保存失败，请保留当前编辑并重试" }}</span>
             </template>
           </span>
+          <el-button v-if="saveStatus === 'error'" @click="autoSave"
+            >重试保存</el-button
+          >
+          <el-button @click="reloadSettings">重新加载</el-button>
           <el-button @click="handleClose">关闭</el-button>
         </div>
       </div>
@@ -162,16 +166,12 @@ import { customMessage } from "@/utils/customMessage";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { type ChatSettings } from "../../types/settings";
 import { DEFAULT_SETTINGS } from "../../config/defaultSettings";
-import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
-import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { settingsConfig } from "./settingsConfig";
 import { getPluginSettingsSections } from "../../composables/settings/usePluginSettings";
 import type { SettingsSection } from "./settings-types";
 
-const logger = createModuleLogger("ChatSettingsDialog");
 const errorHandler = createModuleErrorHandler("ChatSettingsDialog");
-const bus = useWindowSyncBus();
 // 合并静态配置与插件配置
 const mergedSettingsConfig = computed<SettingsSection[]>(() => {
   const staticConfig = settingsConfig;
@@ -214,14 +214,24 @@ interface Emits {
 const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
 
-const { settings, loadSettings, updateSettings, resetSettings, isLoaded } =
-  useChatSettings();
+const {
+  settings,
+  revision,
+  loadSettings,
+  updateSettings,
+  resetSettings,
+  isLoaded,
+} = useChatSettings();
 
 const localSettings = ref<ChatSettings>(
   JSON.parse(JSON.stringify(DEFAULT_SETTINGS))
 );
 
 const isLoadingSettings = ref(false);
+const draftRevision = ref<string | null>(null);
+const saveError = ref("");
+let editorWrites: Promise<unknown> = Promise.resolve();
+let editorEpoch = 0;
 const activeGroupCollapses = ref<string[]>([]);
 const saveStatus = ref<"idle" | "saving" | "success" | "error">("idle");
 const lastSaveTime = ref("");
@@ -234,7 +244,14 @@ const loadLocalSettings = async () => {
       await loadSettings();
     }
     localSettings.value = JSON.parse(JSON.stringify(settings.value));
-    logger.info("加载本地设置", { settings: localSettings.value });
+    draftRevision.value = revision.value;
+    saveError.value = "";
+    editorEpoch++;
+  } catch (error) {
+    saveError.value =
+      error instanceof Error ? error.message : "聊天设置加载失败，请重新加载";
+    saveStatus.value = "error";
+    errorHandler.error(error as Error, "聊天设置加载失败");
   } finally {
     await nextTick();
     isLoadingSettings.value = false;
@@ -255,25 +272,57 @@ watch(
 
 const autoSave = useDebounceFn(async () => {
   if (isLoadingSettings.value) return;
+  const input: ChatSettings = JSON.parse(JSON.stringify(localSettings.value));
+  const epoch = editorEpoch;
+  const task = editorWrites
+    .catch(() => {})
+    .then(async () => {
+      if (epoch !== editorEpoch) return;
+      saveStatus.value = "saving";
+      if (!draftRevision.value)
+        throw new Error("聊天设置尚未加载，请重新加载后保存");
+      const receipt = await updateSettings(input, draftRevision.value);
+      if (epoch !== editorEpoch) return;
+      draftRevision.value = receipt.revision;
+      saveError.value = "";
+      saveStatus.value = "success";
+      lastSaveTime.value = new Date().toLocaleTimeString();
+    });
+  editorWrites = task;
   try {
-    saveStatus.value = "saving";
-
-    if (bus.windowType === "detached-component") {
-      await bus.requestAction("llm-chat:update-chat-settings", {
-        updates: localSettings.value,
-      });
-    } else {
-      await updateSettings(localSettings.value);
-    }
-
-    logger.info("设置已自动保存");
-    saveStatus.value = "success";
-    lastSaveTime.value = new Date().toLocaleTimeString();
+    await task;
   } catch (error) {
+    if (epoch !== editorEpoch) return;
     errorHandler.error(error as Error, "自动保存设置失败");
+    saveError.value =
+      error instanceof Error ? error.message : "保存失败，请保留当前编辑并重试";
     saveStatus.value = "error";
   }
 }, 500);
+
+const reloadSettings = async () => {
+  try {
+    await ElMessageBox.confirm(
+      "重新加载会替换当前编辑内容，是否继续？",
+      "重新加载聊天设置",
+      { lockScroll: false }
+    );
+    isLoadingSettings.value = true;
+    editorEpoch++;
+    await editorWrites.catch(() => {});
+    await loadSettings(true);
+    await loadLocalSettings();
+    saveStatus.value = "idle";
+  } catch (error) {
+    if (error instanceof Error) {
+      errorHandler.error(error, "重新加载聊天设置失败");
+      saveError.value = error.message;
+      saveStatus.value = "error";
+    }
+  } finally {
+    isLoadingSettings.value = false;
+  }
+};
 
 watch(
   localSettings,
@@ -300,18 +349,21 @@ const handleReset = async () => {
       lockScroll: false,
     });
 
-    if (bus.windowType === "detached-component") {
-      await bus.requestAction("llm-chat:update-chat-settings", {
-        updates: DEFAULT_SETTINGS,
-      });
-    } else {
-      await resetSettings();
-    }
+    isLoadingSettings.value = true;
+    editorEpoch++;
+    await editorWrites.catch(() => {});
+    await resetSettings(draftRevision.value ?? undefined);
 
     await loadLocalSettings();
     customMessage.success("已恢复默认设置");
-  } catch {
-    // 用户取消
+  } catch (error) {
+    if (error instanceof Error) {
+      errorHandler.error(error, "恢复默认设置失败");
+      saveError.value = error.message;
+      saveStatus.value = "error";
+    }
+  } finally {
+    isLoadingSettings.value = false;
   }
 };
 

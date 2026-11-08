@@ -138,6 +138,7 @@ enum WorkerFrame {
     },
     UserProfilesChanged {},
     ChatPipelineSettingsChanged {},
+    ChatSettingsChanged {},
     SkillSettingsChanged {},
     VcpSettingsChanged {},
     VcpRuntimeChanged {},
@@ -452,6 +453,9 @@ async fn start_locked(
                 Ok(WorkerFrame::SkillSettingsChanged {}) => {
                     let _ = reader_app.emit("skill-settings://changed", ());
                 }
+                Ok(WorkerFrame::ChatSettingsChanged {}) => {
+                    let _ = reader_app.emit("chat-settings://changed", ());
+                }
                 Ok(WorkerFrame::ChatPipelineSettingsChanged {}) => {
                     let _ = reader_app.emit("chat-pipeline://changed", ());
                 }
@@ -533,6 +537,7 @@ async fn start_locked(
                 | WorkerFrame::StartupChanged {}
                 | WorkerFrame::PluginsChanged {}
                 | WorkerFrame::ChatPipelineSettingsChanged {}
+                | WorkerFrame::ChatSettingsChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
                     return Err("后台 Worker 在就绪前返回了请求结果".into());
@@ -646,6 +651,8 @@ pub async fn background_runtime_call(
             | "chat.cancelCompression"
             | "chat.updateTokenMetadata"
             | "chat.cancelTokenMeasurement"
+            | "chat.readSettings"
+            | "chat.saveSettings"
             | "chat.readPipelineSettings"
             | "chat.savePipelineSettings"
             | "chat.previewContext"

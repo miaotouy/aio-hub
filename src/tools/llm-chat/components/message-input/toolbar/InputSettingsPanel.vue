@@ -22,11 +22,19 @@ import {
 } from "../../../stores/messageInputStore";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
 
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+import type { ChatSettingsUpdate } from "../../../composables/settings/chat-settings-state";
+const settingsErrors = createModuleErrorHandler("InputSettingsPanel");
 const emit = defineEmits<{ customize: [] }>();
 const inputStore = useMessageInputStore();
-const { settings: chatSettings, updateSettings: updateChatSettings } =
+const { settings: chatSettings, updateSettings: saveChatSettings } =
   useChatSettings();
 
+function updateChatSettings(updates: ChatSettingsUpdate) {
+  void saveChatSettings(updates).catch((error) =>
+    settingsErrors.error(error, "输入设置保存失败，请重试")
+  );
+}
 function updateSetting(
   key: {
     [K in keyof InputToolbarSettings]: InputToolbarSettings[K] extends boolean
@@ -108,7 +116,6 @@ function updateSetting(
           (v: boolean | string | number) =>
             updateChatSettings({
               transcription: {
-                ...chatSettings.transcription,
                 autoStartOnImport: v as boolean,
               },
             })
@@ -124,7 +131,6 @@ function updateSetting(
           (v: boolean | string | number) =>
             updateChatSettings({
               transcription: {
-                ...chatSettings.transcription,
                 autoInsertPlaceholder: v as boolean,
               },
             })
@@ -149,7 +155,6 @@ function updateSetting(
           (v: boolean | string | number) =>
             updateChatSettings({
               uiPreferences: {
-                ...chatSettings.uiPreferences,
                 toolApprovalTimeoutEnabled: v as boolean,
               },
             })
@@ -175,7 +180,6 @@ function updateSetting(
           (v: number | undefined) =>
             updateChatSettings({
               uiPreferences: {
-                ...chatSettings.uiPreferences,
                 toolApprovalTimeoutSeconds: v ?? 60,
               },
             })
@@ -192,7 +196,6 @@ function updateSetting(
           (v: boolean | string | number) =>
             updateChatSettings({
               uiPreferences: {
-                ...chatSettings.uiPreferences,
                 autoTriggerGenerationAfterQueue: v as boolean,
               },
             })
@@ -208,7 +211,6 @@ function updateSetting(
           (v: boolean | string | number) =>
             updateChatSettings({
               uiPreferences: {
-                ...chatSettings.uiPreferences,
                 queueReplyMode: (v as boolean) ? 'chained' : 'combined',
               },
             })
@@ -235,7 +237,6 @@ function updateSetting(
           (v: boolean | string | number) =>
             updateChatSettings({
               uiPreferences: {
-                ...chatSettings.uiPreferences,
                 useNativeTextarea: v as boolean,
               },
             })

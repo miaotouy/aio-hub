@@ -72,8 +72,7 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
   const worldbookStore = useWorldbookStore();
   const bus = useWindowSyncBus();
   const uiState = useLlmChatUiState();
-  const { settings: chatSettings, isLoaded: settingsLoaded } =
-    useChatSettings();
+  useChatSettings();
 
   logger.info("初始化 LLM Chat 状态消费者", { syncAllSessions });
 
@@ -114,22 +113,6 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
       requestOnMount: false, // 所有状态由一次总请求触发
     });
   }
-
-  // 设置直接应用到分离输入区读取的共享状态。
-  useStateSyncEngine(chatSettings, {
-    ...createChatSyncConfig(CHAT_STATE_KEYS.SETTINGS),
-    autoPush: false,
-    requestOnMount: false,
-  });
-
-  // 接收到上游设置后，避免本地加载覆盖同步值。
-  watch(
-    chatSettings,
-    () => {
-      settingsLoaded.value = true;
-    },
-    { deep: true }
-  );
 
   let lastRecoveryRequest = 0;
   const streamReceiver = new ChatStreamReceiver({

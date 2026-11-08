@@ -29,7 +29,6 @@ import {
   defineAsyncComponent,
 } from "vue";
 import { useResizeObserver } from "@vueuse/core";
-import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { ElMessageBox, ElTooltip, ElPopover } from "element-plus";
 import BranchSelector from "./BranchSelector.vue";
 import {
@@ -113,8 +112,8 @@ interface Emits {
 const agentStore = useAgentStore();
 const { getTemporaryModelPayload, openModelReselectDialog } =
   useModelReselection();
-const { settings, saveMessageToolbarLayout } = useChatSettings();
-const bus = useWindowSyncBus();
+const { settings, revision, loadSettings, saveMessageToolbarLayout } =
+  useChatSettings();
 
 const props = withDefaults(defineProps<Props>(), {
   buttonVisibility: () => ({
@@ -477,12 +476,13 @@ onDeactivated(() => {
 });
 const showCustomizer = ref(false);
 const savingLayout = ref(false);
+const customizerRevision = ref<string | null>(null);
 const persistLayout = async (next: MessageToolbarLayout) => {
-  if (bus.windowType === "main") await saveMessageToolbarLayout(next);
-  else
-    await bus.requestAction("llm-chat:update-message-toolbar-layout", {
-      layout: next,
-    });
+  const receipt = await saveMessageToolbarLayout(
+    next,
+    showCustomizer.value ? (customizerRevision.value ?? undefined) : undefined
+  );
+  if (showCustomizer.value) customizerRevision.value = receipt.revision;
 };
 const toggleExpanded = async () => {
   if (savingLayout.value) return;
@@ -495,9 +495,15 @@ const toggleExpanded = async () => {
     savingLayout.value = false;
   }
 };
-const customize = () => {
+const customize = async () => {
   closeMoreMenu();
-  showCustomizer.value = true;
+  try {
+    await loadSettings();
+    customizerRevision.value = revision.value;
+    showCustomizer.value = true;
+  } catch {
+    customMessage.error("聊天设置加载失败，请重试");
+  }
 };
 const handlers: Partial<Record<MessageToolbarActionId, () => void>> = {
   copy: copyMessage,
@@ -691,11 +697,19 @@ const invoke = (action: ToolbarAction) => {
           />
         </div>
         <button
-          v-if="scopedSessionDetail && scopedSessionIndex && !props.message.metadata?.isCompressionNode && props.message.role !== 'system'"
+          v-if="
+            scopedSessionDetail &&
+            scopedSessionIndex &&
+            !props.message.metadata?.isCompressionNode &&
+            props.message.role !== 'system'
+          "
           type="button"
           class="customize-action has-divider"
           data-testid="message-compress-to-here"
-          @click="closeMoreMenu(); emit('compress-to-here')"
+          @click="
+            closeMoreMenu();
+            emit('compress-to-here');
+          "
         >
           <Package :size="16" /><span>压缩至此</span>
         </button>

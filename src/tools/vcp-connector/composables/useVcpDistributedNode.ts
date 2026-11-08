@@ -102,9 +102,9 @@ export function useVcpDistributedNode() {
    * 发现并生成工具清单
    */
   function discoverTools(): VcpToolManifest[] {
-    const exposedIds = distStore.config.exposedToolIds || [];
-    const disabledIds = new Set(distStore.config.disabledToolIds || []);
-    const autoRegister = distStore.config.autoRegisterTools;
+    const exposedIds = distStore.savedConfig.exposedToolIds || [];
+    const disabledIds = new Set(distStore.savedConfig.disabledToolIds || []);
+    const autoRegister = distStore.savedConfig.autoRegisterTools;
 
     // 使用统一的工具获取方法
     const allExposable = getExposableTools();
@@ -158,7 +158,7 @@ export function useVcpDistributedNode() {
     for (const tool of BUILTIN_VCP_TOOLS) {
       if (
         tool.name === "internal_request_file" &&
-        !distStore.config.externalFileTransferEnabled
+        !distStore.savedConfig.externalFileTransferEnabled
       ) {
         continue;
       }
@@ -312,7 +312,10 @@ export function useVcpDistributedNode() {
 
       const tools = discoverTools();
       distStore.setPendingExposedTools(tools);
-      store.nodeProtocol.sendRegisterTools(distStore.config.serverName, tools);
+      store.nodeProtocol.sendRegisterTools(
+        distStore.savedConfig.serverName,
+        tools
+      );
       scheduleRegisterAckFallback();
       logger.info(`Requested registration of ${tools.length} tools`);
       reregisterTimer = null;
@@ -337,7 +340,7 @@ export function useVcpDistributedNode() {
         store.nodeProtocol.sendReportIp({
           localIPs,
           publicIP: "",
-          serverName: distStore.config.serverName,
+          serverName: distStore.savedConfig.serverName,
         });
         lastReportedIPs.value = currentIPsHash;
         logger.debug("IP list changed, reported to VCP", { localIPs });
@@ -390,9 +393,11 @@ export function useVcpDistributedNode() {
     // 监听配置变化自动重注册
     watch(
       [
-        () => distStore.config.exposedToolIds,
-        () => distStore.config.autoRegisterTools,
-        () => distStore.config.disabledToolIds,
+        () => distStore.savedConfig.exposedToolIds,
+        () => distStore.savedConfig.autoRegisterTools,
+        () => distStore.savedConfig.disabledToolIds,
+        () => distStore.savedConfig.serverName,
+        () => distStore.savedConfig.externalFileTransferEnabled,
       ],
       () => {
         if (distStore.status === "connected") {

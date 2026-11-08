@@ -6,6 +6,7 @@ import {
 } from "./skills/management";
 import { createAssetManagementTool } from "./assets/management";
 import type { AssetManagementPort } from "../background-runtime/host/asset-management";
+import { VcpSettingsRepository } from "./vcp/settings";
 import { BackendVcpTools } from "./vcp/tools";
 import { createSubAgentTool } from "./sub-agents/tool";
 import type { SubAgentRuntime } from "./sub-agents/runtime";
@@ -71,6 +72,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 export class BackendServices {
   readonly fileSettings: FileOperatorSettingsRepository;
   readonly fileTransfers: FileTransferRuntime;
+  readonly vcpSettings: VcpSettingsRepository;
   readonly vcpTools: BackendVcpTools;
   readonly sessions: SessionRepository;
   readonly chatSessions: ChatGenerationSessionRuntime;
@@ -94,8 +96,13 @@ export class BackendServices {
     extractPdfText?: import("./file-operator/runtime").FileOperatorPorts["extractPdfText"],
     defaultFileDirectories?: () => Promise<string[]>,
     skills?: SkillManagementPorts,
-    assets?: AssetManagementPort
+    assets?: AssetManagementPort,
+    publishVcpSettingsChanged?: () => void
   ) {
+    this.vcpSettings = new VcpSettingsRepository(
+      root,
+      publishVcpSettingsChanged
+    );
     this.fileSettings = new FileOperatorSettingsRepository(
       root,
       defaultFileDirectories
@@ -248,6 +255,21 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if (method === "vcpSettings.read") {
+      assertArguments(payload);
+      if (
+        Object.keys(payload).some((k) => k !== "scope") ||
+        !["connection", "distributed"].includes(payload.scope as string)
+      )
+        throw new ToolRuntimeError(
+          "VCP_SETTINGS_INVALID",
+          "请选择需要加载的 VCP 配置"
+        );
+      return this.vcpSettings.read(
+        payload.scope as "connection" | "distributed"
+      );
+    }
+    if (method === "vcpSettings.save") return this.vcpSettings.save(payload);
     if (method === "vcpTools.submit") {
       await this.ready;
       return this.vcpTools.submit(payload);
@@ -576,6 +598,7 @@ export class BackendServices {
         await this.sessions.close();
         await this.userProfiles.close();
         await this.fileSettings.close();
+        await this.vcpSettings.shutdown();
       }
     }
   }

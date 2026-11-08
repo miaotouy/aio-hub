@@ -593,7 +593,7 @@ export class VcpNodeProtocol {
   ): Promise<ExternalFileTransferResult> {
     signal?.throwIfAborted();
     const distStore = useVcpDistributedStore();
-    if (!distStore.config.externalFileTransferEnabled)
+    if (!distStore.savedConfig.externalFileTransferEnabled)
       throw new Error("当前节点已关闭 VCP 外部文件传输能力");
     const result = await fileTransferClient.read(
       {
@@ -627,7 +627,7 @@ export class VcpNodeProtocol {
       }
     );
     signal?.throwIfAborted();
-    if (!distStore.config.externalFileTransferEnabled)
+    if (!distStore.savedConfig.externalFileTransferEnabled)
       throw new Error("当前节点已关闭 VCP 外部文件传输能力");
     return result;
   }

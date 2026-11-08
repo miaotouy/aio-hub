@@ -231,7 +231,7 @@ function injectPwParam(url: string): string {
   try {
     const store = useVcpStore();
     // 优先使用 Image Key，如果没有则回退到全局 Key
-    imageKey = store.config.vcpImageKey || store.config.vcpKey;
+    imageKey = store.savedConfig.vcpImageKey || store.savedConfig.vcpKey;
   } catch {
     return url; // store 未初始化，无法注入
   }

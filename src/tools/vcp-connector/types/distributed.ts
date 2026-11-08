@@ -12,22 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-export interface VcpDistributedConfig {
-  /** 节点友好名称 */
-  serverName: string;
-  /** 手动指定的额外暴露工具 ID 列表 */
-  exposedToolIds: string[];
-  /** 被禁用（排除）的工具 ID 列表 */
-  disabledToolIds: string[];
-  /** 是否自动发现并注册所有 AI 工具 (agentCallable) */
-  autoRegisterTools: boolean;
-  /** 是否允许 VCP 服务端请求本地文件传输（仍受文件安全策略与审批约束） */
-  externalFileTransferEnabled: boolean;
-  /** 是否开启桥接 VCP 工具功能 */
-  enableBridge: boolean;
-  /** 被禁用的桥接工具/命令 ID 列表 (格式: toolName 或 toolName:command) */
-  disabledBridgeToolIds: string[];
-}
+export type { VcpDistributedConfig } from "@/shared/vcp/settings";
 
 export interface VcpToolManifest {
   name: string; // 对应 AIO 的 toolId:methodName

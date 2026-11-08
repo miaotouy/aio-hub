@@ -65,7 +65,7 @@ export class VcpBridgeFactory implements ToolRegistryFactory {
     const distStore = useVcpDistributedStore();
 
     // 如果桥接功能已关闭，直接返回空
-    if (!distStore.config.enableBridge) {
+    if (!distStore.settingsReady || !distStore.savedConfig.enableBridge) {
       logger.debug("Bridge feature is disabled, skipping registry creation");
       return [];
     }
@@ -86,7 +86,7 @@ export class VcpBridgeFactory implements ToolRegistryFactory {
       }
     }
 
-    const disabledIds = distStore.config.disabledBridgeToolIds || [];
+    const disabledIds = distStore.savedConfig.disabledBridgeToolIds || [];
 
     const registries = this.currentManifests
       .filter((m) => !disabledIds.includes(m.name)) // 过滤掉整个被禁用的工具
@@ -108,7 +108,7 @@ export class VcpBridgeFactory implements ToolRegistryFactory {
     const distStore = useVcpDistributedStore();
 
     // 如果桥接功能已关闭，拒绝请求
-    if (!distStore.config.enableBridge) {
+    if (!distStore.settingsReady || !distStore.savedConfig.enableBridge) {
       logger.warn("Bridge feature is disabled, cannot refresh manifests");
       return;
     }

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { defineStore } from "pinia";
-import { ref, computed, shallowRef, watch } from "vue";
+import { ref, computed, shallowRef, watch, onScopeDispose } from "vue";
 import { createModuleLogger } from "@/utils/logger";
 import { createConfigManager } from "@/utils/configManager";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
@@ -31,7 +31,6 @@ import {
   PluginStepStatusMessage,
   VcpLogMessage,
   VcpNotificationMode,
-  VcpNotificationModeMap,
   VCP_MESSAGE_TYPES,
 } from "../types/protocol";
 import { VcpNodeProtocol } from "../services/vcpNodeProtocol";
@@ -49,75 +48,13 @@ import {
 } from "../services/vcpEmoticonService";
 import { tryParseStructuredContent } from "../utils/contentFormatter";
 
-const logger = createModuleLogger("vcp-connector/store");
+import { defaultVcpConfig } from "@/shared/vcp/settings";
+import { useVcpSettings } from "./vcpSettingsState";
 
-const DEFAULT_MAX_HISTORY = 500;
+const logger = createModuleLogger("vcp-connector/store");
 const PING_INTERVAL = 30000;
 const INITIAL_RECONNECT_DELAY = 1000;
 const MAX_RECONNECT_DELAY = 30000;
-
-const NOTIFICATION_MODES: VcpNotificationMode[] = [
-  "off",
-  "floating",
-  "center",
-  "both",
-];
-
-function createDefaultVcpConfig(): VcpConfig {
-  return {
-    wsUrl: "",
-    vcpKey: "",
-    vcpPath: "",
-    maxHistory: DEFAULT_MAX_HISTORY,
-    mode: "both",
-    vcpChatKey: "",
-    vcpImageKey: "",
-    vcpFileKey: "",
-    // 默认关闭，避免 WebSocket 高频消息打断用户。
-    notificationMode: "off",
-    notificationModes: {
-      AGENT_PRIVATE_CHAT_PREVIEW: "center",
-      PLUGIN_STEP_STATUS: "center",
-      vcp_log: "floating",
-    },
-  };
-}
-
-function normalizeNotificationModes(modes: unknown): VcpNotificationModeMap {
-  if (!modes || typeof modes !== "object") return {};
-
-  return Object.fromEntries(
-    Object.entries(modes).filter(
-      ([, mode]) =>
-        typeof mode === "string" &&
-        NOTIFICATION_MODES.includes(mode as VcpNotificationMode)
-    )
-  ) as VcpNotificationModeMap;
-}
-
-// 配置管理器：负责基础配置
-const configManager = createConfigManager<VcpConfig>({
-  moduleName: "vcp-connector",
-  fileName: "config.json",
-  createDefault: createDefaultVcpConfig,
-  mergeConfig: (defaultConfig, loadedConfig) => {
-    // 旧连接配置中的开关由全局启动项统一接管。
-    const { autoConnect: _legacyAutoConnect, ...connectionConfig } =
-      loadedConfig as Partial<VcpConfig> & { autoConnect?: boolean };
-    return {
-      ...defaultConfig,
-      ...connectionConfig,
-      notificationMode: NOTIFICATION_MODES.includes(
-        loadedConfig.notificationMode as VcpNotificationMode
-      )
-        ? (loadedConfig.notificationMode as VcpNotificationMode)
-        : defaultConfig.notificationMode,
-      notificationModes: normalizeNotificationModes(
-        loadedConfig.notificationModes
-      ),
-    };
-  },
-});
 
 // 消息管理器：负责历史消息持久化
 const messagesManager = createConfigManager<{ list: VcpMessage[] }>({
@@ -177,7 +114,12 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     _initResolve = resolve;
   });
 
-  const config = ref<VcpConfig>(createDefaultVcpConfig());
+  let initialized = false;
+  const settings = useVcpSettings("connection", defaultVcpConfig);
+  const { config } = settings;
+  const savedConfig = computed(
+    () => settings.savedConfig.value ?? defaultVcpConfig()
+  );
 
   const connection = ref<ConnectionState>({
     status: "disconnected",
@@ -200,6 +142,7 @@ export const useVcpStore = defineStore("vcp-connector", () => {
   const pingTimer = ref<ReturnType<typeof setInterval> | null>(null);
   const pendingPingTime = ref<number | null>(null);
   let reconnectDelay = INITIAL_RECONNECT_DELAY;
+  let connectionIntent = 0;
 
   const filter = ref<FilterState>({
     types: [
@@ -339,54 +282,51 @@ export const useVcpStore = defineStore("vcp-connector", () => {
   });
 
   function updateConfig(newConfig: Partial<VcpConfig>) {
-    const oldUrl = config.value.wsUrl;
-    const oldKey = config.value.vcpKey;
-    const oldMaxHistory = config.value.maxHistory;
+    settings.update(newConfig);
+  }
 
-    config.value = { ...config.value, ...newConfig };
-    configManager.saveDebounced(config.value);
-
-    // 如果 vcpPath 或 vcpImageKey 变化，重新刷新表情包清单
+  // Runtime side effects consume accepted snapshots, including remote-window saves.
+  watch(settings.savedConfig, (next, before) => {
+    if (!next) return;
+    if (!before) {
+      if (initialized) {
+        void loadEmoticonFromDisk(next).catch((error) =>
+          logger.error("VCP 表情包清单加载失败", error)
+        );
+        if (next.vcpPath && next.vcpImageKey && next.wsUrl)
+          void refreshEmoticonLibrary(next).catch(() => {});
+      }
+      return;
+    }
     if (
-      (newConfig.vcpPath !== undefined &&
-        newConfig.vcpPath !== config.value.vcpPath) ||
-      (newConfig.vcpImageKey !== undefined &&
-        newConfig.vcpImageKey !== config.value.vcpImageKey) ||
-      (newConfig.wsUrl !== undefined && newConfig.wsUrl !== config.value.wsUrl)
+      next.vcpPath !== before.vcpPath ||
+      next.vcpImageKey !== before.vcpImageKey ||
+      next.wsUrl !== before.wsUrl
     ) {
       clearEmoticonLibrary();
-      if (
-        config.value.vcpPath &&
-        config.value.vcpImageKey &&
-        config.value.wsUrl
-      ) {
-        refreshEmoticonLibrary(config.value).catch(() => {});
-      }
+      if (next.vcpPath && next.vcpImageKey && next.wsUrl)
+        void refreshEmoticonLibrary(next).catch(() => {});
     }
-
-    // 如果 maxHistory 变小，立即裁剪现有消息
     if (
-      newConfig.maxHistory !== undefined &&
-      newConfig.maxHistory < oldMaxHistory
+      next.maxHistory < before.maxHistory &&
+      messages.value.length > next.maxHistory
     ) {
-      if (messages.value.length > newConfig.maxHistory) {
-        const excess = messages.value.length - newConfig.maxHistory;
-        messages.value.splice(0, excess);
-        messagesManager.saveDebounced({ list: messages.value });
-        logger.info(`Trimmed ${excess} messages due to maxHistory change`);
-      }
+      messages.value.splice(0, messages.value.length - next.maxHistory);
+      messagesManager.saveDebounced({ list: messages.value });
     }
-
-    // 如果关键配置变化且当前已连接，则重连
     if (
-      (newConfig.wsUrl !== undefined && newConfig.wsUrl !== oldUrl) ||
-      (newConfig.vcpKey !== undefined && newConfig.vcpKey !== oldKey)
-    ) {
-      if (connection.value.status === "connected") {
-        reconnect();
-      }
-    }
-  }
+      (next.wsUrl !== before.wsUrl ||
+        next.vcpKey !== before.vcpKey ||
+        next.mode !== before.mode) &&
+      (isConnecting.value ||
+        isVcpLogConnecting.value ||
+        isDistributedConnecting.value ||
+        [ws.value, vcpLogWs.value, distributedWs.value].some(
+          (socket) => socket?.readyState === WebSocket.OPEN
+        ))
+    )
+      reconnectSaved();
+  });
 
   function updateNotificationMode(
     type: Exclude<VcpMessageType, "UNKNOWN">,
@@ -407,7 +347,8 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     type: Exclude<VcpMessageType, "UNKNOWN">
   ): VcpNotificationMode {
     return (
-      config.value.notificationModes[type] ?? config.value.notificationMode
+      savedConfig.value.notificationModes[type] ??
+      savedConfig.value.notificationMode
     );
   }
 
@@ -470,7 +411,12 @@ export const useVcpStore = defineStore("vcp-connector", () => {
   }
 
   function attemptConnect() {
-    const { wsUrl, vcpKey, mode = "observer" } = config.value;
+    if (
+      !settings.ready.value ||
+      useVcpDistributedStore().settingsReady === false
+    )
+      return;
+    const { wsUrl, vcpKey, mode = "observer" } = savedConfig.value;
     if (!wsUrl || !vcpKey) {
       setConnectionStatus("disconnected");
       if (isDetachedMonitor) {
@@ -529,7 +475,7 @@ export const useVcpStore = defineStore("vcp-connector", () => {
         startPingTimer();
 
         // 连接成功后重扫表情包清单（保证与当前 VCP 一致）
-        refreshEmoticonLibrary(config.value).catch(() => {});
+        refreshEmoticonLibrary(savedConfig.value).catch(() => {});
       };
 
       ws.value.onclose = (event) => {
@@ -741,7 +687,7 @@ export const useVcpStore = defineStore("vcp-connector", () => {
           }
         });
 
-        if (distStore.config.enableBridge) {
+        if (distStore.savedConfig.enableBridge) {
           // 延迟一小会儿再请求，给 VCP 一点准备时间
           setTimeout(() => {
             vcpBridgeFactory.refresh().catch((err) => {
@@ -887,10 +833,29 @@ export const useVcpStore = defineStore("vcp-connector", () => {
   function connect() {
     // 移除对 ws.value 的全局守卫，因为 connectObserver 和 connectDistributed 内部有各自的精细守卫
     // 这样可以实现在 Observer 已连的情况下，单独触发 Distributed 的连接
-    attemptConnect();
+    if (!settings.ready.value) return;
+    const intent = ++connectionIntent;
+    if (
+      settings.dirty.value ||
+      settings.hasPendingSave.value ||
+      settings.saving.value
+    ) {
+      void settings.flush().then((saved) => {
+        if (saved && intent === connectionIntent) attemptConnect();
+      });
+    } else attemptConnect();
   }
 
   function disconnect() {
+    connectionIntent++;
+    const hadDistributed = !!(distributedWs.value || nodeProtocol.value);
+    if (hadDistributed) {
+      nodeProtocol.value?.abortAllInFlight();
+      nodeProtocol.value = null;
+      void vcpBridgeFactory
+        .teardown()
+        .catch((error) => logger.error("VCP 桥接清理失败", error));
+    }
     if (reconnectTimer.value) {
       clearTimeout(reconnectTimer.value);
       reconnectTimer.value = null;
@@ -898,22 +863,48 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     stopPingTimer();
 
     if (ws.value) {
+      ws.value.onopen = null;
+      ws.value.onclose = null;
+      ws.value.onerror = null;
+      ws.value.onmessage = null;
       ws.value.close(1000, "Client disconnect");
       ws.value = null;
     }
 
     if (vcpLogWs.value) {
+      vcpLogWs.value.onopen = null;
+      vcpLogWs.value.onclose = null;
+      vcpLogWs.value.onerror = null;
+      vcpLogWs.value.onmessage = null;
       vcpLogWs.value.close(1000, "Client disconnect");
       vcpLogWs.value = null;
     }
 
     if (distributedWs.value) {
+      distributedWs.value.onopen = null;
+      distributedWs.value.onclose = null;
+      distributedWs.value.onerror = null;
+      distributedWs.value.onmessage = null;
       distributedWs.value.close(1000, "Client disconnect");
       distributedWs.value = null;
     }
 
+    isConnecting.value = false;
+    isDistributedConnecting.value = false;
+    isVcpLogConnecting.value = false;
+    if (hadDistributed) {
+      const distStore = useVcpDistributedStore();
+      distStore.setStatus("disconnected");
+      distStore.setNodeId(null);
+      distStore.clearExposedTools();
+    }
     setConnectionStatus("disconnected");
     connection.value.reconnectAttempts = 0;
+  }
+
+  function reconnectSaved() {
+    disconnect();
+    attemptConnect();
   }
 
   function reconnect() {
@@ -956,8 +947,8 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     handleVcpMessageNotification(msg);
 
     // 批量裁剪到限制大小
-    if (messages.value.length > config.value.maxHistory) {
-      const excess = messages.value.length - config.value.maxHistory;
+    if (messages.value.length > savedConfig.value.maxHistory) {
+      const excess = messages.value.length - savedConfig.value.maxHistory;
       messages.value.splice(0, excess);
     }
 
@@ -1169,7 +1160,6 @@ export const useVcpStore = defineStore("vcp-connector", () => {
         {
           status: connection.value.status,
           autoConnect: autoConnect.value,
-          config: config.value,
         },
         0,
         true
@@ -1183,11 +1173,8 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     // 监听状态同步
     const unlistenSync = bus.onMessage("state-sync", (payload: any) => {
       if (payload.stateType === "vcp-connector") {
-        const {
-          status: mainStatus,
-          config: syncedConfig,
-          autoConnect: syncedAutoConnect,
-        } = payload.data;
+        const { status: mainStatus, autoConnect: syncedAutoConnect } =
+          payload.data;
 
         // 分离监控窗口跟随主窗口设置，只更新内存，持久化由主窗口负责。
         if (isDetachedMonitor && typeof syncedAutoConnect === "boolean") {
@@ -1204,16 +1191,6 @@ export const useVcpStore = defineStore("vcp-connector", () => {
               },
             },
           });
-        }
-
-        // 同步配置
-        if (syncedConfig) {
-          config.value = { ...config.value, ...syncedConfig };
-
-          // 分离窗口收到配置同步后，从磁盘加载表情包清单
-          if (isDetachedMonitor) {
-            loadEmoticonFromDisk(config.value).catch(() => {});
-          }
         }
 
         // 如果是分离窗口，且收到主窗口已连接的消息，且自己还没连，则自动连接
@@ -1253,19 +1230,19 @@ export const useVcpStore = defineStore("vcp-connector", () => {
   // 初始化逻辑
   async function init() {
     // 加载配置
-    const loadedConfig = await configManager.load();
-    config.value = loadedConfig;
+    await settings.initialize();
 
     // --- 表情包清单初始化 ---
     // 1. 从磁盘加载旧清单（快速恢复，让 resolveAsset 立即有数据）
-    await loadEmoticonFromDisk(config.value);
+    if (settings.ready.value) await loadEmoticonFromDisk(savedConfig.value);
     // 2. 如果 vcpPath/vcpImageKey 有值，后台异步重扫（不阻塞 init）
     if (
-      config.value.vcpPath &&
-      config.value.vcpImageKey &&
-      config.value.wsUrl
+      settings.ready.value &&
+      savedConfig.value.vcpPath &&
+      savedConfig.value.vcpImageKey &&
+      savedConfig.value.wsUrl
     ) {
-      refreshEmoticonLibrary(config.value).catch(() => {
+      refreshEmoticonLibrary(savedConfig.value).catch(() => {
         // 错误已在 service 内部处理
       });
     }
@@ -1280,14 +1257,32 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     await setupSync();
 
     // 启动连接由 Registry.onStartup 统一处理，遵循全局启动项配置。
-    // 标记初始化完成
-    _initResolve();
+    // 初始化回执统一在 finally 中结束。
   }
 
-  init();
+  void init()
+    .catch((error) => logger.error("VCP 初始化失败", error))
+    .finally(() => {
+      initialized = true;
+      _initResolve();
+    });
+  onScopeDispose(() => {
+    disconnect();
+    for (const stop of unlistenFns) stop();
+  });
 
   return {
     config,
+    savedConfig,
+    settingsReady: settings.ready,
+    settingsLoading: settings.loading,
+    settingsSaving: settings.saving,
+    settingsDirty: settings.dirty,
+    settingsError: settings.error,
+    hasPendingSave: settings.hasPendingSave,
+    retrySettings: settings.flush,
+    reloadSettings: settings.reload,
+    flushSettings: settings.flush,
     autoConnect,
     isDetachedMonitor,
     isMonitorDetached,

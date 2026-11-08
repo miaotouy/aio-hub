@@ -64,6 +64,7 @@ interface Host {
   onUserProfilesChanged?(): void;
   onPipelineSettingsChanged?(): void;
   onSkillSettingsChanged?(): void;
+  onVcpSettingsChanged?(): void;
   onKeyState?(
     snapshot: import("../src/llm-apis/configuration/keyProtocol").KeyStateSnapshot
   ): void;
@@ -244,12 +245,15 @@ export class BackgroundRuntime {
           /* An observer cannot reject an accepted edit. */
         }
       } else if (
-        message?.type === "skill-settings-changed" &&
+        (message?.type === "skill-settings-changed" ||
+          message?.type === "vcp-settings-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          this.host.onSkillSettingsChanged?.();
+          if (message.type === "vcp-settings-changed")
+            this.host.onVcpSettingsChanged?.();
+          else this.host.onSkillSettingsChanged?.();
         } catch {
           /* Observer only. */
         }

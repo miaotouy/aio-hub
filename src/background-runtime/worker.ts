@@ -133,7 +133,8 @@ const initialize = (
     context,
     () => write({ type: "user-profiles-changed" }),
     () => write({ type: "chat-pipeline-settings-changed" }),
-    () => write({ type: "skill-settings-changed" })
+    () => write({ type: "skill-settings-changed" }),
+    () => write({ type: "vcp-settings-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
 };

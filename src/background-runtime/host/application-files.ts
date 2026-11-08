@@ -40,12 +40,13 @@ export async function canonicalPath(filename: string): Promise<string> {
 }
 export async function writeAtomic(
   target: string,
-  content: string | Uint8Array
+  content: string | Uint8Array,
+  mode?: number
 ): Promise<void> {
   await fs.mkdir(path.dirname(target), { recursive: true });
   const temp = target + "." + crypto.randomUUID() + ".tmp";
   try {
-    await fs.writeFile(temp, content);
+    await fs.writeFile(temp, content, { mode });
     await fs.rename(temp, target);
   } finally {
     await fs.rm(temp, { force: true }).catch(() => {});

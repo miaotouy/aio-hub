@@ -287,6 +287,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),
   onSkillSettingsChanged: () => publish('skill-settings://changed', null),
+  onVcpSettingsChanged: () => publish('vcp-settings://changed', null),
   onKeyState: snapshot => publish(LLM_KEY_STATE_EVENT, snapshot),
   spawnWorker: () => spawnBackgroundBun(path.join(app.isPackaged ? process.resourcesPath : hostRoot, "background-runtime")),
 });

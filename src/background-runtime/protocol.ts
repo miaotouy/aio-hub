@@ -86,3 +86,8 @@ export type BackgroundRecallBackupProgressEvent = {
   type: "recall-backup-progress";
   payload: unknown;
 };
+
+/** No configuration or credential payload is broadcast. */
+export type BackgroundVcpSettingsChangedEvent = {
+  type: "vcp-settings-changed";
+};

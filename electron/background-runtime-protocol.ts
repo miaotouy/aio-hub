@@ -16,6 +16,7 @@ import type {
   BackgroundRecallBackupProgressEvent,
   BackgroundAssetEvent,
   BackgroundSkillSettingsChangedEvent,
+  BackgroundVcpSettingsChangedEvent,
   BackgroundKeyStateEvent,
   BackgroundChatPipelineSettingsChangedEvent,
   BackgroundUserProfilesChangedEvent,
@@ -41,6 +42,7 @@ export type BackgroundWorkerMessage =
   | BackgroundRecallBackupProgressEvent
   | BackgroundAssetEvent
   | BackgroundSkillSettingsChangedEvent
+  | BackgroundVcpSettingsChangedEvent
   | BackgroundKeyStateEvent
   | HostServiceRequest;
 export type BackgroundHostMessage =

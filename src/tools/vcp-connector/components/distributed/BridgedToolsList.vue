@@ -21,7 +21,7 @@
         <div class="title-with-switch">
           <h4 class="title">从 VCP 桥接的工具</h4>
           <el-switch
-            v-model="distStore.config.enableBridge"
+            :model-value="distStore.config.enableBridge"
             size="small"
             @change="handleBridgeToggle"
           />
@@ -189,31 +189,11 @@ import { vcpBridgeFactory } from "../../services/VcpBridgeFactory";
 import { ChevronRight, RefreshCw } from "lucide-vue-next";
 import { customMessage } from "@/utils/customMessage";
 
-import { createModuleLogger } from "@/utils/logger";
-
-const logger = createModuleLogger("vcp-connector/bridged-tools-list");
 const distStore = useVcpDistributedStore();
 const expandedTools = ref<Set<string>>(new Set());
 
-const handleBridgeToggle = async (val: boolean | string | number) => {
-  const enabled = !!val;
-  distStore.updateConfig({ enableBridge: enabled });
-
-  if (enabled) {
-    if (distStore.status === "connected") {
-      try {
-        await vcpBridgeFactory.refresh();
-      } catch (err) {
-        logger.error("Failed to refresh VCP bridge after enabling", err);
-      }
-    }
-  } else {
-    try {
-      await vcpBridgeFactory.teardown();
-    } catch (err) {
-      logger.error("Failed to teardown VCP bridge after disabling", err);
-    }
-  }
+const handleBridgeToggle = (val: boolean | string | number) => {
+  distStore.updateConfig({ enableBridge: !!val });
 };
 
 function toggleExpand(name: string) {
@@ -245,8 +225,6 @@ const isCommandDisabled = (toolName: string, command: string) => {
 
 const toggleTool = async (toolName: string, enabled: boolean) => {
   distStore.toggleBridgeToolDisabled(toolName, !enabled);
-  // 变更后立即刷新工厂以生效
-  await vcpBridgeFactory.refresh();
 };
 
 const toggleCommand = async (
@@ -255,8 +233,6 @@ const toggleCommand = async (
   enabled: boolean
 ) => {
   distStore.toggleBridgeToolDisabled(`${toolName}:${command}`, !enabled);
-  // 变更后立即刷新工厂以生效
-  await vcpBridgeFactory.refresh();
 };
 </script>
 

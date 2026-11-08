@@ -16,162 +16,173 @@
 
 <template>
   <div class="connection-panel">
-    <div class="panel-section">
-      <h4 class="section-title">连接配置</h4>
+    <VcpSettingsNotice :state="store" />
+    <div :inert="!store.settingsReady || store.settingsLoading">
+      <div class="panel-section">
+        <h4 class="section-title">连接配置</h4>
 
-      <div class="form-item">
-        <label class="form-label">VCP 目录</label>
-        <div
-          class="path-input-row"
-          :class="{ 'drop-active': isDragOver }"
-          @dragover.prevent="isDragOver = true"
-          @dragleave="isDragOver = false"
-          @drop.prevent="handleDrop"
-        >
+        <div class="form-item">
+          <label class="form-label">VCP 目录</label>
+          <div
+            class="path-input-row"
+            :class="{ 'drop-active': isDragOver }"
+            @dragover.prevent="isDragOver = true"
+            @dragleave="isDragOver = false"
+            @drop.prevent="handleDrop"
+          >
+            <el-input
+              :model-value="store.config.vcpPath"
+              @update:model-value="store.updateConfig({ vcpPath: $event })"
+              placeholder="选择或拖放 VCP 根目录"
+              size="small"
+              clearable
+            >
+              <template #append>
+                <el-button size="small" @click="selectVcpPath">浏览</el-button>
+              </template>
+            </el-input>
+            <el-button
+              type="primary"
+              size="small"
+              :disabled="!store.config.vcpPath"
+              @click="detectLocalVcp"
+              title="从选择的目录解析配置"
+            >
+              解析
+            </el-button>
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">WebSocket 地址</label>
           <el-input
-            :model-value="store.config.vcpPath"
-            @update:model-value="store.updateConfig({ vcpPath: $event })"
-            placeholder="选择或拖放 VCP 根目录"
+            :model-value="store.config.wsUrl"
+            @update:model-value="store.updateConfig({ wsUrl: $event })"
+            placeholder="ws://127.0.0.1:port/vcpinfo"
             size="small"
             clearable
-          >
-            <template #append>
-              <el-button size="small" @click="selectVcpPath">浏览</el-button>
-            </template>
-          </el-input>
+          />
+        </div>
+
+        <!-- 渠道关联状态 -->
+        <div class="form-item channel-link-item" v-if="store.config.wsUrl">
+          <div v-if="matchedProfile" class="channel-status linked">
+            <span class="channel-status-text">
+              <el-icon><CircleCheck /></el-icon>
+              已关联渠道：{{ matchedProfile.name }}
+            </span>
+            <el-button
+              link
+              type="primary"
+              size="small"
+              @click="goToEditProfile"
+            >
+              编辑渠道
+            </el-button>
+          </div>
+          <div v-else class="channel-status unlinked">
+            <span class="channel-status-text">
+              <el-icon><CircleClose /></el-icon>
+              未关联 LLM 渠道
+            </span>
+            <el-button
+              link
+              type="primary"
+              size="small"
+              :disabled="!store.config.vcpKey"
+              @click="addAsLlmProfile"
+            >
+              一键添加
+            </el-button>
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">VCP Key (WS 鉴权)</label>
+          <el-input
+            :model-value="store.config.vcpKey"
+            @update:model-value="store.updateConfig({ vcpKey: $event })"
+            type="password"
+            placeholder="请输入 VCP Key"
+            size="small"
+            clearable
+            show-password
+          />
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">Chat Key (聊天 API)</label>
+          <el-input
+            :model-value="store.config.vcpChatKey"
+            @update:model-value="store.updateConfig({ vcpChatKey: $event })"
+            type="password"
+            placeholder="请输入 Chat Key"
+            size="small"
+            clearable
+            show-password
+          />
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">Image Key (表情包/图片)</label>
+          <el-input
+            :model-value="store.config.vcpImageKey"
+            @update:model-value="store.updateConfig({ vcpImageKey: $event })"
+            type="password"
+            placeholder="请输入 Image Key"
+            size="small"
+            clearable
+            show-password
+          />
+        </div>
+
+        <div class="form-item">
+          <label class="form-label">File Key (文件服务)</label>
+          <el-input
+            :model-value="store.config.vcpFileKey"
+            @update:model-value="store.updateConfig({ vcpFileKey: $event })"
+            type="password"
+            placeholder="请输入 File Key"
+            size="small"
+            clearable
+            show-password
+          />
+        </div>
+
+        <div class="form-item">
+          <el-checkbox v-model="store.autoConnect"> 自动连接 </el-checkbox>
+        </div>
+
+        <div class="form-item">
           <el-button
             type="primary"
             size="small"
-            :disabled="!store.config.vcpPath"
-            @click="detectLocalVcp"
-            title="从选择的目录解析配置"
+            :loading="isConnecting"
+            @click="handleConnect"
+            style="width: 100%"
           >
-            解析
+            {{ isConnected ? "断开连接" : "连接" }}
           </el-button>
         </div>
-      </div>
 
-      <div class="form-item">
-        <label class="form-label">WebSocket 地址</label>
-        <el-input
-          :model-value="store.config.wsUrl"
-          @update:model-value="store.updateConfig({ wsUrl: $event })"
-          placeholder="ws://127.0.0.1:port/vcpinfo"
-          size="small"
-          clearable
-        />
-      </div>
-
-      <!-- 渠道关联状态 -->
-      <div class="form-item channel-link-item" v-if="store.config.wsUrl">
-        <div v-if="matchedProfile" class="channel-status linked">
-          <span class="channel-status-text">
-            <el-icon><CircleCheck /></el-icon>
-            已关联渠道：{{ matchedProfile.name }}
-          </span>
-          <el-button link type="primary" size="small" @click="goToEditProfile">
-            编辑渠道
-          </el-button>
-        </div>
-        <div v-else class="channel-status unlinked">
-          <span class="channel-status-text">
-            <el-icon><CircleClose /></el-icon>
-            未关联 LLM 渠道
-          </span>
-          <el-button
-            link
-            type="primary"
-            size="small"
-            :disabled="!store.config.vcpKey"
-            @click="addAsLlmProfile"
-          >
-            一键添加
-          </el-button>
-        </div>
-      </div>
-
-      <div class="form-item">
-        <label class="form-label">VCP Key (WS 鉴权)</label>
-        <el-input
-          :model-value="store.config.vcpKey"
-          @update:model-value="store.updateConfig({ vcpKey: $event })"
-          type="password"
-          placeholder="请输入 VCP Key"
-          size="small"
-          clearable
-          show-password
-        />
-      </div>
-
-      <div class="form-item">
-        <label class="form-label">Chat Key (聊天 API)</label>
-        <el-input
-          :model-value="store.config.vcpChatKey"
-          @update:model-value="store.updateConfig({ vcpChatKey: $event })"
-          type="password"
-          placeholder="请输入 Chat Key"
-          size="small"
-          clearable
-          show-password
-        />
-      </div>
-
-      <div class="form-item">
-        <label class="form-label">Image Key (表情包/图片)</label>
-        <el-input
-          :model-value="store.config.vcpImageKey"
-          @update:model-value="store.updateConfig({ vcpImageKey: $event })"
-          type="password"
-          placeholder="请输入 Image Key"
-          size="small"
-          clearable
-          show-password
-        />
-      </div>
-
-      <div class="form-item">
-        <label class="form-label">File Key (文件服务)</label>
-        <el-input
-          :model-value="store.config.vcpFileKey"
-          @update:model-value="store.updateConfig({ vcpFileKey: $event })"
-          type="password"
-          placeholder="请输入 File Key"
-          size="small"
-          clearable
-          show-password
-        />
-      </div>
-
-      <div class="form-item">
-        <el-checkbox v-model="store.autoConnect"> 自动连接 </el-checkbox>
-      </div>
-
-      <div class="form-item">
-        <el-button
-          type="primary"
-          size="small"
-          :loading="isConnecting"
-          @click="handleConnect"
-          style="width: 100%"
+        <div
+          class="connection-info"
+          v-if="connection.lastPingLatency !== undefined"
         >
-          {{ isConnected ? "断开连接" : "连接" }}
-        </el-button>
-      </div>
-
-      <div
-        class="connection-info"
-        v-if="connection.lastPingLatency !== undefined"
-      >
-        <span class="latency"> 延迟: {{ connection.lastPingLatency }}ms </span>
-        <span class="reconnect" v-if="connection.reconnectAttempts > 0">
-          重连次数: {{ connection.reconnectAttempts }}
-        </span>
+          <span class="latency">
+            延迟: {{ connection.lastPingLatency }}ms
+          </span>
+          <span class="reconnect" v-if="connection.reconnectAttempts > 0">
+            重连次数: {{ connection.reconnectAttempts }}
+          </span>
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import VcpSettingsNotice from "../VcpSettingsNotice.vue";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import { CircleCheck, CircleClose } from "@element-plus/icons-vue";

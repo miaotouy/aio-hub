@@ -7,123 +7,130 @@
 
 <template>
   <div class="notification-settings-page">
-    <!-- 顶部 Header -->
-    <div class="settings-header">
-      <div class="header-title">
-        <Bell class="header-icon" :size="20" />
-        <div>
-          <h2>通知设置</h2>
-          <p>控制 VCP 消息是否显示浮动提示、写入通知中心，或同时发送。</p>
-        </div>
-      </div>
-      <el-button
-        size="small"
-        type="danger"
-        plain
-        @click="resetOverrides"
-        :disabled="!hasOverrides"
-      >
-        <template #icon>
-          <Trash2 :size="14" />
-        </template>
-        清除分类覆盖
-      </el-button>
-    </div>
-
-    <!-- 主设置卡片 -->
-    <div class="settings-card">
-      <!-- 1. 全局总设置 -->
-      <div class="global-settings-section">
-        <div class="section-info">
-          <div class="section-title-row">
-            <span class="section-badge">默认</span>
-            <h3>通知总设置</h3>
+    <VcpSettingsNotice :state="store" />
+    <div :inert="!store.settingsReady || store.settingsLoading">
+      <!-- 顶部 Header -->
+      <div class="settings-header">
+        <div class="header-title">
+          <Bell class="header-icon" :size="20" />
+          <div>
+            <h2>通知设置</h2>
+            <p>控制 VCP 消息是否显示浮动提示、写入通知中心，或同时发送。</p>
           </div>
-          <p class="section-desc">未单独配置的消息类型将默认使用此设置</p>
         </div>
-        <div class="global-control">
-          <el-radio-group
-            :model-value="store.config.notificationMode"
-            size="small"
-            @update:model-value="setGlobalMode"
-          >
-            <el-radio-button
-              v-for="option in modeOptions"
-              :key="option.value"
-              :value="option.value"
-            >
-              {{ option.label }}
-            </el-radio-button>
-          </el-radio-group>
-        </div>
+        <el-button
+          size="small"
+          type="danger"
+          plain
+          @click="resetOverrides"
+          :disabled="!hasOverrides"
+        >
+          <template #icon>
+            <Trash2 :size="14" />
+          </template>
+          清除分类覆盖
+        </el-button>
       </div>
 
-      <!-- 极简说明条 -->
-      <div class="global-guide-bar">
-        <span class="guide-label">选项说明：</span>
-        <span class="guide-item"
-          ><span class="guide-dot off"></span>关闭 (不发送)</span
-        >
-        <span class="guide-item"
-          ><span class="guide-dot floating"></span>仅浮动 (即时气泡)</span
-        >
-        <span class="guide-item"
-          ><span class="guide-dot center"></span>通知中心 (系统通知)</span
-        >
-        <span class="guide-item"
-          ><span class="guide-dot both"></span>同时 (气泡+系统通知)</span
-        >
-      </div>
-
-      <!-- 分割线 -->
-      <div class="settings-divider"></div>
-
-      <!-- 2. 按消息类型设置 -->
-      <div class="type-settings-section">
-        <div class="section-header">
-          <h3>按消息类型设置</h3>
-          <p class="section-desc">覆盖总设置后，该类型将使用专属的通知策略</p>
-        </div>
-
-        <div class="type-list">
-          <div v-for="item in messageTypes" :key="item.value" class="type-row">
-            <div class="type-info">
-              <div
-                class="type-icon-wrapper"
-                :style="{
-                  color: item.color,
-                  backgroundColor: `color-mix(in srgb, ${item.color} 10%, transparent)`,
-                }"
-              >
-                <component :is="item.icon" :size="16" />
-              </div>
-              <div class="type-text">
-                <span class="type-label">{{ item.label }}</span>
-                <span class="type-desc">{{ item.description }}</span>
-              </div>
+      <!-- 主设置卡片 -->
+      <div class="settings-card">
+        <!-- 1. 全局总设置 -->
+        <div class="global-settings-section">
+          <div class="section-info">
+            <div class="section-title-row">
+              <span class="section-badge">默认</span>
+              <h3>通知总设置</h3>
             </div>
-            <div class="type-control">
-              <span class="effective-mode">
-                当前：<span
-                  class="mode-tag"
-                  :class="getEffectiveMode(item.value)"
-                  >{{ modeLabel(getEffectiveMode(item.value)) }}</span
-                >
-              </span>
-              <el-select
-                :model-value="getSelectedMode(item.value)"
-                size="small"
-                style="width: 130px"
-                :aria-label="`${item.label} 通知方式`"
-                @update:model-value="setTypeMode(item.value, $event)"
+            <p class="section-desc">未单独配置的消息类型将默认使用此设置</p>
+          </div>
+          <div class="global-control">
+            <el-radio-group
+              :model-value="store.config.notificationMode"
+              size="small"
+              @update:model-value="setGlobalMode"
+            >
+              <el-radio-button
+                v-for="option in modeOptions"
+                :key="option.value"
+                :value="option.value"
               >
-                <el-option
-                  v-for="option in inheritModeOptions"
-                  :key="option.value"
-                  :label="option.label"
-                  :value="option.value"
-                />
-              </el-select>
+                {{ option.label }}
+              </el-radio-button>
+            </el-radio-group>
+          </div>
+        </div>
+
+        <!-- 极简说明条 -->
+        <div class="global-guide-bar">
+          <span class="guide-label">选项说明：</span>
+          <span class="guide-item"
+            ><span class="guide-dot off"></span>关闭 (不发送)</span
+          >
+          <span class="guide-item"
+            ><span class="guide-dot floating"></span>仅浮动 (即时气泡)</span
+          >
+          <span class="guide-item"
+            ><span class="guide-dot center"></span>通知中心 (系统通知)</span
+          >
+          <span class="guide-item"
+            ><span class="guide-dot both"></span>同时 (气泡+系统通知)</span
+          >
+        </div>
+
+        <!-- 分割线 -->
+        <div class="settings-divider"></div>
+
+        <!-- 2. 按消息类型设置 -->
+        <div class="type-settings-section">
+          <div class="section-header">
+            <h3>按消息类型设置</h3>
+            <p class="section-desc">覆盖总设置后，该类型将使用专属的通知策略</p>
+          </div>
+
+          <div class="type-list">
+            <div
+              v-for="item in messageTypes"
+              :key="item.value"
+              class="type-row"
+            >
+              <div class="type-info">
+                <div
+                  class="type-icon-wrapper"
+                  :style="{
+                    color: item.color,
+                    backgroundColor: `color-mix(in srgb, ${item.color} 10%, transparent)`,
+                  }"
+                >
+                  <component :is="item.icon" :size="16" />
+                </div>
+                <div class="type-text">
+                  <span class="type-label">{{ item.label }}</span>
+                  <span class="type-desc">{{ item.description }}</span>
+                </div>
+              </div>
+              <div class="type-control">
+                <span class="effective-mode">
+                  当前：<span
+                    class="mode-tag"
+                    :class="getEffectiveMode(item.value)"
+                    >{{ modeLabel(getEffectiveMode(item.value)) }}</span
+                  >
+                </span>
+                <el-select
+                  :model-value="getSelectedMode(item.value)"
+                  size="small"
+                  style="width: 130px"
+                  :aria-label="`${item.label} 通知方式`"
+                  @update:model-value="setTypeMode(item.value, $event)"
+                >
+                  <el-option
+                    v-for="option in inheritModeOptions"
+                    :key="option.value"
+                    :label="option.label"
+                    :value="option.value"
+                  />
+                </el-select>
+              </div>
             </div>
           </div>
         </div>
@@ -133,6 +140,7 @@
 </template>
 
 <script setup lang="ts">
+import VcpSettingsNotice from "./VcpSettingsNotice.vue";
 import { computed, markRaw } from "vue";
 import { useVcpStore } from "../stores/vcpConnectorStore";
 import type { VcpMessageType, VcpNotificationMode } from "../types/protocol";

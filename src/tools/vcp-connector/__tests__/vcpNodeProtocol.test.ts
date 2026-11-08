@@ -38,7 +38,7 @@ vi.mock("@/services/vcp-tool-client", () => ({
   vcpToolClient: { execute: executeTool },
 }));
 vi.mock("../stores/vcpDistributedStore", () => ({
-  useVcpDistributedStore: () => ({ config: distributedConfig }),
+  useVcpDistributedStore: () => ({ savedConfig: distributedConfig }),
 }));
 vi.mock("@/tools/llm-chat/stores/toolCallingStore", () => ({
   useToolCallingStore: () => ({ requestApproval, cancelExternalRequests }),

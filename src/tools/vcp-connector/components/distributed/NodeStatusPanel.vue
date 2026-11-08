@@ -38,7 +38,7 @@
       <div class="form-item">
         <label class="form-label">服务器地址</label>
         <el-input
-          :model-value="store.config.wsUrl"
+          :model-value="store.savedConfig.wsUrl"
           size="small"
           readonly
           disabled

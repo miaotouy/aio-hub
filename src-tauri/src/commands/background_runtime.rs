@@ -139,6 +139,7 @@ enum WorkerFrame {
     UserProfilesChanged {},
     ChatPipelineSettingsChanged {},
     SkillSettingsChanged {},
+    VcpSettingsChanged {},
     KeyState {
         snapshot: Value,
     },
@@ -424,6 +425,9 @@ async fn start_locked(
                 Ok(WorkerFrame::UserProfilesChanged {}) => {
                     let _ = reader_app.emit("user-profiles://changed", ());
                 }
+                Ok(WorkerFrame::VcpSettingsChanged {}) => {
+                    let _ = reader_app.emit("vcp-settings://changed", ());
+                }
                 Ok(WorkerFrame::SkillSettingsChanged {}) => {
                     let _ = reader_app.emit("skill-settings://changed", ());
                 }
@@ -501,6 +505,7 @@ async fn start_locked(
                 | WorkerFrame::RecallBackupProgress { .. }
                 | WorkerFrame::UserProfilesChanged {}
                 | WorkerFrame::SkillSettingsChanged {}
+                | WorkerFrame::VcpSettingsChanged {}
                 | WorkerFrame::ChatPipelineSettingsChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
@@ -571,7 +576,9 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "vcpTools.submit"
+        "vcpSettings.read"
+            | "vcpSettings.save"
+            | "vcpTools.submit"
             | "fileOperator.prepareTransfer"
             | "fileOperator.readTransferChunk"
             | "fileOperator.closeTransfer"

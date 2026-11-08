@@ -121,7 +121,8 @@ export class BackgroundRuntimeServices {
     context?: BackgroundContextHostCapabilities,
     publishUserProfilesChanged?: () => void,
     publishPipelineSettingsChanged?: () => void,
-    publishSkillSettingsChanged?: () => void
+    publishSkillSettingsChanged?: () => void,
+    publishVcpSettingsChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -177,7 +178,8 @@ export class BackgroundRuntimeServices {
                 : undefined,
             }
           : undefined,
-        context?.manageAssets
+        context?.manageAssets,
+        publishVcpSettingsChanged
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);
@@ -691,6 +693,7 @@ export class BackgroundRuntimeServices {
         request.method.startsWith("agents.") ||
         request.method.startsWith("fileOperator.") ||
         request.method.startsWith("vcpTools.") ||
+        request.method.startsWith("vcpSettings.") ||
         request.method.startsWith("userProfiles.") ||
         request.method.startsWith("sessions."))
     ) {

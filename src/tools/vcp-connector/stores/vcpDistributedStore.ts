@@ -13,9 +13,10 @@
 // limitations under the License.
 
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { ref, computed, watch } from "vue";
 import { createModuleLogger } from "@/utils/logger";
-import { createConfigManager } from "@/utils/configManager";
+import { defaultVcpDistributedConfig } from "@/shared/vcp/settings";
+import { useVcpSettings } from "./vcpSettingsState";
 import type {
   VcpDistributedConfig,
   VcpToolManifest,
@@ -24,37 +25,31 @@ import type {
 
 const logger = createModuleLogger("vcp-connector/distributed-store");
 
-const configManager = createConfigManager<VcpDistributedConfig>({
-  moduleName: "vcp-connector",
-  fileName: "distributed-config.json",
-  createDefault: () => ({
-    serverName: "AIO-Node",
-    exposedToolIds: [],
-    disabledToolIds: [],
-    autoRegisterTools: true,
-    externalFileTransferEnabled: true,
-    enableBridge: true,
-    disabledBridgeToolIds: [],
-  }),
-  mergeConfig: (defaults, loaded) => ({ ...defaults, ...loaded }),
-});
-
 export const useVcpDistributedStore = defineStore("vcp-distributed", () => {
-  // 初始化完成的 Promise，供外部等待配置加载
-  let _initResolve!: () => void;
-  const initPromise = new Promise<void>((resolve) => {
-    _initResolve = resolve;
-  });
-
-  const config = ref<VcpDistributedConfig>({
-    serverName: "AIO-Node",
-    exposedToolIds: [],
-    disabledToolIds: [],
-    autoRegisterTools: true,
-    externalFileTransferEnabled: true,
-    enableBridge: true,
-    disabledBridgeToolIds: [],
-  });
+  const settings = useVcpSettings("distributed", defaultVcpDistributedConfig);
+  const { config } = settings;
+  const savedConfig = computed(
+    () => settings.savedConfig.value ?? defaultVcpDistributedConfig()
+  );
+  const initPromise = settings.initialize();
+  watch(
+    () =>
+      JSON.stringify([
+        savedConfig.value.enableBridge,
+        savedConfig.value.disabledBridgeToolIds,
+      ]),
+    async (_next, before) => {
+      if (!before || !settings.ready.value) return;
+      try {
+        const { vcpBridgeFactory } =
+          await import("../services/VcpBridgeFactory");
+        if (!savedConfig.value.enableBridge) await vcpBridgeFactory.teardown();
+        else if (status.value === "connected") await vcpBridgeFactory.refresh();
+      } catch (error) {
+        logger.error("VCP 桥接设置应用失败", error);
+      }
+    }
+  );
 
   const nodeId = ref<string | null>(null);
   const status = ref<"disconnected" | "connecting" | "connected" | "error">(
@@ -67,11 +62,6 @@ export const useVcpDistributedStore = defineStore("vcp-distributed", () => {
   // 桥接相关的状态
   const bridgeManifests = ref<VcpBridgeManifest[]>([]);
   const bridgeStatus = ref<"idle" | "fetching" | "ready" | "error">("idle");
-
-  async function init() {
-    config.value = await configManager.load();
-    _initResolve();
-  }
 
   function setNodeId(id: string | null) {
     nodeId.value = id;
@@ -115,8 +105,7 @@ export const useVcpDistributedStore = defineStore("vcp-distributed", () => {
   }
 
   function updateConfig(newConfig: Partial<VcpDistributedConfig>) {
-    config.value = { ...config.value, ...newConfig };
-    configManager.saveDebounced(config.value);
+    settings.update(newConfig);
   }
 
   /**
@@ -126,17 +115,17 @@ export const useVcpDistributedStore = defineStore("vcp-distributed", () => {
   function registerToolToVcp(toolId: string, methodName: string) {
     const fullId = `${toolId}:${methodName}`;
     if (!config.value.exposedToolIds.includes(fullId)) {
-      config.value.exposedToolIds.push(fullId);
-      configManager.saveDebounced(config.value);
+      updateConfig({
+        exposedToolIds: [...config.value.exposedToolIds, fullId],
+      });
     }
   }
 
   function unregisterToolFromVcp(toolId: string, methodName: string) {
     const fullId = `${toolId}:${methodName}`;
-    config.value.exposedToolIds = config.value.exposedToolIds.filter(
-      (id) => id !== fullId
-    );
-    configManager.saveDebounced(config.value);
+    updateConfig({
+      exposedToolIds: config.value.exposedToolIds.filter((id) => id !== fullId),
+    });
   }
 
   /**
@@ -149,8 +138,7 @@ export const useVcpDistributedStore = defineStore("vcp-distributed", () => {
     } else {
       current.delete(fullId);
     }
-    config.value.disabledToolIds = Array.from(current);
-    configManager.saveDebounced(config.value);
+    updateConfig({ disabledToolIds: Array.from(current) });
   }
 
   /**
@@ -163,15 +151,21 @@ export const useVcpDistributedStore = defineStore("vcp-distributed", () => {
     } else {
       current.delete(id);
     }
-    config.value.disabledBridgeToolIds = Array.from(current);
-    configManager.saveDebounced(config.value);
+    updateConfig({ disabledBridgeToolIds: Array.from(current) });
   }
-
-  // 初始化
-  init();
 
   return {
     config,
+    savedConfig,
+    settingsReady: settings.ready,
+    settingsLoading: settings.loading,
+    settingsSaving: settings.saving,
+    settingsDirty: settings.dirty,
+    settingsError: settings.error,
+    hasPendingSave: settings.hasPendingSave,
+    retrySettings: settings.flush,
+    reloadSettings: settings.reload,
+    flushSettings: settings.flush,
     nodeId,
     status,
     exposedTools,

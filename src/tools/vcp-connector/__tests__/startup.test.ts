@@ -3,15 +3,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VcpConfig } from "../types/protocol";
 type StoredConnectionConfig = Partial<VcpConfig> & { autoConnect?: boolean };
 
-const { loadConfig, startDistributedNode, distributedStore, onSyncMessage } =
-  vi.hoisted(() => ({
-    loadConfig: vi.fn<() => Promise<StoredConnectionConfig>>(),
-    startDistributedNode: vi.fn(),
-    onSyncMessage: vi.fn<
-      (type: string, handler: (payload: unknown) => void) => () => void
-    >(() => vi.fn()),
-    distributedStore: { initPromise: Promise.resolve() },
-  }));
+const {
+  loadConfig,
+  saveConfig,
+  startDistributedNode,
+  distributedStore,
+  onSyncMessage,
+} = vi.hoisted(() => ({
+  loadConfig: vi.fn<() => Promise<StoredConnectionConfig>>(),
+  saveConfig: vi.fn(),
+  startDistributedNode: vi.fn(),
+  onSyncMessage: vi.fn<
+    (type: string, handler: (payload: unknown) => void) => () => void
+  >(() => vi.fn()),
+  distributedStore: {
+    initPromise: Promise.resolve(),
+    setStatus: vi.fn(),
+    setNodeId: vi.fn(),
+    clearExposedTools: vi.fn(),
+  },
+}));
 
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({
@@ -22,23 +33,25 @@ vi.mock("@/utils/logger", () => ({
   }),
 }));
 vi.mock("@/utils/configManager", () => ({
-  createConfigManager: (options: {
-    fileName: string;
-    createDefault: () => object;
-    mergeConfig?: (defaults: object, loaded: object) => object;
-  }) => ({
-    load: async () => {
-      const defaults = options.createDefault();
-      const loaded =
-        options.fileName === "config.json" ? await loadConfig() : {};
-      return options.mergeConfig
-        ? options.mergeConfig(defaults, loaded)
-        : { ...defaults, ...loaded };
-    },
+  createConfigManager: () => ({
+    load: async () => ({ list: [] }),
     save: vi.fn(),
     saveDebounced: vi.fn(),
   }),
 }));
+vi.mock("@/platform/native/events", () => ({ listen: async () => vi.fn() }));
+vi.mock("@/services/backend-vcp-settings-client", async () => {
+  const { defaultVcpConfig } = await import("@/shared/vcp/settings");
+  return {
+    createVcpSettingsClient: () => ({
+      read: async () => ({
+        config: { ...defaultVcpConfig(), ...(await loadConfig()) },
+        revision: "initial",
+      }),
+      save: saveConfig,
+    }),
+  };
+});
 vi.mock("@/composables/useDetachedManager", async () => {
   const { ref } = await import("vue");
   return {
@@ -63,8 +76,8 @@ vi.mock("@/tools/llm-chat/stores/toolCallingStore", () => ({
 vi.mock("../services/vcpNodeProtocol", () => ({ VcpNodeProtocol: vi.fn() }));
 vi.mock("../services/VcpBridgeFactory", () => ({ vcpBridgeFactory: {} }));
 vi.mock("../services/vcpEmoticonService", () => ({
-  loadFromDisk: vi.fn(),
-  refresh: vi.fn(),
+  loadFromDisk: vi.fn(async () => {}),
+  refresh: vi.fn(async () => {}),
   clearLibrary: vi.fn(),
 }));
 vi.mock("../stores/vcpDistributedStore", () => ({
@@ -113,6 +126,7 @@ describe("VCP 启动连接", () => {
     vi.stubGlobal("WebSocket", WebSocketMock);
     distributedStore.initPromise = Promise.resolve();
     loadConfig.mockResolvedValue({ ...connectionConfig, autoConnect: true });
+    saveConfig.mockResolvedValue({ revision: "accepted" });
   });
 
   afterEach(async () => {
@@ -122,6 +136,52 @@ describe("VCP 启动连接", () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     window.history.replaceState({}, "", "/");
+  });
+
+  it("配置读取失败会结束初始化并保持连接关闭，重新加载后可连接", async () => {
+    loadConfig.mockRejectedValueOnce(new Error("fixture config unavailable"));
+    const store = useVcpStore();
+    await store.initPromise;
+    expect(store.settingsReady).toBe(false);
+    expect(store.settingsError).toContain("fixture config unavailable");
+    store.connect();
+    expect(WebSocketMock).not.toHaveBeenCalled();
+    await store.reloadSettings();
+    store.connect();
+    expect(WebSocketMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("保存前使用旧连接参数，失败保留草稿和操作身份，重试成功才使用新参数", async () => {
+    const store = useVcpStore();
+    await store.initPromise;
+    saveConfig.mockRejectedValueOnce(new Error("fixture save unavailable"));
+    store.updateConfig({ vcpKey: "fixture-new-key" });
+    expect(store.savedConfig.vcpKey).toBe("test-key");
+    await vi.advanceTimersByTimeAsync(450);
+    const original = structuredClone(saveConfig.mock.calls[0][0]);
+    expect(store.config.vcpKey).toBe("fixture-new-key");
+    expect(store.savedConfig.vcpKey).toBe("test-key");
+    expect(store.hasPendingSave).toBe(true);
+    await store.retrySettings();
+    expect(saveConfig.mock.calls[1][0]).toEqual(original);
+    store.connect();
+    expect(WebSocketMock).toHaveBeenCalledWith(
+      "ws://vcp.example/vcpinfo/VCP_Key=fixture-new-key"
+    );
+  });
+
+  it("等待配置保存时显式断开，保存回执到达后仍保持断开", async () => {
+    const store = useVcpStore();
+    await store.initPromise;
+    const held = deferred<{ revision: string }>();
+    saveConfig.mockReturnValueOnce(held.promise);
+    store.updateConfig({ vcpKey: "fixture-new-key" });
+    store.connect();
+    expect(saveConfig).toHaveBeenCalledTimes(1);
+    store.disconnect();
+    held.resolve({ revision: "accepted" });
+    await store.flushSettings();
+    expect(WebSocketMock).not.toHaveBeenCalled();
   });
 
   it("全局未开启时，旧连接配置开启也保持断开", async () => {

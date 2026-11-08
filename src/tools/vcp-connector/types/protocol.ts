@@ -21,21 +21,13 @@ export type VcpMessageType =
   | "vcp_log"
   | "UNKNOWN";
 
-/** VCP 消息的通知输出方式。 */
-export type VcpNotificationMode = "off" | "floating" | "center" | "both";
-
-export const VCP_MESSAGE_TYPES: Exclude<VcpMessageType, "UNKNOWN">[] = [
-  "RAG_RETRIEVAL_DETAILS",
-  "META_THINKING_CHAIN",
-  "AGENT_PRIVATE_CHAT_PREVIEW",
-  "AI_MEMO_RETRIEVAL",
-  "PLUGIN_STEP_STATUS",
-  "vcp_log",
-];
-
-export type VcpNotificationModeMap = Partial<
-  Record<Exclude<VcpMessageType, "UNKNOWN">, VcpNotificationMode>
->;
+export { VCP_MESSAGE_TYPES } from "@/shared/vcp/settings";
+export type {
+  VcpConfig,
+  VcpConnectionMode,
+  VcpNotificationMode,
+  VcpNotificationModeMap,
+} from "@/shared/vcp/settings";
 
 export interface VcpBaseMessage {
   type: VcpMessageType;
@@ -127,26 +119,6 @@ export type VcpMessage =
   | AiMemoRetrievalMessage
   | PluginStepStatusMessage
   | VcpLogMessage;
-
-export type VcpConnectionMode = "observer" | "distributed" | "both";
-
-export interface VcpConfig {
-  wsUrl: string;
-  vcpKey: string;
-  vcpPath: string;
-  maxHistory: number;
-  mode?: VcpConnectionMode;
-  /** VCP 聊天 API 鉴权 Key (对应后端 Key) */
-  vcpChatKey: string;
-  /** VCP 图片服务鉴权 Key (对应后端 Image_Key，用于表情包 pw=) */
-  vcpImageKey: string;
-  /** VCP 文档服务鉴权 Key (对应后端 File_Key) */
-  vcpFileKey: string;
-  /** 未单独配置消息类型时使用的通知方式。 */
-  notificationMode: VcpNotificationMode;
-  /** 每种消息类型的可选覆盖；未设置时跟随 notificationMode。 */
-  notificationModes: VcpNotificationModeMap;
-}
 
 export interface ConnectionState {
   status: "disconnected" | "connecting" | "connected" | "error";

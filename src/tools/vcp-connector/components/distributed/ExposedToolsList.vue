@@ -21,7 +21,7 @@
         <h4 class="title">暴露给 VCP 的工具</h4>
         <div class="header-actions">
           <el-switch
-            v-model="distStore.config.autoRegisterTools"
+            :model-value="distStore.config.autoRegisterTools"
             active-text="自动发现 AI 工具"
             @change="distStore.updateConfig({ autoRegisterTools: $event })"
           />

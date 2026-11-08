@@ -2,7 +2,7 @@
 
 本系列文档介绍如何为 AIO Hub 开发插件。
 
-当前桌面重构已接通共享后台清单、配置仓储及请求型 Sidecar 的后台工具运行；插件管理界面投影、作业事件、JS／Native 执行与安装生命周期的交接进度见[实施计划](../../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)。
+当前桌面重构已接通共享后台清单、配置仓储及请求型 Sidecar 的后台工具运行；窗口管理投影与插件包预检、安装替换、卸载已接后台任务；作业事件、JS／Native 执行、上下文贡献与包操作崩溃恢复的交接进度见[实施计划](../../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)。
 
 ## 插件系统概述
 
@@ -20,7 +20,7 @@ AIO Hub 的插件系统基于现有的服务架构，支持三种类型的插件
 
 ### 共用宿主开发服务
 
-插件清单由 Bun 扫描宿主指定的开发目录，开发项使用独立的 `-dev` 配置身份。Vite 继续索引 `plugins/*/index.ts` 和 `plugins/*/*.vue`，Vue 组件及其相对导入参与宿主 HMR。日常联调只需启动宿主 `bun run dev`，插件无需单独启动 Vite。
+插件清单由 Bun 扫描宿主指定的开发目录，开发项使用独立的 `-dev` 配置身份。Vite 索引 `plugins/*/*.vue` 展示组件，组件及其相对导入参与宿主 HMR。执行入口由后台按清单和保存策略装配。日常联调只需启动宿主 `bun run dev`，插件无需单独启动 Vite。
 
 独立依赖安装只改变包管理边界。宿主 Vite 通过 `resolve.dedupe` 让插件与宿主共用 Vue 运行时；插件发布时再运行自身的构建脚本。
 
@@ -207,12 +207,9 @@ await context.settings.set("enableCache", false);
 
 ### 自动加载与热重载 (HMR)
 
-在开发模式下（`bun run tauri dev`），插件会自动从 `plugins/` 目录加载：
+使用 `bun run dev` 时，Bun 读取 `plugins/` 下的开发清单，窗口使用独立的 `-dev` 身份展示保存策略及实际状态。修改清单后在插件管理中刷新，后台重新校验配置与平台入口，并按来源修订收敛运行资源。Vue 展示组件沿用 Vite HMR。
 
-- **JavaScript 插件**: Vite 开发服务器自动处理，提供热重载。
-  - **原生 TypeScript 支持**: 开发时可直接用 `.ts` 编写，Bun 原生支持。
-  - **UI 组件热重载**: 推荐使用 `.vue` 单文件组件，共享 HMR 流程。
-- **原生/Sidecar 插件**: 修改 `manifest.json` 会触发重载。`reloadable: true` 的原生插件无需重启。
+当前请求型 Sidecar 已接后台运行。作业型 Sidecar、JavaScript 与 Native 执行显示待接状态，具体进度见本页开头的实施计划。开发源码可在管理界面修改启用策略；包安装与卸载面向应用安装目录。
 
 ### 调试
 

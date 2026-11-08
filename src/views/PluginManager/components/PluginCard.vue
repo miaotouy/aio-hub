@@ -19,6 +19,7 @@ import { computed } from "vue";
 import { Delete, Setting, WarningFilled } from "@element-plus/icons-vue";
 import type { PluginProxy } from "@/services/plugin-types";
 import { getPrimaryPluginDiagnostic } from "@/services/plugin-diagnostics";
+import { pluginStatus } from "../plugin-status";
 import Avatar from "@/components/common/Avatar.vue";
 
 // Props
@@ -29,6 +30,10 @@ interface Props {
 
 const props = defineProps<Props>();
 
+const status = computed(() => pluginStatus(props.plugin));
+const desiredEnabled = computed(
+  () => props.plugin.desiredEnabled ?? props.plugin.enabled
+);
 const isBroken = computed(() => props.plugin.isBroken === true);
 const errorDiagnostics = computed(() => {
   const diagnostics = (props.plugin.diagnostics ?? []).filter(
@@ -90,16 +95,19 @@ const pluginTypeInfo = computed(() => {
         :radius="8"
         :style="{ filter: isBroken ? 'grayscale(1) opacity(0.6)' : 'none' }"
       />
-      <div v-if="!isBroken" class="plugin-toggle" @click.stop>
+      <div class="plugin-toggle" @click.stop>
         <el-tooltip
-          :content="plugin.enabled ? '禁用插件' : '启用插件'"
+          :content="desiredEnabled ? '停用插件' : '启用插件'"
           placement="right"
         >
-          <el-switch :model-value="plugin.enabled" @change="emit('toggle')" />
+          <el-switch
+            :model-value="desiredEnabled"
+            :loading="plugin.changing"
+            :disabled="plugin.changing"
+            :aria-label="`${plugin.name}启用设置`"
+            @change="emit('toggle')"
+          />
         </el-tooltip>
-      </div>
-      <div v-else class="plugin-status-tag" @click.stop>
-        <el-tag type="danger" size="small" effect="dark">不可用</el-tag>
       </div>
     </div>
 
@@ -121,8 +129,8 @@ const pluginTypeInfo = computed(() => {
             >
               Dev
             </el-tag>
-            <el-tag v-if="isBroken" type="danger" size="small" effect="plain">
-              不可用
+            <el-tag :type="status.type" size="small" effect="plain">
+              {{ status.text }}
             </el-tag>
           </div>
         </div>
@@ -130,7 +138,7 @@ const pluginTypeInfo = computed(() => {
         <!-- 操作按钮 -->
         <div class="plugin-actions" @click.stop>
           <el-button
-            v-if="!isBroken && plugin.manifest.settingsSchema"
+            v-if="plugin.manifest.settingsSchema"
             :icon="Setting"
             size="small"
             text
@@ -189,7 +197,10 @@ const pluginTypeInfo = computed(() => {
       <p v-if="!isBroken" class="plugin-description" @click.stop>
         {{ plugin.description }}
       </p>
-      <div v-else class="plugin-diagnostics" @click.stop>
+      <p v-if="!isBroken && plugin.runtimeMessage" class="diagnostic-message">
+        {{ plugin.runtimeMessage }}
+      </p>
+      <div v-if="isBroken" class="plugin-diagnostics" @click.stop>
         <section
           v-for="diagnostic in errorDiagnostics"
           :key="`${diagnostic.code}-${diagnostic.message}`"
@@ -198,15 +209,18 @@ const pluginTypeInfo = computed(() => {
           <div class="diagnostic-heading">
             <el-icon :size="15"><WarningFilled /></el-icon>
             <strong>{{ diagnostic.title }}</strong>
-            <code>{{ diagnostic.code }}</code>
           </div>
           <p class="diagnostic-message">{{ diagnostic.message }}</p>
-          <dl v-if="diagnostic.details?.length" class="diagnostic-details">
-            <div v-for="detail in diagnostic.details" :key="detail.label">
-              <dt>{{ detail.label }}</dt>
-              <dd>{{ detail.value }}</dd>
-            </div>
-          </dl>
+          <details v-if="diagnostic.details?.length">
+            <summary>开发诊断</summary>
+            <code>{{ diagnostic.code }}</code>
+            <dl class="diagnostic-details">
+              <div v-for="detail in diagnostic.details" :key="detail.label">
+                <dt>{{ detail.label }}</dt>
+                <dd>{{ detail.value }}</dd>
+              </div>
+            </dl>
+          </details>
           <p v-if="diagnostic.resolution" class="diagnostic-resolution">
             处理建议：{{ diagnostic.resolution }}
           </p>

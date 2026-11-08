@@ -159,6 +159,36 @@ export class BackendPluginRuntime {
     this.queue = task;
     return task;
   }
+  mutatePackage<T>(
+    id: string,
+    action: () => Promise<T>,
+    signal: AbortSignal
+  ): Promise<T> {
+    pluginId(id);
+    if (this.closing)
+      pluginError("PLUGIN_RUNTIME_STOPPED", "插件运行服务正在退出");
+    const task = this.queue
+      .catch(() => {})
+      .then(async () => {
+        signal.throwIfAborted();
+        this.lifetime.signal.throwIfAborted();
+        const current = this.loaded.get(id);
+        if (current) {
+          await this.remove(current);
+          this.loaded.delete(id);
+        }
+        try {
+          return await action();
+        } finally {
+          if (!this.closing) {
+            await this.reconcile();
+            this.notify();
+          }
+        }
+      });
+    this.queue = task;
+    return task;
+  }
   private async resolve(args: Record<string, unknown>): Promise<SidecarSpec> {
     pluginId(args.pluginId);
     const current = this.loaded.get(args.pluginId);
@@ -307,6 +337,7 @@ export class BackendPluginRuntime {
         registered: false,
         state: {
           id: entry.id,
+          sourceRevision: entry.revision,
           enabled,
           status: enabled ? "starting" : "disabled",
         },

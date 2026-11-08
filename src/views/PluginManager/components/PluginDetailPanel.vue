@@ -19,15 +19,14 @@ import { computed, ref, watch } from "vue";
 import { Delete, Switch } from "@element-plus/icons-vue";
 import type { PluginProxy } from "@/services/plugin-types";
 import PluginSettingsPanel from "./PluginSettingsPanel.vue";
+import { pluginStatus } from "../plugin-status";
 import Avatar from "@/components/common/Avatar.vue";
 import MarkdownIt from "markdown-it";
 import DOMPurify from "dompurify";
 import { readTextFile, exists } from "@/platform/native/fs";
 import { path } from "@/platform/native/sdk";
-import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
-const logger = createModuleLogger("PluginDetailPanel");
 const errorHandler = createModuleErrorHandler("PluginDetailPanel");
 
 // Markdown 渲染器
@@ -62,119 +61,79 @@ const readmeError = ref<string | null>(null);
 // 计算属性：插件类型显示文本
 const pluginTypeText = computed(() => {
   if (!props.plugin) return "";
-  return props.plugin.manifest.type === "javascript" ? "JavaScript" : "Sidecar";
+  return { javascript: "JavaScript", native: "Native", sidecar: "Sidecar" }[
+    props.plugin.manifest.type
+  ];
 });
 
 // 计算属性：插件状态文本
-const pluginStatusText = computed(() => {
-  if (!props.plugin) return "";
-  return props.plugin.enabled ? "已启用" : "已禁用";
-});
+const status = computed(() =>
+  props.plugin ? pluginStatus(props.plugin) : undefined
+);
+const desiredEnabled = computed(
+  () => props.plugin?.desiredEnabled ?? props.plugin?.enabled
+);
 
-// 加载 README 文件
-async function loadReadme() {
-  if (!props.plugin) {
-    readmeHtml.value = "";
-    return;
+// The selected model keeps its identity across snapshots; reload only on source changes.
+async function readReadme(plugin: PluginProxy): Promise<string> {
+  let content: string;
+  if (plugin.devMode) {
+    const source = "/" + plugin.installPath.replace(/^\/+/, "") + "/README.md";
+    const response = await fetch(source);
+    if (response.status === 404)
+      return '<p class="no-readme">此插件暂无 README 文档</p>';
+    if (!response.ok) throw Error(`HTTP ${response.status}`);
+    content = await response.text();
+    if (
+      response.headers.get("content-type")?.includes("text/html") ||
+      /^\s*<!doctype|^\s*<html/i.test(content)
+    )
+      return '<p class="no-readme">此插件暂无 README 文档</p>';
+  } else {
+    const source = await path.join(plugin.installPath, "README.md");
+    if (!(await exists(source)))
+      return '<p class="no-readme">此插件暂无 README 文档</p>';
+    content = await readTextFile(source);
   }
-
-  loadingReadme.value = true;
-  readmeError.value = null;
-  readmeHtml.value = "";
-
-  try {
-    let content: string;
-
-    if (props.plugin.devMode) {
-      // 开发模式：使用 fetch 从 Vite 开发服务器读取
-      const readmePath = props.plugin.installPath + "/README.md";
-      logger.debug("开发模式：从 Vite 加载 README", {
-        pluginId: props.plugin.id,
-        path: readmePath,
-      });
-
-      try {
-        const response = await fetch(readmePath);
-        if (!response.ok) {
-          if (response.status === 404) {
-            logger.info("README 文件不存在");
-            readmeHtml.value =
-              '<p class="no-readme">此插件暂无 README 文档</p>';
-            return;
-          }
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-
-        // 检查 Content-Type 是否为 HTML，或者是否触发了 Vite 的 SPA 路由回退
-        const contentType = response.headers.get("content-type") || "";
-        content = await response.text();
-
-        if (
-          contentType.includes("text/html") ||
-          content.trim().startsWith("<!DOCTYPE") ||
-          content.trim().startsWith("<html")
-        ) {
-          logger.info("README 文件不存在 (被 Vite 回退至 index.html)");
-          readmeHtml.value = '<p class="no-readme">此插件暂无 README 文档</p>';
-          return;
-        }
-      } catch (error) {
-        logger.warn("README 文件读取失败", { error });
-        readmeHtml.value = '<p class="no-readme">此插件暂无 README 文档</p>';
-        return;
-      }
-    } else {
-      // 生产模式：使用 Tauri fs API 读取
-      const readmePath = await path.join(props.plugin.installPath, "README.md");
-      logger.debug("生产模式：从文件系统加载 README", {
-        pluginId: props.plugin.id,
-        path: readmePath,
-      });
-
-      // 检查文件是否存在
-      const fileExists = await exists(readmePath);
-      if (!fileExists) {
-        logger.info("README 文件不存在");
-        readmeHtml.value = '<p class="no-readme">此插件暂无 README 文档</p>';
-        return;
-      }
-
-      // 读取文件内容
-      content = await readTextFile(readmePath);
-    }
-
-    // 渲染 Markdown
-    const rendered = md.render(content);
-
-    // 使用 DOMPurify 净化 HTML
-    readmeHtml.value = DOMPurify.sanitize(rendered);
-
-    logger.info("README 加载成功", { pluginId: props.plugin.id });
-  } catch (error) {
-    errorHandler.handle(error as Error, {
-      userMessage: "加载 README 失败",
-      showToUser: false,
-    });
-    readmeError.value = error instanceof Error ? error.message : "未知错误";
-    readmeHtml.value = `<p class="readme-error">加载 README 失败: ${readmeError.value}</p>`;
-  } finally {
-    loadingReadme.value = false;
-  }
+  return DOMPurify.sanitize(md.render(content));
 }
-// 监听插件变化
 watch(
-  () => props.plugin,
-  (newPlugin) => {
-    loadReadme();
-    // 如果新插件没有设置项，或者当前 tab 是设置但插件变了，则切回详情
+  () => [
+    props.plugin?.id,
+    props.plugin?.manifestRevision,
+    props.plugin?.installPath,
+  ],
+  async (_source, _previous, onCleanup) => {
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    const plugin = props.plugin;
+    readmeHtml.value = "";
+    readmeError.value = null;
+    loadingReadme.value = !!plugin;
+    if (!plugin) return;
     if (
       activeContentTab.value === "settings" &&
-      !newPlugin?.manifest.settingsSchema
-    ) {
+      !plugin.manifest.settingsSchema
+    )
       activeContentTab.value = "detail";
+    try {
+      const html = await readReadme(plugin);
+      if (current) readmeHtml.value = html;
+    } catch (error) {
+      if (current) {
+        errorHandler.handle(error as Error, {
+          userMessage: "读取插件说明失败",
+          showToUser: false,
+        });
+        readmeError.value = "说明文件暂时无法读取，请检查插件文件后刷新";
+      }
+    } finally {
+      if (current) loadingReadme.value = false;
     }
   },
-  { immediate: true, deep: true }
+  { immediate: true }
 );
 
 // 监听 initialTab 变化
@@ -217,11 +176,8 @@ watch(
             <div class="title-row">
               <h1 class="plugin-name">{{ plugin.name }}</h1>
               <div class="badges">
-                <el-tag
-                  :type="plugin.enabled ? 'success' : 'info'"
-                  size="small"
-                >
-                  {{ pluginStatusText }}
+                <el-tag :type="status?.type" size="small">
+                  {{ status?.text }}
                 </el-tag>
                 <el-tag
                   :type="
@@ -248,21 +204,24 @@ watch(
               <span class="author">{{ plugin.manifest.author }}</span>
               <span class="separator">·</span>
               <span class="version">v{{ plugin.manifest.version }}</span>
-              <span class="separator">·</span>
-              <span class="plugin-id">{{ plugin.id }}</span>
             </div>
             <p class="description">{{ plugin.description }}</p>
+            <p v-if="plugin.runtimeMessage" role="status">
+              {{ plugin.runtimeMessage }}
+            </p>
           </div>
         </div>
 
         <!-- 操作按钮 -->
         <div class="action-bar">
           <el-button
-            :type="plugin.enabled ? 'default' : 'primary'"
+            :type="desiredEnabled ? 'default' : 'primary'"
+            :loading="plugin.changing"
+            :disabled="plugin.changing"
             :icon="Switch"
             @click="emit('toggle')"
           >
-            {{ plugin.enabled ? "禁用插件" : "启用插件" }}
+            {{ desiredEnabled ? "停用插件" : "启用插件" }}
           </el-button>
 
           <el-tooltip
@@ -297,6 +256,7 @@ watch(
                   <el-icon class="is-loading"><i class="ep-loading" /></el-icon>
                   <span>加载 README...</span>
                 </div>
+                <p v-else-if="readmeError" role="alert">{{ readmeError }}</p>
                 <div
                   v-else
                   class="readme-content markdown-body"
@@ -305,64 +265,25 @@ watch(
               </div>
             </div>
 
-            <!-- 右侧信息栏 -->
-            <div class="info-sidebar">
-              <div class="info-section">
-                <h3 class="section-title">插件信息</h3>
-                <div class="info-list">
-                  <div class="info-item">
-                    <span class="label">插件 ID</span>
-                    <span class="value">{{ plugin.id }}</span>
-                  </div>
-                  <div class="info-item">
-                    <span class="label">版本</span>
-                    <span class="value">{{ plugin.manifest.version }}</span>
-                  </div>
-                  <div class="info-item">
-                    <span class="label">作者</span>
-                    <span class="value">{{ plugin.manifest.author }}</span>
-                  </div>
-                  <div class="info-item">
-                    <span class="label">类型</span>
-                    <span class="value">{{ pluginTypeText }}</span>
-                  </div>
-                  <div class="info-item">
-                    <span class="label">主机版本</span>
-                    <span class="value">{{
-                      plugin.manifest.host.appVersion
-                    }}</span>
-                  </div>
-                  <div v-if="!plugin.devMode" class="info-item">
-                    <span class="label">安装路径</span>
-                    <span class="value path">{{ plugin.installPath }}</span>
-                  </div>
-                  <div v-else class="info-item">
-                    <span class="label">源码路径</span>
-                    <span class="value path">{{ plugin.installPath }}</span>
-                  </div>
-                  <div
-                    v-if="
-                      plugin.manifest.tags && plugin.manifest.tags.length > 0
-                    "
-                    class="info-item"
-                  >
-                    <span class="label">标签</span>
-                    <div class="tag-list">
-                      <el-tag
-                        v-for="tag in plugin.manifest.tags"
-                        :key="tag"
-                        size="small"
-                        effect="plain"
-                        type="info"
-                        class="info-tag-item"
-                      >
-                        {{ tag }}
-                      </el-tag>
-                    </div>
-                  </div>
+            <details class="developer-info">
+              <summary>开发诊断</summary>
+              <dl class="info-list">
+                <div class="info-item">
+                  <dt class="label">插件 ID</dt>
+                  <dd class="value">{{ plugin.id }}</dd>
                 </div>
-              </div>
-            </div>
+                <div class="info-item">
+                  <dt class="label">主机版本</dt>
+                  <dd class="value">{{ plugin.manifest.host.appVersion }}</dd>
+                </div>
+                <div class="info-item">
+                  <dt class="label">
+                    {{ plugin.devMode ? "源码路径" : "安装路径" }}
+                  </dt>
+                  <dd class="value path">{{ plugin.installPath }}</dd>
+                </div>
+              </dl>
+            </details>
           </div>
         </el-tab-pane>
 
@@ -537,12 +458,14 @@ watch(
 .content-section {
   flex: 1;
   display: flex;
+  flex-direction: column;
   overflow: hidden;
   min-height: 0;
 }
 
 .main-content {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   min-width: 0;
 }
@@ -714,28 +637,21 @@ watch(
   padding: 40px 20px;
 }
 
-/* ========== 右侧信息栏 ========== */
-.info-sidebar {
-  width: 280px;
+/* Technical context stays available without taking over the reading pane. */
+.developer-info {
   flex-shrink: 0;
-  border-left: var(--border-width) solid var(--border-color);
-  overflow-y: auto;
-  padding: 24px 20px;
+  max-height: 45%;
+  overflow: auto;
+  padding: 16px 24px;
+  border-top: var(--border-width) solid var(--border-color);
 }
-
-.info-section {
-  margin-bottom: 24px;
-}
-
-.section-title {
-  font-size: 14px;
-  font-weight: 600;
+.developer-info summary {
+  cursor: pointer;
   color: var(--text-color-secondary);
-  margin: 0 0 16px 0;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
-
+.developer-info dd {
+  margin: 0;
+}
 .info-list {
   display: flex;
   flex-direction: column;
@@ -783,24 +699,20 @@ watch(
 }
 
 /* ========== 滚动条样式 ========== */
-.main-content::-webkit-scrollbar,
-.info-sidebar::-webkit-scrollbar {
+.main-content::-webkit-scrollbar {
   width: 6px;
 }
 
-.main-content::-webkit-scrollbar-track,
-.info-sidebar::-webkit-scrollbar-track {
+.main-content::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.main-content::-webkit-scrollbar-thumb,
-.info-sidebar::-webkit-scrollbar-thumb {
+.main-content::-webkit-scrollbar-thumb {
   background: var(--border-color);
   border-radius: 3px;
 }
 
-.main-content::-webkit-scrollbar-thumb:hover,
-.info-sidebar::-webkit-scrollbar-thumb:hover {
+.main-content::-webkit-scrollbar-thumb:hover {
   background: var(--text-color-secondary);
 }
 
@@ -811,10 +723,6 @@ watch(
 /* ========== 响应式设计 - 使用容器查询 ========== */
 /* 中等宽度：缩小侧边栏 */
 @container detail-panel (max-width: 1200px) {
-  .info-sidebar {
-    width: 220px;
-  }
-
   .readme-area {
     padding: 24px;
     max-width: 800px;
@@ -825,14 +733,6 @@ watch(
 @container detail-panel (max-width: 700px) {
   .content-section {
     flex-direction: column;
-  }
-
-  .info-sidebar {
-    width: 100%;
-    border-left: none;
-    border-top: var(--border-width) solid var(--border-color);
-    max-height: 400px;
-    order: 1; /* 插件信息在上面 */
   }
 
   .main-content {

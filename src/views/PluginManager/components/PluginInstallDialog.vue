@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { PluginManifest } from "@/services/plugin-types";
+import type { PluginPackagePreflight } from "@/shared/runtime/plugins";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import {
   ElButton,
@@ -35,11 +35,9 @@ export type InstallType =
 /**
  * 预检结果接口
  */
-export interface PreflightResult {
+export interface PreflightResult extends PluginPackagePreflight {
   /** ZIP 文件路径 */
   zipPath: string;
-  /** 插件元数据 */
-  manifest: PluginManifest;
   /** 安装类型 */
   installType: InstallType;
   /** 现有插件的版本（如果存在） */

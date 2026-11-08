@@ -50,6 +50,12 @@ export async function autoRegisterServices(
       } catch (error) {
         errorHandler.error(error, "连接后台工具失败，请重试");
       }
+      try {
+        const { pluginManager } = await import("./plugin-manager");
+        await pluginManager.initialize();
+      } catch (error) {
+        errorHandler.error(error, "读取插件状态失败，请在插件管理中刷新");
+      }
       toolsStore.initializeOrder();
       toolsStore.setReady();
       logger.info("工具界面加载完成", { views: loaded.size, failed });

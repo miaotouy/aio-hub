@@ -236,18 +236,30 @@ export class PluginCatalog {
           pluginId(id);
           if (!origin.dev && child.name !== data.id)
             pluginError("PLUGIN_MANIFEST_INVALID", "插件目录与清单标识不一致");
-          sources.set(
-            id,
-            path.dirname(await applicationPath(origin.root, relative))
+          const source = path.dirname(
+            await applicationPath(origin.root, relative)
           );
+          const directoryIdentity = origin.dev
+            ? undefined
+            : await fs.stat(source, { bigint: true });
+          // A staged replacement has a new directory identity even with identical manifest bytes.
+          const revision = hash([
+            raw.toString("base64"),
+            directoryIdentity
+              ? [
+                  directoryIdentity.dev.toString(),
+                  directoryIdentity.ino.toString(),
+                  directoryIdentity.birthtimeNs.toString(),
+                ]
+              : null,
+          ]);
+          sources.set(id, source);
           entries.push({
             id,
             manifest: data,
-            installPath: origin.dev
-              ? "plugins/" + child.name
-              : path.dirname(await applicationPath(origin.root, relative)),
+            installPath: origin.dev ? "plugins/" + child.name : source,
             devMode: origin.dev,
-            revision: hash(raw.toString("base64")),
+            revision,
           });
         } catch {
           failures.push({

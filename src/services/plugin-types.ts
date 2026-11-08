@@ -456,6 +456,13 @@ export interface JsPluginExport {
  * 将插件包装成符合 ToolRegistry 接口的代理对象
  */
 export interface PluginProxy extends ToolRegistry {
+  name?: string;
+  description?: string;
+  manifestRevision?: string;
+  desiredEnabled?: boolean;
+  runtimeStatus?: import("../shared/runtime/plugins").PluginRuntimeEntry["status"];
+  runtimeMessage?: string;
+  changing?: boolean;
   /** 插件清单 */
   manifest: PluginManifest;
   /** 插件安装路径 */

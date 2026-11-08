@@ -163,7 +163,12 @@ afterEach(async () => {
   await registry.shutdown();
   await management.shutdown();
   // root is mkdtemp's explicit test workspace; all children are test fixtures.
-  await fs.rm(root, { recursive: true, force: true });
+  await fs.rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 6,
+    retryDelay: 100,
+  });
 });
 it("admits declared sidecar methods through durable user tasks and supplies only saved plugin/environment inputs", async () => {
   const folder = await fixture("one");

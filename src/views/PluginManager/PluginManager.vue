@@ -111,20 +111,26 @@ const handlePluginSelect = (
   }
 };
 
+const stopPluginObservation = pluginManager.subscribe(() => {
+  if (
+    selectedPlugin.value &&
+    !pluginManager.getPlugin(selectedPlugin.value.id)
+  ) {
+    selectedPlugin.value = null;
+    isPanelCollapsed.value = true;
+  }
+});
+onUnmounted(stopPluginObservation);
+
 // 切换插件启用状态
 const handleTogglePlugin = async () => {
   if (!selectedPlugin.value) return;
 
   try {
-    if (selectedPlugin.value.enabled) {
-      await selectedPlugin.value.disable();
-      customMessage.success(`已禁用插件: ${selectedPlugin.value.name}`);
-    } else {
-      await selectedPlugin.value.enable(
-        pluginManager.createPluginContext(selectedPlugin.value.id)
-      );
-      customMessage.success(`已启用插件: ${selectedPlugin.value.name}`);
-    }
+    const plugin = selectedPlugin.value;
+    const enabled = !(plugin.desiredEnabled ?? plugin.enabled);
+    await pluginManager.setEnabled(plugin.id, enabled);
+    customMessage.success(enabled ? "已保存启用设置" : "已停用插件");
   } catch (error) {
     errorHandler.error(error, "操作失败");
   }

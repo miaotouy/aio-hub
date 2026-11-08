@@ -225,6 +225,7 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       "data-filter",
       "text-diff",
       "process",
+      "aio-plugin-manager",
       "aio-file-operator",
       "vcp-connector",
     ]);

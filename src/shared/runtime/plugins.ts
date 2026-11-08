@@ -39,7 +39,14 @@ export interface PluginStatesSave {
   expectedRevision: string;
   states: Record<string, boolean | null>;
 }
+export const PLUGIN_PACKAGE_TOOL_ID = "aio-plugin-manager";
+export interface PluginPackagePreflight {
+  manifest: PluginManifest;
+  archiveRevision: string;
+  expectedRevision: string | null;
+}
 export interface PluginRuntimeEntry {
+  sourceRevision?: string;
   id: string;
   enabled: boolean;
   status:

@@ -4,13 +4,15 @@ import PluginCard from "../PluginCard.vue";
 import type { PluginProxy } from "@/services/plugin-types";
 
 describe("PluginCard diagnostics", () => {
-  it("renders the failure code, context and resolution", () => {
+  it("keeps failed plugin controls usable and puts technical context behind an explicit disclosure", async () => {
     const plugin = {
       id: "test-sidecar",
       name: "Test Sidecar",
       description: "test",
       installPath: "plugins/test-sidecar",
       enabled: false,
+      desiredEnabled: true,
+      runtimeStatus: "failed",
       devMode: true,
       isBroken: true,
       manifest: {
@@ -21,6 +23,7 @@ describe("PluginCard diagnostics", () => {
         author: "test",
         type: "sidecar",
         host: { appVersion: ">=0.0.0", apiVersion: 3 },
+        settingsSchema: { version: "1", properties: {} },
       },
       diagnostics: [
         {
@@ -44,17 +47,29 @@ describe("PluginCard diagnostics", () => {
           Avatar: true,
           ElButton: { template: "<button><slot /></button>" },
           ElIcon: { template: "<i><slot /></i>" },
-          ElSwitch: true,
+          ElSwitch: {
+            props: ["modelValue", "disabled", "loading"],
+            emits: ["change"],
+            template: `<button class="switch" :disabled="disabled" @click="$emit('change', !modelValue)" />`,
+          },
           ElTag: { template: "<span><slot /></span>" },
-          ElTooltip: true,
+          ElTooltip: { template: "<div><slot /></div>" },
         },
       },
     });
 
-    expect(wrapper.text()).toContain("不可用");
-    expect(wrapper.text()).toContain("PLUGIN_PROTOCOL_METHOD_UNSUPPORTED");
-    expect(wrapper.text()).toContain("未知方法: submitOcrJob");
-    expect(wrapper.text()).toContain("plugins/test-sidecar");
-    expect(wrapper.text()).toContain("确认 manifest 与 Sidecar 来自同一次构建");
+    // The enabled policy remains controllable even while the process is unavailable.
+    const button = wrapper.get("button.switch");
+    expect(button.attributes("disabled")).toBeUndefined();
+    await button.trigger("click");
+    expect(wrapper.emitted("toggle")).toHaveLength(1);
+    const settings = wrapper
+      .findAll("button")
+      .find((button) => button.text() === "设置")!;
+    await settings.trigger("click");
+    expect(wrapper.emitted("settings")).toHaveLength(1);
+    const disclosure = wrapper.get("details");
+    expect(disclosure.attributes("open")).toBeUndefined();
+    expect(disclosure.text()).toContain("PLUGIN_PROTOCOL_METHOD_UNSUPPORTED");
   });
 });

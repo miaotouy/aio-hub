@@ -18,20 +18,13 @@
  * 提供插件的加载、卸载等运行时管理功能
  */
 
-import { toolRegistryManager } from "./registry";
-import { createPluginLoader, PluginLoader } from "./plugin-loader";
 import type { PluginProxy } from "./plugin-types";
-import {
-  clearPluginRuntimeFailures,
-  getPrimaryPluginDiagnostic,
-  markPluginRuntimeFailure,
-} from "./plugin-diagnostics";
 import { useToolsStore } from "@/stores/tools";
+import { getActivePinia, type Pinia } from "pinia";
 import type { ToolConfig } from "@/presentation/tools";
-import { markRaw, h, ref, reactive, type Component } from "vue";
+import { markRaw, h, ref, type Component } from "vue";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { pluginStateService } from "./plugin-state.service";
 import { pluginConfigService } from "./plugin-config.service";
 import { pluginEnvironmentService } from "./plugin-environment.service";
 import type { PluginContext, PluginStorageAPI } from "./plugin-types";
@@ -40,8 +33,39 @@ import {
   registerSettingItem,
 } from "@/tools/llm-chat/composables/settings/usePluginSettings";
 import { getAppConfigDir } from "@/utils/appPath";
-import { emit, listen } from "@/platform/native/events";
+import { listen } from "@/platform/native/events";
 
+import { backendPluginClient } from "./backend-plugin-client";
+import { backendToolsClient } from "./backend-tools-client";
+import { createPluginProjection } from "./plugin-projection";
+import {
+  PLUGIN_PACKAGE_TOOL_ID,
+  type PluginPackagePreflight,
+} from "../shared/runtime/plugins";
+import { toolCatalog } from "./tool-catalog";
+import type { ToolArguments, ToolTaskSnapshot } from "../shared/runtime/tools";
+const componentModules = import.meta.glob<{ default: Component }>(
+  "/plugins/*/*.vue"
+);
+async function userTask(
+  method: string,
+  args: ToolArguments,
+  onProgress?: (task: ToolTaskSnapshot) => void
+) {
+  const receipt = await backendToolsClient.submit({
+    operationId: crypto.randomUUID(),
+    toolId: PLUGIN_PACKAGE_TOOL_ID,
+    method,
+    args,
+  });
+  const task = await backendToolsClient.waitForTask(receipt.id, { onProgress });
+  if (task.status !== "completed")
+    throw Object.assign(
+      new Error(task.error?.message ?? "插件操作未完成，请刷新后检查"),
+      { code: task.error?.code }
+    );
+  return task.result;
+}
 const logger = createModuleLogger("services/plugin-manager");
 const errorHandler = createModuleErrorHandler("services/plugin-manager");
 
@@ -220,8 +244,8 @@ function createPluginComponentLoader(
       const { join } = await import("@/platform/native/path");
 
       if (isDevMode) {
-        // 开发模式：从 window.__PLUGIN_COMPONENTS__ 获取组件加载器
-        const componentPath = `/${pluginPath}/${componentFile}`;
+        // 开发模式只加载已扫描的展示组件。
+        const componentPath = `/${pluginPath.replace(/^\/+|\/+$/g, "")}/${componentFile}`;
 
         logger.info("加载开发模式插件组件", {
           pluginPath,
@@ -230,14 +254,10 @@ function createPluginComponentLoader(
         });
 
         // 检查组件是否已被 glob 扫描
-        if (!window.__PLUGIN_COMPONENTS__) {
-          throw new Error("插件组件注册表未初始化");
-        }
-
-        const componentLoader = window.__PLUGIN_COMPONENTS__.get(componentPath);
+        const componentLoader = componentModules[componentPath];
         if (!componentLoader) {
           throw new Error(
-            `未找到插件组件: ${componentPath}\n可用组件: ${Array.from(window.__PLUGIN_COMPONENTS__.keys()).join(", ")}`
+            `未找到插件组件: ${componentPath}\n可用组件: ${Object.keys(componentModules).join(", ")}`
           );
         }
 
@@ -347,17 +367,22 @@ function createPluginComponentLoader(
 /**
  * 从插件代理注册UI到工具store
  */
-async function registerPluginUi(plugin: PluginProxy): Promise<void> {
+async function registerPluginUi(
+  plugin: PluginProxy,
+  current: () => boolean = () => true,
+  pinia?: Pinia
+): Promise<void> {
   const { manifest, installPath, id: pluginId } = plugin;
 
   if (!manifest.ui) {
     return; // 没有UI配置，跳过
   }
 
-  const toolsStore = useToolsStore();
+  const toolsStore = useToolsStore(pinia);
 
   // 创建插件图标
   const icon = await createPluginIcon(installPath, manifest.ui.icon);
+  if (!current()) return;
 
   // 构造 ToolConfig 对象
   const toolConfig: ToolConfig = {
@@ -382,8 +407,8 @@ async function registerPluginUi(plugin: PluginProxy): Promise<void> {
 /**
  * 从工具store移除插件UI
  */
-export function unregisterPluginUi(pluginId: string): void {
-  const toolsStore = useToolsStore();
+export function unregisterPluginUi(pluginId: string, pinia?: Pinia): void {
+  const toolsStore = useToolsStore(pinia);
   // 注意：这里的 pluginId 应该是带后缀的（如果是开发版）
   const toolPath = `/plugin-${pluginId}`;
 
@@ -396,16 +421,112 @@ export function unregisterPluginUi(pluginId: string): void {
  * 插件管理器类
  */
 class PluginManager {
-  private loader: PluginLoader | null = null;
-  private initialized = false;
-
-  // 响应式插件状态追踪
-  public pluginStates = reactive<
-    Record<string, { enabled: boolean; isBroken: boolean }>
-  >({});
-
+  private projection = createPluginProjection({
+    ...backendPluginClient,
+    observe: (changed) => listen("plugins://changed", changed),
+    async invoke(id, method, args) {
+      const receipt = await backendToolsClient.submit({
+        operationId: crypto.randomUUID(),
+        toolId: id,
+        method,
+        args,
+      });
+      const task = await backendToolsClient.waitForTask(receipt.id);
+      if (task.status !== "completed")
+        throw Object.assign(
+          new Error(task.error?.message ?? "插件调用未完成"),
+          { code: task.error?.code }
+        );
+      return task.result;
+    },
+    restart: async (id, expectedRevision) => {
+      await userTask("restart_plugin", { id, expectedRevision });
+    },
+  });
+  public pluginStates = this.projection.states;
+  public error = this.projection.error;
+  public catalogFailures = this.projection.failures;
+  private uiRevisions = new Map<string, string>();
+  private iconRevisions = new Map<string, string>();
+  private presentationPinia?: Pinia;
+  private disposed = false;
   constructor() {
-    // 构造函数中不再创建 context，延迟到使用时
+    this.projection.subscribe(() => {
+      void this.syncPresentation().catch((e) =>
+        logger.warn("插件界面更新失败", e)
+      );
+    });
+  }
+  private async syncPresentation() {
+    if (this.disposed || !this.presentationPinia) return;
+    const plugins = this.getInstalledPlugins(),
+      keep = new Map(
+        plugins
+          .filter((p) => p.enabled && p.manifest.ui)
+          .map((p) => [p.id, p.manifestRevision])
+      );
+    for (const [id, revision] of this.uiRevisions)
+      if (keep.get(id) !== revision) {
+        unregisterPluginUi(id, this.presentationPinia);
+        this.uiRevisions.delete(id);
+      }
+    await Promise.all(
+      plugins.map(async (plugin) => {
+        const revision = plugin.manifestRevision!;
+        const sameEntry = () =>
+          !this.disposed &&
+          this.getPlugin(plugin.id) === plugin &&
+          plugin.manifestRevision === revision;
+        if (this.iconRevisions.get(plugin.id) !== revision) {
+          const iconUrl = await resolvePluginIconUrl(
+            plugin.installPath,
+            plugin.manifest.icon
+          );
+          if (!sameEntry()) return;
+          plugin.iconUrl = iconUrl;
+          this.iconRevisions.set(plugin.id, revision);
+        }
+        if (
+          !plugin.enabled ||
+          !plugin.manifest.ui ||
+          this.uiRevisions.get(plugin.id) === revision
+        )
+          return;
+        const current = () =>
+          !this.disposed &&
+          this.getPlugin(plugin.id) === plugin &&
+          plugin.enabled &&
+          plugin.manifestRevision === revision;
+        await registerPluginUi(plugin, current, this.presentationPinia);
+        if (current()) this.uiRevisions.set(plugin.id, revision);
+      })
+    );
+    await toolCatalog.refresh();
+  }
+  subscribe(listener: () => void) {
+    return this.projection.subscribe(listener);
+  }
+  async initialize() {
+    this.presentationPinia ??= getActivePinia();
+    await this.projection.connect();
+    await this.syncPresentation();
+  }
+  async loadAllPlugins() {
+    await this.projection.reload();
+  }
+  async refresh() {
+    await this.projection.refresh();
+  }
+  setEnabled(id: string, enabled: boolean) {
+    return this.projection.setEnabled(id, enabled);
+  }
+  dispose() {
+    this.disposed = true;
+    this.projection.dispose();
+    for (const id of this.uiRevisions.keys())
+      unregisterPluginUi(id, this.presentationPinia);
+    this.uiRevisions.clear();
+    this.iconRevisions.clear();
   }
 
   /**
@@ -554,425 +675,68 @@ class PluginManager {
     };
   }
 
-  /**
-   * 初始化插件管理器
-   */
-  async initialize(): Promise<void> {
-    if (this.initialized) {
-      logger.warn("插件管理器已初始化");
-      return;
-    }
-
-    logger.info("初始化插件管理器");
-
-    // 初始化插件状态服务
-    await pluginStateService.initialize();
-
-    // 监听来自其他窗口的状态变更
-    listen<{ pluginId: string; enabled: boolean }>(
-      "plugin-runtime-state-changed",
-      (event) => {
-        const { pluginId, enabled } = event.payload;
-        logger.info(`收到跨窗口插件状态变更: ${pluginId} -> ${enabled}`);
-        this.updateRuntimeState(pluginId, enabled, true);
-      }
-    ).catch((err) => {
-      logger.error("监听插件状态变更失败", err);
-    });
-
-    this.loader = await createPluginLoader();
-    this.initialized = true;
+  /** Compatibility notification; executable adapters cannot mutate the projection. */
+  async updateRuntimeState(_id: string, _enabled: boolean, _remote = false) {
+    await this.refresh();
   }
-
-  /**
-   * 加载所有插件
-   */
-  async loadAllPlugins(): Promise<void> {
-    if (!this.loader) {
-      throw new Error("插件管理器未初始化");
-    }
-
-    const result = await this.loader.loadAll();
-
-    // 注册加载成功的插件到工具注册表
-    if (result.plugins.length > 0) {
-      await toolRegistryManager.register(...result.plugins);
-
-      // 注册插件UI（仅为启用的插件注册）
-      for (const plugin of result.plugins) {
-        try {
-          // 预先解析图标 URL
-          plugin.iconUrl = await resolvePluginIconUrl(
-            plugin.installPath,
-            plugin.manifest.icon
-          );
-
-          // 初始化响应式状态
-          let isBroken = (plugin as any).isBroken || false;
-          // 根据持久化状态决定是否激活插件
-          const shouldEnable = await pluginStateService.isEnabled(plugin.id);
-          if (shouldEnable && !isBroken) {
-            logger.info(`正在激活插件: ${plugin.id}`);
-            try {
-              await plugin.enable(this.createPluginContext(plugin.id));
-            } catch (enableError) {
-              logger.error(
-                `激活插件 ${plugin.id} 失败，将自动禁用并标记为不可用`,
-                enableError
-              );
-              isBroken = true;
-              markPluginRuntimeFailure(plugin, "activation", enableError);
-
-              // 确保清理可能已经启动的后台进程
-              try {
-                await plugin.disable();
-              } catch (disableError) {
-                logger.warn(`清理失败的插件进程时发生错误: ${plugin.id}`, {
-                  disableError,
-                });
-              }
-
-              // 自动持久化为禁用状态，防止下次启动再次卡死
-              await pluginStateService.setEnabled(plugin.id, false);
-            }
-          }
-
-          this.pluginStates[plugin.id] = {
-            enabled: plugin.enabled,
-            isBroken,
-          };
-
-          // 注意：plugin.enable() 内部已经调用了 updateRuntimeState()，
-          // updateRuntimeState() 已经负责了 registerPluginUi()。
-          // 这里不需要再次手动注册，除非插件是禁用的。
-          if (isBroken) {
-            logger.warn(`跳过不可用插件的UI注册: ${plugin.id}`, {
-              enabled: plugin.enabled,
-              isBroken,
-              diagnostic:
-                getPrimaryPluginDiagnostic(plugin) ??
-                plugin.error?.message ??
-                "未记录具体故障原因",
-            });
-          } else if (!plugin.enabled) {
-            logger.info(`跳过禁用插件的UI注册: ${plugin.id}`, {
-              enabled: false,
-              isBroken: false,
-            });
-          }
-        } catch (error) {
-          errorHandler.error(error, "初始化插件失败", {
-            context: { pluginId: plugin.manifest.id },
-          });
-        }
-      }
-    }
-
-    if (result.failed.length > 0) {
-      logger.warn(`${result.failed.length} 个插件加载失败`, {
-        failed: result.failed.map((f) => ({
-          id: f.id,
-          error: f.error.message,
-        })),
-      });
-    }
-  }
-
-  /**
-   * 更新插件的运行状态（由适配器调用）
-   * @internal
-   * @param isRemote 是否为来自其他窗口的远程同步更新
-   */
-  public async updateRuntimeState(
-    pluginId: string,
-    enabled: boolean,
-    isRemote: boolean = false
-  ): Promise<void> {
-    // 防止状态未改变时的重复处理（以及潜在的死循环）
-    if (
-      this.pluginStates[pluginId] &&
-      this.pluginStates[pluginId].enabled === enabled
-    ) {
-      return;
-    }
-
-    if (this.pluginStates[pluginId]) {
-      this.pluginStates[pluginId].enabled = enabled;
-    } else {
-      this.pluginStates[pluginId] = { enabled, isBroken: false };
-    }
-
-    const plugin = this.getPlugin(pluginId);
-
-    if (enabled && plugin?.compatibilityError) {
-      if (this.pluginStates[pluginId]) {
-        this.pluginStates[pluginId].enabled = false;
-        this.pluginStates[pluginId].isBroken = true;
-      } else {
-        this.pluginStates[pluginId] = { enabled: false, isBroken: true };
-      }
-      plugin.enabled = false;
-      throw plugin.compatibilityError;
-    }
-
-    // 如果是远程更新，或者状态不一致，同步插件实例的启用状态
-    if (plugin && plugin.enabled !== enabled) {
-      if (enabled) {
-        try {
-          await plugin.enable(this.createPluginContext(pluginId));
-          // 成功启用，清除损坏标记
-          if (this.pluginStates[pluginId]) {
-            this.pluginStates[pluginId].isBroken = false;
-          }
-          if ((plugin as any).isBroken) {
-            (plugin as any).isBroken = false;
-            delete (plugin as any).error;
-            clearPluginRuntimeFailures(plugin);
-          }
-        } catch (enableError) {
-          logger.error(
-            `手动启用插件 ${pluginId} 失败，自动回滚为禁用并标记为不可用`,
-            enableError
-          );
-
-          // 标记为不可用
-          if (this.pluginStates[pluginId]) {
-            this.pluginStates[pluginId].isBroken = true;
-          } else {
-            this.pluginStates[pluginId] = { enabled: false, isBroken: true };
-          }
-          markPluginRuntimeFailure(plugin, "activation", enableError);
-
-          // 确保清理可能已经启动的后台进程
-          try {
-            await plugin.disable();
-          } catch (disableError) {
-            logger.warn(`清理失败的插件进程时发生错误: ${pluginId}`, {
-              disableError,
-            });
-          }
-
-          // 强制回滚状态
-          enabled = false;
-          await pluginStateService.setEnabled(pluginId, false);
-        }
-      } else {
-        await plugin.disable();
-      }
-    }
-
-    // 处理 UI 注册/注销
-    if (!enabled) {
-      unregisterPluginUi(pluginId);
-    } else if (plugin && !this.isUiRegistered(pluginId)) {
-      registerPluginUi(plugin);
-    }
-
-    // 如果不是来自远程的更新（即本窗口发起的），则广播给其他窗口
-    if (!isRemote) {
-      emit("plugin-runtime-state-changed", { pluginId, enabled }).catch(
-        (err) => {
-          logger.error("广播插件状态失败", err);
-        }
-      );
-    }
-  }
-
-  /**
-   * 检查插件 UI 是否已注册
-   */
-  private isUiRegistered(pluginId: string): boolean {
-    const toolsStore = useToolsStore();
-    return toolsStore.tools.some((t) => t.path === `/plugin-${pluginId}`);
-  }
-
-  /**
-   * 卸载插件
-   * @param pluginId 插件 ID
-   * @param silent 是否静默卸载（不显示确认弹窗），主要用于升级/降级流程
-   */
-  async uninstallPlugin(
-    pluginId: string,
-    silent: boolean = false
-  ): Promise<void> {
-    if (!this.loader) {
-      throw new Error("插件管理器未初始化");
-    }
-
-    logger.info(`开始卸载插件: ${pluginId}`, { silent });
-
-    // 1. 移除插件UI
-    try {
-      unregisterPluginUi(pluginId);
-    } catch (error) {
-      errorHandler.error(error, "移除插件UI失败", { context: { pluginId } });
-    }
-
-    // 2. 从工具注册表注销
-    const unregistered = await toolRegistryManager.unregister(pluginId);
-    if (!unregistered) {
-      logger.warn(`插件 ${pluginId} 未在工具注册表中找到`);
-    }
-
-    // 3. 删除插件文件到回收站
-    await this.loader.uninstall(pluginId);
-
-    logger.info(`插件 ${pluginId} 卸载完成`);
-  }
-  /**
-   * 获取所有已安装的插件
-   */
   getInstalledPlugins(): PluginProxy[] {
-    const allRegistries = toolRegistryManager.getAllTools();
-
-    // 过滤出插件（检查是否有 manifest 属性）
-    return allRegistries.filter(
-      (registry): registry is PluginProxy =>
-        "manifest" in registry && "enabled" in registry
+    return this.projection.list.value;
+  }
+  getPlugin(id: string) {
+    return this.getInstalledPlugins().find((p) => p.id === id);
+  }
+  isPluginInstalled(id: string) {
+    return !!this.getPlugin(id);
+  }
+  getActivePlugin(id: string) {
+    const base = id.endsWith("-dev") ? id.slice(0, -4) : id;
+    const dev = this.getPlugin(base + "-dev"),
+      prod = this.getPlugin(base);
+    return (
+      [dev, prod].find((p) => p?.enabled) ?? this.getPlugin(id) ?? prod ?? dev
     );
   }
-
-  /**
-   * 检查插件是否已安装
-   */
-  isPluginInstalled(pluginId: string): boolean {
-    return toolRegistryManager.hasTool(pluginId);
+  async uninstallPlugin(id: string, _silent = false) {
+    const plugin = this.getPlugin(id);
+    if (!plugin?.manifestRevision) throw Error("插件已变化，请刷新后重试");
+    await userTask("uninstall_plugin", {
+      id,
+      expectedRevision: plugin.manifestRevision,
+    });
+    await this.refresh();
   }
-
-  /**
-   * 获取插件信息
-   * @param pluginId 插件 ID
-   * @returns 插件代理对象，如果不存在则返回 undefined
-   */
-  getPlugin(pluginId: string): PluginProxy | undefined {
-    try {
-      const registry = toolRegistryManager.getRegistry(pluginId);
-      if ("manifest" in registry && "enabled" in registry) {
-        return registry as PluginProxy;
-      }
-    } catch {
-      // 工具不存在
-    }
-    return undefined;
+  async preflightPlugin(zipPath: string): Promise<PluginPackagePreflight> {
+    return backendToolsClient.query(
+      PLUGIN_PACKAGE_TOOL_ID,
+      "preflight_plugin_package",
+      { zipPath }
+    );
   }
-
-  /**
-   * 获取活跃（已启用且未损坏）的插件，支持自动在开发版和生产版之间切换
-   * @param pluginId 插件 ID（可以是原 ID 或带 -dev 后缀的 ID）
-   */
-  getActivePlugin(pluginId: string): PluginProxy | undefined {
-    const isDevId = pluginId.endsWith("-dev");
-    const baseId = isDevId ? pluginId.replace(/-dev$/, "") : pluginId;
-    const devId = isDevId ? pluginId : `${pluginId}-dev`;
-
-    const prodPlugin = this.getPlugin(baseId);
-    const devPlugin = this.getPlugin(devId);
-
-    // 辅助函数：检查插件是否已启用且未损坏
-    const isPluginActive = (plugin: PluginProxy | undefined) => {
-      if (!plugin) return false;
-      const state = this.pluginStates[plugin.id];
-      if (state?.isBroken) return false;
-      return state?.enabled ?? plugin.enabled;
+  async installPluginFromZip(
+    zipPath: string,
+    preflight?: PluginPackagePreflight,
+    onProgress?: (task: ToolTaskSnapshot) => void
+  ) {
+    const checked = preflight ?? (await this.preflightPlugin(zipPath));
+    const result = await userTask(
+      "install_plugin_from_zip",
+      {
+        zipPath,
+        id: checked.manifest.id,
+        expectedRevision: checked.expectedRevision,
+        archiveRevision: checked.archiveRevision,
+      },
+      onProgress
+    );
+    await this.refresh();
+    return result as unknown as {
+      pluginId: string;
+      pluginName: string;
+      version: string;
+      installPath: string;
     };
-
-    // 1. 如果开发版存在且已启用，优先使用开发版（无论请求的是 prod 还是 dev）
-    if (isPluginActive(devPlugin)) {
-      return devPlugin;
-    }
-
-    // 2. 否则，如果生产版存在且已启用，使用生产版
-    if (isPluginActive(prodPlugin)) {
-      return prodPlugin;
-    }
-
-    // 3. 如果都未启用，则按请求的偏好返回（优先返回请求的那个，以便调用方抛出准确的“未启用”错误）
-    if (isDevId) {
-      return devPlugin ?? prodPlugin;
-    } else {
-      return prodPlugin ?? devPlugin;
-    }
-  }
-
-  /**
-   * 从 ZIP 文件安装插件
-   * @param zipPath ZIP 文件路径
-   * @returns 安装结果
-   */
-  async installPluginFromZip(zipPath: string): Promise<{
-    pluginId: string;
-    pluginName: string;
-    version: string;
-    installPath: string;
-  }> {
-    logger.info(`开始从 ZIP 文件安装插件: ${zipPath}`);
-
-    try {
-      // 调用后端命令安装插件
-      const { invoke } = await import("@/platform/native/core");
-      const result = await invoke<{
-        pluginId: string;
-        pluginName: string;
-        version: string;
-        installPath: string;
-      }>("install_plugin_from_zip", { zipPath });
-
-      logger.info(`插件安装成功`, result);
-
-      // 重新加载插件
-      if (this.loader) {
-        const loadResult = await this.loader.loadAll();
-
-        // 注册新加载的插件
-        if (loadResult.plugins.length > 0) {
-          await toolRegistryManager.register(...loadResult.plugins);
-
-          // 注册插件UI（仅为启用的插件注册）
-          for (const plugin of loadResult.plugins) {
-            try {
-              // 预先解析图标 URL
-              plugin.iconUrl = await resolvePluginIconUrl(
-                plugin.installPath,
-                plugin.manifest.icon
-              );
-
-              const isBroken = (plugin as any).isBroken || false;
-
-              // 激活插件
-              const shouldEnable = await pluginStateService.isEnabled(
-                plugin.id
-              );
-              if (shouldEnable && !isBroken) {
-                await plugin.enable(this.createPluginContext(plugin.id));
-              }
-
-              this.pluginStates[plugin.id] = {
-                enabled: plugin.enabled,
-                isBroken,
-              };
-
-              // 只为启用的插件注册 UI
-              if (plugin.enabled) {
-                await registerPluginUi(plugin);
-              } else {
-                logger.info(`跳过禁用插件的UI注册: ${plugin.id}`);
-              }
-            } catch (error) {
-              errorHandler.error(error, "注册插件UI失败", {
-                context: { pluginId: plugin.manifest.id },
-              });
-            }
-          }
-        }
-      }
-
-      return result;
-    } catch (error) {
-      errorHandler.error(error, `从 ZIP 安装插件失败`);
-      throw error;
-    }
   }
 }
-
-// 导出单例实例
 export const pluginManager = new PluginManager();
+
+if (import.meta.hot) import.meta.hot.dispose(() => pluginManager.dispose());

@@ -24,14 +24,11 @@ import PluginInstallDialog, {
   type InstallType,
 } from "./components/PluginInstallDialog.vue";
 import { pluginManager } from "@/services/plugin-manager";
-import type { PluginProxy, PluginManifest } from "@/services/plugin-types";
+import type { PluginProxy } from "@/services/plugin-types";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { pluginStateService } from "@/services/plugin-state.service";
 import { open } from "@/platform/native/dialog";
-import { listen, type UnlistenFn } from "@/platform/native/events";
-import { invoke } from "@/platform/native/core";
 import { useFileDrop } from "@/composables/useFileDrop";
 import { compareVersions } from "compare-versions";
 import { CURRENT_PLUGIN_API_VERSION } from "@/services/plugin-api-version";
@@ -40,18 +37,21 @@ const logger = createModuleLogger("PluginManager/InstalledPlugins");
 const errorHandler = createModuleErrorHandler("PluginManager/InstalledPlugins");
 
 // 安装进度相关状态
-interface InstallProgress {
-  currentFile: string;
-  processedFiles: number;
-  totalFiles: number;
-  progressPercentage: number;
-  currentBytes: number;
-  totalBytes: number;
-}
-
-const installProgress = ref<InstallProgress | null>(null);
+const installProgress = ref<{ message: string; value?: number } | null>(null);
 const isInstalling = ref(false);
-let progressUnlisten: UnlistenFn | null = null;
+const projectionError = pluginManager.error;
+const catalogFailures = pluginManager.catalogFailures;
+let stopObserving: (() => void) | undefined;
+function syncPlugins() {
+  plugins.value = pluginManager.getInstalledPlugins();
+  if (
+    selectedPluginId.value &&
+    !plugins.value.some((p) => p.id === selectedPluginId.value)
+  ) {
+    selectedPluginId.value = null;
+    emit("select-plugin", null);
+  }
+}
 
 // Emits
 const emit = defineEmits<{
@@ -107,69 +107,25 @@ const filteredPlugins = computed(() => {
 /**
  * 加载已安装的插件列表
  */
-async function loadPlugins() {
+async function loadPlugins(reconcile = false) {
   loading.value = true;
   try {
-    plugins.value = pluginManager.getInstalledPlugins();
-    logger.info("已加载插件列表", { count: plugins.value.length });
+    await pluginManager.initialize();
+    if (reconcile) await pluginManager.loadAllPlugins();
+    else await pluginManager.refresh();
+    syncPlugins();
   } catch (error) {
     errorHandler.error(error as Error, "加载插件列表失败");
   } finally {
     loading.value = false;
   }
 }
-/**
- * 切换插件启用/禁用状态
- */
+/** 保存启用策略，运行状态由后台发布。 */
 async function togglePlugin(plugin: PluginProxy) {
   try {
-    if (plugin.enabled) {
-      // 对不可重载的原生插件进行特殊处理
-      if (
-        plugin.manifest.type === "native" &&
-        !plugin.manifest.native?.reloadable
-      ) {
-        try {
-          await ElMessageBox.confirm(
-            "此原生插件不支持运行时卸载。禁用后可能不会完全释放资源，建议重启应用以确保稳定性。",
-            "需要重启",
-            {
-              confirmButtonText: "仍然禁用",
-              cancelButtonText: "取消",
-              type: "warning",
-              lockScroll: false,
-            }
-          );
-        } catch {
-          return; // 用户取消操作
-        }
-      }
-
-      // 禁用插件
-      plugin.disable();
-      // 保存禁用状态
-      // 注意：使用 plugin.id (带 -dev 后缀) 而不是 manifest.id
-      await pluginStateService.setEnabled(plugin.id, false);
-      // 移除插件 UI（如果有）
-      if (plugin.manifest.ui) {
-        const { unregisterPluginUi } =
-          await import("@/services/plugin-manager");
-        unregisterPluginUi(plugin.id);
-        logger.info("已移除插件 UI", { pluginId: plugin.id });
-      }
-      customMessage.success(`已禁用插件: ${plugin.name}`);
-      logger.info("插件已禁用", { pluginId: plugin.id });
-    } else {
-      // 启用插件
-      // enable() 内部会自动调用 pluginManager.updateRuntimeState()，
-      // 而 updateRuntimeState() 已负责 registerPluginUi()，无需再手动注册 UI
-      await plugin.enable(pluginManager.createPluginContext(plugin.id));
-      // 保存启用状态
-      // 注意：使用 plugin.id (带 -dev 后缀) 而不是 manifest.id
-      await pluginStateService.setEnabled(plugin.id, true);
-      customMessage.success(`已启用插件: ${plugin.name}`);
-      logger.info("插件已启用", { pluginId: plugin.id });
-    }
+    const enabled = !(plugin.desiredEnabled ?? plugin.enabled);
+    await pluginManager.setEnabled(plugin.id, enabled);
+    customMessage.success(enabled ? "已保存启用设置" : "已停用插件");
   } catch (error) {
     errorHandler.error(error as Error, "切换插件状态失败", {
       context: { pluginId: plugin.id },
@@ -262,10 +218,8 @@ async function uninstallPlugin(plugin: PluginProxy) {
  */
 async function preflightPlugin(zipPath: string): Promise<PreflightResult> {
   try {
-    // 调用后端预检命令（这个命令需要在 Rust 端实现）
-    const manifest = await invoke<PluginManifest>("preflight_plugin_zip", {
-      zipPath,
-    });
+    const checked = await pluginManager.preflightPlugin(zipPath);
+    const { manifest } = checked;
 
     logger.info("插件预检成功", {
       pluginId: manifest.id,
@@ -326,8 +280,8 @@ async function preflightPlugin(zipPath: string): Promise<PreflightResult> {
     }
 
     return {
+      ...checked,
       zipPath,
-      manifest,
       installType,
       existingVersion,
       conflicts: conflicts.length > 0 ? conflicts : undefined,
@@ -374,26 +328,13 @@ async function handlePreflightConfirm(result: PreflightResult) {
   isInstalling.value = true;
   installProgress.value = null;
 
-  // 监听安装进度事件
-  progressUnlisten = await listen<InstallProgress>(
-    "plugin-install-progress",
-    (event) => {
-      installProgress.value = event.payload;
-      logger.debug("安装进度", event.payload);
-    }
-  );
-
   try {
-    // 如果是升级/降级/重新安装，先卸载旧版本
-    if (result.installType !== "new") {
-      logger.info("卸载旧版本插件", { pluginId: result.manifest.id });
-      // 传入 true 以进行静默卸载，不显示确认弹窗
-      await pluginManager.uninstallPlugin(result.manifest.id, true);
-    }
-
-    // 调用插件管理器安装插件
     const installResult = await pluginManager.installPluginFromZip(
-      result.zipPath
+      result.zipPath,
+      result,
+      (task) => {
+        installProgress.value = task.progress ?? null;
+      }
     );
 
     customMessage.success(`插件"${installResult.pluginName}"安装成功！`);
@@ -404,12 +345,6 @@ async function handlePreflightConfirm(result: PreflightResult) {
   } catch (error) {
     errorHandler.error(error as Error, "安装插件失败");
   } finally {
-    // 清理进度监听器
-    if (progressUnlisten) {
-      progressUnlisten();
-      progressUnlisten = null;
-    }
-
     loading.value = false;
     isInstalling.value = false;
     installProgress.value = null;
@@ -485,14 +420,13 @@ defineExpose({
 
 // 初始化
 onMounted(() => {
-  loadPlugins();
+  stopObserving = pluginManager.subscribe(syncPlugins);
+  void loadPlugins();
 });
 
 // 清理
 onUnmounted(() => {
-  if (progressUnlisten) {
-    progressUnlisten();
-  }
+  stopObserving?.();
 });
 </script>
 
@@ -519,12 +453,25 @@ onUnmounted(() => {
       <el-button
         :icon="Refresh"
         circle
-        @click="loadPlugins"
+        @click="loadPlugins(true)"
         title="刷新插件列表"
         :loading="loading"
         class="refresh-btn"
       />
     </div>
+
+    <el-alert
+      v-if="projectionError"
+      :title="projectionError"
+      type="error"
+      :closable="false"
+    />
+    <el-alert
+      v-if="catalogFailures.length"
+      title="部分插件信息无法读取，请检查插件文件后刷新"
+      type="warning"
+      :closable="false"
+    />
 
     <!-- 安装进度 -->
     <div
@@ -537,20 +484,10 @@ onUnmounted(() => {
         </el-icon>
         <span class="progress-title">正在安装插件...</span>
       </div>
-      <div class="progress-info">
-        <div class="progress-file">
-          当前文件: {{ installProgress.currentFile }}
-        </div>
-        <div class="progress-stats">
-          {{ installProgress.processedFiles }} /
-          {{ installProgress.totalFiles }} 个文件 ({{
-            (installProgress.currentBytes / 1024 / 1024).toFixed(2)
-          }}
-          MB / {{ (installProgress.totalBytes / 1024 / 1024).toFixed(2) }} MB)
-        </div>
-      </div>
+      <p class="progress-info">{{ installProgress.message }}</p>
       <el-progress
-        :percentage="Math.round(installProgress.progressPercentage)"
+        v-if="installProgress.value !== undefined"
+        :percentage="Math.round(installProgress.value * 100)"
         :stroke-width="8"
         :show-text="true"
       />

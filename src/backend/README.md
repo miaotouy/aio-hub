@@ -163,4 +163,5 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `../shared/runtime/plugins.ts`：`plugins.catalog/readSettings/saveSettings/readStates/saveStates` DTO。两宿主广播无载荷 `plugins://changed`；窗口 SDK 只提交命令，生产表单持有按插件隔离的编辑稿和未确认操作。
 - `plugins/runtime.ts`：请求型 Sidecar 的后台所有者，按保存态注册通用工具工厂；常驻初始化、请求、恢复与进程树排空复用 `background-runtime/host/sidecars.ts`。Windows Job／POSIX 监督器在目标创建后报告就绪，并覆盖后台崩溃回收。进程及调用绑定后台代次，观察窗口刷新时继续运行。配置修订及停用等待原租约清理；通用工具可用策略在启动前生效。
 - `plugins.readRuntime/refreshRuntime` 返回运行投影与显式刷新结果，沿用空载荷变更事件。一次性调用读取后台插件配置与公开环境偏好；进程正文及输入跳过普通日志和请求摘要。开发／安装数据目录和 Broker 目标按来源隔离。
-- 窗口插件列表／UI 投影、主动事件与作业型 OCR、JS／Native 运行、上下文贡献和安装／卸载事务继续交接，进度见整体实施计划第 75 节。待接类型显示待接状态，旧窗口适配器保留为迁移来源。
+- `plugins/packages.ts`：后台包管理工具，复用共享 `host/plugin-packages.ts` 的 ZIP 校验、解包及串行队列；预检绑定整包及当前安装修订，写操作进入持久任务。完整暂存后与运行队列串行排空旧工厂，发布失败回滚旧目录；卸载经私有回收站端口。旧目录保存在 `backend/plugins/package-backups/`，配置、策略和私有数据独立保留。同清单替换通过目录身份更新来源修订。
+- `../services/plugin-projection.ts` 与 `plugin-manager.ts`：窗口只观察清单／运行／保存态，调用提交后台；展示绑定实际运行来源和窗口 Pinia，读取失败保留旧列表，窗口离开只解除观察。主动事件与作业型 OCR、JS／Native 运行、上下文贡献及包操作的崩溃事务恢复继续交接，进度见整体实施计划第 76 节。

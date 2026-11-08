@@ -6,6 +6,7 @@ import {
 } from "./skills/management";
 import { createAssetManagementTool } from "./assets/management";
 import type { AssetManagementPort } from "../background-runtime/host/asset-management";
+import { createPluginPackageTool } from "./plugins/packages";
 import { BackendPluginRuntime } from "./plugins/runtime";
 import { PluginManagement } from "./plugins/management";
 import {
@@ -126,15 +127,19 @@ export class BackendServices {
     publishPluginsChanged?: () => void,
     pluginDevelopmentRoot?: string
   ) {
-    this.plugins = new PluginManagement(root, pluginDevelopmentRoot, () => {
-      try {
-        publishPluginsChanged?.();
-      } finally {
-        void Promise.resolve()
-          .then(() => this.pluginRuntime?.refresh())
-          .catch(() => {});
+    const plugins = (this.plugins = new PluginManagement(
+      root,
+      pluginDevelopmentRoot,
+      () => {
+        try {
+          publishPluginsChanged?.();
+        } finally {
+          void Promise.resolve()
+            .then(() => this.pluginRuntime?.refresh())
+            .catch(() => {});
+        }
       }
-    });
+    ));
     this.vcpSettings = new VcpSettingsRepository(root, () => {
       try {
         publishVcpSettingsChanged?.();
@@ -229,6 +234,7 @@ export class BackendServices {
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
+        createPluginPackageTool(root, plugins, pluginRuntime, recycleFile),
         ...(skills ? createSkillTools(root, skills) : []),
         ...(assets ? [createAssetManagementTool(assets)] : []),
         fileTool,

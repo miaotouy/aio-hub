@@ -25,12 +25,8 @@ vi.mock("@/platform/native/core", () => ({
   invoke: mocks.invoke,
 }));
 
-vi.mock("@/utils/configManager", () => ({
-  createConfigManager: () => ({
-    load: mocks.load,
-    save: mocks.save,
-    saveDebounced: vi.fn(),
-  }),
+vi.mock("@/services/backend-recall-workspace-client", () => ({
+  backendRecallWorkspaceClient: { read: mocks.load, save: mocks.save },
 }));
 
 vi.mock("@/utils/errorHandler", () => ({
@@ -85,35 +81,54 @@ describe("KnowledgeStorage.deleteBase", () => {
   });
 });
 
-describe("KnowledgeStorage.loadWorkspace", () => {
+describe("KnowledgeStorage workspace commands", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     mocks.invoke.mockResolvedValue([]);
   });
-
-  it("strips legacy engine and scoring fields from the runtime workspace", async () => {
+  it("reuses an unconfirmed save identity and only sends configuration with the displayed revision", async () => {
+    const storage = new KnowledgeStorage();
     mocks.load.mockResolvedValue({
+      config: { defaultEmbeddingModel: "saved" },
+      revision: "accepted",
+    });
+    mocks.save
+      .mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValueOnce({ revision: "accepted" });
+    const draft = {
       version: "2.0.0",
-      config: {
-        defaultEngineId: "lens",
-        vectorIndex: {
-          autoIndex: true,
-          dimension: 4,
-          texture: "fine",
-          refractionIndex: 0.6,
-          k1: 1.2,
-          b: 0.75,
-          limit: 9,
-          minScore: 0.4,
-        },
-      },
+      revision: "displayed",
+      config: { defaultEmbeddingModel: "draft" } as never,
       bases: [],
+      lastActiveBaseId: "local",
+    };
+    await expect(storage.saveWorkspace(draft)).rejects.toThrow(
+      "connection lost"
+    );
+    const command = structuredClone(mocks.save.mock.calls[0][0]);
+    await expect(storage.saveWorkspace(draft)).resolves.toMatchObject({
+      revision: "accepted",
+      config: { defaultEmbeddingModel: "saved" },
     });
-
-    const workspace = await new KnowledgeStorage().loadWorkspace();
-
-    expect(workspace.config).toEqual({
-      vectorIndex: { autoIndex: true, dimension: 4 },
+    expect(mocks.save.mock.calls[1][0]).toEqual(command);
+    expect(command).toEqual({
+      operationId: expect.any(String),
+      expectedRevision: "displayed",
+      config: { defaultEmbeddingModel: "draft" },
     });
+    expect(draft.revision).toBe("displayed");
+  });
+  it("keeps selection as a local reading preference across shared settings reloads", async () => {
+    mocks.load.mockResolvedValue({
+      config: {},
+      revision: "saved",
+      legacy: { lastActiveBaseId: "legacy" },
+    });
+    const storage = new KnowledgeStorage();
+    expect((await storage.loadWorkspace()).lastActiveBaseId).toBe("legacy");
+    storage.rememberActiveBase("local");
+    expect((await storage.loadWorkspace()).lastActiveBaseId).toBe("local");
+    expect(mocks.save).not.toHaveBeenCalled();
   });
 });

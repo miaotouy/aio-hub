@@ -30,7 +30,7 @@ import { DEFAULT_WORKSPACE_CONFIG, getRecallSettingsConfig } from "../config";
 import { recallStorage, type WorkspaceData } from "../utils/recallStorage";
 import { getPureModelId } from "@/utils/modelIdUtils";
 import { recallTimestampMs } from "../utils/recallTime";
-import { withCurrentEmbeddingAssetGeneration } from "../core/embeddingAssetGeneration";
+import { listen } from "@/platform/native/events";
 
 const errorHandler = createModuleErrorHandler("recall-store");
 const logger = createModuleLogger("recall-store");
@@ -39,6 +39,9 @@ export const useRecallCollectionStore = defineStore("recallCollection", {
   state: () => ({
     /** 全局工作区数据 */
     workspace: null as WorkspaceData | null,
+    workspaceEpoch: 0,
+    workspaceObserverRegistered: false,
+    workspaceError: "",
     /** 思绪集列表索引 (从 workspace 同步) */
     bases: [] as RecallCollectionIndex[],
     /** 当前激活的思绪集 ID */
@@ -242,74 +245,91 @@ export const useRecallCollectionStore = defineStore("recallCollection", {
     /**
      * 加载思绪集列表及配置
      */
-    async loadBases() {
+    async observeWorkspace() {
+      if (this.workspaceObserverRegistered) return;
+      this.workspaceObserverRegistered = true;
       try {
-        const workspace = await recallStorage.loadWorkspace();
-        const normalized = withCurrentEmbeddingAssetGeneration(
-          workspace.config
-        );
-        this.workspace = {
-          ...workspace,
-          config: normalized.config,
-          bases: [],
-        };
-        const metas = await invoke<RecallCollectionMeta[]>("recall_list_bases");
-        this.bases = metas.map((meta) => ({
-          id: meta.id,
-          name: meta.name,
-          description: meta.description,
-          entryCount: meta.entries.length,
-          updatedAt: meta.updatedAt,
-          totalTokens: meta.vectorization.totalTokens,
-          isIndexed: meta.vectorization.isIndexed,
-          path: "",
-          tags: meta.tags?.map((tag) => tag.name),
-          icon: meta.icon,
-        }));
-        this.config = normalized.config;
-        if (normalized.changed)
-          await recallStorage.saveWorkspace(this.workspace);
-        this.ensureModelWatcher();
-      } catch (e) {
-        errorHandler.error(e, "加载工作区失败");
+        await listen("recall-workspace://changed", () => {
+          void this.refreshWorkspace().catch((error) => {
+            errorHandler.error(error, "刷新思绪集设置失败");
+          });
+        });
+      } catch (error) {
+        this.workspaceObserverRegistered = false;
+        throw error;
       }
     },
 
-    /**
-     * 保存工作区数据 (包含索引、配置、最后激活项等)
-     */
-    async saveWorkspace() {
-      if (!this.workspace) return;
-      this.workspace.config = this.config;
-      await recallStorage.saveWorkspace(this.workspace);
+    async refreshWorkspace() {
+      const epoch = ++this.workspaceEpoch;
+      try {
+        const workspace = await recallStorage.loadWorkspace();
+        if (epoch !== this.workspaceEpoch) return;
+        this.workspace = { ...workspace, bases: [] };
+        this.config = workspace.config;
+        this.bases = workspace.bases;
+        this.workspaceError = "";
+        this.ensureModelWatcher();
+      } catch (error) {
+        if (epoch === this.workspaceEpoch)
+          this.workspaceError =
+            error instanceof Error
+              ? error.message
+              : "思绪集设置读取失败，请重试";
+        throw error;
+      }
     },
 
-    saveWorkspaceDebounced() {
-      if (!this.workspace) return;
-      this.workspace.config = this.config;
-      recallStorage.saveWorkspaceDebounced(this.workspace);
+    async loadBases() {
+      try {
+        await this.observeWorkspace();
+        await this.refreshWorkspace();
+      } catch (error) {
+        errorHandler.error(error, "加载工作区失败");
+      }
     },
 
-    async applyWorkspaceConfig(nextConfig: WorkspaceConfig) {
+    async applyWorkspaceConfig(
+      nextConfig: WorkspaceConfig,
+      expectedRevision?: string
+    ) {
+      expectedRevision ??= this.workspace?.revision;
+      if (!this.workspace || !expectedRevision)
+        throw new Error("请先加载思绪集设置");
       const previousModel = this.config.defaultEmbeddingModel?.trim() ?? "";
-      const nextModel = nextConfig.defaultEmbeddingModel?.trim() ?? "";
-      const modelChanged = previousModel !== nextModel;
-      const normalized = withCurrentEmbeddingAssetGeneration(
-        nextConfig,
-        modelChanged
+      const input = JSON.parse(
+        JSON.stringify({
+          ...this.workspace,
+          revision: expectedRevision,
+          config: nextConfig,
+        })
       );
-      this.config = normalized.config;
-      if (this.workspace) this.workspace.config = this.config;
-      await this.saveWorkspace();
-      if (modelChanged) await invoke("recall_retrieval_cache_clear");
-      return { modelChanged, generation: this.config.embeddingAssetGeneration };
+      const epoch = ++this.workspaceEpoch;
+      const saved = await recallStorage.saveWorkspace(input);
+      if (epoch !== this.workspaceEpoch) {
+        await this.refreshWorkspace();
+        return {
+          modelChanged:
+            previousModel !== (this.config.defaultEmbeddingModel?.trim() ?? ""),
+          generation: this.config.embeddingAssetGeneration,
+          acceptedRevision: saved.acceptedRevision ?? saved.revision,
+        };
+      }
+      ++this.workspaceEpoch;
+      this.workspace = { ...saved, bases: [] };
+      this.config = saved.config;
+      this.bases = saved.bases;
+      this.workspaceError = "";
+      return {
+        modelChanged:
+          previousModel !== (saved.config.defaultEmbeddingModel?.trim() ?? ""),
+        generation: saved.config.embeddingAssetGeneration,
+        acceptedRevision: saved.acceptedRevision ?? saved.revision,
+      };
     },
 
-    /**
-     * 重置配置
-     */
     async resetConfig() {
-      await this.applyWorkspaceConfig(
+      return this.applyWorkspaceConfig(
         structuredClone(DEFAULT_WORKSPACE_CONFIG)
       );
     },

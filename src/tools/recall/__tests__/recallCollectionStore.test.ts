@@ -4,11 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  listen: vi.fn(),
   loadWorkspace: vi.fn(),
   saveWorkspace: vi.fn(),
 }));
 
 vi.mock("@/platform/native/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@/platform/native/events", () => ({ listen: mocks.listen }));
 vi.mock("../utils/recallStorage", () => ({
   recallStorage: {
     loadWorkspace: mocks.loadWorkspace,
@@ -42,11 +44,19 @@ describe("recallCollectionStore", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
+    mocks.listen.mockResolvedValue(() => {});
     mocks.loadWorkspace.mockResolvedValue({
       version: "2.0.0",
+      revision: "saved-revision",
       config: {
         ...structuredClone(DEFAULT_WORKSPACE_CONFIG),
         defaultEmbeddingModel: "profile-a:model-a",
+        embeddingAssetGeneration: {
+          schemaVersion: 1,
+          modelIdentity: "profile-a:model-a",
+          generationId: "saved-generation",
+          activatedAt: 1,
+        },
       },
       bases: [],
     });
@@ -70,28 +80,76 @@ describe("recallCollectionStore", () => {
     expect(validateVectorStatus).toHaveBeenCalledTimes(1);
   });
 
-  it("migrates and rotates the active embedding asset generation", async () => {
+  it("publishes the backend model generation only after a successful save and preserves a rejected draft", async () => {
     const store = useRecallCollectionStore();
     await store.loadBases();
-
-    const firstGeneration = store.config.embeddingAssetGeneration;
-    expect(firstGeneration).toMatchObject({
-      modelIdentity: "profile-a:model-a",
-    });
-    expect(mocks.saveWorkspace).toHaveBeenCalled();
-
-    await store.applyWorkspaceConfig({
-      ...store.config,
-      defaultEmbeddingModel: "profile-b:model-b",
-    });
-
-    expect(store.config.embeddingAssetGeneration).toMatchObject({
-      modelIdentity: "profile-b:model-b",
-    });
-    expect(store.config.embeddingAssetGeneration?.generationId).not.toBe(
-      firstGeneration?.generationId
+    const previous = JSON.parse(JSON.stringify(store.config));
+    const config = { ...previous, defaultEmbeddingModel: "profile-b:model-b" };
+    let accept!: (value: unknown) => void;
+    mocks.saveWorkspace.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = resolve;
+        })
     );
-    expect(mocks.invoke).toHaveBeenCalledWith("recall_retrieval_cache_clear");
+    const saving = store.applyWorkspaceConfig(config, "draft-revision");
+    expect(store.config).toEqual(previous);
+    expect(mocks.saveWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({ revision: "draft-revision", config })
+    );
+    accept({
+      version: "2.0.0",
+      revision: "accepted",
+      config: {
+        ...config,
+        embeddingAssetGeneration: {
+          schemaVersion: 1,
+          modelIdentity: "profile-b:model-b",
+          generationId: "backend-generation",
+          activatedAt: 2,
+        },
+      },
+      bases: [],
+    });
+    await saving;
+    expect(store.config.embeddingAssetGeneration?.generationId).toBe(
+      "backend-generation"
+    );
+    const accepted = JSON.parse(JSON.stringify(store.config));
+    mocks.saveWorkspace.mockRejectedValueOnce(new Error("stale version"));
+    await expect(
+      store.applyWorkspaceConfig(previous, "old-revision")
+    ).rejects.toThrow("stale version");
+    expect(store.config).toEqual(accepted);
+  });
+  it("refreshes saved projections on remote events without accepting a late older read", async () => {
+    const store = useRecallCollectionStore();
+    await store.loadBases();
+    let resolveOld!: (value: unknown) => void;
+    mocks.loadWorkspace.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        })
+    );
+    const oldRead = store.refreshWorkspace();
+    mocks.loadWorkspace.mockResolvedValueOnce({
+      ...store.workspace,
+      revision: "new",
+      config: { ...store.config, defaultEmbeddingModel: "remote" },
+      bases: [],
+    });
+    const changed = mocks.listen.mock.calls[0][1];
+    changed();
+    await vi.waitFor(() => expect(store.workspace?.revision).toBe("new"));
+    resolveOld({
+      ...store.workspace,
+      revision: "old",
+      config: { ...store.config, defaultEmbeddingModel: "old" },
+      bases: [],
+    });
+    await oldRead;
+    expect(store.config.defaultEmbeddingModel).toBe("remote");
   });
   it("displays and orders mixed native seconds and browser milliseconds without rewriting records", () => {
     const store = useRecallCollectionStore();

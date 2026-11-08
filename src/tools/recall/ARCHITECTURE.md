@@ -1,6 +1,6 @@
 # Recall（思绪）架构说明
 
-> 最后更新：2026-11-07
+> 最后更新：2026-11-09
 
 Recall 是 AIO Hub 的完整语义条目与召回领域。它管理思绪集、原子条目、标签、优先级、向量及检索运行时，不负责文档切片、文件同步或来源回溯；后者属于独立的 Knowledge 文档资料域。
 
@@ -34,7 +34,7 @@ Recall 条目不自动切片，也不保存文档 manifest、文件监听状态�
 - `composables/`：集合、条目、索引、搜索、向量同步、监控及备份交互。
 - `core/`：Embedding、检索策略、查询准备与标签生成等纯逻辑。`pipeline-runtime.ts`、`api-runtime.ts`、`placeholder-runtime.ts` 和 `query-preprocessor.ts` 提供共享工厂及查询算法，依赖由使用方注入；前端 service 保留原有 API 和 Store／IPC 适配。
 - `types/`：Recall 对外类型与迁移期兼容契约；`types/pipeline.ts` 定义检索管线 v1 wire contract。
-- `utils/recallStorage.ts`：Recall repository IPC 薄客户端和 UI workspace 配置管理。
+- `utils/recallStorage.ts`：原生 Recall repository 与 Bun 工作区配置的薄客户端，保存操作携带固定编辑版本及可重试身份。`src/backend/recall/workspace.ts` 是工作区配置文件的唯一持久化所有者；集合、向量和原生检索仍沿用原领域边界。
 - `utils/recallTime.ts`：将旧/native 秒时间戳与浏览器毫秒时间戳统一用于日期展示和更新时间排序，保持原始持久化数据。
 
 ### 2.2 后端 `src-tauri/src/recall/`
@@ -100,6 +100,12 @@ running -> outcome` 状态机。controller 只接受与当前 `runId + configHas
 `docs/architecture/retrieval-pipeline-contract.md`；当前施工状态见
 `docs/Plan/recall-retrieval-pipeline-modularization-plan.md`。
 
+### 3.1 工作区配置兼容
+
+首次由 Bun 接管 `knowledge/workspace.json` 时保留原字节到 `knowledge/backups/`，按字段填补旧聊天 `knowledgeBase.embeddingCacheMaxItems` 与 `retrievalCacheMaxItems`。Recall 已有配置优先，完成后记录迁移状态；旧聊天文件保留原样，实际使用到的旧来源另做原字节备份。格式损坏时保留来源并报告可行动错误。配置与顶层扩展字段继续保存，废弃检索参数退出运行投影；旧集合索引保留在兼容文件内，集合列表由原生 repository 返回。
+
+保存采用预期版本校验、原子替换及最近 128 项操作回执，同值保存也产生新版本。默认模型变更与资产代次生成在同一保存中完成，调用方旧代次会由当前保存态替换。原生旧目录的数据迁移继续沿用确认式导入流程，详见 `docs/architecture/storage-migration-contract.md`。
+
 ## 4. 核心流程
 
 ### 4.1 初始化与预热
@@ -107,7 +113,7 @@ running -> outcome` 状态机。controller 只接受与当前 `runId + configHas
 1. Tauri `setup` 调用 `RecallState::initialize`，在主窗口创建前幂等建立 SQLite repository。
 2. 同一后端初始化临界区从 `recall.db` 构建 `InMemoryDatabase`，并从 `recall-vectors.db` 恢复向量矩阵和标签池索引。
 3. `recall_initialize` 作为兼容 command 复用同一幂等入口；`recall_warmup` 只用于显式重建派生读模型。
-4. `recallCollectionStore` 只加载 `workspace.json` UI 配置和集合列表，不管理数据库生命周期。
+4. `recallCollectionStore` 从 Bun 读取工作区配置及版本，从原生 repository 读取集合列表，并订阅 `recall-workspace://changed` 刷新保存态。设置草稿固定其显示版本，失败保留输入并提供重试或确认重新加载；窗口切库及实验室查询条件使用本地阅读偏好。
 
 ### 4.2 条目写入与向量化
 
@@ -135,7 +141,7 @@ Chat processor、`{{recall}}` 宏、占位符编排器、Agent action 和普通 
 
 `WorkspaceConfig.embeddingAssetGeneration` 记录当前活动模型的 `modelIdentity`、版本化
 `generationId` 和激活时间。旧 workspace 首次加载时会补齐该字段；设置页从已有模型切换或
-清空模型前会提示覆盖率影响，确认后轮换 generation 并清空当前检索缓存。query bundle
+清空模型前会提示覆盖率影响，后台接受保存后轮换 generation，使原有缓存自然隔离。query bundle
 携带同一 `assetGeneration`，使模块 trace 可以关联实际活动资产代际。
 
 检索结果缓存使用 `recall_retrieval_cache_*` commands。缓存键包含规范化后的主/次查询、`recallIds`、标签、融合权重、数量、阈值、预设、编译配置哈希、Embedding 身份、活动资产代际和算法版本；任一字段变化都会形成不同缓存项。
@@ -193,7 +199,7 @@ Windows 生产资源已通过真实系统选择器验证多文件导入、损坏
 
 ## 8. Bun 上下文召回
 
-保存态上下文预览由 `src/backend/chat/recall.ts` 装配共享 Recall 工厂。Bun 从 `knowledge/workspace.json` 固定本次检索配置，按已接受 Agent 的绑定决定集合范围、检索预设、激活条件和格式化方式。普通预览按需初始化 Recall；静态读取直接查询绑定集合，算法检索从宿主读取当前标签统计。
+保存态上下文预览由 `src/backend/chat/recall.ts` 装配共享 Recall 工厂。Bun 通过共享工作区仓储固定本次检索配置，按已接受 Agent 的绑定决定集合范围、检索预设、激活条件和格式化方式。普通预览按需初始化 Recall；静态读取直接查询绑定集合，算法检索从宿主读取当前标签统计。
 
 Embedding 通过 `ChannelModelServices` 创建独立作用域，沿用后台渠道、密钥与网络所有者。查询向量缓存以完整渠道／模型身份和资产代次隔离，检索缓存继续携带配置哈希和算法版本。取消与退出释放本次模型作用域，必要库或模型依赖失败会结束组装。
 

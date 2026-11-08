@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   open: vi.fn(),
   listen: vi.fn(),
   confirm: vi.fn(),
-  saveWorkspace: vi.fn(),
+  rememberActiveBase: vi.fn(),
   loadWorkspace: vi.fn(),
   loadBaseMeta: vi.fn(),
   messageSuccess: vi.fn(),
@@ -49,7 +49,7 @@ vi.mock("@/utils/errorHandler", () => ({
 }));
 vi.mock("../utils/recallStorage", () => ({
   recallStorage: {
-    saveWorkspace: mocks.saveWorkspace,
+    rememberActiveBase: mocks.rememberActiveBase,
     loadWorkspace: mocks.loadWorkspace,
     loadBaseMeta: mocks.loadBaseMeta,
   },
@@ -93,6 +93,7 @@ describe("useKnowledgeBackup", () => {
     mocks.listen.mockResolvedValue(() => undefined);
     mocks.loadWorkspace.mockResolvedValue({
       version: "2.0.0",
+      revision: "revision",
       config: {},
       bases: [],
     });
@@ -288,6 +289,7 @@ describe("useKnowledgeBackup", () => {
     const store = useRecallCollectionStore();
     store.workspace = {
       version: "2.0.0",
+      revision: "revision",
       config: store.config,
       bases: [],
     };
@@ -300,7 +302,7 @@ describe("useKnowledgeBackup", () => {
       "failed",
     ]);
     expect(backup.failed.value).toBe(1);
-    expect(mocks.saveWorkspace).toHaveBeenCalledOnce();
+    expect(mocks.rememberActiveBase).toHaveBeenCalledOnce();
   });
 
   it("uses copy strategy when the conflict dialog secondary action is chosen", async () => {

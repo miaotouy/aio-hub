@@ -27,6 +27,11 @@ import {
   WorldbooksError,
 } from "../backend/worldbooks/repository";
 import { WORLDBOOK_METHODS } from "../shared/runtime/worldbooks";
+import {
+  RecallWorkspaceRepository,
+  RecallWorkspaceError,
+} from "../backend/recall/workspace";
+import { RECALL_WORKSPACE_METHODS } from "../shared/runtime/recall-workspace";
 import { CHAT_SETTINGS_METHODS } from "../shared/runtime/chat-settings";
 import { CHAT_PIPELINE_SETTINGS_METHODS } from "../shared/runtime/chat-pipeline-settings";
 import { ChatAttachmentTextRuntime } from "../backend/chat/attachment-text-runtime";
@@ -108,6 +113,7 @@ export class BackgroundRuntimeServices {
   readonly chatContexts?: ChatContextRuntime;
   readonly chatPipelineSettings?: ChatPipelineSettingsRepository;
   readonly chatSettings?: ChatSettingsRepository;
+  readonly recallWorkspace?: RecallWorkspaceRepository;
   readonly worldbooks?: WorldbooksRepository;
   readonly chatTokens?: ChatTokenRuntime;
   readonly chatAttachmentText?: ChatAttachmentTextRuntime;
@@ -144,7 +150,8 @@ export class BackgroundRuntimeServices {
     publishStartupChanged?: () => void,
     publishPluginsChanged?: () => void,
     publishChatSettingsChanged?: () => void,
-    publishWorldbooksChanged?: () => void
+    publishWorldbooksChanged?: () => void,
+    publishRecallWorkspaceChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -160,6 +167,10 @@ export class BackgroundRuntimeServices {
           );
         }
       }
+      this.recallWorkspace = new RecallWorkspaceRepository(
+        root,
+        publishRecallWorkspaceChanged
+      );
       this.worldbooks = new WorldbooksRepository(
         root,
         publishWorldbooksChanged
@@ -716,6 +727,47 @@ export class BackgroundRuntimeServices {
     }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (RECALL_WORKSPACE_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.recallWorkspace)
+        return this.failure(
+          request,
+          "RECALL_WORKSPACE_UNAVAILABLE",
+          "后台思绪集设置服务尚未连接，请重新启动应用"
+        );
+      try {
+        if (
+          request.method === "recall.readWorkspace" &&
+          request.payload !== null
+        )
+          throw new RecallWorkspaceError(
+            "RECALL_WORKSPACE_INVALID",
+            "读取思绪集设置时请勿附带执行参数"
+          );
+        const result =
+          request.method === "recall.readWorkspace"
+            ? await this.recallWorkspace.read()
+            : await this.recallWorkspace.save(request.payload);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof RecallWorkspaceError
+            ? error.code
+            : "RECALL_WORKSPACE_FAILED",
+          error instanceof RecallWorkspaceError
+            ? error.message
+            : "思绪集设置无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
+    }
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (CHAT_SETTINGS_METHODS as readonly string[]).includes(request.method)
     ) {
       if (!this.chatSettings)
@@ -1143,6 +1195,7 @@ export class BackgroundRuntimeServices {
       await this.chatPipelines?.shutdown();
       await this.worldbooks?.shutdown();
       await this.chatSettings?.shutdown();
+      await this.recallWorkspace?.shutdown();
       await this.chatPipelineSettings?.shutdown();
       await this.chatResponses?.shutdown();
       await Promise.all([

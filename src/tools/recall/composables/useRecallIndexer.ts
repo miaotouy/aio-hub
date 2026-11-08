@@ -49,6 +49,8 @@ export function useRecallIndexer() {
       return;
     }
 
+    const config = JSON.parse(JSON.stringify(store.config));
+    const revision = store.workspace?.revision;
     store.loading = true;
     try {
       const [profileId, modelId] = parseModelCombo(comboId);
@@ -58,9 +60,11 @@ export function useRecallIndexer() {
       if (!profile) throw new Error("未找到对应模型的配置 Profile");
 
       const dim = await coreDetectDimension({ profile, modelId });
-      store.config.vectorIndex.dimension = dim;
+      await store.applyWorkspaceConfig(
+        { ...config, vectorIndex: { ...config.vectorIndex, dimension: dim } },
+        revision
+      );
       customMessage.success(`探测成功：模型维度为 ${dim}`);
-      await store.saveWorkspace();
     } catch (error) {
       errorHandler.error(error, "探测模型维度失败");
     } finally {

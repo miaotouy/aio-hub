@@ -140,6 +140,7 @@ enum WorkerFrame {
     ChatPipelineSettingsChanged {},
     ChatSettingsChanged {},
     WorldbooksChanged {},
+    RecallWorkspaceChanged {},
     SkillSettingsChanged {},
     VcpSettingsChanged {},
     VcpRuntimeChanged {},
@@ -454,6 +455,9 @@ async fn start_locked(
                 Ok(WorkerFrame::SkillSettingsChanged {}) => {
                     let _ = reader_app.emit("skill-settings://changed", ());
                 }
+                Ok(WorkerFrame::RecallWorkspaceChanged {}) => {
+                    let _ = reader_app.emit("recall-workspace://changed", ());
+                }
                 Ok(WorkerFrame::WorldbooksChanged {}) => {
                     let _ = reader_app.emit("worldbooks://changed", ());
                 }
@@ -543,6 +547,7 @@ async fn start_locked(
                 | WorkerFrame::ChatPipelineSettingsChanged {}
                 | WorkerFrame::ChatSettingsChanged {}
                 | WorkerFrame::WorldbooksChanged {}
+                | WorkerFrame::RecallWorkspaceChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
                     return Err("后台 Worker 在就绪前返回了请求结果".into());
@@ -656,6 +661,8 @@ pub async fn background_runtime_call(
             | "chat.cancelCompression"
             | "chat.updateTokenMetadata"
             | "chat.cancelTokenMeasurement"
+            | "recall.readWorkspace"
+            | "recall.saveWorkspace"
             | "worldbooks.list"
             | "worldbooks.read"
             | "worldbooks.write"

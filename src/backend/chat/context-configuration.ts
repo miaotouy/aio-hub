@@ -8,6 +8,7 @@ import {
 import type { ContextProcessorDescriptor } from "../../tools/llm-chat/types/pipeline";
 import fs from "node:fs/promises";
 import { ChatPipelineSettingsRepository } from "./pipeline-settings";
+import { RecallWorkspaceRepository } from "../recall/workspace";
 import { ChatSettingsRepository } from "./settings-repository";
 import { setTimeout as delay } from "node:timers/promises";
 import { applicationPath } from "../../background-runtime/host/application-files";
@@ -27,6 +28,14 @@ export class ChatContextConfiguration {
     relative: string,
     signal?: AbortSignal
   ): Promise<Record<string, unknown> | null> {
+    if (relative === "knowledge/workspace.json") {
+      const repository = new RecallWorkspaceRepository(this.root);
+      try {
+        return { config: (await repository.read(signal)).config };
+      } finally {
+        await repository.shutdown();
+      }
+    }
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       try {

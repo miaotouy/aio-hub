@@ -22,6 +22,7 @@ import { FILE_OPERATOR_SETTINGS_METHODS } from "../src/shared/file-operator/sett
 import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
 import { CHAT_INPUT_METHODS } from "../src/shared/runtime/chat-input";
 import { WORLDBOOK_METHODS } from "../src/shared/runtime/worldbooks";
+import { RECALL_WORKSPACE_METHODS } from "../src/shared/runtime/recall-workspace";
 import { CHAT_SETTINGS_METHODS } from "../src/shared/runtime/chat-settings";
 import { CHAT_PIPELINE_SETTINGS_METHODS } from "../src/shared/runtime/chat-pipeline-settings";
 import { CHAT_COMPRESSION_METHODS } from "../src/shared/runtime/chat-compression";
@@ -70,6 +71,7 @@ interface Host {
   onUserProfilesChanged?(): void;
   onPipelineSettingsChanged?(): void;
   onChatSettingsChanged?(): void;
+  onRecallWorkspaceChanged?(): void;
   onWorldbooksChanged?(): void;
   onSkillSettingsChanged?(): void;
   onVcpSettingsChanged?(): void;
@@ -269,8 +271,10 @@ export class BackgroundRuntime {
         !instance.stopping
       ) {
         try {
-          if (message.type === "plugins-changed") this.host.onPluginsChanged?.();
-          else if (message.type === "startup-changed") this.host.onStartupChanged?.();
+          if (message.type === "plugins-changed")
+            this.host.onPluginsChanged?.();
+          else if (message.type === "startup-changed")
+            this.host.onStartupChanged?.();
           else if (message.type === "tool-settings-changed")
             this.host.onToolSettingsChanged?.();
           else if (message.type === "vcp-emoticons-changed")
@@ -285,12 +289,17 @@ export class BackgroundRuntime {
         }
       } else if (
         (message?.type === "chat-pipeline-settings-changed" ||
-          message?.type === "chat-settings-changed" || message?.type === "worldbooks-changed") &&
+          message?.type === "recall-workspace-changed" ||
+          message?.type === "chat-settings-changed" ||
+          message?.type === "worldbooks-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          if (message.type === "worldbooks-changed") this.host.onWorldbooksChanged?.();
+          if (message.type === "recall-workspace-changed")
+            this.host.onRecallWorkspaceChanged?.();
+          else if (message.type === "worldbooks-changed")
+            this.host.onWorldbooksChanged?.();
           else if (message.type === "chat-settings-changed")
             this.host.onChatSettingsChanged?.();
           else this.host.onPipelineSettingsChanged?.();
@@ -604,6 +613,7 @@ export class BackgroundRuntime {
         ...CHAT_CONTEXT_METHODS,
         ...CHAT_PIPELINE_SETTINGS_METHODS,
         ...CHAT_SETTINGS_METHODS,
+        ...RECALL_WORKSPACE_METHODS,
         ...WORLDBOOK_METHODS,
         ...CHAT_TOKEN_METHODS,
         ...CHAT_ATTACHMENT_TEXT_METHODS,

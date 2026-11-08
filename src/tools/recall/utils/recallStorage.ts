@@ -14,85 +14,46 @@
 
 import { invoke } from "@/platform/native/core";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { createConfigManager } from "@/utils/configManager";
-import { defaultsDeep } from "lodash-es";
+import { backendRecallWorkspaceClient } from "@/services/backend-recall-workspace-client";
+import type { RecallWorkspaceSave } from "@/shared/runtime/recall-workspace";
+import { stableJson } from "@/shared/runtime/json";
+import type { JsonValue } from "@/shared/runtime/tools";
 import type {
   WorkspaceConfig,
   RecallCollectionIndex,
   RecallCollectionMeta,
   RecallEntry,
   RecallCollection,
-  VectorIndexConfig,
 } from "../types";
-import { DEFAULT_WORKSPACE_CONFIG } from "../config";
 
 const errorHandler = createModuleErrorHandler("KnowledgeStorage");
 
 export interface WorkspaceData {
   version: string;
+  revision: string;
+  acceptedRevision?: string;
   config: WorkspaceConfig;
   /** 仅为运行时兼容保留；集合列表始终由 Recall repository 返回。 */
   bases: RecallCollectionIndex[];
   lastActiveBaseId?: string;
 }
 
-function stripLegacyRetrievalConfig(config: WorkspaceConfig): WorkspaceConfig {
-  const { defaultEngineId: _defaultEngineId, ...workspaceConfig } =
-    config as WorkspaceConfig & {
-      defaultEngineId?: unknown;
-    };
-  const {
-    algorithm: _algorithm,
-    metric: _metric,
-    texture: _texture,
-    refractionIndex: _refractionIndex,
-    k1: _k1,
-    b: _b,
-    limit: _limit,
-    minScore: _minScore,
-    ...vectorIndex
-  } = workspaceConfig.vectorIndex as VectorIndexConfig &
-    Record<string, unknown>;
-  return {
-    ...workspaceConfig,
-    vectorIndex: vectorIndex as VectorIndexConfig,
-  };
-}
-
-/**
- * 思绪集分散式存储管理器 (瘦客户端)
- * 核心 IO 和检索已迁移至 Rust 后端 (KB-IMDB)
- */
+/** Configuration is shared by the Bun owner; collections stay in the native repository. */
 export class KnowledgeStorage {
-  private readonly KNOWLEDGE_DIR = "knowledge";
-  private readonly WORKSPACE_FILE = "workspace.json";
+  private pending = new Map<string, RecallWorkspaceSave>();
 
-  // 使用 ConfigManager 管理 Workspace (本地索引)
-  private workspaceManager = createConfigManager<WorkspaceData>({
-    moduleName: this.KNOWLEDGE_DIR,
-    fileName: this.WORKSPACE_FILE,
-    createDefault: () => ({
-      version: "2.0.0",
-      config: DEFAULT_WORKSPACE_CONFIG,
-      bases: [],
-      lastActiveBaseId: undefined,
-    }),
-    mergeConfig: (defaultConfig, loadedConfig) => {
-      return defaultsDeep({}, loadedConfig, defaultConfig);
-    },
-  });
-
-  // ================= Workspace 管理 =================
-
-  /**
-   * 加载 UI 配置。历史集合索引会被丢弃，避免 workspace 成为数据真源。
-   */
   async loadWorkspace(): Promise<WorkspaceData> {
-    const workspace = await this.workspaceManager.load();
-    const metas = await invoke<RecallCollectionMeta[]>("recall_list_bases");
+    const [snapshot, metas] = await Promise.all([
+      backendRecallWorkspaceClient.read(),
+      invoke<RecallCollectionMeta[]>("recall_list_bases"),
+    ]);
     return {
-      ...workspace,
-      config: stripLegacyRetrievalConfig(workspace.config),
+      version: "2.0.0",
+      revision: snapshot.revision,
+      config: snapshot.config,
+      lastActiveBaseId:
+        localStorage.getItem("recall:last-active-base") ??
+        snapshot.legacy?.lastActiveBaseId,
       bases: metas.map((meta) => ({
         id: meta.id,
         name: meta.name,
@@ -108,18 +69,26 @@ export class KnowledgeStorage {
     };
   }
 
-  /**
-   * 保存工作区索引
-   */
-  async saveWorkspace(data: WorkspaceData): Promise<void> {
-    await this.workspaceManager.save({ ...data, bases: [] });
+  /** The caller keeps its draft and revision. Unconfirmed requests reuse their operation identity. */
+  async saveWorkspace(data: WorkspaceData): Promise<WorkspaceData> {
+    const input = JSON.parse(
+      JSON.stringify({ expectedRevision: data.revision, config: data.config })
+    );
+    const key = stableJson(input as JsonValue);
+    let command = this.pending.get(key);
+    if (!command) {
+      command = { ...input, operationId: crypto.randomUUID() };
+      this.pending.set(key, command!);
+    }
+    const receipt = await backendRecallWorkspaceClient.save(command!);
+    const saved = await this.loadWorkspace();
+    this.pending.delete(key);
+    return { ...saved, acceptedRevision: receipt.revision };
   }
 
-  /**
-   * 防抖保存工作区索引
-   */
-  saveWorkspaceDebounced(data: WorkspaceData): void {
-    this.workspaceManager.saveDebounced({ ...data, bases: [] });
+  rememberActiveBase(id: string | undefined) {
+    // Selection is a reading preference and never writes shared execution configuration.
+    localStorage.setItem("recall:last-active-base", id ?? "");
   }
 
   // ================= Base 管理 =================

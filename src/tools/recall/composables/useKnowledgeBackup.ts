@@ -21,7 +21,7 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import { useRecallCollectionStore } from "../stores/recallCollectionStore";
 import { recallStorage } from "../utils/recallStorage";
-import type { RecallCollectionMeta, RecallCollectionIndex } from "../types";
+import type { RecallCollectionMeta } from "../types";
 import type {
   BackupBatchExportResult,
   BackupExportResult,
@@ -305,37 +305,13 @@ export function useKnowledgeBackup() {
   async function syncWorkspaceFromBackend() {
     const metas = await invoke<RecallCollectionMeta[]>("recall_list_bases");
     const workspace = store.workspace || (await recallStorage.loadWorkspace());
-    const previousById = new Map(
-      workspace.bases.map((base) => [base.id, base])
-    );
-    workspace.bases = metas.map((meta): RecallCollectionIndex => {
-      const previous = previousById.get(meta.id);
-      const rawTags = (meta.tags || []) as unknown[];
-      return {
-        ...previous,
-        id: meta.id,
-        name: meta.name,
-        description: meta.description,
-        entryCount: meta.entries.length,
-        updatedAt: meta.updatedAt,
-        totalTokens: 0,
-        isIndexed: false,
-        path: `bases/${meta.id}`,
-        tags: rawTags.map((tag) =>
-          typeof tag === "string"
-            ? tag
-            : String((tag as { name?: unknown }).name || "")
-        ),
-        icon: meta.icon,
-      };
-    });
     if (
       workspace.lastActiveBaseId &&
-      !workspace.bases.some((base) => base.id === workspace.lastActiveBaseId)
+      !metas.some((base) => base.id === workspace.lastActiveBaseId)
     ) {
       workspace.lastActiveBaseId = undefined;
     }
-    await recallStorage.saveWorkspace(workspace);
+    recallStorage.rememberActiveBase(workspace.lastActiveBaseId);
     await store.loadBases();
     if (store.activeBaseId) {
       const active = await recallStorage.loadBaseMeta(store.activeBaseId);

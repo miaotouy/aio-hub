@@ -199,7 +199,7 @@ function handleSelect(
 watch(
   [selectedRecallIds, globalQuery, slots],
   () => {
-    recallStore.config.playground = {
+    const readingState = {
       selectedRecallIds: [...selectedRecallIds.value],
       globalQuery: globalQuery.value,
       slots: slots.map((slot) => ({
@@ -208,7 +208,11 @@ watch(
         limit: slot.limit,
       })),
     };
-    recallStore.saveWorkspaceDebounced();
+    try {
+      localStorage.setItem("recall:playground", JSON.stringify(readingState));
+    } catch (error) {
+      logger.warn("保存实验室阅读状态失败", error);
+    }
   },
   { deep: true }
 );
@@ -227,8 +231,18 @@ onMounted(async () => {
     logger.error("读取 Playground 预设失败", error);
   }
 
-  const saved = recallStore.config.playground as unknown as
+  let saved = recallStore.config.playground as unknown as
     Record<string, unknown> | undefined;
+  try {
+    const local = localStorage.getItem("recall:playground");
+    if (local) {
+      const value: unknown = JSON.parse(local);
+      if (value && typeof value === "object" && !Array.isArray(value))
+        saved = value as Record<string, unknown>;
+    }
+  } catch (error) {
+    logger.warn("读取实验室阅读状态失败，将使用已有设置", error);
+  }
   selectedRecallIds.value = Array.isArray(saved?.selectedRecallIds)
     ? (saved.selectedRecallIds.filter(
         (id): id is string => typeof id === "string"

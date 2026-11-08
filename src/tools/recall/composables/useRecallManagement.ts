@@ -67,7 +67,7 @@ export function useRecallManagement() {
       // 记录最后一次选中的库
       if (store.workspace) {
         store.workspace.lastActiveBaseId = baseId;
-        await store.saveWorkspace();
+        recallStorage.rememberActiveBase(baseId);
       }
     } catch (e) {
       errorHandler.error(e, "加载思绪集失败");
@@ -128,22 +128,6 @@ export function useRecallManagement() {
         const now = Date.now();
         Object.assign(meta, { ...updates, updatedAt: now });
         await recallStorage.saveBaseMeta(recallId, meta);
-
-        if (store.workspace) {
-          const idx = store.workspace.bases.findIndex((b) => b.id === recallId);
-          if (idx !== -1) {
-            const tagNames = (meta.tags || []).map((t) => t.name);
-            store.workspace.bases[idx] = {
-              ...store.workspace.bases[idx],
-              name: meta.name,
-              description: meta.description,
-              tags: tagNames,
-              icon: meta.icon,
-              updatedAt: now,
-            };
-            await recallStorage.saveWorkspace(store.workspace);
-          }
-        }
 
         if (store.activeBaseId === recallId) store.activeBaseMeta = meta;
         await store.loadBases();

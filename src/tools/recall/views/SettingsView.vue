@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { ref, onMounted, watch, computed } from "vue";
+import { ref, onMounted, onBeforeUnmount, watch, computed } from "vue";
 import { FileDown, RotateCcw, Search, ShieldAlert } from "lucide-vue-next";
 import { invoke } from "@/platform/native/core";
 import { save } from "@/platform/native/dialog";
@@ -27,6 +27,8 @@ import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type { WorkspaceConfig } from "../types";
+import { createRecallWorkspaceDraft } from "../composables/workspaceDraft";
+import { DEFAULT_WORKSPACE_CONFIG } from "../defaults";
 
 interface RecallMigrationReport {
   sourcePath: string;
@@ -51,6 +53,74 @@ interface RecallMigrationReport {
 
 const store = useRecallCollectionStore();
 const { detectDimension } = useRecallIndexer();
+const editor = createRecallWorkspaceDraft(async (config, revision) => {
+  const receipt = await store.applyWorkspaceConfig(config, revision);
+  return {
+    config: store.config,
+    revision: store.workspace!.revision,
+    acceptedRevision: receipt.acceptedRevision,
+  };
+});
+const {
+  config: draftConfig,
+  saving: settingsSaving,
+  error: settingsError,
+  dirty: settingsDirty,
+} = editor;
+watch(
+  () => store.workspace,
+  (workspace) => {
+    if (workspace)
+      editor.observe({
+        config: workspace.config,
+        revision: workspace.revision,
+      });
+  },
+  { immediate: true }
+);
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    void saveDraft();
+  }, 300);
+}
+async function saveDraft() {
+  clearTimeout(saveTimer);
+  if (settingsSaving.value) return false;
+  const accepted = await editor.save();
+  if (settingsDirty.value && !settingsError.value) scheduleSave();
+  return accepted;
+}
+onBeforeUnmount(() => clearTimeout(saveTimer));
+async function reloadSettings() {
+  clearTimeout(saveTimer);
+  if (settingsDirty.value) {
+    try {
+      await ElMessageBox.confirm(
+        "重新加载会替换当前未保存的编辑，是否继续？",
+        "重新加载设置",
+        {
+          lockScroll: false,
+          confirmButtonText: "重新加载",
+          cancelButtonText: "保留编辑",
+        }
+      );
+    } catch {
+      return;
+    }
+  }
+  try {
+    await store.refreshWorkspace();
+    if (store.workspace)
+      editor.reset({
+        config: store.config,
+        revision: store.workspace.revision,
+      });
+  } catch (error) {
+    errorHandler.error(error, "重新加载思绪集设置失败");
+  }
+}
 const errorHandler = createModuleErrorHandler("recall/settings");
 const legacyReport = ref<RecallMigrationReport | null>(null);
 const legacyLoading = ref(false);
@@ -125,9 +195,11 @@ watch(searchQuery, (newQuery) => {
 });
 
 const handleUpdate = async (newConfig: WorkspaceConfig) => {
-  const previousModel = store.config.defaultEmbeddingModel?.trim() ?? "";
+  const expectedRevision = editor.revision.value;
+  const previousModel = draftConfig.value.defaultEmbeddingModel?.trim() ?? "";
   const nextModel = newConfig.defaultEmbeddingModel?.trim() ?? "";
   const modelChanged = previousModel !== nextModel;
+  if (modelChanged) clearTimeout(saveTimer);
   if (modelChanged && previousModel) {
     try {
       await ElMessageBox.confirm(
@@ -147,17 +219,26 @@ const handleUpdate = async (newConfig: WorkspaceConfig) => {
     }
   }
 
-  await store.applyWorkspaceConfig(newConfig);
-  if (modelChanged) customMessage.success("Recall 活动模型已切换");
+  editor.update(newConfig);
+  editor.revision.value = expectedRevision;
+  if (modelChanged) {
+    if (await saveDraft()) customMessage.success("Recall 活动模型已切换");
+  } else scheduleSave();
 };
 
 const handleAction = (action: string) => {
   if (action === "detectDimension") {
-    detectDimension();
+    if (settingsDirty.value) {
+      customMessage.warning("请先保存当前编辑或重新加载设置");
+      return;
+    }
+    void detectDimension();
   }
 };
 
 const handleReset = async () => {
+  clearTimeout(saveTimer);
+  const expectedRevision = editor.revision.value;
   try {
     await ElMessageBox.confirm(
       "确定要将思绪集全局设置重置为默认值吗？此操作不可撤销。",
@@ -169,8 +250,9 @@ const handleReset = async () => {
         lockScroll: false,
       }
     );
-    store.resetConfig();
-    customMessage.success("设置已重置为默认值");
+    editor.update(structuredClone(DEFAULT_WORKSPACE_CONFIG));
+    editor.revision.value = expectedRevision;
+    if (await saveDraft()) customMessage.success("设置已重置为默认值");
   } catch {
     // 用户取消
   }
@@ -246,15 +328,40 @@ onMounted(() => {
 
 <template>
   <div class="settings-view">
-    <el-form :model="store.config" label-position="top" class="settings-form">
+    <el-form :model="draftConfig" label-position="top" class="settings-form">
       <div class="settings-header">
         <div class="header-info">
           <h3 class="header-title">思绪集全局配置</h3>
           <p class="header-desc">配置向量化模型、索引策略及存储参数</p>
         </div>
-        <el-button :icon="RotateCcw" @click="handleReset" plain type="danger">
+        <el-button
+          :icon="RotateCcw"
+          :disabled="settingsSaving"
+          @click="handleReset"
+          plain
+          type="danger"
+        >
           一键重置
         </el-button>
+      </div>
+
+      <el-alert
+        v-if="settingsError || store.workspaceError"
+        :title="settingsError || store.workspaceError"
+        type="error"
+        :closable="false"
+        show-icon
+      />
+      <div class="settings-recovery">
+        <el-button
+          v-if="settingsDirty"
+          :loading="settingsSaving"
+          @click="saveDraft()"
+          >{{ settingsError ? "重试保存" : "保存" }}</el-button
+        >
+        <el-button :disabled="settingsSaving" @click="reloadSettings"
+          >重新加载</el-button
+        >
       </div>
 
       <!-- 搜索栏 -->
@@ -293,7 +400,7 @@ onMounted(() => {
           <div class="section-content">
             <SettingListRenderer
               :items="section.items"
-              :settings="store.config"
+              :settings="draftConfig"
               @update:settings="handleUpdate"
               @action="handleAction"
             />

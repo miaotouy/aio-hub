@@ -252,6 +252,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),
   onChatSettingsChanged: () => publish('chat-settings://changed', null),
   onWorldbooksChanged: () => publish('worldbooks://changed', null),
+  onRecallWorkspaceChanged: () => publish('recall-workspace://changed', null),
   onSkillSettingsChanged: () => publish('skill-settings://changed', null),
   onVcpSettingsChanged: () => publish('vcp-settings://changed', null),
   onVcpRuntimeChanged: () => publish('vcp-runtime://changed', null),

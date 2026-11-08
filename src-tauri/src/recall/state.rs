@@ -27,6 +27,7 @@ pub type EmbeddingCache = HashMap<String, (Vec<f32>, u64)>;
 pub use crate::recall::retrieval_cache::{CachedRetrievalEntry, RetrievalCache};
 
 pub struct RecallState {
+    pub(crate) backup_sessions: Mutex<crate::recall::backup_sessions::Sessions>,
     // 互斥锁保护，防止并发写入导致冲突
     pub lock: Mutex<()>,
     /// 内存数据库
@@ -50,6 +51,7 @@ impl RecallState {
         );
 
         Self {
+            backup_sessions: Mutex::new(crate::recall::backup_sessions::Sessions::default()),
             lock: Mutex::new(()),
             imdb: Arc::new(RwLock::new(InMemoryDatabase::new())),
             pipeline_modules,

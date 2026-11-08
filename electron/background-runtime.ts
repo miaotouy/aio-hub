@@ -45,14 +45,20 @@ import {
 } from "../src/background-runtime/protocol";
 
 import {
-  ASSET_HOST_METHODS,
-  type AssetHostMethod,
-} from "../src/background-runtime/assets/private-protocol";
+  PRIVATE_HOST_METHODS,
+  type PrivateHostMethod,
+} from "../src/background-runtime/host/private-methods";
 import { ASSET_EVENTS } from "../src/background-runtime/assets/types";
 
-const assetLeaves = new Set(["context.assets.inspect", "context.assets.trash"]);
+const completionLeaves = new Set([
+  "context.assets.inspect",
+  "context.assets.trash",
+  "context.recall.backup",
+]);
 
 interface Host {
+  onBackupOwnerClosed?(): Promise<void>;
+  onRecallBackupProgress?(payload: unknown): void;
   onAssetEvent?(event: string, payload: unknown): void;
   spawnWorker(): NativeWorker;
   onUserProfilesChanged?(): void;
@@ -71,6 +77,7 @@ interface Instance {
   worker: NativeWorker;
   generation: number;
   lastServiceId: number;
+  backupUsed: boolean;
   initialized: boolean;
   initializationStarted: boolean;
   ready: boolean;
@@ -92,7 +99,7 @@ interface Pending {
   resolve(value: unknown): void;
   reject(error: Error): void;
   timer?: ReturnType<typeof setTimeout>;
-  assetControl?: boolean;
+  hostControl?: boolean;
 }
 const failure = (code: string, message: string) =>
   Object.assign(Error(message), { code });
@@ -104,13 +111,14 @@ export class BackgroundRuntime {
   private nextId = 0;
   private closing = false;
   private shutdownPromise?: Promise<void>;
+  private recovery?: Promise<void>;
   private readonly owners = new Map<number, object>();
   private readonly hostOperations = new Set<Promise<void>>();
   private readonly pending = new Map<string, Pending>();
   constructor(private readonly host: Host) {}
 
   get hasPendingOperations() {
-    return !!this.instance || this.hostOperations.size > 0;
+    return !!this.instance || !!this.recovery || this.hostOperations.size > 0;
   }
   getStatus(): BackgroundJsRuntimeStatus {
     const instance = this.instance;
@@ -136,6 +144,7 @@ export class BackgroundRuntime {
       worker,
       generation: ++this.generation,
       lastServiceId: 0,
+      backupUsed: false,
       initialized: false,
       initializationStarted: false,
       ready: false,
@@ -166,8 +175,10 @@ export class BackgroundRuntime {
         instance.exited ||
         (instance.stopping &&
           message?.type !== "asset-event" &&
+          message?.type !== "recall-backup-progress" &&
           !(
-            message?.type === "host-request" && assetLeaves.has(message.method)
+            message?.type === "host-request" &&
+            completionLeaves.has(message.method)
           ))
       )
         return;
@@ -262,6 +273,15 @@ export class BackgroundRuntime {
         } catch {
           /* Observers do not own committed assets. */
         }
+      } else if (
+        message?.type === "recall-backup-progress" &&
+        (instance.ready || instance.stopping)
+      ) {
+        try {
+          this.host.onRecallBackupProgress?.(message.payload);
+        } catch {
+          /* Observer only. */
+        }
       } else if (message?.type === "response") {
         const response = message.response;
         const pending = this.pending.get(response.id);
@@ -294,6 +314,22 @@ export class BackgroundRuntime {
         instance,
         failure("RUNTIME_EXITED", "后台运行时已退出，请重试")
       );
+      // Finish old-generation native work before discarding its package sessions
+      // or admitting a replacement Worker. No package payload survives this barrier.
+      const operations = [...this.hostOperations];
+      if (instance.backupUsed) {
+        const recovery = (this.recovery ?? Promise.resolve()).then(async () => {
+          await Promise.allSettled(operations);
+          if (instance.backupUsed) await this.host.onBackupOwnerClosed?.();
+        });
+        this.recovery = recovery;
+        void recovery.then(
+          () => {
+            if (this.recovery === recovery) this.recovery = undefined;
+          },
+          () => {}
+        );
+      }
       instance.resolveExit();
       if (this.instance === instance) this.instance = undefined;
     });
@@ -311,7 +347,8 @@ export class BackgroundRuntime {
     if (
       this.instance !== instance ||
       instance.exited ||
-      ((this.closing || instance.stopping) && !assetLeaves.has(request.method))
+      ((this.closing || instance.stopping) &&
+        !completionLeaves.has(request.method))
     )
       return;
     // Monotonic IDs bound replay bookkeeping without retaining completed payloads/keys.
@@ -327,7 +364,7 @@ export class BackgroundRuntime {
         instance.exited ||
         ((instance.stopping || this.closing) &&
           request.method !== "context.assets.manage" &&
-          !assetLeaves.has(request.method))
+          !completionLeaves.has(request.method))
       )
         return;
       try {
@@ -361,6 +398,7 @@ export class BackgroundRuntime {
         "context.assets.publishTranscription",
         "context.assets.get",
         "context.recall.run",
+        "context.recall.backup",
         "context.knowledge.listLibraries",
         "context.knowledge.run",
         "llm.keys.execute",
@@ -372,7 +410,7 @@ export class BackgroundRuntime {
     if (
       !instance.ready &&
       request.method !== "host.initialize" &&
-      !(instance.stopping && assetLeaves.has(request.method))
+      !(instance.stopping && completionLeaves.has(request.method))
     ) {
       reject("HOST_NOT_READY", "后台运行时尚未就绪");
       return;
@@ -390,6 +428,7 @@ export class BackgroundRuntime {
     }
     if (request.method === "host.initialize")
       instance.initializationStarted = true;
+    if (request.method === "context.recall.backup") instance.backupUsed = true;
     const operation = (async () => {
       try {
         const result = await this.host.services!(request);
@@ -397,7 +436,12 @@ export class BackgroundRuntime {
         reply({ type: "host-response", id: request.id, ok: true, result });
       } catch {
         // Owner errors can contain credential-bearing data or paths. Keep them off the wire.
-        reject("HOST_SERVICE_FAILED", "后台宿主服务调用失败");
+        if (request.method === "context.recall.backup")
+          reject(
+            "NATIVE_BACKUP_FAILED",
+            "备份包或数据库操作失败，请检查备份文件及思绪集状态"
+          );
+        else reject("HOST_SERVICE_FAILED", "后台宿主服务调用失败");
       }
     })();
     this.hostOperations.add(operation);
@@ -459,7 +503,18 @@ export class BackgroundRuntime {
     })();
     return instance.stopping;
   }
+  private async waitRecovery(): Promise<void> {
+    try {
+      await this.recovery;
+    } catch {
+      throw failure(
+        "RUNTIME_RECOVERY_FAILED",
+        "后台备份会话清理失败，请重启应用"
+      );
+    }
+  }
   private async ensure(): Promise<Instance> {
+    if (this.recovery) await this.waitRecovery();
     if (this.closing) throw failure("RUNTIME_STOPPED", "应用正在退出");
     if (
       this.instance?.ready &&
@@ -468,6 +523,7 @@ export class BackgroundRuntime {
     )
       await this.stop(this.instance);
     if (this.instance?.stopping) await this.instance.stopping;
+    if (this.recovery) await this.waitRecovery();
     if (this.closing) throw failure("RUNTIME_STOPPED", "应用正在退出");
     const instance = this.instance ?? this.create();
     await instance.connected;
@@ -543,9 +599,9 @@ export class BackgroundRuntime {
     return this.dispatch(owner, method, payload, timeoutMs, protocolVersion);
   }
   /** Main-only capability: renderer calls cannot select this transport or its owner. */
-  callPrivate(method: AssetHostMethod, payload: unknown): Promise<unknown> {
-    if (!ASSET_HOST_METHODS.includes(method))
-      throw failure("METHOD_NOT_ALLOWED", "资产宿主方法无效");
+  callPrivate(method: PrivateHostMethod, payload: unknown): Promise<unknown> {
+    if (!PRIVATE_HOST_METHODS.includes(method))
+      throw failure("METHOD_NOT_ALLOWED", "后台宿主方法无效");
     return this.dispatch(
       -1,
       method,
@@ -590,14 +646,15 @@ export class BackgroundRuntime {
     const instance = await this.ensure();
     if (this.owners.get(owner) !== token)
       throw failure("DOCUMENT_CLOSED", "请求页面已关闭");
-    // Backup settlement keeps reserved wait slots when catalog readers fill
-    // ordinary slots behind its retained directory lease.
-    const assetControl = hostOwned && method !== "assets.hostRun";
+    // Backup commands retain independent wait slots while catalog readers wait
+    // behind their directory queue, so owner-bound cancellation stays available.
+    const hostControl = hostOwned && method !== "assets.hostRun";
     if (
-      assetControl
-        ? [...this.pending.values()].filter((value) => value.assetControl)
+      hostControl
+        ? [...this.pending.values()].filter((value) => value.hostControl)
             .length >= 8
-        : this.pending.size >= 64
+        : [...this.pending.values()].filter((value) => !value.hostControl)
+            .length >= 64
     )
       throw failure("RUNTIME_BUSY", "后台运行时请求较多，请稍后重试");
     const id = `${instance.generation}:${++this.nextId}`;
@@ -617,7 +674,7 @@ export class BackgroundRuntime {
         resolve,
         reject,
         timer,
-        assetControl,
+        hostControl,
       });
       try {
         instance.worker.postMessage({
@@ -654,9 +711,13 @@ export class BackgroundRuntime {
       try {
         if (this.instance) await this.stop(this.instance, true);
       } finally {
-        // Shutdown can request native leaves for work already accepted in Bun.
-        while (this.hostOperations.size)
-          await Promise.allSettled(this.hostOperations);
+        try {
+          await this.recovery;
+        } finally {
+          // Shutdown can request native leaves for work already accepted in Bun.
+          while (this.hostOperations.size)
+            await Promise.allSettled(this.hostOperations);
+        }
       }
     })();
     return this.shutdownPromise;

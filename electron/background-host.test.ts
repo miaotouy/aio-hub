@@ -692,3 +692,54 @@ it("delivers an admitted asset reply during graceful shutdown to release the wor
   await release;
   await stopping;
 });
+
+// The package port must never become a generic mutation or owner-lifecycle port.
+it("limits native backup callbacks to package work and sanitizes native failures", async () => {
+  const run = vi.fn(
+    async (
+      _command: string,
+      _args: Record<string, unknown>
+    ): Promise<unknown> => null
+  );
+  const { start } = setup(
+    createBackgroundHostServices({
+      environment,
+      configuration: { load: vi.fn() },
+      keys: { run: vi.fn() },
+      recall: { run },
+    })
+  );
+  const worker = await start();
+  await expect(
+    worker.client.call("context.recall.backup", {
+      command: "_recall_backup_prepare_export",
+      args: { recallId: "fixture" },
+    })
+  ).resolves.toBeNull();
+  expect(run).toHaveBeenCalledExactlyOnceWith("_recall_backup_prepare_export", {
+    recallId: "fixture",
+  });
+  for (const request of [
+    { command: "recall_delete_base", args: { recallId: "fixture" } },
+    { command: "_recall_backup_reset_sessions", args: {} },
+    { command: "recall_list_bases", args: {}, owner: 42 },
+    { command: "recall_list_bases", args: { path: "fixture" } },
+  ]) {
+    await expect(
+      worker.client.call("context.recall.backup", request as never)
+    ).rejects.toMatchObject({
+      code: "NATIVE_BACKUP_FAILED",
+    });
+  }
+  expect(run).toHaveBeenCalledTimes(1);
+  run.mockRejectedValueOnce(Error("private database path or contents"));
+  await expect(
+    worker.client.call("context.recall.backup", {
+      command: "recall_list_bases",
+      args: {},
+    })
+  ).rejects.toMatchObject({
+    code: "NATIVE_BACKUP_FAILED",
+    message: "备份包或数据库操作失败，请检查备份文件及思绪集状态",
+  });
+});

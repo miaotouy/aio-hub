@@ -16,6 +16,7 @@ mod context;
 mod generated_assets;
 mod knowledge;
 mod recall;
+mod recall_backup;
 mod responses;
 mod system_proxy;
 mod transcription_result;
@@ -344,15 +345,20 @@ async fn start_locked(
                 Ok(WorkerFrame::HostRequest { id, method, params }) => {
                     let writer = writer.clone();
                     let context_app = reader_app.clone();
-                    let asset_operation = if method == "context.assets.manage" {
-                        Some(if reader_state.0.closing.load(Ordering::SeqCst) {
-                            Err("应用正在退出".to_string())
+                    let asset_operation =
+                        if method == "context.assets.manage" || method == "context.recall.backup" {
+                            Some(
+                                if method == "context.assets.manage"
+                                    && reader_state.0.closing.load(Ordering::SeqCst)
+                                {
+                                    Err("应用正在退出".to_string())
+                                } else {
+                                    reader_state.0.asset_operations.admit()
+                                },
+                            )
                         } else {
-                            reader_state.0.asset_operations.admit()
-                        })
-                    } else {
-                        None
-                    };
+                            None
+                        };
                     tokio::spawn(async move {
                         let response = if let Some(Err(message)) = &asset_operation {
                             serde_json::json!({"type":"host-response","id":id,"ok":false,"error":{"code":"HOST_UNAVAILABLE","message":message}})

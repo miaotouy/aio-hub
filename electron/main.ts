@@ -119,7 +119,7 @@ import { Sidecars } from "./sidecars";
 import { Knowledge } from "./knowledge";
 import { NativePlugins } from "./native-plugins";
 import { Recall } from "./recall";
-import { RecallBackup } from "./recall-backup";
+import { RecallBackupClient } from "./recall-backup-client";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -229,7 +229,9 @@ const documentConverter = new DocumentConverter({
   emit: (event, payload) => publish(event, payload),
 });
 const assetManager = new AssetRuntimeClient((method, payload) => backgroundRuntime.callPrivate(method, payload));
-const recallBackup = new RecallBackup(recall, assetManager, app.getVersion(), (event, payload) => publish(event, payload));
+const recallBackup = new RecallBackupClient((method, payload) =>
+  backgroundRuntime.callPrivate(method, payload)
+);
 const configArchive = new ConfigArchive(
   app.getPath("userData"),
   app.getVersion(), {},
@@ -263,6 +265,7 @@ const backgroundRuntime = new BackgroundRuntime({
     knowledge,
     environment: {
       assetStorageEnabled: true,
+      appVersion: app.getVersion(),
       root: app.getPath("userData"), runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked") : hostRoot,
     },
     files: new ContextFilePolicyReader(app.getPath("userData"), async () =>
@@ -276,6 +279,10 @@ const backgroundRuntime = new BackgroundRuntime({
     configuration: llmConfiguration,
     keys: llmKeyState,
   }),
+  onBackupOwnerClosed: async () => {
+    await recall.run("_recall_backup_reset_sessions", {});
+  },
+  onRecallBackupProgress: (payload) => publish("recall-backup-progress", payload),
   onAssetEvent: (event, payload) => publish(event, payload),
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),

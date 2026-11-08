@@ -41,9 +41,9 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 - **查询接口**: 列表、单条、分页、统计、重复文件扫描与根目录使用 `tools.query`，结果保持临时投影。
 - **管理任务**: 导入、来源关联、删除、缩略图、波形、附属数据和索引重建使用 `tools.submit` 与持久回执；按哈希查找可附带来源写入，也按管理任务受理。观察者断开后已接受的任务继续执行，相同操作身份返回原回执。原始字节、缩略图和附属正文关闭任务请求摘要。
 - **执行边界**: `src/backend/assets/management.ts` 负责受理与写任务串行化。Electron 的管理、旧内容命令、后台生成与转写发布直接进入同一 Bun 目录队列；转写发布在一次目录持有内核对当前资产及衍生路径。Tauri 继续通过限定命令的 `context.assets.manage` 使用现有 Rust 目录，待原生消费者交接后再切换。
-- **取消与退出**: 排队写任务在开始时复检取消，已开始的目录操作持有租约直到实际完成。Electron 优雅退出先等待 Native Recall 备份结算，再停 Bun，最后停 Native Recall；Worker 排空期间继续调用媒体／回收站叶子能力并接收回执，Main 同时排空这些原生操作。Tauri 写任务返回前确认 Catalog 落盘，退出时等待已接受的原生资产操作。
-- **备份租约**: Electron Native Recall 通过宿主专用 RPC 持有整段 Bun 目录队列；导出、已有资产关联及恢复均使用固定根快照，普通目录读写与根切换排队等待。失败结算等待已开始的恢复结束后还原索引和来源，只清理本次创建的文件。结算保留独立等待位及有界幂等回执；窗口 RPC 无法选择该私有入口。
-- **备份中断**: Native 数据库提交和 Bun 租约确认跨进程执行。确认丢失时保留已接受的提交决定；Worker 异常退出后旧租约失效，保留已写目录数据供后续核对。当前跨进程协议仅在显式失败时提供回滚，崩溃恢复尚需统一事务日志。
+- **取消与退出**: 排队写任务在开始时复检取消，已开始的目录操作持有队列直到实际完成。Electron Main 等待备份客户端回执，Bun 先排空本地备份编排再关闭资产服务，最后 Main 关闭 Native Recall；退出期间继续承接媒体、回收站与备份包／数据库叶子操作及其回执。Tauri 写任务返回前确认 Catalog 落盘，退出时等待已接受的原生资产操作。
+- **备份编排**: Electron 使用 `src/background-runtime/recall/backup.ts`，在 Bun 进程内直接持有整段目录队列。导出、已有资产关联及恢复使用固定根快照，普通读写与根切换排队等待；显式失败后还原索引和来源，只清理本次创建的文件。Main 的 `RecallBackupClient` 只保存退出等待位；私有备份控制有独立并发预算，目录读者排满时仍能按发起窗口取消批量导出。
+- **备份中断**: 数据库提交由 Native 完成。活跃 Bun 收到提交连接中断时保留已恢复资产，并提示核对恢复结果；Worker 崩溃也保留已写目录数据。Main 等待旧代际已接受的原生工作完成后清理备份会话及暂存文件，清理成功后才启动下一代 Worker；清理失败要求重启。显式失败回滚已覆盖，数据库／文件的崩溃原子恢复仍待统一事务日志。
 - **内容交付**: 二进制、Base64 和资产协议 URL 沿用专用内容端口；文档预览继续复用共享文档服务。导入进度沿用领域事件，任务页提供可重连的状态和结果。
 
 ### 1.4. 多维度分组与筛选 (Multi-dimensional Grouping & Filtering)
@@ -58,7 +58,7 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 - **State (`useAssetManager`)**: 窗口列表、统计信息和交互投影；文件管理调用经共享后台客户端提交。
 - **View (`AssetManager.vue`)**: 负责 UI 渲染，包括网格/列表视图、筛选器和分组器。
 - **Backend (`src/backend/assets/management.ts`)**: 管理查询与持久任务，执行前检查服务状态及取消，管理后台写队列。
-- **Catalog (Host Backend)**: 负责文件存储、索引、查询、去重及既有备份事务，通过私有宿主端口接共享后台；两端原有数据格式与存储根规则沿用原样。
+- **Catalog**: Electron 的文件、索引、查询、去重与备份目录事务由 Bun 持有；Tauri 仍使用 Rust 目录。两端原有数据格式与存储根规则沿用原样。
 - **DocumentViewer (`src/components/common/DocumentViewer.vue`)**: 负责资产管理器中的文档预览；资产管理器提供资产文件路径、文件名和 MIME 类型提示，不重复实现文档解析与渲染。
 - **DocumentConversionSettingsDialog**: 负责承接文档转换设置，并将配置持久化到资产管理器配置；转换程序选择、路径、超时和隔离配置由共享文档查看/转换流程使用。
 
@@ -100,6 +100,8 @@ sequenceDiagram
 - **视频处理**: 改进视频缩略图的生成速度和效率。
 
 ## 6. Electron / Bun 实现补充（2026-11-08）
+
+- Recall 包格式、快照、冲突核对、暂存与数据库提交会话统一到 `src-tauri/src/recall/backup_sessions.rs`，由 Native Addon 与 Tauri 适配。私有 `context.recall.backup` 限定命令及字段，生命周期重置仅供宿主使用。Tauri 已接会话端口与读模型替换，公开备份和资产目录将在原生消费者共同交接时切换。
 
 - Bun Worker 统一按目录队列处理管理任务、Native 内容访问、生成资产、转写和 Recall 备份。JSONL 使用原子替换并在调用返回前保存；自定义根变化时切换索引，备份期间固定原根。`electron/asset-manager.ts`、`asset-store.ts` 与 `asset-mime.ts` 仅保留共享实现的导出。
 - 兼容旧版 sourceModule/originType 字段并迁移为 origins。当前月去重同时识别 sha256 和 originalSha256，来源按 sourceModule 去重。

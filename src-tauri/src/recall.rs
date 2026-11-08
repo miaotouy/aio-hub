@@ -14,6 +14,7 @@
 
 pub(crate) mod backup_archive;
 pub(crate) mod backup_conversion;
+pub(crate) mod backup_sessions;
 pub mod commands;
 pub mod core;
 pub mod entry_import;

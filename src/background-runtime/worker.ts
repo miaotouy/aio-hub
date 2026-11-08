@@ -1,3 +1,4 @@
+import { nativeRecallBackupRequest } from "./host/recall-backup";
 import {
   contextKnowledgeRequest,
   type ContextKnowledgePort,
@@ -270,6 +271,24 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
+          recallBackup:
+            environment.assetStorageEnabled &&
+            typeof environment.appVersion === "string"
+              ? {
+                  appVersion: environment.appVersion,
+                  emit: (payload) =>
+                    write({ type: "recall-backup-progress", payload }),
+                  port: {
+                    run: (command, args) =>
+                      host.call(
+                        "context.recall.backup",
+                        nativeRecallBackupRequest({ command, args }),
+                        undefined,
+                        { waitForCompletion: true }
+                      ),
+                  },
+                }
+              : undefined,
           ownedAssets: environment.assetStorageEnabled
             ? {
                 emit: (event, payload) =>

@@ -29,6 +29,10 @@ let directory: string,
 let worker: NativeWorker;
 const exits: Array<number | null> = [];
 const events: Array<{ event: string; payload: unknown }> = [];
+const native = vi.fn(
+  async (_command: string, _args: Record<string, unknown>): Promise<unknown> =>
+    null
+);
 const inspect = vi.fn(async () => ({ metadata: {} }));
 beforeAll(async () => {
   directory = await fs.mkdtemp(
@@ -61,10 +65,16 @@ beforeEach(async () => {
   root = await fs.mkdtemp(path.join(directory, "data-"));
   exits.length = 0;
   events.length = 0;
+  native.mockReset().mockResolvedValue(null);
   inspect.mockReset().mockResolvedValue({ metadata: {} });
   runtime = new BackgroundRuntime({
     services: createBackgroundHostServices({
-      environment: { root, runtimeRoot: root, assetStorageEnabled: true },
+      environment: {
+        root,
+        runtimeRoot: root,
+        assetStorageEnabled: true,
+        appVersion: "test",
+      },
       configuration: {
         load: async () => {
           throw Error("unexpected credential read");
@@ -81,12 +91,16 @@ beforeEach(async () => {
           await fs.rm(file);
         },
       },
+      recall: { run: (command, args) => native(command, args) },
       // No host catalog ports: any recursive forwarding fails the operation.
     }),
     spawnWorker: () => {
       worker = spawnBackgroundBun(directory);
       worker.on("exit", (code) => exits.push(code));
       return worker;
+    },
+    onBackupOwnerClosed: async () => {
+      await native("_recall_backup_reset_sessions", {});
     },
     onAssetEvent: (event, payload) => {
       events.push({ event, payload });
@@ -118,10 +132,13 @@ const importText = (value: string) =>
     originalName: "fixture.txt",
     options: {},
   }) as Promise<Asset>;
-it("owns files in the actual Bun Worker and retains committed assets through a lost backup acknowledgement and restart", async () => {
+it("shares native content and backend catalog reads through Worker restarts", async () => {
   await expect(
     runtime.call(1, "assets.hostRun", { command: "list_all_assets", args: {} })
   ).rejects.toMatchObject({ code: "METHOD_NOT_IMPLEMENTED" });
+  await expect(runtime.call(1, "recall.backupRun", {})).rejects.toMatchObject({
+    code: "METHOD_NOT_IMPLEMENTED",
+  });
   const asset = await importText("shared worker fixture");
   expect(
     await tools().query("asset-manager", "get_asset_by_id", {
@@ -131,90 +148,145 @@ it("owns files in the actual Bun Worker and retains committed assets through a l
   expect(
     await client.run("get_asset_binary", { relativePath: asset.path })
   ).toEqual(Array.from(Buffer.from("shared worker fixture")));
-  const incoming = path.join(root, "restored.txt");
-  await fs.writeFile(incoming, "backup fixture");
-  const lostAck = new AssetRuntimeClient(async (method, payload) => {
-    const result = await runtime.callPrivate(method, payload);
-    if (
-      method === "assets.backupEnd" &&
-      (payload as { commit: boolean }).commit
-    )
-      throw Error("lost acknowledgement");
-    return result;
-  });
-  let restored!: Asset;
-  await expect(
-    lostAck.withBackupAssets(async (access) => {
-      restored = await access.restore(
-        { path: incoming, name: "restored.txt", mimeType: "text/plain" },
-        "backup.aio-recall"
-      );
-      return "native database committed";
-    })
-  ).rejects.toThrow("lost acknowledgement");
+  worker.kill();
+  await vi.waitFor(() => expect(exits).toHaveLength(1));
   expect(
-    await client.run("get_asset_by_id", { assetId: restored.id })
-  ).toMatchObject({ id: restored.id });
-  const lease = await runtime.callPrivate("assets.backupBegin", null);
+    await tools().query("asset-manager", "get_asset_by_id", {
+      assetId: asset.id,
+    })
+  ).toMatchObject({ id: asset.id });
+}, 30000);
+it("holds the local backup queue while ordinary readers fill their slots and keeps cancellation owner-bound", async () => {
+  const asset = await importText("export fixture");
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((r) => {
+    entered = r;
+  });
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  native.mockImplementation(async (command, args) => {
+    if (command === "_recall_backup_reset_sessions") return null;
+    if (command === "_recall_backup_prepare_export")
+      return { token: "snapshot", assetIds: [asset.id] };
+    if (command === "_recall_backup_export") {
+      entered();
+      await gate;
+      return {
+        libraryId: "first",
+        libraryName: "fixture",
+        outputPath: path.join(
+          args.targetDirectory as string,
+          "export.aio-recall"
+        ),
+        entryCount: 1,
+        assetCount: 1,
+        warnings: [],
+      };
+    }
+    if (command === "_recall_backup_discard_export") return null;
+    if (command === "_recall_backup_finish_batch") return args;
+    throw Error(command);
+  });
+  const backup = runtime.callPrivate("recall.backupRun", {
+    command: "recall_export_backups",
+    args: {
+      recallIds: [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+      ],
+      targetDirectory: root,
+    },
+    owner: 1,
+  });
+  await started;
   const readers = Promise.all(
     Array.from({ length: 64 }, () =>
       tools().query("asset-manager", "get_asset_by_id", { assetId: asset.id })
     )
   );
   try {
-    expect(
-      await runtime.callPrivate("assets.backupCall", {
-        token: lease,
-        operation: "existing",
-        args: { id: asset.id },
+    await expect(
+      runtime.callPrivate("recall.backupRun", {
+        command: "recall_cancel_backup_operation",
+        args: {},
+        owner: 2,
       })
-    ).toMatchObject({ id: asset.id });
+    ).rejects.toThrow("另一个窗口");
+    await expect(
+      runtime.callPrivate("recall.backupRun", {
+        command: "recall_cancel_backup_operation",
+        args: {},
+        owner: 1,
+      })
+    ).resolves.toBeNull();
   } finally {
-    await runtime.callPrivate("assets.backupEnd", {
-      token: lease,
-      commit: true,
-    });
+    release();
   }
+  expect(await backup).toMatchObject({
+    cancelled: true,
+    succeeded: [{ libraryId: "first" }],
+    failed: [],
+  });
   expect(await readers).toHaveLength(64);
-  const token = await runtime.callPrivate("assets.backupBegin", null);
-  const uncertainPath = path.join(root, "uncertain.txt");
-  await fs.writeFile(
-    uncertainPath,
-    "native database may already reference this asset"
-  );
-  const uncertain = (await runtime.callPrivate("assets.backupCall", {
-    token,
-    operation: "restore",
+  expect(
+    native.mock.calls.filter(([c]) => c === "_recall_backup_prepare_export")
+  ).toHaveLength(1);
+}, 30000);
+it("rolls back an explicit native commit failure and retains assets when a committed native reply loses its Worker", async () => {
+  const incoming = path.join(root, "restored.txt");
+  await fs.writeFile(incoming, "restored fixture");
+  let restoredId = "",
+    fail = true;
+  native.mockImplementation(async (command, args) => {
+    if (command === "_recall_backup_reset_sessions") return null;
+    if (command === "_recall_backup_prepare_import")
+      return {
+        token: "restore",
+        assets: [
+          {
+            originalAssetId: "archived",
+            path: incoming,
+            name: "restored.txt",
+            mimeType: "text/plain",
+          },
+        ],
+        legacyAssetIds: [],
+      };
+    if (command === "_recall_backup_commit_import") {
+      restoredId = (args.assetMap as Record<string, { id: string }>).archived
+        .id;
+      if (fail) throw Error("native commit failed");
+      // Native may have durably committed before its completion reply can reach Bun.
+      worker.kill();
+      return { status: "success" };
+    }
+    if (command === "_recall_backup_discard_import") return null;
+    throw Error(command);
+  });
+  const request = {
+    command: "recall_import_backup",
     args: {
-      path: uncertainPath,
-      name: "uncertain.txt",
-      mimeType: "text/plain",
-      sourcePath: "backup.aio-recall",
+      sourcePath: incoming,
+      sourceEntry: null,
+      options: { conflictStrategy: "copy" },
     },
-  })) as Asset;
-  worker.kill();
-  await vi.waitFor(() => expect(exits).toHaveLength(1));
-  // Unknown leases from an exited generation cannot delete a committed asset.
+    owner: 1,
+  };
   await expect(
-    runtime.callPrivate("assets.backupEnd", { token, commit: false })
-  ).rejects.toThrow("后台已重启");
+    runtime.callPrivate("recall.backupRun", request)
+  ).rejects.toThrow();
+  expect(await client.run("list_all_assets")).toEqual([]);
+  fail = false;
+  await expect(
+    runtime.callPrivate("recall.backupRun", request)
+  ).rejects.toMatchObject({ code: "RUNTIME_EXITED" });
   expect(
     await tools().query("asset-manager", "get_asset_by_id", {
-      assetId: uncertain.id,
+      assetId: restoredId,
     })
-  ).toMatchObject({ id: uncertain.id });
-  expect(
-    await tools().query("asset-manager", "get_asset_by_id", {
-      assetId: restored.id,
-    })
-  ).toMatchObject({ id: restored.id });
-  expect(
-    events.some(
-      (value) =>
-        value.event === "asset-imported" &&
-        (value.payload as Asset).id === restored.id
-    )
-  ).toBe(true);
+  ).toMatchObject({ id: restoredId });
+  expect(await fs.readFile(incoming, "utf8")).toBe("restored fixture");
 }, 30000);
 it("continues native leaves requested during graceful drain and waits for their physical completion", async () => {
   let entered!: () => void, release!: () => void;

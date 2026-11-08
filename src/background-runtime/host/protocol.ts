@@ -13,7 +13,12 @@ export type { ExecutionKeyCommand } from "../../llm-apis/configuration/keyProtoc
 export interface BackgroundHostServices {
   "host.initialize": {
     params: undefined;
-    result: { root: string; runtimeRoot: string; assetStorageEnabled?: true };
+    result: {
+      root: string;
+      runtimeRoot: string;
+      assetStorageEnabled?: true;
+      appVersion?: string;
+    };
   };
   "context.knowledge.run": {
     params: import("./context-knowledge").ContextKnowledgeRequest;
@@ -22,6 +27,10 @@ export interface BackgroundHostServices {
   "context.knowledge.listLibraries": {
     params: undefined;
     result: import("../../tools/knowledge-base/types").KnowledgeLibrary[];
+  };
+  "context.recall.backup": {
+    params: import("./recall-backup").NativeRecallBackupRequest;
+    result: unknown;
   };
   "context.recall.run": {
     params: import("./context-recall").ContextRecallRequest;

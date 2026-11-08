@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { nativeRecallBackupRequest } from "../src/background-runtime/host/recall-backup";
 import {
   generatedAssetRequest,
   generatedAssetOptions,
@@ -81,6 +82,11 @@ export function createBackgroundHostServices(owners: {
         if (!owners.knowledge || request.params != null)
           throw new Error("知识库目录请求无效");
         return owners.knowledge.run("knowledge_list_libraries", {});
+      }
+      case "context.recall.backup": {
+        if (!owners.recall) throw Error("召回服务尚未连接");
+        const { command, args } = nativeRecallBackupRequest(request.params);
+        return owners.recall.run(command, args);
       }
       case "context.recall.run": {
         if (!owners.recall) throw new Error("召回服务尚未连接");

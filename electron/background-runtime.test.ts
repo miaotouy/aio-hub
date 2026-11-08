@@ -386,3 +386,98 @@ it.each([
     result,
   });
 });
+
+// Protect replacement admission: an accepted native prepare may finish after Worker exit.
+it.each([false, true])(
+  "drains native backup work before recovery (reset fails: %s)",
+  async (resetFails) => {
+    await runtime.shutdown();
+    let finishNative!: () => void;
+    let finishReset!: () => void;
+    const nativeWork = new Promise<void>((resolve) => {
+      finishNative = resolve;
+    });
+    const resetWork = new Promise<void>((resolve) => {
+      finishReset = resolve;
+    });
+    const reset = vi.fn(async () => {
+      await resetWork;
+      if (resetFails) throw Error("native cleanup unavailable");
+    });
+    runtime = new BackgroundRuntime({
+      spawnWorker: () => {
+        const worker = new Worker();
+        workers.push(worker);
+        return worker;
+      },
+      services: async (request) =>
+        request.method === "host.initialize"
+          ? { root: "C:/isolated", runtimeRoot: "C:/runtime" }
+          : nativeWork,
+      onBackupOwnerClosed: reset,
+      shutdownTimeoutMs: 10,
+    });
+    const connected = runtime.start();
+    const first = workers.at(-1)!;
+    first.emit("message", {
+      type: "host-request",
+      id: 1,
+      method: "host.initialize",
+    });
+    await flush();
+    first.ready();
+    await connected;
+    first.emit("message", {
+      type: "host-request",
+      id: 2,
+      method: "context.recall.backup",
+      params: { command: "_recall_backup_prepare_import", args: {} },
+    });
+    await flush();
+    first.emit("exit", 1);
+    const replacement = runtime.start();
+    const rejected = resetFails
+      ? expect(replacement).rejects.toMatchObject({
+          code: "RUNTIME_RECOVERY_FAILED",
+        })
+      : undefined;
+    await flush();
+    expect(workers).toHaveLength(1);
+    expect(reset).not.toHaveBeenCalled();
+    finishNative();
+    await flush();
+    expect(reset).toHaveBeenCalledTimes(1);
+    expect(workers).toHaveLength(1);
+    finishReset();
+    await flush();
+    if (resetFails) {
+      await rejected;
+      await expect(runtime.start()).rejects.toMatchObject({
+        code: "RUNTIME_RECOVERY_FAILED",
+      });
+      expect(workers).toHaveLength(1);
+      await expect(runtime.shutdown()).rejects.toThrow(
+        "native cleanup unavailable"
+      );
+      // Cleanup failure intentionally remains sticky on this host; retire it for afterEach.
+      runtime = new BackgroundRuntime({
+        spawnWorker: () => new Worker(),
+        shutdownTimeoutMs: 10,
+      });
+    } else {
+      expect(workers).toHaveLength(2);
+      const next = workers.at(-1)!;
+      next.emit("message", {
+        type: "host-request",
+        id: 1,
+        method: "host.initialize",
+      });
+      await flush();
+      next.ready();
+      await replacement;
+      expect(
+        first.postMessage.mock.calls.filter(([m]) => m.type === "host-response")
+      ).toHaveLength(1);
+    }
+  }
+);

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { RecallBackup } from "./recall-backup";
+import { RecallBackup } from "../src/background-runtime/recall/backup";
 import { AssetManager, type BackupAssetAccess } from "./asset-manager";
 import type { Asset } from "../src/types/asset-management";
 let directory: string;
@@ -81,4 +81,21 @@ it("rolls back newly restored assets and reused origins when the collection comm
  assets=new AssetManager(host);const remaining=await assets.run("list_all_assets") as Asset[];
  expect(remaining.map((asset)=>asset.id)).toEqual([old.id]);expect(remaining[0].origins.map((item)=>item.sourceModule)).toEqual(["original"]);expect(await fs.readFile(fresh)).toEqual(raw);expect(host.trashItem).not.toHaveBeenCalled();
  expect(run.mock.calls.some(([command])=>command==="_recall_backup_discard_import")).toBe(true);
+});
+
+it("retains restored files when the native database commit reply is lost on a live backup owner",async()=>{
+ const app=path.join(directory,"app");await fs.mkdir(app);
+ const assets=new AssetManager({root:app,emit:()=>{},trashItem:async()=>{},inspectMedia:async()=>({metadata:{}})});
+ const incoming=path.join(directory,"uncertain.txt");await fs.writeFile(incoming,"possibly committed fixture");
+ let committedId="";
+ const run=async(command:string,args:Record<string,unknown>={})=>{
+  if(command==="_recall_backup_prepare_import")return {token:"prepared",assets:[{originalAssetId:"archived",path:incoming,name:"uncertain.txt",mimeType:"text/plain"}],legacyAssetIds:[]};
+  if(command==="_recall_backup_commit_import"){committedId=(args.assetMap as Record<string,{id:string}>).archived.id;throw Object.assign(Error("host pipe closed"),{code:"HOST_CLOSED"});}
+  if(command==="_recall_backup_discard_import")return null;
+  throw Error(command);
+ };
+ await expect(new RecallBackup({run},assets,"test").run("recall_import_backup",{sourcePath:"backup.aio-recall",options:{conflictStrategy:"copy"}})).rejects.toMatchObject({code:"RECALL_BACKUP_COMMIT_UNCONFIRMED"});
+ expect(await assets.run("get_asset_by_id",{assetId:committedId})).toMatchObject({id:committedId});
+ const fresh=new AssetManager({root:app,emit:()=>{},trashItem:async()=>{},inspectMedia:async()=>({metadata:{}})});
+ expect(await fresh.run("list_all_assets")).toEqual([expect.objectContaining({id:committedId})]);
 });

@@ -77,7 +77,7 @@ it("pins a backup root across RPCs and rolls back new files plus reused origins 
   let restored!: Asset;
   let queued!: Promise<unknown>;
   await expect(
-    client.withBackupAssets(async (access) => {
+    runtime.manager.withBackupAssets(async (access) => {
       const archived = {
         path: incoming,
         name: "new.txt",
@@ -125,7 +125,7 @@ it("pins a backup root across RPCs and rolls back new files plus reused origins 
     }),
   ]);
 });
-it("waits for an accepted restore before shutdown rollback and keeps terminal decisions idempotent", async () => {
+it("waits for an accepted local backup restore and its failure rollback during shutdown", async () => {
   const incoming = path.join(root, "incoming.txt");
   await fs.writeFile(incoming, "pending fixture");
   let entered!: () => void, release!: () => void;
@@ -140,17 +140,16 @@ it("waits for an accepted restore before shutdown rollback and keeps terminal de
     await gate;
     return { metadata: {} };
   });
-  const token = await runtime.callPrivate("assets.backupBegin", null);
-  const restore = runtime.callPrivate("assets.backupCall", {
-    token,
-    operation: "restore",
-    args: {
-      path: incoming,
-      name: "pending.txt",
-      mimeType: "text/plain",
-      sourcePath: "backup",
-    },
-  });
+  let asset!: Asset;
+  const backup = runtime.manager
+    .withBackupAssets(async (access) => {
+      asset = await access.restore(
+        { path: incoming, name: "pending.txt", mimeType: "text/plain" },
+        "backup"
+      );
+      throw Error("database commit failed");
+    })
+    .catch((error) => error);
   await started;
   let stopped = false;
   const shutdown = runtime.shutdown().then(() => {
@@ -162,15 +161,9 @@ it("waits for an accepted restore before shutdown rollback and keeps terminal de
   } finally {
     release();
   }
-  const asset = (await restore) as Asset;
+  expect(await backup).toMatchObject({ message: "database commit failed" });
   await shutdown;
   await expect(
     fs.stat(path.join(root, "assets", asset.path))
   ).rejects.toMatchObject({ code: "ENOENT" });
-  await expect(
-    runtime.callPrivate("assets.backupEnd", { token, commit: false })
-  ).resolves.toBeNull();
-  await expect(
-    runtime.callPrivate("assets.backupEnd", { token, commit: true })
-  ).rejects.toThrow("另一结果");
 });

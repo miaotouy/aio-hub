@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 mod backup;
+#[path = "../../../src-tauri/src/recall/backup_sessions.rs"]
+mod backup_sessions;
 #[path = "../../../src-tauri/src/recall/backup_archive.rs"]
 #[allow(dead_code)] // Export and asset restore adapters are integrated in subsequent batches.
 mod backup_archive;

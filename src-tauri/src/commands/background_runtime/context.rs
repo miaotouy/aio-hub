@@ -19,6 +19,7 @@ pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value)
             })
         }
         "context.knowledge.run" => super::knowledge::run(app, params).await,
+        "context.recall.backup" => super::recall_backup::run(app, params).await,
         "context.recall.run" => super::recall::run(app, params).await,
         "context.assets.publishTranscription" => {
             super::transcription_result::run(app, params).await

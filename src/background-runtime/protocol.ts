@@ -81,3 +81,8 @@ export type BackgroundAssetEvent = {
   event: (typeof import("./assets/types").ASSET_EVENTS)[number];
   payload: unknown;
 };
+
+export type BackgroundRecallBackupProgressEvent = {
+  type: "recall-backup-progress";
+  payload: unknown;
+};

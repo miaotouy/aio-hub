@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RecallBackup } from "./recall/backup";
+import {
+  RECALL_BACKUP_HOST_METHOD,
+  recallBackupRequest,
+} from "./recall/private-protocol";
 import { AssetRuntime } from "./assets/runtime";
 import {
   ASSET_HOST_METHODS,
@@ -84,6 +89,7 @@ import {
 export class BackgroundRuntimeServices {
   private http?: BackgroundHttpRequests;
   readonly assets?: AssetRuntime;
+  readonly recallBackups?: RecallBackup;
   readonly backend?: BackendServices;
   readonly contexts?: BackgroundContextServices;
   readonly chatContexts?: ChatContextRuntime;
@@ -121,6 +127,15 @@ export class BackgroundRuntimeServices {
       if (context?.ownedAssets) {
         this.assets = new AssetRuntime(root, context.ownedAssets);
         context = { ...context, ...this.assets.contextCapabilities() };
+        if (context.recallBackup) {
+          const { port, appVersion, emit } = context.recallBackup;
+          this.recallBackups = new RecallBackup(
+            port,
+            this.assets.manager,
+            appVersion,
+            (_event, payload) => emit(payload)
+          );
+        }
       }
       this.chatPipelineSettings = new ChatPipelineSettingsRepository(
         root,
@@ -325,6 +340,29 @@ export class BackgroundRuntimeServices {
     request: BackgroundJsRuntimeRequest,
     runtimeInfo: object
   ): Promise<BackgroundJsRuntimeResponse> {
+    if (request.method === RECALL_BACKUP_HOST_METHOD) {
+      if (
+        request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION ||
+        (request as { hostOwned?: boolean }).hostOwned !== true ||
+        !this.recallBackups
+      )
+        return this.failure(request, "METHOD_NOT_ALLOWED", "备份后台尚未连接");
+      try {
+        const { command, args, owner } = recallBackupRequest(request.payload);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: await this.recallBackups.run(command, args, owner),
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          "RECALL_BACKUP_FAILED",
+          error instanceof Error ? error.message : "备份操作失败"
+        );
+      }
+    }
     if ((ASSET_HOST_METHODS as readonly string[]).includes(request.method)) {
       if (
         request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION ||
@@ -935,6 +973,7 @@ export class BackgroundRuntimeServices {
   }
   shutdown(): Promise<void> {
     return (this.stopping ??= (async () => {
+      await this.recallBackups?.shutdown();
       this.probeDrafts.clear();
       this.http?.shutdown();
       await this.subAgents?.shutdown();

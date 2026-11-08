@@ -172,7 +172,7 @@ appData/knowledge/
 
 旧格式中的 “knowledge library / 知识库” 是重构前的产品命名，底层实际使用思绪条目结构，不天然等同于新版 Knowledge 文档资料域。检查旧包时后端返回 `legacyRecallBackup` 结构化告警；前端在导入前说明两种去向：完整恢复到 Recall / 思绪，或将旧条目的标题和 Markdown 正文不可逆转换成新版 Knowledge 文档。默认推荐思绪；仅当用户确认旧内容当作传统文档库使用时才进入二次确认并转换到 Knowledge。Knowledge 转换会为每个旧集合新建资料库，任一文档写入失败则删除本次新库；原备份不修改，但标签、优先级、启用状态、条目关联和附件不转换为 Knowledge 字段。
 
-Electron 的单集合／批量导出、含资产恢复与窗口所属取消由 Bun 的 `src/background-runtime/recall/backup.ts` 编排，直接持有同进程 AssetManager 队列。Native Addon 和 Tauri 共享 `src-tauri/src/recall/backup_sessions.rs` 的快照、包编解码、暂存及数据库提交会话；单包／多库检查与旧版转 Knowledge 继续复用原生核心。Tauri 已装配私有会话端口，公开备份仍由 Rust 执行，随资产原生消费者共同切换。界面沿用旧格式去向选择、转换二次确认与当前格式冲突策略。应用退出等待已接收的备份收尾；Worker 异常退出后先排空原生工作，再清理该代会话，最后恢复受理。显式失败回滚资产；数据库提交回执丢失时保留资产并提示核对结果。
+两端的单集合／批量导出、含资产恢复与窗口所属取消由 Bun 的 `src/background-runtime/recall/backup.ts` 编排，直接持有同进程 AssetManager 队列。Native Addon 和 Tauri 共享 `src-tauri/src/recall/backup_sessions.rs` 的快照、包编解码、暂存及数据库提交会话；单包／多库检查与旧版转 Knowledge 继续复用原生核心。Tauri 公开备份通过绑定调用窗口的私有 RPC 进入相同后台，原生层只处理包／数据库叶子及读模型更新；恢复提交在 SQLite 写事务内再次核对源集合快照，保留提交前的新编辑。界面沿用旧格式去向选择、转换二次确认与当前格式冲突策略。应用退出等待已接收的备份收尾；Worker 异常退出后先排空原生工作，再清理该代会话，最后恢复受理。显式失败回滚资产；数据库提交回执丢失时保留资产并提示核对结果。
 
 Windows 生产资源已通过真实系统选择器验证多文件导入、损坏文件失败隔离、冲突导入副本及跳过、单包/批量目录导出。运行中点击“停止后续项目”后，当前集合完成、后续集合显示跳过，源集合保留且暂存目录清理；随后可完整导出原选择。含资产包、联合主键隔离和退出后独立进程恢复已验证。替换现有集合的二次确认 UI 与跨平台交互按 [Electron 执行待办](../../../docs/Plan/electron-feature-gap-execution.md) 接续。
 

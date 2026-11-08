@@ -12,20 +12,26 @@ pub(super) fn execute(
     args: &Value,
 ) -> Result<Value> {
     if command.starts_with("_recall_backup_") {
-        return backup_sessions::execute(repo, &caches.backup, command, args, |collection| {
-            caches.pipeline.invalidate().map_err(|e| e.to_string())?;
-            caches
-                .retrieval_cache
-                .lock()
-                .map_err(|e| e.to_string())?
-                .clear();
-            caches
-                .loaded_vectors
-                .lock()
-                .map_err(|e| e.to_string())?
-                .clear();
-            repo.restore_collection(collection)
-        })
+        return backup_sessions::execute(
+            repo,
+            &caches.backup,
+            command,
+            args,
+            |collection, source_id, expected| {
+                caches.pipeline.invalidate().map_err(|e| e.to_string())?;
+                caches
+                    .retrieval_cache
+                    .lock()
+                    .map_err(|e| e.to_string())?
+                    .clear();
+                caches
+                    .loaded_vectors
+                    .lock()
+                    .map_err(|e| e.to_string())?
+                    .clear();
+                repo.restore_collection_checked(collection, source_id, expected)
+            },
+        )
         .map_err(error);
     }
     let source_path = text(args, "sourcePath")?;

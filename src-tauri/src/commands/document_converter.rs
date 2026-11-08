@@ -722,7 +722,7 @@ pub async fn convert_legacy_document(
     let source_path = if requested_path.is_absolute() {
         requested_path
     } else {
-        let base = PathBuf::from(super::asset_manager::get_asset_base_path(app.clone())?);
+        let base = PathBuf::from(super::asset_manager::get_asset_base_path(app.clone()).await?);
         let base = base
             .canonicalize()
             .map_err(|e| format!("读取资产目录失败: {}", e))?;

@@ -12,7 +12,7 @@ pub mod sqlite;
 #[path = "../../../../src-tauri/src/recall/storage/vector_blob.rs"]
 pub mod vector_blob;
 
-pub use repository::RecallRepository;
+pub use repository::{collection_fingerprint, RecallRepository};
 
 #[cfg(test)]
 pub use sqlite::SqliteRecallRepository;

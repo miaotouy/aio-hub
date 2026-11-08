@@ -127,7 +127,7 @@ pub struct BackupInspectItem {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum BackupConflictStrategy {
     Copy,
@@ -135,7 +135,7 @@ pub enum BackupConflictStrategy {
     Cancel,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupImportOptions {
     pub conflict_strategy: BackupConflictStrategy,
@@ -196,16 +196,6 @@ pub struct BackupBatchExportResult {
 pub struct BackupExportFailure {
     pub library_id: String,
     pub error: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct BackupProgressEvent {
-    pub(crate) operation: &'static str,
-    pub(crate) current: usize,
-    pub(crate) total: usize,
-    pub(crate) failed: usize,
-    pub(crate) library_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

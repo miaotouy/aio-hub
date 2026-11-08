@@ -435,6 +435,56 @@ impl SqliteRecallRepository {
     }
 }
 
+impl SqliteRecallRepository {
+    /// Restore content and clear all derived vectors together; errors leave the previous collection intact.
+    fn restore_transaction(
+        &self,
+        collection: &RecallCollection,
+        check: Option<(Uuid, &str)>,
+    ) -> Result<(), String> {
+        let mut connection = self.open_main()?;
+        connection
+            .execute(
+                "ATTACH DATABASE ?1 AS restored_vectors",
+                [self.vector_db.to_string_lossy().as_ref()],
+            )
+            .map_err(|error| format!("连接 Recall 恢复向量库失败: {error}"))?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|error| format!("开启 Recall 恢复事务失败: {error}"))?;
+        if let Some((source_id, expected)) = check {
+            let current = if let Some(row) = Self::load_collection_row(&transaction, source_id)? {
+                Some(RecallCollection {
+                    meta: self.collection_meta(&transaction, row)?,
+                    entries: self.load_entries_from(&transaction, source_id)?,
+                })
+            } else {
+                None
+            };
+            if super::repository::collection_fingerprint(&current)? != expected {
+                return Err("思绪集在备份恢复期间已更新，请重新检查后恢复".into());
+            }
+            if source_id != collection.meta.id
+                && Self::load_collection_row(&transaction, collection.meta.id)?.is_some()
+            {
+                return Err("恢复副本 ID 已存在，请重试".into());
+            }
+        }
+        Self::write_collection_transaction(&transaction, collection)?;
+        for table in ["recall_entry_vectors", "recall_models"] {
+            transaction
+                .execute(
+                    &format!("DELETE FROM restored_vectors.{table} WHERE collection_id = ?1"),
+                    [collection.meta.id.to_string()],
+                )
+                .map_err(|error| format!("清理 Recall 恢复派生数据失败: {error}"))?;
+        }
+        transaction
+            .commit()
+            .map_err(|error| format!("提交 Recall 恢复事务失败: {error}"))
+    }
+}
+
 impl RecallRepository for SqliteRecallRepository {
     fn initialize(&self) -> Result<(), String> {
         std::fs::create_dir_all(&self.recall_root)
@@ -510,30 +560,16 @@ impl RecallRepository for SqliteRecallRepository {
         Ok(())
     }
 
-    /// Restore content and clear all derived vectors together; errors leave the previous collection intact.
     fn restore_collection(&self, collection: &RecallCollection) -> Result<(), String> {
-        let mut connection = self.open_main()?;
-        connection
-            .execute(
-                "ATTACH DATABASE ?1 AS restored_vectors",
-                [self.vector_db.to_string_lossy().as_ref()],
-            )
-            .map_err(|error| format!("连接 Recall 恢复向量库失败: {error}"))?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| format!("开启 Recall 恢复事务失败: {error}"))?;
-        Self::write_collection_transaction(&transaction, collection)?;
-        for table in ["recall_entry_vectors", "recall_models"] {
-            transaction
-                .execute(
-                    &format!("DELETE FROM restored_vectors.{table} WHERE collection_id = ?1"),
-                    [collection.meta.id.to_string()],
-                )
-                .map_err(|error| format!("清理 Recall 恢复派生数据失败: {error}"))?;
-        }
-        transaction
-            .commit()
-            .map_err(|error| format!("提交 Recall 恢复事务失败: {error}"))
+        self.restore_transaction(collection, None)
+    }
+    fn restore_collection_checked(
+        &self,
+        collection: &RecallCollection,
+        source_id: Uuid,
+        expected: &str,
+    ) -> Result<(), String> {
+        self.restore_transaction(collection, Some((source_id, expected)))
     }
 
     fn delete_collection(&self, collection_id: Uuid) -> Result<(), String> {
@@ -1246,7 +1282,10 @@ mod tests {
             .unwrap()
             .unwrap();
         let second = repository.load_collection(copied.meta.id).unwrap().unwrap();
-        assert_eq!(first.meta.entries[0].vectorized_models, vec!["original-model"]);
+        assert_eq!(
+            first.meta.entries[0].vectorized_models,
+            vec!["original-model"]
+        );
         assert_eq!(second.meta.entries[0].vectorized_models, vec!["copy-model"]);
         copied.entries[0].content = "Copy edit".into();
         repository

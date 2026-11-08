@@ -28,6 +28,12 @@ pub trait RecallRepository: Send + Sync {
     fn load_collection(&self, collection_id: Uuid) -> Result<Option<RecallCollection>, String>;
     fn save_collection(&self, collection: &RecallCollection) -> Result<(), String>;
     fn restore_collection(&self, collection: &RecallCollection) -> Result<(), String>;
+    fn restore_collection_checked(
+        &self,
+        collection: &RecallCollection,
+        source_id: Uuid,
+        expected: &str,
+    ) -> Result<(), String>;
     fn delete_collection(&self, collection_id: Uuid) -> Result<(), String>;
 
     fn load_entries(&self, collection_id: Uuid) -> Result<Vec<RecallEntry>, String>;
@@ -70,4 +76,13 @@ pub trait RecallRepository: Send + Sync {
     fn load_tag_pool(&self, model_id: &str) -> Result<ModelTagPool, String>;
     fn save_tag_pool(&self, pool: &ModelTagPool) -> Result<(), String>;
     fn list_tag_pool_models(&self) -> Result<Vec<String>, String>;
+}
+
+/// Stable snapshot identity used by the backup prepare/commit boundary.
+pub fn collection_fingerprint(collection: &Option<RecallCollection>) -> Result<String, String> {
+    Ok(
+        blake3::hash(&serde_json::to_vec(collection).map_err(|e| e.to_string())?)
+            .to_hex()
+            .to_string(),
+    )
 }

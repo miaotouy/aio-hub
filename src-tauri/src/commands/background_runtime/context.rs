@@ -1,5 +1,4 @@
 //! Private file and Recall capabilities for the Bun context owner.
-use crate::commands::asset_manager::{get_asset_base_path, get_asset_by_id, AssetCatalog};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value) -> Value {
@@ -21,27 +20,13 @@ pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value)
         "context.knowledge.run" => super::knowledge::run(app, params).await,
         "context.recall.backup" => super::recall_backup::run(app, params).await,
         "context.recall.run" => super::recall::run(app, params).await,
-        "context.assets.publishTranscription" => {
-            super::transcription_result::run(app, params).await
-        }
-        "context.assets.manage" => super::assets::run(app, params).await,
-        "context.assets.importGenerated" => super::generated_assets::run(app, params).await,
+        "context.assets.inspect" => super::asset_media::inspect(params).await,
+        "context.assets.trash" => super::asset_media::trash(params).await,
         "context.skills.builtinRoot" if params.is_null() => app
             .path()
             .resource_dir()
             .map(|root| json!(root.join("skills")))
             .map_err(|error| error.to_string()),
-        "context.assets.root" => get_asset_base_path(app).map(Value::String),
-        "context.assets.get" => match params.get("id").and_then(Value::as_str) {
-            Some(id) if !id.is_empty() && id.len() <= 256 => {
-                get_asset_by_id(app.clone(), app.state::<AssetCatalog>(), id.to_string())
-                    .await
-                    .and_then(|asset| {
-                        serde_json::to_value(asset).map_err(|error| error.to_string())
-                    })
-            }
-            _ => Err("资产标识无效".into()),
-        },
         "context.files.recycle" => {
             #[derive(serde::Deserialize)]
             struct Request {

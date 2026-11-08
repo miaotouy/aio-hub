@@ -52,6 +52,61 @@ const callKnowledge: ContextKnowledgePort = async <T>(
     contextKnowledgeRequest(request),
     signal
   )) as T;
+const assetOwnership = (environment: {
+  assetStorageEnabled?: unknown;
+  appVersion?: unknown;
+}): Pick<
+  BackgroundContextHostCapabilities,
+  "ownedAssets" | "recallBackup"
+> => ({
+  recallBackup:
+    environment.assetStorageEnabled &&
+    typeof environment.appVersion === "string"
+      ? {
+          appVersion: environment.appVersion,
+          emit: (payload) => write({ type: "recall-backup-progress", payload }),
+          port: {
+            run: (command, args) =>
+              host.call(
+                "context.recall.backup",
+                nativeRecallBackupRequest({ command, args }),
+                undefined,
+                { waitForCompletion: true }
+              ),
+          },
+        }
+      : undefined,
+  ownedAssets: environment.assetStorageEnabled
+    ? {
+        emit: (event, payload) =>
+          write({ type: "asset-event", event, payload }),
+        trashItem: async (filename) => {
+          await host.call(
+            "context.assets.trash",
+            { path: filename },
+            undefined,
+            { waitForCompletion: true }
+          );
+        },
+        inspectMedia: async (filename, assetType, generateThumbnail) => {
+          const value = await host.call(
+            "context.assets.inspect",
+            { path: filename, assetType, generateThumbnail },
+            undefined,
+            { waitForCompletion: true }
+          );
+          return {
+            metadata: value.metadata,
+            ...(value.thumbnailBase64
+              ? {
+                  thumbnail: Buffer.from(value.thumbnailBase64, "base64"),
+                }
+              : {}),
+          };
+        },
+      }
+    : undefined,
+});
 const runtimeInfo = {
   runtimeVersion: BACKGROUND_RUNTIME_VERSION,
   protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
@@ -162,6 +217,7 @@ function receive(message: unknown) {
       },
       {
         runtimeRoot: runtimeRoot!,
+        ...assetOwnership(frame),
         manageAssets: (request) =>
           host.call("context.assets.manage", request, undefined, {
             waitForCompletion: true,
@@ -271,61 +327,7 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
-          recallBackup:
-            environment.assetStorageEnabled &&
-            typeof environment.appVersion === "string"
-              ? {
-                  appVersion: environment.appVersion,
-                  emit: (payload) =>
-                    write({ type: "recall-backup-progress", payload }),
-                  port: {
-                    run: (command, args) =>
-                      host.call(
-                        "context.recall.backup",
-                        nativeRecallBackupRequest({ command, args }),
-                        undefined,
-                        { waitForCompletion: true }
-                      ),
-                  },
-                }
-              : undefined,
-          ownedAssets: environment.assetStorageEnabled
-            ? {
-                emit: (event, payload) =>
-                  write({ type: "asset-event", event, payload }),
-                trashItem: async (filename) => {
-                  await host.call(
-                    "context.assets.trash",
-                    { path: filename },
-                    undefined,
-                    { waitForCompletion: true }
-                  );
-                },
-                inspectMedia: async (
-                  filename,
-                  assetType,
-                  generateThumbnail
-                ) => {
-                  const value = await host.call(
-                    "context.assets.inspect",
-                    { path: filename, assetType, generateThumbnail },
-                    undefined,
-                    { waitForCompletion: true }
-                  );
-                  return {
-                    metadata: value.metadata,
-                    ...(value.thumbnailBase64
-                      ? {
-                          thumbnail: Buffer.from(
-                            value.thumbnailBase64,
-                            "base64"
-                          ),
-                        }
-                      : {}),
-                  };
-                },
-              }
-            : undefined,
+          ...assetOwnership(environment),
           manageAssets: (request) =>
             host.call("context.assets.manage", request, undefined, {
               waitForCompletion: true,

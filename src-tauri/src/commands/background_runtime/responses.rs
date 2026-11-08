@@ -7,6 +7,7 @@ type Reply = Result<Value, WorkerError>;
 struct Pending {
     requests: HashMap<String, oneshot::Sender<Reply>>,
     closed: Option<WorkerError>,
+    controls: std::collections::HashSet<String>,
 }
 /// One router per Worker generation. Late replies cannot consume results for a different request.
 #[derive(Default)]
@@ -19,16 +20,49 @@ impl WorkerResponses {
         &self,
         id: String,
     ) -> Result<oneshot::Receiver<Reply>, WorkerError> {
+        self.subscribe_kind(id, false).await
+    }
+    pub(super) async fn subscribe_host(
+        &self,
+        id: String,
+        control: bool,
+    ) -> Result<oneshot::Receiver<Reply>, WorkerError> {
+        self.subscribe_kind(id, control).await
+    }
+    async fn subscribe_kind(
+        &self,
+        id: String,
+        control: bool,
+    ) -> Result<oneshot::Receiver<Reply>, WorkerError> {
         let mut state = self.0.lock().await;
         if let Some(error) = &state.closed {
             return Err(error.clone());
+        }
+        let count = if control {
+            state.controls.len()
+        } else {
+            state.requests.len() - state.controls.len()
+        };
+        if count >= if control { 8 } else { 64 } {
+            return Err(WorkerError {
+                code: "RUNTIME_BUSY".into(),
+                message: "后台运行时请求较多，请稍后重试".into(),
+                retryable: true,
+            });
+        }
+        if control {
+            state.controls.insert(id.clone());
         }
         let (sender, receiver) = oneshot::channel();
         state.requests.insert(id, sender);
         Ok(receiver)
     }
     pub(super) async fn deliver(&self, response: WorkerResponse) {
-        let sender = self.0.lock().await.requests.remove(&response.id);
+        let sender = {
+            let mut state = self.0.lock().await;
+            state.controls.remove(&response.id);
+            state.requests.remove(&response.id)
+        };
         if let Some(sender) = sender {
             let result = if response.protocol_version != PROTOCOL_VERSION {
                 Err(WorkerError {
@@ -54,11 +88,27 @@ impl WorkerResponses {
         let requests = {
             let mut state = self.0.lock().await;
             state.closed = Some(error.clone());
+            state.controls.clear();
             std::mem::take(&mut state.requests)
         };
         for sender in requests.into_values() {
             let _ = sender.send(Err(error.clone()));
         }
+    }
+    pub(super) async fn wait_completion(
+        &self,
+        id: &str,
+        receiver: oneshot::Receiver<Reply>,
+    ) -> Reply {
+        let result = receiver
+            .await
+            .unwrap_or_else(|_| Err(WorkerError::from("后台 Worker 已退出")));
+        {
+            let mut state = self.0.lock().await;
+            state.controls.remove(id);
+            state.requests.remove(id);
+        }
+        result
     }
     pub(super) async fn wait(
         &self,
@@ -68,7 +118,11 @@ impl WorkerResponses {
     ) -> Reply {
         let response =
             tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), receiver).await;
-        self.0.lock().await.requests.remove(id);
+        {
+            let mut state = self.0.lock().await;
+            state.controls.remove(id);
+            state.requests.remove(id);
+        }
         match response {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(WorkerError::from("后台 Worker 已退出")),
@@ -129,5 +183,33 @@ mod tests {
             "worker exited"
         );
         assert!(replies.subscribe("new".into()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn completion_waits_outlive_observer_timeouts_and_control_slots_stay_available() {
+        let replies = WorkerResponses::default();
+        let mut readers = Vec::new();
+        for n in 0..64 {
+            readers.push(replies.subscribe(n.to_string()).await.unwrap());
+        }
+        assert_eq!(
+            replies.subscribe("overflow".into()).await.unwrap_err().code,
+            "RUNTIME_BUSY"
+        );
+        let cancel = replies.subscribe_host("cancel".into(), true).await.unwrap();
+        let mut waiting = Box::pin(replies.wait_completion("cancel", cancel));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(1), &mut waiting)
+                .await
+                .is_err()
+        );
+        replies.deliver(response("cancel", Value::Null)).await;
+        assert_eq!(waiting.await.unwrap(), Value::Null);
+        assert!(replies
+            .subscribe_host("next-control".into(), true)
+            .await
+            .is_ok());
+        replies.close(WorkerError::from("exited")).await;
+        assert!(readers.pop().unwrap().await.unwrap().is_err());
     }
 }

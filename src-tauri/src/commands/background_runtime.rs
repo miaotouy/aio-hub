@@ -11,15 +11,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, Mutex};
 
+mod asset_media;
 mod assets;
 mod context;
-mod generated_assets;
 mod knowledge;
 mod recall;
 mod recall_backup;
 mod responses;
 mod system_proxy;
-mod transcription_result;
 
 const RUNTIME_VERSION: &str = "0.29.0-bun-worker";
 const PROTOCOL_VERSION: u32 = 2;
@@ -42,6 +41,8 @@ struct WorkerProcess {
     frames: mpsc::UnboundedReceiver<Result<WorkerFrame, String>>,
     generation: u64,
     responses: Arc<responses::WorkerResponses>,
+    recovery: tokio::sync::oneshot::Receiver<Result<(), String>>,
+    recovery_result: Option<Result<(), String>>,
 }
 
 #[derive(Default)]
@@ -53,6 +54,7 @@ struct RuntimeInner {
     closing: AtomicBool,
     shutdown_complete: AtomicBool,
     asset_operations: assets::Operations,
+    backup_owners: Mutex<std::collections::HashMap<String, u64>>,
 }
 
 #[derive(Clone, Default)]
@@ -67,12 +69,7 @@ impl BackgroundJsRuntimeState {
         if !self.0.closing.swap(true, Ordering::SeqCst) {
             let state = self.clone();
             tauri::async_runtime::spawn(async move {
-                if tokio::time::timeout(std::time::Duration::from_secs(10), state.shutdown())
-                    .await
-                    .is_err()
-                {
-                    log::warn!("[BACKGROUND_JS_RUNTIME] 后台退出等待超时，回收进程");
-                }
+                state.shutdown().await;
                 state.0.asset_operations.drain().await;
                 state.0.shutdown_complete.store(true, Ordering::SeqCst);
                 app.exit(code);
@@ -88,6 +85,8 @@ impl BackgroundJsRuntimeState {
                 mut child,
                 stdin,
                 mut frames,
+                recovery,
+                recovery_result,
                 ..
             } = current;
             {
@@ -101,6 +100,15 @@ impl BackgroundJsRuntimeState {
                 log::warn!("[BACKGROUND_JS_RUNTIME] 等待后台退出失败: {error}");
             }
             drop(stdin);
+            let cleanup = match recovery_result {
+                Some(result) => result,
+                None => recovery
+                    .await
+                    .unwrap_or_else(|_| Err("后台会话清理回执丢失".into())),
+            };
+            if let Err(error) = cleanup {
+                log::error!("[BACKGROUND_JS_RUNTIME] 备份会话清理失败: {error}");
+            }
         }
     }
 }
@@ -120,6 +128,13 @@ enum WorkerFrame {
     },
     Response {
         response: WorkerResponse,
+    },
+    AssetEvent {
+        event: String,
+        payload: Value,
+    },
+    RecallBackupProgress {
+        payload: Value,
     },
     UserProfilesChanged {},
     ChatPipelineSettingsChanged {},
@@ -222,12 +237,20 @@ async fn start_locked(
         match current.child.try_wait() {
             Ok(None) if !current.responses.is_closed().await => return Ok(()),
             Ok(None) => {
-                let _ = current.child.start_kill();
-                *process = None;
+                current.child.kill().await.map_err(|e| e.to_string())?;
             }
-            Ok(Some(_)) => *process = None,
+            Ok(Some(_)) => {}
             Err(error) => return Err(format!("检查后台运行时状态失败: {error}")),
         }
+        if current.recovery_result.is_none() {
+            current.recovery_result = Some(
+                (&mut current.recovery)
+                    .await
+                    .unwrap_or_else(|_| Err("后台会话清理回执丢失，请重启应用".into())),
+            );
+        }
+        current.recovery_result.as_ref().unwrap().clone()?;
+        *process = None;
     }
 
     let directory = runtime_directory(app)?;
@@ -295,7 +318,8 @@ async fn start_locked(
         .take()
         .ok_or_else(|| "后台 Worker 标准输出不可用".to_string())?;
     let initialization = serde_json::json!({
-        "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION
+        "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION,
+        "assetStorageEnabled": true, "appVersion": app.package_info().version.to_string()
     });
     stdin
         .write_all(format!("{}\n", initialization).as_bytes())
@@ -311,6 +335,9 @@ async fn start_locked(
     let (sender, frames) = mpsc::unbounded_channel();
     let responses = Arc::new(responses::WorkerResponses::default());
     let reader_responses = responses.clone();
+    let (recovered, recovery) = tokio::sync::oneshot::channel();
+    let operations = Arc::new(assets::Operations::default());
+    let cleanup_owner = state.0.asset_operations.admit()?;
     let reader_app = app.clone();
     let reader_state = state.clone();
     // Read continuously: OS/PAC capabilities and key events must progress even
@@ -318,6 +345,7 @@ async fn start_locked(
     tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         let mut ready = false;
+        let mut backup_used = false;
         loop {
             let frame = match lines.next_line().await {
                 Ok(Some(line)) => serde_json::from_str::<WorkerFrame>(&line)
@@ -345,20 +373,18 @@ async fn start_locked(
                 Ok(WorkerFrame::HostRequest { id, method, params }) => {
                     let writer = writer.clone();
                     let context_app = reader_app.clone();
-                    let asset_operation =
-                        if method == "context.assets.manage" || method == "context.recall.backup" {
-                            Some(
-                                if method == "context.assets.manage"
-                                    && reader_state.0.closing.load(Ordering::SeqCst)
-                                {
-                                    Err("应用正在退出".to_string())
-                                } else {
-                                    reader_state.0.asset_operations.admit()
-                                },
-                            )
-                        } else {
-                            None
-                        };
+                    let backup = method == "context.recall.backup";
+                    if backup {
+                        backup_used = true;
+                    }
+                    let asset_operation = if matches!(
+                        method.as_str(),
+                        "context.assets.inspect" | "context.assets.trash" | "context.recall.backup"
+                    ) {
+                        Some(operations.admit())
+                    } else {
+                        None
+                    };
                     tokio::spawn(async move {
                         let response = if let Some(Err(message)) = &asset_operation {
                             serde_json::json!({"type":"host-response","id":id,"ok":false,"error":{"code":"HOST_UNAVAILABLE","message":message}})
@@ -373,6 +399,21 @@ async fn start_locked(
                             let _ = stdin.flush().await;
                         }
                     });
+                }
+                Ok(WorkerFrame::AssetEvent { event, payload }) => {
+                    if matches!(
+                        event.as_str(),
+                        "asset-import-progress"
+                            | "asset-imported"
+                            | "asset-updated"
+                            | "asset-deleted"
+                            | "rebuild-index-progress"
+                    ) {
+                        let _ = reader_app.emit(&event, payload);
+                    }
+                }
+                Ok(WorkerFrame::RecallBackupProgress { payload }) => {
+                    let _ = reader_app.emit("recall-backup-progress", payload);
                 }
                 Ok(WorkerFrame::Heartbeat { at }) => {
                     reader_state
@@ -405,6 +446,17 @@ async fn start_locked(
                 }
             }
         }
+        reader_responses
+            .close(WorkerError::from("后台 Worker 已退出"))
+            .await;
+        operations.drain().await;
+        let cleanup = if backup_used {
+            recall_backup::reset_sessions(reader_app).await
+        } else {
+            Ok(())
+        };
+        let _ = recovered.send(cleanup);
+        drop(cleanup_owner);
     });
     *process = Some(WorkerProcess {
         child,
@@ -412,6 +464,8 @@ async fn start_locked(
         frames,
         generation,
         responses,
+        recovery,
+        recovery_result: None,
     });
 
     let ready = async {
@@ -443,6 +497,8 @@ async fn start_locked(
                     return Err(format!("{}: {}", error.code, error.message));
                 }
                 WorkerFrame::Response { .. }
+                | WorkerFrame::AssetEvent { .. }
+                | WorkerFrame::RecallBackupProgress { .. }
                 | WorkerFrame::UserProfilesChanged {}
                 | WorkerFrame::SkillSettingsChanged {}
                 | WorkerFrame::ChatPipelineSettingsChanged {}
@@ -457,7 +513,11 @@ async fn start_locked(
     match tokio::time::timeout(std::time::Duration::from_millis(READY_TIMEOUT_MS), ready).await {
         Ok(Ok(())) => Ok(()),
         Ok(Err(error)) => {
-            if let Some(mut failed) = process.take() {
+            if let Some(failed) = process.as_mut() {
+                failed
+                    .responses
+                    .close(WorkerError::from("后台 Worker 启动失败"))
+                    .await;
                 let _ = failed.child.start_kill();
             }
             Err(error)
@@ -633,8 +693,63 @@ pub async fn background_runtime_call(
         });
     }
 
+    dispatch(&app, &state, &method, payload, Some(timeout_ms), false).await
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum HostMethod {
+    Assets,
+    RecallBackup,
+}
+pub(crate) async fn call_host(
+    app: &AppHandle,
+    method: HostMethod,
+    payload: Value,
+) -> Result<Value, String> {
+    let name = match method {
+        HostMethod::Assets => "assets.hostRun",
+        HostMethod::RecallBackup => "recall.backupRun",
+    };
+    dispatch(
+        app,
+        &app.state::<BackgroundJsRuntimeState>(),
+        name,
+        payload,
+        None,
+        true,
+    )
+    .await
+    .map_err(|e| e.message)
+}
+pub(crate) async fn call_backup(
+    app: &AppHandle,
+    state: &BackgroundJsRuntimeState,
+    label: &str,
+    command: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let owner = {
+        let mut owners = state.0.backup_owners.lock().await;
+        let next = owners.len() as u64 + 1;
+        *owners.entry(label.to_string()).or_insert(next)
+    };
+    call_host(
+        app,
+        HostMethod::RecallBackup,
+        serde_json::json!({"command":command,"args":args,"owner":owner}),
+    )
+    .await
+}
+async fn dispatch(
+    app: &AppHandle,
+    state: &BackgroundJsRuntimeState,
+    method: &str,
+    payload: Value,
+    timeout_ms: Option<u64>,
+    host_owned: bool,
+) -> Result<Value, WorkerError> {
     let mut process = state.0.process.lock().await;
-    start_locked(&app, &state, &mut process).await?;
+    start_locked(app, state, &mut process).await?;
     let current = process.as_mut().ok_or("后台 Worker 未运行")?;
     let id = state
         .0
@@ -647,13 +762,18 @@ pub async fn background_runtime_call(
         "method": method,
         "payload": payload,
         "timeoutMs": timeout_ms,
+        "hostOwned": host_owned,
     });
     let serialized = format!("{}\n", request);
     if serialized.len() > 128 * 1024 * 1024 {
         return Err("会话数据超出单次传输上限，请先导出并拆分大型会话".into());
     }
     let responses = current.responses.clone();
-    let receiver = responses.subscribe(id.clone()).await?;
+    let receiver = if host_owned && method == "recall.backupRun" {
+        responses.subscribe_host(id.clone(), true).await?
+    } else {
+        responses.subscribe(id.clone()).await?
+    };
     let mut stdin = current.stdin.lock().await;
     let sent = async {
         stdin
@@ -673,7 +793,11 @@ pub async fn background_runtime_call(
         responses.close(error.clone()).await;
         return Err(error);
     }
-    responses.wait(&id, receiver, timeout_ms).await
+    if let Some(timeout) = timeout_ms {
+        responses.wait(&id, receiver, timeout).await
+    } else {
+        responses.wait_completion(&id, receiver).await
+    }
 }
 
 #[tauri::command]
@@ -694,7 +818,8 @@ pub async fn background_runtime_get_status(
         .child
         .try_wait()
         .map_err(|error| format!("检查后台 Worker 状态失败: {error}"))?
-        .is_none();
+        .is_none()
+        && !current.responses.is_closed().await;
     Ok(BackgroundJsRuntimeStatus {
         available: true,
         ready,

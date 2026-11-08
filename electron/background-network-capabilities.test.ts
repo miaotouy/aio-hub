@@ -206,6 +206,12 @@ it.each(["node"])(
   15000
 );
 it("requires private host initialization before RPC and rejects reinitialization", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-host-init-"));
+  if (
+    path.dirname(root) !== path.resolve(os.tmpdir()) ||
+    !path.basename(root).startsWith("aiohub-host-init-")
+  )
+    throw Error("Unsafe fixture root");
   const child = spawn(
     "bun",
     [path.resolve("src/background-runtime/worker.ts")],
@@ -214,6 +220,8 @@ it("requires private host initialization before RPC and rejects reinitialization
         PATH: process.env.PATH ?? process.env.Path ?? "",
         SystemRoot: process.env.SystemRoot ?? "",
         AIO_BACKGROUND_INITIALIZE: "1",
+        AIO_BACKGROUND_DATA_DIR: root,
+        AIO_BACKGROUND_RUNTIME_ROOT: root,
       },
       stdio: ["pipe", "pipe", "pipe"],
     }
@@ -224,11 +232,11 @@ it("requires private host initialization before RPC and rejects reinitialization
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", (c) => (stdout += c));
   child.stderr.on("data", (c) => (stderr += c));
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.once("exit", resolve);
+    child.once("error", reject);
+  });
   try {
-    const exited = new Promise<number | null>((resolve, reject) => {
-      child.once("exit", resolve);
-      child.once("error", reject);
-    });
     const init = {
       type: "host-initialize",
       protocolVersion: 2,
@@ -268,6 +276,10 @@ it("requires private host initialization before RPC and rejects reinitialization
       response: { id: "info", ok: true, result: { engine: "bun" } },
     });
   } finally {
-    if (child.exitCode === null) child.kill();
+    if (child.exitCode === null) {
+      child.kill();
+      await exited;
+    }
+    await fs.rm(root, { recursive: true, force: true });
   }
 }, 15000);

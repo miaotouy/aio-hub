@@ -106,7 +106,7 @@ struct RestoredAsset {
     mime_type: String,
 }
 fn fingerprint(collection: &Option<RecallCollection>) -> Result<String> {
-    Ok(blake3_hex(&serde_json::to_vec(collection).map_err(error)?))
+    super::storage::collection_fingerprint(collection)
 }
 fn references(library: &RecallCollectionDtoV1) -> Vec<String> {
     let mut ids = HashSet::new();
@@ -133,7 +133,7 @@ pub(crate) fn execute(
     sessions: &Mutex<Sessions>,
     command: &str,
     args: &Value,
-    commit: impl FnOnce(&RecallCollection) -> Result<()>,
+    commit: impl FnOnce(&RecallCollection, Uuid, &str) -> Result<()>,
 ) -> Result<Value> {
     let mut sessions = sessions.lock().map_err(error)?;
     match command {
@@ -435,10 +435,14 @@ pub(crate) fn execute(
             }
             reset_derived_state(&mut library.meta, &library.entries);
             validate_library(&library).map_err(error)?;
-            commit(&RecallCollection {
-                meta: library.meta.clone(),
-                entries: library.entries.clone(),
-            })?;
+            commit(
+                &RecallCollection {
+                    meta: library.meta.clone(),
+                    entries: library.entries.clone(),
+                },
+                source_id,
+                &session.fingerprint,
+            )?;
             // After durable commit, only infallible response assembly remains. Asset rollback is safe on every returned error.
             Ok(json!(BackupImportReport {
                 source_path: session.source_path.clone(),
@@ -473,9 +477,15 @@ mod tests {
         command: &str,
         args: &Value,
     ) -> Result<Value> {
-        super::execute(repo, sessions, command, args, |collection| {
-            repo.restore_collection(collection)
-        })
+        super::execute(
+            repo,
+            sessions,
+            command,
+            args,
+            |collection, source_id, expected| {
+                repo.restore_collection_checked(collection, source_id, expected)
+            },
+        )
     }
     use tempfile::tempdir;
     fn seed(repo: &SqliteRecallRepository) -> RecallCollection {
@@ -723,5 +733,37 @@ mod tests {
             "_recall_backup_discard_import",
             json!({"token":imported["token"]}),
         );
+    }
+
+    #[test]
+    fn commit_transaction_rechecks_edits_after_the_session_snapshot_check() {
+        let dir = tempdir().unwrap();
+        let repo = SqliteRecallRepository::new(dir.path());
+        repo.initialize().unwrap();
+        let sessions = Mutex::<Sessions>::default();
+        let original = seed(&repo);
+        let source = package(&repo, &sessions, original.meta.id, dir.path());
+        let prepared = call(
+            &repo,
+            &sessions,
+            "_recall_backup_prepare_import",
+            json!({"sourcePath":source,"options":{"conflictStrategy":"replace"}}),
+        );
+        let mut edited = original.clone();
+        edited.entries[0].content = "Edit committed at the restore boundary".into();
+        let error=super::execute(&repo,&sessions,"_recall_backup_commit_import",&json!({"token":prepared["token"],"assetMap":{"old-asset":{"id":"restored","name":"original.bin","mimeType":"application/octet-stream"}}}),|collection,source_id,expected| {
+            repo.save_collection(&edited)?;
+            repo.restore_collection_checked(collection,source_id,expected)
+        }).unwrap_err();
+        assert!(error.contains("已更新"));
+        assert_eq!(
+            repo.load_collection(original.meta.id)
+                .unwrap()
+                .unwrap()
+                .entries[0]
+                .content,
+            edited.entries[0].content
+        );
+        assert!(!Path::new(prepared["assets"][0]["path"].as_str().unwrap()).exists());
     }
 }

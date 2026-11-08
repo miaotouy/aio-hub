@@ -26,5 +26,5 @@ pub use legacy_import::{
     RecallMigrationPreview, RecallMigrationProgress, RecallMigrationReport,
     LEGACY_MIGRATION_PROGRESS_EVENT, LEGACY_RECALL_MIGRATION_ID, LEGACY_RECALL_SOURCE_ID,
 };
-pub use repository::RecallRepository;
+pub use repository::{collection_fingerprint, RecallRepository};
 pub use sqlite::SqliteRecallRepository;

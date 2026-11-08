@@ -49,7 +49,7 @@ pub use utils::get_app_data_dir;
 
 // 导入命令模块
 use commands::{
-    apply_window_effect, AppState, AssetCatalog, ClipboardMonitorState, SidecarPluginManager,
+    apply_window_effect, AppState, ClipboardMonitorState, SidecarPluginManager,
 };
 // 导入全局鼠标监听器
 // 条件导入：仅在非 macOS 上导入
@@ -246,7 +246,6 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         .manage(commands::llmchat_search::LlmChatSearchCancellation::new())
         .manage(AppState::default())
         .manage(commands::ffmpeg_processor::FFmpegState::default())
-        .manage(AssetCatalog::new())
         .manage(Arc::new(CancellationToken::new()))
         .manage(recall::RecallState::new())
         .manage(knowledge::KnowledgeState::new())
@@ -322,13 +321,6 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             );
             log::info!("⏰ 时间: {}", now_formatted);
             log::info!("========================================");
-            // 初始化资产目录内存索引
-            if let Some(catalog) = app.try_state::<AssetCatalog>() {
-                if let Err(e) = catalog.initialize(app.app_handle()) {
-                    log::error!("[AssetCatalog] 初始化失败: {}", e);
-                }
-            }
-
             // 更新应用状态
             if let Some(state) = app.try_state::<AppState>() {
                 if let Ok(mut minimize_to_tray_state) = state.minimize_to_tray.lock() {

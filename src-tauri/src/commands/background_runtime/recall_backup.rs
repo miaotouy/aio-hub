@@ -55,7 +55,7 @@ fn execute(state: &RecallState, value: Value) -> Result<Value, String> {
         &state.backup_sessions,
         &input.command,
         &input.args,
-        |collection: &RecallCollection| {
+        |collection: &RecallCollection, source_id, expected| {
             let mut base = InMemoryBase::new(collection.meta.clone());
             for entry in &collection.entries {
                 base.sync_entry(entry.clone());
@@ -63,7 +63,7 @@ fn execute(state: &RecallState, value: Value) -> Result<Value, String> {
             base.is_fully_loaded = true;
             let imdb = model.as_mut().ok_or("备份提交缺少内存数据库写锁")?;
             state.clear_retrieval_cache()?;
-            repository.restore_collection(collection)?;
+            repository.restore_collection_checked(collection, source_id, expected)?;
             imdb.bases
                 .insert(collection.meta.id, Arc::new(RwLock::new(base)));
             Ok(())
@@ -74,6 +74,16 @@ pub(super) async fn run(app: AppHandle, value: Value) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || execute(&app.state::<RecallState>(), value))
         .await
         .map_err(|e| e.to_string())?
+}
+pub(super) async fn reset_sessions(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<RecallState>();
+        let mut sessions = state.backup_sessions.lock().map_err(|e| e.to_string())?;
+        *sessions = backup_sessions::Sessions::default();
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[cfg(test)]
 mod tests {

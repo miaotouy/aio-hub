@@ -17,6 +17,7 @@ import type {
   ToolRuntimeRpc,
 } from "../../../shared/runtime/tools";
 import { createBackendToolsClient } from "../../../shared/runtime/tool-client";
+import { createFileTransferClient } from "../../../shared/file-operator/transfer-client";
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 async function worker(bundle: string, data: string) {
   const env: NodeJS.ProcessEnv = {
@@ -260,6 +261,23 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     expect((await client.read(fileReceipt.id)).snapshot.status).toBe(
       "completed"
     );
+    const transfer = createFileTransferClient(
+      { call: (method, params) => running!.call(method, params) },
+      client
+    );
+    const transferred = await transfer.read({
+      operationId: "worker-file-transfer",
+      path: filename,
+      source: {
+        type: "vcp",
+        serverId: "wss://fixture.invalid/ws",
+        requestId: "worker-file",
+      },
+    });
+    expect(Buffer.from(transferred.fileData, "base64").toString()).toBe(
+      "accepted once\n"
+    );
+    expect(transferred.size).toBe(14);
     expect(
       await running.call("userProfiles.save", profileCommand)
     ).toMatchObject({ revision: 1 });

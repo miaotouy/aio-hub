@@ -5,6 +5,7 @@ import type {
   ToolTaskSnapshot,
 } from "../../shared/runtime/tools";
 import type { OperationLogEntry } from "../../tools/aio-file-operator/types";
+import { transferSourceLabel } from "../../shared/file-operator/transfers";
 import { fileOperatorMethods } from "../../shared/tools/file-operator-methods";
 
 /** Clearing hides only records settled in that snapshot; in-flight calls remain observable. */
@@ -20,6 +21,7 @@ const labels = new Map(
     method.displayName ?? method.name,
   ])
 );
+labels.set("external_file_transfer", "原始文件外传");
 const clean = (value: string, limit = 1024) =>
   value.replace(/[\x00-\x1f]/g, " ").slice(0, limit);
 
@@ -63,9 +65,22 @@ export function summarizeFileRequest(
     if (typeof args[field] === "string")
       summary[label] = Buffer.byteLength(args[field], "utf8");
   }
+  const source = args.source;
+  if (
+    source &&
+    typeof source === "object" &&
+    !Array.isArray(source) &&
+    source.type === "vcp" &&
+    typeof source.serverId === "string"
+  )
+    summary["接收端"] = transferSourceLabel(source.serverId);
   return summary;
 }
 const failures: Record<string, string> = {
+  FILE_TRANSFER_DISABLED: "节点已关闭外部文件传输",
+  FILE_TRANSFER_TIMEOUT: "文件外传等待超时，请重新发起",
+  FILE_TRANSFER_BUSY: "外传请求较多，请稍后重试",
+  FILE_TRANSFER_RATE: "外传请求过于频繁，请稍后重试",
   FILE_POLICY_CHANGED: "文件安全规则已变更，请重新发起操作",
   FILE_PATH_CHANGED: "文件路径已变化，请重新发起操作",
   FILE_CHANGED: "文件内容已变化，请重新读取后重试",

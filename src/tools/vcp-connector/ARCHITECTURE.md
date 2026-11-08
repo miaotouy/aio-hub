@@ -71,7 +71,7 @@ VCP 服务器广播的消息分为六种类型，每种对应不同的 AI 运行
 1. **自动发现**: 扫描所有标记为 `agentCallable` 或 `distributedExposed` 的工具方法。
 2. **手动指定**: 通过 `exposedToolIds` 列表额外添加。
 3. **黑名单排除**: 通过 `disabledToolIds` 列表禁用特定工具。
-4. **内置工具**: `internal_request_file` 等协议级工具强制暴露。
+4. **内置工具**: `internal_request_file` 按节点的原始文件外传开关暴露。
 
 #### 2.3.2. 桥接工具 (VCP -> AIO)
 
@@ -105,8 +105,9 @@ AIO 暴露给 VCP 主服务器的分布式工具 manifest 会在 `communication.
 - 文本使用 `{ type: "text", text }`，媒体使用 `{ type: "image_url", image_url: { url: "data:<mime>;base64,..." } }`。VCP 的工具结果格式化器读取顶层 `content`；媒体处理管道通过 data URL 的 MIME 识别图片、音频和视频。模型输入支持与 VCP 媒体转换设置继续适用。
 - 单次、纯文本批次和混合媒体批次统一返回顶层 `content` 内容块；批次按执行顺序平铺文本和媒体。工具自带的合法内容块直接复用；字符串与普通对象补为 `text` 块，业务对象数组作为文本数据序列化。`ToolMethodResult` 在文本与媒体两类调用中均解包，原始媒体引用从传输结果中移除。工具已提供可读内容块时，领域 `data` 留在工具与审计中，避免 `data.content` 遮蔽顶层内容块并重复传输正文。
 - 批次中包含显式 `success: false` 的业务结果时，聚合结果保留失败标记。
-- 媒体读取与 `internal_request_file` 共用安全外传入口，应用 `externalFileTransferEnabled`、限流、沙箱、当前路径规则、审批、大小限制和来源审计。引用中的本地审批标记与外传授权独立，审批区仍需确认外传。
-- 安全读取与结果转换计入分布式执行超时，取消后停止后续读取；文件不可访问、权限拒绝或传输关闭时回传明确错误。
+- 媒体读取与 `internal_request_file` 共用 Bun 安全外传入口。后台持有文件描述符、保存态开关、沙箱、路径规则、大小限制及持久任务审批；每块读取前后复检。同一接收端跨窗口统一限制 2 并发、每分钟 20 次，115 秒到期回收。窗口展示后台审批并组装分块结果，审计展示接收端 origin。引用中的本地审批标记与外传授权独立，审批区仍需确认外传。
+- 安全读取与结果转换计入分布式执行超时，取消后停止后续读取；文件不可访问、权限拒绝或传输关闭时回传明确错误。任务仅保存路径、大小、MIME 与结果；原始字节经有界 RPC 传给协议适配器。详见 [内置文件请求](docs/internal-file-request.md)。
+- 其他已注册工具的分布式执行仍走现有 Registry；节点配置的窗口保存链及 WebSocket 生命周期后续交接。
 
 协议依据：VCPToolBox 的 `modules/vcpLoop/toolExecutor.js`（`_formatResult`）、`modules/handlers/streamHandler.js` 与 `nonStreamHandler.js` 的工具媒体管道，以及 `Plugin/UrlFetch/UrlFetch.js` 的本地图片返回格式。
 

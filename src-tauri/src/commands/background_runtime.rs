@@ -467,7 +467,10 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "fileOperator.readAudit"
+        "fileOperator.prepareTransfer"
+            | "fileOperator.readTransferChunk"
+            | "fileOperator.closeTransfer"
+            | "fileOperator.readAudit"
             | "fileOperator.clearAudit"
             | "fileOperator.readSettings"
             | "fileOperator.saveSettings"

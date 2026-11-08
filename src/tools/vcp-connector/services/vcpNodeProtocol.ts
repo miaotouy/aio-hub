@@ -34,18 +34,12 @@ import type {
   ToolResultWithLocalMedia,
   ToolResultContent,
 } from "@/services/types";
-import {
-  inspectFileForExternalTransfer,
-  readFileForExternalTransfer,
-} from "@/tools/aio-file-operator/actions";
+import { fileTransferClient } from "@/services/file-operator-transfer-client";
 import type { ExternalFileTransferResult } from "@/tools/aio-file-operator/types";
 
 const logger = createModuleLogger("vcp-connector/node-protocol");
 const errorHandler = createModuleErrorHandler("vcp-connector/node-protocol");
 const DISTRIBUTED_TOOL_TIMEOUT_MS = 115_000;
-const EXTERNAL_FILE_RATE_WINDOW_MS = 60_000;
-const EXTERNAL_FILE_RATE_LIMIT = 20;
-const EXTERNAL_FILE_MAX_CONCURRENCY = 2;
 
 interface NormalizedExecuteToolRequest {
   requestId: string;
@@ -207,8 +201,6 @@ async function withDistributedTimeout<T>(
 
 export class VcpNodeProtocol {
   private readonly inFlightControllers = new Map<string, AbortController>();
-  private readonly externalFileRequestTimes: number[] = [];
-  private externalFileTransfersInFlight = 0;
 
   constructor(
     private sendJson: (data: any) => void,
@@ -706,23 +698,6 @@ export class VcpNodeProtocol {
     return filePath;
   }
 
-  private assertExternalFileRateLimit(): void {
-    const now = Date.now();
-    while (
-      this.externalFileRequestTimes.length > 0 &&
-      now - this.externalFileRequestTimes[0] >= EXTERNAL_FILE_RATE_WINDOW_MS
-    ) {
-      this.externalFileRequestTimes.shift();
-    }
-    if (this.externalFileTransfersInFlight >= EXTERNAL_FILE_MAX_CONCURRENCY) {
-      throw new Error("外部文件传输并发请求过多，请稍后重试");
-    }
-    if (this.externalFileRequestTimes.length >= EXTERNAL_FILE_RATE_LIMIT) {
-      throw new Error("外部文件传输请求过于频繁，请稍后重试");
-    }
-    this.externalFileRequestTimes.push(now);
-  }
-
   private async readExternalFile(
     requestId: string,
     filePath: string,
@@ -730,74 +705,43 @@ export class VcpNodeProtocol {
   ): Promise<ExternalFileTransferResult> {
     signal?.throwIfAborted();
     const distStore = useVcpDistributedStore();
-    if (!distStore.config.externalFileTransferEnabled) {
+    if (!distStore.config.externalFileTransferEnabled)
       throw new Error("当前节点已关闭 VCP 外部文件传输能力");
-    }
-
-    this.assertExternalFileRateLimit();
-    this.externalFileTransfersInFlight += 1;
-    try {
-      const inspection = await inspectFileForExternalTransfer(filePath);
-      signal?.throwIfAborted();
-      let approvalGranted = inspection.policy === "allow";
-
-      if (inspection.policy === "approve") {
-        const toolCallingStore = useToolCallingStore();
-        const approvalRequest = {
-          requestId,
-          toolId: "vcp-external-file-transfer",
-          methodName: "read_file",
-          toolName: "VCP 外部文件传输",
-          rawBlock: JSON.stringify(
-            {
-              serverId: this.serverId,
-              requestId,
-              path: inspection.normalizedPath,
-              size: inspection.size,
-              mimeType: inspection.mimeType,
-            },
-            null,
-            2
-          ),
-          args: {
-            serverId: this.serverId,
-            requestId,
-            path: inspection.normalizedPath,
-            size: inspection.size,
-            mimeType: inspection.mimeType,
-          },
-        };
-        // 该审批处于 execute_tool 的 120 秒分布式传输窗口内，必须使用略短的
-        // 显式协议超时；它不跟随普通工具审批的“无限等待”用户偏好。
-        const result = await toolCallingStore.requestApproval(
-          `vcp-file-transfer:${this.serverId}`,
-          approvalRequest as any,
-          requestId,
-          {
-            signal,
-            timeoutMs: DISTRIBUTED_TOOL_TIMEOUT_MS,
-            source: "vcp-file-transfer",
-          }
-        );
-        approvalGranted = result === "approved";
-        if (!approvalGranted) throw new Error("用户拒绝了外部文件传输请求");
-      }
-
-      signal?.throwIfAborted();
-      if (!distStore.config.externalFileTransferEnabled) {
-        throw new Error("当前节点已关闭 VCP 外部文件传输能力");
-      }
-      const result = await readFileForExternalTransfer({
+    const result = await fileTransferClient.read(
+      {
+        operationId: crypto.randomUUID(),
         path: filePath,
         source: { type: "vcp", serverId: this.serverId, requestId },
-        approvalGranted,
-      });
-
-      signal?.throwIfAborted();
-      return result;
-    } finally {
-      this.externalFileTransfersInFlight -= 1;
-    }
+      },
+      {
+        signal,
+        onApproval: async (task, approvalSignal) => {
+          const approval = task.approval!;
+          const choice = await useToolCallingStore().requestApproval(
+            `vcp-file-transfer:${this.serverId}`,
+            {
+              requestId: approval.id,
+              toolId: "vcp-external-file-transfer",
+              methodName: "read_file",
+              toolName: approval.title,
+              rawBlock: JSON.stringify(approval.details, null, 2),
+              args: approval.details,
+            } as any,
+            approval.id,
+            {
+              signal: approvalSignal,
+              timeoutMs: DISTRIBUTED_TOOL_TIMEOUT_MS,
+              source: "vcp-file-transfer",
+            }
+          );
+          return choice === "approved" ? "approve" : "deny";
+        },
+      }
+    );
+    signal?.throwIfAborted();
+    if (!distStore.config.externalFileTransferEnabled)
+      throw new Error("当前节点已关闭 VCP 外部文件传输能力");
+    return result;
   }
 
   private async handleInternalRequestFile(

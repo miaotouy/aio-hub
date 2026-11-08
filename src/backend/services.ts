@@ -47,6 +47,14 @@ import {
   type FileOperatorSettingsRpc,
 } from "../shared/file-operator/settings";
 import { createFileOperatorTool } from "./file-operator/runtime";
+import {
+  FileTransferRuntime,
+  FILE_TRANSFER_TASK_METHOD,
+} from "./file-operator/transfers";
+import {
+  FILE_TRANSFER_METHODS,
+  type FileTransferRpc,
+} from "../shared/file-operator/transfers";
 import { summarizeFileRequest } from "./file-operator/audit";
 import { NodeToolFileAccess } from "./tools/files";
 import { createBuiltinTools } from "./tools/builtins";
@@ -55,6 +63,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
   readonly fileSettings: FileOperatorSettingsRepository;
+  readonly fileTransfers: FileTransferRuntime;
   readonly sessions: SessionRepository;
   readonly chatSessions: ChatGenerationSessionRuntime;
   readonly chatTools: ChatToolCycleRuntime;
@@ -81,6 +90,10 @@ export class BackendServices {
       root,
       defaultFileDirectories
     );
+    const fileTransfers = (this.fileTransfers = new FileTransferRuntime(
+      root,
+      async () => (await this.fileSettings.read()).config
+    ));
     const sessions = (this.sessions = new SessionRepository(root));
     this.userProfiles = new UserProfileRepository(
       root,
@@ -99,18 +112,34 @@ export class BackendServices {
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {
       await sessions.generations.recover();
+      const fileTool = createFileOperatorTool(root, {
+        loadPolicy,
+        recycle: recycleFile,
+        extractPdfText,
+        summarizeRequest: async (_method, args) =>
+          (await this.fileSettings.read()).config.enableAuditLog
+            ? summarizeFileRequest(args)
+            : null,
+      });
+      fileTool.methods.push({
+        ...fileTransfers.method,
+        summarizeRequest: async (args) =>
+          (await this.fileSettings.read()).config.enableAuditLog
+            ? summarizeFileRequest(args)
+            : null,
+      });
+      const disposeFiles = fileTool.dispose;
+      fileTool.dispose = async () => {
+        try {
+          await this.fileTransfers.close();
+        } finally {
+          await disposeFiles?.();
+        }
+      };
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
-        createFileOperatorTool(root, {
-          loadPolicy,
-          recycle: recycleFile,
-          extractPdfText,
-          summarizeRequest: async (_method, args) =>
-            (await this.fileSettings.read()).config.enableAuditLog
-              ? summarizeFileRequest(args)
-              : null,
-        }),
+        fileTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries
           ? [
@@ -206,6 +235,54 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if ((FILE_TRANSFER_METHODS as readonly string[]).includes(method)) {
+      assertArguments(payload);
+      await this.ready;
+      if (method === "fileOperator.prepareTransfer") {
+        this.fileTransfers.validate(payload);
+        return this.tools.submit({
+          operationId: payload.operationId,
+          toolId: "aio-file-operator",
+          method: FILE_TRANSFER_TASK_METHOD,
+          args: { path: payload.path, source: { ...payload.source } },
+        });
+      }
+      const input =
+        payload as unknown as FileTransferRpc["fileOperator.readTransferChunk"]["params"];
+      if (
+        typeof input.taskId !== "string" ||
+        !input.taskId ||
+        input.taskId.length > 128
+      )
+        throw new ToolRuntimeError(
+          "FILE_TRANSFER_INVALID",
+          "文件外传任务标识无效"
+        );
+      const task = (await this.tools.read(input.taskId)).snapshot;
+      if (
+        task.toolId !== "aio-file-operator" ||
+        task.method !== FILE_TRANSFER_TASK_METHOD
+      )
+        throw new ToolRuntimeError(
+          "FILE_TRANSFER_INVALID",
+          "此任务属于其他操作"
+        );
+      if (method === "fileOperator.closeTransfer") {
+        await this.tools.cancel(task.id);
+        await this.fileTransfers.release(task.id);
+        return null;
+      }
+      if (["failed", "cancelled", "interrupted"].includes(task.status))
+        throw new ToolRuntimeError(
+          task.error?.code ?? "FILE_TRANSFER_FAILED",
+          task.error?.message ?? "文件外传已停止"
+        );
+      if (task.status === "accepted" || task.status === "waitingApproval")
+        return { status: "pending" };
+      if (task.status === "running" && !this.fileTransfers.has(task.id))
+        return { status: "pending" };
+      return this.fileTransfers.read(task.id, input.offset);
+    }
     if (
       (FILE_OPERATOR_SETTINGS_METHODS as readonly string[]).includes(method)
     ) {

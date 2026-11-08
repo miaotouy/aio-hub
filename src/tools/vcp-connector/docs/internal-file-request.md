@@ -1,28 +1,35 @@
 # VCP 内置文件请求（`internal_request_file`）
 
-> 更新日期：2026-08-06
+> 更新日期：2026-11-08
 
 ## 定位
 
-`internal_request_file` 是 VCP 分布式节点的协议级能力，用于把本机文件的原始字节以 Base64 返回给已连接的 VCP 服务端。协议解析仍位于 `vcp-connector`，真实文件能力由 `aio-file-operator` 的内部服务和 Rust 安全命令提供；该能力不会注册为 Agent 可调用方法。
+`internal_request_file` 用于把本机文件的原始字节以 Base64 返回给已连接的 VCP 服务端。`VcpNodeProtocol` 负责协议解析与响应包装，Bun 共享后台持有文件访问、审批、任务及资源生命周期。分布式媒体引用复用同一读取入口。
 
 ## 安全调用链
 
-1. `VcpNodeProtocol` 仅接受合法的 `file://` URL，拒绝其他协议、远程主机、UNC、查询参数与宽松字符串 fallback。
-2. 节点配置 `externalFileTransferEnabled` 默认开启，用户可在“分布式节点”页面显式关闭；关闭后不注册清单并拒绝遗留请求。
-3. `inspectFileForExternalTransfer()` 调用 Rust 检查命令，解析真实路径并返回规范路径、大小、MIME 与 `allow` / `approve` 策略。
-4. 白名单外路径和死区在 Rust 层直接拒绝；审批区通过本地工具审批条展示服务器地址、请求 ID、完整路径、大小和 MIME。
-5. 批准后 `readFileForExternalTransfer()` 调用 Rust 原子安全读取命令，再次执行真实路径、沙箱、规则和大小检查后读取并编码 Base64。
-6. 前端同时限制单连接最多 2 个并发请求、每分钟最多 20 个请求；单文件大小复用 `aio-file-operator.maxFileSize`。
-7. 审计日志只记录来源、请求 ID、规范路径、大小、MIME 和结果，不保存文件内容。
+1. 协议层仅接受合法的本机 `file://` URL，校验协议、主机、查询参数及路径。
+2. 窗口检查即时的 `externalFileTransferEnabled`；后台在准备和每次读取前后复查保存态 `vcp-connector/distributed-config.json`。配置缺失沿用默认开启，损坏配置报错并保留原文。
+3. `fileOperator.prepareTransfer` 受理持久工具任务。内部方法 `external_file_transfer` 仅供可信协议适配器使用，公开用户／Agent 提交入口拒绝该方法。
+4. 后台解析真实路径，执行保存态目录、死区、审批区和大小策略。审批由任务持有，窗口展示规范路径、文件大小、MIME 与接收端 origin，结算真实审批身份。
+5. 后台打开普通文件并保留描述符；`fileOperator.readTransferChunk` 按顺序返回最多 192 KiB 原始字节的 Base64 分块，允许重放最近一块。读取前后校验保存态规则、真实路径及原路径／描述符的文件版本；变化后结束任务。
+6. 同一接收端跨窗口共享最多 2 个并发、每分钟 20 次限制；单文件大小沿用 `aio-file-operator.maxFileSize`。115 秒总期限涵盖审批和读取，取消、显式关闭、到期或退出回收描述符。
+7. 客户端组装分块并交给协议响应；完成后调用 `fileOperator.closeTransfer`。任务结果保存路径、大小、MIME，审计展示接收端 origin 与结果摘要。文件字节只经分块 RPC 流转。
+
+任务完成表示全部原始字节已交给协议适配器。VCP WebSocket 负责随后发送；页面刷新后后台待审批任务仍可继续，但原页面的连接回调随页面释放。应用退出后保留任务回执，未完成传输需要重新发起。
 
 ## 相关实现
 
-- `src/tools/vcp-connector/services/vcpNodeProtocol.ts`：协议解析、开关、限流、审批与 VCP 结果包装。
-- `src/tools/aio-file-operator/actions.ts`：非 Agent 内部传输服务与审计。
-- `src-tauri/src/commands/file_operations.rs`：`inspect_file_for_external_transfer` 与 `read_file_for_external_transfer`。
+- `src/tools/vcp-connector/services/vcpNodeProtocol.ts`：URL 校验、即时开关、后台审批展示与 VCP 响应包装。
+- `src/shared/file-operator/transfers.ts`、`transfer-client.ts`：分块 RPC 契约、观察、取消及客户端清理。
+- `src/backend/file-operator/transfers.ts`：后台描述符、保存态检查、分块、限流与期限。
+- `src/backend/services.ts`：私有命令与通用工具任务装配。
 - `src/tools/vcp-connector/components/distributed/NodeStatusPanel.vue`：能力开关。
 
-## 运行态验证
+旧 `actions.ts` 外传入口已移除；Rust 的旧检查／读取命令暂留兼容注册。其他分布式注册工具执行、节点配置保存及连接生命周期继续按整体重构计划交接。
 
-单元测试覆盖白名单边界碰撞、审批区/死区、大小上限和 Windows UNC。真实 VCP 服务端与 Tauri WebView 的允许、拒绝、超时和断线场景仍应按 `tests/tauri-e2e/README.md` 做运行态验收。
+## 已验证范围
+
+后台测试覆盖任意二进制分块重组、元数据回执与审计、真实审批拒绝、审批后规则变化、文件变化、保存态关闭、跨观察者并发、频率限制、零字节文件、取消／到期／退出资源回收；生产 Bun Worker 用例验证真实 RPC 读取。协议测试覆盖 URL、开关、媒体及批次包装、审批和取消。
+
+Windows Tauri、Electron 隔离实例使用生产协议适配器和真实 Bun／IPC，验证多块二进制、审批展示、批准／拒绝／取消、保存态关闭、刷新后的原任务读取、审计清空及任务结果保留。此次使用本地响应回调，真实远端 VCP 服务端的 WebSocket 发送仍需联调。

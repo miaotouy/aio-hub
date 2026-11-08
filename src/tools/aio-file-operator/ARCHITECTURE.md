@@ -49,7 +49,7 @@ src/tools/aio-file-operator/
 
 生产 Agent：`tools.submitAgent → BackendToolRuntime → createFileOperatorTool → Bun fs / 共享解析器`。需要路径审批时，后台任务保留待处理请求；窗口结算后继续执行。删除转发宿主私有 `context.files.recycle`，由 Tauri Rust 或 Electron Main 再次检查并移入系统回收站。
 
-以下图展示仍在迁移的 UI／外传兼容链；生产 Agent 使用上述后台链路。
+以下图展示仍在迁移的 Registry／actions 兼容链；生产 Agent 使用上述后台链路，原始文件外传见第 3.1 节。
 
 ```mermaid
 graph TB
@@ -98,7 +98,11 @@ graph TB
 
 ## 3.1. 受信任的外部原始文件传输
 
-`actions.ts` 额外提供不属于 `agentCallable` 的 `inspectFileForExternalTransfer()` 与 `readFileForExternalTransfer()`，供 VCP 等受信任协议适配层复用。Rust 命令负责真实路径解析、白名单/死区/审批区判断、大小检查和原始字节读取；前端仅编排本地审批并记录不含文件内容的审计信息。协议层不能直接调用通用 `read_file_as_base64` 绕过该边界。
+VCP 的原始文件请求及媒体引用通过共享客户端调用 Bun 的 `FileTransferRuntime`。后台内部方法 `external_file_transfer` 由私有准备命令受理，通用任务持有审批、取消与元数据结果；公开用户／Agent 提交入口拒绝调用该内部方法。
+
+后台持有文件描述符和 115 秒期限，按 192 KiB 顺序读取并返回 Base64 分块；最近一个分块支持重试。每块读取前后复查保存态外传开关、文件安全规则、真实路径和文件版本。单文件大小复用保存的 `maxFileSize`；同一接收端跨窗口统一限制 2 个并发、每分钟 20 次。取消、显式关闭、到期及退出回收资源。
+
+窗口仅展示后台审批、组装协议结果。任务完成表示原始字节已读取给协议适配器；网络发送由 VCP 连接负责。审计保留规范路径、接收端 origin、大小与结果摘要。实现位于 `src/backend/file-operator/transfers.ts`、`src/shared/file-operator/transfer-client.ts`；旧 Rust 外传命令暂留兼容注册，生产协议调用已退出该链路。
 
 ### 3.2. 后台执行与文件发布
 

@@ -94,6 +94,7 @@ export class BackgroundRuntimeServices {
     publishUserProfilesChanged?: () => void
   ) {
     if (root) {
+      if (context) this.contexts = new BackgroundContextServices(root, context);
       this.backend = new BackendServices(
         root,
         context ? () => context.getLocalSecurity() : undefined,
@@ -104,10 +105,12 @@ export class BackgroundRuntimeServices {
           : undefined,
         () => this.models,
         context && network ? () => this.subAgents! : undefined,
-        context?.recycleFile
+        context?.recycleFile,
+        this.contexts
+          ? (bytes, signal) => this.contexts!.extractPdfText(bytes, signal)
+          : undefined
       );
       if (context) {
-        this.contexts = new BackgroundContextServices(root, context);
         this.chatResponses = new ChatResponseRuntime(context);
         this.chatTranscriptions = new ChatTranscriptionRuntime(
           root,

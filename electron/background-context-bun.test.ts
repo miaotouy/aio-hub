@@ -199,6 +199,7 @@ it("preserves context capabilities and shutdown in a bundled Bun process", async
         previewTokens: 1024,
         formats: ["png", "jpeg", "webp"],
         pdfImages: true,
+        pdfTextRead: true,
         knowledgeDirectory: true,
         knowledgeSearch: true,
         officeImages: true,

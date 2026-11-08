@@ -43,6 +43,10 @@ export class BackgroundContextServices {
       bundledAssetsDir: path.join(host.runtimeRoot, "renderer/tokenizers"),
     });
   }
+  extractPdfText(data: Uint8Array, signal: AbortSignal) {
+    if (this.closing) return Promise.reject(new Error("后台文档服务已关闭"));
+    return this.pdf.extractText(data, { signal });
+  }
   createScope(options: ScopeOptions) {
     if (this.closing) return Promise.reject(new Error("后台上下文服务已关闭"));
     options = {

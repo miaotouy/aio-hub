@@ -6,11 +6,18 @@ import {
   computeSafeScale,
   type PdfPageImage,
 } from "../../shared/pdf/rendering";
+import {
+  PDF_TEXT_MAX_BYTES,
+  PDF_TEXT_MAX_PAGES,
+  PDF_PAGE_SEPARATOR,
+} from "../../shared/pdf/text";
 const MAX_INPUT_BYTES = 32 * 1024 * 1024;
 const MAX_PDF_OUTPUT_BYTES = 64 * 1024 * 1024;
 // The PDF library emits diagnostics via console.log; stdout is this child's protocol.
 console.log = (...args: unknown[]) => console.error(...args);
-async function render() {
+async function processPdf() {
+  const mode = process.argv[5] ?? "render";
+  if (mode !== "render" && mode !== "text") throw Error("PDF 处理模式无效");
   const scale = Number(process.argv[2] ?? 1.5),
     maxPages = Number(process.argv[3] ?? 50);
   if (
@@ -18,7 +25,7 @@ async function render() {
     scale <= 0 ||
     !Number.isInteger(maxPages) ||
     maxPages <= 0 ||
-    maxPages > 50
+    maxPages > (mode === "text" ? PDF_TEXT_MAX_PAGES : 50)
   )
     throw Error("PDF 渲染选项无效");
   const expected = Number(process.argv[4]);
@@ -70,6 +77,36 @@ async function render() {
   });
   try {
     const document = await task.promise;
+    if (mode === "text") {
+      if (document.numPages > maxPages)
+        throw Object.assign(Error("PDF 页数超限"), { code: "PDF_PAGE_LIMIT" });
+      const texts: string[] = [];
+      let bytes = 0;
+      for (let n = 1; n <= document.numPages; n++) {
+        const page = await document.getPage(n);
+        try {
+          const content = await page.getTextContent();
+          const text = content.items
+            .filter((item) => "str" in item)
+            .map((item) => (item as { str: string }).str)
+            .join(" ");
+          bytes +=
+            Buffer.byteLength(text) +
+            (n > 1 ? Buffer.byteLength(PDF_PAGE_SEPARATOR) : 0);
+          if (bytes > PDF_TEXT_MAX_BYTES)
+            throw Object.assign(Error("PDF 文本内容过多"), {
+              code: "PDF_TEXT_TOO_LARGE",
+            });
+          texts.push(text);
+        } finally {
+          page.cleanup();
+        }
+      }
+      return {
+        text: texts.join(PDF_PAGE_SEPARATOR),
+        pageCount: document.numPages,
+      };
+    }
     const pages: PdfPageImage[] = [];
     let outputBytes = 0;
     for (let n = 1; n <= Math.min(document.numPages, maxPages); n++) {
@@ -108,29 +145,32 @@ async function render() {
         bitmap.height = 1;
       }
     }
-    return pages;
+    return { pages };
   } finally {
     await task.destroy();
   }
 }
-void render().then(
-  (pages) => {
-    process.stdout.write(JSON.stringify({ ok: true, pages }) + "\n");
+void processPdf().then(
+  (result) => {
+    process.stdout.write(JSON.stringify({ ok: true, ...result }) + "\n");
     process.stdin.destroy();
   },
   (error) => {
-    console.error("PDF rendering failed", error);
-    const code =
-      error?.code === "PDF_OUTPUT_TOO_LARGE"
-        ? error.code
-        : [
-              "InvalidPDFException",
-              "PasswordException",
-              "MissingPDFException",
-              "UnexpectedResponseException",
-            ].includes(error?.name)
-          ? "PDF_INPUT_INVALID"
-          : "PDF_RENDER_FAILED";
+    console.error("PDF processing failed", error);
+    const code = [
+      "PDF_OUTPUT_TOO_LARGE",
+      "PDF_TEXT_TOO_LARGE",
+      "PDF_PAGE_LIMIT",
+    ].includes(error?.code)
+      ? error.code
+      : [
+            "InvalidPDFException",
+            "PasswordException",
+            "MissingPDFException",
+            "UnexpectedResponseException",
+          ].includes(error?.name)
+        ? "PDF_INPUT_INVALID"
+        : "PDF_RENDER_FAILED";
     process.stdout.write(JSON.stringify({ ok: false, code }) + "\n");
     process.stdin.destroy();
     process.exitCode = 1;

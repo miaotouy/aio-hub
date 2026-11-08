@@ -30,6 +30,10 @@ import { relocate } from "./transfer";
 import { presentFileOperationResult } from "../../tools/aio-file-operator/utils/agentResult";
 
 export interface FileOperatorPorts {
+  extractPdfText?(
+    data: Uint8Array,
+    signal: AbortSignal
+  ): Promise<import("../../shared/pdf/text").PdfTextResult>;
   loadPolicy?(): Promise<ContextFilePolicy>;
   recycle?(
     request: { path: string; security: AgentFileSecurity },
@@ -416,6 +420,7 @@ export function createFileOperatorTool(
           const array = new ArrayBuffer(data.bytes.byteLength);
           new Uint8Array(array).set(data.bytes);
           let content: string;
+          let pageCount: number | undefined;
           if (extension === "docx")
             content = (
               await createDocxParser({
@@ -427,7 +432,19 @@ export function createFileOperatorTool(
             content = (await parsePptx(array)).text;
           else if (extension === "xlsx")
             content = (await parseXlsx(array)).text;
-          else if (["pdf", "doc", "ppt", "xls"].includes(extension))
+          else if (extension === "pdf") {
+            if (!ports.extractPdfText)
+              fail(
+                "FILE_DOCUMENT_UNAVAILABLE",
+                "PDF 读取服务暂不可用，请重启应用后重试"
+              );
+            const document = await ports.extractPdfText(
+              data.bytes,
+              context.signal
+            );
+            content = document.text;
+            pageCount = document.pageCount;
+          } else if (["doc", "ppt", "xls"].includes(extension))
             return fail(
               "FILE_DOCUMENT_PENDING",
               "请先将此文档转换为 UTF-8 文本或 DOCX／PPTX／XLSX 后再读取"
@@ -446,6 +463,7 @@ export function createFileOperatorTool(
             content,
             size: data.info.size,
             contentHash: hash(data.bytes),
+            ...(pageCount === undefined ? {} : { pageCount }),
           };
           if (args.startLine !== undefined || args.endLine !== undefined) {
             const start = integer(args.startLine, 1),
@@ -664,8 +682,7 @@ export function createFileOperatorTool(
         ...metadata,
         ...(metadata.name === "read_file"
           ? {
-              description:
-                "读取 UTF-8 文本、CSV、DOCX、PPTX、XLSX，可选择行范围；图片、音频、视频返回本地媒体引用。读取遵循保存的路径安全规则和大小限制。",
+              description: `读取 UTF-8 文本、CSV、DOCX、PPTX、XLSX${ports.extractPdfText ? "、PDF" : ""}，可选择行范围；图片、音频、视频返回本地媒体引用。读取遵循保存的路径安全规则和大小限制。`,
             }
           : {}),
         parameters: [

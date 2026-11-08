@@ -488,6 +488,30 @@ async function main() {
       JSON.stringify(searched?.result).includes("Bun native Knowledge fact")
     );
     const pdf = pdfFixture();
+    const pdfFile = path.join(root, "file-tool.pdf");
+    await fs.writeFile(pdfFile, pdf);
+    const pdfReadReceipt = await owner.tools.submitUser({
+      operationId: crypto.randomUUID(),
+      toolId: "aio-file-operator",
+      method: "read_file",
+      args: { path: pdfFile, startLine: 3, endLine: 3 },
+    });
+    let pdfRead;
+    for (let n = 0; n < 200; n++) {
+      pdfRead = (await owner.tools.read(pdfReadReceipt.id)).snapshot;
+      if (["completed", "failed"].includes(pdfRead.status)) break;
+      await Bun.sleep(10);
+    }
+    assert.ok(pdfRead);
+    assert.equal(pdfRead.status, "completed", JSON.stringify(pdfRead));
+    assert.equal(
+      (pdfRead.result as { data: { content: string } }).data.content,
+      "Page 2"
+    );
+    assert.equal(
+      (pdfRead.result as { data: { pageCount: number } }).data.pageCount,
+      2
+    );
     const pdfPreview = await services.chatContexts!.preview({
       requestId: crypto.randomUUID(),
       sessionId: "session",
@@ -554,6 +578,7 @@ async function main() {
       previewTokens: preview.statistics.totalTokenCount,
       formats,
       pdfImages: true,
+      pdfTextRead: true,
       knowledgeDirectory: true,
       knowledgeSearch: true,
       officeImages: true,

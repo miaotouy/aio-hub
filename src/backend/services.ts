@@ -63,7 +63,8 @@ export class BackendServices {
     private knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">,
     models?: () => ChannelModelServices | undefined,
     private subAgents?: () => SubAgentRuntime,
-    recycleFile?: import("./file-operator/runtime").FileOperatorPorts["recycle"]
+    recycleFile?: import("./file-operator/runtime").FileOperatorPorts["recycle"],
+    extractPdfText?: import("./file-operator/runtime").FileOperatorPorts["extractPdfText"]
   ) {
     const sessions = (this.sessions = new SessionRepository(root));
     this.userProfiles = new UserProfileRepository(
@@ -86,7 +87,11 @@ export class BackendServices {
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
-        createFileOperatorTool(root, { loadPolicy, recycle: recycleFile }),
+        createFileOperatorTool(root, {
+          loadPolicy,
+          recycle: recycleFile,
+          extractPdfText,
+        }),
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries
           ? [

@@ -11,6 +11,8 @@ import { NodeContextPdf } from "../src/background-runtime/context/pdf";
 import { computeSafeScale } from "../src/shared/pdf/rendering";
 import { installPdfRuntimeFixture } from "./fixtures/pdf-runtime";
 import { pdfFixture } from "./fixtures/pdf";
+import { createFileOperatorTool } from "../src/backend/file-operator/runtime";
+import { PDF_PAGE_SEPARATOR } from "../src/shared/pdf/text";
 let root: string;
 const alive = (pid: number) => {
   try {
@@ -67,7 +69,7 @@ it("renders real ordered pages using deployed fonts and respects page and geomet
     await renderer.shutdown();
   }
 }, 30000);
-it("cancels a live child and continues an independent conversion", async () => {
+it("cancels a live text child and continues an independent conversion", async () => {
   const fixture = path.join(root, "lifecycle");
   await fs.mkdir(path.join(fixture, "pdf-runtime"), { recursive: true });
   await fs.writeFile(
@@ -77,7 +79,7 @@ it("cancels a live child and continues an independent conversion", async () => {
   const slow = new NodeContextPdf(fixture),
     other = new NodeContextPdf(root),
     abort = new AbortController();
-  const pending = slow.convert(pdfFixture(), { signal: abort.signal });
+  const pending = slow.extractText(pdfFixture(), { signal: abort.signal });
   const check = expect(pending).rejects.toThrow("stop PDF");
   let pid = 0;
   try {
@@ -90,7 +92,7 @@ it("cancels a live child and continues an independent conversion", async () => {
     await check;
     expect(alive(pid)).toBe(false);
     await expect(
-      slow.convert(pdfFixture(), { signal: abort.signal })
+      slow.extractText(pdfFixture(), { signal: abort.signal })
     ).rejects.toThrow("stop PDF");
   } finally {
     abort.abort();
@@ -138,5 +140,68 @@ it("reclaims the real PDF child when its Bun owner is terminated", async () => {
     owner.kill();
     await exit;
     if (pid && alive(pid)) process.kill(pid);
+  }
+}, 30000);
+
+it("extracts full ordered text past the image preview limit and rejects page truncation", async () => {
+  const parser = new NodeContextPdf(root);
+  try {
+    const document = await parser.extractText(pdfFixture(52));
+    expect(document.pageCount).toBe(52);
+    expect(document.text.split(PDF_PAGE_SEPARATOR)).toEqual(
+      Array.from({ length: 52 }, (_, index) => "Page " + (index + 1))
+    );
+    await expect(
+      parser.extractText(pdfFixture(3), { maxPages: 2 })
+    ).rejects.toThrow("页数");
+    await expect(
+      parser.extractText(Buffer.from("damaged PDF"))
+    ).rejects.toThrow("是否完整");
+  } finally {
+    await parser.shutdown();
+  }
+}, 30000);
+it("reads PDF text and literal line ranges through the file tool using the shared PDF owner", async () => {
+  const parser = new NodeContextPdf(root),
+    filename = path.join(root, "file-tool.pdf");
+  await fs.writeFile(filename, pdfFixture(3));
+  const service = createFileOperatorTool(root, {
+    loadPolicy: async () => ({
+      sandboxMode: "whitelist",
+      allowedDirectories: [root],
+      blackListRules: [],
+    }),
+    extractPdfText: (bytes, signal) => parser.extractText(bytes, { signal }),
+  });
+  try {
+    const result = await service.methods
+      .find((method) => method.metadata.name === "read_file")!
+      .invoke(
+        { path: filename, startLine: 3, endLine: 5 },
+        {
+          signal: new AbortController().signal,
+          taskId: "pdf-file",
+          settings: {},
+          reportProgress() {},
+          requestApproval: async () => {
+            throw Error("Unexpected approval");
+          },
+        }
+      );
+    expect(result).toMatchObject({
+      success: true,
+      data: {
+        content: "Page 2" + PDF_PAGE_SEPARATOR + "Page 3",
+        pageCount: 3,
+        lineRange: {
+          startLine: 3,
+          endLine: 5,
+          totalLines: 5,
+          returnedLines: 3,
+        },
+      },
+    });
+  } finally {
+    await parser.shutdown();
   }
 }, 30000);

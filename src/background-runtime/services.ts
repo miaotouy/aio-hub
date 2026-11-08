@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { llmHttpFetch } from "./host/network/node-fetch";
 import {
   ChatPipelineSettingsRepository,
   ChatPipelineSettingsError,
@@ -129,7 +130,26 @@ export class BackgroundRuntimeServices {
         this.contexts
           ? (bytes, signal) => this.contexts!.extractPdfText(bytes, signal)
           : undefined,
-        context?.getDefaultFileDirectories
+        context?.getDefaultFileDirectories,
+        context?.getBuiltinSkillRoot
+          ? {
+              builtinRoot: () => context.getBuiltinSkillRoot!(),
+              fetch: network?.resolveProxy
+                ? (url, init) =>
+                    llmHttpFetch(
+                      url,
+                      init,
+                      {
+                        bodyKind: "raw",
+                        expandJson: false,
+                        relaxIdCerts: false,
+                        proxy: { mode: "system" },
+                      },
+                      network.resolveProxy!
+                    )
+                : undefined,
+            }
+          : undefined
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);

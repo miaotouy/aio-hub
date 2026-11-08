@@ -27,6 +27,7 @@ export interface BackgroundHostServices {
     params: import("./context-recall").ContextRecallRequest;
     result: unknown;
   };
+  "context.skills.builtinRoot": { params: undefined; result: string };
   "context.files.policy": { params: undefined; result: ContextFilePolicy };
   "context.files.recycle": {
     params: import("./file-recycle").FileRecycleRequest;

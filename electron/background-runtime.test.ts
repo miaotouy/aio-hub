@@ -340,12 +340,15 @@ it.each([
   }
 );
 
-it("serves system directory discovery over the Worker-private host channel", async () => {
+it.each([
+  ["context.files.directories", ["C:/redirected-documents"]],
+  ["context.skills.builtinRoot", "C:/packaged/skills"],
+])("serves %s over the Worker-private host channel", async (method, result) => {
   await runtime.shutdown();
   const services = vi.fn(async (request: { method: string }) =>
     request.method === "host.initialize"
       ? { root: "C:/app", runtimeRoot: "C:/runtime" }
-      : ["C:/redirected-documents"]
+      : result
   );
   runtime = new BackgroundRuntime({
     spawnWorker: () => {
@@ -370,17 +373,15 @@ it("serves system directory discovery over the Worker-private host channel", asy
   worker.emit("message", {
     type: "host-request",
     id: 2,
-    method: "context.files.directories",
+    method,
     params: undefined,
   });
   await flush();
-  expect(services).toHaveBeenCalledWith(
-    expect.objectContaining({ method: "context.files.directories" })
-  );
+  expect(services).toHaveBeenCalledWith(expect.objectContaining({ method }));
   expect(worker.postMessage).toHaveBeenCalledWith({
     type: "host-response",
     id: 2,
     ok: true,
-    result: ["C:/redirected-documents"],
+    result,
   });
 });

@@ -17,9 +17,12 @@ import path from "node:path";
 import { load, dump, JSON_SCHEMA } from "js-yaml";
 import ignore, { type Ignore } from "ignore";
 import { lookup } from "mime-types";
-import { applicationPath, relativeApplicationPath } from "./application-path";
-import { canonicalPath } from "./file-security";
-import type { SkillManifest } from "../src/tools/skill-manager/types";
+import {
+  applicationPath,
+  relativeApplicationPath,
+} from "../host/application-files";
+import { canonicalPath } from "../host/file-security";
+import type { SkillManifest } from "../../tools/skill-manager/types";
 
 export const skillLimits = {
   archive: 256 * 1024 ** 2,

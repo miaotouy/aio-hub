@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  createSkillManagementTool,
+  type SkillManagementPorts,
+} from "./skills/management";
 import { BackendVcpTools } from "./vcp/tools";
 import { createSubAgentTool } from "./sub-agents/tool";
 import type { SubAgentRuntime } from "./sub-agents/runtime";
@@ -86,7 +90,8 @@ export class BackendServices {
     private subAgents?: () => SubAgentRuntime,
     recycleFile?: import("./file-operator/runtime").FileOperatorPorts["recycle"],
     extractPdfText?: import("./file-operator/runtime").FileOperatorPorts["extractPdfText"],
-    defaultFileDirectories?: () => Promise<string[]>
+    defaultFileDirectories?: () => Promise<string[]>,
+    skills?: SkillManagementPorts
   ) {
     this.fileSettings = new FileOperatorSettingsRepository(
       root,
@@ -142,6 +147,7 @@ export class BackendServices {
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
+        ...(skills ? [createSkillManagementTool(root, skills)] : []),
         fileTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries

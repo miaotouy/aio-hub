@@ -20,10 +20,13 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import JSZip from "jszip";
 import { load, JSON_SCHEMA } from "js-yaml";
-import { applicationPath, relativeApplicationPath } from "./application-path";
-import { withinPath } from "./file-security";
-import { filePath } from "./filesystem";
-import { validateZipEnvelope } from "./zip-envelope";
+import {
+  applicationPath,
+  relativeApplicationPath,
+} from "../host/application-files";
+import { withinPath } from "../host/file-security";
+import { absoluteFilePath as filePath } from "../host/application-files";
+import { validateZipEnvelope } from "../host/zip-envelope";
 import {
   component,
   listSkillRoots,
@@ -32,12 +35,12 @@ import {
   skillLimits,
   skillPath,
 } from "./skill-files";
-import type { CapturedProcess } from "./process-runner";
+import type { CapturedProcess } from "../host/process-runner";
 import type {
   BundleInfo,
   SkillPackageInfo,
   SkillPreview,
-} from "../src/tools/skill-manager/types";
+} from "../../tools/skill-manager/types";
 export interface PreparedSkillPackage {
   tempPath: string;
   packageInfo: SkillPackageInfo;
@@ -70,7 +73,7 @@ export class SkillPackages {
     return result;
   }
   async detect(input: string, depth = 0): Promise<PreparedSkillPackage> {
-    let directory = filePath(input, undefined, {});
+    let directory = filePath(input);
     if ((await fs.stat(directory)).isFile())
       directory = path.dirname(directory);
     directory = await fs.realpath(directory);
@@ -329,7 +332,7 @@ export class SkillPackages {
       } else {
         const archive =
           inputType === "zip_file"
-            ? filePath(value, undefined, {})
+            ? filePath(value)
             : path.join(workspace, "skill.zip");
         if (inputType === "url") await this.download(value, archive);
         source = path.join(workspace, "extracted");
@@ -346,8 +349,11 @@ export class SkillPackages {
       throw error;
     }
   }
+  async dispose() {
+    for (const workspace of this.owned) await this.clean(workspace);
+  }
   async clean(value: string) {
-    const target = filePath(value, undefined, {});
+    const target = filePath(value);
     for (const workspace of this.owned)
       if (withinPath(target, workspace)) {
         const relative = path

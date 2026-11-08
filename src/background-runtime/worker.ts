@@ -160,6 +160,8 @@ function receive(message: unknown) {
       },
       {
         runtimeRoot: runtimeRoot!,
+        getBuiltinSkillRoot: () =>
+          host.call("context.skills.builtinRoot", undefined),
         recall: callRecall,
         knowledge: callKnowledge,
         listKnowledgeLibraries: (signal) =>
@@ -261,6 +263,8 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
+          getBuiltinSkillRoot: () =>
+            host.call("context.skills.builtinRoot", undefined),
           recall: callRecall,
           knowledge: callKnowledge,
           listKnowledgeLibraries: (signal) =>

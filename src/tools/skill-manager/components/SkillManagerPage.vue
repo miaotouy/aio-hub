@@ -197,7 +197,7 @@ async function handleRefresh() {
   loading.value = true;
   try {
     const currentName = selectedManifest.value?.name;
-    await refresh();
+    if (!(await refresh())) return;
     const count = store.manifests.length;
 
     // 同步内置安装记录：清理已被卸载的 skill 的记录

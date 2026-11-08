@@ -15,13 +15,13 @@
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
-import type { CapturedProcess } from "./process-runner";
+import type { CapturedProcess } from "../host/process-runner";
 import { skillPath } from "./skill-files";
 import type {
   RuntimeSettings,
   SkillManifest,
   SkillScriptResult,
-} from "../src/tools/skill-manager/types";
+} from "../../tools/skill-manager/types";
 
 /** Argument tokenization only; shell operators remain literal arguments. */
 export function splitSkillArguments(value: string): string[] {
@@ -97,7 +97,7 @@ export async function executeSkillScript(
   if (typeof args.scriptName !== "string" || !args.scriptName)
     throw new Error("请选择技能脚本");
   const base = await skillPath(manifest.basePath, "scripts");
-  const script = await skillPath(base, args.scriptName.replaceAll("\\", "/"));
+  const script = await skillPath(base, args.scriptName.replace(/\\/g, "/"));
   if (!(await fs.stat(script)).isFile()) throw new Error("技能脚本不存在");
   const extension = path.extname(script).toLowerCase();
   const settings = (args.runtimeSettings ?? {}) as Partial<RuntimeSettings>;

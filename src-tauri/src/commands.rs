@@ -14,16 +14,16 @@
 
 // 命令模块汇总
 pub mod agent_asset_manager;
+pub mod agent_control;
 pub mod asset_manager;
 pub mod background_runtime;
 pub mod canvas_window;
 pub mod clipboard;
-pub mod color_picker_batch;
 pub mod code_formatter;
+pub mod color_picker_batch;
 pub mod config_manager;
 pub mod content_deduplicator;
 pub mod dev_control;
-pub mod agent_control;
 pub mod dir_search;
 pub mod directory_janitor;
 pub mod directory_tree;
@@ -45,7 +45,6 @@ pub mod native_plugin;
 pub mod ocr;
 pub mod sidecar_plugin;
 pub mod sidecar_plugin_manager;
-pub mod skill_manager;
 pub mod symlink_mover;
 pub mod system;
 pub mod system_pulse;
@@ -82,7 +81,6 @@ pub use media_generator_search::*;
 pub use ocr::*;
 pub use sidecar_plugin::*;
 pub use sidecar_plugin_manager::*;
-pub use skill_manager::*;
 pub use system::*;
 pub use system_pulse::*;
 
@@ -165,8 +163,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         inspect_file_operation,
         inspect_file_for_external_transfer,
         read_file_for_external_transfer,
-        preview_skill_manifest,
-        rename_skill,
         get_file_metadata,
         get_file_mime_type,
         analyze_directory_for_cleanup,
@@ -177,27 +173,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         stop_dedup_scan,
         read_file_content_for_diff,
         delete_duplicate_files,
-        // Skill 管理命令
-        get_all_skill_manifests,
-        list_builtin_skills,
-        get_builtin_skill_version,
-        install_builtin_skill,
-        reset_skill_to_builtin,
-        get_well_known_skill_paths,
-        run_skill_script,
-        read_skill_resource,
-        write_skill_resource,
-        list_skill_directory,
-        install_skill_from_dir,
-        install_skill_from_git,
-        install_skill_from_zip,
-        install_skill_from_zip_file,
-        detect_skill_package,
-        install_bundle,
-        uninstall_bundle,
-        get_installed_bundles,
-        prepare_and_detect_package,
-        clean_temp_dir,
         // LLM Chat 会话原子持久化
         llm_chat_atomic_write,
         llm_chat_delete_session,
@@ -367,7 +342,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         get_agent_asset_path,
         // 插件管理命令
         uninstall_plugin,
-        uninstall_skill,
         install_plugin_from_zip,
         preflight_plugin_zip,
         // Sidecar 插件命令

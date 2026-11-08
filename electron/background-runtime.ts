@@ -310,6 +310,7 @@ export class BackgroundRuntime {
         "host.initialize",
         "llm.configuration.load",
         "llm.proxy.resolve",
+        "context.skills.builtinRoot",
         "context.files.policy",
         "context.files.directories",
         "context.files.recycle",

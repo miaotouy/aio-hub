@@ -24,6 +24,11 @@ pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value)
             super::transcription_result::run(app, params).await
         }
         "context.assets.importGenerated" => super::generated_assets::run(app, params).await,
+        "context.skills.builtinRoot" if params.is_null() => app
+            .path()
+            .resource_dir()
+            .map(|root| json!(root.join("skills")))
+            .map_err(|error| error.to_string()),
         "context.assets.root" => get_asset_base_path(app).map(Value::String),
         "context.assets.get" => match params.get("id").and_then(Value::as_str) {
             Some(id) if !id.is_empty() && id.len() <= 256 => {

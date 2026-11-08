@@ -19,7 +19,6 @@
  */
 import { useSkillManagerStore } from "../stores/skillManagerStore";
 import { skillLoader } from "../services/SkillLoader";
-import { skillBridgeFactory } from "../services/SkillBridgeFactory";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const errorHandler = createModuleErrorHandler("skill-manager/composable");
@@ -29,31 +28,33 @@ export function useSkillManager() {
 
   /** 初始化：加载配置 + 扫描技能 */
   async function initialize() {
-    await store.loadConfig();
     store.setScanStatus("scanning");
     try {
+      await store.loadConfig();
       // 从 store 获取启用的外部路径
       const externalPaths = store.config.externalScanEnabled
         ? store.config.externalScanPaths.filter((p) => p.enabled)
         : [];
 
-      const manifests = await skillLoader.scanAll(externalPaths);
+      const [manifests, bundles] = await Promise.all([
+        skillLoader.scanAll(externalPaths),
+        skillLoader.getInstalledBundles(),
+      ]);
       store.setManifests(manifests);
-
-      // 加载已安装的 bundles
-      const bundles = await skillLoader.getInstalledBundles();
       store.bundles = bundles;
 
       store.setScanStatus("ready");
+      return true;
     } catch (error) {
-      console.error("[SkillManager] 扫描技能失败", error);
+      errorHandler.error(error, "扫描技能失败，请重试");
       store.setScanStatus("error");
+      return false;
     }
   }
 
   /** 刷新技能清单 */
   async function refresh() {
-    await skillBridgeFactory.refresh();
+    return await initialize();
   }
 
   /** 切换技能启用状态 */

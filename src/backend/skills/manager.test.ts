@@ -18,14 +18,14 @@ import path from "node:path";
 import os from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import JSZip from "jszip";
-import { SkillManager } from "./skill-manager";
-import type { CapturedProcess } from "./process-runner";
+import { SkillManager } from "../../background-runtime/skills/skill-manager";
+import type { CapturedProcess } from "../../background-runtime/host/process-runner";
 import type {
   SkillManifest,
   SkillScriptResult,
   BundleMetadata,
   SkillPackageInfo,
-} from "../src/tools/skill-manager/types";
+} from "../../tools/skill-manager/types";
 let directory: string, root: string, builtinRoot: string, service: SkillManager;
 const document = (name: string, extra = "") =>
   "---\nname: " +
@@ -100,7 +100,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await fs.rm(directory, { recursive: true, force: true });
 });
-describe("Electron skill workflows", () => {
+describe("Shared skill workflows", () => {
   it("discovers user and enabled external skills, parses metadata and honors nested gitignore without exposing hidden/dependency files", async () => {
     const base = await skill(path.dirname(installed("user")), "user", {
       "scripts/main.py": "print('ok')",
@@ -359,6 +359,18 @@ describe("Electron skill workflows", () => {
     })) as { tempPath: string };
     await service.run("clean_temp_dir", { tempPath: local.tempPath });
     expect((await manifests()).length).toBe(1);
+    const unclaimed = (await service.run("prepare_and_detect_package", {
+      inputType: "zip_file",
+      pathOrUrl: zip,
+    })) as { tempPath: string };
+    await service.shutdown();
+    await expect(fs.stat(unclaimed.tempPath)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await fs.readFile(installed("zip-skill", "notes.txt"), "utf8")).toBe(
+      "zip data"
+    );
+    expect((await fs.stat(zip)).isFile()).toBe(true);
   });
   it("rejects unsafe ZIP names, symlinks, case collisions and advertised oversize before installing anything", async () => {
     const paths = [
@@ -531,7 +543,7 @@ describe("Electron skill workflows", () => {
     const run = vi.fn<CapturedProcess>(async (_executable, args, options) => {
       expect(args.slice(-2)[0]).toBe("https://example.test/repo.git");
       expect(options.env?.GIT_TERMINAL_PROMPT).toBe("0");
-      await skill(args.at(-1)!, "git-skill");
+      await skill(args[args.length - 1], "git-skill");
       return { stdout: "", stderr: "", exitCode: 0 };
     });
     service = new SkillManager({ root, builtinRoot, fetch: fetcher, run });

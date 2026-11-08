@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { invoke } from "@/platform/native/core";
+import { invokeSkill } from "@/services/backend-skills-client";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
 import type {
@@ -36,7 +36,7 @@ export const SkillService = {
    */
   async readResource(skillId: string, relativePath: string): Promise<string> {
     try {
-      return await invoke<string>("read_skill_resource", {
+      return await invokeSkill<string>("read_skill_resource", {
         skillId,
         relativePath,
       });
@@ -66,7 +66,7 @@ export const SkillService = {
     content: string
   ): Promise<boolean> {
     const result = await errorHandler.wrapAsync(async () => {
-      await invoke("write_skill_resource", {
+      await invokeSkill("write_skill_resource", {
         skillId,
         relativePath,
         content,
@@ -82,7 +82,7 @@ export const SkillService = {
   async listDirectory(skillId: string, subDir: string = ""): Promise<string[]> {
     return (
       (await errorHandler.wrapAsync(async () => {
-        return await invoke<string[]>("list_skill_directory", {
+        return await invokeSkill<string[]>("list_skill_directory", {
           skillId,
           subDir: subDir || null,
         });
@@ -101,7 +101,7 @@ export const SkillService = {
     envVars?: Record<string, string>
   ): Promise<SkillScriptResult | null> {
     return await errorHandler.wrapAsync(async () => {
-      return await invoke<SkillScriptResult>("run_skill_script", {
+      return await invokeSkill<SkillScriptResult>("run_skill_script", {
         skillId,
         scriptName,
         args,
@@ -117,7 +117,7 @@ export const SkillService = {
   async listBuiltinSkills(): Promise<AvailableSkillInfo[]> {
     return (
       (await errorHandler.wrapAsync(async () => {
-        return await invoke<AvailableSkillInfo[]>("list_builtin_skills");
+        return await invokeSkill<AvailableSkillInfo[]>("list_builtin_skills");
       })) ?? []
     );
   },
@@ -127,7 +127,7 @@ export const SkillService = {
    */
   async installBuiltinSkill(skillId: string): Promise<boolean> {
     const result = await errorHandler.wrapAsync(async () => {
-      await invoke("install_builtin_skill", { skillId });
+      await invokeSkill("install_builtin_skill", { skillId });
       return true;
     });
     return result === true;
@@ -138,7 +138,7 @@ export const SkillService = {
    */
   async resetSkillToBuiltin(skillId: string): Promise<boolean> {
     const result = await errorHandler.wrapAsync(async () => {
-      await invoke("reset_skill_to_builtin", { skillId });
+      await invokeSkill("reset_skill_to_builtin", { skillId });
       return true;
     });
     return result === true;
@@ -150,7 +150,7 @@ export const SkillService = {
   async getBuiltinSkillVersion(skillId: string): Promise<string | null> {
     return (
       (await errorHandler.wrapAsync(async () => {
-        return await invoke<string | null>("get_builtin_skill_version", {
+        return await invokeSkill<string | null>("get_builtin_skill_version", {
           skillId,
         });
       })) ?? null
@@ -163,7 +163,7 @@ export const SkillService = {
   async getAllManifests(externalPaths?: any[]): Promise<SkillManifest[]> {
     return (
       (await errorHandler.wrapAsync(async () => {
-        return await invoke<SkillManifest[]>("get_all_skill_manifests", {
+        return await invokeSkill<SkillManifest[]>("get_all_skill_manifests", {
           externalPaths,
         });
       })) ?? []

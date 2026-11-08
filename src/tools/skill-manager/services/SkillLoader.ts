@@ -13,9 +13,9 @@
 // limitations under the License.
 
 /**
- * SkillLoader — 调用 Rust 命令的薄封装层
+ * SkillLoader — 调用后台服务的薄封装层
  */
-import { invoke } from "@/platform/native/core";
+import { invokeSkill } from "@/services/backend-skills-client";
 import type {
   SkillManifest,
   ExternalScanPath,
@@ -36,16 +36,14 @@ export class SkillLoader {
   private cachedManifests: SkillManifest[] | null = null;
 
   /**
-   * 调用 Rust 命令扫描所有搜索路径，返回 Skill 清单列表
+   * 调用后台服务扫描所有搜索路径，返回 Skill 清单列表
    */
   async scanAll(externalPaths?: ExternalScanPath[]): Promise<SkillManifest[]> {
     // 正常扫描 (不再自动释出内置技能)
-    const manifests =
-      (await errorHandler.wrapAsync(async () => {
-        return await invoke<SkillManifest[]>("get_all_skill_manifests", {
-          externalPaths: externalPaths ?? [],
-        });
-      })) ?? [];
+    const manifests = await invokeSkill<SkillManifest[]>(
+      "get_all_skill_manifests",
+      { externalPaths: externalPaths ?? [] }
+    );
     this.cachedManifests = manifests;
     return manifests;
   }
@@ -56,7 +54,7 @@ export class SkillLoader {
   async getWellKnownPaths(): Promise<WellKnownPath[]> {
     return (
       (await errorHandler.wrapAsync(async () => {
-        return await invoke<WellKnownPath[]>("get_well_known_skill_paths");
+        return await invokeSkill<WellKnownPath[]>("get_well_known_skill_paths");
       })) ?? []
     );
   }
@@ -69,7 +67,7 @@ export class SkillLoader {
   }
 
   /**
-   * 刷新清单（重新调用 Rust 命令扫描）
+   * 刷新清单（重新调用后台服务扫描）
    */
   async refreshManifests(
     externalPaths?: ExternalScanPath[]
@@ -79,19 +77,19 @@ export class SkillLoader {
   }
 
   /**
-   * 调用 Rust 命令卸载 Skill
+   * 调用后台服务卸载 Skill
    */
   async uninstallSkill(skillId: string): Promise<void> {
-    await invoke("uninstall_skill", { skillId });
+    await invokeSkill("uninstall_skill", { skillId });
     // 清除缓存，下次扫描重新加载
     this.cachedManifests = null;
   }
 
   /**
-   * 调用 Rust 命令重命名 Skill
+   * 调用后台服务重命名 Skill
    */
   async renameSkill(skillId: string, newName: string): Promise<void> {
-    await invoke("rename_skill", { skillId, newName });
+    await invokeSkill("rename_skill", { skillId, newName });
     // 清除缓存
     this.cachedManifests = null;
   }
@@ -107,7 +105,9 @@ export class SkillLoader {
    * 探测目录/仓库的包结构
    */
   async detectPackage(path: string): Promise<SkillPackageInfo> {
-    return await invoke<SkillPackageInfo>("detect_skill_package", { path });
+    return await invokeSkill<SkillPackageInfo>("detect_skill_package", {
+      path,
+    });
   }
 
   /**
@@ -117,17 +117,20 @@ export class SkillLoader {
     inputType: string,
     pathOrUrl: string
   ): Promise<PrepareDetectResult> {
-    return await invoke<PrepareDetectResult>("prepare_and_detect_package", {
-      inputType,
-      pathOrUrl,
-    });
+    return await invokeSkill<PrepareDetectResult>(
+      "prepare_and_detect_package",
+      {
+        inputType,
+        pathOrUrl,
+      }
+    );
   }
 
   /**
    * 清理临时目录
    */
   async cleanTempDir(tempPath: string): Promise<void> {
-    await invoke("clean_temp_dir", { tempPath });
+    await invokeSkill("clean_temp_dir", { tempPath });
   }
 
   /**
@@ -137,7 +140,7 @@ export class SkillLoader {
     sourcePath: string,
     bundleInfo: any
   ): Promise<BundleMetadata> {
-    const metadata = await invoke<BundleMetadata>("install_bundle", {
+    const metadata = await invokeSkill<BundleMetadata>("install_bundle", {
       sourcePath,
       bundleInfo,
     });
@@ -149,7 +152,7 @@ export class SkillLoader {
    * 卸载整个 Bundle
    */
   async uninstallBundle(bundleName: string): Promise<void> {
-    await invoke("uninstall_bundle", { bundleName });
+    await invokeSkill("uninstall_bundle", { bundleName });
     this.cachedManifests = null;
   }
 
@@ -157,11 +160,7 @@ export class SkillLoader {
    * 获取所有已安装的 Bundle 元数据
    */
   async getInstalledBundles(): Promise<BundleMetadata[]> {
-    return (
-      (await errorHandler.wrapAsync(async () => {
-        return await invoke<BundleMetadata[]>("get_installed_bundles");
-      })) ?? []
-    );
+    return await invokeSkill<BundleMetadata[]>("get_installed_bundles");
   }
 }
 

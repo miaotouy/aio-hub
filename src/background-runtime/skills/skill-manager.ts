@@ -16,8 +16,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
-import { applicationPath } from "./application-path";
-import { filePath, writeAtomic } from "./filesystem";
+import { applicationPath } from "../host/application-files";
+import {
+  absoluteFilePath as filePath,
+  writeAtomic,
+} from "../host/application-files";
 import {
   component,
   copySkillTree,
@@ -34,16 +37,16 @@ import {
   runCapturedProcess,
   type CapturedProcess,
   type ProcessOutput,
-} from "./process-runner";
+} from "../host/process-runner";
 import type {
   AvailableSkillInfo,
   BundleMetadata,
   ExternalScanPath,
   SkillManifest,
-} from "../src/tools/skill-manager/types";
-interface SkillHost {
+} from "../../tools/skill-manager/types";
+export interface SkillHost {
   root: string;
-  builtinRoot: string;
+  builtinRoot: string | (() => Promise<string>);
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   run?: CapturedProcess;
   platform?: NodeJS.Platform;
@@ -75,11 +78,12 @@ export class SkillManager {
   private controller = new AbortController();
   private processes = new Set<Promise<ProcessOutput>>();
   private packages: SkillPackages;
+  private operationSignal?: AbortSignal;
   private runProcess: CapturedProcess = (executable, args, options) => {
     const task = (this.host.run ?? runCapturedProcess)(executable, args, {
       ...options,
       signal: AbortSignal.any([
-        this.controller.signal,
+        this.operationSignal ?? this.controller.signal,
         ...(options.signal ? [options.signal] : []),
       ]),
     });
@@ -91,11 +95,15 @@ export class SkillManager {
     return task;
   };
   constructor(private host: SkillHost) {
+    const operationSignal = () =>
+      this.operationSignal ?? this.controller.signal;
     this.packages = new SkillPackages({
       root: host.root,
       fetch: host.fetch ?? fetch,
       run: this.runProcess,
-      signal: this.controller.signal,
+      get signal() {
+        return operationSignal();
+      },
     });
   }
   get hasRunningProcesses() {
@@ -107,16 +115,32 @@ export class SkillManager {
   async shutdown() {
     this.controller.abort();
     await Promise.allSettled([this.queue, ...this.processes]);
+    await this.packages.dispose();
   }
-  run(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  run(
+    name: string,
+    args: Record<string, unknown> = {},
+    signal?: AbortSignal
+  ): Promise<unknown> {
     if (this.controller.signal.aborted)
       return Promise.reject(new Error("技能服务正在退出"));
+    if (this.pendingOperations >= 256)
+      return Promise.reject(new Error("技能操作较多，请稍后重试"));
     this.pendingOperations++;
     const task = this.queue
       .catch(() => {})
-      .then(() => {
+      .then(async () => {
         this.controller.signal.throwIfAborted();
-        return this.dispatch(name, args);
+        signal?.throwIfAborted();
+        this.operationSignal = AbortSignal.any([
+          this.controller.signal,
+          ...(signal ? [signal] : []),
+        ]);
+        try {
+          return await this.dispatch(name, args);
+        } finally {
+          this.operationSignal = undefined;
+        }
       });
     this.queue = task;
     void task.then(
@@ -194,7 +218,7 @@ export class SkillManager {
       if (!item || typeof item !== "object") continue;
       const entry = item as Partial<ExternalScanPath>;
       if (entry.enabled !== true || !entry.path || !entry.id) continue;
-      const base = filePath(entry.path, undefined, {});
+      const base = filePath(entry.path);
       // Only explicitly enabled paths are visited. Hidden provider/system directories remain opt-in.
       await scan(
         await fs.realpath(base).catch((error: NodeJS.ErrnoException) => {
@@ -355,8 +379,8 @@ export class SkillManager {
           recoverable = false;
         }
       if (!recoverable)
-        throw new Error(
-          "技能安装恢复未完成，请保留恢复目录并重试: " + workspace,
+        throw Object.assign(
+          new Error("技能安装恢复未完成，请保留恢复目录并重试: " + workspace),
           { cause: error }
         );
       throw error;
@@ -381,9 +405,16 @@ export class SkillManager {
     await this.transaction([{ source: actual, name, builtin, replace }]);
     return (await parseSkill(await this.target("skills/" + name), "user"))!;
   }
+  private async builtinRoot(): Promise<string> {
+    return filePath(
+      typeof this.host.builtinRoot === "string"
+        ? this.host.builtinRoot
+        : await this.host.builtinRoot()
+    );
+  }
   private async builtinList(): Promise<AvailableSkillInfo[]> {
     const result: AvailableSkillInfo[] = [];
-    for (const directory of await listSkillRoots(this.host.builtinRoot)) {
+    for (const directory of await listSkillRoots(await this.builtinRoot())) {
       const manifest = await parseSkill(directory, "builtin");
       if (manifest)
         result.push({
@@ -423,7 +454,7 @@ export class SkillManager {
         const manifest = await this.manifest(args.skillId);
         const filename = await skillPath(
           manifest.basePath,
-          text(args.relativePath).replaceAll("\\", "/")
+          text(args.relativePath).replace(/\\/g, "/")
         );
         try {
           return await readSkillText(filename);
@@ -445,7 +476,7 @@ export class SkillManager {
         await writeAtomic(
           await skillPath(
             manifest.basePath,
-            text(args.relativePath).replaceAll("\\", "/")
+            text(args.relativePath).replace(/\\/g, "/")
           ),
           args.content
         );
@@ -456,7 +487,7 @@ export class SkillManager {
         const directory = args.subDir
           ? await skillPath(
               manifest.basePath,
-              text(args.subDir).replaceAll("\\", "/")
+              text(args.subDir).replace(/\\/g, "/")
             )
           : manifest.basePath;
         return (await fs.readdir(directory)).sort();
@@ -466,7 +497,7 @@ export class SkillManager {
           await this.manifest(args.skillId),
           args,
           this.runProcess,
-          this.controller.signal,
+          this.operationSignal ?? this.controller.signal,
           this.host.platform ?? process.platform
         );
       case "list_builtin_skills":
@@ -481,7 +512,7 @@ export class SkillManager {
       case "install_builtin_skill":
       case "reset_skill_to_builtin": {
         const id = skillName(args.skillId);
-        const source = await skillPath(this.host.builtinRoot, id);
+        const source = await skillPath(await this.builtinRoot(), id);
         await this.installSingle(
           source,
           id,
@@ -491,7 +522,7 @@ export class SkillManager {
         return;
       }
       case "preview_skill_manifest": {
-        let source = filePath(args.path, undefined, {});
+        let source = filePath(args.path);
         if ((await fs.stat(source)).isFile()) {
           if (path.basename(source).toLowerCase() !== "skill.md")
             throw new Error("请选择 SKILL.md 或技能目录");
@@ -502,8 +533,7 @@ export class SkillManager {
         return manifest;
       }
       case "detect_skill_package":
-        return (await this.packages.detect(filePath(args.path, undefined, {})))
-          .packageInfo;
+        return (await this.packages.detect(filePath(args.path))).packageInfo;
       case "prepare_and_detect_package":
         return this.packages.prepare(
           text(args.inputType),
@@ -512,10 +542,7 @@ export class SkillManager {
       case "clean_temp_dir":
         return this.packages.clean(text(args.tempPath));
       case "install_skill_from_dir":
-        return this.installSingle(
-          filePath(args.sourceDir, undefined, {}),
-          args.customName
-        );
+        return this.installSingle(filePath(args.sourceDir), args.customName);
       case "install_skill_from_zip_file":
       case "install_skill_from_zip":
       case "install_skill_from_git": {
@@ -554,11 +581,11 @@ export class SkillManager {
         return this.bundles();
       case "install_bundle": {
         const info = record(args.bundleInfo),
-          source = filePath(args.sourcePath, undefined, {});
+          source = filePath(args.sourcePath);
         const skillsPath =
           info.skillsPath == null ? "" : String(info.skillsPath);
         const directory = skillsPath
-          ? await skillPath(source, skillsPath.replaceAll("\\", "/"))
+          ? await skillPath(source, skillsPath.replace(/\\/g, "/"))
           : source;
         if (!Array.isArray(info.selectedSkills) || !info.selectedSkills.length)
           throw new Error("请选择要安装的技能");

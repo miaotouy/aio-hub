@@ -216,7 +216,7 @@
 <script setup lang="ts">
 import { ref, computed, onUnmounted, watch } from "vue";
 import { FolderOpen, AlertTriangle, Info } from "lucide-vue-next";
-import { invoke } from "@/platform/native/core";
+import { invokeSkill } from "@/services/backend-skills-client";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import DropZone from "@/components/common/DropZone.vue";
 import { customMessage } from "@/utils/customMessage";
@@ -473,7 +473,7 @@ async function handleInstall() {
       // 安装单个技能
       // Install the already inspected package; remote and ZIP sources are prepared once.
       if (!tempPath.value) throw new Error("请先选择或识别技能来源");
-      await invoke("install_skill_from_dir", {
+      await invokeSkill("install_skill_from_dir", {
         sourceDir: tempPath.value,
         customName,
       });

@@ -1,0 +1,33 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+/** Human management commands. Agent-facing skill methods are disclosed separately. */
+export const SKILL_QUERY_COMMANDS = [
+  "get_all_skill_manifests",
+  "get_well_known_skill_paths",
+  "read_skill_resource",
+  "list_skill_directory",
+  "list_builtin_skills",
+  "get_builtin_skill_version",
+  "preview_skill_manifest",
+  "detect_skill_package",
+  "get_installed_bundles",
+] as const;
+export const SKILL_TASK_COMMANDS = [
+  "write_skill_resource",
+  "run_skill_script",
+  "install_builtin_skill",
+  "reset_skill_to_builtin",
+  "prepare_and_detect_package",
+  "clean_temp_dir",
+  "install_skill_from_dir",
+  "install_skill_from_zip_file",
+  "install_skill_from_zip",
+  "install_skill_from_git",
+  "uninstall_skill",
+  "rename_skill",
+  "install_bundle",
+  "uninstall_bundle",
+] as const;
+export type SkillCommand =
+  (typeof SKILL_QUERY_COMMANDS)[number] | (typeof SKILL_TASK_COMMANDS)[number];
+export const SKILL_MANAGEMENT_TOOL_ID = "skill-manager";

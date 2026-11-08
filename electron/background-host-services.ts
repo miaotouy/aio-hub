@@ -43,6 +43,7 @@ export function createBackgroundHostServices(owners: {
       id: string
     ): Promise<import("../src/types/asset-management").Asset | null>;
   };
+  builtinSkillRoot?: string;
   trashItem?: (filename: string) => Promise<void>;
   keys: Pick<LlmKeyState, "run">;
   knowledge?: {
@@ -78,6 +79,10 @@ export function createBackgroundHostServices(owners: {
         await owners.trashItem(input.path);
         return null;
       }
+      case "context.skills.builtinRoot":
+        if (request.params != null || !owners.builtinSkillRoot)
+          throw new Error("内置技能目录尚未连接");
+        return owners.builtinSkillRoot;
       case "context.files.directories":
         return owners.files?.getDefaultDirectories?.() ?? [];
       case "context.files.policy":

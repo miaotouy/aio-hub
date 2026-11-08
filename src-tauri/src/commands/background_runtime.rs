@@ -248,7 +248,16 @@ async fn start_locked(
     if let Some(path) = std::env::var_os("PATH") {
         command.env("PATH", path);
     }
-    for key in ["HOME", "USERPROFILE", "TEMP", "TMP"] {
+    for key in [
+        "HOME",
+        "USERPROFILE",
+        "TEMP",
+        "TMP",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+    ] {
         if let Some(value) = std::env::var_os(key) {
             command.env(key, value);
         }

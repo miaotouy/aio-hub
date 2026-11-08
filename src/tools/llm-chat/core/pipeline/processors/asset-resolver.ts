@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
 import { ContextDependencyError } from "../errors";
 import type {
   ContextProcessor,
@@ -206,12 +207,7 @@ export function createAssetResolver({
   }
 
   const assetResolver: ContextProcessor = {
-    id: "asset-resolver",
-    name: "Base64 资源解析器",
-    description:
-      "将消息中的二进制附件引用转换为最终发送给 LLM 的 Base64 格式。",
-    priority: 10000, // 确保最后执行
-    defaultEnabled: true,
+    ...BUILTIN_CONTEXT_PROCESSORS.assetResolver,
     execute: async (context: PipelineContext) => {
       let processedCount = 0;
       let errorCount = 0;

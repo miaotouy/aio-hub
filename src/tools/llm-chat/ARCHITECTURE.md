@@ -402,7 +402,7 @@ Chat 请求设置还提供默认关闭的长图自动切分。原图空白横带
 - **元数据保留**: 在管道执行的大部分阶段，消息保持包含附件引用的"中间格式" (Intermediate Format)，直到最后一步才由资源解析器转换为最终的 Base64 或 URL 格式。
 - **灵活配置**: 所有处理器都实现了统一的 `ContextProcessor` 接口，支持独立的启用/禁用、优先级排序和错误处理。
 
-### 2.2. 管道执行顺序（11 个核心处理器）
+### 2.2. 管道默认执行顺序（11 个内置处理器）
 
 | #   | Priority | 处理器           | 主要职责                                                                                         |
 | --- | -------- | ---------------- | ------------------------------------------------------------------------------------------------ |
@@ -419,6 +419,8 @@ Chat 请求设置还提供默认关闭的长图自动切分。原图空白横带
 | 11  | 10000    | 资源解析器       | 基于 `PipelineAttachment`，通过 `getAttachmentBuffer()` 统一读取附件二进制数据并转为 API content |
 
 完整的管道架构、各处理器细节、Token 截断算法、配置合并策略等详见 [`context-pipeline.md`](./docs/architecture/context-pipeline.md)。
+
+管道目录与开关／顺序由后台 `ChatPipelineSettingsRepository` 管理，沿用原配置文件并在首次后台保存前备份原文。窗口 `contextPipelineStore` 通过命令读取目录、提交版本保存、处理重试和通知重读。新执行作用域读取保存态，运行中的作用域保留原快照。插件处理器等待后台插件宿主接线，旧窗口注册入口明确提示运行支持要求。
 
 ### 2.3. 正则管道系统
 
@@ -589,11 +591,11 @@ graph TD
 
 `executeSingleNode`（[`core/execution/singleNodeExecutor.ts`](./core/execution/singleNodeExecutor.ts)）承接现有单节点请求路径，负责上下文组装、转写回退、续写定位、VCP 分段与分支、快照归因、可取消重试及回复收尾。后台单节点适配器注入管道、世界书/转写、参数过滤和渠道发送、节点树、响应缓冲、快照仓库与压缩服务。流式回调按请求尝试隔离，已结束或取消的请求丢弃迟到正文、推理、图片及 VCP 更新；普通与分段回复统一使用执行 Agent 归属。VCP 展示解析器位于共享 `src/utils/vcpToolBatchDisplay.ts`，原渲染器入口保留重导出。
 
-`core/pipeline/executeContextPipeline.ts` 执行同一份有序处理器列表，日志和错误呈现由宿主注入。`core/pipeline/processors/` 包含全部 11 个生产处理器工厂，`createContextProcessors` 接收每个处理器所需的显式服务；Renderer 默认注册和 Node 装配共用 `processor-list.ts`。原 `context-processors/` 入口注入现有日志、检索、任务、转写、媒体与 Token 服务，并保留原公开导出。全局正则配置来自当前 `PipelineContext.settings`；单节点执行将同一 `AbortSignal` 交给管道，外部服务异步返回后检查取消，拦住迟到的宏、检索、转写和媒体结果。
+`core/pipeline/executeContextPipeline.ts` 执行同一份有序处理器列表，日志和错误呈现由宿主注入。`core/pipeline/processors/` 包含全部 11 个生产处理器工厂，`createContextProcessors` 接收每个处理器所需的显式服务；Node 装配使用 `processor-list.ts`，序列化元数据与处理器工厂共用 `processor-catalogue.ts`。原 `context-processors/` 入口注入现有日志、检索、任务、转写、媒体与 Token 服务，并保留原公开导出。全局正则配置来自当前 `PipelineContext.settings`；单节点执行将同一 `AbortSignal` 交给管道，外部服务异步返回后检查取消，拦住迟到的宏、检索、转写和媒体结果。
 
 `macro-engine/runtime/` 复用宏注册、三阶段处理、静态校验和上下文构建。后台按执行作用域装配配置、Recall/Knowledge、资产及所需宿主端口，共享处理器接收显式服务。详见[上下文管道架构](./docs/architecture/context-pipeline.md#23-执行所有者与共享处理器)。
 
-Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台持久保存任务、工具审计与审批，前端通过命令客户端和观察投影交互。输入补全通过独立后台有界作用域执行，窗口按原会话与原文本确认回填；管道配置与插件生命周期等剩余交接见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台持久保存任务、工具审计与审批，前端通过命令客户端和观察投影交互。输入补全通过独立后台有界作用域执行，窗口按原会话与原文本确认回填；管道配置目录、版本保存及跨窗口通知已交后台；插件生命周期等剩余交接见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
 输入 Token 预估与历史消息重算／补齐由后台有界请求作用域处理。已受理发送的用户消息在上下文管道与转写准备后，复用本次执行的附件、长图计划和 Tokenizer 计算 `contentTokens`，随生成检查点保存后再发起模型请求。窗口只投影统计结果。
 

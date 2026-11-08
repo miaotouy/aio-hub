@@ -21,6 +21,7 @@
  * 这是 Tool Calling 异步任务系统的关键组件，实现了"动态上下文注入"机制。
  */
 
+import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -142,13 +143,7 @@ export function createAsyncTaskProcessor({
    * 异步任务上下文处理器
    */
   const asyncTaskProcessor: ContextProcessor = {
-    id: "async-task-processor",
-    name: "异步任务处理器",
-    description: "检测工具调用节点中的异步任务，并注入最新状态到上下文中",
-    priority: 110, // 在 sessionLoader (100) 之后，其他处理器之前执行
-    isCore: true,
-    defaultEnabled: true,
-
+    ...BUILTIN_CONTEXT_PROCESSORS.asyncTaskProcessor,
     execute: async (context: PipelineContext) => {
       const asyncTaskStore = getTasks();
       if (!asyncTaskStore) return;

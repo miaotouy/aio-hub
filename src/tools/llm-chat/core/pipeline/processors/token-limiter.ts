@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -61,10 +62,7 @@ export function createTokenLimiter({
   };
 
   const tokenLimiter: ContextProcessor = {
-    id: "primary:token-limiter",
-    name: "Token 限制器",
-    description: "根据预算截断历史消息。",
-    priority: 600, // 调整到注入组装器 (400) 之后，消息格式化 (800) 之前
+    ...BUILTIN_CONTEXT_PROCESSORS.tokenLimiter,
     execute: async (context: PipelineContext) => {
       const tokenCalculatorService = getContextTokenCalculator(context);
       const { messages, agentConfig } = context;

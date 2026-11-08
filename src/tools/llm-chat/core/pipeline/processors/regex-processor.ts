@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -101,10 +102,7 @@ export function createRegexProcessor({ logger }: { logger: ContextLogger }) {
   }
 
   const regexProcessor: ContextProcessor = {
-    id: "primary:regex-processor",
-    name: "正则处理器",
-    description: "对历史消息应用正则规则。",
-    priority: 200,
+    ...BUILTIN_CONTEXT_PROCESSORS.regexProcessor,
     execute: async (context: PipelineContext) => {
       const { messages, agentConfig, userProfile } = context;
       if (!messages || messages.length === 0) {

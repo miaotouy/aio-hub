@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import { ChatPipelineSettingsRepository } from "./pipeline-settings";
 import { setTimeout as delay } from "node:timers/promises";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { DEFAULT_SETTINGS } from "../../tools/llm-chat/config/defaultSettings";
@@ -97,27 +98,26 @@ export class ChatContextConfiguration {
   async load(signal?: AbortSignal) {
     const [settings, pipeline] = await Promise.all([
       this.read("llm-chat/chat-settings.json", signal),
-      this.read("llm-chat/pipeline-settings.json", signal),
+      new ChatPipelineSettingsRepository(this.root)
+        .read(signal)
+        .catch((error) => {
+          signal?.throwIfAborted();
+          throw new ContextDependencyError(
+            error instanceof Error
+              ? error.message
+              : "上下文管道配置读取失败，请重新加载",
+            { cause: error }
+          );
+        }),
     ]);
     const merged = mergeContextDefaults(
       DEFAULT_SETTINGS,
       settings ?? {}
     ) as ChatSettings;
     merged.continuation = normalizeContinuationSettings(merged.continuation);
-    for (const field of ["enabledProcessorIds", "orderedProcessorIds"]) {
-      const value = pipeline?.[field];
-      if (
-        value !== undefined &&
-        (!Array.isArray(value) || value.some((id) => typeof id !== "string"))
-      )
-        throw new ContextDependencyError("上下文管线配置无效，请重新保存");
-    }
     return {
       settings: merged,
-      pipeline: pipeline as {
-        enabledProcessorIds?: string[];
-        orderedProcessorIds?: string[];
-      } | null,
+      pipeline: pipeline.settings,
     };
   }
   async worldbooks(

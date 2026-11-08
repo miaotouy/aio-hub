@@ -102,7 +102,7 @@ import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
 import { useAttachmentManager } from "../../composables/features/useAttachmentManager";
 import { useChatFileInteraction } from "@/composables/useFileInteraction";
-import { generateAssetPlaceholder } from "../../core/context-processors/transcription-processor";
+import { generateAssetPlaceholder } from "../../utils/assetPlaceholders";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import DocumentViewer from "@/components/common/DocumentViewer.vue";
 

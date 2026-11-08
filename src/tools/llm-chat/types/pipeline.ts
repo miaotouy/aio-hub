@@ -81,7 +81,7 @@ export interface ProcessorConfigField {
   options?: { label: string; value: any }[];
 }
 
-export interface ContextProcessor {
+export interface ContextProcessorDescriptor {
   /** 唯一标识符 (例如: 'primary:regex-processor') */
   id: string;
 
@@ -93,24 +93,18 @@ export interface ContextProcessor {
 
   /**
    * 执行优先级 (数字越小越靠前)
-   * 用于处理器的排序，核心处理器应有固定的优先级。
+   * 目录提供默认顺序，后台按保存的顺序分配本次执行优先级。
    */
   priority: number;
 
   /** 图标 (Lucide 图标名或 URL) */
   icon?: string;
 
-  /** 是否为系统核心处理器 (不可删除，但可能允许禁用) */
+  /** 是否为系统核心处理器（主管道始终启用） */
   isCore?: boolean;
 
   /** 默认启用状态 */
   defaultEnabled?: boolean;
-
-  /**
-   * 核心执行逻辑
-   * @param context 管道上下文
-   */
-  execute(context: PipelineContext): Promise<void>;
 
   /**
    * 配置组件 (可选)
@@ -123,4 +117,12 @@ export interface ContextProcessor {
    * 用于自动生成简单的配置 UI，无需编写自定义组件
    */
   configFields?: ProcessorConfigField[];
+}
+
+export interface ContextProcessor extends ContextProcessorDescriptor {
+  /**
+   * 核心执行逻辑
+   * @param context 管道上下文
+   */
+  execute(context: PipelineContext): Promise<void>;
 }

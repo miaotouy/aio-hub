@@ -21,15 +21,13 @@ export interface ContextProbeOptions {
 export async function runContextProbe(options: ContextProbeOptions) {
   const base = "/src/tools/llm-chat/";
   const [
-    { getInitialProcessors },
-    { PipelineEngine },
+    { getProbeProcessors, executeProbePipeline },
     { buildPreviewDataFromContext },
     { tokenCalculatorService },
     { calculatorProxy },
     { DEFAULT_SETTINGS },
   ] = await Promise.all([
-    import(base + "core/pipeline/defaultProcessors.ts"),
-    import(base + "core/pipeline/PipelineEngine.ts"),
+    import("/scripts/" + "perf/context-pipeline/renderer-fixture.ts"),
     import(base + "core/context-utils/preview-builder.ts"),
     import("/src/" + "tools/token-calculator/token-calculator.registry.ts"),
     import("/src/" + "tools/token-calculator/worker/calculator.proxy.ts"),
@@ -39,7 +37,7 @@ export async function runContextProbe(options: ContextProbeOptions) {
     base + "core/context-utils/token-calculator.ts"
   );
   const vue = (window as unknown as { Vue: typeof import("vue") }).Vue;
-  const allProcessors = getInitialProcessors()
+  const allProcessors = (await getProbeProcessors())
     .filter((p: { defaultEnabled?: boolean }) => p.defaultEnabled !== false)
     .sort(
       (a: { priority: number }, b: { priority: number }) =>
@@ -291,7 +289,7 @@ export async function runContextProbe(options: ContextProbeOptions) {
             ["primary:session-loader", "primary:token-limiter"].includes(p.id)
           )
         : allProcessors;
-      await PipelineEngine.execute(
+      await executeProbePipeline(
         context,
         processors.map((p: any) => ({
           ...p,

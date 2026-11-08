@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -226,10 +227,10 @@ export function createWorldbookProcessors({
   }
 
   class WorldbookProcessor implements ContextProcessor {
-    id = "primary:worldbook-processor";
-    name = "世界书处理器";
-    description = "执行 SillyTavern 风格的世界书关键词匹配与注入";
-    priority = 300;
+    id = BUILTIN_CONTEXT_PROCESSORS.worldbookProcessor.id;
+    name = BUILTIN_CONTEXT_PROCESSORS.worldbookProcessor.name;
+    description = BUILTIN_CONTEXT_PROCESSORS.worldbookProcessor.description;
+    priority = BUILTIN_CONTEXT_PROCESSORS.worldbookProcessor.priority;
 
     async execute(context: PipelineContext): Promise<void> {
       const { agentConfig, messages, sharedData } = context;

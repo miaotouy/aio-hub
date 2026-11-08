@@ -1,0 +1,183 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { ChatPipelineSettingsRepository } from "./pipeline-settings";
+import type {
+  ChatPipelineSettings,
+  ChatPipelineSettingsSnapshot,
+} from "../../shared/runtime/chat-pipeline-settings";
+let root: string, repository: ChatPipelineSettingsRepository;
+const changed = vi.fn();
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-pipeline-settings-"));
+  changed.mockClear();
+  repository = new ChatPipelineSettingsRepository(root, changed);
+});
+afterEach(async () => {
+  await repository.shutdown();
+  if (
+    path.dirname(root) === path.resolve(os.tmpdir()) &&
+    path.basename(root).startsWith("aio-pipeline-settings-")
+  )
+    await fs.rm(root, { recursive: true, force: true });
+});
+const file = () => path.join(root, "llm-chat/pipeline-settings.json");
+const command = (
+  snapshot: ChatPipelineSettingsSnapshot,
+  settings: ChatPipelineSettings = snapshot.settings
+) => ({
+  operationId: crypto.randomUUID(),
+  expectedRevision: snapshot.revision,
+  settings,
+});
+it("backs up the legacy document, preserves unavailable plugin bindings, and replays accepted settings after newer edits and restart", async () => {
+  await fs.mkdir(path.dirname(file()), { recursive: true });
+  const raw = JSON.stringify({
+    version: "1.0.0",
+    enabledProcessorIds: ["primary:session-loader", "plugin:future"],
+    orderedProcessorIds: ["plugin:future", "primary:session-loader"],
+    custom: { kept: true },
+  });
+  await fs.writeFile(file(), raw, "utf8");
+  const initial = await repository.read();
+  const first = command(initial, {
+    ...initial.settings,
+    enabledProcessorIds: initial.defaults.enabledProcessorIds,
+  });
+  const receipt = await repository.save(first);
+  const saved = await repository.read();
+  expect(saved.revision).toBe(receipt.revision);
+  expect(saved.settings.enabledProcessorIds).toEqual(
+    initial.defaults.enabledProcessorIds
+  );
+  const persisted = JSON.parse(await fs.readFile(file(), "utf8"));
+  expect(persisted).toMatchObject({ custom: { kept: true } });
+  expect(persisted.enabledProcessorIds).toContain("plugin:future");
+  expect(persisted.orderedProcessorIds).toContain("plugin:future");
+  const backups = await fs.readdir(path.join(root, "llm-chat/backups"));
+  expect(backups).toHaveLength(1);
+  expect(
+    await fs.readFile(path.join(root, "llm-chat/backups", backups[0]), "utf8")
+  ).toBe(raw);
+  await repository.save(
+    command(saved, {
+      ...saved.settings,
+      orderedProcessorIds: [...saved.settings.orderedProcessorIds].reverse(),
+    })
+  );
+  const latest = await fs.readFile(file(), "utf8");
+  await repository.shutdown();
+  repository = new ChatPipelineSettingsRepository(root, changed);
+  expect(
+    await repository.save({
+      ...first,
+      settings: {
+        orderedProcessorIds: first.settings.orderedProcessorIds,
+        enabledProcessorIds: first.settings.enabledProcessorIds,
+      },
+    })
+  ).toEqual(receipt);
+  expect(await fs.readFile(file(), "utf8")).toBe(latest);
+  await expect(
+    repository.save({
+      ...first,
+      settings: {
+        ...first.settings,
+        orderedProcessorIds: [...first.settings.orderedProcessorIds].reverse(),
+      },
+    })
+  ).rejects.toMatchObject({ code: "PIPELINE_SETTINGS_OPERATION_CONFLICT" });
+  await expect(repository.save(command(initial))).rejects.toMatchObject({
+    code: "PIPELINE_SETTINGS_CONFLICT",
+  });
+  expect(changed).toHaveBeenCalledTimes(2);
+});
+it("serializes independent writers and rejects the stale editor without overwriting the winning selection", async () => {
+  const snapshot = await repository.read(),
+    other = new ChatPipelineSettingsRepository(root, changed);
+  const commands = [
+    command(snapshot, {
+      ...snapshot.settings,
+      enabledProcessorIds: snapshot.settings.enabledProcessorIds.filter(
+        (id) => id !== "primary:regex-processor"
+      ),
+    }),
+    command(snapshot, {
+      ...snapshot.settings,
+      enabledProcessorIds: snapshot.settings.enabledProcessorIds.filter(
+        (id) => id !== "primary:token-limiter"
+      ),
+    }),
+  ];
+  const result = await Promise.allSettled([
+    repository.save(commands[0]),
+    other.save(commands[1]),
+  ]);
+  const winner = result.findIndex((r) => r.status === "fulfilled");
+  expect(result.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect(result[1 - winner]).toMatchObject({
+    status: "rejected",
+    reason: { code: "PIPELINE_SETTINGS_CONFLICT" },
+  });
+  expect((await repository.read()).settings).toEqual(commands[winner].settings);
+  expect(changed).toHaveBeenCalledOnce();
+  await other.shutdown();
+});
+it("migrates legacy empty defaults and then preserves an explicit core-only selection while validating the registered catalogue", async () => {
+  await fs.mkdir(path.dirname(file()), { recursive: true });
+  await fs.writeFile(
+    file(),
+    JSON.stringify({ enabledProcessorIds: [], orderedProcessorIds: [] }),
+    "utf8"
+  );
+  const snapshot = await repository.read();
+  expect(snapshot.settings).toEqual(snapshot.defaults);
+  const core = snapshot.processors.filter((p) => p.isCore).map((p) => p.id);
+  await repository.save(
+    command(snapshot, { ...snapshot.settings, enabledProcessorIds: core })
+  );
+  const saved = await repository.read();
+  expect(saved.settings.enabledProcessorIds).toEqual(core);
+  for (const settings of [
+    { ...saved.settings, enabledProcessorIds: [] },
+    { ...saved.settings, enabledProcessorIds: [...core, "plugin:unknown"] },
+    {
+      ...saved.settings,
+      orderedProcessorIds: saved.settings.orderedProcessorIds.slice(1),
+    },
+    {
+      ...saved.settings,
+      orderedProcessorIds: [
+        saved.settings.orderedProcessorIds[0],
+        ...saved.settings.orderedProcessorIds.slice(0, -1),
+      ],
+    },
+  ])
+    await expect(
+      repository.save(command(saved, settings))
+    ).rejects.toMatchObject({ code: "PIPELINE_SETTINGS_INVALID" });
+  expect((await repository.read()).revision).toBe(saved.revision);
+});
+it("preserves malformed source files and drains an accepted save before shutdown", async () => {
+  await fs.mkdir(path.dirname(file()), { recursive: true });
+  await fs.writeFile(file(), "{broken", "utf8");
+  await expect(repository.read()).rejects.toMatchObject({
+    code: "PIPELINE_SETTINGS_INVALID",
+  });
+  expect(await fs.readFile(file(), "utf8")).toBe("{broken");
+  await fs.writeFile(file(), "{}", "utf8");
+  const snapshot = await repository.read(),
+    accepted = repository.save(command(snapshot));
+  await repository.shutdown();
+  await expect(accepted).resolves.toMatchObject({
+    revision: expect.any(String),
+  });
+  await expect(repository.save(command(snapshot))).rejects.toMatchObject({
+    code: "PIPELINE_SETTINGS_STOPPED",
+  });
+  repository = new ChatPipelineSettingsRepository(root);
+  expect((await repository.read()).settings).toEqual(snapshot.settings);
+});

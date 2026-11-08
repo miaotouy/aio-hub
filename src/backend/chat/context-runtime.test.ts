@@ -1172,3 +1172,62 @@ it("cancels blocked metadata work without committing and accepts only saved iden
     })
   ).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENTS" } });
 });
+it("applies public pipeline settings to subsequent previews, including saved order and explicit optional-processor selection", async () => {
+  const read = await call("chat.readPipelineSettings", null);
+  expect(read.ok).toBe(true);
+  const initial =
+    read.result as import("../../shared/runtime/chat-pipeline-settings").ChatPipelineSettingsSnapshot;
+  const save = async (
+    settings: typeof initial.settings,
+    expectedRevision: string
+  ) => {
+    const result = await call("chat.savePipelineSettings", {
+      operationId: crypto.randomUUID(),
+      expectedRevision,
+      settings,
+    });
+    expect(result.ok).toBe(true);
+    return (result.result as { revision: string }).revision;
+  };
+  const selected = {
+    ...initial.settings,
+    enabledProcessorIds: [
+      "primary:session-loader",
+      "primary:injection-assembler",
+      "async-task-processor",
+    ],
+  };
+  const first = await save(selected, initial.revision);
+  expect((await preview()).finalMessages?.map((m) => m.content)).toEqual([
+    "Saved Agent greets Saved persona",
+    "Saved history",
+  ]);
+  const ordered = {
+    ...selected,
+    orderedProcessorIds: [
+      "primary:injection-assembler",
+      ...selected.orderedProcessorIds.filter(
+        (id) => id !== "primary:injection-assembler"
+      ),
+    ],
+  };
+  const second = await save(ordered, first);
+  expect((await preview()).finalMessages?.map((m) => m.content)).toEqual([
+    "Saved history",
+  ]);
+  await save(
+    { ...ordered, enabledProcessorIds: ["async-task-processor"] },
+    second
+  );
+  expect((await preview()).finalMessages).toEqual([]);
+  expect(
+    await call("chat.savePipelineSettings", {
+      operationId: crypto.randomUUID(),
+      expectedRevision: initial.revision,
+      settings: initial.settings,
+    })
+  ).toMatchObject({ ok: false, error: { code: "PIPELINE_SETTINGS_CONFLICT" } });
+  expect(
+    await call("chat.readPipelineSettings", { processors: [] })
+  ).toMatchObject({ ok: false, error: { code: "PIPELINE_SETTINGS_INVALID" } });
+});

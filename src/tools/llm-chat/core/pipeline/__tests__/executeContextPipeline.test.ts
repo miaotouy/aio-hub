@@ -15,40 +15,20 @@ import { PresetConfigurationError } from "@aiohub/agent-preset-core";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({
-  handleError: vi.fn(),
-}));
-
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-  }),
-}));
-
-vi.mock("@/utils/errorHandler", () => ({
-  createModuleErrorHandler: (module: string) => ({
-    wrapAsync: async <T>(
-      fn: () => Promise<T>,
-      options: Record<string, unknown>
-    ): Promise<T | null> => {
-      try {
-        return await fn();
-      } catch (error) {
-        mocks.handleError(error, { ...options, module });
-        return null;
-      }
-    },
-  }),
-}));
-
-import { PipelineEngine } from "../PipelineEngine";
+import { executeContextPipeline } from "../executeContextPipeline";
+const mocks = { handleError: vi.fn(async () => {}) };
+const ports = {
+  logger: { info() {}, debug() {}, warn() {}, error() {} },
+  reportProcessorError: mocks.handleError,
+};
+const execute = (context: PipelineContext, processors: ContextProcessor[]) =>
+  executeContextPipeline(context, processors, ports);
 import type {
   PipelineContext,
   ContextProcessor,
 } from "../../../types/pipeline";
 
-describe("PipelineEngine (Independent Mode)", () => {
+describe("Shared context pipeline", () => {
   const createMockContext = (): PipelineContext => ({
     messages: [],
     index: {
@@ -102,7 +82,7 @@ describe("PipelineEngine (Independent Mode)", () => {
 
     const context = createMockContext();
 
-    await PipelineEngine.execute(context, [processorA, processorB]);
+    await execute(context, [processorA, processorB]);
 
     expect(executionOrder).toEqual(["A", "B"]);
     expect(context.sharedData.get("b")).toBe(true);
@@ -137,7 +117,7 @@ describe("PipelineEngine (Independent Mode)", () => {
     };
     const context = createMockContext();
 
-    const result = await PipelineEngine.execute(context, [
+    const result = await execute(context, [
       failingProcessor,
       followingProcessor,
     ]);
@@ -145,11 +125,7 @@ describe("PipelineEngine (Independent Mode)", () => {
     expect(result).toBe(context);
     expect(executionOrder).toEqual(["failing", "following"]);
     expect(context.sharedData.get("continued")).toBe(true);
-    expect(mocks.handleError).toHaveBeenCalledWith(failure, {
-      module: "llm-chat/PipelineEngine",
-      userMessage: "处理步骤 [Failing Processor] 失败",
-      context: { processorId: "failing-processor" },
-    });
+    expect(mocks.handleError).toHaveBeenCalledWith(failure, failingProcessor);
   });
   it("stops before downstream request assembly when a preset configuration is invalid", async () => {
     const following = vi.fn();
@@ -172,9 +148,9 @@ describe("PipelineEngine (Independent Mode)", () => {
         execute: following,
       },
     ];
-    await expect(
-      PipelineEngine.execute(createMockContext(), processors)
-    ).rejects.toBe(failure);
+    await expect(execute(createMockContext(), processors)).rejects.toBe(
+      failure
+    );
     expect(following).not.toHaveBeenCalled();
   });
 });

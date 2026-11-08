@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -139,10 +140,10 @@ export function createRecallProcessors({
   }
 
   class RecallProcessor implements ContextProcessor {
-    id = "primary:recall-processor";
-    name = "思绪处理器";
-    description = "执行 Recall 检索并替换【recall】占位符";
-    priority = 450;
+    id = BUILTIN_CONTEXT_PROCESSORS.recallProcessor.id;
+    name = BUILTIN_CONTEXT_PROCESSORS.recallProcessor.name;
+    description = BUILTIN_CONTEXT_PROCESSORS.recallProcessor.description;
+    priority = BUILTIN_CONTEXT_PROCESSORS.recallProcessor.priority;
 
     async execute(context: PipelineContext): Promise<void> {
       const config = context.agentConfig.recallConfig;

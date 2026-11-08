@@ -392,7 +392,8 @@ export interface PluginContext {
    */
   chat: {
     /**
-     * 注册一个上下文处理器
+     * 兼容旧插件的上下文处理器注册入口。
+     * 当前窗口调用会抛出后台运行支持提示；后台插件宿主接入后提供执行注册。
      * @param processor 要注册的处理器对象
      */
     registerProcessor: (processor: any) => void;

@@ -56,7 +56,7 @@ graph TD
 
 ### 2.3. 执行所有者与共享处理器
 
-`core/pipeline/executeContextPipeline.ts` 接收当前上下文、已排序且启用的处理器列表和日志/错误呈现端口。`PipelineEngine` 保留 Renderer 入口，注入现有模块日志与错误处理器。诊断跟踪失败独立隔离；普通处理错误记录后继续，`PresetConfigurationError` 中止组装。
+`core/pipeline/executeContextPipeline.ts` 接收当前上下文、已排序且启用的处理器列表和日志/错误呈现端口。后台 `ChatPipelineRuntime` 为新作用域读取已保存的配置快照，再装配所需处理器服务。诊断跟踪失败独立隔离；普通处理错误记录后继续，`PresetConfigurationError` 中止组装。
 
 `core/pipeline/processors/` 复用全部 11 个生产处理器的完整实现：
 
@@ -72,7 +72,7 @@ graph TD
 - `createTranscriptionProcessor`：原虚拟文本、文件占位符、转写优先级、Office 文本/图片拆分及未转写附件保留。
 - `createAssetResolver`：原图片缩放/分片、PDF 转图、音视频与文档编码、统计延后物化和本地媒体失败提示。
 
-`createContextProcessors` 要求显式提供全部处理器服务，Renderer 默认清单与该工厂共用 `processor-list.ts`；启用状态与优先级排序由执行所有者管理。`service-ports.ts` 描述外部检索、任务、转写、媒体与宏服务契约。`model-match.ts`、`preset-attachments.ts` 分别保留原模型匹配和 Agent 私有附件映射，日志通过工厂注入。
+`createContextProcessors` 要求显式提供全部处理器服务，通过 `processor-list.ts` 装配内置执行器；可序列化元数据统一位于 `processor-catalogue.ts`，处理器工厂复用同一份 ID、名称和默认值。后台按保存的开关与顺序生成本次执行列表。`service-ports.ts` 描述外部检索、任务、转写、媒体与宏服务契约。`model-match.ts`、`preset-attachments.ts` 分别保留原模型匹配和 Agent 私有附件映射，日志通过工厂注入。
 
 Renderer 原 `core/context-processors/` 模块作为适配器，注入现有模块日志；Token 限制与格式化继续注入 `getContextTokenCalculator`，保持作用域缓存和长图分片计费。纯正则解析与有效图片尺寸计算位于 `core/pipeline/regex.ts`、`image-dimensions.ts`，旧工具函数入口保留重导出。
 
@@ -84,9 +84,17 @@ Renderer 原 `core/context-processors/` 模块作为适配器，注入现有模�
 
 Node 测试直接装配全部处理器及核心/时间/变量/函数宏，将实际预设、世界书、Recall、任务、附件与本地音频结果送入原 OpenAI 兼容映射和 Node HTTP 传输。预算、Recall、转写及 Office 拆分使用显式夹具服务，音频使用实际临时文件字节。生产 Node 的配置/Token、检索、任务与媒体服务，以及工具/资产/系统/检索/CSS 宏仍在接线；真实 Agent 任务所有权继续按 Electron 迁移计划推进。
 
+### 2.4. 配置目录与保存所有者
+
+- 窗口通过 `chat.readPipelineSettings` 获取目录、当前设置、默认值和版本，通过 `chat.savePipelineSettings` 提交操作身份、期望版本及开关／顺序。`contextPipelineStore` 仅持有这些可序列化投影。
+- `ChatPipelineSettingsRepository` 沿用 `llm-chat/pipeline-settings.json`。首次后台保存前备份原文；保存使用跨进程锁、版本比较、原子替换及有界操作回执，重复命令可恢复原结果。已受理保存随后台退出排空。
+- 历史空启用列表沿用默认值语义；带后台元数据的设置按显式选择执行，核心处理器保持启用。尚未注册的插件 ID 和文件扩展字段继续保留，窗口目录只展示当前可执行项。
+- 保存后由宿主广播 `chat-pipeline://changed`。各窗口重新读取，读取中到达的通知补读；保存失败保留草稿和原操作身份，重试沿用该身份，显式重新加载取得最新保存态。
+- 新后台作用域读取最新保存态，已运行作用域继续使用自己的快照。旧窗口插件 `registerProcessor` 明确提示需后台运行支持；插件执行注册随后台插件宿主继续接入。
+
 ## 3. 统一管道设计
 
-统一管道负责将原始数据组装成最终发送给 LLM 的上下文。其内部执行严格遵循处理器的优先级顺序：
+统一管道负责将原始数据组装成最终发送给 LLM 的上下文。下文优先级描述默认顺序；实际执行按后台保存的顺序分配优先级：
 
 ### 3.1. 执行顺序
 
@@ -360,7 +368,7 @@ export interface PipelineContext {
 ### 6.2. ContextProcessor
 
 ```typescript
-export interface ContextProcessor {
+export interface ContextProcessorDescriptor {
   /** 唯一标识符 (例如: 'primary:session-loader') */
   id: string;
 
@@ -372,24 +380,18 @@ export interface ContextProcessor {
 
   /**
    * 执行优先级 (数字越小越靠前)
-   * 用于处理器的排序，核心处理器应有固定的优先级。
+   * 目录提供默认顺序，后台按保存顺序分配执行优先级。
    */
   priority: number;
 
   /** 图标 (Lucide 图标名或 URL) */
   icon?: string;
 
-  /** 是否为系统核心处理器 (不可删除，但可能允许禁用) */
+  /** 是否为系统核心处理器（主管道始终启用） */
   isCore?: boolean;
 
   /** 默认启用状态 */
   defaultEnabled?: boolean;
-
-  /**
-   * 核心执行逻辑
-   * @param context 管道上下文
-   */
-  execute(context: PipelineContext): Promise<void>;
 
   /**
    * 配置组件 (可选)
@@ -402,6 +404,10 @@ export interface ContextProcessor {
    * 用于自动生成简单的配置 UI，无需编写自定义组件
    */
   configFields?: ProcessorConfigField[];
+}
+
+export interface ContextProcessor extends ContextProcessorDescriptor {
+  execute(context: PipelineContext): Promise<void>;
 }
 
 export interface ProcessorConfigField {

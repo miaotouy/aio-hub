@@ -32,15 +32,46 @@
       </p>
     </el-alert>
 
+    <div v-if="pipelineStore.error" class="settings-error" role="alert">
+      <span>{{ pipelineStore.error }}</span>
+      <el-button
+        v-if="pipelineStore.hasPendingSave"
+        :disabled="pipelineStore.saving"
+        @click="pipelineStore.retrySave()"
+        >重试保存</el-button
+      >
+      <el-button
+        :disabled="pipelineStore.saving"
+        @click="pipelineStore.reload()"
+        >重新加载</el-button
+      >
+    </div>
     <div class="card-header">
       <span>处理器列表</span>
-      <el-button type="primary" text @click="handleReset" :icon="Refresh" plain>
+      <span
+        v-if="pipelineStore.loading || pipelineStore.saving"
+        class="save-status"
+        role="status"
+        >{{ pipelineStore.saving ? "正在保存…" : "正在读取…" }}</span
+      >
+      <el-button
+        type="primary"
+        text
+        :disabled="!pipelineStore.canEdit"
+        @click="handleReset"
+        :icon="Refresh"
+        plain
+      >
         重置为默认
       </el-button>
     </div>
 
     <div v-if="!draggableProcessors.length" class="empty-state">
-      <el-empty description="没有可用的处理器" />
+      <el-empty
+        :description="
+          pipelineStore.loading ? '正在读取处理器…' : '暂时没有可用的处理器'
+        "
+      />
     </div>
 
     <VueDraggableNext
@@ -51,6 +82,7 @@
       ghost-class="drag-ghost"
       drag-class="drag-active"
       chosen-class="drag-chosen"
+      :disabled="!pipelineStore.canEdit"
       :force-fallback="true"
       :fallback-tolerance="3"
       :fallback-on-body="true"
@@ -79,7 +111,7 @@
             @update:model-value="
               (enabled) => toggleProcessor(processor.id, !!enabled)
             "
-            :disabled="processor.isCore"
+            :disabled="processor.isCore || !pipelineStore.canEdit"
           />
         </div>
       </div>
@@ -100,7 +132,7 @@ import {
   ElMessageBox,
 } from "element-plus";
 import { Rank, Refresh } from "@element-plus/icons-vue";
-import type { ContextProcessor } from "@/tools/llm-chat/types/pipeline";
+import type { ContextProcessorDescriptor } from "@/tools/llm-chat/types/pipeline";
 import { customMessage } from "@/utils/customMessage";
 
 const emit = defineEmits<{
@@ -110,14 +142,14 @@ const emit = defineEmits<{
 const pipelineStore = useContextPipelineStore();
 
 // 创建一个可用于拖拽的本地 ref
-const draggableProcessors = ref<ContextProcessor[]>([
+const draggableProcessors = ref<ContextProcessorDescriptor[]>([
   ...pipelineStore.processors,
 ]);
 
 // 用于记录拖拽前的顺序，防止误触
 const orderBeforeDrag = ref<string[]>([]);
 
-// 监听 store 中处理器的变化，以同步外部注册/卸载的处理器
+// 监听后台目录与保存态投影，保持当前列表同步
 watch(
   () => pipelineStore.processors,
   (newProcessors) => {
@@ -130,20 +162,22 @@ const isEnabled = (processorId: string) => {
   return pipelineStore.enabledProcessorIds.includes(processorId);
 };
 
-const toggleProcessor = (processorId: string, enabled: boolean) => {
-  pipelineStore.setProcessorEnabled(processorId, enabled);
-  emit("change");
+const toggleProcessor = async (processorId: string, enabled: boolean) => {
+  if (await pipelineStore.setProcessorEnabled(processorId, enabled))
+    emit("change");
 };
 
 // 拖拽开始时记录当前顺序
 const onDragStart = () => {
   orderBeforeDrag.value = draggableProcessors.value.map(
-    (p: ContextProcessor) => p.id
+    (p: ContextProcessorDescriptor) => p.id
   );
 };
 
-const onDragEnd = () => {
-  const newOrder = draggableProcessors.value.map((p: ContextProcessor) => p.id);
+const onDragEnd = async () => {
+  const newOrder = draggableProcessors.value.map(
+    (p: ContextProcessorDescriptor) => p.id
+  );
 
   // 检查顺序是否真的发生了变化
   const hasChanged = !orderBeforeDrag.value.every(
@@ -155,29 +189,28 @@ const onDragEnd = () => {
     return;
   }
 
-  pipelineStore.reorderProcessors(newOrder);
-  emit("change");
+  if (await pipelineStore.reorderProcessors(newOrder)) emit("change");
 };
 
-const handleReset = () => {
-  ElMessageBox.confirm(
-    "确定要将所有处理器恢复到默认顺序和启用状态吗？此操作不可撤销。",
-    "确认重置",
-    {
-      confirmButtonText: "确定",
-      cancelButtonText: "取消",
-      type: "warning",
-      lockScroll: false,
-    }
-  )
-    .then(() => {
-      pipelineStore.resetToDefaults();
-      customMessage.success("已重置为默认设置");
-      emit("change");
-    })
-    .catch(() => {
-      // 用户取消
-    });
+const handleReset = async () => {
+  try {
+    await ElMessageBox.confirm(
+      "确定恢复处理器的默认顺序和启用状态吗？",
+      "恢复默认设置",
+      {
+        confirmButtonText: "确定",
+        cancelButtonText: "取消",
+        type: "warning",
+        lockScroll: false,
+      }
+    );
+  } catch {
+    return;
+  }
+  if (await pipelineStore.resetToDefaults()) {
+    customMessage.success("已恢复默认设置");
+    emit("change");
+  }
 };
 </script>
 
@@ -186,6 +219,19 @@ const handleReset = () => {
   padding: 10px;
 }
 
+.settings-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--el-color-danger);
+}
+.save-status {
+  margin-left: auto;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+}
 .mb-4 {
   margin-bottom: 12px;
 }

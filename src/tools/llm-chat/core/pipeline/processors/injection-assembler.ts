@@ -1,3 +1,4 @@
+import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
 import {
   assembleHistoryInjections,
   isDynamicMessageAnchor,
@@ -222,10 +223,7 @@ export function createInjectionAssembler({
   };
 
   const injectionAssembler: ContextProcessor = {
-    id: "primary:injection-assembler",
-    name: "注入组装器",
-    description: "处理预设、注入、宏，并与历史消息组装。",
-    priority: 400,
+    ...BUILTIN_CONTEXT_PROCESSORS.injectionAssembler,
     execute: async (context: PipelineContext) => {
       const {
         messages: history,

@@ -303,6 +303,7 @@ const backgroundRuntime = new BackgroundRuntime({
     keys: llmKeyState,
   }),
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
+  onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),
   onKeyState: snapshot => publish(LLM_KEY_STATE_EVENT, snapshot),
   spawnWorker: () => spawnBackgroundBun(path.join(app.isPackaged ? process.resourcesPath : hostRoot, "background-runtime")),
 });

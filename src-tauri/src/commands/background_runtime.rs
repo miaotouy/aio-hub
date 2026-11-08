@@ -113,6 +113,7 @@ enum WorkerFrame {
         response: WorkerResponse,
     },
     UserProfilesChanged {},
+    ChatPipelineSettingsChanged {},
     KeyState {
         snapshot: Value,
     },
@@ -347,6 +348,9 @@ async fn start_locked(
                 Ok(WorkerFrame::UserProfilesChanged {}) => {
                     let _ = reader_app.emit("user-profiles://changed", ());
                 }
+                Ok(WorkerFrame::ChatPipelineSettingsChanged {}) => {
+                    let _ = reader_app.emit("chat-pipeline://changed", ());
+                }
                 Ok(WorkerFrame::KeyState { snapshot }) => {
                     let _ = reader_app.emit("llm://key-state", snapshot);
                 }
@@ -402,6 +406,7 @@ async fn start_locked(
                 }
                 WorkerFrame::Response { .. }
                 | WorkerFrame::UserProfilesChanged {}
+                | WorkerFrame::ChatPipelineSettingsChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
                     return Err("后台 Worker 在就绪前返回了请求结果".into());
@@ -498,6 +503,8 @@ pub async fn background_runtime_call(
             | "chat.cancelCompression"
             | "chat.updateTokenMetadata"
             | "chat.cancelTokenMeasurement"
+            | "chat.readPipelineSettings"
+            | "chat.savePipelineSettings"
             | "chat.previewContext"
             | "chat.cancelContextPreview"
             | "chat.submitGeneration"

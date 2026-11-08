@@ -75,7 +75,8 @@ const initialize = (
     (snapshot) => write({ type: "key-state", snapshot }),
     network,
     context,
-    () => write({ type: "user-profiles-changed" })
+    () => write({ type: "user-profiles-changed" }),
+    () => write({ type: "chat-pipeline-settings-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
 };

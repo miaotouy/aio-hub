@@ -12,6 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  generateAssetPlaceholder,
+  generateUploadingPlaceholder,
+} from "../../../utils/assetPlaceholders";
+import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
 import { formatVirtualTextAttachment } from "../../../utils/virtualAttachments";
 import { ContextDependencyError } from "../errors";
 import type {
@@ -180,12 +185,7 @@ export function createTranscriptionProcessor({
   }
 
   const transcriptionProcessor: ContextProcessor = {
-    id: "transcription-processor",
-    name: "转写与文本提取器",
-    description:
-      "处理音频/视频转写及文本附件读取，将其转换为消息文本以便参与 Token 计算。支持资产占位符【file::assetId】替换。",
-    priority: 250, // 必须在 Token 限制 (300) 之前执行
-    defaultEnabled: true,
+    ...BUILTIN_CONTEXT_PROCESSORS.transcriptionProcessor,
     execute: async (context: PipelineContext) => {
       const agentConfig = context.agentConfig;
       const transcriptionConfig = context.sharedData.get(
@@ -562,24 +562,6 @@ export function createTranscriptionProcessor({
     },
   };
 
-  /**
-   * 生成资产占位符
-   * @param assetId 资产 ID
-   * @returns 占位符字符串
-   */
-  function generateAssetPlaceholder(assetId: string): string {
-    return `【file::${assetId}】`;
-  }
-
-  /**
-   * 生成上传中的资产占位符（带 uploading: 前缀）
-   * 用于粘贴场景下 asset 还在后台上传时的临时标记
-   * @param tempId 临时 ID
-   * @returns 上传中占位符字符串，格式：【file::uploading:tempId】
-   */
-  function generateUploadingPlaceholder(tempId: string): string {
-    return `【file::uploading:${tempId}】`;
-  }
   return {
     transcriptionProcessor,
     generateAssetPlaceholder,

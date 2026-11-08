@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
 import TurndownService from "turndown";
 import { mergeVcpResponseHistory } from "../../tool-calling/vcp-history-replay";
 import type {
@@ -199,10 +200,7 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
   }
 
   const sessionLoader: ContextProcessor = {
-    id: "primary:session-loader",
-    name: "会话加载器",
-    description: "加载会话历史记录并将其转换为可处理的消息格式。",
-    priority: 100,
+    ...BUILTIN_CONTEXT_PROCESSORS.sessionLoader,
     execute: async (context: PipelineContext) => {
       if (!context.detail) {
         const message = "上下文中缺少 session 详情对象，已跳过。";

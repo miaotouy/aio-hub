@@ -148,24 +148,10 @@ export class ChatPipelineRuntime {
             convertPdfToImages: scope.convertPdfToImages,
           },
         });
-        let enabled = processors
-          .filter((p) => p.defaultEnabled !== false)
-          .map((p) => p.id);
-        const savedEnabled = pipeline?.enabledProcessorIds?.filter((id) =>
-          processors.some((p) => p.id === id)
-        );
-        if (savedEnabled?.length) enabled = savedEnabled;
-        if (pipeline?.orderedProcessorIds?.length) {
-          const ids = [
-            ...new Set([
-              ...pipeline.orderedProcessorIds,
-              ...processors.map((p) => p.id),
-            ]),
-          ];
-          processors.forEach((p) => {
-            p.priority = (ids.indexOf(p.id) + 1) * 100;
-          });
-        }
+        const enabled = pipeline.enabledProcessorIds;
+        processors.forEach((p) => {
+          p.priority = (pipeline.orderedProcessorIds.indexOf(p.id) + 1) * 100;
+        });
         let executing = false;
         const operations = new Set<Promise<unknown>>();
         const track = <T>(operation: Promise<T>): Promise<T> => {

@@ -69,7 +69,7 @@ import { normalizeKnowledgeReference } from "@/tools/knowledge-base/services/ref
 import {
   generateAssetPlaceholder,
   generateUploadingPlaceholder,
-} from "../../core/context-processors/transcription-processor";
+} from "../../utils/assetPlaceholders";
 
 const logger = createModuleLogger("ChatInputManager");
 const errorHandler = createModuleErrorHandler("ChatInputManager");

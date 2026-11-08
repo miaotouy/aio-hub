@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  ChatPipelineSettingsRepository,
+  ChatPipelineSettingsError,
+} from "../backend/chat/pipeline-settings";
+import { CHAT_PIPELINE_SETTINGS_METHODS } from "../shared/runtime/chat-pipeline-settings";
 import { SubAgentRuntime } from "../backend/sub-agents/runtime";
 import {
   SUB_AGENT_METHODS,
@@ -73,6 +78,7 @@ export class BackgroundRuntimeServices {
   readonly backend?: BackendServices;
   readonly contexts?: BackgroundContextServices;
   readonly chatContexts?: ChatContextRuntime;
+  readonly chatPipelineSettings?: ChatPipelineSettingsRepository;
   readonly chatTokens?: ChatTokenRuntime;
   readonly chatInput?: ChatInputCompletionRuntime;
   readonly chatPipelines?: ChatPipelineRuntime;
@@ -97,9 +103,14 @@ export class BackgroundRuntimeServices {
     publishKeyState?: (snapshot: KeyStateSnapshot) => void,
     network?: BackgroundModelHostCapabilities,
     context?: BackgroundContextHostCapabilities,
-    publishUserProfilesChanged?: () => void
+    publishUserProfilesChanged?: () => void,
+    publishPipelineSettingsChanged?: () => void
   ) {
     if (root) {
+      this.chatPipelineSettings = new ChatPipelineSettingsRepository(
+        root,
+        publishPipelineSettingsChanged
+      );
       if (context) this.contexts = new BackgroundContextServices(root, context);
       this.backend = new BackendServices(
         root,
@@ -451,6 +462,49 @@ export class BackgroundRuntimeServices {
     }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (CHAT_PIPELINE_SETTINGS_METHODS as readonly string[]).includes(
+        request.method
+      )
+    ) {
+      if (!this.chatPipelineSettings)
+        return this.failure(
+          request,
+          "PIPELINE_SETTINGS_UNAVAILABLE",
+          "后台上下文配置服务尚未连接，请重新启动应用"
+        );
+      try {
+        if (
+          request.method === "chat.readPipelineSettings" &&
+          request.payload !== null
+        )
+          throw new ChatPipelineSettingsError(
+            "PIPELINE_SETTINGS_INVALID",
+            "读取上下文管道配置时请勿附带执行参数"
+          );
+        const result =
+          request.method === "chat.readPipelineSettings"
+            ? await this.chatPipelineSettings.read()
+            : await this.chatPipelineSettings.save(request.payload);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ChatPipelineSettingsError
+            ? error.code
+            : "PIPELINE_SETTINGS_FAILED",
+          error instanceof ChatPipelineSettingsError
+            ? error.message
+            : "上下文管道配置无法读取或保存，请检查配置文件和目录权限后重试"
+        );
+      }
+    }
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (CHAT_CONTEXT_METHODS as readonly string[]).includes(request.method)
     ) {
       if (!this.chatContexts)
@@ -788,6 +842,7 @@ export class BackgroundRuntimeServices {
       await this.chatTranscriptions?.shutdown();
       await this.chatMaintenance?.shutdown();
       await this.chatPipelines?.shutdown();
+      await this.chatPipelineSettings?.shutdown();
       await this.chatResponses?.shutdown();
       await Promise.all([
         this.tasks?.shutdown(),

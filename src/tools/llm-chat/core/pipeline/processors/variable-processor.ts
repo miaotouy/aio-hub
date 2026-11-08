@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -42,10 +43,7 @@ export function createVariableProcessor({ logger }: { logger: ContextLogger }) {
   const REPLACE_REGEX = /\$\[([\w.:-]+)\]/g;
 
   const variableProcessor: ContextProcessor = {
-    id: "primary:variable-processor",
-    name: "会话变量处理器",
-    description: "处理消息中的 <svar> 标签并维护变量状态。",
-    priority: 500,
+    ...BUILTIN_CONTEXT_PROCESSORS.variableProcessor,
     execute: async (context: PipelineContext) => {
       const { messages, agentConfig } = context;
       if (

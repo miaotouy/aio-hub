@@ -67,3 +67,7 @@ export const BACKGROUND_RUNTIME_MAX_FRAME_BYTES = 128 * 1024 * 1024;
 export type BackgroundUserProfilesChangedEvent = {
   type: "user-profiles-changed";
 };
+
+export type BackgroundChatPipelineSettingsChangedEvent = {
+  type: "chat-pipeline-settings-changed";
+};

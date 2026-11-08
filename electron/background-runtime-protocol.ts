@@ -14,6 +14,7 @@
 
 import type {
   BackgroundKeyStateEvent,
+  BackgroundChatPipelineSettingsChangedEvent,
   BackgroundUserProfilesChangedEvent,
   BackgroundJsRuntimeRequest,
   BackgroundJsRuntimeResponse,
@@ -33,6 +34,7 @@ export type BackgroundWorkerMessage =
   | { type: "heartbeat" }
   | { type: "response"; response: BackgroundJsRuntimeResponse }
   | BackgroundUserProfilesChangedEvent
+  | BackgroundChatPipelineSettingsChangedEvent
   | BackgroundKeyStateEvent
   | HostServiceRequest;
 export type BackgroundHostMessage =

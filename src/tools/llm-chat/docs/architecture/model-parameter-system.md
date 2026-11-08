@@ -51,7 +51,7 @@
 ### 1.9 上下文后处理管道 (Context Post-Processing) ★
 
 - **`contextPostProcessing`**: `{ rules: ContextPostProcessRule[] }`，对最终发送给 LLM 的消息列表执行格式转换的规则列表，按数组顺序依次执行。
-- **`ContextPostProcessRule`**: `{ type: string, enabled: boolean, [key]: any }`，`type` 对应注册到 `contextPipelineStore` 中的处理器 ID（如 `post:merge-system-to-head`、`post:merge-consecutive-roles`、`post:ensure-alternating-roles`、`post:convert-system-to-user`），允许处理器扩展自有配置项（如分隔符、用户占位符等）。
+- **`ContextPostProcessRule`**: `{ type: string, enabled: boolean, [key]: any }`，`type` 对应 `core/pipeline/formatter-catalogue.ts` 中的格式化子规则 ID（如 `post:merge-system-to-head`、`post:merge-consecutive-roles`、`post:ensure-alternating-roles`、`post:convert-system-to-user`），允许处理器扩展自有配置项（如分隔符、用户占位符等）。
 - **协同关系**: 与 priority 800 的 `message-formatter` 配套使用，由各 Agent / 模型默认值合并决定具体启用哪些规则。详见 [`context-post-processing.md`](./context-post-processing.md)。
 
 ### 1.10 图片压缩 (Image Compression) ★

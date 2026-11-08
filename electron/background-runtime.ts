@@ -17,6 +17,7 @@ import { FILE_TRANSFER_METHODS } from "../src/shared/file-operator/transfers";
 import { FILE_OPERATOR_SETTINGS_METHODS } from "../src/shared/file-operator/settings";
 import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
 import { CHAT_INPUT_METHODS } from "../src/shared/runtime/chat-input";
+import { CHAT_PIPELINE_SETTINGS_METHODS } from "../src/shared/runtime/chat-pipeline-settings";
 import { CHAT_COMPRESSION_METHODS } from "../src/shared/runtime/chat-compression";
 import { CHAT_TOKEN_METHODS } from "../src/shared/runtime/chat-tokens";
 import { CHAT_CONTEXT_METHODS } from "../src/shared/runtime/chat-context";
@@ -45,6 +46,7 @@ import {
 interface Host {
   spawnWorker(): NativeWorker;
   onUserProfilesChanged?(): void;
+  onPipelineSettingsChanged?(): void;
   onKeyState?(
     snapshot: import("../src/llm-apis/configuration/keyProtocol").KeyStateSnapshot
   ): void;
@@ -209,6 +211,16 @@ export class BackgroundRuntime {
           this.host.onUserProfilesChanged?.();
         } catch {
           /* An observer cannot reject an accepted edit. */
+        }
+      } else if (
+        message?.type === "chat-pipeline-settings-changed" &&
+        instance.ready &&
+        !instance.stopping
+      ) {
+        try {
+          this.host.onPipelineSettingsChanged?.();
+        } catch {
+          /* Observer errors do not invalidate a committed setting. */
         }
       } else if (message?.type === "response") {
         const response = message.response;
@@ -446,6 +458,7 @@ export class BackgroundRuntime {
         ...USER_PROFILE_REPOSITORY_METHODS,
         ...SESSION_REPOSITORY_METHODS,
         ...CHAT_CONTEXT_METHODS,
+        ...CHAT_PIPELINE_SETTINGS_METHODS,
         ...CHAT_TOKEN_METHODS,
         ...CHAT_COMPRESSION_METHODS,
         ...CHAT_INPUT_METHODS,

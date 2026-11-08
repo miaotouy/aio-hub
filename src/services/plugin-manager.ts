@@ -35,7 +35,6 @@ import { pluginStateService } from "./plugin-state.service";
 import { pluginConfigService } from "./plugin-config.service";
 import { pluginEnvironmentService } from "./plugin-environment.service";
 import type { PluginContext, PluginStorageAPI } from "./plugin-types";
-import { useContextPipelineStore } from "@/tools/llm-chat/stores/contextPipelineStore";
 import {
   registerSettingsSection,
   registerSettingItem,
@@ -504,9 +503,6 @@ class PluginManager {
    * @param pluginId 插件 ID
    */
   public createPluginContext(pluginId: string): PluginContext {
-    // 在方法内部获取 store 实例，确保 Pinia 已初始化
-    const contextPipelineStore = useContextPipelineStore();
-
     // 预创建 storage（由于 context 接口不能是 Promise，我们通过 Proxy 或延迟加载来处理，
     // 或者直接在这里使用已经初始化的 storage，但 createPluginContext 往往是同步调用的。
     // 为了保持兼容性，我们返回一个包含异步方法的 storage 对象）
@@ -532,13 +528,15 @@ class PluginManager {
           logger.info(
             `插件正在注册上下文处理器: ${processor.id} (Plugin: ${pluginId})`
           );
-          contextPipelineStore.registerProcessor(processor);
+          throw new Error(
+            "此插件的上下文处理器需要后台运行支持，请升级插件或关闭该功能后重试"
+          );
         },
         unregisterProcessor: (processorId: string) => {
           logger.info(
             `插件正在注销上下文处理器: ${processorId} (Plugin: ${pluginId})`
           );
-          contextPipelineStore.unregisterProcessor(processorId);
+          // Executable registrations are owned by the backend plugin host.
         },
         registerSettingsSection: (section: any) => {
           logger.info(

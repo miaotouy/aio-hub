@@ -236,7 +236,7 @@ export function createTranscriptionProcessor({
       let placeholderReplacedCount = 0;
 
       // 1. 从 sharedData 获取预处理阶段准备好的 Asset 映射
-      // 转写等待逻辑已在管道执行前由 useChatExecutor 完成
+      // 发送所需转写由后台单节点运行时在执行管道前准备
       const updatedAssetsMap =
         (context.sharedData.get("updatedAssetsMap") as Map<string, Asset>) ||
         new Map<string, Asset>();

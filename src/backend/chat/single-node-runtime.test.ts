@@ -1159,6 +1159,17 @@ it("atomically sends prepared input with saved persona and asset snapshots, then
       profileDisplayName: "Saved channel",
     },
   });
+  const estimate = await runtime.chatTokens!.measureInput({
+    requestId: crypto.randomUUID(),
+    agent: { id: "agent" },
+    text: saved.detail.nodes[receipt.userNodeId!].content,
+    assetIds: ["document"],
+    virtualAttachments: command.input!.virtualAttachments,
+    enableMacroParsing: false,
+  });
+  expect(saved.detail.nodes[receipt.userNodeId!].metadata?.contentTokens).toBe(
+    estimate.count
+  );
   const body = JSON.stringify(requests[0].body);
   expect(body).toContain(
     "Saved Agent answers Saved persona after Saved history"

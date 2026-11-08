@@ -27,6 +27,8 @@ import { isAbortError } from "../../llm-apis/errors";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { ChatContextConfiguration } from "./context-configuration";
 import { executionNodes } from "./execution-nodes";
+import { prepareTokenInput } from "../../tools/llm-chat/core/context-utils/token-input-runtime";
+import { resolveEffectiveImageMaxDimension } from "../../tools/llm-chat/core/pipeline/image-dimensions";
 import { fail, sessionIndex } from "./document";
 import { createModuleLogger } from "../logging";
 const logger = createModuleLogger("backend/chat/single-node");
@@ -253,7 +255,76 @@ export class ChatSingleNodeRuntime {
                 );
               }
             },
-            executePipeline: (context) => pipeline.execute(context),
+            executePipeline: async (context) => {
+              await pipeline.execute(context);
+              // Accepted send inputs own their statistics; transcriptions and slicing are now ready.
+              const model = pipeline.profile.models.find(
+                (model) => model.id === binding.modelId
+              )!;
+              const maxImageDimension = resolveEffectiveImageMaxDimension(
+                model.capabilities,
+                pipeline.agent.parameters?.imageCompression
+              );
+              const refreshed = context.sharedData.get("updatedAssetsMap") as
+                | Map<string, import("../../types/asset-management").Asset>
+                | undefined;
+              let updated = false;
+              for (const id of owner.snapshot.inputNodeIds ?? []) {
+                signal.throwIfAborted();
+                const node = owner.session.nodes[id];
+                if (
+                  !node ||
+                  node.role !== "user" ||
+                  node.metadata?.contentTokens !== undefined
+                )
+                  continue;
+                try {
+                  const prepared = await waitForOwnerOperation(
+                    () =>
+                      prepareTokenInput(
+                        {
+                          text: node.content,
+                          modelId: model.id,
+                          profileId: pipeline.profile.id,
+                          hasVision: model.capabilities?.vision === true,
+                          assets: (node.attachments ?? []).map(
+                            (asset) => refreshed?.get(asset.id) ?? asset
+                          ),
+                          virtualAttachments: node.virtualAttachments,
+                        },
+                        pipeline.attachments
+                      ),
+                    signal
+                  );
+                  const tokens = await waitForOwnerOperation(
+                    () =>
+                      pipeline.tokens.calculateMessageTokens(
+                        prepared.combinedText,
+                        model.id,
+                        prepared.mediaAttachments,
+                        maxImageDimension === undefined
+                          ? undefined
+                          : { maxImageDimension }
+                      ),
+                    signal
+                  );
+                  signal.throwIfAborted();
+                  node.metadata = {
+                    ...node.metadata,
+                    contentTokens: tokens.count,
+                  };
+                  updated = true;
+                } catch (error) {
+                  signal.throwIfAborted();
+                  logger.warn("发送消息 Token 统计暂未完成", {
+                    sessionId: owner.session.id,
+                    nodeId: id,
+                    error,
+                  });
+                }
+              }
+              if (updated) await owner.persistSession(owner.session);
+            },
             sendRequest: async (request) => {
               const model = await waitForOwnerOperation(getModels, signal);
               return model.sendRequest({

@@ -20,8 +20,18 @@ export async function runChatSyncNative(connection: DevConnection, main: Page) {
       const { useChatSettings } = await import(
         "/src/" + "tools/llm-chat/composables/settings/useChatSettings.ts"
       );
-      const { useChatResponseHandler } = await import(
-        "/src/" + "tools/llm-chat/composables/chat/useChatResponseHandler.ts"
+      const { createChatResponseHandler } = await import(
+        "/src/" + "tools/llm-chat/core/execution/responseHandler.ts"
+      );
+      const { useWindowSyncBus } = await import(
+        "/src/" + "composables/useWindowSyncBus.ts"
+      );
+      const {
+        appendStreamingMessageChunk,
+        completeAndDisposeStreamingMessageSource,
+      } = await import(
+        "/src/" +
+          "tools/llm-chat/composables/chat/useStreamingMessageSources.ts"
       );
       const { useNodeManager } = await import(
         "/src/" + "tools/llm-chat/composables/session/useNodeManager.ts"
@@ -32,7 +42,31 @@ export async function runChatSyncNative(connection: DevConnection, main: Page) {
       const save = settings.value.requestSettings.enableIncrementalSave;
       settings.value.requestSettings.enableIncrementalSave = false;
       const previous = store.currentSessionId;
-      const handler = useChatResponseHandler();
+      const bus = useWindowSyncBus();
+      const handler = createChatResponseHandler({
+        getRequestSettings: () => settings.value.requestSettings,
+        persistSession: async () => {},
+        calculateTokens: async () => {
+          throw Error("Unexpected fixture token calculation");
+        },
+        processInlineData: async () => {
+          throw Error("Unexpected fixture attachment processing");
+        },
+        importAssetFromBytes: async () => {
+          throw Error("Unexpected fixture asset import");
+        },
+        publishDelta: (delta: unknown) =>
+          bus.syncState("chat:streaming-delta", delta, 0, true),
+        appendStreamChunk: appendStreamingMessageChunk,
+        completeStream: completeAndDisposeStreamingMessageSource,
+        scheduleFrame: (callback: () => void) =>
+          requestAnimationFrame(callback),
+        cancelFrame: (handle: number) => cancelAnimationFrame(handle),
+        isAbortError: () => false,
+        isTimeoutError: () => false,
+        reportError() {},
+        logger: { info() {}, warn() {}, debug() {} },
+      });
       let current: any;
       const fixtures: any[] = [];
       (window as any).__SYNC_PROBE__ = {
@@ -131,7 +165,8 @@ export async function runChatSyncNative(connection: DevConnection, main: Page) {
             store.generatingNodes.delete(id);
           }
         },
-        cleanup() {
+        async cleanup() {
+          await handler.dispose();
           for (const fixture of fixtures) {
             for (const id of [fixture.assistant, fixture.tool])
               store.generatingNodes.delete(id);
@@ -268,7 +303,7 @@ export async function runChatSyncNative(connection: DevConnection, main: Page) {
           );
           if (useDetachedManager().isDetached("llm-chat:chat-area"))
             await useDetachedManager().closeWindow("llm-chat:chat-area");
-          (window as any).__SYNC_PROBE__?.cleanup();
+          await (window as any).__SYNC_PROBE__?.cleanup();
         })
         .catch(() => {});
     }

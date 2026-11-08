@@ -9,11 +9,10 @@
 
 ## 2. 对话处理核心
 
-- **`useChatHandler`** ([`composables/chat/useChatHandler.ts`](../../composables/chat/useChatHandler.ts)): **对话流程的协调者**。负责处理 `sendMessage` 和 `regenerateFromNode` 的完整逻辑，协调各子模块（消息节点构建、宏预处理、待发送虚拟节点、撤销栈管理等）协同工作，最终把请求委托给执行器层。
-- **`useChatExecutor`** ([`composables/chat/useChatExecutor.ts`](../../composables/chat/useChatExecutor.ts)): **请求执行器入口**。准备执行 Agent、模型元数据和渠道工具处理策略，统一委托 `useToolCallOrchestrator`。工具开关与渠道策略控制循环中的本地工具消费；附件处理和上下文预览也从此入口复用。
-- **`useSingleNodeExecutor`** ([`composables/chat/useSingleNodeExecutor.ts`](../../composables/chat/useSingleNodeExecutor.ts)): **共享单节点核心的 Renderer 适配器**。向 [`executeSingleNode`](../../core/execution/singleNodeExecutor.ts) 注入设置、渠道/模型、上下文管道、转写/世界书、节点树、响应缓冲、快照与压缩服务。核心负责上下文组装、续写定位、VCP 分段、快照归因、可取消的固定/指数重试及节点收尾；流式回调按请求尝试隔离，节点按执行 Agent 归属终结。模型请求继续调用现有 `useLlmRequest.sendRequest`，保持渠道选择与回退。
-- **`useToolCallOrchestrator`** ([`composables/chat/useToolCallOrchestrator.ts`](../../composables/chat/useToolCallOrchestrator.ts)): **共享编排核心的 Renderer 适配器**。向 [`runChatOrchestration`](../../core/execution/chatOrchestrator.ts) 注入现有单节点执行、协议解析、工具调用与审批、会话分支、保存、错误处理及 `nextTick` 调度。核心执行多轮模型/工具循环，处理拒绝、静默、轮次上限、取消和运行清理；`reparseAndOrchestrate` 复用同一核心重新解析已有响应。
-- **`useChatResponseHandler`** ([`composables/chat/useChatResponseHandler.ts`](../../composables/chat/useChatResponseHandler.ts)): **响应处理器**。专门负责处理流式数据更新（含节流逻辑）、节点状态终结、Base64 附件转换以及错误处理。
+- **`createSessionGenerationManager`** ([`stores/session/sessionGenerationManager.ts`](../../stores/session/sessionGenerationManager.ts)): 发送、续写、重新生成与工具重解析的窗口命令入口；持久发送箱处理受理回执与重试，后台承担执行。
+- **`createBackendGenerationManager`** ([`stores/session/backendGenerationManager.ts`](../../stores/session/backendGenerationManager.ts)): 将后台生成快照与增量事件投影到已加载会话，维护窗口阅读状态及取消入口。
+- **共享执行核心**: [`runChatOrchestration`](../../core/execution/chatOrchestrator.ts)、[`executeSingleNode`](../../core/execution/singleNodeExecutor.ts) 和 [`createChatResponseHandler`](../../core/execution/responseHandler.ts) 分别负责多轮工具编排、单节点请求与流式响应收尾。后台生成运行时注入生产服务、持久化和取消作用域。
+- **`createChatContextPreview`** ([`services/contextPreview.ts`](../../services/contextPreview.ts)): 可注入管道与 Token 服务的上下文预览核心；窗口通过后台预览客户端提交保存态身份，接收可展示结果。
 
 ## 3. 上下文构建 (统一管道)
 
@@ -60,7 +59,7 @@
 
 ## 7. 宏处理引擎
 
-宏引擎以纯类 + 纯函数形式提供，**不存在 `useMacroProcessor` 这一 composable 包装**，业务侧（如 [`useChatHandler.ts`](../../composables/chat/useChatHandler.ts)、[`injection-assembler.ts`](../../core/context-processors/injection-assembler.ts)、[`messageInputStore.ts`](../../stores/messageInputStore.ts) 等）直接 `new MacroProcessor()` 使用。所有公共能力统一从 [`macro-engine/index.ts`](../../macro-engine/index.ts) 导出。
+宏引擎以纯类与纯函数提供共享能力。后台 [`message-input.ts`](../../../../backend/chat/message-input.ts) 负责发送前的消息准备，[`macros.ts`](../../../../backend/chat/macros.ts) 按请求作用域装配模型、Agent、用户与附件等依赖；窗口保留宏目录与编辑辅助。公共能力从 [`macro-engine/index.ts`](../../macro-engine/index.ts) 导出。
 
 - **`MacroProcessor`** ([`macro-engine/MacroProcessor.ts`](../../macro-engine/MacroProcessor.ts)): **宏执行的核心引擎**。按 `PRE_PROCESS → SUBSTITUTE → POST_PROCESS` 三阶段处理文本中的 `{{...}}` 占位符，支持参数解析、上下文传递与执行结果统计；同时提供静态方法 `extractMacros` / `executeDirectly` / `getContextFreeMacros` / `isContextFree`，用于在不构建完整管道的情况下做轻量调用与校验。
 - **`MacroRegistry`** ([`macro-engine/MacroRegistry.ts`](../../macro-engine/MacroRegistry.ts)): **宏定义的中心化管理器**（单例）。负责注册、注销、查询所有内置与扩展宏的 `MacroDefinition`，并提供 `getInstance()` / `getAllMacros()` / `getMacro()` 等接口供 UI（如 `MacroSelector`、`PresetMessageEditor`）和处理器消费。

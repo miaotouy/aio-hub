@@ -580,20 +580,22 @@ graph TD
 
 ### 6.1. 共享 Agent 执行核心
 
-[`runChatOrchestration`](./core/execution/chatOrchestrator.ts) 承接原 `useToolCallOrchestrator` 的多轮执行逻辑。Bun 后台负责注入生产模型执行、工具协议与审批服务、会话树更新及持久化；共享核心仅依赖领域类型及可取消的标准计时器。旧前端 composable 保留适配与历史测试，主聊天入口已经切到后台。请求与单节点执行参数统一位于 [`core/execution/types.ts`](./core/execution/types.ts)，原 composable 保留类型导出。
+[`runChatOrchestration`](./core/execution/chatOrchestrator.ts) 负责多轮执行逻辑。Bun 后台负责注入生产模型执行、工具协议与审批服务、会话树更新及持久化；共享核心仅依赖领域类型及可取消的标准计时器。生产入口为后台 [`ChatGenerationRuntime`](../../../src/backend/chat/generation-runtime.ts) 与 [`ChatSingleNodeRuntime`](../../../src/backend/chat/single-node-runtime.ts)，窗口通过命令提交和观察投影交互。请求与单节点执行参数统一位于 [`core/execution/types.ts`](./core/execution/types.ts)；执行契约测试直接覆盖共享核心。
 
 - 一次运行共用一个 `AbortController`，可由执行所有者提供。初始响应、工具节点和后续响应均进入同一运行的清理集合；取消会释放限速计时器，异步调度返回后再次检查信号。
 - 工具请求先挂载并保存等待审批的节点，再进入执行。安全上下文、Agent 权限、派发深度和模型绑定沿现有审批/工具链透传；异步状态保存串行完成后才进入下一轮模型请求。
 - 工具输出、本地媒体和会话分支沿既有格式保存。拒绝、静默或轮次耗尽在工具结果处结束；新一轮响应清空上一轮的推理、token 和请求时间元数据。
 - 核心返回完成、取消或错误结果。审批取消即使以拒绝结果结算，仍按运行信号标记为取消，并保留工具审计。
 
-`executeSingleNode`（[`core/execution/singleNodeExecutor.ts`](./core/execution/singleNodeExecutor.ts)）承接现有单节点请求路径，负责上下文组装、转写回退、续写定位、VCP 分段与分支、快照归因、可取消重试及回复收尾。后台单节点适配器注入管道、世界书/转写、参数过滤和渠道发送、节点树、响应缓冲、快照仓库与压缩服务；`useSingleNodeExecutor` 保留旧适配入口。流式回调按请求尝试隔离，已结束或取消的请求丢弃迟到正文、推理、图片及 VCP 更新；普通与分段回复统一使用执行 Agent 归属。VCP 展示解析器位于共享 `src/utils/vcpToolBatchDisplay.ts`，原渲染器入口保留重导出。
+`executeSingleNode`（[`core/execution/singleNodeExecutor.ts`](./core/execution/singleNodeExecutor.ts)）承接现有单节点请求路径，负责上下文组装、转写回退、续写定位、VCP 分段与分支、快照归因、可取消重试及回复收尾。后台单节点适配器注入管道、世界书/转写、参数过滤和渠道发送、节点树、响应缓冲、快照仓库与压缩服务。流式回调按请求尝试隔离，已结束或取消的请求丢弃迟到正文、推理、图片及 VCP 更新；普通与分段回复统一使用执行 Agent 归属。VCP 展示解析器位于共享 `src/utils/vcpToolBatchDisplay.ts`，原渲染器入口保留重导出。
 
 `core/pipeline/executeContextPipeline.ts` 执行同一份有序处理器列表，日志和错误呈现由宿主注入。`core/pipeline/processors/` 包含全部 11 个生产处理器工厂，`createContextProcessors` 接收每个处理器所需的显式服务；Renderer 默认注册和 Node 装配共用 `processor-list.ts`。原 `context-processors/` 入口注入现有日志、检索、任务、转写、媒体与 Token 服务，并保留原公开导出。全局正则配置来自当前 `PipelineContext.settings`；单节点执行将同一 `AbortSignal` 交给管道，外部服务异步返回后检查取消，拦住迟到的宏、检索、转写和媒体结果。
 
 `macro-engine/runtime/` 复用宏注册、三阶段处理、静态校验和上下文构建。后台按执行作用域装配配置、Recall/Knowledge、资产及所需宿主端口，共享处理器接收显式服务。详见[上下文管道架构](./docs/architecture/context-pipeline.md#23-执行所有者与共享处理器)。
 
-Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台持久保存任务、工具审计与审批，前端通过命令客户端和观察投影交互。输入补全通过独立后台有界作用域执行，窗口按原会话与原文本确认回填；子 Agent、伴生视图和插件生命周期等剩余交接见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台持久保存任务、工具审计与审批，前端通过命令客户端和观察投影交互。输入补全通过独立后台有界作用域执行，窗口按原会话与原文本确认回填；手动压缩、管道配置与插件生命周期等剩余交接见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+
+输入 Token 预估与历史消息重算／补齐由后台有界请求作用域处理。已受理发送的用户消息在上下文管道与转写准备后，复用本次执行的附件、长图计划和 Tokenizer 计算 `contentTokens`，随生成检查点保存后再发起模型请求。窗口只投影统计结果。
 
 ## 7. 数据持久化
 

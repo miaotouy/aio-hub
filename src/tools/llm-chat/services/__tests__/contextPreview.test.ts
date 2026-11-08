@@ -1,0 +1,108 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatSessionDetail } from "../../types";
+import { createChatContextPreview } from "../contextPreview";
+const mocks = vi.hoisted(() => ({
+  preview: vi.fn(),
+  cancel: vi.fn(async () => true),
+  flush: vi.fn(async (_id: string) => {}),
+}));
+vi.mock("../../composables/ui/useLlmChatUiState", () => ({
+  useLlmChatUiState: () => ({ currentAgentId: { value: "agent" } }),
+}));
+vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
+  useAgentStore: () => ({ getAgentById: () => ({ repositoryRevision: 7 }) }),
+}));
+vi.mock("@/services/backend-chat-context-client", () => ({
+  backendChatContextClient: { preview: mocks.preview, cancel: mocks.cancel },
+}));
+vi.mock("../../composables/storage/useChatStorageSeparated", () => ({
+  useChatStorageSeparated: () => ({ flushSession: mocks.flush }),
+}));
+describe("context preview command boundary", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.preview.mockReset();
+  });
+  const session = {
+    id: "session",
+    repositoryRevision: 3,
+    nodes: { user: { id: "user", role: "user", content: "local text" } },
+  } as unknown as ChatSessionDetail;
+  it("flushes the saved session before forwarding identities and transient raw input", async () => {
+    const response = {
+      finalMessages: [{ role: "user", content: "backend projection" }],
+      statistics: { totalTokenCount: 17 },
+    };
+    mocks.preview.mockResolvedValue(response);
+    const pendingInput = { text: "{{char}}", enableMacroParsing: true };
+    const result = await createChatContextPreview()(
+      session,
+      "user",
+      undefined,
+      {
+        parameterOverrides: { temperature: 0.6 },
+        pendingInput,
+        purpose: "statistics",
+      }
+    );
+    expect(result).toBe(response);
+    expect(mocks.flush).toHaveBeenCalledWith("session");
+    expect(mocks.flush.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.preview.mock.invocationCallOrder[0]
+    );
+    expect(mocks.preview).toHaveBeenCalledWith({
+      requestId: expect.any(String),
+      sessionId: "session",
+      targetNodeId: "user",
+      expectedSessionRevision: 3,
+      agent: { id: "agent", expectedRevision: 7 },
+      parameterOverrides: { temperature: 0.6 },
+      pendingInput,
+      purpose: "statistics",
+    });
+  });
+  it("cancels superseded requests and suppresses an older response even when cancellation loses the race", async () => {
+    let resolve!: (value: unknown) => void;
+    mocks.preview
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolve = r;
+          })
+      )
+      .mockResolvedValueOnce({
+        finalMessages: [],
+        statistics: { totalTokenCount: 23 },
+      });
+    const preview = createChatContextPreview();
+    const old = preview(session, "user");
+    await vi.waitFor(() => expect(mocks.preview).toHaveBeenCalledTimes(1));
+    const id = mocks.preview.mock.calls[0][0].requestId;
+    const current = await preview(session, "user");
+    resolve({ finalMessages: [], statistics: { totalTokenCount: 1 } });
+    expect(await old).toBeNull();
+    expect(current?.statistics.totalTokenCount).toBe(23);
+    expect(mocks.cancel).toHaveBeenCalledWith(id);
+  });
+  it("skips a superseded request still waiting for a save and propagates save failures", async () => {
+    let release!: () => void;
+    mocks.flush.mockImplementationOnce(
+      () =>
+        new Promise<void>((r) => {
+          release = r;
+        })
+    );
+    mocks.preview.mockResolvedValue({ statistics: { totalTokenCount: 1 } });
+    const preview = createChatContextPreview();
+    const old = preview(session, "user");
+    await preview(session, "user");
+    release();
+    expect(await old).toBeNull();
+    expect(mocks.preview).toHaveBeenCalledTimes(1);
+    mocks.flush.mockRejectedValueOnce(new Error("save conflict"));
+    await expect(preview(session, "user")).rejects.toThrow("save conflict");
+    expect(mocks.preview).toHaveBeenCalledTimes(1);
+  });
+});

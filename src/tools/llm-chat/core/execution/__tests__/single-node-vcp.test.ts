@@ -1,7 +1,9 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { shallowRef } from "vue";
-import { useNodeManager } from "../../session/useNodeManager";
+import { executionNodes } from "@/backend/chat/execution-nodes";
+import { useNodeManager } from "../../../composables/session/useNodeManager";
+const nodes = () => executionNodes;
 import { createSessionRuntimeManager } from "../../../stores/session/sessionRuntimeManager";
 import type { LlmRequestOptions } from "@/llm-apis/common";
 import type {
@@ -31,52 +33,21 @@ const mocks = vi.hoisted(() => ({
   finalizeNode: vi.fn(),
   completeStreamSegment: vi.fn(),
 }));
-vi.mock("../../settings/useChatSettings", () => ({
-  useChatSettings: () => ({ settings: mocks.settings }),
-}));
-vi.mock("../../ui/useLlmChatUiState", () => ({
-  useLlmChatUiState: () => ({ currentAgentId: { value: "agent" } }),
-}));
-vi.mock("@/composables/useLlmRequest", () => ({
-  useLlmRequest: () => ({ sendRequest: mocks.sendRequest }),
-}));
-vi.mock("@/composables/useLlmProfiles", () => ({
-  useLlmProfiles: () => ({ getProfileById: () => undefined }),
-}));
-vi.mock("../../../stores/llmChatStore", () => ({
-  useLlmChatStore: () => ({ sessionIndexMap: new Map([["session", {}]]) }),
-}));
-vi.mock("../../../stores/contextPipelineStore", () => ({
-  useContextPipelineStore: () => ({ executePipeline: mocks.executePipeline }),
-}));
-vi.mock("../../features/useContextCompressor", () => ({
-  useContextCompressor: () => ({ checkAndCompress: mocks.checkAndCompress }),
-}));
-vi.mock("../../features/useTranscriptionManager", () => ({
-  useTranscriptionManager: () => ({}),
-}));
-vi.mock("../../ui/useAnchorRegistry", () => ({
-  useAnchorRegistry: () => ({ getAvailableAnchors: () => [] }),
-}));
-vi.mock("@/tools/st-worldbook-manager/stores/worldbookStore", () => ({
-  useWorldbookStore: () => ({}),
-}));
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() }),
-}));
-vi.mock("../../../config/parameter-config", () => ({
-  buildEffectiveParameters: () => ({}),
-}));
-vi.mock("../useChatResponseHandler", () => ({
-  useChatResponseHandler: () => ({
+import { singleNodeFixture } from "./execution-fixture";
+import type { ChatSettings } from "../../../types/settings";
+import type { ChatSessionIndex } from "../../../types/session";
+const single = () =>
+  singleNodeFixture({
+    getSettings: () => mocks.settings.value as ChatSettings,
+    getSessionIndex: (id) => ({ id }) as ChatSessionIndex,
+    executePipeline: mocks.executePipeline,
+    sendRequest: mocks.sendRequest,
+    checkAndCompress: mocks.checkAndCompress,
     handleStreamUpdate: mocks.handleStreamUpdate,
     finalizeNode: mocks.finalizeNode,
     completeStreamSegment: mocks.completeStreamSegment,
-    validateAndFixUsage: vi.fn(),
-  }),
-}));
-
-import { useSingleNodeExecutor } from "../useSingleNodeExecutor";
+    validateAndFixUsage: async () => {},
+  });
 
 const chunks = [
   { responseId: "first", content: "查询中" },
@@ -88,7 +59,7 @@ const response = { content: "查询中工具结果最终回答" };
 
 function createSession(): ChatSessionDetail {
   const assistantNode = {
-    ...useNodeManager().createNode({
+    ...nodes().createNode({
       role: "assistant",
       content: "",
       parentId: null,
@@ -112,7 +83,7 @@ async function execute(
   onResponseNode?: (node: ChatMessageNode) => void
 ) {
   const assistantNode = session.nodes.assistant;
-  await useSingleNodeExecutor().execute({
+  await single().execute({
     session,
     assistantNode,
     currentPathToUserNode: [],
@@ -295,7 +266,7 @@ describe("VCP message splitting preference", () => {
       "assistant",
     ]);
     expect(
-      useNodeManager()
+      nodes()
         .getNodePath(session, session.activeLeafId)
         .map((node) => node.role)
     ).toEqual(["assistant", "tool", "assistant"]);
@@ -483,7 +454,7 @@ it.each(["assistant", "user"] as const)(
       context.messages.push(...messages);
     });
     mocks.sendRequest.mockResolvedValueOnce({ content: "新增正文" });
-    await useSingleNodeExecutor().execute({
+    await single().execute({
       session,
       assistantNode: session.nodes.assistant,
       currentPathToUserNode: [],

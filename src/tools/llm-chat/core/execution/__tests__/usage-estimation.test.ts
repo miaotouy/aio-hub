@@ -6,37 +6,7 @@ const tokens = vi.hoisted(() => ({
     tokenizerName: "test",
   })),
 }));
-vi.mock("@/tools/token-calculator/token-calculator.registry", () => ({
-  tokenCalculatorService: tokens,
-}));
-vi.mock("../../../stores/llmChatStore", () => ({
-  useLlmChatStore: () => ({}),
-}));
-vi.mock("../../session/useSessionManager", () => ({
-  useSessionManager: () => ({}),
-}));
-vi.mock("../../settings/useChatSettings", () => ({
-  useChatSettings: () => ({}),
-}));
-vi.mock("@/composables/useWindowSyncBus", () => ({
-  useWindowSyncBus: () => ({}),
-}));
-vi.mock("@/composables/useAttachmentProcessor", () => ({
-  processInlineData: vi.fn(),
-}));
-vi.mock("../useStreamingMessageSources", () => ({
-  appendStreamingMessageChunk: vi.fn(),
-  completeAndDisposeStreamingMessageSource: vi.fn(),
-}));
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}));
-import { useChatResponseHandler } from "../useChatResponseHandler";
+import { responseFixture } from "./execution-fixture";
 import type { LlmResponse } from "@/llm-apis/common";
 describe("usage display estimation provenance", () => {
   it.each([
@@ -56,7 +26,9 @@ describe("usage display estimation provenance", () => {
         reasoningContent: "think",
         usage,
       };
-      const handler = useChatResponseHandler();
+      const handler = responseFixture({
+        calculateTokens: tokens.calculateTokens,
+      });
       await handler.validateAndFixUsage(response, "model", [
         { role: "user", content: "prompt" },
       ]);

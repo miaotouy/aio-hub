@@ -234,7 +234,7 @@ export function createWorldbookProcessors({
     async execute(context: PipelineContext): Promise<void> {
       const { agentConfig, messages, sharedData } = context;
 
-      // 从共享数据中获取已预加载的世界书内容 (由 useChatExecutor 投喂)
+      // 从共享数据中获取已预加载的世界书内容 （由单节点执行作用域预加载）
       const worldbooks = sharedData.get("loadedWorldbooks") as
         STWorldbook[] | undefined;
 

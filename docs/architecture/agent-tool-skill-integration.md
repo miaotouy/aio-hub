@@ -1,6 +1,7 @@
 # Agent、工具调用与技能系统：集成架构文档
 
-> **状态**: Active | **最后更新**: 2026-10-04
+> **状态**: 后台迁移中 | **执行入口更新**: 2026-11-08
+> 当前聊天生成由 Bun 后台持有，窗口提交命令并观察快照／事件；共享编排与单节点核心接收后台服务。下文的 Skill 工厂、旧工具注册与窗口审批描述保留原实现背景，当前交接进度见[整体重构记录](../Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
 本文档解释了 AIO Hub 中 **Agent 系统**、**工具调用系统** 和 **技能系统** 是如何串联运作的，包括完整的请求循环体系、用户控制机制以及它们之间的数据流。同时涵盖后台任务与子智能体系统 (`sub-agent` / `background-runtime`) 的异步长效运行机制。
 
@@ -160,16 +161,16 @@ LLM 输出 `tool_name: skill:system`, `command: activate_gitnexus` → 执行器
 
 ### 4.1. 编排器入口
 
-整个循环由 [`useToolCallOrchestrator.orchestrate()`](src/tools/llm-chat/composables/chat/useToolCallOrchestrator.ts:49) 控制。
+当前生产运行由 [`ChatGenerationRuntime`](../../src/backend/chat/generation-runtime.ts) 接受命令、调度并持久保存，工具循环由 [`runChatOrchestration()`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts) 控制。
 
 ### 4.2. 循环流程图
 
 ```mermaid
 sequenceDiagram
     participant User as 用户
-    participant Chat as useChatHandler
-    participant Orch as useToolCallOrchestrator
-    participant Runner as useSingleNodeExecutor
+    participant Chat as ChatGenerationRuntime
+    participant Orch as runChatOrchestration
+    participant Runner as executeSingleNode
     participant TC as tool-calling
     participant LLM as LLM API
     participant Tool as 目标工具/Skill
@@ -226,10 +227,10 @@ sequenceDiagram
 
 | 条件         | 触发位置                                                                                               | 说明                                           |
 | ------------ | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| 无工具调用   | [`useToolCallOrchestrator.ts:337`](src/tools/llm-chat/composables/chat/useToolCallOrchestrator.ts:337) | LLM 回复中不含 VCP 请求块                      |
-| 静默模式     | [`useToolCallOrchestrator.ts:295`](src/tools/llm-chat/composables/chat/useToolCallOrchestrator.ts:295) | 用户开启"静默执行"，当前轮完成后停止           |
-| 全部拒绝     | [`useToolCallOrchestrator.ts:295`](src/tools/llm-chat/composables/chat/useToolCallOrchestrator.ts:295) | 用户拒绝了所有待审批请求                       |
-| 达到最大迭代 | [`useToolCallOrchestrator.ts:89`](src/tools/llm-chat/composables/chat/useToolCallOrchestrator.ts:89)   | `iterationCount >= maxIterations`（默认 5 轮） |
+| 无工具调用   | [`chatOrchestrator.ts`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts) | LLM 回复中不含 VCP 请求块                      |
+| 静默模式     | [`chatOrchestrator.ts`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts) | 用户开启"静默执行"，当前轮完成后停止           |
+| 全部拒绝     | [`chatOrchestrator.ts`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts) | 用户拒绝了所有待审批请求                       |
+| 达到最大迭代 | [`chatOrchestrator.ts`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts)   | `iterationCount >= maxIterations`（默认 5 轮） |
 | 请求被取消   | `abortController.abort()`                                                                              | 用户主动取消生成                               |
 
 ### 4.4. 重新解析模式
@@ -238,7 +239,7 @@ sequenceDiagram
 
 触发方式：右键助手消息 → "重新解析工具调用"。
 
-代码路径：[`useToolCallOrchestrator.reparseAndOrchestrate()`](src/tools/llm-chat/composables/chat/useToolCallOrchestrator.ts:361)，设置 `isReparse=true` 后在 `orchestrate()` 内跳过第一轮 LLM 请求（第 95-98 行），直接从现有 `assistantNode.content` 进行 VCP 解析。
+代码路径：[`runChatOrchestration({ isReparse: true, ... })`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts)，设置 `isReparse=true` 后在共享编排核心中跳过第一轮 LLM 请求，直接从现有 `assistantNode.content` 进行 VCP 解析。
 
 ---
 
@@ -300,7 +301,7 @@ const approvalResult = await toolCallingStore.requestApproval(
 ```
 ToolCallingApprovalBar (isSilent ref)
   → 同步到 toolNode.metadata.isSilent
-  → useToolCallOrchestrator 检查并 break
+  → runChatOrchestration 检查并 break
 ```
 
 ---
@@ -395,8 +396,8 @@ graph TD
     end
 
     subgraph 每次请求阶段
-        I[用户发送消息] --> J[useChatExecutor.executeRequest()]
-        J --> K[useToolCallOrchestrator.orchestrate()]
+        I[用户发送消息] --> J[ChatSingleNodeRuntime.execute()]
+        J --> K[runChatOrchestration()]
         K --> L[构建上下文管道]
         L --> M1[tool-calling: generateToolsPrompt()]
         M1 --> N[注入工具定义到 System Prompt]
@@ -412,7 +413,7 @@ graph TD
   │
   ▼
 ┌────────────────────────────────────────────┐
-│  useToolCallOrchestrator.orchestrate()     │
+│  runChatOrchestration()     │
 │                                            │
 │  while (iterationCount < maxIterations)    │
 │  ┌──────────────────────────────────────┐  │
@@ -456,8 +457,8 @@ graph TD
 | 层级       | 文件                                                                                                                                               | 职责                         |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
 | Agent 配置 | [`src/tools/agent-manager/types/agent.ts`](src/tools/agent-manager/types/agent.ts)                                                                 | ToolCallConfig 类型定义      |
-| 编排器     | [`src/tools/llm-chat/composables/chat/useToolCallOrchestrator.ts`](src/tools/llm-chat/composables/chat/useToolCallOrchestrator.ts)                 | 核心循环逻辑                 |
-| 执行器     | [`src/tools/llm-chat/composables/chat/useChatExecutor.ts`](src/tools/llm-chat/composables/chat/useChatExecutor.ts)                                 | 请求执行入口                 |
+| 编排器     | [`src/tools/llm-chat/core/execution/chatOrchestrator.ts`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts)                 | 核心循环逻辑                 |
+| 执行器     | [`src/backend/chat/single-node-runtime.ts`](../../src/backend/chat/single-node-runtime.ts)                                 | 请求执行入口                 |
 | 工具调用   | [`src/tools/tool-calling/composables/useToolCalling.ts`](src/tools/tool-calling/composables/useToolCalling.ts)                                     | 统一门面                     |
 | 工具发现   | [`src/tools/tool-calling/core/discovery.ts`](src/tools/tool-calling/core/discovery.ts)                                                             | Prompt 生成 + 缓存           |
 | 工具执行   | [`src/tools/tool-calling/core/executor.ts`](src/tools/tool-calling/core/executor.ts)                                                               | 执行路由 + 审批 + 超时       |
@@ -517,4 +518,4 @@ Agent、Tool Calling、Skill 以及 Sub-Agent 后台运行时系统形成了一�
 3. **Skill** 是「扩展层」，通过 `ToolRegistryFactory` 桥接为**对 LLM 透明的工具能力**
 4. **Sub-Agent & Background Runtime** 是「长效协作层」，提供**后台调度、上下文透视、人工介入与解耦运行**的自主 Agent 任务体系
 
-四者通过 `toolRegistryManager` 与 `backgroundTaskRegistry` 统一注册、通过 VCP 协议统一通信、通过 `useToolCallOrchestrator` 与任务中心统一编排。用户在整个过程中拥有**逐项审批、批量批准、静默执行以及后台任务随时透视与中断**等精细控制能力。
+四者通过 `toolRegistryManager` 与 `backgroundTaskRegistry` 统一注册、通过 VCP 协议统一通信、通过 `runChatOrchestration` 与任务中心统一编排。用户在整个过程中拥有**逐项审批、批量批准、静默执行以及后台任务随时透视与中断**等精细控制能力。

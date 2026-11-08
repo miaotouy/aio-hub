@@ -733,9 +733,6 @@ components/
 
 composables/
 ├── chat/
-│ ├── useChatExecutor.ts
-│ ├── useChatHandler.ts
-│ ├── useChatResponseHandler.ts
 │ ├── useLlmChatSync.ts
 │ ├── useLlmSearch.ts # 聊天搜索逻辑
 │ ├── useTopicNamer.ts

@@ -17,87 +17,38 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../../settings/useChatSettings", () => ({
-  useChatSettings: () => ({ settings: mocks.settings }),
-}));
-vi.mock("../../ui/useLlmChatUiState", () => ({
-  useLlmChatUiState: () => ({ currentAgentId: { value: "agent" } }),
-}));
-vi.mock("@/composables/useLlmRequest", () => ({
-  useLlmRequest: () => ({ sendRequest: mocks.sendRequest }),
-}));
-vi.mock("@/composables/useLlmProfiles", () => ({
-  useLlmProfiles: () => ({ getProfileById: () => undefined }),
-}));
-vi.mock("../../../stores/llmChatStore", () => ({
-  useLlmChatStore: () => ({
-    sessionIndexMap: new Map(),
-    generateSessionTopic: vi.fn(),
-    waitForContextCompression: async () => false,
-  }),
-}));
-vi.mock("../../../stores/contextPipelineStore", () => ({
-  useContextPipelineStore: () => ({ executePipeline: vi.fn() }),
-}));
-vi.mock("../../features/useContextCompressor", () => ({
-  useContextCompressor: () => ({ checkAndCompress: vi.fn() }),
-}));
-vi.mock("../../features/useTranscriptionManager", () => ({
-  useTranscriptionManager: () => ({}),
-}));
-vi.mock("../../ui/useAnchorRegistry", () => ({
-  useAnchorRegistry: () => ({ getAvailableAnchors: () => [] }),
-}));
-vi.mock("@/tools/st-worldbook-manager/stores/worldbookStore", () => ({
-  useWorldbookStore: () => ({}),
-}));
-vi.mock("@/tools/tool-calling/core/parser", () => ({
-  parseToolRequests: mocks.parseToolRequests,
-}));
-vi.mock("@/tools/tool-calling/composables/useToolCalling", () => ({
-  useToolCalling: () => ({
-    resolveProtocol: () => ({}),
-    processCycle: mocks.processCycle,
-    formatCycleResults: () => "tool result",
-  }),
-}));
-vi.mock("../../../stores/toolCallingStore", () => ({
-  useToolCallingStore: () => ({ requestApproval: vi.fn() }),
-}));
-vi.mock("../../../config/parameter-config", () => ({
-  buildEffectiveParameters: () => ({}),
-}));
-vi.mock("@/tools/token-calculator/token-calculator.registry", () => ({
-  tokenCalculatorService: {},
-}));
-vi.mock("@/composables/useAttachmentProcessor", () => ({
-  processInlineData: async (text: string) => ({
-    processedText: text,
-    newAssets: [],
-  }),
-}));
-vi.mock("../../session/useSessionManager", () => ({
-  useSessionManager: () => ({ persistSession: vi.fn() }),
-}));
-vi.mock("@/composables/useWindowSyncBus", () => ({
-  useWindowSyncBus: () => ({ syncState: mocks.syncState }),
-}));
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() }),
-}));
-vi.mock("@/utils/errorHandler", () => ({
-  ErrorLevel: { ERROR: "error" },
-  createModuleErrorHandler: () => ({ handle: vi.fn() }),
-}));
-
-import { useSingleNodeExecutor } from "../useSingleNodeExecutor";
-import { useToolCallOrchestrator } from "../useToolCallOrchestrator";
-import { useChatResponseHandler } from "../useChatResponseHandler";
+import {
+  singleNodeFixture,
+  responseFixture,
+  orchestrationFixture,
+} from "./execution-fixture";
+import { executionNodes } from "@/backend/chat/execution-nodes";
+import type { ChatSettings } from "../../../types/settings";
 import {
   disposeStreamingMessageSource,
   getOrCreateStreamingMessageSource,
-} from "../useStreamingMessageSources";
-import { useNodeManager } from "../../session/useNodeManager";
+} from "../../../composables/chat/useStreamingMessageSources";
+const nodes = () => executionNodes;
+const response = () =>
+  responseFixture({
+    getRequestSettings: () =>
+      mocks.settings.value.requestSettings as ChatSettings["requestSettings"],
+    publishDelta: (delta) =>
+      mocks.syncState("chat:streaming-delta", delta, 0, true),
+  });
+const single = () =>
+  singleNodeFixture({
+    getSettings: () => mocks.settings.value as ChatSettings,
+    sendRequest: mocks.sendRequest,
+    ...response(),
+  });
+const orchestration = () =>
+  orchestrationFixture({
+    executeSingleNode: single().execute,
+    parseRequests: mocks.parseToolRequests,
+    processCycle: mocks.processCycle,
+    handleNodeError: response().handleNodeError,
+  });
 
 // Interrupted replies must retain the text already shown by the stream and
 // stop reasoning timing, even before the throttled node writes have run.
@@ -122,7 +73,7 @@ describe("interrupted streaming replies", () => {
     "preserves buffered output when $reason (body=$body)",
     async ({ reason, body }) => {
       const node = {
-        ...useNodeManager().createNode({
+        ...nodes().createNode({
           role: "assistant",
           content: "",
           parentId: null,
@@ -153,7 +104,7 @@ describe("interrupted streaming replies", () => {
       );
 
       await expect(
-        useSingleNodeExecutor().execute({
+        single().execute({
           session,
           assistantNode: node,
           currentPathToUserNode: [],
@@ -169,12 +120,7 @@ describe("interrupted streaming replies", () => {
       ).rejects.toBe(error);
 
       // The orchestrator records errors through a separate handler instance.
-      useChatResponseHandler().handleNodeError(
-        session,
-        node.id,
-        error,
-        "请求执行"
-      );
+      response().handleNodeError(session, node.id, error, "请求执行");
       expect(node.status).toBe("error");
       expect(node.content).toBe(body);
       expect(node.metadata).toMatchObject({
@@ -210,7 +156,7 @@ describe("live reasoning activity", () => {
   // Tool cards read node.content directly, so received results must be visible
   // before the persistence timer or the next assistant response advances.
   it("shows long upstream tool results immediately and appends each delta once", async () => {
-    const first = useNodeManager().createNode({
+    const first = nodes().createNode({
       role: "assistant",
       content: "",
       parentId: null,
@@ -257,7 +203,7 @@ describe("live reasoning activity", () => {
       };
     });
     try {
-      await useSingleNodeExecutor().execute({
+      await single().execute({
         session,
         assistantNode: first,
         currentPathToUserNode: [],
@@ -275,7 +221,7 @@ describe("live reasoning activity", () => {
   });
 
   it("stops and resumes visible reasoning timing in each VCP response", async () => {
-    const first = useNodeManager().createNode({
+    const first = nodes().createNode({
       role: "assistant",
       content: "",
       parentId: null,
@@ -321,7 +267,7 @@ describe("live reasoning activity", () => {
       };
     });
     try {
-      await useSingleNodeExecutor().execute({
+      await single().execute({
         session,
         assistantNode: first,
         currentPathToUserNode: [],
@@ -349,7 +295,7 @@ describe("reasoning across tool-call iterations", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-19T00:00:00Z"));
     vi.clearAllMocks();
-    const first = useNodeManager().createNode({
+    const first = nodes().createNode({
       role: "assistant",
       content: "",
       parentId: null,
@@ -399,7 +345,7 @@ describe("reasoning across tool-call iterations", () => {
     });
 
     try {
-      await useToolCallOrchestrator().orchestrate({
+      await orchestration().orchestrate({
         session,
         assistantNode: first,
         pathToUserNode: [],
@@ -438,7 +384,7 @@ describe("tool result local media", () => {
       mimeType: "image/png",
       size: 3,
     };
-    const first = useNodeManager().createNode({
+    const first = nodes().createNode({
       role: "assistant",
       content: "tool request",
       parentId: null,
@@ -474,7 +420,7 @@ describe("tool result local media", () => {
       .mockResolvedValueOnce({ hasToolRequests: false });
     mocks.sendRequest.mockResolvedValue({ content: "answer" });
     try {
-      await useToolCallOrchestrator().orchestrate({
+      await orchestration().orchestrate({
         session,
         assistantNode: first,
         pathToUserNode: [],
@@ -508,7 +454,7 @@ it("sends replay-safe body and reasoning ranges through the state envelope", asy
   vi.useFakeTimers();
   vi.clearAllMocks();
   const n = {
-    ...useNodeManager().createNode({
+    ...nodes().createNode({
       role: "assistant",
       content: "prefix",
       parentId: null,
@@ -527,7 +473,7 @@ it("sends replay-safe body and reasoning ranges through the state envelope", asy
     historyIndex: -1,
   };
   try {
-    const handler = useChatResponseHandler();
+    const handler = response();
     handler.handleStreamUpdate(session, n.id, "one");
     await vi.advanceTimersByTimeAsync(20);
     handler.handleStreamUpdate(session, n.id, "two");
@@ -594,7 +540,7 @@ describe("continuation streaming lifecycle", () => {
     async (ending, deduplicate) => {
       const tail = "他推开旧宅的门，借着闪电看见桌上放着一封信。";
       const prefix = "雨水顺着袖口淌下。\n" + tail;
-      const node = useNodeManager().createNode({
+      const node = nodes().createNode({
         role: "assistant",
         content: prefix,
         parentId: null,
@@ -615,7 +561,7 @@ describe("continuation streaming lifecycle", () => {
         visible += delta;
       });
       await Promise.resolve();
-      const handler = useChatResponseHandler();
+      const handler = response();
       handler.handleStreamUpdate(session, node.id, "接着思考", true);
       const output = tail + "他拆开了信。";
       for (const char of output)

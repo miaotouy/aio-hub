@@ -322,7 +322,7 @@ export async function runContextProbe(options: ContextProbeOptions) {
         await timed("preview-builder", () =>
           buildPreviewDataFromContext(context)
         );
-        // Same final-count loop as useChatExecutor.getContextForPreview; fixtures are text-only.
+        // Same final-count loop as createChatContextPreview; fixtures are text-only.
         const counts = (await timed("final-token-count", () =>
           Promise.all(
             context.messages.map(async (msg) => {

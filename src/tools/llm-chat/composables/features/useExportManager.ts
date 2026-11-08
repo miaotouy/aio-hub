@@ -35,7 +35,9 @@ import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { createModuleLogger } from "@/utils/logger";
 import { formatDateTime } from "@/utils/time";
 import { getEffectiveMessageCount } from "../../utils/sessionMessageCount";
-import { resolveAttachmentsBatch } from "../../core/context-utils/attachment-resolver";
+import { backendChatAttachmentTextClient } from "@/services/backend-chat-attachment-text-client";
+import { getCurrentScope, onScopeDispose } from "vue";
+import type { Asset } from "@/types/asset-management";
 
 import {
   filterExportMessages,
@@ -48,6 +50,8 @@ const logger = createModuleLogger("llm-chat/export-manager");
  * 导出选项接口
  */
 export interface ExportOptions {
+  /** Lifetime of the current preview; never included in exported data. */
+  signal?: AbortSignal;
   roles?: MessageRole[];
   format?: "markdown" | "json" | "raw";
   includePreset?: boolean;
@@ -87,6 +91,46 @@ const getOriginAgentName = (node: ChatMessageNode): string | null => {
 };
 
 export function useExportManager() {
+  const pending = new Set<string>();
+  let stopped = false;
+  if (getCurrentScope())
+    onScopeDispose(() => {
+      stopped = true;
+      for (const requestId of pending)
+        void backendChatAttachmentTextClient.cancel(requestId).catch(() => {});
+    });
+  const readAttachmentText = async (
+    assets: Asset[],
+    modelId?: string,
+    profileId?: string,
+    signal?: AbortSignal
+  ) => {
+    signal?.throwIfAborted();
+    if (stopped) throw new Error("导出窗口已关闭");
+    const requestId = crypto.randomUUID();
+    pending.add(requestId);
+    const cancel = () => {
+      void backendChatAttachmentTextClient.cancel(requestId).catch(() => {});
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      const result = await backendChatAttachmentTextClient.read({
+        requestId,
+        assetIds: [...new Set(assets.map((asset) => asset.id))],
+        purpose: "export",
+        modelId: modelId || undefined,
+        profileId: profileId || undefined,
+      });
+      signal?.throwIfAborted();
+      return result.texts;
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw error;
+    } finally {
+      pending.delete(requestId);
+      signal?.removeEventListener("abort", cancel);
+    }
+  };
   const { getProfileById } = useLlmProfiles();
   const userProfileStore = useUserProfileStore();
   const agentStore = useAgentStore();
@@ -151,54 +195,45 @@ export function useExportManager() {
         node.content + formatVirtualAttachments(node.virtualAttachments);
       // 解析附件并替换占位符/追加内容
       if (node.attachments && node.attachments.length > 0) {
-        try {
-          const resolved = await resolveAttachmentsBatch(
-            node.attachments,
-            node.metadata?.modelId || "",
-            node.metadata?.profileId || "",
-            { force: true, silent: true }
-          );
+        const resolved = await readAttachmentText(
+          node.attachments,
+          node.metadata?.modelId || "",
+          node.metadata?.profileId || ""
+        );
 
-          const textAttachmentsMap = new Map<string, string>();
-          const claimedAssetIds = new Set<string>();
+        const textAttachmentsMap = new Map<string, string>();
+        const claimedAssetIds = new Set<string>();
 
-          resolved.forEach((r) => {
-            if (r.type === "text" && r.content) {
-              textAttachmentsMap.set(r.asset.id, r.content);
-            }
-          });
-
-          // 1. 替换占位符 【file::assetId】
-          const placeholderRegex = /【file::([a-zA-Z0-9_-]+)】/g;
-          messageContent = messageContent.replace(
-            placeholderRegex,
-            (match, assetId) => {
-              const textContent = textAttachmentsMap.get(assetId);
-              if (textContent) {
-                claimedAssetIds.add(assetId);
-                return textContent;
-              }
-              return match;
-            }
-          );
-
-          // 2. 追加未被占位符认领的转写内容
-          const unclaimedTexts: string[] = [];
-          resolved.forEach((r) => {
-            if (
-              r.type === "text" &&
-              r.content &&
-              !claimedAssetIds.has(r.asset.id)
-            ) {
-              unclaimedTexts.push(r.content);
-            }
-          });
-
-          if (unclaimedTexts.length > 0) {
-            messageContent += "\n" + unclaimedTexts.join("\n");
+        resolved.forEach((r) => {
+          if (r.content) {
+            textAttachmentsMap.set(r.assetId, r.content);
           }
-        } catch (err) {
-          logger.warn("导出会话时解析附件失败", err);
+        });
+
+        // 1. 替换占位符 【file::assetId】
+        const placeholderRegex = /【file::([a-zA-Z0-9_-]+)】/g;
+        messageContent = messageContent.replace(
+          placeholderRegex,
+          (match, assetId) => {
+            const textContent = textAttachmentsMap.get(assetId);
+            if (textContent) {
+              claimedAssetIds.add(assetId);
+              return textContent;
+            }
+            return match;
+          }
+        );
+
+        // 2. 追加未被占位符认领的转写内容
+        const unclaimedTexts: string[] = [];
+        resolved.forEach((r) => {
+          if (r.content && !claimedAssetIds.has(r.assetId)) {
+            unclaimedTexts.push(r.content);
+          }
+        });
+
+        if (unclaimedTexts.length > 0) {
+          messageContent += "\n" + unclaimedTexts.join("\n");
         }
       }
 
@@ -557,54 +592,46 @@ export function useExportManager() {
         node.attachments &&
         node.attachments.length > 0
       ) {
-        try {
-          const resolved = await resolveAttachmentsBatch(
-            node.attachments,
-            node.metadata?.modelId || "",
-            node.metadata?.profileId || "",
-            { force: true, silent: true }
-          );
+        const resolved = await readAttachmentText(
+          node.attachments,
+          node.metadata?.modelId || "",
+          node.metadata?.profileId || "",
+          options.signal
+        );
 
-          const textAttachmentsMap = new Map<string, string>();
-          const claimedAssetIds = new Set<string>();
+        const textAttachmentsMap = new Map<string, string>();
+        const claimedAssetIds = new Set<string>();
 
-          resolved.forEach((r) => {
-            if (r.type === "text" && r.content) {
-              textAttachmentsMap.set(r.asset.id, r.content);
-            }
-          });
-
-          // 1. 替换占位符 【file::assetId】
-          const placeholderRegex = /【file::([a-zA-Z0-9_-]+)】/g;
-          messageContent = messageContent.replace(
-            placeholderRegex,
-            (match, assetId) => {
-              const textContent = textAttachmentsMap.get(assetId);
-              if (textContent) {
-                claimedAssetIds.add(assetId);
-                return textContent;
-              }
-              return match;
-            }
-          );
-
-          // 2. 追加未被占位符认领的转写内容
-          const unclaimedTexts: string[] = [];
-          resolved.forEach((r) => {
-            if (
-              r.type === "text" &&
-              r.content &&
-              !claimedAssetIds.has(r.asset.id)
-            ) {
-              unclaimedTexts.push(r.content);
-            }
-          });
-
-          if (unclaimedTexts.length > 0) {
-            messageContent += "\n" + unclaimedTexts.join("\n");
+        resolved.forEach((r) => {
+          if (r.content) {
+            textAttachmentsMap.set(r.assetId, r.content);
           }
-        } catch (err) {
-          logger.warn("导出分支时解析附件失败", err);
+        });
+
+        // 1. 替换占位符 【file::assetId】
+        const placeholderRegex = /【file::([a-zA-Z0-9_-]+)】/g;
+        messageContent = messageContent.replace(
+          placeholderRegex,
+          (match, assetId) => {
+            const textContent = textAttachmentsMap.get(assetId);
+            if (textContent) {
+              claimedAssetIds.add(assetId);
+              return textContent;
+            }
+            return match;
+          }
+        );
+
+        // 2. 追加未被占位符认领的转写内容
+        const unclaimedTexts: string[] = [];
+        resolved.forEach((r) => {
+          if (r.content && !claimedAssetIds.has(r.assetId)) {
+            unclaimedTexts.push(r.content);
+          }
+        });
+
+        if (unclaimedTexts.length > 0) {
+          messageContent += "\n" + unclaimedTexts.join("\n");
         }
       }
 

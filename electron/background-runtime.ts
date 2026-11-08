@@ -19,6 +19,7 @@ import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
 import { CHAT_INPUT_METHODS } from "../src/shared/runtime/chat-input";
 import { CHAT_PIPELINE_SETTINGS_METHODS } from "../src/shared/runtime/chat-pipeline-settings";
 import { CHAT_COMPRESSION_METHODS } from "../src/shared/runtime/chat-compression";
+import { CHAT_ATTACHMENT_TEXT_METHODS } from "../src/shared/runtime/chat-attachment-text";
 import { CHAT_TOKEN_METHODS } from "../src/shared/runtime/chat-tokens";
 import { CHAT_CONTEXT_METHODS } from "../src/shared/runtime/chat-context";
 import { USER_PROFILE_REPOSITORY_METHODS } from "../src/shared/runtime/user-profiles";
@@ -460,6 +461,7 @@ export class BackgroundRuntime {
         ...CHAT_CONTEXT_METHODS,
         ...CHAT_PIPELINE_SETTINGS_METHODS,
         ...CHAT_TOKEN_METHODS,
+        ...CHAT_ATTACHMENT_TEXT_METHODS,
         ...CHAT_COMPRESSION_METHODS,
         ...CHAT_INPUT_METHODS,
         ...CHAT_GENERATION_METHODS,

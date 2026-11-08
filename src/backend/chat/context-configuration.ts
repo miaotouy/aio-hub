@@ -95,9 +95,18 @@ export class ChatContextConfiguration {
       }
     }
   }
+  async loadSettings(signal?: AbortSignal) {
+    const settings = await this.read("llm-chat/chat-settings.json", signal);
+    const merged = mergeContextDefaults(
+      DEFAULT_SETTINGS,
+      settings ?? {}
+    ) as ChatSettings;
+    merged.continuation = normalizeContinuationSettings(merged.continuation);
+    return merged;
+  }
   async load(signal?: AbortSignal) {
     const [settings, pipeline] = await Promise.all([
-      this.read("llm-chat/chat-settings.json", signal),
+      this.loadSettings(signal),
       new ChatPipelineSettingsRepository(this.root)
         .read(signal)
         .catch((error) => {
@@ -110,13 +119,8 @@ export class ChatContextConfiguration {
           );
         }),
     ]);
-    const merged = mergeContextDefaults(
-      DEFAULT_SETTINGS,
-      settings ?? {}
-    ) as ChatSettings;
-    merged.continuation = normalizeContinuationSettings(merged.continuation);
     return {
-      settings: merged,
+      settings,
       pipeline: pipeline.settings,
     };
   }

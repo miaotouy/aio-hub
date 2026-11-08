@@ -15,6 +15,8 @@
 -->
 
 <script setup lang="ts">
+import { useAttachmentCharacterCount } from "../../composables/features/useAttachmentCharacterCount";
+import { backendChatAttachmentTextClient } from "@/services/backend-chat-attachment-text-client";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import MessageStatistics from "./MessageStatistics.vue";
@@ -1101,51 +1103,25 @@ const emptyResponseDiagnostic = computed(
   () => messageMetadata.value?.emptyResponseDiagnostic
 );
 
-const charCount = ref(0);
-reportMessageCharacterCount(() => props.message.id, charCount);
-
-watch(
-  [
-    () => props.message.content,
-    () => props.message.attachments,
-    () => props.message.virtualAttachments,
-    resolvedModelAndProfile,
-  ],
-  async ([content, attachments, textAttachments, { modelId, profileId }]) => {
-    let totalChar =
-      textCharacterCount(content || "") +
-      (textAttachments ?? []).reduce(
-        (sum, item) => sum + textCharacterCount(item.text),
-        0
-      );
-    if (attachments && attachments.length > 0) {
-      if (modelId && profileId) {
-        try {
-          const { resolveAttachmentsBatch } =
-            await import("../../core/context-utils/attachment-resolver");
-          const resolved = await resolveAttachmentsBatch(
-            attachments,
-            modelId,
-            profileId,
-            {
-              silent: true,
-              messageDepth: props.messageDepth,
-            }
-          );
-          for (const item of resolved) {
-            if (item.type === "text" && item.content) {
-              totalChar += item.content.length;
-            }
-          }
-        } catch (err) {
-          logger.warn("计算字数时解析附件失败", err);
-        }
-      }
-    }
-    charCount.value = totalChar;
-  },
-  { immediate: true, deep: true }
+const attachmentCharCount = useAttachmentCharacterCount(
+  () => ({
+    attachments: props.message.attachments,
+    ...resolvedModelAndProfile.value,
+    messageDepth: props.messageDepth,
+  }),
+  backendChatAttachmentTextClient,
+  (error) => logger.warn("计算字数时读取附件失败", error)
 );
+const charCount = computed(
+  () =>
+    textCharacterCount(props.message.content || "") +
+    (props.message.virtualAttachments ?? []).reduce(
+      (sum, item) => sum + textCharacterCount(item.text),
+      0
+    ) +
+    attachmentCharCount.value
+);
+reportMessageCharacterCount(() => props.message.id, charCount);
 </script>
 
 <template>

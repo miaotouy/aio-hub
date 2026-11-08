@@ -142,7 +142,7 @@ graph TD
 为保持管道内部逻辑的清晰与独立，系统使用**管道附件抽象层**：
 
 - **`PipelineAttachment` 类型**: 管道内部使用轻量级 `PipelineAttachment` 类型表示附件，独立于全局 `Asset` 类型，管道逻辑不直接依赖资产管理系统。
-- **统一二进制读取**: 生产后台上下文与 Token 统计使用 `NodeContextAttachments`，按作用域保存附件快照并复检当前路径规则。前端 [`getAttachmentBuffer()`](./core/context-utils/attachment-binary.ts) 随旧发送辅助链保留，承接 inline、资产库、Agent 私有资产与本地文件读取。
+- **统一二进制读取**: 生产后台上下文、Token 统计、消息字数和 Markdown 导出的附件读取使用 `NodeContextAttachments`，按作用域保存字节快照并复检路径规则。字数／导出通过 `chat.readAttachmentText` 提交资产 ID，后台查询元数据并读取文本、Office 与已保存转写；字数只返回 Unicode 字符数，正文及虚拟材料在窗口即时计数。前端 [`getAttachmentBuffer()`](./core/context-utils/attachment-binary.ts) 保留于旧处理器适配与合成性能对比。
 - **多源转换**: 提供 `fromAsset` / `toPipelineAttachment` 转换函数，实现 Asset 与 PipelineAttachment 之间的双向转换。
 
 详见 [`attachment-system.md`](./docs/architecture/attachment-system.md)
@@ -572,7 +572,7 @@ graph TD
 - **会话、工具与同步**: `useSessionManager` / `useLlmChatSync` / `useTopicNamer` / `useModelSelectDialog` / `useAnchorRegistry`。
 - **宏处理引擎**: `MacroProcessor` / `MacroRegistry` / `initializeMacroEngine` / `createMacroContext` / `extractContextFromSession`（**注意：宏引擎以纯类形式提供，不存在 `useMacroProcessor` composable**）。
 - **历史记录**: `useSessionNodeHistory`（只读投影与命令门面），后台仓储接受 Undo/Redo 并使用 `shared/chat/history.ts` 回放。
-- **导出与翻译**: `useExportManager` / `useTranslation`。
+- **导出与翻译**: `useExportManager` 保留阅读型排版，附件材料通过后台命令获取；预览打开后读取，切换选项和关闭时取消旧观察，等待／失败时禁用导出，失败可重试。翻译入口为 `useTranslation`。
 - **渲染引擎集成**: `RichTextRenderer`（外部模块，详见 [`rich-text-renderer/ARCHITECTURE.md`](../rich-text-renderer/ARCHITECTURE.md)）。
 - **树图逻辑**: `useFlowTreeGraph` / `useGraphD3Simulation` / `useGraphConnectionPreview` / `useGraphSubtreeDrag` / `graphContentUtils`。
 

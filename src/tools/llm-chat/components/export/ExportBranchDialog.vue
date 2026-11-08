@@ -95,6 +95,9 @@
         >
           <ExportPreviewSection
             :content="previewContent"
+            :loading="previewLoading"
+            :error="previewError"
+            @retry="previewRetry++"
             :format="exportFormat"
             :resolve-asset="resolveAsset"
           />
@@ -108,7 +111,14 @@
         生成分享长图
       </el-button>
       <el-button @click="localVisible = false">取消</el-button>
-      <el-button type="primary" @click="handleExport" :loading="exporting">
+      <el-button
+        type="primary"
+        @click="handleExport"
+        :loading="exporting"
+        :disabled="
+          previewLoading || !!previewError || !previewContent || !session
+        "
+      >
         导出
       </el-button>
     </template>
@@ -312,7 +322,12 @@ watch(
 
 // 处理管道预览
 const refreshPipelinePreview = async () => {
-  if (!useContextPipeline.value || !props.session || !props.messageId) {
+  if (
+    !localVisible.value ||
+    !useContextPipeline.value ||
+    !props.session ||
+    !props.messageId
+  ) {
     pipelineResult.value = null;
     return;
   }
@@ -330,15 +345,20 @@ const refreshPipelinePreview = async () => {
 };
 
 // 监听影响管道的因素
-watch([useContextPipeline, () => props.messageId], () => {
+watch([localVisible, useContextPipeline, () => props.messageId], () => {
   refreshPipelinePreview();
 });
 
-const previewContent = ref("正在生成预览...");
+const previewContent = ref("");
+const previewLoading = ref(false);
+const previewError = ref("");
+const previewRetry = ref(0);
 
 // 异步更新预览内容
 watch(
   [
+    localVisible,
+    previewRetry,
     () => props.session,
     () => props.messageId,
     () => props.sessionIndex,
@@ -356,13 +376,28 @@ watch(
     useContextPipeline,
     pipelineResult,
   ],
-  async () => {
+  async (_value, _previous, onCleanup) => {
+    const abort = new AbortController();
+    previewError.value = "";
+    previewLoading.value = true;
+    let current = true;
+    onCleanup(() => {
+      current = false;
+      abort.abort();
+    });
+    if (!localVisible.value) {
+      previewLoading.value = false;
+      previewContent.value = "";
+      return;
+    }
     if (!props.session || !props.messageId || !props.sessionIndex) {
+      previewLoading.value = false;
       previewContent.value = "暂无会话数据";
       return;
     }
 
     const options: ExportOptions = {
+      signal: abort.signal,
       format: exportFormat.value,
       includePreset: includePreset.value,
       mergePresetIntoMessages: mergePresetIntoMessages.value,
@@ -378,9 +413,10 @@ watch(
       processedMessages: pipelineResult.value?.finalMessages || [],
     };
 
+    let nextContent = "";
     try {
       if (exportFormat.value === "raw") {
-        previewContent.value = exportBranchAsRaw(
+        nextContent = exportBranchAsRaw(
           props.sessionIndex,
           props.session,
           props.messageId,
@@ -395,9 +431,9 @@ watch(
           props.presetMessages,
           options
         );
-        previewContent.value = JSON.stringify(jsonData, null, 2);
+        nextContent = JSON.stringify(jsonData, null, 2);
       } else {
-        previewContent.value = await exportBranchAsMarkdown(
+        nextContent = await exportBranchAsMarkdown(
           props.sessionIndex,
           props.session,
           props.messageId,
@@ -406,9 +442,17 @@ watch(
           options
         );
       }
+      if (current) previewContent.value = nextContent;
     } catch (err) {
+      if (!current) return;
       logger.error("生成预览内容失败", err);
-      previewContent.value = "生成预览失败";
+      previewContent.value = "";
+      previewError.value =
+        err instanceof Error
+          ? `${err.message}。请重试，或关闭附件信息后再导出`
+          : "预览生成失败，请重试";
+    } finally {
+      if (current) previewLoading.value = false;
     }
   },
   { immediate: true, deep: true }
@@ -429,6 +473,8 @@ const resolveAsset = (content: string) => {
 };
 
 const handleExport = async () => {
+  if (previewLoading.value || previewError.value || !previewContent.value)
+    return;
   if (!props.session || !props.sessionIndex) {
     customMessage.error("没有活动会话");
     return;

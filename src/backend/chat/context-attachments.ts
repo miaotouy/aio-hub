@@ -29,7 +29,13 @@ import type { ContextLogger } from "../../tools/llm-chat/core/pipeline/ports";
 export const contextUnavailable = (name: string): never => {
   throw new ContextDependencyError(name + "尚待接入后台，请在该能力接入后重试");
 };
-type Scope = Awaited<ReturnType<BackgroundContextServices["createScope"]>>;
+type Scope = Pick<
+  Awaited<ReturnType<BackgroundContextServices["createScope"]>>,
+  | "getAssetById"
+  | "getAttachmentBuffer"
+  | "invalidateTranscriptions"
+  | "getImageDimensions"
+>;
 /** Read-only context composition consumes persisted transcription results, without creating tasks. */
 export function createContextAttachments(
   scope: Scope,

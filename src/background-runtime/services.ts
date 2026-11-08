@@ -5,6 +5,8 @@ import {
   ChatPipelineSettingsError,
 } from "../backend/chat/pipeline-settings";
 import { CHAT_PIPELINE_SETTINGS_METHODS } from "../shared/runtime/chat-pipeline-settings";
+import { ChatAttachmentTextRuntime } from "../backend/chat/attachment-text-runtime";
+import { CHAT_ATTACHMENT_TEXT_METHODS } from "../shared/runtime/chat-attachment-text";
 import { SubAgentRuntime } from "../backend/sub-agents/runtime";
 import {
   SUB_AGENT_METHODS,
@@ -80,6 +82,7 @@ export class BackgroundRuntimeServices {
   readonly chatContexts?: ChatContextRuntime;
   readonly chatPipelineSettings?: ChatPipelineSettingsRepository;
   readonly chatTokens?: ChatTokenRuntime;
+  readonly chatAttachmentText?: ChatAttachmentTextRuntime;
   readonly chatInput?: ChatInputCompletionRuntime;
   readonly chatPipelines?: ChatPipelineRuntime;
   readonly chatResponses?: ChatResponseRuntime;
@@ -147,6 +150,11 @@ export class BackgroundRuntimeServices {
         new NodeConfigurationStorage(root)
       );
       if (this.contexts && this.chatResponses) {
+        this.chatAttachmentText = new ChatAttachmentTextRuntime(
+          root,
+          this.contexts,
+          this.configuration
+        );
         this.chatTokens = new ChatTokenRuntime(
           root,
           this.backend,
@@ -419,6 +427,42 @@ export class BackgroundRuntimeServices {
           request,
           known ? error.code : "COMPRESSION_FAILED",
           known ? error.message : "上下文压缩失败，请检查会话和模型设置后重试"
+        );
+      }
+    }
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (CHAT_ATTACHMENT_TEXT_METHODS as readonly string[]).includes(
+        request.method
+      )
+    ) {
+      if (!this.chatAttachmentText)
+        return this.failure(
+          request,
+          "CONTEXT_UNAVAILABLE",
+          "后台附件读取服务尚未连接，请重新启动应用"
+        );
+      try {
+        const result =
+          request.method === "chat.readAttachmentText"
+            ? await this.chatAttachmentText.read(request.payload)
+            : this.chatAttachmentText.cancel(request.payload);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        const known =
+          error instanceof ChatContextError ||
+          error instanceof ContextDependencyError;
+        return this.failure(
+          request,
+          known ? error.code : "ATTACHMENT_READ_FAILED",
+          known
+            ? error.message
+            : "附件文本无法读取，请检查资产库和文件权限后重试"
         );
       }
     }
@@ -836,6 +880,7 @@ export class BackgroundRuntimeServices {
       await this.chatGenerations?.shutdown();
       await this.chatSingleNodes?.shutdown();
       await this.chatContexts?.shutdown();
+      await this.chatAttachmentText?.shutdown();
       await this.chatTokens?.shutdown();
       await this.chatInput?.shutdown();
       await this.chatTranscriptionTasks?.shutdown();

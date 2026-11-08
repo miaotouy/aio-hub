@@ -13,6 +13,21 @@
 // limitations under the License.
 
 import { describe, expect, it, vi } from "vitest";
+import { effectScope } from "vue";
+import type { Asset } from "@/types/asset-management";
+import type {
+  ChatAttachmentTextCommand,
+  ChatAttachmentTextResult,
+} from "@/shared/runtime/chat-attachment-text";
+const attachmentClient = vi.hoisted(() => ({
+  read: vi.fn<
+    (command: ChatAttachmentTextCommand) => Promise<ChatAttachmentTextResult>
+  >(),
+  cancel: vi.fn(async () => true),
+}));
+vi.mock("@/services/backend-chat-attachment-text-client", () => ({
+  backendChatAttachmentTextClient: attachmentClient,
+}));
 import type {
   ChatMessageNode,
   ChatSessionDetail,
@@ -275,5 +290,130 @@ describe("导出消息角色筛选", () => {
     expect(filtered.historyIndex).toBe(-1);
     expect(JSON.stringify(filtered)).not.toContain("history-only-content");
     expect(roleDetail).toEqual(source);
+  });
+});
+
+describe("后台附件文本导出", () => {
+  const attached = {
+    ...roleNodes[0],
+    id: "attached",
+    parentId: "root",
+    childrenIds: [],
+    content: "Body【file::material】",
+    attachments: [
+      { id: "material", name: "m.txt", path: "private/path" },
+      { id: "extra", name: "e.txt", path: "another/private/path" },
+    ] as Asset[],
+  };
+  const saved = {
+    ...detail,
+    activeLeafId: attached.id,
+    nodes: { root: { ...root, childrenIds: [attached.id] }, attached },
+  };
+  it.each(["session", "branch"])(
+    "%s uses identity-only text reads, replaces each placeholder once, and appends unclaimed text",
+    async (format) => {
+      attachmentClient.read.mockReset();
+      attachmentClient.read.mockResolvedValue({
+        characterCount: 12,
+        texts: [
+          { assetId: "material", content: "Saved material 😀" },
+          { assetId: "extra", content: "Unclaimed material" },
+        ],
+      });
+      const manager = useExportManager();
+      const content =
+        format === "session"
+          ? await manager.exportSessionAsMarkdown(index, saved, [attached])
+          : await manager.exportBranchAsMarkdown(
+              index,
+              saved,
+              attached.id,
+              false,
+              [],
+              { includeAttachments: true }
+            );
+      expect(attachmentClient.read).toHaveBeenCalledWith({
+        requestId: expect.any(String),
+        assetIds: ["material", "extra"],
+        purpose: "export",
+        modelId: undefined,
+        profileId: undefined,
+      });
+      expect(content.match(/Saved material 😀/g)).toHaveLength(1);
+      expect(content.match(/Unclaimed material/g)).toHaveLength(1);
+      expect(content).not.toContain("【file::material】");
+      if (format === "branch") {
+        attachmentClient.read.mockClear();
+        const without = await manager.exportBranchAsMarkdown(
+          index,
+          saved,
+          attached.id,
+          false,
+          [],
+          { includeAttachments: false }
+        );
+        expect(attachmentClient.read).not.toHaveBeenCalled();
+        expect(without).toContain("Body【file::material】");
+      }
+    }
+  );
+  it.each(["session", "branch"])(
+    "%s reports unavailable material instead of producing a partial export",
+    async (format) => {
+      const failure = new Error("附件已删除，请在资产库检查文件");
+      attachmentClient.read.mockRejectedValue(failure);
+      const manager = useExportManager();
+      const pending =
+        format === "session"
+          ? manager.exportSessionAsMarkdown(index, saved, [attached])
+          : manager.exportBranchAsMarkdown(
+              index,
+              saved,
+              attached.id,
+              false,
+              [],
+              { includeAttachments: true }
+            );
+      await expect(pending).rejects.toBe(failure);
+    }
+  );
+  it("cancels superseded export material and rejects its stale result instead of falling back to incomplete content", async () => {
+    attachmentClient.read.mockReset();
+    attachmentClient.cancel.mockClear();
+    let release!: (value: ChatAttachmentTextResult) => void;
+    attachmentClient.read.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    const scope = effectScope(),
+      abort = new AbortController();
+    const manager = scope.run(() => useExportManager())!;
+    const result = manager.exportBranchAsMarkdown(
+      index,
+      saved,
+      attached.id,
+      false,
+      [],
+      { includeAttachments: true, signal: abort.signal }
+    );
+    const rejected = expect(result).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await vi.waitFor(() =>
+      expect(attachmentClient.read).toHaveBeenCalledOnce()
+    );
+    abort.abort();
+    expect(attachmentClient.cancel).toHaveBeenCalledWith(
+      attachmentClient.read.mock.calls[0][0].requestId
+    );
+    release({
+      characterCount: 11,
+      texts: [{ assetId: "material", content: "Late result" }],
+    });
+    await rejected;
+    scope.stop();
   });
 });

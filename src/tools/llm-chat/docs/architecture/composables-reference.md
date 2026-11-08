@@ -75,9 +75,11 @@
   - Bun 仓储使用共享纯函数记录完整树变化、裁剪快照锚点并回放历史。
   - 详见 [`undo-redo-system.md`](./undo-redo-system.md)。
 
+**`useAttachmentCharacterCount`** 只投影后台附件字符数，按资产、模型／渠道与深度变化读取，取消旧观察并隔离迟到结果；正文及虚拟文本材料的即时计数由消息组件合并。
+
 ## 9. 导出管理
 
-- **`useExportManager`**: **导出工具**。
+- **`useExportManager`**: **阅读型导出排版工具**。附件只以 ID 提交后台读取文本／Office／已保存转写，窗口负责文件占位符与排版；材料缺失时报告错误，避免生成缺少附件文字的结果。分支预览携带取消信号，窗口销毁结束其全部读取观察。
   - `exportSessionAsMarkdown`: 导出当前活动路径。
   - `exportBranchAsMarkdown`: 导出指定分支。
   - `exportSessionAsMarkdownTree`: 以树状结构导出完整会话。

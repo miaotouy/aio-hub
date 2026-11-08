@@ -497,6 +497,8 @@ pub async fn background_runtime_call(
             | "agents.refreshFile"
             | "chat.completeInput"
             | "chat.cancelInputCompletion"
+            | "chat.readAttachmentText"
+            | "chat.cancelAttachmentText"
             | "chat.measureInputTokens"
             | "chat.submitCompression"
             | "chat.listCompressions"

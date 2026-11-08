@@ -19,7 +19,10 @@
     <div class="preview-header">
       <div class="header-left">
         <h4>内容预览</h4>
-        <span class="preview-stats">{{ previewStats }}</span>
+        <span v-if="loading" class="preview-stats" role="status"
+          >正在生成预览…</span
+        >
+        <span v-else class="preview-stats">{{ previewStats }}</span>
       </div>
       <div class="header-actions">
         <el-button-group>
@@ -30,18 +33,28 @@
             :show-after="500"
           >
             <el-button
+              :disabled="loading || !!error"
               size="small"
               :icon="viewMode === 'preview' ? Code : Book"
               @click="toggleViewMode"
             />
           </el-tooltip>
           <el-tooltip content="复制内容" placement="top" :show-after="500">
-            <el-button size="small" :icon="Copy" @click="handleCopy" />
+            <el-button
+              :disabled="loading || !!error"
+              size="small"
+              :icon="Copy"
+              @click="handleCopy"
+            />
           </el-tooltip>
         </el-button-group>
       </div>
     </div>
-    <div class="preview-content">
+    <div v-if="error" class="preview-error" role="alert">
+      <span>{{ error }}</span>
+      <el-button size="small" @click="emit('retry')">重试</el-button>
+    </div>
+    <div class="preview-content" :aria-busy="loading">
       <RichTextRenderer
         v-if="format === 'markdown' && viewMode === 'preview'"
         :content="content"
@@ -73,11 +86,14 @@ import { buildRichTextRendererSettings } from "../../utils/richTextRendererSetti
 
 interface Props {
   content: string;
+  loading?: boolean;
+  error?: string;
   format: "markdown" | "json" | "backup" | "raw";
   resolveAsset?: (content: string) => string;
 }
 
 const props = defineProps<Props>();
+const emit = defineEmits<{ (event: "retry"): void }>();
 const { settings } = useChatSettings();
 const rendererSettingsProps = computed(() =>
   buildRichTextRendererSettings(settings.value.uiPreferences)
@@ -120,6 +136,13 @@ const toggleViewMode = () => {
 </script>
 
 <style scoped>
+.preview-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  color: var(--el-color-danger);
+}
 .preview-section {
   flex: 1;
   display: flex;

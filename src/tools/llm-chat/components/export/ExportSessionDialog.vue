@@ -68,6 +68,9 @@
 
         <ExportPreviewSection
           :content="previewContent"
+          :loading="previewLoading"
+          :error="previewError"
+          @retry="previewRetry++"
           :format="exportFormat"
           :resolve-asset="resolveAsset"
         />
@@ -76,7 +79,14 @@
 
     <template #footer>
       <el-button @click="localVisible = false">取消</el-button>
-      <el-button type="primary" @click="handleExport" :loading="exporting">
+      <el-button
+        type="primary"
+        @click="handleExport"
+        :loading="exporting"
+        :disabled="
+          previewLoading || !!previewError || !previewContent || !sessionDetail
+        "
+      >
         导出
       </el-button>
     </template>
@@ -175,13 +185,18 @@ const branchCount = computed(() => {
 });
 
 // 生成预览内容
-const previewContent = ref<string>("正在生成预览...");
+const previewContent = ref("");
+const previewLoading = ref(false);
+const previewError = ref("");
+const previewRetry = ref(0);
 
 const { exportSessionAsMarkdownTree } = useExportManager();
 
 // 异步更新预览内容
 watch(
   [
+    localVisible,
+    previewRetry,
     () => props.sessionIndex,
     () => props.sessionDetail,
     exportFormat,
@@ -193,18 +208,34 @@ watch(
     includeAttachments,
     includeErrors,
   ],
-  async () => {
+  async (_value, _previous, onCleanup) => {
+    const abort = new AbortController();
+    previewError.value = "";
+    previewLoading.value = true;
+    let current = true;
+    onCleanup(() => {
+      current = false;
+      abort.abort();
+    });
+    if (!localVisible.value) {
+      previewLoading.value = false;
+      previewContent.value = "";
+      return;
+    }
     if (!props.sessionIndex) {
+      previewLoading.value = false;
       previewContent.value = "暂无会话数据";
       return;
     }
 
     if (!props.sessionDetail) {
+      previewLoading.value = false;
       previewContent.value = "正在加载会话详情...";
       return;
     }
 
     const options: ExportOptions = {
+      signal: abort.signal,
       roles: exportRoles.value,
       includeUserProfile: includeUserProfile.value,
       includeAgentInfo: includeAgentInfo.value,
@@ -219,14 +250,15 @@ watch(
       exportRoles.value
     );
 
+    let nextContent = "";
     try {
       if (exportFormat.value === "backup") {
-        previewContent.value = exportSessionAsBackupJson({
+        nextContent = exportSessionAsBackupJson({
           index: props.sessionIndex,
           detail: props.sessionDetail,
         });
       } else if (exportFormat.value === "raw") {
-        previewContent.value = JSON.stringify(
+        nextContent = JSON.stringify(
           {
             index: portableSessionPart(props.sessionIndex),
             detail: portableSessionPart(exportDetail),
@@ -256,16 +288,24 @@ watch(
           ),
           nodes: exportDetail.nodes,
         };
-        previewContent.value = JSON.stringify(jsonData, null, 2);
+        nextContent = JSON.stringify(jsonData, null, 2);
       } else {
-        previewContent.value = await exportSessionAsMarkdownTree(
+        nextContent = await exportSessionAsMarkdownTree(
           props.sessionIndex,
           props.sessionDetail,
           options
         );
       }
+      if (current) previewContent.value = nextContent;
     } catch (err) {
-      previewContent.value = "生成预览失败";
+      if (!current) return;
+      previewContent.value = "";
+      previewError.value =
+        err instanceof Error
+          ? `${err.message}。请重试，或关闭附件信息后再导出`
+          : "预览生成失败，请重试";
+    } finally {
+      if (current) previewLoading.value = false;
     }
   },
   { immediate: true, deep: true }
@@ -296,6 +336,8 @@ const resolveAsset = (content: string) => {
 };
 
 const handleExport = async () => {
+  if (previewLoading.value || previewError.value || !previewContent.value)
+    return;
   if (!props.sessionIndex || !props.sessionDetail) {
     customMessage.error("没有可导出的会话数据");
     return;

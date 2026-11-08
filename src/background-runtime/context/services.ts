@@ -28,6 +28,7 @@ export class BackgroundContextServices {
   private tokens: NodeTokenCalculator;
   private pdf: NodeContextPdf;
   private scopes = new Set<() => void>();
+  private attachmentScopes = new Set<() => Promise<void>>();
   private rasterScopes = new Set<() => Promise<void>>();
   private preparing = new Set<Promise<unknown>>();
   private closing = false;
@@ -115,6 +116,66 @@ export class BackgroundContextServices {
     );
     return operation;
   }
+  /** Text/export readers share file policy and native dimensions without loading token registries. */
+  createAttachmentScope(options: { signal?: AbortSignal } = {}) {
+    if (this.closing) throw new Error("后台附件服务已关闭");
+    const lifetime = new AbortController();
+    const signal = AbortSignal.any([
+      lifetime.signal,
+      ...(options.signal ? [options.signal] : []),
+    ]);
+    // The runtime cancels observers separately. Keep byte reads attached to their owner
+    // until physical IO settles, so cancellation cannot release a slot or shutdown early.
+    const attachments = new NodeContextAttachments({
+      root: this.root,
+      getAssetRoot: () => this.host.getAssetRoot(signal),
+      getLocalSecurity: () => this.host.getLocalSecurity(signal),
+    });
+    const pending = new Set<Promise<unknown>>();
+    let disposal: Promise<void> | undefined;
+    const run = <T>(operation: () => Promise<T>): Promise<T> => {
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      const task = Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return operation();
+      });
+      pending.add(task);
+      void task.then(
+        () => pending.delete(task),
+        () => pending.delete(task)
+      );
+      return task;
+    };
+    const dispose = () => {
+      if (disposal) return disposal;
+      lifetime.abort();
+      return (disposal = Promise.allSettled(pending).then(() => {
+        attachments.dispose();
+        this.attachmentScopes.delete(dispose);
+      }));
+    };
+    this.attachmentScopes.add(dispose);
+    return {
+      signal,
+      dispose,
+      getAttachmentBuffer: (
+        attachment: Parameters<NodeContextAttachments["read"]>[0]
+      ) => run(() => attachments.read(attachment)),
+      invalidateTranscriptions: () => attachments.invalidateTranscriptions(),
+      getImageDimensions: (buffer: ArrayBuffer) =>
+        run(() => this.images.getImageDimensions(buffer, signal)),
+      getAssetById: (id: string) =>
+        run(() => {
+          if (!this.host.getAssetById)
+            return Promise.reject(new Error("后台资产元数据服务尚未连接"));
+          return this.host.getAssetById(id, signal);
+        }),
+    };
+  }
   /** Image/PDF execution uses the shared native owners without preparing token registries. */
   createRasterScope(options: { signal?: AbortSignal } = {}) {
     if (this.closing) throw new Error("后台图片与文档服务已关闭");
@@ -198,6 +259,7 @@ export class BackgroundContextServices {
     for (const dispose of [...this.scopes]) dispose();
     this.stopping = Promise.allSettled([
       ...this.preparing,
+      ...[...this.attachmentScopes].map((dispose) => dispose()),
       ...[...this.rasterScopes].map((dispose) => dispose()),
       this.images.shutdown(),
       this.pdf.shutdown(),

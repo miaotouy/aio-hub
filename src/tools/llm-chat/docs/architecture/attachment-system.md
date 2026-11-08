@@ -37,7 +37,7 @@
 
 ### 2.4 文本 (Text)
 
-在 [`attachment-resolver.ts`](../../core/context-utils/attachment-resolver.ts:43) 中，当 `asset.type === 'document' && isTextFile(name, mime)` 时调用 `assetManagerEngine.getAssetBinary` 取二进制，再用 [`smartDecode(buffer)`](../../../../utils/encoding.ts) 智能识别编码（UTF-8 / GBK / GB18030 / Big5 等，基于 BOM 与启发式判定），最终格式化为 `\n[文件: {name}]\n\`\`\`\n{textContent}\n\`\`\`\n` 后作为消息文本发送给 LLM；**全程不经过 Base64**，节省 Token 与编码开销。
+共享 [`attachment-resolution.ts`](../../core/context-utils/attachment-resolution.ts) 在文本文件分支调用执行所有者注入的二进制读取器，再以 `smartDecode` 识别 UTF-8、GBK、GB18030、Big5 等编码，按文件标题和代码块包装内容。生产执行及阅读型统计／导出使用后台 `NodeContextAttachments`，保持文件快照与路径检查。
 
 ### 2.5 文档 (Document)
 
@@ -50,6 +50,14 @@
 ### 2.6 其他类型 (Other)
 
 AttachmentCard 通过计算属性 `isBarLayout = computed(() => !isImage)` 决定布局——**只要不是图片，全部走长条布局**（视频/音频/文档/未知类型都共用）。CSS 实现位于 [`AttachmentCard.vue`](../../components/AttachmentCard.vue:1253) 的 `.attachment-card.is-bar-layout` 与 `.bar-layout-container`：横向 `display: flex` + 36×36 文件图标 + 文件名 + 元信息行（大小 / 扩展名 / Token / 转写状态），`min-width: 160px; max-width: 320px`。
+
+## 阅读型附件文本与字数
+
+- `chat.readAttachmentText` 接收请求身份、资产 ID、用途以及可选的模型／渠道和消息深度。后台查询当前资产元数据，窗口中的路径和衍生数据字段保持展示用途。
+- `characters` 用途按保存的转写策略、模型能力和消息深度决定使用文本或媒体，返回格式化材料的 Unicode 字符数；`export` 用途读取可用的既有转写，并返回文件标题／代码块等共享格式化文本。两种读取都只消费已保存的材料。
+- 附件阅读作用域独立于 Tokenizer 注册表和管道开关配置，包含文件快照、元数据查询及资源排空。后台最多同时读取 4 组附件，排队总量有界，取消立即结束观察，正在结束的底层工作继续由原作用域持有。
+- 消息正文与虚拟文本材料在窗口即时计数，附件计数按资产、绑定和深度更新。正文流式变化沿用既有附件计数，旧消息／旧绑定的迟到结果保持隔离。
+- Markdown 导出在窗口完成排版，通过资产 ID 获取材料并替换文件占位符、追加未认领文本。关闭的弹窗保持空闲；切换格式、选项或关闭时取消旧读取。等待和读取失败期间禁用导出及复制，失败展示原因和重试入口，关闭附件信息后可导出其余内容。
 
 ## 3. 转写协作
 

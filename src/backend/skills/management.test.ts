@@ -230,3 +230,45 @@ it("recreates its resource owner after a management-service disable/enable cycle
     })
   ).toBe("available");
 });
+
+it("saves versioned settings through durable management receipts without copying environment values into task storage", async () => {
+  const client = connect();
+  const initial = await client.query<
+    import("../../shared/runtime/skill-settings").SkillSettingsSnapshot
+  >(id, "get_skill_settings", {});
+  const args = {
+    operationId: crypto.randomUUID(),
+    expectedRevision: initial.revision,
+    config: {
+      ...initial.config,
+      enabled: false,
+      skillEnvVars: {
+        demo: { FIXTURE_PRIVATE: "fixture-config-private-value" },
+      },
+    },
+  };
+  const payload = JSON.parse(JSON.stringify(args)) as ToolArguments;
+  const accepted = await client.execute<{ revision: string }>(
+    id,
+    "save_skill_settings",
+    payload
+  );
+  expect(await client.query(id, "get_skill_settings", {})).toMatchObject({
+    revision: accepted.revision,
+    config: { enabled: false, skillEnvVars: args.config.skillEnvVars },
+  });
+  expect(
+    await fs.readFile(path.join(root, "backend", "tool-runtime.json"), "utf8")
+  ).not.toContain("fixture-config-private-value");
+  await backend.shutdown();
+  backend = start();
+  expect(await client.execute(id, "save_skill_settings", payload)).toEqual(
+    accepted
+  );
+  await expect(
+    client.query(id, "save_skill_settings", payload)
+  ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
+  await expect(
+    client.submitUser(command("save_skill_settings", payload))
+  ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
+});

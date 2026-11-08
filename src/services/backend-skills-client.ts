@@ -6,6 +6,10 @@ import {
   SKILL_MANAGEMENT_TOOL_ID,
   type SkillCommand,
 } from "@/shared/runtime/skills";
+import type {
+  SkillSettingsSnapshot,
+  SkillSettingsSave,
+} from "@/shared/runtime/skill-settings";
 import type { ToolArguments } from "@/shared/runtime/tools";
 import { backgroundJsRuntimeBridge } from "./background-js-runtime-bridge";
 const client = createBackendToolsClient({
@@ -22,3 +26,19 @@ export function invokeSkill<T = unknown>(
     ? client.query<T>(SKILL_MANAGEMENT_TOOL_ID, command, payload)
     : client.execute<T>(SKILL_MANAGEMENT_TOOL_ID, command, payload);
 }
+
+export const backendSkillSettingsClient = {
+  read: () =>
+    client.query<SkillSettingsSnapshot>(
+      SKILL_MANAGEMENT_TOOL_ID,
+      "get_skill_settings",
+      {}
+    ),
+  save: (command: SkillSettingsSave) =>
+    client.execute<{ revision: string }>(
+      SKILL_MANAGEMENT_TOOL_ID,
+      "save_skill_settings",
+      JSON.parse(JSON.stringify(command)) as ToolArguments,
+      { operationId: command.operationId }
+    ),
+};

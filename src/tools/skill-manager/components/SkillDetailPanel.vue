@@ -372,7 +372,7 @@ async function handleSaveFile() {
       if (isFromBuiltin.value) {
         const info = store.getInstallInfo(props.manifest.name);
         if (info) {
-          store.updateInstallRecord(props.manifest.name, {
+          await store.updateInstallRecord(props.manifest.name, {
             ...info,
             userModified: true,
           });

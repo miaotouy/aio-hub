@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type {
+  BackgroundSkillSettingsChangedEvent,
   BackgroundKeyStateEvent,
   BackgroundChatPipelineSettingsChangedEvent,
   BackgroundUserProfilesChangedEvent,
@@ -35,6 +36,7 @@ export type BackgroundWorkerMessage =
   | { type: "response"; response: BackgroundJsRuntimeResponse }
   | BackgroundUserProfilesChangedEvent
   | BackgroundChatPipelineSettingsChangedEvent
+  | BackgroundSkillSettingsChangedEvent
   | BackgroundKeyStateEvent
   | HostServiceRequest;
 export type BackgroundHostMessage =

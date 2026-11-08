@@ -59,7 +59,7 @@ export function useSkillManager() {
 
   /** 切换技能启用状态 */
   function toggleSkill(name: string) {
-    store.toggleSkill(name);
+    return store.toggleSkill(name);
   }
 
   /** 卸载技能（user 来源或从内置安装的均可卸载） */
@@ -79,7 +79,7 @@ export function useSkillManager() {
     if (result === null) return false;
 
     // 从 store 中移除（包括清理 builtinInstallRecords）
-    store.removeSkill(name);
+    await store.removeSkill(name);
     return true;
   }
 
@@ -101,7 +101,7 @@ export function useSkillManager() {
     if (result === null) return false;
 
     // 同步 Store 中的配置（如禁用状态）
-    store.renameSkill(oldName, newName);
+    await store.renameSkill(oldName, newName);
 
     // 刷新列表以同步状态
     await initialize();
@@ -123,7 +123,7 @@ export function useSkillManager() {
     if (result === null) return false;
 
     // 从 store 中移除
-    store.removeBundle(bundleName);
+    await store.removeBundle(bundleName);
 
     // 刷新列表以同步状态
     await initialize();

@@ -48,6 +48,7 @@ interface Host {
   spawnWorker(): NativeWorker;
   onUserProfilesChanged?(): void;
   onPipelineSettingsChanged?(): void;
+  onSkillSettingsChanged?(): void;
   onKeyState?(
     snapshot: import("../src/llm-apis/configuration/keyProtocol").KeyStateSnapshot
   ): void;
@@ -212,6 +213,16 @@ export class BackgroundRuntime {
           this.host.onUserProfilesChanged?.();
         } catch {
           /* An observer cannot reject an accepted edit. */
+        }
+      } else if (
+        message?.type === "skill-settings-changed" &&
+        instance.ready &&
+        !instance.stopping
+      ) {
+        try {
+          this.host.onSkillSettingsChanged?.();
+        } catch {
+          /* Observer only. */
         }
       } else if (
         message?.type === "chat-pipeline-settings-changed" &&

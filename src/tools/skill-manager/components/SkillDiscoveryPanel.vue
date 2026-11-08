@@ -178,7 +178,7 @@ async function loadAvailableSkills() {
     // 目前只实现了内置源
     availableSkills.value = await SkillService.listBuiltinSkills();
     // 同步安装记录：清理已被卸载的内置 skill 的记录，确保状态正确
-    store.syncInstallRecords();
+    await store.syncInstallRecords();
   } finally {
     loading.value = false;
   }

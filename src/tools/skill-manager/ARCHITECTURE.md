@@ -8,8 +8,8 @@
 
 当前接线分为两部分：
 
-- **已交后台**：扫描与清单解析、资源读写、目录浏览、内置模板、ZIP／Git 包准备、单技能及集合包安装、重命名、卸载、脚本进程、取消与临时工作区回收。
-- **继续交接**：`skillManagerStore` 的配置持久化与跨窗口投影、保存态启用策略、环境变量迁移，以及 `skill:system` 的动态激活方法、权限与 Agent 工具目录。旧 `SkillBridgeFactory`／`SkillManagerProxy` 保留为迁移来源；管理页刷新只更新读取投影。
+- **已交后台**：扫描与清单解析、资源读写、目录浏览、内置模板、ZIP／Git 包准备、单技能及集合包安装、重命名、卸载、脚本进程、取消与临时工作区回收；配置读取、版本保存、兼容备份与跨窗口通知。
+- **继续交接**：保存态启用策略、安装／重命名／卸载后的配置联动、环境变量迁移，以及 `skill:system` 的动态激活方法、权限与 Agent 工具目录。旧 `SkillBridgeFactory`／`SkillManagerProxy` 保留为迁移来源；管理页刷新只更新读取投影。
 
 技能与集合包继续使用既有文件布局，本批沿用原配置结构和安装内容。
 
@@ -20,6 +20,8 @@
 | `src/tools/skill-manager/`                        | 双栏工作区、安装弹窗、资源编辑器、配置及目录展示 |
 | `src/services/backend-skills-client.ts`           | 将窗口管理操作映射到共享工具客户端               |
 | `src/shared/runtime/skills.ts`                    | 管理方法目录、查询／任务分类和服务身份           |
+| `src/backend/skills/settings.ts`                  | 配置仓储、兼容读取、版本保存、备份及保存回执     |
+| `src/shared/runtime/skill-settings.ts`            | 配置类型、默认投影与保存契约                     |
 | `src/backend/skills/management.ts`                | 装配管理服务、方法租约、任务及退出生命周期       |
 | `src/background-runtime/skills/skill-manager.ts`  | 单进程操作队列、安装事务、包与子进程所有者       |
 | `src/background-runtime/skills/skill-files.ts`    | 路径约束、frontmatter、资源索引和有界目录扫描    |
@@ -43,6 +45,7 @@
 
 以下方法通过 `tools.query` 读取：
 
+- `get_skill_settings`：当前保存态配置与版本
 - `get_all_skill_manifests`、`get_well_known_skill_paths`
 - `read_skill_resource`、`list_skill_directory`
 - `list_builtin_skills`、`get_builtin_skill_version`
@@ -52,7 +55,7 @@
 
 ### 3.2 持久任务
 
-写入、安装、重置、重命名、卸载、包准备与清理、脚本执行通过 `tools.submit` 取得持久回执，由共享客户端观察结果。
+配置保存、资源写入、安装、重置、重命名、卸载、包准备与清理、脚本执行通过 `tools.submit` 取得持久回执，由共享客户端观察结果。
 
 - 同操作身份与输入重试取得原回执；窗口刷新后可重新读取任务状态。
 - 输入内容和运行环境只参与执行，任务摘要关闭；领域资源文件继续保存实际内容。
@@ -64,17 +67,25 @@
 
 ### 4.1 文件布局
 
-| 路径                                       | 内容                             |
-| ------------------------------------------ | -------------------------------- |
-| `{应用数据根}/skills/<name>/`              | 用户安装技能及资源               |
-| `{应用数据根}/skills/_bundles/<name>.json` | 集合包所有权记录                 |
-| `{应用数据根}/skill-manager/config.json`   | 既有技能配置，配置所有者继续交接 |
-| `{应用数据根}/work/skill-packages/`        | 后台签发的包准备工作区           |
-| `{宿主资源目录}/skills/`                   | 只读内置模板                     |
+| 路径                                       | 内容                         |
+| ------------------------------------------ | ---------------------------- |
+| `{应用数据根}/skills/<name>/`              | 用户安装技能及资源           |
+| `{应用数据根}/skills/_bundles/<name>.json` | 集合包所有权记录             |
+| `{应用数据根}/skill-manager/config.json`   | 后台持有的技能配置与保存回执 |
+| `{应用数据根}/work/skill-packages/`        | 后台签发的包准备工作区       |
+| `{宿主资源目录}/skills/`                   | 只读内置模板                 |
 
 外部目录只扫描显式启用的条目。文件遍历遵循嵌套 `.gitignore`，过滤依赖、版本控制和隐藏资源，限制深度、文件数量和总字节数。资源操作重新按当前保存态扫描解析技能身份。
 
-### 4.2 清单与渐进披露
+### 4.2 配置所有权与编辑投影
+
+- `SkillSettingsRepository` 沿用 `skill-manager/config.json`，补齐旧字段默认值与内置安装记录别名。首次保存先备份原始字节到同模块 `backups/`，保留未知根字段和原环境变量内容。
+- 保存携带操作身份、期望版本和完整编辑投影。后台串行化、持有文件锁并原子替换；旧版本冲突保留原文件，同操作重试返回原保存版本。每次接受保存生成新版本，即使设置恢复原值也能识别期间发生的编辑。
+- 配置读取属于临时查询，保存任务只返回版本。配置和环境变量内容保持领域用途，变更通知 `skill-settings://changed` 只携带失效信号。
+- 窗口退出 ConfigManager 写入，仅维护可编辑投影。干净投影收到通知后重新读取；未保存编辑和未确认操作继续保留，保存失败时显示重试与重新加载入口。保存期间新增的本地编辑在当前回执确认后继续提交。
+- 环境变量迁移及安装后的领域联动目前仍由管理界面发起，执行侧保存态策略与 Agent 授权继续交接。
+
+### 4.3 清单与渐进披露
 
 `SkillManifest` 保留 camelCase 数据契约，包含名称、摘要、完整指令、来源、资源索引及脚本索引。扫描通过 YAML frontmatter 解析清单。
 
@@ -99,6 +110,8 @@ Agent 的目标披露方式继续沿用：摘要进入 `activate_<name>` 方法�
 ## 6. 验证入口
 
 - `src/backend/skills/manager.test.ts`：共享扫描、资源、包、安装事务、路径安全、真实脚本及工作区回收。
+- `src/backend/skills/settings.test.ts`：旧数据读取与备份、版本冲突、保存回放、路径约束及退出排空。
+- `src/tools/skill-manager/__tests__/skill-settings-state.test.ts`：未确认回执重试、保存期间编辑、跨窗口失效、冲突及迟到读取隔离。
 - `src/backend/skills/management.test.ts`：管理服务的回执恢复、临时资源读取、任务存储隐私、调用边界、取消与物理排空。
 - `src/tools/skill-manager/__tests__/skill-manager.refresh.test.ts`：目录刷新失败与成功重试的投影行为。
 - 两端真实桌面使用隔离数据验证生产安装弹窗、资源编辑、脚本、刷新重连、取消与 ZIP 下载安装。

@@ -114,6 +114,7 @@ enum WorkerFrame {
     },
     UserProfilesChanged {},
     ChatPipelineSettingsChanged {},
+    SkillSettingsChanged {},
     KeyState {
         snapshot: Value,
     },
@@ -357,6 +358,9 @@ async fn start_locked(
                 Ok(WorkerFrame::UserProfilesChanged {}) => {
                     let _ = reader_app.emit("user-profiles://changed", ());
                 }
+                Ok(WorkerFrame::SkillSettingsChanged {}) => {
+                    let _ = reader_app.emit("skill-settings://changed", ());
+                }
                 Ok(WorkerFrame::ChatPipelineSettingsChanged {}) => {
                     let _ = reader_app.emit("chat-pipeline://changed", ());
                 }
@@ -415,6 +419,7 @@ async fn start_locked(
                 }
                 WorkerFrame::Response { .. }
                 | WorkerFrame::UserProfilesChanged {}
+                | WorkerFrame::SkillSettingsChanged {}
                 | WorkerFrame::ChatPipelineSettingsChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {

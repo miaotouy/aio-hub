@@ -13,7 +13,7 @@
 // limitations under the License.
 
 /**
- * Skill 清单（与 Rust SkillManifest 结构一致）
+ * Skill 清单（共享后台与编辑投影的数据契约）
  */
 export interface SkillManifest {
   /** 技能名称 */

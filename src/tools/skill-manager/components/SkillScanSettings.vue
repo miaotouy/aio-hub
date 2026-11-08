@@ -15,7 +15,14 @@
 -->
 
 <template>
-  <div class="skill-scan-settings">
+  <el-form
+    class="skill-scan-settings"
+    :disabled="
+      !store.configReady ||
+      store.configLoading ||
+      (store.configPending && !store.configSaving)
+    "
+  >
     <!-- 终端/Shell 偏好 -->
     <div class="section">
       <div class="section-header">
@@ -98,7 +105,7 @@
         <div class="section-title-row">
           <h3>外部兼容扫描</h3>
           <el-switch
-            v-model="externalScanEnabled"
+            :model-value="externalScanEnabled"
             @change="handleExternalScanToggle"
           />
         </div>
@@ -185,7 +192,7 @@
       <LoaderCircle class="spinner-icon" :size="16" />
       <span>正在加载预设路径...</span>
     </div>
-  </div>
+  </el-form>
 </template>
 
 <script setup lang="ts">
@@ -223,12 +230,7 @@ const runtimeList: {
   },
 ];
 
-const externalScanEnabled = computed({
-  get: () => store.config.externalScanEnabled,
-  set: (val: boolean) => {
-    store.updateConfig({ externalScanEnabled: val });
-  },
-});
+const externalScanEnabled = computed(() => store.config.externalScanEnabled);
 
 const customPaths = computed(() => {
   // 过滤出不在已知预设列表中的路径（即用户自定义的）

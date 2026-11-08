@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { SkillSettingsRepository } from "./settings";
 import {
   SkillManager,
   type SkillHost,
@@ -10,21 +11,29 @@ import {
   SKILL_MANAGEMENT_TOOL_ID,
 } from "../../shared/runtime/skills";
 import type { JsonValue } from "../../shared/runtime/tools";
-import { ToolRuntimeError, type ToolService } from "../tools/types";
+import {
+  ToolRuntimeError,
+  ToolCleanupError,
+  type ToolService,
+} from "../tools/types";
 
-export type SkillManagementPorts = Omit<SkillHost, "root">;
+export type SkillManagementPorts = Omit<SkillHost, "root"> & {
+  settingsChanged?(): void;
+};
 /** One queue, preparation-workspace set and process owner per application. */
 export function createSkillManagementTool(
   root: string,
   ports: SkillManagementPorts
 ): ToolService {
   let manager: SkillManager | undefined;
+  let settings: SkillSettingsRepository | undefined;
   return {
     id: SKILL_MANAGEMENT_TOOL_ID,
     name: "技能管理",
     description: "扫描、安装及管理技能资源",
     start() {
       manager = new SkillManager({ ...ports, root });
+      settings = new SkillSettingsRepository(root, ports.settingsChanged);
     },
     methods: [...SKILL_QUERY_COMMANDS, ...SKILL_TASK_COMMANDS].map(
       (command) => ({
@@ -44,20 +53,35 @@ export function createSkillManagementTool(
         summarizeRequest: () => null,
         async invoke(args, context) {
           context.signal.throwIfAborted();
-          if (!manager)
+          if (!manager || !settings)
             throw new ToolRuntimeError(
               "SKILL_UNAVAILABLE",
               "技能管理服务尚未启动，请重试"
             );
+          if (command === "get_skill_settings")
+            return (await settings.read(
+              context.signal
+            )) as unknown as JsonValue;
+          if (command === "save_skill_settings")
+            return await settings.save(args);
           return ((await manager.run(command, args, context.signal)) ??
             null) as JsonValue;
         },
       })
     ),
     async dispose() {
-      const owner = manager;
+      const owner = manager,
+        configOwner = settings;
       manager = undefined;
-      await owner?.shutdown();
+      settings = undefined;
+      const settled = await Promise.allSettled([
+        owner?.shutdown(),
+        configOwner?.shutdown(),
+      ]);
+      const errors = settled
+        .filter((entry) => entry.status === "rejected")
+        .map((entry) => entry.reason);
+      if (errors.length) throw new ToolCleanupError(errors, "技能服务退出失败");
     },
   };
 }

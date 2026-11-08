@@ -242,7 +242,7 @@ async function loadEnvData() {
     if (migrated) {
       envMigrated.value = true;
       // 清理 config 中的旧数据
-      store.setSkillEnvVars(skillId, {});
+      await store.setSkillEnvVars(skillId, {});
     }
   }
 

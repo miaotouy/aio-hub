@@ -108,7 +108,8 @@ export class BackgroundRuntimeServices {
     network?: BackgroundModelHostCapabilities,
     context?: BackgroundContextHostCapabilities,
     publishUserProfilesChanged?: () => void,
-    publishPipelineSettingsChanged?: () => void
+    publishPipelineSettingsChanged?: () => void,
+    publishSkillSettingsChanged?: () => void
   ) {
     if (root) {
       this.chatPipelineSettings = new ChatPipelineSettingsRepository(
@@ -134,6 +135,7 @@ export class BackgroundRuntimeServices {
         context?.getBuiltinSkillRoot
           ? {
               builtinRoot: () => context.getBuiltinSkillRoot!(),
+              settingsChanged: publishSkillSettingsChanged,
               fetch: network?.resolveProxy
                 ? (url, init) =>
                     llmHttpFetch(

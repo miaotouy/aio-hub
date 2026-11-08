@@ -16,91 +16,43 @@
  * skillManagerStore — 技能管理 Store
  *
  * 管理 Skill 的配置和运行时状态。
- * 配置通过 ConfigManager 持久化。
+ * 配置从共享后台读取，窗口只保留编辑投影。
  */
 import { defineStore } from "pinia";
-import { ref, computed } from "vue";
-import { createConfigManager, type ConfigManager } from "@/utils/configManager";
-import type {
-  SkillManifest,
-  ExternalScanPath,
-  RuntimeSettings,
-  TerminalPreferences,
-  BuiltinInstallInfo,
-  SkillSource,
-} from "../types";
+import { ref, computed, onScopeDispose } from "vue";
+import type { SkillManifest, BuiltinInstallInfo } from "../types";
 
-export interface SkillManagerConfig {
-  /** 总开关 */
-  enabled: boolean;
-  /** 禁用的 Skill ID 列表（skillName） */
-  disabledSkillIds: string[];
-  /** 禁用的 Bundle 列表（整体禁用时，其下所有 skill 都禁用） */
-  disabledBundleIds: string[];
-  /** 是否自动激活匹配的 Skill */
-  autoActivate: boolean;
-  /** 外部扫描总开关 */
-  externalScanEnabled: boolean;
-  /** 外部扫描路径列表（每个带 id/path/enabled） */
-  externalScanPaths: ExternalScanPath[];
-  /** 运行环境配置 */
-  runtimeSettings: RuntimeSettings;
-  /** 终端/Shell 偏好 */
-  terminalPreferences: TerminalPreferences;
-  /** Per-skill 环境变量配置 (skillName -> { key: value }) */
-  skillEnvVars: Record<string, Record<string, string>>;
-  /** 已配置的 Skill 源列表 */
-  sources: SkillSource[];
-  /** 内置 skill 安装记录 */
-  builtinInstallRecords: Record<string, BuiltinInstallInfo>;
-}
-
-const defaultRuntimeSettings: RuntimeSettings = {
-  javascript: { command: "" }, // 空 = 自动检测：bun > node
-  python: { command: "" }, // 空 = 自动检测：python
-  shell: { command: "" }, // 空 = 自动检测：bash/sh
-  powershell: { command: "" }, // 空 = 自动检测：powershell
-};
-
-const defaultTerminalPreferences: TerminalPreferences = {
-  defaultShell: "auto-detect",
-  commandChainStyle: "auto",
-};
-
-const defaultSources: SkillSource[] = [
-  {
-    id: "builtin",
-    type: "builtin",
-    name: "内置技能",
-    enabled: true,
-  },
-];
-
-const defaultConfig: SkillManagerConfig = {
-  enabled: true,
-  disabledSkillIds: [],
-  disabledBundleIds: [],
-  autoActivate: false,
-  externalScanEnabled: false,
-  externalScanPaths: [],
-  runtimeSettings: { ...defaultRuntimeSettings },
-  terminalPreferences: { ...defaultTerminalPreferences },
-  skillEnvVars: {},
-  sources: [...defaultSources],
-  builtinInstallRecords: {},
-};
-
-const configManager: ConfigManager<SkillManagerConfig> = createConfigManager({
-  moduleName: "skill-manager",
-  fileName: "config.json",
-  fileType: "json",
-  createDefault: () => ({ ...defaultConfig }),
-});
+export type { SkillManagerConfig } from "@/shared/runtime/skill-settings";
+import type { SkillManagerConfig } from "@/shared/runtime/skill-settings";
+import { createSkillSettingsState } from "./skillSettingsState";
+import { backendSkillSettingsClient } from "@/services/backend-skills-client";
+import { listen } from "@/platform/native/events";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+const errors = createModuleErrorHandler("skill-manager/settings");
 
 import type { BundleMetadata } from "../types";
 
 export const useSkillManagerStore = defineStore("skill-manager", () => {
-  const config = ref<SkillManagerConfig>({ ...defaultConfig });
+  const settings = createSkillSettingsState(
+    backendSkillSettingsClient,
+    (error) => errors.handle(error, { showToUser: false })
+  );
+  const { config } = settings;
+  let stopped = false,
+    unlisten: (() => void) | undefined;
+  void listen("skill-settings://changed", () => {
+    void settings.refresh();
+  })
+    .then((stop) => {
+      if (stopped) stop();
+      else unlisten = stop;
+    })
+    .catch((error) => errors.handle(error, { showToUser: false }));
+  onScopeDispose(() => {
+    stopped = true;
+    unlisten?.();
+    settings.stop();
+  });
   const manifests = ref<SkillManifest[]>([]);
   const bundles = ref<BundleMetadata[]>([]);
   const scanStatus = ref<"idle" | "scanning" | "ready" | "error">("idle");
@@ -108,6 +60,7 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
 
   /** 已启用的 Skill 清单（过滤掉禁用的，以及所属 Bundle 被禁用的） */
   const enabledManifests = computed(() => {
+    if (!config.value.enabled) return [];
     return manifests.value.filter((m) => {
       // 检查 skill 自身是否被禁用
       if (config.value.disabledSkillIds.includes(m.name)) {
@@ -129,48 +82,18 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
     manifests.value.map((m) => m.name)
   );
 
-  /** 加载配置（含深度合并默认值，确保新字段有默认值） */
   async function loadConfig() {
-    const loaded = await configManager.load();
-    // 深度合并：确保新增字段有默认值
-    config.value = {
-      ...loaded,
-      disabledBundleIds: loaded.disabledBundleIds ?? [],
-      runtimeSettings: {
-        javascript: {
-          command: loaded.runtimeSettings?.javascript?.command ?? "",
-        },
-        python: { command: loaded.runtimeSettings?.python?.command ?? "" },
-        shell: { command: loaded.runtimeSettings?.shell?.command ?? "" },
-        powershell: {
-          command: loaded.runtimeSettings?.powershell?.command ?? "",
-        },
-      },
-      terminalPreferences: {
-        defaultShell: loaded.terminalPreferences?.defaultShell ?? "auto-detect",
-        commandChainStyle:
-          loaded.terminalPreferences?.commandChainStyle ?? "auto",
-      },
-      // 清洗 externalScanPaths：剔除缺少 path 的无效旧数据
-      externalScanPaths: (loaded.externalScanPaths ?? []).filter(
-        (p) => typeof p.path === "string" && p.path.trim().length > 0
-      ),
-      skillEnvVars: loaded.skillEnvVars ?? {},
-      sources: loaded.sources ?? [...defaultSources],
-      builtinInstallRecords:
-        loaded.builtinInstallRecords ?? (loaded as any).ejectedBuiltins ?? {},
-    };
+    if (!(await settings.refresh()))
+      throw new Error(
+        settings.error.value || "技能配置有未保存的编辑，请先保存或重新加载"
+      );
   }
-
-  /** 保存配置 */
-  async function saveConfig() {
-    await configManager.save(config.value);
-  }
+  const saveConfig = settings.save;
 
   /** 更新配置并持久化 */
   async function updateConfig(updates: Partial<SkillManagerConfig>) {
     Object.assign(config.value, updates);
-    await saveConfig();
+    return await saveConfig();
   }
 
   /** 设置已扫描的清单 */
@@ -202,7 +125,7 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
     } else {
       config.value.disabledSkillIds.push(name);
     }
-    saveConfig();
+    return saveConfig();
   }
 
   /** 切换 Bundle 启用/禁用 */
@@ -213,7 +136,7 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
     } else {
       config.value.disabledBundleIds.push(bundleName);
     }
-    saveConfig();
+    return saveConfig();
   }
 
   /** 判断 Bundle 是否启用 */
@@ -238,7 +161,7 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
       config.value.disabledBundleIds.splice(idx, 1);
     }
     bundles.value = bundles.value.filter((b) => b.name !== bundleName);
-    saveConfig();
+    return saveConfig();
   }
 
   /** 移除一个技能（卸载后清理） */
@@ -253,7 +176,7 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
     delete config.value.builtinInstallRecords[name];
     activeSkillNames.value.delete(name);
     manifests.value = manifests.value.filter((m) => m.name !== name);
-    saveConfig();
+    return saveConfig();
   }
 
   /** 重命名技能（更新配置中的 ID） */
@@ -276,7 +199,7 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
       delete config.value.skillEnvVars[oldName];
     }
 
-    saveConfig();
+    return saveConfig();
   }
 
   /** 判断技能是否启用 */
@@ -321,9 +244,8 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
         changed = true;
       }
     }
-    if (changed) {
-      saveConfig();
-    }
+    if (changed) return saveConfig();
+    return Promise.resolve(true);
   }
 
   /** 获取指定 Skill 的环境变量 */
@@ -338,7 +260,7 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
     } else {
       config.value.skillEnvVars[skillName] = envVars;
     }
-    saveConfig();
+    return saveConfig();
   }
 
   /** 重置激活状态（对话轮次结束） */
@@ -348,6 +270,14 @@ export const useSkillManagerStore = defineStore("skill-manager", () => {
 
   return {
     config,
+    configReady: settings.ready,
+    configLoading: settings.loading,
+    configSaving: settings.saving,
+    configError: settings.error,
+    configDirty: settings.dirty,
+    configPending: settings.hasPendingSave,
+    retryConfig: settings.retry,
+    reloadConfig: () => settings.refresh(true),
     manifests,
     bundles,
     scanStatus,

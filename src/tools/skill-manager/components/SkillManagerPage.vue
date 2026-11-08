@@ -22,7 +22,13 @@
         <h2>技能管理</h2>
         <div class="master-toggle">
           <el-switch
-            v-model="skillEnabled"
+            :model-value="store.config.enabled"
+            :disabled="
+              !store.configReady ||
+              store.configSaving ||
+              store.configPending ||
+              store.configLoading
+            "
             @change="handleMasterToggle"
             size="small"
           />
@@ -44,6 +50,29 @@
           >安装技能</el-button
         >
       </div>
+    </div>
+
+    <div
+      v-if="store.configError || store.configDirty || store.configPending"
+      class="config-status"
+      role="status"
+    >
+      <span>{{
+        store.configError ||
+        (store.configSaving ? "正在保存技能配置…" : "技能配置有未保存的更改")
+      }}</span>
+      <el-button
+        size="small"
+        :disabled="store.configSaving || store.configLoading"
+        @click="store.saveConfig()"
+        >{{ store.configPending ? "重试保存" : "保存更改" }}</el-button
+      >
+      <el-button
+        size="small"
+        :disabled="store.configSaving || store.configLoading"
+        @click="store.reloadConfig()"
+        >重新加载</el-button
+      >
     </div>
 
     <!-- 标签页切换 -->
@@ -119,7 +148,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
+import { ref, onMounted } from "vue";
 import { LoaderCircle, AlertTriangle } from "lucide-vue-next";
 import { customMessage } from "@/utils/customMessage";
 import { useSkillManager } from "../composables/useSkillManager";
@@ -136,13 +165,6 @@ const loading = ref(false);
 const selectedManifest = ref<SkillManifest | null>(null);
 const showInstallDialog = ref(false);
 const activeTab = ref("skills");
-
-const skillEnabled = computed({
-  get: () => store.config.enabled,
-  set: (val: boolean) => {
-    store.updateConfig({ enabled: val });
-  },
-});
 
 async function handleMasterToggle(val: boolean) {
   await store.updateConfig({ enabled: val });
@@ -201,7 +223,7 @@ async function handleRefresh() {
     const count = store.manifests.length;
 
     // 同步内置安装记录：清理已被卸载的 skill 的记录
-    store.syncInstallRecords();
+    await store.syncInstallRecords();
 
     // 刷新后重新同步选中的 manifest 对象，确保详情面板更新
     if (currentName) {
@@ -226,6 +248,18 @@ function handleInstalled() {
 </script>
 
 <style scoped>
+.config-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-color);
+}
+.config-status > span {
+  flex: 1;
+}
+
 .skill-manager-page {
   height: 100%;
   display: flex;

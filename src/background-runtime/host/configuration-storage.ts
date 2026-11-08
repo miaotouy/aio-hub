@@ -41,7 +41,8 @@ export class NodeChannelFileStorage<
           "llm-service/" + this.lockName
         );
         let compromised: Error | undefined;
-        const release = await lock(dir, {
+        // proper-lockfile keys in-process ownership by this target, even with a custom lockfilePath.
+        const release = await lock(lockfilePath, {
           realpath: false,
           lockfilePath,
           stale: 30000,

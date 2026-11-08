@@ -15,51 +15,13 @@ export type ContextFilePolicy = Omit<AgentFileSecurity, "approvalGranted"> & {
 export class ContextFilePolicyReader {
   constructor(
     private root: string,
-    private getDefaultDirectories: () => Promise<string[]>
+    readonly getDefaultDirectories: () => Promise<string[]>
   ) {}
   async load(): Promise<ContextFilePolicy> {
-    const relative = "aio-file-operator/config.json";
-    const target = await applicationPath(this.root, relative);
-    let loaded: Record<string, unknown> = {};
-    let file;
-    try {
-      file = await fs.open(target, "r");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    if (file) {
-      try {
-        const stat = await file.stat();
-        if (!stat.isFile() || stat.size > MAX_POLICY_BYTES)
-          throw new Error("文件安全配置需为 1 MiB 内的普通文件");
-        // Bound reads as well as stat: a concurrent writer may grow the opened file.
-        const buffer = Buffer.alloc(MAX_POLICY_BYTES + 1);
-        let bytes = 0;
-        while (bytes < buffer.length) {
-          const read = await file.read(
-            buffer,
-            bytes,
-            buffer.length - bytes,
-            null
-          );
-          if (!read.bytesRead) break;
-          bytes += read.bytesRead;
-        }
-        if (bytes > MAX_POLICY_BYTES)
-          throw new Error("文件安全配置超过大小限制");
-        const parsed: unknown = JSON.parse(
-          new TextDecoder("utf-8", { fatal: true }).decode(
-            buffer.subarray(0, bytes)
-          )
-        );
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-          throw new Error("文件安全配置格式无效");
-        loaded = parsed as Record<string, unknown>;
-        await applicationPath(this.root, relative);
-      } finally {
-        await file.close();
-      }
-    }
+    const { loaded } = await readFileOperatorDocument(this.root);
+    return this.normalize(loaded);
+  }
+  async normalize(loaded: Record<string, unknown>): Promise<ContextFilePolicy> {
     const mode =
       loaded.sandboxMode === undefined ? "whitelist" : loaded.sandboxMode;
     if (mode !== "whitelist" && mode !== "blacklist")
@@ -141,4 +103,51 @@ export class ContextFilePolicyReader {
       maxFileSize: size,
     };
   }
+}
+
+export async function readFileOperatorDocument(
+  root: string
+): Promise<{ loaded: Record<string, unknown>; raw: string | null }> {
+  const relative = "aio-file-operator/config.json";
+  const target = await applicationPath(root, relative);
+  let loaded: Record<string, unknown> = {};
+  let raw: string | null = null;
+  let file;
+  try {
+    file = await fs.open(target, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (file) {
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size > MAX_POLICY_BYTES)
+        throw new Error("文件安全配置需为 1 MiB 内的普通文件");
+      // Bound reads as well as stat: a concurrent writer may grow the opened file.
+      const buffer = Buffer.alloc(MAX_POLICY_BYTES + 1);
+      let bytes = 0;
+      while (bytes < buffer.length) {
+        const read = await file.read(
+          buffer,
+          bytes,
+          buffer.length - bytes,
+          null
+        );
+        if (!read.bytesRead) break;
+        bytes += read.bytesRead;
+      }
+      if (bytes > MAX_POLICY_BYTES) throw new Error("文件安全配置超过大小限制");
+      raw = new TextDecoder("utf-8", { fatal: true }).decode(
+        buffer.subarray(0, bytes)
+      );
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        throw new Error("文件安全配置格式无效");
+      loaded = parsed as Record<string, unknown>;
+      await applicationPath(root, relative);
+    } finally {
+      await file.close();
+    }
+  }
+  return { loaded, raw };
 }

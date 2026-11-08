@@ -18,7 +18,9 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import { useVcpDistributedStore } from "@/tools/vcp-connector/stores/vcpDistributedStore";
 import * as actions from "../actions";
-import { getDefaultAllowedDirectories, DEFAULT_CONFIG } from "../config";
+import { DEFAULT_CONFIG } from "../config";
+import { fileOperatorSettingsClient } from "@/services/file-operator-settings-client";
+import type { FileOperatorSettingsSnapshot } from "@/shared/file-operator/settings";
 import type { AioFileOperatorConfig, OperationLogEntry } from "../types";
 
 const errorHandler = createModuleErrorHandler("AioFileOperator/UI");
@@ -38,9 +40,19 @@ export function useFileOperator() {
   const workingDirectory = ref<string | null>(null);
   const maxFileSizeMB = ref(10);
   const logs = ref<OperationLogEntry[]>([]);
+  let settings: FileOperatorSettingsSnapshot | undefined;
+  const settingsError = ref("");
+  const loadingSettings = ref(false);
+  let legacyLogs: OperationLogEntry[] = [];
+  const updateLogs = () => {
+    logs.value = [...legacyLogs, ...(settings?.securityAudit ?? [])]
+      .sort((a, b) => a.timestamp - b.timestamp)
+      .slice(-100);
+  };
   onScopeDispose(
     actions.subscribeOperationLogs((entries) => {
-      logs.value = entries;
+      legacyLogs = entries;
+      updateLogs();
     })
   );
   const newDirectoryPath = ref("");
@@ -87,26 +99,58 @@ export function useFileOperator() {
 
   // 加载配置
   async function loadConfig() {
-    config.value = await actions.getConfig();
-    workingDirectory.value = await actions.getWorkingDirectory();
-    maxFileSizeMB.value = Math.round(config.value.maxFileSize / 1024 / 1024);
+    loadingSettings.value = true;
+    try {
+      await saveQueue;
+      settings = await fileOperatorSettingsClient.read();
+      config.value = settings.config;
+      workingDirectory.value = settings.workspace;
+      updateLogs();
+      maxFileSizeMB.value = Math.round(config.value.maxFileSize / 1024 / 1024);
+      settingsError.value = "";
+    } catch (error) {
+      settingsError.value =
+        error instanceof Error ? error.message : "加载文件安全配置失败，请重试";
+      errorHandler.handle(error as Error, { userMessage: settingsError.value });
+    } finally {
+      loadingSettings.value = false;
+    }
   }
 
-  let configSaveRevision = 0;
+  let saveQueue: Promise<boolean> = Promise.resolve(true);
 
   // 保存配置
-  async function saveConfig() {
-    const revision = ++configSaveRevision;
-    try {
-      await actions.setConfig(config.value);
-      return true;
-    } catch (error) {
-      errorHandler.handle(error as Error, {
-        userMessage: "保存安全配置失败，请重试",
-      });
-      if (revision === configSaveRevision) await loadConfig();
-      return false;
-    }
+  function saveConfig(): Promise<boolean> {
+    const draft: AioFileOperatorConfig = JSON.parse(
+      JSON.stringify(config.value)
+    );
+    const save = saveQueue.then(async () => {
+      try {
+        if (!settings) throw Error("请先加载文件安全配置后保存");
+        const receipt = await fileOperatorSettingsClient.save({
+          operationId: crypto.randomUUID(),
+          expectedRevision: settings.revision,
+          config: draft,
+        });
+        settings = { ...settings, revision: receipt.revision };
+        const latest = await fileOperatorSettingsClient.read();
+        settings = { ...latest, config: draft, revision: receipt.revision };
+        settingsError.value = "";
+        updateLogs();
+        return true;
+      } catch (error) {
+        settingsError.value =
+          error instanceof Error
+            ? error.message
+            : "保存安全配置失败，请保留编辑并重新加载配置";
+        errorHandler.handle(error as Error, {
+          userMessage: settingsError.value,
+        });
+        return false;
+      }
+    });
+    saveQueue = save;
+    return save;
   }
 
   // 更新最大文件大小
@@ -177,7 +221,8 @@ export function useFileOperator() {
   // 重置为默认
   async function resetToDefault() {
     if (config.value.sandboxMode === "blacklist") return;
-    config.value.allowedDirectories = await getDefaultAllowedDirectories();
+    config.value.allowedDirectories =
+      await fileOperatorSettingsClient.defaultDirectories();
     await saveConfig();
   }
 
@@ -249,17 +294,53 @@ export function useFileOperator() {
 
   // 刷新日志
   async function refreshLogs() {
-    logs.value = await actions.getOperationLogs();
+    const [previousLogs, snapshot] = await Promise.all([
+      actions.getOperationLogs(),
+      fileOperatorSettingsClient.read(),
+    ]);
+    legacyLogs = previousLogs;
+    // Reading audit updates never advances the configuration token behind an unsaved draft.
+    settings = settings
+      ? {
+          ...settings,
+          securityAudit: snapshot.securityAudit,
+          auditRevision: snapshot.auditRevision,
+        }
+      : snapshot;
+    updateLogs();
   }
+  let disposed = false;
+  let pollTimer: ReturnType<typeof setTimeout>;
+  const poll = async () => {
+    try {
+      await refreshLogs();
+    } catch (error) {
+      errorHandler.handle(error as Error, { showToUser: false });
+    } finally {
+      if (!disposed) pollTimer = setTimeout(poll, 5000);
+    }
+  };
+  pollTimer = setTimeout(poll, 5000);
+  onScopeDispose(() => {
+    disposed = true;
+    clearTimeout(pollTimer);
+  });
 
   // 清空日志
   async function clearLogs() {
+    const snapshot = settings ?? (await fileOperatorSettingsClient.read());
+    await fileOperatorSettingsClient.clearSecurityAudit({
+      operationId: crypto.randomUUID(),
+      expectedAuditRevision: snapshot.auditRevision,
+    });
     await actions.clearLogs();
     await refreshLogs();
   }
 
   return {
     config,
+    settingsError,
+    loadingSettings,
     workingDirectory,
     maxFileSizeMB,
     logs,

@@ -24,16 +24,26 @@
           <p>为 AI 智能体提供安全、受控的本地物理文件读写与目录管理能力</p>
         </div>
       </div>
+      <el-button :loading="loadingSettings" @click="loadConfig"
+        >重新加载配置</el-button
+      >
       <div class="status-badge" :class="{ active: isDistributedExposed }">
         <span class="dot"></span>
         {{ distributedStatusText }}
       </div>
     </div>
 
+    <el-alert
+      v-if="settingsError"
+      :title="settingsError"
+      type="error"
+      :closable="false"
+    />
+
     <!-- 主体内容 -->
     <div class="main-content">
       <!-- 左侧配置面板 -->
-      <div class="left-panel">
+      <div class="left-panel" :inert="loadingSettings || !workingDirectory">
         <SecurityConfigPanel
           :config="config"
           :working-directory="workingDirectory"
@@ -95,6 +105,8 @@ import AuditLogPanel from "./components/AuditLogPanel.vue";
 
 const {
   config,
+  settingsError,
+  loadingSettings,
   workingDirectory,
   maxFileSizeMB,
   logs,

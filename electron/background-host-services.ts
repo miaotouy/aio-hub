@@ -26,7 +26,9 @@ export function createBackgroundHostServices(owners: {
   environment: BackgroundHostServices["host.initialize"]["result"];
   resolveProxy?: (url: string) => Promise<string>;
   configuration: Pick<LlmConfiguration, "load">;
-  files?: Pick<ContextFilePolicyReader, "load">;
+  files?: Pick<ContextFilePolicyReader, "load"> & {
+    getDefaultDirectories?(): Promise<string[]>;
+  };
   assets?: {
     getRoot(): Promise<string>;
     importGenerated?(
@@ -76,6 +78,8 @@ export function createBackgroundHostServices(owners: {
         await owners.trashItem(input.path);
         return null;
       }
+      case "context.files.directories":
+        return owners.files?.getDefaultDirectories?.() ?? [];
       case "context.files.policy":
         if (!owners.files) throw new Error("文件策略服务尚未连接");
         return owners.files.load();

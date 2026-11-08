@@ -38,6 +38,11 @@ import { createModuleLogger } from "./logging";
 import { BackendToolRegistry } from "./tools/registry";
 import { BackendToolRuntime } from "./tools/runtime";
 import { NodeToolRuntimeStorage } from "./tools/node-storage";
+import { FileOperatorSettingsRepository } from "./file-operator/settings";
+import {
+  FILE_OPERATOR_SETTINGS_METHODS,
+  type FileOperatorSettingsRpc,
+} from "../shared/file-operator/settings";
 import { createFileOperatorTool } from "./file-operator/runtime";
 import { NodeToolFileAccess } from "./tools/files";
 import { createBuiltinTools } from "./tools/builtins";
@@ -45,6 +50,7 @@ import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
+  readonly fileSettings: FileOperatorSettingsRepository;
   readonly sessions: SessionRepository;
   readonly chatSessions: ChatGenerationSessionRuntime;
   readonly chatTools: ChatToolCycleRuntime;
@@ -64,8 +70,13 @@ export class BackendServices {
     models?: () => ChannelModelServices | undefined,
     private subAgents?: () => SubAgentRuntime,
     recycleFile?: import("./file-operator/runtime").FileOperatorPorts["recycle"],
-    extractPdfText?: import("./file-operator/runtime").FileOperatorPorts["extractPdfText"]
+    extractPdfText?: import("./file-operator/runtime").FileOperatorPorts["extractPdfText"],
+    defaultFileDirectories?: () => Promise<string[]>
   ) {
+    this.fileSettings = new FileOperatorSettingsRepository(
+      root,
+      defaultFileDirectories
+    );
     const sessions = (this.sessions = new SessionRepository(root));
     this.userProfiles = new UserProfileRepository(
       root,
@@ -187,6 +198,22 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if (
+      (FILE_OPERATOR_SETTINGS_METHODS as readonly string[]).includes(method)
+    ) {
+      if (method === "fileOperator.readSettings")
+        return this.fileSettings.read();
+      if (method === "fileOperator.defaultDirectories")
+        return this.fileSettings.defaultDirectories();
+      assertArguments(payload);
+      if (method === "fileOperator.saveSettings")
+        return this.fileSettings.save(
+          payload as unknown as FileOperatorSettingsRpc["fileOperator.saveSettings"]["params"]
+        );
+      return this.fileSettings.clearSecurityAudit(
+        payload as unknown as FileOperatorSettingsRpc["fileOperator.clearSecurityAudit"]["params"]
+      );
+    }
     if (
       (USER_PROFILE_REPOSITORY_METHODS as readonly string[]).includes(method)
     ) {
@@ -433,6 +460,7 @@ export class BackendServices {
       } finally {
         await this.sessions.close();
         await this.userProfiles.close();
+        await this.fileSettings.close();
       }
     }
   }

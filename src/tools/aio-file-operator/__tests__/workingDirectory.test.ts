@@ -12,7 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
+import { FileOperatorSettingsRepository } from "@/backend/file-operator/settings";
+import type { FileOperatorSettingsSave } from "@/shared/file-operator/settings";
+let root: string;
+let workspace: string;
+let repository: FileOperatorSettingsRepository;
+vi.mock("@/services/file-operator-settings-client", () => ({
+  fileOperatorSettingsClient: {
+    read: () => repository.read(),
+    save: (command: FileOperatorSettingsSave) => repository.save(command),
+  },
+}));
 
 const { invoke, parseDocx } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -20,8 +34,8 @@ const { invoke, parseDocx } = vi.hoisted(() => ({
 }));
 vi.mock("@/platform/native/core", () => ({ invoke }));
 vi.mock("@/utils/appPath", () => ({
-  getAppWorkDir: async () => "C:/AIO/workspace",
-  getAppConfigDir: async () => "C:/AIO",
+  getAppWorkDir: async () => workspace,
+  getAppConfigDir: async () => root,
 }));
 vi.mock("@/utils/docxParser", () => ({ parseDocx }));
 vi.mock("@/utils/logger", () => ({
@@ -32,7 +46,6 @@ vi.mock("@/utils/logger", () => ({
     error: vi.fn(),
   }),
 }));
-import { createConfigManager } from "@/utils/configManager";
 import { DEFAULT_CONFIG } from "../config";
 
 let actions: typeof import("../actions");
@@ -46,16 +59,19 @@ const original = {
 };
 
 beforeAll(async () => {
-  await createConfigManager({
-    moduleName: "aio-file-operator",
-    fileName: "config.json",
-    createDefault: () => original,
-  }).save(original);
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-file-workspace-"));
+  workspace = path.join(root, "workspace");
+  await fs.mkdir(path.join(root, "aio-file-operator"));
+  await fs.writeFile(
+    path.join(root, "aio-file-operator/config.json"),
+    JSON.stringify(original)
+  );
+  repository = new FileOperatorSettingsRepository(root);
   invoke.mockImplementation(async (command: string, args: any) => {
     if (command === "resolve_path_for_security") return args.path;
     if (command === "get_file_metadata") return { size: 4, isFile: true };
     if (command === "convert_legacy_document")
-      return "C:/AIO/workspace/conversions/document-1/note.docx";
+      return path.join(workspace, "conversions/document-1/note.docx");
     if (command === "read_file_binary") return [1, 2, 3, 4];
     return null;
   });
@@ -64,27 +80,29 @@ beforeAll(async () => {
   await actions.ensureInitialized();
 });
 
+afterAll(async () => {
+  await repository?.close();
+  if (root) await fs.rm(root, { recursive: true, force: true });
+});
+
 describe("常驻工作目录", () => {
-  // 保护已保存配置的升级契约：扩展名单、保留自定义范围与规则，并真实持久化。
+  // 保护后台保存态与兼容读取契约：工作目录、已有规则及后续撤权均从真实配置取得。
   it("adds the workspace to existing configuration and preserves user policy", async () => {
     const config = await actions.getConfig();
-    expect(config.allowedDirectories).toEqual([
-      "C:/Custom",
-      "C:/AIO/workspace",
-    ]);
+    expect(config.allowedDirectories).toEqual(["C:/Custom", workspace]);
     expect(config.blackListRules).toEqual(original.blackListRules);
     expect(config.sandboxMode).toBe("whitelist");
     expect((await actions.configManager.load()).allowedDirectories).toEqual(
       config.allowedDirectories
     );
-    expect(await actions.getWorkingDirectory()).toBe("C:/AIO/workspace");
+    expect(await actions.getWorkingDirectory()).toBe(workspace);
     const { AioFileOperatorRegistry } =
       await import("../aio-file-operator.registry");
     expect(
       await new AioFileOperatorRegistry().get_working_directory()
     ).toMatchObject({
       success: true,
-      data: { path: "C:/AIO/workspace" },
+      data: { path: workspace },
     });
   });
 
@@ -98,27 +116,39 @@ describe("常驻工作目录", () => {
         lineRange: { startLine: 2, endLine: 2, returnedLines: 1 },
       },
     });
-    expect((await actions.readFile("C:/AIO/config.json")).success).toBe(false);
     expect(
-      (await actions.readFile("C:/AIO/workspace-other/note.txt")).success
+      (await actions.readFile(path.join(root, "config.json"))).success
+    ).toBe(false);
+    expect(
+      (await actions.readFile(path.join(root, "workspace-other/note.txt")))
+        .success
     ).toBe(false);
   });
 
   it("retains the managed workspace across saves and still enforces explicit block rules", async () => {
     await actions.setConfig({ allowedDirectories: [] });
-    expect((await actions.getConfig()).allowedDirectories).toEqual([
-      "C:/AIO/workspace",
-    ]);
-    await actions.setConfig({
-      blackListRules: [
-        { id: "blocked", path: "C:/AIO/workspace/private", type: "block" },
-      ],
+    expect((await actions.getConfig()).allowedDirectories).toEqual([workspace]);
+    const current = await repository.read();
+    await repository.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: current.revision,
+      config: {
+        ...current.config,
+        blackListRules: [
+          {
+            id: "blocked",
+            path: path.join(workspace, "private"),
+            type: "block",
+          },
+        ],
+      },
     });
     expect(
-      (await actions.readFile("C:/AIO/workspace/private/note.txt")).success
+      (await actions.readFile(path.join(workspace, "private/note.txt"))).success
     ).toBe(false);
     expect(
-      (await actions.readFile("C:/AIO/workspace/conversions/note.docx")).success
+      (await actions.readFile(path.join(workspace, "conversions/note.docx")))
+        .success
     ).toBe(true);
   });
 });

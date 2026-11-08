@@ -467,7 +467,11 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "userProfiles.list"
+        "fileOperator.readSettings"
+            | "fileOperator.saveSettings"
+            | "fileOperator.defaultDirectories"
+            | "fileOperator.clearSecurityAudit"
+            | "userProfiles.list"
             | "userProfiles.get"
             | "userProfiles.resolve"
             | "userProfiles.markUsed"

@@ -108,7 +108,8 @@ export class BackgroundRuntimeServices {
         context?.recycleFile,
         this.contexts
           ? (bytes, signal) => this.contexts!.extractPdfText(bytes, signal)
-          : undefined
+          : undefined,
+        context?.getDefaultFileDirectories
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);
@@ -398,6 +399,7 @@ export class BackgroundRuntimeServices {
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (request.method.startsWith("tools.") ||
         request.method.startsWith("agents.") ||
+        request.method.startsWith("fileOperator.") ||
         request.method.startsWith("userProfiles.") ||
         request.method.startsWith("sessions."))
     ) {

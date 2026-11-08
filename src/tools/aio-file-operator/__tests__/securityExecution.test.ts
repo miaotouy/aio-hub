@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+vi.mock(
+  "@/services/file-operator-settings-client",
+  async () => import("@/test/file-operator-settings-fixture")
+);
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({

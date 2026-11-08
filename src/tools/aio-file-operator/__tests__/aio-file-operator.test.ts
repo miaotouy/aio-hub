@@ -16,6 +16,10 @@
  * aio-file-operator 单元测试
  * 覆盖所有 agentCallable 方法、安全策略、审计日志、换行符转换
  */
+vi.mock(
+  "@/services/file-operator-settings-client",
+  async () => import("@/test/file-operator-settings-fixture")
+);
 import {
   describe,
   it,

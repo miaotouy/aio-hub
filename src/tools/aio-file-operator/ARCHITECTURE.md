@@ -1,17 +1,19 @@
 # Aio File Operator: 架构与开发者指南
 
-> 更新日期：2026-11-08；共享后台首批执行已接线，配置／审计页与兼容入口继续迁移。
+> 更新日期：2026-11-08；共享后台文件执行、配置保存与安全变更审计已接线，文件任务审计投影与兼容入口继续迁移。
 
 本文档描述 `aio-file-operator` 的模块定位、调用链、安全边界和维护要点。该工具面向 Agent 暴露受控的本地文件读写能力，同时提供可视化配置与审计日志。
 
 ## 1. 模块定位
 
-`aio-file-operator` 为 Agent 提供受控的本地文件操作。当前生产 Agent 通过共享 Bun 后台执行；工具界面持有配置编辑与历史审计投影的兼容实现。模块分工如下：
+`aio-file-operator` 为 Agent 提供受控的本地文件操作。当前生产 Agent 通过共享 Bun 后台执行；工具界面通过后台命令编辑配置，合并后台安全审计与旧兼容日志。模块分工如下：
 
-- `src/backend/file-operator/`：后台文件执行、路径车道、暂存发布与删源复核
+- `src/backend/file-operator/`：后台文件执行、路径车道、暂存发布、删源复核、配置及安全审计所有者
 - `src/background-runtime/host/`：保存态策略、真实路径检查与私有回收站请求
 - `src/background-runtime/documents/`：共享 Office 转换器、受管进程与快照正文提取
 - `src/shared/tools/`：公共方法描述与 Search/Replace Diff 算法
+- `src/shared/file-operator/`：配置命令契约与安全变更摘要
+- `src/services/file-operator-settings-client.ts`：窗口配置命令客户端
 - 工具目录：配置界面、结果呈现、换行工具，以及仍待交接的兼容动作
 
 它的核心目标是让 LLM Agent 能在用户设定的安全边界内执行真实磁盘操作，并把每次操作的结果以稳定结构返回给工具调用系统。
@@ -68,7 +70,7 @@ graph TB
         Act["actions.ts"]
         Sec["utils/security.ts"]
         LE["utils/lineEnding.ts"]
-        Cfg["ConfigManager<br/>config.json / audit-logs.json"]
+        Cfg["后台配置客户端 / 旧操作日志"]
     end
 
     subgraph Shared ["复用能力"]
@@ -112,7 +114,7 @@ graph TB
 
 展示由 `aio-file-operator.presentation.ts` 注册；生产方法通过 `BackendServices` 登记到共享后台目录，公开调用沿持久工具任务执行。公共方法描述由 `src/shared/tools/file-operator-methods.ts` 复用，后台补充自身已接通的读取范围和可选版本参数。
 
-旧 `AioFileOperatorRegistry` 与 `actions.ts` 保留兼容调用来源，承接现有配置、专用审计与外传入口；后续随调用方切换清理。已有目录覆盖当前仍由兼容链承接，旧版 Office 读取已进入共享后台。
+旧 `AioFileOperatorRegistry` 与 `actions.ts` 保留兼容调用来源，通过后台取得配置，承接兼容操作日志与外传入口；后续随调用方切换清理。已有目录覆盖当前仍由兼容链承接，旧版 Office 读取已进入共享后台。
 
 ### 4.1. Agent 方法清单
 
@@ -311,23 +313,14 @@ VCP 分布式调用由节点协议层在本次执行内消费 `localMedia`，通
 
 ## 7. 配置与审计日志
 
-`actions.ts` 使用两个 `createConfigManager()` 实例：
+后台 `FileOperatorSettingsRepository` 持有扁平 `aio-file-operator/config.json`。文件页通过 `fileOperatorSettingsClient` 读取、保存、获取系统默认目录及清空安全日志；兼容 `actions.configManager` 也委托同一客户端。Tauri 原生命令和共享策略读取器沿用原文件结构。
 
-| 管理器          | moduleName          | fileName          | 内容                                            |
-| --------------- | ------------------- | ----------------- | ----------------------------------------------- |
-| `configManager` | `aio-file-operator` | `config.json`     | 沙箱目录、安全规则、文件大小、覆盖策略、UI 状态 |
-| `logManager`    | `aio-file-operator` | `audit-logs.json` | 最近操作审计日志                                |
-
-模块初始化时通过单例 `initPromise` 加载配置和日志，所有动作入口先 `ensureInitialized()`，避免未加载配置时执行文件操作。
-
-审计日志策略：
-
-- 新增、删除和修改安全规则、白名单目录变更与沙箱模式切换均进入审计日志，展示路径、变更前后状态和保存结果。重复保存和面板布局变化跳过记录。
-- 配置按快照串行保存，持久化成功后发布生效状态；保存失败记录失败结果并保留原配置。日志通过订阅实时推送到右侧面板，页面退出时解除订阅。
-- `enableAuditLog` 关闭时不记录。
-- 每条日志包含时间戳、方法、参数摘要和结果。
-- 内存中只保留最近 100 条。
-- 保存使用 `saveDebounced()`，降低高频 Agent 调用时的 IPC 写入压力。
+- 配置保存要求版本与操作身份；进程内队列与跨实例锁串行发布，过期版本保留原文件并回传冲突。内部最多保存 128 个操作回执与 100 条安全变更记录，配置、回执和安全日志原子落盘。
+- 首次写入旧配置前保存原文备份，未知字段保留。读取及保存限制为 1 MiB，损坏文件和应用路径重定向均报错。
+- 已提交的规则、白名单、沙箱模式、大小和覆盖策略变更由后台生成审计；审计开关关闭时跳过记录。布局修改及重复保存保持已有日志。
+- 页面保存取不可变草稿快照并依次使用自身回执版本。审计刷新保留草稿对应的配置版本；保存失败保留草稿，用户可重新加载。安全日志每 5 秒刷新，页面释放时停止。
+- 兼容动作每次初始化重新读取后台保存态，后续后台策略修改立即约束旧入口。旧 `logManager` 暂时通过 `createConfigManager` 维护 `audit-logs.json`，保存最近 100 条兼容操作／外传记录及兼容配置动作镜像；订阅更新当前页面。
+- 文件页合并上述两类日志；清空安全日志需校验审计版本，再清空旧日志。生产文件任务、审批和结果仍由通用工具任务仓储保存，专用只读投影继续施工。
 
 ## 8. UI 结构
 
@@ -374,14 +367,14 @@ VCP 分布式调用由节点协议层在本次执行内消费 `localMedia`，通
 
 ## 10. 类型系统
 
-| 类型                        | 用途                                                                                   |
-| --------------------------- | -------------------------------------------------------------------------------------- |
+| 类型                        | 用途                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------ |
 | `FileOperationResult`       | Agent 方法保留 `success`、`message`、可选 `data` 与 `localMedia`，并提供可读文本 `content` |
-| `FileEntry`                 | `list_directory` 返回的文件/目录条目                                                   |
-| `OperationLogEntry`         | 审计日志条目                                                                           |
-| `SecurityRule`              | 死区/审批区规则                                                                        |
-| `AioFileOperatorConfig`     | 工具配置和 UI 状态                                                                     |
-| `ReadFileParams` 等参数类型 | 记录 Agent 方法的输入契约                                                              |
+| `FileEntry`                 | `list_directory` 返回的文件/目录条目                                                       |
+| `OperationLogEntry`         | 审计日志条目                                                                               |
+| `SecurityRule`              | 死区/审批区规则                                                                            |
+| `AioFileOperatorConfig`     | 工具配置和 UI 状态                                                                         |
+| `ReadFileParams` 等参数类型 | 记录 Agent 方法的输入契约                                                                  |
 
 ## 11. 测试策略
 
@@ -411,7 +404,7 @@ Rust 的 `security_path_tests` 与 `agent_security::tests` 覆盖符号链接后
 - **读取类型扩展**：可补充 Markdown 表格、HTML、RTF 等格式的专用提取器。
 - **更强的审计能力**：可增加按方法/路径过滤、导出日志、展示审批记录等能力。
 - **卷与元数据适配**：本批安全发布使用目标卷的硬链接，真实验收覆盖 Windows NTFS。其他卷的发布适配及权限／扩展属性的完整保持继续完善。
-- **迁移断点**：已有目标目录覆盖事务、UI 配置命令与专用审计只读投影、受信任外传和 VCP 兼容动作继续交接。当前后台调用由通用工具任务审计，文件页旧日志仍由兼容动作维护。
+- **迁移断点**：已有目标目录覆盖事务、文件任务专用审计只读投影、受信任外传和 VCP 兼容动作继续交接。当前后台调用由通用工具任务审计，文件页合并后台安全审计与兼容操作日志。
 
 ## 14. 共享 PDF 文本读取
 
@@ -431,4 +424,4 @@ Electron 原导入／预览模块以兼容门面复用共享转换核心，原�
 
 Main 的 `ContextFilePolicyReader` 按需读取现有 `aio-file-operator/config.json`，向 Worker 提供当前沙箱、目录、规则和大小限制。默认文件大小由 `security-defaults.ts` 与 Renderer 共用；系统默认目录和固定 `workspace` 沿用当前配置语义。读取限制为 1 MiB，配置损坏或应用路径重定向时保留文件并返回错误。
 
-Worker 上下文在每次访问本地附件时重新读取当前持久策略，已缓存字节同样复检路径、审批与新的大小限制。该只读入口保留现有设置和日志写入路径，增加保存的覆盖策略读取。生产文件任务和路径审批已进入共享后台，配置与专用日志写入所有权继续迁移。
+Worker 上下文在每次访问本地附件时重新读取当前持久策略，已缓存字节同样复检路径、审批与新的大小限制。该策略入口复用现有扁平文件，包含保存的覆盖策略。生产文件任务、路径审批、配置写入与安全变更审计已进入共享后台；普通操作日志与专用任务投影继续交接。

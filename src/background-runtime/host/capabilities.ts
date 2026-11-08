@@ -30,6 +30,7 @@ export interface BackgroundContextHostCapabilities {
     request: import("./file-recycle").FileRecycleRequest,
     signal?: AbortSignal
   ): Promise<unknown>;
+  getDefaultFileDirectories?(signal?: AbortSignal): Promise<string[]>;
   getLocalSecurity(
     signal?: AbortSignal
   ): Promise<import("./context-file-policy").ContextFilePolicy>;

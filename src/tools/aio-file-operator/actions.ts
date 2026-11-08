@@ -17,7 +17,9 @@
  * 封装底层的 Tauri 命令调用、文档解析逻辑和换行符安全替换
  */
 import { invoke } from "@/platform/native/core";
-import { getAppWorkDir } from "@/utils/appPath";
+import { fileOperatorSettingsClient } from "@/services/file-operator-settings-client";
+import type { FileOperatorSettingsSnapshot } from "@/shared/file-operator/settings";
+import { getSecurityChanges } from "@/shared/file-operator/security-changes";
 import { inferMimeTypeFromHint } from "@/utils/fileTypeDetector";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createConfigManager } from "@/utils/configManager";
@@ -32,13 +34,12 @@ import {
 } from "./utils/security";
 import { createLineEndingHelper } from "./utils/lineEnding";
 import { withFileOperationLocks } from "./utils/fileOperationQueue";
-import { DEFAULT_CONFIG, getDefaultAllowedDirectories } from "./config";
+import { DEFAULT_CONFIG } from "./config";
 import type {
   FileEntry,
   FileOperationResult,
   OperationLogEntry,
   AioFileOperatorConfig,
-  SecurityRule,
   ExternalFileTransferInspection,
   ExternalFileTransferResult,
   ExternalFileTransferSource,
@@ -49,15 +50,29 @@ const errorHandler = createModuleErrorHandler("AioFileOperator/Actions");
 /** 错误信息回显的最大长度，防止 Rust 侧异常内嵌超长路径污染上下文 */
 const ERROR_MESSAGE_MAX_LENGTH = 500;
 
-let defaultConfig = DEFAULT_CONFIG;
 let workingDirectory: string | null = null;
 
-export const configManager = createConfigManager<AioFileOperatorConfig>({
-  moduleName: "aio-file-operator",
-  fileName: "config.json",
-  createDefault: () => cloneConfig(defaultConfig),
-  mergeConfig: (defaults, loaded) => ({ ...defaults, ...loaded }),
-});
+let settingsSnapshot: FileOperatorSettingsSnapshot | undefined;
+/** Compatibility projection: all configuration writes belong to the backend. */
+export const configManager = {
+  async load() {
+    settingsSnapshot = await fileOperatorSettingsClient.read();
+    workingDirectory = settingsSnapshot.workspace;
+    return settingsSnapshot.config;
+  },
+  async save(
+    config: AioFileOperatorConfig,
+    expectedRevision = settingsSnapshot?.revision
+  ) {
+    const before =
+      expectedRevision ?? (await fileOperatorSettingsClient.read()).revision;
+    await fileOperatorSettingsClient.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: before,
+      config: JSON.parse(JSON.stringify(config)),
+    });
+  },
+};
 
 export const logManager = createConfigManager<{ logs: OperationLogEntry[] }>({
   moduleName: "aio-file-operator",
@@ -108,104 +123,9 @@ function notifyLogListeners() {
   }
 }
 
-type SecurityChange = Pick<OperationLogEntry, "method" | "params">;
-
-function getSecurityChanges(
-  before: AioFileOperatorConfig,
-  after: AioFileOperatorConfig
-): SecurityChange[] {
-  const changes: SecurityChange[] = [];
-  const ruleLabel = (rule?: SecurityRule) =>
-    rule ? (rule.type === "block" ? "禁止" : "审批") : "无规则";
-  const previousRules = new Map(
-    before.blackListRules.map((rule) => [rule.id, rule])
-  );
-  const nextRules = new Map(
-    after.blackListRules.map((rule) => [rule.id, rule])
-  );
-  for (const rule of after.blackListRules) {
-    const previous = previousRules.get(rule.id);
-    if (
-      !previous ||
-      previous.type !== rule.type ||
-      previous.path !== rule.path
-    ) {
-      changes.push({
-        method: previous ? "更新安全规则" : "新增安全规则",
-        params: {
-          path: rule.path,
-          ...(previous && previous.path !== rule.path
-            ? { previousPath: previous.path }
-            : {}),
-          before: ruleLabel(previous),
-          after: ruleLabel(rule),
-        },
-      });
-    }
-  }
-  for (const rule of before.blackListRules) {
-    if (!nextRules.has(rule.id)) {
-      changes.push({
-        method: "删除安全规则",
-        params: { path: rule.path, before: ruleLabel(rule), after: "无规则" },
-      });
-    }
-  }
-  if (before.sandboxMode !== after.sandboxMode) {
-    const modeLabel = (mode: AioFileOperatorConfig["sandboxMode"]) =>
-      mode === "blacklist" ? "黑名单" : "白名单";
-    changes.push({
-      method: "切换沙箱模式",
-      params: {
-        before: modeLabel(before.sandboxMode),
-        after: modeLabel(after.sandboxMode),
-      },
-    });
-  }
-  for (const path of after.allowedDirectories) {
-    if (!before.allowedDirectories.includes(path)) {
-      changes.push({
-        method: "新增白名单目录",
-        params: { path, before: "未列入", after: "允许访问" },
-      });
-    }
-  }
-  for (const path of before.allowedDirectories) {
-    if (!after.allowedDirectories.includes(path)) {
-      changes.push({
-        method: "删除白名单目录",
-        params: { path, before: "允许访问", after: "未列入" },
-      });
-    }
-  }
-  return changes;
-}
-
 const initPromise = (async () => {
   try {
-    const [allowedDirectories, workDir] = await Promise.all([
-      getDefaultAllowedDirectories(),
-      getAppWorkDir().catch((error) => {
-        errorHandler.handle(error as Error, {
-          userMessage: "创建任务工作目录失败",
-          showToUser: false,
-        });
-        return null;
-      }),
-    ]);
-    workingDirectory = workDir?.replace(/\\/g, "/") ?? null;
-    defaultConfig = { ...DEFAULT_CONFIG, allowedDirectories };
-    const loaded = await configManager.load();
-    currentConfig = cloneConfig(loaded);
-    if (
-      currentConfig.allowedDirectories.length !==
-        loaded.allowedDirectories.length ||
-      currentConfig.allowedDirectories.some(
-        (path, index) => path !== loaded.allowedDirectories[index]
-      )
-    ) {
-      await configManager.save(currentConfig);
-    }
+    currentConfig = cloneConfig(await configManager.load());
     const loadedLogs = await logManager.load();
     operationLogs.push(...(loadedLogs.logs || []));
   } catch (e) {
@@ -218,6 +138,7 @@ const initPromise = (async () => {
 
 export async function ensureInitialized() {
   await initPromise;
+  currentConfig = cloneConfig(await configManager.load());
 }
 
 /**
@@ -232,10 +153,11 @@ export async function setConfig(
   );
   const save = configSaveQueue.then(async () => {
     await ensureInitialized();
+    const expectedRevision = settingsSnapshot!.revision;
     const nextConfig = cloneConfig({ ...currentConfig, ...update });
     const changes = getSecurityChanges(currentConfig, nextConfig);
     try {
-      await configManager.save(nextConfig);
+      await configManager.save(nextConfig, expectedRevision);
     } catch (error) {
       for (const change of changes) {
         recordLog(

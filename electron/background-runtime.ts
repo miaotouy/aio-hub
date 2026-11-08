@@ -12,6 +12,7 @@ import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { FILE_OPERATOR_SETTINGS_METHODS } from "../src/shared/file-operator/settings";
 import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
 import { CHAT_INPUT_METHODS } from "../src/shared/runtime/chat-input";
 import { CHAT_CONTEXT_METHODS } from "../src/shared/runtime/chat-context";
@@ -293,6 +294,7 @@ export class BackgroundRuntime {
         "llm.configuration.load",
         "llm.proxy.resolve",
         "context.files.policy",
+        "context.files.directories",
         "context.files.recycle",
         "context.assets.root",
         "context.assets.importGenerated",
@@ -433,6 +435,7 @@ export class BackgroundRuntime {
     if (
       ![
         ...TOOL_RUNTIME_METHODS,
+        ...FILE_OPERATOR_SETTINGS_METHODS,
         ...AGENT_REPOSITORY_METHODS,
         ...USER_PROFILE_REPOSITORY_METHODS,
         ...SESSION_REPOSITORY_METHODS,

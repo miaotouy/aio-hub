@@ -333,3 +333,48 @@ it("forwards backend profile invalidation only from the current live worker", as
   workers.at(-1)!.emit("message", { type: "user-profiles-changed" });
   expect(changed).toHaveBeenCalledTimes(2);
 });
+
+it("serves system directory discovery over the Worker-private host channel", async () => {
+  await runtime.shutdown();
+  const services = vi.fn(async (request: { method: string }) =>
+    request.method === "host.initialize"
+      ? { root: "C:/app", runtimeRoot: "C:/runtime" }
+      : ["C:/redirected-documents"]
+  );
+  runtime = new BackgroundRuntime({
+    spawnWorker: () => {
+      const worker = new Worker();
+      workers.push(worker);
+      return worker;
+    },
+    services,
+    shutdownTimeoutMs: 10,
+  });
+  const connected = runtime.start();
+  const worker = workers.at(-1)!;
+  worker.emit("message", {
+    type: "host-request",
+    id: 1,
+    method: "host.initialize",
+    params: undefined,
+  });
+  await flush();
+  worker.ready();
+  await connected;
+  worker.emit("message", {
+    type: "host-request",
+    id: 2,
+    method: "context.files.directories",
+    params: undefined,
+  });
+  await flush();
+  expect(services).toHaveBeenCalledWith(
+    expect.objectContaining({ method: "context.files.directories" })
+  );
+  expect(worker.postMessage).toHaveBeenCalledWith({
+    type: "host-response",
+    id: 2,
+    ok: true,
+    result: ["C:/redirected-documents"],
+  });
+});

@@ -1,6 +1,6 @@
 # 插件异步任务支持架构
 
-当前桌面端由共享 Bun 后台持有插件执行、工具任务与 Sidecar 进程，Tauri 和 Electron 窗口负责提交、观察和人工取消。施工进度见[整体实施计划](../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)。本文覆盖已接通的请求型 Sidecar 与 API v3 OCR 作业。Native 动态库已由同一后台租约管理独立进程；JavaScript 插件执行及上下文贡献继续按计划交接。
+当前桌面端由共享 Bun 后台持有插件执行、工具任务与 Sidecar 进程，Tauri 和 Electron 窗口负责提交、观察和人工取消。施工进度见[整体实施计划](../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)。本文覆盖已接通的请求型 Sidecar 与 API v3 OCR 作业。Native 动态库已由同一后台租约管理独立进程；JavaScript 插件加载、生命周期、动态方法与进度也已接同一后台任务；聊天上下文及动态设置贡献继续按计划交接。
 
 ## 所有者与调用链
 

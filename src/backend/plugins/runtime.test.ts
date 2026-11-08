@@ -405,11 +405,10 @@ it("restarts settings-dependent residents, preserves failed configuration bytes 
   await runtime.refresh();
   expect((await call("resident")).status).toBe("completed");
 });
-it("keeps JS pending and diagnoses incompatible sidecars and incomplete job protocols", async () => {
+it("diagnoses incompatible sidecars and incomplete job protocols", async () => {
   await fixture("future", true, false, {
     host: { appVersion: "*", apiVersion: 999 },
   });
-  await fixture("js", false, false, { type: "javascript", main: "worker.cjs" });
   await fixture("job", true, false, {
     contributions: [
       {
@@ -425,7 +424,6 @@ it("keeps JS pending and diagnoses incompatible sidecars and incomplete job prot
   expect(runtime.snapshot().entries).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ id: "future", status: "failed" }),
-      expect.objectContaining({ id: "js", status: "pending" }),
     ])
   );
   expect(runtime.snapshot().entries.find((p) => p.id === "job")?.status).toBe(

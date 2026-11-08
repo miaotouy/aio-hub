@@ -115,7 +115,7 @@ export class PluginManagement {
   constructor(
     private root: string,
     developmentRoot?: string,
-    private changed?: () => void,
+    private changed?: (refreshRuntime: boolean) => void,
     recycle?: PluginRecyclePort
   ) {
     this.packageStore = new PluginPackageStore(root, recycle);
@@ -196,7 +196,8 @@ export class PluginManagement {
     apply: (
       doc: Record<string, unknown>,
       replay: boolean
-    ) => Promise<{ revision: string; result: T }>
+    ) => Promise<{ revision: string; result: T }>,
+    committed?: (value: T) => void
   ) {
     return this.track(async () => {
       const key = path.resolve(this.root, relative);
@@ -300,8 +301,9 @@ export class PluginManagement {
               content,
               0o600
             );
+            committed?.(next.result);
             try {
-              this.changed?.();
+              this.changed?.(!committed);
             } catch {
               /* accepted state remains readable */
             }
@@ -320,7 +322,10 @@ export class PluginManagement {
       }
     });
   }
-  saveSettings(input: PluginSettingsSave) {
+  saveSettings(
+    input: PluginSettingsSave,
+    committed?: (value: PluginSettingsSnapshot) => void
+  ) {
     assertArguments(input);
     assertJson(input);
     if (
@@ -372,7 +377,8 @@ export class PluginManagement {
           revision: before.revision,
           result: this.settingsSnapshot(c.id, doc, schema),
         };
-      }
+      },
+      committed
     );
   }
   saveStates(input: PluginStatesSave) {

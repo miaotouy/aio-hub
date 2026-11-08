@@ -44,6 +44,22 @@ export async function prepareBackgroundRuntime(options: {
   if (!worker.success)
     throw new AggregateError(worker.logs, "Background Worker 构建失败");
 
+  const javascript = await Bun.build({
+    entrypoints: [
+      path.join(root, "src/background-runtime/javascript-plugin-worker.ts"),
+    ],
+    outdir: output,
+    naming: "javascript-plugin-worker.cjs",
+    format: "cjs",
+    target: "bun",
+    minify: true,
+  });
+  if (!javascript.success)
+    throw new AggregateError(
+      javascript.logs,
+      "JavaScript 插件 Worker 构建失败"
+    );
+
   const native = await Bun.build({
     entrypoints: [
       path.join(root, "src/background-runtime/native-plugin-worker.ts"),

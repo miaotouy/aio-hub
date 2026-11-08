@@ -29,7 +29,6 @@ import { path } from "@/platform/native/sdk";
 import { backendPluginClient } from "./backend-plugin-client";
 import type { PluginCatalogSnapshot } from "../shared/runtime/plugins";
 import { getAppConfigDir } from "@/utils/appPath";
-import { exists } from "@/platform/native/fs";
 import { arch, platform } from "@/platform/native/os";
 import { satisfies } from "compare-versions";
 import type {
@@ -38,13 +37,10 @@ import type {
   PluginLoadOptions,
   PluginLoadResult,
   PluginOcrEngineContribution,
-  JsPluginExport,
   PluginProxy,
   PlatformKey,
 } from "./plugin-types";
-import { markPluginRuntimeFailure } from "./plugin-diagnostics";
 import { createJsPluginProxy } from "./js-plugin-adapter";
-import type { JsPluginAdapter } from "./js-plugin-adapter";
 import { createSidecarPluginProxy } from "./sidecar-plugin-adapter";
 import { createNativePluginProxy } from "./native-plugin-adapter";
 import { createModuleLogger } from "@/utils/logger";
@@ -136,13 +132,6 @@ export class PluginLoader {
     };
 
     try {
-      // 使用 Vite 的 import.meta.glob 扫描插件目录
-      // 基于 manifest.json 来发现所有插件（包括 JS 和 Sidecar）
-      // 扫描 JS 插件的入口文件
-      const pluginModules = import.meta.glob<{
-        default: JsPluginExport;
-        manifest: PluginManifest;
-      }>("/plugins/*/index.ts", { eager: false });
       // 开发模式插件的 UI 源码统一使用 Vue SFC。不要扫描任意 .js/.mjs：
       // 插件根目录还包含构建、下载等 Node.js 脚本，纳入 Vite 依赖图会导致其被误打包。
       const componentModules = import.meta.glob<{
@@ -197,29 +186,7 @@ export class PluginLoader {
 
           // 根据插件类型选择不同的加载方式
           if (manifest.type === "javascript") {
-            // 加载 JS 插件
-            const pluginModulePath = manifestPath.replace(
-              "/manifest.json",
-              "/index.ts"
-            );
-
-            // 检查 index.ts 是否存在
-            if (!pluginModules[pluginModulePath]) {
-              const err = new Error(`JS 插件必须包含 index.ts 文件`);
-              errorHandler.error(err, "JS 插件缺少 index.ts", {
-                context: { pluginId },
-              });
-              throw err;
-            }
-
             proxy = createJsPluginProxy(manifest, devInstallPath, true);
-
-            // 加载插件模块
-            const pluginModule = await pluginModules[pluginModulePath]();
-            const pluginExport = pluginModule.default;
-
-            // 设置插件导出对象
-            (proxy as unknown as JsPluginAdapter).setPluginExport(pluginExport);
           } else if (manifest.type === "sidecar") {
             // 加载 Sidecar 插件
             proxy = createSidecarPluginProxy(manifest, devInstallPath, true);
@@ -365,96 +332,7 @@ export class PluginLoader {
     manifest: PluginManifest,
     pluginPath: string
   ): Promise<import("./plugin-types").PluginProxy | null> {
-    try {
-      if (!manifest.main) {
-        throw new Error("JS 插件缺少 main 字段");
-      }
-
-      // 1. 确定入口文件路径
-      let mainFile = manifest.main;
-      let entryPath = await path.join(pluginPath, mainFile);
-
-      // 自动修正：如果在生产环境下 main 指向 .ts（例如 manifest 没被 build.js 处理过）
-      // 尝试在当前目录下寻找同名的 .js
-      if (mainFile.endsWith(".ts") && !(await exists(entryPath))) {
-        const jsFile = mainFile.replace(/\.ts$/, ".js");
-        const jsPath = await path.join(pluginPath, jsFile);
-        if (await exists(jsPath)) {
-          logger.info(`自动修正入口路径 (.ts -> .js): ${jsFile}`);
-          mainFile = jsFile;
-          entryPath = jsPath;
-        }
-      }
-
-      // 检查入口文件是否存在
-      if (!(await exists(entryPath))) {
-        const err = new Error(`找不到插件入口文件: ${mainFile}`);
-        logger.error(err.message, { pluginId: manifest.id, entryPath });
-
-        // 创建一个损坏状态的插件代理，以便在 UI 中显示并允许卸载
-        const proxy = createJsPluginProxy(manifest, pluginPath, false);
-        markPluginRuntimeFailure(proxy, "load", err);
-        return proxy;
-      }
-
-      // 使用宿主的插件资源入口，保留模块相对依赖的目录层级。
-      const { getPluginResourceUrl } =
-        await import("@/platform/modules/plugin-resources");
-      const assetUrl = await getPluginResourceUrl(pluginPath, entryPath);
-
-      logger.info(`开始通过 ESM 加载插件: ${manifest.id}`, { assetUrl });
-
-      // 动态导入模块
-      const module = await import(/* @vite-ignore */ assetUrl);
-      const pluginExport = module.default || module;
-
-      // 创建插件代理（标记为生产模式）
-      // 注意：代理对象依然使用原始 pluginPath 记录安装位置
-      const proxy = createJsPluginProxy(manifest, pluginPath, false);
-
-      if (!pluginExport || typeof pluginExport !== "object") {
-        throw new Error("插件未正确导出对象");
-      }
-
-      // 设置插件导出对象
-      (proxy as unknown as JsPluginAdapter).setPluginExport(pluginExport);
-
-      // 校验插件兼容性（仅提示，不阻止加载）
-      validatePluginCompatibility(manifest, proxy);
-
-      // 根据持久化状态决定是否启用插件
-      const shouldEnable = await pluginStateService.isEnabled(proxy.id);
-      if (shouldEnable) {
-        // 同样，交给 PluginManager 统一 enable
-      } else {
-        logger.info(`插件 ${proxy.id} 根据持久化状态保持禁用`);
-      }
-
-      // 初始化插件配置
-      try {
-        await pluginConfigService.initPluginConfig(manifest, proxy.id);
-      } catch (error) {
-        logger.warn(`插件配置初始化失败: ${manifest.id}`, { error });
-        // 配置初始化失败不应阻止插件加载
-      }
-
-      logger.info(`成功加载生产插件: ${proxy.id}`, {
-        name: manifest.name,
-        version: manifest.version,
-        devMode: false,
-      });
-
-      return proxy;
-    } catch (error) {
-      errorHandler.error(error, "加载生产插件失败", {
-        context: { pluginId: manifest.id },
-      });
-
-      // 即使执行失败，也返回一个损坏的代理对象，以便在 UI 中卸载
-      const proxy = createJsPluginProxy(manifest, pluginPath, false);
-      markPluginRuntimeFailure(proxy, "load", error);
-      return proxy;
-    }
+    return createJsPluginProxy(manifest, pluginPath, false);
   }
 
   /**

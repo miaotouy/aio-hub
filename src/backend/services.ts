@@ -131,13 +131,14 @@ export class BackendServices {
     const plugins = (this.plugins = new PluginManagement(
       root,
       pluginDevelopmentRoot,
-      () => {
+      (refreshRuntime = true) => {
         try {
           publishPluginsChanged?.();
         } finally {
-          void Promise.resolve()
-            .then(() => this.pluginRuntime?.refresh())
-            .catch(() => {});
+          if (refreshRuntime)
+            void Promise.resolve()
+              .then(() => this.pluginRuntime?.refresh())
+              .catch(() => {});
         }
       },
       recycleFile

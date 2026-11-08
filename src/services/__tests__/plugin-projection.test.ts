@@ -78,6 +78,45 @@ function fixture() {
   };
 }
 describe("backend-owned plugin projection", () => {
+  it("projects backend-discovered methods reactively and retires them with their source revision", async () => {
+    const f = fixture();
+    f.catalog.entries[0].manifest.type = "javascript";
+    delete f.catalog.entries[0].manifest.methods;
+    f.runtime.entries[0].methods = [
+      {
+        name: "dynamic",
+        parameters: [],
+        returnType: "number",
+        agentCallable: true,
+      },
+    ];
+    await f.projection.connect();
+    const plugin = f.projection.list.value[0];
+    const names: string[][] = [];
+    const stop = watchEffect(() =>
+      names.push(plugin.getMetadata!().methods.map((m) => m.name))
+    );
+    expect(await plugin.callPluginMethod!("dynamic", {})).toEqual({});
+    expect(
+      await (plugin as unknown as { dynamic: () => Promise<unknown> }).dynamic()
+    ).toEqual({});
+    const metadata = plugin.getMetadata!();
+    metadata.methods.length = 0;
+    expect(plugin.getMetadata!().methods).toHaveLength(1);
+    f.runtime.entries[0].methods = [
+      { name: "replacement", parameters: [], returnType: "number" },
+    ];
+    await f.projection.refresh();
+    await nextTick();
+    expect(names[names.length - 1]).toEqual(["replacement"]);
+    await expect(plugin.callPluginMethod!("dynamic", {})).rejects.toThrow();
+    f.catalog.entries[0].revision = "two";
+    await f.projection.refresh();
+    expect(plugin.getMetadata!().methods).toEqual([]);
+    stop();
+    f.projection.dispose();
+  });
+
   it("reactively releases the pending control after saving without requiring a list refresh", async () => {
     const f = fixture();
     await f.projection.connect();

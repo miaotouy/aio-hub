@@ -1,204 +1,126 @@
 # JavaScript 插件开发
 
-本文档介绍如何开发 AIO Hub 的 JavaScript 插件（运行在前端渲染进程的轻量级插件）。
+JavaScript／TypeScript 插件由共享 Bun 后台加载，每个插件使用独立受管进程。Tauri、Electron 和多个窗口共用同一实例、保存配置与工具任务。Vue 组件通过 `ui.component` 在窗口加载。
 
-## 创建插件目录
+## 目录与清单
 
-在项目根目录的 `plugins/` 文件夹下创建你的插件目录：
-
+```text
+my-plugin/
+├── manifest.json
+├── index.ts
+└── public/Panel.js
 ```
-plugins/
-└── my-plugin/
-    ├── manifest.json
-    ├── index.ts
-    └── README.md
-```
-
-## 编写 manifest.json
-
-### 必填字段
-
-对于 JS 插件，`type` 必须是 `"javascript"`，`main` 指向入口文件：
 
 ```json
 {
   "id": "my-plugin",
-  "name": "我的插件",
+  "name": "文本处理",
   "version": "1.0.0",
-  "description": "一个演示新版插件架构的示例",
+  "description": "给文本添加时间戳",
   "author": "你的名字",
-  "icon": "🔧",
-  "tags": ["工具", "示例"],
-  "host": {
-    "appVersion": ">=0.4.6",
-    "apiVersion": 2
-  },
+  "host": { "appVersion": "*", "apiVersion": 3 },
   "type": "javascript",
   "main": "index.ts"
 }
 ```
 
-> 关于 `manifest.json` 的所有通用字段（icon、tags、host、contributions 等），请参阅 [插件开发总览](./index.md#manifest-通用字段)。
+`main` 是插件目录内的入口，支持 Bun 可加载的 TypeScript 与 ESM JavaScript，以及相对模块依赖。旧构建包的清单指向 `.ts`、仅提供同名 `.js` 时，后台沿用编译文件回退。路径经过插件来源与重定向检查。
 
-## 实现插件逻辑 (`index.ts`)
+通用清单字段见[插件开发总览](./index.md#manifest-通用字段)。带界面的插件另行声明 `ui`，打包方式见[插件 UI 开发](./plugin-ui.md)。
 
-`index.ts` 是插件所有逻辑的唯一入口。你必须默认导出一个包含所有方法和生命周期钩子的对象。
+## 默认导出与方法目录
 
-### 模块导入规范
-
-AIO Hub 建立了 ESM 模块共享机制。在插件中，你应该通过标准的 `import` 语句访问主应用提供的核心库，而无需将其打包进插件。
+入口默认导出包含业务方法和生命周期钩子的对象。类型可从 SDK 导入；运行时代码使用 Bun／Node API 或插件自身依赖。Vue、DOM、界面提示和窗口 SDK 留在展示组件中。
 
 ```typescript
-// 导入 Vue 核心 API
-import { ref, onMounted } from "vue";
+import type { PluginContext, ServiceMetadata, ToolContext } from "aiohub-sdk";
 
-// 导入 AIO Hub SDK (包含常用工具和 API 定义)
-import { pluginManager, customMessage } from "aiohub-sdk";
-
-// 导入类型定义 (仅用于编译时)
-import type { PluginContext, ServiceMetadata } from "aiohub-sdk";
-```
-
-> **注意**: 在 `vite.config.ts` 中，你需要将这些模块配置为 `external`（详见 [插件 UI 开发](./plugin-ui.md)）。
-
-### 生命周期钩子
-
-- **`activate(context: PluginContext)`**: (可选) 当插件被加载并启用时调用。这是插件初始化、注册监听器或处理器的理想位置。
-- **`deactivate()`**: (可选) 当插件被禁用或卸载时调用。用于清理资源，例如注销监听器。
-
-### 插件上下文 (PluginContext)
-
-`activate` 钩子接收的 `context` 对象提供了与宿主应用交互的核心能力：
-
-- **`context.settings`**: 插件配置 API（详见 [插件配置系统](./index.md#插件配置系统)）
-  - `get(key)`: 获取配置项
-  - `set(key, value)`: 保存配置项
-  - `getAll()`: 获取所有配置
-- **`context.storage`**: 插件专属文件存储 API。数据存储在 `plugins-data/{pluginId}` 中。
-  - `readText(path)` / `writeText(path, data)`: 读写文本文件
-  - `readBinary(path)` / `writeBinary(path, data)`: 读写二进制文件
-  - `exists(path)`: 检查文件是否存在
-  - `remove(path)`: 删除文件或目录
-- **`context.environment`**: 宿主全局运行环境配置 API，只读访问用户在"运行环境"设置页中配置的外部依赖路径。
-  - `get()`: 获取当前环境配置快照
-  - `getPath("ffmpeg" | "ffprobe" | "git")`: 获取常用可执行文件路径
-  - `getRuntimeCommand("javascript" | "python" | "shell" | "powershell")`: 获取脚本运行时命令
-  - `getDocumentConverterPath("libreOffice" | "abiWord")`: 获取文档转换器路径
-
-也可以从 `aiohub-sdk` 直接导入同一个只读服务：
-
-```typescript
-import { pluginEnvironmentService } from "aiohub-sdk";
-
-const ffmpegPath = pluginEnvironmentService.getPath("ffmpeg");
-const pythonCommand = pluginEnvironmentService.getRuntimeCommand("python");
-```
-
-### 暴露方法给 Agent (AI 调用)
-
-为了让 Agent (内置 Chat) 能够发现并调用你的插件方法，你需要提供元数据声明。
-
-**JS 插件推荐方式：在 `index.ts` 中导出 `getMetadata()`**
-
-```typescript
-import { ref } from "vue";
-import type { PluginContext, ServiceMetadata } from "aiohub-sdk";
-
-// 实际业务逻辑方法
-async function addTimestamp(params: { text: string }): Promise<string> {
-  return `[${new Date().toISOString()}] ${params.text}`;
-}
-
-// 暴露元数据给 Agent
-function getMetadata(): ServiceMetadata {
-  return {
-    methods: [
-      {
-        name: "addTimestamp",
-        displayName: "添加时间戳",
-        description: "为输入的文本添加当前 ISO 格式的时间戳前缀",
-        agentCallable: true,
-        parameters: [
-          {
-            name: "text",
-            type: "string",
-            description: "目标文本",
-            required: true,
-          },
-        ],
-        returnType: "Promise<string>",
-      },
-    ],
-  };
-}
+let context: PluginContext;
 
 export default {
-  activate: (context: PluginContext) => {
-    console.log("插件已激活");
+  async activate(value: PluginContext) {
+    context = value;
+    await context.storage.writeText("last-start.txt", new Date().toISOString());
   },
-  getMetadata,
-  addTimestamp,
+  async deactivate() {
+    // 在这里结束插件自行创建的资源，并等待需要保存的数据。
+  },
+  getMetadata(): ServiceMetadata {
+    return {
+      methods: [
+        {
+          name: "addTimestamp",
+          displayName: "添加时间戳",
+          description: "为文本添加当前 ISO 格式的时间戳",
+          agentCallable: true,
+          parameters: [{ name: "text", type: "string", required: true }],
+          returnType: "Promise<string>",
+        },
+      ],
+    };
+  },
+  async addTimestamp(params: { text: string }, tools: ToolContext) {
+    tools.reportStatus("正在处理文本", 0.5);
+    const prefix = (await context.settings.get<string>("prefix")) ?? "";
+    return `${prefix}[${new Date().toISOString()}] ${params.text}`;
+  },
 };
 ```
 
-**Native/Sidecar 插件方式**: 由于没有 TS 代码可供扫描，必须在 `manifest.json` 中声明 `methods`，详见 [原生插件开发](./native-plugin.md#方法声明)。
+后台优先读取 `getMetadata()`。缺少该钩子时，合并清单 `methods` 与自身导出的函数；自动发现的方法默认仅供后台内部使用，界面和 Agent 调用需显式声明 `agentCallable: true`。生命周期函数和原型相关名称保留给宿主。方法目录按进程代缓存，并在业务调用完成后同步更新到工具目录与窗口插件代理；忙碌调用期间目录查询保持可用。运行中返回无效目录时，后台收回可调用方法并保留插件错误状态，修复后刷新恢复。
 
-#### 核心原则
+业务方法接收参数对象及 `ToolContext`，返回可序列化结果；`undefined` 统一为 `null`。`reportStatus(message, progress?)` 投影到持久任务，调用的 Agent 权限快照由后台注入。
 
-1. **写一遍不写第二遍**：对于 JS 插件，尽量使用 `getMetadata()` 导出，逻辑和声明在同一个文件里。
-2. **Facade 可选**：如果导出方法参数本身就是扁平对象，可以直接导出，无需额外封装。
-3. **Agent 友好**：确保 `description` 清晰，`agentCallable` 为 `true`。
+## 生命周期
 
-## 特定模块插件开发
+- 保存态启用策略与工具可用策略均在模块加载前生效。启用后导入模块、执行 `activate(context)`，再发布动态方法。
+- 刷新或关闭观察窗口保留已受理任务和插件实例。窗口重连后读取运行快照与任务结果。
+- 配置面板的保存、包替换及停用会排空旧代资源。正常停用与应用退出等待 `deactivate()` 及已发起的私有存储操作。
+- 显式取消、超时或进程崩溃回收对应进程树；后续调用重新加载模块。并发调用共用一个插件进程，强制回收会结束该进程中的其他调用。
+- 激活或方法目录校验失败时，管理页显示失败状态。修复入口、依赖或清单后刷新重试。
 
-AIO Hub 的不同模块（如 LLM Chat）提供了特定的扩展能力。
+插件是用户安装并信任的本机代码，拥有 Bun 的系统访问能力。独立进程负责生命周期与崩溃隔离，安装前应确认代码来源。
 
-- **LLM Chat 插件**: 想要扩展聊天功能（如 Context Pipeline、聊天设置等），请参考 [LLM Chat 插件开发指南](../llm-chat-plugin-guide.md)。
+## PluginContext
 
-## 完整示例
+### 配置
 
-一个最小可用的 JS 插件完整代码：
+- `settings.get(key)`：读取单个保存值，缺少时返回 `undefined`。
+- `settings.getAll()`：取得合并默认值后的配置拷贝。
+- `settings.set(key, value)`：交后台权威仓储按当前版本保存单个键，保留其他键和配置审计。插件自身写入保持当前实例；设置面板的外部修订重建实例。
 
-```typescript
-// plugins/hello-world/index.ts
-import { ref } from "vue";
-import type { PluginContext, ServiceMetadata } from "aiohub-sdk";
+保存冲突或类型错误会拒绝操作，插件可捕获错误并提示重试。界面配置仍使用清单的 `settingsSchema`，详见[插件配置系统](./index.md#插件配置系统)。
 
-async function greet(params: { name: string }): Promise<string> {
-  return `你好，${params.name}！来自 AIO Hub 插件`;
-}
+### 私有存储
 
-function getMetadata(): ServiceMetadata {
-  return {
-    methods: [
-      {
-        name: "greet",
-        displayName: "问候",
-        description: "向指定名称发送问候语",
-        agentCallable: true,
-        parameters: [
-          { name: "name", type: "string", description: "姓名", required: true },
-        ],
-        returnType: "Promise<string>",
-      },
-    ],
-  };
-}
+数据继续存放于 `plugins-data/{pluginId}`，开发身份使用独立的 `-dev` 数据目录。
 
-export default {
-  activate(context: PluginContext) {
-    console.log("hello-world 插件已激活");
-  },
-  deactivate() {
-    console.log("hello-world 插件已停用");
-  },
-  getMetadata,
-  greet,
-};
-```
+| API                                            | 用途                                      |
+| ---------------------------------------------- | ----------------------------------------- |
+| `getDataDir()`                                 | 获取插件数据目录                          |
+| `readText(path)` / `writeText(path, text)`     | UTF-8 文本读写                            |
+| `readBinary(path)` / `writeBinary(path, data)` | `Uint8Array`／`ArrayBuffer` 二进制读写    |
+| `exists(path)`                                 | 查询文件或目录                            |
+| `readDir(path)`                                | 列出名称与目录类型；空串或 `.` 指向数据根 |
+| `remove(path)`                                 | 删除数据目录中的文件或子目录              |
 
-## 下一步
+路径相对于插件私有目录，越界路径、Windows 特殊名称和重定向链接会被拒绝。写入采用临时文件与原子替换。大文件留在插件进程内处理，控制协议只传方法与结果。
 
-- 想开发带 UI 的插件？请参阅 [插件 UI 开发](./plugin-ui.md)
-- 想了解更深度的扩展能力（钩子、Patch、DOM 注入）？请参阅 [钩子与扩展系统](./hooks-and-extensions.md)
-- 想处理耗时任务并展示进度？请参阅 [异步任务与进度汇报](./async-tasks.md)
+### 运行环境
+
+读取本次加载或调用的公开运行环境快照，返回值可安全修改：
+
+- `environment.get()`
+- `environment.getPath("ffmpeg" | "ffprobe" | "git")`
+- `environment.getRuntimeCommand("javascript" | "python" | "shell" | "powershell")`
+- `environment.getDocumentConverterPath("libreOffice" | "abiWord")`
+
+### 聊天扩展
+
+上下文处理器及动态聊天设置贡献继续按[后台重构计划](../../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)接线。当前调用对应注册 API 会明确报告待接状态；已有静态插件 UI 贡献继续通过窗口展示。
+
+## 开发与分发
+
+开发插件使用 `-dev` 身份。Vue 展示组件沿用 Vite HMR；修改业务入口后在管理页重新启停插件，取得新的后台实例。
+
+发布时可保留 TypeScript，或编译为 ESM 并同步 `main`；运行依赖随插件分发。UI 组件单独构建，使用[窗口插件代理](./plugin-ui.md)提交业务调用。后台仅向窗口发布运行状态、方法目录与可行动错误，插件原始输出由进程通道消费。

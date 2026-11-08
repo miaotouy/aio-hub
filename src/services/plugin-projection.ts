@@ -28,6 +28,9 @@ export function createPluginProjection(ports: PluginProjectionPorts) {
     Record<string, { enabled: boolean; isBroken: boolean }>
   >({});
   const models = new Map<string, PluginProxy>();
+  const methodSets = shallowReactive(
+    new Map<string, import("../shared/runtime/tools").ToolMethodDescriptor[]>()
+  );
   const listeners = new Set<() => void>();
   const commands = new Map<string, PluginStatesSave>();
   let connected: Promise<void> | undefined,
@@ -69,7 +72,7 @@ export function createPluginProjection(ports: PluginProjectionPorts) {
             await setEnabled(entry.id, false);
           },
           getMetadata() {
-            return { methods: target.manifest.methods ?? [] };
+            return { methods: structuredClone(methodSets.get(entry.id) ?? []) };
           },
           callPluginMethod(method: string, args: ToolArguments) {
             return invoke(entry.id, method, args);
@@ -89,7 +92,7 @@ export function createPluginProjection(ports: PluginProjectionPorts) {
             if (value !== undefined || key in object) return value;
             if (
               typeof key === "string" &&
-              object.manifest.methods?.some((m) => m.name === key)
+              object.getMetadata?.().methods.some((m) => m.name === key)
             )
               return (args: ToolArguments = {}) => invoke(entry.id, key, args);
           },
@@ -97,6 +100,14 @@ export function createPluginProjection(ports: PluginProjectionPorts) {
         models.set(entry.id, model);
       }
       const live = runtime.entries.find((p) => p.id === entry.id);
+      methodSets.set(
+        entry.id,
+        structuredClone(
+          live?.sourceRevision === entry.revision && live.methods
+            ? live.methods
+            : (entry.manifest.methods ?? [])
+        )
+      );
       model.manifest = entry.manifest;
       model.name = entry.manifest.name;
       model.description = entry.manifest.description;
@@ -120,6 +131,7 @@ export function createPluginProjection(ports: PluginProjectionPorts) {
     for (const id of models.keys())
       if (!keep.has(id)) {
         models.delete(id);
+        methodSets.delete(id);
         delete states[id];
         commands.delete(id);
       }
@@ -217,7 +229,7 @@ export function createPluginProjection(ports: PluginProjectionPorts) {
   async function invoke(id: string, method: string, args: ToolArguments = {}) {
     const model = models.get(id);
     if (disposed) throw Error("插件观察已关闭");
-    if (!model?.manifest.methods?.some((m) => m.name === method))
+    if (!model?.getMetadata?.().methods.some((m) => m.name === method))
       throw Error("插件方法暂不可用，请刷新列表后重试");
     if (!model.enabled)
       throw Error(

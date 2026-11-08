@@ -19,11 +19,7 @@ import type {
   PluginRuntimeEntry,
   PluginRuntimeSnapshot,
 } from "../../shared/runtime/plugins";
-import type {
-  JsonValue,
-  ToolArguments,
-  ToolMethodDescriptor,
-} from "../../shared/runtime/tools";
+import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
 import {
   createSidecarHostContext,
   isPluginApiVersionSupported,
@@ -42,6 +38,8 @@ import {
   ToolRuntimeError,
 } from "../tools/types";
 import { SidecarJobOwner, jobDefinition } from "./jobs";
+import { BackendPluginContext } from "./context";
+import { pluginMethods } from "./methods";
 import { BackendToolRegistry } from "../tools/registry";
 import { PluginManagement } from "./management";
 import {
@@ -60,6 +58,8 @@ interface Loaded {
   scope?: ToolServiceScope;
   generation?: string;
   starting?: Promise<void>;
+  context?: BackendPluginContext;
+  stopping?: Promise<void>;
 }
 /** The process owner is the backend generation. Documents only observe snapshots. */
 export class BackendPluginRuntime {
@@ -74,6 +74,7 @@ export class BackendPluginRuntime {
   private stopping?: Promise<void>;
   private jobs: SidecarJobOwner;
   private nativeWorker: string;
+  private javascriptWorker: string;
   private eventObservers = new Set<
     (
       id: string,
@@ -94,6 +95,7 @@ export class BackendPluginRuntime {
       jobCancelGraceMs?: number;
       jobAckTimeoutMs?: number;
       nativeWorkerPath?: string;
+      javascriptWorkerPath?: string;
     }
   ) {
     this.nativeWorker =
@@ -101,6 +103,12 @@ export class BackendPluginRuntime {
       path.join(
         path.dirname(process.argv[1] ?? process.execPath),
         "native-plugin-worker.cjs"
+      );
+    this.javascriptWorker =
+      options?.javascriptWorkerPath ??
+      path.join(
+        path.dirname(process.argv[1] ?? process.execPath),
+        "javascript-plugin-worker.cjs"
       );
     this.jobs = new SidecarJobOwner(
       options?.jobCancelGraceMs,
@@ -113,12 +121,13 @@ export class BackendPluginRuntime {
         const from = this.loaded.get(source)?.entry;
         const id = from?.devMode ? target + "-dev" : target;
         if (
-          from?.manifest.type === "native" ||
-          this.loaded.get(id)?.entry.manifest.type === "native"
+          from?.manifest.type !== "sidecar" ||
+          (this.loaded.has(id) &&
+            this.loaded.get(id)?.entry.manifest.type !== "sidecar")
         )
           pluginError(
             "PLUGIN_FORWARD_UNSUPPORTED",
-            "原生插件请通过工具调用入口执行"
+            "此插件请通过工具调用入口执行"
           );
         return id;
       },
@@ -137,6 +146,24 @@ export class BackendPluginRuntime {
           data: string;
         };
         if (name === "sidecar-resident-event" && event.generation_id) {
+          if (
+            event.event_type === "event" &&
+            event.event_name === "plugin_methods"
+          )
+            this.receiveMethods(
+              event.plugin_id,
+              event.generation_id,
+              event.data
+            );
+          if (
+            event.event_type === "event" &&
+            event.event_name === "plugin_context"
+          )
+            this.receiveContext(
+              event.plugin_id,
+              event.generation_id,
+              event.data
+            );
           this.jobs.receive(
             event.plugin_id,
             event.generation_id,
@@ -255,7 +282,7 @@ export class BackendPluginRuntime {
     const current = this.loaded.get(args.pluginId);
     if (
       !current ||
-      !["sidecar", "native"].includes(current.entry.manifest.type)
+      !["sidecar", "native", "javascript"].includes(current.entry.manifest.type)
     )
       pluginError("PLUGIN_NOT_FOUND", "插件当前不可用，请刷新后重试");
     return this.artifact(current.entry, args.resident === true);
@@ -268,14 +295,19 @@ export class BackendPluginRuntime {
       source.id,
       source.revision
     );
-    if (entry.manifest.type === "native") {
-      await this.nativeLibrary(entry);
-      const worker = await fs.stat(this.nativeWorker);
+    if (
+      entry.manifest.type === "native" ||
+      entry.manifest.type === "javascript"
+    ) {
+      if (entry.manifest.type === "native") await this.nativeLibrary(entry);
+      else await this.javascriptEntry(entry);
+      const workerPath =
+        entry.manifest.type === "native"
+          ? this.nativeWorker
+          : this.javascriptWorker;
+      const worker = await fs.stat(workerPath);
       if (!worker.isFile() || !worker.size)
-        pluginError(
-          "PLUGIN_HOST_INVALID",
-          "原生插件运行组件缺失，请修复应用安装"
-        );
+        pluginError("PLUGIN_HOST_INVALID", "插件运行组件缺失，请修复应用安装");
       const dataDirectory = await applicationPath(
         this.root,
         `plugins-data/${entry.id}`
@@ -285,7 +317,7 @@ export class BackendPluginRuntime {
         id: entry.id,
         directory,
         executable: process.execPath,
-        args: [this.nativeWorker],
+        args: [workerPath],
         dataDirectory,
       };
     }
@@ -332,6 +364,41 @@ export class BackendPluginRuntime {
       dataDirectory,
     };
   }
+  private async javascriptEntry(entry: PluginCatalogEntry) {
+    const source = await this.management.catalog.runtimeSource(
+      entry.id,
+      entry.revision
+    );
+    const main = source.entry.manifest.main;
+    if (!main)
+      pluginError(
+        "PLUGIN_ENTRY_INVALID",
+        "JavaScript 插件缺少 main 入口，请更新插件清单"
+      );
+    const relative = relativeApplicationPath(
+      main.replace(/\\/g, "/").replace(/^\.\//, "")
+    );
+    let filename = await applicationPath(source.directory, relative);
+    // Legacy package builds can retain a TS manifest while shipping the compiled JS peer.
+    if (
+      relative.endsWith(".ts") &&
+      !(await fs.stat(filename).catch((error) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      }))
+    )
+      filename = await applicationPath(
+        source.directory,
+        relative.slice(0, -3) + ".js"
+      );
+    const info = await fs.stat(filename);
+    if (!info.isFile() || !info.size)
+      pluginError(
+        "PLUGIN_ENTRY_INVALID",
+        "JavaScript 插件入口无效，请检查安装文件"
+      );
+    return filename;
+  }
   private async nativeLibrary(entry: PluginCatalogEntry) {
     const source = await this.management.catalog.runtimeSource(
       entry.id,
@@ -361,6 +428,7 @@ export class BackendPluginRuntime {
   private isResident(entry: PluginCatalogEntry) {
     return (
       entry.manifest.type === "native" ||
+      entry.manifest.type === "javascript" ||
       entry.manifest.sidecar?.resident === true
     );
   }
@@ -396,11 +464,6 @@ export class BackendPluginRuntime {
         );
     }
   }
-  private supported(entry: PluginCatalogEntry) {
-    return (
-      entry.manifest.type === "sidecar" || entry.manifest.type === "native"
-    );
-  }
   private async reconcile() {
     const catalog = await this.management.readCatalog();
     const policies = await this.management.readStates();
@@ -416,11 +479,10 @@ export class BackendPluginRuntime {
       let current = this.loaded.get(entry.id);
       let signature: string;
       try {
-        const settings =
-          this.supported(entry) && enabled
-            ? await this.management.readSettings(entry.id)
-            : undefined;
-        if (this.supported(entry) && enabled) {
+        const settings = enabled
+          ? await this.management.readSettings(entry.id)
+          : undefined;
+        if (enabled) {
           this.compatible(entry);
           await this.artifact(entry);
         }
@@ -462,10 +524,6 @@ export class BackendPluginRuntime {
       this.loaded.set(entry.id, current);
       this.notify();
       if (!enabled) continue;
-      if (!this.supported(entry)) {
-        this.status(current, "pending", "此插件的后台运行支持正在接入");
-        continue;
-      }
       try {
         const service = this.service(current);
         await this.registry.registerFactory({
@@ -473,13 +531,18 @@ export class BackendPluginRuntime {
           create: () => [service],
         });
         current.registered = true;
+        if (entry.manifest.type === "javascript")
+          await this.registry.describe(entry.id);
         if (!current.scope) this.status(current, "stopped");
-      } catch {
-        await this.engine.stopPlugin(entry.id);
+      } catch (error) {
+        await this.remove(current);
         this.status(
           current,
           "failed",
-          "插件启动失败，请检查清单、平台文件和启动配置后刷新"
+          this.diagnostic(
+            error,
+            "插件启动失败，请检查入口、平台文件和启动配置后刷新"
+          )
         );
       }
     }
@@ -500,45 +563,28 @@ export class BackendPluginRuntime {
       id: entry.id,
       name: entry.manifest.name,
       description: entry.manifest.description,
-      methods: (entry.manifest.methods ?? []).map((method) => {
-        // Only declared wire metadata enters the backend tool catalog.
-        const metadata: ToolMethodDescriptor = {
-          name: method.name,
-          displayName: method.displayName,
-          description: method.description,
-          agentCallable: method.agentCallable === true,
-          distributedExposed: method.distributedExposed === true,
-          returnType: method.returnType,
-          parameters: method.parameters.map((p) => ({
-            name: p.name,
-            type: p.type,
-            required: p.required !== false,
-            ...(p.description ? { description: p.description } : {}),
-            ...(p.defaultValue !== undefined
-              ? { defaultValue: p.defaultValue }
-              : {}),
-          })),
-          ...(method.example ? { example: method.example } : {}),
-          ...(method.executionMode
-            ? { executionMode: method.executionMode }
-            : {}),
-          ...(method.asyncConfig ? { asyncConfig: method.asyncConfig } : {}),
-          ...(method.protocolConfig
-            ? { protocolConfig: method.protocolConfig }
-            : {}),
-        };
-        // Optional fields are absent on the wire, never undefined JSON entries.
-        if (metadata.displayName === undefined) delete metadata.displayName;
-        if (metadata.description === undefined) delete metadata.description;
-        return {
-          metadata,
-          completionBound: true,
-          timeoutMs: jobDefinition(entry.manifest, method.name) ? null : 300000,
-          summarizeRequest: () => null,
-          invoke: (args, context) =>
-            this.invoke(current, method.name, args, context),
-        };
-      }),
+      methods: this.methods(current, entry.manifest.methods ?? []),
+      ...(entry.manifest.type === "javascript"
+        ? {
+            getMethods: async (signal: AbortSignal) => {
+              try {
+                await this.resident(current, signal);
+              } catch (error) {
+                signal.throwIfAborted();
+                current.state.methods = [];
+                this.status(
+                  current,
+                  "failed",
+                  this.diagnostic(
+                    error,
+                    "插件方法目录暂不可用，请刷新插件后重试"
+                  )
+                );
+              }
+              return this.methods(current, current.state.methods ?? []);
+            },
+          }
+        : {}),
       initialize: async (scope) => {
         current.scope = scope;
         this.status(current, "starting");
@@ -548,7 +594,7 @@ export class BackendPluginRuntime {
       },
       dispose: async () => {
         try {
-          await this.engine.stopPlugin(entry.id);
+          await this.stop(current);
         } finally {
           current.scope = undefined;
           current.generation = undefined;
@@ -556,6 +602,130 @@ export class BackendPluginRuntime {
         }
       },
     };
+  }
+  private methods(current: Loaded, values: unknown) {
+    return pluginMethods(
+      values,
+      current.entry.manifest.type === "javascript"
+    ).map((metadata) => ({
+      metadata,
+      completionBound: true,
+      timeoutMs: jobDefinition(current.entry.manifest, metadata.name)
+        ? null
+        : 300000,
+      summarizeRequest: () => null,
+      invoke: (args: ToolArguments, context: ToolCallContext) =>
+        this.invoke(current, metadata.name, args, context),
+    }));
+  }
+  private receiveMethods(id: string, generation: string, raw: string) {
+    const current = this.loaded.get(id);
+    if (
+      current?.entry.manifest.type !== "javascript" ||
+      current.generation !== generation ||
+      this.engine.residentGeneration(id) !== generation
+    )
+      return;
+    try {
+      const frame: unknown = JSON.parse(raw);
+      assertArguments(frame);
+      assertArguments(frame.data);
+      if (frame.data.invalid)
+        pluginError(
+          "PLUGIN_METADATA_INVALID",
+          "插件方法目录无效，请修复插件后刷新"
+        );
+      const methods = this.methods(current, frame.data.methods).map(
+        (m) => m.metadata
+      );
+      if (JSON.stringify(methods) !== JSON.stringify(current.state.methods)) {
+        current.state.methods = methods;
+        this.notify();
+      }
+    } catch (error) {
+      current.state.methods = [];
+      this.status(
+        current,
+        "failed",
+        this.diagnostic(error, "插件方法目录无效，请修复插件后刷新")
+      );
+    }
+  }
+  private receiveContext(id: string, generation: string, raw: string) {
+    const current = this.loaded.get(id),
+      owner = current?.context;
+    if (
+      !owner ||
+      current?.entry.manifest.type !== "javascript" ||
+      this.engine.residentGeneration(id) !== generation
+    )
+      return;
+    let data: ToolArguments;
+    try {
+      const frame: unknown = JSON.parse(raw);
+      assertArguments(frame);
+      assertArguments(frame.data);
+      data = frame.data;
+      if (
+        !Number.isSafeInteger(data.requestId) ||
+        typeof data.method !== "string"
+      )
+        return;
+      assertArguments(data.args);
+    } catch {
+      return;
+    }
+    const result = Promise.resolve().then(() =>
+      owner.run(data.method as string, data.args as ToolArguments)
+    );
+    void (async () => {
+      let payload: ToolArguments;
+      try {
+        payload = { requestId: data.requestId, ...(await result) };
+      } catch (error) {
+        payload = {
+          requestId: data.requestId,
+          error: this.diagnostic(
+            error,
+            "插件配置或数据操作失败，请检查路径和保存状态"
+          ),
+        };
+      }
+      if (this.engine.residentGeneration(id) === generation)
+        await this.engine.run(
+          0,
+          "sidecar_send_command",
+          { pluginId: id, method: "context_result", params: payload },
+          AbortSignal.timeout(10000)
+        );
+    })().catch(() => {});
+  }
+  private stop(current: Loaded): Promise<void> {
+    if (current.stopping) return current.stopping;
+    const task = (async () => {
+      try {
+        if (
+          current.entry.manifest.type === "javascript" &&
+          this.engine.residentGeneration(current.entry.id)
+        )
+          await this.engine
+            .run(
+              0,
+              "sidecar_send_command",
+              { pluginId: current.entry.id, method: "deactivate", params: {} },
+              AbortSignal.timeout(5000)
+            )
+            .catch(() => {});
+      } finally {
+        await this.engine.stopPlugin(current.entry.id);
+        await current.context?.close();
+        current.context = undefined;
+      }
+    })().finally(() => {
+      current.stopping = undefined;
+    });
+    current.stopping = task;
+    return task;
   }
   private resident(current: Loaded, signal: AbortSignal): Promise<void> {
     if (
@@ -571,6 +741,20 @@ export class BackendPluginRuntime {
     ]);
     const task = (async () => {
       this.status(current, "starting");
+      await current.stopping;
+      await current.context?.close();
+      if (current.entry.manifest.type === "javascript")
+        current.context = new BackendPluginContext(
+          current.entry.id,
+          this.management,
+          (saved) => {
+            current.signature = hash([
+              current.entry.revision,
+              saved.revision,
+              true,
+            ]);
+          }
+        );
       current.generation = (await this.engine.run(
         0,
         "sidecar_spawn_resident",
@@ -585,7 +769,18 @@ export class BackendPluginRuntime {
                 library: await this.nativeLibrary(current.entry),
               },
             }
-          : current.entry.manifest.sidecar!;
+          : current.entry.manifest.type === "javascript"
+            ? {
+                startupMethod: "load",
+                startupParams: {
+                  entry: await this.javascriptEntry(current.entry),
+                  applicationRoot: this.root,
+                  pluginId: current.entry.id,
+                  environment: await this.environment(),
+                  methods: current.entry.manifest.methods ?? [],
+                },
+              }
+            : current.entry.manifest.sidecar!;
       if (spec.startupMethod)
         this.response(
           await this.engine.run(
@@ -602,6 +797,20 @@ export class BackendPluginRuntime {
             active
           )
         );
+      if (current.entry.manifest.type === "javascript") {
+        const metadata = this.response(
+          await this.engine.run(
+            0,
+            "sidecar_send_command",
+            { pluginId: current.entry.id, method: "describe", params: {} },
+            active
+          )
+        );
+        assertArguments(metadata);
+        current.state.methods = this.methods(current, metadata.methods).map(
+          (m) => m.metadata
+        );
+      }
       active.throwIfAborted();
       if (
         this.engine.residentGeneration(current.entry.id) !== current.generation
@@ -610,7 +819,7 @@ export class BackendPluginRuntime {
       this.status(current, "running");
     })()
       .catch(async (error) => {
-        await this.engine.stopPlugin(current.entry.id);
+        await this.stop(current);
         current.generation = undefined;
         if (!this.closing && !current.scope?.signal.aborted)
           this.status(current, "failed", "插件进程暂时不可用，请刷新后重试");
@@ -632,6 +841,14 @@ export class BackendPluginRuntime {
       pluginError("PLUGIN_RESULT_INVALID", "插件返回了无效的 JSON 响应");
     }
     assertArguments(response);
+    if (
+      response.type === "error" &&
+      response.code === "PLUGIN_EXTENSION_PENDING"
+    )
+      pluginError(
+        "PLUGIN_EXTENSION_PENDING",
+        "此插件使用的聊天扩展正在接入后台，请暂时停用或稍后重试"
+      );
     if (response.type === "error")
       pluginError(
         "PLUGIN_CALL_FAILED",
@@ -678,7 +895,76 @@ export class BackendPluginRuntime {
     active.throwIfAborted();
     let unobserve = () => {};
     let observerFailure: unknown;
+    let owner: BackendPluginContext | undefined;
     try {
+      if (current.entry.manifest.type === "javascript") {
+        await this.resident(current, active);
+        owner = current.context;
+        unobserve = (() => {
+          const generation = current.generation;
+          const observer = (
+            id: string,
+            gen: string,
+            type: string,
+            name: string | null,
+            raw: string
+          ) => {
+            if (
+              id !== current.entry.id ||
+              gen !== generation ||
+              type !== "event" ||
+              name !== "plugin_progress" ||
+              active.aborted
+            )
+              return;
+            try {
+              const frame: unknown = JSON.parse(raw);
+              assertArguments(frame);
+              assertArguments(frame.data);
+              if (
+                frame.data.taskId === context.taskId &&
+                typeof frame.data.message === "string"
+              )
+                context.reportProgress(
+                  frame.data.message.slice(0, 4096),
+                  typeof frame.data.value === "number"
+                    ? frame.data.value
+                    : undefined
+                );
+            } catch {
+              /* Malformed progress never escapes the plugin boundary. */
+            }
+          };
+          this.eventObservers.add(observer);
+          return () => this.eventObservers.delete(observer);
+        })();
+        return this.response(
+          await this.engine.run(
+            0,
+            "sidecar_send_command",
+            {
+              pluginId: current.entry.id,
+              method: "invoke",
+              params: {
+                method,
+                args: params,
+                taskId: context.taskId,
+                environment: await this.environment(),
+                ...(context.agent
+                  ? {
+                      agent: {
+                        id: context.agent.id,
+                        repositoryRevision: context.agent.revision,
+                        knowledgeAccess: context.agent.knowledgeAccess,
+                      },
+                    }
+                  : {}),
+              },
+            },
+            active
+          )
+        );
+      }
       if (current.entry.manifest.type === "native") {
         await this.resident(current, active);
         const settings = (await this.management.readSettings(current.entry.id))
@@ -858,18 +1144,24 @@ export class BackendPluginRuntime {
       );
     } finally {
       unobserve();
+      await owner?.idle();
     }
   }
   private async remove(current: Loaded) {
     if (current.registered)
       await this.registry.unregisterFactory(`plugin:${current.entry.id}`);
-    else await this.engine.stopPlugin(current.entry.id);
+    else await this.stop(current);
     current.registered = false;
   }
   shutdown(): Promise<void> {
     return (this.stopping ??= (async () => {
       this.closing = true;
       this.lifetime.abort();
+      await Promise.all(
+        [...this.loaded.values()]
+          .filter((c) => c.entry.manifest.type === "javascript")
+          .map((c) => this.stop(c))
+      );
       await this.engine.shutdown();
       await this.queue.catch(() => {});
       for (const current of this.loaded.values()) await this.remove(current);

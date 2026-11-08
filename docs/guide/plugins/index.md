@@ -8,7 +8,7 @@
 
 AIO Hub 的插件系统基于现有的服务架构，支持三种类型的插件：
 
-- **JavaScript 插件**: 使用 JavaScript／TypeScript 提供方法与生命周期钩子，UI 贡献独立在窗口展示；执行宿主正随桌面重构交接后台。
+- **JavaScript 插件**: 使用 JavaScript／TypeScript 提供方法与生命周期钩子，由共享 Bun 后台管理独立进程；UI 贡献独立在窗口展示。
 - **原生插件 (Native Plugin)**: 通过动态链接库（DLL/SO/Dylib）提供 C ABI，由 Bun 后台持有独立受管进程，适合原生计算与常驻服务。
 - **Sidecar 插件**: 独立的后端进程插件，语言无关，适用于计算密集型、需要隔离环境或使用 AIO Hub 未内置语言的场景。
 
@@ -215,26 +215,17 @@ await context.settings.set("enableCache", false);
 
 使用 `bun run dev` 时，Bun 读取 `plugins/` 下的开发清单，窗口使用独立的 `-dev` 身份展示保存策略及实际状态。修改清单后在插件管理中刷新，后台重新校验配置与平台入口，并按来源修订收敛运行资源。Vue 展示组件沿用 Vite HMR。
 
-当前请求型 Sidecar 与声明完整 API v3 协议的 OCR 作业已接后台运行。Native 动态库也已接后台受管进程；JavaScript 执行显示待接状态，具体进度见本页开头的实施计划。开发源码可在管理界面修改启用策略；包安装与卸载面向应用安装目录。
+当前请求型 Sidecar 与声明完整 API v3 协议的 OCR 作业已接后台运行。Native 动态库与 JavaScript 加载、生命周期及方法调用也已接后台受管进程；聊天扩展贡献继续接线，具体进度见本页开头的实施计划。开发源码可在管理界面修改启用策略；包安装与卸载面向应用安装目录。
 
 ### 调试
 
-- **JavaScript 插件**: 日志输出到浏览器控制台。
-- **原生/Sidecar 插件**: 日志输出到 AIO Hub 后端控制台。
-- 推荐使用 `aiohub-sdk` 提供的 `logger`：
-
-```typescript
-import { createModuleLogger } from "aiohub-sdk";
-
-const logger = createModuleLogger("plugins/my-plugin");
-logger.info("处理输入", { input });
-```
+后台持有插件进程的输出通道，窗口观察运行状态、动态方法与任务进度。带 UI 的组件继续使用浏览器开发工具排查展示问题。
 
 ## 生产环境
 
 ### 编译与打包
 
-- **JavaScript 插件**: 生产环境需将 TypeScript 编译为 JavaScript (ESM 格式)，推荐 Vite 库模式。
+- **JavaScript 插件**: 后台入口支持 TypeScript 与 ESM JavaScript，依赖随包提供；Vue 展示组件独立构建。
 - **原生/Sidecar 插件**: 需提供预编译好的二进制文件。
 
 所有插件最终打包为 `.zip` 文件分发：
@@ -302,22 +293,15 @@ async function myMethod({ input }: MyMethodParams): Promise<string> {
 
 ### 插件加载流程
 
-1. 应用启动时，`autoRegisterServices` 调用插件加载器。
-2. 扫描 `plugins/` 目录。
-3. 读取每个插件的 `manifest.json`。
-4. 根据类型 (`javascript`, `native`, `sidecar`) 创建对应适配器。
-5. 对于 JS 插件，动态导入默认导出对象。
-6. 调用 `activate` 钩子并注入 `PluginContext`。
-7. 创建插件代理对象，暴露所有导出方法。
-8. 注册到服务注册表。
+1. 共享后台发现清单、读取保存策略并校验插件来源。
+2. 工具工厂按保存态装配，独立进程加载 JavaScript、Native 库或 Sidecar。
+3. JavaScript 执行 `activate(context)` 并提供动态方法，其他类型读取清单声明。
+4. 窗口读取运行投影与方法目录，UI 组件使用插件代理提交后台任务。
+5. 停用、替换与退出等待资源排空；窗口销毁只解除观察。
 
 ### 服务架构集成
 
-插件通过 `PluginProxy` 适配器实现了 `ToolService` 接口：
-
-- 可以通过 `serviceRegistry.getService()` 获取
-- 可以通过 `execute()` 执行
-- 与内置服务使用相同的调用方式
+插件方法与内置工具共用后台目录、任务和审批。窗口通过 `pluginManager.getPlugin(id)` 获取命令代理，读取 `getMetadata()` 并调用声明方法；Agent 由后台保存态绑定与方法开放策略准入。
 
 ## 后续开发
 

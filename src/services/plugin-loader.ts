@@ -554,18 +554,10 @@ export class PluginLoader {
   async uninstall(pluginId: string): Promise<boolean> {
     logger.info(`开始卸载插件: ${pluginId}`);
 
-    // 如果是开发模式插件（ID 以 -dev 结尾），不允许卸载
-    if (pluginId.endsWith("-dev")) {
-      logger.warn("开发模式插件无法卸载");
-      throw new Error("开发模式插件无法卸载，请手动删除源码目录中的插件文件夹");
-    }
-
     try {
-      // 导入 Tauri API
-      const { invoke } = await import("@/platform/native/core");
-
-      // 调用后端命令删除插件目录到回收站
-      await invoke("uninstall_plugin", { pluginId });
+      const { pluginManager } = await import("./plugin-manager");
+      await pluginManager.initialize();
+      await pluginManager.uninstallPlugin(pluginId);
 
       logger.info(`插件 ${pluginId} 已移入回收站`);
       return true;

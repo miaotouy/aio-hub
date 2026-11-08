@@ -138,7 +138,8 @@ export class BackendServices {
             .then(() => this.pluginRuntime?.refresh())
             .catch(() => {});
         }
-      }
+      },
+      recycleFile
     ));
     this.vcpSettings = new VcpSettingsRepository(root, () => {
       try {
@@ -206,6 +207,7 @@ export class BackendServices {
     );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {
+      await plugins.packageStore.initialize();
       await sessions.generations.recover();
       const fileTool = createFileOperatorTool(root, {
         loadPolicy,

@@ -238,9 +238,9 @@ it("drains the old resident before replacing files and retains saved configurati
       "utf8"
     )
   ).toBe("retained");
-  const backups = await fs.readdir(
-    path.join(root, "backend/plugins/package-backups")
-  );
+  const backups = (
+    await fs.readdir(path.join(root, "backend/plugins/package-backups"))
+  ).filter((name) => !name.endsWith(".json"));
   expect(backups).toHaveLength(1);
   expect(
     JSON.parse(
@@ -298,12 +298,15 @@ it("recycles through the private host port after draining and deduplicates a rep
   expect(recycle).toHaveBeenCalledOnce();
   const [request, signal] = recycle.mock.calls[0];
   expect(request).toMatchObject({
-    path: path.join(root, "plugins/fixture"),
+    path: expect.any(String),
     security: {
-      allowedDirectories: [path.join(root, "plugins/fixture")],
+      allowedDirectories: [request.path],
       approvalGranted: true,
     },
   });
+  expect(path.dirname(request.path)).toBe(
+    path.join(root, "backend/plugins/package-removals")
+  );
   expect(signal).toBeInstanceOf(AbortSignal);
   expect((await management.readCatalog()).entries).toEqual([]);
 });

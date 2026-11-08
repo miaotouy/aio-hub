@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { PluginPackageStore } from "./package-store";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -190,12 +191,16 @@ function manifest(value: Record<string, unknown>): PluginManifest {
 export class PluginCatalog {
   constructor(
     private root: string,
-    private developmentRoot?: string
+    private developmentRoot?: string,
+    private packages?: PluginPackageStore
   ) {
     if (developmentRoot && !path.isAbsolute(developmentRoot))
       pluginError("PLUGIN_HOST_INVALID", "插件开发目录需要绝对路径");
   }
-  private async entries() {
+  private entries() {
+    return this.packages ? this.packages.read(() => this.scan()) : this.scan();
+  }
+  private async scan() {
     const sources = new Map<string, string>();
     const entries: PluginCatalogEntry[] = [],
       failures: PluginCatalogSnapshot["failures"] = [];
@@ -280,6 +285,12 @@ export class PluginCatalog {
     }
     if (Buffer.byteLength(JSON.stringify(entries)) > 8 * 1024 * 1024)
       pluginError("PLUGIN_CATALOG_FULL", "插件清单内容过多，请先整理目录");
+    for (const failure of this.packages?.failures() ?? []) {
+      const index = entries.findIndex((e) => e.id === failure.id && !e.devMode);
+      if (index !== -1) entries.splice(index, 1);
+      sources.delete(failure.id);
+      if (!failures.some((e) => e.id === failure.id)) failures.push(failure);
+    }
     return { entries, failures, sources };
   }
   async get(id: string) {

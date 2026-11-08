@@ -340,10 +340,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         list_agent_assets,
         delete_all_agent_assets,
         get_agent_asset_path,
-        // 插件管理命令
-        uninstall_plugin,
-        install_plugin_from_zip,
-        preflight_plugin_zip,
         // Sidecar 插件命令
         execute_sidecar,
         // 常驻 Sidecar 进程命令

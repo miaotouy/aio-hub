@@ -47,6 +47,7 @@ export interface PluginPackageHost {
     args: Record<string, unknown>,
     signal: AbortSignal
   ) => Promise<void>;
+  cleanupStage?: (stage: string) => Promise<void>;
   commitInstall?: (
     stage: string,
     target: string,
@@ -356,6 +357,7 @@ export class PluginPackages {
               }
             : undefined
         );
+        await handle?.sync();
       } finally {
         await handle?.close();
       }
@@ -419,10 +421,12 @@ export class PluginPackages {
         );
       else await fs.rename(staging, target);
     } finally {
-      await fs.rm(await applicationPath(this.host.root, relativeStaging), {
-        recursive: true,
-        force: true,
-      });
+      if (this.host.cleanupStage) await this.host.cleanupStage(staging);
+      else
+        await fs.rm(await applicationPath(this.host.root, relativeStaging), {
+          recursive: true,
+          force: true,
+        });
     }
     return {
       pluginId: id,

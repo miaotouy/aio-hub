@@ -1,10 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import fs from "node:fs/promises";
-import path from "node:path";
-import { randomUUID } from "node:crypto";
 import { PluginPackages } from "../../background-runtime/host/plugin-packages";
-import { applicationPath } from "../../background-runtime/host/application-files";
 import type { FileRecycleRequest } from "../../background-runtime/host/file-recycle";
 import type { JsonValue } from "../../shared/runtime/tools";
 import {
@@ -55,7 +51,9 @@ export function createPluginPackageTool(
     id: PLUGIN_PACKAGE_TOOL_ID,
     name: "插件包管理",
     description: "预检、安装及移除插件包",
-    start() {
+    async start() {
+      management.packageStore.setRecyclePort(recycle);
+      await management.packageStore.initialize();
       packages = new PluginPackages({
         root,
         trashItem: async () => {
@@ -65,7 +63,9 @@ export function createPluginPackageTool(
           );
         },
         emit: () => {},
-        async trashPlugin(id, target, args, signal) {
+        cleanupStage: (stage) =>
+          management.packageStore.cleanupStage(stage).catch(() => {}),
+        async trashPlugin(id, _target, args, signal) {
           if (!recycle)
             pluginError(
               "PLUGIN_RECYCLE_UNAVAILABLE",
@@ -76,26 +76,12 @@ export function createPluginPackageTool(
             id,
             async () => {
               await expected(args, id, false);
-              await applicationPath(root, "plugins/" + id);
-              signal.throwIfAborted();
-              await recycle(
-                {
-                  path: target,
-                  security: {
-                    sandboxMode: "whitelist",
-                    allowedDirectories: [target],
-                    blackListRules: [],
-                    approvalGranted: true,
-                    maxFileSize: Number.MAX_SAFE_INTEGER,
-                  },
-                },
-                signal
-              );
+              await management.packageStore.remove(id, signal);
             },
             signal
           );
         },
-        async commitInstall(stage, target, manifest, revision, args, signal) {
+        async commitInstall(stage, _target, manifest, revision, args, signal) {
           const id = manifest.id;
           pluginId(id);
           if (args.archiveRevision !== revision)
@@ -109,45 +95,7 @@ export function createPluginPackageTool(
             async () => {
               signal.throwIfAborted();
               await expected(args, id, true);
-              const relativeStage = path
-                .relative(root, stage)
-                .split(path.sep)
-                .join("/");
-              await applicationPath(root, relativeStage);
-              await applicationPath(root, "plugins/" + id);
-              const previous = await fs
-                .lstat(target)
-                .catch((e: NodeJS.ErrnoException) => {
-                  if (e.code !== "ENOENT") throw e;
-                  return undefined;
-                });
-              if (
-                previous &&
-                (!previous.isDirectory() || previous.isSymbolicLink())
-              )
-                pluginError(
-                  "PLUGIN_PACKAGE_INVALID",
-                  "插件安装目录需要修复，请检查目录后重试"
-                );
-              const backupRelative =
-                "backend/plugins/package-backups/" + randomUUID();
-              const backup = previous
-                ? await applicationPath(root, backupRelative)
-                : undefined;
-              if (backup)
-                await fs.mkdir(path.dirname(backup), { recursive: true });
-              signal.throwIfAborted();
-              if (backup) await fs.rename(target, backup);
-              try {
-                await fs.rename(stage, target);
-              } catch (error) {
-                if (backup) {
-                  await applicationPath(root, backupRelative);
-                  await applicationPath(root, "plugins/" + id);
-                  await fs.rename(backup, target);
-                }
-                throw error;
-              }
+              await management.packageStore.install(id, stage, signal);
             },
             signal
           );

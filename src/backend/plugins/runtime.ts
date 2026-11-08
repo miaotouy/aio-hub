@@ -147,6 +147,7 @@ export class BackendPluginRuntime {
       .then(async () => {
         this.lifetime.signal.throwIfAborted();
         try {
+          await this.management.packageStore.retryRecovery();
           await this.reconcile();
           this.error = undefined;
         } catch (error) {

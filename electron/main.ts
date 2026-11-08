@@ -113,7 +113,6 @@ import { LLM_KEY_STATE_EVENT } from "../src/llm-apis/configuration/keyProtocol";
 import type { LlmConfiguration } from "../src/llm-apis/configuration/configurationRuntime";
 import { LlmChatPersistence } from "./llm-chat-persistence";
 
-import { PluginPackages } from "./plugin-packages";
 import { PluginResources } from "./plugin-resources";
 import { Sidecars } from "./sidecars";
 import { Knowledge } from "./knowledge";
@@ -214,15 +213,6 @@ const nativePlugins = new NativePlugins({
     worker.stderr?.on("data", log);
     return worker;
   },
-});
-const pluginPackages = new PluginPackages({
-  root: app.getPath("userData"),
-  trashItem: (value) => shell.trashItem(value),
-  trashPlugin: (id, target) =>
-    sidecars.recyclePlugin(id, () =>
-      nativePlugins.recyclePlugin(id, () => shell.trashItem(target))
-    ),
-  emit: (event, payload) => publish(event, payload),
 });
 const documentConverter = new DocumentConverter({
   root: app.getPath("userData"),
@@ -1051,7 +1041,7 @@ const hostShutdown = new HostShutdown({
         try { await recallBackup.shutdown(); }
         finally { try { await backgroundRuntime.shutdown(); } finally { await recall.shutdown(); } }
       },
-      () => knowledge.shutdown(), () => pluginPackages.shutdown(),
+      () => knowledge.shutdown(),
       () => sidecars.shutdown(), () => nativePlugins.shutdown(),
     ];
   },
@@ -1441,10 +1431,6 @@ async function command(
     case "sidecar_send_command":
     case "sidecar_kill_resident":
       return sidecars.run(win.webContents.id, name, args);
-    case "preflight_plugin_zip":
-    case "install_plugin_from_zip":
-    case "uninstall_plugin":
-      return pluginPackages.run(name, args);
     case "detect_libreoffice_path":
     case "detect_asset_manager_document_converters":
     case "check_asset_manager_document_converter":

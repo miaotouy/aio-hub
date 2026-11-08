@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { PluginPackageStore, type PluginRecyclePort } from "./package-store";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -108,14 +109,17 @@ function states(doc: Record<string, unknown>): Record<string, boolean> {
 /** Authoritative saved plugin policy and settings; renderer clients carry immutable edits. */
 export class PluginManagement {
   readonly catalog: PluginCatalog;
+  readonly packageStore: PluginPackageStore;
   private closing = false;
   private pending = new Set<Promise<unknown>>();
   constructor(
     private root: string,
     developmentRoot?: string,
-    private changed?: () => void
+    private changed?: () => void,
+    recycle?: PluginRecyclePort
   ) {
-    this.catalog = new PluginCatalog(root, developmentRoot);
+    this.packageStore = new PluginPackageStore(root, recycle);
+    this.catalog = new PluginCatalog(root, developmentRoot, this.packageStore);
   }
   private track<T>(action: () => Promise<T>): Promise<T> {
     if (this.closing)
@@ -410,5 +414,6 @@ export class PluginManagement {
   async shutdown() {
     this.closing = true;
     await Promise.allSettled(this.pending);
+    await this.packageStore.close();
   }
 }

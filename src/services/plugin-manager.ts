@@ -22,16 +22,12 @@ import type { PluginProxy } from "./plugin-types";
 import { useToolsStore } from "@/stores/tools";
 import { getActivePinia, type Pinia } from "pinia";
 import type { ToolConfig } from "@/presentation/tools";
-import { markRaw, h, ref, type Component } from "vue";
+import { markRaw, h, ref, readonly, type Component } from "vue";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { pluginConfigService } from "./plugin-config.service";
 import { pluginEnvironmentService } from "./plugin-environment.service";
 import type { PluginContext, PluginStorageAPI } from "./plugin-types";
-import {
-  registerSettingsSection,
-  registerSettingItem,
-} from "@/tools/llm-chat/composables/settings/usePluginSettings";
 import { getAppConfigDir } from "@/utils/appPath";
 import { listen } from "@/platform/native/events";
 
@@ -444,6 +440,7 @@ class PluginManager {
     },
   });
   public pluginStates = this.projection.states;
+  public chatSettings = readonly(this.projection.chatSettings);
   public error = this.projection.error;
   public catalogFailures = this.projection.failures;
   private uiRevisions = new Map<string, string>();
@@ -630,6 +627,7 @@ class PluginManager {
     const storagePromise = this.createPluginStorageAPI(pluginId);
 
     return {
+      pluginId,
       settings: pluginConfigService.createPluginSettingsAPI(pluginId),
       environment: pluginEnvironmentService,
       storage: {
@@ -659,18 +657,14 @@ class PluginManager {
           );
           // Executable registrations are owned by the backend plugin host.
         },
-        registerSettingsSection: (section: any) => {
-          logger.info(
-            `插件正在注册聊天设置分区: ${section.title} (Plugin: ${pluginId})`
-          );
-          registerSettingsSection(section);
+        registerSettingsSection: () => {
+          throw new Error("请在后台 JavaScript 插件的 activate 中注册聊天设置");
         },
-        registerSettingItem: (sectionTitle: string, item: any) => {
-          logger.info(
-            `插件正在向分区 "${sectionTitle}" 注册设置项: ${item.id} (Plugin: ${pluginId})`
-          );
-          registerSettingItem(sectionTitle, item);
+        registerSettingItem: () => {
+          throw new Error("请在后台 JavaScript 插件的 activate 中注册聊天设置");
         },
+        unregisterSettingsSection: () => {},
+        unregisterSettingItem: () => {},
       },
     };
   }

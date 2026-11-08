@@ -230,3 +230,41 @@ describe("backend-owned plugin projection", () => {
     expect(f.ports.refreshRuntime).not.toHaveBeenCalled();
   });
 });
+
+it("keeps chat settings scoped to a running source revision and clears the projection on retirement", async () => {
+  const f = fixture();
+  f.runtime.entries[0].chatSettings = [
+    {
+      title: "Settings",
+      items: [
+        {
+          id: "field",
+          label: "Field",
+          component: "ElInput",
+          modelPath: 'plugins["fixture"].field',
+        },
+      ],
+    },
+  ];
+  await f.projection.connect();
+  expect(f.projection.chatSettings.value[0]).toMatchObject({
+    pluginId: "fixture",
+    pluginName: "Fixture",
+  });
+  const copy = f.projection.chatSettings.value[0];
+  copy.sections[0].title = "caller";
+  expect(f.runtime.entries[0].chatSettings[0].title).toBe("Settings");
+  f.runtime.entries[0].sourceRevision = "older";
+  await f.projection.refresh();
+  expect(f.projection.chatSettings.value).toEqual([]);
+  f.runtime.entries[0].sourceRevision = "one";
+  await f.projection.refresh();
+  expect(f.projection.chatSettings.value).toHaveLength(1);
+  f.runtime.entries[0].status = "failed";
+  await f.projection.refresh();
+  expect(f.projection.chatSettings.value).toEqual([]);
+  f.runtime.entries[0].status = "running";
+  await f.projection.refresh();
+  f.projection.dispose();
+  expect(f.projection.chatSettings.value).toEqual([]);
+});

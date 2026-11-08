@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  applyPluginChatDefaults,
+  PluginChatSettingsError,
+  type PluginChatSettingsSection,
+} from "../../shared/runtime/plugin-chat-settings";
 import type { ContextProcessorDescriptor } from "../../tools/llm-chat/types/pipeline";
 import fs from "node:fs/promises";
 import { ChatPipelineSettingsRepository } from "./pipeline-settings";
@@ -107,7 +112,11 @@ export class ChatContextConfiguration {
   }
   async load(
     signal?: AbortSignal,
-    catalogue: ContextProcessorDescriptor[] = []
+    catalogue: ContextProcessorDescriptor[] = [],
+    pluginSettings: Array<{
+      pluginId: string;
+      sections: PluginChatSettingsSection[];
+    }> = []
   ) {
     const [settings, pipeline] = await Promise.all([
       this.loadSettings(signal),
@@ -123,10 +132,16 @@ export class ChatContextConfiguration {
           );
         }),
     ]);
-    return {
-      settings,
-      pipeline: pipeline.settings,
-    };
+    try {
+      return {
+        settings: applyPluginChatDefaults(settings, pluginSettings),
+        pipeline: pipeline.settings,
+      };
+    } catch (error) {
+      if (error instanceof PluginChatSettingsError)
+        throw new ContextDependencyError(error.message, { cause: error });
+      throw error;
+    }
   }
   async worldbooks(
     ids: string[],

@@ -74,13 +74,18 @@ export class ChatPipelineRuntime {
         await run(() => this.backend.initialize());
         await run(() => this.backend.pluginRuntime.contextReady(signal));
         const extensions = this.backend.pluginRuntime.contextProcessors();
+        const pluginSettings =
+          this.backend.pluginRuntime.chatSettingsCatalogue();
         macros = await run(() =>
           this.backend.createAgentMacroScope(options.agent, signal)
         );
         const [{ settings, pipeline }, saved, vcp] = await Promise.all([
           this.configuration.load(
             signal,
-            extensions.map(({ execute: _execute, ...descriptor }) => descriptor)
+            extensions.map(
+              ({ execute: _execute, ...descriptor }) => descriptor
+            ),
+            pluginSettings
           ),
           run(() => this.llm.load()),
           this.configuration.read("vcp-connector/config.json", signal),

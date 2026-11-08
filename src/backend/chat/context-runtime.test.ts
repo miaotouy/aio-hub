@@ -1244,6 +1244,27 @@ it("uses the same plugin catalogue and executable extension for preview and prod
   await runtime.backend!.initialize();
   await runtime.backend!.pluginRuntime.contextReady();
   const seen: string[] = [];
+  const settingsSpy = vi
+    .spyOn(runtime.backend!.pluginRuntime, "chatSettingsCatalogue")
+    .mockReturnValue([
+      {
+        pluginId: "plugin-settings",
+        sections: [
+          {
+            title: "Settings",
+            items: [
+              {
+                id: "enabled",
+                label: "Enabled",
+                component: "ElSwitch",
+                modelPath: "enabled",
+                defaultValue: true,
+              },
+            ],
+          },
+        ],
+      },
+    ]);
   const spy = vi
     .spyOn(runtime.backend!.pluginRuntime, "contextProcessors")
     .mockImplementation(() => [
@@ -1255,6 +1276,9 @@ it("uses the same plugin catalogue and executable extension for preview and prod
         defaultEnabled: true,
         async execute(context) {
           context.signal?.throwIfAborted();
+          expect(context.settings.plugins?.["plugin-settings"]?.enabled).toBe(
+            true
+          );
           seen.push(context.agentConfig.id);
           for (const message of context.messages)
             if (typeof message.content === "string")
@@ -1279,7 +1303,19 @@ it("uses the same plugin catalogue and executable extension for preview and prod
       await scope.dispose();
     }
     expect(seen).toEqual(["agent", "agent"]);
+    await put("llm-chat/chat-settings.json", {
+      plugins: { "plugin-settings": false },
+    });
+    const invalid = await call("chat.previewContext", command());
+    expect(invalid).toMatchObject({
+      ok: false,
+      error: {
+        code: "CONTEXT_DEPENDENCY_FAILED",
+        message: expect.stringContaining("重新保存聊天设置"),
+      },
+    });
   } finally {
     spy.mockRestore();
+    settingsSpy.mockRestore();
   }
 });

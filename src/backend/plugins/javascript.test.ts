@@ -688,3 +688,70 @@ it("reclaims only generated chat exchanges left by a previous backend owner", as
   await runtime.refresh();
   expect(await fs.readdir(exchange)).toEqual(["kept.txt"]);
 });
+
+const settingsPlugin = `
+let ctx;
+const item={id:'enabled',label:'Enabled',component:'ElSwitch',modelPath:'enabled',defaultValue:true};
+export default {
+  activate(c){ctx=c;c.chat.registerSettingsSection({title:'Settings',icon:'SlidersHorizontal',items:[item]});},
+  getMetadata(){return {methods:[{name:'change',parameters:[],returnType:'any',agentCallable:true}]};},
+  change({remove,invalid,empty}){
+    if(invalid)ctx.chat.registerSettingItem('Settings',{...item,modelPath:'plugins.other.enabled'});
+    else if(remove)ctx.chat.unregisterSettingsSection('Settings');
+    else if(empty)ctx.chat.unregisterSettingItem('Settings',item.id);
+    else ctx.chat.registerSettingItem('Settings',{...item,label:'Updated'});
+    return {pid:process.pid,pluginId:ctx.pluginId};
+  }
+};`;
+it("projects dynamic chat settings from one process, updates live declarations and withdraws failed or disabled generations", async () => {
+  await fixture(settingsPlugin);
+  await runtime.refresh();
+  const initial = runtime.snapshot().entries.find((p) => p.id === "js")!;
+  expect(initial.chatSettings?.[0].items[0]).toMatchObject({
+    id: "enabled",
+    modelPath: 'plugins["js"].enabled',
+    defaultValue: true,
+  });
+  initial.chatSettings![0].items[0].label = "caller mutation";
+  const first = await call("change");
+  expect(first.result).toMatchObject({ pluginId: "js" });
+  expect(
+    runtime.snapshot().entries.find((p) => p.id === "js")!.chatSettings?.[0]
+      .items[0].label
+  ).toBe("Updated");
+  const invalid = await call("change", { invalid: true });
+  expect(invalid.status).toBe("failed");
+  expect(invalid.error).toMatchObject({ code: "PLUGIN_CHAT_SETTINGS_INVALID" });
+  expect(
+    runtime.snapshot().entries.find((p) => p.id === "js")!.chatSettings?.[0]
+      .items
+  ).toHaveLength(1);
+  await call("change", { empty: true });
+  expect(
+    runtime.snapshot().entries.find((p) => p.id === "js")!.chatSettings?.[0]
+      .items
+  ).toEqual([]);
+  await call("change", { remove: true });
+  expect(
+    runtime.snapshot().entries.find((p) => p.id === "js")!.chatSettings
+  ).toEqual([]);
+  await call("change");
+  await policy(false);
+  expect(
+    runtime.snapshot().entries.find((p) => p.id === "js")!.chatSettings
+  ).toEqual([]);
+  expect(alive((first.result as any).pid)).toBe(false);
+});
+it("clears activation contributions when a plugin fails after registering its controls", async () => {
+  await fixture(
+    settingsPlugin.replace(
+      "c.chat.registerSettingsSection({title:'Settings',icon:'SlidersHorizontal',items:[item]});",
+      "c.chat.registerSettingsSection({title:'Settings',items:[item]});throw Error('activation failed');"
+    )
+  );
+  await runtime.refresh();
+  expect(runtime.snapshot().entries.find((p) => p.id === "js")).toMatchObject({
+    status: "failed",
+    chatSettings: [],
+  });
+});

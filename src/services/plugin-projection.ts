@@ -8,6 +8,7 @@ import type {
   PluginStatesSnapshot,
   PluginStatesSave,
 } from "../shared/runtime/plugins";
+import type { PluginChatSettingsContribution } from "../shared/runtime/plugin-chat-settings";
 import type { ToolArguments } from "../shared/runtime/tools";
 export interface PluginProjectionPorts {
   catalog(): Promise<PluginCatalogSnapshot>;
@@ -23,6 +24,7 @@ export interface PluginProjectionPorts {
 export function createPluginProjection(ports: PluginProjectionPorts) {
   const list = shallowRef<PluginProxy[]>([]);
   const error = shallowRef<string>();
+  const chatSettings = shallowRef<PluginChatSettingsContribution[]>([]);
   const failures = shallowRef<PluginCatalogSnapshot["failures"]>([]);
   const states = reactive<
     Record<string, { enabled: boolean; isBroken: boolean }>
@@ -135,6 +137,22 @@ export function createPluginProjection(ports: PluginProjectionPorts) {
         delete states[id];
         commands.delete(id);
       }
+    chatSettings.value = catalog.entries.flatMap((entry) => {
+      const live = runtime.entries.find((p) => p.id === entry.id);
+      return live?.status === "running" &&
+        live.enabled &&
+        live.sourceRevision === entry.revision &&
+        policies.enabledStates[entry.id] !== false &&
+        live.chatSettings?.length
+        ? [
+            {
+              pluginId: entry.id,
+              pluginName: entry.manifest.name,
+              sections: structuredClone(live.chatSettings),
+            },
+          ]
+        : [];
+    });
     list.value = next;
     failures.value = catalog.failures;
     error.value = runtime.error;
@@ -239,6 +257,7 @@ export function createPluginProjection(ports: PluginProjectionPorts) {
   }
   return {
     list,
+    chatSettings,
     states,
     error,
     failures,
@@ -254,6 +273,7 @@ export function createPluginProjection(ports: PluginProjectionPorts) {
       disposed = true;
       stop?.();
       stop = undefined;
+      chatSettings.value = [];
       listeners.clear();
     },
   };

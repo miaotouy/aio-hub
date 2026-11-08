@@ -119,7 +119,7 @@ export default {
 
 上下文处理器已接入后台：通过 `context.chat.registerProcessor()` 注册，预览与正式生成按同一保存顺序执行；停用、换代及取消覆盖执行租约和进程树。数据快照、共享黑板和错误处理见 [LLM Chat 插件扩展指南](../llm-chat-plugin-guide.md)。
 
-动态聊天设置分区及设置项继续接线，对应注册 API 保留明确的待接状态。已有静态插件 UI 贡献继续通过窗口展示。
+动态聊天设置通过 `context.chat.registerSettingsSection()` / `registerSettingItem()` 提交内置控件的数据声明；窗口同步分区、字段与可见性，后台为本次上下文补齐默认值。`context.pluginId` 提供当前运行身份，聊天字段保存到 `settings.plugins[context.pluginId]`。注册更新、撤回与字段约束见 [LLM Chat 插件扩展指南](../llm-chat-plugin-guide.md#动态聊天设置)，自定义组件沿用窗口 UI 贡献。
 
 ## 开发与分发
 

@@ -44,6 +44,8 @@ export interface SettingOption {
  * @template T 设置对象的类型，默认为 Record<string, any>
  */
 export interface SettingItem<T = any> {
+  /** Treat external declarations as literal text, without templates or HTML. */
+  plainText?: boolean;
   /**
    * 设置项的唯一标识符，用于 data-setting-id 和搜索定位
    */
@@ -152,6 +154,8 @@ export interface SettingItem<T = any> {
  * 定义设置分组的配置结构
  */
 export interface SettingsSection<T = any> {
+  /** Stable identity when several providers use the same display title. */
+  id?: string;
   /**
    * 分组标题
    */

@@ -373,6 +373,8 @@ export interface PluginStorageAPI {
 }
 
 export interface PluginContext {
+  /** 当前运行身份；开发插件包含 -dev 后缀。 */
+  readonly pluginId: string;
   /**
    * 插件配置 API
    */
@@ -408,13 +410,20 @@ export interface PluginContext {
      * 动态注册聊天设置分区
      * @param section 设置分区配置
      */
-    registerSettingsSection: (section: any) => void;
+    registerSettingsSection: (
+      section: import("../shared/runtime/plugin-chat-settings").PluginChatSettingsSection
+    ) => void;
     /**
      * 动态注册聊天设置项
      * @param sectionTitle 目标分区标题
      * @param item 设置项配置
      */
-    registerSettingItem: (sectionTitle: string, item: any) => void;
+    registerSettingItem: (
+      sectionTitle: string,
+      item: import("../shared/runtime/plugin-chat-settings").PluginChatSettingItem
+    ) => void;
+    unregisterSettingsSection: (sectionTitle: string) => void;
+    unregisterSettingItem: (sectionTitle: string, itemId: string) => void;
   };
 
   // 未来可扩展其他 API，例如 ui.showNotification, commands.registerCommand 等

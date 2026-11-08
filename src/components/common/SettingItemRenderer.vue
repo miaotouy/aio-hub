@@ -20,7 +20,10 @@
     :data-setting-id="item.id"
     :class="[
       'setting-item-renderer-form-item',
-      { 'setting-item-highlight': isHighlighted },
+      {
+        'setting-item-highlight': isHighlighted,
+        'setting-item-external': item.plainText,
+      },
     ]"
   >
     <!-- Block layout (default) -->
@@ -161,7 +164,10 @@
         </div>
       </div>
 
-      <div v-if="item.hint" class="form-hint" v-html="resolvedHint"></div>
+      <div v-if="item.hint && item.plainText" class="form-hint">
+        {{ resolvedHint }}
+      </div>
+      <div v-else-if="item.hint" class="form-hint" v-html="resolvedHint"></div>
 
       <!-- 选项详情显示 - 仅显示当前选中的 -->
       <div v-if="selectedOptionDescription" class="form-hint">
@@ -178,8 +184,11 @@
           @update:model-value="handleUpdate"
           v-bind="resolvedProps"
         />
+        <div v-if="item.hint && item.plainText" class="form-hint-inline">
+          {{ resolvedHint }}
+        </div>
         <div
-          v-if="item.hint"
+          v-else-if="item.hint"
           class="form-hint-inline"
           v-html="resolvedHint"
         ></div>
@@ -322,8 +331,12 @@ const renderTemplate = (tpl: string) => {
   });
 };
 
-const resolvedLabel = computed(() => renderTemplate(props.item.label));
-const resolvedHint = computed(() => renderTemplate(props.item.hint));
+const resolvedLabel = computed(() =>
+  props.item.plainText ? props.item.label : renderTemplate(props.item.label)
+);
+const resolvedHint = computed(() =>
+  props.item.plainText ? props.item.hint : renderTemplate(props.item.hint)
+);
 
 const componentClasses = computed(() => {
   const classes: string[] = [];
@@ -489,6 +502,26 @@ if (!props.item.collapsible) {
 
 .setting-item-renderer-form-item {
   padding-left: 26px;
+}
+
+.setting-item-external :deep(.el-form-item__label) {
+  height: auto;
+  line-height: 1.5;
+  padding-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.setting-item-external :deep(.el-form-item__content) {
+  min-width: 0;
+}
+
+.setting-item-external .setting-item-content {
+  flex-wrap: wrap;
+}
+
+.setting-item-external .form-hint,
+.setting-item-external .form-hint-inline {
+  overflow-wrap: anywhere;
 }
 
 /* 高亮样式 */

@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  PluginChatSettingsRegistry,
+  PluginChatSettingsError,
+} from "../shared/runtime/plugin-chat-settings";
 import { randomUUID } from "node:crypto";
 import {
   readPluginChatTransfer,
@@ -43,6 +47,12 @@ function publishProcessors() {
   });
 }
 let storage: PluginStorage | undefined;
+let currentPluginId = "";
+let chatSettings: PluginChatSettingsRegistry | undefined;
+const settingsRegistry = () => {
+  if (closing || !chatSettings) throw new Error("插件上下文已关闭");
+  return chatSettings;
+};
 async function deactivate() {
   closing = true;
   for (const call of calls.values()) call.abort();
@@ -92,8 +102,10 @@ const request = (
     });
   });
 };
-class ExtensionPending extends Error {}
 const context: PluginContext = {
+  get pluginId() {
+    return currentPluginId;
+  },
   settings: {
     get: async <T>(key: string) =>
       (await request("settings.get", { key })) as T | undefined,
@@ -166,12 +178,14 @@ const context: PluginContext = {
       processors.delete(id);
       publishProcessors();
     },
-    registerSettingsSection: () => {
-      throw new ExtensionPending();
-    },
-    registerSettingItem: () => {
-      throw new ExtensionPending();
-    },
+    registerSettingsSection: (section) =>
+      settingsRegistry().registerSection(section),
+    registerSettingItem: (title, item) =>
+      settingsRegistry().registerItem(title, item),
+    unregisterSettingsSection: (title) =>
+      settingsRegistry().unregisterSection(title),
+    unregisterSettingItem: (title, id) =>
+      settingsRegistry().unregisterItem(title, id),
   },
 };
 async function metadata() {
@@ -223,6 +237,14 @@ async function receive(input: unknown) {
     if (plugin || typeof p.entry !== "string") throw new Error("插件入口无效");
     if (typeof p.applicationRoot !== "string" || typeof p.pluginId !== "string")
       throw new Error("插件数据目录无效");
+    currentPluginId = p.pluginId;
+    chatSettings = new PluginChatSettingsRegistry(currentPluginId, () =>
+      send({
+        type: "event",
+        event: "plugin_chat_settings",
+        data: chatSettings!.snapshot(),
+      })
+    );
     storage = new PluginStorage(p.applicationRoot, p.pluginId);
     environment = p.environment as EnvironmentSettings;
     declared = Array.isArray(p.methods) ? p.methods : [];
@@ -233,7 +255,11 @@ async function receive(input: unknown) {
     await plugin!.activate?.(context);
     reply(id, { loaded: true });
   } else if (input.method === "describe") {
-    reply(id, { ...(await metadata()), processors: processorRegistrations() });
+    reply(id, {
+      ...(await metadata()),
+      processors: processorRegistrations(),
+      chatSettings: chatSettings!.snapshot(),
+    });
   } else if (input.method === "process_context") {
     const registration = processors.get(String(p.processorId));
     if (
@@ -337,9 +363,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({
         id,
         type: "error",
-        data: "JavaScript 插件加载或执行失败，请检查入口与运行配置",
-        ...(error instanceof ExtensionPending
-          ? { code: "PLUGIN_EXTENSION_PENDING" }
+        data:
+          error instanceof PluginChatSettingsError
+            ? error.message
+            : "JavaScript 插件加载或执行失败，请检查入口与运行配置",
+        ...(error instanceof PluginChatSettingsError
+          ? { code: error.code }
           : {}),
       });
   });

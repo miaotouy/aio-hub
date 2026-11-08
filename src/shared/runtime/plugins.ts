@@ -46,6 +46,7 @@ export interface PluginPackagePreflight {
   expectedRevision: string | null;
 }
 export interface PluginRuntimeEntry {
+  chatSettings?: import("./plugin-chat-settings").PluginChatSettingsSection[];
   methods?: import("./tools").ToolMethodDescriptor[];
   sourceRevision?: string;
   id: string;

@@ -54,9 +54,9 @@
           >
             <el-tab-pane
               v-for="section in mergedSettingsConfig"
-              :key="section.title"
+              :key="section.id ?? section.title"
               :label="section.title"
-              :name="section.title"
+              :name="section.id ?? section.title"
             >
               <template #label>
                 <div class="tab-label">
@@ -75,9 +75,12 @@
           >
             <template
               v-for="(section, sectionIndex) in mergedSettingsConfig"
-              :key="section.title"
+              :key="section.id ?? section.title"
             >
-              <div class="settings-section">
+              <div
+                class="settings-section"
+                :data-section-id="section.id ?? section.title"
+              >
                 <div class="section-title">
                   <el-icon><component :is="section.icon" /></el-icon>
                   <span>{{ section.title }}</span>
@@ -375,8 +378,7 @@ const handleTabClick = (tab: any) => {
   let targetSection: HTMLElement | null = null;
 
   for (const section of allSections) {
-    const titleElement = section.querySelector(".section-title span");
-    if (titleElement && titleElement.textContent === sectionTitle) {
+    if (section.getAttribute("data-section-id") === sectionTitle) {
       targetSection = section as HTMLElement;
       break;
     }
@@ -425,7 +427,9 @@ const searchIndex = computed<SearchIndexItem[]>(() =>
         id: item.id.toString(),
         label: item.label,
         keywords: item.keywords,
-        value: renderHint(`${section.title} > ${item.label}`),
+        value: item.plainText
+          ? `${section.title} > ${item.label}`
+          : renderHint(`${section.title} > ${item.label}`),
       }))
   )
 );
@@ -500,12 +504,8 @@ const addScrollListener = () => {
     entries.forEach((entry) => {
       if (entry.isIntersecting) {
         const sectionElement = entry.target as HTMLElement;
-        const titleElement = sectionElement.querySelector(
-          ".section-title span"
-        );
-        if (titleElement && titleElement.textContent) {
-          activeTab.value = titleElement.textContent;
-        }
+        const sectionId = sectionElement.getAttribute("data-section-id");
+        if (sectionId) activeTab.value = sectionId;
       }
     });
   }, options);
@@ -514,6 +514,26 @@ const addScrollListener = () => {
     scrollObserver!.observe(section);
   });
 };
+
+// Contributions may arrive or retire while the dialog remains open.
+watch(
+  () =>
+    mergedSettingsConfig.value.map((section) => section.id ?? section.title),
+  async (sectionIds, previousIds) => {
+    if (
+      !props.visible ||
+      (sectionIds.length === previousIds.length &&
+        sectionIds.every((id, index) => id === previousIds[index]))
+    )
+      return;
+    if (!sectionIds.includes(activeTab.value)) {
+      activeTab.value = sectionIds[0] ?? "";
+    }
+    await nextTick();
+    if (props.visible) addScrollListener();
+  },
+  { flush: "post" }
+);
 
 onUnmounted(() => {
   removeScrollListener();
@@ -526,7 +546,8 @@ watch(
       saveStatus.value = "idle";
       await loadLocalSettings();
       if (mergedSettingsConfig.value.length > 0) {
-        activeTab.value = mergedSettingsConfig.value[0].title;
+        const first = mergedSettingsConfig.value[0];
+        activeTab.value = first.id ?? first.title;
       }
       nextTick(() => {
         addScrollListener();

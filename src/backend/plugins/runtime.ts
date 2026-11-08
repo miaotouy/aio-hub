@@ -67,6 +67,11 @@ import {
 } from "../../background-runtime/host/plugin-chat-transfer";
 import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
 
+import {
+  normalizePluginChatSettings,
+  type PluginChatSettingsSection,
+} from "../../shared/runtime/plugin-chat-settings";
+
 interface Loaded {
   signature: string;
   entry: PluginCatalogEntry;
@@ -78,6 +83,7 @@ interface Loaded {
   context?: BackendPluginContext;
   stopping?: Promise<void>;
   processors?: PluginChatProcessorRegistration[];
+  chatSettings?: PluginChatSettingsSection[];
 }
 /** The process owner is the backend generation. Documents only observe snapshots. */
 export class BackendPluginRuntime {
@@ -192,6 +198,15 @@ export class BackendPluginRuntime {
               event.generation_id,
               event.data
             );
+          if (
+            event.event_type === "event" &&
+            event.event_name === "plugin_chat_settings"
+          )
+            this.receiveChatSettings(
+              event.plugin_id,
+              event.generation_id,
+              event.data
+            );
           this.jobs.receive(
             event.plugin_id,
             event.generation_id,
@@ -219,6 +234,7 @@ export class BackendPluginRuntime {
         ) {
           current.generation = undefined;
           current.processors = [];
+          current.chatSettings = [];
           this.status(current, "failed", "插件进程已退出，可刷新后重试");
         }
       },
@@ -250,7 +266,19 @@ export class BackendPluginRuntime {
     return {
       generation: this.generation,
       entries: structuredClone(
-        [...this.loaded.values()].map((p) => p.state).concat(this.failures)
+        [...this.loaded.values()]
+          .map<PluginRuntimeEntry>((p) => ({
+            ...p.state,
+            chatSettings:
+              p.state.status === "running" &&
+              p.registered &&
+              !p.stopping &&
+              !p.scope?.signal.aborted &&
+              p.generation === this.engine.residentGeneration(p.entry.id)
+                ? (p.chatSettings ?? [])
+                : [],
+          }))
+          .concat(this.failures)
       ),
       ...(this.error ? { error: this.error } : {}),
     };
@@ -760,6 +788,36 @@ export class BackendPluginRuntime {
       this.notify();
     }
   }
+  chatSettingsCatalogue() {
+    return this.snapshot()
+      .entries.filter((entry) => entry.chatSettings?.length)
+      .map((entry) => ({ pluginId: entry.id, sections: entry.chatSettings! }));
+  }
+  private setChatSettings(current: Loaded, values: unknown) {
+    const parsed = normalizePluginChatSettings(current.entry.id, values);
+    if (JSON.stringify(parsed) !== JSON.stringify(current.chatSettings)) {
+      current.chatSettings = parsed;
+      this.notify();
+    }
+  }
+  private receiveChatSettings(id: string, generation: string, raw: string) {
+    const current = this.loaded.get(id);
+    if (
+      !current ||
+      current.stopping ||
+      current.scope?.signal.aborted ||
+      current.entry.manifest.type !== "javascript" ||
+      current.generation !== generation ||
+      this.engine.residentGeneration(id) !== generation
+    )
+      return;
+    try {
+      this.setChatSettings(current, JSON.parse(raw).data);
+    } catch {
+      current.chatSettings = [];
+      this.status(current, "failed", "插件聊天设置声明无效，请修复后刷新");
+    }
+  }
   private receiveProcessors(id: string, generation: string, raw: string) {
     const current = this.loaded.get(id);
     if (
@@ -930,6 +988,7 @@ export class BackendPluginRuntime {
   }
   private stop(current: Loaded): Promise<void> {
     current.processors = [];
+    current.chatSettings = [];
     this.notify();
     if (current.stopping) return current.stopping;
     const task = (async () => {
@@ -1038,6 +1097,7 @@ export class BackendPluginRuntime {
         );
         assertArguments(metadata);
         this.setProcessors(current, metadata.processors);
+        this.setChatSettings(current, metadata.chatSettings);
         current.state.methods = this.methods(current, metadata.methods).map(
           (m) => m.metadata
         );
@@ -1074,11 +1134,11 @@ export class BackendPluginRuntime {
     assertArguments(response);
     if (
       response.type === "error" &&
-      response.code === "PLUGIN_EXTENSION_PENDING"
+      response.code === "PLUGIN_CHAT_SETTINGS_INVALID"
     )
       pluginError(
-        "PLUGIN_EXTENSION_PENDING",
-        "此插件使用的聊天扩展正在接入后台，请暂时停用或稍后重试"
+        "PLUGIN_CHAT_SETTINGS_INVALID",
+        "插件聊天设置声明无效，请检查内置控件、数据属性与字段路径"
       );
     if (response.type === "error")
       pluginError(

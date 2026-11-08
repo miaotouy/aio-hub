@@ -1,0 +1,298 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import type { ToolMethodDescriptor } from "../runtime/tools";
+export const fileOperatorMethods: ToolMethodDescriptor[] = [
+  {
+    name: "get_working_directory",
+    displayName: "获取任务工作目录",
+    description:
+      "获取应用常驻任务工作目录的绝对路径，可用于草稿、转换产物和任务中间文件。文件跨次启动保留，读写遵循当前路径规则与大小限制。",
+    parameters: [],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "read_file",
+    displayName: "读取文件",
+    description:
+      "读取本地文件。文本、Word、PowerPoint、Excel、PDF、CSV 返回提取的文本；图片、音频、视频供支持相应输入的模型直接读取：本地聊天按路径引用读取原文件；VCP 分布式调用在本次工具结果中返回媒体内容。读取前校验路径安全和文件大小限制。",
+    parameters: [
+      {
+        name: "path",
+        type: "string",
+        required: true,
+        description: "本地文件的绝对路径",
+      },
+      {
+        name: "startLine",
+        type: "number",
+        required: false,
+        description: "读取起始行（1-based，包含该行），默认第 1 行",
+      },
+      {
+        name: "endLine",
+        type: "number",
+        required: false,
+        description:
+          "读取结束行（包含该行），默认文件末尾；文本及文档提取结果支持行范围",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "write_file",
+    displayName: "安全写入文件",
+    description:
+      "安全地将内容写入本地文件。如果文件已存在，会根据覆盖策略或 allowOverwrite 参数决定是覆盖还是自动在文件名后累加序号（如 report(1).txt）。",
+    parameters: [
+      {
+        name: "path",
+        type: "string",
+        required: true,
+        description: "本地文件的绝对路径",
+      },
+      {
+        name: "content",
+        type: "string",
+        required: true,
+        description: "要写入的文件内容",
+      },
+      {
+        name: "allowOverwrite",
+        type: "boolean",
+        required: false,
+        description:
+          "是否允许覆盖已有文件。若为 false，文件已存在时会自动累加序号（如 report(1).txt）",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "append_file",
+    displayName: "追加内容到文件",
+    description: "将文本内容追加到已有文件的末尾。如果文件不存在则会自动创建。",
+    parameters: [
+      {
+        name: "path",
+        type: "string",
+        required: true,
+        description: "本地文件的绝对路径",
+      },
+      {
+        name: "content",
+        type: "string",
+        required: true,
+        description: "要追加的文本内容",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "delete_file",
+    displayName: "安全删除文件",
+    description:
+      "安全地删除本地文件。文件不会被物理粉碎，而是会被移入系统回收站，给用户留有恢复余地。",
+    parameters: [
+      {
+        name: "path",
+        type: "string",
+        required: true,
+        description: "本地文件的绝对路径",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "list_directory",
+    displayName: "列出目录内容",
+    description:
+      "获取指定目录下的文件和子目录列表，包含每个条目的详细元数据（大小、修改时间、是否为目录等）。",
+    parameters: [
+      {
+        name: "path",
+        type: "string",
+        required: true,
+        description: "本地目录的绝对路径",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "apply_diff",
+    displayName: "应用差异修改 (Diff)",
+    description:
+      "使用 Search/Replace 块模式对本地文件进行精确的局部修改。支持换行符智能归一化、缩进自动修复和模糊匹配。",
+    parameters: [
+      {
+        name: "path",
+        type: "string",
+        required: true,
+        description: "本地文件的绝对路径",
+      },
+      {
+        name: "search",
+        type: "string",
+        required: true,
+        description: "要查找的原始代码/文本块（必须与原文件内容逻辑一致）",
+      },
+      {
+        name: "replace",
+        type: "string",
+        required: true,
+        description: "要替换成的新代码/文本块",
+      },
+      {
+        name: "startLine",
+        type: "number",
+        required: false,
+        description:
+          "搜索起始行号提示（1-based），用于缩小搜索范围和重复消歧义",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "create_directory",
+    displayName: "创建目录",
+    description:
+      "在本地创建新目录。如果父目录不存在，会自动递归创建所有父目录。",
+    parameters: [
+      {
+        name: "path",
+        type: "string",
+        required: true,
+        description: "本地目录的绝对路径",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "path_exists",
+    displayName: "检查路径是否存在",
+    description: "检查指定的本地文件或目录路径在物理磁盘上是否存在。",
+    parameters: [
+      {
+        name: "path",
+        type: "string",
+        required: true,
+        description: "本地路径的绝对路径",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "copy_file",
+    displayName: "复制文件/目录",
+    description:
+      "在本地复制文件或整个目录（递归）。源路径与目标路径均会执行沙箱安全校验。目标已存在时需显式允许覆盖。",
+    parameters: [
+      {
+        name: "sourcePath",
+        type: "string",
+        required: true,
+        description: "源文件/目录的绝对路径",
+      },
+      {
+        name: "targetPath",
+        type: "string",
+        required: true,
+        description: "目标文件/目录的绝对路径",
+      },
+      {
+        name: "allowOverwrite",
+        type: "boolean",
+        required: false,
+        description: "目标已存在时是否覆盖，默认 false（已存在则报错）",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "move_file",
+    displayName: "移动/重命名文件/目录",
+    description:
+      "移动或重命名本地文件/目录，跨盘符时自动回退为复制+删除。源路径与目标路径均会执行沙箱安全校验。",
+    parameters: [
+      {
+        name: "sourcePath",
+        type: "string",
+        required: true,
+        description: "源文件/目录的绝对路径",
+      },
+      {
+        name: "targetPath",
+        type: "string",
+        required: true,
+        description: "目标文件/目录的绝对路径",
+      },
+      {
+        name: "allowOverwrite",
+        type: "boolean",
+        required: false,
+        description: "目标已存在时是否覆盖，默认 false（已存在则报错）",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "get_file_info",
+    displayName: "获取文件元数据",
+    description:
+      "查询文件或目录的元数据：类型（文件/目录）、精确字节大小、创建/修改时间戳。不读取文件内容。",
+    parameters: [
+      {
+        name: "path",
+        type: "string",
+        required: true,
+        description: "本地文件或目录的绝对路径",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+  {
+    name: "search_files",
+    displayName: "搜索文件",
+    description:
+      "在指定目录下按文件名搜索文件/目录。pattern 支持 * 与 ? 通配符；不含通配符时按子串包含匹配，不区分大小写。默认递归子目录。",
+    parameters: [
+      {
+        name: "directoryPath",
+        type: "string",
+        required: true,
+        description: "搜索起始目录的绝对路径",
+      },
+      {
+        name: "pattern",
+        type: "string",
+        required: true,
+        description:
+          "文件名匹配模式，如 *.log、report?.txt 或普通子串如 config",
+      },
+      {
+        name: "recursive",
+        type: "boolean",
+        required: false,
+        description: "是否递归搜索子目录，默认 true",
+      },
+      {
+        name: "maxResults",
+        type: "number",
+        required: false,
+        description: "最大返回结果数（1-1000），默认 100",
+      },
+    ],
+    returnType: "Promise<FileOperationResult>",
+    agentCallable: true,
+  },
+] satisfies ToolMethodDescriptor[];

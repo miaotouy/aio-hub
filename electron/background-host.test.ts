@@ -579,3 +579,43 @@ it("forwards scoped Knowledge reads and rejects mutation and unscoped search req
   ).rejects.toThrow();
   expect(run).toHaveBeenCalledTimes(2);
 });
+
+it("rechecks nested file policy before forwarding an approved private recycle request", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-host-recycle-"));
+  roots.push(root);
+  const directory = path.join(root, "folder"),
+    child = path.join(directory, "note.txt");
+  await fs.mkdir(directory);
+  await fs.writeFile(child, "keep");
+  const trashItem = vi.fn(async () => {});
+  const { start } = setup(
+    createBackgroundHostServices({
+      environment,
+      configuration: { load: vi.fn() },
+      keys: { run: vi.fn() },
+      trashItem,
+    })
+  );
+  const worker = await start();
+  const security = {
+    sandboxMode: "whitelist" as const,
+    allowedDirectories: [root],
+    blackListRules: [{ path: child, type: "block" as "block" | "approve" }],
+    approvalGranted: true,
+  };
+  await expect(
+    worker.client.call("context.files.recycle", { path: directory, security })
+  ).rejects.toMatchObject({ code: "HOST_SERVICE_FAILED" });
+  security.blackListRules[0].type = "approve";
+  security.approvalGranted = false;
+  await expect(
+    worker.client.call("context.files.recycle", { path: directory, security })
+  ).rejects.toMatchObject({ code: "HOST_SERVICE_FAILED" });
+  expect(trashItem).not.toHaveBeenCalled();
+  security.approvalGranted = true;
+  await expect(
+    worker.client.call("context.files.recycle", { path: directory, security })
+  ).resolves.toBeNull();
+  expect(trashItem).toHaveBeenCalledExactlyOnceWith(directory);
+  expect(await fs.readFile(child, "utf8")).toBe("keep");
+});

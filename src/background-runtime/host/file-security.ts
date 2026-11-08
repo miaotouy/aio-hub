@@ -97,11 +97,13 @@ export class FileSecurity {
     source: string,
     target?: string,
     rejectLinks = false,
-    checkSize = false
+    checkSize = false,
+    signal?: AbortSignal
   ): Promise<boolean> {
     let approval = false;
     const stack = [{ source, target }];
     while (stack.length) {
+      signal?.throwIfAborted();
       const current = stack.pop()!;
       approval = (await this.needsApproval(current.source)) || approval;
       if (current.target)
@@ -124,8 +126,11 @@ export class FileSecurity {
     }
     return approval;
   }
-  async ensureDeletion(filename: string) {
-    if ((await this.inspectTree(filename)) && !this.config.approvalGranted)
+  async ensureDeletion(filename: string, signal?: AbortSignal) {
+    if (
+      (await this.inspectTree(filename, undefined, false, false, signal)) &&
+      !this.config.approvalGranted
+    )
       throw new Error("目录中包含需要人工审批的路径，请确认后重试");
   }
   async readBytes(filename: string): Promise<Buffer> {

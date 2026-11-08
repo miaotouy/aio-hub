@@ -10,6 +10,8 @@ import {
 } from "../src/background-runtime/host/transcription-result";
 import { contextKnowledgeRequest } from "../src/background-runtime/host/context-knowledge";
 
+import { fileRecycleRequest } from "../src/background-runtime/host/file-recycle";
+import { FileSecurity } from "../src/background-runtime/host/file-security";
 import { contextRecallRequest } from "../src/background-runtime/host/context-recall";
 import type { ContextFilePolicyReader } from "./context-file-policy";
 import type { LlmConfiguration } from "./llm-configuration";
@@ -39,6 +41,7 @@ export function createBackgroundHostServices(owners: {
       id: string
     ): Promise<import("../src/types/asset-management").Asset | null>;
   };
+  trashItem?: (filename: string) => Promise<void>;
   keys: Pick<LlmKeyState, "run">;
   knowledge?: {
     run(command: string, args?: Record<string, unknown>): Promise<unknown>;
@@ -65,6 +68,13 @@ export function createBackgroundHostServices(owners: {
         if (!owners.recall) throw new Error("召回服务尚未连接");
         const { command, args } = contextRecallRequest(request.params);
         return owners.recall.run(command, args);
+      }
+      case "context.files.recycle": {
+        if (!owners.trashItem) throw Error("回收站服务尚未连接");
+        const input = fileRecycleRequest(request.params);
+        await new FileSecurity(input.security).ensureDeletion(input.path);
+        await owners.trashItem(input.path);
+        return null;
       }
       case "context.files.policy":
         if (!owners.files) throw new Error("文件策略服务尚未连接");

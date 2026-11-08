@@ -38,6 +38,7 @@ import { createModuleLogger } from "./logging";
 import { BackendToolRegistry } from "./tools/registry";
 import { BackendToolRuntime } from "./tools/runtime";
 import { NodeToolRuntimeStorage } from "./tools/node-storage";
+import { createFileOperatorTool } from "./file-operator/runtime";
 import { NodeToolFileAccess } from "./tools/files";
 import { createBuiltinTools } from "./tools/builtins";
 import { createProcessTool } from "./tools/process";
@@ -61,7 +62,8 @@ export class BackendServices {
     private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"],
     private knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">,
     models?: () => ChannelModelServices | undefined,
-    private subAgents?: () => SubAgentRuntime
+    private subAgents?: () => SubAgentRuntime,
+    recycleFile?: import("./file-operator/runtime").FileOperatorPorts["recycle"]
   ) {
     const sessions = (this.sessions = new SessionRepository(root));
     this.userProfiles = new UserProfileRepository(
@@ -84,6 +86,7 @@ export class BackendServices {
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
+        createFileOperatorTool(root, { loadPolicy, recycle: recycleFile }),
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries
           ? [

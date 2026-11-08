@@ -1,0 +1,449 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import os from "node:os";
+import JSZip from "jszip";
+import path from "node:path";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { createFileOperatorTool, type FileOperatorPorts } from "./runtime";
+import type { ToolCallContext } from "../tools/types";
+import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
+import type { ToolArguments } from "../../shared/runtime/tools";
+let root: string,
+  allowed: string,
+  policy: ContextFilePolicy,
+  ports: FileOperatorPorts;
+const approval = vi.fn(async () => {});
+function context(signal = new AbortController().signal): ToolCallContext {
+  return {
+    signal,
+    taskId: crypto.randomUUID(),
+    settings: {},
+    requestApproval: approval,
+    reportProgress() {},
+  };
+}
+let invoke: (
+  method: string,
+  args: ToolArguments,
+  ctx?: ToolCallContext
+) => Promise<any>;
+beforeEach(async () => {
+  root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "aio-backend-files-"))
+  );
+  allowed = path.join(root, "allowed");
+  await fs.mkdir(allowed);
+  policy = {
+    sandboxMode: "whitelist",
+    allowedDirectories: [allowed],
+    blackListRules: [],
+    maxFileSize: 1024 * 1024,
+  };
+  ports = {
+    loadPolicy: async () => structuredClone(policy),
+    recycle: vi.fn(async () => {}),
+  };
+  approval.mockReset();
+  approval.mockResolvedValue(undefined);
+  const service = createFileOperatorTool(root, ports);
+  invoke = async (method, args, ctx = context()) =>
+    service.methods
+      .find((item) => item.metadata.name === method)!
+      .invoke(args, ctx);
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await fs.rm(root, { recursive: true, force: true });
+});
+const file = (name: string) => path.join(allowed, name);
+it("writes, appends in one owner lane, reads literal ranges and protects an existing filename without overwrite", async () => {
+  await invoke("write_file", {
+    path: file("notes.txt"),
+    content: "first\r\nsecond\r\n",
+  });
+  await invoke("write_file", { path: file("notes.txt"), content: "renamed" });
+  expect(await fs.readFile(file("notes(1).txt"), "utf8")).toBe("renamed");
+  await Promise.all([
+    invoke("append_file", { path: file("notes.txt"), content: "third\r\n" }),
+    invoke("append_file", { path: file("notes.txt"), content: "fourth\r\n" }),
+  ]);
+  const read = await invoke("read_file", {
+    path: file("notes.txt"),
+    startLine: 2,
+    endLine: 3,
+  });
+  expect(read.data).toMatchObject({
+    content: "second\r\nthird\r\n",
+    lineRange: { startLine: 2, endLine: 3, totalLines: 4, returnedLines: 2 },
+  });
+  expect(await fs.readFile(file("notes.txt"), "utf8")).toBe(
+    "first\r\nsecond\r\nthird\r\nfourth\r\n"
+  );
+});
+it("applies the shared search/replace algorithm with CRLF preservation and rejects stale content versions", async () => {
+  await fs.writeFile(file("notes.md"), "# title\r\noriginal\r\n");
+  const read = await invoke("read_file", { path: file("notes.md") });
+  const applied = await invoke("apply_diff", {
+    path: file("notes.md"),
+    search: "original\n",
+    replace: "replacement\n",
+    expectedContentHash: read.data.contentHash,
+  });
+  expect(applied.data).toMatchObject({
+    strategy: "exact",
+    confidence: 1,
+    matchRange: [2, 3],
+    warnings: [],
+  });
+  expect(await fs.readFile(file("notes.md"), "utf8")).toBe(
+    "# title\r\nreplacement\r\n"
+  );
+  await expect(
+    invoke("apply_diff", {
+      path: file("notes.md"),
+      search: "replacement",
+      replace: "stale",
+      expectedContentHash: read.data.contentHash,
+    })
+  ).rejects.toMatchObject({ code: "FILE_CHANGED" });
+  expect(await fs.readFile(file("notes.md"), "utf8")).toContain("replacement");
+});
+it("uses persisted path policy for block and approval rules, ignoring argument-side grants", async () => {
+  const target = file("approve.txt");
+  await fs.writeFile(target, "kept");
+  policy.blackListRules = [{ path: target, type: "approve" }];
+  approval.mockRejectedValueOnce(Error("denied"));
+  await expect(
+    invoke("write_file", {
+      path: target,
+      content: "changed",
+      allowOverwrite: true,
+      approvalGranted: true,
+      security: { approvalGranted: true },
+    })
+  ).rejects.toThrow("denied");
+  expect(await fs.readFile(target, "utf8")).toBe("kept");
+  await invoke("append_file", { path: target, content: " accepted" });
+  expect(await fs.readFile(target, "utf8")).toBe("kept accepted");
+  policy.blackListRules = [{ path: target, type: "block" }];
+  await expect(invoke("read_file", { path: target })).rejects.toThrow("禁止");
+  await expect(
+    invoke("write_file", {
+      path: path.join(root, "outside.txt"),
+      content: "blocked",
+    })
+  ).rejects.toThrow("白名单");
+});
+it("rechecks changed policy after approval before side effects and cancels an operation queued behind that approval", async () => {
+  const target = file("pending.txt");
+  await fs.writeFile(target, "kept");
+  policy.blackListRules = [{ path: target, type: "approve" }];
+  let release!: () => void;
+  approval.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      })
+  );
+  const first = invoke("append_file", { path: target, content: " first" });
+  await vi.waitFor(() => expect(approval).toHaveBeenCalledTimes(1));
+  const controller = new AbortController();
+  const queued = invoke(
+    "append_file",
+    { path: target, content: " queued" },
+    context(controller.signal)
+  );
+  controller.abort(Error("cancelled"));
+  await expect(queued).rejects.toThrow("cancelled");
+  policy.blackListRules = [{ path: target, type: "block" }];
+  release();
+  await expect(first).rejects.toMatchObject({ code: "FILE_POLICY_CHANGED" });
+  expect(await fs.readFile(target, "utf8")).toBe("kept");
+});
+it("filters blocked or unapproved descendants in directory reads and bounded recursive search", async () => {
+  await fs.mkdir(file("sub"));
+  await fs.writeFile(file("visible.txt"), "text");
+  await fs.writeFile(file("sub/match.txt"), "text");
+  await fs.writeFile(file("hidden.txt"), "secret");
+  await fs.writeFile(file("approval.txt"), "private");
+  policy.blackListRules = [
+    { path: file("hidden.txt"), type: "block" },
+    { path: file("approval.txt"), type: "approve" },
+  ];
+  const listing = await invoke("list_directory", { path: allowed });
+  expect(listing.data.entries.map((entry: any) => entry.name)).toEqual([
+    "sub",
+    "visible.txt",
+  ]);
+  const search = await invoke("search_files", {
+    directoryPath: allowed,
+    pattern: "*.txt",
+    recursive: true,
+    maxResults: 1,
+  });
+  expect(search.data.hits).toHaveLength(1);
+  expect(search.data.hits[0].name).toBe("visible.txt");
+  const all = await invoke("search_files", {
+    directoryPath: allowed,
+    pattern: "txt",
+    recursive: true,
+  });
+  expect(all.data.hits.map((entry: any) => entry.name).sort()).toEqual([
+    "match.txt",
+    "visible.txt",
+  ]);
+});
+it("copies directories, moves files and rejects blocked nested paths before publishing a destination", async () => {
+  await fs.mkdir(file("source"));
+  await fs.writeFile(file("source/note.txt"), "original");
+  await invoke("copy_file", {
+    sourcePath: file("source"),
+    targetPath: file("copy"),
+  });
+  expect(await fs.readFile(file("copy/note.txt"), "utf8")).toBe("original");
+  await invoke("move_file", {
+    sourcePath: file("copy/note.txt"),
+    targetPath: file("moved.txt"),
+  });
+  expect(await fs.readFile(file("moved.txt"), "utf8")).toBe("original");
+  await expect(
+    invoke("copy_file", {
+      sourcePath: file("source/note.txt"),
+      targetPath: file("moved.txt"),
+    })
+  ).rejects.toMatchObject({ code: "FILE_EXISTS" });
+  policy.blackListRules = [{ path: file("source/note.txt"), type: "block" }];
+  await expect(
+    invoke("copy_file", {
+      sourcePath: file("source"),
+      targetPath: file("blocked-copy"),
+    })
+  ).rejects.toThrow("禁止");
+  expect(
+    (await invoke("path_exists", { path: file("blocked-copy") })).data.exists
+  ).toBe(false);
+});
+it("rejects an oversized edit without changing the original and hands approved deletion to the private native recycler", async () => {
+  await fs.writeFile(file("small.txt"), "small");
+  policy.maxFileSize = 5;
+  await expect(
+    invoke("append_file", { path: file("small.txt"), content: "too big" })
+  ).rejects.toThrow("大小");
+  expect(await fs.readFile(file("small.txt"), "utf8")).toBe("small");
+  policy.blackListRules = [{ path: file("small.txt"), type: "approve" }];
+  await invoke("delete_file", { path: file("small.txt") });
+  expect(ports.recycle).toHaveBeenCalledWith(
+    {
+      path: await fs.realpath(file("small.txt")),
+      security: { ...policy, approvalGranted: true },
+    },
+    expect.any(AbortSignal)
+  );
+});
+
+it("keeps an original content precondition separate from an auto-renamed destination", async () => {
+  await fs.writeFile(file("version.txt"), "original");
+  const read = await invoke("read_file", { path: file("version.txt") });
+  const renamed = await invoke("write_file", {
+    path: file("version.txt"),
+    content: "new document",
+    expectedContentHash: read.data.contentHash,
+  });
+  expect(renamed.data.path).toBe(file("version(1).txt"));
+  expect(await fs.readFile(file("version.txt"), "utf8")).toBe("original");
+  expect(await fs.readFile(file("version(1).txt"), "utf8")).toBe(
+    "new document"
+  );
+  await fs.writeFile(file("version.txt"), "changed externally");
+  await expect(
+    invoke("write_file", {
+      path: file("version.txt"),
+      content: "stale",
+      expectedContentHash: read.data.contentHash,
+    })
+  ).rejects.toMatchObject({ code: "FILE_CHANGED" });
+  expect(await fs.readdir(allowed)).toEqual(["version(1).txt", "version.txt"]);
+});
+it.each(["copy_file", "move_file"])(
+  "%s preserves a newly occupied destination and keeps the source",
+  async (method) => {
+    await fs.mkdir(file("source"));
+    await fs.writeFile(file("source/note.txt"), "original");
+    const copy = fs.copyFile.bind(fs);
+    vi.spyOn(fs, "copyFile").mockImplementation(async (...args) => {
+      await copy(...args);
+      await fs.mkdir(file("target"));
+      await fs.writeFile(file("target/foreign.txt"), "external");
+    });
+    await expect(
+      invoke(method, { sourcePath: file("source"), targetPath: file("target") })
+    ).rejects.toMatchObject({ code: "FILE_CHANGED" });
+    expect(await fs.readFile(file("source/note.txt"), "utf8")).toBe("original");
+    expect(await fs.readFile(file("target/foreign.txt"), "utf8")).toBe(
+      "external"
+    );
+    expect((await fs.readdir(allowed)).sort()).toEqual(["source", "target"]);
+  }
+);
+it("rechecks already copied descendants before publishing a directory", async () => {
+  await fs.mkdir(file("source"));
+  await fs.writeFile(file("source/a.txt"), "first");
+  await fs.writeFile(file("source/b.txt"), "second");
+  const copy = fs.copyFile.bind(fs);
+  vi.spyOn(fs, "copyFile").mockImplementation(async (...args) => {
+    await copy(...args);
+    if (String(args[0]).endsWith("b.txt"))
+      await fs.writeFile(file("source/a.txt"), "changed after its copy");
+  });
+  await expect(
+    invoke("move_file", {
+      sourcePath: file("source"),
+      targetPath: file("target"),
+    })
+  ).rejects.toMatchObject({ code: "FILE_CHANGED" });
+  expect(await fs.readFile(file("source/a.txt"), "utf8")).toBe(
+    "changed after its copy"
+  );
+  expect(await fs.readdir(allowed)).toEqual(["source"]);
+});
+it("retains source additions after destination publication and reports both paths", async () => {
+  await fs.mkdir(file("source"));
+  await fs.writeFile(file("source/a.txt"), "first");
+  const unlink = fs.unlink.bind(fs);
+  vi.spyOn(fs, "unlink").mockImplementation(async (filename) => {
+    await unlink(filename);
+    if (String(filename) === file("source/a.txt"))
+      await fs.writeFile(file("source/new.txt"), "external new content");
+  });
+  await expect(
+    invoke("move_file", {
+      sourcePath: file("source"),
+      targetPath: file("target"),
+    })
+  ).rejects.toMatchObject({
+    code: "FILE_MOVE_SOURCE_RETAINED",
+    details: { sourcePath: file("source"), targetPath: file("target") },
+  });
+  expect(await fs.readFile(file("target/a.txt"), "utf8")).toBe("first");
+  expect(await fs.readFile(file("source/new.txt"), "utf8")).toBe(
+    "external new content"
+  );
+  expect((await fs.readdir(allowed)).sort()).toEqual(["source", "target"]);
+});
+
+it("never overwrites a file that appears between destination validation and exclusive publication", async () => {
+  await fs.writeFile(file("source.txt"), "original");
+  const link = fs.link.bind(fs);
+  vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+    if (String(to) === file("target.txt"))
+      await fs.writeFile(file("target.txt"), "external");
+    await link(from, to);
+  });
+  await expect(
+    invoke("move_file", {
+      sourcePath: file("source.txt"),
+      targetPath: file("target.txt"),
+    })
+  ).rejects.toMatchObject({ code: "EEXIST" });
+  expect(await fs.readFile(file("source.txt"), "utf8")).toBe("original");
+  expect(await fs.readFile(file("target.txt"), "utf8")).toBe("external");
+  expect((await fs.readdir(allowed)).sort()).toEqual([
+    "source.txt",
+    "target.txt",
+  ]);
+});
+
+it("extracts modern Office text in the backend and returns a local media reference", async () => {
+  const docx = new JSZip();
+  docx.file(
+    "[Content_Types].xml",
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+  );
+  docx.file(
+    "_rels/.rels",
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+  );
+  docx.file(
+    "word/document.xml",
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Office document</w:t></w:r></w:p></w:body></w:document>'
+  );
+  const pptx = new JSZip();
+  pptx.file(
+    "ppt/slides/slide1.xml",
+    "<p:sld><a:t>Office presentation</a:t></p:sld>"
+  );
+  const xlsx = new JSZip();
+  xlsx.file(
+    "xl/sharedStrings.xml",
+    "<sst><si><t>Office spreadsheet</t></si></sst>"
+  );
+  xlsx.file(
+    "xl/worksheets/sheet1.xml",
+    '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>'
+  );
+  for (const [extension, zip, expected] of [
+    ["docx", docx, "Office document"],
+    ["pptx", pptx, "Office presentation"],
+    ["xlsx", xlsx, "Office spreadsheet"],
+  ] as const) {
+    const target = file("document." + extension);
+    await fs.writeFile(target, await zip.generateAsync({ type: "nodebuffer" }));
+    const read = await invoke("read_file", { path: target });
+    expect(read.data.content).toContain(expected);
+    expect(read.content[0].text).toContain(expected);
+  }
+  await fs.writeFile(file("image.png"), Buffer.from([137, 80, 78, 71]));
+  const media = await invoke("read_file", { path: file("image.png") });
+  expect(media.localMedia).toMatchObject([
+    { path: file("image.png"), type: "image", mimeType: "image/png", size: 4 },
+  ]);
+});
+
+it("preserves a concurrently replaced published destination and keeps the move source", async () => {
+  await fs.writeFile(file("source.txt"), "original");
+  const link = fs.link.bind(fs);
+  vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+    await link(from, to);
+    if (String(to) === file("target.txt")) {
+      await fs.unlink(to);
+      await fs.writeFile(to, "external replacement");
+    }
+  });
+  await expect(
+    invoke("move_file", {
+      sourcePath: file("source.txt"),
+      targetPath: file("target.txt"),
+    })
+  ).rejects.toMatchObject({ code: "FILE_CHANGED" });
+  expect(await fs.readFile(file("source.txt"), "utf8")).toBe("original");
+  expect(await fs.readFile(file("target.txt"), "utf8")).toBe(
+    "external replacement"
+  );
+  expect((await fs.readdir(allowed)).sort()).toEqual([
+    "source.txt",
+    "target.txt",
+  ]);
+});
+
+it("recycles a selected directory link itself instead of its canonical destination", async () => {
+  await fs.mkdir(file("original-directory"));
+  await fs.writeFile(file("original-directory/note.txt"), "keep destination");
+  await fs.symlink(
+    file("original-directory"),
+    file("selected-link"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const recycled = await invoke("delete_file", { path: file("selected-link") });
+  expect(ports.recycle).toHaveBeenCalledExactlyOnceWith(
+    {
+      path: file("selected-link"),
+      security: { ...policy, approvalGranted: false },
+    },
+    expect.any(AbortSignal)
+  );
+  expect(recycled.data.path).toBe(file("selected-link"));
+  expect(await fs.readFile(file("original-directory/note.txt"), "utf8")).toBe(
+    "keep destination"
+  );
+});

@@ -272,6 +272,7 @@ const systemPulse = new SystemPulse(app.getAppPath(), { emit: publishOwned });
 const imageCapture = new ImageCapture(app.getAppPath());
 const backgroundRuntime = new BackgroundRuntime({
   services: createBackgroundHostServices({
+    trashItem: filename => shell.trashItem(filename),
     recall,
     knowledge,
     environment: {

@@ -26,6 +26,10 @@ export interface BackgroundContextHostCapabilities {
     id: string,
     signal?: AbortSignal
   ): Promise<import("../../types/asset-management").Asset | null>;
+  recycleFile?(
+    request: import("./file-recycle").FileRecycleRequest,
+    signal?: AbortSignal
+  ): Promise<unknown>;
   getLocalSecurity(
     signal?: AbortSignal
   ): Promise<import("./context-file-policy").ContextFilePolicy>;

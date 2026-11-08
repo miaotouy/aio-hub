@@ -171,6 +171,8 @@ function receive(message: unknown) {
           host.call("context.assets.publishTranscription", request),
         getAssetById: (id, signal) =>
           host.call("context.assets.get", { id }, signal),
+        recycleFile: (request, signal) =>
+          host.call("context.files.recycle", request, signal),
         getLocalSecurity: (signal) =>
           new ContextFilePolicyReader(root!, () =>
             host.call("context.files.directories", undefined, signal)
@@ -268,6 +270,8 @@ if (electronHost) {
             host.call("context.assets.get", { id }, signal),
           getAssetRoot: (signal) =>
             host.call("context.assets.root", undefined, signal),
+          recycleFile: (request, signal) =>
+            host.call("context.files.recycle", request, signal),
           getLocalSecurity: (signal) =>
             host.call("context.files.policy", undefined, signal),
         }

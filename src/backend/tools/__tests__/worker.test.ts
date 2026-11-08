@@ -178,6 +178,7 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       "data-filter",
       "text-diff",
       "process",
+      "aio-file-operator",
     ]);
     expect(await client.listTasks()).toEqual([]);
     expect(await client.getSettings()).toEqual({ revision: 0, tools: {} });
@@ -204,8 +205,30 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       status: "completed",
       result: '{\n  "hello": "backend"\n}',
     });
+    const filename = path.join(data, "workspace", "worker-notes.txt");
+    const fileCommand = {
+      operationId: "durable-file-append",
+      toolId: "aio-file-operator",
+      method: "append_file",
+      args: { path: filename, content: "accepted once\n" },
+    };
+    const fileReceipt = await client.submit(fileCommand);
+    const fileResult = await observe(
+      () => client.read(fileReceipt.id),
+      (value) => ["completed", "failed"].includes(value.snapshot.status)
+    );
+    expect(fileResult.snapshot).toMatchObject({
+      status: "completed",
+      result: { success: true },
+    });
+    expect(await fs.readFile(filename, "utf8")).toBe("accepted once\n");
     await running.stop();
     running = await worker(bundle, data);
+    expect(await client.submit(fileCommand)).toMatchObject({
+      id: fileReceipt.id,
+      status: "completed",
+    });
+    expect(await fs.readFile(filename, "utf8")).toBe("accepted once\n");
     expect(
       await running.call("userProfiles.save", profileCommand)
     ).toMatchObject({ revision: 1 });

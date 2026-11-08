@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { formatBytes } from "@/utils/fileUtils";
-import { formatDateTime } from "@/utils/time";
+import { formatBytes } from "../../../utils/fileUtils";
+import { formatDateTime } from "../../../utils/time";
 import type { FileEntry, FileOperationResult, FileSearchHit } from "../types";
 
 const cell = (value: string) =>

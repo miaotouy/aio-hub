@@ -293,6 +293,7 @@ export class BackgroundRuntime {
         "llm.configuration.load",
         "llm.proxy.resolve",
         "context.files.policy",
+        "context.files.recycle",
         "context.assets.root",
         "context.assets.importGenerated",
         "context.assets.publishTranscription",

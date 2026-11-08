@@ -8,7 +8,9 @@ import type { AgentFileSecurity } from "./file-security";
 import { DEFAULT_MAX_FILE_SIZE } from "../../tools/aio-file-operator/security-defaults";
 
 const MAX_POLICY_BYTES = 1024 * 1024;
-export type ContextFilePolicy = Omit<AgentFileSecurity, "approvalGranted">;
+export type ContextFilePolicy = Omit<AgentFileSecurity, "approvalGranted"> & {
+  overwritePolicy?: "follow" | "always" | "never";
+};
 /** Reads the existing persisted policy on every access; never repairs or rewrites bad storage. */
 export class ContextFilePolicyReader {
   constructor(
@@ -121,7 +123,18 @@ export class ContextFilePolicyReader {
       ).values(),
       workspace,
     ];
+    if (
+      loaded.overwritePolicy !== undefined &&
+      !["follow", "always", "never"].includes(String(loaded.overwritePolicy))
+    )
+      throw new Error("文件覆盖策略无效，请重新保存配置");
     return {
+      ...(loaded.overwritePolicy === undefined
+        ? {}
+        : {
+            overwritePolicy: loaded.overwritePolicy as
+              "follow" | "always" | "never",
+          }),
       allowedDirectories,
       blackListRules,
       sandboxMode: mode,

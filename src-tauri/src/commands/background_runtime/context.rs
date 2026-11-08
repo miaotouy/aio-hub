@@ -35,6 +35,22 @@ pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value)
             }
             _ => Err("资产标识无效".into()),
         },
+        "context.files.recycle" => {
+            #[derive(serde::Deserialize)]
+            struct Request {
+                path: String,
+                security: crate::commands::file_operations::AgentFileSecurity,
+            }
+            match serde_json::from_value::<Request>(params) {
+                Ok(request) => crate::commands::file_operations::delete_file_to_trash(
+                    request.path,
+                    Some(request.security),
+                )
+                .await
+                .map(Value::String),
+                Err(_) => Err("回收站请求无效".into()),
+            }
+        }
         "context.files.directories" => {
             let directories: Vec<_> = [
                 app.path().desktop_dir().ok(),

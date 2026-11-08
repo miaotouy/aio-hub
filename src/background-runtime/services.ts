@@ -103,7 +103,8 @@ export class BackgroundRuntimeServices {
           ? { invoke: context.knowledge, models: () => this.models }
           : undefined,
         () => this.models,
-        context && network ? () => this.subAgents! : undefined
+        context && network ? () => this.subAgents! : undefined,
+        context?.recycleFile
       );
       if (context) {
         this.contexts = new BackgroundContextServices(root, context);

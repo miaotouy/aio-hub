@@ -1,17 +1,17 @@
 # Aio File Operator: 架构与开发者指南
 
-> 更新日期：2026-11-06
+> 更新日期：2026-11-08；共享后台首批执行已接线，配置／审计页与兼容入口继续迁移。
 
 本文档描述 `aio-file-operator` 的模块定位、调用链、安全边界和维护要点。该工具面向 Agent 暴露受控的本地文件读写能力，同时提供可视化配置与审计日志。
 
 ## 1. 模块定位
 
-`aio-file-operator` 是 AIO Hub 的**本地文件操作工具桥**。它没有独立实现一套文件系统后端，只是在前端工具层做封装：
+`aio-file-operator` 为 Agent 提供受控的本地文件操作。当前生产 Agent 通过共享 Bun 后台执行；工具界面持有配置编辑与历史审计投影的兼容实现。模块分工如下：
 
-- Agent 可调用的方法元数据与执行入口
-- 路径沙箱、审批区/死区规则和文件大小限制
-- 通用 Tauri 文件命令、文档解析器和 Search/Replace Diff 引擎
-- 用户可视化配置面板与最近操作审计日志
+- `src/backend/file-operator/`：后台文件执行、路径车道、暂存发布与删源复核
+- `src/background-runtime/host/`：保存态策略、真实路径检查与私有回收站请求
+- `src/shared/tools/`：公共方法描述与 Search/Replace Diff 算法
+- 工具目录：配置界面、结果呈现、换行工具，以及仍待交接的兼容动作
 
 它的核心目标是让 LLM Agent 能在用户设定的安全边界内执行真实磁盘操作，并把每次操作的结果以稳定结构返回给工具调用系统。
 
@@ -38,9 +38,15 @@ src/tools/aio-file-operator/
     └── aio-file-operator.test.ts        # Agent 方法、策略和 diff 行为单测
 ```
 
-**Rust 后端**：复用 `src-tauri/src/commands/file_operations.rs` 与 `src-tauri/src/commands/document_converter.rs` 中的通用命令。`file_operations/agent_security.rs` 负责文件操作器的目录递归安全预检与目录枚举过滤。
+共享后台的 `runtime.ts` 编排读写、审批与结果，`lanes.ts` 串行化重叠路径，`transfer.ts` 负责暂存复制／移动。`file-operator-methods.ts` 保存方法公共描述；`search-replace-diff.ts` 保存纯匹配算法，画布原入口转导出该实现。
+
+**兼容入口的 Rust 能力**：复用 `src-tauri/src/commands/file_operations.rs` 与 `src-tauri/src/commands/document_converter.rs` 中的通用命令。`file_operations/agent_security.rs` 负责文件操作器的目录递归安全预检与目录枚举过滤。
 
 ## 3. 架构概览
+
+生产 Agent：`tools.submitAgent → BackendToolRuntime → createFileOperatorTool → Bun fs / 共享解析器`。需要路径审批时，后台任务保留待处理请求；窗口结算后继续执行。删除转发宿主私有 `context.files.recycle`，由 Tauri Rust 或 Electron Main 再次检查并移入系统回收站。
+
+以下图展示仍在迁移的 UI／外传兼容链；生产 Agent 使用上述后台链路。
 
 ```mermaid
 graph TB
@@ -91,15 +97,21 @@ graph TB
 
 `actions.ts` 额外提供不属于 `agentCallable` 的 `inspectFileForExternalTransfer()` 与 `readFileForExternalTransfer()`，供 VCP 等受信任协议适配层复用。Rust 命令负责真实路径解析、白名单/死区/审批区判断、大小检查和原始字节读取；前端仅编排本地审批并记录不含文件内容的审计信息。协议层不能直接调用通用 `read_file_as_base64` 绕过该边界。
 
+### 3.2. 后台执行与文件发布
+
+- 后台从 `ContextFilePolicyReader` 取得保存的模式、目录、细分规则、大小和覆盖策略。每次关键访问复检配置与真实路径；审批后配置变化会结束当前请求，等待调用方重新受理。
+- 复制／移动／回收预检完整目录树；复制／移动拒绝递归链接及特殊文件。目录列表和搜索跳过死区、尚未批准的子项与链接。
+- 读取支持 UTF-8 文本、CSV、DOCX、PPTX、XLSX 与本地媒体引用；行范围保留原始换行。内容版本放在结构化结果中，后台写入支持可选 `expectedContentHash`。后台目录描述按已接通格式发布。
+- 写入／追加／Diff 先完成同目录独占暂存文件并同步。新文件独占发布，覆盖前校验原版本；自动改名使用新目标自己的发布条件。Diff 保留策略、置信度、命中范围与警告。
+- 复制／移动先暂存并复核完整源树；新目标逐级独占发布。目录发布按项完成，观察者可能看到发布中的目录。发布失败时按本任务快照清理已发布条目；外部新增内容保留。
+- 发布后检查目标目录身份与已复制文件版本，确认目标完整后再进入删源。移动发布后逐项复核源文件，只移除匹配条目与空目录。后续变化会保留剩余源内容，任务以 `FILE_MOVE_SOURCE_RETAINED` 返回两处路径供检查。后台路径车道负责本服务内串行化；外部程序并发通过版本与目录身份复核处理。
+- 通用工具任务保存命令、审批、结果和操作回执，页面观察可随时释放；同一操作身份重放复用原任务。应用退出后由通用工具运行时恢复记录。
+
 ## 4. Agent 调用集成
 
-`aio-file-operator.registry.ts` 同时承担工具 UI 注册和 Agent 方法暴露：
+展示由 `aio-file-operator.presentation.ts` 注册；生产方法通过 `BackendServices` 登记到共享后台目录，公开调用沿持久工具任务执行。公共方法描述由 `src/shared/tools/file-operator-methods.ts` 复用，后台补充自身已接通的读取范围和可选版本参数。
 
-- `toolConfig` 注册工具名称、路由、图标、组件和分类。
-- `settingsSchema` 将常用配置接入全局设置渲染器。
-- `getMetadata()` 暴露 13 个 `agentCallable` 方法，供 `tool-calling` 发现并生成 Prompt。
-- `checkSecurityPolicy()` 为工具执行器提供前置安全检查，返回 `allow` / `approve` / `block`。
-- 实例方法将 Agent 参数转换后委托给 `actions.ts`，例如 `write_file` 会用 `parseAgentBoolean()` 解析 `allowOverwrite`。
+旧 `AioFileOperatorRegistry` 与 `actions.ts` 保留兼容调用来源，承接现有配置、专用审计与外传入口；后续随调用方切换清理。下表中 PDF／旧版 Office 与已有目录覆盖当前仍属于兼容链能力。
 
 ### 4.1. Agent 方法清单
 
@@ -129,7 +141,9 @@ graph TB
 - 媒体结果附带类型与大小说明，`localMedia` 继续由本地发送管道或分布式安全外传入口处理。
 - 本地执行器读取文本内容块，并将业务结果的 `success: false` 标为失败；VCP 单次与批量结果统一使用合法内容块。
 
-## 5. 数据流
+## 5. 兼容入口的数据流
+
+以下流程描述保留的 Registry／actions 调用；生产后台执行见第 3.2 节。
 
 ### 5.1. Agent 执行流程
 
@@ -227,7 +241,9 @@ VCP 分布式调用由节点协议层在本次执行内消费 `localMedia`，通
 
 ## 6. 安全策略
 
-安全策略集中在 `utils/security.ts`，执行时分两层：
+后台策略由 `host/file-security.ts` 与保存态 Reader 执行，权限请求由后台任务产生，源自参数的授权字段无法提升权限。工作目录按当前规则受控，应用数据根和同级目录沿用各自授权。
+
+兼容入口继续使用 `utils/security.ts` 与 Rust 复检；以下路径解析、执行器 hook、VCP 审批及原生命令细节对应这条兼容链。
 
 ### 6.1. 沙箱模式
 
@@ -322,7 +338,9 @@ VCP 分布式调用由节点协议层在本次执行内消费 `localMedia`，通
 
 `useFileOperator()` 负责把 UI 状态与 `actions.ts` 串起来，并处理路径选择、拖放、规则新增删除、日志刷新等交互。
 
-## 9. 复用的 Tauri 命令与前端解析器
+## 9. 共享解析器与兼容宿主能力
+
+后台通过 `docx-core.ts` 的 Buffer 适配与 `zipDocumentParser.ts` 解析现代 Office，直接使用共享 Diff。普通文件操作由 Bun 执行；回收站复用宿主私有能力。以下命令表保留兼容动作所需的 Tauri 能力。
 
 ### 9.1. Tauri 命令
 
@@ -366,7 +384,9 @@ VCP 分布式调用由节点协议层在本次执行内消费 `localMedia`，通
 
 ## 11. 测试策略
 
-`__tests__/aio-file-operator.test.ts` 通过 mock Tauri `invoke` 覆盖主要行为：
+后台行为在 `src/backend/file-operator/runtime.test.ts` 使用隔离磁盘 fixture 验证，覆盖保存态策略、审批与取消、内容版本、暂存发布、外部目标竞争、源树变化、现代 Office 提取与媒体引用。生产 Worker 用例保护进程重启后同一追加操作的回执与写入次数；Electron 私有宿主用例复检嵌套规则。真实 Tauri／Electron 验证宿主回收站及页面刷新后的审批继续执行。
+
+`__tests__/aio-file-operator.test.ts` 通过 mock Tauri `invoke` 保留兼容动作行为：
 
 - 写入覆盖策略与自动重命名
 - 文本读取、元数据校验和大文件保护
@@ -383,23 +403,17 @@ Rust 的 `security_path_tests` 与 `agent_security::tests` 覆盖符号链接后
 
 ## 12. 扩展指南
 
-新增 Agent 方法时需要同步检查：
-
-1. 在 `getMetadata()` 中添加方法描述、参数和 `agentCallable: true`。
-2. 在 registry 类上添加同名实例方法，并委托到 `actions.ts`。
-3. 在 `actions.ts` 中先 `ensureInitialized()`，再 `await validatePath()` 或执行更细的安全校验；不得绕过 Rust 真实路径解析。
-4. 如方法有多个路径参数，扩展 `checkSecurityPolicy()`，避免只校验 `args.path`。
-5. 为成功和失败路径调用 `recordLog()` 或 `buildErrorResult()`。
-6. 增补 `__tests__/aio-file-operator.test.ts`。
+新增方法时先维护共享描述，再实现后台执行入口。访问文件前校验保存态策略，涉及多个路径或递归目录时预检全部作用范围。后台任务负责审批、取消和结果，界面通过同一客户端提交／观察。按具体磁盘行为与权限回归补充验证；兼容调用的迁移同步清理旧所有者。
 
 ## 13. 已知边界与未来展望
 
 - **读取类型扩展**：可补充 Markdown 表格、HTML、RTF 等格式的专用提取器。
 - **更强的审计能力**：可增加按方法/路径过滤、导出日志、展示审批记录等能力。
-- **后端级沙箱**：当前沙箱主要在前端工具层与 Rust 基础安全路径解析层协同校验；如未来暴露给非 UI 的裸进程入口，可考虑将整套策略配置进一步下沉至纯 Rust 沙箱守护层。
+- **卷与元数据适配**：本批安全发布使用目标卷的硬链接，真实验收覆盖 Windows NTFS。其他卷的发布适配及权限／扩展属性的完整保持继续完善。
+- **迁移断点**：后台 PDF／旧版 Office 提取、已有目标目录覆盖事务、UI 配置命令与专用审计只读投影、受信任外传和 VCP 兼容动作继续交接。当前后台调用由通用工具任务审计，文件页旧日志仍由兼容动作维护。
 
 ## Electron 后台上下文策略读取（2026-11-05）
 
 Main 的 `ContextFilePolicyReader` 按需读取现有 `aio-file-operator/config.json`，向 Worker 提供当前沙箱、目录、规则和大小限制。默认文件大小由 `security-defaults.ts` 与 Renderer 共用；系统默认目录和固定 `workspace` 沿用当前配置语义。读取限制为 1 MiB，配置损坏或应用路径重定向时保留文件并返回错误。
 
-Worker 上下文在每次访问本地附件时重新读取当前持久策略，已缓存字节同样复检路径、审批与新的大小限制。该只读入口保持现有设置和日志写入路径；实际工具/审批授权及正式后台会话任务仍按 Electron 迁移计划接线。
+Worker 上下文在每次访问本地附件时重新读取当前持久策略，已缓存字节同样复检路径、审批与新的大小限制。该只读入口保留现有设置和日志写入路径，增加保存的覆盖策略读取。生产文件任务和路径审批已进入共享后台，配置与专用日志写入所有权继续迁移。

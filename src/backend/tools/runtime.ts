@@ -1,6 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { isToolId } from "../../shared/runtime/tool-id";
+import type {
+  ToolSettingsSave,
+  ToolSettingsSnapshot,
+} from "../../shared/runtime/tool-settings";
 import type { ToolApprovalPolicy } from "./approval-policy";
 import { stableJson as stable } from "../../shared/runtime/json";
 import { createHash, randomUUID } from "node:crypto";
@@ -75,7 +80,8 @@ export class BackendToolRuntime {
     readonly registry: BackendToolRegistry,
     private storage: ToolRuntimeStorage,
     private agents?: ToolAgentRepository,
-    private approvalPolicy?: ToolApprovalPolicy
+    private approvalPolicy?: ToolApprovalPolicy,
+    private settingsChanged?: () => void
   ) {}
   private transaction<T>(action: () => Promise<T>): Promise<T> {
     const task = this.writes.catch(() => {}).then(action);
@@ -1051,6 +1057,82 @@ export class BackendToolRuntime {
       return structuredClone(target);
     });
   }
+  private notifySettings() {
+    try {
+      this.settingsChanged?.();
+    } catch {
+      /* Observers cannot reject a durable save. */
+    }
+  }
+  private toolSettingsSnapshot(toolId: string): ToolSettingsSnapshot {
+    if (!isToolId(toolId))
+      throw new ToolRuntimeError("INVALID_ARGUMENTS", "请选择工具");
+    const fields = this.registry.settingsFields(toolId);
+    const schemaRevision = createHash("sha256")
+      .update(stable(fields as unknown as JsonValue))
+      .digest("hex");
+    const settings = structuredClone(
+      this.state.settings.tools[toolId]?.settings ?? {}
+    );
+    const revision = createHash("sha256")
+      .update(stable([toolId, schemaRevision, settings]))
+      .digest("hex");
+    return { toolId, fields, settings, revision, schemaRevision };
+  }
+  async getToolSettings(toolId: string) {
+    await this.initialize();
+    return this.toolSettingsSnapshot(toolId);
+  }
+  async saveToolSettings(command: ToolSettingsSave) {
+    await this.initialize();
+    validateArguments(command);
+    validateArguments(command.settings);
+    if (
+      Object.keys(command).some(
+        (k) =>
+          ![
+            "toolId",
+            "expectedRevision",
+            "schemaRevision",
+            "settings",
+          ].includes(k)
+      ) ||
+      !isToolId(command.toolId) ||
+      typeof command.expectedRevision !== "string" ||
+      !/^[a-f0-9]{64}$/.test(command.expectedRevision) ||
+      typeof command.schemaRevision !== "string" ||
+      !/^[a-f0-9]{64}$/.test(command.schemaRevision)
+    )
+      throw new ToolRuntimeError("INVALID_SETTINGS", "工具配置保存参数无效");
+    const input = structuredClone(command);
+    return this.transaction(async () => {
+      if (this.closing)
+        throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+      const before = this.toolSettingsSnapshot(input.toolId);
+      if (before.schemaRevision !== input.schemaRevision)
+        throw new ToolRuntimeError(
+          "SETTINGS_SCHEMA_CHANGED",
+          "工具配置字段已更新，请重新加载后保存"
+        );
+      this.registry.validateSettings(input.toolId, input.settings);
+      // Configuration updates converge by value; an uncertain successful write can be retried safely.
+      if (stable(before.settings) === stable(input.settings)) return before;
+      if (before.revision !== input.expectedRevision)
+        throw new ToolRuntimeError(
+          "VERSION_CONFLICT",
+          "此工具配置已更新，请重新加载后保存"
+        );
+      const next = structuredClone(this.state);
+      next.settings.revision++;
+      next.settings.tools[input.toolId] = {
+        enabled: next.settings.tools[input.toolId]?.enabled ?? true,
+        settings: input.settings,
+      };
+      await this.commit(next);
+      this.notifySettings();
+      return this.toolSettingsSnapshot(input.toolId);
+    });
+  }
   async getSettings() {
     await this.initialize();
     return structuredClone(this.state.settings);
@@ -1082,6 +1164,7 @@ export class BackendToolRuntime {
         )
           throw new ToolRuntimeError("INVALID_SETTINGS", "工具配置无效");
         validateArguments(config.settings);
+        this.registry.validateSettings(id, config.settings);
       }
       const next = structuredClone(this.state);
       next.settings = { revision: input.revision + 1, tools: input.tools };
@@ -1102,6 +1185,7 @@ export class BackendToolRuntime {
         }
         throw error;
       }
+      this.notifySettings();
       return structuredClone(next.settings);
     });
   }

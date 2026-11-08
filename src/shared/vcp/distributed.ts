@@ -90,7 +90,7 @@ export interface VcpBridgeManifest {
   /** 插件配置定义 (映射到 AIO 的 settingsSchema) */
   configSchema?: Record<
     string,
-    { type: string; description: string; default?: any }
+    { type: string; description?: string; default?: any; secret?: boolean }
   >;
   capabilities: {
     invocationCommands: VcpBridgeCommand[];

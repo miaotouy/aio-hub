@@ -105,7 +105,8 @@ export class BackendServices {
     assets?: AssetManagementPort,
     publishVcpSettingsChanged?: () => void,
     publishVcpRuntimeChanged?: () => void,
-    publishVcpEmoticonsChanged?: () => void
+    publishVcpEmoticonsChanged?: () => void,
+    publishToolSettingsChanged?: () => void
   ) {
     this.vcpSettings = new VcpSettingsRepository(root, () => {
       try {
@@ -136,7 +137,8 @@ export class BackendServices {
       this.registry,
       new NodeToolRuntimeStorage(root),
       this.agents,
-      new BackendToolApprovalPolicy(root, models ?? (() => undefined))
+      new BackendToolApprovalPolicy(root, models ?? (() => undefined)),
+      publishToolSettingsChanged
     ));
     this.vcpTools = new BackendVcpTools(root, tools);
     const vcpRuntime = (this.vcpRuntime = new VcpRuntime(root, {
@@ -586,6 +588,19 @@ export class BackendServices {
         assertArguments(payload);
         return this.tools.resolveApproval(
           payload as unknown as ToolRuntimeRpc["tools.resolveApproval"]["params"]
+        );
+      case "tools.getToolSettings":
+        assertArguments(payload);
+        if (
+          Object.keys(payload).some((k) => k !== "toolId") ||
+          typeof payload.toolId !== "string"
+        )
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "请选择工具");
+        return this.tools.getToolSettings(payload.toolId);
+      case "tools.saveToolSettings":
+        assertArguments(payload);
+        return this.tools.saveToolSettings(
+          payload as unknown as ToolRuntimeRpc["tools.saveToolSettings"]["params"]
         );
       case "tools.getSettings":
         return this.tools.getSettings();

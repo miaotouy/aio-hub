@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  validateSettingsFields,
+  validateToolSettings,
+} from "./settings-schema";
 import { isToolId } from "../../shared/runtime/tool-id";
 import type { ToolMethod } from "./types";
 import { ServiceScope } from "./scope";
@@ -88,7 +92,15 @@ export class BackendToolRegistry {
           "工具标识无效或重复：" + service.id
         );
       ids.add(service.id);
-      if (service.defaultSettings) assertArguments(service.defaultSettings);
+      if (service.settingsFields)
+        validateSettingsFields(service.settingsFields);
+      if (service.defaultSettings) {
+        assertArguments(service.defaultSettings);
+        validateToolSettings(
+          service.settingsFields ?? [],
+          service.defaultSettings
+        );
+      }
       this.validateMethods(service.id, service.methods);
     }
     for (const service of services)
@@ -330,6 +342,15 @@ export class BackendToolRegistry {
         (methods ?? service.methods).map((method) => method.metadata)
       ),
       hasContext: !!service.getExtraPromptContext,
+      ...(service.settingsFields
+        ? {
+            settingsFields: service.settingsFields.map((field) => {
+              const value = structuredClone(field);
+              if (value.secret) delete value.defaultValue;
+              return value;
+            }),
+          }
+        : {}),
       ...(() => {
         const factory = [...this.factories].find(([, value]) =>
           value.ids.includes(service.id)
@@ -337,6 +358,12 @@ export class BackendToolRegistry {
         return factory ? { factoryId: factory[0] } : {};
       })(),
     }));
+  }
+  settingsFields(id: string) {
+    return structuredClone(this.entry(id).service.settingsFields ?? []);
+  }
+  validateSettings(id: string, settings: ToolArguments) {
+    validateToolSettings(this.settingsFields(id), settings);
   }
   prepare(
     id: string,
@@ -419,6 +446,11 @@ export class BackendToolRegistry {
           "缺少工具参数：" + parameter.name
         );
     }
+    validateToolSettings(
+      entry.service.settingsFields ?? [],
+      effective,
+      caller !== "user"
+    );
     return { metadata: structuredClone(method.metadata), args: effective };
   }
   async summarizeRequest(

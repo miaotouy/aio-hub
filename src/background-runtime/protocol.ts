@@ -96,3 +96,5 @@ export type BackgroundVcpEmoticonsChangedEvent = {
   type: "vcp-emoticons-changed";
 };
 export type BackgroundVcpRuntimeChangedEvent = { type: "vcp-runtime-changed" };
+
+export type BackgroundToolSettingsChangedEvent = { type: "tool-settings-changed" };

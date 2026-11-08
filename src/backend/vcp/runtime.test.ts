@@ -62,7 +62,7 @@ async function connect() {
   await services.call("vcpRuntime.connect", {});
   await until(state, (s) => s.endpoints.distributed === "connected");
 }
-async function manifests() {
+async function manifests(secret = false) {
   await saved("distributed", { enableBridge: true });
   const p = services.call("vcpRuntime.refreshBridge", {});
   const request = await until<any>(
@@ -78,7 +78,18 @@ async function manifests() {
           name: "Fixture",
           displayName: "Fixture",
           description: "fixture",
-          configSchema: { mode: { type: "string", default: "default" } },
+          configSchema: {
+            mode: { type: "string", default: "default" },
+            ...(secret
+              ? {
+                  credential: {
+                    type: "password",
+                    secret: false,
+                    default: "private-default",
+                  },
+                }
+              : {}),
+          },
           capabilities: {
             invocationCommands: [
               {
@@ -401,4 +412,68 @@ it("reports safe connection errors without publishing the credential URL", async
     code: "VCP_CONNECT_FAILED",
     message: expect.not.stringContaining("fixture-private"),
   });
+});
+
+it("projects remote configuration fields and uses saved settings for later bridge calls without retiring an in-flight task", async () => {
+  await connect();
+  await manifests(true);
+  expect(JSON.stringify(services.registry.list())).not.toContain(
+    "private-default"
+  );
+  expect(JSON.stringify(await state())).not.toContain("private-default");
+  const before = await services.tools.getToolSettings("vcp:Fixture");
+  expect(before.fields).toEqual([
+    { name: "mode", type: "string", defaultValue: "default" },
+    {
+      name: "credential",
+      type: "string",
+      defaultValue: "private-default",
+      secret: true,
+    },
+  ]);
+  const first = await services.tools.submitUser({
+    operationId: crypto.randomUUID(),
+    toolId: "vcp:Fixture",
+    method: "Run",
+    args: { text: "before" },
+  });
+  const initial = await until<any>(
+    () => socket().frames.find((f) => f.type === "execute_vcp_tool"),
+    Boolean
+  );
+  expect(initial.data.toolArgs.mode).toBe("default");
+  await services.tools.saveToolSettings({
+    toolId: "vcp:Fixture",
+    expectedRevision: before.revision,
+    schemaRevision: before.schemaRevision,
+    settings: { mode: "saved" },
+  });
+  expect((await tasks()).find((t) => t.id === first.id)?.status).toBe(
+    "running"
+  );
+  const second = await services.tools.submitUser({
+    operationId: crypto.randomUUID(),
+    toolId: "vcp:Fixture",
+    method: "Run",
+    args: { text: "after" },
+  });
+  const requests = await until(
+    () => socket().frames.filter((f) => f.type === "execute_vcp_tool"),
+    (frames) => frames.length === 2
+  );
+  expect(requests[1].data.toolArgs.mode).toBe("saved");
+  for (const request of requests)
+    socket().receive({
+      type: "vcp_tool_result",
+      data: {
+        requestId: request.data.requestId,
+        status: "success",
+        result: "done",
+      },
+    });
+  await until(tasks, (list) =>
+    [first.id, second.id].every(
+      (id) => list.find((t) => t.id === id)?.status === "completed"
+    )
+  );
 });

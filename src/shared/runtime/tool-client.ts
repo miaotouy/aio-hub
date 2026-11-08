@@ -155,6 +155,11 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
     resolveApproval: (
       decision: ToolRuntimeRpc["tools.resolveApproval"]["params"]
     ) => transport.call("tools.resolveApproval", decision),
+    getToolSettings: (toolId: string) =>
+      transport.call("tools.getToolSettings", { toolId }),
+    saveToolSettings: (
+      command: ToolRuntimeRpc["tools.saveToolSettings"]["params"]
+    ) => transport.call("tools.saveToolSettings", command),
     getSettings: () => transport.call("tools.getSettings", null),
     saveSettings: (settings: ToolRuntimeRpc["tools.saveSettings"]["params"]) =>
       transport.call("tools.saveSettings", settings),

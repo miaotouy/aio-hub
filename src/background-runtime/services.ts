@@ -124,7 +124,8 @@ export class BackgroundRuntimeServices {
     publishSkillSettingsChanged?: () => void,
     publishVcpSettingsChanged?: () => void,
     publishVcpRuntimeChanged?: () => void,
-    publishVcpEmoticonsChanged?: () => void
+    publishVcpEmoticonsChanged?: () => void,
+    publishToolSettingsChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -183,7 +184,8 @@ export class BackgroundRuntimeServices {
         context?.manageAssets,
         publishVcpSettingsChanged,
         publishVcpRuntimeChanged,
-        publishVcpEmoticonsChanged
+        publishVcpEmoticonsChanged,
+        publishToolSettingsChanged
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);

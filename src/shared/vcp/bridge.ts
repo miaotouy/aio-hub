@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { ToolSettingField } from "../runtime/tool-settings";
 import type { ToolParameter } from "../runtime/tools";
 import type { VcpBridgeCommand } from "./distributed";
 export function normalizeVcpResult(result: any): any {
@@ -107,4 +108,37 @@ export function parseVcpParameters(cmd: VcpBridgeCommand): ToolParameter[] {
   }
 
   return parameters;
+}
+
+/** Project remote data into the shared backend configuration contract. */
+export function vcpSettingsFields(
+  schema: import("./distributed").VcpBridgeManifest["configSchema"]
+): ToolSettingField[] {
+  return Object.entries(schema ?? {}).map(([name, field]) => {
+    const aliases: Record<string, ToolSettingField["type"]> = {
+      string: "string",
+      text: "string",
+      password: "string",
+      number: "number",
+      float: "number",
+      integer: "integer",
+      int: "integer",
+      boolean: "boolean",
+      bool: "boolean",
+      array: "array",
+      object: "object",
+      json: "json",
+    };
+    return {
+      name,
+      type: aliases[field.type] ?? "json",
+      ...(field.description === undefined
+        ? {}
+        : { description: field.description }),
+      ...(field.default === undefined ? {} : { defaultValue: field.default }),
+      ...(field.secret === undefined && field.type !== "password"
+        ? {}
+        : { secret: field.type === "password" || field.secret === true }),
+    };
+  });
 }

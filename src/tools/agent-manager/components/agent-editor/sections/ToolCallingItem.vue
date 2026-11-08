@@ -21,6 +21,8 @@ import { Cpu, Power, Zap } from "lucide-vue-next";
 import { useToolsStore } from "@/stores/tools";
 import { toolPresentationRegistry } from "@/presentation/tools";
 import { VcpToolCallingProtocol } from "@/tools/tool-calling/core/protocols/vcp-protocol";
+import ToolSettingsEditor from "@/components/common/ToolSettingsEditor.vue";
+import { toolCatalog } from "@/services/tool-catalog";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import { customMessage } from "@/utils/customMessage";
 import { writeText, readText } from "@/platform/native/clipboard";
@@ -188,6 +190,9 @@ const enabledMethodsCount = computed(() => {
 });
 
 // 配置 Schema
+const toolSettingsFields = computed(
+  () => toolCatalog.get(props.tool.toolId)?.settingsFields ?? []
+);
 const toolSettingsSchema = computed(() => {
   try {
     return (
@@ -313,7 +318,9 @@ const pasteToolSettings = async () => {
         </div>
       </div>
       <div class="tool-action" @click.stop>
-        <template v-if="toolSettingsSchema.length > 0">
+        <template
+          v-if="toolSettingsSchema.length > 0 || toolSettingsFields.length > 0"
+        >
           <el-tooltip content="复制配置" placement="top" :show-after="500">
             <el-button link :icon="CopyDocument" @click="copyToolSettings" />
           </el-tooltip>
@@ -669,9 +676,19 @@ const pasteToolSettings = async () => {
           <pre class="preview-content">{{ toolPromptPreview }}</pre>
         </div>
         <!-- 工具配置（如有） -->
-        <template v-if="toolSettingsSchema.length > 0">
+        <template
+          v-if="toolSettingsSchema.length > 0 || toolSettingsFields.length > 0"
+        >
           <el-divider style="margin: 8px 0" />
+          <ToolSettingsEditor
+            v-if="toolSettingsFields.length"
+            :fields="toolSettingsFields"
+            :model-value="toolSettings"
+            inherited
+            @update:model-value="updateToolSettings"
+          />
           <SettingListRenderer
+            v-else
             :items="toolSettingsSchema"
             :settings="toolSettings"
             @update:settings="updateToolSettings"

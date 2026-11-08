@@ -43,6 +43,8 @@ LLM 回复文本 ──→ [解析] ──→ ParsedToolRequest[] ──→ [执
 
 桌面工具目录来自 `tools.list`，由 `src/services/tool-catalog.ts` 保存可丢弃的界面投影。发现服务只公开已运行服务的 `agentCallable` 方法，以及标记 `hasContext` 的扩展。展示名称、图标与版本可从本地展示注册补充。
 
+后台目录可携带数据型 `settingsFields`，Agent 工具配置区按字面字段名生成覆盖表单，继续保存到 `toolCallConfig.toolSettings`。全局配置通过 `tools.getToolSettings/saveToolSettings` 定向读写；字段和保存值由后台校验，执行优先级为服务默认值、全局保存值、Agent 保存值、显式参数。说明按文本展示，私密默认值通过专用设置响应提供。
+
 VCP 分布式请求通过私有 `vcpTools.submit` 复用后台任务。后台解析别名与参数，检查保存态暴露配置，在领域审批后复查权限；任务记录 VCP 来源、接收端 origin 和独立总期限，服务端请求重试复用原回执。协议窗口展示后台审批并执行显式取消，细节见 [VCP 架构](../vcp-connector/ARCHITECTURE.md)。
 
 ### 2.4. 环境与工具上下文 (Context)

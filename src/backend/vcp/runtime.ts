@@ -271,7 +271,12 @@ export class VcpRuntime {
       messages: this.history.messages,
       distributed: {
         ...this.state.distributed,
-        bridgeManifests: this.bridge.manifests,
+        bridgeManifests: this.bridge.manifests.map((manifest) => {
+          const value = structuredClone(manifest);
+          for (const field of Object.values(value.configSchema ?? {}))
+            if (field.secret || field.type === "password") delete field.default;
+          return value;
+        }),
         bridgeStatus: this.bridge.status,
       },
     });

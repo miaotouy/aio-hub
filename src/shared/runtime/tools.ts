@@ -1,6 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import type {
+  ToolSettingField,
+  ToolSettingsSnapshot,
+  ToolSettingsSave,
+} from "./tool-settings";
+
 /** Wire contracts shared by desktop clients and the Bun tool owner. */
 export type JsonValue =
   null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -39,6 +45,7 @@ export interface ToolDescriptor {
   dependencies: string[];
   methods: ToolMethodDescriptor[];
   hasContext: boolean;
+  settingsFields?: ToolSettingField[];
   factoryId?: string;
 }
 export type ToolTaskStatus =
@@ -175,6 +182,14 @@ export interface ToolRuntimeRpc {
     params: ToolApprovalDecision;
     result: ToolTaskSnapshot;
   };
+  "tools.getToolSettings": {
+    params: { toolId: string };
+    result: ToolSettingsSnapshot;
+  };
+  "tools.saveToolSettings": {
+    params: ToolSettingsSave;
+    result: ToolSettingsSnapshot;
+  };
   "tools.getSettings": { params: null; result: ToolRuntimeSettings };
   "tools.saveSettings": {
     params: ToolRuntimeSettings;
@@ -194,6 +209,8 @@ export const TOOL_RUNTIME_METHODS = [
   "tools.cancel",
   "tools.listApprovals",
   "tools.resolveApproval",
+  "tools.getToolSettings",
+  "tools.saveToolSettings",
   "tools.getSettings",
   "tools.saveSettings",
 ] as const satisfies readonly (keyof ToolRuntimeRpc)[];

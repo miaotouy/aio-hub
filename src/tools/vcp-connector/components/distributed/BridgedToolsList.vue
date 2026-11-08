@@ -119,6 +119,12 @@
               {{ tool.description }}
             </div>
 
+            <BackendToolSettingsForm
+              v-if="Object.keys(tool.configSchema ?? {}).length"
+              :key="tool.name"
+              :tool-id="'vcp:' + tool.name"
+            />
+
             <!-- 命令列表 -->
             <div class="methods-management-section">
               <div class="section-label">可用命令 (Commands)</div>
@@ -184,6 +190,7 @@
 
 <script setup lang="ts">
 import { ref } from "vue";
+import BackendToolSettingsForm from "@/components/common/BackendToolSettingsForm.vue";
 import { useVcpDistributedStore } from "../../stores/vcpDistributedStore";
 import { vcpBridgeFactory } from "../../services/VcpBridgeFactory";
 import { ChevronRight, RefreshCw } from "lucide-vue-next";

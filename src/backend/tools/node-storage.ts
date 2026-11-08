@@ -49,7 +49,7 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
     if (Buffer.byteLength(text) > MAX_BYTES)
       throw new Error("工具运行记录已满，请先归档记录");
     const target = await applicationPath(this.root, FILE);
-    await writeAtomic(target, text);
+    await writeAtomic(target, text, 0o600);
     await applicationPath(this.root, FILE);
   }
 }

@@ -23,6 +23,7 @@ export interface DiscoveredToolMethods {
   factoryId?: string;
   methods: MethodMetadata[];
   settingsSchema?: any[];
+  settingsFields?: import("@/shared/runtime/tool-settings").ToolSettingField[];
 }
 
 /**

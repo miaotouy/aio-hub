@@ -149,6 +149,15 @@ export function createToolFixtureWithPolicy(
             const p = payload as ToolRuntimeRpc["tools.getContext"]["params"];
             return runtime.getContext(p.toolId, p.settings);
           }
+          case "tools.getToolSettings":
+            return runtime.getToolSettings(
+              (payload as ToolRuntimeRpc["tools.getToolSettings"]["params"])
+                .toolId
+            );
+          case "tools.saveToolSettings":
+            return runtime.saveToolSettings(
+              payload as ToolRuntimeRpc["tools.saveToolSettings"]["params"]
+            );
           case "tools.getSettings":
             return runtime.getSettings();
           case "tools.saveSettings":

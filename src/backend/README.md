@@ -11,6 +11,7 @@
 - `tools/types.ts`：服务、工厂、调用上下文与资源作用域契约。
 - `tools/registry.ts`：实例、依赖、工厂、方法分派及生命周期。
 - `tools/runtime.ts`：持久接受、去重、取消、审批、状态恢复、事件与工具设置。
+- `tools/settings-schema.ts`：数据型字段元数据、保存值与执行参数的校验。
 - `tools/builtins.ts`：当前工具装配及 UI / Agent 调用方法。
 - `tools/process.ts`：需审批的程序、Shell 和脚本执行。
 - `../background-runtime/host/process-runner.ts`：复用的进程捕获端口、输出限额、超时和进程监督。
@@ -20,6 +21,8 @@
 服务实现通过 `ToolServiceScope.defer()` 托管资源，通过 `ToolCallContext.signal` 接收取消。方法返回 JSON 数据，状态通过 `reportProgress()` 投影。调用超时后，实际方法仍归服务管理，待其结束后再释放相应资源。
 
 共享协议中，无参数查询使用 JSON `null` 作为 payload，保持两种宿主 IPC 的字段契约一致。
+
+服务可声明数据型 `settingsFields`。`tools.getToolSettings/saveToolSettings` 定向读取与保存工具配置，目标修订保护并发编辑，字段修订拒绝旧表单，同值重试按当前值收敛。其他工具及离线记录保持原样。保存成功后两宿主广播无载荷 `tool-settings://changed`，在途任务保留受理时配置；执行依次合并服务默认值、全局配置、Agent 覆盖与显式参数。目录中的私密字段隐藏默认值，编辑表单使用专用配置响应。配置及任务记录在 POSIX 环境按 0600 原子写入。
 
 即时计算声明 `kind: "query"`；其余调用提交持久任务。查询与任务共享同一服务实例。页面断开只结束观察，取消通过显式命令提交。
 

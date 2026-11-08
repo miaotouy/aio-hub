@@ -69,6 +69,7 @@ interface Host {
   onVcpSettingsChanged?(): void;
   onVcpRuntimeChanged?(): void;
   onVcpEmoticonsChanged?(): void;
+  onToolSettingsChanged?(): void;
   onKeyState?(
     snapshot: import("../src/llm-apis/configuration/keyProtocol").KeyStateSnapshot
   ): void;
@@ -252,12 +253,15 @@ export class BackgroundRuntime {
         (message?.type === "skill-settings-changed" ||
           message?.type === "vcp-settings-changed" ||
           message?.type === "vcp-runtime-changed" ||
-          message?.type === "vcp-emoticons-changed") &&
+          message?.type === "vcp-emoticons-changed" ||
+          message?.type === "tool-settings-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          if (message.type === "vcp-emoticons-changed")
+          if (message.type === "tool-settings-changed")
+            this.host.onToolSettingsChanged?.();
+          else if (message.type === "vcp-emoticons-changed")
             this.host.onVcpEmoticonsChanged?.();
           else if (message.type === "vcp-runtime-changed")
             this.host.onVcpRuntimeChanged?.();

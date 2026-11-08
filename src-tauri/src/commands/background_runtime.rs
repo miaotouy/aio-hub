@@ -142,6 +142,7 @@ enum WorkerFrame {
     VcpSettingsChanged {},
     VcpRuntimeChanged {},
     VcpEmoticonsChanged {},
+    ToolSettingsChanged {},
     KeyState {
         snapshot: Value,
     },
@@ -427,6 +428,9 @@ async fn start_locked(
                 Ok(WorkerFrame::UserProfilesChanged {}) => {
                     let _ = reader_app.emit("user-profiles://changed", ());
                 }
+                Ok(WorkerFrame::ToolSettingsChanged {}) => {
+                    let _ = reader_app.emit("tool-settings://changed", ());
+                }
                 Ok(WorkerFrame::VcpEmoticonsChanged {}) => {
                     let _ = reader_app.emit("vcp-emoticons://changed", ());
                 }
@@ -516,6 +520,7 @@ async fn start_locked(
                 | WorkerFrame::VcpSettingsChanged {}
                 | WorkerFrame::VcpRuntimeChanged {}
                 | WorkerFrame::VcpEmoticonsChanged {}
+                | WorkerFrame::ToolSettingsChanged {}
                 | WorkerFrame::ChatPipelineSettingsChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
@@ -677,6 +682,8 @@ pub async fn background_runtime_call(
             | "tools.cancel"
             | "tools.listApprovals"
             | "tools.resolveApproval"
+            | "tools.getToolSettings"
+            | "tools.saveToolSettings"
             | "tools.getSettings"
             | "tools.saveSettings"
             | "runtime.ping"

@@ -181,6 +181,7 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       "text-diff",
       "process",
       "aio-file-operator",
+      "vcp-connector",
     ]);
     expect(await client.listTasks()).toEqual([]);
     expect(await client.getSettings()).toEqual({ revision: 0, tools: {} });

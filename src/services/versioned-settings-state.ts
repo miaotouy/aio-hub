@@ -22,7 +22,8 @@ export function createVersionedSettingsState<T>(
   defaults: () => T,
   client: Client<T>,
   onError: (error: unknown) => void,
-  label: string
+  label: string,
+  hasLocalDraft: () => boolean = () => false
 ) {
   const config = ref(defaults()) as Ref<T>;
   const snapshot = shallowRef<Snapshot<T> | null>(null);
@@ -46,7 +47,10 @@ export function createVersionedSettingsState<T>(
   }
   function refresh(discard = false): Promise<boolean> {
     if (stopped) return Promise.resolve(false);
-    if (saving.value || (!discard && (pending.value || dirty.value))) {
+    if (
+      saving.value ||
+      (!discard && (pending.value || dirty.value || hasLocalDraft()))
+    ) {
       reread = true;
       return Promise.resolve(false);
     }
@@ -62,7 +66,7 @@ export function createVersionedSettingsState<T>(
         } while (!stopped && requested !== version);
         if (stopped) return false;
         // Text inputs can change while the read is in flight. Keep their draft and base revision.
-        if (!discard && (pending.value || dirty.value)) {
+        if (!discard && (pending.value || dirty.value || hasLocalDraft())) {
           reread = true;
           return false;
         }

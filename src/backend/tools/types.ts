@@ -70,6 +70,7 @@ export interface ToolService {
   description?: string;
   dependencies?: string[];
   methods: ToolMethod[];
+  settingsFields?: import("../../shared/runtime/tool-settings").ToolSettingField[];
   defaultSettings?: ToolArguments;
   /** Refresh domain-owned dynamic methods under the service resource lease. */
   getMethods?(signal: AbortSignal): Promise<ToolMethod[]>;

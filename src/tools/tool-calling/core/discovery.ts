@@ -39,6 +39,7 @@ type DiscoveredToolMethods = {
   factoryId?: string;
   methods: MethodMetadata[];
   settingsSchema?: any[];
+  settingsFields?: import("@/shared/runtime/tool-settings").ToolSettingField[];
 };
 
 type DiscoveredExtension = {
@@ -119,6 +120,7 @@ export function createToolDiscoveryService(): {
         version: toolConfig?.version,
         icon: toolConfig?.icon,
         factoryId: tool.factoryId,
+        settingsFields: tool.settingsFields,
         methods: callableMethods.map((m) => ({
           ...m,
           toolName: tool.name || tool.id,

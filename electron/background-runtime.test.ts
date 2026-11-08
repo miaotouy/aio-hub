@@ -315,6 +315,7 @@ it.each([
   ["vcp-settings-changed", "onVcpSettingsChanged"],
   ["vcp-runtime-changed", "onVcpRuntimeChanged"],
   ["vcp-emoticons-changed", "onVcpEmoticonsChanged"],
+  ["tool-settings-changed", "onToolSettingsChanged"],
   ["user-profiles-changed", "onUserProfilesChanged"],
   ["chat-pipeline-settings-changed", "onPipelineSettingsChanged"],
 ] as const)(

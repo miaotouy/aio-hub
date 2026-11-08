@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { validateSettingsFields } from "../tools/settings-schema";
 import { randomUUID } from "node:crypto";
 import { stableJson } from "../../shared/runtime/json";
 import type { BackendToolRegistry } from "../tools/registry";
@@ -12,6 +13,7 @@ import {
 import { isToolId } from "../../shared/runtime/tool-id";
 import {
   parseVcpParameters,
+  vcpSettingsFields,
   normalizeVcpResult,
 } from "../../shared/vcp/bridge";
 import type {
@@ -142,6 +144,12 @@ export class VcpBridge {
             throw failed("VCP 工具配置格式无效");
         }
       }
+      const fields = vcpSettingsFields(
+        item.configSchema as VcpBridgeManifest["configSchema"]
+      );
+      if (fields.some((field) => field.name === "command"))
+        throw failed("VCP 配置字段与命令选择冲突");
+      validateSettingsFields(fields);
       ids.add(item.name);
       const commands = new Set<string>();
       for (const cmd of item.capabilities.invocationCommands as any[]) {
@@ -243,6 +251,7 @@ export class VcpBridge {
           name: m.displayName || m.name,
           description:
             m.description || "VCP 桥接工具：" + (m.displayName || m.name),
+          settingsFields: vcpSettingsFields(m.configSchema),
           defaultSettings: Object.fromEntries(
             Object.entries(m.configSchema ?? {})
               .filter(([, schema]) => schema.default !== undefined)

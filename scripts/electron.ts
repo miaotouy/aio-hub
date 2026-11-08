@@ -109,7 +109,6 @@ async function buildHost() {
   for (const name of [
     "main",
     "preload",
-    "native-worker",
     "window-automation-worker",
     "code-formatter-worker",
   ]) {
@@ -120,49 +119,11 @@ async function buildHost() {
       format: "cjs",
       target: "node",
       external: ["electron"],
-      plugins:
-        name === "native-worker"
-          ? [
-              {
-                name: "native-ffi-runtime",
-                setup(build) {
-                  build.onResolve({ filter: /^koffi$/ }, () => ({
-                    path: "./native-runtime/koffi/index.cjs",
-                    external: true,
-                  }));
-                },
-              },
-            ]
-          : [],
       sourcemap: "external",
     });
     if (!result.success)
       throw new AggregateError(result.logs, "Electron " + name + "构建失败");
   }
-  // Koffi's N-API binary stays external; copy only the locked current-host runtime.
-  const require = createRequire(import.meta.url);
-  const koffiRoot = path.dirname(require.resolve("koffi"));
-  const koffiTarget = path.join(output, "native-runtime/koffi");
-  for (const name of [
-    "index.cjs",
-    "package.json",
-    "LICENSE.txt",
-    "src/koffi/index.cjs",
-    "src/koffi/src/static.cjs",
-  ]) {
-    await mkdir(path.dirname(path.join(koffiTarget, name)), {
-      recursive: true,
-    });
-    await copyFile(path.join(koffiRoot, name), path.join(koffiTarget, name));
-  }
-  const binaryPackage =
-    "@koromix/koffi-" + process.platform + "-" + process.arch;
-  const binaryRoot = path.dirname(
-    createRequire(require.resolve("koffi")).resolve(binaryPackage)
-  );
-  await cp(binaryRoot, path.join(koffiTarget, "build/koffi"), {
-    recursive: true,
-  });
   await Bun.write(
     path.join(output, "package.json"),
     JSON.stringify(
@@ -197,7 +158,8 @@ let stopping = false;
 let control: Awaited<ReturnType<typeof prepareDevControl>> | undefined;
 const env: NodeJS.ProcessEnv = { ...process.env, AIO_DESKTOP_HOST: "electron" };
 delete env.ELECTRON_RUN_AS_NODE;
-if (mode === "dev") env.AIO_PLUGIN_DEVELOPMENT_ROOT = path.join(root, "plugins");
+if (mode === "dev")
+  env.AIO_PLUGIN_DEVELOPMENT_ROOT = path.join(root, "plugins");
 else delete env.AIO_PLUGIN_DEVELOPMENT_ROOT;
 // The shared Vue type graph exceeds Node's default 4 GiB heap on this project.
 if (

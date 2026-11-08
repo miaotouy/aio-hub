@@ -12,21 +12,29 @@ pub unsafe extern "C" fn call(method: *const c_char, payload: *const c_char) -> 
     if method == "null" {
         return std::ptr::null_mut();
     }
-    if method == "sleep" {
-        std::thread::sleep(std::time::Duration::from_millis(payload.parse().unwrap()));
-    }
-    if method == "count" {
-        return CString::new(FREED.load(Ordering::SeqCst).to_string())
-            .unwrap()
-            .into_raw();
-    }
     if method == "invalid" {
         return CString::from_vec_unchecked(vec![0xff]).into_raw();
     }
     if method == "large" {
-        return CString::new("a".repeat(16 * 1024 * 1024 + 1))
+        return CString::new("x".repeat(16 * 1024 * 1024 + 1))
             .unwrap()
             .into_raw();
+    }
+    if method == "identity" {
+        return CString::new(format!(
+            "{{\"pid\":{},\"freed\":{}}}",
+            std::process::id(),
+            FREED.load(Ordering::SeqCst)
+        ))
+        .unwrap()
+        .into_raw();
+    }
+    if method == "delayed" {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+    }
+    if method == "block" {
+        std::fs::write("native-entered", std::process::id().to_string()).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(60));
     }
     CString::new(payload).unwrap().into_raw()
 }

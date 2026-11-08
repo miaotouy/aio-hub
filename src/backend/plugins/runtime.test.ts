@@ -405,7 +405,7 @@ it("restarts settings-dependent residents, preserves failed configuration bytes 
   await runtime.refresh();
   expect((await call("resident")).status).toBe("completed");
 });
-it("keeps JS/native pending and diagnoses incompatible sidecars and incomplete job protocols", async () => {
+it("keeps JS pending and diagnoses incompatible sidecars and incomplete job protocols", async () => {
   await fixture("future", true, false, {
     host: { appVersion: "*", apiVersion: 999 },
   });

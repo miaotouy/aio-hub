@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { satisfies } from "compare-versions";
 import { version as appVersion } from "../../../package.json";
@@ -72,6 +73,7 @@ export class BackendPluginRuntime {
   private failures: PluginRuntimeEntry[] = [];
   private stopping?: Promise<void>;
   private jobs: SidecarJobOwner;
+  private nativeWorker: string;
   private eventObservers = new Set<
     (
       id: string,
@@ -91,8 +93,15 @@ export class BackendPluginRuntime {
       shutdownGraceMs?: number;
       jobCancelGraceMs?: number;
       jobAckTimeoutMs?: number;
+      nativeWorkerPath?: string;
     }
   ) {
+    this.nativeWorker =
+      options?.nativeWorkerPath ??
+      path.join(
+        path.dirname(process.argv[1] ?? process.execPath),
+        "native-plugin-worker.cjs"
+      );
     this.jobs = new SidecarJobOwner(
       options?.jobCancelGraceMs,
       options?.jobAckTimeoutMs
@@ -100,8 +109,19 @@ export class BackendPluginRuntime {
     this.engine = new SidecarEngine({
       ...options,
       ownedProcessTree: true,
-      forwardTarget: (source, target) =>
-        this.loaded.get(source)?.entry.devMode ? target + "-dev" : target,
+      forwardTarget: (source, target) => {
+        const from = this.loaded.get(source)?.entry;
+        const id = from?.devMode ? target + "-dev" : target;
+        if (
+          from?.manifest.type === "native" ||
+          this.loaded.get(id)?.entry.manifest.type === "native"
+        )
+          pluginError(
+            "PLUGIN_FORWARD_UNSUPPORTED",
+            "原生插件请通过工具调用入口执行"
+          );
+        return id;
+      },
       validateId: (id) => {
         pluginId(id);
         return id;
@@ -233,7 +253,10 @@ export class BackendPluginRuntime {
   private async resolve(args: Record<string, unknown>): Promise<SidecarSpec> {
     pluginId(args.pluginId);
     const current = this.loaded.get(args.pluginId);
-    if (!current || current.entry.manifest.type !== "sidecar")
+    if (
+      !current ||
+      !["sidecar", "native"].includes(current.entry.manifest.type)
+    )
       pluginError("PLUGIN_NOT_FOUND", "插件当前不可用，请刷新后重试");
     return this.artifact(current.entry, args.resident === true);
   }
@@ -245,6 +268,27 @@ export class BackendPluginRuntime {
       source.id,
       source.revision
     );
+    if (entry.manifest.type === "native") {
+      await this.nativeLibrary(entry);
+      const worker = await fs.stat(this.nativeWorker);
+      if (!worker.isFile() || !worker.size)
+        pluginError(
+          "PLUGIN_HOST_INVALID",
+          "原生插件运行组件缺失，请修复应用安装"
+        );
+      const dataDirectory = await applicationPath(
+        this.root,
+        `plugins-data/${entry.id}`
+      );
+      await fs.mkdir(dataDirectory, { recursive: true });
+      return {
+        id: entry.id,
+        directory,
+        executable: process.execPath,
+        args: [this.nativeWorker],
+        dataDirectory,
+      };
+    }
     const spec = entry.manifest.sidecar;
     if (spec?.startupParams !== undefined) assertArguments(spec.startupParams);
     const binary =
@@ -288,6 +332,38 @@ export class BackendPluginRuntime {
       dataDirectory,
     };
   }
+  private async nativeLibrary(entry: PluginCatalogEntry) {
+    const source = await this.management.catalog.runtimeSource(
+      entry.id,
+      entry.revision
+    );
+    const relative =
+      source.entry.manifest.native?.library[
+        `${process.platform}-${process.arch}` as PlatformKey
+      ];
+    if (!relative)
+      pluginError(
+        "PLUGIN_PLATFORM_UNSUPPORTED",
+        "插件缺少当前系统的原生库，请安装对应平台版本"
+      );
+    const filename = await applicationPath(
+      source.directory,
+      relativeApplicationPath(relative.replace(/\\/g, "/"))
+    );
+    const info = await fs.stat(filename);
+    if (!info.isFile() || !info.size)
+      pluginError(
+        "PLUGIN_ARTIFACT_INVALID",
+        "插件原生库无效，请重新安装对应平台版本"
+      );
+    return filename;
+  }
+  private isResident(entry: PluginCatalogEntry) {
+    return (
+      entry.manifest.type === "native" ||
+      entry.manifest.sidecar?.resident === true
+    );
+  }
   private compatible(entry: PluginCatalogEntry) {
     for (const contribution of entry.manifest.contributions ?? [])
       if (contribution.type === "ocr-engine")
@@ -321,7 +397,9 @@ export class BackendPluginRuntime {
     }
   }
   private supported(entry: PluginCatalogEntry) {
-    return entry.manifest.type === "sidecar";
+    return (
+      entry.manifest.type === "sidecar" || entry.manifest.type === "native"
+    );
   }
   private async reconcile() {
     const catalog = await this.management.readCatalog();
@@ -464,8 +542,7 @@ export class BackendPluginRuntime {
       initialize: async (scope) => {
         current.scope = scope;
         this.status(current, "starting");
-        if (entry.manifest.sidecar?.resident)
-          await this.resident(current, scope.signal);
+        if (this.isResident(entry)) await this.resident(current, scope.signal);
         scope.signal.throwIfAborted();
         this.status(current, "running");
       },
@@ -500,7 +577,15 @@ export class BackendPluginRuntime {
         { pluginId: current.entry.id },
         active
       )) as string;
-      const spec = current.entry.manifest.sidecar!;
+      const spec =
+        current.entry.manifest.type === "native"
+          ? {
+              startupMethod: "load",
+              startupParams: {
+                library: await this.nativeLibrary(current.entry),
+              },
+            }
+          : current.entry.manifest.sidecar!;
       if (spec.startupMethod)
         this.response(
           await this.engine.run(
@@ -594,6 +679,31 @@ export class BackendPluginRuntime {
     let unobserve = () => {};
     let observerFailure: unknown;
     try {
+      if (current.entry.manifest.type === "native") {
+        await this.resident(current, active);
+        const settings = (await this.management.readSettings(current.entry.id))
+          .values;
+        const environment = await this.environment();
+        const raw = await this.engine.run(
+          0,
+          "sidecar_send_command",
+          {
+            pluginId: current.entry.id,
+            method: "invoke",
+            params: {
+              method,
+              payload: JSON.stringify({
+                method,
+                params,
+                settings,
+                environment,
+              }),
+            },
+          },
+          active
+        );
+        return this.response(raw);
+      }
       const definition = jobDefinition(current.entry.manifest, method);
       let jobGeneration: string | undefined;
       if (definition)
@@ -726,7 +836,7 @@ export class BackendPluginRuntime {
       return this.response(raw);
     } catch (error) {
       if (
-        current.entry.manifest.sidecar?.resident &&
+        this.isResident(current.entry) &&
         !this.engine.residentGeneration(current.entry.id) &&
         !this.closing &&
         current.scope &&

@@ -4,7 +4,7 @@
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
-import type { NativeWorker } from "./native-plugins";
+import type { UtilityWorker as NativeWorker } from "./utility-worker";
 import type { BackgroundHostMessage } from "./background-runtime-protocol";
 
 import { BACKGROUND_RUNTIME_MAX_FRAME_BYTES } from "../src/background-runtime/protocol";

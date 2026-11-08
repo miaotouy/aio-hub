@@ -41,7 +41,6 @@ pub mod llmchat_search;
 pub mod media_generator_search;
 #[cfg(target_os = "linux")]
 pub mod media_stream;
-pub mod native_plugin;
 pub mod ocr;
 pub mod sidecar_plugin;
 pub mod sidecar_plugin_manager;
@@ -89,8 +88,6 @@ pub use window_automator::*;
 pub use window_config::*;
 pub use window_effects::*;
 pub use window_manager::*;
-// pub use native_plugin::*; // 不重新导出 native_plugin 的所有内容。
-// native_plugin 模块包含特殊的管理函数，在 lib.rs 中通过其完全限定路径 (crate::commands::native_plugin::*) 进行精确调用，以避免与标准命令混淆。
 
 /// 统一注册所有命令处理器，精简 lib.rs
 pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
@@ -349,10 +346,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         // 临时文件管理命令
         write_temp_files,
         cleanup_temp_files,
-        // 原生插件命令
-        native_plugin::load_native_plugin,
-        native_plugin::unload_native_plugin,
-        native_plugin::call_native_plugin_method,
         // 窗口特效命令
         apply_window_effect,
         list_directory_images,

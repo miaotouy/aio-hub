@@ -116,7 +116,6 @@ import { LlmChatPersistence } from "./llm-chat-persistence";
 import { PluginResources } from "./plugin-resources";
 import { Sidecars } from "./sidecars";
 import { Knowledge } from "./knowledge";
-import { NativePlugins } from "./native-plugins";
 import { Recall } from "./recall";
 import { RecallBackupClient } from "./recall-backup-client";
 
@@ -188,32 +187,6 @@ const sidecars = new Sidecars({
 });
 const knowledge = new Knowledge(app.getPath("userData"), hostRoot);
 const recall = new Recall(app.getPath("userData"), hostRoot, undefined, (event, payload) => publish(event, payload));
-const nativePlugins = new NativePlugins({
-  root: app.getPath("userData"),
-  workspaceRoot: devOrigin ? process.cwd() : undefined,
-  spawnWorker: (spec) => {
-    const worker = utilityProcess.fork(
-      path.join(hostRoot, "native-worker.cjs"),
-      [],
-      {
-        cwd: spec.directory,
-        stdio: "pipe",
-        execArgv: [],
-        serviceName: "AIO Hub Native Plugin: " + spec.id,
-      }
-    );
-    let logged = 0;
-    const log = (chunk: Buffer) => {
-      if (logged >= 65536) return;
-      const text = chunk.subarray(0, 65536 - logged).toString("utf8");
-      logged += chunk.length;
-      console.warn("[native-plugin:" + spec.id + "]", text);
-    };
-    worker.stdout?.on("data", log);
-    worker.stderr?.on("data", log);
-    return worker;
-  },
-});
 const documentConverter = new DocumentConverter({
   root: app.getPath("userData"),
   emit: (event, payload) => publish(event, payload),
@@ -864,7 +837,6 @@ async function createWindow(
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
         sidecars.disposeOwner(contentsId);
-        nativePlugins.disposeOwner(contentsId);
         disposeSearchOwner(contentsId);
         cancelWindowResize(contentsId);
         workspaceWindows.disposeOwner(contentsId);
@@ -935,7 +907,6 @@ async function createWindow(
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
     sidecars.disposeOwner(contentsId);
-    nativePlugins.disposeOwner(contentsId);
     disposeSearchOwner(contentsId);
     cancelWindowResize(contentsId);
   });
@@ -960,7 +931,6 @@ async function createWindow(
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
     sidecars.disposeOwner(contentsId);
-    nativePlugins.disposeOwner(contentsId);
     disposeSearchOwner(contentsId);
     cancelWindowResize(contentsId);
     subscriptions.delete(contentsId);
@@ -1042,7 +1012,7 @@ const hostShutdown = new HostShutdown({
         finally { try { await backgroundRuntime.shutdown(); } finally { await recall.shutdown(); } }
       },
       () => knowledge.shutdown(),
-      () => sidecars.shutdown(), () => nativePlugins.shutdown(),
+      () => sidecars.shutdown(),
     ];
   },
   report: (error) => console.error("应用退出收尾失败", error),
@@ -1422,10 +1392,6 @@ async function command(
       return workspaceWindows.closeCanvas(args.canvasId);
     case "close_all_canvas_windows":
       return workspaceWindows.closeAllCanvases();
-    case "load_native_plugin":
-    case "unload_native_plugin":
-    case "call_native_plugin_method":
-      return nativePlugins.run(win.webContents.id, name, args);
     case "execute_sidecar":
     case "sidecar_spawn_resident":
     case "sidecar_send_command":

@@ -21,7 +21,7 @@ import { createBackgroundHostServices } from "./background-host-services";
 import { createBackendToolsClient } from "../src/shared/runtime/tool-client";
 import type { ToolRuntimeRpc } from "../src/shared/runtime/tools";
 import type { Asset } from "../src/types/asset-management";
-import type { NativeWorker } from "./native-plugins";
+import type { UtilityWorker as NativeWorker } from "./utility-worker";
 let directory: string,
   root: string,
   runtime: BackgroundRuntime,

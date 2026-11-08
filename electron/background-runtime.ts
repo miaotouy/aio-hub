@@ -36,7 +36,7 @@ import type {
   HostServiceRequest,
   HostServiceResponse,
 } from "./background-host-protocol";
-import type { NativeWorker } from "./native-plugins";
+import type { UtilityWorker as NativeWorker } from "./utility-worker";
 import { terminateProcessTree } from "./process-runner";
 import {
   BACKGROUND_RUNTIME_VERSION,

@@ -161,10 +161,11 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `plugins/catalog.ts`：读取安装目录及宿主指定的开发目录，返回数据型目录和逐项诊断。开发身份以 `-dev` 隔离；路径、读取限额与重复身份检查在后台执行。目录中的私密／内部默认值隐藏，专用配置快照返回完整 Schema。
 - `plugins/management.ts`：持有插件配置及启停策略的读取、版本保存、文件锁、操作回执与退出排空。沿用既有配置位置，首次保存备份原始字节，默认值按当前 Schema 补齐，未知字段与私有状态保留。
 - `../shared/runtime/plugins.ts`：`plugins.catalog/readSettings/saveSettings/readStates/saveStates` DTO。两宿主广播无载荷 `plugins://changed`；窗口 SDK 只提交命令，生产表单持有按插件隔离的编辑稿和未确认操作。
-- `plugins/runtime.ts`：请求型与作业型 Sidecar 的后台所有者，按保存态注册通用工具工厂；常驻初始化、请求、恢复与进程树排空复用 `background-runtime/host/sidecars.ts`。Windows Job／POSIX 监督器在目标创建后报告就绪，并覆盖后台崩溃回收。进程及调用绑定后台代次，观察窗口刷新时继续运行。配置修订及停用等待原租约清理；通用工具可用策略在启动前生效。
+- `plugins/runtime.ts`：请求型、作业型 Sidecar 与 Native 动态库的后台所有者，按保存态注册通用工具工厂；常驻初始化、请求、恢复与进程树排空复用 `background-runtime/host/sidecars.ts`。Windows Job／POSIX 监督器在目标创建后报告就绪，并覆盖后台崩溃回收。进程及调用绑定后台代次，观察窗口刷新时继续运行。配置修订及停用等待原租约清理；通用工具可用策略在启动前生效。
+- `../background-runtime/native-plugin-worker.ts` 与 `host/native-library.ts`：Native ABI 在每插件独立受管进程内执行，复用同一后台代际、进程树和工具租约。按清单加载当前平台库，逐次读取保存配置与公开环境，限量复制返回字节并释放分配；阻塞、崩溃、禁用及退出均确认物理收尾。构建将锁定 Koffi 及目标平台 N-API 放入共享 Bun 运行目录。
 - `plugins/jobs.ts`：每插件串行 API v3 OCR 作业，关联进程代际、后台生成的 jobId、提交回执与主动终态；取消等待插件终态或确认进程树回收，异常保留部分结果。
 - `plugins/ocr.ts`：私有 OCR 目录／就绪检查／识别门面，解析确切贡献、校验输入、执行宿主分批或插件整批，并规范化结果。结构化进度只保留在目标任务最新快照，事件环及广播只携带通知。
 - `plugins.readRuntime/refreshRuntime` 返回运行投影与显式刷新结果，沿用空载荷变更事件。一次性调用读取后台插件配置与公开环境偏好；进程正文及输入跳过普通日志和请求摘要。开发／安装数据目录和 Broker 目标按来源隔离。
 - `plugins/packages.ts`：后台包管理工具，复用共享 `host/plugin-packages.ts` 的 ZIP 校验、解包及串行队列；预检绑定整包及当前安装修订，写操作进入持久任务。完整暂存后与运行队列串行排空旧工厂，发布失败回滚旧目录；卸载经私有回收站端口。旧目录保存在 `backend/plugins/package-backups/`，配置、策略和私有数据独立保留。同清单替换通过目录身份更新来源修订。
 - `plugins/package-store.ts`：持久保存目录身份及恢复决定，启动先恢复后扫描；清单和设置 Schema 读取与目录发布串行。安装保留已发布新包或恢复旧包，卸载通过独立暂存目录回收；普通回收失败持久记录回滚决定。来源冲突逐项发布故障，显式刷新重试；每插件保留最近两份自有旧包，历史备份与重定向来源保持原样。
-- `../services/plugin-projection.ts` 与 `plugin-manager.ts`：窗口只观察清单／运行／保存态，调用提交后台；展示绑定实际运行来源和窗口 Pinia，读取失败保留旧列表，窗口离开只解除观察。OCR 窗口门面已收敛为共享任务客户端，图片及 PDF 转写复用同一服务；JS／Native 运行及上下文贡献继续交接，进度见整体实施计划第 78 节。
+- `../services/plugin-projection.ts` 与 `plugin-manager.ts`：窗口只观察清单／运行／保存态，调用提交后台；展示绑定实际运行来源和窗口 Pinia，读取失败保留旧列表，窗口离开只解除观察。OCR 窗口门面已收敛为共享任务客户端，图片及 PDF 转写复用同一服务；Native 窗口兼容适配也转发同一后台服务，宿主旧动态库所有者已移除；JS 运行及上下文贡献继续交接，进度见整体实施计划第 79 节。

@@ -43,11 +43,11 @@ module.exports = {
   files: [
     "main.cjs",
     "preload.cjs",
-    "native-worker.cjs",
     "icon.png",
     "package.json",
     "renderer/**/*",
     "native-runtime/**/*",
+    "!native-runtime/koffi/**/*",
     "pdf-runtime/**/*",
     "!node_modules/**/*",
   ],

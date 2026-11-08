@@ -238,7 +238,6 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         // 管理状态
         .manage(ClipboardMonitorState::new())
         .manage(commands::background_runtime::BackgroundJsRuntimeState::default())
-        .manage(commands::native_plugin::NativePluginState::default())
         .manage(commands::directory_janitor::ScanCancellation::new())
         .manage(commands::directory_janitor::CleanupCancellation::new())
         .manage(commands::dir_search::DirSearchCancellation::new())

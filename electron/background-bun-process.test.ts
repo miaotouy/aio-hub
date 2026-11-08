@@ -20,7 +20,7 @@ import { spawnBackgroundBun } from "./background-bun-process";
 import { BackgroundRuntime } from "./background-runtime";
 import { createBackgroundHostServices } from "./background-host-services";
 import { createBackgroundChannelClient } from "../src/services/background-channel-client";
-import type { NativeWorker } from "./native-plugins";
+import type { UtilityWorker as NativeWorker } from "./utility-worker";
 import type { LlmProfile } from "../src/types/llm-profiles";
 import type {
   ChannelTaskInfo,

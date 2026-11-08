@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { NativeWorker } from "./native-plugins";
+import type { UtilityWorker as NativeWorker } from "./utility-worker";
 import { terminateProcessTree } from "./process-runner";
 import path from "node:path";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";

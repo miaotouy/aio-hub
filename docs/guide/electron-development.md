@@ -422,13 +422,13 @@ Windows 生产资源已用 Chromium CDP 的本地文件拖放验证原生路径�
 
 ## Native 插件执行
 
-Native 插件从 manifest 当前平台键声明的库文件加载，宿主核对 ID、类型、路径与 reloadable。调用沿用 `call(const char*, const char*) -> char*`，返回数据按 UTF-8 解析；插件提供 `free_string` 时，无论解析成功或失败均执行释放。旧 ABI 缺少释放函数时记录运行日志，剩余内存随该宿主进程退出回收。
+Native 插件由共享 Bun 后台按清单与保存态注册工具服务，每个插件拥有独立受管子进程。后台核对平台库、来源修订与真实路径，调用沿用 `call(const char*, const char*) -> char*`。返回值先限量复制并解析 UTF-8，插件提供 `free_string` 时始终释放分配；单次返回上限 16 MiB。
 
-每个插件拥有独立 utility process，并按窗口持有租约。同步 C 调用在该进程执行；进程崩溃或请求超时会拒绝关联调用，重新启用创建新宿主。页面刷新、导航或窗口关闭取消所属回复，其他持有租约的窗口继续使用。reloadable 插件的最后租约释放时结束宿主；显式卸载默认等待现有调用 5 秒，仍忙则提示稍后重试。reloadable=false 的库驻留到应用退出，运行时卸载需重启。
+多窗口与 Agent 共用同一后台插件进程，窗口刷新和关闭只结束观察。显式取消、禁用、配置替换、插件包替换及应用退出按后台资源租约收尾。同步 C 调用阻塞时回收进程，确认实际退出后才释放租约；后续调用可启动新代际。`reloadable=false` 的库同样通过进程退出回收，退出前保持加载。
 
-输入/返回值上限各 16 MiB，最多 256 个待处理请求，默认调用超时 300 秒；回收站卸载先停止宿主，应用退出清理全部 Native 宿主。Native 插件拥有当前用户进程权限，独立进程用于隔离崩溃与执行生命周期，安装前应确认插件来源。
+两宿主共用 `src/background-runtime/native-plugin-worker.ts` 与 ABI 核心。构建入口将锁定 Koffi JavaScript 和目标平台 N-API 产物放入 `background-runtime/native-runtime/koffi/`，随独立 Bun 后台作为 resources 分发。Renderer 的原生库加载／卸载命令与 Main 的窗口原生库所有者已退出。
 
-构建入口将锁定版本的 Koffi JavaScript 与当前平台 N-API 产物放入 `native-runtime/`，builder 显式收录并解包 .node 文件，预览与分发共用相同路径。2026-11-04 Windows 已验证 Native 示例界面、并发、多窗口、刷新/重启、回收站卸载，以及 ASAR 程序的主动崩溃隔离和退出清理。macOS/Linux 动态库与签名权限随跨平台任务验证。相关 ABI 子进程测试使用本机 Rust 编译器构建轻量 fixture：`bun run test:electron electron/native-plugins.test.ts`。
+2026-11-08 Windows Tauri／Electron 验证了共享执行、刷新续跑、跨窗口取消、配置修订与旧入口退出；Linux Bun 1.3.14 验证了真实 SO、内存释放、取消、崩溃恢复和输出边界。回归入口为 `bun run test:backend-runtime -- src/backend/plugins/native.test.ts`；其他系统的签名与分发验证沿平台发布流程推进。
 
 ## Git 工作区与分析器
 

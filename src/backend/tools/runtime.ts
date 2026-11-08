@@ -28,7 +28,12 @@ import {
   assertAgentBinding,
   isRuleApproved,
 } from "./agent-policy";
-import { validateArguments, assertJson, ToolRuntimeError } from "./types";
+import {
+  validateArguments,
+  assertJson,
+  ToolRuntimeError,
+  ToolRecoveryError,
+} from "./types";
 const terminal = (task: ToolTaskSnapshot) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(task.status);
 const initial = (): ToolRuntimeState => ({
@@ -523,15 +528,24 @@ export class BackendToolRuntime {
     // Storage failures remain observable through flush/shutdown and the task snapshot.
     void active.done.catch(() => {});
   }
-  private update(id: string, patch: Partial<ToolTaskSnapshot>): Promise<void> {
+  private update(
+    id: string,
+    patch: Partial<ToolTaskSnapshot>,
+    recordRecovery = false
+  ): Promise<void> {
     return this.transaction(async () => {
       const current = this.current(id);
-      if (terminal(current)) return;
+      if (
+        terminal(current) &&
+        !(recordRecovery && current.status === "cancelled")
+      )
+        return;
       const next = structuredClone(this.state);
       const target = next.tasks.find(
         (record) => record.snapshot.id === id
       )!.snapshot;
       Object.assign(target, patch, { updatedAt: Date.now() });
+      if (current.status === "cancelled") target.status = "cancelled";
       if (terminal(target) && target.approval?.status === "pending") {
         target.approval.status = "expired";
         target.approval.resolvedAt = target.updatedAt;
@@ -663,27 +677,39 @@ export class BackendToolRuntime {
       const deadline =
         controller.signal.reason instanceof ToolRuntimeError &&
         controller.signal.reason.code === "DISTRIBUTED_TOOL_TIMEOUT";
-      const reason = deadline ? controller.signal.reason : error;
+      const recovery = error instanceof ToolRecoveryError;
+      const reason = recovery
+        ? error
+        : deadline
+          ? controller.signal.reason
+          : error;
       const cancelled = controller.signal.aborted && !deadline;
       try {
-        await this.update(id, {
-          status: cancelled ? "cancelled" : "failed",
-          ...(reason instanceof ToolRuntimeError && reason.details !== undefined
-            ? { result: reason.details }
-            : {}),
-          error: {
-            code: cancelled
-              ? "TASK_CANCELLED"
-              : reason instanceof ToolRuntimeError
-                ? reason.code
-                : "TOOL_EXECUTION_FAILED",
-            message: cancelled
-              ? "任务已取消"
-              : reason instanceof Error
-                ? reason.message
-                : "工具执行失败",
+        await this.update(
+          id,
+          {
+            status: cancelled ? "cancelled" : "failed",
+            ...(reason instanceof ToolRuntimeError &&
+            reason.details !== undefined
+              ? { result: reason.details }
+              : {}),
+            error: {
+              code:
+                cancelled && !recovery
+                  ? "TASK_CANCELLED"
+                  : reason instanceof ToolRuntimeError
+                    ? reason.code
+                    : "TOOL_EXECUTION_FAILED",
+              message:
+                cancelled && !recovery
+                  ? "任务已取消"
+                  : reason instanceof Error
+                    ? reason.message
+                    : "工具执行失败",
+            },
           },
-        });
+          recovery
+        );
       } catch (failure) {
         const snapshot = structuredClone(this.current(id));
         snapshot.status = "interrupted";
@@ -756,14 +782,18 @@ export class BackendToolRuntime {
   }
   /** Internal, synchronous read projection avoids copying file bodies into unrelated UI snapshots. */
   async projectTasks<T>(
-    select: (tasks: readonly ToolTaskSnapshot[]) => T
+    select: (
+      tasks: readonly ToolTaskSnapshot[],
+      active: ReadonlySet<string>
+    ) => T
   ): Promise<T> {
     await this.initialize();
     return structuredClone(
       select(
         this.state.tasks.map(
           (record) => this.unsaved.get(record.snapshot.id) ?? record.snapshot
-        )
+        ),
+        new Set(this.running.keys())
       )
     );
   }

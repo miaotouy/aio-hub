@@ -234,7 +234,9 @@
       <div class="config-item flex-between">
         <div class="text-group">
           <span class="label">文件覆盖策略</span>
-          <p class="hint-text">当写入的文件已存在时，如何处理覆盖行为。</p>
+          <p class="hint-text">
+            控制写入、复制和移动的目标冲突。从不覆盖时，写入自动编号，复制和移动保留已有目标。
+          </p>
         </div>
         <el-select
           v-model="config.overwritePolicy"
@@ -243,7 +245,7 @@
         >
           <el-option label="遵循 Agent 传参" value="follow" />
           <el-option label="总是覆盖" value="always" />
-          <el-option label="从不覆盖 (自动累加)" value="never" />
+          <el-option label="从不覆盖" value="never" />
         </el-select>
       </div>
 
@@ -258,27 +260,6 @@
           </p>
         </div>
         <el-switch v-model="config.enableAuditLog" @change="saveConfig" />
-      </div>
-
-      <el-divider />
-
-      <!-- 基建状态核对 -->
-      <div class="config-item">
-        <span class="label">基建依赖状态</span>
-        <div class="dependency-status">
-          <div class="dep-item">
-            <span class="dep-name">Tauri File Commands</span>
-            <el-tag type="success" size="small" effect="plain">已就绪</el-tag>
-          </div>
-          <div class="dep-item">
-            <span class="dep-name">Word 解析器 (mammoth)</span>
-            <el-tag type="success" size="small" effect="plain">已就绪</el-tag>
-          </div>
-          <div class="dep-item">
-            <span class="dep-name">PDF 解析器 (pdfjs-dist)</span>
-            <el-tag type="success" size="small" effect="plain">已就绪</el-tag>
-          </div>
-        </div>
       </div>
     </div>
   </div>
@@ -576,28 +557,6 @@ function removeRule(index: number) {
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-.dependency-status {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.dep-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 6px 10px;
-  border-radius: 6px;
-  background-color: rgba(0, 0, 0, 0.01);
-  border: 1px solid var(--border-color);
-}
-
-.dep-name {
-  font-size: 12px;
-  color: var(--el-text-color-regular);
 }
 
 .flex-between {

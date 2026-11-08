@@ -87,6 +87,8 @@ const failures: Record<string, string> = {
   FILE_POLICY_CHANGED: "文件安全规则已变更，请重新发起操作",
   FILE_PATH_CHANGED: "文件路径已变化，请重新发起操作",
   FILE_CHANGED: "文件内容已变化，请重新读取后重试",
+  FILE_EXISTS: "目标已存在，请确认覆盖或选择其他路径",
+  FILE_REPLACE_BACKUP_RETAINED: "旧目标已保留在保护区，请检查目标与保留路径",
   FILE_NOT_FOUND: "待操作的文件已不存在，请检查路径",
   FILE_MOVE_SOURCE_RETAINED: "目标已发布，部分源内容保留，请检查两处路径",
   FILE_PERMISSION_REQUIRED: "文件操作需要审批，请重新发起并确认",
@@ -117,6 +119,25 @@ function project(task: ToolTaskSnapshot): OperationLogEntry {
     if (typeof object[field] === "string") historical[field] = object[field];
   const params = task.requestSummary ?? summarizeFileRequest(historical);
   const safeParams = { ...params };
+  const recoveryCode = task.error?.code;
+  const needsRecovery =
+    recoveryCode === "FILE_REPLACE_BACKUP_RETAINED" ||
+    recoveryCode === "FILE_MOVE_SOURCE_RETAINED";
+  if (
+    needsRecovery &&
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value)
+  ) {
+    // Recovery errors carry only these actionable paths into the file-page projection.
+    for (const [field, label] of [
+      ["sourcePath", "源路径"],
+      ["targetPath", "目标路径"],
+      ["backupPath", "旧目标保护区"],
+    ])
+      if (typeof value[field] === "string")
+        safeParams[label] = clean(value[field]);
+  }
   if (
     typeof object.path === "string" &&
     safeParams["路径"] !== clean(object.path)
@@ -133,18 +154,21 @@ function project(task: ToolTaskSnapshot): OperationLogEntry {
       success,
       message: success
         ? "操作已完成"
-        : task.status === "cancelled"
-          ? "操作已取消"
-          : task.status === "interrupted"
-            ? "操作已中断，请确认文件状态后重试"
-            : (failures[task.error?.code ?? ""] ??
-              "文件操作失败，请检查路径、权限和文件状态后重试"),
+        : needsRecovery
+          ? failures[recoveryCode!]
+          : task.status === "cancelled"
+            ? "操作已取消"
+            : task.status === "interrupted"
+              ? "操作已中断，请确认文件状态后重试"
+              : (failures[task.error?.code ?? ""] ??
+                "文件操作失败，请检查路径、权限和文件状态后重试"),
     },
   };
 }
 export function fileTaskAudit(
   tasks: readonly ToolTaskSnapshot[],
-  position?: FileTaskAuditPosition
+  position?: FileTaskAuditPosition,
+  active: ReadonlySet<string> = new Set()
 ): Array<{ id: string; entry: OperationLogEntry }> {
   const through = position
     ? tasks.findIndex((task) => task.id === position.through)
@@ -152,6 +176,7 @@ export function fileTaskAudit(
   const pending = new Set(position?.pending);
   return tasks.flatMap((task, index) =>
     task.toolId === "aio-file-operator" &&
+    !active.has(task.id) &&
     settled(task) &&
     task.requestSummary !== null &&
     (index > through || pending.has(task.id))
@@ -160,13 +185,18 @@ export function fileTaskAudit(
   );
 }
 export function clearedFileTaskAudit(
-  tasks: readonly ToolTaskSnapshot[]
+  tasks: readonly ToolTaskSnapshot[],
+  active: ReadonlySet<string> = new Set()
 ): FileTaskAuditPosition | undefined {
   if (!tasks.length) return undefined;
   return {
     through: tasks[tasks.length - 1].id,
     pending: tasks
-      .filter((task) => task.toolId === "aio-file-operator" && !settled(task))
+      .filter(
+        (task) =>
+          task.toolId === "aio-file-operator" &&
+          (!settled(task) || active.has(task.id))
+      )
       .map((task) => task.id),
   };
 }

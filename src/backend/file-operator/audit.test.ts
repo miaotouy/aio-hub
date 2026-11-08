@@ -269,3 +269,88 @@ it("rejects an old clear when the latest hundred summaries look identical but be
   ).rejects.toMatchObject({ code: "FILE_AUDIT_CONFLICT" });
   expect(await audit()).toEqual(current);
 });
+
+// A cancelled receipt can precede physical rollback. Clearing then must retain its later recovery outcome.
+it("retains actionable recovery paths after cancellation, audit clearing and backend restart", async () => {
+  const source = path.join(root, "workspace/source"),
+    target = path.join(root, "workspace/target");
+  await fs.mkdir(source, { recursive: true });
+  await fs.mkdir(target, { recursive: true });
+  await fs.writeFile(path.join(source, "a.txt"), "first");
+  await fs.writeFile(path.join(source, "b.txt"), "second");
+  await fs.writeFile(path.join(target, "old.txt"), "old");
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const link = fs.link.bind(fs);
+  vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+    await link(from, to);
+    if (String(to) === path.join(target, "a.txt")) {
+      entered();
+      await blocked;
+      await fs.writeFile(path.join(target, "foreign.txt"), "external content");
+    }
+  });
+  const task = await services.tools.submitUser({
+    operationId: crypto.randomUUID(),
+    toolId: "aio-file-operator",
+    method: "move_file",
+    args: { sourcePath: source, targetPath: target, allowOverwrite: true },
+  });
+  try {
+    await started;
+    expect((await services.tools.cancel(task.id)).status).toBe("cancelled");
+    const pending = await audit();
+    expect(pending.entries).toEqual([]);
+    await services.call("fileOperator.clearAudit", {
+      operationId: crypto.randomUUID(),
+      expectedAuditRevision: pending.revision,
+    });
+  } finally {
+    release();
+  }
+  await services.tools.cancelAndDrain(task.id);
+  const finished = (await services.tools.read(task.id)).snapshot;
+  expect(finished).toMatchObject({
+    status: "cancelled",
+    error: { code: "FILE_REPLACE_BACKUP_RETAINED" },
+  });
+  const recovery = finished.result as { backupPath: string };
+  expect(
+    await fs.readFile(
+      path.join(recovery.backupPath, "previous/old.txt"),
+      "utf8"
+    )
+  ).toBe("old");
+  expect(await fs.readFile(path.join(target, "foreign.txt"), "utf8")).toBe(
+    "external content"
+  );
+  const history = await audit();
+  expect(history.entries).toEqual([
+    {
+      timestamp: finished.updatedAt,
+      method: "移动/重命名文件/目录",
+      params: {
+        源路径: source,
+        目标路径: target,
+        允许覆盖: "是",
+        旧目标保护区: recovery.backupPath,
+      },
+      result: {
+        success: false,
+        message: "旧目标已保留在保护区，请检查目标与保留路径",
+      },
+    },
+  ]);
+  await services.shutdown();
+  services = new BackendServices(root);
+  await services.initialize();
+  expect(await audit()).toEqual(history);
+  expect((await services.tools.read(task.id)).snapshot.result).toEqual(
+    finished.result
+  );
+});

@@ -619,7 +619,9 @@ export function createFileOperatorTool(
             method,
             filename,
             targets[1],
-            bool(args.allowOverwrite),
+            access.overwritePolicy === "always" ||
+              (access.overwritePolicy === "follow" &&
+                bool(args.allowOverwrite)),
             access,
             context,
             (target) => ensureParent(target, access)
@@ -704,6 +706,15 @@ export function createFileOperatorTool(
         ],
       },
       timeoutMs: null,
+      completionBound: [
+        "copy_file",
+        "move_file",
+        "delete_file",
+        "write_file",
+        "append_file",
+        "apply_diff",
+        "create_directory",
+      ].includes(metadata.name),
       ...(ports.summarizeRequest
         ? {
             summarizeRequest: (args: Readonly<ToolArguments>) =>

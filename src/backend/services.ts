@@ -310,8 +310,8 @@ export class BackendServices {
       const source = (
         position?: import("./file-operator/audit").FileTaskAuditPosition
       ) =>
-        this.tools.projectTasks((tasks) =>
-          projectFileTaskAudit(tasks, position)
+        this.tools.projectTasks((tasks, active) =>
+          projectFileTaskAudit(tasks, position, active)
         );
       if (method === "fileOperator.readAudit")
         return this.fileSettings.readAudit(source);

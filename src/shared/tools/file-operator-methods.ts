@@ -192,7 +192,7 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
     name: "copy_file",
     displayName: "复制文件/目录",
     description:
-      "在本地复制文件或整个目录（递归）。源路径与目标路径均会执行沙箱安全校验。目标已存在时需显式允许覆盖。",
+      "在本地复制文件或整个目录（递归）。源路径与目标路径均会执行沙箱安全校验。已有目标按保存的覆盖策略处理；覆盖目录时整棵替换，旧目标中的额外条目会移除。",
     parameters: [
       {
         name: "sourcePath",
@@ -210,7 +210,8 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
         name: "allowOverwrite",
         type: "boolean",
         required: false,
-        description: "目标已存在时是否覆盖，默认 false（已存在则报错）",
+        description:
+          "保存策略为“遵循 Agent 传参”时决定是否覆盖，默认 false；“总是覆盖”和“从不覆盖”优先采用保存策略",
       },
     ],
     returnType: "Promise<FileOperationResult>",
@@ -220,7 +221,7 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
     name: "move_file",
     displayName: "移动/重命名文件/目录",
     description:
-      "移动或重命名本地文件/目录，跨盘符时自动回退为复制+删除。源路径与目标路径均会执行沙箱安全校验。",
+      "移动或重命名本地文件/目录，跨盘符时使用复制后删源。源路径与目标路径均会执行沙箱安全校验；已有目标按保存的覆盖策略处理，目录覆盖采用整棵替换。",
     parameters: [
       {
         name: "sourcePath",
@@ -238,7 +239,8 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
         name: "allowOverwrite",
         type: "boolean",
         required: false,
-        description: "目标已存在时是否覆盖，默认 false（已存在则报错）",
+        description:
+          "保存策略为“遵循 Agent 传参”时决定是否覆盖，默认 false；“总是覆盖”和“从不覆盖”优先采用保存策略",
       },
     ],
     returnType: "Promise<FileOperationResult>",

@@ -52,6 +52,8 @@ export interface ToolMethod {
   kind?: "query";
   /** null keeps the lease cancellable while the service manages execution timeouts. */
   timeoutMs?: number | null;
+  /** Keep the invocation outcome attached until physical side effects and compensation have settled. */
+  completionBound?: boolean;
   metadata: ToolMethodDescriptor;
   /** Safe, bounded descriptive arguments retained with a task; null deliberately disables its audit projection. */
   summarizeRequest?(
@@ -93,6 +95,10 @@ export class ToolRuntimeError extends Error {
     super(message);
     this.name = "ToolRuntimeError";
   }
+}
+/** A settled invocation still needs manual recovery; explicit cancellation must retain these details. */
+export class ToolRecoveryError extends ToolRuntimeError {
+  override name = "ToolRecoveryError";
 }
 export class ToolCleanupError extends Error {
   constructor(

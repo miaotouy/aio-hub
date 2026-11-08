@@ -64,15 +64,16 @@ export type FileTaskAuditSource = (
 }>;
 export function projectFileTaskAudit(
   tasks: readonly ToolTaskSnapshot[],
-  position?: FileTaskAuditPosition
+  position?: FileTaskAuditPosition,
+  active: ReadonlySet<string> = new Set()
 ) {
-  const records = fileTaskAudit(tasks, position)
+  const records = fileTaskAudit(tasks, position, active)
     .sort((a, b) => a.entry.timestamp - b.entry.timestamp)
     .slice(-100);
   return {
     entries: records.map((record) => record.entry),
     revision: hash(records),
-    position: clearedFileTaskAudit(tasks),
+    position: clearedFileTaskAudit(tasks, active),
   };
 }
 /** One atomic flat document preserves the existing native policy readers. */
@@ -381,7 +382,7 @@ export class FileOperatorSettingsRepository {
                     : {
                         follow: "遵循 Agent 传参",
                         always: "总是覆盖",
-                        never: "从不覆盖（自动累加）",
+                        never: "从不覆盖",
                       }[before.config.overwritePolicy],
                 after:
                   key === "maxFileSize"
@@ -389,7 +390,7 @@ export class FileOperatorSettingsRepository {
                     : {
                         follow: "遵循 Agent 传参",
                         always: "总是覆盖",
-                        never: "从不覆盖（自动累加）",
+                        never: "从不覆盖",
                       }[config.overwritePolicy],
               },
             });

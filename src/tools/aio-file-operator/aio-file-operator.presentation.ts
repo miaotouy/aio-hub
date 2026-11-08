@@ -45,14 +45,14 @@ export const settingsSchema: SettingItem[] = [
     label: "文件覆盖策略",
     component: "ElSelect",
     modelPath: "overwritePolicy",
-    hint: "当写入的文件已存在时，如何处理覆盖行为。'遵循 Agent 传参' 表示由 AI 决定是否覆盖；'总是覆盖' 表示无条件覆盖；'从不覆盖' 表示自动累加序号（如 report(1).txt）。",
+    hint: "控制写入、复制和移动时的目标冲突。遵循 Agent 传参时按调用参数处理；总是覆盖时替换已有目标；从不覆盖时，写入自动累加序号，复制和移动提示选择其他路径。",
     keywords: "文件 覆盖 写入 安全 overwrite policy",
     defaultValue: "follow",
     props: {
       options: [
         { label: "遵循 Agent 传参", value: "follow" },
         { label: "总是覆盖", value: "always" },
-        { label: "从不覆盖 (自动累加序号)", value: "never" },
+        { label: "从不覆盖", value: "never" },
       ],
     },
   },

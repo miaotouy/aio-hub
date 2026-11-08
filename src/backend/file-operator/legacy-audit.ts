@@ -106,7 +106,7 @@ function project(value: unknown): OperationLogEntry {
       if (
         typeof value === "string" &&
         value.length <= 128 &&
-        /^(禁止|审批|无规则|黑名单|白名单|未列入|允许访问|开启|关闭|遵循 Agent 传参|总是覆盖|从不覆盖（自动累加）|\d+ 字节)$/.test(
+        /^(禁止|审批|无规则|黑名单|白名单|未列入|允许访问|开启|关闭|遵循 Agent 传参|总是覆盖|从不覆盖(?:（自动累加）)?|\d+ 字节)$/.test(
           value
         )
       )

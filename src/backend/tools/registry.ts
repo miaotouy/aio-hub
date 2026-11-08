@@ -489,7 +489,8 @@ export class BackendToolRegistry {
         assertJson(result);
         return structuredClone(result);
       },
-      context.taskId
+      context.taskId,
+      method.completionBound
     );
   }
   private async withLease<T>(
@@ -497,7 +498,8 @@ export class BackendToolRegistry {
     signal: AbortSignal,
     timeoutMs: number | null,
     invoke: (signal: AbortSignal, pauseTimeout: () => () => void) => Promise<T>,
-    taskId?: string
+    taskId?: string,
+    completionBound = false
   ): Promise<T> {
     if (this.closing || entry.state !== "running" || !entry.scope)
       throw new ToolRuntimeError(
@@ -544,16 +546,18 @@ export class BackendToolRegistry {
     };
     arm();
     let unwatch = () => {};
-    const interrupted = new Promise<never>((_resolve, reject) => {
-      const stop = () =>
-        reject(
-          controller.signal.reason ??
-            new ToolRuntimeError("TOOL_CANCELLED", "工具调用已停止")
-        );
-      controller.signal.addEventListener("abort", stop, { once: true });
-      unwatch = () => controller.signal.removeEventListener("abort", stop);
-      if (controller.signal.aborted) stop();
-    });
+    const interrupted = completionBound
+      ? undefined
+      : new Promise<never>((_resolve, reject) => {
+          const stop = () =>
+            reject(
+              controller.signal.reason ??
+                new ToolRuntimeError("TOOL_CANCELLED", "工具调用已停止")
+            );
+          controller.signal.addEventListener("abort", stop, { once: true });
+          unwatch = () => controller.signal.removeEventListener("abort", stop);
+          if (controller.signal.aborted) stop();
+        });
     const task = Promise.resolve().then(async () => {
       controller.signal.throwIfAborted();
       const result = await invoke(controller.signal, pauseTimeout);
@@ -580,7 +584,7 @@ export class BackendToolRegistry {
       for (const signal of signals) signal.removeEventListener("abort", abort);
     };
     void task.then(onSettled, onSettled);
-    return Promise.race([task, interrupted]);
+    return interrupted ? Promise.race([task, interrupted]) : task;
   }
   /** Cancellation reports promptly; parent disposal can separately await this task's actual leases. */
   async drainTask(taskId: string): Promise<void> {

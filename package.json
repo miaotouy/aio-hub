@@ -195,6 +195,7 @@
     "@replit/codemirror-lang-csharp": "^6.2.0",
     "@replit/codemirror-lang-svelte": "^6.0.0",
     "@rigstech/codemirror-vscodesearch": "^1.0.4",
+    "@streamparser/json": "^0.0.26",
     "@tanstack/vue-virtual": "^3.13.12",
     "@tauri-apps/api": "^2.2.0",
     "@tauri-apps/plugin-clipboard-manager": "^2.2.0",

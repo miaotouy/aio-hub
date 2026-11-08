@@ -29,6 +29,7 @@ import type { ToolTaskSnapshot } from "../../shared/runtime/tools";
 import type { FileOperatorAuditSnapshot } from "../../shared/file-operator/settings";
 import { getSecurityChanges } from "../../shared/file-operator/security-changes";
 import { assertJson, ToolRuntimeError } from "../tools/types";
+import { importLegacyFileAudit, type LegacyFileAudit } from "./legacy-audit";
 const FILE = "aio-file-operator/config.json";
 const META = "__fileOperatorBackend";
 const MAX_BYTES = 1024 * 1024;
@@ -41,6 +42,7 @@ interface State {
   securityAudit: OperationLogEntry[];
   securityAuditGeneration?: string;
   taskAuditPosition?: FileTaskAuditPosition;
+  legacyAudit?: LegacyFileAudit;
 }
 function fail(code: string, message: string): never {
   throw new ToolRuntimeError(code, message);
@@ -173,6 +175,33 @@ export class FileOperatorSettingsRepository {
           "文件日志的清空记录损坏，原文件已保留，请检查备份"
         );
       state.taskAuditPosition.pending.forEach(identity);
+    }
+    if (state.legacyAudit !== undefined) {
+      const legacy = state.legacyAudit;
+      if (
+        !legacy ||
+        legacy.version !== 1 ||
+        (legacy.digest !== null &&
+          (typeof legacy.digest !== "string" ||
+            !/^[a-f0-9]{64}$/.test(legacy.digest))) ||
+        !Array.isArray(legacy.entries) ||
+        legacy.entries.length > 100 ||
+        !legacy.entries.every(
+          (entry) =>
+            entry &&
+            Number.isSafeInteger(entry.timestamp) &&
+            typeof entry.method === "string" &&
+            entry.params &&
+            typeof entry.params === "object" &&
+            entry.result &&
+            typeof entry.result.success === "boolean" &&
+            typeof entry.result.message === "string"
+        )
+      )
+        fail(
+          "FILE_SETTINGS_CORRUPT",
+          "历史文件审计记录损坏，原文件已保留，请检查备份"
+        );
     }
     for (const op of state.operations) {
       identity(op?.id);
@@ -423,7 +452,11 @@ export class FileOperatorSettingsRepository {
   ) {
     const state = this.state(loaded);
     const tasks = await source(state.taskAuditPosition);
-    const entries = [...state.securityAudit, ...tasks.entries]
+    const entries = [
+      ...(state.legacyAudit?.entries ?? []),
+      ...state.securityAudit,
+      ...tasks.entries,
+    ]
       .sort((a, b) => a.timestamp - b.timestamp)
       .slice(-100);
     return {
@@ -438,15 +471,29 @@ export class FileOperatorSettingsRepository {
       tasks,
     };
   }
+  private async migratedDocument() {
+    let document = await readFileOperatorDocument(this.root);
+    const state = this.state(document.loaded);
+    if (state.legacyAudit === undefined) {
+      const imported = await importLegacyFileAudit(this.root, this.verifyLock);
+      if (imported) {
+        state.legacyAudit = imported;
+        await this.persist(
+          document.loaded,
+          document.raw,
+          await this.configuration(document.loaded),
+          state
+        );
+        document = await readFileOperatorDocument(this.root);
+      }
+    }
+    return document;
+  }
   readAudit(source: FileTaskAuditSource): Promise<FileOperatorAuditSnapshot> {
     return this.serial(
       async () =>
-        (
-          await this.audit(
-            (await readFileOperatorDocument(this.root)).loaded,
-            source
-          )
-        ).snapshot
+        (await this.audit((await this.migratedDocument()).loaded, source))
+          .snapshot
     );
   }
   clearAudit(
@@ -458,7 +505,7 @@ export class FileOperatorSettingsRepository {
     return this.serial(async () => {
       identity(frozen?.operationId);
       revision(frozen?.expectedAuditRevision);
-      const { loaded, raw } = await readFileOperatorDocument(this.root);
+      const { loaded, raw } = await this.migratedDocument();
       const state = this.state(loaded);
       const fingerprint = hash([
         "clearFileAudit",
@@ -477,6 +524,11 @@ export class FileOperatorSettingsRepository {
       if (snapshot.revision !== frozen.expectedAuditRevision)
         fail("FILE_AUDIT_CONFLICT", "文件日志已有更新，请刷新后确认清空");
       const config = await this.configuration(loaded);
+      state.legacyAudit = {
+        version: 1,
+        digest: state.legacyAudit?.digest ?? null,
+        entries: [],
+      };
       state.securityAudit = [];
       state.securityAuditGeneration = randomUUID();
       state.taskAuditPosition = tasks.position;

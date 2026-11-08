@@ -224,11 +224,34 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       result: { success: true },
     });
     expect(await fs.readFile(filename, "utf8")).toBe("accepted once\n");
+    const legacyFile = path.join(data, "aio-file-operator/audit-logs.json");
+    const legacyBytes = JSON.stringify({
+      logs: [
+        {
+          timestamp: 1,
+          method: "readFile",
+          params: { path: filename },
+          result: {
+            success: true,
+            message: "old private body",
+            data: "historical result",
+          },
+        },
+      ],
+    });
+    await fs.mkdir(path.dirname(legacyFile), { recursive: true });
+    await fs.writeFile(legacyFile, legacyBytes);
     const fileAudit = await running.call<FileOperatorAuditSnapshot>(
       "fileOperator.readAudit",
       null
     );
     expect(fileAudit.entries).toEqual([
+      {
+        timestamp: 1,
+        method: "读取文件",
+        params: { 路径: filename },
+        result: { success: true, message: "操作已完成" },
+      },
       {
         timestamp: fileResult.snapshot.updatedAt,
         method: "追加内容到文件",
@@ -250,6 +273,17 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       operationId: "clear-file-audit",
       expectedAuditRevision: fileAudit.revision,
     });
+    expect(
+      (
+        await running.call<FileOperatorAuditSnapshot>(
+          "fileOperator.readAudit",
+          null
+        )
+      ).entries
+    ).toEqual([]);
+    expect(await fs.readFile(legacyFile, "utf8")).toBe(legacyBytes);
+    await running.stop();
+    running = await worker(bundle, data);
     expect(
       (
         await running.call<FileOperatorAuditSnapshot>(

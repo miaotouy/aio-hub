@@ -21,11 +21,6 @@ vi.mock("@/services/file-operator-settings-client", () => ({
     clearSecurityAudit: vi.fn(),
   },
 }));
-vi.mock("../actions", () => ({
-  subscribeOperationLogs: () => () => {},
-  getOperationLogs: async () => [],
-  clearLogs: async () => {},
-}));
 vi.mock("@/tools/vcp-connector/stores/vcpDistributedStore", () => ({
   useVcpDistributedStore: () => ({
     exposedTools: [],

@@ -17,7 +17,6 @@ import { open as openDialog } from "@/platform/native/dialog";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import { useVcpDistributedStore } from "@/tools/vcp-connector/stores/vcpDistributedStore";
-import * as actions from "../actions";
 import { DEFAULT_CONFIG } from "../config";
 import { fileOperatorSettingsClient } from "@/services/file-operator-settings-client";
 import type {
@@ -48,18 +47,6 @@ export function useFileOperator() {
   const auditError = ref("");
   const settingsError = ref("");
   const loadingSettings = ref(false);
-  let legacyLogs: OperationLogEntry[] = [];
-  const updateLogs = () => {
-    logs.value = [...legacyLogs, ...(audit?.entries ?? [])]
-      .sort((a, b) => a.timestamp - b.timestamp)
-      .slice(-100);
-  };
-  onScopeDispose(
-    actions.subscribeOperationLogs((entries) => {
-      legacyLogs = entries;
-      updateLogs();
-    })
-  );
   const newDirectoryPath = ref("");
   const newRulePath = ref("");
   const newRuleType = ref<"block" | "approve">("block");
@@ -298,14 +285,10 @@ export function useFileOperator() {
   // 刷新日志
   async function refreshLogs() {
     try {
-      const [previousLogs, snapshot] = await Promise.all([
-        actions.getOperationLogs(),
-        fileOperatorSettingsClient.readAudit(),
-      ]);
-      legacyLogs = previousLogs;
+      const snapshot = await fileOperatorSettingsClient.readAudit();
       // Audit observations never change the configuration version associated with an edited draft.
       audit = snapshot;
-      updateLogs();
+      logs.value = snapshot.entries;
       auditError.value = "";
     } catch (error) {
       auditError.value =
@@ -338,7 +321,6 @@ export function useFileOperator() {
         operationId: crypto.randomUUID(),
         expectedAuditRevision: snapshot.revision,
       });
-      await actions.clearLogs();
       await refreshLogs();
     } catch (error) {
       auditError.value =

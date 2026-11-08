@@ -26,6 +26,8 @@ import { ChatSingleNodeRuntime } from "../backend/chat/single-node-runtime";
 import { ChatMaintenanceRuntime } from "../backend/chat/maintenance-runtime";
 import { ChatResponseRuntime } from "../backend/chat/response-runtime";
 import { ChatPipelineRuntime } from "../backend/chat/pipeline-runtime";
+import { ChatTokenRuntime } from "../backend/chat/token-runtime";
+import { CHAT_TOKEN_METHODS } from "../shared/runtime/chat-tokens";
 import { ChatContextRuntime } from "../backend/chat/context-runtime";
 import { ChatContextError } from "../backend/chat/context-command";
 import { KnowledgeAccessError } from "../tools/knowledge-base/core/access";
@@ -69,6 +71,7 @@ export class BackgroundRuntimeServices {
   readonly backend?: BackendServices;
   readonly contexts?: BackgroundContextServices;
   readonly chatContexts?: ChatContextRuntime;
+  readonly chatTokens?: ChatTokenRuntime;
   readonly chatInput?: ChatInputCompletionRuntime;
   readonly chatPipelines?: ChatPipelineRuntime;
   readonly chatResponses?: ChatResponseRuntime;
@@ -130,6 +133,13 @@ export class BackgroundRuntimeServices {
         new NodeConfigurationStorage(root)
       );
       if (this.contexts && this.chatResponses) {
+        this.chatTokens = new ChatTokenRuntime(
+          root,
+          this.backend,
+          this.contexts,
+          this.configuration,
+          context?.listKnowledgeLibraries
+        );
         this.chatPipelines = new ChatPipelineRuntime(
           root,
           this.backend,
@@ -354,6 +364,42 @@ export class BackgroundRuntimeServices {
           request,
           known ? error.code : "CHAT_GENERATION_FAILED",
           known ? error.message : "生成请求失败，请检查会话和模型设置后重试"
+        );
+      }
+    }
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (CHAT_TOKEN_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.chatTokens)
+        return this.failure(
+          request,
+          "CONTEXT_UNAVAILABLE",
+          "后台统计服务尚未连接，请重新启动应用"
+        );
+      try {
+        const result =
+          request.method === "chat.measureInputTokens"
+            ? await this.chatTokens.measureInput(request.payload)
+            : this.chatTokens.cancel(request.payload);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        const known =
+          error instanceof ChatContextError ||
+          error instanceof ContextDependencyError ||
+          error instanceof SessionRepositoryError ||
+          error instanceof AgentRepositoryError ||
+          error instanceof UserProfileRepositoryError ||
+          error instanceof ToolRuntimeError;
+        return this.failure(
+          request,
+          known ? error.code : "TOKEN_MEASUREMENT_FAILED",
+          known ? error.message : "Token 统计失败，请检查模型和附件后重试"
         );
       }
     }
@@ -689,6 +735,7 @@ export class BackgroundRuntimeServices {
       await this.chatGenerations?.shutdown();
       await this.chatSingleNodes?.shutdown();
       await this.chatContexts?.shutdown();
+      await this.chatTokens?.shutdown();
       await this.chatInput?.shutdown();
       await this.chatTranscriptionTasks?.shutdown();
       await this.chatTranscriptions?.shutdown();

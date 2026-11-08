@@ -405,6 +405,21 @@ it("decodes text and DOCX in the backend, and rejects unreadable required attach
   const result = await preview({ pendingInput: { attachments } });
   expect(JSON.stringify(result.finalMessages)).toContain("UTF16 attachment");
   expect(JSON.stringify(result.finalMessages)).toContain("Office saved text");
+  lookup = async (id) => {
+    const asset = attachments.find((asset) => asset.id === id);
+    return asset
+      ? ({
+          ...asset,
+          size: 0,
+          sourceModule: "llm-chat",
+          createdAt: "",
+          origins: [],
+        } as Asset)
+      : null;
+  };
+  expect(
+    (await measureDraft({ assetIds: ["text", "docx"] })).count
+  ).toBeGreaterThan((await measureDraft()).count);
   const missing = await call(
     "chat.previewContext",
     command({
@@ -739,3 +754,201 @@ async function executionContext(
     ]),
   };
 }
+// Input measurements share the saved attachment/macro/tokenizer contracts, without assembling history.
+async function measureDraft(extra: object = {}) {
+  const response = await call(
+    "chat.measureInputTokens",
+    JSON.parse(
+      JSON.stringify({
+        requestId: crypto.randomUUID(),
+        agent: { id: "agent" },
+        sessionId: "session",
+        text: "Draft",
+        ...extra,
+      })
+    )
+  );
+  expect(response).toMatchObject({ ok: true });
+  if (!response.ok) throw Error(response.error?.message);
+  return response.result as { count: number; isEstimated: boolean };
+}
+it("measures transient input with saved Agent/persona macros, current asset text and virtual text while preserving saved state", async () => {
+  const before = await runtime.backend!.sessions.get("session");
+  const asset: Asset = {
+    id: "draft-text",
+    name: "draft.txt",
+    type: "document",
+    mimeType: "text/plain",
+    path: "draft.txt",
+    size: 30,
+    sourceModule: "llm-chat",
+    createdAt: "",
+    origins: [],
+    importStatus: "complete",
+  };
+  lookup = async (id) => (id === asset.id ? asset : null);
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "assets/draft.txt"),
+    "Saved attachment text",
+    "utf8"
+  );
+  const options = {
+    assetIds: [asset.id],
+    virtualAttachments: [
+      { id: "virtual", kind: "text", title: "Extra", text: "Extra context" },
+    ],
+  };
+  const actual = await measureDraft({
+    ...options,
+    text: "{{char}} / {{user}} / {{modelName}}",
+  });
+  expect(actual).toEqual(
+    await measureDraft({
+      ...options,
+      text: "Saved Agent / Saved persona / Saved model",
+      enableMacroParsing: false,
+    })
+  );
+  expect(actual.count).toBeGreaterThan(
+    (await measureDraft({ text: "Saved Agent / Saved persona / Saved model" }))
+      .count
+  );
+  await fs.writeFile(
+    path.join(root, "assets/draft.txt"),
+    "Saved attachment text with a new substantial addition from the asset owner.",
+    "utf8"
+  );
+  expect((await measureDraft(options)).count).toBeGreaterThan(
+    (
+      await measureDraft({
+        text: "Draft",
+        virtualAttachments: options.virtualAttachments,
+      })
+    ).count
+  );
+  expect(await runtime.backend!.sessions.get("session")).toEqual(before);
+  expect(JSON.stringify(actual)).not.toContain("fixture-secret-never-return");
+});
+it("supports a temporary model without an Agent and resolves core macros from the saved global persona", async () => {
+  expect(
+    await measureDraft({
+      agent: undefined,
+      sessionId: undefined,
+      modelId: "temporary",
+      profileId: "profile",
+      text: "{{user}}",
+    })
+  ).toEqual(
+    await measureDraft({
+      agent: undefined,
+      sessionId: undefined,
+      modelId: "temporary",
+      profileId: "profile",
+      text: "Saved persona",
+      enableMacroParsing: false,
+    })
+  );
+});
+it("uses persisted transcription text and propagates removed assets or unreadable derived files", async () => {
+  const asset: Asset = {
+    id: "transcribed-draft",
+    type: "image",
+    name: "photo.png",
+    path: "images/unread.png",
+    mimeType: "image/png",
+    size: 100,
+    sourceModule: "llm-chat",
+    createdAt: "",
+    origins: [],
+    importStatus: "complete",
+    metadata: {
+      derived: {
+        transcription: { path: "derived/draft.txt", updatedAt: "now" },
+      },
+    },
+  };
+  lookup = async () => asset;
+  const filename = path.join(root, "assets/derived/draft.txt");
+  await fs.mkdir(path.dirname(filename), { recursive: true });
+  await fs.writeFile(filename, "Saved transcription content", "utf8");
+  const measured = await measureDraft({ assetIds: [asset.id] });
+  expect(measured.count).toBeGreaterThan((await measureDraft()).count);
+  await fs.rm(filename);
+  expect(
+    await call("chat.measureInputTokens", {
+      requestId: "missing-derived",
+      text: "Draft",
+      agent: { id: "agent" },
+      assetIds: [asset.id],
+    })
+  ).toMatchObject({ ok: false, error: { code: "CONTEXT_DEPENDENCY_FAILED" } });
+  lookup = async () => null;
+  expect(
+    await call("chat.measureInputTokens", {
+      requestId: "missing-asset",
+      text: "Draft",
+      agent: { id: "agent" },
+      assetIds: [asset.id],
+    })
+  ).toMatchObject({ ok: false, error: { code: "CONTEXT_DEPENDENCY_FAILED" } });
+});
+it("cancels blocked input asset lookup promptly, rejects duplicate identities, and releases independent measurements and shutdown", async () => {
+  let started!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  lookup = async () => {
+    started();
+    return new Promise(() => {});
+  };
+  const command = {
+    requestId: "blocked-input",
+    agent: { id: "agent" },
+    text: "Draft",
+    assetIds: ["blocked"],
+  };
+  const pending = call("chat.measureInputTokens", command);
+  await waiting;
+  expect(await call("chat.measureInputTokens", command)).toMatchObject({
+    ok: false,
+    error: { code: "TOKEN_MEASUREMENT_CONFLICT" },
+  });
+  expect(
+    await call("chat.cancelTokenMeasurement", { requestId: command.requestId })
+  ).toMatchObject({ ok: true, result: true });
+  expect(await pending).toMatchObject({
+    ok: false,
+    error: { code: "TOKEN_MEASUREMENT_CANCELLED" },
+  });
+  expect((await measureDraft()).count).toBeGreaterThan(0);
+  const shutdownPending = call("chat.measureInputTokens", {
+    ...command,
+    requestId: "shutdown-input",
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await runtime.shutdown();
+  expect(await shutdownPending).toMatchObject({
+    ok: false,
+    error: { code: "RUNTIME_STOPPED" },
+  });
+});
+it("rejects client-supplied local paths and approval flags before measuring, and reports saved model changes", async () => {
+  expect(
+    await call("chat.measureInputTokens", {
+      requestId: "forged-media",
+      text: "",
+      agent: { id: "agent" },
+      path: "C:/private.png",
+      approvalGranted: true,
+    })
+  ).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENTS" } });
+  expect(
+    await call("chat.measureInputTokens", {
+      requestId: "missing-model",
+      text: "Draft",
+      agent: { id: "agent" },
+      modelId: "provider/missing:model",
+    })
+  ).toMatchObject({ ok: false, error: { code: "CONTEXT_DEPENDENCY_FAILED" } });
+});

@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { resolveEffectiveImageMaxDimension } from "../core/pipeline/image-dimensions";
-import { formatVirtualAttachments } from "./virtualAttachments";
 import type { VirtualTextAttachment } from "../types/virtual-attachment";
 import type {
   ChatSessionDetail,
@@ -26,18 +25,17 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import type { Asset } from "@/types/asset-management";
 import { resolveAttachmentsBatch } from "../core/context-utils/attachment-resolver";
-import { isDocxAssetLike } from "@/utils/docxParser";
-import { isPptxAssetLike, isXlsxAssetLike } from "@/utils/zipDocumentParser";
 import { splitZipDocumentIntoImageAssets } from "../core/context-utils/zip-document-image-splitter";
 import { useTranscriptionManager } from "../composables/features/useTranscriptionManager";
 import {
-  fromAsset,
   fromLocalMedia,
   type PipelineAttachment,
 } from "../types/pipeline-attachment";
 
 import { calculateTokensWithImageSlicing } from "../core/context-utils/image-slicing";
 import { useChatSettings } from "../composables/settings/useChatSettings";
+
+import { prepareTokenInput } from "../core/context-utils/token-input-runtime";
 
 const logger = createModuleLogger("llm-chat/token-utils");
 
@@ -106,79 +104,27 @@ export async function prepareMessageForTokenCalc(
   combinedText: string;
   mediaAttachments: PipelineAttachment[];
 }> {
-  let combinedText = content;
-  const mediaAttachments: PipelineAttachment[] = [];
   const { profiles } = useLlmProfiles();
-
-  // 尝试查找 profileId
-  const profile = profiles.value.find((p) =>
-    p.models.some((m) => m.id === modelId)
+  const profile = profiles.value.find((profile) =>
+    profile.models.some((model) => model.id === modelId)
   );
-  const profileId = profile?.id || "";
-
-  // 检查模型是否支持视觉（与 transcription-processor 保持一致）
-  const model = profile?.models.find((m) => m.id === modelId);
-  const hasVision = model?.capabilities?.vision === true;
-  // 分离 OpenXML 附件（模型支持视觉时需要特殊处理）
-  let assetsForBatch = attachments;
-  if (hasVision) {
-    const nonZipAssets: Asset[] = [];
-    const transcriptionManager = useTranscriptionManager();
-    for (const asset of attachments) {
-      const isDocx = isDocxAssetLike(asset);
-      const isPptx = isPptxAssetLike(asset);
-      const isXlsx = isXlsxAssetLike(asset);
-
-      if (isDocx || isPptx || isXlsx) {
-        // 已有转写结果且应优先使用时，回退到正常路径（不走虚拟图片附件）
-        if (
-          transcriptionManager.computeWillUseTranscription(
-            asset,
-            modelId,
-            profileId
-          )
-        ) {
-          nonZipAssets.push(asset);
-          continue;
-        }
-        const splitResult = await splitZipDocumentIntoImageAssets(asset);
-        if (splitResult.success) {
-          // 对齐 transcription-processor 的文本格式
-          combinedText += `\n[文件: ${asset.name}]\n${splitResult.text}\n`;
-          mediaAttachments.push(...splitResult.imageAssets);
-        } else if (splitResult.text) {
-          // 无内嵌图片，只有文本
-          combinedText += `\n[文件: ${asset.name}]\n${splitResult.text}\n`;
-        } else {
-          // 拆分失败，回退到普通附件解析
-          nonZipAssets.push(asset);
-        }
-      } else {
-        nonZipAssets.push(asset);
-      }
-    }
-    assetsForBatch = nonZipAssets;
-  }
-
-  const resolvedResults = await resolveAttachmentsBatch(
-    assetsForBatch,
-    modelId,
-    profileId,
+  return prepareTokenInput(
     {
-      silent: true,
+      text: content,
+      assets: attachments,
+      modelId,
+      profileId: profile?.id ?? "",
+      hasVision:
+        profile?.models.find((model) => model.id === modelId)?.capabilities
+          ?.vision === true,
+      virtualAttachments,
+    },
+    {
+      resolveAttachmentsBatch,
+      splitZipDocumentIntoImageAssets,
+      transcription: useTranscriptionManager(),
     }
   );
-
-  for (const result of resolvedResults) {
-    if (result.type === "text" && result.content) {
-      combinedText += result.content;
-    } else {
-      mediaAttachments.push(fromAsset(result.asset));
-    }
-  }
-
-  combinedText += formatVirtualAttachments(virtualAttachments);
-  return { combinedText, mediaAttachments };
 }
 
 /**

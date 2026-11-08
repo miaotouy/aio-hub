@@ -142,7 +142,7 @@ graph TD
 为保持管道内部逻辑的清晰与独立，系统使用**管道附件抽象层**：
 
 - **`PipelineAttachment` 类型**: 管道内部使用轻量级 `PipelineAttachment` 类型表示附件，独立于全局 `Asset` 类型，管道逻辑不直接依赖资产管理系统。
-- **统一二进制读取**: [`getAttachmentBuffer()`](./core/context-utils/attachment-binary.ts) 工具函数统一处理 `inline`（Base64 内嵌）、`asset-library`（资产库引用）和 `agent-private`（由 `agent-manager` 管理的智能体私有资产）等数据源的二进制读取；`message-text` 直接从消息内字符串读取全文。
+- **统一二进制读取**: 生产后台上下文与输入统计使用 `NodeContextAttachments`，按作用域保存附件快照并复检当前路径规则。前端 [`getAttachmentBuffer()`](./core/context-utils/attachment-binary.ts) 随剩余消息统计和旧辅助链保留，承接 inline、资产库、Agent 私有资产与本地文件读取。
 - **多源转换**: 提供 `fromAsset` / `toPipelineAttachment` 转换函数，实现 Asset 与 PipelineAttachment 之间的双向转换。
 
 详见 [`attachment-system.md`](./docs/architecture/attachment-system.md)
@@ -341,7 +341,8 @@ graph TD
 
 - **TTFT (Time to First Token)**: 记录从请求发送到接收到第一个 Token 的耗时。
 - **TPS (Tokens Per Second)**: 计算生成过程中的平均速度。
-- **Token 统计与精准预估**: 区分 `promptTokens` 和 `completionTokens`。输入端本地预估已与实际发送管道完全对齐：
+- **Token 统计与输入预估**: 区分 `promptTokens` 和 `completionTokens`。输入框通过 `backendChatTokenClient` 调用共享 Bun 的 `ChatTokenRuntime`，提交原始草稿和资产身份；后台读取保存态 Agent、渠道、设置和资产元数据，复用 `prepareTokenInput` 装配文本／Office／转写及虚拟附件，再通过执行作用域的 Tokenizer 统计。返回值仅含数量和估算状态。请求有独立取消、并发上限和期限，草稿变化及作用域释放会停止旧观察，迟到结果按版本丢弃。新会话草稿省略临时会话身份，保持草稿编辑边界。
+  - **后台只读统计**: 当前文本、已保存转写和媒体元数据进入统计；长图尚待执行期分析时保留估算标记。消息节点重算与缺失元数据补齐的前端适配器继续交接。
   - **图片 Token 压缩对齐**: 预估时计入客户端图片缩放与压缩配置（`imageCompression.maxDimension`），等比缩小尺寸后再进行 Token 预算核算，消除预估虚高。
   - **思考模型 Token 预留**: 针对开启思考推理的大模型（如 DeepSeek R1、Gemini 2.0 Flash Thinking 等），支持配置 `thinkingTokenReserve`（默认 4096），在 `maxTokens` 之外为长链推理额外预留充足的思考生成空间。
 - **自适应重试 HTTP 状态码白名单**: 支持会话/全局请求层配置可重试状态码（`retryStatusCodes`，如 `429,500,502,503,504`）。单节点执行器在遭遇网络抖动或上游临时限流时按指数退避自动重试，遇到非白名单致命错误（如 `400 Bad Request`、`401 Unauthorized`）立即终止并报错。

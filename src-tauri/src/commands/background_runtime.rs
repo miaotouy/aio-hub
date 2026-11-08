@@ -492,6 +492,8 @@ pub async fn background_runtime_call(
             | "agents.refreshFile"
             | "chat.completeInput"
             | "chat.cancelInputCompletion"
+            | "chat.measureInputTokens"
+            | "chat.cancelTokenMeasurement"
             | "chat.previewContext"
             | "chat.cancelContextPreview"
             | "chat.submitGeneration"

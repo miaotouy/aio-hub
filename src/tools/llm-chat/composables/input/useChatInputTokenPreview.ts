@@ -14,29 +14,19 @@
 
 import type { VirtualTextAttachment } from "../../types/virtual-attachment";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { ref, watch, computed, type Ref } from "vue";
+import { ref, watch, computed, onScopeDispose, type Ref } from "vue";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { assetManagerEngine } from "@/composables/useAssetManager";
-import { MacroProcessor } from "../../macro-engine/MacroProcessor";
-import {
-  buildMacroContext,
-  processMacros,
-} from "../../core/context-utils/macro";
-import { prepareMessageForTokenCalc } from "@/tools/llm-chat/utils/chatTokenUtils";
-import { resolveImageMaxDimensionForModel } from "@/tools/llm-chat/utils/chatTokenUtils";
-import { tokenCalculatorService } from "@/tools/token-calculator/token-calculator.registry";
 import { useTranscriptionManager } from "../features/useTranscriptionManager";
 import type { Asset } from "@/types/asset-management";
 import type { ChatMessageNode, ModelIdentifier } from "@/tools/llm-chat/types";
 
-import {
-  calculateTokensWithImageSlicing,
-  imageSlicePlanRevision,
-} from "../../core/context-utils/image-slicing";
 import { useChatSettings } from "../settings/useChatSettings";
+
+import { backendChatTokenClient } from "@/services/backend-chat-token-client";
+import { useLlmProfiles } from "@/composables/useLlmProfiles";
 
 const logger = createModuleLogger("ChatInputTokenPreview");
 const errorHandler = createModuleErrorHandler("ChatInputTokenPreview");
@@ -135,131 +125,86 @@ export function useChatInputTokenPreview(options: TokenPreviewOptions) {
     return undefined;
   };
 
-  // 复用宏处理器实例
-  let macroProcessor: MacroProcessor | null = null;
-
-  /**
-   * 预处理流程：宏展开
-   */
-  const preprocessMacros = async (text: string): Promise<string> => {
-    // 快速路径：如果不包含宏语法，直接返回
-    if (!text || !text.includes("{{")) return text;
-
-    try {
-      const session = chatStore.currentSessionDetail;
-      const index = chatStore.currentSession;
-      if (!macroProcessor) {
-        macroProcessor = new MacroProcessor();
-      }
-      const agentId = currentAgentId.value || index?.displayAgentId;
-      const agent = agentId ? agentStore.getAgentById(agentId) : undefined;
-
-      const context = buildMacroContext({
-        index: index || undefined,
-        detail: session || undefined,
-        agent,
-      });
-      return await processMacros(macroProcessor, text, context, {
-        silent: true,
-      });
-    } catch (e) {
-      logger.warn("输入框 Token 预览宏展开失败", e);
-      return text;
-    }
+  const { profiles } = useLlmProfiles();
+  let sequence = 0;
+  let activeRequest: string | undefined;
+  let disposed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const invalidate = () => {
+    sequence++;
+    const previous = activeRequest;
+    activeRequest = undefined;
+    isCalculatingTokens.value = false;
+    if (previous)
+      void backendChatTokenClient
+        .cancel(previous)
+        .catch((error) => logger.debug("取消旧 Token 统计失败", error));
   };
-
-  /**
-   * 计算 Token 的核心逻辑
-   */
   const calculateTokens = async () => {
-    const textValue = inputText.value.trim();
-    const attachmentValue = attachments.value;
-
-    // 如果没有文本且没有附件，重置 token 计数
+    invalidate();
+    if (timer) clearTimeout(timer);
+    if (disposed) return;
+    const current = sequence;
     if (
-      !textValue &&
-      attachmentValue.length === 0 &&
-      !options.virtualAttachments?.value.length
+      (!inputText.value.trim() &&
+        attachments.value.length === 0 &&
+        !options.virtualAttachments?.value.length) ||
+      !resolveModelId()
     ) {
       tokenCount.value = 0;
       tokenEstimated.value = false;
       return;
     }
-
-    // 如果有附件正在转写中，跳过本次计算，等待转写完成后再计算
-    if (hasTranscribingAttachments.value) {
-      logger.debug("有附件正在转写中，跳过本次 token 计算");
-      return;
-    }
-
-    const modelId = resolveModelId();
-    if (!modelId) {
-      logger.warn("无法确定模型 ID，停止计算 token");
-      tokenCount.value = 0;
-      return;
-    }
-
+    if (hasTranscribingAttachments.value) return;
+    const modelId = resolveModelId()!;
+    const profileId =
+      temporaryModel.value?.profileId ||
+      profiles.value.find((profile) =>
+        profile.models.some((model) => model.id === modelId)
+      )?.id;
+    const agentId = resolveAgentId();
+    const requestId = crypto.randomUUID();
+    activeRequest = requestId;
     isCalculatingTokens.value = true;
     try {
-      // 1. 获取最新的附件状态（包括可能已完成的转写结果）
-      // 注意：此处仅用于计算，不应同步回 inputManager，否则会引起响应式死循环和性能问题
-      const latestAttachments = await Promise.all(
-        attachmentValue.map(async (asset) => {
-          // 如果资产已经有转写路径了，直接用，没必要再去查一遍后端
-          if (asset.metadata?.derived?.transcription?.path) {
-            return asset;
-          }
-          const latest = await assetManagerEngine.getAssetById(asset.id);
-          return latest || asset;
-        })
-      );
-
-      // 2. 文本预处理（目前主要是宏展开）
-      const processedText = await preprocessMacros(inputText.value);
-
-      // 3. 准备 Token 计算所需的消息格式
-      const { combinedText, mediaAttachments } =
-        await prepareMessageForTokenCalc(
-          processedText,
-          latestAttachments,
-          modelId,
-          options.virtualAttachments?.value
-        );
-
-      // 4. 对齐发送管线的图片缩放（模型安全约束 + 用户压缩），避免图片 Token 高估
-      const maxImageDimension = await resolveImageMaxDimensionForModel(
+      const result = await backendChatTokenClient.measureInput({
+        requestId,
+        text: inputText.value,
         modelId,
-        resolveAgentId()
-      );
-
-      // 5. 调用底层服务计算
-      const result = await calculateTokensWithImageSlicing(
-        tokenCalculatorService,
-        combinedText,
-        modelId,
-        mediaAttachments.length > 0 ? mediaAttachments : undefined,
-        settings.value.requestSettings.longImageSlicing,
-        maxImageDimension !== undefined ? { maxImageDimension } : undefined,
-        { cacheOnly: true }
-      );
-
+        profileId,
+        sessionId:
+          chatStore.newSessionDraft?.index.id === chatStore.currentSessionId
+            ? undefined
+            : chatStore.currentSessionId || undefined,
+        agent: agentId ? { id: agentId } : undefined,
+        assetIds: attachments.value.map((asset) => asset.id),
+        virtualAttachments: options.virtualAttachments?.value,
+      });
+      if (disposed || current !== sequence) return;
       tokenCount.value = result.count;
-      tokenEstimated.value = result.isEstimated ?? false;
+      tokenEstimated.value = result.isEstimated;
     } catch (error) {
+      if (disposed || current !== sequence) return;
       errorHandler.error(error, "计算 token 失败");
       tokenCount.value = 0;
       tokenEstimated.value = false;
     } finally {
-      isCalculatingTokens.value = false;
+      if (current === sequence) {
+        activeRequest = undefined;
+        isCalculatingTokens.value = false;
+      }
     }
   };
-
-  // 防抖处理
-  let timer: ReturnType<typeof setTimeout> | null = null;
   const triggerCalculation = () => {
+    invalidate();
     if (timer) clearTimeout(timer);
-    timer = setTimeout(calculateTokens, debounceMs);
+    if (!disposed) timer = setTimeout(calculateTokens, debounceMs);
   };
+  onScopeDispose(() => {
+    disposed = true;
+    invalidate();
+    if (timer) clearTimeout(timer);
+  });
 
   // 监听所有可能影响 Token 计算的状态
   // 注意：attachments 监听引用变化即可，内部元数据变化通过转写任务监听器处理
@@ -314,7 +259,6 @@ export function useChatInputTokenPreview(options: TokenPreviewOptions) {
       settings.value.requestSettings.longImageSlicing?.enabled,
       settings.value.requestSettings.longImageSlicing?.aspectRatioThreshold,
       settings.value.requestSettings.longImageSlicing?.minCutHeight,
-      imageSlicePlanRevision.value,
     ],
     triggerCalculation
   );

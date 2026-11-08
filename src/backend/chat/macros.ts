@@ -62,7 +62,7 @@ export function createNodeSystemMacroPorts(
 /** One registry, accepted identity, and cancellation lifetime per assembly. */
 export function createBackendMacroScope(
   options: ContextServicePorts & {
-    discovery: DiscoveryScope;
+    discovery?: DiscoveryScope;
     userProfile: UserProfile | null;
     signal?: AbortSignal;
     system?: SystemMacroPorts;
@@ -102,12 +102,18 @@ export function createBackendMacroScope(
     registry,
     options.system ?? createNodeSystemMacroPorts(logger)
   );
+  const requireDiscovery = () => {
+    if (!discovery)
+      throw new ContextDependencyError("请先选择智能体，再使用工具相关宏");
+    return discovery;
+  };
   const selection = (
     input: Parameters<
       import("../../tools/llm-chat/macro-engine/macros/tools").ToolMacroPorts["generatePrompt"]
     >[0]
   ) => {
     signal.throwIfAborted();
+    const discovery = requireDiscovery();
     if (
       input.agent.id !== discovery.agent.id ||
       (input.agent.expectedRevision !== undefined &&
@@ -119,13 +125,14 @@ export function createBackendMacroScope(
     return { includeToolIds: input.includeToolIds };
   };
   registerToolMacros(registry, {
-    generatePrompt: (input) => discovery.generatePrompt(selection(input)),
+    generatePrompt: (input) =>
+      requireDiscovery().generatePrompt(selection(input)),
     getInstructions: () => {
       signal.throwIfAborted();
-      return discovery.getInstructions();
+      return requireDiscovery().getInstructions();
     },
     getAgentContexts: (input) =>
-      discovery.getAgentContexts(selection(input), signal),
+      requireDiscovery().getAgentContexts(selection(input), signal),
   });
   // These services retain their Renderer owners until their respective domain
   // batches land. Register explicit failures so configured context stays visible.
@@ -152,7 +159,7 @@ export function createBackendMacroScope(
     getRegistry: getMacroRegistry,
   });
   const processing = createMacroProcessingFunctions({ logger, errorHandler });
-  const agent = structuredClone(discovery.agent);
+  const agent = discovery ? structuredClone(discovery.agent) : undefined;
   const userProfile = options.userProfile
     ? structuredClone(options.userProfile)
     : undefined;

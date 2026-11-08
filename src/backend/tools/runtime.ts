@@ -280,6 +280,13 @@ export class BackendToolRuntime {
   ) {
     return this.submitTask(command, "vcp", undefined, undefined, boundary);
   }
+  /** Trusted domain requests may target private approval methods while retaining external provenance. */
+  submitExternalRequest(
+    command: ToolTaskCommand,
+    boundary: DistributedTaskBoundary
+  ) {
+    return this.submitTask(command, undefined, undefined, undefined, boundary);
+  }
   submitUser(command: ToolTaskCommand): Promise<ToolTaskSnapshot> {
     return this.submitTask(command, "user");
   }
@@ -355,7 +362,11 @@ export class BackendToolRuntime {
       .update(
         stable(
           (boundary
-            ? { caller, command: input, source: boundary.identity }
+            ? {
+                caller: caller ?? "domain",
+                command: input,
+                source: boundary.identity,
+              }
             : owner
               ? { caller, command: input, owner }
               : caller

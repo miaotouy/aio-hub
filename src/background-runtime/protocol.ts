@@ -91,3 +91,5 @@ export type BackgroundRecallBackupProgressEvent = {
 export type BackgroundVcpSettingsChangedEvent = {
   type: "vcp-settings-changed";
 };
+
+export type BackgroundVcpRuntimeChangedEvent = { type: "vcp-runtime-changed" };

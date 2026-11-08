@@ -1,29 +1,16 @@
 import { createPinia, disposePinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { VcpConfig } from "../types/protocol";
-type StoredConnectionConfig = Partial<VcpConfig> & { autoConnect?: boolean };
-
-const {
-  loadConfig,
-  saveConfig,
-  startDistributedNode,
-  distributedStore,
-  onSyncMessage,
-} = vi.hoisted(() => ({
-  loadConfig: vi.fn<() => Promise<StoredConnectionConfig>>(),
-  saveConfig: vi.fn(),
-  startDistributedNode: vi.fn(),
-  onSyncMessage: vi.fn<
-    (type: string, handler: (payload: unknown) => void) => () => void
-  >(() => vi.fn()),
-  distributedStore: {
-    initPromise: Promise.resolve(),
-    setStatus: vi.fn(),
-    setNodeId: vi.fn(),
-    clearExposedTools: vi.fn(),
-  },
-}));
-
+import { nextTick } from "vue";
+import type { VcpRuntimeSnapshot } from "@/shared/vcp/runtime";
+const { loadConfig, saveConfig, readRuntime, command, clear, handlers } =
+  vi.hoisted(() => ({
+    loadConfig: vi.fn(),
+    saveConfig: vi.fn(),
+    readRuntime: vi.fn(),
+    command: vi.fn(),
+    clear: vi.fn(),
+    handlers: new Map<string, () => void>(),
+  }));
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({
     debug: vi.fn(),
@@ -32,14 +19,25 @@ vi.mock("@/utils/logger", () => ({
     error: vi.fn(),
   }),
 }));
+vi.mock("@/utils/errorHandler", () => ({
+  createModuleErrorHandler: () => ({ handle: vi.fn() }),
+}));
 vi.mock("@/utils/configManager", () => ({
   createConfigManager: () => ({
-    load: async () => ({ list: [] }),
+    load: async () => ({}),
     save: vi.fn(),
     saveDebounced: vi.fn(),
   }),
 }));
-vi.mock("@/platform/native/events", () => ({ listen: async () => vi.fn() }));
+vi.mock("@/platform/native/events", () => ({
+  listen: async (name: string, handler: () => void) => {
+    handlers.set(name, handler);
+    return () => handlers.delete(name);
+  },
+}));
+vi.mock("@/services/backend-vcp-runtime-client", () => ({
+  vcpRuntimeClient: { read: readRuntime, command, clear },
+}));
 vi.mock("@/services/backend-vcp-settings-client", async () => {
   const { defaultVcpConfig } = await import("@/shared/vcp/settings");
   return {
@@ -54,294 +52,174 @@ vi.mock("@/services/backend-vcp-settings-client", async () => {
 });
 vi.mock("@/composables/useDetachedManager", async () => {
   const { ref } = await import("vue");
-  return {
-    useDetachedManager: () => ({ detachedComponents: ref([]) }),
-  };
+  return { useDetachedManager: () => ({ detachedComponents: ref([]) }) };
 });
-vi.mock("@/composables/useWindowSyncBus", () => ({
-  useWindowSyncBus: () => ({
-    windowType: "main",
-    onMessage: onSyncMessage,
-    onInitialStateRequest: vi.fn(() => vi.fn()),
-    syncState: vi.fn(),
+vi.mock("@/composables/useNotification", () => ({
+  useNotification: () => ({
+    info: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
   }),
 }));
-vi.mock("@/composables/useNotification", () => ({
-  useNotification: vi.fn(),
+vi.mock("@/utils/customMessage", () => ({
+  customMessage: {
+    info: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+  },
 }));
-vi.mock("@/utils/customMessage", () => ({ customMessage: {} }));
-vi.mock("@/tools/llm-chat/stores/toolCallingStore", () => ({
-  useToolCallingStore: vi.fn(),
-}));
-vi.mock("../services/vcpNodeProtocol", () => ({ VcpNodeProtocol: vi.fn() }));
-vi.mock("../services/VcpBridgeFactory", () => ({ vcpBridgeFactory: {} }));
 vi.mock("../services/vcpEmoticonService", () => ({
   loadFromDisk: vi.fn(async () => {}),
   refresh: vi.fn(async () => {}),
   clearLibrary: vi.fn(),
 }));
-vi.mock("../stores/vcpDistributedStore", () => ({
-  useVcpDistributedStore: () => distributedStore,
-}));
-vi.mock("../composables/useVcpDistributedNode", () => ({
-  useVcpDistributedNode: () => ({ startDistributedNode }),
-}));
-
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
-import { appSettingsManager } from "@/utils/appSettings";
 import { useVcpStore } from "../stores/vcpConnectorStore";
+import { useVcpRuntimeStore } from "../stores/vcpRuntimeStore";
 import { VcpConnectorRegistry } from "../vcp-connector.registry";
-
+function snapshot(sequence = 0): VcpRuntimeSnapshot {
+  return {
+    generation: "fixture",
+    revision: sequence,
+    sequence,
+    desired: false,
+    connection: { status: "disconnected", reconnectAttempts: 0 },
+    endpoints: {
+      observer: "disconnected",
+      log: "disconnected",
+      distributed: "disconnected",
+    },
+    error: "",
+    historyError: "",
+    messages: Array.from(
+      { length: sequence },
+      (_, i) =>
+        ({ type: "vcp_log", timestamp: i, data: { content: String(i) } }) as any
+    ),
+    distributed: {
+      nodeId: null,
+      status: "disconnected",
+      lastHeartbeat: null,
+      exposedTools: [],
+      pendingExposedTools: [],
+      bridgeManifests: [],
+      bridgeStatus: "idle",
+    },
+  };
+}
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
   });
   return { promise, resolve };
 }
-
-const connectionConfig = {
-  wsUrl: "ws://vcp.example",
-  vcpKey: "test-key",
-  mode: "observer" as const,
-};
-
-// 验证是否发起连接，避免测试向真实 VCP 服务发送请求。
-const WebSocketMock = vi.fn(
-  class {
-    static OPEN = 1;
-    close = vi.fn();
-  }
-);
-
-describe("VCP 启动连接", () => {
+describe("VCP window projection", () => {
   let pinia: ReturnType<typeof createPinia>;
-
   beforeEach(() => {
-    vi.clearAllMocks();
     vi.useFakeTimers();
+    vi.clearAllMocks();
+    handlers.clear();
     pinia = createPinia();
     setActivePinia(pinia);
-    useAppSettingsStore().settings.startupTasks = {};
-    vi.stubGlobal("WebSocket", WebSocketMock);
-    distributedStore.initPromise = Promise.resolve();
-    loadConfig.mockResolvedValue({ ...connectionConfig, autoConnect: true });
-    saveConfig.mockResolvedValue({ revision: "accepted" });
+    loadConfig.mockResolvedValue({
+      wsUrl: "ws://fixture.invalid",
+      vcpKey: "fixture-key",
+      notificationMode: "off",
+    });
+    saveConfig.mockResolvedValue({ revision: "saved" });
+    readRuntime.mockImplementation(async () => snapshot());
+    command.mockImplementation(async () => snapshot());
+    clear.mockResolvedValue({ sequence: 1 });
   });
-
-  afterEach(async () => {
-    useVcpStore().disconnect();
-    await useAppSettingsStore().saveNow();
+  afterEach(() => {
     disposePinia(pinia);
-    vi.unstubAllGlobals();
     vi.useRealTimers();
-    window.history.replaceState({}, "", "/");
   });
-
-  it("配置读取失败会结束初始化并保持连接关闭，重新加载后可连接", async () => {
-    loadConfig.mockRejectedValueOnce(new Error("fixture config unavailable"));
+  it("flushes manual connection edits and retains operation identity on retry", async () => {
     const store = useVcpStore();
     await store.initPromise;
-    expect(store.settingsReady).toBe(false);
-    expect(store.settingsError).toContain("fixture config unavailable");
-    store.connect();
-    expect(WebSocketMock).not.toHaveBeenCalled();
-    await store.reloadSettings();
-    store.connect();
-    expect(WebSocketMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("保存前使用旧连接参数，失败保留草稿和操作身份，重试成功才使用新参数", async () => {
-    const store = useVcpStore();
-    await store.initPromise;
-    saveConfig.mockRejectedValueOnce(new Error("fixture save unavailable"));
-    store.updateConfig({ vcpKey: "fixture-new-key" });
-    expect(store.savedConfig.vcpKey).toBe("test-key");
-    await vi.advanceTimersByTimeAsync(450);
+    saveConfig.mockRejectedValueOnce(Error("save unavailable"));
+    store.updateConfig({ vcpKey: "next" });
+    expect(await store.connect()).toBe(false);
+    expect(command).not.toHaveBeenCalled();
+    expect(store.settingsDirty).toBe(true);
     const original = structuredClone(saveConfig.mock.calls[0][0]);
-    expect(store.config.vcpKey).toBe("fixture-new-key");
-    expect(store.savedConfig.vcpKey).toBe("test-key");
-    expect(store.hasPendingSave).toBe(true);
-    await store.retrySettings();
+    expect(await store.connect()).toBe(true);
     expect(saveConfig.mock.calls[1][0]).toEqual(original);
-    store.connect();
-    expect(WebSocketMock).toHaveBeenCalledWith(
-      "ws://vcp.example/vcpinfo/VCP_Key=fixture-new-key"
-    );
+    expect(command).toHaveBeenCalledWith("connect");
   });
-
-  it("等待配置保存时显式断开，保存回执到达后仍保持断开", async () => {
+  it("a disconnect supersedes a manual connect still waiting for its save receipt", async () => {
     const store = useVcpStore();
     await store.initPromise;
     const held = deferred<{ revision: string }>();
     saveConfig.mockReturnValueOnce(held.promise);
-    store.updateConfig({ vcpKey: "fixture-new-key" });
-    store.connect();
-    expect(saveConfig).toHaveBeenCalledTimes(1);
-    store.disconnect();
-    held.resolve({ revision: "accepted" });
-    await store.flushSettings();
-    expect(WebSocketMock).not.toHaveBeenCalled();
+    store.updateConfig({ vcpKey: "next" });
+    const pending = store.connect();
+    await store.disconnect();
+    held.resolve({ revision: "saved" });
+    await pending;
+    expect(command.mock.calls).toEqual([["disconnect"]]);
+    await new VcpConnectorRegistry().onStartup();
+    expect(command.mock.calls).toEqual([["disconnect"]]);
   });
-
-  it("全局未开启时，旧连接配置开启也保持断开", async () => {
+  it("uses the global startup switch while manual control remains independent", async () => {
     const store = useVcpStore();
     await store.initPromise;
-
-    expect(store.autoConnect).toBe(false);
-    expect(store.connection.status).toBe("disconnected");
-    expect(WebSocketMock).not.toHaveBeenCalled();
-  });
-
-  it.each([false, true])(
-    "启动项等待配置加载后读取全局开关 %s，忽略相反的旧配置",
-    async (autoConnect) => {
-      const configReady = deferred<StoredConnectionConfig>();
-      const distributedReady = deferred<void>();
-      loadConfig.mockReturnValue(configReady.promise);
-      distributedStore.initPromise = distributedReady.promise;
-
-      const store = useVcpStore();
-      store.autoConnect = true;
-      const connect = vi.spyOn(store, "connect");
-      const startup = new VcpConnectorRegistry().onStartup();
-      expect(WebSocketMock).not.toHaveBeenCalled();
-
-      configReady.resolve({ ...connectionConfig, autoConnect: !autoConnect });
-      await store.initPromise;
-      expect(WebSocketMock).not.toHaveBeenCalled();
-      expect(startDistributedNode).not.toHaveBeenCalled();
-
-      // 配置加载期间全局设置可能发生变化，连接前应读取最新值。
-      useAppSettingsStore().update({
-        startupTasks: {
-          "vcp-connector": { enabled: autoConnect, consecutiveFailures: 0 },
-        },
-      });
-      distributedReady.resolve();
-      await startup;
-
-      expect(connect).toHaveBeenCalledTimes(autoConnect ? 1 : 0);
-      expect(WebSocketMock).toHaveBeenCalledTimes(autoConnect ? 2 : 0);
-      expect(startDistributedNode).toHaveBeenCalledTimes(autoConnect ? 1 : 0);
-      if (autoConnect) {
-        expect(WebSocketMock).toHaveBeenCalledWith(
-          "ws://vcp.example/vcpinfo/VCP_Key=test-key"
-        );
-      }
-    }
-  );
-
-  it("全局自动连接关闭时仍可手动建立连接", async () => {
-    loadConfig.mockResolvedValue({ ...connectionConfig, autoConnect: false });
-    const store = useVcpStore();
-    await store.initPromise;
-
-    store.connect();
-
-    expect(WebSocketMock).toHaveBeenCalledTimes(2);
-    expect(store.connection.status).toBe("connecting");
-  });
-
-  it("页面开关联动全局配置并持久化，保留其他启动项", async () => {
-    const settingsStore = useAppSettingsStore();
-    const otherTask = { enabled: true, consecutiveFailures: 2 };
-    settingsStore.update({ startupTasks: { other: otherTask } });
-    const store = useVcpStore();
-    await store.initPromise;
-
+    const settings = useAppSettingsStore();
+    const other = { enabled: true, consecutiveFailures: 2 };
+    settings.update({ startupTasks: { other } });
     store.autoConnect = true;
-    expect(settingsStore.settings.startupTasks?.["vcp-connector"].enabled).toBe(
+    expect(settings.settings.startupTasks?.["vcp-connector"].enabled).toBe(
       true
     );
     store.autoConnect = false;
-    expect(settingsStore.settings.startupTasks?.["vcp-connector"].enabled).toBe(
-      false
-    );
-    expect(settingsStore.settings.startupTasks?.other).toEqual(otherTask);
-    await settingsStore.saveNow();
-    expect(appSettingsManager.save).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        startupTasks: expect.objectContaining({
-          "vcp-connector": expect.objectContaining({ enabled: false }),
-          other: otherTask,
-        }),
-      })
-    );
-    expect(WebSocketMock).not.toHaveBeenCalled();
+    expect(settings.settings.startupTasks?.other).toEqual(other);
+    await store.connect();
+    expect(command).toHaveBeenCalledWith("connect");
   });
-
-  it("全局设置变化实时反映到页面开关，页面重新启用可恢复自动禁用的启动项", async () => {
-    const settingsStore = useAppSettingsStore();
+  it("pause freezes only this view, resuming catches up and disposal releases observation", async () => {
+    readRuntime.mockResolvedValue(snapshot(1));
     const store = useVcpStore();
     await store.initPromise;
-
-    for (const enabled of [true, false]) {
-      settingsStore.update({
-        startupTasks: {
-          "vcp-connector": { enabled, consecutiveFailures: 0 },
-        },
-      });
-      expect(store.autoConnect).toBe(enabled);
-    }
-    settingsStore.update({
-      startupTasks: {
-        "vcp-connector": {
-          enabled: false,
-          consecutiveFailures: 3,
-          autoDisabled: true,
-        },
-      },
-    });
-    store.autoConnect = true;
-    expect(
-      settingsStore.settings.startupTasks?.["vcp-connector"]
-    ).toMatchObject({
-      enabled: true,
-      consecutiveFailures: 0,
-      autoDisabled: false,
-    });
+    store.togglePause();
+    readRuntime.mockResolvedValue(snapshot(2));
+    await useVcpRuntimeStore().refresh();
+    expect(store.messages).toHaveLength(1);
+    store.togglePause();
+    expect(store.messages).toHaveLength(2);
+    disposePinia(pinia);
+    expect(handlers.has("vcp-runtime://changed")).toBe(false);
+    expect(command).not.toHaveBeenCalled();
   });
-
-  it("关闭全局开关后，已排队的异常断线重连跳过执行", async () => {
-    const store = useVcpStore();
-    await store.initPromise;
-    store.autoConnect = true;
-    store.connect();
-    const observer = WebSocketMock.mock.results[0].value as {
-      onclose: (event: { wasClean: boolean }) => void;
-    };
-    observer.onclose({ wasClean: false });
-    expect(store.connection.reconnectAttempts).toBe(1);
-
-    useAppSettingsStore().update({
-      startupTasks: {
-        "vcp-connector": { enabled: false, consecutiveFailures: 0 },
-      },
-    });
-    await vi.advanceTimersByTimeAsync(2500);
-
-    expect(WebSocketMock).toHaveBeenCalledTimes(2);
-    expect(store.connection.status).toBe("disconnected");
+  it("keeps the same clear operation after an uncertain reply until explicit reload", async () => {
+    readRuntime.mockResolvedValue(snapshot(2));
+    const runtime = useVcpRuntimeStore();
+    await runtime.initPromise;
+    clear.mockRejectedValueOnce(Error("reply lost"));
+    expect(await runtime.clearMessages()).toBe(false);
+    const original = structuredClone(clear.mock.calls[0][0]);
+    await runtime.refresh();
+    expect(runtime.error).toBe("reply lost");
+    readRuntime.mockResolvedValue(snapshot(0));
+    expect(await runtime.clearMessages()).toBe(true);
+    expect(clear.mock.calls[1][0]).toEqual(original);
+    expect(original.expectedSequence).toBe(2);
   });
-
-  it("分离监控窗口同步主窗口的自动连接开关", async () => {
-    window.history.replaceState(
-      {},
-      "",
-      "/detached-component/vcp-connector:monitor"
-    );
-    const store = useVcpStore();
-    await store.initPromise;
-    const onSync = onSyncMessage.mock.calls[0][1];
-    for (const enabled of [true, false]) {
-      onSync({
-        stateType: "vcp-connector",
-        data: { status: "disconnected", autoConnect: enabled },
-      });
-      expect(store.autoConnect).toBe(enabled);
-    }
-    expect(appSettingsManager.save).not.toHaveBeenCalled();
-    expect(WebSocketMock).not.toHaveBeenCalled();
+  it("drops stale responses after a newer generation has been observed", async () => {
+    const runtime = useVcpRuntimeStore();
+    await runtime.initPromise;
+    const old = deferred<VcpRuntimeSnapshot>();
+    command.mockReturnValueOnce(old.promise);
+    const pending = runtime.command("reconnect");
+    readRuntime.mockResolvedValue({ ...snapshot(3), generation: "new" });
+    await runtime.refresh();
+    old.resolve({ ...snapshot(8), generation: "old" });
+    await pending;
+    expect(runtime.snapshot?.generation).toBe("new");
+    expect(runtime.snapshot?.sequence).toBe(3);
+    await nextTick();
   });
 });

@@ -12,13 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { createModuleLogger } from "@/utils/logger";
-import { getToolResultContent, stringifyToolResult } from "@/utils/toolResult";
-import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { vcpToolClient } from "@/services/vcp-tool-client";
-import { useVcpDistributedStore } from "../stores/vcpDistributedStore";
-import { vcpBridgeFactory } from "./VcpBridgeFactory";
-import { useToolCallingStore } from "@/tools/llm-chat/stores/toolCallingStore";
+import {
+  getToolResultContent,
+  stringifyToolResult,
+} from "../../utils/toolResult";
+import type { VcpToolCommand } from "./tools";
+import type { ToolLogger } from "../../backend/tools/types";
 import type {
   VcpToolManifest,
   ExecuteToolRequest,
@@ -27,17 +26,35 @@ import type {
   VcpManifestsResponse,
   VcpToolExecutionResult,
   VcpToolApprovalRequest,
-} from "../types/distributed";
+} from "./distributed";
 import type {
   ToolMethodResult,
   ToolResultWithLocalMedia,
   ToolResultContent,
-} from "@/services/types";
-import { fileTransferClient } from "@/services/file-operator-transfer-client";
-import type { ExternalFileTransferResult } from "@/tools/aio-file-operator/types";
-
-const logger = createModuleLogger("vcp-connector/node-protocol");
-const errorHandler = createModuleErrorHandler("vcp-connector/node-protocol");
+} from "../../services/types";
+import type {
+  FileTransferCommand,
+  ExternalFileTransferResult,
+} from "../file-operator/transfers";
+export interface VcpNodePorts {
+  logger: ToolLogger;
+  execute(
+    command: VcpToolCommand,
+    observer: { signal: AbortSignal }
+  ): Promise<unknown>;
+  readFile(
+    command: FileTransferCommand,
+    observer: { signal?: AbortSignal }
+  ): Promise<ExternalFileTransferResult>;
+  approve(
+    request: VcpToolApprovalRequest,
+    signal: AbortSignal
+  ): Promise<boolean>;
+  cancelApprovals?(): void;
+  manifests?(requestId: string, plugins: VcpManifestsResponse["plugins"]): void;
+  result?(requestId: string, response: VcpToolExecutionResult): void;
+  status?(data: unknown): void;
+}
 const DISTRIBUTED_TOOL_TIMEOUT_MS = 115_000;
 
 interface NormalizedExecuteToolRequest {
@@ -136,6 +153,8 @@ function splitIndexedToolArgs(
     .sort((a, b) => Number(a) - Number(b));
 
   if (indices.length === 0) return null;
+  if (indices.length > 64)
+    throw new Error("VCP 批次过大，请拆分为每批最多 64 条命令");
 
   const commonArgs: Record<string, any> = {};
   for (const [key, value] of Object.entries(args)) {
@@ -199,11 +218,13 @@ async function withDistributedTimeout<T>(
 }
 
 export class VcpNodeProtocol {
+  private readonly fingerprints = new Map<string, string>();
   private readonly inFlightControllers = new Map<string, AbortController>();
 
   constructor(
     private sendJson: (data: any) => void,
-    private readonly serverId = "unknown-vcp-server"
+    private readonly serverId: string,
+    private readonly ports: VcpNodePorts
   ) {}
 
   /**
@@ -214,7 +235,9 @@ export class VcpNodeProtocol {
     if (!controller || controller.signal.aborted) return false;
 
     controller.abort();
-    logger.info("Cancelled in-flight distributed tool", { requestId });
+    this.ports.logger.info("Cancelled in-flight distributed tool", {
+      requestId,
+    });
     return true;
   }
 
@@ -223,13 +246,16 @@ export class VcpNodeProtocol {
    * Abort every execution started by this WebSocket locally instead.
    */
   public abortAllInFlight(): void {
-    useToolCallingStore().cancelExternalRequests("VCP 连接已断开");
+    this.ports.cancelApprovals?.();
     for (const [requestId, controller] of this.inFlightControllers) {
       if (!controller.signal.aborted) {
         controller.abort();
-        logger.info("Cancelled in-flight distributed tool after disconnect", {
-          requestId,
-        });
+        this.ports.logger.info(
+          "Cancelled in-flight distributed tool after disconnect",
+          {
+            requestId,
+          }
+        );
       }
     }
   }
@@ -238,7 +264,9 @@ export class VcpNodeProtocol {
    * AIO -> VCP: 工具注册 (register_tools)
    */
   public sendRegisterTools(serverName: string, tools: VcpToolManifest[]) {
-    logger.info(`Registering ${tools.length} tools to VCP from ${serverName}`);
+    this.ports.logger.info(
+      `Registering ${tools.length} tools to VCP from ${serverName}`
+    );
     this.sendJson({
       type: "register_tools",
       data: {
@@ -280,50 +308,48 @@ export class VcpNodeProtocol {
   public async handleToolApprovalRequest(
     data: VcpToolApprovalRequest
   ): Promise<void> {
-    const { requestId, toolName, args, maid } = data;
-    logger.info(`Received tool approval request from VCP: ${toolName}`, {
-      requestId,
-      maid,
-      args,
-    });
-
-    const toolCallingStore = useToolCallingStore();
-
-    // 1. 转换为 AIO 内部格式 (ParsedToolRequest)
-    // 注意：VCP 的 toolName 可能是插件名，args 中可能包含 command
-    const parsedRequest = {
-      requestId,
-      toolId: toolName,
-      methodName: (args.command as string) || "",
-      toolName: toolName,
-      rawBlock: JSON.stringify(args, null, 2),
-      args: args,
-    };
-
-    // 2. 映射 sessionId (vcp-${maid})
-    const sessionId = `vcp-${maid}`;
-
-    // 3. 调用 toolCallingStore.requestApproval 并等待用户操作
-    const result = await toolCallingStore.requestApproval(
-      sessionId,
-      parsedRequest as any,
-      requestId,
-      { source: "vcp-node" }
+    if (
+      !data ||
+      typeof data.requestId !== "string" ||
+      !data.requestId ||
+      data.requestId.length > 256
+    )
+      return;
+    const id = "approval:" + data.requestId;
+    if (this.inFlightControllers.has(id)) return;
+    if (this.inFlightControllers.size >= 64) {
+      this.sendToolApprovalResponse(data.requestId, false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(Error("VCP 审批等待超时")),
+      DISTRIBUTED_TOOL_TIMEOUT_MS
     );
-
-    // 4. 发送响应回 VCP
-    // AIO 的结果有多种，映射为布尔值
-    const approved = result === "approved";
-    this.sendToolApprovalResponse(requestId, approved);
+    this.inFlightControllers.set(id, controller);
+    try {
+      const approved = await this.ports.approve(data, controller.signal);
+      controller.signal.throwIfAborted();
+      this.sendToolApprovalResponse(data.requestId, approved);
+    } catch {
+      if (!controller.signal.aborted)
+        this.sendToolApprovalResponse(data.requestId, false);
+    } finally {
+      clearTimeout(timer);
+      this.inFlightControllers.delete(id);
+    }
   }
 
   /**
    * AIO -> VCP: 发送工具调用批准响应
    */
   public sendToolApprovalResponse(requestId: string, approved: boolean): void {
-    logger.info(`Sending tool approval response to VCP: ${requestId}`, {
-      approved,
-    });
+    this.ports.logger.info(
+      `Sending tool approval response to VCP: ${requestId}`,
+      {
+        approved,
+      }
+    );
     this.sendJson({
       type: "tool_approval_response",
       data: { requestId, approved },
@@ -335,21 +361,21 @@ export class VcpNodeProtocol {
    */
   public handleVcpManifestsResponse(response: VcpManifestsResponse) {
     const requestId = (response as any).requestId; // 假设后端回传了 requestId
-    vcpBridgeFactory.handleManifestsResponse(requestId, response.plugins);
+    this.ports.manifests?.(requestId, response.plugins);
   }
 
   /**
    * VCP -> AIO: 远程工具执行结果 (vcp_tool_result)
    */
   public handleVcpToolResult(response: VcpToolExecutionResult) {
-    vcpBridgeFactory.handleToolResult(response.requestId, response);
+    this.ports.result?.(response.requestId, response);
   }
 
   /**
    * VCP -> AIO: 远程工具执行状态 (vcp_tool_status)
    */
   public handleVcpToolStatus(data: any) {
-    vcpBridgeFactory.handleToolStatus(data);
+    this.ports.status?.(data);
   }
 
   private async executeRegisteredTool(
@@ -369,44 +395,14 @@ export class VcpNodeProtocol {
 
     return await withDistributedTimeout(
       (async () => {
-        const value = await vcpToolClient.execute(
+        const value = await this.ports.execute(
           {
             toolId: rawToolId,
             method: rawMethodName,
             args: stripProtocolArgs(toolArgs),
             source: { serverId: this.serverId, requestId },
           },
-          {
-            signal,
-            onApproval: async (task, approvalSignal) => {
-              const approval = task.approval!;
-              const choice = await useToolCallingStore().requestApproval(
-                `vcp-operation:${this.serverId}`,
-                {
-                  requestId: approval.id,
-                  toolId: task.toolId,
-                  methodName: task.method,
-                  toolName: approval.title,
-                  args: Object.fromEntries(
-                    Object.entries(approval.details).map(([key, value]) => [
-                      key,
-                      typeof value === "string" ? value : JSON.stringify(value),
-                    ])
-                  ),
-                  rawBlock: JSON.stringify(approval.details, null, 2),
-                },
-                approval.id,
-                {
-                  signal: approvalSignal,
-                  timeoutMs: DISTRIBUTED_TOOL_TIMEOUT_MS,
-                  source: "vcp-node",
-                  forceApproval: true,
-                  skipArbitration: true,
-                }
-              );
-              return choice === "approved" ? "approve" : "deny";
-            },
-          }
+          { signal }
         );
         return this.prepareDistributedToolResult(value, requestId, signal);
       })(),
@@ -485,9 +481,45 @@ export class VcpNodeProtocol {
   public async handleExecuteTool(request: ExecuteToolRequest | any) {
     const { requestId, toolName, toolArgs } =
       normalizeExecuteToolRequest(request);
-    logger.info(`Executing tool: ${toolName}`, { requestId });
+    this.ports.logger.info(`Executing tool: ${toolName}`, { requestId });
 
+    if (
+      !requestId ||
+      requestId.length > 256 ||
+      !toolName ||
+      toolName.length > 256
+    ) {
+      this.sendToolResult({
+        requestId,
+        status: "error",
+        error: "VCP 工具请求身份无效",
+      });
+      return;
+    }
+    const fingerprint = JSON.stringify([toolName, toolArgs]);
+    if (this.inFlightControllers.has(requestId)) {
+      if (this.fingerprints.get(requestId) !== fingerprint)
+        this.sendToolResult({
+          requestId,
+          status: "error",
+          error: "相同请求身份已用于其他参数",
+        });
+      return;
+    }
+    if (this.inFlightControllers.size >= 64) {
+      this.sendToolResult({
+        requestId,
+        status: "error",
+        error: "VCP 在途请求过多，请稍后重试",
+      });
+      return;
+    }
     const abortController = new AbortController();
+    this.fingerprints.set(requestId, fingerprint);
+    const lifetime = setTimeout(
+      () => abortController.abort(Error("VCP 分布式调用等待超时")),
+      DISTRIBUTED_TOOL_TIMEOUT_MS
+    );
     this.inFlightControllers.set(requestId, abortController);
 
     try {
@@ -536,9 +568,7 @@ export class VcpNodeProtocol {
         result,
       });
     } catch (error: any) {
-      errorHandler.error(error, "Tool execution failed", {
-        context: { requestId, toolName },
-      });
+      this.ports.logger.warn("VCP 工具调用失败", { requestId, toolName });
 
       // 6. 回传错误
       this.sendToolResult({
@@ -547,6 +577,8 @@ export class VcpNodeProtocol {
         error: error.message || String(error),
       });
     } finally {
+      clearTimeout(lifetime);
+      this.fingerprints.delete(requestId);
       this.inFlightControllers.delete(requestId);
     }
   }
@@ -592,44 +624,14 @@ export class VcpNodeProtocol {
     signal?: AbortSignal
   ): Promise<ExternalFileTransferResult> {
     signal?.throwIfAborted();
-    const distStore = useVcpDistributedStore();
-    if (!distStore.savedConfig.externalFileTransferEnabled)
-      throw new Error("当前节点已关闭 VCP 外部文件传输能力");
-    const result = await fileTransferClient.read(
+    return this.ports.readFile(
       {
         operationId: crypto.randomUUID(),
         path: filePath,
         source: { type: "vcp", serverId: this.serverId, requestId },
       },
-      {
-        signal,
-        onApproval: async (task, approvalSignal) => {
-          const approval = task.approval!;
-          const choice = await useToolCallingStore().requestApproval(
-            `vcp-file-transfer:${this.serverId}`,
-            {
-              requestId: approval.id,
-              toolId: "vcp-external-file-transfer",
-              methodName: "read_file",
-              toolName: approval.title,
-              rawBlock: JSON.stringify(approval.details, null, 2),
-              args: approval.details,
-            } as any,
-            approval.id,
-            {
-              signal: approvalSignal,
-              timeoutMs: DISTRIBUTED_TOOL_TIMEOUT_MS,
-              source: "vcp-file-transfer",
-            }
-          );
-          return choice === "approved" ? "approve" : "deny";
-        },
-      }
+      { signal }
     );
-    signal?.throwIfAborted();
-    if (!distStore.savedConfig.externalFileTransferEnabled)
-      throw new Error("当前节点已关闭 VCP 外部文件传输能力");
-    return result;
   }
 
   private async handleInternalRequestFile(

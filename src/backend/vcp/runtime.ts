@@ -1,0 +1,917 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import os from "node:os";
+import { createHash, randomUUID } from "node:crypto";
+import { applicationPath } from "../../background-runtime/host/application-files";
+import { VcpNodeProtocol } from "../../shared/vcp/node-protocol";
+import { VCP_MESSAGE_TYPES, type VcpMessage } from "../../shared/vcp/messages";
+import type { VcpConfig } from "../../shared/vcp/settings";
+import type { VcpEndpoint, VcpRuntimeSnapshot } from "../../shared/vcp/runtime";
+import type { VcpToolApprovalRequest } from "../../shared/vcp/distributed";
+import { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import { createVcpToolClient } from "../../shared/vcp/tool-client";
+import { createFileTransferClient } from "../../shared/file-operator/transfer-client";
+import { transferSourceLabel } from "../../shared/file-operator/transfers";
+import { createVcpManifests } from "./manifests";
+import { VcpSettingsRepository } from "./settings";
+import { VcpHistory } from "./history";
+import { VcpBridge } from "./bridge";
+import { createModuleLogger } from "../logging";
+import type { BackendToolRegistry } from "../tools/registry";
+import type { BackendToolRuntime } from "../tools/runtime";
+import {
+  ToolRuntimeError,
+  assertArguments,
+  type ToolService,
+} from "../tools/types";
+const logger = createModuleLogger("backend/vcp");
+const endpoints: VcpEndpoint[] = ["observer", "log", "distributed"];
+type Socket = WebSocket & { terminate?(): void };
+interface Slot {
+  socket: Socket;
+  epoch: number;
+  live: boolean;
+  protocol: VcpNodeProtocol;
+  closed: Promise<void>;
+  hasClosed: boolean;
+  timer?: ReturnType<typeof setInterval>;
+  pendingPing?: number;
+}
+export interface VcpRuntimePorts {
+  settings: VcpSettingsRepository;
+  registry: BackendToolRegistry;
+  tools: BackendToolRuntime;
+  call(method: string, payload: unknown): Promise<any>;
+  changed?(): void;
+  socket?(url: string): WebSocket;
+  retryMs?: number;
+  heartbeatMs?: number;
+}
+export function vcpEndpointUrl(
+  config: Pick<VcpConfig, "wsUrl" | "vcpKey">,
+  endpoint: VcpEndpoint
+): string {
+  const url = new URL(config.wsUrl);
+  if (
+    !["ws:", "wss:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.hash
+  )
+    throw Error("invalid endpoint");
+  let base = url.pathname
+    .replace(
+      /\/(?:vcpinfo|VCPlog|vcp-distributed-server)(?:\/VCP_Key=.*)?\/?$/i,
+      ""
+    )
+    .replace(/\/$/, "");
+  const path = {
+    observer: "vcpinfo",
+    log: "VCPlog",
+    distributed: "vcp-distributed-server",
+  }[endpoint];
+  url.pathname =
+    base + "/" + path + "/VCP_Key=" + encodeURIComponent(config.vcpKey);
+  return url.toString();
+}
+/** All physical sockets, timers, protocol work and history belong to the Bun process. */
+export class VcpRuntime {
+  private state: Omit<
+    VcpRuntimeSnapshot,
+    "sequence" | "messages" | "historyError"
+  > = {
+    generation: randomUUID(),
+    revision: 0,
+    desired: false,
+    connection: { status: "disconnected", reconnectAttempts: 0 },
+    endpoints: {
+      observer: "disconnected",
+      log: "disconnected",
+      distributed: "disconnected",
+    },
+    error: "",
+    distributed: {
+      nodeId: null,
+      status: "disconnected",
+      lastHeartbeat: null,
+      exposedTools: [],
+      pendingExposedTools: [],
+      bridgeManifests: [],
+      bridgeStatus: "idle",
+    },
+  };
+  readonly history: VcpHistory;
+  readonly bridge: VcpBridge;
+  private sockets = new Map<VcpEndpoint, Slot>();
+  private retired = new Set<Slot>();
+  private retries = new Map<VcpEndpoint, ReturnType<typeof setTimeout>>();
+  private attempts = new Map<VcpEndpoint, number>();
+  private work = new Set<Promise<unknown>>();
+  private lifecycle: Promise<unknown> = Promise.resolve();
+  private closing = false;
+  private epoch = 0;
+  private config?: VcpConfig;
+  private eventTimer?: ReturnType<typeof setTimeout>;
+  private registerTimer?: ReturnType<typeof setTimeout>;
+  private acknowledgeTimer?: ReturnType<typeof setTimeout>;
+  private catalog = "";
+  private registrationPending = false;
+  private initial?: Promise<void>;
+  constructor(
+    private root: string,
+    private ports: VcpRuntimePorts
+  ) {
+    this.history = new VcpHistory(root, () => this.changed());
+    this.bridge = new VcpBridge(
+      ports.registry,
+      async () => (await ports.settings.read("distributed")).config,
+      (data) => this.send("distributed", data),
+      () =>
+        this.sockets.get("distributed")?.live === true &&
+        this.state.endpoints.distributed === "connected",
+      () => this.changed()
+    );
+  }
+  readonly approvalTool: ToolService = {
+    id: "vcp-connector",
+    name: "VCP 连接器",
+    methods: [
+      {
+        metadata: {
+          name: "approve_server_request",
+          displayName: "VCP 服务端操作确认",
+          agentCallable: false,
+          distributedExposed: false,
+          approval: "always",
+          parameters: [
+            { name: "tool", type: "string" },
+            { name: "server", type: "string" },
+            { name: "args", type: "object" },
+          ],
+          returnType: "Promise<boolean>",
+        },
+        invoke: async (args, context) => {
+          await context.requestApproval(
+            {
+              kind: "permission",
+              title: "VCP 服务端请求执行 " + String(args.tool).slice(0, 256),
+              details: {
+                server: args.server,
+                tool: args.tool,
+                args: args.args,
+              },
+            },
+            context.signal
+          );
+          return true;
+        },
+      },
+    ],
+  };
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const task = this.lifecycle.catch(() => {}).then(fn);
+    this.lifecycle = task;
+    return task;
+  }
+  private track<T>(task: Promise<T>): Promise<T> {
+    this.work.add(task);
+    void task.finally(() => this.work.delete(task)).catch(() => {});
+    return task;
+  }
+  private changed() {
+    this.state.revision++;
+    if (this.closing || this.eventTimer) return;
+    this.eventTimer = setTimeout(() => {
+      this.eventTimer = undefined;
+      try {
+        this.ports.changed?.();
+      } catch {
+        /* committed state remains readable */
+      }
+    }, 40);
+  }
+  private async autoConnect() {
+    let file;
+    try {
+      file = await fs.open(
+        await applicationPath(this.root, "app-settings/settings.json"),
+        "r"
+      );
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw e;
+    }
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw Error();
+      const bytes = Buffer.alloc(2 * 1024 * 1024 + 1);
+      let size = 0;
+      while (size < bytes.length) {
+        const n = await file.read(bytes, size, bytes.length - size, null);
+        if (!n.bytesRead) break;
+        size += n.bytesRead;
+      }
+      if (size > 2 * 1024 * 1024) throw Error();
+      const value = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true })
+          .decode(bytes.subarray(0, size))
+          .replace(/^\uFEFF/, "")
+      );
+      const enabled = value?.startupTasks?.["vcp-connector"]?.enabled;
+      if (enabled !== undefined && typeof enabled !== "boolean") throw Error();
+      return enabled === true;
+    } catch {
+      throw new ToolRuntimeError(
+        "VCP_STARTUP_CONFIG_INVALID",
+        "VCP 启动项读取失败，请在全局设置中重新保存启动项"
+      );
+    } finally {
+      await file.close();
+    }
+  }
+  start() {
+    return (this.initial ??= this.track(
+      (async () => {
+        try {
+          await this.history.initialize();
+          if (await this.autoConnect()) await this.connect();
+        } catch (error) {
+          this.fail(error);
+        }
+      })()
+    ));
+  }
+  private fail(error: unknown) {
+    const message =
+      error instanceof ToolRuntimeError
+        ? error.message
+        : "VCP 连接处理失败，请检查连接设置后重试";
+    if (this.state.error === message) return;
+    this.state.error = message;
+    this.changed();
+    logger.warn(message);
+  }
+  async read(): Promise<VcpRuntimeSnapshot> {
+    await this.start();
+    const before = this.history.error;
+    try {
+      await this.history.initialize();
+      if (before && this.state.error === before) {
+        this.state.error = "";
+        this.changed();
+      }
+    } catch (error) {
+      this.fail(error);
+    }
+    return structuredClone({
+      ...this.state,
+      historyError: this.history.error,
+      sequence: this.history.sequence,
+      messages: this.history.messages,
+      distributed: {
+        ...this.state.distributed,
+        bridgeManifests: this.bridge.manifests,
+        bridgeStatus: this.bridge.status,
+      },
+    });
+  }
+  async connect() {
+    return this.serial(async () => {
+      if (this.closing)
+        throw new ToolRuntimeError("VCP_RUNTIME_STOPPED", "VCP 服务正在退出");
+      await this.history.initialize();
+      const config = (await this.ports.settings.read("connection")).config;
+      if (!config.wsUrl || !config.vcpKey)
+        throw new ToolRuntimeError(
+          "VCP_CONNECTION_CONFIG_REQUIRED",
+          "请先填写 WebSocket 地址和 VCP Key"
+        );
+      for (const endpoint of endpoints)
+        try {
+          vcpEndpointUrl(config, endpoint);
+        } catch {
+          throw new ToolRuntimeError(
+            "VCP_CONNECTION_CONFIG_INVALID",
+            "VCP 地址需要有效的 ws:// 或 wss:// 地址"
+          );
+        }
+      this.state.desired = true;
+      this.state.error = "";
+      if (
+        this.config &&
+        ["wsUrl", "vcpKey", "mode"].some(
+          (k) =>
+            this.config![k as keyof VcpConfig] !== config[k as keyof VcpConfig]
+        )
+      )
+        await this.retireAll();
+      await this.drainRetired();
+      this.config = config;
+      const selected =
+        config.mode === "observer"
+          ? ["observer", "log"]
+          : config.mode === "distributed"
+            ? ["distributed"]
+            : endpoints;
+      for (const endpoint of selected as VcpEndpoint[]) {
+        if (
+          this.sockets.has(endpoint) &&
+          this.state.endpoints[endpoint] !== "connected"
+        )
+          await this.retire(endpoint);
+        if (!this.sockets.has(endpoint)) this.open(endpoint);
+      }
+      this.changed();
+    });
+  }
+  async disconnect() {
+    return this.serial(async () => {
+      this.state.desired = false;
+      await this.retireAll();
+      this.changed();
+    });
+  }
+  async reconnect() {
+    await this.disconnect();
+    await this.connect();
+  }
+  settingsChanged() {
+    return this.track(
+      this.serial(async () => {
+        if (this.closing) return;
+        try {
+          const next = (await this.ports.settings.read("connection")).config;
+          await this.history.trim(next.maxHistory);
+          if (
+            this.config &&
+            this.state.desired &&
+            ["wsUrl", "vcpKey", "mode"].some(
+              (k) =>
+                this.config![k as keyof VcpConfig] !==
+                next[k as keyof VcpConfig]
+            )
+          ) {
+            await this.retireAll();
+            await this.drainRetired();
+            this.config = next;
+            if (next.wsUrl && next.vcpKey) {
+              const selected =
+                next.mode === "observer"
+                  ? ["observer", "log"]
+                  : next.mode === "distributed"
+                    ? ["distributed"]
+                    : endpoints;
+              for (const endpoint of selected as VcpEndpoint[])
+                this.open(endpoint);
+            }
+          } else if (this.config) this.config = next;
+          if (this.sockets.get("distributed")?.live) {
+            const enabled = (await this.ports.settings.read("distributed"))
+              .config.enableBridge;
+            if (!enabled) await this.bridge.clear();
+            else if (this.state.endpoints.distributed === "connected") {
+              await this.bridge.apply();
+              if (!this.bridge.manifests.length)
+                void this.track(this.bridge.refresh()).catch((e) =>
+                  this.fail(e)
+                );
+            }
+            this.registerTools();
+          }
+          this.changed();
+        } catch (error) {
+          this.fail(error);
+        }
+      })
+    );
+  }
+  private updateStatus() {
+    const values = endpoints.map((e) => this.state.endpoints[e]);
+    this.state.connection.status = values.includes("connected")
+      ? "connected"
+      : values.includes("connecting")
+        ? "connecting"
+        : values.includes("error")
+          ? "error"
+          : "disconnected";
+    this.state.distributed.status = this.state.endpoints.distributed;
+    this.changed();
+  }
+  private send(endpoint: VcpEndpoint, value: unknown) {
+    const slot = this.sockets.get(endpoint);
+    if (!slot?.live || slot.socket.readyState !== 1)
+      throw new ToolRuntimeError(
+        "VCP_DISCONNECTED",
+        "VCP 连接已断开，请重新连接"
+      );
+    const content = JSON.stringify(value);
+    if (Buffer.byteLength(content) > 64 * 1024 * 1024)
+      throw new ToolRuntimeError(
+        "VCP_RESULT_TOO_LARGE",
+        "VCP 结果过大，请分批读取"
+      );
+    slot.socket.send(content);
+  }
+  private open(endpoint: VcpEndpoint) {
+    const config = this.config!;
+    const url = vcpEndpointUrl(config, endpoint);
+    let socket: Socket;
+    try {
+      socket = (this.ports.socket?.(url) ?? new WebSocket(url)) as Socket;
+    } catch {
+      throw new ToolRuntimeError(
+        "VCP_CONNECT_FAILED",
+        "VCP 连接创建失败，请检查地址、密钥和网络后重试"
+      );
+    }
+    let closed!: () => void;
+    const slot: Slot = {
+      socket,
+      epoch: ++this.epoch,
+      live: true,
+      hasClosed: false,
+      closed: new Promise((resolve) => {
+        closed = resolve;
+      }),
+      protocol: null!,
+    };
+    const current = () =>
+      !this.closing && this.sockets.get(endpoint) === slot && slot.live;
+    const serverId =
+      transferSourceLabel(url) + new URL(url).pathname.split("/VCP_Key=")[0];
+    const tools = createBackendToolsClient({
+      call: (method, payload) => this.ports.call(method, payload),
+    });
+    const execute = createVcpToolClient(
+      { call: (_m, payload) => this.ports.call("vcpTools.submit", payload) },
+      tools
+    );
+    const files = createFileTransferClient(
+      { call: (method, payload) => this.ports.call(method, payload) },
+      tools
+    );
+    slot.protocol = new VcpNodeProtocol(
+      (data) => {
+        if (current()) this.send(endpoint, data);
+      },
+      serverId,
+      {
+        logger,
+        execute: (command, observer) => execute.execute(command, observer),
+        readFile: (command, observer) => files.read(command, observer),
+        approve: (data, signal) =>
+          this.approve(serverId, data, signal, current),
+        manifests: (id, plugins) => {
+          void this.track(this.bridge.receiveManifests(id, plugins)).catch(
+            (e) => this.fail(e)
+          );
+        },
+        result: (id, response) => this.bridge.receiveResult(id, response),
+        status: (data) => this.bridge.receiveStatus(data as any),
+      }
+    );
+    this.sockets.set(endpoint, slot);
+    this.state.endpoints[endpoint] = "connecting";
+    this.updateStatus();
+    socket.onopen = () => {
+      if (!current()) return;
+      this.attempts.delete(endpoint);
+      const retry = this.retries.get(endpoint);
+      if (retry) clearTimeout(retry);
+      this.retries.delete(endpoint);
+      this.state.endpoints[endpoint] = "connected";
+      this.state.error = "";
+      this.updateStatus();
+      if (endpoint === "distributed") {
+        this.registerTools();
+        void this.track(this.bridge.refresh()).catch((e) => {
+          if (current() && (e as Error).message !== "请先启用 VCP 工具桥接")
+            this.fail(e);
+        });
+        void this.heartbeat(slot);
+        slot.timer = setInterval(() => {
+          void this.heartbeat(slot);
+        }, this.ports.heartbeatMs ?? 30000);
+      } else if (endpoint === "observer")
+        slot.timer = setInterval(() => {
+          if (current() && socket.readyState === 1) {
+            slot.pendingPing = Date.now();
+            this.send(endpoint, { type: "ping" });
+          }
+        }, this.ports.heartbeatMs ?? 30000);
+    };
+    socket.onmessage = (event) => {
+      if (!current()) return;
+      try {
+        if (
+          typeof event.data !== "string" ||
+          Buffer.byteLength(event.data) > 16 * 1024 * 1024
+        )
+          throw new ToolRuntimeError(
+            "VCP_MESSAGE_INVALID",
+            "VCP 消息格式无效或过大，请检查服务端输出"
+          );
+        const value = JSON.parse(event.data);
+        if (!value || typeof value !== "object" || Array.isArray(value))
+          throw Error();
+        if (value.type === "pong") {
+          if (slot.pendingPing !== undefined) {
+            this.state.connection.lastPingLatency =
+              Date.now() - slot.pendingPing;
+            this.state.connection.lastPingTime = Date.now();
+            slot.pendingPing = undefined;
+            this.changed();
+          }
+          return;
+        }
+        if ((VCP_MESSAGE_TYPES as readonly string[]).includes(value.type)) {
+          const message = {
+            ...value,
+            timestamp:
+              typeof value.timestamp === "number"
+                ? value.timestamp
+                : Date.now(),
+          } as VcpMessage;
+          void this.track(
+            this.history
+              .append(message, this.config!.maxHistory)
+              .then(() => this.changed())
+          ).catch((e) => this.fail(e));
+          return;
+        }
+        this.frame(endpoint, slot, value);
+      } catch (error) {
+        this.fail(error);
+      }
+    };
+    socket.onerror = () => {
+      if (current()) {
+        this.state.endpoints[endpoint] = "error";
+        this.state.error = "VCP 连接失败，请确认服务端地址、密钥和网络";
+        this.updateStatus();
+        this.scheduleRetry(endpoint, slot);
+      }
+    };
+    socket.onclose = (event) => {
+      slot.hasClosed = true;
+      closed();
+      this.retired.delete(slot);
+      if (!current()) return;
+      slot.live = false;
+      if (slot.timer) clearInterval(slot.timer);
+      slot.protocol.abortAllInFlight();
+      this.sockets.delete(endpoint);
+      this.state.endpoints[endpoint] = "disconnected";
+      if (endpoint === "distributed") {
+        this.resetDistributed();
+        void this.track(this.bridge.clear()).catch((e) => this.fail(e));
+      }
+      this.updateStatus();
+      if (!event.wasClean) this.scheduleRetry(endpoint, slot);
+    };
+  }
+  private frame(endpoint: VcpEndpoint, slot: Slot, value: any) {
+    const data = value.data ?? value;
+    if (value.type === "tool_approval_request") {
+      void this.track(slot.protocol.handleToolApprovalRequest(data)).catch(
+        (e) => this.fail(e)
+      );
+      return;
+    }
+    if (endpoint !== "distributed") return;
+    if (
+      ["connection_ack", "assign_node_id", "register_tools_ack"].includes(
+        value.type
+      )
+    ) {
+      const id =
+        value.nodeId ||
+        value.serverId ||
+        value.clientId ||
+        data.nodeId ||
+        data.serverId ||
+        data.clientId ||
+        data.id;
+      if (typeof id === "string")
+        this.state.distributed.nodeId = id.slice(0, 4096);
+      if (value.type === "register_tools_ack") this.confirmTools();
+      this.changed();
+    } else if (value.type === "execute_tool") {
+      void this.track(slot.protocol.handleExecuteTool(data)).catch((e) =>
+        this.fail(e)
+      );
+    } else if (value.type === "cancel_tool") {
+      if (typeof data.requestId === "string")
+        slot.protocol.handleCancelTool(data.requestId);
+    } else if (value.type === "vcp_manifest_response")
+      slot.protocol.handleVcpManifestsResponse(data);
+    else if (value.type === "vcp_tool_result")
+      slot.protocol.handleVcpToolResult(data);
+    else if (value.type === "vcp_tool_status")
+      slot.protocol.handleVcpToolStatus(data);
+  }
+  private async approve(
+    serverId: string,
+    data: VcpToolApprovalRequest,
+    signal: AbortSignal,
+    current: () => boolean
+  ) {
+    if (
+      !data ||
+      typeof data.requestId !== "string" ||
+      !data.requestId ||
+      data.requestId.length > 256 ||
+      typeof data.toolName !== "string" ||
+      data.toolName.length > 256
+    )
+      throw new ToolRuntimeError("VCP_REQUEST_INVALID", "VCP 审批请求格式无效");
+    assertArguments(data.args ?? {});
+    const tools = createBackendToolsClient({
+      call: (method, payload) => this.ports.call(method, payload),
+    });
+    const client = createVcpToolClient(
+      {
+        call: () =>
+          this.ports.tools.submitExternalRequest(
+            {
+              operationId:
+                "vcp-approval-" +
+                createHash("sha256")
+                  .update(JSON.stringify([serverId, data.requestId]))
+                  .digest("hex"),
+              toolId: "vcp-connector",
+              method: "approve_server_request",
+              args: {
+                server: transferSourceLabel(serverId),
+                tool: data.toolName,
+                args: data.args ?? {},
+              },
+            },
+            {
+              identity: { serverId, requestId: data.requestId },
+              source: {
+                kind: "vcp",
+                server: transferSourceLabel(serverId),
+                requestId: data.requestId,
+              },
+              timeoutMs: 115000,
+              authorize: async () => {
+                if (!current())
+                  throw new ToolRuntimeError(
+                    "VCP_DISCONNECTED",
+                    "VCP 连接已断开"
+                  );
+              },
+            }
+          ),
+      },
+      tools
+    );
+    try {
+      return (
+        (await client.execute(
+          {
+            toolId: "vcp-connector",
+            method: "approve_server_request",
+            args: {},
+            source: { serverId, requestId: data.requestId },
+          },
+          { signal }
+        )) === true
+      );
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return false;
+    }
+  }
+  private resetDistributed() {
+    this.registrationPending = false;
+    if (this.registerTimer) clearTimeout(this.registerTimer);
+    if (this.acknowledgeTimer) clearTimeout(this.acknowledgeTimer);
+    this.registerTimer = undefined;
+    this.acknowledgeTimer = undefined;
+    Object.assign(this.state.distributed, {
+      nodeId: null,
+      exposedTools: [],
+      pendingExposedTools: [],
+      lastHeartbeat: null,
+    });
+    this.catalog = "";
+  }
+  registerTools() {
+    if (this.closing) return;
+    if (this.registerTimer) clearTimeout(this.registerTimer);
+    this.registerTimer = setTimeout(() => {
+      this.registerTimer = undefined;
+      void this.track(this.registerNow()).catch((e) => this.fail(e));
+    }, 100);
+  }
+  private async registerNow() {
+    const slot = this.sockets.get("distributed");
+    if (!slot?.live || slot.socket.readyState !== 1) return;
+    const [saved, catalog] = await Promise.all([
+      this.ports.settings.read("distributed"),
+      this.ports.registry.describe(),
+    ]);
+    if (this.sockets.get("distributed") !== slot || !slot.live) return;
+    const tools = createVcpManifests(catalog, saved.config);
+    this.catalog = JSON.stringify(catalog);
+    this.state.distributed.pendingExposedTools = tools;
+    this.registrationPending = true;
+    slot.protocol.sendRegisterTools(saved.config.serverName, tools);
+    this.changed();
+    if (this.acknowledgeTimer) clearTimeout(this.acknowledgeTimer);
+    this.acknowledgeTimer = setTimeout(() => {
+      this.acknowledgeTimer = undefined;
+      if (this.sockets.get("distributed") === slot && slot.live)
+        this.confirmTools();
+    }, 1500);
+  }
+  private confirmTools() {
+    if (!this.registrationPending) return;
+    this.registrationPending = false;
+    if (this.acknowledgeTimer) clearTimeout(this.acknowledgeTimer);
+    this.acknowledgeTimer = undefined;
+    this.state.distributed.exposedTools =
+      this.state.distributed.pendingExposedTools;
+    this.state.distributed.pendingExposedTools = [];
+    this.changed();
+  }
+  private async heartbeat(slot: Slot) {
+    try {
+      if (this.sockets.get("distributed") !== slot || !slot.live) return;
+      const config = (await this.ports.settings.read("distributed")).config;
+      if (this.sockets.get("distributed") !== slot || !slot.live) return;
+      const localIPs = [
+        ...new Set(
+          Object.values(os.networkInterfaces())
+            .flatMap((v) => v ?? [])
+            .filter((v) => !v.internal)
+            .map((v) => v.address)
+        ),
+      ].sort();
+      slot.protocol.sendReportIp({
+        localIPs: localIPs.length ? localIPs : ["127.0.0.1"],
+        publicIP: "",
+        serverName: config.serverName,
+      });
+      this.state.distributed.lastHeartbeat = Date.now();
+      this.changed();
+      if (this.catalog !== JSON.stringify(await this.ports.registry.describe()))
+        this.registerTools();
+    } catch (error) {
+      if (slot.live) this.fail(error);
+    }
+  }
+  private scheduleRetry(endpoint: VcpEndpoint, old: Slot) {
+    if (this.closing || !this.state.desired || this.retries.has(endpoint))
+      return;
+    const attempt = (this.attempts.get(endpoint) ?? 0) + 1;
+    this.attempts.set(endpoint, attempt);
+    const timer = setTimeout(
+      () => {
+        this.retries.delete(endpoint);
+        void this.track(
+          this.serial(async () => {
+            if (this.closing || !this.state.desired) return;
+            if (!(await this.autoConnect())) return;
+            if (
+              this.sockets.get(endpoint) &&
+              this.sockets.get(endpoint) !== old
+            )
+              return;
+            await this.retire(endpoint);
+            await this.drainRetired();
+            if (!this.closing && this.state.desired) {
+              this.state.connection.reconnectAttempts++;
+              this.open(endpoint);
+            }
+          })
+        ).catch((e) => this.fail(e));
+      },
+      this.ports.retryMs ??
+        Math.min(30000, 1000 * 2 ** Math.min(attempt - 1, 5)) +
+          Math.random() * 500
+    );
+    this.retries.set(endpoint, timer);
+  }
+  private async waitClosed(slot: Slot) {
+    if (slot.hasClosed) return;
+    const wait = async (ms: number) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          slot.closed.then(() => true),
+          new Promise<false>((r) => {
+            timer = setTimeout(() => r(false), ms);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+    if (!(await wait(1500))) {
+      slot.socket.terminate?.();
+      if (!(await wait(1000)))
+        throw new ToolRuntimeError(
+          "VCP_CLOSE_PENDING",
+          "VCP 旧连接仍在关闭，请稍后重试"
+        );
+    }
+  }
+  private async retire(endpoint: VcpEndpoint) {
+    const retry = this.retries.get(endpoint);
+    if (retry) clearTimeout(retry);
+    this.retries.delete(endpoint);
+    const slot = this.sockets.get(endpoint);
+    if (!slot) return;
+    this.sockets.delete(endpoint);
+    slot.live = false;
+    slot.protocol.abortAllInFlight();
+    if (slot.timer) clearInterval(slot.timer);
+    if (!slot.hasClosed) {
+      this.retired.add(slot);
+      try {
+        slot.socket.close(1000, "AIO connection closed");
+      } catch {
+        slot.socket.terminate?.();
+      }
+      await this.waitClosed(slot);
+    }
+    this.state.endpoints[endpoint] = "disconnected";
+  }
+  private async drainRetired() {
+    await Promise.all([...this.retired].map((slot) => this.waitClosed(slot)));
+  }
+  private async retireAll() {
+    for (const timer of this.retries.values()) clearTimeout(timer);
+    this.retries.clear();
+    // Revoke ingress synchronously before draining factories and physical sockets.
+    for (const slot of this.sockets.values()) {
+      slot.live = false;
+      slot.protocol.abortAllInFlight();
+      if (slot.timer) clearInterval(slot.timer);
+    }
+    this.resetDistributed();
+    try {
+      await this.bridge.clear();
+    } finally {
+      await Promise.all(endpoints.map((e) => this.retire(e)));
+      this.updateStatus();
+    }
+  }
+  async call(method: string, payload: unknown) {
+    assertArguments(payload);
+    if (this.closing)
+      throw new ToolRuntimeError("VCP_RUNTIME_STOPPED", "VCP 服务正在退出");
+    const keys = Object.keys(payload);
+    if (method === "vcpRuntime.clearMessages") {
+      if (keys.some((k) => !["operationId", "expectedSequence"].includes(k)))
+        throw new ToolRuntimeError("VCP_REQUEST_INVALID", "VCP 清空参数无效");
+      const result = await this.history.clear(
+        payload.operationId as string,
+        payload.expectedSequence as number
+      );
+      this.changed();
+      return result;
+    }
+    if (keys.length)
+      throw new ToolRuntimeError("VCP_REQUEST_INVALID", "VCP 控制请求参数无效");
+    if (method === "vcpRuntime.read") return this.read();
+    if (method === "vcpRuntime.connect") {
+      await this.connect();
+      return this.read();
+    }
+    if (method === "vcpRuntime.disconnect") {
+      await this.disconnect();
+      return this.read();
+    }
+    if (method === "vcpRuntime.reconnect") {
+      await this.reconnect();
+      return this.read();
+    }
+    if (method === "vcpRuntime.registerTools") {
+      await this.registerNow();
+      return this.read();
+    }
+    if (method === "vcpRuntime.refreshBridge") {
+      await this.bridge.refresh();
+      return this.read();
+    }
+    throw new ToolRuntimeError("VCP_METHOD_UNKNOWN", "未知 VCP 控制方法");
+  }
+  async shutdown() {
+    if (this.closing) return;
+    this.closing = true;
+    this.state.desired = false;
+    if (this.eventTimer) clearTimeout(this.eventTimer);
+    try {
+      await this.lifecycle.catch(() => {});
+      await this.retireAll();
+    } finally {
+      await Promise.allSettled(this.work);
+      await this.history.shutdown();
+    }
+  }
+}

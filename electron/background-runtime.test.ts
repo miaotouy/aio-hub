@@ -313,6 +313,7 @@ it("forwards current Worker key projections and ignores an exited owner", async 
 it.each([
   ["skill-settings-changed", "onSkillSettingsChanged"],
   ["vcp-settings-changed", "onVcpSettingsChanged"],
+  ["vcp-runtime-changed", "onVcpRuntimeChanged"],
   ["user-profiles-changed", "onUserProfilesChanged"],
   ["chat-pipeline-settings-changed", "onPipelineSettingsChanged"],
 ] as const)(

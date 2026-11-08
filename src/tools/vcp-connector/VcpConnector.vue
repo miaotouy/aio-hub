@@ -16,6 +16,20 @@
 
 <template>
   <div class="vcp-connector" :class="{ 'is-collapsed': isConfigCollapsed }">
+    <el-alert
+      v-if="store.runtimeError"
+      :title="store.runtimeError"
+      type="error"
+      :closable="false"
+      show-icon
+    >
+      <el-button
+        text
+        :loading="store.runtimeLoading"
+        @click="store.reloadRuntime"
+        >重新加载</el-button
+      >
+    </el-alert>
     <div class="vcp-layout">
       <!-- 左侧配置栏 -->
       <aside v-show="!isConfigCollapsed" class="config-sidebar">
@@ -95,7 +109,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from "vue";
 import { useVcpStore } from "./stores/vcpConnectorStore";
-import { useVcpDistributedNode } from "./composables/useVcpDistributedNode";
 import { useDetachedManager } from "@/composables/useDetachedManager";
 import { PanelLeft, Monitor, Bell } from "lucide-vue-next";
 import InfoCard from "@/components/common/InfoCard.vue";
@@ -108,7 +121,6 @@ import JsonViewer from "./components/shared/JsonViewer.vue";
 import type { VcpMessage } from "./types/protocol";
 
 const store = useVcpStore();
-const { startDistributedNode } = useVcpDistributedNode();
 const { closeWindow } = useDetachedManager();
 
 const activeTab = ref("messages");
@@ -116,20 +128,16 @@ const selectedMessage = ref<VcpMessage | null>(null);
 const showJsonViewer = ref(false);
 const isConfigCollapsed = ref(false);
 
-// 启动分布式节点逻辑
-startDistributedNode();
-
 // 直接使用 store 中维护的分离状态（store 内部已通过 useDetachedManager watch 同步）
 const isMonitorDetached = computed(() => store.isMonitorDetached);
 
-// 监听分离状态变化，执行副作用（收回时重新加载消息并连接）
+// 监听分离状态变化，执行副作用（收回时刷新消息视图）
 watch(
   () => store.isMonitorDetached,
   (val, oldVal) => {
     if (oldVal && !val) {
-      // 从分离变为非分离（收回），主窗口重新加载消息并连接
+      // 从分离变为非分离（收回），主窗口刷新消息视图
       store.reloadMessages();
-      store.connect();
     }
   }
 );
@@ -151,6 +159,9 @@ watch(showJsonViewer, (visible: boolean) => {
 
 <style scoped lang="css">
 .vcp-connector {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   height: 100%;
   padding: 12px;
   box-sizing: border-box;
@@ -159,7 +170,8 @@ watch(showJsonViewer, (visible: boolean) => {
 
 .vcp-layout {
   display: flex;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   gap: 16px;
   overflow: hidden;
 }

@@ -18,7 +18,7 @@ import { useVcpStore } from "../stores/vcpConnectorStore";
 /**
  * useVcpWebSocket Composable
  * 现在它只是 useVcpStore 的一个简单包装，
- * 核心 WebSocket 逻辑已移至 Store 以实现持久连接（即使组件卸载）。
+ * 连接命令经 Store 转交 Bun，组件只持有运行态投影。
  */
 export function useVcpWebSocket() {
   const store = useVcpStore();

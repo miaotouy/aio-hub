@@ -1,67 +1,40 @@
 import { presentFileOperationResult } from "@/tools/aio-file-operator/utils/agentResult";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const {
-  readTransfer,
-  executeTool,
-  requestApproval,
-  cancelExternalRequests,
-  distributedConfig,
-} = vi.hoisted(() => ({
-  readTransfer: vi.fn(),
-  executeTool: vi.fn(),
-  requestApproval: vi.fn(),
-  cancelExternalRequests: vi.fn(),
-  distributedConfig: { externalFileTransferEnabled: true },
-}));
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}));
-vi.mock("@/utils/errorHandler", () => ({
-  createModuleErrorHandler: () => ({ error: vi.fn() }),
-}));
-vi.mock("../services/VcpBridgeFactory", () => ({
-  vcpBridgeFactory: {
-    handleManifestsResponse: vi.fn(),
-    handleToolResult: vi.fn(),
-    handleToolStatus: vi.fn(),
-  },
-}));
-vi.mock("@/services/file-operator-transfer-client", () => ({
-  fileTransferClient: { read: readTransfer },
-}));
-vi.mock("@/services/vcp-tool-client", () => ({
-  vcpToolClient: { execute: executeTool },
-}));
-vi.mock("../stores/vcpDistributedStore", () => ({
-  useVcpDistributedStore: () => ({ savedConfig: distributedConfig }),
-}));
-vi.mock("@/tools/llm-chat/stores/toolCallingStore", () => ({
-  useToolCallingStore: () => ({ requestApproval, cancelExternalRequests }),
-}));
-import { VcpNodeProtocol } from "../services/vcpNodeProtocol";
+import { VcpNodeProtocol as Protocol } from "@/shared/vcp/node-protocol";
+const readTransfer = vi.fn(),
+  executeTool = vi.fn(),
+  approve = vi.fn();
+class VcpNodeProtocol extends Protocol {
+  constructor(send: (data: any) => void, server = "wss://fixture.invalid/ws") {
+    super(send, server, {
+      logger: { info() {}, debug() {}, warn() {}, error() {} },
+      execute: executeTool,
+      readFile: readTransfer,
+      approve,
+    });
+  }
+}
 describe("VcpNodeProtocol internal_request_file", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    distributedConfig.externalFileTransferEnabled = true;
+    readTransfer.mockReset();
   });
-
-  it("只接受本机 file URL", () => {
-    const protocol = new VcpNodeProtocol(vi.fn(), "wss://vcp.example/ws");
-    const parse = (protocol as any).parseLocalFileUrl.bind(protocol);
-
-    expect(() => parse("https://example.com/file.txt")).toThrow("file://");
-    expect(() => parse("file://server/share/file.txt")).toThrow("UNC");
-    expect(() => parse("C:/Users/test/file.txt")).toThrow("file://");
-    expect(parse("file:///C:/Users/test/file.txt")).toBe(
-      "C:/Users/test/file.txt"
-    );
+  it("rejects remote/UNC/non-file locations before requesting a transfer", async () => {
+    for (const fileUrl of [
+      "https://example.com/file.txt",
+      "file://server/share/file.txt",
+      "C:/Users/test/file.txt",
+    ]) {
+      const send = vi.fn();
+      await new VcpNodeProtocol(send).handleExecuteTool({
+        requestId: crypto.randomUUID(),
+        toolName: "internal_request_file",
+        toolArgs: { fileUrl },
+      });
+      expect(send.mock.calls[0][0].data.status).toBe("error");
+    }
+    expect(readTransfer).not.toHaveBeenCalled();
   });
-
   it("通过安全文件服务读取并返回大小", async () => {
     readTransfer.mockResolvedValue({
       normalizedPath: "C:/Users/test/file.txt",
@@ -90,7 +63,6 @@ describe("VcpNodeProtocol internal_request_file", () => {
       },
       expect.objectContaining({
         signal: expect.any(AbortSignal),
-        onApproval: expect.any(Function),
       })
     );
     expect(sendJson).toHaveBeenCalledWith(
@@ -104,34 +76,20 @@ describe("VcpNodeProtocol internal_request_file", () => {
     );
   });
 
-  it("VCP 断线时清理所有外部审批请求", () => {
-    const protocol = new VcpNodeProtocol(vi.fn());
-
-    protocol.abortAllInFlight();
-
-    expect(cancelExternalRequests).toHaveBeenCalledWith("VCP 连接已断开");
-  });
-
-  it("关闭能力后默认拒绝", async () => {
-    distributedConfig.externalFileTransferEnabled = false;
-    const sendJson = vi.fn();
-    const protocol = new VcpNodeProtocol(sendJson);
-
-    await protocol.handleExecuteTool({
-      requestId: "req-disabled",
-      toolName: "internal_request_file",
-      toolArgs: { fileUrl: "file:///C:/Users/test/file.txt" },
-    });
-
-    expect(readTransfer).not.toHaveBeenCalled();
-    expect(sendJson).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          status: "error",
-          error: expect.stringContaining("关闭"),
-        }),
-      })
+  it("propagates backend transfer refusal", async () => {
+    readTransfer.mockRejectedValueOnce(
+      Error("当前节点已关闭 VCP 外部文件传输能力")
     );
+    const send = vi.fn();
+    await new VcpNodeProtocol(send).handleExecuteTool({
+      requestId: "closed",
+      toolName: "internal_request_file",
+      toolArgs: { fileUrl: "file:///C:/sample.txt" },
+    });
+    expect(send.mock.calls[0][0].data).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("关闭"),
+    });
   });
 });
 
@@ -139,7 +97,6 @@ describe("VcpNodeProtocol backend tool execution", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     executeTool.mockReset().mockResolvedValue({ success: true });
-    distributedConfig.externalFileTransferEnabled = true;
   });
   async function run(
     toolArgs: any,
@@ -174,7 +131,6 @@ describe("VcpNodeProtocol backend tool execution", () => {
       },
       expect.objectContaining({
         signal: expect.any(AbortSignal),
-        onApproval: expect.any(Function),
       })
     );
     expect(executeTool.mock.calls[1][0]).toEqual({
@@ -252,44 +208,6 @@ describe("VcpNodeProtocol backend tool execution", () => {
       ],
     });
   });
-  it.each(["approve", "deny"] as const)(
-    "presents the backend approval identity and forwards its %s decision",
-    async (decision) => {
-      requestApproval.mockResolvedValueOnce(
-        decision === "approve" ? "approved" : "rejected"
-      );
-      let selected;
-      executeTool.mockImplementationOnce(async (_command, observer) => {
-        selected = await observer.onApproval(
-          {
-            toolId: "aio-file-operator",
-            method: "read_file",
-            approval: {
-              id: "durable-permission",
-              title: "文件路径需要授权",
-              details: { paths: ["G:/note"], 接收端: "wss://fixture.invalid" },
-            },
-          },
-          new AbortController().signal
-        );
-        if (selected === "deny") throw Error("用户拒绝操作");
-        return { success: true };
-      });
-      const wire = await run({ command: "read_file", path: "G:/note" });
-      expect(selected).toBe(decision);
-      expect(requestApproval.mock.calls[0][1]).toMatchObject({
-        requestId: "durable-permission",
-        args: { 接收端: "wss://fixture.invalid" },
-      });
-      expect(requestApproval.mock.calls[0][2]).toBe("durable-permission");
-      expect(requestApproval.mock.calls[0][3]).toMatchObject({
-        source: "vcp-node",
-        forceApproval: true,
-        skipArbitration: true,
-      });
-      expect(wire.status).toBe(decision === "approve" ? "success" : "error");
-    }
-  );
   function media(type = "image", mimeType = "image/png") {
     const ref = {
       id: "media",
@@ -337,13 +255,11 @@ describe("VcpNodeProtocol backend tool execution", () => {
   );
   it("combines text and enveloped media batches in order", async () => {
     const ref = media();
-    executeTool
-      .mockResolvedValueOnce("body")
-      .mockResolvedValueOnce({
-        result: { success: true, message: "image" },
-        executionMetadata: {},
-        localMedia: [ref],
-      });
+    executeTool.mockResolvedValueOnce("body").mockResolvedValueOnce({
+      result: { success: true, message: "image" },
+      executionMetadata: {},
+      localMedia: [ref],
+    });
     const wire = await run({
       command1: "read_file",
       path1: "G:/note",
@@ -357,26 +273,11 @@ describe("VcpNodeProtocol backend tool execution", () => {
     ]);
     expect(wire.result.content[0].text).toBe("body");
   });
-  it("keeps local media authorization separate from backend external-transfer approval", async () => {
+  it("keeps local media references subject to backend external-transfer permission", async () => {
     const ref = media();
     executeTool.mockResolvedValueOnce({ success: true, localMedia: [ref] });
-    requestApproval.mockResolvedValueOnce("rejected");
-    readTransfer.mockImplementationOnce(async (_command, observer) => {
-      const choice = await observer.onApproval(
-        {
-          approval: {
-            id: "file-permission",
-            title: "确认 VCP 文件外传",
-            details: { 路径: ref.path },
-          },
-        },
-        new AbortController().signal
-      );
-      if (choice === "deny") throw Error("用户拒绝外传");
-    });
-    const wire = await run({ command: "read_file", path: ref.path });
-    expect(requestApproval).toHaveBeenCalledOnce();
-    expect(wire).toMatchObject({
+    readTransfer.mockRejectedValueOnce(Error("用户拒绝外传"));
+    expect(await run({ command: "read_file", path: ref.path })).toMatchObject({
       status: "error",
       error: expect.stringContaining("拒绝"),
     });
@@ -389,12 +290,13 @@ describe("VcpNodeProtocol backend tool execution", () => {
     });
     const ref = media();
     executeTool.mockResolvedValueOnce({ localMedia: [ref] });
-    distributedConfig.externalFileTransferEnabled = false;
+    readTransfer.mockRejectedValueOnce(
+      Error("当前节点已关闭 VCP 外部文件传输能力")
+    );
     expect(await run({ command: "read_file", path: ref.path })).toMatchObject({
       status: "error",
       error: expect.stringContaining("关闭"),
     });
-    distributedConfig.externalFileTransferEnabled = true;
     executeTool.mockResolvedValueOnce({ localMedia: [ref] });
     readTransfer.mockRejectedValueOnce(Error("文件已删除"));
     expect(await run({ command: "read_file", path: ref.path })).toMatchObject({

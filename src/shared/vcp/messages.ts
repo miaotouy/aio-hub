@@ -1,0 +1,146 @@
+// Copyright 2025-2026 miaotouy(Github@miaotouy)
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+export type VcpMessageType =
+  | "RAG_RETRIEVAL_DETAILS"
+  | "META_THINKING_CHAIN"
+  | "AGENT_PRIVATE_CHAT_PREVIEW"
+  | "AI_MEMO_RETRIEVAL"
+  | "PLUGIN_STEP_STATUS"
+  | "vcp_log"
+  | "UNKNOWN";
+
+export { VCP_MESSAGE_TYPES } from "./settings";
+export type {
+  VcpConfig,
+  VcpConnectionMode,
+  VcpNotificationMode,
+  VcpNotificationModeMap,
+} from "./settings";
+
+export interface VcpBaseMessage {
+  type: VcpMessageType;
+  timestamp: number;
+  raw?: unknown;
+}
+
+export interface RagResult {
+  text: string;
+  score?: number;
+  originalScore?: number;
+  source: "rag" | "time";
+  matchedTags?: string[];
+  coreTagsMatched?: string[];
+}
+
+export interface RagRetrievalMessage extends VcpBaseMessage {
+  type: "RAG_RETRIEVAL_DETAILS";
+  dbName: string;
+  query: string;
+  k: number;
+  useTime: string;
+  useRerank: boolean;
+  useTagMemo: boolean;
+  tagWeight?: number;
+  coreTags?: string[];
+  results: RagResult[];
+  tagStats?: Record<string, number>;
+}
+
+export interface ThinkingStageResult {
+  text: string;
+  score: number;
+  source?: string;
+}
+
+export interface ThinkingStage {
+  stage: number;
+  clusterName: string;
+  k: number;
+  resultCount: number;
+  results: ThinkingStageResult[];
+}
+
+export interface ThinkingChainMessage extends VcpBaseMessage {
+  type: "META_THINKING_CHAIN";
+  chainName: string;
+  query: string;
+  stages: ThinkingStage[];
+}
+
+export interface AgentChatPreviewMessage extends VcpBaseMessage {
+  type: "AGENT_PRIVATE_CHAT_PREVIEW";
+  agentName: string;
+  query: string;
+  response: string;
+}
+
+export interface AiMemoRetrievalMessage extends VcpBaseMessage {
+  type: "AI_MEMO_RETRIEVAL";
+  mode: string;
+  diaryCount: number;
+  extractedMemories: string;
+}
+
+export interface PluginStepStatusMessage extends VcpBaseMessage {
+  type: "PLUGIN_STEP_STATUS";
+  pluginName: string;
+  stepName: string;
+  status: "pending" | "running" | "completed" | "failed";
+  message?: string;
+}
+
+export interface VcpLogMessage extends VcpBaseMessage {
+  type: "vcp_log";
+  data: {
+    source?: string;
+    tool_name?: string;
+    content: string;
+    status?: "success" | "error";
+    level?: "info" | "warn" | "error";
+  };
+}
+
+export type VcpMessage =
+  | RagRetrievalMessage
+  | ThinkingChainMessage
+  | AgentChatPreviewMessage
+  | AiMemoRetrievalMessage
+  | PluginStepStatusMessage
+  | VcpLogMessage;
+
+export interface ConnectionState {
+  status: "disconnected" | "connecting" | "connected" | "error";
+  lastPingLatency?: number;
+  lastPingTime?: number;
+  reconnectAttempts: number;
+}
+
+export interface FilterState {
+  types: VcpMessageType[];
+  keyword: string;
+  paused: boolean;
+}
+
+export interface MessageStats {
+  totalCount: number;
+  ragCount: number;
+  chainCount: number;
+  agentCount: number;
+  memoCount: number;
+  pluginCount: number;
+  logCount: number;
+  messagesPerMinute: number;
+  startTime?: number;
+}

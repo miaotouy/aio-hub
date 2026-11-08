@@ -13,17 +13,11 @@
 // limitations under the License.
 
 import { defineStore } from "pinia";
-import { ref, computed, watch } from "vue";
-import { createModuleLogger } from "@/utils/logger";
+import { computed } from "vue";
+import { useVcpRuntimeStore } from "./vcpRuntimeStore";
 import { defaultVcpDistributedConfig } from "@/shared/vcp/settings";
 import { useVcpSettings } from "./vcpSettingsState";
-import type {
-  VcpDistributedConfig,
-  VcpToolManifest,
-  VcpBridgeManifest,
-} from "../types/distributed";
-
-const logger = createModuleLogger("vcp-connector/distributed-store");
+import type { VcpDistributedConfig } from "../types/distributed";
 
 export const useVcpDistributedStore = defineStore("vcp-distributed", () => {
   const settings = useVcpSettings("distributed", defaultVcpDistributedConfig);
@@ -32,77 +26,26 @@ export const useVcpDistributedStore = defineStore("vcp-distributed", () => {
     () => settings.savedConfig.value ?? defaultVcpDistributedConfig()
   );
   const initPromise = settings.initialize();
-  watch(
-    () =>
-      JSON.stringify([
-        savedConfig.value.enableBridge,
-        savedConfig.value.disabledBridgeToolIds,
-      ]),
-    async (_next, before) => {
-      if (!before || !settings.ready.value) return;
-      try {
-        const { vcpBridgeFactory } =
-          await import("../services/VcpBridgeFactory");
-        if (!savedConfig.value.enableBridge) await vcpBridgeFactory.teardown();
-        else if (status.value === "connected") await vcpBridgeFactory.refresh();
-      } catch (error) {
-        logger.error("VCP 桥接设置应用失败", error);
-      }
-    }
+  const runtime = useVcpRuntimeStore();
+  const nodeId = computed(() => runtime.snapshot?.distributed.nodeId ?? null);
+  const status = computed(
+    () => runtime.snapshot?.distributed.status ?? "disconnected"
   );
-
-  const nodeId = ref<string | null>(null);
-  const status = ref<"disconnected" | "connecting" | "connected" | "error">(
-    "disconnected"
+  const exposedTools = computed(
+    () => runtime.snapshot?.distributed.exposedTools ?? []
   );
-  const exposedTools = ref<VcpToolManifest[]>([]);
-  const pendingExposedTools = ref<VcpToolManifest[]>([]);
-  const lastHeartbeat = ref<number | null>(null);
-
-  // 桥接相关的状态
-  const bridgeManifests = ref<VcpBridgeManifest[]>([]);
-  const bridgeStatus = ref<"idle" | "fetching" | "ready" | "error">("idle");
-
-  function setNodeId(id: string | null) {
-    nodeId.value = id;
-    logger.info(`Node ID set to: ${id}`);
-  }
-
-  function setStatus(newStatus: typeof status.value) {
-    status.value = newStatus;
-  }
-
-  function updateHeartbeat() {
-    lastHeartbeat.value = Date.now();
-  }
-
-  function setExposedTools(tools: VcpToolManifest[]) {
-    exposedTools.value = tools;
-  }
-
-  function setPendingExposedTools(tools: VcpToolManifest[]) {
-    pendingExposedTools.value = tools;
-  }
-
-  function confirmPendingExposedTools() {
-    if (pendingExposedTools.value.length === 0) return false;
-    exposedTools.value = [...pendingExposedTools.value];
-    pendingExposedTools.value = [];
-    return true;
-  }
-
-  function clearExposedTools() {
-    exposedTools.value = [];
-    pendingExposedTools.value = [];
-  }
-
-  function setBridgeManifests(manifests: VcpBridgeManifest[]) {
-    bridgeManifests.value = manifests;
-  }
-
-  function setBridgeStatus(newStatus: typeof bridgeStatus.value) {
-    bridgeStatus.value = newStatus;
-  }
+  const pendingExposedTools = computed(
+    () => runtime.snapshot?.distributed.pendingExposedTools ?? []
+  );
+  const lastHeartbeat = computed(
+    () => runtime.snapshot?.distributed.lastHeartbeat ?? null
+  );
+  const bridgeManifests = computed(
+    () => runtime.snapshot?.distributed.bridgeManifests ?? []
+  );
+  const bridgeStatus = computed(
+    () => runtime.snapshot?.distributed.bridgeStatus ?? "idle"
+  );
 
   function updateConfig(newConfig: Partial<VcpDistributedConfig>) {
     settings.update(newConfig);
@@ -173,15 +116,6 @@ export const useVcpDistributedStore = defineStore("vcp-distributed", () => {
     lastHeartbeat,
     bridgeManifests,
     bridgeStatus,
-    setNodeId,
-    setStatus,
-    updateHeartbeat,
-    setExposedTools,
-    setPendingExposedTools,
-    confirmPendingExposedTools,
-    clearExposedTools,
-    setBridgeManifests,
-    setBridgeStatus,
     initPromise,
     updateConfig,
     registerToolToVcp,

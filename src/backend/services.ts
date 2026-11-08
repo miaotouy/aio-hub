@@ -6,6 +6,8 @@ import {
 } from "./skills/management";
 import { createAssetManagementTool } from "./assets/management";
 import type { AssetManagementPort } from "../background-runtime/host/asset-management";
+import { VcpRuntime } from "./vcp/runtime";
+import { VCP_RUNTIME_METHODS } from "../shared/vcp/runtime";
 import { VcpSettingsRepository } from "./vcp/settings";
 import { BackendVcpTools } from "./vcp/tools";
 import { createSubAgentTool } from "./sub-agents/tool";
@@ -72,6 +74,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 export class BackendServices {
   readonly fileSettings: FileOperatorSettingsRepository;
   readonly fileTransfers: FileTransferRuntime;
+  readonly vcpRuntime: VcpRuntime;
   readonly vcpSettings: VcpSettingsRepository;
   readonly vcpTools: BackendVcpTools;
   readonly sessions: SessionRepository;
@@ -97,12 +100,16 @@ export class BackendServices {
     defaultFileDirectories?: () => Promise<string[]>,
     skills?: SkillManagementPorts,
     assets?: AssetManagementPort,
-    publishVcpSettingsChanged?: () => void
+    publishVcpSettingsChanged?: () => void,
+    publishVcpRuntimeChanged?: () => void
   ) {
-    this.vcpSettings = new VcpSettingsRepository(
-      root,
-      publishVcpSettingsChanged
-    );
+    this.vcpSettings = new VcpSettingsRepository(root, () => {
+      try {
+        publishVcpSettingsChanged?.();
+      } finally {
+        void this.vcpRuntime?.settingsChanged();
+      }
+    });
     this.fileSettings = new FileOperatorSettingsRepository(
       root,
       defaultFileDirectories
@@ -127,6 +134,13 @@ export class BackendServices {
       new BackendToolApprovalPolicy(root, models ?? (() => undefined))
     ));
     this.vcpTools = new BackendVcpTools(root, tools);
+    const vcpRuntime = (this.vcpRuntime = new VcpRuntime(root, {
+      settings: this.vcpSettings,
+      registry,
+      tools,
+      call: (method, payload) => this.call(method, payload),
+      changed: publishVcpRuntimeChanged,
+    }));
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {
       await sessions.generations.recover();
@@ -160,6 +174,7 @@ export class BackendServices {
         ...(skills ? createSkillTools(root, skills) : []),
         ...(assets ? [createAssetManagementTool(assets)] : []),
         fileTool,
+        vcpRuntime.approvalTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries
           ? [
@@ -184,6 +199,7 @@ export class BackendServices {
       }),
       () => this.ready
     );
+    void this.ready.then(() => this.vcpRuntime.start()).catch(() => {});
     this.chatSessions = new ChatGenerationSessionRuntime(
       sessions,
       () => this.ready
@@ -255,6 +271,10 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if ((VCP_RUNTIME_METHODS as readonly string[]).includes(method)) {
+      await this.ready;
+      return this.vcpRuntime.call(method, payload);
+    }
     if (method === "vcpSettings.read") {
       assertArguments(payload);
       if (
@@ -589,8 +609,15 @@ export class BackendServices {
     this.contextLifetime.abort();
     try {
       await this.ready;
-      await this.chatSessions.shutdown();
-      await this.tools.shutdown();
+      try {
+        await this.vcpRuntime.shutdown();
+      } finally {
+        try {
+          await this.chatSessions.shutdown();
+        } finally {
+          await this.tools.shutdown();
+        }
+      }
     } finally {
       try {
         await this.registry.shutdown();

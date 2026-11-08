@@ -1,0 +1,404 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { BackendServices } from "../services";
+import { until } from "../tools/__tests__/fixture";
+import { vcpEndpointUrl } from "./runtime";
+import type { ToolTaskSnapshot } from "../../shared/runtime/tools";
+class FixtureSocket {
+  static sockets: FixtureSocket[] = [];
+  readyState = 0;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: ((event: { wasClean: boolean }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  frames: any[] = [];
+  constructor(readonly url: string) {
+    FixtureSocket.sockets.push(this);
+    queueMicrotask(() => {
+      this.readyState = 1;
+      this.onopen?.();
+    });
+  }
+  send(content: string) {
+    this.frames.push(JSON.parse(content));
+  }
+  receive(data: unknown) {
+    this.onmessage?.({ data: JSON.stringify(data) });
+  }
+  close() {
+    this.end(true);
+  }
+  end(clean = false) {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.onclose?.({ wasClean: clean });
+  }
+}
+let root: string, services: BackendServices;
+const socket = (endpoint = "vcp-distributed-server") =>
+  FixtureSocket.sockets
+    .filter((s) => s.url.includes("/" + endpoint + "/"))
+    .slice(-1)[0]!;
+async function saved(
+  scope: "connection" | "distributed",
+  patch: Record<string, unknown>
+) {
+  const s = await services.vcpSettings.read(scope);
+  await services.vcpSettings.save({
+    scope,
+    operationId: crypto.randomUUID(),
+    expectedRevision: s.revision,
+    config: { ...s.config, ...patch },
+  });
+}
+const tasks = () =>
+  services.call("tools.listTasks", null) as Promise<ToolTaskSnapshot[]>;
+const state = () => services.vcpRuntime.read();
+async function connect() {
+  await services.call("vcpRuntime.connect", {});
+  await until(state, (s) => s.endpoints.distributed === "connected");
+}
+async function manifests() {
+  await saved("distributed", { enableBridge: true });
+  const p = services.call("vcpRuntime.refreshBridge", {});
+  const request = await until<any>(
+    () => socket().frames.find((f) => f.type === "get_vcp_manifests"),
+    Boolean
+  );
+  socket().receive({
+    type: "vcp_manifest_response",
+    data: {
+      requestId: request.data.requestId,
+      plugins: [
+        {
+          name: "Fixture",
+          displayName: "Fixture",
+          description: "fixture",
+          configSchema: { mode: { type: "string", default: "default" } },
+          capabilities: {
+            invocationCommands: [
+              {
+                command: "Run",
+                description: "run",
+                parameters: {
+                  type: "object",
+                  properties: { text: { type: "string" } },
+                  required: ["text"],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  await p;
+}
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-vcp-runtime-"));
+  FixtureSocket.sockets = [];
+  vi.stubGlobal("WebSocket", FixtureSocket);
+  services = new BackendServices(root);
+  await services.initialize();
+  await services.vcpRuntime.start();
+  await saved("connection", {
+    wsUrl: "ws://fixture.invalid/base",
+    vcpKey: "fixture-private",
+    mode: "both",
+  });
+});
+afterEach(async () => {
+  await services.shutdown();
+  vi.unstubAllGlobals();
+  const r = path.relative(os.tmpdir(), root);
+  if (r && !r.startsWith("..") && !path.isAbsolute(r))
+    await fs.rm(root, { recursive: true, force: true });
+});
+it("opens all saved endpoints once, serves inbound tools without a window and flushes history", async () => {
+  await services.registry.register({
+    id: "fixture-tool",
+    name: "Fixture",
+    methods: [
+      {
+        metadata: {
+          name: "echo",
+          agentCallable: true,
+          parameters: [],
+          returnType: "string",
+        },
+        invoke: (args) => args.text,
+      },
+    ],
+  });
+  await connect();
+  await services.call("vcpRuntime.connect", {});
+  expect(FixtureSocket.sockets).toHaveLength(3);
+  expect(JSON.stringify(await state())).not.toContain("fixture-private");
+  socket("vcpinfo").receive({ type: "vcp_log", data: { content: "retained" } });
+  await until(state, (s) => s.messages.length === 1);
+  socket().receive({
+    type: "execute_tool",
+    data: {
+      requestId: "inbound",
+      toolName: "fixture_tool",
+      toolArgs: { command: "echo", text: "hello" },
+    },
+  });
+  const result = await until<any>(
+    () =>
+      socket().frames.find(
+        (f) => f.type === "tool_result" && f.data.requestId === "inbound"
+      ),
+    Boolean
+  );
+  expect(result.data).toMatchObject({
+    status: "success",
+    result: { content: [{ type: "text", text: "hello" }] },
+  });
+  await until(
+    () => socket().frames.find((f) => f.type === "register_tools"),
+    Boolean
+  );
+  expect(JSON.stringify(socket().frames)).not.toContain(
+    "approve_server_request"
+  );
+  await services.vcpRuntime.disconnect();
+  expect(FixtureSocket.sockets.every((s) => s.readyState === 3)).toBe(true);
+  await services.vcpRuntime.shutdown();
+  expect(
+    JSON.parse(
+      await fs.readFile(path.join(root, "vcp-connector/messages.json"), "utf8")
+    ).list
+  ).toHaveLength(1);
+});
+it("keeps server approvals durable across observers and cancels them on transport loss", async () => {
+  await connect();
+  socket("VCPlog").receive({
+    type: "tool_approval_request",
+    data: {
+      requestId: "approval-one",
+      toolName: "RemoteTool",
+      args: { command: "Run" },
+      maid: "fixture",
+    },
+  });
+  const task = await until(tasks, (t) =>
+    t.some((t) => t.status === "waitingApproval")
+  );
+  const pending = task.find((t) => t.status === "waitingApproval")!;
+  expect(pending.source).toMatchObject({
+    kind: "vcp",
+    requestId: "approval-one",
+    server: "ws://fixture.invalid",
+  });
+  await state();
+  await services.call("tools.resolveApproval", {
+    taskId: pending.id,
+    approvalId: pending.approval!.id,
+    decision: "approve",
+  });
+  await until(
+    () =>
+      socket("VCPlog").frames.find((f) => f.type === "tool_approval_response"),
+    Boolean
+  );
+  expect(socket("VCPlog").frames.slice(-1)[0].data.approved).toBe(true);
+  socket().receive({
+    type: "tool_approval_request",
+    data: { requestId: "approval-two", toolName: "RemoteTool", args: {} },
+  });
+  const again = await until(tasks, (t) =>
+    t.some((t) => t.status === "waitingApproval")
+  );
+  const waiting = again.find((t) => t.status === "waitingApproval")!;
+  socket().end();
+  await until(
+    tasks,
+    (t) => t.find((t) => t.id === waiting.id)?.status === "cancelled"
+  );
+});
+it("registers remote services and settles async ACK/progress/result on the original durable task", async () => {
+  await connect();
+  await manifests();
+  const catalog = await services.registry.describe();
+  expect(catalog.find((t) => t.id === "vcp:Fixture")).toMatchObject({
+    factoryId: "vcp-bridge",
+    methods: [{ name: "Run", distributedExposed: false }],
+  });
+  const task = await services.tools.submitUser({
+    operationId: crypto.randomUUID(),
+    toolId: "vcp:Fixture",
+    method: "Run",
+    args: { text: "hello" },
+  });
+  const request = await until<any>(
+    () => socket().frames.find((f) => f.type === "execute_vcp_tool"),
+    Boolean
+  );
+  expect(request.data.toolArgs).toMatchObject({
+    command: "Run",
+    text: "hello",
+    mode: "default",
+  });
+  await saved("connection", { notificationMode: "off" });
+  await services.vcpRuntime.settingsChanged();
+  expect((await tasks()).find((t) => t.id === task.id)?.status).toBe("running");
+  const ack = {
+    type: "vcp_tool_result",
+    data: {
+      requestId: request.data.requestId,
+      status: "success",
+      result: { taskId: "remote-job" },
+    },
+  };
+  socket().receive(ack);
+  socket().receive(ack);
+  socket().receive({
+    type: "vcp_tool_status",
+    data: {
+      taskId: "remote-job",
+      status: "running",
+      progress: 50,
+      message: "half",
+    },
+  });
+  const progress = await until(
+    tasks,
+    (t) => t.find((t) => t.id === task.id)?.progress?.value === 0.5
+  );
+  expect(progress.find((t) => t.id === task.id)?.status).toBe("running");
+  socket().receive({
+    type: "vcp_tool_result",
+    data: {
+      requestId: "remote-job",
+      status: "success",
+      result: { taskId: "remote-job", original_plugin_output: "done" },
+    },
+  });
+  const done = await until(
+    tasks,
+    (t) => t.find((t) => t.id === task.id)?.status === "completed"
+  );
+  expect(done.find((t) => t.id === task.id)?.result).toBe("done");
+  expect(done).toHaveLength(1);
+  await saved("distributed", { disabledBridgeToolIds: ["Fixture:Run"] });
+  await until(
+    () => services.registry.describe(),
+    (t) => t.find((t) => t.id === "vcp:Fixture")?.methods.length === 0
+  );
+  await services.vcpRuntime.disconnect();
+  expect(
+    (await services.registry.describe()).some((t) => t.id === "vcp:Fixture")
+  ).toBe(false);
+});
+it("rejects malformed manifests immediately, and ignores old socket ingress after saved mode changes", async () => {
+  await connect();
+  await saved("distributed", { enableBridge: true });
+  const refreshing = services.call("vcpRuntime.refreshBridge", {});
+  const request = await until<any>(
+    () => socket().frames.find((f) => f.type === "get_vcp_manifests"),
+    Boolean
+  );
+  socket().receive({
+    type: "vcp_manifest_response",
+    data: { requestId: request.data.requestId, plugins: [{ name: "Bad" }] },
+  });
+  await expect(refreshing).rejects.toMatchObject({ code: "VCP_REMOTE_FAILED" });
+  expect((await state()).distributed.bridgeStatus).toBe("error");
+  const old = socket();
+  await saved("connection", { mode: "observer" });
+  await until(state, (s) => s.endpoints.distributed === "disconnected");
+  old.receive({ type: "vcp_log", data: { content: "stale" } });
+  expect((await state()).messages).toHaveLength(0);
+  expect(old.readyState).toBe(3);
+});
+it("normalizes existing endpoint URLs and encodes credentials", () => {
+  expect(
+    vcpEndpointUrl(
+      {
+        wsUrl: "wss://fixture.invalid/root/vcpinfo/VCP_Key=old",
+        vcpKey: "a/b ?#",
+      },
+      "distributed"
+    )
+  ).toBe(
+    "wss://fixture.invalid/root/vcp-distributed-server/VCP_Key=a%2Fb%20%3F%23"
+  );
+});
+it("uses the saved global startup switch for boot and rechecks it before queued retries", async () => {
+  const dir = path.join(root, "app-settings");
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "settings.json"),
+    JSON.stringify({ startupTasks: { "vcp-connector": { enabled: true } } })
+  );
+  await services.shutdown();
+  services = new BackendServices(root);
+  await services.initialize();
+  await services.vcpRuntime.start();
+  await until(state, (s) => s.endpoints.distributed === "connected");
+  expect(FixtureSocket.sockets).toHaveLength(3);
+  vi.useFakeTimers();
+  try {
+    socket().end();
+    await fs.writeFile(
+      path.join(dir, "settings.json"),
+      JSON.stringify({ startupTasks: { "vcp-connector": { enabled: false } } })
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(FixtureSocket.sockets).toHaveLength(3);
+    expect((await state()).endpoints.distributed).toBe("disconnected");
+    await services.vcpRuntime.connect();
+    expect(FixtureSocket.sockets).toHaveLength(4);
+    await fs.writeFile(
+      path.join(dir, "settings.json"),
+      JSON.stringify({ startupTasks: { "vcp-connector": { enabled: true } } })
+    );
+    socket().end();
+    await vi.advanceTimersByTimeAsync(2000);
+    vi.useRealTimers();
+    await until(
+      () => FixtureSocket.sockets.length,
+      (n) => n === 5
+    );
+    expect(FixtureSocket.sockets).toHaveLength(5);
+    expect((await state()).endpoints.distributed).toBe("connected");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("drains the previous physical generation before opening its replacement", async () => {
+  await connect();
+  const old = socket();
+  let requested = false;
+  old.close = () => {
+    requested = true;
+  };
+  const pending = services.vcpRuntime.reconnect();
+  await until(() => requested, Boolean);
+  expect(FixtureSocket.sockets).toHaveLength(3);
+  old.receive({ type: "vcp_log", data: { content: "revoked generation" } });
+  expect((await state()).messages).toHaveLength(0);
+  old.end(true);
+  await pending;
+  expect(FixtureSocket.sockets).toHaveLength(6);
+  expect((await state()).endpoints.distributed).toBe("connected");
+});
+it("reports safe connection errors without publishing the credential URL", async () => {
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      constructor(url: string) {
+        throw Error(url);
+      }
+    }
+  );
+  await expect(services.vcpRuntime.connect()).rejects.toMatchObject({
+    code: "VCP_CONNECT_FAILED",
+    message: expect.not.stringContaining("fixture-private"),
+  });
+});

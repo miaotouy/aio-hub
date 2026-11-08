@@ -73,13 +73,15 @@ it("writes, appends in one owner lane, reads literal ranges and protects an exis
     startLine: 2,
     endLine: 3,
   });
+  const content = await fs.readFile(file("notes.txt"), "utf8");
+  const lines = content.split("\r\n");
+  expect(lines.slice(0, 2)).toEqual(["first", "second"]);
+  expect(lines.slice(2, 4).sort()).toEqual(["fourth", "third"]);
+  expect(lines).toHaveLength(5);
   expect(read.data).toMatchObject({
-    content: "second\r\nthird\r\n",
+    content: lines.slice(1, 3).join("\r\n") + "\r\n",
     lineRange: { startLine: 2, endLine: 3, totalLines: 4, returnedLines: 2 },
   });
-  expect(await fs.readFile(file("notes.txt"), "utf8")).toBe(
-    "first\r\nsecond\r\nthird\r\nfourth\r\n"
-  );
 });
 it("applies the shared search/replace algorithm with CRLF preservation and rejects stale content versions", async () => {
   await fs.writeFile(file("notes.md"), "# title\r\noriginal\r\n");

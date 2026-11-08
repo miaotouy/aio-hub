@@ -13,11 +13,6 @@
 // limitations under the License.
 
 import type { ToolRegistry } from "@/services/types";
-import { useVcpStore } from "./stores/vcpConnectorStore";
-import { useVcpDistributedStore } from "./stores/vcpDistributedStore";
-import { useVcpDistributedNode } from "./composables/useVcpDistributedNode";
-import { vcpBridgeFactory } from "./services/VcpBridgeFactory";
-
 export class VcpConnectorRegistry implements ToolRegistry {
   public readonly id = "vcp-connector";
   public readonly runMode = "main-only";
@@ -29,24 +24,8 @@ export class VcpConnectorRegistry implements ToolRegistry {
     description: "应用启动时自动尝试连接到 VCP 服务器",
     defaultEnabled: false,
   };
-  public async onStartup() {
-    const vcpStore = useVcpStore();
-    const distStore = useVcpDistributedStore();
-    const { startDistributedNode } = useVcpDistributedNode();
-
-    // 等待 store 的异步 init() 完成（配置加载），再触发连接
-    // 否则 wsUrl/vcpKey 为空，connect() 会静默失败
-    await Promise.all([vcpStore.initPromise, distStore.initPromise]);
-
-    if (!vcpStore.autoConnect) return;
-
-    // 配置加载期间可能关闭启动项，连接前再次确认当前设置
-    vcpStore.connect();
-
-    // 启动分布式节点逻辑（包括工具注册和心跳）
-    // 这样即便不点开 VCP 界面，自启后也能正常注册工具
-    startDistributedNode();
-  }
+  // The backend reads the saved startup switch and owns connection lifetime.
+  public async onStartup() {}
 
   public getMetadata() {
     return {
@@ -55,4 +34,4 @@ export class VcpConnectorRegistry implements ToolRegistry {
   }
 }
 
-export default [new VcpConnectorRegistry(), vcpBridgeFactory];
+export default new VcpConnectorRegistry();

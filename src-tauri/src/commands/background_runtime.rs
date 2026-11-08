@@ -140,6 +140,7 @@ enum WorkerFrame {
     ChatPipelineSettingsChanged {},
     SkillSettingsChanged {},
     VcpSettingsChanged {},
+    VcpRuntimeChanged {},
     KeyState {
         snapshot: Value,
     },
@@ -425,6 +426,9 @@ async fn start_locked(
                 Ok(WorkerFrame::UserProfilesChanged {}) => {
                     let _ = reader_app.emit("user-profiles://changed", ());
                 }
+                Ok(WorkerFrame::VcpRuntimeChanged {}) => {
+                    let _ = reader_app.emit("vcp-runtime://changed", ());
+                }
                 Ok(WorkerFrame::VcpSettingsChanged {}) => {
                     let _ = reader_app.emit("vcp-settings://changed", ());
                 }
@@ -506,6 +510,7 @@ async fn start_locked(
                 | WorkerFrame::UserProfilesChanged {}
                 | WorkerFrame::SkillSettingsChanged {}
                 | WorkerFrame::VcpSettingsChanged {}
+                | WorkerFrame::VcpRuntimeChanged {}
                 | WorkerFrame::ChatPipelineSettingsChanged {}
                 | WorkerFrame::KeyState { .. }
                 | WorkerFrame::HostRequest { .. } => {
@@ -576,7 +581,14 @@ pub async fn background_runtime_call(
     }
     if !matches!(
         method.as_str(),
-        "vcpSettings.read"
+        "vcpRuntime.read"
+            | "vcpRuntime.connect"
+            | "vcpRuntime.disconnect"
+            | "vcpRuntime.reconnect"
+            | "vcpRuntime.registerTools"
+            | "vcpRuntime.refreshBridge"
+            | "vcpRuntime.clearMessages"
+            | "vcpSettings.read"
             | "vcpSettings.save"
             | "vcpTools.submit"
             | "fileOperator.prepareTransfer"

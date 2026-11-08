@@ -148,7 +148,11 @@ export class BackgroundRuntimeServices {
       }
       this.chatPipelineSettings = new ChatPipelineSettingsRepository(
         root,
-        publishPipelineSettingsChanged
+        publishPipelineSettingsChanged,
+        () =>
+          this.backend?.pluginRuntime
+            .contextProcessors()
+            .map(({ execute: _execute, ...descriptor }) => descriptor) ?? []
       );
       if (context) this.contexts = new BackgroundContextServices(root, context);
       this.backend = new BackendServices(
@@ -192,7 +196,10 @@ export class BackgroundRuntimeServices {
         publishVcpEmoticonsChanged,
         publishToolSettingsChanged,
         publishStartupChanged,
-        publishPluginsChanged,
+        () => {
+          publishPluginsChanged?.();
+          publishPipelineSettingsChanged?.();
+        },
         context?.pluginDevelopmentRoot
       );
       if (context) {

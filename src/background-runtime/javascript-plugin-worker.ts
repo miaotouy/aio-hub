@@ -1,5 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { randomUUID } from "node:crypto";
+import {
+  readPluginChatTransfer,
+  writePluginChatTransfer,
+} from "./host/plugin-chat-transfer";
+import { pluginChatDescriptor } from "../shared/runtime/plugin-chat";
+import type { ContextProcessor } from "../tools/llm-chat/types/pipeline";
 import { createInterface } from "node:readline";
 import { PluginStorage } from "./host/plugin-storage";
 import { pathToFileURL } from "node:url";
@@ -7,7 +14,11 @@ import type { JsPluginExport, PluginContext } from "../services/plugin-types";
 import type { ToolContext } from "../services/types";
 import type { ToolArguments } from "../shared/runtime/tools";
 import type { EnvironmentSettings } from "../shared/runtime/environment";
-import { assertArguments, assertJson } from "../backend/tools/types";
+import {
+  assertArguments,
+  assertJson,
+  validateArguments,
+} from "../backend/tools/types";
 
 // The process is a lifetime/crash boundary for trusted installed code, not a sandbox.
 let plugin: JsPluginExport | undefined;
@@ -15,6 +26,22 @@ let environment: EnvironmentSettings = {};
 let declared: unknown[] = [];
 let closing = false;
 let deactivated = false;
+const processors = new Map<
+  string,
+  { token: string; processor: ContextProcessor }
+>();
+const processorRegistrations = () =>
+  [...processors.values()].map(({ token, processor }) => ({
+    token,
+    descriptor: pluginChatDescriptor(processor),
+  }));
+function publishProcessors() {
+  send({
+    type: "event",
+    event: "plugin_processors",
+    data: processorRegistrations(),
+  });
+}
 let storage: PluginStorage | undefined;
 async function deactivate() {
   closing = true;
@@ -119,10 +146,26 @@ const context: PluginContext = {
     readDir: (filename) => storage!.api.readDir(filename),
   },
   chat: {
-    registerProcessor: () => {
-      throw new ExtensionPending();
+    registerProcessor: (processor: ContextProcessor) => {
+      if (closing || typeof processor?.execute !== "function")
+        throw new Error("插件上下文处理器不可用");
+      const descriptor = pluginChatDescriptor(processor);
+      validateArguments(descriptor);
+      if (processors.size >= 128 && !processors.has(descriptor.id))
+        throw new Error("插件上下文处理器数量过多");
+      processors.set(descriptor.id, {
+        token: randomUUID(),
+        processor: {
+          ...descriptor,
+          execute: processor.execute.bind(processor),
+        },
+      });
+      publishProcessors();
     },
-    unregisterProcessor: () => {},
+    unregisterProcessor: (id: string) => {
+      processors.delete(id);
+      publishProcessors();
+    },
     registerSettingsSection: () => {
       throw new ExtensionPending();
     },
@@ -190,7 +233,35 @@ async function receive(input: unknown) {
     await plugin!.activate?.(context);
     reply(id, { loaded: true });
   } else if (input.method === "describe") {
-    reply(id, await metadata());
+    reply(id, { ...(await metadata()), processors: processorRegistrations() });
+  } else if (input.method === "process_context") {
+    const registration = processors.get(String(p.processorId));
+    if (
+      !registration ||
+      registration.token !== p.token ||
+      typeof p.input !== "string" ||
+      typeof p.output !== "string"
+    )
+      throw new Error("插件上下文处理器已变化");
+    const controller = new AbortController();
+    const taskId = String(p.taskId);
+    calls.set(taskId, controller);
+    try {
+      const working = await readPluginChatTransfer(p.input);
+      Object.defineProperty(working, "signal", { value: controller.signal });
+      await registration.processor.execute(working);
+      controller.signal.throwIfAborted();
+      if (closing || processors.get(String(p.processorId)) !== registration)
+        throw new Error("插件上下文处理器已变化");
+      await writePluginChatTransfer(p.output, {
+        messages: working.messages,
+        logs: working.logs,
+        sharedData: working.sharedData,
+      });
+      reply(id, null);
+    } finally {
+      calls.delete(taskId);
+    }
   } else if (input.method === "invoke") {
     const name = p.method;
     if (

@@ -16,6 +16,7 @@ import type {
   ChatPipelineSettingsSave,
   ChatPipelineSettingsSnapshot,
 } from "../../shared/runtime/chat-pipeline-settings";
+import type { ContextProcessorDescriptor } from "../../tools/llm-chat/types/pipeline";
 const FILE = "llm-chat/pipeline-settings.json",
   META = "__pipelineBackend";
 const queues = new Map<string, Promise<unknown>>();
@@ -62,7 +63,8 @@ export class ChatPipelineSettingsRepository {
   private pending = new Set<Promise<unknown>>();
   constructor(
     private root: string,
-    private changed?: () => void
+    private changed?: () => void,
+    private extensions: () => ContextProcessorDescriptor[] = () => []
   ) {}
   private async document(signal?: AbortSignal) {
     signal?.throwIfAborted();
@@ -143,18 +145,24 @@ export class ChatPipelineSettingsRepository {
       );
     return structuredClone(state) as unknown as State;
   }
+  private catalogue() {
+    return [...getBuiltinContextProcessorCatalogue(), ...this.extensions()]
+      .map((p) => structuredClone(p))
+      .sort((a, b) => a.priority - b.priority);
+  }
   private revision(value: Record<string, unknown>) {
     return hash([
       value.enabledProcessorIds ?? null,
       value.orderedProcessorIds ?? null,
       value[META] !== undefined,
+      this.catalogue(),
     ]);
   }
   private snapshot(
     value: Record<string, unknown>
   ): ChatPipelineSettingsSnapshot {
     this.state(value);
-    const processors = getBuiltinContextProcessorCatalogue();
+    const processors = this.catalogue();
     const known = new Set(processors.map((p) => p.id));
     const defaults = {
       enabledProcessorIds: processors
@@ -267,22 +275,6 @@ export class ChatPipelineSettingsRepository {
           const { raw, value } = await this.document(),
             before = this.snapshot(value),
             state = this.state(value);
-          const known = new Set(before.processors.map((p) => p.id));
-          if (
-            [
-              ...command.settings.enabledProcessorIds,
-              ...command.settings.orderedProcessorIds,
-            ].some((id) => !known.has(id)) ||
-            command.settings.orderedProcessorIds.length !== known.size ||
-            before.processors.some(
-              (p) =>
-                p.isCore && !command.settings.enabledProcessorIds.includes(p.id)
-            )
-          )
-            fail(
-              "PIPELINE_SETTINGS_INVALID",
-              "处理器目录已变化，请重新加载后保存"
-            );
           const fingerprint = hash([
             command.expectedRevision,
             command.settings.enabledProcessorIds,
@@ -299,6 +291,22 @@ export class ChatPipelineSettingsRepository {
               );
             return { revision: prior.revision };
           }
+          const known = new Set(before.processors.map((p) => p.id));
+          if (
+            [
+              ...command.settings.enabledProcessorIds,
+              ...command.settings.orderedProcessorIds,
+            ].some((id) => !known.has(id)) ||
+            command.settings.orderedProcessorIds.length !== known.size ||
+            before.processors.some(
+              (p) =>
+                p.isCore && !command.settings.enabledProcessorIds.includes(p.id)
+            )
+          )
+            fail(
+              "PIPELINE_SETTINGS_INVALID",
+              "处理器目录已变化，请重新加载后保存"
+            );
           if (before.revision !== command.expectedRevision)
             fail(
               "PIPELINE_SETTINGS_CONFLICT",
@@ -349,6 +357,11 @@ export class ChatPipelineSettingsRepository {
               raw
             );
           await check();
+          if (this.snapshot(value).revision !== before.revision)
+            fail(
+              "PIPELINE_SETTINGS_CONFLICT",
+              "处理器目录已变化，请重新加载后保存"
+            );
           await writeAtomic(await applicationPath(this.root, FILE), text);
           await applicationPath(this.root, FILE);
           try {

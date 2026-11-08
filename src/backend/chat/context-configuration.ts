@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { ContextProcessorDescriptor } from "../../tools/llm-chat/types/pipeline";
 import fs from "node:fs/promises";
 import { ChatPipelineSettingsRepository } from "./pipeline-settings";
 import { setTimeout as delay } from "node:timers/promises";
@@ -104,10 +105,13 @@ export class ChatContextConfiguration {
     merged.continuation = normalizeContinuationSettings(merged.continuation);
     return merged;
   }
-  async load(signal?: AbortSignal) {
+  async load(
+    signal?: AbortSignal,
+    catalogue: ContextProcessorDescriptor[] = []
+  ) {
     const [settings, pipeline] = await Promise.all([
       this.loadSettings(signal),
-      new ChatPipelineSettingsRepository(this.root)
+      new ChatPipelineSettingsRepository(this.root, undefined, () => catalogue)
         .read(signal)
         .catch((error) => {
           signal?.throwIfAborted();

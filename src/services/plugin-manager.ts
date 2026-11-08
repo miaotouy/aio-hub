@@ -650,7 +650,7 @@ class PluginManager {
             `插件正在注册上下文处理器: ${processor.id} (Plugin: ${pluginId})`
           );
           throw new Error(
-            "此插件的上下文处理器需要后台运行支持，请升级插件或关闭该功能后重试"
+            "请在后台 JavaScript 插件的 activate 中注册上下文处理器"
           );
         },
         unregisterProcessor: (processorId: string) => {

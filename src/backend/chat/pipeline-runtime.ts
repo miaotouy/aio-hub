@@ -71,11 +71,17 @@ export class ChatPipelineRuntime {
         signal,
       });
       try {
+        await run(() => this.backend.initialize());
+        await run(() => this.backend.pluginRuntime.contextReady(signal));
+        const extensions = this.backend.pluginRuntime.contextProcessors();
         macros = await run(() =>
           this.backend.createAgentMacroScope(options.agent, signal)
         );
         const [{ settings, pipeline }, saved, vcp] = await Promise.all([
-          this.configuration.load(signal),
+          this.configuration.load(
+            signal,
+            extensions.map(({ execute: _execute, ...descriptor }) => descriptor)
+          ),
           run(() => this.llm.load()),
           this.configuration.read("vcp-connector/config.json", signal),
         ]);
@@ -148,6 +154,7 @@ export class ChatPipelineRuntime {
             convertPdfToImages: scope.convertPdfToImages,
           },
         });
+        processors.push(...extensions);
         const enabled = pipeline.enabledProcessorIds;
         processors.forEach((p) => {
           p.priority = (pipeline.orderedProcessorIds.indexOf(p.id) + 1) * 100;

@@ -99,6 +99,7 @@ function excluded(relative: string): boolean {
   const name = parts.at(-1)!;
   return (
     runtimeRoots.has(parts[0]) ||
+    parts.slice(0, 2).join("/") === "runtime/plugin-chat" ||
     parts.slice(0, 3).join("/") === "microsoft/windows/caches" ||
     runtimeFiles.has(parts[0]) ||
     parts.some((part) => part === "logs") ||

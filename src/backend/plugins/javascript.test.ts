@@ -505,3 +505,186 @@ it("keeps a self-writing activation failure stopped until explicitly retried", a
   await Promise.all(refreshes);
   expect((await management.readSettings("js")).values.attempts).toBe(2);
 });
+
+function pipelineContext(): import("../../tools/llm-chat/types/pipeline").PipelineContext {
+  return {
+    messages: [{ role: "user", content: "original" }],
+    logs: [],
+    sharedData: new Map(),
+    index: {},
+    detail: {},
+    settings: { plugins: { test: true } },
+    agentConfig: { id: "agent" },
+    timestamp: 100,
+  } as unknown as import("../../tools/llm-chat/types/pipeline").PipelineContext;
+}
+const processorPlugin = (execute: string) => `
+import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+let ctx;
+const processor = { id: 'js:processor', name: 'Processor', description: 'Chat extension', priority: 700,
+  async execute(c) { ${execute} } };
+export default {
+  activate(context) { ctx = context; ctx.chat.registerProcessor(processor); },
+  getMetadata() { return {methods: [{name:'change',parameters:[],returnType:'any',agentCallable:true}]}; },
+  change({remove}) { if(remove) ctx.chat.unregisterProcessor(processor.id); else ctx.chat.registerProcessor(processor); return process.pid; }
+};`;
+it("executes plugin context with large media and Maps, committing mutable data while preserving owner services and metadata", async () => {
+  await fixture(
+    processorPlugin(`
+    if(c.sharedData.get('placement').anchor !== c.messages[0]) throw Error('lost shared placement');
+    c.messages[0].content += ':plugin';
+    c.sharedData.get('map').set('added', new Uint8Array([3,4]));
+    c.sharedData.delete('remove'); c.sharedData.set('new', new Set(['v']));
+    c.logs.push({processorId:processor.id,level:'info',message:'done'});
+    c.agentConfig.id = 'changed'; c.settings.plugins.test = false;
+  `)
+  );
+  await runtime.refresh();
+  const processor = runtime.contextProcessors()[0];
+  expect(processor).toMatchObject({
+    id: "js:processor",
+    priority: 700,
+  });
+  const context = pipelineContext(),
+    port = { read: () => 42 };
+  context.sharedData.set("private", port);
+  context.sharedData.set("map", new Map([["before", new Uint8Array([1, 2])]]));
+  context.sharedData.set("remove", "gone");
+  context.sharedData.set("placement", { anchor: context.messages[0] });
+  context.messages.push({
+    role: "user",
+    content: "m".repeat(20 * 1024 * 1024),
+  });
+  await processor.execute(context);
+  expect(context.messages[0].content).toBe("original:plugin");
+  expect(context.messages[1].content).toHaveLength(20 * 1024 * 1024);
+  expect(context.sharedData.get("private")).toBe(port);
+  expect(context.sharedData.get("placement").anchor).toBe(context.messages[0]);
+  expect(context.sharedData.get("map").get("added")).toEqual(
+    new Uint8Array([3, 4])
+  );
+  expect(context.sharedData.get("new")).toEqual(new Set(["v"]));
+  expect(context.sharedData.has("remove")).toBe(false);
+  expect(context.logs).toEqual([
+    { processorId: "js:processor", level: "info", message: "done" },
+  ]);
+  expect(context.agentConfig.id).toBe("agent");
+  expect(context.settings.plugins?.test).toBe(true);
+  expect(await fs.readdir(path.join(root, "runtime/plugin-chat"))).toEqual([]);
+});
+it("rejects replaced and unregistered processor references and withdraws disabled generations", async () => {
+  await fixture(processorPlugin("c.messages[0].content += ':new';"));
+  await runtime.refresh();
+  const first = runtime.contextProcessors()[0];
+  expect((await call("change")).status).toBe("completed");
+  await expect(first.execute(pipelineContext())).rejects.toThrow("已变化");
+  const second = runtime.contextProcessors()[0];
+  await second.execute(pipelineContext());
+  await call("change", { remove: true });
+  expect(runtime.contextProcessors()).toEqual([]);
+  await expect(second.execute(pipelineContext())).rejects.toThrow("已变化");
+  await call("change");
+  const third = runtime.contextProcessors()[0];
+  await policy(false);
+  expect(runtime.contextProcessors()).toEqual([]);
+  await expect(third.execute(pipelineContext())).rejects.toThrow("已变化");
+});
+it("cancels CPU-bound processors with their child processes and drains exchange files before returning", async () => {
+  await fixture(
+    processorPlugin(`
+    const child = spawn(process.execPath, ['-e','setInterval(()=>{},1000)'], {stdio:'ignore'});
+    fs.writeFileSync((await ctx.storage.getDataDir()) + '/running.json', JSON.stringify({pid:process.pid,child:child.pid}));
+    c.messages[0].content = 'late'; while(true) {}
+  `)
+  );
+  await runtime.refresh();
+  const context = pipelineContext(),
+    controller = new AbortController();
+  Object.defineProperty(context, "signal", { value: controller.signal });
+  const result = runtime
+    .contextProcessors()[0]
+    .execute(context)
+    .catch((error) => error);
+  const marker = path.join(root, "plugins-data/js/running.json");
+  await until(
+    async () =>
+      fs
+        .readFile(marker, "utf8")
+        .then(JSON.parse)
+        .catch(() => null),
+    (v) => !!v
+  );
+  const pids = JSON.parse(await fs.readFile(marker, "utf8"));
+  controller.abort(new DOMException("cancelled", "AbortError"));
+  expect((await result).name).toBe("AbortError");
+  expect(alive(pids.pid)).toBe(false);
+  expect(alive(pids.child)).toBe(false);
+  expect(context.messages[0].content).toBe("original");
+  expect(runtime.contextProcessors()).toEqual([]);
+  expect(await fs.readdir(path.join(root, "runtime/plugin-chat"))).toEqual([]);
+});
+it("saved configuration replacement interrupts pending processors without publishing their changes", async () => {
+  await fixture(
+    processorPlugin(`
+    fs.writeFileSync((await ctx.storage.getDataDir()) + '/running.json', JSON.stringify({pid:process.pid}));
+    c.messages[0].content = 'late'; await new Promise(resolve=>setTimeout(resolve,30000));
+  `)
+  );
+  await runtime.refresh();
+  const context = pipelineContext();
+  const pending = runtime
+    .contextProcessors()[0]
+    .execute(context)
+    .catch((error) => error);
+  const marker = path.join(root, "plugins-data/js/running.json");
+  const pids = await until(
+    async () =>
+      fs
+        .readFile(marker, "utf8")
+        .then(JSON.parse)
+        .catch(() => null),
+    (v) => !!v
+  );
+  const saved = await management.readSettings("js");
+  await management.saveSettings({
+    id: "js",
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.revision,
+    schemaRevision: saved.schemaRevision,
+    values: { label: "replaced" },
+  });
+  await runtime.refresh();
+  expect(await pending).toBeInstanceOf(Error);
+  expect(alive(pids.pid)).toBe(false);
+  expect(context.messages[0].content).toBe("original");
+  expect(runtime.contextProcessors()).toHaveLength(1);
+}, 40000);
+it("invalid mutable output fails atomically and cannot overwrite a private owner port", async () => {
+  await fixture(
+    processorPlugin(
+      "c.messages[0].content = 'late'; c.sharedData.set('private', {fake:true});"
+    )
+  );
+  await runtime.refresh();
+  const context = pipelineContext(),
+    port = { read: () => 1 };
+  context.sharedData.set("private", port);
+  await expect(runtime.contextProcessors()[0].execute(context)).rejects.toThrow(
+    "插件上下文处理失败"
+  );
+  expect(context.messages[0].content).toBe("original");
+  expect(context.sharedData.get("private")).toBe(port);
+});
+
+it("reclaims only generated chat exchanges left by a previous backend owner", async () => {
+  const exchange = path.join(root, "runtime/plugin-chat");
+  await fs.mkdir(path.join(exchange, "call-aB12xy"), { recursive: true });
+  await fs.writeFile(
+    path.join(exchange, "call-aB12xy/input.json"),
+    "private context"
+  );
+  await fs.writeFile(path.join(exchange, "kept.txt"), "unrelated file");
+  await runtime.refresh();
+  expect(await fs.readdir(exchange)).toEqual(["kept.txt"]);
+});

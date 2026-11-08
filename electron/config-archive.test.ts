@@ -83,6 +83,7 @@ describe("Electron configuration backups", () => {
       "module/trace.log",
       "Network/Cookies",
       "Cache/data",
+      "runtime/plugin-chat/call-abcdef/input.json",
       "Local State",
       "declarative_performance_observer.db",
       "Extension State/data",

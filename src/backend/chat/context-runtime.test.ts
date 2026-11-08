@@ -1,6 +1,14 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { beforeAll, beforeEach, afterEach, afterAll, it, expect } from "vitest";
+import {
+  beforeAll,
+  beforeEach,
+  afterEach,
+  afterAll,
+  it,
+  expect,
+  vi,
+} from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -1230,4 +1238,48 @@ it("applies public pipeline settings to subsequent previews, including saved ord
   expect(
     await call("chat.readPipelineSettings", { processors: [] })
   ).toMatchObject({ ok: false, error: { code: "PIPELINE_SETTINGS_INVALID" } });
+});
+
+it("uses the same plugin catalogue and executable extension for preview and production scopes", async () => {
+  await runtime.backend!.initialize();
+  await runtime.backend!.pluginRuntime.contextReady();
+  const seen: string[] = [];
+  const spy = vi
+    .spyOn(runtime.backend!.pluginRuntime, "contextProcessors")
+    .mockImplementation(() => [
+      {
+        id: "plugin:shared",
+        name: "Shared plugin",
+        description: "Shared pipeline extension",
+        priority: 700,
+        defaultEnabled: true,
+        async execute(context) {
+          context.signal?.throwIfAborted();
+          seen.push(context.agentConfig.id);
+          for (const message of context.messages)
+            if (typeof message.content === "string")
+              message.content += " / plugin-applied";
+        },
+      },
+    ]);
+  try {
+    const directory = await call("chat.readPipelineSettings", null);
+    expect(JSON.stringify(directory)).toContain("plugin:shared");
+    expect(JSON.stringify((await preview()).finalMessages)).toContain(
+      "plugin-applied"
+    );
+    const scope = await runtime.chatPipelines!.createScope({
+      agent: { id: "agent" },
+    });
+    try {
+      const context = await executionContext(scope);
+      await scope.execute(context);
+      expect(JSON.stringify(context.messages)).toContain("plugin-applied");
+    } finally {
+      await scope.dispose();
+    }
+    expect(seen).toEqual(["agent", "agent"]);
+  } finally {
+    spy.mockRestore();
+  }
 });

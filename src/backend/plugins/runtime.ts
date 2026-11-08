@@ -32,6 +32,7 @@ import type {
 import {
   assertArguments,
   assertJson,
+  validateArguments,
   type ToolService,
   type ToolServiceScope,
   type ToolCallContext,
@@ -50,6 +51,22 @@ import {
   readBytes,
 } from "./catalog";
 
+import type {
+  ContextProcessor,
+  PipelineContext,
+} from "../../tools/llm-chat/types/pipeline";
+import {
+  pluginChatDescriptor,
+  type PluginChatProcessorRegistration,
+} from "../../shared/runtime/plugin-chat";
+import {
+  pluginChatSnapshot,
+  commitPluginChat,
+  readPluginChatTransfer,
+  writePluginChatTransfer,
+} from "../../background-runtime/host/plugin-chat-transfer";
+import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+
 interface Loaded {
   signature: string;
   entry: PluginCatalogEntry;
@@ -60,6 +77,7 @@ interface Loaded {
   starting?: Promise<void>;
   context?: BackendPluginContext;
   stopping?: Promise<void>;
+  processors?: PluginChatProcessorRegistration[];
 }
 /** The process owner is the backend generation. Documents only observe snapshots. */
 export class BackendPluginRuntime {
@@ -75,6 +93,7 @@ export class BackendPluginRuntime {
   private jobs: SidecarJobOwner;
   private nativeWorker: string;
   private javascriptWorker: string;
+  private chatTransfersReady?: Promise<void>;
   private eventObservers = new Set<
     (
       id: string,
@@ -164,6 +183,15 @@ export class BackendPluginRuntime {
               event.generation_id,
               event.data
             );
+          if (
+            event.event_type === "event" &&
+            event.event_name === "plugin_processors"
+          )
+            this.receiveProcessors(
+              event.plugin_id,
+              event.generation_id,
+              event.data
+            );
           this.jobs.receive(
             event.plugin_id,
             event.generation_id,
@@ -190,6 +218,7 @@ export class BackendPluginRuntime {
           !current.scope?.signal.aborted
         ) {
           current.generation = undefined;
+          current.processors = [];
           this.status(current, "failed", "插件进程已退出，可刷新后重试");
         }
       },
@@ -234,6 +263,7 @@ export class BackendPluginRuntime {
       .then(async () => {
         this.lifetime.signal.throwIfAborted();
         try {
+          await this.prepareChatTransfers();
           await this.management.packageStore.retryRecovery();
           await this.reconcile();
           this.error = undefined;
@@ -651,6 +681,204 @@ export class BackendPluginRuntime {
       );
     }
   }
+  private prepareChatTransfers() {
+    return (this.chatTransfersReady ??= (async () => {
+      const relative = "runtime/plugin-chat";
+      await fs.mkdir(await applicationPath(this.root, relative), {
+        recursive: true,
+        mode: 0o700,
+      });
+      // The desktop host grants one backend ownership of this application root.
+      // Reclaim only our generated calls left by a previous backend crash.
+      for (const entry of await fs.readdir(
+        await applicationPath(this.root, relative),
+        { withFileTypes: true }
+      )) {
+        if (entry.isDirectory() && /^call-[a-zA-Z0-9]{6}$/.test(entry.name))
+          await fs.rm(
+            await applicationPath(this.root, relative + "/" + entry.name),
+            { recursive: true, force: true }
+          );
+      }
+    })().catch((error) => {
+      this.chatTransfersReady = undefined;
+      throw error;
+    }));
+  }
+  contextProcessors(): ContextProcessor[] {
+    return [...this.loaded.values()].flatMap((current) => {
+      if (
+        current.state.status !== "running" ||
+        current.stopping ||
+        !current.registered ||
+        current.scope?.signal.aborted ||
+        !current.generation ||
+        this.engine.residentGeneration(current.entry.id) !== current.generation
+      )
+        return [];
+      const generation = current.generation;
+      return (current.processors ?? []).map((registration) => ({
+        ...structuredClone(registration.descriptor),
+        execute: (context: PipelineContext) =>
+          this.processContext(current, generation, registration, context),
+      }));
+    });
+  }
+  /** Await already-dispatched startup/refresh without restarting a busy plugin for discovery. */
+  async contextReady(signal?: AbortSignal) {
+    await this.queue.catch(() => {});
+    signal?.throwIfAborted();
+  }
+  private setProcessors(current: Loaded, registrations: unknown) {
+    if (!Array.isArray(registrations) || registrations.length > 128)
+      throw new Error("插件处理器目录无效");
+    const ids = new Set<string>();
+    const parsed = registrations.map((item) => {
+      assertArguments(item);
+      if (
+        typeof item.token !== "string" ||
+        item.token.length > 128 ||
+        !item.token
+      )
+        throw new Error("插件处理器代际无效");
+      const descriptor = pluginChatDescriptor(item.descriptor);
+      validateArguments(descriptor);
+      if (
+        ids.has(descriptor.id) ||
+        [...this.loaded.values()].some(
+          (other) =>
+            other !== current &&
+            other.processors?.some((p) => p.descriptor.id === descriptor.id)
+        )
+      )
+        throw new Error("插件处理器标识重复，请为处理器使用插件专属标识");
+      ids.add(descriptor.id);
+      return { token: item.token, descriptor };
+    });
+    if (JSON.stringify(parsed) !== JSON.stringify(current.processors)) {
+      current.processors = parsed;
+      this.notify();
+    }
+  }
+  private receiveProcessors(id: string, generation: string, raw: string) {
+    const current = this.loaded.get(id);
+    if (
+      !current ||
+      current.stopping ||
+      current.scope?.signal.aborted ||
+      current.entry.manifest.type !== "javascript" ||
+      current.generation !== generation ||
+      this.engine.residentGeneration(id) !== generation
+    )
+      return;
+    try {
+      const frame = JSON.parse(raw);
+      this.setProcessors(current, frame.data);
+    } catch {
+      current.processors = [];
+      this.status(current, "failed", "插件上下文处理器目录无效，请修复后刷新");
+    }
+  }
+  private async processContext(
+    current: Loaded,
+    generation: string,
+    registration: PluginChatProcessorRegistration,
+    context: PipelineContext
+  ) {
+    const check = () => {
+      if (
+        this.closing ||
+        this.loaded.get(current.entry.id) !== current ||
+        current.state.status !== "running" ||
+        this.engine.residentGeneration(current.entry.id) !== generation ||
+        current.generation !== generation ||
+        !current.processors?.some(
+          (p) =>
+            p.descriptor.id === registration.descriptor.id &&
+            p.token === registration.token
+        )
+      )
+        throw new ContextDependencyError(
+          "插件上下文处理器已变化，请重新发起请求"
+        );
+    };
+    const signal = context.signal ?? this.lifetime.signal;
+    check();
+    try {
+      await this.registry.runInServiceScope(
+        current.entry.id,
+        signal,
+        async (active) => {
+          check();
+          const exchange = "runtime/plugin-chat";
+          await fs.mkdir(await applicationPath(this.root, exchange), {
+            recursive: true,
+            mode: 0o700,
+          });
+          const directory = await fs.mkdtemp(
+            path.join(await applicationPath(this.root, exchange), "call-")
+          );
+          const relative = relativeApplicationPath(
+            path.relative(this.root, directory).split(path.sep).join("/")
+          );
+          const input = path.join(directory, "input.json"),
+            output = path.join(directory, "output.json");
+          const owner = current.context;
+          try {
+            const snapshot = pluginChatSnapshot(context);
+            await writePluginChatTransfer(input, snapshot);
+            active.throwIfAborted();
+            check();
+            this.response(
+              await this.engine.run(
+                0,
+                "sidecar_send_command",
+                {
+                  pluginId: current.entry.id,
+                  method: "process_context",
+                  params: {
+                    processorId: registration.descriptor.id,
+                    token: registration.token,
+                    input,
+                    output,
+                    taskId: randomUUID(),
+                  },
+                },
+                active
+              )
+            );
+            const result = await readPluginChatTransfer(
+              await applicationPath(this.root, relative + "/output.json")
+            );
+            active.throwIfAborted();
+            check();
+            commitPluginChat(
+              context,
+              result,
+              new Set(snapshot.sharedData.keys())
+            );
+          } finally {
+            await owner?.idle();
+            await fs.rm(await applicationPath(this.root, relative), {
+              recursive: true,
+              force: true,
+            });
+          }
+        }
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      if (
+        error instanceof ContextDependencyError ||
+        (error instanceof Error && error.name === "AbortError")
+      )
+        throw error;
+      throw new ContextDependencyError(
+        "插件上下文处理失败，请检查插件状态后重新发起请求",
+        { cause: error }
+      );
+    }
+  }
   private receiveContext(id: string, generation: string, raw: string) {
     const current = this.loaded.get(id),
       owner = current?.context;
@@ -701,6 +929,8 @@ export class BackendPluginRuntime {
     })().catch(() => {});
   }
   private stop(current: Loaded): Promise<void> {
+    current.processors = [];
+    this.notify();
     if (current.stopping) return current.stopping;
     const task = (async () => {
       try {
@@ -807,6 +1037,7 @@ export class BackendPluginRuntime {
           )
         );
         assertArguments(metadata);
+        this.setProcessors(current, metadata.processors);
         current.state.methods = this.methods(current, metadata.methods).map(
           (m) => m.metadata
         );

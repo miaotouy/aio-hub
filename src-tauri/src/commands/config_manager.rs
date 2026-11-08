@@ -90,6 +90,8 @@ fn is_runtime_config_path(relative: &str) -> bool {
         "webview2-profile" | "ebwebview"
     ) || value == "microsoft/windows/caches"
         || value.starts_with("microsoft/windows/caches/")
+        || value == "runtime/plugin-chat"
+        || value.starts_with("runtime/plugin-chat/")
 }
 
 /// 获取配置文件列表

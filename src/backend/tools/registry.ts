@@ -525,6 +525,21 @@ export class BackendToolRegistry {
       method.completionBound
     );
   }
+  /** Internal domain extensions share the service lifetime and wait for physical completion. */
+  runInServiceScope<T>(
+    id: string,
+    signal: AbortSignal,
+    invoke: (signal: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    return this.withLease(
+      this.entry(id),
+      signal,
+      300000,
+      invoke,
+      undefined,
+      true
+    );
+  }
   private async withLease<T>(
     entry: Entry,
     signal: AbortSignal,

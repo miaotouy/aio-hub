@@ -1,104 +1,57 @@
-# LLM Chat 插件开发指南
+# LLM Chat 插件扩展指南
 
-LLM Chat 是 AIO Hub 的核心模块之一，提供了强大的插件扩展能力。通过开发插件，你可以深度定制聊天体验，包括修改上下文、添加自定义设置、扩展 UI 等。
+JavaScript 插件的业务入口运行在共享后台的独立 Bun 进程中。聊天上下文处理器由该进程注册和执行，预览与正式生成使用同一套后台管道。插件界面的开发方式见 [插件 UI](./plugins/plugin-ui.md)。
 
-## 1. 聊天设置集成 (Chat Settings Integration)
+## 1. 注册上下文处理器
 
-插件可以将其配置项直接集成到 LLM Chat 的设置对话框中，无需让用户跳转到单独的插件设置页面。这提供了更一致的用户体验。
-
-### 注册设置项
-
-要在聊天设置对话框中添加你的插件配置，需要在插件的 `activate` 钩子或初始化逻辑中调用 `registerPluginSettings`。
+在默认导出对象的 `activate(context)` 中注册：
 
 ```typescript
-import { markRaw } from "vue";
-import { registerSettingsSection } from "@/tools/llm-chat/composables/usePluginSettings";
-// 假设你有一个图标组件
-import MyPluginIcon from "./icons/MyPluginIcon.vue";
-
-export function activate(context) {
-  registerSettingsSection({
-    title: "我的超级插件", // 设置分组的标题
-    icon: markRaw(MyPluginIcon), // 设置分组的图标
-    items: [
-      {
-        id: "my-plugin.auto-translate", // 唯一 ID
-        label: "自动翻译", // 显示名称
-        type: "switch", // 类型：switch, select, input, number, slider
-        path: "plugins.mySuperPlugin.autoTranslate", // 存储路径，建议使用 plugins.<插件ID>.<属性>
-        default: false, // 默认值
-        hint: "开启后，将自动翻译接收到的消息", // 提示信息
+export default {
+  activate(context) {
+    context.chat.registerProcessor({
+      id: "my-plugin:add-footer",
+      name: "添加页脚",
+      description: "在最后一条文本消息末尾添加页脚",
+      priority: 700,
+      defaultEnabled: true,
+      async execute(pipelineContext) {
+        pipelineContext.signal?.throwIfAborted();
+        const last = pipelineContext.messages.at(-1);
+        if (last && typeof last.content === "string") {
+          last.content += "\n\n(Powered by My Plugin)";
+        }
+        pipelineContext.logs.push({
+          processorId: "my-plugin:add-footer",
+          level: "info",
+          message: "已添加页脚",
+        });
       },
-      {
-        id: "my-plugin.language",
-        label: "目标语言",
-        type: "select",
-        path: "plugins.mySuperPlugin.targetLanguage",
-        default: "en",
-        options: [
-          { label: "英语", value: "en" },
-          { label: "日语", value: "ja" },
-          { label: "法语", value: "fr" },
-        ],
-        // 可选：控制显示条件
-        visible: (settings) =>
-          settings.plugins?.mySuperPlugin?.autoTranslate === true,
-      },
-    ],
-  });
-}
+    });
+  },
+};
 ```
 
-### 支持的设置类型
+ID 参与持久化选择和排序，应使用插件专属前缀并保持稳定。内置 ID 和核心处理器标记由宿主保留；插件间的重复 ID 会使注册失败。每插件最多注册 128 项。`priority` 决定默认顺序，聊天管道设置中保存的顺序优先；插件停用时保留原有选择，重新启用后继续使用。
 
-目前支持以下设置项类型 (`type`)：
+同一插件再次注册相同 ID 会替换原注册。`context.chat.unregisterProcessor(id)` 撤回当前注册；停用、卸载、配置换代与进程退出也会收回该代的执行入口。在途组装遇到旧注册会中止，请在界面重新发起请求。
 
-- **`switch`**: 开关按钮，对应 boolean 值。
-- **`input`**: 文本输入框，对应 string 值。
-- **`number`**: 数字输入框，对应 number 值。
-- **`select`**: 下拉选择框，需要提供 `options` 数组。
-- **`slider`**: 滑动条，需要提供 `min`, `max`, `step`。
-- **`action`**: 按钮，点击触发 `action` 事件（需配合自定义逻辑）。
+## 2. 上下文数据
 
-### 访问设置值
+- **可修改**：`messages`、`logs`、`sharedData`。处理成功且注册代际仍有效时，后台整体提交这三项结果。
+- **本次只读快照**：`index`、`detail`、`agentConfig`、`userProfile`、`settings`、`capabilities`、`timestamp`、`previewPurpose`、`isVcpTextChannel`。修改这些副本只影响本次插件函数内的读取。
+- **取消**：`signal` 属于本次后台执行。执行预算为 5 分钟，用户取消、服务停用、配置替换或后台退出时结束调用并回收所属进程树。同一插件进程中的并发调用会一起结束。
 
-插件可以通过 `useChatSettings` composable 访问用户的设置值：
+`sharedData` 支持普通对象、数组、Map、Set、Date、Uint8Array 和 ArrayBuffer。含函数、后台服务实例或循环引用的条目留在执行所有者中，结果提交时保留原值；插件覆盖这些私有条目会使本次处理失败。`traceProcessor` 由后台管道调用，插件只负责业务数据和日志。
 
-```typescript
-import { useChatSettings } from "@/tools/llm-chat/composables/useChatSettings";
+媒体上下文通过受管临时文件交换，单份上限 128 MiB，控制通道只传调用身份和文件位置。调用成功、失败与取消均等待交换文件清理；后台重新启动时回收上次崩溃留下的调用目录。配置归档跳过这些临时内容。
 
-const { settings } = useChatSettings();
+插件抛错、返回无效消息、超限或注册失效时，本次上下文组装中止，模型请求等待用户重新发起。插件副本中的部分修改保持隔离。
 
-// 访问你的插件设置
-const isAutoTranslateEnabled =
-  settings.value.plugins?.mySuperPlugin?.autoTranslate;
-```
+## 3. 读取配置与界面贡献
 
-## 2. 上下文管道 (Context Pipeline)
+处理器通过 `pipelineContext.settings` 读取本次聊天配置，通过激活上下文的 `context.settings` 读取或保存插件配置。保存和私有文件 API 见 [JavaScript 插件指南](./plugins/js-plugin.md)。
 
-LLM Chat 使用 Context Pipeline 来处理消息和上下文。插件可以注册处理器来干预这个过程。
+动态聊天设置分区与设置项注册仍在接线中，当前 `registerSettingsSection` / `registerSettingItem` 返回受控的待接错误。插件配置页可先使用清单的 `settingsSchema`，展示组件沿用独立 UI 贡献入口。
 
-### 注册处理器
-
-```typescript
-export function activate(context) {
-  context.chat.registerProcessor({
-    id: "my-plugin:add-footer",
-    name: "添加页脚",
-    description: "在消息末尾添加页脚",
-    async execute(pipelineContext) {
-      const lastMessage =
-        pipelineContext.messages[pipelineContext.messages.length - 1];
-      if (lastMessage) {
-        lastMessage.content += "\n\n(Powered by My Plugin)";
-      }
-    },
-  });
-}
-```
-
-详细的 Context Pipeline 架构请参考 `docs/tools/llm-chat/design/context-pipeline-architecture.md`。
-
-## 3. UI 组件扩展 (Coming Soon)
-
-未来版本将支持插件注册自定义的消息渲染器、输入框扩展等 UI 组件。
+完整生产管道见 [上下文管道架构](../../src/tools/llm-chat/docs/architecture/context-pipeline.md)，迁移进度见 [后台实施计划](../Plan/chat-agent-tool-runtime-backend-rebuild.md)。

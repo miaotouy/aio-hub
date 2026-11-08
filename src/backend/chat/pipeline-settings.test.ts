@@ -181,3 +181,49 @@ it("preserves malformed source files and drains an accepted save before shutdown
   repository = new ChatPipelineSettingsRepository(root);
   expect((await repository.read()).settings).toEqual(snapshot.settings);
 });
+
+it("shares plugin default order, rejects edits against changed catalogues, and preserves unavailable selections with accepted-save replay", async () => {
+  let extensions = [
+    {
+      id: "plugin:test",
+      name: "Test",
+      description: "Plugin",
+      priority: 210,
+      defaultEnabled: true,
+    },
+  ];
+  await repository.shutdown();
+  repository = new ChatPipelineSettingsRepository(
+    root,
+    changed,
+    () => extensions
+  );
+  const initial = await repository.read();
+  expect(initial.settings.enabledProcessorIds).toContain("plugin:test");
+  const at = initial.settings.orderedProcessorIds.indexOf("plugin:test");
+  expect(initial.settings.orderedProcessorIds[at - 1]).toBe(
+    "primary:regex-processor"
+  );
+  const accepted = command(initial);
+  const result = await repository.save(accepted);
+  extensions = [];
+  expect(await repository.save(accepted)).toEqual(result);
+  const unavailable = await repository.read();
+  expect(unavailable.settings.enabledProcessorIds).not.toContain("plugin:test");
+  await repository.save(command(unavailable));
+  extensions = [
+    {
+      id: "plugin:test",
+      name: "Test",
+      description: "Plugin",
+      priority: 210,
+      defaultEnabled: true,
+    },
+  ];
+  const restored = await repository.read();
+  expect(restored.settings.enabledProcessorIds).toContain("plugin:test");
+  extensions = [{ ...extensions[0], name: "Changed" }];
+  await expect(repository.save(command(restored))).rejects.toMatchObject({
+    code: "PIPELINE_SETTINGS_CONFLICT",
+  });
+});

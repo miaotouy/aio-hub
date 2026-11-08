@@ -117,7 +117,9 @@ export default {
 
 ### 聊天扩展
 
-上下文处理器及动态聊天设置贡献继续按[后台重构计划](../../Plan/chat-agent-tool-runtime-backend-rebuild.md#当前接线断点)接线。当前调用对应注册 API 会明确报告待接状态；已有静态插件 UI 贡献继续通过窗口展示。
+上下文处理器已接入后台：通过 `context.chat.registerProcessor()` 注册，预览与正式生成按同一保存顺序执行；停用、换代及取消覆盖执行租约和进程树。数据快照、共享黑板和错误处理见 [LLM Chat 插件扩展指南](../llm-chat-plugin-guide.md)。
+
+动态聊天设置分区及设置项继续接线，对应注册 API 保留明确的待接状态。已有静态插件 UI 贡献继续通过窗口展示。
 
 ## 开发与分发
 

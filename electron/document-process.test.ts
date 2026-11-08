@@ -68,3 +68,31 @@ describe("Document converter process ownership", () => {
     expect((await fs.stat(heartbeat)).size).toBe(size);
   });
 });
+
+it("waits for cancelled converter descendants to stop before releasing their workspace", async () => {
+  const controller = new AbortController();
+  const heartbeat = path.join(directory, "cancel-heartbeat.txt");
+  const program =
+    "const fs=require('fs');require('child_process').spawn(process.execPath,['-e',\"setInterval(()=>require('fs').appendFileSync(process.argv[1],'x'),20)\",process.argv[1]],{stdio:'ignore',windowsHide:true});setInterval(()=>{},1000)";
+  const task = runDocumentProcess(
+    process.execPath,
+    ["-e", program, heartbeat],
+    { timeoutMs: 10000, signal: controller.signal }
+  );
+  const stopped = expect(task).rejects.toThrow("已取消");
+  try {
+    for (
+      let i = 0;
+      i < 200 && !(await fs.stat(heartbeat).catch(() => undefined))?.size;
+      i++
+    )
+      await delay(20);
+    expect((await fs.stat(heartbeat)).size).toBeGreaterThan(0);
+  } finally {
+    controller.abort();
+    await stopped;
+  }
+  const size = (await fs.stat(heartbeat)).size;
+  await delay(200);
+  expect((await fs.stat(heartbeat)).size).toBe(size);
+});

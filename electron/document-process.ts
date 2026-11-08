@@ -12,34 +12,4 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  runCapturedProcess,
-  terminateProcessTree,
-  type ProcessOptions,
-} from "./process-runner";
-export type DocumentProcessOptions = ProcessOptions;
-export interface DocumentProcessOutput {
-  stdout: string;
-  stderr: string;
-}
-export type DocumentProcess = (
-  executable: string,
-  args: string[],
-  options: DocumentProcessOptions
-) => Promise<DocumentProcessOutput>;
-export const terminateDocumentProcess = terminateProcessTree;
-export const runDocumentProcess: DocumentProcess = async (
-  executable,
-  args,
-  options
-) => {
-  const result = await runCapturedProcess(executable, args, options);
-  if (result.exitCode !== 0)
-    throw new Error(
-      "文档转换程序执行失败: " +
-        (result.stderr.trim() ||
-          result.stdout.trim() ||
-          "退出码 " + result.exitCode)
-    );
-  return { stdout: result.stdout.trim(), stderr: result.stderr.trim() };
-};
+export * from "../src/background-runtime/documents/document-process";

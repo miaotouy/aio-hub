@@ -22,8 +22,8 @@ import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
 import { fileOperatorMethods } from "../../shared/tools/file-operator-methods";
 import { applySearchReplaceDiff } from "../../shared/tools/search-replace-diff";
 import { createLineEndingHelper } from "../../tools/aio-file-operator/utils/lineEnding";
-import { createDocxParser } from "../../utils/docx-core";
-import { parsePptx, parseXlsx } from "../../utils/zipDocumentParser";
+import { extractOfficeText } from "../../background-runtime/documents/office-text";
+import { LegacyDocumentText } from "../../background-runtime/documents/legacy-text";
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
 import { FileOperationLanes } from "./lanes";
 import { relocate } from "./transfer";
@@ -34,6 +34,12 @@ export interface FileOperatorPorts {
     data: Uint8Array,
     signal: AbortSignal
   ): Promise<import("../../shared/pdf/text").PdfTextResult>;
+  extractLegacyText?(
+    name: string,
+    bytes: Uint8Array,
+    maxBytes: number,
+    signal: AbortSignal
+  ): Promise<string>;
   loadPolicy?(): Promise<ContextFilePolicy>;
   recycle?(
     request: { path: string; security: AgentFileSecurity },
@@ -125,6 +131,7 @@ export function createFileOperatorTool(
     ports.loadPolicy ??
     (() => new ContextFilePolicyReader(root, async () => []).load());
   const lanes = new FileOperationLanes();
+  const legacyDocuments = new LegacyDocumentText(root);
   async function authorize(
     method: string,
     paths: string[],
@@ -417,21 +424,10 @@ export function createFileOperatorTool(
             };
           }
           const data = await readBytes(filename, access, context.signal);
-          const array = new ArrayBuffer(data.bytes.byteLength);
-          new Uint8Array(array).set(data.bytes);
           let content: string;
           let pageCount: number | undefined;
-          if (extension === "docx")
-            content = (
-              await createDocxParser({
-                input: (buffer) => ({ buffer: Buffer.from(buffer) }),
-                sanitizeHtml: () => "",
-              })(array)
-            ).text;
-          else if (extension === "pptx")
-            content = (await parsePptx(array)).text;
-          else if (extension === "xlsx")
-            content = (await parseXlsx(array)).text;
+          if (["docx", "pptx", "xlsx"].includes(extension))
+            content = await extractOfficeText(data.bytes, extension);
           else if (extension === "pdf") {
             if (!ports.extractPdfText)
               fail(
@@ -445,10 +441,10 @@ export function createFileOperatorTool(
             content = document.text;
             pageCount = document.pageCount;
           } else if (["doc", "ppt", "xls"].includes(extension))
-            return fail(
-              "FILE_DOCUMENT_PENDING",
-              "请先将此文档转换为 UTF-8 文本或 DOCX／PPTX／XLSX 后再读取"
-            );
+            content = await (
+              ports.extractLegacyText ??
+              legacyDocuments.read.bind(legacyDocuments)
+            )(name, data.bytes, access.security.maxSize, context.signal);
           else {
             content = new TextDecoder("utf-8", {
               fatal: true,
@@ -677,12 +673,13 @@ export function createFileOperatorTool(
     id: "aio-file-operator",
     name: "本地文件操作器",
     description: "本地文件读写、目录管理、搜索与安全差异修改",
+    dispose: () => legacyDocuments.shutdown(),
     methods: fileOperatorMethods.map((metadata) => ({
       metadata: {
         ...metadata,
         ...(metadata.name === "read_file"
           ? {
-              description: `读取 UTF-8 文本、CSV、DOCX、PPTX、XLSX${ports.extractPdfText ? "、PDF" : ""}，可选择行范围；图片、音频、视频返回本地媒体引用。读取遵循保存的路径安全规则和大小限制。`,
+              description: `读取 UTF-8 文本、CSV、DOCX、PPTX、XLSX${ports.extractPdfText ? "、PDF" : ""}，可选择行范围；DOC、PPT、XLS 使用保存的文档转换设置。图片、音频、视频返回本地媒体引用。读取遵循保存的路径安全规则和大小限制。`,
             }
           : {}),
         parameters: [

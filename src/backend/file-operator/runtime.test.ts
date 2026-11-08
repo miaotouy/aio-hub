@@ -447,3 +447,37 @@ it("recycles a selected directory link itself instead of its canonical destinati
     "keep destination"
   );
 });
+
+it("reads legacy document snapshots with original content versions and rechecks saved policy after conversion", async () => {
+  const target = file("legacy.doc");
+  await fs.writeFile(target, "authorized snapshot");
+  const extracted = "first line\nsecond line\nthird line";
+  ports.extractLegacyText = vi.fn(async (name, bytes, maxBytes, signal) => {
+    expect(name).toBe("legacy.doc");
+    expect(Buffer.from(bytes).toString()).toBe("authorized snapshot");
+    expect(maxBytes).toBe(policy.maxFileSize);
+    expect(signal.aborted).toBe(false);
+    await fs.writeFile(target, "new external version");
+    return extracted;
+  });
+  const original = await invoke("read_file", {
+    path: target,
+    startLine: 2,
+    endLine: 2,
+  });
+  expect(original.data).toMatchObject({
+    content: "second line\n",
+    size: 19,
+    lineRange: { startLine: 2, endLine: 2, totalLines: 3 },
+  });
+  const { createHash } = await import("node:crypto");
+  expect(original.data.contentHash).toBe(
+    createHash("sha256").update("authorized snapshot").digest("hex")
+  );
+  ports.extractLegacyText = async () => {
+    policy.blackListRules = [{ path: target, type: "block" }];
+    return extracted;
+  };
+  await expect(invoke("read_file", { path: target })).rejects.toThrow();
+  expect(await fs.readFile(target, "utf8")).toBe("new external version");
+});

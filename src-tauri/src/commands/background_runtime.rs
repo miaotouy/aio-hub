@@ -11,6 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, Mutex};
 
+mod assets;
 mod context;
 mod generated_assets;
 mod knowledge;
@@ -50,6 +51,7 @@ struct RuntimeInner {
     last_heartbeat_at: AtomicU64,
     closing: AtomicBool,
     shutdown_complete: AtomicBool,
+    asset_operations: assets::Operations,
 }
 
 #[derive(Clone, Default)]
@@ -70,6 +72,7 @@ impl BackgroundJsRuntimeState {
                 {
                     log::warn!("[BACKGROUND_JS_RUNTIME] 后台退出等待超时，回收进程");
                 }
+                state.0.asset_operations.drain().await;
                 state.0.shutdown_complete.store(true, Ordering::SeqCst);
                 app.exit(code);
             });
@@ -86,12 +89,17 @@ impl BackgroundJsRuntimeState {
                 mut frames,
                 ..
             } = current;
-            drop(stdin);
+            {
+                let mut writer = stdin.lock().await;
+                let _ = writer.write_all(b"{\"type\":\"shutdown\"}\n").await;
+                let _ = writer.flush().await;
+            }
             let drain = async { while frames.recv().await.is_some() {} };
             let (result, _) = tokio::join!(child.wait(), drain);
             if let Err(error) = result {
                 log::warn!("[BACKGROUND_JS_RUNTIME] 等待后台退出失败: {error}");
             }
+            drop(stdin);
         }
     }
 }
@@ -336,8 +344,19 @@ async fn start_locked(
                 Ok(WorkerFrame::HostRequest { id, method, params }) => {
                     let writer = writer.clone();
                     let context_app = reader_app.clone();
+                    let asset_operation = if method == "context.assets.manage" {
+                        Some(if reader_state.0.closing.load(Ordering::SeqCst) {
+                            Err("应用正在退出".to_string())
+                        } else {
+                            reader_state.0.asset_operations.admit()
+                        })
+                    } else {
+                        None
+                    };
                     tokio::spawn(async move {
-                        let response = if method.starts_with("context.") {
+                        let response = if let Some(Err(message)) = &asset_operation {
+                            serde_json::json!({"type":"host-response","id":id,"ok":false,"error":{"code":"HOST_UNAVAILABLE","message":message}})
+                        } else if method.starts_with("context.") {
                             context::handle(context_app, id, &method, params).await
                         } else {
                             system_proxy::handle(id, &method, params).await

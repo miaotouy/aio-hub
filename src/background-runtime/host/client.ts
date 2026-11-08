@@ -16,7 +16,7 @@ interface Pending {
   reject(error: unknown): void;
   cleanup(): void;
 }
-/** Cancellation detaches the waiter; Main drains an already admitted durable transaction. */
+/** Ordinary waits detach on cancellation; completion-bound native work keeps its waiter until settlement. */
 export class BackgroundHostClient {
   private nextId = 0;
   private pending = new Map<number, Pending>();
@@ -28,7 +28,8 @@ export class BackgroundHostClient {
   call<M extends HostServiceMethod>(
     method: M,
     params: BackgroundHostServices[M]["params"],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: { waitForCompletion: true }
   ): Promise<BackgroundHostServices[M]["result"]> {
     if (this.closed)
       return Promise.reject(failure("HOST_CLOSED", "后台宿主连接已关闭"));
@@ -47,20 +48,23 @@ export class BackgroundHostClient {
         reject(error);
       };
       const abort = () => finish(signal!.reason);
-      const timer = setTimeout(
-        () => finish(failure("HOST_TIMEOUT", "后台宿主服务响应超时")),
-        this.timeoutMs
-      );
+      const timer = options?.waitForCompletion
+        ? undefined
+        : setTimeout(
+            () => finish(failure("HOST_TIMEOUT", "后台宿主服务响应超时")),
+            this.timeoutMs
+          );
       this.pending.set(id, {
         resolve: (value) =>
           resolve(value as BackgroundHostServices[M]["result"]),
         reject,
         cleanup: () => {
-          clearTimeout(timer);
+          if (timer !== undefined) clearTimeout(timer);
           signal?.removeEventListener("abort", abort);
         },
       });
-      signal?.addEventListener("abort", abort, { once: true });
+      if (!options?.waitForCompletion)
+        signal?.addEventListener("abort", abort, { once: true });
       try {
         this.send({
           type: "host-request",

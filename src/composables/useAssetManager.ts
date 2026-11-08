@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { invokeAsset } from "@/services/backend-assets-client";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { convertFileSrc, invoke } from "@/platform/native/core";
@@ -78,7 +79,7 @@ export const assetManagerEngine = {
    */
   getAssetBasePath: async (): Promise<string> => {
     if (_cachedBasePath) return _cachedBasePath;
-    _cachedBasePath = await invoke<string>("get_asset_base_path");
+    _cachedBasePath = await invokeAsset<string>("get_asset_base_path");
     return _cachedBasePath;
   },
 
@@ -89,7 +90,7 @@ export const assetManagerEngine = {
     originalPath: string,
     options?: AssetImportOptions
   ): Promise<AssetImportResult> => {
-    return await invoke<AssetImportResult>("import_asset_from_path", {
+    return await invokeAsset<AssetImportResult>("import_asset_from_path", {
       originalPath,
       options,
     });
@@ -118,7 +119,7 @@ export const assetManagerEngine = {
     options?: AssetImportOptions
   ): Promise<Asset> => {
     const uint8Array = new Uint8Array(bytes);
-    return await invoke<Asset>("import_asset_from_bytes", {
+    return await invokeAsset<Asset>("import_asset_from_bytes", {
       bytes: uint8Array,
       originalName,
       options,
@@ -234,7 +235,7 @@ export const assetManagerEngine = {
    * 列出所有已导入的资产
    */
   listAllAssets: async (): Promise<Asset[]> => {
-    return await invoke<Asset[]>("list_all_assets");
+    return await invokeAsset<Asset[]>("list_all_assets");
   },
 
   /**
@@ -244,7 +245,7 @@ export const assetManagerEngine = {
     assetId: string,
     origin: AssetOrigin
   ): Promise<Asset> => {
-    return await invoke<Asset>("add_asset_source", { assetId, origin });
+    return await invokeAsset<Asset>("add_asset_source", { assetId, origin });
   },
 
   /**
@@ -255,7 +256,7 @@ export const assetManagerEngine = {
     assetId: string,
     sourceModule: string
   ): Promise<{ deleted: boolean; asset: Asset | null }> => {
-    return await invoke<{ deleted: boolean; asset: Asset | null }>(
+    return await invokeAsset<{ deleted: boolean; asset: Asset | null }>(
       "remove_asset_source",
       {
         assetId,
@@ -268,14 +269,14 @@ export const assetManagerEngine = {
    * 完全删除资产（移除所有来源并删除文件）
    */
   removeAssetCompletely: async (assetId: string): Promise<void> => {
-    return await invoke<void>("remove_asset_completely", { assetId });
+    return await invokeAsset<void>("remove_asset_completely", { assetId });
   },
 
   /**
    * 根据 ID 获取单个资产
    */
   getAssetById: async (assetId: string): Promise<Asset | null> => {
-    return await invoke<Asset | null>("get_asset_by_id", { assetId });
+    return await invokeAsset<Asset | null>("get_asset_by_id", { assetId });
   },
 
   /**
@@ -283,7 +284,9 @@ export const assetManagerEngine = {
    * @returns {Promise<string[]>} 返回删除失败的资产 ID 列表
    */
   removeAssetsCompletely: async (assetIds: string[]): Promise<string[]> => {
-    return await invoke<string[]>("remove_assets_completely", { assetIds });
+    return await invokeAsset<string[]>("remove_assets_completely", {
+      assetIds,
+    });
   },
 
   /**
@@ -292,7 +295,7 @@ export const assetManagerEngine = {
   listAssetsPaginated: async (
     payload: ListAssetsPaginatedPayload
   ): Promise<PaginatedAssetsResponse> => {
-    return await invoke<PaginatedAssetsResponse>("list_assets_paginated", {
+    return await invokeAsset<PaginatedAssetsResponse>("list_assets_paginated", {
       payload,
     });
   },
@@ -301,21 +304,21 @@ export const assetManagerEngine = {
    * 获取资产统计信息
    */
   getAssetStats: async (): Promise<AssetStats> => {
-    return await invoke<AssetStats>("get_asset_stats");
+    return await invokeAsset<AssetStats>("get_asset_stats");
   },
 
   /**
    * 重建哈希索引 (用于查重)
    */
   rebuildHashIndex: async (): Promise<string> => {
-    return await invoke<string>("rebuild_hash_index");
+    return await invokeAsset<string>("rebuild_hash_index");
   },
 
   /**
    * 重建前端查询用的 Catalog 索引
    */
   rebuildCatalogIndex: async (): Promise<string> => {
-    return await invoke<string>("rebuild_catalog_index");
+    return await invokeAsset<string>("rebuild_catalog_index");
   },
 
   /**
@@ -327,7 +330,7 @@ export const assetManagerEngine = {
     assetId: string,
     base64Data: string
   ): Promise<Asset> => {
-    return await invoke<Asset>("save_asset_thumbnail", {
+    return await invokeAsset<Asset>("save_asset_thumbnail", {
       assetId,
       base64Data,
     });
@@ -342,7 +345,7 @@ export const assetManagerEngine = {
     assetId: string,
     waveform: number[]
   ): Promise<Asset> => {
-    return await invoke<Asset>("update_audio_waveform", {
+    return await invokeAsset<Asset>("update_audio_waveform", {
       assetId,
       waveform,
     });

@@ -23,6 +23,7 @@ pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value)
         "context.assets.publishTranscription" => {
             super::transcription_result::run(app, params).await
         }
+        "context.assets.manage" => super::assets::run(app, params).await,
         "context.assets.importGenerated" => super::generated_assets::run(app, params).await,
         "context.skills.builtinRoot" if params.is_null() => app
             .path()

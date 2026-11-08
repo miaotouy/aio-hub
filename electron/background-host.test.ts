@@ -619,3 +619,76 @@ it("rechecks nested file policy before forwarding an approved private recycle re
   expect(trashItem).toHaveBeenCalledExactlyOnceWith(directory);
   expect(await fs.readFile(child, "utf8")).toBe("keep");
 });
+it("keeps completion-bound asset calls attached across timeout and cancellation", async () => {
+  vi.useFakeTimers();
+  const send = vi.fn();
+  const client = new BackgroundHostClient(send, 20);
+  clients.push(client);
+  const controller = new AbortController();
+  let settled = false;
+  const pending = client
+    .call(
+      "context.assets.manage",
+      { command: "rebuild_catalog_index", args: {} },
+      controller.signal,
+      { waitForCompletion: true }
+    )
+    .finally(() => {
+      settled = true;
+    });
+  controller.abort();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(settled).toBe(false);
+  client.receive({
+    type: "host-response",
+    id: send.mock.calls[0][0].id,
+    ok: true,
+    result: "rebuilt",
+  });
+  await expect(pending).resolves.toBe("rebuilt");
+  const aborted = new AbortController();
+  aborted.abort();
+  await expect(
+    client.call(
+      "context.assets.manage",
+      { command: "get_asset_stats", args: {} },
+      aborted.signal,
+      { waitForCompletion: true }
+    )
+  ).rejects.toBeDefined();
+  expect(send).toHaveBeenCalledOnce();
+});
+it("delivers an admitted asset reply during graceful shutdown to release the worker lease", async () => {
+  const gate = deferred();
+  const { runtime, start } = setup(async (request) => {
+    if (request.method === "host.initialize") return environment;
+    await gate.promise;
+    return "committed";
+  });
+  const worker = await start();
+  const original = worker.postMessage.bind(worker);
+  let shutdownRequested = false;
+  worker.postMessage = (message) => {
+    if (message.type === "shutdown") {
+      shutdownRequested = true;
+      return;
+    }
+    original(message);
+  };
+  const operation = worker.client.call(
+    "context.assets.manage",
+    { command: "rebuild_hash_index", args: {} },
+    undefined,
+    { waitForCompletion: true }
+  );
+  const release = operation.then((result) => {
+    expect(result).toBe("committed");
+    worker.kill();
+  });
+  const stopping = runtime.shutdown();
+  await tick();
+  expect(shutdownRequested).toBe(true);
+  gate.resolve();
+  await release;
+  await stopping;
+});

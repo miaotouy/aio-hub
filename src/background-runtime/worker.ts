@@ -89,13 +89,13 @@ function shutdown(code = 0): Promise<void> {
   if (stopping) return stopping;
   closing = true;
   clearInterval(heartbeat);
-  host?.close();
   stopping = (async () => {
     try {
       await services?.shutdown();
     } catch {
       code = 1;
     }
+    host.close();
     process.exitCode = code;
     process.stdin.destroy();
   })();
@@ -161,6 +161,10 @@ function receive(message: unknown) {
       },
       {
         runtimeRoot: runtimeRoot!,
+        manageAssets: (request) =>
+          host.call("context.assets.manage", request, undefined, {
+            waitForCompletion: true,
+          }),
         getBuiltinSkillRoot: () =>
           host.call("context.skills.builtinRoot", undefined),
         recall: callRecall,
@@ -187,6 +191,7 @@ function receive(message: unknown) {
     );
     return;
   }
+  if (closing) return;
   const request = message as BackgroundJsRuntimeRequest;
   if (typeof request.id !== "string" || typeof request.method !== "string")
     throw new TypeError("Invalid worker request");
@@ -198,10 +203,9 @@ function receive(message: unknown) {
 let input = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk: string) => {
-  if (closing) return;
   input += chunk;
   let newline = input.indexOf("\n");
-  while (newline >= 0 && !closing) {
+  while (newline >= 0) {
     const frame = input.slice(0, newline);
     input = input.slice(newline + 1);
     if (Buffer.byteLength(frame, "utf8") > MAX_FRAME_BYTES) {
@@ -224,6 +228,8 @@ process.stdin.on("data", (chunk: string) => {
   }
 });
 process.stdin.on("end", () => {
+  // Completion replies cannot arrive after the input pipe has closed.
+  host.close();
   void shutdown();
 });
 process.once("exit", () => host?.close());
@@ -264,6 +270,10 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
+          manageAssets: (request) =>
+            host.call("context.assets.manage", request, undefined, {
+              waitForCompletion: true,
+            }),
           getBuiltinSkillRoot: () =>
             host.call("context.skills.builtinRoot", undefined),
           recall: callRecall,

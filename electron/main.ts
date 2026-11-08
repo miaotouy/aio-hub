@@ -277,6 +277,7 @@ const backgroundRuntime = new BackgroundRuntime({
       })
     ),
     assets: {
+      manage: ({ command, args }) => assetManager.run(command, args),
       publishTranscription: async ({ assetId, ...data }) =>
         (await assetManager.run("update_asset_derived_data", { assetId, key: "transcription", data })) as import("../src/types/asset-management").Asset,
       importGenerated: async (bytes, originalName, options) =>

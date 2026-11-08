@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+vi.mock("@/services/backend-assets-client", () => ({ invokeAsset: vi.fn() }));
 import { expect, it, vi } from "vitest";
 vi.mock("@/platform/native/core", () => ({
   invoke: vi.fn(),

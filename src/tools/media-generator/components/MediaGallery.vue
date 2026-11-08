@@ -26,6 +26,7 @@ import {
   RefreshCw,
 } from "lucide-vue-next";
 import { useAssetManager, type Asset } from "@/composables/useAssetManager";
+import { invokeAsset } from "@/services/backend-assets-client";
 import { invoke } from "@/platform/native/core";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { useVideoViewer } from "@/composables/useVideoViewer";
@@ -155,7 +156,7 @@ const loadData = async (append = false) => {
         const matchedAssets: Asset[] = [];
         for (const id of uniqueAssetIds) {
           try {
-            const asset = await invoke<Asset>("get_asset_by_id", {
+            const asset = await invokeAsset<Asset>("get_asset_by_id", {
               assetId: id,
             });
             if (asset) {

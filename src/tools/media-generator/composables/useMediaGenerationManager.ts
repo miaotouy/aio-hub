@@ -12,10 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { invokeAsset } from "@/services/backend-assets-client";
 import { computed, ref } from "vue";
 import { v4 as uuidv4 } from "uuid";
 import { findLastIndex } from "lodash-es";
-import { invoke } from "@/platform/native/core";
 import { writeTextFile, mkdir } from "@/platform/native/fs";
 import { fetch as tauriFetch } from "@/platform/native/http";
 import {
@@ -1133,7 +1133,7 @@ export function useMediaGenerationManager() {
       await mkdir(dirPath, { recursive: true });
       await writeTextFile(fullPath, JSON.stringify(metadata, null, 2));
 
-      await invoke("update_asset_derived_data", {
+      await invokeAsset("update_asset_derived_data", {
         assetId: asset.id,
         key: "generation",
         data: {

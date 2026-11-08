@@ -41,6 +41,10 @@ export interface BackgroundHostServices {
     params: import("./transcription-result").TranscriptionPublication;
     result: import("../../types/asset-management").Asset;
   };
+  "context.assets.manage": {
+    params: import("../../shared/runtime/assets").AssetManagementRequest;
+    result: unknown;
+  };
   "context.assets.root": { params: undefined; result: string };
   "context.assets.get": {
     params: { id: string };

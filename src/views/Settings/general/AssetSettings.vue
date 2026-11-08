@@ -20,6 +20,7 @@ import { InfoFilled, FolderOpened } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { open as openDialog } from "@/platform/native/dialog";
+import { invokeAsset } from "@/services/backend-assets-client";
 import { invoke } from "@/platform/native/core";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { resetAssetBasePathCache } from "@/composables/useAssetManager";
@@ -40,7 +41,7 @@ const loadConfig = async () => {
     customAssetPath.value = appSettingsStore.settings.customAssetPath || "";
 
     // 获取默认路径
-    defaultAssetPath.value = await invoke<string>("get_asset_base_path");
+    defaultAssetPath.value = await invokeAsset<string>("get_asset_base_path");
 
     // 获取当前实际使用的路径
     currentAssetPath.value = customAssetPath.value || defaultAssetPath.value;

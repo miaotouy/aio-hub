@@ -4,6 +4,8 @@ import {
   createSkillTools,
   type SkillManagementPorts,
 } from "./skills/management";
+import { createAssetManagementTool } from "./assets/management";
+import type { AssetManagementPort } from "../background-runtime/host/asset-management";
 import { BackendVcpTools } from "./vcp/tools";
 import { createSubAgentTool } from "./sub-agents/tool";
 import type { SubAgentRuntime } from "./sub-agents/runtime";
@@ -91,7 +93,8 @@ export class BackendServices {
     recycleFile?: import("./file-operator/runtime").FileOperatorPorts["recycle"],
     extractPdfText?: import("./file-operator/runtime").FileOperatorPorts["extractPdfText"],
     defaultFileDirectories?: () => Promise<string[]>,
-    skills?: SkillManagementPorts
+    skills?: SkillManagementPorts,
+    assets?: AssetManagementPort
   ) {
     this.fileSettings = new FileOperatorSettingsRepository(
       root,
@@ -148,6 +151,7 @@ export class BackendServices {
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
         ...(skills ? createSkillTools(root, skills) : []),
+        ...(assets ? [createAssetManagementTool(assets)] : []),
         fileTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries

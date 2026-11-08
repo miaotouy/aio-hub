@@ -11,10 +11,10 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { invokeAsset } from "@/services/backend-assets-client";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import type { DerivedDataInfo } from "@/types/asset-management";
 import { writeTextFile, mkdir } from "@/platform/native/fs";
-import { invoke } from "@/platform/native/core";
 
 export { getEffectiveConfig, getModelParams } from "../core/config";
 
@@ -58,7 +58,7 @@ export async function saveTranscriptionResult(
     derivedInfo.warning = "模型返回空内容";
   }
 
-  await invoke("update_asset_derived_data", {
+  await invokeAsset("update_asset_derived_data", {
     assetId,
     key: "transcription",
     data: derivedInfo,
@@ -74,7 +74,7 @@ export async function updateDerivedStatus(
   assetId: string,
   info: DerivedDataInfo
 ) {
-  await invoke("update_asset_derived_data", {
+  await invokeAsset("update_asset_derived_data", {
     assetId,
     key: "transcription",
     data: info,

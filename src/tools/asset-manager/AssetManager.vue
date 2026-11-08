@@ -151,6 +151,7 @@
 </template>
 
 <script setup lang="ts">
+import { invokeAsset } from "@/services/backend-assets-client";
 import { ref, computed, onMounted, watch, reactive } from "vue";
 import { invoke } from "@/platform/native/core";
 import { join } from "@/platform/native/path";
@@ -415,7 +416,7 @@ const handleShowInFolder = async (path: string) => {
 const handleDeleteAsset = async (assetId: string) => {
   try {
     // 使用新的批量完全删除命令
-    await invoke("remove_asset_completely", { assetId });
+    await invokeAsset("remove_asset_completely", { assetId });
 
     // 从本地列表中移除
     const index = assets.value.findIndex((a) => a.id === assetId);
@@ -506,7 +507,7 @@ const handleDeleteSelected = async () => {
 
     // 使用新的批量完全删除命令
     const idsToDelete = Array.from(selectedAssetIds.value);
-    const failedIds = await invoke<string[]>("remove_assets_completely", {
+    const failedIds = await invokeAsset<string[]>("remove_assets_completely", {
       assetIds: idsToDelete,
     });
 
@@ -768,7 +769,9 @@ const updateDuplicateHashesAfterDeletion = () => {
  */
 const handleFindDuplicates = async () => {
   try {
-    const result = await invoke<DuplicateFilesResult>("find_duplicate_files");
+    const result = await invokeAsset<DuplicateFilesResult>(
+      "find_duplicate_files"
+    );
     duplicateResult.value = result;
 
     // 构建重复文件哈希集合

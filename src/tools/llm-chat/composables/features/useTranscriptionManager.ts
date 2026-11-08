@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { invokeAsset } from "@/services/backend-assets-client";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { watch, computed } from "vue";
 import { listen, type UnlistenFn } from "@/platform/native/events";
@@ -33,7 +34,6 @@ import {
   persistedTranscriptionStatus,
   transcriptionModelIdentifier,
 } from "../../core/transcription-policy";
-import { invoke } from "@/platform/native/core";
 import type { Asset } from "@/types/asset-management";
 import { shouldAutoCreateTranscriptionTask } from "../../utils/transcriptionRetryPolicy";
 
@@ -343,7 +343,7 @@ export function useTranscriptionManager() {
    * 删除转写（物理删除衍生数据文件和 Catalog 中的记录）
    */
   const deleteTranscription = async (assetId: string) => {
-    await invoke("remove_asset_derived_data", {
+    await invokeAsset("remove_asset_derived_data", {
       assetId,
       key: "transcription",
     });

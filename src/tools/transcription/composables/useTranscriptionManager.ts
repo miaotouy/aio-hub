@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { invokeAsset } from "@/services/backend-assets-client";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type { Asset } from "@/types/asset-management";
@@ -307,9 +308,11 @@ export function useTranscriptionManager() {
       // 触发真正的人为中断
       task.abortController?.abort();
       if (task.assetType === "audio" || task.assetType === "video") {
-        void invoke("kill_ffmpeg_process", { taskId: task.id }).catch(error => {
-          logger.warn("停止转写预处理失败", { error, taskId: task.id });
-        });
+        void invoke("kill_ffmpeg_process", { taskId: task.id }).catch(
+          (error) => {
+            logger.warn("停止转写预处理失败", { error, taskId: task.id });
+          }
+        );
       }
     }
   };
@@ -318,7 +321,7 @@ export function useTranscriptionManager() {
    * 删除转写（物理删除衍生数据文件和 Catalog 中的记录）
    */
   const deleteTranscription = async (assetId: string) => {
-    await invoke("remove_asset_derived_data", {
+    await invokeAsset("remove_asset_derived_data", {
       assetId,
       key: "transcription",
     });

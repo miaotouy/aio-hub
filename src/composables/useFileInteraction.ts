@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { invokeAsset } from "@/services/backend-assets-client";
 import { ref, onMounted, onUnmounted, Ref, watch, reactive } from "vue";
-import { invoke } from "@/platform/native/core";
 import { emit } from "@/platform/native/events";
 import { nanoid } from "nanoid";
 import { customMessage } from "@/utils/customMessage";
@@ -213,7 +213,7 @@ export function useFileInteraction(options: FileInteractionOptions = {}) {
               try {
                 const hash = await calculateFileHash(file);
                 // 查找并尝试添加来源
-                const existingAsset = await invoke<Asset | null>(
+                const existingAsset = await invokeAsset<Asset | null>(
                   "find_asset_by_hash",
                   {
                     hash,
@@ -238,7 +238,7 @@ export function useFileInteraction(options: FileInteractionOptions = {}) {
               const bytes = new Uint8Array(arrayBuffer);
 
               // 调用后端 API 导入文件
-              realAsset = await invoke<Asset>("import_asset_from_bytes", {
+              realAsset = await invokeAsset<Asset>("import_asset_from_bytes", {
                 bytes: bytes,
                 originalName: filename,
                 options: {

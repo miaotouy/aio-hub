@@ -1,11 +1,11 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { invokeAsset } from "@/services/backend-assets-client";
 import { markRaw } from "vue";
 import { TranscriptionIcon } from "@aiohub/tool-icons";
 import type { ToolConfig } from "@/presentation/tools";
 import type { ToolPresentation } from "@/presentation/tools";
 import { FileText } from "lucide-vue-next";
-import { invoke } from "@/platform/native/core";
 import { join } from "@/platform/native/path";
 import { writeTextFile } from "@/platform/native/fs";
 import { useTranscriptionStore } from "./stores/transcriptionStore";
@@ -51,7 +51,7 @@ export async function openTranscriptionViewer(asset: Asset): Promise<void> {
         await writeTextFile(fullPath, content);
 
         // 更新元数据中的更新时间
-        await invoke("update_asset_derived_data", {
+        await invokeAsset("update_asset_derived_data", {
           assetId: asset.id,
           key: "transcription",
           data: {
@@ -64,7 +64,7 @@ export async function openTranscriptionViewer(asset: Asset): Promise<void> {
         transcriptionViewer.close();
       },
       onDelete: async () => {
-        await invoke("remove_asset_derived_data", {
+        await invokeAsset("remove_asset_derived_data", {
           assetId: asset.id,
           key: "transcription",
         });

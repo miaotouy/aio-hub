@@ -297,9 +297,9 @@ export class BackgroundRuntime {
     const reply = (response: HostServiceResponse) => {
       if (
         this.instance !== instance ||
-        instance.stopping ||
         instance.exited ||
-        this.closing
+        ((instance.stopping || this.closing) &&
+          request.method !== "context.assets.manage")
       )
         return;
       try {
@@ -325,6 +325,7 @@ export class BackgroundRuntime {
         "context.files.policy",
         "context.files.directories",
         "context.files.recycle",
+        "context.assets.manage",
         "context.assets.root",
         "context.assets.importGenerated",
         "context.assets.publishTranscription",

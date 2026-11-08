@@ -8,7 +8,7 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 
 ### 1.1. 统一资产管理 (Unified Asset Management)
 
-通过全局单例 `useAssetManager` 管理所有资产，实现跨工具的资产复用。
+资产查询与管理操作通过共享后台服务统一受理，`useAssetManager` 提供窗口内的列表投影和交互状态，各工具复用同一资产目录。
 
 - **统一存储**: 所有工具的资产都保存到统一的资产根目录。存储根按以下规则解析（见 `get_asset_base_path`，[`src-tauri/src/commands/asset_manager.rs`](../../../src-tauri/src/commands/asset_manager.rs)）：
   1. 优先读取应用设置（`$APPDATA/app-settings/settings.json`）中的 `customAssetPath`；该字段存在且非空时，直接以其作为资产根，目录不存在会自动创建。
@@ -25,7 +25,7 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 
 ### 1.2. 存储根与索引布局 (Storage Root & Index Layout)
 
-资产管理器通过共享宿主命令 `get_asset_base_path` 统一解析资产根目录，前端不自行拼接固定的 `$APPDATA/assets/` 路径：
+资产管理器通过后台查询 `get_asset_base_path` 统一取得宿主解析的资产根目录，前端不自行拼接固定的 `$APPDATA/assets/` 路径：
 
 - 如果应用设置中的 `customAssetPath` 存在且非空，则优先使用该路径作为资产根，并在需要时创建目录。
 - 如果未配置有效的 `customAssetPath`，则使用应用数据根下的 `assets` 目录作为默认资产根。
@@ -33,12 +33,16 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 
 ### 1.3. 宿主后端索引
 
-查询、筛选和排序通过宿主命令执行。Tauri 实现在 `src-tauri/src/commands/asset_manager.rs`；Electron 实现在 `electron/asset-manager.ts`，由 `electron/asset-store.ts` 维护索引与路径边界。两端沿用同一组前端命令和 JSONL/月度哈希格式。
+窗口通过 `backend-assets-client.ts` 调用共享后台的查询入口，筛选和排序继续由现有宿主目录执行。Tauri 实现在 `src-tauri/src/commands/asset_manager.rs`；Electron 实现在 `electron/asset-manager.ts`，由 `electron/asset-store.ts` 维护索引与路径边界。两端沿用同一组前端命令和 JSONL/月度哈希格式。
 
 - **核心优势**:
   - **高性能**: 通过读取资产根下 `.catalog/assets.jsonl` 索引文件到内存中进行快速筛选和排序。
   - **准确性**: 直接操作文件系统元数据，保证数据一致性。
-- **查询接口**: 前端通过 `invoke` 调用宿主命令（如 `list_assets_paginated`）执行查询。
+- **查询接口**: 列表、单条、分页、统计、重复文件扫描与根目录使用 `tools.query`，结果保持临时投影。
+- **管理任务**: 导入、来源关联、删除、缩略图、波形、附属数据和索引重建使用 `tools.submit` 与持久回执；按哈希查找可附带来源写入，也按管理任务受理。观察者断开后已接受的任务继续执行，相同操作身份返回原回执。原始字节、缩略图和附属正文关闭任务请求摘要。
+- **执行边界**: `src/backend/assets/management.ts` 负责受理与写操作串行化；私有 `context.assets.manage` 端口只接受明确列出的管理命令，现有 Tauri／Electron 目录仍是文件与索引写入所有者。Recall 备份、生成资产和转写发布继续复用各自宿主中的同一目录。共享 Bun 文件／索引所有者及备份事务交接留待下一批。
+- **取消与退出**: 排队写操作在开始时复检取消；已经进入宿主的操作持有原租约直到实际完成。宿主完成绑定的调用持续等待结果，Worker 退出期间仍接收完成回执。Tauri 写任务返回前同步确认 Catalog 落盘，退出时也等待已接受的原生资产操作。
+- **内容交付**: 二进制、Base64 和资产协议 URL 沿用专用内容端口；文档预览继续复用共享文档服务。导入进度沿用领域事件，任务页提供可重连的状态和结果。
 
 ### 1.4. 多维度分组与筛选 (Multi-dimensional Grouping & Filtering)
 
@@ -49,9 +53,10 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 
 ## 2. 架构概览
 
-- **State (`useAssetManager`)**: 全局单例 Composable，管理资产列表、统计信息和用户偏好。
+- **State (`useAssetManager`)**: 窗口列表、统计信息和交互投影；文件管理调用经共享后台客户端提交。
 - **View (`AssetManager.vue`)**: 负责 UI 渲染，包括网格/列表视图、筛选器和分组器。
-- **Engine (Host Backend)**: 负责实际的文件存储、索引、查询和去重逻辑；前端继续使用共享的平台命令入口。
+- **Backend (`src/backend/assets/management.ts`)**: 管理查询与持久任务，执行前检查服务状态及取消，管理后台写队列。
+- **Catalog (Host Backend)**: 负责文件存储、索引、查询、去重及既有备份事务，通过私有宿主端口接共享后台；两端原有数据格式与存储根规则沿用原样。
 - **DocumentViewer (`src/components/common/DocumentViewer.vue`)**: 负责资产管理器中的文档预览；资产管理器提供资产文件路径、文件名和 MIME 类型提示，不重复实现文档解析与渲染。
 - **DocumentConversionSettingsDialog**: 负责承接文档转换设置，并将配置持久化到资产管理器配置；转换程序选择、路径、超时和隔离配置由共享文档查看/转换流程使用。
 
@@ -66,24 +71,19 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 ```mermaid
 sequenceDiagram
     participant Tool as 其他工具
-    participant AM (useAssetManager)
-    participant Rust as 宿主后端
+    participant UI as 窗口资产客户端
+    participant Backend as 共享后台任务
+    participant Catalog as 宿主资产目录
     participant FS as 文件系统
-
-    Tool->>AM: importAssetFromBytes(buffer, { type: 'video/mp4' })
-    AM->>AM: 计算文件哈希值
-    AM->>Rust: 检查哈希是否存在
-
-    alt 已存在
-        Rust-->>AM: 返回已有 assetId
-    else 不存在
-        AM->>FS: 写入文件到当前资产根目录
-        AM->>Rust: 创建新的资产记录
-        Rust-->>AM: 返回新 assetId
-        Note right of AM: (异步) 如果是视频/音频, <br>则在后台提取缩略图/封面, <br>然后更新资产记录
-    end
-
-    AM-->>Tool: 返回 asset 对象
+    Tool->>UI: importAssetFromBytes(buffer, options)
+    UI->>Backend: 提交管理任务与操作身份
+    Backend-->>UI: 持久任务回执
+    Backend->>Catalog: 私有管理端口执行导入
+    Catalog->>FS: 校验、哈希查重、保存文件与索引
+    FS-->>Catalog: 写入完成
+    Catalog-->>Backend: 完整资产结果
+    Backend-->>UI: 可重连的完成状态与结果
+    UI-->>Tool: 返回 asset 对象
 ```
 
 ## 4. 核心逻辑
@@ -96,7 +96,6 @@ sequenceDiagram
 
 - **性能优化**: 当前索引机制（读取 `.catalog/assets.jsonl` 到内存）在资产超过10万个时可能遇到瓶颈。未来应考虑将索引迁移到 SQLite 数据库，以提升大规模数据集下的查询性能。
 - **视频处理**: 改进视频缩略图的生成速度和效率。
-
 
 ## 6. Electron 实现补充（2026-11-04）
 

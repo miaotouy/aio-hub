@@ -8,6 +8,10 @@ import {
   transcriptionPublication,
   transcriptionResultPath,
 } from "../src/background-runtime/host/transcription-result";
+import {
+  assetManagementRequest,
+  type AssetManagementPort,
+} from "../src/background-runtime/host/asset-management";
 import { contextKnowledgeRequest } from "../src/background-runtime/host/context-knowledge";
 
 import { fileRecycleRequest } from "../src/background-runtime/host/file-recycle";
@@ -30,6 +34,7 @@ export function createBackgroundHostServices(owners: {
     getDefaultDirectories?(): Promise<string[]>;
   };
   assets?: {
+    manage?: AssetManagementPort;
     getRoot(): Promise<string>;
     importGenerated?(
       bytes: Uint8Array,
@@ -88,6 +93,10 @@ export function createBackgroundHostServices(owners: {
       case "context.files.policy":
         if (!owners.files) throw new Error("文件策略服务尚未连接");
         return owners.files.load();
+      case "context.assets.manage": {
+        if (!owners.assets?.manage) throw new Error("资产管理服务尚未连接");
+        return owners.assets.manage(assetManagementRequest(request.params));
+      }
       case "context.assets.importGenerated": {
         if (!owners.assets?.importGenerated)
           throw new Error("生成资产服务尚未连接");

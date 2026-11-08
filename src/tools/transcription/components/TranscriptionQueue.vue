@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { invokeAsset } from "@/services/backend-assets-client";
 import { computed, ref, onMounted, onUnmounted } from "vue";
 import { useTranscriptionStore } from "../stores/transcriptionStore";
 import { useTranscriptionManager } from "../composables/useTranscriptionManager";
@@ -28,7 +29,6 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import DocumentViewer from "@/components/common/DocumentViewer.vue";
 import { customMessage } from "@/utils/customMessage";
-import { invoke } from "@/platform/native/core";
 import {
   CheckCircle2,
   Loader2,
@@ -292,7 +292,7 @@ const handleViewResult = async (task: TranscriptionTask) => {
         transcriptionViewer.close();
       },
       onDelete: async () => {
-        await invoke("remove_asset_derived_data", {
+        await invokeAsset("remove_asset_derived_data", {
           assetId: asset.id,
           key: "transcription",
         });

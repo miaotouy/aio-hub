@@ -151,7 +151,8 @@ export class BackgroundRuntimeServices {
                     )
                 : undefined,
             }
-          : undefined
+          : undefined,
+        context?.manageAssets
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);

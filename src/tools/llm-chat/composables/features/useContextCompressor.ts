@@ -12,43 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { useNodeManager } from "../session/useNodeManager";
-import { useLlmRequest } from "@/composables/useLlmRequest";
-import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
-import { createModuleLogger } from "@/utils/logger";
-import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { tokenCalculatorService } from "@/tools/token-calculator/token-calculator.registry";
-import { createContextCompressor } from "../../core/execution/contextCompressor";
-const logger = createModuleLogger("llm-chat/context-compressor");
-const errorHandler = createModuleErrorHandler("llm-chat/context-compressor");
-/** Renderer ports for the shared production compression implementation. */
+/** Manual compression is a saved-state backend command; this facade only exposes the UI action. */
 export function useContextCompressor() {
-  const { currentAgentId } = useLlmChatUiState();
-  const nodes = useNodeManager();
-  const { sendRequest } = useLlmRequest();
-  const agents = useAgentStore();
-  const store = useLlmChatStore();
-  return createContextCompressor({
-    ...nodes,
-    sendRequest,
-    logger,
-    getAgentBinding: (id) =>
-      agents.getAgentById(id || currentAgentId.value || "") ?? undefined,
-    getAgentCompressionConfig: () =>
-      agents.getAgentById(currentAgentId.value || "")?.parameters
-        ?.contextCompression,
-    getContextStats: () => store.contextStats,
-    calculateTokens: (...args) =>
-      tokenCalculatorService.calculateTokens(...args),
-    runContextCompression: (...args) => store.runContextCompression(...args),
-    persistSession: () => store.persistSessions(),
-    refreshContextStats: () => store.refreshContextStats(),
-    reportError: (error, message) =>
-      errorHandler.handle(error as Error, {
-        userMessage: message,
-        showToUser: false,
-      }),
-  });
+  return { manualCompress: useLlmChatStore().manualCompressContext };
 }

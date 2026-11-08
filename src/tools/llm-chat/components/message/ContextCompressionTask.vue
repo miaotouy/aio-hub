@@ -56,7 +56,7 @@ const statusLabel = computed(
           ? "正在生成摘要，新消息将在摘要完成后继续请求。"
           : task.status === "cancelled"
             ? "压缩已取消，继续使用原始上下文。"
-            : "压缩失败，继续使用原始上下文，可重新发起压缩。"
+            : task.error || "压缩失败，继续使用原始上下文，可重新发起压缩。"
       }}
     </p>
   </section>

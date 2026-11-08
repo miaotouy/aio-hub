@@ -15,6 +15,12 @@ export const COMPRESSION_SCHEMA = `
 CREATE TABLE IF NOT EXISTS chat_compressions(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,status TEXT NOT NULL,body_json TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS chat_compressions_session ON chat_compressions(session_id);
 `;
+// Token statistics can be filled while a window reconnects; they do not change summary material.
+function compressionSource(node: SessionDocument["nodes"][string]) {
+  const metadata = { ...node.metadata };
+  delete metadata.contentTokens;
+  return { ...node, childrenIds: [], metadata };
+}
 /** Accepted manual work and its successful tree commit share the session transaction. */
 export class ChatCompressionJournal {
   constructor(private ports: GenerationJournalPorts) {}
@@ -210,13 +216,15 @@ export class ChatCompressionJournal {
     });
     return this.stored(receipt.id);
   }
-  async list(sessionId: string): Promise<ChatCompressionSnapshot[]> {
+  async list(sessionId?: string): Promise<ChatCompressionSnapshot[]> {
     await this.ports.ready();
     return this.db
       .prepare(
-        "SELECT body_json FROM chat_compressions WHERE session_id=? ORDER BY rowid"
+        sessionId
+          ? "SELECT body_json FROM chat_compressions WHERE session_id=? ORDER BY rowid"
+          : "SELECT body_json FROM chat_compressions WHERE rowid IN (SELECT MAX(rowid) FROM chat_compressions GROUP BY session_id) ORDER BY rowid"
       )
-      .all(sessionId)
+      .all(...(sessionId ? [sessionId] : []))
       .map((row) => JSON.parse(String(row.body_json)));
   }
   async get(id: string) {
@@ -265,10 +273,7 @@ export class ChatCompressionJournal {
         if (
           !original ||
           !current ||
-          !equal(
-            { ...original, childrenIds: [] },
-            { ...current, childrenIds: [] }
-          )
+          !equal(compressionSource(original), compressionSource(current))
         )
           fail(
             "COMPRESSION_EDIT_CONFLICT",

@@ -62,6 +62,7 @@ import type { Asset } from "@/types/asset-management";
 import type { KnowledgeReference } from "@/tools/knowledge-base/types";
 import { createModuleLogger } from "@utils/logger";
 import { createSessionAccessManager } from "./session/sessionAccessManager";
+import { createBackendCompressionManager } from "./session/backendCompressionManager";
 import { createSessionRuntimeManager } from "./session/sessionRuntimeManager";
 import { createSessionHistoryManager } from "./session/sessionHistoryManager";
 import { createSessionGenerationManager } from "./session/sessionGenerationManager";
@@ -111,7 +112,32 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     sessionDetailMap,
     generatingNodes,
   });
-  onScopeDispose(() => backendGenerations.stop());
+  const backendCompressions = createBackendCompressionManager(
+    { sessionIndexMap, sessionDetailMap },
+    {
+      refreshStats: () => {
+        void refreshContextStats();
+      },
+    }
+  );
+  onScopeDispose(() => {
+    backendGenerations.stop();
+    backendCompressions.stop();
+  });
+  watch(
+    () => [...sessionDetailMap.value],
+    (entries, previous) => {
+      const old = new Map(previous);
+      for (const id of old.keys())
+        if (!sessionDetailMap.value.has(id)) backendCompressions.forget(id);
+      for (const [id, detail] of entries)
+        if (old.get(id) !== detail && detail.repositoryRevision !== undefined)
+          void backendCompressions
+            .attach(id)
+            .catch((error) => logger.warn("恢复压缩观察失败", error));
+    }
+  );
+  backendCompressions.start();
   const observedStorage = useChatStorageSeparated();
   const refreshObservedSession = createObservedSessionReader(
     { sessionIndexMap, sessionDetailMap },
@@ -868,11 +894,10 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     isNodeGenerating,
     getSessionGeneratingNodeIds,
     isSessionGenerating,
-    getContextCompressionTask: sessionRuntime.getContextCompressionTask,
-    isSessionCompressing: sessionRuntime.isSessionCompressing,
-    cancelContextCompression: sessionRuntime.cancelContextCompression,
-    runContextCompression: sessionRuntime.runContextCompression,
-    waitForContextCompression: sessionRuntime.waitForContextCompression,
+    getContextCompressionTask: backendCompressions.getTask,
+    isSessionCompressing: backendCompressions.isRunning,
+    cancelContextCompression: backendCompressions.cancel,
+    manualCompressContext: backendCompressions.manualCompress,
     currentMessageCount,
 
     // 按会话 id 的只读访问（不改变 currentSessionId）

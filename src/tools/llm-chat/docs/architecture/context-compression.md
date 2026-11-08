@@ -1,99 +1,83 @@
-# LLM Chat: 上下文压缩功能说明
+# LLM Chat：上下文压缩
 
-本文档描述了 LLM Chat 中上下文压缩功能的实现架构与交互逻辑。
+上下文压缩将较早的消息概括为摘要节点。原始消息保留在会话树中，后续模型请求沿摘要构建上下文；消息区以半透明遮罩显示被摘要覆盖的历史。
 
-> 2026-11-08：自动压缩由后台生成作用域执行。手动压缩的后台任务、持久回执、取消与事务提交已装配，窗口入口和任务投影待接入；进度见[整体重构计划](../../../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#56-手动上下文压缩后台任务与事务交接2026-11-08)。
+## 1. 执行与界面分工
 
-## 1. 设计理念：非破坏性遮罩
+- 共享算法位于 [`core/execution/contextCompressor.ts`](../../core/execution/contextCompressor.ts)，负责触发判断、范围选取、摘要材料、Token 统计及树变换。
+- [`ChatMaintenanceRuntime`](../../../../backend/chat/maintenance-runtime.ts) 装配保存态 Agent、模型、附件、Token 与持久化端口，执行自动压缩，并为手动任务提供受管作用域。
+- [`ChatCompressionRuntime`](../../../../backend/chat/compression-runtime.ts) 受理手动命令。操作身份、进度与终态保存在会话 SQLite 仓储，成功摘要与完成回执通过同一事务提交。
+- 窗口的 [`backendCompressionManager`](../../stores/session/backendCompressionManager.ts) 负责命令提交、观察、显式取消和安全投影。[`useContextCompressor`](../../composables/features/useContextCompressor.ts) 仅为工具栏和消息菜单提供手动操作入口。
 
-与传统的“上下文截断（直接丢弃旧消息）”不同，本项目采用**非破坏性遮罩**方案：
+### 1.1 手动命令
 
-- **压缩不是删除**：原始消息依然保留在对话树中。
-- **摘要替代**：将一组旧消息折叠为一个“摘要节点”，在构建 LLM 上下文时，使用摘要内容替代被隐藏的原始消息。
-- **视觉反馈**：在 UI 上，被压缩的消息以半透明遮罩形式显示，确保用户对上下文变化有感知。
+`chat.submitCompression` 接收操作身份、会话 ID、保存版本、Agent 身份、窗口阅读路径，以及可选的“压缩到此处”边界。窗口先排空该会话保存队列，再提交命令。后台从仓储读取材料与配置；相同操作身份可恢复同一回执。
 
-## 2. 核心功能
+`chat.listCompressions` 指定会话时返回该会话任务历史；省略会话时返回各会话最新手动任务及当前后台的自动压缩快照。自动压缩的执行归属沿生成任务管理，展示快照保留在后台内存中。
 
-### 2.1. 触发机制
+`chat.cancelCompression` 按任务身份取消。窗口刷新、会话重载或关闭观察只释放本地等待和投影；后台任务继续执行。新窗口读取任务快照后恢复进度。应用退出时后台停止，重启后未完成的持久手动任务标记为中断，用户可重新发起。
 
-由 `triggerMode` 与 `autoTrigger` 两个维度共同决定，**不再是简单的"自动/对话后/手动"三分法**。逻辑封装在 [`useContextCompressor.ts`](../../composables/features/useContextCompressor.ts) 中：
+### 1.2 投影与并发编辑
 
-- **触发维度 ([`triggerMode`](../../types/llm.ts:382))**：决定"用什么指标判断该不该压缩"，取值为 `"token" | "count" | "both"`：
-  - **`token`**（默认）：仅当当前活跃路径的总 Token 数超过 `tokenThreshold`（默认 80000）时判定为需要压缩。
-  - **`count`**：仅当当前路径的有效消息条数超过 `countThreshold`（默认 50）时判定为需要压缩。
-  - **`both`**：Token 或消息条数任一超阈值即判定为需要压缩（**OR 关系**，见 [`shouldCompress()`](../../composables/features/useContextCompressor.ts:66)）。
-  - **公共门槛**：所有模式都还要先满足 `minHistoryCount`（默认 15）这一最小历史条数门槛，否则直接早退（见 [`useContextCompressor.ts:52`](../../composables/features/useContextCompressor.ts:52)）。
-- **自动触发开关 ([`autoTrigger`](../../types/llm.ts:380))**：默认 `true`，决定"满足触发条件后是否自动执行"。设为 `false` 时即便阈值满足也不会自动压缩，仅保留手动入口。`useSingleNodeExecutor` 在每次助手消息完成后会异步调用 [`checkAndCompress()`](../../composables/features/useContextCompressor.ts:421)，由该函数同时检查 `enabled` 与 `autoTrigger`。
-- **手动触发**: 用户可通过 [`manualCompress()`](../../composables/features/useContextCompressor.ts:450)（工具栏按钮）调用，**忽略 `autoTrigger` 与 `triggerMode` 的阈值判断**，但仍受 `enabled` 与保护区数量限制约束。
+完成后，窗口读取已接受会话，通过仓储适配器的 `applyRuntimeSession` 更新消息树。投影前复检本地基线和对象身份；窗口已有新编辑时保留编辑，并提示先保存或导出后重新加载。相同任务在同一详情对象上只结算一次。
 
-### 2.1.1 配置位置与动态开关
+后台保存摘要时复检源消息和保存版本。压缩期间新受理的问题先落盘，摘要发布后衔接新增子节点；等待生成重新读取已接受树与摘要路径后继续。
 
-- **配置位置**: 压缩配置位于智能体的模型参数 ([`LlmParameters.contextCompression`](../../types/llm.ts:226)) 中，类型为 [`ContextCompressionConfig`](../../types/llm.ts:376)，实现了按 Agent 的精细化控制。
-- **动态开关**: 工具栏中的压缩按钮会根据当前智能体是否启用了压缩功能（`isContextCompressionEnabled`）动态决定其可用性。
+## 2. 触发和范围
 
-### 2.2. 增量摘要生成
+配置位于 Agent 的 `parameters.contextCompression`，编辑入口为 [`ContextCompressionConfigPanel.vue`](../../../agent-manager/components/parameters/ContextCompressionConfigPanel.vue)。
 
-系统支持**增量摘要（续写）**能力：
+### 2.1 自动与手动触发
 
-- 连续压缩时，系统会找到本次待压缩消息之前最近的已启用摘要节点，将其内容作为 `previous_summary`，并调用续写 Prompt（`CONTINUE_CONTEXT_COMPRESSION_PROMPT` 或用户配置的 `continueSummaryPrompt`）。
-- LLM 会参考“旧摘要”和“新消息”生成一份涵盖全量历史的新摘要；创建新摘要后，旧摘要会和本次新压缩的消息一起被隐藏，避免上下文中累积多个摘要或在多次压缩中丢失早期信息。
+- `enabled` 控制该 Agent 的压缩功能。
+- `autoTrigger` 默认开启。后台生成链在发送准备和回复完成后的维护阶段检查自动压缩。
+- `triggerMode` 支持 `token`、`count` 和 `both`；`both` 使用 OR 关系。
+- Token 阈值 `tokenThreshold` 默认为 80000，数量阈值 `countThreshold` 默认为 50；所有自动模式先满足 `minHistoryCount`（默认 15）。
+- 工具栏手动压缩跳过自动阈值，仍遵守启用状态与保护区。消息菜单“压缩到此处”以选中消息为显式边界。
+- 运行中的同会话压缩由后台协调，窗口重复点击合并等待。同一操作丢失受理响应时，窗口按操作身份查询回执。
 
-### 2.3. 压缩范围策略
+### 2.2 模型和提示词
 
-- **计数方式**：智能体的上下文压缩设置提供「按消息条数」与「按用户回合」，配置字段为 `countUnit: "message" | "user-turn"`。旧配置默认按消息条数。
-- **按消息条数**：每个可见的 user、assistant、tool 节点各占一个范围单位，沿用既有范围选取方式。
-- **按用户回合**：每条用户消息开启一个回合，后续助手回复与工具结果归入该回合，直到下一条用户消息。原生工具调用与 VCP 拆分消息使用同一规则，保护区和压缩区均按完整回合选取。旧压缩留下的开头助手／工具片段单独归为一组。
-- **保护区**：通过 `protectRecentCount`（默认 10）保留最近 N 个计数单位。
-- **压缩量**：通过 `compressCount`（默认 20）控制单次压缩的最大单位数，从最早的可见历史开始执行。范围排除 system 消息、摘要节点与已被摘要覆盖的节点。
-- **数量触发**：用户回合模式下，`countThreshold` 与 `minHistoryCount` 同样按回合计数；Token 阈值保持原有计算。旧消息条数模式保留原有有效路径节点数统计。
-- **切换记忆**：两种方式通过 `countsByUnit` 分别保存保护数量、单次压缩数量、最小历史数量和数量阈值。首次选择某种方式时使用默认数量，后续切回恢复该方式的设置；当前方式的数量继续存储在原有平铺字段中。
-- **可逆性**：虽然压缩节点在构建 LLM 上下文时会替代原始消息，但原始消息节点并未被删除，用户可以随时展开查看或回滚。
+默认复用当前 Agent 的模型，也可通过 `modelBinding` 指定压缩模型。摘要生成和摘要 Token 统计使用同一模型绑定。
 
-### 2.4. 会话任务与取消
+- `summaryPrompt` 用于首次压缩，支持 `{context}`。
+- `continueSummaryPrompt` 用于连续压缩，支持 `{previous_summary}` 和 `{context}`。
+- 摘要材料包括正文、虚拟文本、附件文本与已保存转写。连续压缩使用当前路径最近的有效摘要作为前情材料。
+- 工具栏动态压缩开关保存到 Agent 配置，后台下一次作用域读取保存态配置。
 
-- `sessionRuntimeManager` 管理会话级压缩任务、取消控制器和进度投影，手动与自动触发共用一个运行中的任务。
-- 压缩开始即在消息区展示默认折叠的进度卡片；卡片仅属于会话运行态。摘要生成与 Token 统计完成后，压缩器一次性插入完整摘要并调整父子关系，然后保存会话。摘要请求和 Token 统计使用同一摘要模型绑定。
-- 发送期间消息先上屏并持久化，助手展示等待状态。压缩与附件转写共用预处理等待控制器，准备完成后才提交模型请求。自动压缩范围截至发送前的父节点，保留新提交的问题。
-- 「停止生成」取消当前消息的等待并保留用户消息；「取消压缩」中止摘要任务，等待中的消息随后使用原始上下文继续执行。其他会话可独立发送。
-- 重新生成、继续生成和工具循环在编排层等待当前会话的压缩，并在发生等待后刷新路径；单次请求执行器使用调用方传入的路径。
-- 回复完成后触发的自动压缩独立运行，流式回复可正常收尾。失败或取消仅更新当前会话的进度卡片，原始树及消息计数保持原状。删除、清理与文件重载统一通过 `clearSessionRuntime` 取消任务，迟到的响应无法提交旧数据。
+### 2.3 计数与树变换
 
-### 2.5. 失败原因与用户反馈
+- `countUnit` 支持按消息条数或用户回合计数，默认为消息条数。
+- 用户回合从用户消息开始，包含后续助手回复和工具结果，直到下一条用户消息。原生工具调用与 VCP 拆分回复采用相同分组；旧压缩后开头的助手／工具片段单独成组。
+- `protectRecentCount` 默认保留最近 10 个单位；`compressCount` 默认每次压缩最早的 20 个可见单位。范围排除 system 消息、摘要节点和已被摘要覆盖的节点。
+- 用户回合模式的数量触发、最小历史数量、保护区和压缩量均按回合计算；Token 阈值保持 Token 计数。
+- 两种方式的数量设置分别记入 `countsByUnit`，切换时恢复相应设置。
+- 摘要生成与统计完成后插入完整节点，调整父子关系并保存。连续压缩将原摘要一并纳入遮罩，后续请求使用最新摘要。
 
-`checkAndCompress()` 的返回值通过 `failureReason` 区分「无需压缩」与「压缩请求失败」：
+## 3. 等待、取消与失败
 
-- `not-needed`：未启用、未达阈值、没有可压缩节点等，属于预期情况，自动触发时静默跳过；手动触发时提示"没有可压缩的消息，或历史记录不足"。
-- `request-failed`：摘要请求或提交失败，执行器记录错误，手动入口展示重试提示。
-- `cancelled`：用户取消压缩，保留原始上下文。
+消息先受理并保存，等待中的助手显示准备状态。压缩完成后，发送、续写、重新生成和工具循环刷新路径，再继续模型请求。
 
-## 3. 技术实现
+- “停止生成”取消当前消息的等待，保留已受理用户消息；独立手动压缩仍由后台持有。
+- “取消压缩”中止对应摘要任务，等待生成沿原始上下文继续。后台隔离迟到结果，资源端继续由原作用域排空。
+- 回复后的自动压缩独立收尾，其他会话可继续发送。
+- 删除或恢复会话会终止旧任务所有权并隔离迟到回调；普通阅读路径切换和窗口重载保留后台任务。
 
-### 3.1. 数据结构
+`CompressionResult.failureReason` 区分以下结果：
 
-压缩节点是一个特殊的 `ChatMessageNode`，其元数据包含：
+| 原因             | 含义与反馈                                                                   |
+| ---------------- | ---------------------------------------------------------------------------- |
+| `not-needed`     | 功能关闭、阈值未达或可压缩历史不足；自动检查静默跳过，手动入口提示历史不足。 |
+| `request-failed` | 摘要请求或保存失败；展示重试提示，后台记录诊断。                             |
+| `cancelled`      | 用户取消或作用域结束；保留原始上下文。                                       |
 
-- `isCompressionNode: true`：标识此为摘要节点。
-- `compressedNodeIds: string[]`：记录被此节点“遮罩”隐藏的消息 ID 列表。
-- `originalTokenCount` / `originalMessageCount`：记录压缩前的统计数据。
+## 4. 节点与展示
 
-### 3.2. UI 表现
+摘要沿用 `ChatMessageNode`，元数据包含 `isCompressionNode`、`compressedNodeIds`、`originalTokenCount` 和 `originalMessageCount`。
 
-- **消息列表**：[`MessageList.vue`](src/tools/llm-chat/components/message/MessageList.vue) 会计算当前路径上所有被隐藏的节点 ID。
-- **遮罩效果**：[`ChatMessage.vue`](src/tools/llm-chat/components/message/ChatMessage.vue) 接收 `isCompressed` 属性，被压缩的消息会呈现半透明状态（`opacity: 0.5`）。
-- **摘要渲染**：使用专门的 [`CompressionMessage.vue`](src/tools/llm-chat/components/message/CompressionMessage.vue) 组件展示摘要内容及压缩统计，默认折叠，按需展开或编辑。
+- [`MessageList.vue`](../../components/message/MessageList.vue) 根据当前路径汇总被遮罩的节点，并提供“压缩到此处”。
+- [`ChatMessage.vue`](../../components/message/ChatMessage.vue) 通过 `isCompressed` 呈现历史遮罩。
+- [`CompressionMessage.vue`](../../components/message/CompressionMessage.vue) 展示摘要和统计，默认折叠，支持展开和编辑。
+- [`ContextCompressionTask.vue`](../../components/message/ContextCompressionTask.vue) 展示运行、取消或失败状态；运行时可显式取消，展开失败卡片可查看可行动的错误。
 
-## 4. 配置管理
-
-配置项已集成在**智能体（Agent）参数设置**中，通过 [`ContextCompressionConfigPanel.vue`](src/tools/agent-manager/components/parameters/ContextCompressionConfigPanel.vue) 进行管理。
-
-主要配置项包括：
-
-- **启用开关**：是否开启此智能体的压缩功能。
-- **自动触发开关**：是否在发送时自动检测。
-- **触发阈值**：基于 Token 数或消息数。
-- **保护区设置**：保留最近不压缩的消息数量。
-- **提示词自定义**：支持自定义初始摘要和续写摘要的 Prompt 模板。
-
----
-
-_注：本功能由 `useContextCompressor` 核心模块驱动，确保了在保持长文本会话能力的同时，最大限度降低 Token 消耗。_
+施工记录见[整体重构计划](../../../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#57-手动压缩窗口交接与统一任务观察2026-11-08)。

@@ -15,6 +15,7 @@ export interface ChatCompressionCommand {
 export interface ChatCompressionSnapshot {
   id: string;
   operationId: string;
+  automatic?: true;
   sessionId: string;
   status: "running" | "completed" | "cancelled" | "failed" | "interrupted";
   acceptedSessionRevision: number;
@@ -32,7 +33,7 @@ export interface ChatCompressionRpc {
     result: ChatCompressionSnapshot;
   };
   "chat.listCompressions": {
-    params: { sessionId: string };
+    params: { sessionId?: string };
     result: ChatCompressionSnapshot[];
   };
   "chat.cancelCompression": {
@@ -54,7 +55,7 @@ export function createChatCompressionClient(transport: {
   return {
     submit: (command: ChatCompressionCommand) =>
       transport.call("chat.submitCompression", command),
-    list: (sessionId: string) =>
+    list: (sessionId?: string) =>
       transport.call("chat.listCompressions", { sessionId }),
     cancel: (id: string) => transport.call("chat.cancelCompression", { id }),
   };

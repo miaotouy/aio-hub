@@ -1,9 +1,9 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ref } from "vue";
-import { createSessionRuntimeManager } from "../../../stores/session/sessionRuntimeManager";
-let runtime: ReturnType<typeof createSessionRuntimeManager>;
-
-const mocks = vi.hoisted(() => ({
+import { createContextCompressor } from "../contextCompressor";
+import { switchCompressionCountUnit } from "../../../utils/contextCompressionCounting";
+const mocks = {
   addNodeToSession: vi.fn(),
   calculateTokens: vi.fn(),
   getAgentById: vi.fn(),
@@ -11,94 +11,35 @@ const mocks = vi.hoisted(() => ({
   persistSessions: vi.fn(),
   refreshContextStats: vi.fn(),
   sendRequest: vi.fn(),
-}));
-
-vi.mock("@/tools/llm-chat/composables/ui/useLlmChatUiState", () => ({
-  useLlmChatUiState: () => ({ currentAgentId: ref("agent-1") }),
-}));
-
-vi.mock("../../session/useNodeManager", () => ({
-  useNodeManager: () => ({
+};
+function compressorFixture() {
+  return createContextCompressor({
     getNodePath: mocks.getNodePath,
-    createNode: (node: Record<string, unknown>) => ({
+    createNode: (node) => ({
       ...node,
       id: "new-summary",
       childrenIds: [],
       metadata: node.metadata ?? {},
+      status: node.status ?? "complete",
     }),
     addNodeToSession: mocks.addNodeToSession,
-  }),
-}));
-
-vi.mock("@/composables/useLlmRequest", () => ({
-  useLlmRequest: () => ({ sendRequest: mocks.sendRequest }),
-}));
-
-vi.mock("../../settings/useChatSettings", () => ({
-  useChatSettings: () => ({
-    settings: ref({ modelPreferences: { defaultModel: "profile-1:model-1" } }),
-  }),
-}));
-
-vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
-  useAgentStore: () => ({ getAgentById: mocks.getAgentById }),
-}));
-
-vi.mock("@/tools/llm-chat/stores/llmChatStore", () => ({
-  useLlmChatStore: () => ({
-    ...runtime,
-    contextStats: undefined,
-    persistSessions: mocks.persistSessions,
+    sendRequest: mocks.sendRequest,
+    getAgentBinding: () => mocks.getAgentById(),
+    getAgentCompressionConfig: () =>
+      mocks.getAgentById()?.parameters?.contextCompression,
+    getContextStats: () => undefined,
+    calculateTokens: mocks.calculateTokens,
+    runContextCompression: async (_, operation) =>
+      operation(new AbortController().signal, () => {}),
+    persistSession: () => mocks.persistSessions(),
     refreshContextStats: mocks.refreshContextStats,
-  }),
-}));
-
-vi.mock("@/composables/useLlmProfiles", () => ({
-  useLlmProfiles: () => ({ enabledProfiles: ref([]) }),
-}));
-
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}));
-
-vi.mock("@/utils/errorHandler", () => ({
-  createModuleErrorHandler: () => ({ handle: vi.fn() }),
-}));
-
-vi.mock("@/tools/token-calculator/token-calculator.registry", () => ({
-  tokenCalculatorService: { calculateTokens: mocks.calculateTokens },
-}));
-
-import { useContextCompressor } from "../useContextCompressor";
-import { switchCompressionCountUnit } from "../../../utils/contextCompressionCounting";
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
+    reportError() {},
+    logger: { info() {}, warn() {}, debug() {}, error() {} },
   });
-  return { promise, resolve, reject };
 }
-
-describe("useContextCompressor", () => {
+describe("shared context compressor", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    runtime = createSessionRuntimeManager({
-      sessionDetailMap: ref(new Map()),
-      currentSessionId: ref(null),
-      abortControllers: ref(new Map()),
-      generatingNodes: ref(new Set()),
-      queuedSessionIds: ref(new Set()),
-      queuedSessionAgentIds: ref(new Map()),
-      findSessionIdByNodeId: () => null,
-    });
     mocks.addNodeToSession.mockImplementation((session, summaryNode) => {
       session.nodes[summaryNode.id] = summaryNode;
       session.nodes[summaryNode.parentId].childrenIds.push(summaryNode.id);
@@ -124,7 +65,7 @@ describe("useContextCompressor", () => {
     "includes full text materials in summary requests with previous summary=%s",
     async (previousSummary) => {
       const material = "  {{literal}}\r\n```ts\nconst value = 42;\n```\n😀  ";
-      const { generateSummary } = useContextCompressor();
+      const { generateSummary } = compressorFixture();
       await generateSummary(
         [
           {
@@ -219,7 +160,7 @@ describe("useContextCompressor", () => {
         session.nodes[summaryNode.parentId].childrenIds.push(summaryNode.id);
       });
 
-      const { manualCompress } = useContextCompressor();
+      const { manualCompress } = compressorFixture();
       const result = await manualCompress({} as any, detail as any);
 
       expect(result.success).toBe(true);
@@ -274,7 +215,7 @@ describe("useContextCompressor", () => {
     mocks.sendRequest.mockRejectedValue(new Error("API request failed"));
 
     const before = JSON.stringify(detail);
-    const { manualCompress } = useContextCompressor();
+    const { manualCompress } = compressorFixture();
     for (let attempt = 0; attempt < 2; attempt++) {
       await expect(
         manualCompress({} as any, detail as any)
@@ -327,105 +268,13 @@ describe("useContextCompressor", () => {
     return detail;
   };
 
-  // 保护提交契约：请求与 Token 统计完成前保持原树；取消和失败只更新运行态。
-  it("shares the task and commits a single completed summary before releasing waiters", async () => {
-    const detail = { ...prepareToolHistory(), id: "pending-session" };
-    const before = JSON.stringify(detail);
-    const response = deferred<{ content: string }>();
-    mocks.sendRequest.mockReturnValueOnce(response.promise);
-    const first = useContextCompressor().manualCompress(
-      {} as any,
-      detail as any
-    );
-    await vi.waitFor(() => expect(mocks.sendRequest).toHaveBeenCalledOnce());
-    expect(JSON.stringify(detail)).toBe(before);
-    expect(mocks.persistSessions).not.toHaveBeenCalled();
-    expect(runtime.getContextCompressionTask(detail.id)).toMatchObject({
-      status: "running",
-      messageCount: 2,
-    });
-    const second = useContextCompressor().manualCompress(
-      {} as any,
-      detail as any
-    );
-    const resumed = vi.fn(() => {
-      expect((detail.nodes as any)["new-summary"]).toMatchObject({
-        content: "summary",
-        status: "complete",
-      });
-    });
-    const waiting = runtime.waitForContextCompression(detail.id).then(resumed);
-    await Promise.resolve();
-    expect(resumed).not.toHaveBeenCalled();
-    expect(mocks.sendRequest).toHaveBeenCalledOnce();
-    response.resolve({ content: "summary" });
-    expect(await first).toMatchObject({ success: true });
-    expect(await second).toMatchObject({ success: true });
-    await waiting;
-    expect(resumed).toHaveBeenCalledOnce();
-    expect(runtime.getContextCompressionTask(detail.id)).toBeNull();
-  });
-
-  it.each(["resolve", "reject"] as const)(
-    "preserves the tree on cancellation and ignores a late provider %s",
-    async (outcome) => {
-      const detail = { ...prepareToolHistory(), id: `cancel-${outcome}` };
-      const before = JSON.stringify(detail);
-      const response = deferred<{ content: string }>();
-      mocks.sendRequest.mockReturnValueOnce(response.promise);
-      const result = useContextCompressor().manualCompress(
-        {} as any,
-        detail as any
-      );
-      await vi.waitFor(() => expect(mocks.sendRequest).toHaveBeenCalledOnce());
-      const signal = mocks.sendRequest.mock.calls[0][0].signal as AbortSignal;
-      const waiting = runtime.waitForContextCompression(detail.id);
-      runtime.cancelContextCompression(detail.id);
-      expect(signal.aborted).toBe(true);
-      await expect(result).resolves.toMatchObject({
-        success: false,
-        failureReason: "cancelled",
-      });
-      await waiting;
-      expect(runtime.getContextCompressionTask(detail.id)?.status).toBe(
-        "cancelled"
-      );
-      if (outcome === "resolve") response.resolve({ content: "late summary" });
-      else response.reject(new Error("late failure"));
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(JSON.stringify(detail)).toBe(before);
-      expect(mocks.persistSessions).not.toHaveBeenCalled();
-    }
-  );
-
-  it("clears an in-flight task on session reload without committing its late summary", async () => {
-    const detail = { ...prepareToolHistory(), id: "reload-session" };
-    const before = JSON.stringify(detail);
-    const response = deferred<{ content: string }>();
-    mocks.sendRequest.mockReturnValueOnce(response.promise);
-    const result = useContextCompressor().manualCompress(
-      {} as any,
-      detail as any
-    );
-    await vi.waitFor(() => expect(mocks.sendRequest).toHaveBeenCalledOnce());
-    runtime.clearSessionRuntime(detail.id);
-    await expect(result).resolves.toMatchObject({ failureReason: "cancelled" });
-    response.resolve({ content: "stale summary" });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(runtime.getContextCompressionTask(detail.id)).toBeNull();
-    expect(JSON.stringify(detail)).toBe(before);
-    expect(mocks.persistSessions).not.toHaveBeenCalled();
-  });
-
   it("uses the configured summary model for both generation and token counting", async () => {
     const detail = { ...prepareToolHistory(), id: "summary-model-session" };
     mocks.getAgentById().parameters.contextCompression.summaryModel = {
       profileId: "summary-profile",
       modelId: "summary-model",
     };
-    await useContextCompressor().manualCompress({} as any, detail as any);
+    await compressorFixture().manualCompress({} as any, detail as any);
     expect(mocks.sendRequest).toHaveBeenCalledWith(
       expect.objectContaining({ modelId: "summary-model" })
     );
@@ -452,7 +301,7 @@ describe("useContextCompressor", () => {
         countUnit: unit,
         compressCount: count,
       });
-      const { manualCompress } = useContextCompressor();
+      const { manualCompress } = compressorFixture();
       const result = await manualCompress({} as any, detail as any);
 
       expect(result).toMatchObject({
@@ -478,7 +327,7 @@ describe("useContextCompressor", () => {
       compressCount: 1,
     });
 
-    const result = await useContextCompressor().manualCompress(
+    const result = await compressorFixture().manualCompress(
       {} as any,
       detail as any,
       "a2"
@@ -511,7 +360,7 @@ describe("useContextCompressor", () => {
         compressCount: 1,
       });
 
-      const { checkAndCompress } = useContextCompressor();
+      const { checkAndCompress } = compressorFixture();
       const result = await checkAndCompress({} as any, detail as any);
       expect(result.success).toBe(expected);
       expect(mocks.sendRequest).toHaveBeenCalledTimes(expected ? 1 : 0);
@@ -547,7 +396,7 @@ describe("useContextCompressor", () => {
     });
   });
   it("inherits the current logical request binding for summaries", async () => {
-    const { generateSummary } = useContextCompressor();
+    const { generateSummary } = compressorFixture();
     await generateSummary([], {} as any, undefined, undefined, {
       profileId: "virtual",
       modelId: "logical",
@@ -559,7 +408,7 @@ describe("useContextCompressor", () => {
   it("requires an explicit summary binding when the parent binding is unavailable", async () => {
     mocks.getAgentById.mockReturnValue(undefined);
     await expect(
-      useContextCompressor().generateSummary([], {} as any)
+      compressorFixture().generateSummary([], {} as any)
     ).rejects.toThrow("配置摘要模型");
     expect(mocks.sendRequest).toHaveBeenCalledTimes(0);
   });

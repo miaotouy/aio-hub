@@ -452,3 +452,39 @@ it("preserves newer live edits made while an admitted maintenance save drains", 
     )
   ).toHaveLength(1);
 });
+
+it("projects automatic compression identity, progress, cancellation and successful completion through the shared task catalogue", async () => {
+  const held = deferred<LlmResponse>();
+  const state = await setup(() => held.promise);
+  const pending = state.scope.checkAndCompress(state.index, state.detail);
+  await vi.waitFor(() => expect(state.sendRequest).toHaveBeenCalledOnce());
+  const task = state.runtime.getAutomaticCompressions("session")[0];
+  expect(task).toMatchObject({
+    automatic: true,
+    status: "running",
+    messageCount: 2,
+    visible: true,
+  });
+  expect(state.runtime.cancelAutomaticCompression("unknown")).toBeNull();
+  expect(state.runtime.cancelAutomaticCompression(task.id)).toMatchObject({
+    id: task.id,
+    status: "cancelled",
+  });
+  expect(await pending).toMatchObject({
+    success: false,
+    failureReason: "cancelled",
+  });
+  held.resolve(response("Late summary"));
+  expect(state.runtime.getAutomaticCompressions("session")[0]).toMatchObject({
+    status: "cancelled",
+  });
+  await state.scope.checkAndCompress(state.index, state.detail);
+  // A subsequent attempt has a fresh identity and publishes its saved version on completion.
+  const completed = state.runtime.getAutomaticCompressions("session")[0];
+  expect(completed.id).not.toBe(task.id);
+  expect(completed).toMatchObject({
+    status: "completed",
+    result: { success: true },
+    sessionRevision: state.index.repositoryRevision,
+  });
+});

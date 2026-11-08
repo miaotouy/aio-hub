@@ -867,7 +867,10 @@ export const useMessageInputStore = defineStore(
           customMessage.error("上下文压缩失败，请重试");
         }
       } catch (error) {
-        errorHandler.error(error, "手动压缩失败");
+        errorHandler.handle(error, { showToUser: false });
+        customMessage.error(
+          error instanceof Error ? error.message : "上下文压缩失败，请重试"
+        );
       }
     };
 

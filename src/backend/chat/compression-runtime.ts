@@ -244,12 +244,15 @@ export class ChatCompressionRuntime {
   }
   async list(value: unknown) {
     assertArguments(value);
-    const v = value as { sessionId: string };
+    const v = value as { sessionId?: string };
     if (Object.keys(v).some((key) => key !== "sessionId"))
       fail("INVALID_COMPRESSION_COMMAND", "请选择需要读取的会话");
-    identity(v.sessionId);
+    if (v.sessionId !== undefined) identity(v.sessionId);
     await this.ready;
-    return this.backend.sessions.compressions.list(v.sessionId);
+    return [
+      ...(await this.backend.sessions.compressions.list(v.sessionId)),
+      ...this.maintenance.getAutomaticCompressions(v.sessionId),
+    ].sort((a, b) => a.acceptedAt - b.acceptedAt);
   }
   async cancel(value: unknown) {
     assertArguments(value);
@@ -258,6 +261,8 @@ export class ChatCompressionRuntime {
       fail("INVALID_COMPRESSION_COMMAND", "请选择需要取消的压缩任务");
     identity(v.id);
     await this.ready;
+    const automatic = this.maintenance.cancelAutomaticCompression(v.id);
+    if (automatic) return automatic;
     const task = await this.backend.sessions.compressions.update(v.id, {
       status: "cancelled",
       result: { success: false, failureReason: "cancelled" },

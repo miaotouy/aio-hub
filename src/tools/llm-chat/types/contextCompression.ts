@@ -29,4 +29,5 @@ export interface ContextCompressionTaskView {
   status: "running" | "cancelled" | "failed";
   messageCount: number;
   visible: boolean;
+  error?: string;
 }

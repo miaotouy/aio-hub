@@ -2372,6 +2372,26 @@ it("cancels accepted manual compression without saving a late summary", async ()
     status: "cancelled",
   });
 });
+it("commits manual compression alongside concurrent token statistics and preserves the accepted count", async () => {
+  const { release } = await heldCompression();
+  await editSession((saved) => {
+    saved.nodes.user.metadata = {
+      ...saved.nodes.user.metadata,
+      contentTokens: 271,
+    };
+  });
+  release.resolve("Summary after reconnecting statistics");
+  expect(await compressionStatus("completed")).toMatchObject({
+    result: { success: true },
+  });
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  expect(saved.detail.nodes.user.metadata?.contentTokens).toBe(271);
+  expect(
+    Object.values(saved.detail.nodes).filter(
+      (node) => node.metadata?.isCompressionNode
+    )
+  ).toMatchObject([{ content: "Summary after reconnecting statistics" }]);
+});
 it("preserves concurrent source edits and rejects their stale summary atomically", async () => {
   const { release } = await heldCompression();
   await editSession((saved) => {

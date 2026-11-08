@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import os from "node:os";
+import type { ChatCompressionSnapshot } from "../../shared/runtime/chat-compression";
 import { version } from "../../../package.json";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { ChatPipelineScope } from "./pipeline-runtime";
@@ -95,6 +96,7 @@ export class ChatMaintenanceRuntime {
     string,
     { completion: Promise<unknown>; cancel(): void }
   >();
+  private automaticStates = new Map<string, ChatCompressionSnapshot>();
   private namingSessions = new Set<string>();
   private unsupportedTitleModels = new Set<string>();
   constructor(
@@ -259,6 +261,23 @@ export class ChatMaintenanceRuntime {
             messageCount: 0,
             visible: false,
           };
+          const id = crypto.randomUUID(),
+            now = Date.now();
+          const automatic: ChatCompressionSnapshot | undefined = manual
+            ? undefined
+            : {
+                id,
+                operationId: id,
+                automatic: true,
+                sessionId: detail.id,
+                status: "running",
+                acceptedSessionRevision: index.repositoryRevision ?? 1,
+                acceptedAt: now,
+                updatedAt: now,
+                messageCount: 0,
+                visible: false,
+              };
+          if (automatic) this.automaticStates.set(detail.id, automatic);
           const baseline = draftState(index, detail);
           const nextIndex = structuredClone(index),
             nextDetail = structuredClone(detail);
@@ -299,6 +318,12 @@ export class ChatMaintenanceRuntime {
               operation(combined, (count) => {
                 view.messageCount = count;
                 view.visible = true;
+                if (automatic)
+                  Object.assign(automatic, {
+                    messageCount: count,
+                    visible: true,
+                    updatedAt: Date.now(),
+                  });
                 options.onCompressionProgress?.(count);
               }),
             persistSession: (nextIndex, nextDetail) =>
@@ -335,6 +360,23 @@ export class ChatMaintenanceRuntime {
                   ? "cancelled"
                   : "request-failed",
               };
+            })
+            .then((result) => {
+              if (automatic)
+                Object.assign(automatic, {
+                  status:
+                    result.success || result.failureReason === "not-needed"
+                      ? "completed"
+                      : result.failureReason === "cancelled"
+                        ? "cancelled"
+                        : "failed",
+                  result,
+                  sessionRevision: result.success
+                    ? index.repositoryRevision
+                    : undefined,
+                  updatedAt: Date.now(),
+                });
+              return result;
             })
             .finally(() => {
               if (this.compressionTasks.get(detail.id)?.promise === promise)
@@ -432,6 +474,26 @@ export class ChatMaintenanceRuntime {
       if (this.heldCompressions.get(sessionId) === entry)
         this.heldCompressions.delete(sessionId);
     };
+  }
+  getAutomaticCompressions(sessionId?: string): ChatCompressionSnapshot[] {
+    return [...this.automaticStates.values()]
+      .filter((task) => sessionId === undefined || task.sessionId === sessionId)
+      .map((task) => structuredClone(task));
+  }
+  cancelAutomaticCompression(id: string): ChatCompressionSnapshot | null {
+    const task = [...this.automaticStates.values()].find(
+      (task) => task.id === id
+    );
+    if (!task) return null;
+    if (task.status === "running") {
+      this.compressionTasks.get(task.sessionId)?.controller.abort();
+      Object.assign(task, {
+        status: "cancelled",
+        updatedAt: Date.now(),
+        result: { success: false, failureReason: "cancelled" },
+      });
+    }
+    return structuredClone(task);
   }
   getCompressionState(sessionId: string) {
     const task = this.compressionTasks.get(sessionId);

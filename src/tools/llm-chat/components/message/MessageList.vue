@@ -48,6 +48,8 @@ import {
   rendererViewportKey,
 } from "@/tools/rich-text-renderer/composables/useRendererViewState";
 
+import { customMessage } from "@/utils/customMessage";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import ContextCompressionTask from "./ContextCompressionTask.vue";
 import { useContextCompressor } from "../../composables/features/useContextCompressor";
 import MessageRow from "./MessageRow.vue";
@@ -74,6 +76,9 @@ const props = defineProps<Props>();
 
 const store = useLlmChatStore();
 const { manualCompress } = useContextCompressor();
+const compressionErrors = createModuleErrorHandler(
+  "llm-chat/manual-compression"
+);
 const { settings } = useChatSettings();
 
 // 会话作用域：有值时读写显式绑定到该会话，不再依赖 currentSessionId
@@ -722,9 +727,22 @@ function messageActions(msg: ChatMessageNode) {
       handleReparseTools(msg.id, options),
     screenshot: () => emit("screenshot", msg.id),
     "compress-to-here": () => {
-      if (isSessionReadOnly.value || !props.sessionIndex || !props.sessionDetail)
+      if (
+        isSessionReadOnly.value ||
+        !props.sessionIndex ||
+        !props.sessionDetail
+      )
         return;
-      void manualCompress(props.sessionIndex, props.sessionDetail, msg.id);
+      void manualCompress(
+        props.sessionIndex,
+        props.sessionDetail,
+        msg.id
+      ).catch((error) => {
+        compressionErrors.handle(error, { showToUser: false });
+        customMessage.error(
+          error instanceof Error ? error.message : "上下文压缩失败，请重试"
+        );
+      });
     },
     "update-translation": (
       translation: NonNullable<ChatMessageNode["metadata"]>["translation"]

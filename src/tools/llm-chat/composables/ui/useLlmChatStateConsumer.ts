@@ -83,7 +83,6 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
   const syncedFavoriteFolders = ref<any[]>([]);
   const syncedCurrentSessionData = ref<ChatSessionDetail | null>(null);
   const syncedCurrentSessionId = ref<string | null>(null);
-  const syncedWorldbooks = ref<any[]>([]);
   const syncedIsSending = ref(false);
   const syncedGeneratingNodes = ref<string[]>([]);
   // const syncedParameters = ref({ isSending: false, disabled: true }); // 已废弃，使用独立的 IS_SENDING 和推导的 disabled
@@ -100,7 +99,6 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
       key: CHAT_STATE_KEYS.CURRENT_SESSION_DATA,
     },
     { state: syncedCurrentSessionId, key: CHAT_STATE_KEYS.CURRENT_SESSION_ID },
-    { state: syncedWorldbooks, key: CHAT_STATE_KEYS.WORLDBOOK_INDEX },
     { state: syncedIsSending, key: CHAT_STATE_KEYS.IS_SENDING }, // 关键修复：同步 isSending 状态
     { state: syncedGeneratingNodes, key: CHAT_STATE_KEYS.GENERATING_NODES }, // 关键修复：同步 generatingNodes 状态
     // { state: syncedParameters, key: CHAT_STATE_KEYS.PARAMETERS }, // 已废弃
@@ -214,16 +212,7 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
 
   void userProfileStore.loadProfiles();
 
-  watch(
-    syncedWorldbooks,
-    (newWbs) => {
-      if (newWbs) {
-        logger.info("接收到 worldbooks 同步数据", { count: newWbs.length });
-        worldbookStore.worldbooks = newWbs;
-      }
-    },
-    { deep: true }
-  );
+  void worldbookStore.loadWorldbooks();
 
   watch(syncedIsSending, (newValue) => {
     // isSending 已由 generatingNodes 推导；这里只保留订阅，兼容上游旧状态包。

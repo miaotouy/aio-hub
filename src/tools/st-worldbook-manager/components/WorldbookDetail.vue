@@ -15,9 +15,11 @@
 -->
 
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, onBeforeUnmount } from "vue";
+import { createWorldbookEditor } from "../composables/useWorldbookEditor";
+import { ElMessageBox } from "element-plus";
 import { useWorldbookStore } from "../stores/worldbookStore";
-import type { STWorldbook, STWorldbookEntry } from "../types/worldbook";
+import type { STWorldbookEntry } from "../types/worldbook";
 import { STWorldbookLogic, STWorldbookPosition } from "../types/worldbook";
 import {
   Plus,
@@ -46,8 +48,9 @@ const props = defineProps<{
 }>();
 
 const store = useWorldbookStore();
-const loading = ref(false);
-const currentBook = ref<STWorldbook | null>(null);
+const editor = createWorldbookEditor(store);
+const { loading, currentBook, saving, saveError } = editor;
+onBeforeUnmount(editor.dispose);
 const selectedEntryUid = ref<number | null>(null);
 const searchQuery = ref("");
 
@@ -55,6 +58,7 @@ const searchQuery = ref("");
 const moveCopyDialogVisible = ref(false);
 const moveCopyTargetId = ref("");
 const isMoveMode = ref(false);
+const transferring = ref(false);
 
 const detailContainerRef = ref<HTMLElement | null>(null);
 const { width } = useElementSize(detailContainerRef);
@@ -72,36 +76,28 @@ const sortOrder = ref<"asc" | "desc">("desc");
 // 紧凑模式 (对应酒馆的展开/折叠视觉效果)
 const isCompact = ref(false);
 
-// 加载数据
+// Each open editor owns its fixed revision and preserves failed drafts when switching books.
 const loadBook = async () => {
   if (!props.id) return;
-  loading.value = true;
+  selectedEntryUid.value = null;
+  await editor.open(props.id);
+  const entries = Object.values(currentBook.value?.entries ?? {});
+  if (entries.length)
+    selectedEntryUid.value = entries.sort((a, b) => b.order - a.order)[0].uid;
+};
+watch(() => props.id, loadBook, { immediate: true });
+const reloadBook = async () => {
   try {
-    const book = await store.getWorldbookContent(props.id);
-    if (book) {
-      // 深拷贝以断开引用，避免直接修改 store
-      currentBook.value = JSON.parse(JSON.stringify(book));
-
-      // 如果没有选中条目，且有条目，默认选中第一个
-      if (!selectedEntryUid.value) {
-        const entries = Object.values(book.entries);
-        if (entries.length > 0) {
-          // 按 Order 排序选第一个
-          const sorted = entries.sort(
-            (a, b) => (b.order || 0) - (a.order || 0)
-          );
-          selectedEntryUid.value = sorted[0].uid;
-        }
-      }
-    }
+    await ElMessageBox.confirm(
+      "重新加载会替换当前编辑内容，是否继续？",
+      "重新加载世界书",
+      { lockScroll: false }
+    );
+    await editor.open(props.id, true);
   } catch (error) {
-    customMessage.error("加载世界书失败");
-  } finally {
-    loading.value = false;
+    if (error instanceof Error) customMessage.error(error.message);
   }
 };
-
-watch(() => props.id, loadBook, { immediate: true });
 
 // 条目列表处理
 const entryList = computed(() => {
@@ -262,55 +258,39 @@ const executeMoveCopy = async () => {
   if (!currentEntry.value || !moveCopyTargetId.value || !currentBook.value)
     return;
 
-  const targetId = moveCopyTargetId.value;
-  const entryToProcess = JSON.parse(JSON.stringify(currentEntry.value));
-
+  if (transferring.value) return;
+  transferring.value = true;
   try {
-    // 1. 获取目标世界书内容
-    const targetBook = await store.getWorldbookContent(targetId);
-    if (!targetBook) {
-      customMessage.error("获取目标世界书失败");
-      return;
-    }
-
-    // 2. 注入条目（生成新 UID 避免冲突，除非是完全不同的书，但生成新 UID 更安全）
-    const newUid = Date.now();
-    entryToProcess.uid = newUid;
-    targetBook.entries[newUid] = entryToProcess;
-
-    // 3. 保存目标世界书
-    await store.updateWorldbook(targetId, targetBook);
-
-    // 4. 如果是移动模式，从当前书中删除
-    if (isMoveMode.value) {
-      const oldUid = currentEntry.value.uid;
-      delete currentBook.value.entries[oldUid];
-      selectedEntryUid.value = null;
-      await saveChanges();
-      customMessage.success("条目已移动到目标世界书");
-    } else {
-      customMessage.success("条目已复制到目标世界书");
-    }
-
+    await editor.transfer(
+      moveCopyTargetId.value,
+      currentEntry.value.uid,
+      isMoveMode.value
+    );
+    if (isMoveMode.value) selectedEntryUid.value = null;
+    customMessage.success(
+      isMoveMode.value ? "条目已移动到目标世界书" : "条目已复制到目标世界书"
+    );
     moveCopyDialogVisible.value = false;
   } catch (error) {
-    customMessage.error("操作失败");
+    customMessage.error(
+      error instanceof Error ? error.message : "操作失败，请重试"
+    );
+  } finally {
+    transferring.value = false;
   }
 };
 
-// 自动保存
-const saveChanges = useDebounceFn(async () => {
-  if (!currentBook.value || !props.id) return;
-  await store.updateWorldbook(props.id, currentBook.value);
-}, 100);
-
-// 监听整个世界书内容变化触发保存 (包括列表中的行内编辑)
+const delayedSave = useDebounceFn(
+  (work: () => Promise<unknown>) => work(),
+  100
+);
+const saveChanges = () => delayedSave(editor.captureSave()).catch(() => {});
 watch(
   currentBook,
   () => {
-    saveChanges();
+    if (!loading.value) void saveChanges();
   },
-  { deep: true }
+  { deep: true, flush: "sync" }
 );
 
 // 辅助选项
@@ -428,9 +408,18 @@ const getCompositePosition = (entry: STWorldbookEntry) => {
 <template>
   <div
     class="wb-detail-container"
+    v-loading="loading"
     ref="detailContainerRef"
     :class="{ 'is-inner-narrow': !isInnerWide, 'is-compact': isCompact }"
   >
+    <div v-if="saveError" class="worldbook-save-error" role="alert">
+      <span>{{ saveError }}</span>
+      <el-button v-if="currentBook" size="small" @click="saveChanges"
+        >重试保存</el-button
+      >
+      <el-button size="small" @click="reloadBook">重新加载</el-button>
+    </div>
+    <span v-else-if="saving" class="worldbook-saving">正在保存…</span>
     <!-- 内部窄屏模式：顶部导航 -->
     <div v-if="!isInnerWide" class="inner-mobile-header">
       <div class="mobile-nav-left">
@@ -1184,6 +1173,7 @@ const getCompositePosition = (entry: STWorldbookEntry) => {
           <el-button
             type="primary"
             :disabled="!moveCopyTargetId"
+            :loading="transferring"
             @click="executeMoveCopy"
           >
             确定
@@ -1195,6 +1185,33 @@ const getCompositePosition = (entry: STWorldbookEntry) => {
 </template>
 
 <style scoped>
+.worldbook-save-error {
+  position: absolute;
+  z-index: 20;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px;
+  background: var(--el-bg-color-overlay);
+  color: var(--el-color-danger);
+  border: 1px solid var(--el-border-color);
+  border-radius: 8px;
+}
+.worldbook-save-error span {
+  flex: 1;
+}
+.worldbook-saving {
+  position: absolute;
+  z-index: 20;
+  bottom: 12px;
+  right: 12px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
 .wb-detail-container {
   display: flex;
   flex-direction: row;

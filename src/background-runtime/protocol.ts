@@ -68,6 +68,8 @@ export type BackgroundUserProfilesChangedEvent = {
   type: "user-profiles-changed";
 };
 
+export type BackgroundWorldbooksChangedEvent = { type: "worldbooks-changed" };
+
 export type BackgroundChatSettingsChangedEvent = {
   type: "chat-settings-changed";
 };

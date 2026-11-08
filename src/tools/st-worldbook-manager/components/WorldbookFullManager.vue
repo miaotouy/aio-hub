@@ -154,7 +154,7 @@ const handleCreate = async () => {
       customMessage.success(`世界书《${name}》已创建`);
     }
   } catch (error) {
-    // 取消
+    if (error instanceof Error) customMessage.error(error.message);
   }
 };
 
@@ -162,6 +162,7 @@ const handleRename = async () => {
   if (!selectedWbId.value) return;
   const wb = worldbookStore.worldbooks.find((w) => w.id === selectedWbId.value);
   if (!wb) return;
+  const expectedRevision = wb.revision;
 
   try {
     const { value: newName } = await ElMessageBox.prompt(
@@ -177,11 +178,11 @@ const handleRename = async () => {
       }
     );
     if (newName && newName !== wb.name) {
-      await worldbookStore.renameWorldbook(wb.id, newName);
+      await worldbookStore.renameWorldbook(wb.id, newName, expectedRevision);
       customMessage.success("已重命名");
     }
   } catch (error) {
-    // 取消
+    if (error instanceof Error) customMessage.error(error.message);
   }
 };
 
@@ -194,7 +195,7 @@ const handleDuplicate = async () => {
       customMessage.success("已克隆世界书");
     }
   } catch (error) {
-    customMessage.error("克隆失败");
+    customMessage.error(error instanceof Error ? error.message : "克隆失败");
   }
 };
 
@@ -209,7 +210,7 @@ const handleDelete = async () => {
         ? worldbookStore.worldbooks[0].id
         : null;
   } catch (error) {
-    customMessage.error("删除失败");
+    customMessage.error(error instanceof Error ? error.message : "删除失败");
   }
 };
 const handleExport = async () => {
@@ -250,6 +251,12 @@ const handleSelectAll = (val: any) => {
 
 const handleBatchDelete = async () => {
   if (selectedIds.value.size === 0) return;
+  const idsToDelete = Array.from(selectedIds.value);
+  const revisions = Object.fromEntries(
+    worldbookStore.worldbooks
+      .filter((item) => idsToDelete.includes(item.id))
+      .map((item) => [item.id, item.revision])
+  );
   try {
     await ElMessageBox.confirm(
       `确定要删除选中的 ${selectedIds.value.size} 本世界书吗？此操作不可恢复。`,
@@ -262,8 +269,7 @@ const handleBatchDelete = async () => {
       }
     );
 
-    const idsToDelete = Array.from(selectedIds.value);
-    await worldbookStore.deleteWorldbooks(idsToDelete);
+    await worldbookStore.deleteWorldbooks(idsToDelete, revisions);
 
     selectedIds.value.clear();
     customMessage.success("批量删除成功");
@@ -276,7 +282,7 @@ const handleBatchDelete = async () => {
           : null;
     }
   } catch (error) {
-    // 取消或失败
+    if (error instanceof Error) customMessage.error(error.message);
   }
 };
 

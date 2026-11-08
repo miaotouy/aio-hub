@@ -251,6 +251,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),
   onChatSettingsChanged: () => publish('chat-settings://changed', null),
+  onWorldbooksChanged: () => publish('worldbooks://changed', null),
   onSkillSettingsChanged: () => publish('skill-settings://changed', null),
   onVcpSettingsChanged: () => publish('vcp-settings://changed', null),
   onVcpRuntimeChanged: () => publish('vcp-runtime://changed', null),

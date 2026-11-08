@@ -22,7 +22,7 @@ import { useWorldbookStore } from "./stores/worldbookStore";
 const worldbookStore = useWorldbookStore();
 
 onMounted(() => {
-  // 初始化状态同步，确保分离窗口能与主窗口同步
+  // 各窗口直接观察共享后台目录
   worldbookStore.initializeSync();
 });
 </script>

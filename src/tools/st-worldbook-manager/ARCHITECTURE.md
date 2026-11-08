@@ -1,67 +1,52 @@
-# ST 世界书管理器架构文档 (ST Worldbook Manager)
+# ST 世界书管理器架构
 
-## 概述
+## 所有权
 
-ST 世界书管理器（`st-worldbook-manager`）是一个完全自治、独立的工具模块，用于管理和编辑 SillyTavern 格式的世界书（Worldbook）。
-该模块最初作为 `llm-chat` 的子模块存在，现已完全剥离解耦，成为平级工具。`llm-chat` 和 `user-profile` 等模块通过单向依赖引用该工具提供的组件、Store 和类型定义。
+世界书是聊天上下文的共享配置。Bun 后台保存目录、内容、版本和操作回执；窗口持有列表投影与编辑草稿。聊天预览和正式生成通过同一仓储读取保存态，并固定本次作用域的世界书内容。
 
-## 目录结构
+## 后台仓储
 
-```
-st-worldbook-manager/
-├── st-worldbook-manager.registry.ts   # 工具注册文件
-├── StWorldbookManager.vue             # 主入口组件（独立窗口/内嵌面板）
-├── ARCHITECTURE.md                    # 本文件
-├── components/                        # 世界书相关 UI 组件
-│   ├── WorldbookDetail.vue            # 世界书详情编辑组件
-│   ├── WorldbookFullManager.vue       # 完整管理器（含侧边栏和详情）
-│   ├── WorldbookManager.vue           # 简易管理器
-│   ├── WorldbookManagerDialog.vue     # 管理器弹窗
-│   ├── WorldbookOverview.vue          # 世界书概览卡片
-│   └── WorldbookSelector.vue          # 世界书下拉选择器
-├── composables/
-│   └── storage/
-│       └── useWorldbookStorage.ts     # 存储层（支持冷启动自动迁移）
-├── services/
-│   ├── worldbookExportService.ts      # 导出服务
-│   └── worldbookImportService.ts      # 导入服务
-├── stores/
-│   └── worldbookStore.ts              # Pinia 状态管理（Store ID: stWorldbookManager）
-└── types/
-    └── worldbook.ts                   # 世界书强类型定义
-```
+- `src/backend/worldbooks/repository.ts` 使用应用目录下的 `backend/worldbooks.sqlite`，复用 Bun／Node SQLite 适配器。
+- 目录元数据、内容和每本书的编辑版本存于同一行；批量改动、目录版本与操作回执在一个事务提交。跨书移动同时更新源书与目标书，批量删除同时校验所有预期版本。
+- 新接受的保存使用新版本；操作标识及完整命令指纹约束重试。原操作重放返回原回执，已经被后续保存覆盖的内容保持当前保存态。
+- 列表和执行时的多书读取采用一致快照。退出等待已受理操作后关闭连接。
 
-## 设计原理
+## 协议与窗口投影
 
-### 1. 完全自治与单向依赖
+`src/shared/runtime/worldbooks.ts` 定义以下 JSON 协议：
 
-世界书管理器不再依赖 `llm-chat` 模块的任何内容。它拥有完整的数据流闭环：
+| 方法               | 输入与结果                                         |
+| ------------------ | -------------------------------------------------- |
+| `worldbooks.list`  | 读取目录元数据与每本书的版本                       |
+| `worldbooks.read`  | 按标识读取内容、元数据及编辑版本                   |
+| `worldbooks.write` | 使用操作标识，原子提交带预期版本的创建、更新或删除 |
 
-- **存储层**：通过 `useWorldbookStorage` 读写本地 JSON 文件。
-- **状态层**：通过 `worldbookStore` 管理内存状态，并支持跨窗口同步。
-- **业务层**：提供导入（`worldbookImportService`）和导出（`worldbookExportService`）能力。
-- **UI 层**：提供从原子选择器（`WorldbookSelector`）到完整管理面板（`WorldbookFullManager`）的多层级组件。
+Electron 和 Tauri 在保存事务完成后广播 `worldbooks://changed`。各窗口直接读取后台列表，清理过期内容缓存；`worldbookStore.ts` 提供现有组件所需的命令门面，`worldbook-state.ts` 串行发送、处理不确定回执重试及列表刷新。监听由窗口自己的 Pinia 作用域释放。
 
-其他模块（如 `llm-chat`）如果需要使用世界书，只需单向导入 `@/tools/st-worldbook-manager` 下的资源。
+## 编辑器
 
-### 2. 冷启动自动迁移 (Data Migration Pipeline)
+`composables/useWorldbookEditor.ts` 为每本打开过的书保存局部草稿和固定版本。外部通知只刷新目录投影，草稿在显式重新加载时更新。
 
-为了确保老用户升级后数据不丢失，我们在 `useWorldbookStorage` 中设计了冷启动自动迁移管道：
+- 自动保存队列绑定具体世界书，初次读取用于显示。
+- 切换条目或世界书时，延迟保存保留原目标；保存失败的草稿可在切回时继续编辑。
+- 失败显示实际错误，并提供重试和确认后重新加载。显式重新加载会清理对应未确认命令，避免丢弃后的草稿在其他操作中再次提交。
+- 移动条目用双书事务提交，成功后更新源草稿与版本；较早的延迟保存读取当前草稿，保持移动后的内容。目标书已有局部改动时先保存目标草稿。
+- 重命名和批量删除固定发起交互时的版本，期间发生更新会返回冲突。
 
-- 当工具首次加载（`worldbookStore` 初始化）时，会检测新存储路径 `{appConfigDir}/st-worldbook-manager/worldbooks/` 是否存在数据。
-- 如果新路径为空，且旧路径 `{appConfigDir}/llm-chat/worldbooks/` 存在数据，则会自动将旧路径下的所有世界书文件安全复制到新路径下。
-- 迁移完成后，新工具将完全基于新路径运行，实现无缝过渡。
+## 存量数据
 
-### 3. 跨窗口状态同步
+首次读取时，将 `st-worldbook-manager/worldbooks-index.json` 与 `worldbooks/*.json` 导入 SQLite。新索引尚未建立时读取旧 `llm-chat` 索引与文件，并纳入新目录已存在的孤立文件；同标识不同内容会提示处理来源冲突。
 
-由于世界书支持在独立窗口中打开，我们利用了项目的窗口同步机制。在 `worldbookStore` 初始化时，会调用 `initializeSync()`，确保主窗口和分离窗口之间的世界书增删改操作能够实时同步。
+迁移先验证源文档，再将原字节保存到 `backend/worldbooks-legacy/` 下对应相对路径，并事务导入。源文件保留，索引和内容中的扩展字段保留；目录中尚未入索引的合法文件会补入。索引引用的缺失内容仍显示在目录，读取时提示恢复或重新导入。格式损坏、备份冲突及迁移期间的源文件变化均会结束迁移并保留来源。
 
-## 依赖关系
+完成导入后以 SQLite 为保存态；用户导入和导出继续使用现有文件格式服务与原生文件选择入口。配置归档的数据库一致快照、恢复及回执保留策略沿整体后台重构方案施工。
 
-- **被依赖项**：
-  - `@/utils/configManager`：配置管理
-  - `@/utils/errorHandler`：模块化错误处理
-  - `@/utils/logger`：模块化日志系统
-- **依赖它的模块**：
-  - `llm-chat`：用于在角色卡编辑、上下文组装、消息渲染中关联和触发世界书。
-  - `user-profile`：用于在用户档案中关联全局世界书。
+## 相关文件
+
+- 展示入口：`st-worldbook-manager.presentation.ts`、`StWorldbookManager.vue`
+- 编辑界面：`components/WorldbookFullManager.vue`、`WorldbookDetail.vue`
+- 选择与概览：`WorldbookSelector.vue`、`WorldbookOverview.vue`
+- 文件格式：`services/worldbookImportService.ts`、`worldbookExportService.ts`
+- 执行读取：`src/backend/chat/context-configuration.ts`
+
+其他工具通过世界书组件、Store 或后台仓储使用该领域；世界书模块的存储与同步独立于聊天窗口。

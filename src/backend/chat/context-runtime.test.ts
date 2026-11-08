@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { WorldbooksRepository } from "../worldbooks/repository";
 import {
   beforeAll,
   beforeEach,
@@ -305,6 +306,26 @@ it("loads saved worldbooks and processor selection on each preview", async () =>
   expect(JSON.stringify((await preview()).finalMessages)).toContain(
     "Saved worldbook fact"
   );
+  const worldbooks = new WorldbooksRepository(root);
+  try {
+    const saved = await worldbooks.read("book");
+    saved.content.entries["0"].content = "Updated through the worldbook owner";
+    await worldbooks.write({
+      operationId: "preview-edit",
+      changes: [
+        {
+          id: "book",
+          expectedRevision: saved.revision,
+          content: saved.content,
+        },
+      ],
+    });
+    expect(JSON.stringify((await preview()).finalMessages)).toContain(
+      "Updated through the worldbook owner"
+    );
+  } finally {
+    await worldbooks.shutdown();
+  }
   await put("llm-chat/pipeline-settings.json", {
     enabledProcessorIds: ["primary:session-loader"],
   });

@@ -41,7 +41,6 @@ export type LlmChatStateKey =
   | "chat-is-sending" // 是否正在发送消息
   | "chat-generating-nodes" // 正在生成的节点集合
   | "chat-input-state" // 输入框状态（文本内容）
-  | "chat-worldbook-index" // 世界书索引列表
   | "chat-quick-action-index" // 快捷操作索引列表
   | "chat-tool-pending-requests" // 工具调用待处理请求
   | "chat-current-session-data" // 当前会话的完整数据（用于轻量级同步）
@@ -62,7 +61,6 @@ export const CHAT_STATE_KEYS = {
   IS_SENDING: "chat-is-sending" as const,
   GENERATING_NODES: "chat-generating-nodes" as const,
   INPUT_STATE: "chat-input-state" as const,
-  WORLDBOOK_INDEX: "chat-worldbook-index" as const,
   QUICK_ACTION_INDEX: "chat-quick-action-index" as const,
   TOOL_PENDING_REQUESTS: "chat-tool-pending-requests" as const,
   CURRENT_SESSION_DATA: "chat-current-session-data" as const,

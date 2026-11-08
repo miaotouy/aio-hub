@@ -21,6 +21,7 @@ import { FILE_TRANSFER_METHODS } from "../src/shared/file-operator/transfers";
 import { FILE_OPERATOR_SETTINGS_METHODS } from "../src/shared/file-operator/settings";
 import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
 import { CHAT_INPUT_METHODS } from "../src/shared/runtime/chat-input";
+import { WORLDBOOK_METHODS } from "../src/shared/runtime/worldbooks";
 import { CHAT_SETTINGS_METHODS } from "../src/shared/runtime/chat-settings";
 import { CHAT_PIPELINE_SETTINGS_METHODS } from "../src/shared/runtime/chat-pipeline-settings";
 import { CHAT_COMPRESSION_METHODS } from "../src/shared/runtime/chat-compression";
@@ -69,6 +70,7 @@ interface Host {
   onUserProfilesChanged?(): void;
   onPipelineSettingsChanged?(): void;
   onChatSettingsChanged?(): void;
+  onWorldbooksChanged?(): void;
   onSkillSettingsChanged?(): void;
   onVcpSettingsChanged?(): void;
   onVcpRuntimeChanged?(): void;
@@ -283,12 +285,13 @@ export class BackgroundRuntime {
         }
       } else if (
         (message?.type === "chat-pipeline-settings-changed" ||
-          message?.type === "chat-settings-changed") &&
+          message?.type === "chat-settings-changed" || message?.type === "worldbooks-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          if (message.type === "chat-settings-changed")
+          if (message.type === "worldbooks-changed") this.host.onWorldbooksChanged?.();
+          else if (message.type === "chat-settings-changed")
             this.host.onChatSettingsChanged?.();
           else this.host.onPipelineSettingsChanged?.();
         } catch {
@@ -601,6 +604,7 @@ export class BackgroundRuntime {
         ...CHAT_CONTEXT_METHODS,
         ...CHAT_PIPELINE_SETTINGS_METHODS,
         ...CHAT_SETTINGS_METHODS,
+        ...WORLDBOOK_METHODS,
         ...CHAT_TOKEN_METHODS,
         ...CHAT_ATTACHMENT_TEXT_METHODS,
         ...CHAT_COMPRESSION_METHODS,

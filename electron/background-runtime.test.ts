@@ -321,6 +321,7 @@ it.each([
   ["user-profiles-changed", "onUserProfilesChanged"],
   ["chat-pipeline-settings-changed", "onPipelineSettingsChanged"],
   ["chat-settings-changed", "onChatSettingsChanged"],
+  ["worldbooks-changed", "onWorldbooksChanged"],
 ] as const)(
   "projects %s from only the current live worker",
   async (type, hook) => {

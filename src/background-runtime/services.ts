@@ -22,6 +22,11 @@ import {
   ChatSettingsRepository,
   ChatSettingsError,
 } from "../backend/chat/settings-repository";
+import {
+  WorldbooksRepository,
+  WorldbooksError,
+} from "../backend/worldbooks/repository";
+import { WORLDBOOK_METHODS } from "../shared/runtime/worldbooks";
 import { CHAT_SETTINGS_METHODS } from "../shared/runtime/chat-settings";
 import { CHAT_PIPELINE_SETTINGS_METHODS } from "../shared/runtime/chat-pipeline-settings";
 import { ChatAttachmentTextRuntime } from "../backend/chat/attachment-text-runtime";
@@ -103,6 +108,7 @@ export class BackgroundRuntimeServices {
   readonly chatContexts?: ChatContextRuntime;
   readonly chatPipelineSettings?: ChatPipelineSettingsRepository;
   readonly chatSettings?: ChatSettingsRepository;
+  readonly worldbooks?: WorldbooksRepository;
   readonly chatTokens?: ChatTokenRuntime;
   readonly chatAttachmentText?: ChatAttachmentTextRuntime;
   readonly chatInput?: ChatInputCompletionRuntime;
@@ -137,7 +143,8 @@ export class BackgroundRuntimeServices {
     publishToolSettingsChanged?: () => void,
     publishStartupChanged?: () => void,
     publishPluginsChanged?: () => void,
-    publishChatSettingsChanged?: () => void
+    publishChatSettingsChanged?: () => void,
+    publishWorldbooksChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -153,6 +160,10 @@ export class BackgroundRuntimeServices {
           );
         }
       }
+      this.worldbooks = new WorldbooksRepository(
+        root,
+        publishWorldbooksChanged
+      );
       this.chatSettings = new ChatSettingsRepository(
         root,
         publishChatSettingsChanged
@@ -654,6 +665,57 @@ export class BackgroundRuntimeServices {
     }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (WORLDBOOK_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.worldbooks)
+        return this.failure(
+          request,
+          "WORLDBOOK_UNAVAILABLE",
+          "世界书后台尚未连接，请重新启动应用"
+        );
+      try {
+        const payload = request.payload;
+        if (request.method === "worldbooks.list" && payload !== null)
+          throw new WorldbooksError(
+            "WORLDBOOK_INVALID",
+            "读取世界书列表时请勿附带执行参数"
+          );
+        if (
+          request.method === "worldbooks.read" &&
+          (!payload ||
+            typeof payload !== "object" ||
+            Array.isArray(payload) ||
+            !("id" in payload) ||
+            typeof payload.id !== "string")
+        )
+          throw new WorldbooksError(
+            "WORLDBOOK_INVALID",
+            "请提供有效的世界书标识"
+          );
+        const result =
+          request.method === "worldbooks.list"
+            ? await this.worldbooks.list()
+            : request.method === "worldbooks.read"
+              ? await this.worldbooks.read((payload as { id: string }).id)
+              : await this.worldbooks.write(payload);
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof WorldbooksError ? error.code : "WORLDBOOK_FAILED",
+          error instanceof WorldbooksError
+            ? error.message
+            : "世界书无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
+    }
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (CHAT_SETTINGS_METHODS as readonly string[]).includes(request.method)
     ) {
       if (!this.chatSettings)
@@ -1079,6 +1141,7 @@ export class BackgroundRuntimeServices {
       await this.chatTranscriptions?.shutdown();
       await this.chatMaintenance?.shutdown();
       await this.chatPipelines?.shutdown();
+      await this.worldbooks?.shutdown();
       await this.chatSettings?.shutdown();
       await this.chatPipelineSettings?.shutdown();
       await this.chatResponses?.shutdown();

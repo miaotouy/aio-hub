@@ -11,13 +11,16 @@ import { ChatPipelineSettingsRepository } from "./pipeline-settings";
 import { ChatSettingsRepository } from "./settings-repository";
 import { setTimeout as delay } from "node:timers/promises";
 import { applicationPath } from "../../background-runtime/host/application-files";
-import { isEntityId } from "../../shared/runtime/entity-id";
 import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import {
+  WorldbooksRepository,
+  WorldbooksError,
+} from "../worldbooks/repository";
 import type { STWorldbook } from "../../tools/st-worldbook-manager/types/worldbook";
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 export { mergeContextDefaults } from "../../shared/chat/settings";
-/** Saved execution settings share the versioned owner; worldbook editors continue migrating. */
+/** Saved execution settings and worldbooks are read from their versioned owners. */
 export class ChatContextConfiguration {
   constructor(private root: string) {}
   async read(
@@ -128,40 +131,19 @@ export class ChatContextConfiguration {
     signal?: AbortSignal
   ): Promise<STWorldbook[]> {
     if (!ids.length) return [];
-    const current = await this.read(
-      "st-worldbook-manager/worldbooks-index.json",
-      signal
-    );
-    const index =
-      current ?? (await this.read("llm-chat/worldbooks-index.json", signal));
-    const module = current ? "st-worldbook-manager" : "llm-chat";
-    const entries = index?.worldbooks;
-    if (!Array.isArray(entries))
+    const repository = new WorldbooksRepository(this.root);
+    try {
+      return await repository.readMany(ids, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
       throw new ContextDependencyError(
-        "世界书索引缺失，请在世界书管理中重新加载"
+        error instanceof WorldbooksError
+          ? error.message
+          : "世界书读取失败，请检查并重新加载",
+        { cause: error }
       );
-    const result: STWorldbook[] = [];
-    for (const id of new Set(ids)) {
-      if (!isEntityId(id))
-        throw new ContextDependencyError("世界书标识无效，请检查绑定");
-      const metadata = entries.find((item) => object(item) && item.id === id);
-      const content = await this.read(
-        `${module}/worldbooks/${id}.json`,
-        signal
-      );
-      if (!metadata || !content || !object(content.entries))
-        throw new ContextDependencyError(
-          "已绑定的世界书无法读取，请检查：" + id
-        );
-      result.push({
-        ...content,
-        metadata: {
-          ...(object(content.metadata) ? content.metadata : {}),
-          name: metadata.name,
-          description: metadata.description,
-        },
-      } as unknown as STWorldbook);
+    } finally {
+      await repository.shutdown();
     }
-    return result;
   }
 }

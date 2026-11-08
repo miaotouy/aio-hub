@@ -140,7 +140,8 @@ const initialize = (
     () => write({ type: "tool-settings-changed" }),
     () => write({ type: "startup-changed" }),
     () => write({ type: "plugins-changed" }),
-    () => write({ type: "chat-settings-changed" })
+    () => write({ type: "chat-settings-changed" }),
+    () => write({ type: "worldbooks-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
 };

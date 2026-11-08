@@ -1,6 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ChatInputTokensCommand } from "../../shared/runtime/chat-tokens";
+import type {
+  ChatTokenMetadataCommand,
+  ChatInputTokensCommand,
+} from "../../shared/runtime/chat-tokens";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import { assertJson } from "../tools/types";
 import { contextRequestId, ChatContextError } from "./context-command";
@@ -93,4 +96,31 @@ export function validateInputTokens(value: unknown): ChatInputTokensCommand {
     invalid();
   if (Buffer.byteLength(JSON.stringify(value)) > 32 * 1024 * 1024) invalid();
   return structuredClone(value) as unknown as ChatInputTokensCommand;
+}
+
+export function validateTokenMetadata(
+  value: unknown
+): ChatTokenMetadataCommand {
+  if (
+    !object(value) ||
+    Object.keys(value).some(
+      (key) =>
+        ![
+          "requestId",
+          "sessionId",
+          "expectedSessionRevision",
+          "nodeId",
+        ].includes(key)
+    )
+  )
+    invalid();
+  contextRequestId(value.requestId);
+  if (
+    !isEntityId(value.sessionId) ||
+    !Number.isSafeInteger(value.expectedSessionRevision) ||
+    (value.expectedSessionRevision as number) < 1 ||
+    (value.nodeId !== undefined && !isEntityId(value.nodeId))
+  )
+    invalid();
+  return structuredClone(value) as unknown as ChatTokenMetadataCommand;
 }

@@ -45,7 +45,7 @@ import type { ModelMatchContext } from "../utils/modelMatchUtils";
 import {
   recalculateNodeTokens as recalculateNodeTokensService,
   fillMissingTokenMetadata as fillMissingTokenMetadataService,
-} from "../utils/chatTokenUtils";
+} from "../services/tokenMetadata";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
@@ -570,18 +570,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
         (s) => !!s.detail && !sessionRuntime.isSessionGenerating(s.index.id)
       );
 
-    const sessionsToSave = await fillMissingTokenMetadataService(allSessions);
-    if (sessionsToSave.length > 0) {
-      const sessionManager = useSessionManager();
-      for (const session of sessionsToSave) {
-        const sessionId = (session as any).id;
-        const index = sessionIndexMap.value.get(sessionId);
-        const detail = sessionDetailMap.value.get(sessionId);
-        if (index && detail) {
-          sessionManager.persistSession(index, detail, currentSessionId.value);
-        }
-      }
-    }
+    await fillMissingTokenMetadataService(allSessions);
   }
 
   // ==================== 发送/生成操作 ====================

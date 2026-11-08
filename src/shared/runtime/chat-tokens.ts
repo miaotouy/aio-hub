@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { SessionSnapshot } from "./sessions";
 import type { ToolAgentReference } from "./tools";
 import type { VirtualTextAttachment } from "../../tools/llm-chat/types/virtual-attachment";
 export interface ChatInputTokensCommand {
@@ -17,7 +18,22 @@ export interface ChatTokenEstimate {
   count: number;
   isEstimated: boolean;
 }
+export interface ChatTokenMetadataCommand {
+  requestId: string;
+  sessionId: string;
+  expectedSessionRevision: number;
+  /** Omit to fill missing counts; existing counts remain unchanged. */
+  nodeId?: string;
+}
+export interface ChatTokenMetadataResult {
+  updatedNodeIds: string[];
+  snapshot: SessionSnapshot | null;
+}
 export interface ChatTokenRpc {
+  "chat.updateTokenMetadata": {
+    params: ChatTokenMetadataCommand;
+    result: ChatTokenMetadataResult;
+  };
   "chat.measureInputTokens": {
     params: ChatInputTokensCommand;
     result: ChatTokenEstimate;
@@ -29,6 +45,7 @@ export interface ChatTokenRpc {
 }
 export const CHAT_TOKEN_METHODS = [
   "chat.measureInputTokens",
+  "chat.updateTokenMetadata",
   "chat.cancelTokenMeasurement",
 ] as const satisfies readonly (keyof ChatTokenRpc)[];
 export function createChatTokenClient(transport: {
@@ -40,6 +57,8 @@ export function createChatTokenClient(transport: {
   return {
     measureInput: (command: ChatInputTokensCommand) =>
       transport.call("chat.measureInputTokens", command),
+    updateMetadata: (command: ChatTokenMetadataCommand) =>
+      transport.call("chat.updateTokenMetadata", command),
     cancel: (requestId: string) =>
       transport.call("chat.cancelTokenMeasurement", { requestId }),
   };

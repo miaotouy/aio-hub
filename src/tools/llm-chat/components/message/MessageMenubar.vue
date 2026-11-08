@@ -329,7 +329,9 @@ const handleRecalculateTokens = async () => {
     logger.info("Token 重新计算完成", { nodeId: props.message.id });
   } catch (error) {
     logger.error("重新计算 Token 失败", error, { nodeId: props.message.id });
-    customMessage.error("重新计算失败");
+    customMessage.error(
+      error instanceof Error ? error.message : "重新计算失败，请稍后重试"
+    );
   }
 };
 

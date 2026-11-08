@@ -952,3 +952,223 @@ it("rejects client-supplied local paths and approval flags before measuring, and
     })
   ).toMatchObject({ ok: false, error: { code: "CONTEXT_DEPENDENCY_FAILED" } });
 });
+async function tokenSession(
+  extra: (value: SessionDocument) => void = () => {}
+) {
+  const before = (await runtime.backend!.sessions.get("session"))!;
+  const value = { ...before.index, ...before.detail } as SessionDocument;
+  value.nodes.user.childrenIds = ["answer"];
+  value.nodes.answer = {
+    id: "answer",
+    parentId: "user",
+    childrenIds: [],
+    role: "assistant",
+    content: "Saved answer",
+    status: "complete",
+    metadata: {
+      modelId: "model",
+      profileId: "profile",
+      contentTokens: 901,
+      usage: { promptTokens: 50, completionTokens: 12, totalTokens: 62 },
+    },
+  };
+  value.activeLeafId = "answer";
+  extra(value);
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: before.index.repositoryRevision!,
+    session: value,
+  });
+  return (await runtime.backend!.sessions.get("session"))!;
+}
+function updateTokens(revision: number, extra: object = {}) {
+  return call("chat.updateTokenMetadata", {
+    requestId: crypto.randomUUID(),
+    sessionId: "session",
+    expectedSessionRevision: revision,
+    ...extra,
+  });
+}
+it("persists missing historical counts and explicit node recalculation while preserving existing usage, text and history across restart", async () => {
+  const before = await tokenSession((value) => {
+    value.nodes.user.content = "{{char}} stays literal";
+  });
+  const expected = await measureDraft({
+    text: before.detail.nodes.user.content,
+    modelId: "model",
+    profileId: "profile",
+    enableMacroParsing: false,
+  });
+  const result = await updateTokens(before.index.repositoryRevision!);
+  expect(result).toMatchObject({
+    ok: true,
+    result: { updatedNodeIds: ["user"] },
+  });
+  const filled = (await runtime.backend!.sessions.get("session"))!;
+  expect(filled.detail.nodes.user.metadata?.contentTokens).toBe(expected.count);
+  expect(filled.detail.nodes.answer).toEqual(before.detail.nodes.answer);
+  expect(filled.detail.history).toEqual(before.detail.history);
+  expect(filled.detail.activeLeafId).toBe("answer");
+  const recalculated = await updateTokens(filled.index.repositoryRevision!, {
+    nodeId: "answer",
+  });
+  expect(recalculated).toMatchObject({
+    ok: true,
+    result: { updatedNodeIds: ["answer"] },
+  });
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  expect(saved.detail.nodes.answer.metadata?.contentTokens).toBe(
+    (await measureDraft({ text: "Saved answer" })).count
+  );
+  expect(saved.detail.nodes.answer.metadata?.usage).toEqual(
+    before.detail.nodes.answer.metadata?.usage
+  );
+  await runtime.shutdown();
+  const { SessionRepository } = await import("./repository");
+  const reopened = new SessionRepository(root);
+  try {
+    expect(await reopened.get("session")).toEqual(saved);
+  } finally {
+    await reopened.close();
+  }
+});
+it("counts attachment-only nodes from current asset contents and retains valid siblings when an old asset is missing", async () => {
+  const asset: Asset = {
+    id: "latest",
+    name: "latest.txt",
+    type: "document",
+    mimeType: "text/plain",
+    path: "latest.txt",
+    size: 30,
+    sourceModule: "llm-chat",
+    createdAt: "",
+    origins: [],
+  };
+  lookup = async (id) => (id === asset.id ? asset : null);
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "assets/latest.txt"),
+    "Authoritative text from the asset library owner."
+  );
+  const before = await tokenSession((value) => {
+    value.nodes.user.content = "";
+    value.nodes.user.attachments = [{ ...asset, path: "stale-path.txt" }];
+    value.nodes.answer.metadata = { modelId: "model", profileId: "profile" };
+    value.nodes.answer.attachments = [{ ...asset, id: "removed" }];
+  });
+  const expected = await measureDraft({ text: "", assetIds: [asset.id] });
+  expect(await updateTokens(before.index.repositoryRevision!)).toMatchObject({
+    ok: true,
+    result: { updatedNodeIds: ["user"] },
+  });
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  expect(saved.detail.nodes.user.metadata?.contentTokens).toBe(expected.count);
+  expect(saved.detail.nodes.answer.metadata?.contentTokens).toBeUndefined();
+  expect(
+    await updateTokens(saved.index.repositoryRevision!, { nodeId: "answer" })
+  ).toMatchObject({ ok: false, error: { code: "CONTEXT_DEPENDENCY_FAILED" } });
+  expect(await runtime.backend!.sessions.get("session")).toEqual(saved);
+});
+it("rejects stale metadata writes after a concurrent edit and leaves that edit authoritative", async () => {
+  const asset: Asset = {
+    id: "wait",
+    name: "wait.txt",
+    type: "document",
+    mimeType: "text/plain",
+    path: "wait.txt",
+    size: 1,
+    sourceModule: "llm-chat",
+    createdAt: "",
+    origins: [],
+  };
+  const before = await tokenSession((value) => {
+    value.nodes.user.attachments = [asset];
+  });
+  let entered!: () => void, release!: (value: Asset | null) => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  lookup = () => {
+    entered();
+    return new Promise((resolve) => {
+      release = resolve;
+    });
+  };
+  const pending = updateTokens(before.index.repositoryRevision!, {
+    nodeId: "user",
+  });
+  await started;
+  const edited = { ...before.index, ...before.detail } as SessionDocument;
+  edited.nodes.user.content = "Newer saved edit";
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: before.index.repositoryRevision!,
+    session: edited,
+  });
+  // Missing-asset rejection happens first unless the original calculation can finish.
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  await fs.writeFile(path.join(root, "assets/wait.txt"), "x");
+  release(asset);
+  expect(await pending).toMatchObject({
+    ok: false,
+    error: { code: "SESSION_REVISION_CONFLICT" },
+  });
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  expect(saved.detail.nodes.user.content).toBe("Newer saved edit");
+  expect(saved.detail.nodes.user.metadata?.contentTokens).toBeUndefined();
+  expect(
+    await updateTokens(before.index.repositoryRevision!, { nodeId: "user" })
+  ).toMatchObject({ ok: false, error: { code: "SESSION_REVISION_CONFLICT" } });
+});
+it("cancels blocked metadata work without committing and accepts only saved identities and revision", async () => {
+  const asset: Asset = {
+    id: "blocked-count",
+    name: "blocked.txt",
+    type: "document",
+    mimeType: "text/plain",
+    path: "blocked.txt",
+    size: 1,
+    sourceModule: "llm-chat",
+    createdAt: "",
+    origins: [],
+  };
+  const before = await tokenSession((value) => {
+    value.nodes.user.attachments = [asset];
+  });
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  lookup = () => {
+    entered();
+    return new Promise(() => {});
+  };
+  const pending = updateTokens(before.index.repositoryRevision!, {
+    requestId: "cancel-metadata",
+    nodeId: "user",
+  });
+  await started;
+  expect(
+    await call("chat.cancelTokenMeasurement", { requestId: "cancel-metadata" })
+  ).toMatchObject({ ok: true, result: true });
+  expect(await pending).toMatchObject({
+    ok: false,
+    error: { code: "TOKEN_MEASUREMENT_CANCELLED" },
+  });
+  expect(await runtime.backend!.sessions.get("session")).toEqual(before);
+  expect(
+    await updateTokens(before.index.repositoryRevision!, { nodeId: "missing" })
+  ).toMatchObject({ ok: false, error: { code: "NODE_NOT_FOUND" } });
+  expect(
+    await updateTokens(before.index.repositoryRevision!, {
+      nodeId: "constructor",
+    })
+  ).toMatchObject({ ok: false, error: { code: "NODE_NOT_FOUND" } });
+  expect(
+    await updateTokens(before.index.repositoryRevision!, {
+      nodeId: "user",
+      counts: { user: 1 },
+      approvalGranted: true,
+    })
+  ).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENTS" } });
+});

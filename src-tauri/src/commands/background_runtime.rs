@@ -493,6 +493,7 @@ pub async fn background_runtime_call(
             | "chat.completeInput"
             | "chat.cancelInputCompletion"
             | "chat.measureInputTokens"
+            | "chat.updateTokenMetadata"
             | "chat.cancelTokenMeasurement"
             | "chat.previewContext"
             | "chat.cancelContextPreview"

@@ -39,7 +39,7 @@ import type { PendingInputData } from "../../types/context";
 import type { ContextPreviewData } from "../../types/context";
 import { resolveAttachmentsBatch } from "../../core/context-utils/attachment-resolver";
 import { formatVirtualAttachments } from "../../utils/virtualAttachments";
-import { resolveEffectiveImageMaxDimension } from "../../utils/chatTokenUtils";
+import { resolveEffectiveImageMaxDimension } from "../../core/pipeline/image-dimensions";
 import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
 import { resolveChannelToolHandling } from "@/tools/llm-chat/core/tool-calling/channel-tool-handling";
 import { useToolCallOrchestrator } from "./useToolCallOrchestrator";

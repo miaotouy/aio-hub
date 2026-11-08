@@ -565,3 +565,34 @@ it.each(["cancelled", "interrupted"] as const)(
     ).toEqual(receipt);
   }
 );
+it("keeps token enrichment outside active generation ownership and commits only its exact saved revision", async () => {
+  const owner = repository();
+  const { journal, run } = await start(owner);
+  const before = (await owner.get("session"))!;
+  const command = {
+    operationId: crypto.randomUUID(),
+    id: "session",
+    expectedRevision: before.index.repositoryRevision!,
+    counts: { user: 7 },
+  };
+  await expect(
+    owner.applyTokenMetadata(command, new AbortController().signal)
+  ).rejects.toMatchObject({ code: "SESSION_GENERATING" });
+  expect(await owner.get("session")).toEqual(before);
+  await journal.cancel(run.id);
+  const latest = (await owner.get("session"))!;
+  const stopped = new AbortController();
+  stopped.abort();
+  await expect(
+    owner.applyTokenMetadata(
+      { ...command, expectedRevision: latest.index.repositoryRevision! },
+      stopped.signal
+    )
+  ).rejects.toMatchObject({ name: "AbortError" });
+  const applied = await owner.applyTokenMetadata(
+    { ...command, expectedRevision: latest.index.repositoryRevision! },
+    new AbortController().signal
+  );
+  expect(applied!.detail.nodes.user.metadata?.contentTokens).toBe(7);
+  expect(applied!.detail.nodes.user.content).toBe("Hello");
+});

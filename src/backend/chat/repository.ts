@@ -734,6 +734,52 @@ export class SessionRepository {
           : null,
     };
   }
+  /** Internal enrichment command; only backend-calculated counts reach this boundary. */
+  async applyTokenMetadata(
+    command: SessionCommand & { counts: Record<string, number> },
+    signal: AbortSignal
+  ) {
+    assertArguments(command);
+    const input = structuredClone(command);
+    await this.ready();
+    const receipt = this.accepted(input, "tokenMetadata", () => {
+      signal.throwIfAborted();
+      const row = this.expected(input.id, input.expectedRevision)!;
+      if (
+        this.database
+          .prepare(
+            "SELECT 1 FROM chat_generations WHERE session_id=? AND status IN ('queued','running','waitingApproval') LIMIT 1"
+          )
+          .get(input.id)
+      )
+        fail("SESSION_GENERATING", "会话正在生成，请完成后再统计 Token");
+      const document = JSON.parse(String(row.document_json)) as SessionDocument;
+      for (const [id, count] of Object.entries(input.counts)) {
+        const node = document.nodes[id];
+        if (
+          !node ||
+          !["user", "assistant"].includes(node.role) ||
+          !Number.isSafeInteger(count) ||
+          count < 0
+        )
+          fail("INVALID_TOKEN_METADATA", "Token 统计结果无效，请重新计算");
+        node.metadata = { ...node.metadata, contentTokens: count };
+      }
+      const normalized = normalizeDocument(document);
+      if (fingerprint(normalized) === row.content_hash)
+        return {
+          id: input.id,
+          revision: Number(row.revision),
+          contentHash: String(row.content_hash),
+          deleted: false,
+        };
+      return this.put(normalized, Number(row.revision) + 1);
+    });
+    const snapshot = await this.get(input.id);
+    return snapshot?.index.repositoryRevision === receipt.revision
+      ? snapshot
+      : null;
+  }
   importSession(command: SessionWriteCommand) {
     return this.saveDocument(command, true);
   }

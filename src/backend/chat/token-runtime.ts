@@ -13,18 +13,19 @@ import { ChatContextConfiguration } from "./context-configuration";
 import { createContextAttachments } from "./context-attachments";
 import { createBackendMacroScope } from "./macros";
 import { prepareTokenInput } from "../../tools/llm-chat/core/context-utils/token-input-runtime";
-import { validateInputTokens } from "./token-command";
+import { updateSessionTokenMetadata } from "./token-metadata";
+import { validateTokenMetadata, validateInputTokens } from "./token-command";
 import { ChatContextError, contextRequestId } from "./context-command";
 import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
 import { createModuleLogger } from "../logging";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 const logger = createModuleLogger("backend/chat/tokens");
-/** Read-only measurements own snapshots and cancellation, never create transcription or model tasks. */
+/** Measurements own snapshots/cancellation; explicit metadata commands persist accepted counts. */
 export class ChatTokenRuntime {
   private configuration: ChatContextConfiguration;
   private active = new Map<
     string,
-    { abort: AbortController; result: Promise<ChatTokenEstimate> }
+    { abort: AbortController; result: Promise<unknown> }
   >();
   private stopping?: Promise<void>;
   constructor(
@@ -37,10 +38,31 @@ export class ChatTokenRuntime {
     this.configuration = new ChatContextConfiguration(root);
   }
   measureInput(value: unknown): Promise<ChatTokenEstimate> {
+    const command = validateInputTokens(value);
+    return this.start(command.requestId, (signal) =>
+      this.measure(command, signal)
+    );
+  }
+  updateMetadata(value: unknown) {
+    const command = validateTokenMetadata(value);
+    return this.start(command.requestId, (signal) =>
+      updateSessionTokenMetadata(
+        command,
+        this.backend,
+        this.resources,
+        this.llm,
+        this.configuration,
+        signal
+      )
+    );
+  }
+  private start<T>(
+    requestId: string,
+    operation: (signal: AbortSignal) => Promise<T>
+  ): Promise<T> {
     if (this.stopping)
       throw new ChatContextError("RUNTIME_STOPPED", "Token 统计服务正在退出");
-    const command = validateInputTokens(value);
-    if (this.active.has(command.requestId))
+    if (this.active.has(requestId))
       throw new ChatContextError(
         "TOKEN_MEASUREMENT_CONFLICT",
         "该统计请求仍在处理中"
@@ -62,16 +84,16 @@ export class ChatTokenRuntime {
       90000
     );
     timer.unref();
-    const result = this.measure(command, abort.signal)
+    const result = operation(abort.signal)
       .catch((error) => {
         if (abort.signal.aborted) throw abort.signal.reason;
         throw error;
       })
       .finally(() => {
         clearTimeout(timer);
-        this.active.delete(command.requestId);
+        this.active.delete(requestId);
       });
-    this.active.set(command.requestId, { abort, result });
+    this.active.set(requestId, { abort, result });
     return result;
   }
   cancel(value: unknown) {

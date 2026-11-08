@@ -381,7 +381,9 @@ export class BackgroundRuntimeServices {
         const result =
           request.method === "chat.measureInputTokens"
             ? await this.chatTokens.measureInput(request.payload)
-            : this.chatTokens.cancel(request.payload);
+            : request.method === "chat.updateTokenMetadata"
+              ? await this.chatTokens.updateMetadata(request.payload)
+              : this.chatTokens.cancel(request.payload);
         return {
           protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
           id: request.id,

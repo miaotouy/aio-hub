@@ -16,11 +16,10 @@ import fs from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { nativeImage, type NativeImage } from "electron";
 import { parseNodeStream, selectCover } from "music-metadata-browser";
-import type { AssetMetadata, AssetType } from "./asset-store";
-export interface AssetInspection {
-  metadata: AssetMetadata;
-  thumbnail?: Uint8Array;
-}
+import type { AssetType } from "./asset-store";
+import type { AssetInspection } from "../src/background-runtime/assets/types";
+export type { AssetInspection } from "../src/background-runtime/assets/types";
+
 function thumbnail(image: NativeImage): Uint8Array | undefined {
   if (image.isEmpty()) return;
   const { width, height } = image.getSize();

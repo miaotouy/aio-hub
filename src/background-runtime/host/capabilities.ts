@@ -10,6 +10,7 @@ export interface BackgroundModelHostCapabilities {
 /** File and resource capabilities provided by the owning desktop host. */
 export interface BackgroundContextHostCapabilities {
   runtimeRoot: string;
+  ownedAssets?: import("../assets/types").AssetStoragePorts;
   manageAssets?: import("./asset-management").AssetManagementPort;
   getBuiltinSkillRoot?(): Promise<string>;
   knowledge?: import("./context-knowledge").ContextKnowledgePort;

@@ -31,17 +31,19 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 - 如果未配置有效的 `customAssetPath`，则使用应用数据根下的 `assets` 目录作为默认资产根。
 - 索引文件相对资产根的位置固定为 `.catalog/assets.jsonl`，即 `$ASSET_ROOT/.catalog/assets.jsonl`。导入、查询、去重和重建索引均基于当前解析出的资产根；更改自定义路径不会自动迁移旧根目录中的文件和索引。
 
-### 1.3. 宿主后端索引
+### 1.3. 后台索引所有权
 
-窗口通过 `backend-assets-client.ts` 调用共享后台的查询入口，筛选和排序继续由现有宿主目录执行。Tauri 实现在 `src-tauri/src/commands/asset_manager.rs`；Electron 实现在 `electron/asset-manager.ts`，由 `electron/asset-store.ts` 维护索引与路径边界。两端沿用同一组前端命令和 JSONL/月度哈希格式。
+窗口通过 `backend-assets-client.ts` 调用共享后台。Electron 的目录、JSONL／月度索引、导入及筛选排序由 `src/background-runtime/assets/` 中的 Bun 所有者执行；Main 通过 `AssetRuntimeClient` 访问同一目录，保留媒体检查与系统回收站能力。Tauri 暂由 `src-tauri/src/commands/asset_manager.rs` 持有目录，通过私有宿主端口接入共享管理服务。两端沿用同一组前端命令和存储格式。
 
 - **核心优势**:
   - **高性能**: 通过读取资产根下 `.catalog/assets.jsonl` 索引文件到内存中进行快速筛选和排序。
   - **准确性**: 直接操作文件系统元数据，保证数据一致性。
 - **查询接口**: 列表、单条、分页、统计、重复文件扫描与根目录使用 `tools.query`，结果保持临时投影。
 - **管理任务**: 导入、来源关联、删除、缩略图、波形、附属数据和索引重建使用 `tools.submit` 与持久回执；按哈希查找可附带来源写入，也按管理任务受理。观察者断开后已接受的任务继续执行，相同操作身份返回原回执。原始字节、缩略图和附属正文关闭任务请求摘要。
-- **执行边界**: `src/backend/assets/management.ts` 负责受理与写操作串行化；私有 `context.assets.manage` 端口只接受明确列出的管理命令，现有 Tauri／Electron 目录仍是文件与索引写入所有者。Recall 备份、生成资产和转写发布继续复用各自宿主中的同一目录。共享 Bun 文件／索引所有者及备份事务交接留待下一批。
-- **取消与退出**: 排队写操作在开始时复检取消；已经进入宿主的操作持有原租约直到实际完成。宿主完成绑定的调用持续等待结果，Worker 退出期间仍接收完成回执。Tauri 写任务返回前同步确认 Catalog 落盘，退出时也等待已接受的原生资产操作。
+- **执行边界**: `src/backend/assets/management.ts` 负责受理与写任务串行化。Electron 的管理、旧内容命令、后台生成与转写发布直接进入同一 Bun 目录队列；转写发布在一次目录持有内核对当前资产及衍生路径。Tauri 继续通过限定命令的 `context.assets.manage` 使用现有 Rust 目录，待原生消费者交接后再切换。
+- **取消与退出**: 排队写任务在开始时复检取消，已开始的目录操作持有租约直到实际完成。Electron 优雅退出先等待 Native Recall 备份结算，再停 Bun，最后停 Native Recall；Worker 排空期间继续调用媒体／回收站叶子能力并接收回执，Main 同时排空这些原生操作。Tauri 写任务返回前确认 Catalog 落盘，退出时等待已接受的原生资产操作。
+- **备份租约**: Electron Native Recall 通过宿主专用 RPC 持有整段 Bun 目录队列；导出、已有资产关联及恢复均使用固定根快照，普通目录读写与根切换排队等待。失败结算等待已开始的恢复结束后还原索引和来源，只清理本次创建的文件。结算保留独立等待位及有界幂等回执；窗口 RPC 无法选择该私有入口。
+- **备份中断**: Native 数据库提交和 Bun 租约确认跨进程执行。确认丢失时保留已接受的提交决定；Worker 异常退出后旧租约失效，保留已写目录数据供后续核对。当前跨进程协议仅在显式失败时提供回滚，崩溃恢复尚需统一事务日志。
 - **内容交付**: 二进制、Base64 和资产协议 URL 沿用专用内容端口；文档预览继续复用共享文档服务。导入进度沿用领域事件，任务页提供可重连的状态和结果。
 
 ### 1.4. 多维度分组与筛选 (Multi-dimensional Grouping & Filtering)
@@ -73,7 +75,7 @@ sequenceDiagram
     participant Tool as 其他工具
     participant UI as 窗口资产客户端
     participant Backend as 共享后台任务
-    participant Catalog as 宿主资产目录
+    participant Catalog as 资产目录所有者
     participant FS as 文件系统
     Tool->>UI: importAssetFromBytes(buffer, options)
     UI->>Backend: 提交管理任务与操作身份
@@ -97,15 +99,15 @@ sequenceDiagram
 - **性能优化**: 当前索引机制（读取 `.catalog/assets.jsonl` 到内存）在资产超过10万个时可能遇到瓶颈。未来应考虑将索引迁移到 SQLite 数据库，以提升大规模数据集下的查询性能。
 - **视频处理**: 改进视频缩略图的生成速度和效率。
 
-## 6. Electron 实现补充（2026-11-04）
+## 6. Electron / Bun 实现补充（2026-11-08）
 
-- 主进程服务按队列处理所有窗口的资产操作，JSONL 使用原子替换并在调用返回前保存；自定义根目录变化时切换对应索引。
+- Bun Worker 统一按目录队列处理管理任务、Native 内容访问、生成资产、转写和 Recall 备份。JSONL 使用原子替换并在调用返回前保存；自定义根变化时切换索引，备份期间固定原根。`electron/asset-manager.ts`、`asset-store.ts` 与 `asset-mime.ts` 仅保留共享实现的导出。
 - 兼容旧版 sourceModule/originType 字段并迁移为 origins。当前月去重同时识别 sha256 和 originalSha256，来源按 sourceModule 去重。
 - 图像尺寸和方形缩略图由 nativeImage 提取；音频时长、封面由已有音乐元数据解析器处理；波形继续由前端采样后写回。
 - 查询覆盖登记资产及其来源，list_all_assets 可发现标准存储目录中的缺失条目；重建保留已登记的自定义子目录和元数据。
 - 路径检查覆盖相对穿越与真实祖先链接。移入回收站失败时保留条目用于重试；衍生数据清理保护原始资产和内部索引。
 - Electron 名称排序按 asc/desc 的字段语义执行；旧 Rust 比较器在名称字段上的方向差异已记录，后续统一跨宿主排序表现。
-- 文档转换由 `electron/document-converter.ts` 承接检测、配置读取、路径导入预处理与旧文档预览；支持 LibreOffice、Microsoft Office COM、AbiWord 和 macOS textutil。DOC/PPT/XLS 分别转为 DOCX/PPTX/XLSX，PPT/XLS 由 LibreOffice 或 Microsoft Office 处理。
+- 文档转换由 `src/background-runtime/documents/document-converter.ts` 承接检测、配置读取、路径导入预处理与旧文档预览；支持 LibreOffice、Microsoft Office COM、AbiWord 和 macOS textutil。DOC/PPT/XLS 分别转为 DOCX/PPTX/XLSX，PPT/XLS 由 LibreOffice 或 Microsoft Office 处理。
 - WPS 按容器识别 OOXML、未加密 Word CFB 或 RTF；转换副本使用真实格式扩展名，源文件保持原样。其他或加密结构按原格式保存并提示另存为 DOCX；现代 WPS 预览直接复制为 DOCX。CFB 判别复用 `cfb` 库。
 - 转换前用原始 SHA-256 去重，转换后分别保存 `sha256` 与 `originalSha256`，进度事件携带转换后文件名。原格式资产在启用转换器后再次导入会补做转换，同时保留原资产；之后优先复用已完成转换的条目，避免反复启动转换器。此处补齐旧 Rust 原格式去重可能阻断重新转换的恢复路径。
 - 转换使用独立工作目录；进程无 shell 插值、有超时与输出上限，失败时清理输出及临时资源。LibreOffice 使用独立配置目录并将宏安全级别设为最高；Office COM 禁用宏，按本次拥有的进程 PID 与创建时间清理，遇到已打开的 PowerPoint 窗口时提示关闭后重试。

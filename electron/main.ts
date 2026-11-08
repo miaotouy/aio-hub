@@ -81,7 +81,7 @@ import { WindowAutomation } from "./window-automation";
 import { CodeFormatter } from "./code-formatter";
 import { BackgroundRuntime } from "./background-runtime";
 import { spawnBackgroundBun } from "./background-bun-process";
-import { AssetManager } from "./asset-manager";
+import { AssetRuntimeClient } from "./asset-runtime-client";
 import { DocumentConverter } from "./document-converter";
 import { WindowResizes } from "./window-resize";
 import { applyWindowEffect } from "./window-effects";
@@ -228,13 +228,7 @@ const documentConverter = new DocumentConverter({
   root: app.getPath("userData"),
   emit: (event, payload) => publish(event, payload),
 });
-const assetManager = new AssetManager({
-  documents: documentConverter,
-  root: app.getPath("userData"),
-  trashItem: (value) => shell.trashItem(value),
-  emit: (event, payload) => publish(event, payload),
-  inspectMedia: inspectAssetMedia,
-});
+const assetManager = new AssetRuntimeClient((method, payload) => backgroundRuntime.callPrivate(method, payload));
 const recallBackup = new RecallBackup(recall, assetManager, app.getVersion(), (event, payload) => publish(event, payload));
 const configArchive = new ConfigArchive(
   app.getPath("userData"),
@@ -268,6 +262,7 @@ const backgroundRuntime = new BackgroundRuntime({
     recall,
     knowledge,
     environment: {
+      assetStorageEnabled: true,
       root: app.getPath("userData"), runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked") : hostRoot,
     },
     files: new ContextFilePolicyReader(app.getPath("userData"), async () =>
@@ -276,25 +271,12 @@ const backgroundRuntime = new BackgroundRuntime({
         catch { return []; }
       })
     ),
-    assets: {
-      manage: ({ command, args }) => assetManager.run(command, args),
-      publishTranscription: async ({ assetId, ...data }) =>
-        (await assetManager.run("update_asset_derived_data", { assetId, key: "transcription", data })) as import("../src/types/asset-management").Asset,
-      importGenerated: async (bytes, originalName, options) =>
-        (await assetManager.run("import_asset_from_bytes", { bytes, originalName, options })) as import("../src/types/asset-management").Asset,
-      getById: async (id) =>
-        (await assetManager.run("get_asset_by_id", { assetId: id })) as
-          import("../src/types/asset-management").Asset | null,
-      getRoot: async () => {
-        const root = await assetManager.run("get_asset_base_path");
-        if (typeof root !== "string") throw new Error("资产目录无效");
-        return root;
-      },
-    },
+    assetStorage: { inspectMedia: inspectAssetMedia, trashItem: filename => shell.trashItem(filename) },
     resolveProxy: (url) => session.defaultSession.resolveProxy(url),
     configuration: llmConfiguration,
     keys: llmKeyState,
   }),
+  onAssetEvent: (event, payload) => publish(event, payload),
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),
   onSkillSettingsChanged: () => publish('skill-settings://changed', null),
@@ -1049,9 +1031,12 @@ const hostShutdown = new HostShutdown({
       () => directorySearch.shutdown(), () => symlinkMover.shutdown(),
       () => systemPulse.shutdown(), () => webDistillery.shutdown(),
       () => imageCapture.shutdown(), () => windowAutomation.shutdown(),
-      () => codeFormatter.shutdown(), () => backgroundRuntime.shutdown(),
+      () => codeFormatter.shutdown(),
       () => llmChatPersistence.shutdown(),
-      async () => { try { await recallBackup.shutdown(); } finally { await recall.shutdown(); } },
+      async () => {
+        try { await recallBackup.shutdown(); }
+        finally { try { await backgroundRuntime.shutdown(); } finally { await recall.shutdown(); } }
+      },
       () => knowledge.shutdown(), () => pluginPackages.shutdown(),
       () => sidecars.shutdown(), () => nativePlugins.shutdown(),
     ];

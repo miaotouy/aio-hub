@@ -44,7 +44,16 @@ import {
   type BackgroundJsRuntimeStatus,
 } from "../src/background-runtime/protocol";
 
+import {
+  ASSET_HOST_METHODS,
+  type AssetHostMethod,
+} from "../src/background-runtime/assets/private-protocol";
+import { ASSET_EVENTS } from "../src/background-runtime/assets/types";
+
+const assetLeaves = new Set(["context.assets.inspect", "context.assets.trash"]);
+
 interface Host {
+  onAssetEvent?(event: string, payload: unknown): void;
   spawnWorker(): NativeWorker;
   onUserProfilesChanged?(): void;
   onPipelineSettingsChanged?(): void;
@@ -82,7 +91,8 @@ interface Pending {
   owner: number;
   resolve(value: unknown): void;
   reject(error: Error): void;
-  timer: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout>;
+  assetControl?: boolean;
 }
 const failure = (code: string, message: string) =>
   Object.assign(Error(message), { code });
@@ -152,7 +162,15 @@ export class BackgroundRuntime {
       );
     };
     worker.on("message", (message: BackgroundWorkerMessage) => {
-      if (instance.stopping || instance.exited) return;
+      if (
+        instance.exited ||
+        (instance.stopping &&
+          message?.type !== "asset-event" &&
+          !(
+            message?.type === "host-request" && assetLeaves.has(message.method)
+          ))
+      )
+        return;
       if (message?.type === "host-request") {
         this.serve(instance, message);
       } else if (message?.type === "ready" && !instance.ready) {
@@ -234,6 +252,16 @@ export class BackgroundRuntime {
         } catch {
           /* Observer errors do not invalidate a committed setting. */
         }
+      } else if (
+        message?.type === "asset-event" &&
+        (instance.ready || instance.stopping) &&
+        ASSET_EVENTS.includes(message.event as (typeof ASSET_EVENTS)[number])
+      ) {
+        try {
+          this.host.onAssetEvent?.(message.event, message.payload);
+        } catch {
+          /* Observers do not own committed assets. */
+        }
       } else if (message?.type === "response") {
         const response = message.response;
         const pending = this.pending.get(response.id);
@@ -281,10 +309,9 @@ export class BackgroundRuntime {
   }
   private serve(instance: Instance, request: HostServiceRequest) {
     if (
-      this.closing ||
       this.instance !== instance ||
-      instance.stopping ||
-      instance.exited
+      instance.exited ||
+      ((this.closing || instance.stopping) && !assetLeaves.has(request.method))
     )
       return;
     // Monotonic IDs bound replay bookkeeping without retaining completed payloads/keys.
@@ -299,7 +326,8 @@ export class BackgroundRuntime {
         this.instance !== instance ||
         instance.exited ||
         ((instance.stopping || this.closing) &&
-          request.method !== "context.assets.manage")
+          request.method !== "context.assets.manage" &&
+          !assetLeaves.has(request.method))
       )
         return;
       try {
@@ -326,6 +354,8 @@ export class BackgroundRuntime {
         "context.files.directories",
         "context.files.recycle",
         "context.assets.manage",
+        "context.assets.inspect",
+        "context.assets.trash",
         "context.assets.root",
         "context.assets.importGenerated",
         "context.assets.publishTranscription",
@@ -339,7 +369,11 @@ export class BackgroundRuntime {
       reject("HOST_METHOD_UNAVAILABLE", "后台宿主服务未实现");
       return;
     }
-    if (!instance.ready && request.method !== "host.initialize") {
+    if (
+      !instance.ready &&
+      request.method !== "host.initialize" &&
+      !(instance.stopping && assetLeaves.has(request.method))
+    ) {
       reject("HOST_NOT_READY", "后台运行时尚未就绪");
       return;
     }
@@ -506,6 +540,29 @@ export class BackgroundRuntime {
       ].includes(method)
     )
       throw failure("METHOD_NOT_IMPLEMENTED", "后台运行时方法未实现");
+    return this.dispatch(owner, method, payload, timeoutMs, protocolVersion);
+  }
+  /** Main-only capability: renderer calls cannot select this transport or its owner. */
+  callPrivate(method: AssetHostMethod, payload: unknown): Promise<unknown> {
+    if (!ASSET_HOST_METHODS.includes(method))
+      throw failure("METHOD_NOT_ALLOWED", "资产宿主方法无效");
+    return this.dispatch(
+      -1,
+      method,
+      payload,
+      undefined,
+      BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+      true
+    );
+  }
+  private async dispatch(
+    owner: number,
+    method: string,
+    payload: unknown,
+    timeoutMs: number | undefined,
+    protocolVersion: unknown,
+    hostOwned = false
+  ): Promise<unknown> {
     if (protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION)
       throw Object.assign(
         failure("PROTOCOL_VERSION_MISMATCH", "后台通信版本不匹配，请重启应用"),
@@ -519,6 +576,7 @@ export class BackgroundRuntime {
           method,
           payload,
           timeoutMs,
+          ...(hostOwned ? { hostOwned: true } : {}),
         }),
         "utf8"
       ) > BACKGROUND_RUNTIME_MAX_FRAME_BYTES
@@ -532,17 +590,35 @@ export class BackgroundRuntime {
     const instance = await this.ensure();
     if (this.owners.get(owner) !== token)
       throw failure("DOCUMENT_CLOSED", "请求页面已关闭");
-    if (this.pending.size >= 64)
+    // Backup settlement keeps reserved wait slots when catalog readers fill
+    // ordinary slots behind its retained directory lease.
+    const assetControl = hostOwned && method !== "assets.hostRun";
+    if (
+      assetControl
+        ? [...this.pending.values()].filter((value) => value.assetControl)
+            .length >= 8
+        : this.pending.size >= 64
+    )
       throw failure("RUNTIME_BUSY", "后台运行时请求较多，请稍后重试");
     const id = `${instance.generation}:${++this.nextId}`;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(
-          failure("RUNTIME_CALL_TIMEOUT", `后台运行时请求超时: ${method}`)
-        );
-      }, timeoutMs);
-      this.pending.set(id, { instance, owner, resolve, reject, timer });
+      const timer =
+        timeoutMs === undefined
+          ? undefined
+          : setTimeout(() => {
+              this.pending.delete(id);
+              reject(
+                failure("RUNTIME_CALL_TIMEOUT", `后台运行时请求超时: ${method}`)
+              );
+            }, timeoutMs);
+      this.pending.set(id, {
+        instance,
+        owner,
+        resolve,
+        reject,
+        timer,
+        assetControl,
+      });
       try {
         instance.worker.postMessage({
           type: "request",
@@ -551,6 +627,7 @@ export class BackgroundRuntime {
             id,
             method,
             payload,
+            ...(hostOwned ? { hostOwned: true } : {}),
           },
         });
       } catch (error) {
@@ -573,12 +650,15 @@ export class BackgroundRuntime {
     if (this.shutdownPromise) return this.shutdownPromise;
     this.closing = true;
     this.owners.clear();
-    this.shutdownPromise = Promise.allSettled([
-      this.instance ? this.stop(this.instance, true) : Promise.resolve(),
-      Promise.allSettled([...this.hostOperations]),
-    ]).then(([stopped]) => {
-      if (stopped.status === "rejected") throw stopped.reason;
-    });
+    this.shutdownPromise = (async () => {
+      try {
+        if (this.instance) await this.stop(this.instance, true);
+      } finally {
+        // Shutdown can request native leaves for work already accepted in Bun.
+        while (this.hostOperations.size)
+          await Promise.allSettled(this.hostOperations);
+      }
+    })();
     return this.shutdownPromise;
   }
 }

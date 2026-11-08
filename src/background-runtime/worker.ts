@@ -270,6 +270,43 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
+          ownedAssets: environment.assetStorageEnabled
+            ? {
+                emit: (event, payload) =>
+                  write({ type: "asset-event", event, payload }),
+                trashItem: async (filename) => {
+                  await host.call(
+                    "context.assets.trash",
+                    { path: filename },
+                    undefined,
+                    { waitForCompletion: true }
+                  );
+                },
+                inspectMedia: async (
+                  filename,
+                  assetType,
+                  generateThumbnail
+                ) => {
+                  const value = await host.call(
+                    "context.assets.inspect",
+                    { path: filename, assetType, generateThumbnail },
+                    undefined,
+                    { waitForCompletion: true }
+                  );
+                  return {
+                    metadata: value.metadata,
+                    ...(value.thumbnailBase64
+                      ? {
+                          thumbnail: Buffer.from(
+                            value.thumbnailBase64,
+                            "base64"
+                          ),
+                        }
+                      : {}),
+                  };
+                },
+              }
+            : undefined,
           manageAssets: (request) =>
             host.call("context.assets.manage", request, undefined, {
               waitForCompletion: true,

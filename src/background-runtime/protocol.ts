@@ -75,3 +75,9 @@ export type BackgroundChatPipelineSettingsChangedEvent = {
 export type BackgroundSkillSettingsChangedEvent = {
   type: "skill-settings-changed";
 };
+
+export type BackgroundAssetEvent = {
+  type: "asset-event";
+  event: (typeof import("./assets/types").ASSET_EVENTS)[number];
+  payload: unknown;
+};

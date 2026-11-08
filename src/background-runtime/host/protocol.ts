@@ -13,7 +13,7 @@ export type { ExecutionKeyCommand } from "../../llm-apis/configuration/keyProtoc
 export interface BackgroundHostServices {
   "host.initialize": {
     params: undefined;
-    result: { root: string; runtimeRoot: string };
+    result: { root: string; runtimeRoot: string; assetStorageEnabled?: true };
   };
   "context.knowledge.run": {
     params: import("./context-knowledge").ContextKnowledgeRequest;
@@ -41,6 +41,18 @@ export interface BackgroundHostServices {
     params: import("./transcription-result").TranscriptionPublication;
     result: import("../../types/asset-management").Asset;
   };
+  "context.assets.inspect": {
+    params: {
+      path: string;
+      assetType: import("../../types/asset-management").AssetType;
+      generateThumbnail: boolean;
+    };
+    result: {
+      metadata: import("../../types/asset-management").AssetMetadata;
+      thumbnailBase64?: string;
+    };
+  };
+  "context.assets.trash": { params: { path: string }; result: null };
   "context.assets.manage": {
     params: import("../../shared/runtime/assets").AssetManagementRequest;
     result: unknown;

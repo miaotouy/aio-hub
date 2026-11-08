@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { AssetRuntime } from "./assets/runtime";
+import {
+  ASSET_HOST_METHODS,
+  type AssetHostMethod,
+} from "./assets/private-protocol";
 import { llmHttpFetch } from "./host/network/node-fetch";
 import {
   ChatPipelineSettingsRepository,
@@ -78,6 +83,7 @@ import {
 /** One business owner per Worker. Host capabilities are assembled before ready. */
 export class BackgroundRuntimeServices {
   private http?: BackgroundHttpRequests;
+  readonly assets?: AssetRuntime;
   readonly backend?: BackendServices;
   readonly contexts?: BackgroundContextServices;
   readonly chatContexts?: ChatContextRuntime;
@@ -112,6 +118,10 @@ export class BackgroundRuntimeServices {
     publishSkillSettingsChanged?: () => void
   ) {
     if (root) {
+      if (context?.ownedAssets) {
+        this.assets = new AssetRuntime(root, context.ownedAssets);
+        context = { ...context, ...this.assets.contextCapabilities() };
+      }
       this.chatPipelineSettings = new ChatPipelineSettingsRepository(
         root,
         publishPipelineSettingsChanged
@@ -119,7 +129,7 @@ export class BackgroundRuntimeServices {
       if (context) this.contexts = new BackgroundContextServices(root, context);
       this.backend = new BackendServices(
         root,
-        context ? () => context.getLocalSecurity() : undefined,
+        context ? context.getLocalSecurity.bind(context) : undefined,
         publishUserProfilesChanged,
         context?.listKnowledgeLibraries,
         context?.knowledge
@@ -134,7 +144,7 @@ export class BackgroundRuntimeServices {
         context?.getDefaultFileDirectories,
         context?.getBuiltinSkillRoot
           ? {
-              builtinRoot: () => context.getBuiltinSkillRoot!(),
+              builtinRoot: context.getBuiltinSkillRoot.bind(context),
               settingsChanged: publishSkillSettingsChanged,
               fetch: network?.resolveProxy
                 ? (url, init) =>
@@ -315,6 +325,35 @@ export class BackgroundRuntimeServices {
     request: BackgroundJsRuntimeRequest,
     runtimeInfo: object
   ): Promise<BackgroundJsRuntimeResponse> {
+    if ((ASSET_HOST_METHODS as readonly string[]).includes(request.method)) {
+      if (
+        request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION ||
+        (request as { hostOwned?: boolean }).hostOwned !== true ||
+        !this.assets
+      )
+        return this.failure(
+          request,
+          "METHOD_NOT_ALLOWED",
+          "资产宿主方法不可用"
+        );
+      try {
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: await this.assets.callPrivate(
+            request.method as AssetHostMethod,
+            request.payload
+          ),
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          "ASSET_HOST_FAILED",
+          error instanceof Error ? error.message : "后台资产操作失败"
+        );
+      }
+    }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
       (CHAT_INPUT_METHODS as readonly string[]).includes(request.method)
@@ -916,6 +955,7 @@ export class BackgroundRuntimeServices {
         this.tasks?.shutdown(),
         this.contexts?.shutdown(),
         this.backend?.shutdown(),
+        this.assets?.shutdown(),
       ]);
       await this.models?.shutdown();
       await Promise.allSettled([...this.pending]);

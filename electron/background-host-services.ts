@@ -14,6 +14,8 @@ import {
 } from "../src/background-runtime/host/asset-management";
 import { contextKnowledgeRequest } from "../src/background-runtime/host/context-knowledge";
 
+import { absoluteFilePath } from "../src/background-runtime/host/application-files";
+import type { AssetInspection } from "../src/background-runtime/assets/types";
 import { fileRecycleRequest } from "../src/background-runtime/host/file-recycle";
 import { FileSecurity } from "../src/background-runtime/host/file-security";
 import { contextRecallRequest } from "../src/background-runtime/host/context-recall";
@@ -47,6 +49,14 @@ export function createBackgroundHostServices(owners: {
     getById?(
       id: string
     ): Promise<import("../src/types/asset-management").Asset | null>;
+  };
+  assetStorage?: {
+    inspectMedia(
+      path: string,
+      type: import("../src/types/asset-management").AssetType,
+      thumbnail: boolean
+    ): Promise<AssetInspection>;
+    trashItem(path: string): Promise<void>;
   };
   builtinSkillRoot?: string;
   trashItem?: (filename: string) => Promise<void>;
@@ -93,6 +103,48 @@ export function createBackgroundHostServices(owners: {
       case "context.files.policy":
         if (!owners.files) throw new Error("文件策略服务尚未连接");
         return owners.files.load();
+      case "context.assets.inspect": {
+        const args = request.params;
+        if (
+          !owners.assetStorage ||
+          !args ||
+          Object.keys(args).some(
+            (k) => !["path", "assetType", "generateThumbnail"].includes(k)
+          ) ||
+          !["image", "audio", "video", "document", "other"].includes(
+            args.assetType
+          ) ||
+          typeof args.generateThumbnail !== "boolean"
+        )
+          throw Error("资产媒体请求无效");
+        const result = await owners.assetStorage.inspectMedia(
+          absoluteFilePath(args.path),
+          args.assetType,
+          args.generateThumbnail
+        );
+        return {
+          metadata: result.metadata,
+          ...(result.thumbnail
+            ? {
+                thumbnailBase64: Buffer.from(result.thumbnail).toString(
+                  "base64"
+                ),
+              }
+            : {}),
+        };
+      }
+      case "context.assets.trash": {
+        if (
+          !owners.assetStorage ||
+          !request.params ||
+          Object.keys(request.params).some((k) => k !== "path")
+        )
+          throw Error("资产回收请求无效");
+        await owners.assetStorage.trashItem(
+          absoluteFilePath(request.params.path)
+        );
+        return null;
+      }
       case "context.assets.manage": {
         if (!owners.assets?.manage) throw new Error("资产管理服务尚未连接");
         return owners.assets.manage(assetManagementRequest(request.params));

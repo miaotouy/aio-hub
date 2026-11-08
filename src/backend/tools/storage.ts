@@ -17,5 +17,7 @@ export interface ToolRuntimeState {
 }
 export interface ToolRuntimeStorage {
   read(): Promise<unknown>;
-  write(state: ToolRuntimeState): Promise<void>;
+  /** Omitted taskIds replaces the journal; an empty list updates settings only. */
+  write(state: ToolRuntimeState, taskIds?: readonly string[]): Promise<void>;
+  close?(): Promise<void>;
 }

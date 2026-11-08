@@ -23,7 +23,11 @@ import type {
   ToolTaskRead,
   ToolTaskSnapshot,
 } from "../../shared/runtime/tools";
-import type { ToolRuntimeState, ToolRuntimeStorage } from "./storage";
+import type {
+  StoredToolTask,
+  ToolRuntimeState,
+  ToolRuntimeStorage,
+} from "./storage";
 import { BackendToolRegistry } from "./registry";
 import {
   admitSavedAgent,
@@ -39,6 +43,14 @@ import {
   ToolRuntimeError,
   ToolRecoveryError,
 } from "./types";
+class ToolStateSaveError extends ToolRuntimeError {
+  constructor(readonly cause: unknown) {
+    super(
+      "TASK_STATE_NOT_SAVED",
+      cause instanceof Error ? cause.message : "工具状态保存失败"
+    );
+  }
+}
 const terminal = (task: ToolTaskSnapshot) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(task.status);
 const initial = (): ToolRuntimeState => ({
@@ -73,6 +85,8 @@ export class BackendToolRuntime {
   >();
   private events: ToolTaskEvent[] = [];
   private unsaved = new Map<string, ToolTaskSnapshot>();
+  private pendingResults = new Map<string, StoredToolTask>();
+  private retryTimer?: ReturnType<typeof setTimeout>;
   private sequence = 0;
   private closing = false;
   private stopping?: Promise<void>;
@@ -88,9 +102,53 @@ export class BackendToolRuntime {
     this.writes = task;
     return task;
   }
-  private async commit(next: ToolRuntimeState) {
-    await this.storage.write(next);
+  private async commit(next: ToolRuntimeState, taskIds?: readonly string[]) {
+    try {
+      await this.storage.write(next, taskIds);
+    } catch (error) {
+      throw new ToolStateSaveError(error);
+    }
     this.state = next;
+  }
+  private copyState(taskId?: string): ToolRuntimeState {
+    return {
+      ...this.state,
+      settings: structuredClone(this.state.settings),
+      tasks: this.state.tasks.map((record) =>
+        record.snapshot.id === taskId ? structuredClone(record) : record
+      ),
+    };
+  }
+  private retryResults() {
+    if (this.closing || this.retryTimer || !this.pendingResults.size) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      void this.flushResults()
+        .catch(() => {})
+        .finally(() => this.retryResults());
+    }, 2000);
+    this.retryTimer.unref?.();
+  }
+  /** Retry persistence only; accepted tool effects are never replayed. */
+  private flushResults(): Promise<void> {
+    if (!this.pendingResults.size) return Promise.resolve();
+    return this.transaction(async () => {
+      if (!this.pendingResults.size) return;
+      const pending = [...this.pendingResults.values()];
+      const next = this.copyState();
+      next.tasks = next.tasks.map(
+        (record) => this.pendingResults.get(record.snapshot.id) ?? record
+      );
+      await this.commit(
+        next,
+        pending.map((record) => record.snapshot.id)
+      );
+      for (const record of pending) {
+        this.pendingResults.delete(record.snapshot.id);
+        this.unsaved.delete(record.snapshot.id);
+        this.publish(record.snapshot, record.snapshot.status);
+      }
+    });
   }
   initialize(): Promise<void> {
     if (this.loaded) return this.loaded;
@@ -114,6 +172,7 @@ export class BackendToolRuntime {
       validateArguments(value.settings.tools);
       const ids = new Set<string>(),
         operations = new Set<string>();
+      const recovered: string[] = [];
       for (const record of value.tasks) {
         const task = record?.snapshot;
         if (
@@ -178,6 +237,7 @@ export class BackendToolRuntime {
         ids.add(task.id);
         operations.add(task.operationId);
         if (!terminal(task)) {
+          recovered.push(task.id);
           if (task.approval?.status === "pending") {
             task.approval.status = "expired";
             task.approval.resolvedAt = Date.now();
@@ -202,7 +262,7 @@ export class BackendToolRuntime {
       }
       this.registry.validateAvailability(value.settings.tools);
       // Recovery saves interrupted records before startup can produce effects.
-      await this.commit(value);
+      await this.commit(value, recovered);
       await this.applyAvailability(value.settings);
     });
     return this.loaded;
@@ -371,6 +431,7 @@ export class BackendToolRuntime {
     const input = structuredClone(command);
     // Capture the caller's input before initialization or storage can yield.
     await this.initialize();
+    await this.flushResults().catch(() => {});
     let executionSettings: ToolArguments = {};
     let admission: AgentToolAdmission | undefined;
     const fingerprint = createHash("sha256")
@@ -407,6 +468,11 @@ export class BackendToolRuntime {
           fresh: false,
         };
       }
+      if (this.pendingResults.size)
+        throw new ToolRuntimeError(
+          "RESULTS_PENDING_SAVE",
+          "工具结果等待保存，请稍后重试"
+        );
       await boundary?.authorize();
       // Check durable receipts before reading mutable Agent state. Retrying an
       // accepted operation keeps its original policy, even after edits/deletion.
@@ -484,13 +550,13 @@ export class BackendToolRuntime {
         createdAt: now,
         updatedAt: now,
       };
-      const next = structuredClone(this.state);
+      const next = this.copyState();
       next.tasks.push({
         fingerprint,
         snapshot,
         ...(admission ? { admission } : {}),
       });
-      await this.commit(next);
+      await this.commit(next, [snapshot.id]);
       this.publish(snapshot, "accepted");
       return { snapshot: structuredClone(snapshot), fresh: true };
     });
@@ -551,13 +617,14 @@ export class BackendToolRuntime {
       clearTimeout(timer);
       this.running.delete(id);
     });
-    // Storage failures remain observable through flush/shutdown and the task snapshot.
+    // Pending outcomes stay observable while persistence retries, and shutdown drains them.
     void active.done.catch(() => {});
   }
   private update(
     id: string,
     patch: Partial<ToolTaskSnapshot>,
-    recordRecovery = false
+    recordRecovery = false,
+    retainOutcome = false
   ): Promise<void> {
     return this.transaction(async () => {
       const current = this.current(id);
@@ -566,10 +633,9 @@ export class BackendToolRuntime {
         !(recordRecovery && current.status === "cancelled")
       )
         return;
-      const next = structuredClone(this.state);
-      const target = next.tasks.find(
-        (record) => record.snapshot.id === id
-      )!.snapshot;
+      const next = this.copyState(id);
+      const record = next.tasks.find((record) => record.snapshot.id === id)!;
+      const target = record.snapshot;
       Object.assign(target, patch, { updatedAt: Date.now() });
       if (current.status === "cancelled") target.status = "cancelled";
       if (terminal(target) && target.approval?.status === "pending") {
@@ -581,7 +647,25 @@ export class BackendToolRuntime {
         };
         target.approvalOrigin = "cancelled";
       }
-      await this.commit(next);
+      try {
+        await this.commit(next, [id]);
+      } catch (error) {
+        if (retainOutcome) {
+          this.pendingResults.set(id, record);
+          const snapshot: ToolTaskSnapshot = {
+            ...target,
+            status: "interrupted",
+            error: {
+              code: "RESULT_NOT_SAVED",
+              message: "任务结果等待保存，请保持应用运行并检查磁盘空间",
+            },
+          };
+          this.unsaved.set(id, snapshot);
+          this.publish(snapshot, "interrupted");
+          this.retryResults();
+        }
+        throw error;
+      }
       this.publish(target, target.status);
     });
   }
@@ -595,6 +679,8 @@ export class BackendToolRuntime {
     boundary?: DistributedTaskBoundary
   ) {
     const policy = admission?.policy;
+    let outcome: Partial<ToolTaskSnapshot>;
+    let recordRecovery = false;
     try {
       await this.update(id, { status: "running" });
       if (terminal(this.current(id))) return;
@@ -695,7 +781,7 @@ export class BackendToolRuntime {
         caller === "vcp" ? "distributed" : caller ? "protocol" : "user"
       );
       controller.signal.throwIfAborted();
-      await this.update(id, {
+      outcome = {
         status: "completed",
         result,
         ...(policy
@@ -707,7 +793,7 @@ export class BackendToolRuntime {
                   : "rule"),
             }
           : {}),
-      });
+      };
     } catch (error) {
       const deadline =
         controller.signal.reason instanceof ToolRuntimeError &&
@@ -719,55 +805,46 @@ export class BackendToolRuntime {
           ? controller.signal.reason
           : error;
       const cancelled = controller.signal.aborted && !deadline;
-      try {
-        await this.update(
-          id,
-          {
-            status: cancelled ? "cancelled" : "failed",
-            ...(reason instanceof ToolRuntimeError &&
-            reason.details !== undefined
-              ? { result: reason.details }
-              : {}),
-            error: {
-              code:
-                cancelled && !recovery
-                  ? "TASK_CANCELLED"
-                  : reason instanceof ToolRuntimeError
-                    ? reason.code
-                    : "TOOL_EXECUTION_FAILED",
-              message:
-                cancelled && !recovery
-                  ? "任务已取消"
-                  : reason instanceof Error
-                    ? reason.message
-                    : "工具执行失败",
-            },
-          },
-          recovery ||
-            (cancelled &&
-              reason instanceof ToolRuntimeError &&
-              reason.details !== undefined)
-        );
-      } catch (failure) {
-        const snapshot = structuredClone(this.current(id));
-        snapshot.status = "interrupted";
-        if (snapshot.approval?.status === "pending") {
-          snapshot.approval.status = "expired";
-          snapshot.approval.resolvedAt = Date.now();
-        }
-        snapshot.updatedAt = Date.now();
-        snapshot.error = {
-          code: "RESULT_NOT_SAVED",
-          message: "执行结果保存失败，请确认工具结果后重新发起",
-        };
-        this.unsaved.set(id, snapshot);
-        this.publish(snapshot, "interrupted");
-        throw failure;
-      }
+      const stateNotSaved = error instanceof ToolStateSaveError;
+      outcome = {
+        status: cancelled
+          ? "cancelled"
+          : stateNotSaved
+            ? "interrupted"
+            : "failed",
+        ...(reason instanceof ToolRuntimeError && reason.details !== undefined
+          ? { result: reason.details }
+          : {}),
+        error: {
+          code:
+            cancelled && !recovery
+              ? "TASK_CANCELLED"
+              : reason instanceof ToolRuntimeError
+                ? reason.code
+                : "TOOL_EXECUTION_FAILED",
+          message:
+            cancelled && !recovery
+              ? "任务已取消"
+              : stateNotSaved
+                ? "工具状态保存失败，执行已停止，请检查磁盘空间"
+                : reason instanceof Error
+                  ? reason.message
+                  : "工具执行失败",
+        },
+      };
+      recordRecovery =
+        recovery ||
+        (cancelled &&
+          reason instanceof ToolRuntimeError &&
+          reason.details !== undefined);
     }
+    // Completion persistence has a separate recovery path from execution errors.
+    await this.update(id, outcome, recordRecovery, true);
   }
+
   async read(id: string, cursor?: ToolTaskCursor): Promise<ToolTaskRead> {
     await this.initialize();
+    if (!this.closing) await this.flushResults().catch(() => {});
     if (
       cursor &&
       (typeof cursor.generation !== "string" ||
@@ -837,6 +914,7 @@ export class BackendToolRuntime {
   }
   async list() {
     await this.initialize();
+    if (!this.closing) await this.flushResults().catch(() => {});
     return structuredClone(
       this.state.tasks.map((record) => this.current(record.snapshot.id))
     );
@@ -958,7 +1036,7 @@ export class BackendToolRuntime {
             current.approval.status !== "pending"
           )
             throw new ToolRuntimeError("APPROVAL_EXPIRED", "审批请求已结束");
-          const next = structuredClone(this.state);
+          const next = this.copyState(id);
           const target = next.tasks.find(
             (record) => record.snapshot.id === id
           )!.snapshot;
@@ -982,7 +1060,7 @@ export class BackendToolRuntime {
             target.approvalOrigin = approval.audit.origin;
           }
           target.updatedAt = Date.now();
-          await this.commit(next);
+          await this.commit(next, [id]);
           this.publish(target, target.status);
           if (review.action === "approve") resolve();
           else if (review.action === "deny")
@@ -1055,7 +1133,7 @@ export class BackendToolRuntime {
           "APPROVAL_EXPIRED",
           "审批请求已结束，请重新发起任务"
         );
-      const next = structuredClone(this.state);
+      const next = this.copyState(command.taskId);
       const target = next.tasks.find(
         (record) => record.snapshot.id === command.taskId
       )!.snapshot;
@@ -1065,7 +1143,7 @@ export class BackendToolRuntime {
       target.approval!.resolvedAt = target.updatedAt = Date.now();
       target.status = "running";
       // The decision must be durable before execution can resume.
-      await this.commit(next);
+      await this.commit(next, [command.taskId]);
       this.publish(target, "running");
       if (status === "approved") waiter.resolve();
       else
@@ -1143,13 +1221,13 @@ export class BackendToolRuntime {
           "VERSION_CONFLICT",
           "此工具配置已更新，请重新加载后保存"
         );
-      const next = structuredClone(this.state);
+      const next = this.copyState();
       next.settings.revision++;
       next.settings.tools[input.toolId] = {
         enabled: next.settings.tools[input.toolId]?.enabled ?? true,
         settings: input.settings,
       };
-      await this.commit(next);
+      await this.commit(next, []);
       this.notifySettings();
       return this.toolSettingsSnapshot(input.toolId);
     });
@@ -1187,11 +1265,11 @@ export class BackendToolRuntime {
         validateArguments(config.settings);
         this.registry.validateSettings(id, config.settings);
       }
-      const next = structuredClone(this.state);
+      const next = this.copyState();
       next.settings = { revision: input.revision + 1, tools: input.tools };
       try {
         await this.applyAvailability(next.settings);
-        await this.commit(next);
+        await this.commit(next, []);
       } catch (error) {
         try {
           await this.applyAvailability(this.state.settings);
@@ -1213,20 +1291,26 @@ export class BackendToolRuntime {
   shutdown(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.closing = true;
+    clearTimeout(this.retryTimer);
     this.stopping = (async () => {
-      await this.initialize();
-      for (const active of this.running.values())
-        active.controller.abort(new Error("应用正在退出"));
-      for (const query of this.queries)
-        query.controller.abort(new Error("应用正在退出"));
-      await Promise.allSettled([...this.queries].map((query) => query.done));
       try {
-        await Promise.all(
+        await this.initialize();
+        for (const active of this.running.values())
+          active.controller.abort(new Error("应用正在退出"));
+        for (const query of this.queries)
+          query.controller.abort(new Error("应用正在退出"));
+        await Promise.allSettled([...this.queries].map((query) => query.done));
+        await Promise.allSettled(
           [...this.running.values()].map((active) => active.done)
         );
-      } finally {
         await this.writes.catch(() => {});
-        await this.registry.shutdown();
+        await this.flushResults();
+      } finally {
+        try {
+          await this.registry.shutdown();
+        } finally {
+          await this.storage.close?.();
+        }
       }
     })();
     return this.stopping;

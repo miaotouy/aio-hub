@@ -201,11 +201,13 @@ it("projects bounded historical task results and keeps older rows hidden after c
       },
     },
   }));
-  await new NodeToolRuntimeStorage(root).write({
+  const journal = new NodeToolRuntimeStorage(root);
+  await journal.write({
     version: 1,
     settings: { revision: 0, tools: {} },
     tasks,
   });
+  await journal.close();
   services = new BackendServices(root);
   await services.initialize();
   const history = await audit();
@@ -248,11 +250,13 @@ it("rejects an old clear when the latest hundred summaries look identical but be
       result: { success: true, data: { path: filename(), exists: false } },
     },
   }));
-  await new NodeToolRuntimeStorage(root).write({
+  const journal = new NodeToolRuntimeStorage(root);
+  await journal.write({
     version: 1,
     settings: { revision: 0, tools: {} },
     tasks,
   });
+  await journal.close();
   services = new BackendServices(root);
   await services.initialize();
   const old = await audit();

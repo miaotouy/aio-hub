@@ -16,6 +16,8 @@ import {
   DEFAULT_DECISION_CHANNEL_SETTINGS,
 } from "../../../services/decision-arbiter/types";
 import { deferred, until } from "./fixture";
+import { NodeToolRuntimeStorage } from "../node-storage";
+import type { ToolRuntimeState } from "../storage";
 import { createBackendToolsClient } from "../../../shared/runtime/tool-client";
 let root: string, runtime: BackgroundRuntimeServices;
 let requests: WireRequest[],
@@ -238,13 +240,16 @@ it.each(["jev", "llm"] as const)(
       reply = async () => llm();
     }
     invoke.mockImplementation(async (args) => {
-      const records = JSON.parse(
-        await fs.readFile(path.join(root, "backend/tool-runtime.json"), "utf8")
-      );
-      expect(records.tasks[0].snapshot.approval).toMatchObject({
-        status: "approved",
-        audit: { origin: engine },
-      });
+      const storage = new NodeToolRuntimeStorage(root);
+      try {
+        const records = (await storage.read()) as ToolRuntimeState;
+        expect(records.tasks[0].snapshot.approval).toMatchObject({
+          status: "approved",
+          audit: { origin: engine },
+        });
+      } finally {
+        await storage.close();
+      }
       return args;
     });
     const receipt = await submit("echo", { count: "8" });

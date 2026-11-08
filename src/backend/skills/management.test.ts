@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BackendServices } from "../services";
+import { NodeToolRuntimeStorage } from "../tools/node-storage";
 import type { SkillManagementPorts } from "./management";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import { SKILL_MANAGEMENT_TOOL_ID as id } from "../../shared/runtime/skills";
@@ -33,6 +34,14 @@ function connect() {
       payload: ToolRuntimeRpc[M]["params"]
     ) => backend.call(method, payload) as Promise<ToolRuntimeRpc[M]["result"]>,
   });
+}
+async function savedJournal() {
+  const storage = new NodeToolRuntimeStorage(root);
+  try {
+    return JSON.stringify(await storage.read());
+  } finally {
+    await storage.close();
+  }
 }
 const command = (
   method: string,
@@ -104,9 +113,7 @@ it("keeps installation owned after observers detach, replays its receipt after r
         relativePath: ".env",
       })
     ).toBe("FIXTURE=" + secret);
-    expect(
-      await fs.readFile(path.join(root, "backend", "tool-runtime.json"), "utf8")
-    ).not.toContain(secret);
+    expect(await savedJournal()).not.toContain(secret);
     await backend.shutdown();
     backend = start();
     expect((await connect().submit(install)).id).toBe(receipt.id);
@@ -269,9 +276,7 @@ it("saves versioned settings through durable management receipts without copying
     revision: accepted.revision,
     config: { enabled: false, skillEnvVars: args.config.skillEnvVars },
   });
-  expect(
-    await fs.readFile(path.join(root, "backend", "tool-runtime.json"), "utf8")
-  ).not.toContain("fixture-config-private-value");
+  expect(await savedJournal()).not.toContain("fixture-config-private-value");
   expect(
     await client.execute(id, "migrate_skill_environment", { skillId: "demo" })
   ).toBe(true);
@@ -290,9 +295,7 @@ it("saves versioned settings through durable management receipts without copying
       ],
     },
   });
-  expect(
-    await fs.readFile(path.join(root, "backend", "tool-runtime.json"), "utf8")
-  ).not.toContain("fixture-config-private-value");
+  expect(await savedJournal()).not.toContain("fixture-config-private-value");
   await backend.shutdown();
   backend = start();
   expect(await client.execute(id, "save_skill_settings", payload)).toEqual(

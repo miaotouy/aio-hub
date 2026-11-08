@@ -97,7 +97,8 @@ const failures: Record<string, string> = {
   INVALID_FILE_PATH: "文件路径无效或过长，请检查路径",
   INVALID_FILE: "请选择普通文件后重试",
   BINARY_FILE: "请选择文本、文档或媒体文件",
-  RESULT_NOT_SAVED: "执行结果保存失败，请检查文件状态后重新发起",
+  TASK_STATE_NOT_SAVED: "工具状态保存失败，请检查磁盘空间后再确认文件状态",
+  RESULT_NOT_SAVED: "任务结果等待保存，请检查磁盘空间并保持应用运行",
 };
 function project(task: ToolTaskSnapshot): OperationLogEntry {
   // Old tasks had no argument summary; recover only approved path/size fields from their result.

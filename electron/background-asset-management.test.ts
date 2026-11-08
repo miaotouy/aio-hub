@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BackendServices } from "../src/backend/services";
+import { NodeToolRuntimeStorage } from "../src/backend/tools/node-storage";
 import { AssetManager } from "./asset-manager";
 import { createBackendToolsClient } from "../src/shared/runtime/tool-client";
 import { ASSET_MANAGEMENT_TOOL_ID as id } from "../src/shared/runtime/assets";
@@ -109,10 +110,13 @@ it("retains a detached import, replays its result after reconnect/restart and ke
   expect((await connect().read(receipt.id)).snapshot.result).toMatchObject({
     id: asset.id,
   });
-  const persisted = await fs.readFile(
-    path.join(root, "backend/tool-runtime.json"),
-    "utf8"
-  );
+  const storage = new NodeToolRuntimeStorage(root);
+  let persisted: string;
+  try {
+    persisted = JSON.stringify(await storage.read());
+  } finally {
+    await storage.close();
+  }
   expect(persisted).not.toContain(JSON.stringify(request.args.bytes));
   expect(persisted).not.toContain("private-fixture-content");
   expect(entered).toHaveBeenCalledOnce();

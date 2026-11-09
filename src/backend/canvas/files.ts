@@ -1,5 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { FILES_SCHEMA, archivedCanvasDomain } from "./archive-database";
+import {
+  repositoryDomain,
+  type RepositoryDomain,
+} from "../repository-archive/domain";
+import { prepareCanvasFileRestore } from "./archive";
 import fs from "node:fs/promises";
 import { watch, type FSWatcher } from "node:fs";
 import path from "node:path";
@@ -42,6 +48,7 @@ export class CanvasFiles {
   private ready?: Promise<void>;
   private writes: Promise<unknown> = Promise.resolve();
   private closing = false;
+  private archiveBarrier?: Promise<void>;
   private watcher?: FSWatcher;
   private timer?: ReturnType<typeof setTimeout>;
   constructor(
@@ -56,6 +63,7 @@ export class CanvasFiles {
     }
   }
   async initialize() {
+    while (!this.ready && this.archiveBarrier) await this.archiveBarrier;
     if (this.closing) fail("CANVAS_STOPPED", "画布服务正在退出");
     await (this.ready ??= (async () => {
       await fs.mkdir(await applicationPath(this.root, "backend"), {
@@ -64,10 +72,7 @@ export class CanvasFiles {
       this.db = await openSessionDatabase(
         await applicationPath(this.root, "backend/canvas-files.sqlite")
       );
-      this.db
-        .exec(`CREATE TABLE IF NOT EXISTS canvas_candidates(id TEXT PRIMARY KEY,task_id TEXT NOT NULL,canvas_id TEXT NOT NULL,path TEXT NOT NULL,fingerprint TEXT NOT NULL,status TEXT NOT NULL,before_json TEXT NOT NULL,after_text TEXT NOT NULL,created_at INTEGER NOT NULL,error TEXT,restored_from TEXT);
-        CREATE TABLE IF NOT EXISTS canvas_file_operations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,status TEXT NOT NULL,receipt_json TEXT);
-        CREATE INDEX IF NOT EXISTS canvas_candidate_project ON canvas_candidates(canvas_id,created_at);`);
+      this.db.exec(FILES_SCHEMA);
       await this.recoverPrepared();
       this.db
         .prepare(
@@ -105,6 +110,60 @@ export class CanvasFiles {
         logger.warn("画布文件监听启动失败，可手动刷新状态", error);
       }
     })());
+  }
+  archiveScope<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.writes
+      .catch(() => {})
+      .then(async () => {
+        let release!: () => void;
+        this.archiveBarrier = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        try {
+          return await operation();
+        } finally {
+          this.archiveBarrier = undefined;
+          release();
+        }
+      });
+    this.writes = next;
+    return next;
+  }
+  repositoryDomain(): RepositoryDomain {
+    const live = repositoryDomain(
+      this.root,
+      "canvasFiles",
+      async () => {
+        await this.initialize();
+        return this.db!;
+      },
+      async (action) => {
+        await this.initialize();
+        try {
+          return await action(this.db!);
+        } finally {
+          this.notify();
+        }
+      },
+      prepareCanvasFileRestore
+    );
+    const dormant = archivedCanvasDomain(
+      this.root,
+      "canvasFiles",
+      FILES_SCHEMA,
+      prepareCanvasFileRestore
+    );
+    return {
+      key: live.key,
+      prepareSnapshot: () =>
+        (this.closing || !this.ready ? dormant : live).prepareSnapshot(),
+      withRestore: (relative, merge, action) =>
+        (this.closing || !this.ready ? dormant : live).withRestore(
+          relative,
+          merge,
+          action
+        ),
+    };
   }
   exclusive<T>(operation: () => Promise<T>): Promise<T> {
     return this.serial(operation);

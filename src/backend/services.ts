@@ -248,19 +248,20 @@ export class BackendServices {
       new BackendToolApprovalPolicy(root, models ?? (() => undefined)),
       publishToolSettingsChanged
     ));
-    this.repositoryArchives = new RepositoryArchives(
-      sessions,
-      tools,
-      async () => {
-        await this.ready;
-        await this.subAgents?.().checkpoint();
-      },
-      (action) => this.chatSessions.withRepositoryRestore(action),
-      async () => {
-        await this.chatSessions.reconcile();
-        await this.subAgents?.().reconcile();
-      }
-    );
+    const repositoryArchives = (this.repositoryArchives =
+      new RepositoryArchives(
+        sessions,
+        tools,
+        async () => {
+          await this.ready;
+          await this.subAgents?.().checkpoint();
+        },
+        (action) => this.chatSessions.withRepositoryRestore(action),
+        async () => {
+          await this.chatSessions.reconcile();
+          await this.subAgents?.().reconcile();
+        }
+      ));
     this.vcpTools = new BackendVcpTools(root, tools);
     const vcpRuntime = (this.vcpRuntime = new VcpRuntime(root, {
       settings: this.vcpSettings,
@@ -322,6 +323,19 @@ export class BackendServices {
         canvasTemplateRoot,
         publishCanvasChanged
       );
+      const canvasRuntime = new CanvasRuntime(
+        root,
+        canvasFiles,
+        publishCanvasRuntimeChanged
+      );
+      repositoryArchives.registerDomains(
+        canvasFiles.repositoryDomain(),
+        canvasProjects.repositoryDomain(),
+        canvasRuntime.repositoryDomain()
+      );
+      repositoryArchives.setFileScope((action) =>
+        canvasRuntime.archiveScope(() => canvasFiles.archiveScope(action))
+      );
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
@@ -331,11 +345,7 @@ export class BackendServices {
         ...(skills ? createSkillTools(root, skills) : []),
         ...(assets ? [createAssetManagementTool(assets)] : []),
         fileTool,
-        createCanvasFileTool(
-          canvasFiles,
-          canvasProjects,
-          new CanvasRuntime(root, canvasFiles, publishCanvasRuntimeChanged)
-        ),
+        createCanvasFileTool(canvasFiles, canvasProjects, canvasRuntime),
         vcpRuntime.approvalTool,
         ...(subAgents ? [createSubAgentTool(subAgents)] : []),
         ...(knowledge && listKnowledgeLibraries
@@ -445,6 +455,16 @@ export class BackendServices {
   async call(method: string, payload: unknown): Promise<unknown> {
     if ((REPOSITORY_ARCHIVE_METHODS as readonly string[]).includes(method)) {
       assertArguments(payload);
+      if (method === "repositories.finishImport") {
+        if (Object.keys(payload).some((key) => key !== "operationId"))
+          throw new ToolRuntimeError(
+            "INVALID_REPOSITORY_ARCHIVE",
+            "配置恢复标识无效"
+          );
+        return this.repositoryArchives.finishImport(
+          payload.operationId as string
+        );
+      }
       if (method === "repositories.import")
         return this.repositoryArchives.import(
           payload as unknown as import("../shared/runtime/repository-archive").RepositoryRestoreCommand

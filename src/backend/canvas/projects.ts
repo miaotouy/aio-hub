@@ -1,5 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { PROJECTS_SCHEMA, archivedCanvasDomain } from "./archive-database";
+import {
+  repositoryDomain,
+  type RepositoryDomain,
+} from "../repository-archive/domain";
+import { prepareCanvasProjectRestore } from "./archive";
 import fs from "node:fs/promises";
 import { watch, type FSWatcher } from "node:fs";
 import type { JsonValue } from "../../shared/runtime/tools";
@@ -157,6 +163,7 @@ export class CanvasProjects {
   readonly templates: CanvasTemplates;
   private db?: SessionDatabase;
   private ready?: Promise<void>;
+  private closing = false;
   private watcher?: FSWatcher;
   private timer?: ReturnType<typeof setTimeout>;
   constructor(
@@ -174,6 +181,42 @@ export class CanvasProjects {
       /* observers do not own accepted operations */
     }
   }
+  repositoryDomain(): RepositoryDomain {
+    const live = repositoryDomain(
+      this.root,
+      "canvasProjects",
+      async () => {
+        await this.initialize();
+        return this.db!;
+      },
+      async (action) => {
+        await this.initialize();
+        try {
+          return await action(this.db!);
+        } finally {
+          this.notify();
+        }
+      },
+      prepareCanvasProjectRestore
+    );
+    const dormant = archivedCanvasDomain(
+      this.root,
+      "canvasProjects",
+      PROJECTS_SCHEMA,
+      prepareCanvasProjectRestore
+    );
+    return {
+      key: live.key,
+      prepareSnapshot: () =>
+        (this.closing || !this.ready ? dormant : live).prepareSnapshot(),
+      withRestore: (relative, merge, action) =>
+        (this.closing || !this.ready ? dormant : live).withRestore(
+          relative,
+          merge,
+          action
+        ),
+    };
+  }
   async initialize() {
     await (this.ready ??= (async () => {
       await fs.mkdir(await applicationPath(this.root, "backend"), {
@@ -182,9 +225,7 @@ export class CanvasProjects {
       this.db = await openSessionDatabase(
         await applicationPath(this.root, "backend/canvas-projects.sqlite")
       );
-      this.db
-        .exec(`CREATE TABLE IF NOT EXISTS canvas_project_operations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,status TEXT NOT NULL,canvas_id TEXT NOT NULL,name TEXT NOT NULL,plan_json TEXT,receipt_json TEXT,error TEXT);
-        CREATE TABLE IF NOT EXISTS canvas_project_migration(id TEXT PRIMARY KEY);`);
+      this.db.exec(PROJECTS_SCHEMA);
       if (
         !this.db
           .prepare(
@@ -1171,6 +1212,7 @@ export class CanvasProjects {
     });
   }
   async close() {
+    this.closing = true;
     await this.ready?.catch(() => {});
     clearTimeout(this.timer);
     this.watcher?.close();

@@ -8,6 +8,7 @@ export interface SessionDatabase {
     get(...values: Value[]): Record<string, Value> | undefined;
     all(...values: Value[]): Record<string, Value>[];
     run(...values: Value[]): unknown;
+    finalize?(): void;
   };
   close(): void;
 }

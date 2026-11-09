@@ -2,19 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SessionDatabase } from "../chat/database";
 
+export interface RepositoryDomainRestore {
+  readonly source: string;
+  readonly target: string;
+  prepare(db: SessionDatabase, source: string, target: string): () => void;
+}
 /** The tool owner has closed its connection and holds its write queue until this participant returns. */
 export interface RepositoryRestoreCompanion {
   readonly relative: string;
   readonly source: string;
   readonly target: string;
   prepare(db: SessionDatabase): () => number;
+  readonly domains?: readonly RepositoryDomainRestore[];
 }
 function journal(db: SessionDatabase, schema: string, mode: "DELETE" | "WAL") {
   const row = db.prepare(`PRAGMA ${schema}.journal_mode=${mode}`).get();
   if (String(Object.values(row ?? {})[0]).toUpperCase() !== mode)
     throw new Error("数据库正在使用中，请关闭其他备份或查询后重试导入");
 }
-/** Rollback journals allow SQLite's super-journal to commit both writable databases atomically. */
+/** Rollback journals let SQLite's super-journal commit all writable repositories atomically. */
 export function restoreTransaction<T>(
   db: SessionDatabase,
   source: string,
@@ -26,6 +32,7 @@ export function restoreTransaction<T>(
     db.prepare(`ATTACH DATABASE ? AS ${alias}`).run(filename);
     attached.push(alias);
   };
+  const writable: string[] = [];
   let failed = false;
   let failure: unknown;
   let result!: T;
@@ -38,8 +45,31 @@ export function restoreTransaction<T>(
       journal(db, "main", "DELETE");
       journal(db, "tool_repository", "DELETE");
       db.exec("PRAGMA tool_repository.synchronous=FULL");
+      writable.push("tool_repository");
     }
-    result = action(companion?.prepare(db));
+    const applyTools = companion?.prepare(db);
+    const domainActions: (() => void)[] = [];
+    for (const [index, domain] of (companion?.domains ?? []).entries()) {
+      const target = `repository_${index}`,
+        source = "restored_domain";
+      attach(domain.target, target);
+      writable.push(target);
+      journal(db, target, "DELETE");
+      db.exec(`PRAGMA ${target}.synchronous=FULL`);
+      attach(domain.source, source);
+      domainActions.push(domain.prepare(db, source, target));
+      db.exec(`DETACH DATABASE ${source}`);
+      attached.splice(attached.indexOf(source), 1);
+    }
+    result = action(
+      companion
+        ? () => {
+            const count = applyTools!();
+            for (const apply of domainActions) apply();
+            return count;
+          }
+        : undefined
+    );
   } catch (error) {
     failed = true;
     failure = error;
@@ -52,8 +82,8 @@ export function restoreTransaction<T>(
       failures.push(error);
     }
   };
-  if (attached.includes("tool_repository"))
-    clean(() => journal(db, "tool_repository", "WAL"));
+  for (const target of writable.reverse())
+    clean(() => journal(db, target, "WAL"));
   for (const alias of attached.reverse())
     clean(() => {
       db.exec(`DETACH DATABASE ${alias}`);

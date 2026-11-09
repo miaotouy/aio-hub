@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { repositoryDomain } from "../repository-archive/domain";
+import { prepareTranscriptionRestore } from "./transcription-archive";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { applicationPath } from "../../background-runtime/host/application-files";
@@ -50,6 +52,15 @@ export class TranscriptionJournal {
   private closing = false;
   private pending = new Set<Promise<unknown>>();
   constructor(private root: string) {}
+  repositoryDomain(scope: <T>(action: () => Promise<T>) => Promise<T>) {
+    return repositoryDomain(
+      this.root,
+      "transcription",
+      () => this.ready(),
+      (action) => scope(async () => action(await this.ready())),
+      prepareTranscriptionRestore
+    );
+  }
   private async ready() {
     if (this.closing) throw Error("转写任务仓储正在退出");
     await (this.opening ??= (async () => {

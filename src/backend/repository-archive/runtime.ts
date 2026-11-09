@@ -3,22 +3,47 @@
 import type { SessionRepository } from "../chat/repository";
 import type { BackendToolRuntime } from "../tools/runtime";
 import { ToolRuntimeError } from "../tools/types";
-import type {
-  RepositoryRestoreCommand,
-  RepositoryRestoreReceipt,
-  RepositorySnapshot,
+import {
+  REPOSITORY_DOMAIN_PATHS,
+  type RepositoryDomainFiles,
+  type RepositoryRestoreCommand,
+  type RepositoryRestoreReceipt,
+  type RepositorySnapshot,
 } from "../../shared/runtime/repository-archive";
 import type { PreparedRepositorySnapshot } from "./snapshot";
-
-/** Owns paired backup files until the native archive consumer releases its capture. */
+import type { RepositoryDomain } from "./domain";
+import type { RepositoryDomainRestore } from "./restore";
+function deferred<T = void>() {
+  let resolve!: (value: T) => void, reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+const busy = () =>
+  new ToolRuntimeError("REPOSITORY_RESTORING", "配置归档正在处理，请稍后重试");
+/** Owns immutable database snapshots and keeps file owners frozen until the native ZIP consumer finishes. */
 export class RepositoryArchives {
   private captures = new Map<string, Promise<RepositorySnapshot>>();
   private releases = new Map<string, Promise<null>>();
-  private snapshots = new Map<string, readonly PreparedRepositorySnapshot[]>();
+  private snapshots = new Map<
+    string,
+    { files: readonly PreparedRepositorySnapshot[]; result: RepositorySnapshot }
+  >();
+  private holds = new Map<string, { release(): void; done: Promise<void> }>();
+  private expiredSnapshots = new Set<string>();
+  private importOutcomes = new Map<string, Promise<void>>();
+  private domains = new Map<string, RepositoryDomain>();
+  private captureScope = async <T>(action: () => Promise<T>): Promise<T> =>
+    action();
   private stopping?: Promise<void>;
   private importing?: {
+    operationId: string;
     key: string;
     promise: Promise<RepositoryRestoreReceipt>;
+    done: Promise<void>;
+    release(): void;
   };
   constructor(
     private sessions: SessionRepository,
@@ -27,8 +52,19 @@ export class RepositoryArchives {
     private restoreScope: (
       action: () => Promise<RepositoryRestoreReceipt>
     ) => Promise<RepositoryRestoreReceipt> = async (action) => action(),
-    private afterRestore: () => Promise<void> = async () => {}
+    private afterRestore: () => Promise<void> = async () => {},
+    private leaseMs = 10 * 60_000
   ) {}
+  registerDomains(...domains: RepositoryDomain[]) {
+    for (const domain of domains) {
+      if (this.domains.has(domain.key))
+        throw Error("Duplicate repository domain: " + domain.key);
+      this.domains.set(domain.key, domain);
+    }
+  }
+  setFileScope(scope: <T>(action: () => Promise<T>) => Promise<T>) {
+    this.captureScope = scope;
+  }
   private validateId(id: string) {
     if (
       typeof id !== "string" ||
@@ -49,13 +85,7 @@ export class RepositoryArchives {
       return Promise.reject(
         new ToolRuntimeError("RUNTIME_STOPPED", "配置备份服务正在退出")
       );
-    if (this.importing)
-      return Promise.reject(
-        new ToolRuntimeError(
-          "REPOSITORY_RESTORING",
-          "配置正在恢复，请稍后重试备份"
-        )
-      );
+    if (this.importing) return Promise.reject(busy());
     if (this.releases.has(id))
       return Promise.reject(
         new ToolRuntimeError(
@@ -63,15 +93,11 @@ export class RepositoryArchives {
           "备份已结束，请重新导出配置"
         )
       );
+    if (this.expiredSnapshots.has(id)) return Promise.reject(this.expired());
     const pending = this.captures.get(id);
     if (pending) return pending;
     const previous = this.snapshots.get(id);
-    if (previous)
-      return Promise.resolve({
-        id,
-        sessions: previous[0].path,
-        tools: previous[1].path,
-      });
+    if (previous) return Promise.resolve(structuredClone(previous.result));
     if (this.captures.size + this.snapshots.size >= 2)
       return Promise.reject(
         new ToolRuntimeError(
@@ -84,17 +110,77 @@ export class RepositoryArchives {
     void task.finally(() => this.captures.delete(id)).catch(() => {});
     return task;
   }
-  private async capture(id: string): Promise<RepositorySnapshot> {
-    await this.beforeCapture();
-    const sessions = await this.sessions.prepareSnapshot();
-    try {
-      const tools = await this.tools.captureRepositories(sessions);
-      this.snapshots.set(id, [sessions, tools]);
-      return { id, sessions: sessions.path, tools: tools.path };
-    } catch (error) {
-      await sessions.dispose();
-      throw error;
-    }
+  private expired() {
+    return new ToolRuntimeError(
+      "REPOSITORY_LEASE_EXPIRED",
+      "配置归档耗时过长，请重新操作"
+    );
+  }
+  private capture(id: string): Promise<RepositorySnapshot> {
+    const ready = deferred<RepositorySnapshot>(),
+      gate = deferred();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let expired = false;
+    const done = (async () => {
+      try {
+        await this.beforeCapture();
+        await this.captureScope(async () => {
+          const files: PreparedRepositorySnapshot[] = [];
+          try {
+            const sessions = await this.sessions.prepareSnapshot();
+            files.push(sessions);
+            const domains: RepositoryDomainFiles = {};
+            for (const domain of this.domains.values()) {
+              const prepared = await domain.prepareSnapshot();
+              files.push(prepared);
+              domains[domain.key] = prepared.path;
+            }
+            const tools = await this.tools.captureRepositories(
+              sessions,
+              files.slice(1)
+            );
+            files.splice(1, 0, tools);
+            const result: RepositorySnapshot = {
+              id,
+              sessions: sessions.path,
+              tools: tools.path,
+              ...(Object.keys(domains).length ? { domains } : {}),
+            };
+            this.snapshots.set(id, { files, result });
+            timer = setTimeout(() => {
+              expired = true;
+              gate.resolve();
+            }, this.leaseMs);
+            timer.unref?.();
+            ready.resolve(structuredClone(result));
+          } catch (error) {
+            await Promise.all(files.map((file) => file.dispose()));
+            throw error;
+          }
+          await gate.promise;
+          if (expired) {
+            this.expiredSnapshots.add(id);
+            if (this.expiredSnapshots.size > 64)
+              this.expiredSnapshots.delete(
+                this.expiredSnapshots.values().next().value!
+              );
+            const entry = this.snapshots.get(id);
+            if (entry) {
+              await Promise.all(entry.files.map((file) => file.dispose()));
+              this.snapshots.delete(id);
+            }
+          }
+        });
+      } catch (error) {
+        ready.reject(error);
+        throw error;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    })();
+    this.holds.set(id, { release: () => gate.resolve(), done });
+    void done.finally(() => this.holds.delete(id)).catch(() => {});
+    return ready.promise;
   }
   async release(id: string): Promise<null> {
     this.validateId(id);
@@ -102,22 +188,22 @@ export class RepositoryArchives {
     if (prior) return prior;
     const released = (async () => {
       await this.captures.get(id)?.catch(() => {});
-      const files = this.snapshots.get(id);
-      if (files) {
-        await Promise.all(files.map((file) => file.dispose()));
+      const hold = this.holds.get(id);
+      hold?.release();
+      await hold?.done.catch(() => {});
+      const entry = this.snapshots.get(id);
+      if (entry) {
+        await Promise.all(entry.files.map((file) => file.dispose()));
         this.snapshots.delete(id);
       }
+      if (this.expiredSnapshots.has(id)) throw this.expired();
       return null;
     })();
     this.releases.set(id, released);
     void released.finally(() => this.releases.delete(id)).catch(() => {});
     return released;
   }
-  import(command: RepositoryRestoreCommand): Promise<RepositoryRestoreReceipt> {
-    if (this.stopping)
-      return Promise.reject(
-        new ToolRuntimeError("RUNTIME_STOPPED", "配置恢复服务正在退出")
-      );
+  private valid(command: RepositoryRestoreCommand) {
     if (
       !command ||
       typeof command.operationId !== "string" ||
@@ -133,77 +219,207 @@ export class RepositoryArchives {
           !/^backend\/tool-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
             command.tools
           ))) ||
+      (command.hold !== undefined && typeof command.hold !== "boolean") ||
       Object.keys(command).some(
-        (key) => !["operationId", "sessions", "tools", "merge"].includes(key)
+        (key) =>
+          ![
+            "operationId",
+            "sessions",
+            "tools",
+            "domains",
+            "hold",
+            "merge",
+          ].includes(key)
       )
     )
+      return false;
+    if (command.domains !== undefined) {
+      if (
+        !command.tools ||
+        !command.domains ||
+        typeof command.domains !== "object" ||
+        Array.isArray(command.domains)
+      )
+        return false;
+      for (const [key, path] of Object.entries(command.domains))
+        if (
+          !Object.prototype.hasOwnProperty.call(REPOSITORY_DOMAIN_PATHS, key) ||
+          typeof path !== "string" ||
+          !/^backend\/repository-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(path)
+        )
+          return false;
+      if (
+        new Set(Object.values(command.domains)).size !==
+        Object.keys(command.domains).length
+      )
+        return false;
+    }
+    return true;
+  }
+  import(command: RepositoryRestoreCommand): Promise<RepositoryRestoreReceipt> {
+    if (this.stopping)
+      return Promise.reject(
+        new ToolRuntimeError("RUNTIME_STOPPED", "配置恢复服务正在退出")
+      );
+    if (!this.valid(command))
       return Promise.reject(
         new ToolRuntimeError(
           "INVALID_REPOSITORY_ARCHIVE",
           "数据库备份参数无效，请重新选择配置包"
         )
       );
-    const input = structuredClone(command);
-    const key = JSON.stringify([
-      input.operationId,
-      input.sessions,
-      input.tools,
-      input.merge,
-    ]);
+    const input = structuredClone(command),
+      key = JSON.stringify([
+        input.operationId,
+        input.sessions,
+        input.tools,
+        input.domains,
+        input.merge,
+        input.hold,
+      ]);
     if (this.importing)
       return this.importing.key === key
         ? this.importing.promise
-        : Promise.reject(
-            new ToolRuntimeError(
-              "REPOSITORY_RESTORING",
-              "另一份配置正在恢复，请稍后重试"
-            )
-          );
-    const promise = (async () => {
-      await this.beforeCapture();
-      const sessionCommand = {
-        operationId: input.operationId,
-        relative: input.sessions,
-        merge: input.merge,
-      };
-      const prior = await this.sessions.repositoryImportReceipt({
-        ...sessionCommand,
-        ...(input.tools ? { tools: input.tools } : {}),
-      });
-      if (prior) {
-        await this.afterRestore();
-        return { ...prior, taskCount: prior.taskCount ?? 0 };
-      }
-      const result = await this.restoreScope(() =>
-        this.tools.withRepositoryRestore(
-          input.tools,
-          input.merge,
-          async (companion) => {
-            const receipt = await this.sessions.importRepository(
-              sessionCommand,
-              companion
-            );
-            return { ...receipt, taskCount: receipt.taskCount ?? 0 };
-          }
+        : Promise.reject(busy());
+    if (this.holds.size || this.captures.size || this.snapshots.size)
+      return Promise.reject(
+        new ToolRuntimeError(
+          "REPOSITORY_SNAPSHOT_BUSY",
+          "请等待配置备份完成后再导入"
         )
       );
-      await this.afterRestore();
-      return result;
+    const ready = deferred<RepositoryRestoreReceipt>(),
+      gate = deferred();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let expired = false;
+    const done = (async () => {
+      try {
+        await this.beforeCapture();
+        const sessionCommand = {
+          operationId: input.operationId,
+          relative: input.sessions,
+          merge: input.merge,
+        };
+        const receiptCommand = {
+          ...sessionCommand,
+          ...(input.tools ? { tools: input.tools } : {}),
+          ...(input.domains ? { domains: input.domains } : {}),
+        };
+        const prior =
+          await this.sessions.repositoryImportReceipt(receiptCommand);
+        if (prior) {
+          await this.afterRestore();
+          if (this.importing?.key === key) this.importing = undefined;
+          ready.resolve({ ...prior, taskCount: prior.taskCount ?? 0 });
+          return;
+        }
+        await this.restoreScope(() =>
+          this.tools.withRepositoryRestore(
+            input.tools,
+            input.merge,
+            async (companion) =>
+              this.captureScope(async () => {
+                const participants: RepositoryDomainRestore[] = [];
+                const entries = Object.entries(input.domains ?? {});
+                const enter = async (
+                  index: number
+                ): Promise<RepositoryRestoreReceipt> => {
+                  const entry = entries[index];
+                  if (entry) {
+                    const domain = this.domains.get(entry[0]);
+                    if (!domain)
+                      throw new ToolRuntimeError(
+                        "REPOSITORY_UNAVAILABLE",
+                        "配置包中的数据服务尚未连接，请重启应用后重试"
+                      );
+                    return domain.withRestore(
+                      entry[1]!,
+                      input.merge,
+                      async (participant) => {
+                        participants.push(participant);
+                        return enter(index + 1);
+                      }
+                    );
+                  }
+                  const result = await this.sessions.importRepository(
+                    sessionCommand,
+                    companion
+                      ? { ...companion, domains: participants }
+                      : undefined,
+                    input.domains
+                  );
+                  const receipt = {
+                    ...result,
+                    taskCount: result.taskCount ?? 0,
+                  };
+                  if (input.hold) {
+                    ready.resolve(receipt);
+                    timer = setTimeout(() => {
+                      expired = true;
+                      gate.resolve();
+                    }, this.leaseMs);
+                    timer.unref?.();
+                    await gate.promise;
+                    if (expired) throw this.expired();
+                  }
+                  return receipt;
+                };
+                return enter(0);
+              })
+          )
+        );
+        await this.afterRestore();
+        // A held import has already returned the durable receipt; finishImport observes owner cleanup.
+        if (!input.hold) {
+          const prior =
+            await this.sessions.repositoryImportReceipt(receiptCommand);
+          if (this.importing?.key === key) this.importing = undefined;
+          ready.resolve({ ...prior!, taskCount: prior!.taskCount ?? 0 });
+        }
+      } catch (error) {
+        ready.reject(error);
+        throw error;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     })();
-    this.importing = { key, promise };
-    void promise
+    this.importOutcomes.set(input.operationId, done);
+    if (this.importOutcomes.size > 64)
+      this.importOutcomes.delete(this.importOutcomes.keys().next().value!);
+    this.importing = {
+      operationId: input.operationId,
+      key,
+      promise: ready.promise,
+      done,
+      release: () => gate.resolve(),
+    };
+    void done
       .finally(() => {
-        if (this.importing?.promise === promise) this.importing = undefined;
+        if (this.importing?.done === done) this.importing = undefined;
       })
       .catch(() => {});
-    return promise;
+    return ready.promise;
+  }
+  async finishImport(operationId: string): Promise<null> {
+    if (typeof operationId !== "string" || !operationId)
+      throw new ToolRuntimeError(
+        "INVALID_REPOSITORY_ARCHIVE",
+        "配置恢复标识无效"
+      );
+    const current = this.importing;
+    if (current?.operationId === operationId) current.release();
+    await this.importOutcomes.get(operationId);
+    return null;
   }
   shutdown(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.stopping = (async () => {
-      await this.importing?.promise.catch(() => {});
+      this.importing?.release();
+      await this.importing?.done.catch(() => {});
+      // Release existing and queued file freezes before waiting for capture preparation.
+      for (const hold of this.holds.values()) hold.release();
       await Promise.allSettled(this.captures.values());
-      await Promise.all(
+      await Promise.allSettled(
         [...this.snapshots.keys()].map((id) => this.release(id))
       );
     })();

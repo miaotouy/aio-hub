@@ -70,6 +70,7 @@ export class ChatTranscriptionTasks {
   private failure?: Error;
   private stopping?: Promise<void>;
   private closing = false;
+  private restoring = false;
   constructor(
     root: string,
     private executor: Pick<ChatTranscriptionRuntime, "execute">,
@@ -96,7 +97,30 @@ export class ChatTranscriptionTasks {
     this.notify();
     return next;
   }
+  repositoryDomain() {
+    return this.journal.repositoryDomain(async (action) => {
+      await this.ready();
+      return this.serial(async () => {
+        const jobs = await this.journal.list();
+        if (
+          this.active.size ||
+          jobs.some((job) => !transcriptionJobTerminal(job))
+        )
+          throw Error("请先停止转写任务，再导入配置");
+        this.restoring = true;
+        if (this.timer) clearTimeout(this.timer);
+        try {
+          return await action();
+        } finally {
+          this.restoring = false;
+          this.notify();
+          this.kick();
+        }
+      });
+    });
+  }
   private assertRunning() {
+    if (this.restoring) throw Error("配置正在恢复，请稍后重试转写");
     if (this.closing) throw Error("后台转写任务正在退出");
     if (this.failure) throw this.failure;
   }
@@ -289,7 +313,7 @@ export class ChatTranscriptionTasks {
     return (await this.get(id))!;
   }
   private kick() {
-    if (this.closing || this.failure) return;
+    if (this.closing || this.failure || this.restoring) return;
     if (this.pumping) {
       this.repump = true;
       return;
@@ -336,7 +360,7 @@ export class ChatTranscriptionTasks {
       this.active.size < this.policy.maxConcurrentTasks
     ) {
       const started = await this.serial(async () => {
-        if (this.closing || this.failure) return false;
+        if (this.closing || this.failure || this.restoring) return false;
         const queued = (await this.journal.list()).filter(
           (job) =>
             [

@@ -1100,9 +1100,10 @@ export class BackendToolRuntime {
       }
     });
   }
-  /** Both VACUUM statements run in one JavaScript turn, after all preceding tool commits. */
+  /** All repository VACUUM statements run in one JavaScript turn after preceding tool commits. */
   async captureRepositories(
-    sessions: import("../repository-archive/snapshot").PreparedRepositorySnapshot
+    sessions: import("../repository-archive/snapshot").PreparedRepositorySnapshot,
+    domains: readonly import("../repository-archive/snapshot").PreparedRepositorySnapshot[] = []
   ) {
     await this.initialize();
     await this.flushResults();
@@ -1123,6 +1124,7 @@ export class BackendToolRuntime {
       try {
         sessions.write();
         tools.write();
+        for (const domain of domains) domain.write();
         return tools;
       } catch (error) {
         await tools.dispose();

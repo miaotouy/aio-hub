@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { repositoryDomain } from "../repository-archive/domain";
+import { prepareWorldbookRestore } from "./archive";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -139,6 +141,7 @@ export class WorldbooksRepository {
   private opening?: Promise<SessionDatabase>;
   private db?: SessionDatabase;
   private closing = false;
+  private restoring = false;
   private pending = new Set<Promise<unknown>>();
   constructor(
     private root: string,
@@ -339,7 +342,35 @@ export class WorldbooksRepository {
       throw error;
     }
   }
+  repositoryDomain() {
+    return repositoryDomain(
+      this.root,
+      "worldbooks",
+      () => this.database(),
+      async (action) => {
+        const db = await this.database();
+        this.restoring = true;
+        try {
+          await Promise.allSettled(this.pending);
+          return await action(db);
+        } finally {
+          this.restoring = false;
+          try {
+            this.changed?.();
+          } catch {
+            /* observers do not own restore */
+          }
+        }
+      },
+      (db, source, target, merge) =>
+        prepareWorldbookRestore(db, source, target, merge, book)
+    );
+  }
   private database() {
+    if (this.restoring)
+      return Promise.reject(
+        new WorldbooksError("REPOSITORY_RESTORING", "配置正在恢复，请稍后重试")
+      );
     if (this.closing)
       return Promise.reject(
         new WorldbooksError("WORLDBOOK_STOPPED", "世界书服务正在退出")

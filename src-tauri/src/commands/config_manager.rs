@@ -96,15 +96,28 @@ fn is_runtime_config_path(relative: &str) -> bool {
 
 fn is_repository_transfer_path(relative: &str) -> bool {
     let value = relative.replace('\\', "/").to_ascii_lowercase();
-    ["llm-chat/session-transfer", "backend/tool-transfer"]
-        .iter()
-        .any(|root| value == *root || value.starts_with(&format!("{root}/")))
+    [
+        "llm-chat/session-transfer",
+        "backend/tool-transfer",
+        "backend/repository-transfer",
+    ]
+    .iter()
+    .any(|root| value == *root || value.starts_with(&format!("{root}/")))
 }
 
+const REPOSITORY_DOMAINS: &[(&str, &str)] = &[
+    ("worldbooks", "backend/worldbooks.sqlite"),
+    ("canvasFiles", "backend/canvas-files.sqlite"),
+    ("canvasProjects", "backend/canvas-projects.sqlite"),
+    ("canvasRuntime", "backend/canvas-runtime.sqlite"),
+    ("transcription", "transcription/tasks.sqlite"),
+];
 #[derive(Deserialize)]
 struct RepositorySnapshot {
     sessions: PathBuf,
     tools: PathBuf,
+    #[serde(default)]
+    domains: HashMap<String, PathBuf>,
 }
 
 fn is_repository_companion_path(relative: &str) -> bool {
@@ -115,6 +128,11 @@ fn is_repository_companion_path(relative: &str) -> bool {
     ]
     .iter()
     .any(|root| value.starts_with(root))
+        || REPOSITORY_DOMAINS.iter().any(|(_, path)| {
+            ["-wal", "-shm", "-journal"]
+                .iter()
+                .any(|suffix| value == format!("{path}{suffix}"))
+        })
 }
 
 #[derive(Default)]
@@ -314,6 +332,14 @@ pub async fn export_all_configs_to_zip(app: AppHandle) -> Result<Vec<u8>, String
                     snapshot.sessions.as_path()
                 } else if zip_path_str == "backend/tool-runtime.sqlite" {
                     snapshot.tools.as_path()
+                } else if let Some((key, _)) = REPOSITORY_DOMAINS
+                    .iter()
+                    .find(|(_, file)| *file == zip_path_str)
+                {
+                    match snapshot.domains.get(*key) {
+                        Some(path) => path.as_path(),
+                        None => continue,
+                    }
                 } else {
                     path
                 };
@@ -469,6 +495,7 @@ pub async fn import_all_configs_from_zip(
     let mut names = HashSet::new();
     let mut session_index = None;
     let mut tool_index = None;
+    let mut domain_indices: HashMap<String, usize> = HashMap::new();
     for i in 0..archive.len() {
         let entry = archive.by_index(i).map_err(|e| e.to_string())?;
         let name = entry.name().trim_end_matches('/');
@@ -504,6 +531,12 @@ pub async fn import_all_configs_from_zip(
             return Err("配置备份包含链接，请先处理该链接".into());
         }
         if !entry.is_dir() {
+            if let Some((key, _)) = REPOSITORY_DOMAINS
+                .iter()
+                .find(|(_, path)| name.eq_ignore_ascii_case(path))
+            {
+                domain_indices.insert((*key).to_string(), i);
+            }
             if name.eq_ignore_ascii_case("llm-chat/session-repository.sqlite") {
                 session_index = Some(i);
             }
@@ -513,137 +546,177 @@ pub async fn import_all_configs_from_zip(
         }
         indices.push(i);
     }
-    if tool_index.is_some() && session_index.is_none() {
-        return Err("配置包缺少配套会话数据库，请重新导出完整配置".into());
+    if !domain_indices.is_empty() && tool_index.is_none() {
+        return Err("配置包缺少配套工具数据库，请重新导出完整配置".into());
     }
-    if let Some(session_index) = session_index {
-        let operation_id = uuid::Uuid::new_v4().to_string();
-        let sessions = format!("llm-chat/session-transfer/{operation_id}.sqlite");
-        let tools = tool_index.map(|_| format!("backend/tool-transfer/{operation_id}.sqlite"));
-        let mut transfers = RepositoryTransfers::default();
-        for (index, relative) in [
-            (Some(session_index), Some(sessions.as_str())),
-            (tool_index, tools.as_deref()),
-        ] {
-            if let (Some(index), Some(relative)) = (index, relative) {
+    let mut held_import: Option<String> = None;
+    let result = async {
+        if tool_index.is_some() && session_index.is_none() {
+            return Err("配置包缺少配套会话数据库，请重新导出完整配置".into());
+        }
+        if let Some(session_index) = session_index {
+            let operation_id = uuid::Uuid::new_v4().to_string();
+            let sessions = format!("llm-chat/session-transfer/{operation_id}.sqlite");
+            let tools = tool_index.map(|_| format!("backend/tool-transfer/{operation_id}.sqlite"));
+            let domain_files: HashMap<String, String> = domain_indices
+                .keys()
+                .map(|key| {
+                    (
+                        key.clone(),
+                        format!("backend/repository-transfer/{operation_id}-{key}.sqlite"),
+                    )
+                })
+                .collect();
+            let mut staged = vec![(session_index, sessions.clone())];
+            if let (Some(index), Some(tools)) = (tool_index, &tools) {
+                staged.push((index, tools.clone()));
+            }
+            for (key, index) in &domain_indices {
+                staged.push((*index, domain_files[key].clone()));
+            }
+            let mut transfers = RepositoryTransfers::default();
+            for (index, relative) in staged {
                 let mut bytes = Vec::new();
                 archive
                     .by_index(index)
                     .map_err(|e| e.to_string())?
                     .take(256 * 1024 * 1024 + 1)
                     .read_to_end(&mut bytes)
-                    .map_err(|e| format!("读取数据库备份失败: {e}"))?;
+                    .map_err(|e| e.to_string())?;
                 if bytes.len() > 256 * 1024 * 1024 {
                     return Err("数据库备份超过 256 MiB，请分批备份大型资产".into());
                 }
-                transfers.write(&app_data_dir, relative, &bytes)?;
+                transfers.write(&app_data_dir, &relative, &bytes)?;
+            }
+            let mut payload = serde_json::json!({"operationId":operation_id,"sessions":sessions,"merge":merge,"hold":true});
+            if let Some(tools) = tools {
+                payload["tools"] = Value::String(tools);
+            }
+            if !domain_files.is_empty() {
+                payload["domains"] = serde_json::to_value(domain_files).map_err(|e| e.to_string())?;
+            }
+            held_import = Some(operation_id);
+            background_runtime_call(
+                app.clone(),
+                app.state::<BackgroundJsRuntimeState>(),
+                "repositories.import".into(),
+                payload,
+                Some(120_000),
+                Some(2),
+            )
+            .await
+            .map_err(|error| format!("恢复数据库备份失败: {error:?}"))?;
+            imported_count += (if tool_index.is_some() { 2 } else { 1 }) + domain_indices.len();
+        }
+        // 解压并导入其余配置文件
+        for i in indices {
+            if Some(i) == session_index
+                || Some(i) == tool_index
+                || domain_indices.values().any(|index| *index == i)
+            {
+                continue;
+            }
+            let (file_name, mut content) = {
+                let mut file = archive
+                    .by_index(i)
+                    .map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
+                let file_name = file.name().to_string();
+                if file_name == "manifest.json" || file.is_dir() {
+                    continue;
+                }
+                let mut content = Vec::new();
+                file.read_to_end(&mut content)
+                    .map_err(|e| format!("读取文件内容失败 {file_name}: {e}"))?;
+                (file_name, content)
+            };
+            let target_path = app_data_dir.join(&file_name);
+
+            if is_repository_companion_path(&file_name) || is_repository_transfer_path(&file_name) {
+                return Err("备份含运行中的数据库临时文件，请使用新版应用重新导出配置".into());
+            }
+            // 根据 merge 参数决定是覆盖还是合并
+            let should_write = if merge && target_path.exists() && file_name.ends_with(".json") {
+                // 合并模式：对于 JSON 文件，尝试合并
+                match (
+                    fs::read_to_string(&target_path).and_then(|s| {
+                        serde_json::from_str::<Value>(&s)
+                            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+                    }),
+                    serde_json::from_slice::<Value>(&content),
+                ) {
+                    (Ok(mut existing), Ok(new_value)) => {
+                        merge_json_values(&mut existing, &new_value);
+                        content = serde_json::to_vec_pretty(&existing)
+                            .map_err(|e| format!("序列化合并后的配置失败: {}", e))?;
+                        merged_count += 1;
+                        true
+                    }
+                    _ => {
+                        // 合并失败，直接覆盖
+                        log::warn!("合并配置失败 {}，将直接覆盖", file_name);
+                        true
+                    }
+                }
+            } else {
+                // 覆盖模式或非 JSON 文件
+                true
+            };
+
+            if should_write {
+                // 确保目标目录存在
+                if let Some(parent) = target_path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+                }
+
+                // 写入文件
+                match fs::write(&target_path, &content) {
+                    Ok(_) => {
+                        imported_count += 1;
+                    }
+                    Err(e) => {
+                        errors.push(format!("{}: {}", file_name, e));
+                    }
+                }
             }
         }
-        let mut payload =
-            serde_json::json!({"operationId":operation_id,"sessions":sessions,"merge":merge});
-        if let Some(tools) = tools {
-            payload["tools"] = Value::String(tools);
+
+        // 构建结果消息
+        if errors.is_empty() {
+            if merge && merged_count > 0 {
+                Ok(format!(
+                    "成功导入 {} 个文件（其中 {} 个已合并）\n导出时间: {}\n导出版本: {}",
+                    imported_count, merged_count, manifest.timestamp, manifest.app_version
+                ))
+            } else {
+                Ok(format!(
+                    "成功导入 {} 个文件\n导出时间: {}\n导出版本: {}",
+                    imported_count, manifest.timestamp, manifest.app_version
+                ))
+            }
+        } else {
+            Err(format!(
+                "导入了 {} 个文件，但有 {} 个错误:\n{}",
+                imported_count,
+                errors.len(),
+                errors.join("\n")
+            ))
         }
-        background_runtime_call(
+    }
+    .await;
+    if let Some(operation_id) = held_import {
+        let released = background_runtime_call(
             app.clone(),
             app.state::<BackgroundJsRuntimeState>(),
-            "repositories.import".into(),
-            payload,
+            "repositories.finishImport".into(),
+            serde_json::json!({"operationId":operation_id}),
             Some(120_000),
             Some(2),
         )
         .await
-        .map_err(|error| format!("恢复数据库备份失败: {error:?}"))?;
-        imported_count += if tool_index.is_some() { 2 } else { 1 };
-    }
-    // 解压并导入其余配置文件
-    for i in indices {
-        if Some(i) == session_index || Some(i) == tool_index {
-            continue;
-        }
-        let (file_name, mut content) = {
-            let mut file = archive
-                .by_index(i)
-                .map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
-            let file_name = file.name().to_string();
-            if file_name == "manifest.json" || file.is_dir() {
-                continue;
-            }
-            let mut content = Vec::new();
-            file.read_to_end(&mut content)
-                .map_err(|e| format!("读取文件内容失败 {file_name}: {e}"))?;
-            (file_name, content)
-        };
-        let target_path = app_data_dir.join(&file_name);
-
-        if is_repository_companion_path(&file_name) || is_repository_transfer_path(&file_name) {
-            return Err("备份含运行中的数据库临时文件，请使用新版应用重新导出配置".into());
-        }
-        // 根据 merge 参数决定是覆盖还是合并
-        let should_write = if merge && target_path.exists() && file_name.ends_with(".json") {
-            // 合并模式：对于 JSON 文件，尝试合并
-            match (
-                fs::read_to_string(&target_path).and_then(|s| {
-                    serde_json::from_str::<Value>(&s)
-                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-                }),
-                serde_json::from_slice::<Value>(&content),
-            ) {
-                (Ok(mut existing), Ok(new_value)) => {
-                    merge_json_values(&mut existing, &new_value);
-                    content = serde_json::to_vec_pretty(&existing)
-                        .map_err(|e| format!("序列化合并后的配置失败: {}", e))?;
-                    merged_count += 1;
-                    true
-                }
-                _ => {
-                    // 合并失败，直接覆盖
-                    log::warn!("合并配置失败 {}，将直接覆盖", file_name);
-                    true
-                }
-            }
-        } else {
-            // 覆盖模式或非 JSON 文件
-            true
-        };
-
-        if should_write {
-            // 确保目标目录存在
-            if let Some(parent) = target_path.parent() {
-                fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
-            }
-
-            // 写入文件
-            match fs::write(&target_path, &content) {
-                Ok(_) => {
-                    imported_count += 1;
-                }
-                Err(e) => {
-                    errors.push(format!("{}: {}", file_name, e));
-                }
-            }
+        .map_err(|error| format!("配置恢复收尾失败: {error:?}"));
+        if result.is_ok() {
+            released?;
         }
     }
-
-    // 构建结果消息
-    if errors.is_empty() {
-        if merge && merged_count > 0 {
-            Ok(format!(
-                "成功导入 {} 个文件（其中 {} 个已合并）\n导出时间: {}\n导出版本: {}",
-                imported_count, merged_count, manifest.timestamp, manifest.app_version
-            ))
-        } else {
-            Ok(format!(
-                "成功导入 {} 个文件\n导出时间: {}\n导出版本: {}",
-                imported_count, manifest.timestamp, manifest.app_version
-            ))
-        }
-    } else {
-        Err(format!(
-            "导入了 {} 个文件，但有 {} 个错误:\n{}",
-            imported_count,
-            errors.len(),
-            errors.join("\n")
-        ))
-    }
+    result
 }

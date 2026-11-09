@@ -1,0 +1,105 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import { applicationPath } from "../../background-runtime/host/application-files";
+import {
+  REPOSITORY_DOMAIN_PATHS,
+  type RepositoryDomainKey,
+} from "../../shared/runtime/repository-archive";
+import type { SessionDatabase } from "../chat/database";
+import {
+  prepareRepositorySnapshot,
+  type PreparedRepositorySnapshot,
+} from "./snapshot";
+import type { RepositoryDomainRestore } from "./restore";
+export interface RepositoryDomain {
+  key: RepositoryDomainKey;
+  prepareSnapshot(): Promise<PreparedRepositorySnapshot>;
+  withRestore<T>(
+    relative: string,
+    merge: boolean,
+    action: (participant: RepositoryDomainRestore) => Promise<T>
+  ): Promise<T>;
+}
+/** Each domain supplies its existing queue and connection; the archive never replaces an open database file. */
+export function repositoryDomain(
+  root: string,
+  key: RepositoryDomainKey,
+  database: () => Promise<
+    SessionDatabase | { db: SessionDatabase; release(): void }
+  >,
+  scope: <T>(action: (db: SessionDatabase) => Promise<T>) => Promise<T>,
+  prepare: (
+    db: SessionDatabase,
+    source: string,
+    target: string,
+    merge: boolean
+  ) => () => void
+): RepositoryDomain {
+  return {
+    key,
+    async prepareSnapshot() {
+      const owner = await database();
+      const db = "db" in owner ? owner.db : owner;
+      let released = false;
+      const release = () => {
+        if (!released && "db" in owner) {
+          released = true;
+          owner.release();
+        }
+      };
+      try {
+        const prepared = await prepareRepositorySnapshot(
+          root,
+          `backend/repository-transfer/${randomUUID()}.sqlite`,
+          () => db
+        );
+        return {
+          ...prepared,
+          write() {
+            try {
+              prepared.write();
+            } finally {
+              release();
+            }
+          },
+          async dispose() {
+            release();
+            await prepared.dispose();
+          },
+        };
+      } catch (error) {
+        release();
+        throw error;
+      }
+    },
+    async withRestore(relative, merge, action) {
+      if (
+        !/^backend\/repository-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(relative)
+      )
+        throw Error("数据库备份暂存路径无效");
+      const source = await applicationPath(root, relative);
+      for (const suffix of ["-wal", "-shm", "-journal"])
+        await applicationPath(root, relative + suffix);
+      const info = await fs.lstat(source);
+      if (!info.isFile() || info.isSymbolicLink() || !info.size)
+        throw Error("数据库备份文件无效");
+      const target = await applicationPath(root, REPOSITORY_DOMAIN_PATHS[key]);
+      return scope(async (db) => {
+        // Keep the owning connection open and idle. Bun's soft-close can retain statement locks.
+        db.exec("PRAGMA journal_mode=DELETE");
+        try {
+          return await action({
+            source,
+            target,
+            prepare: (connection, from, to) =>
+              prepare(connection, from, to, merge),
+          });
+        } finally {
+          db.exec("PRAGMA journal_mode=WAL");
+        }
+      });
+    },
+  };
+}

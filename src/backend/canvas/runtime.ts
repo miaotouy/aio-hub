@@ -1,5 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RUNTIME_SCHEMA, archivedCanvasDomain } from "./archive-database";
+import {
+  repositoryDomain,
+  type RepositoryDomain,
+} from "../repository-archive/domain";
+import { prepareCanvasRuntimeRestore } from "./archive";
 import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { applicationPath } from "../../background-runtime/host/application-files";
@@ -26,12 +32,68 @@ export class CanvasRuntime {
   private ready?: Promise<void>;
   private queue: Promise<unknown> = Promise.resolve();
   private closing = false;
+  private archiveBarrier?: Promise<void>;
   constructor(
     private root: string,
     private files: CanvasFiles,
     private changed?: () => void
   ) {}
+  archiveScope<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.queue
+      .catch(() => {})
+      .then(async () => {
+        let release!: () => void;
+        this.archiveBarrier = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        try {
+          return await operation();
+        } finally {
+          this.archiveBarrier = undefined;
+          release();
+        }
+      });
+    this.queue = next;
+    return next;
+  }
+  repositoryDomain(): RepositoryDomain {
+    const live = repositoryDomain(
+      this.root,
+      "canvasRuntime",
+      async () => {
+        await this.initialize();
+        return this.db!;
+      },
+      async (action) => {
+        await this.initialize();
+        try {
+          return await action(this.db!);
+        } finally {
+          this.notify();
+        }
+      },
+      prepareCanvasRuntimeRestore
+    );
+    const dormant = archivedCanvasDomain(
+      this.root,
+      "canvasRuntime",
+      RUNTIME_SCHEMA,
+      prepareCanvasRuntimeRestore
+    );
+    return {
+      key: live.key,
+      prepareSnapshot: () =>
+        (this.closing || !this.ready ? dormant : live).prepareSnapshot(),
+      withRestore: (relative, merge, action) =>
+        (this.closing || !this.ready ? dormant : live).withRestore(
+          relative,
+          merge,
+          action
+        ),
+    };
+  }
   async initialize() {
+    while (!this.ready && this.archiveBarrier) await this.archiveBarrier;
     if (this.closing) fail("预览记录服务正在退出，请稍后重试");
     await (this.ready ??= (async () => {
       await fs.mkdir(await applicationPath(this.root, "backend"), {
@@ -40,13 +102,8 @@ export class CanvasRuntime {
       this.db = await openSessionDatabase(
         await applicationPath(this.root, "backend/canvas-runtime.sqlite")
       );
-      this.db
-        .exec(`CREATE TABLE IF NOT EXISTS canvas_preview_sessions(id TEXT PRIMARY KEY,owner TEXT NOT NULL,generation INTEGER NOT NULL,canvas_id TEXT NOT NULL,revision TEXT NOT NULL,active INTEGER NOT NULL,created_at INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS canvas_runtime_errors(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES canvas_preview_sessions(id) ON DELETE CASCADE,fingerprint TEXT NOT NULL,payload TEXT NOT NULL,created_at INTEGER NOT NULL,cleared INTEGER NOT NULL DEFAULT 0);
-        CREATE UNIQUE INDEX IF NOT EXISTS canvas_runtime_dedupe ON canvas_runtime_errors(session_id,fingerprint) WHERE cleared=0;
-        CREATE TABLE IF NOT EXISTS canvas_runtime_events(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES canvas_preview_sessions(id) ON DELETE CASCADE,fingerprint TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS canvas_preview_by_canvas ON canvas_preview_sessions(canvas_id);
-        UPDATE canvas_preview_sessions SET active=0;`);
+      this.db.exec(RUNTIME_SCHEMA);
+      this.db.exec("UPDATE canvas_preview_sessions SET active=0");
     })());
   }
   private run<T>(operation: () => Promise<T> | T): Promise<T> {

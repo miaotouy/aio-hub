@@ -1,15 +1,30 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-/** The caller supplies one id for retries. Paths remain valid until release or backend shutdown. */
+export const REPOSITORY_DOMAIN_PATHS = {
+  worldbooks: "backend/worldbooks.sqlite",
+  canvasFiles: "backend/canvas-files.sqlite",
+  canvasProjects: "backend/canvas-projects.sqlite",
+  canvasRuntime: "backend/canvas-runtime.sqlite",
+  transcription: "transcription/tasks.sqlite",
+} as const;
+export type RepositoryDomainKey = keyof typeof REPOSITORY_DOMAIN_PATHS;
+export type RepositoryDomainFiles = Partial<
+  Record<RepositoryDomainKey, string>
+>;
+/** The caller supplies one id for retries. Paths remain valid until release, lease expiry or backend shutdown. */
 export interface RepositorySnapshot {
   id: string;
   sessions: string;
   tools: string;
+  domains?: RepositoryDomainFiles;
 }
 export interface RepositoryRestoreCommand {
   operationId: string;
   sessions: string;
   tools?: string;
+  domains?: RepositoryDomainFiles;
+  /** Hold owners until the host finishes extracting ordinary files. */
+  hold?: boolean;
   merge: boolean;
 }
 export interface RepositoryRestoreReceipt {
@@ -17,6 +32,10 @@ export interface RepositoryRestoreReceipt {
   taskCount: number;
 }
 export interface RepositoryArchiveRpc {
+  "repositories.finishImport": {
+    params: { operationId: string };
+    result: null;
+  };
   "repositories.import": {
     params: RepositoryRestoreCommand;
     result: RepositoryRestoreReceipt;
@@ -25,6 +44,7 @@ export interface RepositoryArchiveRpc {
   "repositories.release": { params: { id: string }; result: null };
 }
 export const REPOSITORY_ARCHIVE_METHODS = [
+  "repositories.finishImport",
   "repositories.import",
   "repositories.export",
   "repositories.release",

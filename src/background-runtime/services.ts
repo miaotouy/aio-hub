@@ -248,6 +248,9 @@ export class BackgroundRuntimeServices {
         publishDistilleryRecipesChanged,
         publishDistilleryCookiesChanged
       );
+      this.backend.repositoryArchives.registerDomains(
+        this.worldbooks.repositoryDomain()
+      );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);
         const pluginOcr = createPluginOcrClient(
@@ -345,6 +348,9 @@ export class BackgroundRuntimeServices {
           root,
           this.chatTranscriptions,
           context
+        );
+        this.backend.repositoryArchives.registerDomains(
+          this.chatTranscriptionTasks.repositoryDomain()
         );
         this.chatTranscriptionPreparation = new ChatTranscriptionPreparation(
           this.chatTranscriptionTasks,

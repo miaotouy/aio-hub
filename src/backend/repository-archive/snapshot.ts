@@ -36,7 +36,13 @@ export async function prepareRepositorySnapshot(
       if (!info.isFile() || info.isSymbolicLink() || info.size || !same(info))
         throw new Error("备份临时文件已变化，请重新导出");
       used = true;
-      database().prepare("VACUUM INTO ?").run(target);
+      const statement = database().prepare("VACUUM INTO ?");
+      try {
+        statement.run(target);
+      } finally {
+        // Bun soft-close retains a connection while prepared statements remain reachable.
+        statement.finalize?.();
+      }
     },
     dispose() {
       if (removing) return removing;

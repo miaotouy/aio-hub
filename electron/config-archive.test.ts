@@ -294,7 +294,7 @@ describe("Electron configuration backups", () => {
   });
 });
 
-it("backs up paired live repositories through Bun and restores before retained JSON sources", async () => {
+it("backs up live domain repositories through Bun and restores before retained JSON sources", async () => {
   const { SessionRepository } = await import("../src/backend/chat/repository");
   const { RepositoryArchives } =
     await import("../src/backend/repository-archive/runtime");
@@ -326,12 +326,30 @@ it("backs up paired live repositories through Bun and restores before retained J
   );
   await tools.initialize();
   const archives = new RepositoryArchives(repository, tools);
+  const { WorldbooksRepository } =
+    await import("../src/backend/worldbooks/repository");
+  const books = new WorldbooksRepository(root);
+  archives.registerDomains(books.repositoryDomain());
+  await books.write({
+    operationId: "create-book",
+    changes: [
+      {
+        id: "book",
+        expectedRevision: null,
+        metadata: { name: "Accepted" },
+        content: { entries: {} },
+      },
+    ],
+  });
+
   const transport = {
     call: (async (method: string, payload: any) => {
       if (method === "repositories.export") return archives.export(payload.id);
       if (method === "repositories.release")
         return archives.release(payload.id);
       if (method === "repositories.import") return archives.import(payload);
+      if (method === "repositories.finishImport")
+        return archives.finishImport(payload.operationId);
       throw Error("Unexpected method " + method);
     }) as NonNullable<ConstructorParameters<typeof ConfigArchive>[3]>["call"],
   };
@@ -386,6 +404,7 @@ it("backs up paired live repositories through Bun and restores before retained J
         .sort()
     ).toEqual([
       "backend/tool-runtime.sqlite",
+      "backend/worldbooks.sqlite",
       "llm-chat/session-repository.sqlite",
     ]);
     const archivedTools = path.join(directory, "tools.sqlite");
@@ -418,7 +437,19 @@ it("backs up paired live repositories through Bun and restores before retained J
       expectedRevision: receipt.revision,
       session: { ...document, name: "Later" },
     });
+    const currentBook = await books.read("book");
+    await books.write({
+      operationId: "update-book",
+      changes: [
+        {
+          id: "book",
+          expectedRevision: currentBook.revision,
+          metadata: { name: "Later" },
+        },
+      ],
+    });
     await importZip(filename);
+    expect((await books.read("book")).metadata.name).toBe("Accepted");
     expect((await repository.get(document.id))?.index.name).toBe("Accepted");
     expect(
       (await repository.get(document.id))?.index.repositoryRevision
@@ -436,6 +467,7 @@ it("backs up paired live repositories through Bun and restores before retained J
     );
   } finally {
     await archives.shutdown();
+    await books.shutdown();
     await tools.shutdown();
     await repository.close();
   }

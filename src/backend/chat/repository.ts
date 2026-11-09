@@ -1091,6 +1091,7 @@ export class SessionRepository {
   async repositoryImportReceipt(
     command: SessionRepositoryRpc["sessions.importRepository"]["params"] & {
       tools?: string;
+      domains?: import("../../shared/runtime/repository-archive").RepositoryDomainFiles;
     }
   ): Promise<{ sessionCount: number; taskCount?: number } | undefined> {
     await this.ready();
@@ -1104,13 +1105,16 @@ export class SessionRepository {
   }
   importRepository(
     command: SessionRepositoryRpc["sessions.importRepository"]["params"],
-    companion?: RepositoryRestoreCompanion
+    companion?: RepositoryRestoreCompanion,
+    domains?: import("../../shared/runtime/repository-archive").RepositoryDomainFiles
   ): Promise<{ sessionCount: number; taskCount?: number }> {
     assertArguments(command);
     const input = structuredClone(command);
-    const receiptInput = companion
-      ? { ...input, tools: companion.relative }
-      : input;
+    const receiptInput = {
+      ...input,
+      ...(companion ? { tools: companion.relative } : {}),
+      ...(domains ? { domains } : {}),
+    };
     return this.track(async () => {
       await this.ready();
       const prior = this.database

@@ -23,6 +23,10 @@ import JSZip from "jszip";
 import { validateZipEnvelope, type ZipLimits as Limits } from "./zip-envelope";
 import { applicationPath, relativeApplicationPath } from "./application-path";
 import { filePath, writeAtomic } from "./filesystem";
+import {
+  REPOSITORY_DOMAIN_PATHS,
+  type RepositoryDomainFiles,
+} from "../src/shared/runtime/repository-archive";
 import type {
   RepositoryArchiveRpc,
   RepositorySnapshot,
@@ -105,6 +109,12 @@ function excluded(relative: string): boolean {
     runtimeRoots.has(parts[0]) ||
     parts.slice(0, 2).join("/") === "runtime/plugin-chat" ||
     parts.slice(0, 2).join("/") === "backend/tool-transfer" ||
+    parts.slice(0, 2).join("/") === "backend/repository-transfer" ||
+    Object.values(REPOSITORY_DOMAIN_PATHS).some((path) =>
+      ["-wal", "-shm", "-journal"].some(
+        (suffix) => relative.toLowerCase() === path + suffix
+      )
+    ) ||
     parts.slice(0, 3).join("/") === "microsoft/windows/caches" ||
     runtimeFiles.has(parts[0]) ||
     parts.some((part) => part === "logs") ||
@@ -241,6 +251,13 @@ export class ConfigArchive {
           continue;
         }
         if (!entry.isFile()) continue;
+        const domain = Object.entries(REPOSITORY_DOMAIN_PATHS).find(
+          ([, file]) => file === relative
+        );
+        const domainSource = domain
+          ? snapshot?.domains?.[domain[0] as keyof RepositoryDomainFiles]
+          : undefined;
+        if (domain && !domainSource) continue;
         if (++count > this.limits.entries)
           throw new Error("配置文件数量超出备份上限");
         // Defer opening files until JSZip consumes each stream.
@@ -254,7 +271,8 @@ export class ConfigArchive {
                   ? snapshot.sessions
                   : relative === "backend/tool-runtime.sqlite" && snapshot
                     ? snapshot.tools
-                    : await applicationPath(service.root, relative)
+                    : (domainSource ??
+                      (await applicationPath(service.root, relative)))
               );
               let size = 0;
               try {
@@ -490,6 +508,7 @@ export class ConfigArchive {
         createWriteStream(path.join(staging, name), { flags: "wx" })
       );
     };
+    let heldImport: string | undefined;
     try {
       const manifestEntry = zip.file("manifest.json");
       if (!manifestEntry) throw new Error("ZIP 文件中未找到清单文件");
@@ -521,6 +540,17 @@ export class ConfigArchive {
       const toolIndex = files.findIndex(
         (file) => file.relative.toLowerCase() === "backend/tool-runtime.sqlite"
       );
+      const domains = Object.entries(REPOSITORY_DOMAIN_PATHS)
+        .map(([key, file]) => ({
+          key,
+          index: files.findIndex(
+            (entry) => entry.relative.toLowerCase() === file
+          ),
+        }))
+        .filter((entry) => entry.index >= 0);
+      const domainIndices = new Set(domains.map((entry) => entry.index));
+      if (domains.length && toolIndex < 0)
+        throw new Error("配置包缺少配套工具数据库，请重新导出完整配置");
       if (toolIndex >= 0 && sessionIndex < 0)
         throw new Error("配置包缺少配套会话数据库，请重新导出完整配置");
       if (sessionIndex >= 0) {
@@ -532,11 +562,22 @@ export class ConfigArchive {
           toolIndex < 0
             ? undefined
             : `backend/tool-transfer/${operationId}.sqlite`;
+        const domainFiles: RepositoryDomainFiles = {};
+        for (const domain of domains)
+          domainFiles[domain.key as keyof RepositoryDomainFiles] =
+            `backend/repository-transfer/${operationId}-${domain.key}.sqlite`;
         const temporary: string[] = [];
         try {
           for (const [index, relative] of [
             [sessionIndex, sessions],
             [toolIndex, tools],
+            ...domains.map(
+              (domain) =>
+                [
+                  domain.index,
+                  domainFiles[domain.key as keyof RepositoryDomainFiles],
+                ] as const
+            ),
           ] as const) {
             if (index < 0 || !relative) continue;
             const target = await applicationPath(this.root, relative);
@@ -546,13 +587,16 @@ export class ConfigArchive {
               await fs.readFile(path.join(staging, String(index)))
             );
           }
+          heldImport = operationId;
           await this.repositories.call("repositories.import", {
             operationId,
             sessions,
             ...(tools ? { tools } : {}),
+            ...(domains.length ? { domains: domainFiles } : {}),
+            hold: true,
             merge,
           });
-          imported += toolIndex < 0 ? 1 : 2;
+          imported += (toolIndex < 0 ? 1 : 2) + domains.length;
         } finally {
           for (const target of temporary) {
             for (const suffix of ["", "-wal", "-shm", "-journal"])
@@ -561,7 +605,8 @@ export class ConfigArchive {
         }
       }
       for (let i = 0; i < files.length; i++) {
-        if (i === sessionIndex || i === toolIndex) continue;
+        if (i === sessionIndex || i === toolIndex || domainIndices.has(i))
+          continue;
         const file = files[i];
         try {
           const target = await applicationPath(this.root, file.relative);
@@ -616,7 +661,14 @@ export class ConfigArchive {
         manifest.app_version
       );
     } finally {
-      await fs.rm(staging, { recursive: true, force: true });
+      try {
+        if (heldImport)
+          await this.repositories!.call("repositories.finishImport", {
+            operationId: heldImport,
+          });
+      } finally {
+        await fs.rm(staging, { recursive: true, force: true });
+      }
     }
   }
 }

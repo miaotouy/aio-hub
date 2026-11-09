@@ -107,7 +107,8 @@ export class BackendToolRuntime {
     private storage: ToolRuntimeStorage,
     private agents?: ToolAgentRepository,
     private approvalPolicy?: ToolApprovalPolicy,
-    private settingsChanged?: () => void
+    private settingsChanged?: () => void,
+    private resultInUse: (task: ToolTaskSnapshot) => boolean = () => false
   ) {}
   private transaction<T>(action: () => Promise<T>): Promise<T> {
     const task = this.writes.catch(() => {}).then(action);
@@ -218,6 +219,14 @@ export class BackendToolRuntime {
       throw new ToolRuntimeError("INVALID_STORAGE", "工具审批记录缺失");
     }
 
+    if (
+      task.resultClearedAt !== undefined &&
+      (!Number.isSafeInteger(task.resultClearedAt) ||
+        task.resultClearedAt < 0 ||
+        task.result !== undefined ||
+        !terminal(task))
+    )
+      throw new ToolRuntimeError("INVALID_STORAGE", "工具结果清理记录格式无效");
     if (task.result !== undefined) assertJson(task.result);
     return task;
   }
@@ -1131,6 +1140,69 @@ export class BackendToolRuntime {
         await tools.dispose();
         throw error;
       }
+    });
+  }
+  async clearTaskResult(id: string): Promise<ToolTaskSnapshot> {
+    if (typeof id !== "string" || !id || id.length > 128)
+      throw new ToolRuntimeError("INVALID_COMMAND", "请选择工具任务");
+    const available = () => {
+      if (this.closing || this.restoring)
+        throw new ToolRuntimeError(
+          "TOOL_RUNTIME_BUSY",
+          "工具后台正在处理数据，请稍后重试"
+        );
+    };
+    available();
+    await this.initialize();
+    return this.transaction(async () => {
+      available();
+      const { record, changed } = await this.storage
+        .clearResult(id, Date.now(), (record) => {
+          const task = this.validateRecord(record);
+          available();
+          if (
+            [
+              "FILE_REPLACE_BACKUP_RETAINED",
+              "FILE_MOVE_SOURCE_RETAINED",
+            ].includes(task.error?.code ?? "")
+          )
+            throw new ToolRuntimeError(
+              "TASK_RESULT_RECOVERY_REQUIRED",
+              "任务包含待处理的文件恢复信息，请先完成文件恢复"
+            );
+          if (
+            !terminal(task) ||
+            this.running.has(id) ||
+            this.pendingResults.has(id) ||
+            this.unsaved.has(id) ||
+            this.resultInUse(task)
+          )
+            throw new ToolRuntimeError(
+              "TASK_RESULT_IN_USE",
+              "任务结果仍在使用或等待保存，请稍后重试"
+            );
+        })
+        .catch((cause) => {
+          if (cause instanceof ToolRuntimeError) throw cause;
+          throw Object.assign(
+            new ToolRuntimeError(
+              "TASK_RESULT_NOT_CLEARED",
+              "任务结果清理失败，请检查磁盘空间和文件占用后重试"
+            ),
+            { cause }
+          );
+        });
+      if (changed) {
+        this.state = {
+          ...this.state,
+          tasks: this.state.tasks.map((current) =>
+            current.snapshot.id === id ? record : current
+          ),
+        };
+        this.archiveSizes.delete(id);
+        this.publish(record.snapshot, "resultCleared");
+      }
+      return structuredClone(record.snapshot);
     });
   }
   async findTask(operationId: string): Promise<ToolTaskSnapshot | null> {

@@ -9,7 +9,10 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   cancel: vi.fn(),
   resolveApproval: vi.fn(),
+  clearTaskResult: vi.fn(),
+  confirm: vi.fn(),
 }));
+vi.mock("element-plus", () => ({ ElMessageBox: { confirm: mocks.confirm } }));
 vi.mock("@/services/backend-tools-client", () => ({
   backendToolsClient: mocks,
 }));
@@ -119,4 +122,49 @@ it("refreshes changed terminal details and retries a failed detail read", async 
   await flushPromises();
   expect(mocks.read).toHaveBeenCalledTimes(3);
   expect(wrapper.get(".task-detail").text()).toContain("saved output");
+});
+
+// Confirmation targets the captured task; selection changes and cross-window clear markers must not restore stale output.
+it("clears the confirmed task while preserving a different selected detail", async () => {
+  mocks.taskHistory.mockResolvedValue({ tasks: [task("a"), task("b")] });
+  const confirmed = deferred<void>();
+  mocks.confirm.mockReturnValue(confirmed.promise);
+  mocks.clearTaskResult.mockResolvedValue({ ...task("a"), resultClearedAt: 3 });
+  view();
+  await flushPromises();
+  await wrapper.get('[data-testid="task-clear-result"]').trigger("click");
+  expect(mocks.clearTaskResult).not.toHaveBeenCalled();
+  await wrapper.findAll(".task-row")[1].trigger("click");
+  await flushPromises();
+  confirmed.resolve();
+  await flushPromises();
+  expect(mocks.clearTaskResult).toHaveBeenCalledExactlyOnceWith("a");
+  expect(wrapper.get(".task-detail").text()).toContain("b output");
+  mocks.taskHistory.mockResolvedValue({
+    tasks: [task("a"), { ...task("b"), resultClearedAt: 3 }],
+  });
+  mocks.read.mockResolvedValue({
+    snapshot: { ...task("b"), resultClearedAt: 3 },
+  });
+  await vi.advanceTimersByTimeAsync(1000);
+  await flushPromises();
+  expect(wrapper.get(".task-detail").text()).not.toContain("b output");
+  expect(mocks.read).toHaveBeenLastCalledWith("b");
+});
+it("keeps a saved result on cancelled confirmation and reports a failed clear without dropping detail", async () => {
+  mocks.taskHistory.mockResolvedValue({ tasks: [task("a")] });
+  mocks.confirm
+    .mockRejectedValueOnce("cancel")
+    .mockResolvedValueOnce(undefined);
+  mocks.clearTaskResult.mockRejectedValue(Error("Storage unavailable"));
+  view();
+  await flushPromises();
+  await wrapper.get('[data-testid="task-clear-result"]').trigger("click");
+  await flushPromises();
+  expect(mocks.clearTaskResult).not.toHaveBeenCalled();
+  await wrapper.get('[data-testid="task-clear-result"]').trigger("click");
+  await flushPromises();
+  expect(mocks.clearTaskResult).toHaveBeenCalledExactlyOnceWith("a");
+  expect(wrapper.get(".task-detail").text()).toContain("a output");
+  expect(wrapper.get('[role="alert"]').text()).toContain("Storage unavailable");
 });

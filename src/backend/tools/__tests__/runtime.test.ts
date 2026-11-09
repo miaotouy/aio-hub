@@ -876,3 +876,44 @@ it("keeps dynamic discovery under its service lease when its observer cancels", 
   await shutdown;
   expect(cleanup).toHaveBeenCalledOnce();
 });
+
+// Cleared results cannot silently become successful undefined values or re-execute an accepted operation.
+it("reports a cleared replay through the public client without repeating the tool effect", async () => {
+  const { createToolFixture } = await import("./fixture");
+  const invoke = vi.fn(() => null);
+  const fixture = createToolFixture(
+    service("clear", {
+      methods: [
+        {
+          metadata: { name: "echo", parameters: [], returnType: "object" },
+          invoke,
+        },
+      ],
+    })
+  );
+  await fixture.ready;
+  try {
+    expect(
+      await fixture.client.execute(
+        "clear",
+        "echo",
+        {},
+        { operationId: "clear-operation" }
+      )
+    ).toBeNull();
+    const task = (await fixture.client.findTask("clear-operation"))!;
+    await fixture.runtime.cancelAndDrain(task.id);
+    await fixture.client.clearTaskResult(task.id);
+    await expect(
+      fixture.client.execute(
+        "clear",
+        "echo",
+        {},
+        { operationId: "clear-operation" }
+      )
+    ).rejects.toMatchObject({ code: "TASK_RESULT_CLEARED", taskId: task.id });
+    expect(invoke).toHaveBeenCalledOnce();
+  } finally {
+    await fixture.runtime.shutdown();
+  }
+});

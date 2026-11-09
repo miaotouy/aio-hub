@@ -235,13 +235,16 @@ it("cancels after admitted deltas drain and disposes resources outside the sessi
     b = await accept("b");
   await Promise.all([a.scope.start(), b.scope.start()]);
   let disposed = false;
+  expect(runtime.usesToolResults(a.receipt.id)).toBe(true);
   a.scope.defer(async () => {
+    expect(runtime.usesToolResults(a.receipt.id)).toBe(true);
     await a.scope.flush();
     disposed = true;
   });
   a.scope.publishDelta(delta("a", "partial"));
   await a.scope.cancel();
   expect(disposed).toBe(true);
+  expect(runtime.usesToolResults(a.receipt.id)).toBe(false);
   expect(a.scope.signal.aborted).toBe(true);
   b.scope.publishDelta(delta("b", "survived"));
   await b.scope.flush();

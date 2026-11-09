@@ -782,6 +782,7 @@ pub async fn background_runtime_call(
             | "tools.listTasks"
             | "tools.taskHistory"
             | "tools.findTask"
+            | "tools.clearTaskResult"
             | "tools.cancel"
             | "tools.cancelAndDrain"
             | "tools.listApprovals"

@@ -420,3 +420,21 @@ it("recovers both live databases after a Bun crash inside the shared restore tra
     "completed"
   );
 }, 20000);
+
+// An old backup must not resurrect a locally cleared result; a new backup carries the marker to a fresh owner.
+it("preserves explicit result clearing through stale overwrite restore and a fresh backup round trip", async () => {
+  const source = await owner("source"),
+    target = await owner("target"),
+    fresh = await owner("fresh");
+  const task = await complete(source, "cleared-result", "saved result");
+  await target.archives.import(await transfer(source, target));
+  const cleared = await target.tools.clearTaskResult(task.id);
+  await target.archives.import(await transfer(source, target));
+  expect((await target.tools.read(task.id)).snapshot).toEqual(cleared);
+  await fresh.archives.import(await transfer(target, fresh));
+  expect((await fresh.tools.read(task.id)).snapshot).toEqual(cleared);
+  expect(
+    await fresh.tools.submit(command("cleared-result", "saved result"))
+  ).toEqual(cleared);
+  expect(fresh.invoke).not.toHaveBeenCalled();
+});

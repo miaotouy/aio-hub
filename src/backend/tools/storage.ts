@@ -34,6 +34,12 @@ export interface ToolRuntimeStorage {
   }): Promise<ToolTaskSnapshot[]>;
   /** Marks terminal records cold without deleting receipts, admission or results. */
   archive(ids: readonly string[], at: number): Promise<void>;
+  /** Removes only the result body atomically with its durable marker; validation runs before mutation. */
+  clearResult(
+    id: string,
+    at: number,
+    check: (record: StoredToolTask) => void
+  ): Promise<{ record: StoredToolTask; changed: boolean }>;
   /** Real database stores prepare a private file before the shared synchronous capture point. */
   prepareSnapshot?(
     relative?: string

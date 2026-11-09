@@ -326,6 +326,66 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
       throw error;
     }
   }
+  async clearResult(
+    id: string,
+    at: number,
+    check: (record: StoredToolTask) => void
+  ) {
+    const db = await this.database();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      // Do not read the result body: clearing cold multi-megabyte results remains a metadata-sized operation.
+      const row = db.prepare("SELECT * FROM tool_tasks WHERE id=?").get(id);
+      if (!row) throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
+      const record: StoredToolTask = {
+        fingerprint: String(row.fingerprint),
+        snapshot: JSON.parse(String(row.snapshot_json)),
+        ...(row.admission_json === null
+          ? {}
+          : { admission: JSON.parse(String(row.admission_json)) }),
+      };
+      if (
+        record.snapshot.id !== id ||
+        record.snapshot.operationId !== row.operation_id
+      )
+        throw new ToolRuntimeError(
+          "INVALID_STORAGE",
+          "工具任务记录与回执不匹配"
+        );
+      check(record);
+      if (
+        !["completed", "failed", "cancelled", "interrupted"].includes(
+          record.snapshot.status
+        )
+      )
+        throw new ToolRuntimeError(
+          "TASK_RESULT_IN_USE",
+          "任务执行尚未结束，请稍后重试"
+        );
+      const changed =
+        record.snapshot.resultClearedAt === undefined &&
+        !!db.prepare("SELECT 1 FROM tool_results WHERE task_id=?").get(id);
+      if (changed) {
+        const timestamp = Math.max(at, record.snapshot.updatedAt);
+        if (!Number.isSafeInteger(timestamp))
+          throw new ToolRuntimeError("INVALID_STORAGE", "工具任务时间记录无效");
+        record.snapshot = { ...record.snapshot, resultClearedAt: timestamp };
+        delete record.snapshot.result;
+        db.prepare("UPDATE tool_tasks SET snapshot_json=? WHERE id=?").run(
+          JSON.stringify(record.snapshot),
+          id
+        );
+        db.prepare("DELETE FROM tool_results WHERE task_id=?").run(id);
+      }
+      db.exec("COMMIT");
+      return { record, changed };
+    } catch (failure) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {}
+      throw failure;
+    }
+  }
   async prepareSnapshot(relative?: string) {
     const db = await this.database();
     return prepareRepositorySnapshot(

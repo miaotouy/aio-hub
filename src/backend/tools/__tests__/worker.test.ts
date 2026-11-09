@@ -257,6 +257,10 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       status: "completed",
       result: '{\n  "hello": "backend"\n}',
     });
+    await client.cancelAndDrain(receipt.id);
+    const clearedResult = await client.clearTaskResult(receipt.id);
+    expect(clearedResult.resultClearedAt).toEqual(expect.any(Number));
+    expect(clearedResult.result).toBeUndefined();
     const filename = path.join(data, "workspace", "worker-notes.txt");
     const fileCommand = {
       operationId: "durable-file-append",
@@ -335,6 +339,7 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
         )
       ).tasks[0].execution?.status
     ).toBe("failed");
+    expect(await client.submit(command)).toEqual(clearedResult);
     expect(await client.submit(fileCommand)).toMatchObject({
       id: fileReceipt.id,
       status: "completed",
@@ -436,11 +441,7 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       "tools.submit",
       command
     );
-    expect(replay).toMatchObject({
-      id: receipt.id,
-      status: "completed",
-      result: result!.snapshot.result,
-    });
+    expect(replay).toEqual(clearedResult);
     await expect(
       running.call("tools.submit", { ...command, args: { text: "{}" } })
     ).rejects.toMatchObject({ code: "OPERATION_CONFLICT" });

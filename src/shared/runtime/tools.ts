@@ -107,6 +107,8 @@ export interface ToolTaskSnapshot {
   createdAt: number;
   updatedAt: number;
   result?: JsonValue;
+  /** Explicitly cleared body; the original terminal receipt remains authoritative. */
+  resultClearedAt?: number;
   error?: { code: string; message: string };
   progress?: { message: string; value?: number; data?: JsonValue };
   /** Backend-selected descriptive parameters for audit views; null records capture being disabled. */
@@ -145,6 +147,7 @@ export interface ToolTaskEvent {
     | "running"
     | "waitingApproval"
     | "progress"
+    | "resultCleared"
     | "completed"
     | "failed"
     | "cancelled"
@@ -196,6 +199,10 @@ export interface ToolRuntimeRpc {
     params: ToolTaskHistoryQuery;
     result: ToolTaskHistoryPage;
   };
+  "tools.clearTaskResult": {
+    params: { taskId: string };
+    result: ToolTaskSnapshot;
+  };
   "tools.findTask": {
     params: { operationId: string };
     result: ToolTaskSnapshot | null;
@@ -236,6 +243,7 @@ export const TOOL_RUNTIME_METHODS = [
   "tools.listTasks",
   "tools.taskHistory",
   "tools.findTask",
+  "tools.clearTaskResult",
   "tools.cancel",
   "tools.cancelAndDrain",
   "tools.listApprovals",

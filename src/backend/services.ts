@@ -250,7 +250,10 @@ export class BackendServices {
       new NodeToolRuntimeStorage(root),
       this.agents,
       new BackendToolApprovalPolicy(root, models ?? (() => undefined)),
-      publishToolSettingsChanged
+      publishToolSettingsChanged,
+      (task) =>
+        !!task.owner &&
+        this.chatSessions.usesToolResults(task.owner.generationId)
     ));
     const repositoryArchives = (this.repositoryArchives =
       new RepositoryArchives(
@@ -930,6 +933,11 @@ export class BackendServices {
       case "tools.taskHistory":
         assertArguments(payload);
         return this.tools.history(payload);
+      case "tools.clearTaskResult":
+        assertArguments(payload);
+        if (Object.keys(payload).some((key) => key !== "taskId"))
+          throw new ToolRuntimeError("INVALID_COMMAND", "请选择工具任务");
+        return this.tools.clearTaskResult(payload.taskId as string);
       case "tools.findTask":
         assertArguments(payload);
         if (Object.keys(payload).some((key) => key !== "operationId"))

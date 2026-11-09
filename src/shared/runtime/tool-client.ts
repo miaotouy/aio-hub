@@ -137,6 +137,12 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
         taskId: task.id,
         taskSnapshot: task,
       });
+    if (task.resultClearedAt !== undefined)
+      throw Object.assign(new Error("任务结果已清除，请使用新的操作重新执行"), {
+        code: "TASK_RESULT_CLEARED",
+        taskId: task.id,
+        taskSnapshot: task,
+      });
     return task.result as T;
   }
   return {
@@ -178,6 +184,8 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
         taskId,
         ...(cursor ? { cursor } : {}),
       }),
+    clearTaskResult: (taskId: string) =>
+      transport.call("tools.clearTaskResult", { taskId }),
     cancel: (taskId: string) => transport.call("tools.cancel", { taskId }),
     cancelAndDrain: (taskId: string) =>
       transport.call("tools.cancelAndDrain", { taskId }),

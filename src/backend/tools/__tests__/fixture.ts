@@ -133,6 +133,11 @@ export function createToolFixtureWithPolicy(
             return runtime.history(
               payload as ToolRuntimeRpc["tools.taskHistory"]["params"]
             );
+          case "tools.clearTaskResult":
+            return runtime.clearTaskResult(
+              (payload as ToolRuntimeRpc["tools.clearTaskResult"]["params"])
+                .taskId
+            );
           case "tools.findTask":
             return runtime.findTask(
               (payload as ToolRuntimeRpc["tools.findTask"]["params"])

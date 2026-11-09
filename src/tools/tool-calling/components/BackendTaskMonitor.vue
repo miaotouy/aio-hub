@@ -1,5 +1,6 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) · SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import { ElMessageBox } from "element-plus";
 import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
 import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { backendToolsClient } from "@/services/backend-tools-client";
@@ -35,6 +36,10 @@ const labels: Record<ToolTaskStatus, string> = {
 };
 const active = (task: ToolTaskSnapshot) =>
   ["accepted", "running", "waitingApproval"].includes(task.status);
+const needsRecovery = (task: ToolTaskSnapshot) =>
+  ["FILE_REPLACE_BACKUP_RETAINED", "FILE_MOVE_SOURCE_RETAINED"].includes(
+    task.error?.code ?? ""
+  );
 const title = (task: ToolTaskSnapshot) => {
   const tool = toolCatalog.get(task.toolId);
   const method = tool?.methods.find((method) => method.name === task.method);
@@ -59,7 +64,8 @@ async function readSelected() {
     !active(selected.value) &&
     selected.value.updatedAt === summary.updatedAt &&
     selected.value.status === summary.status &&
-    selected.value.error?.code === summary.error?.code
+    selected.value.error?.code === summary.error?.code &&
+    selected.value.resultClearedAt === summary.resultClearedAt
   )
     return;
   const version = ++detailVersion;
@@ -141,6 +147,47 @@ async function act(decision: "approve" | "deny" | "cancel") {
     if (!disposed)
       actionError.value =
         failure instanceof Error ? failure.message : "操作失败，请刷新后重试";
+  } finally {
+    acting.value = false;
+  }
+}
+async function clearResult() {
+  const task = selected.value;
+  if (!task || active(task) || task.result === undefined || acting.value)
+    return;
+  acting.value = true;
+  actionError.value = "";
+  try {
+    try {
+      await ElMessageBox.confirm(
+        "清除这项任务保存的执行结果？任务状态、审批记录和已写入聊天的内容会保留。",
+        "清除执行结果",
+        {
+          type: "warning",
+          confirmButtonText: "清除结果",
+          cancelButtonText: "保留",
+          lockScroll: false,
+        }
+      );
+    } catch (failure) {
+      if (failure === "cancel" || failure === "close") return;
+      throw failure;
+    }
+    const cleared = await backendToolsClient.clearTaskResult(task.id);
+    if (disposed) return;
+    const { result: _body, ...summary } = cleared;
+    tasks.value = tasks.value.map((current) =>
+      current.id === cleared.id ? summary : current
+    );
+    if (selectedId.value === cleared.id) {
+      detailVersion++;
+      selected.value = cleared;
+      detailLoading.value = false;
+    }
+  } catch (failure) {
+    if (!disposed)
+      actionError.value =
+        failure instanceof Error ? failure.message : "清理失败，请稍后重试";
   } finally {
     acting.value = false;
   }
@@ -261,13 +308,33 @@ onUnmounted(() => {
             >
           </div>
           <template v-if="selected.result !== undefined"
-            ><h4>执行结果</h4>
+            ><div class="result-header">
+              <h4>执行结果</h4>
+              <el-button
+                v-if="!active(selected)"
+                size="small"
+                :disabled="acting || needsRecovery(selected)"
+                data-testid="task-clear-result"
+                @click="clearResult"
+                >清除结果</el-button
+              >
+            </div>
+            <p v-if="needsRecovery(selected)" class="task-placeholder">
+              请先处理文件恢复
+            </p>
             <pre>{{
               typeof selected.result === "string"
                 ? selected.result
                 : JSON.stringify(selected.result, null, 2)
             }}</pre>
           </template>
+          <p
+            v-else-if="selected.resultClearedAt !== undefined"
+            class="task-placeholder"
+            role="status"
+          >
+            执行结果已清除
+          </p>
         </template>
         <p v-else class="task-placeholder">
           {{ detailLoading ? "正在读取任务…" : "选择任务查看进度、审批和结果" }}
@@ -285,7 +352,8 @@ onUnmounted(() => {
   color: var(--el-text-color-primary);
 }
 .task-toolbar,
-.detail-header {
+.detail-header,
+.result-header {
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -125,6 +125,10 @@ export class ChatGenerationSessionRuntime {
     }
   }
   private releasing = new Map<string, Lane>();
+  /** Terminal tool results remain leased until their parent generation releases its resources. */
+  usesToolResults(generationId: string) {
+    return this.lanes.has(generationId) || this.releasing.has(generationId);
+  }
   resourceRuns(sessionId: string) {
     return [...this.lanes.values(), ...this.releasing.values()]
       .filter((lane) => lane.run.sessionId === sessionId)

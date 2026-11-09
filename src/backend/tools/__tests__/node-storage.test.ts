@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -218,6 +219,9 @@ it("retries the pending result on observation and advances the event cursor to t
   const receipt = await value.submit(command);
   const pending = await settled(value, receipt.id);
   expect(pending.snapshot.error?.code).toBe("RESULT_NOT_SAVED");
+  await expect(value.clearTaskResult(receipt.id)).rejects.toMatchObject({
+    code: "TASK_RESULT_IN_USE",
+  });
   unavailable = false;
   const saved = await value.read(receipt.id, pending.cursor);
   expect(saved.snapshot).toMatchObject({
@@ -481,7 +485,13 @@ it("keeps a cancelled task hot until physical cleanup, then preserves its cold r
   });
   const receipt = await value.submit(command);
   await entered.promise;
+  await expect(value.clearTaskResult(receipt.id)).rejects.toMatchObject({
+    code: "TASK_RESULT_IN_USE",
+  });
   await value.cancel(receipt.id);
+  await expect(value.clearTaskResult(receipt.id)).rejects.toMatchObject({
+    code: "TASK_RESULT_IN_USE",
+  });
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + TOOL_HOT_AGE_MS + 1000);
   try {
     expect((await value.list()).map((task) => task.id)).toContain(receipt.id);
@@ -546,4 +556,170 @@ it("includes archived approval and legacy file audit metadata in scoped projecti
   await repository.write(state([]));
   expect((await value.read("file")).snapshot.result).toBe("body");
   expect((await value.history({ toolId: "tool" })).tasks).toEqual([]);
+});
+
+// Explicit clearing must preserve replay identity, audit metadata, cold retention and durable terminal status.
+it.each(["hot", "cold"])(
+  "clears a %s result once and keeps its receipt through settings changes and restart",
+  async (tier) => {
+    const invoke = vi.fn(() => ({ saved: "body" }));
+    const value = await runtime(invoke);
+    const task = await value.submit(command);
+    const before = await settled(value, task.id);
+    await value.cancelAndDrain(task.id);
+    if (tier === "cold") {
+      const now = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.now() + TOOL_HOT_AGE_MS + 1000);
+      try {
+        expect(await value.list()).toEqual([]);
+      } finally {
+        now.mockRestore();
+      }
+    }
+    const cursor = (await value.read(task.id)).cursor;
+    const [cleared, retry] = await Promise.all([
+      value.clearTaskResult(task.id),
+      value.clearTaskResult(task.id),
+    ]);
+    expect(retry).toEqual(cleared);
+    expect(cleared).toMatchObject({
+      id: task.id,
+      operationId: command.operationId,
+      status: "completed",
+      resultClearedAt: expect.any(Number),
+    });
+    expect(cleared.result).toBeUndefined();
+    expect(cleared.resultClearedAt).toBeGreaterThanOrEqual(
+      before.snapshot.updatedAt
+    );
+    expect(cleared.updatedAt).toBe(before.snapshot.updatedAt);
+    expect(
+      (await value.read(task.id, cursor)).events.filter(
+        (event) => event.kind === "resultCleared"
+      )
+    ).toHaveLength(1);
+    expect(
+      (await value.history({})).tasks.find((item) => item.id === task.id)
+    ).toMatchObject(cleared);
+    expect(await value.findTask(command.operationId)).toEqual(cleared);
+    const settings = await value.getSettings();
+    await value.saveSettings({
+      ...settings,
+      tools: { tool: { enabled: false, settings: {} } },
+    });
+    expect(await value.submit(command)).toEqual(cleared);
+    await expect(
+      value.submit({ ...command, args: { changed: true } })
+    ).rejects.toMatchObject({ code: "OPERATION_CONFLICT" });
+    await value.shutdown();
+    await expect(value.clearTaskResult(task.id)).rejects.toMatchObject({
+      code: "TOOL_RUNTIME_BUSY",
+    });
+    const restored = await runtime(invoke);
+    expect((await restored.read(task.id)).snapshot).toEqual(cleared);
+    expect(await restored.clearTaskResult(task.id)).toEqual(cleared);
+    if (tier === "cold") expect(await restored.list()).toEqual([]);
+    expect(invoke).toHaveBeenCalledOnce();
+  }
+);
+
+// A failure between the marker update and result removal must roll both back and keep the available body.
+it("rolls back a denied result removal before allowing the same clear request to retry", async () => {
+  const value = await runtime(() => "retained output");
+  const receipt = await value.submit(command);
+  const before = (await settled(value, receipt.id)).snapshot;
+  await value.cancelAndDrain(receipt.id);
+  const db = new DatabaseSync(path.join(root, "backend/tool-runtime.sqlite"));
+  try {
+    db.exec(
+      "CREATE TRIGGER deny_result_removal BEFORE DELETE ON tool_results BEGIN SELECT RAISE(ABORT,'injected storage failure'); END"
+    );
+    await expect(value.clearTaskResult(receipt.id)).rejects.toMatchObject({
+      code: "TASK_RESULT_NOT_CLEARED",
+    });
+    expect((await value.read(receipt.id)).snapshot).toEqual(before);
+    expect(
+      JSON.parse(
+        String(
+          db
+            .prepare("SELECT snapshot_json FROM tool_tasks WHERE id=?")
+            .get(receipt.id)!.snapshot_json
+        )
+      ).resultClearedAt
+    ).toBeUndefined();
+    expect(
+      JSON.parse(
+        String(
+          db
+            .prepare("SELECT result_json FROM tool_results WHERE task_id=?")
+            .get(receipt.id)!.result_json
+        )
+      )
+    ).toBe("retained output");
+    db.exec("DROP TRIGGER deny_result_removal");
+    const cleared = await value.clearTaskResult(receipt.id);
+    expect(cleared.resultClearedAt).toEqual(expect.any(Number));
+    expect(
+      db.prepare("SELECT 1 FROM tool_results WHERE task_id=?").get(receipt.id)
+    ).toBeUndefined();
+  } finally {
+    db.close();
+  }
+});
+
+it("protects terminal results while their parent generation still owns them", async () => {
+  const repository = storage();
+  const original = record("owned", "parent input");
+  original.snapshot.owner = {
+    kind: "chatGeneration",
+    sessionId: "session",
+    generationId: "generation",
+  };
+  original.snapshot.approval = {
+    id: "approval",
+    title: "Allowed",
+    details: { permission: "write" },
+    requestedAt: 1,
+    resolvedAt: 2,
+    status: "approved",
+  };
+  const recovery = record("recovery", "actionable recovery paths");
+  recovery.snapshot.status = "failed";
+  recovery.snapshot.error = {
+    code: "FILE_REPLACE_BACKUP_RETAINED",
+    message: "Recovery required",
+  };
+  await repository.write(state([original, recovery]));
+  let inUse = true;
+  const registry = new BackendToolRegistry({
+    debug() {},
+    info() {},
+    warn() {},
+    error() {},
+  });
+  const value = new BackendToolRuntime(
+    registry,
+    repository,
+    undefined,
+    undefined,
+    undefined,
+    (task) => inUse && task.owner?.generationId === "generation"
+  );
+  runtimes.push(value);
+  await value.initialize();
+  await expect(value.clearTaskResult("owned")).rejects.toMatchObject({
+    code: "TASK_RESULT_IN_USE",
+  });
+  expect((await value.read("owned")).snapshot.result).toBe("parent input");
+  await expect(value.clearTaskResult("recovery")).rejects.toMatchObject({
+    code: "TASK_RESULT_RECOVERY_REQUIRED",
+  });
+  expect((await value.read("recovery")).snapshot.result).toBe(
+    "actionable recovery paths"
+  );
+  inUse = false;
+  expect((await value.clearTaskResult("owned")).approval).toEqual(
+    original.snapshot.approval
+  );
 });

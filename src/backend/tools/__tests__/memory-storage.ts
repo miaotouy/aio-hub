@@ -9,6 +9,7 @@ import type {
   ToolTaskHistoryQuery,
   ToolTaskSnapshot,
 } from "../../../shared/runtime/tools";
+import { ToolRuntimeError } from "../types";
 import { taskHistoryQuery } from "../task-history";
 export class MemoryStorage implements ToolRuntimeStorage {
   value?: ToolRuntimeState;
@@ -90,6 +91,40 @@ export class MemoryStorage implements ToolRuntimeStorage {
           delete copy.result;
         return copy;
       });
+  }
+  async clearResult(
+    id: string,
+    at: number,
+    check: (record: StoredToolTask) => void
+  ) {
+    const current = this.records().find((record) => record.snapshot.id === id);
+    if (!current)
+      throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
+    const { result: body, ...summary } = current.snapshot;
+    const record = structuredClone({ ...current, snapshot: summary });
+    check(record);
+    if (
+      !["completed", "failed", "cancelled", "interrupted"].includes(
+        record.snapshot.status
+      )
+    )
+      throw new ToolRuntimeError(
+        "TASK_RESULT_IN_USE",
+        "任务执行尚未结束，请稍后重试"
+      );
+    const changed =
+      record.snapshot.resultClearedAt === undefined && body !== undefined;
+    if (changed) {
+      if (this.fail) throw new Error("disk unavailable");
+      const timestamp = Math.max(at, record.snapshot.updatedAt);
+      record.snapshot.resultClearedAt = timestamp;
+      if (this.archived.has(id)) this.archived.set(id, record);
+      else if (this.value)
+        this.value.tasks = this.value.tasks.map((current) =>
+          current.snapshot.id === id ? record : current
+        );
+    }
+    return { record, changed };
   }
   async archive(ids: readonly string[], _at: number) {
     if (this.fail) throw new Error("disk unavailable");

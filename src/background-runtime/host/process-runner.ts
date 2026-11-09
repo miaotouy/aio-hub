@@ -20,6 +20,8 @@ import type { Writable } from "node:stream";
 export interface ProcessOptions {
   timeoutMs: number;
   input?: string | Uint8Array;
+  /** Observe captured stdout bytes synchronously. Throwing terminates and drains the process tree. */
+  onStdoutChunk?: (chunk: Buffer) => void;
   maxOutputBytes?: number;
   signal?: AbortSignal;
   cwd?: string;
@@ -168,6 +170,7 @@ export const runCapturedProcessBytes: CapturedBinaryProcess = (
         if (accepted.length) output.push(Buffer.from(accepted));
         size += accepted.length;
         truncated ||= accepted.length < chunk.length;
+        return accepted;
       } else {
         size += chunk.length;
         if (size > limit)
@@ -177,7 +180,10 @@ export const runCapturedProcessBytes: CapturedBinaryProcess = (
               "程序输出过多，请检查程序路径与文件格式"
             )
           );
-        else output.push(chunk);
+        else {
+          output.push(chunk);
+          return chunk;
+        }
       }
     };
     child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
@@ -185,7 +191,17 @@ export const runCapturedProcessBytes: CapturedBinaryProcess = (
         fail(new Error("写入程序输入失败: " + error.message));
     });
     if (options.input !== undefined) child.stdin?.end(options.input);
-    child.stdout!.on("data", collect(stdout));
+    const captureStdout = collect(stdout);
+    child.stdout!.on("data", (chunk: Buffer) => {
+      const accepted = captureStdout(chunk);
+      if (!failure && accepted?.length && options.onStdoutChunk) {
+        try {
+          options.onStdoutChunk(accepted);
+        } catch (error) {
+          fail(error instanceof Error ? error : new Error(String(error)));
+        }
+      }
+    });
     child.stderr!.on("data", collect(stderr));
     const timer = setTimeout(
       () => fail(new ProcessExecutionError("PROCESS_TIMEOUT", "程序执行超时")),

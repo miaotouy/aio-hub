@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { beforeAll, afterAll, afterEach, expect, it, vi } from "vitest";
+import { RECIPE_MATCH_READY } from "../../background-runtime/web-distillery/extraction-protocol";
 import { DistilleryHtmlExtractor } from "./extraction";
 import {
   runCapturedProcess,
@@ -238,10 +239,30 @@ const output = (): ProcessOutput => ({
   }),
 });
 function controlled() {
-  const children: { options: ProcessOptions; finish(): void }[] = [];
+  const children: { options: ProcessOptions; ready(): void; finish(): void }[] =
+    [];
   const run: CapturedProcess = async (_executable, _args, options) =>
     new Promise((resolve) =>
-      children.push({ options, finish: () => resolve(output()) })
+      children.push({
+        options,
+        ready: () => {
+          // Pipe chunks may split the private prelude anywhere.
+          options.onStdoutChunk?.(Buffer.from(RECIPE_MATCH_READY.slice(0, 7)));
+          options.onStdoutChunk?.(Buffer.from(RECIPE_MATCH_READY.slice(7)));
+        },
+        finish: () =>
+          resolve(
+            JSON.parse(options.input as string).kind === "recipe-match"
+              ? {
+                  stdout:
+                    RECIPE_MATCH_READY +
+                    JSON.stringify({ ok: true, result: null }),
+                  stderr: "",
+                  exitCode: 0,
+                }
+              : output()
+          ),
+      })
     );
   return { children, owner: make(run) };
 }
@@ -443,9 +464,14 @@ it("matches saved recipes by path, domain and content using the standalone artif
     )
   ).toBeNull();
 });
-it("enforces the recipe matching deadline and waits for physical cleanup before reuse", async () => {
+it("reserves the recipe execution budget after queueing and startup, then drains before reuse", async () => {
   vi.useFakeTimers();
   const { owner, children } = controlled();
+  const occupied = [
+    owner.extract(request(), signal()),
+    owner.extract(request(), signal()),
+  ];
+  await tick();
   let settled = false;
   const matching = owner
     .matchRecipes({ recipes: [], url: "https://example.test/" }, signal())
@@ -454,17 +480,95 @@ it("enforces the recipe matching deadline and waits for physical cleanup before 
       settled = true;
     });
   await tick();
-  expect(children).toHaveLength(1);
-  await vi.advanceTimersByTimeAsync(2000);
-  try {
-    expect(children[0].options.signal!.aborted).toBe(true);
-    expect(settled).toBe(false);
-  } finally {
-    children[0].finish();
-  }
-  expect(await matching).toMatchObject({ code: "EXTRACTION_TIMEOUT" });
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(children).toHaveLength(2);
+  children[0].finish();
+  await occupied[0];
+  await tick();
+  expect(children).toHaveLength(3);
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(children[2].options.signal!.aborted).toBe(false);
+  children[2].ready();
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(children[2].options.signal!.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
   const next = owner.extract(request(), signal());
   await tick();
-  children[1].finish();
+  try {
+    expect(children).toHaveLength(3);
+    expect(children[2].options.signal!.aborted).toBe(true);
+    expect(settled).toBe(false);
+  } finally {
+    children[2].finish();
+    children[1].finish();
+  }
+  expect(await matching).toMatchObject({ code: "EXTRACTION_TIMEOUT" });
+  await tick();
+  children[3].finish();
+  await occupied[1];
   expect((await next).content).toBe("Body");
 });
+
+// A worker that never reaches readiness still consumes bounded capacity.
+it("bounds recipe startup and rejects missing or malformed readiness", async () => {
+  vi.useFakeTimers();
+  const { owner, children } = controlled();
+  const pending = owner
+    .matchRecipes({ recipes: [], url: "https://example.test/" }, signal())
+    .catch((error) => error);
+  await tick();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(children[0].options.signal!.aborted).toBe(true);
+  children[0].finish();
+  expect(await pending).toMatchObject({ code: "EXTRACTION_TIMEOUT" });
+  const invalid = make(async (_executable, _args, options) => {
+    options.onStdoutChunk?.(Buffer.from("invalid"));
+    return output();
+  });
+  await expect(
+    invalid.matchRecipes(
+      { recipes: [], url: "https://example.test/" },
+      signal()
+    )
+  ).rejects.toMatchObject({ code: "EXTRACTION_PROCESS_FAILED" });
+  const missing = make(async () => ({
+    stdout: JSON.stringify({ ok: true, result: null }),
+    stderr: "",
+    exitCode: 0,
+  }));
+  await expect(
+    missing.matchRecipes(
+      { recipes: [], url: "https://example.test/" },
+      signal()
+    )
+  ).rejects.toMatchObject({ code: "EXTRACTION_PROCESS_FAILED" });
+});
+
+it("terminates a real CPU-bound recipe pattern and accepts subsequent matching", async () => {
+  const owner = make();
+  await expect(
+    owner.matchRecipes(
+      {
+        url: "https://example.test/",
+        content: "a".repeat(60000) + "!",
+        recipes: [
+          {
+            id: "regex",
+            domain: "other.test",
+            contentPatterns: Array.from({ length: 32 }, () => "(a+)+$"),
+          },
+        ],
+      },
+      signal()
+    )
+  ).rejects.toMatchObject({ code: "EXTRACTION_TIMEOUT" });
+  expect(
+    await owner.matchRecipes(
+      {
+        url: "https://example.test/",
+        recipes: [{ id: "domain", domain: "example.test" }],
+      },
+      signal()
+    )
+  ).toBe("domain");
+}, 35000);

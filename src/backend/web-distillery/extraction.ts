@@ -13,6 +13,7 @@ import {
   HTML_EXTRACTION_OUTPUT_BYTES,
   type HtmlExtractionRequest,
 } from "../../shared/web-distillery/extraction";
+import { RECIPE_MATCH_READY } from "../../background-runtime/web-distillery/extraction-protocol";
 import type { FetchResult } from "../../shared/web-distillery/types";
 import {
   recipeMatchRequest,
@@ -86,8 +87,9 @@ export class DistilleryHtmlExtractor {
           "配方匹配进程未返回有效结果，请重试"
         );
       },
-      2000,
-      "站点配方匹配"
+      30000,
+      "站点配方匹配",
+      2000
     );
   }
   private enqueue<T>(
@@ -95,7 +97,8 @@ export class DistilleryHtmlExtractor {
     signal: AbortSignal,
     decode: (value: unknown) => T,
     timeoutMs = 30000,
-    label = "网页正文提取"
+    label = "网页正文提取",
+    executionTimeoutMs?: number
   ): Promise<T> {
     signal.throwIfAborted();
     if (this.lifetime.signal.aborted)
@@ -127,12 +130,16 @@ export class DistilleryHtmlExtractor {
       this.lifetime.signal,
       timeout.signal,
     ]);
-    const owner = this.execute(input, combined, decode, timeoutMs).finally(
-      () => {
-        clearTimeout(timer);
-        this.active.delete(owner);
-      }
-    );
+    const owner = this.execute(
+      input,
+      combined,
+      decode,
+      timeoutMs,
+      executionTimeoutMs
+    ).finally(() => {
+      clearTimeout(timer);
+      this.active.delete(owner);
+    });
     this.active.add(owner);
     return owner;
   }
@@ -168,9 +175,40 @@ export class DistilleryHtmlExtractor {
     input: string,
     signal: AbortSignal,
     decode: (value: unknown) => T,
-    timeoutMs: number
+    timeoutMs: number,
+    executionTimeoutMs?: number
   ): Promise<T> {
     await this.acquire(signal);
+    const execution = new AbortController();
+    signal = AbortSignal.any([signal, execution.signal]);
+    let executionTimer: ReturnType<typeof setTimeout> | undefined;
+    let prelude = "";
+    const onStdoutChunk =
+      executionTimeoutMs === undefined
+        ? undefined
+        : (chunk: Buffer) => {
+            if (prelude.length === RECIPE_MATCH_READY.length || signal.aborted)
+              return;
+            prelude += chunk
+              .subarray(0, RECIPE_MATCH_READY.length - prelude.length)
+              .toString("latin1");
+            if (!RECIPE_MATCH_READY.startsWith(prelude))
+              throw new HtmlExtractionError(
+                "EXTRACTION_PROCESS_FAILED",
+                "配方匹配进程未返回有效结果，请重试"
+              );
+            if (prelude === RECIPE_MATCH_READY)
+              executionTimer = setTimeout(
+                () =>
+                  execution.abort(
+                    new HtmlExtractionError(
+                      "EXTRACTION_TIMEOUT",
+                      "站点配方匹配超时，请调整配方规则"
+                    )
+                  ),
+                executionTimeoutMs
+              );
+          };
     try {
       signal.throwIfAborted();
       const env: Record<string, string> = {};
@@ -194,6 +232,7 @@ export class DistilleryHtmlExtractor {
           {
             input,
             signal,
+            onStdoutChunk,
             timeoutMs,
             maxOutputBytes: HTML_EXTRACTION_OUTPUT_BYTES + 1024 ** 2,
             inheritEnv: false,
@@ -215,14 +254,26 @@ export class DistilleryHtmlExtractor {
         throw error;
       }
       signal.throwIfAborted();
-      if (Buffer.byteLength(output.stdout) > HTML_EXTRACTION_OUTPUT_BYTES)
+      let resultFrame = output.stdout;
+      if (executionTimeoutMs !== undefined) {
+        if (
+          prelude !== RECIPE_MATCH_READY ||
+          !resultFrame.startsWith(RECIPE_MATCH_READY)
+        )
+          throw new HtmlExtractionError(
+            "EXTRACTION_PROCESS_FAILED",
+            "配方匹配进程未返回有效结果，请重试"
+          );
+        resultFrame = resultFrame.slice(RECIPE_MATCH_READY.length);
+      }
+      if (Buffer.byteLength(resultFrame) > HTML_EXTRACTION_OUTPUT_BYTES)
         throw new HtmlExtractionError(
           "EXTRACTION_OUTPUT_LIMIT",
           "提取结果过大，请缩小提取范围"
         );
       let frame;
       try {
-        frame = JSON.parse(output.stdout);
+        frame = JSON.parse(resultFrame);
       } catch {
         throw new HtmlExtractionError(
           "EXTRACTION_PROCESS_FAILED",
@@ -242,6 +293,7 @@ export class DistilleryHtmlExtractor {
         );
       return decode(frame.result);
     } finally {
+      clearTimeout(executionTimer);
       this.release();
     }
   }

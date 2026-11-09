@@ -4,6 +4,7 @@ import {
   recipeMatchRequest,
   matchRecipe,
 } from "../../shared/web-distillery/recipe-match";
+import { RECIPE_MATCH_READY } from "./extraction-protocol";
 import type { SiteRecipe } from "../../shared/web-distillery/types";
 import {
   htmlExtractionRequest,
@@ -12,7 +13,8 @@ import {
   HTML_EXTRACTION_OUTPUT_BYTES,
 } from "../../shared/web-distillery/extraction";
 
-// stdout is a single result frame. Third-party diagnostics go to stderr.
+// stdout carries an optional recipe-ready prelude, then one result frame.
+// Third-party diagnostics go to stderr.
 console.log = (...args: unknown[]) => console.warn(...args);
 async function main() {
   const chunks: Buffer[] = [];
@@ -28,10 +30,17 @@ async function main() {
   }
   const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   if (value?.kind === "recipe-match") {
+    const request = recipeMatchRequest(value);
+    // Flush readiness before a synchronous pattern can block this process.
+    await new Promise<void>((resolve, reject) => {
+      process.stdout.write(RECIPE_MATCH_READY, (error) =>
+        error ? reject(error) : resolve()
+      );
+    });
     process.stdout.write(
       JSON.stringify({
         ok: true,
-        result: matchRecipe(recipeMatchRequest(value)),
+        result: matchRecipe(request),
       })
     );
     return;

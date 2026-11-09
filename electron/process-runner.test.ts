@@ -33,6 +33,48 @@ describe("captured process encoding", () => {
     );
     expect(text.stdout).toBe("中文🙂");
   });
+  it("observes stdout before completion and drains the owned process when its observer rejects", async () => {
+    const reason = new Error("invalid private protocol");
+    let pid = 0;
+    let observed = "";
+    await expect(
+      runCapturedProcessBytes(
+        process.execPath,
+        [
+          "-e",
+          "process.stdout.write(String(process.pid)+'\\n');setInterval(()=>{},1000)",
+        ],
+        {
+          timeoutMs: 10000,
+          ownedProcessTree: true,
+          onStdoutChunk: (chunk) => {
+            observed += chunk.toString();
+            if (!observed.includes("\n")) return;
+            pid = Number(observed.trim());
+            throw reason;
+          },
+        }
+      )
+    ).rejects.toBe(reason);
+    expect(pid).toBeGreaterThan(0);
+    expect(() => process.kill(pid, 0)).toThrow();
+    const chunks: Buffer[] = [];
+    const captured = await runCapturedProcessBytes(
+      process.execPath,
+      ["-e", "process.stdout.write('retained')"],
+      {
+        timeoutMs: 5000,
+        maxOutputBytes: 4,
+        outputLimit: "truncate",
+        onStdoutChunk: (chunk) => {
+          chunks.push(Buffer.from(chunk));
+        },
+      }
+    );
+    expect(Buffer.concat(chunks)).toEqual(captured.stdout);
+    expect(captured.stdout.toString()).toBe("reta");
+    expect(captured.truncated).toBe(true);
+  }, 15000);
   it("writes large stdin concurrently with both output pipes and keeps early diagnostics", async () => {
     const input = "中文🙂".repeat(40000);
     const result = await runCapturedProcessBytes(

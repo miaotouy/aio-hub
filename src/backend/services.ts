@@ -289,11 +289,16 @@ export class BackendServices {
         repositoryFileCommitted(root, operationId)
       ));
     repositoryArchives.setFileRestore(async (command, commit) => {
+      const files = await readRepositoryFiles(root, command.files);
       const result = await repositoryFiles.run(
         command.operationId,
-        await readRepositoryFiles(root, command.files!),
+        files,
         command.merge,
-        commit
+        (counts) =>
+          commit(
+            counts,
+            files.map((file) => file.relative)
+          )
       );
       return {
         ...result.value,
@@ -377,7 +382,7 @@ export class BackendServices {
         canvasProjects.repositoryDomain(),
         canvasRuntime.repositoryDomain()
       );
-      repositoryArchives.setFileScope((action) =>
+      repositoryArchives.registerFileScope((action) =>
         canvasRuntime.archiveScope(() => canvasFiles.archiveScope(action))
       );
       await registry.register(
@@ -508,10 +513,14 @@ export class BackendServices {
       method === "sessions.importRepository"
     )
       return this.dispatch(method, payload);
+    return this.withRepositoryAccess(() => this.dispatch(method, payload));
+  }
+  /** Shared admission for file owners assembled by the outer Worker runtime. */
+  withRepositoryAccess<T>(action: () => T | Promise<T>): Promise<T> {
     return this.repositoryAccess.run(async () => {
       await this.ready;
       this.repositoryFiles.assertAvailable();
-      return this.dispatch(method, payload);
+      return action();
     });
   }
   private async dispatch(method: string, payload: unknown): Promise<unknown> {

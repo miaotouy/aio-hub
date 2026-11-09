@@ -198,7 +198,14 @@ export class AssetStore {
   root = "";
   entries = new Map<string, CatalogEntry>();
   constructor(private userData: string) {}
-  async selectRoot(allowRecovery = false): Promise<void> {
+  invalidate() {
+    this.root = "";
+    this.entries = new Map();
+  }
+  async selectRoot(
+    allowRecovery = false,
+    options: { createRoot?: boolean } = {}
+  ): Promise<void> {
     let custom = "";
     try {
       const settings = JSON.parse(
@@ -219,7 +226,7 @@ export class AssetStore {
     const root = custom
       ? absoluteFilePath(custom)
       : path.join(this.userData, "assets");
-    await fs.mkdir(root, { recursive: true });
+    if (options.createRoot !== false) await fs.mkdir(root, { recursive: true });
     if (root === this.root) return;
     const entries = new Map<string, CatalogEntry>();
     const file = await assetPath(root, ".catalog/assets.jsonl");

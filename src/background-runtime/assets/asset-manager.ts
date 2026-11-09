@@ -116,6 +116,33 @@ export class AssetManager {
     this.queue = operation;
     return operation;
   }
+  /** Freeze catalog reads and writes until the archive consumer releases its file view. */
+  archiveScope<T>(action: () => Promise<T>): Promise<T> {
+    if (this.closing) return Promise.reject(new Error("资产目录正在退出"));
+    const operation = this.queue
+      .catch(() => {})
+      .then(action)
+      .finally(() => {
+        // The archive may have replaced the catalog or its root setting, including after compensation.
+        this.store.invalidate();
+      });
+    this.queue = operation;
+    return operation;
+  }
+  /** Read the published catalog before the durable receipt; never create a restored custom root here. */
+  async validateArchive(paths?: readonly string[]): Promise<void> {
+    if (
+      paths &&
+      !paths.some((path) =>
+        /^(?:app-settings\/settings\.json)$|(?:^|\/)\.catalog\/assets\.jsonl$/i.test(
+          path
+        )
+      )
+    )
+      return;
+    const restored = new AssetStore(this.host.root);
+    await restored.selectRoot(false, { createRoot: false });
+  }
   /** Hold the catalog owner across a backup operation so root changes and deletions cannot race it. */
   withBackupAssets<T>(
     task: (assets: BackupAssetAccess) => Promise<T>

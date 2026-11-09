@@ -338,7 +338,7 @@ it("cleans legacy session exports at shutdown while ordinary file edits remain a
   const { CanvasFiles } = await import("../canvas/files");
   const files = new CanvasFiles(o.root);
   await files.initialize();
-  o.archives.setFileScope((action) => files.archiveScope(action));
+  o.archives.registerFileScope((action) => files.archiveScope(action));
   try {
     const filename = await o.archives.exportSession();
     expect((await fs.stat(filename)).size).toBeGreaterThan(0);

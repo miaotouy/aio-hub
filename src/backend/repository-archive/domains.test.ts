@@ -108,7 +108,7 @@ async function owner(
     undefined,
     leaseMs
   );
-  archives.setFileScope((action) =>
+  archives.registerFileScope((action) =>
     runtime.archiveScope(() => files.archiveScope(action))
   );
   archives.registerDomains(
@@ -579,7 +579,7 @@ it("recovers all seven databases after Bun exits inside the shared transaction",
       `const root=${JSON.stringify(target.root)},command=${JSON.stringify(command)};`,
       `const sessions=new SessionRepository(root),tools=new BackendToolRuntime(new BackendToolRegistry({debug(){},info(){},warn(){},error(){}}),new NodeToolRuntimeStorage(root));await tools.initialize();`,
       `const files=new CanvasFiles(root),projects=new CanvasProjects(root,files),runtime=new CanvasRuntime(root,files),books=new WorldbooksRepository(root),journal=new TranscriptionJournal(root),archives=new RepositoryArchives(sessions,tools);`,
-      `await projects.close();await runtime.close();await files.close();archives.setFileScope(action=>runtime.archiveScope(()=>files.archiveScope(action)));`,
+      `await projects.close();await runtime.close();await files.close();archives.registerFileScope(action=>runtime.archiveScope(()=>files.archiveScope(action)));`,
       `const domain=journal.repositoryDomain(action=>action());`,
       `archives.registerDomains(files.repositoryDomain(),projects.repositoryDomain(),runtime.repositoryDomain(),books.repositoryDomain(),{...domain,withRestore(relative,merge,action){return domain.withRestore(relative,merge,participant=>action({...participant,prepare(db,from,to){const apply=participant.prepare(db,from,to);return ()=>{apply();process.exit(73);};}}));}});`,
       `const snapshot=await archives.export(crypto.randomUUID());await archives.release(snapshot.id);await archives.import(command);`,

@@ -251,6 +251,13 @@ export class BackgroundRuntimeServices {
       this.backend.repositoryArchives.registerDomains(
         this.worldbooks.repositoryDomain()
       );
+      if (this.assets) {
+        const manager = this.assets.manager;
+        this.backend.repositoryArchives.registerFileScope(
+          (action) => manager.archiveScope(action),
+          (paths) => manager.validateArchive(paths)
+        );
+      }
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);
         const pluginOcr = createPluginOcrClient(
@@ -442,12 +449,16 @@ export class BackgroundRuntimeServices {
           protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
           id: request.id,
           ok: true,
-          result: await this.recallBackups.run(command, args, owner),
+          result: await this.backend!.withRepositoryAccess(() =>
+            this.recallBackups!.run(command, args, owner)
+          ),
         };
       } catch (error) {
         return this.failure(
           request,
-          "RECALL_BACKUP_FAILED",
+          error instanceof ToolRuntimeError
+            ? error.code
+            : "RECALL_BACKUP_FAILED",
           error instanceof Error ? error.message : "备份操作失败"
         );
       }
@@ -468,15 +479,17 @@ export class BackgroundRuntimeServices {
           protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
           id: request.id,
           ok: true,
-          result: await this.assets.callPrivate(
-            request.method as AssetHostMethod,
-            request.payload
+          result: await this.backend!.withRepositoryAccess(() =>
+            this.assets!.callPrivate(
+              request.method as AssetHostMethod,
+              request.payload
+            )
           ),
         };
       } catch (error) {
         return this.failure(
           request,
-          "ASSET_HOST_FAILED",
+          error instanceof ToolRuntimeError ? error.code : "ASSET_HOST_FAILED",
           error instanceof Error ? error.message : "后台资产操作失败"
         );
       }
@@ -1201,6 +1214,8 @@ export class BackgroundRuntimeServices {
   }
   shutdown(): Promise<void> {
     return (this.stopping ??= (async () => {
+      // Release held archive file scopes before draining operations queued behind their asset owner.
+      await this.backend?.repositoryArchives.shutdown();
       await this.recallBackups?.shutdown();
       this.probeDrafts.clear();
       this.http?.shutdown();

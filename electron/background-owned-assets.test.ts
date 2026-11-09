@@ -347,3 +347,294 @@ it("continues native leaves requested during graceful drain and waits for their 
     events.filter((value) => value.event === "asset-imported")
   ).toHaveLength(2);
 }, 30000);
+
+async function stageArchive(files: Record<string, string | Uint8Array>) {
+  const operationId = crypto.randomUUID(),
+    prefix = "backend/repository-transfer/" + operationId + "-";
+  const entries: { relative: string; staged: string }[] = [];
+  for (const [relative, bytes] of Object.entries(files)) {
+    const staged = prefix + entries.length + ".bin",
+      target = path.join(root, staged);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, bytes);
+    entries.push({ relative, staged });
+  }
+  const manifest = prefix + "files.json";
+  await fs.writeFile(path.join(root, manifest), JSON.stringify(entries));
+  return { operationId, files: manifest, merge: false };
+}
+async function stageSession() {
+  const snapshot = (await runtime.call(1, "repositories.export", {
+    id: crypto.randomUUID(),
+  })) as { id: string; sessions: string; lease: unknown };
+  try {
+    const relative =
+      "llm-chat/session-transfer/" + crypto.randomUUID() + ".sqlite";
+    await fs.mkdir(path.dirname(path.join(root, relative)), {
+      recursive: true,
+    });
+    await fs.copyFile(snapshot.sessions, path.join(root, relative));
+    return relative;
+  } finally {
+    await runtime.call(1, "repositories.release", {
+      id: snapshot.id,
+      lease: snapshot.lease,
+    });
+  }
+}
+// Published asset files and the in-memory catalog must describe the same saved state.
+it.each([false, true])(
+  "restores the owned asset catalog before later edits (full database archive=%s)",
+  async (full) => {
+    const original = await importText("old asset bytes");
+    const catalogPath = path.join(root, "assets/.catalog/assets.jsonl");
+    const entry = JSON.parse((await fs.readFile(catalogPath, "utf8")).trim());
+    const content = Buffer.from("restored asset bytes");
+    const input = await stageArchive({
+      "assets/.catalog/assets.jsonl":
+        JSON.stringify({
+          ...entry,
+          name: "Restored asset",
+          size: content.length,
+        }) + "\n",
+      ["assets/" + original.path]: content,
+    });
+    const sessions = full ? await stageSession() : undefined;
+    await runtime.call(
+      1,
+      full ? "repositories.import" : "repositories.importFiles",
+      {
+        ...input,
+        ...(sessions ? { sessions } : {}),
+        ...(full ? { hold: true } : {}),
+      }
+    );
+    if (full) {
+      try {
+        await expect(
+          client.run("get_asset_by_id", { assetId: original.id })
+        ).rejects.toMatchObject({ code: "REPOSITORY_RESTORING" });
+        await expect(
+          runtime.callPrivate("recall.backupRun", {
+            command: "recall_export_backup",
+            args: { recallId: "library", targetDirectory: root },
+            owner: 1,
+          })
+        ).rejects.toMatchObject({ code: "REPOSITORY_RESTORING" });
+        expect(native).not.toHaveBeenCalled();
+      } finally {
+        await runtime.call(1, "repositories.finishImport", {
+          operationId: input.operationId,
+        });
+      }
+    }
+    expect(
+      await client.run("get_asset_by_id", { assetId: original.id })
+    ).toMatchObject({ name: "Restored asset", size: content.length });
+    expect(
+      await client.run("get_asset_binary", { relativePath: original.path })
+    ).toEqual(Array.from(content));
+    await client.run("add_asset_source", {
+      assetId: original.id,
+      origin: {
+        type: "local",
+        source: "archive",
+        sourceModule: "archive-fixture",
+      },
+    });
+    const saved = JSON.parse((await fs.readFile(catalogPath, "utf8")).trim());
+    expect(saved.name).toBe("Restored asset");
+    expect(saved.origins).toContainEqual(
+      expect.objectContaining({ sourceModule: "archive-fixture" })
+    );
+    worker.kill();
+    await vi.waitFor(() => expect(exits).toHaveLength(1));
+    expect(
+      await client.run("get_asset_by_id", { assetId: original.id })
+    ).toMatchObject({ name: "Restored asset" });
+  },
+  30000
+);
+it("rejects a corrupt published catalog before the receipt and reloads the restored before-image", async () => {
+  const original = await importText("preserved bytes");
+  const catalogPath = path.join(root, "assets/.catalog/assets.jsonl"),
+    before = await fs.readFile(catalogPath, "utf8");
+  const input = await stageArchive({
+    "assets/.catalog/assets.jsonl": "{damaged",
+    ["assets/" + original.path]: "incoming bytes",
+  });
+  await expect(
+    runtime.call(1, "repositories.importFiles", input)
+  ).rejects.toThrow("索引");
+  expect(await fs.readFile(catalogPath, "utf8")).toBe(before);
+  expect(
+    await client.run("get_asset_binary", { relativePath: original.path })
+  ).toEqual(Array.from(Buffer.from("preserved bytes")));
+  expect(
+    await client.run("get_asset_by_id", { assetId: original.id })
+  ).toMatchObject({ name: original.name });
+  const entries = JSON.parse(
+    await fs.readFile(path.join(root, input.files), "utf8")
+  );
+  await fs.writeFile(path.join(root, entries[0].staged), before);
+  await expect(
+    runtime.call(1, "repositories.importFiles", input)
+  ).resolves.toMatchObject({ fileCount: 2 });
+  expect(
+    await client.run("get_asset_binary", { relativePath: original.path })
+  ).toEqual(Array.from(Buffer.from("incoming bytes")));
+}, 30000);
+it("refuses restore while admitted asset work or native Recall backup is still settling", async () => {
+  let release!: () => void, entered!: () => void;
+  const started = new Promise<void>((r) => {
+      entered = r;
+    }),
+    gate = new Promise<void>((r) => {
+      release = r;
+    });
+  inspect.mockImplementationOnce(async () => {
+    entered();
+    await gate;
+    return { metadata: {} };
+  });
+  const active = importText("admitted asset");
+  await started;
+  const input = await stageArchive({ "module/config.json": "accepted" });
+  try {
+    await expect(
+      runtime.call(1, "repositories.importFiles", input)
+    ).rejects.toMatchObject({ code: "REPOSITORY_REQUESTS_ACTIVE" });
+  } finally {
+    release();
+    await active;
+  }
+  let releaseBackup!: () => void, enteredBackup!: () => void;
+  const backupStarted = new Promise<void>((r) => {
+      enteredBackup = r;
+    }),
+    backupGate = new Promise<void>((r) => {
+      releaseBackup = r;
+    });
+  native.mockImplementation(async (command) => {
+    if (command === "_recall_backup_prepare_export")
+      return { token: "snapshot", assetIds: [] };
+    if (command === "_recall_backup_export") {
+      enteredBackup();
+      await backupGate;
+      return {};
+    }
+    if (
+      command === "_recall_backup_discard_export" ||
+      command === "_recall_backup_reset_sessions"
+    )
+      return null;
+    throw Error(command);
+  });
+  const backup = runtime.callPrivate("recall.backupRun", {
+    command: "recall_export_backup",
+    args: { recallId: "library", targetDirectory: root },
+    owner: 1,
+  });
+  await backupStarted;
+  try {
+    await expect(
+      runtime.call(1, "repositories.importFiles", input)
+    ).rejects.toMatchObject({ code: "REPOSITORY_REQUESTS_ACTIVE" });
+  } finally {
+    releaseBackup();
+    await backup;
+  }
+  await expect(
+    runtime.call(1, "repositories.importFiles", input)
+  ).resolves.toMatchObject({ fileCount: 1 });
+}, 30000);
+it("holds asset publication behind a snapshot and releases it on graceful shutdown before draining queued backup work", async () => {
+  await importText("first bytes");
+  const snapshot = (await runtime.call(1, "repositories.export", {
+    id: crypto.randomUUID(),
+  })) as { sessions: string };
+  expect((await fs.stat(snapshot.sessions)).size).toBeGreaterThan(0);
+  const second = importText("second bytes").catch((error) => error);
+  let settled = false;
+  void second.then(() => {
+    settled = true;
+  });
+  let entered!: () => void;
+  const prepared = new Promise<void>((r) => {
+    entered = r;
+  });
+  native.mockImplementation(async (command) => {
+    if (command === "_recall_backup_prepare_export") {
+      entered();
+      return { token: "snapshot", assetIds: [] };
+    }
+    if (command === "_recall_backup_export") return {};
+    if (
+      command === "_recall_backup_discard_export" ||
+      command === "_recall_backup_reset_sessions"
+    )
+      return null;
+    throw Error(command);
+  });
+  const backup = runtime
+    .callPrivate("recall.backupRun", {
+      command: "recall_export_backup",
+      args: { recallId: "library", targetDirectory: root },
+      owner: 1,
+    })
+    .catch((error) => error);
+  await prepared;
+  await runtime.call(1, "runtime.ping", null);
+  expect(settled).toBe(false);
+  expect(inspect).toHaveBeenCalledTimes(1);
+  const lines = (
+    await fs.readFile(path.join(root, "assets/.catalog/assets.jsonl"), "utf8")
+  )
+    .trim()
+    .split("\n");
+  expect(lines).toHaveLength(1);
+  await runtime.shutdown();
+  await Promise.all([second, backup]);
+  expect(exits).toEqual([0]);
+  await expect(fs.stat(snapshot.sessions)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(
+    (await fs.readFile(path.join(root, "assets/.catalog/assets.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+  ).toHaveLength(2);
+}, 30000);
+
+it("keeps a restored custom asset root read-only until the database accepts the archive", async () => {
+  const asset = await importText("existing root");
+  const custom = path.join(root, "new-custom-root");
+  const input = await stageArchive({
+    "app-settings/settings.json": JSON.stringify({ customAssetPath: custom }),
+  });
+  const sessions =
+    "llm-chat/session-transfer/" + crypto.randomUUID() + ".sqlite";
+  await fs.mkdir(path.dirname(path.join(root, sessions)), { recursive: true });
+  await fs.writeFile(path.join(root, sessions), "damaged database");
+  await expect(
+    runtime.call(1, "repositories.import", { ...input, sessions })
+  ).rejects.toBeDefined();
+  await expect(fs.stat(custom)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    await client.run("get_asset_by_id", { assetId: asset.id })
+  ).toMatchObject({ name: asset.name });
+}, 30000);
+
+it("keeps unrelated config restoration available when an existing asset catalog needs repair", async () => {
+  const catalogPath = path.join(root, "assets/.catalog/assets.jsonl");
+  await fs.mkdir(path.dirname(catalogPath), { recursive: true });
+  await fs.writeFile(catalogPath, "{damaged");
+  const input = await stageArchive({ "module/config.json": "restored config" });
+  await expect(
+    runtime.call(1, "repositories.importFiles", input)
+  ).resolves.toMatchObject({ fileCount: 1 });
+  expect(await fs.readFile(path.join(root, "module/config.json"), "utf8")).toBe(
+    "restored config"
+  );
+  expect(await fs.readFile(catalogPath, "utf8")).toBe("{damaged");
+}, 30000);

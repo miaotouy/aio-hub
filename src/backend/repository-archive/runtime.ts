@@ -47,9 +47,13 @@ export class RepositoryArchives {
     action();
   private importScope = async <T>(action: () => Promise<T>): Promise<T> =>
     action();
+  private fileValidators: ((paths?: readonly string[]) => Promise<void>)[] = [];
   private fileRestore?: <T>(
     command: RepositoryFileRestoreCommand,
-    commit: (counts: { fileCount: number; mergedCount: number }) => Promise<T>
+    commit: (
+      counts: { fileCount: number; mergedCount: number },
+      paths?: readonly string[]
+    ) => Promise<T>
   ) => Promise<T & { fileCount: number; mergedCount: number }>;
   private stopping?: Promise<void>;
   private importing?: {
@@ -115,8 +119,27 @@ export class RepositoryArchives {
   setImportScope(scope: <T>(action: () => Promise<T>) => Promise<T>) {
     this.importScope = scope;
   }
-  setFileScope(scope: <T>(action: () => Promise<T>) => Promise<T>) {
-    this.captureScope = scope;
+  registerFileScope(
+    scope: <T>(action: () => Promise<T>) => Promise<T>,
+    validate?: (paths?: readonly string[]) => Promise<void>
+  ) {
+    const previous = this.captureScope;
+    this.captureScope = (action) => previous(() => scope(action));
+    if (validate) this.fileValidators.push(validate);
+  }
+  private restoreFiles<T>(
+    command: RepositoryFileRestoreCommand,
+    commit: (counts: { fileCount: number; mergedCount: number }) => Promise<T>
+  ) {
+    if (!this.fileRestore)
+      throw new ToolRuntimeError(
+        "REPOSITORY_UNAVAILABLE",
+        "配置文件恢复服务尚未连接，请重启应用后重试"
+      );
+    return this.fileRestore(command, async (counts, paths) => {
+      for (const validate of this.fileValidators) await validate(paths);
+      return commit(counts);
+    });
   }
   private validateId(id: string) {
     if (
@@ -428,16 +451,11 @@ export class RepositoryArchives {
         await this.afterRestore();
         return prior;
       }
-      if (!this.fileRestore)
-        throw new ToolRuntimeError(
-          "REPOSITORY_UNAVAILABLE",
-          "配置文件恢复服务尚未连接，请重启应用后重试"
-        );
       // Preserve current sessions/tasks while freezing the same active owners as a full restore.
       const receipt = await this.restoreScope(() =>
         this.tools.withRepositoryRestore(undefined, input.merge, () =>
           this.captureScope(() =>
-            this.fileRestore!(input, (counts) =>
+            this.restoreFiles(input, (counts) =>
               this.sessions.commitFileImport(input, counts)
             )
           )
@@ -568,13 +586,8 @@ export class RepositoryArchives {
                       input.files,
                       counts
                     );
-                  if (input.files && !this.fileRestore)
-                    throw new ToolRuntimeError(
-                      "REPOSITORY_UNAVAILABLE",
-                      "配置文件恢复服务尚未连接，请重启应用后重试"
-                    );
                   const result = input.files
-                    ? await this.fileRestore!(
+                    ? await this.restoreFiles(
                         {
                           operationId: input.operationId,
                           files: input.files,

@@ -23,7 +23,9 @@ export interface DistilleryFetchRequest {
 export interface DistilleryNativeSession {
   readonly signal: AbortSignal;
   fetch(request: DistilleryFetchRequest): Promise<RawFetchPayload>;
-  startProxy(): Promise<string>;
+  startProxy(
+    request?: Pick<DistilleryFetchRequest, "url" | "headers">
+  ): Promise<string>;
   setCookies(cookies: string | null): Promise<void>;
   setLocalStorage(data: Record<string, string> | null): Promise<void>;
 }
@@ -79,6 +81,9 @@ export function distilleryFetchRequest(
     for (const [key, val] of Object.entries(value.headers)) {
       if (
         !/^[!#$%&'*+.^_`|~0-9a-z-]{1,256}$/i.test(key) ||
+        /^(host|connection|proxy-connection|proxy-authorization|keep-alive|transfer-encoding|upgrade|te|trailer|content-length)$/i.test(
+          key
+        ) ||
         typeof val !== "string" ||
         val.length > 8192 ||
         /[\r\n\0]/.test(val)
@@ -254,7 +259,14 @@ export class DistilleryNativeOwner {
           throw failed();
         return result;
       },
-      startProxy: async () => {
+      startProxy: async (input) => {
+        if (input) {
+          const request = distilleryFetchRequest(input);
+          await run("distillery_configure_proxy_request", {
+            url: request.url,
+            headers: request.headers,
+          });
+        }
         await run("distillery_start_proxy");
         const origin = await run("distillery_get_proxy_origin");
         if (

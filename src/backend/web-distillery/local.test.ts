@@ -28,7 +28,7 @@ const server = createServer((req, res) => {
   if (route === "/dynamic") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end(`<html><head><title>Dynamic article</title></head><body>
-      <article><p id="advert">advertisement</p><p id="content"></p><p>Cookie:${req.headers.cookie}</p></article>
+      <article><p id="advert">advertisement</p><p id="content"></p><p>Cookie:${req.headers.cookie}</p><p>Header:${req.headers["x-fixture"]};Auth:${req.headers.authorization}</p></article>
       <input id="query"><button id="hover">Hover</button><button id="apply">Apply</button>
       <script>
       let hovered = false;
@@ -51,12 +51,18 @@ const server = createServer((req, res) => {
           frame.srcdoc = '<script src="' + asset + '"></' + 'script>';
           document.body.append(frame);
         });
+        const api = await fetch('/scoped-headers').then(r => r.text());
         alert('fixture dialog');
-        document.querySelector('#content').textContent = 'Input:' + document.querySelector('#query').value + ';Storage:' + localStorage.getItem('identity') + ';Hover:' + hovered + ';Node:' + typeof require + ';IPC:' + typeof window.aiohub + ';App:' + app + ';File:' + file;
+        document.querySelector('#content').textContent = 'Input:' + document.querySelector('#query').value + ';Storage:' + localStorage.getItem('identity') + ';Hover:' + hovered + ';Node:' + typeof require + ';IPC:' + typeof window.aiohub + ';App:' + app + ';File:' + file + ';API:' + api;
         const ready = document.createElement('div'); ready.id = 'ready'; document.body.append(ready);
         window.open('https://example.com');
       };
       </script></body></html>`);
+  } else if (route === "/scoped-headers") {
+    res.setHeader("Content-Type", "text/plain");
+    res.end(
+      `Header:${req.headers["x-fixture"]};Auth:${req.headers.authorization}`
+    );
   } else if (route === "/navigate") {
     res.end(
       `<html><body><a id="next" href="${base}/destination">Continue</a></body></html>`
@@ -321,6 +327,12 @@ for (const host of process.env.AIO_TEST_TAURI_BROWSER
         const row = result.rows[index];
         expect(row).toMatchObject({ title: "Dynamic article", mode: "smart" });
         expect(row.content).toContain("Cookie:session=" + identity);
+        expect(row.content).toContain(
+          `Header:saved-${identity};Auth:Bearer ${identity}`
+        );
+        expect(row.content).toContain(
+          `;API:Header:saved-${identity};Auth:Bearer ${identity}`
+        );
         expect(row.content).toContain(
           "Input:" +
             identity +

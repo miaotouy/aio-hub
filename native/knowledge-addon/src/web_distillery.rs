@@ -74,6 +74,16 @@ impl WebDistilleryRuntime {
                 )
                 .await
                 .map_err(error)?),
+                "distillery_configure_proxy_request" => {
+                    core::proxy::distillery_configure_proxy_request(
+                        state,
+                        decode(&args["url"])?,
+                        decode(&args["headers"])?,
+                    )
+                    .await
+                    .map_err(error)?;
+                    Value::Null
+                }
                 "distillery_start_proxy" => {
                     json!(core::proxy::distillery_start_proxy(state, settings)
                         .await

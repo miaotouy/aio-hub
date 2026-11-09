@@ -109,3 +109,102 @@ pub async fn read_bounded(mut response: wreq::Response, limit: usize) -> Result<
     }
     Ok(bytes)
 }
+
+pub fn is_transport_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "host"
+            | "connection"
+            | "proxy-connection"
+            | "proxy-authorization"
+            | "keep-alive"
+            | "transfer-encoding"
+            | "upgrade"
+            | "te"
+            | "trailer"
+            | "content-length"
+    )
+}
+
+/// Follow bounded redirects with origin-scoped caller headers and per-hop proxy selection.
+/// The same saved network projection is reused; loopback bypass is reevaluated per destination.
+pub async fn send_scoped(
+    request: wreq::RequestBuilder,
+    settings: Option<&ProxySettings>,
+    timeout: std::time::Duration,
+    protected_headers: &[String],
+) -> Result<wreq::Response, String> {
+    if protected_headers
+        .iter()
+        .any(|name| is_transport_header(name))
+    {
+        return Err("网页请求头包含受管传输字段".into());
+    }
+    let (mut client, request) = request
+        .redirect(wreq::redirect::Policy::none())
+        .build_split();
+    let mut request = request.map_err(|_| "网页请求头或正文无效".to_string())?;
+    let deadline = tokio::time::Instant::now() + timeout;
+    let execute = async {
+        for hop in 0..=10 {
+            let previous = validate_url(&request.uri().to_string())?;
+            let current = request.try_clone().ok_or("网页请求正文无法重放")?;
+            let response = client
+                .execute(current)
+                .await
+                .map_err(|_| "网页网络请求失败")?;
+            let status = response.status().as_u16();
+            if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+                return Ok(response);
+            }
+            let Some(location) = response.headers().get("location") else {
+                return Ok(response);
+            };
+            if hop == 10 {
+                return Err("网页重定向次数过多".into());
+            }
+            let location = location.to_str().map_err(|_| "网页重定向地址无效")?;
+            let next = previous.join(location).map_err(|_| "网页重定向地址无效")?;
+            let next = validate_url(next.as_str())?;
+            if previous.origin() != next.origin() {
+                for name in protected_headers.iter().map(String::as_str).chain([
+                    "authorization",
+                    "cookie",
+                    "cookie2",
+                    "proxy-authorization",
+                    "www-authenticate",
+                    "origin",
+                    "referer",
+                    "host",
+                ]) {
+                    request.headers_mut().remove(name);
+                }
+            }
+            if ((status == 301 || status == 302) && request.method() == wreq::Method::POST)
+                || (status == 303 && request.method() != wreq::Method::HEAD)
+            {
+                *request.method_mut() = wreq::Method::GET;
+                *request.body_mut() = None;
+                for name in [
+                    "content-length",
+                    "content-type",
+                    "content-encoding",
+                    "transfer-encoding",
+                ] {
+                    request.headers_mut().remove(name);
+                }
+            }
+            *request.uri_mut() = next.as_str().parse().map_err(|_| "网页重定向地址无效")?;
+            drop(response);
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err("网页请求超时".into());
+            }
+            client = build_impersonated_client(settings, remaining, next.as_str())?;
+        }
+        Err("网页重定向次数过多".into())
+    };
+    tokio::time::timeout_at(deadline, execute)
+        .await
+        .map_err(|_| "网页请求超时".to_string())?
+}

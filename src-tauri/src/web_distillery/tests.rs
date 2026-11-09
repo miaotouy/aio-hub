@@ -40,6 +40,22 @@ async fn fixture(started: Arc<Notify>) -> (String, tokio::task::JoinHandle<()>) 
             }),
         )
         .fallback(|req: Request<Body>| async move {
+            if req.uri().path() == "/redirect-see-other" {
+                return (axum::http::StatusCode::SEE_OTHER, [("location", "/echo")])
+                    .into_response();
+            }
+            if req.uri().path() == "/echo" {
+                let method = req.method().to_string();
+                let content_type = req
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_owned();
+                let body = axum::body::to_bytes(req.into_body(), 1024).await.unwrap();
+                return format!("{method}|{content_type}|{}", String::from_utf8_lossy(&body))
+                    .into_response();
+            }
             if req.uri().path() == "/redirect" {
                 let destination =
                     url::form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes())
@@ -56,14 +72,15 @@ async fn fixture(started: Arc<Notify>) -> (String, tokio::task::JoinHandle<()>) 
                     .unwrap_or("")
             };
             let html = format!(
-                "<HTML><HEAD></HEAD><BODY><article>{}|{}|{}|{}|{}|{}|{}</article></BODY></HTML>",
+                "<HTML><HEAD></HEAD><BODY><article>{}|{}|{}|{}|{}|{}|{}|{}</article></BODY></HTML>",
                 req.uri(),
                 header("cookie"),
                 header("user-agent"),
                 header("accept-language"),
                 header("referer"),
                 header("origin"),
-                header("authorization")
+                header("authorization"),
+                header("x-fixture")
             );
             (
                 [
@@ -176,10 +193,10 @@ async fn quick_fetch_preserves_fingerprint_encoding_and_challenge() {
         redirect.clone(),
         Some(fetcher::QuickFetchOptions {
             url: redirect,
-            headers: Some(std::collections::HashMap::from([(
-                "Authorization".into(),
-                "Bearer synthetic".into(),
-            )])),
+            headers: Some(std::collections::HashMap::from([
+                ("Authorization".into(), "Bearer synthetic".into()),
+                ("X-Fixture".into(), "private-header".into()),
+            ])),
             cookie_profile: None,
             timeout: None,
         }),
@@ -191,6 +208,7 @@ async fn quick_fetch_preserves_fingerprint_encoding_and_challenge() {
     assert_eq!(payload.status_code, 200);
     assert!(payload.html.contains("/landing||"));
     assert!(!payload.html.contains("Bearer synthetic"));
+    assert!(!payload.html.contains("private-header"));
     other_worker.abort();
     worker.abort();
 }
@@ -322,4 +340,194 @@ async fn stopping_proxy_cancels_inflight_and_releases_port() {
         .unwrap();
     drop(listener);
     worker.abort();
+}
+
+// Protects configured headers across document/resource/API requests, navigation and redirects.
+#[tokio::test]
+async fn proxy_request_headers_are_immutable_and_origin_scoped() {
+    let (target, worker) = fixture(Arc::new(Notify::new())).await;
+    let (other, other_worker) = fixture(Arc::new(Notify::new())).await;
+    let state = proxy::new_proxy_state(CancellationToken::new());
+    assert!(proxy::distillery_configure_proxy_request(
+        state.clone(),
+        target.clone(),
+        Some(std::collections::HashMap::from([(
+            "Host".into(),
+            "override.invalid".into()
+        )]))
+    )
+    .await
+    .is_err());
+    let headers = std::collections::HashMap::from([
+        ("X-Fixture".into(), "saved-scope".into()),
+        ("Authorization".into(), "Bearer saved".into()),
+    ]);
+    proxy::distillery_configure_proxy_request(state.clone(), target.clone(), Some(headers.clone()))
+        .await
+        .unwrap();
+    let port = proxy::distillery_start_proxy(state.clone(), direct())
+        .await
+        .unwrap();
+    let origin = proxy::distillery_get_proxy_origin(state.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(proxy::distillery_configure_proxy_request(
+        state.clone(),
+        target.clone(),
+        Some(headers)
+    )
+    .await
+    .is_err());
+    for path in [
+        proxy_path(&format!("{target}/document")),
+        format!(
+            "/proxy-resource?url={}",
+            url::form_urlencoded::byte_serialize(format!("{target}/resource").as_bytes())
+                .collect::<String>()
+        ),
+        "/api".into(),
+        proxy_path(&format!("{target}/redirect?to=%2Fsame-origin")),
+    ] {
+        let body = call(port, &origin, &path).await.text().await.unwrap();
+        assert!(body.contains("Bearer saved|saved-scope"), "{path}: {body}");
+    }
+    let crossed = proxy_path(&format!(
+        "{target}/redirect?{}",
+        url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("to", &format!("{other}/external"))
+            .finish()
+    ));
+    let external_resource = format!(
+        "/proxy-resource?{}",
+        url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("url", &format!("{other}/external"))
+            .finish()
+    );
+    for path in [crossed, external_resource, "/external-api".into()] {
+        // Cross-document navigation updates the fallback destination; configured headers keep their original binding.
+        if path == "/external-api" {
+            call(port, &origin, &proxy_path(&format!("{other}/next")))
+                .await
+                .text()
+                .await
+                .unwrap();
+        }
+        let body = call(port, &origin, &path).await.text().await.unwrap();
+        assert!(!body.contains("saved-scope"), "{body}");
+        assert!(!body.contains("Bearer saved"), "{body}");
+    }
+    proxy::distillery_stop_proxy(state.clone()).await.unwrap();
+    let port = proxy::distillery_start_proxy(state.clone(), direct())
+        .await
+        .unwrap();
+    let origin = proxy::distillery_get_proxy_origin(state.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let body = call(port, &origin, &proxy_path(&format!("{target}/new-session")))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(!body.contains("saved-scope"));
+    proxy::distillery_stop_proxy(state).await.unwrap();
+    worker.abort();
+    other_worker.abort();
+}
+
+// Protects HTTP method/body replay and rejects unsafe schemes during redirect following.
+#[tokio::test]
+async fn scoped_redirects_preserve_307_and_rewrite_303_bodies() {
+    let (target, worker) = fixture(Arc::new(Notify::new())).await;
+    for (path, expected) in [
+        ("/redirect-see-other", "GET||"),
+        ("/redirect?to=%2Fecho", "POST|text/plain|fixture"),
+        ("/redirect?to=%2Fecho%23section", "POST|text/plain|fixture"),
+    ] {
+        let url = format!("{target}{path}");
+        let network = direct();
+        let client =
+            net::build_impersonated_client(Some(&network), Duration::from_secs(3), &url).unwrap();
+        let request = client
+            .post(&url)
+            .header("content-type", "text/plain")
+            .body("fixture");
+        let response = net::send_scoped(request, Some(&network), Duration::from_secs(3), &[])
+            .await
+            .unwrap();
+        assert_eq!(response.text().await.unwrap(), expected);
+    }
+    let url = format!("{target}/redirect?to=file%3A%2F%2F%2Fprivate");
+    let network = direct();
+    let client =
+        net::build_impersonated_client(Some(&network), Duration::from_secs(3), &url).unwrap();
+    assert!(net::send_scoped(
+        client.get(&url),
+        Some(&network),
+        Duration::from_secs(3),
+        &[]
+    )
+    .await
+    .is_err());
+    worker.abort();
+}
+
+// Protects saved custom proxy routing and loopback bypass across a redirect boundary.
+#[tokio::test]
+async fn scoped_redirects_reselect_proxy_for_each_destination() {
+    let (proxy_origin, proxy_worker) = fixture(Arc::new(Notify::new())).await;
+    let (local_origin, local_worker) = fixture(Arc::new(Notify::new())).await;
+    let network = net::ProxySettings {
+        mode: "custom".into(),
+        custom_url: proxy_origin,
+    };
+    let destination = "http://scoped-fixture.invalid/landing";
+    let url = format!(
+        "{local_origin}/redirect?{}",
+        url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("to", destination)
+            .finish()
+    );
+    let client =
+        net::build_impersonated_client(Some(&network), Duration::from_secs(3), &url).unwrap();
+    let response = net::send_scoped(
+        client.get(&url).header("x-fixture", "private-value"),
+        Some(&network),
+        Duration::from_secs(3),
+        &["x-fixture".into()],
+    )
+    .await
+    .unwrap();
+    let body = response.text().await.unwrap();
+    assert!(body.contains(destination), "{body}");
+    assert!(!body.contains("private-value"));
+    let state = proxy::new_proxy_state(CancellationToken::new());
+    proxy::distillery_configure_proxy_request(
+        state.clone(),
+        destination.into(),
+        Some(std::collections::HashMap::from([(
+            "X-Fixture".into(),
+            "saved-proxy".into(),
+        )])),
+    )
+    .await
+    .unwrap();
+    let port = proxy::distillery_start_proxy(state.clone(), network)
+        .await
+        .unwrap();
+    let origin = proxy::distillery_get_proxy_origin(state.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let body = call(port, &origin, &proxy_path(destination))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains(destination));
+    assert!(body.contains("saved-proxy"));
+    proxy::distillery_stop_proxy(state).await.unwrap();
+    proxy_worker.abort();
+    local_worker.abort();
 }

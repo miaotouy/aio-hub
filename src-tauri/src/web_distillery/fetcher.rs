@@ -107,6 +107,11 @@ pub async fn distillery_quick_fetch(
         }
     }
 
+    let protected_headers = options
+        .as_ref()
+        .and_then(|opts| opts.headers.as_ref())
+        .map(|headers| headers.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
     // 注入自定义请求头
     if let Some(opts) = options {
         if let Some(headers) = opts.headers {
@@ -116,10 +121,13 @@ pub async fn distillery_quick_fetch(
         }
     }
 
-    let response = request
-        .send()
-        .await
-        .map_err(|e| format!("Network error: {}", e))?;
+    let response = super::net::send_scoped(
+        request,
+        settings.as_ref(),
+        std::time::Duration::from_millis(timeout_ms),
+        &protected_headers,
+    )
+    .await?;
 
     let status = response.status();
     let mut headers = HashMap::new();

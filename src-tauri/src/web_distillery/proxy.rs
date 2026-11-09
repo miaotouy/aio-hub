@@ -23,7 +23,7 @@ use axum::{
 };
 use log::{error, info, warn};
 use serde::Deserialize;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use url::Url;
@@ -41,6 +41,8 @@ pub struct DistilleryProxyState {
     pub cookie_origin: Option<String>,
     pub origin: Option<String>,
     pub settings: super::net::ProxySettings,
+    request_headers: wreq::header::HeaderMap,
+    request_headers_origin: Option<String>,
     pub root_token: CancellationToken,
     control: Arc<Mutex<()>>,
     token: Option<CancellationToken>,
@@ -189,6 +191,8 @@ pub async fn distillery_stop_proxy(proxy_state: SharedProxyState) -> Result<(), 
         state.active_cookies = None;
         state.active_local_storage = None;
         state.cookie_origin = None;
+        state.request_headers.clear();
+        state.request_headers_origin = None;
         state.worker.take()
     };
     if let Some(mut worker) = worker {
@@ -201,6 +205,66 @@ pub async fn distillery_stop_proxy(proxy_state: SharedProxyState) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// Private backend session setup. Caller headers stay bound to the accepted target origin.
+#[cfg_attr(not(test), allow(dead_code))] // Called by the Bun native addon.
+pub async fn distillery_configure_proxy_request(
+    proxy_state: SharedProxyState,
+    url: String,
+    headers: Option<HashMap<String, String>>,
+) -> Result<(), String> {
+    let origin = super::net::validate_url(&url)?
+        .origin()
+        .ascii_serialization();
+    let mut accepted = wreq::header::HeaderMap::new();
+    if let Some(headers) = headers {
+        if headers.len() > 128 {
+            return Err("网页请求头过多".into());
+        }
+        for (name, value) in headers {
+            let name = wreq::header::HeaderName::from_bytes(name.as_bytes())
+                .map_err(|_| "网页请求头无效")?;
+            if super::net::is_transport_header(name.as_str())
+                || name.as_str().len() > 256
+                || value.len() > 8192
+            {
+                return Err("网页请求头包含受管传输字段或内容过大".into());
+            }
+            let value = HeaderValue::from_str(&value).map_err(|_| "网页请求头无效")?;
+            accepted.insert(name, value);
+        }
+    }
+    let control = proxy_state.lock().await.control.clone();
+    let _guard = control.lock().await;
+    let mut state = proxy_state.lock().await;
+    if state.root_token.is_cancelled() || state.is_running {
+        return Err("网页会话已开始或关闭，请创建新任务".into());
+    }
+    state.request_headers = accepted;
+    state.request_headers_origin = Some(origin);
+    Ok(())
+}
+
+async fn apply_request_headers(
+    proxy_state: &SharedProxyState,
+    target: &Url,
+    request: wreq::RequestBuilder,
+) -> (wreq::RequestBuilder, Vec<String>) {
+    let state = proxy_state.lock().await;
+    let protected = state
+        .request_headers
+        .keys()
+        .map(|name| name.as_str().to_owned())
+        .collect();
+    let headers = if state.request_headers_origin.as_deref()
+        == Some(target.origin().ascii_serialization().as_str())
+    {
+        state.request_headers.clone()
+    } else {
+        wreq::header::HeaderMap::new()
+    };
+    (request.headers(headers), protected)
 }
 
 pub async fn distillery_get_proxy_port(proxy_state: SharedProxyState) -> Result<u16, String> {
@@ -366,10 +430,15 @@ async fn handle_proxy_html(
         }
     } // 锁在此释放
 
-    let response = request
-        .send()
-        .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("Request failed: {}", e)))?;
+    let (request, protected) = apply_request_headers(&proxy_state, &parsed_target, request).await;
+    let response = super::net::send_scoped(
+        request,
+        Some(&settings),
+        std::time::Duration::from_secs(15),
+        &protected,
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
 
     let resolved_target = Url::parse(&response.uri().to_string())
         .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
@@ -534,6 +603,9 @@ async fn handle_proxy_resource(
         "referer",
         "origin",
         "proxy-authorization",
+        "proxy-connection",
+        "keep-alive",
+        "content-length",
     ];
     for (name, value) in req_headers.iter() {
         let name_str = name.as_str().to_lowercase();
@@ -550,10 +622,15 @@ async fn handle_proxy_resource(
         request = request.body(body_bytes.to_vec());
     }
 
-    let response = request
-        .send()
-        .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("Request failed: {}", e)))?;
+    let (request, protected) = apply_request_headers(&proxy_state, &parsed_target, request).await;
+    let response = super::net::send_scoped(
+        request,
+        Some(&settings),
+        std::time::Duration::from_secs(15),
+        &protected,
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
 
     let resolved_origin = Url::parse(&response.uri().to_string())
         .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?
@@ -699,6 +776,9 @@ async fn handle_fallback(
         "referer",
         "origin",
         "proxy-authorization",
+        "proxy-connection",
+        "keep-alive",
+        "content-length",
     ];
     for (name, value) in req_headers.iter() {
         let name_str = name.as_str().to_lowercase();
@@ -715,12 +795,17 @@ async fn handle_fallback(
         request = request.body(body_bytes.to_vec());
     }
 
-    let response = request.send().await.map_err(|e| {
-        (
-            StatusCode::BAD_GATEWAY,
-            format!("Fallback proxy failed: {}", e),
-        )
-    })?;
+    let parsed_target =
+        super::net::validate_url(&target_url).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let (request, protected) = apply_request_headers(&proxy_state, &parsed_target, request).await;
+    let response = super::net::send_scoped(
+        request,
+        Some(&settings),
+        std::time::Duration::from_secs(30),
+        &protected,
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
 
     let resolved_target = Url::parse(&response.uri().to_string())
         .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;

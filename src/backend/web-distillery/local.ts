@@ -166,11 +166,6 @@ export class BackendDistilleryLocal {
     if (this.active.size >= 32)
       throw new DistilleryError("DISTILLERY_BUSY", "网页任务较多，请稍后重试");
     const fetch = distilleryFetchRequest(request);
-    if (Object.keys(fetch.headers ?? {}).length)
-      throw new DistilleryError(
-        "BROWSER_HEADERS_UNAVAILABLE",
-        "受管浏览器暂未支持自定义请求头，请使用 HTTP 抓取"
-      );
     const plan = browserPagePlan({
       actions: request.actions,
       scroll: request.scroll,
@@ -186,7 +181,7 @@ export class BackendDistilleryLocal {
         if (fetch.cookies !== undefined)
           await session.setCookies(fetch.cookies);
         if (storage !== undefined) await session.setLocalStorage(storage);
-        const origin = await session.startProxy();
+        const origin = await session.startProxy(fetch);
         const id = crypto.randomUUID();
         const resultKey = "__aioCapture_" + id.replace(/-/g, "");
         const captured = await this.browserCapture!(

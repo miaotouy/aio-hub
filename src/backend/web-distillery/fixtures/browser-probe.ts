@@ -33,6 +33,10 @@ async function main() {
               url: base + "/dynamic",
               timeout: 10000,
               cookies: "session=" + identity,
+              headers: {
+                "X-Fixture": "saved-" + identity,
+                Authorization: "Bearer " + identity,
+              },
               localStorage: { identity },
               scroll: { disabled: true },
               extractSelectors: ["article"],

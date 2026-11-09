@@ -5,6 +5,7 @@ import {
   DistilleryNativeOwner,
   distilleryFetchRequest,
   type DistilleryNativeSession,
+  type DistilleryFetchRequest,
 } from "../../background-runtime/web-distillery/native";
 const reply = (url = "https://example.test/") =>
   JSON.stringify({
@@ -216,8 +217,9 @@ it("validates URL, timeout and header framing before entering native code", asyn
       url: "https://example.test",
       headers: { Cookie: "value\r\nX-Other: injected" },
     },
+    { url: "https://example.test", headers: { Host: "another.test" } },
     { url: "https://example.test", cookies: "value\0" },
-  ])
+  ] as DistilleryFetchRequest[])
     expect(() => distilleryFetchRequest(value)).toThrow();
   const abort = new AbortController();
   abort.abort(new Error("cancelled"));
@@ -258,4 +260,51 @@ it("discards a completed result when cancellation arrives during native teardown
   abort.abort(reason);
   close.finish();
   expect(await pending).toBe(reason);
+});
+
+it("starts a browser proxy with detached request headers and one frozen network projection per scope", async () => {
+  const network = {
+    mode: "custom" as const,
+    customUrl: "http://127.0.0.1:8101",
+  };
+  owner = new DistilleryNativeOwner(
+    "runtime",
+    async () => network,
+    () => ({ WebDistilleryRuntime: FakeRuntime })
+  );
+  const request = {
+    url: "https://example.test/path",
+    headers: { "X-Fixture": "saved" },
+  };
+  const origin = "http://" + "a".repeat(32) + ".localhost:8102";
+  for (let index = 0; index < 2; index++) {
+    await owner.withSession(signal(), async (session) => {
+      runtimes[index].run.mockImplementation(async (command) => {
+        if (command === "distillery_configure_proxy_request") {
+          network.customUrl = "http://127.0.0.1:8103";
+          return "null";
+        }
+        return command === "distillery_get_proxy_origin"
+          ? JSON.stringify(origin)
+          : "null";
+      });
+      const pending = session.startProxy(request);
+      request.headers["X-Fixture"] = "later-edit";
+      expect(await pending).toBe(origin);
+    });
+  }
+  expect(JSON.parse(runtimes[0].run.mock.calls[0][1])).toEqual({
+    url: request.url,
+    headers: { "X-Fixture": "saved" },
+  });
+  expect(
+    runtimes[0].run.mock.calls.every(
+      (call) => JSON.parse(call[2]).customUrl === "http://127.0.0.1:8101"
+    )
+  ).toBe(true);
+  expect(
+    runtimes[1].run.mock.calls.every(
+      (call) => JSON.parse(call[2]).customUrl === "http://127.0.0.1:8103"
+    )
+  ).toBe(true);
 });

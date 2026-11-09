@@ -200,6 +200,8 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `web-distillery/local.ts` 将原生 HTTP 与解析池装入 BackendServices 生命周期，反爬及 SPA 升级判断由统一后台执行入口使用。`../background-runtime/web-distillery/native.ts` 直接装配两宿主已有原生叶子，每作用域持有独立抓取／代理／身份状态，取消及退出等待原生收尾；释放故障停止新分配。
 - 原生会话限 8 项、120 秒，解析与本地提取总接受量分别受池及领域限量约束。网络投影按会话固定，凭据与页面内容保持在执行链中，公开错误经安全映射。正式构建产物已在独立目录运行。`web-distillery/local.ts` 的内部浏览器入口已接共享页面动作、原生代理与正文解析，Electron 与 Tauri Windows／Linux 通过同一私有捕获／取消端口提供最多 4 个隔离页面；取消及后台代际恢复先关闭页面，再排空请求与代理。Tauri 构造时移除应用协议及 IPC handler，并在原生层关闭页面消息传输，Windows 等待独立 WebView2 进程退出并清理目录，Linux 终止页面进程并清理临时上下文。macOS 能力保持关闭。原生页面与平台边界见[整体方案第 94 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
 
+- 受管浏览器在启动原生代理前，通过 Bun 专用原生命令固定目标来源与自定义请求头。文档、同来源资源及 API 共用该快照，代理结束清除请求配置。HTTP 和代理共用有界重定向发送器，跨来源剥离调用方请求头与身份字段，按每一跳目标重新选择固定网络投影或 loopback 绕过。Host、连接和分帧字段由传输层管理，见[整体方案第 103 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#103-浏览器请求头与来源绑定代理会话2026-11-09)。
+
 - `web-distillery/settings.ts` 管理偏好设置保存态，`../shared/web-distillery/settings.ts` 提供默认值、校验及直接 RPC 契约。旧文件首次保存前精确备份，未来字段原样保留；预期版本、操作身份与写入队列保护并发编辑和回执重试。窗口只保留可编辑投影，执行读取独立保存快照；密钥走直接配置 RPC，跨窗口事件仅作失效通知，详见[整体方案第 95 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#95-网页偏好设置所有权与版本化窗口投影2026-11-09)。
 
 - `web-distillery/recipes.ts` 接管站点配方文件，提供独立实体版本、兼容备份及幂等变更回执；`document-file.ts` 复用有界 UTF-8 读取、应用目录校验、文件锁与原子提交。配方匹配使用已接受快照，通过受管解析池执行正则／glob，2 秒截止时间覆盖排队，资源清理先于槽位复用；匹配分支延迟初始化 DOM 依赖。窗口配方适配器只读取保存态、提交显式版本命令并保留编辑草稿，见[整体方案第 96 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#96-站点配方版本仓储与受管匹配2026-11-09)。

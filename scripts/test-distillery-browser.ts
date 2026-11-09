@@ -16,6 +16,19 @@ const setup = Bun.spawn(["bun", "scripts/setup-wry-patch.ts"], {
   stderr: "inherit",
 });
 if (await setup.exited) process.exit(setup.exitCode ?? 1);
+// Compile the production native leaf before the test hook starts its runtime budget.
+const native = Bun.spawn(
+  [
+    "cargo",
+    "build",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "native/knowledge-addon/Cargo.toml",
+  ],
+  { stdin: "inherit", stdout: "inherit", stderr: "inherit" }
+);
+if (await native.exited) process.exit(native.exitCode ?? 1);
 const build = Bun.spawn(
   [
     "cargo",

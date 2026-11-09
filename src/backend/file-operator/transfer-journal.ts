@@ -57,6 +57,8 @@ export interface ReplacementRecord {
   parent: ReplacementInfo;
   parentCreation?: ReplacementParentPlan;
   phase: ReplacementPhase;
+  /** Last physical recovery checkpoint; retained when a report settles. */
+  recoveryPhase?: Exclude<ReplacementPhase, "settled">;
   report?: { code: string; message: string; details: JsonValue };
 }
 export interface ReplacementRecoveryReport {
@@ -137,6 +139,20 @@ function parse(text: string): ReplacementRecord {
     typeof value.hadTarget !== "boolean" ||
     (!value.hadTarget &&
       ["displacing", "restoring", "restored"].includes(String(value.phase)))
+  )
+    invalid();
+  if (
+    value.recoveryPhase !== undefined &&
+    (value.recoveryPhase === "settled" ||
+      ![
+        "preparing",
+        "staging",
+        "displacing",
+        "publishing",
+        "committed",
+        "restoring",
+        "restored",
+      ].includes(String(value.recoveryPhase)))
   )
     invalid();
   const record = value as unknown as ReplacementRecord;
@@ -446,7 +462,9 @@ export class FileReplacementJournals {
     }
     return entries;
   }
-  recover(): Promise<ReplacementRecoveryReport[]> {
+  recover(retryPrepared = false): Promise<ReplacementRecoveryReport[]> {
+    if (retryPrepared && !this.repository)
+      throw new Error("此文件日志未配置数据库提交见证");
     return (this.recovering ??= (async () => {
       const db = await this.database(),
         reports: ReplacementRecoveryReport[] = [];
@@ -466,7 +484,29 @@ export class FileReplacementJournals {
           if (!current) return;
           const record = parse(String(current.record));
           if (record.id !== row.id) invalid();
-          if (record.phase !== "settled" && alive(record.pid)) return;
+          if (
+            this.repository &&
+            !retryPrepared &&
+            record.phase === "settled" &&
+            record.owner !== this.owner &&
+            alive(record.pid)
+          )
+            return record;
+          const retry =
+            retryPrepared && record.report?.code !== "FILE_TRANSFER_RECOVERED";
+          if (retry && record.owner !== this.owner && alive(record.pid)) return;
+          if (
+            record.phase !== "settled" &&
+            alive(record.pid) &&
+            !(retry && record.owner === this.owner)
+          )
+            return;
+          // Old settled records have no trustworthy physical checkpoint. Keep their evidence for manual review.
+          if (retry && record.phase === "settled" && record.recoveryPhase) {
+            // Validate checkpoint-specific path and parent constraints before making it active again.
+            parse(JSON.stringify({ ...record, phase: record.recoveryPhase }));
+            record.phase = record.recoveryPhase;
+          }
           record.owner = this.owner;
           record.pid = process.pid;
           db.prepare("UPDATE replacements SET record=? WHERE id=?").run(
@@ -484,8 +524,7 @@ export class FileReplacementJournals {
             } catch (failure) {
               // No filesystem work has started; leave a failed witness lookup reclaimable.
               const previous = parse(String(row.record));
-              operation.record.owner = previous.owner;
-              operation.record.pid = previous.pid;
+              Object.assign(operation.record, previous);
               db.prepare("UPDATE replacements SET record=? WHERE id=?").run(
                 JSON.stringify(operation.record),
                 claimed.id
@@ -537,10 +576,37 @@ export class FileReplacementJournals {
     })());
   }
   /** Refresh recovery after acquiring the repository-wide restore lock. */
-  refreshPreparedRecovery(): Promise<ReplacementRecoveryReport[]> {
+  refreshPreparedRecovery(retry = false): Promise<ReplacementRecoveryReport[]> {
     if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
     this.recovering = undefined;
-    return this.recover();
+    return this.recover(retry);
+  }
+  /** Diagnostic projection only; never claim another owner's records or touch retained files. */
+  async inspectPreparedRecovery() {
+    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
+    const db = await this.database();
+    const rows = db
+      .prepare("SELECT record FROM replacements ORDER BY rowid DESC")
+      .all();
+    if (rows.length > this.maximum) invalid();
+    return rows.map((row) => {
+      const record = parse(String(row.record));
+      return {
+        targetPath: record.target,
+        stagePath: record.stage,
+        backupPath: record.directory,
+        message:
+          record.report?.message ?? "配置发布尚未完成，请检查保留的文件现场",
+        reason:
+          object(record.report?.details) &&
+          typeof record.report.details.reason === "string"
+            ? record.report.details.reason
+            : undefined,
+        retryable:
+          (record.phase !== "settled" || !!record.recoveryPhase) &&
+          (record.owner === this.owner || !alive(record.pid)),
+      };
+    });
   }
   private async decide(operation: ReplacementOperation) {
     const committed = await this.repository!.committed(operation.record.taskId);
@@ -720,6 +786,10 @@ export class ReplacementOperation {
     const next: ReplacementRecord = {
       ...this.record,
       phase: "settled",
+      recoveryPhase:
+        this.record.phase === "settled"
+          ? this.record.recoveryPhase
+          : this.record.phase,
       report: {
         code: error.code,
         message: error.message,

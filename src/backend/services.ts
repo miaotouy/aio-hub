@@ -86,7 +86,11 @@ import {
   repositoryFileCommitted,
 } from "./repository-archive/files";
 import { RepositoryAccessScope } from "./repository-archive/access";
-import { REPOSITORY_ARCHIVE_METHODS } from "../shared/runtime/repository-archive";
+import {
+  REPOSITORY_ARCHIVE_METHODS,
+  REPOSITORY_RECOVERY_METHODS,
+  type RepositoryRecoveryStatus,
+} from "../shared/runtime/repository-archive";
 import { TOOL_RUNTIME_METHODS } from "../shared/runtime/tools";
 import type { ToolRuntimeRpc, ToolTaskCursor } from "../shared/runtime/tools";
 import type { ContextFilePolicy } from "../background-runtime/host/context-file-policy";
@@ -145,6 +149,8 @@ export class BackendServices {
   readonly repositoryArchives: RepositoryArchives;
   readonly discovery: BackendToolDiscovery;
   private ready: Promise<void>;
+  private filePreparation: Promise<void>;
+  private fileStartupFailed = false;
   private pluginPreparation = Promise.resolve();
   private readonly repositoryAccess = new RepositoryAccessScope();
   private readonly repositoryFiles: RepositoryFileTransaction;
@@ -396,8 +402,14 @@ export class BackendServices {
       }
     );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
+    const filePreparation = (this.filePreparation = repositoryFiles
+      .initialize()
+      .catch((error) => {
+        this.fileStartupFailed = true;
+        throw error;
+      }));
     this.ready = (async () => {
-      await repositoryFiles.initialize();
+      await filePreparation;
       await plugins.packageStore.initialize();
       await sessions.generations.recover();
       const replacementJournals = (this.fileReplacements =
@@ -590,6 +602,32 @@ export class BackendServices {
     });
   }
   private async dispatch(method: string, payload: unknown): Promise<unknown> {
+    if ((REPOSITORY_RECOVERY_METHODS as readonly string[]).includes(method)) {
+      if (payload !== null)
+        throw new ToolRuntimeError("INVALID_ARGUMENTS", "配置恢复检查无需参数");
+      // Recovery must remain reachable when the first startup step rejects. Keep all initialized owners closed.
+      await this.filePreparation.catch(() => {});
+      return this.repositoryAccess.restore(async () => {
+        const retry = method === "repositories.retryRecovery";
+        if (retry && !this.fileStartupFailed)
+          throw new ToolRuntimeError(
+            "REPOSITORY_RECOVERY_RESTART_REQUIRED",
+            "请先重启应用，再处理配置恢复现场"
+          );
+        const issues = retry
+          ? await this.repositoryFiles.retryRecovery()
+          : await this.repositoryFiles.inspectRecovery();
+        return {
+          issues: issues.slice(0, 64),
+          pendingCount: issues.length,
+          retryAllowed:
+            this.fileStartupFailed && issues.some((issue) => issue.retryable),
+          restartRequired: this.fileStartupFailed
+            ? issues.length === 0
+            : issues.length > 0,
+        } satisfies RepositoryRecoveryStatus;
+      });
+    }
     if ((REPOSITORY_ARCHIVE_METHODS as readonly string[]).includes(method)) {
       assertArguments(payload);
       if (method === "repositories.finishImport") {
@@ -1172,7 +1210,8 @@ export class BackendServices {
     try {
       try {
         await this.repositoryArchives.shutdown();
-        await this.ready;
+        // Initialization failure is already observable through public calls; it must not prevent a recovery restart.
+        await this.ready.catch(() => {});
       } finally {
         await this.pluginRuntime.shutdown();
       }

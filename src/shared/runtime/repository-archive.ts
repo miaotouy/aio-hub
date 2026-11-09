@@ -50,7 +50,33 @@ export interface RepositoryRestoreReceipt {
   fileCount?: number;
   mergedCount?: number;
 }
+export interface RepositoryRecoveryIssue {
+  targetPath: string;
+  stagePath: string;
+  backupPath: string;
+  message: string;
+  reason?: string;
+  retryable: boolean;
+}
+export interface RepositoryRecoveryStatus {
+  pendingCount: number;
+  issues: RepositoryRecoveryIssue[];
+  retryAllowed: boolean;
+  restartRequired: boolean;
+}
+export const REPOSITORY_RECOVERY_METHODS = [
+  "repositories.readRecovery",
+  "repositories.retryRecovery",
+] as const;
 export interface RepositoryArchiveRpc {
+  "repositories.readRecovery": {
+    params: null;
+    result: RepositoryRecoveryStatus;
+  };
+  "repositories.retryRecovery": {
+    params: null;
+    result: RepositoryRecoveryStatus;
+  };
   "repositories.finishImport": {
     params: { operationId: string };
     result: null;
@@ -70,6 +96,7 @@ export interface RepositoryArchiveRpc {
   };
 }
 export const REPOSITORY_ARCHIVE_METHODS = [
+  ...REPOSITORY_RECOVERY_METHODS,
   "repositories.finishImport",
   "repositories.import",
   "repositories.importFiles",

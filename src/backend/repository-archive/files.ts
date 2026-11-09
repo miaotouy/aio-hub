@@ -113,11 +113,7 @@ export class RepositoryFileTransaction {
     if (unresolved.length)
       throw new ToolRecoveryError(
         "REPOSITORY_FILE_RECOVERY_REQUIRED",
-        "配置文件恢复仍需处理，请保留现场并检查目标及旧内容保护区：\n" +
-          unresolved
-            .slice(0, 8)
-            .map((report) => report.error.message)
-            .join("\n"),
+        "配置文件恢复需要处理，请打开“设置 → 通用 → 常用设置 → 恢复检查”查看目标文件和旧内容保护区",
         {
           paths: unresolved
             .slice(0, 64)
@@ -126,7 +122,10 @@ export class RepositoryFileTransaction {
         }
       );
   }
-  private serial<T>(action: () => Promise<T>): Promise<T> {
+  private serial<T>(
+    action: () => Promise<T>,
+    recoveryControl = false
+  ): Promise<T> {
     if (this.stopped)
       return Promise.reject(
         new ToolRuntimeError("RUNTIME_STOPPED", "配置文件恢复服务正在退出")
@@ -134,7 +133,7 @@ export class RepositoryFileTransaction {
     const result = this.pending
       .catch(() => {})
       .then(async () => {
-        if (this.uncertain) throw this.uncertain;
+        if (this.uncertain && !recoveryControl) throw this.uncertain;
         const directory = await applicationPath(
           this.root,
           REPOSITORY_RESTORE_ROOT
@@ -164,8 +163,10 @@ export class RepositoryFileTransaction {
           if (compromised) throw compromised;
         };
         try {
-          await this.reports(await this.journals.refreshPreparedRecovery());
-          await this.journals.assertPreparedIdle();
+          if (!recoveryControl) {
+            await this.reports(await this.journals.refreshPreparedRecovery());
+            await this.journals.assertPreparedIdle();
+          }
           this.checkLock();
           return await action();
         } finally {
@@ -184,6 +185,27 @@ export class RepositoryFileTransaction {
   }
   initialize() {
     return this.serial(async () => {});
+  }
+  inspectRecovery() {
+    return this.serial(() => this.journals.inspectPreparedRecovery(), true);
+  }
+  retryRecovery() {
+    return this.serial(async () => {
+      try {
+        await this.reports(await this.journals.refreshPreparedRecovery(true));
+        await this.journals.assertPreparedIdle();
+        this.checkLock();
+        this.uncertain = undefined;
+      } catch (error) {
+        this.uncertain = error;
+        if (
+          !(error instanceof ToolRecoveryError) ||
+          error.code !== "REPOSITORY_FILE_RECOVERY_REQUIRED"
+        )
+          throw error;
+      }
+      return this.journals.inspectPreparedRecovery();
+    }, true);
   }
   run<T>(
     operationId: string,

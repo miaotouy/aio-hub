@@ -304,7 +304,14 @@ it("blocks startup when a live journal owner remains after the outer lock is los
     await expect(transaction.initialize()).rejects.toMatchObject({
       code: "REPOSITORY_RESTORING",
     });
+    expect(await transaction.inspectRecovery()).toMatchObject([
+      { retryable: false },
+    ]);
+    await expect(transaction.retryRecovery()).rejects.toMatchObject({
+      code: "REPOSITORY_RESTORING",
+    });
     operation.finish();
+    await expect(transaction.retryRecovery()).resolves.toEqual([]);
     await expect(transaction.initialize()).resolves.toBeUndefined();
   } finally {
     await journals.close();
@@ -445,4 +452,132 @@ it("preserves all before-images when the commit witness is temporarily unreadabl
       async () => null
     )
   ).rejects.toThrow("witness unavailable");
+  unavailable = false;
+  await expect(transaction.retryRecovery()).resolves.toEqual([]);
+  expect(await read("module/a")).toBe("new");
+  await expect(
+    fs.stat(path.join(root, "module", backup))
+  ).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Public recovery behavior: retries retain external edits and resume the durable physical checkpoint.
+it("retries a blocked rollback after the changed target is moved aside, preserving the external copy", async () => {
+  await seed("module/a", "old-a");
+  await seed("module/b", "old-b");
+  await expect(
+    transaction.run(
+      "blocked",
+      [file("module/a", "new-a"), file("module/b", "new-b")],
+      false,
+      async () => {
+        await seed("module/b", "external edit");
+        throw Error("commit failed");
+      }
+    )
+  ).rejects.toMatchObject({ code: "REPOSITORY_FILE_RECOVERY_REQUIRED" });
+  expect(await read("module/a")).toBe("old-a");
+  expect(await read("module/b")).toBe("external edit");
+  const issues = await transaction.inspectRecovery();
+  expect(issues).toHaveLength(1);
+  expect(issues[0]).toMatchObject({
+    targetPath: path.join(root, "module/b"),
+    retryable: true,
+  });
+  expect(
+    await read(path.relative(root, path.join(issues[0].backupPath, "previous")))
+  ).toBe("old-b");
+  await expect(transaction.retryRecovery()).resolves.toHaveLength(1);
+  expect(await read("module/b")).toBe("external edit");
+  await fs.rename(
+    path.join(root, "module/b"),
+    path.join(root, "external-copy")
+  );
+  await expect(transaction.retryRecovery()).resolves.toEqual([]);
+  expect(await read("external-copy")).toBe("external edit");
+  expect(await read("module/b")).toBe("old-b");
+  await expect(
+    transaction.run("next", [file("module/a", "next")], false, async () =>
+      commit("next")
+    )
+  ).resolves.toMatchObject({ fileCount: 1 });
+});
+it("resumes a completed rollback checkpoint when an unregistered staging file blocked cleanup", async () => {
+  await seed("module/a", "old");
+  let stage!: string;
+  await expect(
+    transaction.run("staging", [file("module/a", "new")], false, async () => {
+      // The source stage is removed by publication. Recreate an unregistered path before rollback.
+      const journal = new DatabaseSync(
+        path.join(root, REPOSITORY_RESTORE_ROOT, "journal.sqlite")
+      );
+      try {
+        stage = JSON.parse(
+          String(
+            journal.prepare("SELECT record FROM replacements LIMIT 1").get()!
+              .record
+          )
+        ).stage;
+      } finally {
+        journal.close();
+      }
+      await fs.writeFile(stage, "unregistered staging data");
+      throw Error("commit failed");
+    })
+  ).rejects.toMatchObject({ code: "REPOSITORY_FILE_RECOVERY_REQUIRED" });
+  expect(await read("module/a")).toBe("old");
+  await fs.rename(stage, path.join(root, "retained-stage"));
+  await expect(transaction.retryRecovery()).resolves.toEqual([]);
+  expect(await read("module/a")).toBe("old");
+  expect(await read("retained-stage")).toBe("unregistered staging data");
+});
+it("keeps a committed target and before-image when external changes block cleanup", async () => {
+  await seed("module/a", "old");
+  await expect(
+    transaction.run(
+      "committed-edit",
+      [file("module/a", "new")],
+      false,
+      async () => {
+        commit("committed-edit");
+        await seed("module/a", "external committed edit");
+      }
+    )
+  ).rejects.toMatchObject({ code: "REPOSITORY_FILE_RECOVERY_REQUIRED" });
+  await expect(transaction.retryRecovery()).resolves.toHaveLength(1);
+  const [issue] = await transaction.inspectRecovery();
+  expect(await read("module/a")).toBe("external committed edit");
+  expect(
+    await fs.readFile(path.join(issue.backupPath, "previous"), "utf8")
+  ).toBe("old");
+});
+
+it("leaves another live owner's settled recovery untouched until that owner completes", async () => {
+  const owner = new RepositoryFileTransaction(root, async () => false);
+  await seed("module/a", "old");
+  try {
+    await expect(
+      owner.run("live-recovery", [file("module/a", "new")], false, async () => {
+        await seed("module/a", "external edit");
+        throw Error("commit failed");
+      })
+    ).rejects.toMatchObject({ code: "REPOSITORY_FILE_RECOVERY_REQUIRED" });
+    await expect(transaction.initialize()).rejects.toMatchObject({
+      code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
+    });
+    expect(await transaction.inspectRecovery()).toMatchObject([
+      { retryable: false },
+    ]);
+    expect(await transaction.retryRecovery()).toMatchObject([
+      { retryable: false },
+    ]);
+    await fs.rename(
+      path.join(root, "module/a"),
+      path.join(root, "external-copy")
+    );
+    await expect(owner.retryRecovery()).resolves.toEqual([]);
+    expect(await read("module/a")).toBe("old");
+    expect(await read("external-copy")).toBe("external edit");
+  } finally {
+    await owner.close();
+  }
 });

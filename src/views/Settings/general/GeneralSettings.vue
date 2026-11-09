@@ -15,7 +15,8 @@
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
+import RepositoryRecoveryDialog from "./RepositoryRecoveryDialog.vue";
 import { InfoFilled } from "@element-plus/icons-vue";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
@@ -32,6 +33,7 @@ import type {
   DownloadSettings,
 } from "@/utils/appSettings";
 
+const recoveryVisible = ref(false);
 const logger = createModuleLogger("GeneralSettings");
 const errorHandler = createModuleErrorHandler("GeneralSettings");
 
@@ -205,8 +207,7 @@ const handleOpenConfigDir = async () => {
       // 备用方案：复制路径到剪贴板
       logger.warn("无法直接打开目录，尝试复制路径", openError);
 
-      const { writeText } =
-        await import("@/platform/native/clipboard");
+      const { writeText } = await import("@/platform/native/clipboard");
       await writeText(appDir);
 
       ElMessageBox.alert(
@@ -345,9 +346,13 @@ const handleImportConfig = async () => {
       </el-button>
       <el-button @click="handleExportConfig" size="small"> 导出配置 </el-button>
       <el-button @click="handleImportConfig" size="small"> 导入配置 </el-button>
+      <el-button @click="recoveryVisible = true" size="small"
+        >恢复检查</el-button
+      >
     </div>
   </div>
 
+  <RepositoryRecoveryDialog v-model="recoveryVisible" />
   <el-divider />
 
   <div class="general-settings">

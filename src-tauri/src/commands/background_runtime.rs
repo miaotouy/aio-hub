@@ -781,6 +781,8 @@ pub async fn background_runtime_call(
             | "sessions.reconcile"
             | "sessions.diagnostics"
             | "sessions.clearQuarantine"
+            | "repositories.readRecovery"
+            | "repositories.retryRecovery"
             | "repositories.finishImport"
             | "repositories.import"
             | "repositories.importFiles"

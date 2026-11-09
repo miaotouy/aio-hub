@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import { isKnowledgeJournalPath } from "../../shared/runtime/knowledge-archive";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { openSessionDatabase } from "../chat/database";
@@ -210,6 +211,7 @@ export class RepositoryFileTransaction {
       const relative = relativeApplicationPath(file.relative),
         normalized = relative.toLowerCase();
       if (
+        isKnowledgeJournalPath(normalized) ||
         protectedRoots.some(
           (root) => normalized === root || normalized.startsWith(root + "/")
         ) ||

@@ -67,6 +67,11 @@ export function createBackgroundHostServices(owners: {
   trashItem?: (filename: string) => Promise<void>;
   keys: Pick<LlmKeyState, "run">;
   knowledge?: {
+    archive?(
+      request: import("../src/shared/runtime/knowledge-archive").KnowledgeArchiveRequest
+    ): Promise<
+      import("../src/shared/runtime/knowledge-archive").KnowledgeArchiveStatus
+    >;
     run(command: string, args?: Record<string, unknown>): Promise<unknown>;
   };
   recall?: {
@@ -84,6 +89,10 @@ export function createBackgroundHostServices(owners: {
         if (!owners.browser) return null;
         await owners.browser.cancel(request.params);
         return null;
+      case "context.knowledge.archive": {
+        if (!owners.knowledge?.archive) throw Error("知识库归档服务尚未连接");
+        return owners.knowledge.archive(request.params);
+      }
       case "context.knowledge.run": {
         if (!owners.knowledge) throw new Error("知识库服务尚未连接");
         const { command, args } = contextKnowledgeRequest(request.params);

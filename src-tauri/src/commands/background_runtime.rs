@@ -335,6 +335,7 @@ async fn start_locked(
     let initialization = serde_json::json!({
         "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION,
         "browserCaptureEnabled": browser::supported(),
+        "knowledgeArchiveEnabled": true,
         "assetStorageEnabled": true, "appVersion": app.package_info().version.to_string(),
         "canvasTemplateRoot": if cfg!(debug_assertions) {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("public/canvases/templates/builtin")
@@ -407,9 +408,15 @@ async fn start_locked(
                     if backup {
                         backup_used = true;
                     }
-                    let asset_operation = if matches!(
+                    let knowledge_control = method == "context.knowledge.archive"
+                        && matches!(params.get("action").and_then(Value::as_str), Some("end" | "recover"));
+                    let asset_operation = if knowledge_control {
+                        Some(operations.admit_control())
+                    } else if matches!(
                         method.as_str(),
                         "context.assets.inspect" | "context.assets.trash" | "context.recall.backup"
+                            | "context.knowledge.archive" | "context.knowledge.run"
+                            | "context.knowledge.listLibraries"
                     ) {
                         Some(operations.admit())
                     } else {
@@ -534,6 +541,9 @@ async fn start_locked(
             .await
             .map_err(|_| "网页浏览资源释放失败，请重启应用".to_string());
         operations.drain().await;
+        reader_app
+            .state::<crate::knowledge::KnowledgeState>()
+            .reset_archive_owner();
         let cleanup = if backup_used {
             recall_backup::reset_sessions(reader_app).await
         } else {

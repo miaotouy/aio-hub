@@ -153,6 +153,14 @@ it("preflights every target and rejects duplicate, overlapping and reserved path
     [file("module/a", "new"), file("backend/tool-runtime.sqlite", "bad")],
     [
       file("module/a", "new"),
+      file("knowledge/knowledge_meta.db-wal", "journal"),
+    ],
+    [
+      file("module/a", "new"),
+      file("knowledge/libraries/fixture.kdb-shm/payload", "journal"),
+    ],
+    [
+      file("module/a", "new"),
       file("web-distillery/cookie-profiles.json.lock/payload", "bad"),
     ],
     [

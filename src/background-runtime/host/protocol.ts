@@ -20,8 +20,13 @@ export interface BackgroundHostServices {
       pluginDevelopmentRoot?: string;
       assetStorageEnabled?: true;
       browserCaptureEnabled?: true;
+      knowledgeArchiveEnabled?: true;
       appVersion?: string;
     };
+  };
+  "context.knowledge.archive": {
+    params: import("../../shared/runtime/knowledge-archive").KnowledgeArchiveRequest;
+    result: import("../../shared/runtime/knowledge-archive").KnowledgeArchiveStatus;
   };
   "context.knowledge.run": {
     params: import("./context-knowledge").ContextKnowledgeRequest;

@@ -14,6 +14,7 @@
 
 import { expect, it } from "vitest";
 import { Knowledge } from "./knowledge";
+import { Recall } from "./recall";
 
 function deferred() {
   let resolve!: () => void;
@@ -104,4 +105,125 @@ it("retries initialization after an addon initialization failure", async () => {
   await service.initialize();
   expect(attempts).toBe(2);
   await service.shutdown();
+});
+
+it("excludes accepted native work and freezes direct commands until the matching archive releases", async () => {
+  const started = deferred(),
+    release = deferred();
+  const service = new Knowledge("data", "app", () => ({
+    KnowledgeRuntime: class {
+      async initialize() {}
+      async archive() {}
+      async execute() {
+        started.resolve();
+        await release.promise;
+        return "null";
+      }
+    },
+  }));
+  const pending = service.run("knowledge_list_libraries", {});
+  await started.promise;
+  const id = crypto.randomUUID();
+  expect(await service.archive({ action: "begin", id, mode: "capture" })).toBe(
+    "busy"
+  );
+  release.resolve();
+  await pending;
+  expect(await service.archive({ action: "begin", id, mode: "capture" })).toBe(
+    "ready"
+  );
+  await expect(
+    service.run("knowledge_create_library", { name: "Blocked" })
+  ).rejects.toThrow();
+  await expect(service.initialize()).rejects.toThrow();
+  expect(
+    await service.archive({ action: "end", id: crypto.randomUUID() })
+  ).toBe("changed");
+  expect(await service.archive({ action: "end", id })).toBe("ready");
+  await expect(service.run("knowledge_list_libraries", {})).resolves.toBeNull();
+  await service.shutdown();
+});
+it("keeps an interrupted restore frozen until backend recovery and reinitializes the restored schema", async () => {
+  let initialized = 0;
+  const service = new Knowledge("data", "app", () => ({
+    KnowledgeRuntime: class {
+      async initialize() {
+        initialized++;
+      }
+      async archive() {}
+      async execute() {
+        return "null";
+      }
+    },
+  }));
+  await service.initialize();
+  expect(
+    await service.archive({
+      action: "begin",
+      id: crypto.randomUUID(),
+      mode: "restore",
+    })
+  ).toBe("ready");
+  service.resetArchiveOwner();
+  await expect(service.run("knowledge_list_libraries", {})).rejects.toThrow();
+  expect(
+    await service.archive({ action: "recover", id: crypto.randomUUID() })
+  ).toBe("ready");
+  await service.run("knowledge_list_libraries", {});
+  expect(initialized).toBe(2);
+  await service.shutdown();
+});
+
+it("retains Knowledge admission throughout legacy Recall conversion and rejects conversion while archived", async () => {
+  const started = deferred(),
+    release = deferred();
+  const knowledge = new Knowledge("data", "app", () => ({
+    KnowledgeRuntime: class {
+      async initialize() {}
+      async archive() {}
+      async execute() {
+        return "null";
+      }
+    },
+  }));
+  const recall = new Recall(
+    "data",
+    "app",
+    () => ({
+      RecallRuntime: class {
+        async initialize() {}
+        drainEvents() {
+          return [];
+        }
+        async execute() {
+          started.resolve();
+          await release.promise;
+          return "null";
+        }
+      },
+    }),
+    undefined,
+    (action) => knowledge.withAccess(action)
+  );
+  const pending = recall.run("recall_import_legacy_backup_to_knowledge", {
+    sourcePath: "fixture.zip",
+  });
+  await started.promise;
+  const id = crypto.randomUUID();
+  expect(
+    await knowledge.archive({ action: "begin", id, mode: "capture" })
+  ).toBe("busy");
+  release.resolve();
+  await pending;
+  expect(
+    await knowledge.archive({ action: "begin", id, mode: "capture" })
+  ).toBe("ready");
+  await expect(
+    recall.run("recall_import_legacy_backup_to_knowledge", {
+      sourcePath: "fixture.zip",
+    })
+  ).rejects.toThrow();
+  expect(await knowledge.archive({ action: "end", id })).toBe("ready");
+  await recall.shutdown();
+  await knowledge.shutdown();
 });

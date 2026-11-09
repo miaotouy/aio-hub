@@ -2696,7 +2696,7 @@ fn ingest_task_from_row(
     })
 }
 
-fn parse_library_config(value: &str) -> Result<KnowledgeLibraryIndexConfig, String> {
+pub(super) fn parse_library_config(value: &str) -> Result<KnowledgeLibraryIndexConfig, String> {
     let config = if value.trim().is_empty() {
         KnowledgeLibraryIndexConfig::default()
     } else {

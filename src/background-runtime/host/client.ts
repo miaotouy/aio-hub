@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { isKnowledgeArchiveControl } from "../../shared/runtime/knowledge-archive";
 import type {
   BackgroundHostServices,
   HostServiceMethod,
@@ -19,6 +20,7 @@ interface Pending {
 /** Ordinary waits detach on cancellation; completion-bound native work keeps its waiter until settlement. */
 export class BackgroundHostClient {
   private nextId = 0;
+  private archiveControls = 0;
   private pending = new Map<number, Pending>();
   private closed = false;
   constructor(
@@ -34,7 +36,12 @@ export class BackgroundHostClient {
     if (this.closed)
       return Promise.reject(failure("HOST_CLOSED", "后台宿主连接已关闭"));
     if (signal?.aborted) return Promise.reject(signal.reason);
-    if (this.pending.size >= 32 && method !== "context.browser.cancel")
+    const control = isKnowledgeArchiveControl(method, params);
+    if (
+      control
+        ? this.archiveControls >= 2
+        : this.pending.size >= 32 && method !== "context.browser.cancel"
+    )
       return Promise.reject(
         failure("HOST_BUSY", "后台宿主请求较多，请稍后重试")
       );
@@ -54,11 +61,13 @@ export class BackgroundHostClient {
             () => finish(failure("HOST_TIMEOUT", "后台宿主服务响应超时")),
             this.timeoutMs
           );
+      if (control) this.archiveControls++;
       this.pending.set(id, {
         resolve: (value) =>
           resolve(value as BackgroundHostServices[M]["result"]),
         reject,
         cleanup: () => {
+          if (control) this.archiveControls--;
           if (timer !== undefined) clearTimeout(timer);
           signal?.removeEventListener("abort", abort);
         },

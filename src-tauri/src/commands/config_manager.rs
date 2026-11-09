@@ -61,24 +61,40 @@ fn is_runtime_config_path(relative: &str) -> bool {
         || value.starts_with("runtime/plugin-chat/")
 }
 
+fn is_knowledge_journal_path(value: &str) -> bool {
+    let parts: Vec<_> = value.split('/').collect();
+    parts.iter().enumerate().any(|(i, _)| {
+        let candidate = parts[..=i].join("/");
+        ["-wal", "-shm", "-journal"].iter().any(|suffix| {
+            candidate.strip_suffix(suffix).is_some_and(|base| {
+                base == "knowledge/knowledge_meta.db"
+                    || (base.starts_with("knowledge/libraries/")
+                        && base.ends_with(".kdb")
+                        && !base["knowledge/libraries/".len()..].contains('/'))
+            })
+        })
+    })
+}
+
 fn is_repository_transfer_path(relative: &str) -> bool {
     let value = relative.replace('\\', "/").to_ascii_lowercase();
-    [
-        "llm-chat/session-transfer",
-        "backend/tool-transfer",
-        "backend/repository-transfer",
-        "backend/repository-archives",
-        "backend/repository-restores",
-        "backend/repository-restores.lock",
-        "backend/file-replacements",
-        "backend/plugins",
-        ".plugin-install",
-        "web-distillery/settings.lock",
-        "web-distillery/recipes.json.lock",
-        "web-distillery/cookie-profiles.json.lock",
-    ]
-    .iter()
-    .any(|root| value == *root || value.starts_with(&format!("{root}/")))
+    is_knowledge_journal_path(&value)
+        || [
+            "llm-chat/session-transfer",
+            "backend/tool-transfer",
+            "backend/repository-transfer",
+            "backend/repository-archives",
+            "backend/repository-restores",
+            "backend/repository-restores.lock",
+            "backend/file-replacements",
+            "backend/plugins",
+            ".plugin-install",
+            "web-distillery/settings.lock",
+            "web-distillery/recipes.json.lock",
+            "web-distillery/cookie-profiles.json.lock",
+        ]
+        .iter()
+        .any(|root| value == *root || value.starts_with(&format!("{root}/")))
         || value.split('/').any(|part| {
             part.rsplit_once(".aio-").is_some_and(|(_, tail)| {
                 tail.strip_suffix(".tmp")

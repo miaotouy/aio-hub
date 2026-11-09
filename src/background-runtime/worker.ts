@@ -28,6 +28,12 @@ import {
   type BackgroundJsRuntimeRequest,
 } from "./protocol";
 
+const knowledgeArchive: NonNullable<
+  BackgroundContextHostCapabilities["knowledgeArchive"]
+> = (request) =>
+  host.call("context.knowledge.archive", request, undefined, {
+    waitForCompletion: true,
+  });
 const MAX_FRAME_BYTES = BACKGROUND_RUNTIME_MAX_FRAME_BYTES;
 const write = (message: unknown) =>
   process.stdout.write(JSON.stringify(message) + "\n");
@@ -254,6 +260,8 @@ function receive(message: unknown) {
           host.call("context.skills.builtinRoot", undefined),
         recall: callRecall,
         knowledge: callKnowledge,
+        knowledgeArchive:
+          frame.knowledgeArchiveEnabled === true ? knowledgeArchive : undefined,
         listKnowledgeLibraries: (signal) =>
           host.call("context.knowledge.listLibraries", undefined, signal),
         getAssetRoot: (signal) =>
@@ -370,6 +378,10 @@ if (electronHost) {
             host.call("context.skills.builtinRoot", undefined),
           recall: callRecall,
           knowledge: callKnowledge,
+          knowledgeArchive:
+            environment.knowledgeArchiveEnabled === true
+              ? knowledgeArchive
+              : undefined,
           listKnowledgeLibraries: (signal) =>
             host.call("context.knowledge.listLibraries", undefined, signal),
           importGeneratedAsset: (request) =>

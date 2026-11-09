@@ -1,3 +1,4 @@
+import { isKnowledgeArchiveControl } from "../src/shared/runtime/knowledge-archive";
 import { COOKIE_REPOSITORY_METHODS } from "../src/shared/web-distillery/cookie-profiles";
 import { BrowserCaptureError } from "../src/background-runtime/host/browser";
 import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
@@ -66,10 +67,12 @@ const completionLeaves = new Set([
   "context.recall.backup",
   "context.browser.capture",
   "context.browser.cancel",
+  "context.knowledge.archive",
 ]);
 
 interface Host {
   onBrowserOwnerClosed?(): Promise<void>;
+  onKnowledgeOwnerClosed?(): void;
   onBackupOwnerClosed?(): Promise<void>;
   onRecallBackupProgress?(payload: unknown): void;
   onAssetEvent?(event: string, payload: unknown): void;
@@ -141,6 +144,7 @@ export class BackgroundRuntime {
   private recovery?: Promise<void>;
   private readonly owners = new Map<number, object>();
   private readonly hostOperations = new Set<Promise<void>>();
+  private archiveControls = 0;
   private readonly pending = new Map<string, Pending>();
   constructor(private readonly host: Host) {}
 
@@ -386,10 +390,15 @@ export class BackgroundRuntime {
       // Finish old-generation native work before discarding its package sessions
       // or admitting a replacement Worker. No package payload survives this barrier.
       const operations = [...this.hostOperations];
-      if (instance.backupUsed || this.host.onBrowserOwnerClosed) {
+      if (
+        instance.backupUsed ||
+        this.host.onBrowserOwnerClosed ||
+        this.host.onKnowledgeOwnerClosed
+      ) {
         const recovery = (this.recovery ?? Promise.resolve()).then(async () => {
           await this.host.onBrowserOwnerClosed?.();
           await Promise.allSettled(operations);
+          this.host.onKnowledgeOwnerClosed?.();
           if (instance.backupUsed) await this.host.onBackupOwnerClosed?.();
         });
         this.recovery = recovery;
@@ -473,6 +482,7 @@ export class BackgroundRuntime {
         "context.recall.backup",
         "context.knowledge.listLibraries",
         "context.knowledge.run",
+        "context.knowledge.archive",
         "llm.keys.execute",
       ].includes(request.method)
     ) {
@@ -494,9 +504,15 @@ export class BackgroundRuntime {
       reject("HOST_ALREADY_INITIALIZED", "后台宿主服务已初始化");
       return;
     }
+    const archiveControl = isKnowledgeArchiveControl(
+      request.method,
+      request.params
+    );
     if (
-      this.hostOperations.size >= 32 &&
-      request.method !== "context.browser.cancel"
+      archiveControl
+        ? this.archiveControls >= 2
+        : this.hostOperations.size >= 32 &&
+          request.method !== "context.browser.cancel"
     ) {
       reject("HOST_BUSY", "后台宿主请求较多，请稍后重试");
       return;
@@ -504,6 +520,7 @@ export class BackgroundRuntime {
     if (request.method === "host.initialize")
       instance.initializationStarted = true;
     if (request.method === "context.recall.backup") instance.backupUsed = true;
+    if (archiveControl) this.archiveControls++;
     const operation = (async () => {
       try {
         const result = await this.host.services!(request);
@@ -526,7 +543,10 @@ export class BackgroundRuntime {
       }
     })();
     this.hostOperations.add(operation);
-    void operation.finally(() => this.hostOperations.delete(operation));
+    void operation.finally(() => {
+      this.hostOperations.delete(operation);
+      if (archiveControl) this.archiveControls--;
+    });
   }
   private rejectInstance(instance: Instance, error: Error) {
     instance.ready = false;

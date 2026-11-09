@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import fs from "node:fs/promises";
+import { isKnowledgeJournalPath } from "../src/shared/runtime/knowledge-archive";
 import { createReadStream, createWriteStream } from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -109,6 +110,7 @@ function excluded(relative: string): boolean {
     parts.slice(0, 2).join("/") === "runtime/plugin-chat" ||
     parts.slice(0, 2).join("/") === "backend/tool-transfer" ||
     parts.slice(0, 2).join("/") === "backend/repository-transfer" ||
+    isKnowledgeJournalPath(relative) ||
     parts.slice(0, 2).join("/") === "backend/repository-archives" ||
     parts.slice(0, 2).join("/") === "backend/repository-restores" ||
     parts.slice(0, 2).join("/") === "backend/repository-restores.lock" ||

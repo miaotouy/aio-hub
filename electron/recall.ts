@@ -62,7 +62,10 @@ export class Recall {
     private readonly appPath: string,
     private readonly loadAddon: (file: string) => RecallAddon = (file) =>
       createRequire(import.meta.url)(file) as RecallAddon,
-    private readonly emit: (event: string, payload: unknown) => void = () => {}
+    private readonly emit: (event: string, payload: unknown) => void = () => {},
+    private readonly knowledgeAccess?: <T>(
+      action: () => Promise<T>
+    ) => Promise<T>
   ) {}
 
   get hasPendingOperations() {
@@ -105,6 +108,15 @@ export class Recall {
   }
 
   run(command: string, args: Record<string, unknown>) {
+    if (
+      command === "recall_import_legacy_backup_to_knowledge" &&
+      this.knowledgeAccess
+    )
+      return this.knowledgeAccess(() => this.execute(command, args));
+    return this.execute(command, args);
+  }
+
+  private execute(command: string, args: Record<string, unknown>) {
     if (this.closing)
       return Promise.reject(new Error("Recall runtime is shutting down"));
     if (command === "recall_monitor_heartbeat")

@@ -187,7 +187,7 @@ const sidecars = new Sidecars({
   },
 });
 const knowledge = new Knowledge(app.getPath("userData"), hostRoot);
-const recall = new Recall(app.getPath("userData"), hostRoot, undefined, (event, payload) => publish(event, payload));
+const recall = new Recall(app.getPath("userData"), hostRoot, undefined, (event, payload) => publish(event, payload), action => knowledge.withAccess(action));
 const documentConverter = new DocumentConverter({
   root: app.getPath("userData"),
   emit: (event, payload) => publish(event, payload),
@@ -224,6 +224,7 @@ const imageCapture = new ImageCapture(app.getAppPath());
 const managedBrowser = new ManagedBrowser();
 const backgroundRuntime = new BackgroundRuntime({
   onBrowserOwnerClosed: () => managedBrowser.reset(),
+  onKnowledgeOwnerClosed: () => knowledge.resetArchiveOwner(),
   services: createBackgroundHostServices({
     browser: managedBrowser,
     trashItem: filename => shell.trashItem(filename),
@@ -233,6 +234,7 @@ const backgroundRuntime = new BackgroundRuntime({
     environment: {
       assetStorageEnabled: true,
       browserCaptureEnabled: true,
+      knowledgeArchiveEnabled: true,
       appVersion: app.getVersion(),
       canvasTemplateRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "canvases/templates/builtin"),
       pluginDevelopmentRoot: app.isPackaged ? undefined : process.env.AIO_PLUGIN_DEVELOPMENT_ROOT,

@@ -28,6 +28,8 @@ mod knowledge {
     pub(crate) use crate::repository::KnowledgeRepository;
     pub(crate) use crate::types;
 }
+#[path = "../../../src-tauri/src/knowledge/archive.rs"]
+mod knowledge_archive;
 use repository::KnowledgeRepository;
 use types::*;
 
@@ -55,6 +57,7 @@ fn number(value: &Value, key: &str, default: usize) -> Result<usize> {
 
 #[napi]
 pub struct KnowledgeRuntime {
+    root: PathBuf,
     repository: Arc<KnowledgeRepository>,
 }
 
@@ -63,6 +66,7 @@ impl KnowledgeRuntime {
     #[napi(constructor)]
     pub fn new(data_directory: String) -> Self {
         Self {
+            root: PathBuf::from(&data_directory),
             repository: Arc::new(KnowledgeRepository::new(PathBuf::from(data_directory))),
         }
     }
@@ -73,6 +77,22 @@ impl KnowledgeRuntime {
         tokio::task::spawn_blocking(move || repository.initialize().map_err(error))
             .await
             .map_err(error)?
+    }
+
+    #[napi]
+    pub async fn archive(&self, operation: String) -> Result<()> {
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || {
+            match operation.as_str() {
+                "prepare" => knowledge_archive::prepare(&root),
+                "settle" => knowledge_archive::settle(&root),
+                "validate" => knowledge_archive::validate(&root),
+                _ => Err("知识库归档操作无效".into()),
+            }
+            .map_err(error)
+        })
+        .await
+        .map_err(error)?
     }
 
     #[napi]

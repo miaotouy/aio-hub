@@ -85,8 +85,24 @@ async function main() {
         () => "complete",
         (error) => ({ message: error.message })
       );
-      if (scenario !== "timeout" && scenario !== "early-cancel")
-        await fetch(base + "/browser-ready");
+      if (scenario !== "timeout" && scenario !== "early-cancel") {
+        const readiness = new AbortController();
+        try {
+          await Promise.race([
+            fetch(base + "/browser-ready", { signal: readiness.signal }).then(
+              (response) => response.text()
+            ),
+            settled.then((result) => {
+              throw new Error(
+                "Browser capture settled before fixture readiness: " +
+                  JSON.stringify(result)
+              );
+            }),
+          ]);
+        } finally {
+          readiness.abort();
+        }
+      }
       if (scenario === "crash") process.exit(0);
       if (scenario === "blocked")
         await new Promise((resolve) => setTimeout(resolve, 150));

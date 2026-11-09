@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 /** A liveness pipe lets the supervisor reap the command group even if Bun dies. */
 const supervisor = String.raw`
 const { spawn } = require('node:child_process');
-const fs = require('node:fs');
+const { Socket } = require('node:net');
 const launch = JSON.parse(Buffer.from(process.env.AIO_MANAGED_PROCESS, 'base64').toString('utf8'));
 delete process.env.AIO_MANAGED_PROCESS;
 let child, finished = false;
@@ -20,7 +20,8 @@ function finish(code) {
   reap();
   process.exit(code);
 }
-const lifetime = fs.createReadStream(null, { fd: 3, autoClose: false });
+// A socket watcher is non-blocking. fs reads can pin a libuv worker and stall Node exit.
+const lifetime = new Socket({ fd: 3, readable: true, writable: false });
 lifetime.on('end', () => finish(125));
 lifetime.on('error', () => finish(125));
 lifetime.resume();

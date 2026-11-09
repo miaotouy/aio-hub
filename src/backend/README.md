@@ -36,7 +36,7 @@
 
 需审批的操作通过 `context.requestApproval(prompt, context.signal)` 等待后台结算。`tools.listApprovals` 返回待处理任务，`tools.resolveApproval` 按任务与审批标识处理。决策先落盘，再恢复调用；重启后待审批失效。方法可设置 `timeoutMs: null`，由领域执行器控制实际运行时限，同时保持取消和服务资源租约。
 
-通用进程每次调用都确认主机权限，默认在应用 workspace 执行，并使用精简环境。Windows 采用挂起入 Job 与所有者存活监视；POSIX 采用独立命令进程组与存活管道。命令结束、取消、超时或 Bun 退出时回收所属资源。
+通用进程每次调用都确认主机权限，默认在应用 workspace 执行，并使用精简环境。Windows 采用挂起入 Job 与所有者存活监视；POSIX 采用独立命令进程组与非阻塞存活通道，监督器在命令自然退出时及时结算。命令结束、取消、超时或 Bun 退出时回收所属资源。
 
 注册先登记定义，运行时加载持久配置后再按依赖启动；后续动态工厂遵循相同可用策略。`getExtraPromptContext()` 也使用统一租约，扩展退出后再释放资源。
 

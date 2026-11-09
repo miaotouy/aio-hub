@@ -286,7 +286,7 @@ async function browserProbe(scenario: string, host = "electron") {
   browserStarted = false;
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) =>
-      /^(systemroot|windir|temp|tmp|tmpdir|lang|lc_all|display|wayland_display|xdg_runtime_dir|appdata|localappdata|userprofile|path|homedrive|homepath)$/i.test(
+      /^(systemroot|windir|temp|tmp|tmpdir|lang|lc_all|home|display|xauthority|wayland_display|xdg_runtime_dir|dbus_session_bus_address|appdata|localappdata|userprofile|path|homedrive|homepath)$/i.test(
         key
       )
     )

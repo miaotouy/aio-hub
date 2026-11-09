@@ -33,6 +33,21 @@ describe("captured process encoding", () => {
     );
     expect(text.stdout).toBe("中文🙂");
   });
+  it("settles a naturally exited owned command without waiting for the liveness channel to close", async () => {
+    const result = await runCapturedProcess(
+      process.execPath,
+      ["-e", "process.stdout.write('complete')"],
+      {
+        timeoutMs: 5000,
+        ownedProcessTree: true,
+      }
+    );
+    expect(result).toMatchObject({
+      stdout: "complete",
+      stderr: "",
+      exitCode: 0,
+    });
+  }, 10000);
   it("observes stdout before completion and drains the owned process when its observer rejects", async () => {
     const reason = new Error("invalid private protocol");
     let pid = 0;

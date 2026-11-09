@@ -1072,3 +1072,102 @@ require('node:readline').createInterface({input:process.stdin}).on('line',l=>{
     await fs.rm(temp, { recursive: true, force: true });
   }
 }, 40000);
+
+// The actual bundled owner must reconcile filesystem journals before admitting a replay of the original operation.
+it("recovers a crashed directory replacement into its original receipt before packaged Worker startup admits effects", async () => {
+  const temp = await fs.mkdtemp(
+    path.join(os.tmpdir(), "aiohub-file-recovery-worker-")
+  );
+  if (
+    path.dirname(temp) !== os.tmpdir() ||
+    !path.basename(temp).startsWith("aiohub-file-recovery-worker-")
+  )
+    throw Error("Unsafe cleanup");
+  const bundle = path.join(temp, "worker.cjs"),
+    data = path.join(temp, "data"),
+    workspace = path.join(data, "workspace");
+  const source = path.join(workspace, "source"),
+    target = path.join(workspace, "target");
+  const command = {
+    operationId: "crash-directory-transfer",
+    toolId: "aio-file-operator",
+    method: "move_file",
+    args: { sourcePath: source, targetPath: target, allowOverwrite: true },
+  };
+  let running: Awaited<ReturnType<typeof worker>> | undefined;
+  try {
+    await promisify(execFile)(
+      "bun",
+      [
+        "build",
+        "src/background-runtime/worker.ts",
+        "--target=bun",
+        "--format=cjs",
+        "--minify",
+        "--outfile",
+        bundle,
+      ],
+      { cwd: root, windowsHide: true }
+    );
+    await fs.mkdir(source, { recursive: true });
+    await fs.mkdir(target, { recursive: true });
+    await fs.writeFile(path.join(source, "a.txt"), "new a");
+    await fs.writeFile(path.join(source, "b.txt"), "new b");
+    await fs.writeFile(path.join(target, "old.txt"), "original contents");
+    const module = (name: string) =>
+      JSON.stringify(fileURLToPath(new URL(name, import.meta.url)));
+    const script = path.join(temp, "crash-owner.ts");
+    await fs.writeFile(
+      script,
+      `
+      import {BackendToolRuntime} from ${module("../runtime.ts")};
+      import {BackendToolRegistry} from ${module("../registry.ts")};
+      import {NodeToolRuntimeStorage} from ${module("../node-storage.ts")};
+      import {createFileOperatorTool} from ${module("../../file-operator/runtime.ts")};
+      import {ReplacementOperation} from ${module("../../file-operator/transfer-journal.ts")};
+      const root=${JSON.stringify(data)},remember=ReplacementOperation.prototype.remember;
+      ReplacementOperation.prototype.remember=function(bucket,filename,info){remember.call(this,bucket,filename,info);if(bucket==="published"&&!info.directory)process.exit(73);};
+      const registry=new BackendToolRegistry({debug(){},info(){},warn(){},error(){}});
+      await registry.register(createFileOperatorTool(root));
+      const runtime=new BackendToolRuntime(registry,new NodeToolRuntimeStorage(root));
+      await runtime.submit(${JSON.stringify(command)});
+      await new Promise(()=>{});
+    `,
+      "utf8"
+    );
+    await expect(
+      promisify(execFile)("bun", [script], { cwd: root, windowsHide: true })
+    ).rejects.toMatchObject({ code: 73 });
+    running = await worker(bundle, data);
+    const client = createBackendToolsClient({
+      call: (method, payload) => running!.call(method, payload),
+    });
+    const task = (await client.findTask(command.operationId))!;
+    expect(task).toMatchObject({
+      status: "interrupted",
+      error: { code: "FILE_TRANSFER_RECOVERED" },
+      result: {
+        sourcePath: source,
+        targetPath: target,
+        recovery: "rolledBack",
+      },
+    });
+    expect(await fs.readFile(path.join(target, "old.txt"), "utf8")).toBe(
+      "original contents"
+    );
+    expect((await fs.readdir(workspace)).sort()).toEqual(["source", "target"]);
+    expect(await client.submit(command)).toEqual(task);
+    await running.stop();
+    running = await worker(bundle, data);
+    expect(await client.findTask(command.operationId)).toEqual(task);
+    expect(await fs.readFile(path.join(source, "a.txt"), "utf8")).toBe("new a");
+    const cleared = await client.clearTaskResult(task.id);
+    expect(cleared.resultClearedAt).toEqual(expect.any(Number));
+    await running.stop();
+    running = await worker(bundle, data);
+    expect(await client.findTask(command.operationId)).toEqual(cleared);
+  } finally {
+    await running?.stop();
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+}, 30000);

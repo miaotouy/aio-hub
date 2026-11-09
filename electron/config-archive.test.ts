@@ -86,6 +86,7 @@ describe("Electron configuration backups", () => {
       "runtime/plugin-chat/call-abcdef/input.json",
       "backend/tool-transfer/owned-snapshot.sqlite",
       "backend/repository-archives/leases.json",
+      "backend/file-replacements/journal.sqlite",
       "backend/repository-archives/owned-snapshot/sessions.sqlite",
       "Local State",
       "declarative_performance_observer.db",
@@ -194,6 +195,7 @@ describe("Electron configuration backups", () => {
       "Network/Cookies",
       "backend/tool-transfer/hostile.sqlite",
       "backend/repository-archives/leases.json",
+      "backend/file-replacements/journal.sqlite",
       "backend/tool-runtime.sqlite-wal",
     ]) {
       const zip = await archive({

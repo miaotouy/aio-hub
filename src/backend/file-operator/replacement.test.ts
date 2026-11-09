@@ -8,7 +8,7 @@ import { createFileOperatorTool } from "./runtime";
 import type { ToolCallContext } from "../tools/types";
 import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
 
-let root: string, policy: ContextFilePolicy;
+let root: string, appRoot: string, policy: ContextFilePolicy;
 const file = (name: string) => path.join(root, name);
 async function write(name: string, value: string) {
   await fs.mkdir(path.dirname(file(name)), { recursive: true });
@@ -22,32 +22,37 @@ async function invoke(
   allowOverwrite = true,
   signal = new AbortController().signal
 ) {
-  const tool = createFileOperatorTool(root, {
+  const tool = createFileOperatorTool(appRoot, {
     loadPolicy: async () => structuredClone(policy),
   });
-  return tool.methods
-    .find((item) => item.metadata.name === method)!
-    .invoke(
-      {
-        sourcePath: file("source"),
-        targetPath: file("target"),
-        allowOverwrite,
-      },
-      {
-        signal,
-        taskId: crypto.randomUUID(),
-        settings: {},
-        reportProgress() {},
-        requestApproval: async () => {
-          throw Error("unexpected approval");
+  try {
+    return await tool.methods
+      .find((item) => item.metadata.name === method)!
+      .invoke(
+        {
+          sourcePath: file("source"),
+          targetPath: file("target"),
+          allowOverwrite,
         },
-      } satisfies ToolCallContext
-    );
+        {
+          signal,
+          taskId: crypto.randomUUID(),
+          settings: {},
+          reportProgress() {},
+          requestApproval: async () => {
+            throw Error("unexpected approval");
+          },
+        } satisfies ToolCallContext
+      );
+  } finally {
+    await tool.dispose?.();
+  }
 }
 beforeEach(async () => {
   root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "aio-directory-replace-"))
   );
+  appRoot = await fs.mkdtemp(path.join(os.tmpdir(), "aio-replacement-app-"));
   policy = {
     sandboxMode: "whitelist",
     allowedDirectories: [root],
@@ -58,6 +63,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await fs.rm(root, { recursive: true, force: true });
+  await fs.rm(appRoot, { recursive: true, force: true });
 });
 
 // Public contracts: replace the complete target, preserve the move source until commit,

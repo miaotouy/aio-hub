@@ -27,9 +27,11 @@ import { LegacyDocumentText } from "../../background-runtime/documents/legacy-te
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
 import { FileOperationLanes } from "./lanes";
 import { relocate } from "./transfer";
+import { FileReplacementJournals } from "./transfer-journal";
 import { presentFileOperationResult } from "../../tools/aio-file-operator/utils/agentResult";
 
 export interface FileOperatorPorts {
+  replacementJournals?: FileReplacementJournals;
   summarizeRequest?(
     method: string,
     args: Readonly<ToolArguments>
@@ -135,6 +137,8 @@ export function createFileOperatorTool(
     ports.loadPolicy ??
     (() => new ContextFilePolicyReader(root, async () => []).load());
   const lanes = new FileOperationLanes();
+  const replacementJournals =
+    ports.replacementJournals ?? new FileReplacementJournals(root);
   const legacyDocuments = new LegacyDocumentText(root);
   async function authorize(
     method: string,
@@ -624,7 +628,8 @@ export function createFileOperatorTool(
                 bool(args.allowOverwrite)),
             access,
             context,
-            (target) => ensureParent(target, access)
+            (target) => ensureParent(target, access),
+            replacementJournals
           );
           return result(
             method === "copy_file" ? "文件复制已完成" : "文件移动已完成",
@@ -679,7 +684,13 @@ export function createFileOperatorTool(
     id: "aio-file-operator",
     name: "本地文件操作器",
     description: "本地文件读写、目录管理、搜索与安全差异修改",
-    dispose: () => legacyDocuments.shutdown(),
+    async dispose() {
+      try {
+        await legacyDocuments.shutdown();
+      } finally {
+        if (!ports.replacementJournals) await replacementJournals.close();
+      }
+    },
     methods: fileOperatorMethods.map((metadata) => ({
       metadata: {
         ...metadata,

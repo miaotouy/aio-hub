@@ -97,6 +97,7 @@ import {
   type FileOperatorSettingsRpc,
 } from "../shared/file-operator/settings";
 import { createFileOperatorTool } from "./file-operator/runtime";
+import { FileReplacementJournals } from "./file-operator/transfer-journal";
 import {
   FileTransferRuntime,
   FILE_TRANSFER_TASK_METHOD,
@@ -112,6 +113,7 @@ import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
+  private fileReplacements?: FileReplacementJournals;
   readonly distillery?: BackendDistilleryLocal;
   readonly distilleryCloud: BackendDistilleryCloud;
   readonly distilleryExecution: BackendDistilleryExecution;
@@ -301,7 +303,11 @@ export class BackendServices {
     this.ready = (async () => {
       await plugins.packageStore.initialize();
       await sessions.generations.recover();
+      const replacementJournals = (this.fileReplacements =
+        new FileReplacementJournals(root));
+      const fileRecoveries = await replacementJournals.recover();
       const fileTool = createFileOperatorTool(root, {
+        replacementJournals,
         loadPolicy,
         recycle: recycleFile,
         extractPdfText,
@@ -367,6 +373,10 @@ export class BackendServices {
           : [])
       );
       await tools.initialize();
+      for (const recovery of fileRecoveries) {
+        if (await tools.recordFileRecovery(recovery.taskId, recovery.error))
+          await replacementJournals.acknowledge(recovery.id);
+      }
       await repositoryArchives.initialize();
       // Core APIs become available while plugin initialization runs under its own lifetime.
       void pluginRuntime.refresh().catch(() => {});
@@ -1052,6 +1062,7 @@ export class BackendServices {
           try {
             await this.registry.shutdown();
           } finally {
+            await this.fileReplacements?.close();
             await this.sessions.close();
             await this.userProfiles.close();
             await this.fileSettings.close();

@@ -12,7 +12,7 @@ import { NodeToolRuntimeStorage } from "../node-storage";
 import { BackendToolRegistry } from "../registry";
 import { BackendToolRuntime } from "../runtime";
 import type { StoredToolTask, ToolRuntimeState } from "../storage";
-import { ToolRuntimeError, type ToolMethod } from "../types";
+import { ToolRuntimeError, ToolRecoveryError, type ToolMethod } from "../types";
 import { until, deferred } from "./fixture";
 import {
   TOOL_HOT_TASK_LIMIT,
@@ -722,4 +722,94 @@ it("protects terminal results while their parent generation still owns them", as
   expect((await value.clearTaskResult("owned")).approval).toEqual(
     original.snapshot.approval
   );
+});
+
+// Startup recovery must retain the original operation/approval/cold boundary and survive a second owner restart.
+it("attaches file recovery to hot and archived interrupted receipts without replaying physical effects", async () => {
+  const repository = storage();
+  const originals = [
+    record("file-hot", "pending"),
+    record("file-cold", "pending"),
+    record("file-cancelled", "pending"),
+  ];
+  for (const original of originals) {
+    original.snapshot.toolId = "aio-file-operator";
+    original.snapshot.method = "move_file";
+    original.snapshot.status =
+      original.snapshot.id === "file-cold"
+        ? "interrupted"
+        : original.snapshot.id === "file-cancelled"
+          ? "cancelled"
+          : "running";
+    original.snapshot.approval = {
+      id: "approved",
+      title: "Replace",
+      details: { targetPath: "/target" },
+      requestedAt: 1,
+      resolvedAt: 2,
+      status: "approved",
+    };
+  }
+  await repository.write(state(originals));
+  await repository.archive(["file-cold"], 3);
+  const value = await runtime(async () => {
+    throw Error("Must never invoke");
+  }, repository);
+  for (const id of ["file-hot", "file-cold", "file-cancelled"]) {
+    const before = (await value.read(id)).snapshot;
+    const outcome = new ToolRecoveryError(
+      "FILE_TRANSFER_RECOVERY_REQUIRED",
+      "Inspect retained paths",
+      { sourcePath: "/source", targetPath: "/target", backupPath: "/backup" }
+    );
+    if (id === "file-hot") {
+      vi.spyOn(repository, "write").mockRejectedValueOnce(
+        new Error("Recovery receipt disk full")
+      );
+      await expect(value.recordFileRecovery(id, outcome)).rejects.toThrow(
+        "Recovery receipt disk full"
+      );
+      expect((await value.read(id)).snapshot).toEqual(before);
+    }
+    await expect(value.recordFileRecovery(id, outcome)).resolves.toBe(true);
+    const saved = (await value.read(id)).snapshot;
+    expect(saved).toMatchObject({
+      id,
+      status: id === "file-cancelled" ? "cancelled" : "interrupted",
+      updatedAt: before.updatedAt,
+      approval: originals[0].snapshot.approval,
+      error: { code: outcome.code },
+      result: outcome.details,
+    });
+    if (id === "file-cold")
+      expect((await value.list()).some((task) => task.id === id)).toBe(false);
+    expect((await repository.findTask({ id }))?.fingerprint).toBe(
+      originals[0].fingerprint
+    );
+    await expect(value.clearTaskResult(id)).rejects.toMatchObject({
+      code: "TASK_RESULT_RECOVERY_REQUIRED",
+    });
+  }
+  await value.shutdown();
+  const next = await runtime(async () => null);
+  expect((await next.read("file-cold")).snapshot).toMatchObject({
+    status: "interrupted",
+    error: { code: "FILE_TRANSFER_RECOVERY_REQUIRED" },
+    result: { backupPath: "/backup" },
+  });
+  expect(
+    await next.recordFileRecovery(
+      "missing",
+      new ToolRecoveryError("FILE_TRANSFER_RECOVERED", "Recovered")
+    )
+  ).toBe(false);
+  const recovered = new ToolRecoveryError(
+    "FILE_TRANSFER_RECOVERED",
+    "Old target restored",
+    { recovery: "rolledBack" }
+  );
+  await next.recordFileRecovery("file-cold", recovered);
+  const cleared = await next.clearTaskResult("file-cold");
+  await next.recordFileRecovery("file-cold", recovered);
+  expect((await next.read("file-cold")).snapshot).toEqual(cleared);
 });

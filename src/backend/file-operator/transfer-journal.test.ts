@@ -1,0 +1,397 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { once } from "node:events";
+import { DatabaseSync } from "node:sqlite";
+import { beforeEach, afterEach, expect, it } from "vitest";
+import { createFileOperatorTool } from "./runtime";
+import {
+  FileReplacementJournals,
+  FILE_REPLACEMENT_ROOT,
+} from "./transfer-journal";
+
+// Public recovery contracts: real process death preserves source/external edits and restores the old complete target.
+let root: string, data: string, files: string;
+const stores: FileReplacementJournals[] = [],
+  children: ChildProcess[] = [];
+const moduleUrl = (name: string) =>
+  JSON.stringify(fileURLToPath(new URL(name, import.meta.url)));
+const target = (name = "") => path.join(files, "target", name);
+async function write(filename: string, text: string) {
+  await fs.mkdir(path.dirname(filename), { recursive: true });
+  await fs.writeFile(filename, text);
+}
+beforeEach(async () => {
+  root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "aio-transfer-recovery-"))
+  );
+  data = path.join(root, "app");
+  files = path.join(root, "files");
+  await write(path.join(files, "source/a.txt"), "new a");
+  await write(path.join(files, "source/b.txt"), "new b");
+  await write(target("old.txt"), "old contents");
+});
+afterEach(async () => {
+  for (const child of children.splice(0))
+    if (child.exitCode === null && child.signalCode === null) {
+      const closed = once(child, "close");
+      child.kill("SIGKILL");
+      await closed;
+    }
+  for (const store of stores.splice(0)) await store.close();
+  if (
+    path.dirname(root) !== os.tmpdir() ||
+    !path.basename(root).startsWith("aio-transfer-recovery-")
+  )
+    throw Error("Unsafe cleanup");
+  await fs.rm(root, { recursive: true, force: true });
+});
+function store() {
+  const value = new FileReplacementJournals(data);
+  stores.push(value);
+  return value;
+}
+async function paused(phase: string, method = "move_file") {
+  const script = path.join(root, "owner-" + crypto.randomUUID() + ".ts");
+  await fs.writeFile(
+    script,
+    `
+    import fs from "node:fs/promises"; import {writeSync} from "node:fs";
+    import {createFileOperatorTool} from ${moduleUrl("./runtime.ts")};
+    import {ReplacementOperation} from ${moduleUrl("./transfer-journal.ts")};
+    const files=${JSON.stringify(files)},root=${JSON.stringify(data)},stop=${JSON.stringify(phase)};
+    const pause=(record)=>{writeSync(1,JSON.stringify(record)+"\\n");Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0);};
+    const remember=ReplacementOperation.prototype.remember, phase=ReplacementOperation.prototype.phase;
+    ReplacementOperation.prototype.remember=function(bucket,filename,info){
+      remember.call(this,bucket,filename,info);
+      if ((stop==="staging" && bucket==="staged" && !info.directory) ||
+          (stop==="publishing" && bucket==="published" && !info.directory) ||
+          (stop==="restoring" && bucket==="rollback" && !info.directory)) pause(this.record);
+    };
+    ReplacementOperation.prototype.phase=function(value){phase.call(this,value);if(stop===value && ["committed","restored"].includes(value))pause(this.record);};
+    const rename=fs.rename.bind(fs),link=fs.link.bind(fs);
+    fs.rename=async(from,to)=>{await rename(from,to);if(stop==="displacing" && String(from)===files+${JSON.stringify(path.sep + "target")})pause({directory:String(to).slice(0,-9)});};
+    fs.link=async(from,to)=>{
+      if (["restoring","restored"].includes(stop) && String(to).endsWith(${JSON.stringify(path.sep + "b.txt")})) throw Error("Injected publication failure");
+      await link(from,to);
+      if(stop==="unrecorded" && String(to).endsWith(${JSON.stringify(path.sep + "a.txt")}))pause({});
+    };
+    const service=createFileOperatorTool(root,{loadPolicy:async()=>({sandboxMode:"whitelist",allowedDirectories:[files],blackListRules:[],maxFileSize:1048576})});
+    await service.methods.find(m=>m.metadata.name===${JSON.stringify(method)}).invoke({sourcePath:files+${JSON.stringify(path.sep + "source")},targetPath:files+${JSON.stringify(path.sep + "target")},allowOverwrite:true},{taskId:"crash-task",settings:{},signal:new AbortController().signal,reportProgress(){},requestApproval:async()=>{throw Error("Unexpected approval");}});
+    throw Error("Missed crash point");
+  `,
+    "utf8"
+  );
+  const child = spawn("bun", [script], {
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  children.push(child);
+  let output = "",
+    errors = "";
+  child.stderr!.on("data", (bytes) => {
+    errors += bytes;
+  });
+  const record = await new Promise<Record<string, unknown>>(
+    (resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(Error("Crash fixture timed out: " + errors)),
+        15000
+      );
+      child.once("error", reject);
+      child.once("close", (code) => {
+        clearTimeout(timer);
+        reject(Error("Fixture exited " + code + errors + output));
+      });
+      child.stdout!.on("data", (bytes) => {
+        output += bytes;
+        if (output.includes("\n")) {
+          clearTimeout(timer);
+          try {
+            resolve(JSON.parse(output.split("\n")[0]));
+          } catch (error) {
+            reject(error);
+          }
+        }
+      });
+    }
+  );
+  return {
+    child,
+    record,
+    async crash() {
+      const closed = once(child, "close");
+      child.kill("SIGKILL");
+      await closed;
+    },
+  };
+}
+it.each(["staging", "displacing", "publishing", "restoring", "restored"])(
+  "restores a complete old target after Bun dies during %s, then replays the same recovery receipt",
+  async (phase) => {
+    const owner = await paused(phase);
+    await owner.crash();
+    const recovery = store(),
+      reports = await recovery.recover();
+    expect(reports).toHaveLength(1);
+    expect(reports[0].error).toMatchObject({
+      code: "FILE_TRANSFER_RECOVERED",
+      details: { recovery: "rolledBack" },
+    });
+    expect(await fs.readFile(target("old.txt"), "utf8")).toBe("old contents");
+    expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+      "new a"
+    );
+    expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+    await recovery.close();
+    const next = store();
+    expect((await next.recover())[0].error.details).toEqual(
+      reports[0].error.details
+    );
+    await next.acknowledge(reports[0].id);
+    await next.close();
+    expect(await store().recover()).toEqual([]);
+  }
+);
+it.each(["copy_file", "move_file"])(
+  "settles a committed %s without deleting its source on restart",
+  async (method) => {
+    const owner = await paused("committed", method);
+    await owner.crash();
+    const reports = await store().recover();
+    expect(reports[0].error.code).toBe(
+      method === "move_file"
+        ? "FILE_MOVE_SOURCE_RETAINED"
+        : "FILE_TRANSFER_RECOVERED"
+    );
+    expect((await fs.readdir(target())).sort()).toEqual(["a.txt", "b.txt"]);
+    expect(await fs.readFile(target("b.txt"), "utf8")).toBe("new b");
+    expect(await fs.readFile(path.join(files, "source/b.txt"), "utf8")).toBe(
+      "new b"
+    );
+    expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+  }
+);
+it.each(["foreign-child", "edited-published", "unrecorded"])(
+  "preserves %s and the displaced old target when recovery cannot prove ownership",
+  async (scenario) => {
+    const owner = await paused(
+      scenario === "unrecorded" ? "unrecorded" : "publishing"
+    );
+    await owner.crash();
+    if (scenario === "foreign-child")
+      await write(target("foreign.txt"), "external");
+    if (scenario === "edited-published")
+      await write(target("a.txt"), "external edit");
+    const report = (await store().recover())[0];
+    expect(report.error.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+    const details = report.error.details as { backupPath: string };
+    expect(
+      await fs.readFile(
+        path.join(details.backupPath, "previous/old.txt"),
+        "utf8"
+      )
+    ).toBe("old contents");
+    if (scenario === "foreign-child")
+      expect(await fs.readFile(target("foreign.txt"), "utf8")).toBe("external");
+    else
+      expect(await fs.readFile(target("a.txt"), "utf8")).toBe(
+        scenario === "edited-published" ? "external edit" : "new a"
+      );
+    expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+      "new a"
+    );
+  }
+);
+it("restores edits through displaced handles, preserving new children and directory times", async () => {
+  const owner = await paused("displacing");
+  await owner.crash();
+  const directory = (await fs.readdir(files)).find((name) =>
+    name.endsWith(".previous")
+  )!;
+  await write(
+    path.join(files, directory, "previous/added.txt"),
+    "added externally"
+  );
+  await write(
+    path.join(files, directory, "previous/old.txt"),
+    "edited externally"
+  );
+  const modified = new Date("2020-01-02T03:04:05Z");
+  await fs.utimes(path.join(files, directory, "previous"), modified, modified);
+  expect((await store().recover())[0].error.code).toBe(
+    "FILE_TRANSFER_RECOVERED"
+  );
+  expect(await fs.readFile(target("added.txt"), "utf8")).toBe(
+    "added externally"
+  );
+  expect(await fs.readFile(target("old.txt"), "utf8")).toBe(
+    "edited externally"
+  );
+  expect(
+    Math.abs((await fs.stat(target())).mtimeMs - modified.getTime())
+  ).toBeLessThan(2);
+});
+it("does not take over a living owner or follow a replaced parent after its death", async () => {
+  const owner = await paused("displacing");
+  expect(await store().recover()).toEqual([]);
+  await owner.crash();
+  const original = files + "-original";
+  await fs.rename(files, original);
+  await fs.mkdir(files);
+  await write(target("foreign.txt"), "keep parent replacement");
+  const reports = await store().recover();
+  expect(reports[0].error.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+  expect(await fs.readFile(target("foreign.txt"), "utf8")).toBe(
+    "keep parent replacement"
+  );
+  const holding = (await fs.readdir(original)).find((name) =>
+    name.endsWith(".previous")
+  )!;
+  expect(
+    await fs.readFile(path.join(original, holding, "previous/old.txt"), "utf8")
+  ).toBe("old contents");
+});
+it("rejects a malformed journal path without touching external data", async () => {
+  const owner = await paused("displacing");
+  await owner.crash();
+  const db = new DatabaseSync(
+    path.join(data, FILE_REPLACEMENT_ROOT, "journal.sqlite")
+  );
+  db.prepare("UPDATE replacements SET record=json_set(record,'$.stage',?)").run(
+    target("old.txt")
+  );
+  db.close();
+  await expect(store().recover()).rejects.toMatchObject({
+    code: "FILE_RECOVERY_JOURNAL_INVALID",
+  });
+  expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+    "new a"
+  );
+});
+
+it("resumes recovery after a second real owner dies while restoring the old target", async () => {
+  const owner = await paused("publishing");
+  await owner.crash();
+  const script = path.join(root, "recover-owner.ts");
+  await fs.writeFile(
+    script,
+    `
+    import {writeSync} from "node:fs";
+    import {FileReplacementJournals,ReplacementOperation} from ${moduleUrl("./transfer-journal.ts")};
+    const remember=ReplacementOperation.prototype.remember;
+    ReplacementOperation.prototype.remember=function(bucket,filename,info){remember.call(this,bucket,filename,info);if(bucket==="rollback"&&!info.directory){writeSync(1,"paused\\n");Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0);}};
+    await new FileReplacementJournals(${JSON.stringify(data)}).recover();
+  `,
+    "utf8"
+  );
+  const second = spawn("bun", [script], {
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  children.push(second);
+  await Promise.race([
+    once(second.stdout!, "data"),
+    once(second, "close").then(() => {
+      throw Error("Recovery exited early");
+    }),
+  ]);
+  const closed = once(second, "close");
+  second.kill("SIGKILL");
+  await closed;
+  expect((await store().recover())[0].error.code).toBe(
+    "FILE_TRANSFER_RECOVERED"
+  );
+  expect(await fs.readFile(target("old.txt"), "utf8")).toBe("old contents");
+  expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+});
+it.each(["directory-to-file", "file-to-directory"])(
+  "recovers a displaced %s target",
+  async (direction) => {
+    if (direction === "directory-to-file") {
+      await fs.rm(path.join(files, "source"), { recursive: true });
+      await write(path.join(files, "source"), "new file");
+    } else {
+      await fs.rm(target(), { recursive: true });
+      await write(target(), "old file");
+    }
+    const owner = await paused("displacing");
+    await owner.crash();
+    expect((await store().recover())[0].error.code).toBe(
+      "FILE_TRANSFER_RECOVERED"
+    );
+    expect(
+      await fs.readFile(
+        direction === "directory-to-file" ? target("old.txt") : target(),
+        "utf8"
+      )
+    ).toBe(direction === "directory-to-file" ? "old contents" : "old file");
+  }
+);
+it("preserves a changed old backup after the new target commits", async () => {
+  const owner = await paused("committed");
+  await owner.crash();
+  const directory = (await fs.readdir(files)).find((name) =>
+    name.endsWith(".previous")
+  )!;
+  await write(
+    path.join(files, directory, "previous/old.txt"),
+    "late external change"
+  );
+  const report = (await store().recover())[0];
+  expect(report.error.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+  expect(
+    await fs.readFile(path.join(files, directory, "previous/old.txt"), "utf8")
+  ).toBe("late external change");
+  expect(await fs.readFile(target("a.txt"), "utf8")).toBe("new a");
+});
+
+it("blocks an overlapping operation from a second living owner without touching its displaced target", async () => {
+  const owner = await paused("displacing");
+  const tool = createFileOperatorTool(data, {
+    loadPolicy: async () => ({
+      sandboxMode: "whitelist",
+      allowedDirectories: [files],
+      blackListRules: [],
+      maxFileSize: 1048576,
+    }),
+  });
+  try {
+    await expect(
+      tool.methods
+        .find((method) => method.metadata.name === "copy_file")!
+        .invoke(
+          {
+            sourcePath: path.join(files, "source"),
+            targetPath: target(),
+            allowOverwrite: true,
+          },
+          {
+            taskId: "second-task",
+            signal: new AbortController().signal,
+            settings: {},
+            reportProgress() {},
+            requestApproval: async () => {
+              throw Error("Unexpected approval");
+            },
+          }
+        )
+    ).rejects.toMatchObject({ code: "FILE_TRANSFER_ACTIVE" });
+    expect(
+      await fs.stat(target()).then(
+        () => true,
+        () => false
+      )
+    ).toBe(false);
+    expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+      "new a"
+    );
+  } finally {
+    await tool.dispose?.();
+    await owner.crash();
+  }
+});

@@ -111,6 +111,7 @@ function excluded(relative: string): boolean {
     parts.slice(0, 2).join("/") === "backend/tool-transfer" ||
     parts.slice(0, 2).join("/") === "backend/repository-transfer" ||
     parts.slice(0, 2).join("/") === "backend/repository-archives" ||
+    parts.slice(0, 2).join("/") === "backend/file-replacements" ||
     Object.values(REPOSITORY_DOMAIN_PATHS).some((path) =>
       ["-wal", "-shm", "-journal"].some(
         (suffix) => relative.toLowerCase() === path + suffix

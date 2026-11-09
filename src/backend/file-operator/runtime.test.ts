@@ -23,6 +23,7 @@ function context(signal = new AbortController().signal): ToolCallContext {
     reportProgress() {},
   };
 }
+let dispose: (() => void | Promise<void>) | undefined;
 let invoke: (
   method: string,
   args: ToolArguments,
@@ -47,6 +48,7 @@ beforeEach(async () => {
   approval.mockReset();
   approval.mockResolvedValue(undefined);
   const service = createFileOperatorTool(root, ports);
+  dispose = service.dispose;
   invoke = async (method, args, ctx = context()) =>
     service.methods
       .find((item) => item.metadata.name === method)!
@@ -54,6 +56,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  await dispose?.();
   await fs.rm(root, { recursive: true, force: true });
 });
 const file = (name: string) => path.join(allowed, name);

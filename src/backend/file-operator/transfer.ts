@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import type { Stats } from "node:fs";
 import path from "node:path";
 import {
   FileSecurity,
@@ -13,18 +14,93 @@ import {
   type ToolCallContext,
 } from "../tools/types";
 
+import type {
+  FileReplacementJournals,
+  ReplacementOperation,
+  ReplacementInfo,
+  ReplacementEntries,
+  ReplacementBucket,
+} from "./transfer-journal";
+
 interface PathAccess {
   guard(paths?: string[]): Promise<void>;
 }
 interface TransferAccess extends PathAccess {
   security: FileSecurity;
 }
-type Info = Awaited<ReturnType<typeof fs.lstat>>;
+type Info = Pick<
+  Stats,
+  | "dev"
+  | "ino"
+  | "size"
+  | "mtimeMs"
+  | "ctimeMs"
+  | "atimeMs"
+  | "mode"
+  | "isDirectory"
+>;
 interface Entry {
   info: Info;
   directory: boolean;
 }
 type Snapshot = Map<string, Entry>;
+function savedInfo(info: Info): ReplacementInfo {
+  return {
+    dev: info.dev,
+    ino: info.ino,
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+    ctimeMs: info.ctimeMs,
+    atimeMs: info.atimeMs,
+    mode: info.mode,
+    directory: info.isDirectory(),
+  };
+}
+function savedSnapshot(entries: Map<string, ReplacementInfo>): Snapshot {
+  return new Map(
+    [...entries].map(([filename, info]) => [
+      filename,
+      {
+        directory: info.directory,
+        info: {
+          ...info,
+          isDirectory: () => info.directory,
+        },
+      },
+    ])
+  );
+}
+function checkpoint(
+  operation: ReplacementOperation | undefined,
+  bucket: ReplacementBucket,
+  snapshot: Snapshot
+) {
+  operation?.snapshot(
+    bucket,
+    [...snapshot].map(([filename, entry]) => [filename, savedInfo(entry.info)])
+  );
+}
+type PublishCheckpoint = (
+  published: Snapshot,
+  staged: Snapshot,
+  filename: string,
+  source: string
+) => void;
+function publicationCheckpoint(
+  operation: ReplacementOperation | undefined,
+  bucket: "published" | "rollback",
+  sourceBucket: "staged" | "previous"
+): PublishCheckpoint | undefined {
+  if (!operation) return;
+  return (published, staged, filename, source) => {
+    const entry = published.get(filename);
+    if (entry) operation.remember(bucket, filename, savedInfo(entry.info));
+    const remaining = staged.get(source);
+    if (remaining)
+      operation.remember(sourceBucket, source, savedInfo(remaining.info));
+    else operation.forget(sourceBucket, source);
+  };
+}
 const version = (info: Info) =>
   JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]);
 const identity = (info: Info) =>
@@ -121,7 +197,8 @@ async function copyTree(
   access: TransferAccess,
   context: ToolCallContext,
   original: Snapshot,
-  staged: Snapshot
+  staged: Snapshot,
+  operation?: ReplacementOperation
 ) {
   await access.guard([source, destination]);
   const info = await fs.lstat(source);
@@ -133,7 +210,8 @@ async function copyTree(
   original.set(source, { info, directory: info.isDirectory() });
   if (info.isDirectory()) {
     await fs.mkdir(destination);
-    await remember(destination, staged);
+    const created = await remember(destination, staged);
+    operation?.remember("staged", destination, savedInfo(created));
     for (const name of (await fs.readdir(source)).sort()) {
       context.signal.throwIfAborted();
       await copyTree(
@@ -142,13 +220,15 @@ async function copyTree(
         access,
         context,
         original,
-        staged
+        staged,
+        operation
       );
     }
   } else if (info.isFile()) {
     access.security.ensureSize(info.size);
     await fs.copyFile(source, destination, fs.constants.COPYFILE_EXCL);
-    await remember(destination, staged);
+    const created = await remember(destination, staged);
+    operation?.remember("staged", destination, savedInfo(created));
   } else
     throw new ToolRuntimeError(
       "INVALID_FILE",
@@ -165,13 +245,15 @@ async function publishTree(
   access: PathAccess,
   published: Snapshot,
   staged: Snapshot,
-  consume = true
+  consume = true,
+  onPublished?: PublishCheckpoint
 ) {
   await access.guard([stage, target]);
   const info = await fs.lstat(stage);
   if (info.isDirectory()) {
     await fs.mkdir(target, consume ? undefined : { mode: 0o700 });
     await remember(target, published);
+    onPublished?.(published, staged, target, stage);
     for (const name of (await fs.readdir(stage)).sort())
       await publishTree(
         path.join(stage, name),
@@ -179,7 +261,8 @@ async function publishTree(
         access,
         published,
         staged,
-        consume
+        consume,
+        onPublished
       );
     if (!consume) {
       // Restore portable directory metadata after children; file hardlinks keep their metadata.
@@ -207,6 +290,7 @@ async function publishTree(
     const latest = await fs.lstat(target);
     if (!sameFile(targetInfo, latest)) changed();
     published.set(target, { info: latest, directory: false });
+    onPublished?.(published, staged, target, stage);
   }
 }
 
@@ -235,25 +319,35 @@ class HeldTarget {
   readonly container: Snapshot = new Map();
   entries: Snapshot = new Map();
   moved = false;
-  private constructor(
+  constructor(
     readonly target: string,
     readonly directory: string,
     private readonly parentInfo: Info
   ) {
     this.backup = path.join(directory, "previous");
   }
-  static async create(target: string, access: TransferAccess) {
+  static async create(
+    target: string,
+    access: TransferAccess,
+    directory?: string
+  ) {
     const parent = path.dirname(target);
     await access.guard([parent]);
     const parentInfo = await fs.lstat(parent);
-    const directory = path.join(
-      parent,
-      "." + path.basename(target) + ".aio-" + crypto.randomUUID() + ".previous"
-    );
-    await access.guard([directory]);
-    await fs.mkdir(directory, { mode: 0o700 });
-    const held = new HeldTarget(target, directory, parentInfo);
-    await remember(directory, held.container);
+    const holding =
+      directory ??
+      path.join(
+        parent,
+        "." +
+          path.basename(target) +
+          ".aio-" +
+          crypto.randomUUID() +
+          ".previous"
+      );
+    await access.guard([holding]);
+    await fs.mkdir(holding, { mode: 0o700 });
+    const held = new HeldTarget(target, holding, parentInfo);
+    await remember(holding, held.container);
     return held;
   }
   /** Compensation ignores cancellation but stays inside the original physical parent and holding area. */
@@ -304,7 +398,7 @@ class HeldTarget {
       changed("旧目标保护区仍有其他内容");
     this.moved = false;
   }
-  async restore() {
+  async restore(operation?: ReplacementOperation) {
     await this.recoveryAccess.guard([this.backup, this.target]);
     if (await stat(this.target))
       changed("目标路径已有其他内容，旧目标已保留在保护区");
@@ -317,6 +411,8 @@ class HeldTarget {
     // Include edits made through already-open handles while the target was displaced.
     await captureTree(this.backup, this.recoveryAccess, original);
     await verify(original, this.recoveryAccess);
+    checkpoint(operation, "previous", original);
+    operation?.phase("restoring");
     try {
       // Exclusive publication also protects a target created concurrently with rollback.
       // Keep the backup links until the complete restored tree has been checked.
@@ -326,9 +422,11 @@ class HeldTarget {
         this.recoveryAccess,
         restored,
         original,
-        false
+        false,
+        publicationCheckpoint(operation, "rollback", "previous")
       );
       await verify(restored, this.recoveryAccess, true);
+      operation?.phase("restored");
     } catch (error) {
       await removeOwned(restored);
       throw error;
@@ -369,7 +467,8 @@ export async function relocate(
   overwrite: boolean,
   access: TransferAccess,
   context: ToolCallContext,
-  ensureParent: (filename: string) => Promise<void>
+  ensureParent: (filename: string) => Promise<void>,
+  journals?: FileReplacementJournals
 ) {
   if (
     path.dirname(source) === source ||
@@ -383,6 +482,7 @@ export async function relocate(
       "FILE_PATH_CONFLICT",
       "源路径与目标路径应相互独立"
     );
+  await journals?.assertAvailable([from, to]);
   const existing = await stat(to);
   if (existing && !overwrite)
     throw new ToolRuntimeError(
@@ -400,17 +500,49 @@ export async function relocate(
   const previous: Snapshot = new Map();
   if (replacingTree) await captureTree(to, access, previous);
   await ensureParent(to);
-  const stage = path.join(
-    path.dirname(to),
-    "." + path.basename(to) + ".aio-" + crypto.randomUUID() + ".tmp"
-  );
+  const operation =
+    replacingTree && journals
+      ? await journals.begin({
+          taskId: context.taskId,
+          method,
+          source: from,
+          target: to,
+          parent: savedInfo(await fs.lstat(path.dirname(to))),
+        })
+      : undefined;
+  const stage =
+    operation?.record.stage ??
+    path.join(
+      path.dirname(to),
+      "." + path.basename(to) + ".aio-" + crypto.randomUUID() + ".tmp"
+    );
   const original: Snapshot = new Map(),
     staged: Snapshot = new Map(),
     published: Snapshot = new Map();
   let committed = false,
-    held: HeldTarget | undefined;
+    held: HeldTarget | undefined,
+    retained: ToolRecoveryError | undefined,
+    failure: { error: unknown } | undefined;
   try {
-    await copyTree(from, stage, access, context, original, staged);
+    if (operation) {
+      checkpoint(
+        operation,
+        "previous",
+        new Map(
+          [...previous].map(([filename, entry]) => [
+            path.join(
+              operation.record.directory,
+              "previous",
+              path.relative(to, filename)
+            ),
+            entry,
+          ])
+        )
+      );
+      held = await HeldTarget.create(to, access, operation.record.directory);
+      checkpoint(operation, "container", held.container);
+    }
+    await copyTree(from, stage, access, context, original, staged, operation);
     await verify(original, access);
     await verify(staged, access, true);
     await access.guard([source, destination, stage]);
@@ -421,9 +553,20 @@ export async function relocate(
     )
       changed("目标已变化，请重试");
     if (replacingTree) {
-      held = await HeldTarget.create(to, access);
+      held ??= await HeldTarget.create(to, access);
+      operation?.phase("displacing");
       await held.displace(previous, access);
-      await publishTree(stage, to, access, published, staged);
+      checkpoint(operation, "previous", held.entries);
+      operation?.phase("publishing");
+      await publishTree(
+        stage,
+        to,
+        access,
+        published,
+        staged,
+        true,
+        publicationCheckpoint(operation, "published", "staged")
+      );
       await verify(published, access, true);
     } else if (existing) {
       const originalStage = staged.get(stage)!.info;
@@ -434,12 +577,14 @@ export async function relocate(
       if (!sameFile(originalStage, saved)) changed();
       published.set(to, { info: saved, directory: false });
     } else await publishTree(stage, to, access, published, staged);
+    operation?.phase("committed");
     committed = true;
     if (held) {
       try {
         await held.discard();
       } catch (error) {
-        throw held.retained(error);
+        retained = held.retained(error);
+        throw retained;
       }
     }
     try {
@@ -470,23 +615,182 @@ export async function relocate(
       }
     }
   } catch (error) {
+    failure = { error };
+    if (error instanceof ToolRecoveryError) retained = error;
     if (!committed && held) {
       try {
         if (held.moved) {
           await removeOwned(published);
           published.clear();
-          await held.restore();
+          await held.restore(operation);
         } else await held.removeEmptyContainer();
       } catch (recoveryError) {
         // The old tree and any concurrently written target survive for explicit recovery.
         committed = true;
-        throw held.retained(error, recoveryError);
+        retained = held.retained(error, recoveryError);
+        failure = { error: retained };
       }
     }
-    throw error;
-  } finally {
-    // Never recursively delete a staging/published directory that another process may have changed.
-    if (!committed) await removeOwned(published);
-    await removeOwned(staged);
   }
+  // Keep the original outcome until physical cleanup and its journal outcome have both settled.
+  let cleaned = false,
+    cleanupFailure: unknown;
+  try {
+    if (!committed) await removeOwned(published);
+    cleaned = await removeOwned(staged);
+    if (
+      operation &&
+      !retained &&
+      ((await stat(stage)) || (await stat(operation.record.directory)))
+    )
+      cleaned = false;
+  } catch (error) {
+    if (!operation) throw error;
+    cleaned = false;
+    cleanupFailure = error;
+  }
+  if (operation) {
+    if (!cleaned && !retained)
+      retained = new ToolRecoveryError(
+        "FILE_TRANSFER_RECOVERY_REQUIRED",
+        `文件操作收尾仍需处理，请检查目标 ${to}、暂存 ${stage} 与旧内容保护区 ${operation.record.directory}`,
+        {
+          sourcePath: from,
+          targetPath: to,
+          stagePath: stage,
+          backupPath: operation.record.directory,
+          ...(cleanupFailure === undefined
+            ? {}
+            : {
+                reason:
+                  cleanupFailure instanceof Error
+                    ? cleanupFailure.message
+                    : String(cleanupFailure),
+              }),
+        }
+      );
+    if (retained) operation.settle(retained);
+    else operation.finish();
+    if (!cleaned) failure = { error: retained };
+  }
+  if (failure) throw failure.error;
+}
+
+/** Reconcile a dead owner's recorded paths only. The source is never removed during recovery. */
+export async function recoverReplacement(
+  operation: ReplacementOperation,
+  entries: ReplacementEntries
+): Promise<ToolRecoveryError> {
+  const record = operation.record,
+    parent = path.dirname(record.target);
+  const parentInfo = savedSnapshot(new Map([[parent, record.parent]])).get(
+    parent
+  )!.info;
+  const access: PathAccess = {
+    async guard(paths = []) {
+      const current = await stat(parent);
+      if (
+        !current ||
+        identity(current) !== identity(parentInfo) ||
+        (await canonicalPath(parent)) !== parent
+      )
+        changed("目标父目录已变化，恢复现场已保留");
+      for (const filename of paths)
+        if ((await canonicalPath(filename)) !== filename)
+          changed("恢复路径包含重定向链接");
+    },
+  };
+  await access.guard([record.stage, record.target, record.directory]);
+  const held = new HeldTarget(record.target, record.directory, parentInfo);
+  held.entries = savedSnapshot(entries.previous);
+  for (const [filename, entry] of savedSnapshot(entries.container))
+    held.container.set(filename, entry);
+  const backup = await stat(held.backup),
+    container = await stat(record.directory);
+  const checkContainer = async () => {
+    await access.guard([record.directory, held.backup]);
+    const expected = held.container.get(record.directory);
+    const current = await stat(record.directory);
+    if (!expected || !current || identity(current) !== identity(expected.info))
+      changed("旧目标保护区身份已变化");
+  };
+  const committed = record.phase === "committed";
+  const published = committed || record.phase === "restored";
+  if (published) {
+    const targetSnapshot = savedSnapshot(
+      committed ? entries.published : entries.rollback
+    );
+    if (!targetSnapshot.has(record.target)) changed("发布结果需要人工确认");
+    for (const [filename, entry] of targetSnapshot) {
+      await access.guard([filename]);
+      const current = await stat(filename);
+      if (
+        !current ||
+        (entry.directory
+          ? identity(current) !== identity(entry.info)
+          : committed
+            ? version(current) !== version(entry.info)
+            : !sameFile(current, entry.info))
+      )
+        changed("发布后的目标已变化，旧目标保护区已保留");
+    }
+    if (container) {
+      await checkContainer();
+      if (
+        !(await removeOwned(held.entries, async (paths) => {
+          await checkContainer();
+          await access.guard(paths);
+        }))
+      )
+        changed("旧目标保护区有新增或修改内容");
+      await held.removeEmptyContainer();
+    } else if (backup) changed("旧目标保护区已变化");
+  } else if (backup) {
+    await checkContainer();
+    const expected = held.entries.get(held.backup);
+    if (!expected || identity(backup) !== identity(expected.info))
+      changed("旧目标身份已变化");
+    const partial = savedSnapshot(
+      record.phase === "restoring" ? entries.rollback : entries.published
+    );
+    if (!(await removeOwned(partial, (paths) => access.guard(paths))))
+      changed("发布中的目标已被修改");
+    await held.restore(operation);
+  } else {
+    // A crash before rename leaves the original target untouched. A missing original without its backup needs review.
+    const target = await stat(record.target),
+      expected = held.entries.get(held.backup);
+    if (!target || !expected || identity(target) !== identity(expected.info))
+      changed("旧目标与保护区需要人工确认");
+    if (container) {
+      await checkContainer();
+      await held.removeEmptyContainer();
+    }
+  }
+  if (
+    !(await removeOwned(savedSnapshot(entries.staged), (paths) =>
+      access.guard(paths)
+    ))
+  )
+    changed("暂存路径有新增或修改内容");
+  // An entry created just before its checkpoint has no proven identity and is deliberately retained.
+  if ((await stat(record.stage)) || (await stat(record.directory)))
+    changed("操作现场仍有待确认内容");
+  if (committed && record.method === "move_file" && (await stat(record.source)))
+    return new ToolRecoveryError(
+      "FILE_MOVE_SOURCE_RETAINED",
+      `目标副本已保存到 ${record.target}，中断后的源路径 ${record.source} 已保留，请检查两处内容后处理源路径`,
+      { sourcePath: record.source, targetPath: record.target }
+    );
+  return new ToolRecoveryError(
+    "FILE_TRANSFER_RECOVERED",
+    committed
+      ? "文件操作中断后的暂存已清理，请检查目标后重新发起后续操作"
+      : "文件操作中断，旧目标已恢复，源路径保持原样",
+    {
+      sourcePath: record.source,
+      targetPath: record.target,
+      recovery: committed ? "published" : "rolledBack",
+    }
+  );
 }

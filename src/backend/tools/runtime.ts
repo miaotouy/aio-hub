@@ -1142,6 +1142,45 @@ export class BackendToolRuntime {
       }
     });
   }
+  /** Attach a local journal outcome to its original receipt before startup admits new work. */
+  async recordFileRecovery(
+    id: string,
+    error: ToolRecoveryError
+  ): Promise<boolean> {
+    await this.initialize();
+    return this.transaction(async () => {
+      const record = await this.storage.findTask({ id });
+      if (!record) return false;
+      const task = this.validateRecord(record);
+      if (
+        task.toolId !== "aio-file-operator" ||
+        !["copy_file", "move_file"].includes(task.method)
+      )
+        return false;
+      if (
+        !terminal(task) ||
+        this.running.has(id) ||
+        this.pendingResults.has(id) ||
+        this.unsaved.has(id)
+      )
+        return false;
+      // Completed effects and explicitly cleared receipts have already settled their observable outcome.
+      if (task.status === "completed" || task.resultClearedAt !== undefined)
+        return true;
+      task.error = { code: error.code, message: error.message };
+      task.result = error.details;
+      await this.storage.write({ ...this.state, tasks: [record] }, [id]);
+      this.state = {
+        ...this.state,
+        tasks: this.state.tasks.map((current) =>
+          current.snapshot.id === id ? record : current
+        ),
+      };
+      this.archiveSizes.delete(id);
+      this.publish(task, task.status);
+      return true;
+    });
+  }
   async clearTaskResult(id: string): Promise<ToolTaskSnapshot> {
     if (typeof id !== "string" || !id || id.length > 128)
       throw new ToolRuntimeError("INVALID_COMMAND", "请选择工具任务");
@@ -1164,6 +1203,7 @@ export class BackendToolRuntime {
             [
               "FILE_REPLACE_BACKUP_RETAINED",
               "FILE_MOVE_SOURCE_RETAINED",
+              "FILE_TRANSFER_RECOVERY_REQUIRED",
             ].includes(task.error?.code ?? "")
           )
             throw new ToolRuntimeError(

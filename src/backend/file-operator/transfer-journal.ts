@@ -1,0 +1,441 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { applicationPath } from "../../background-runtime/host/application-files";
+import { withinPath } from "../../background-runtime/host/file-security";
+import { openSessionDatabase, type SessionDatabase } from "../chat/database";
+import { ToolRecoveryError, ToolRuntimeError } from "../tools/types";
+import type { JsonValue } from "../../shared/runtime/tools";
+import { recoverReplacement } from "./transfer";
+
+export const FILE_REPLACEMENT_ROOT = "backend/file-replacements";
+const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+export type ReplacementPhase =
+  | "staging"
+  | "displacing"
+  | "publishing"
+  | "committed"
+  | "restoring"
+  | "restored"
+  | "settled";
+export type ReplacementBucket =
+  "staged" | "published" | "previous" | "container" | "rollback";
+export interface ReplacementInfo {
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  atimeMs: number;
+  mode: number;
+  directory: boolean;
+}
+export interface ReplacementRecord {
+  id: string;
+  taskId: string;
+  owner: string;
+  pid: number;
+  method: string;
+  source: string;
+  target: string;
+  stage: string;
+  directory: string;
+  parent: ReplacementInfo;
+  phase: ReplacementPhase;
+  report?: { code: string; message: string; details: JsonValue };
+}
+export interface ReplacementRecoveryReport {
+  id: string;
+  taskId: string;
+  error: ToolRecoveryError;
+}
+export type ReplacementEntries = Record<
+  ReplacementBucket,
+  Map<string, ReplacementInfo>
+>;
+const object = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+function invalid(): never {
+  throw new ToolRuntimeError(
+    "FILE_RECOVERY_JOURNAL_INVALID",
+    "文件恢复记录已损坏，请保留现场并检查应用数据目录中的文件恢复日志"
+  );
+}
+function validInfo(v: unknown): v is ReplacementInfo {
+  return (
+    object(v) &&
+    typeof v.directory === "boolean" &&
+    ["dev", "ino", "size", "mtimeMs", "ctimeMs", "atimeMs", "mode"].every(
+      (k) => typeof v[k] === "number" && Number.isFinite(v[k])
+    ) &&
+    Number(v.ino) > 0 &&
+    Number(v.dev) >= 0 &&
+    Number(v.size) >= 0
+  );
+}
+function parse(text: string): ReplacementRecord {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    invalid();
+  }
+  if (
+    !object(value) ||
+    typeof value.id !== "string" ||
+    !UUID.test(value.id) ||
+    typeof value.owner !== "string" ||
+    !UUID.test(value.owner) ||
+    !Number.isSafeInteger(value.pid) ||
+    Number(value.pid) < 1 ||
+    typeof value.taskId !== "string" ||
+    !value.taskId ||
+    value.taskId.length > 128 ||
+    !["copy_file", "move_file"].includes(String(value.method)) ||
+    !validInfo(value.parent) ||
+    !value.parent.directory ||
+    ![
+      "staging",
+      "displacing",
+      "publishing",
+      "committed",
+      "restoring",
+      "restored",
+      "settled",
+    ].includes(String(value.phase))
+  )
+    invalid();
+  for (const key of ["source", "target", "stage", "directory"])
+    if (
+      typeof value[key] !== "string" ||
+      !path.isAbsolute(value[key] as string) ||
+      path.normalize(value[key] as string) !== value[key] ||
+      (value[key] as string).includes("\0")
+    )
+      invalid();
+  const record = value as unknown as ReplacementRecord;
+  const parent = path.dirname(record.target),
+    base = "." + path.basename(record.target) + ".aio-" + record.id;
+  if (
+    parent === record.target ||
+    withinPath(record.source, record.target) ||
+    withinPath(record.target, record.source) ||
+    record.stage !== path.join(parent, base + ".tmp") ||
+    record.directory !== path.join(parent, base + ".previous")
+  )
+    invalid();
+  if (
+    record.phase === "settled" &&
+    (!object(record.report) ||
+      typeof record.report.code !== "string" ||
+      typeof record.report.message !== "string" ||
+      record.report.details === undefined)
+  )
+    invalid();
+  return record;
+}
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+/** Local-only operation journal. Each filesystem checkpoint writes bounded rows, never a whole growing tree. */
+export class FileReplacementJournals {
+  private owner = randomUUID();
+  private db?: SessionDatabase;
+  private opening?: Promise<SessionDatabase>;
+  private recovering?: Promise<ReplacementRecoveryReport[]>;
+  constructor(private root: string) {}
+  private database() {
+    return (this.opening ??= (async () => {
+      const relative = FILE_REPLACEMENT_ROOT + "/journal.sqlite";
+      const filename = await applicationPath(this.root, relative);
+      for (const suffix of ["-wal", "-shm", "-journal"])
+        await applicationPath(this.root, relative + suffix);
+      await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
+      const db = await openSessionDatabase(filename);
+      try {
+        await fs.chmod(filename, 0o600);
+        db.exec(`CREATE TABLE IF NOT EXISTS replacements(id TEXT PRIMARY KEY, record TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS replacement_entries(operation_id TEXT NOT NULL REFERENCES replacements(id) ON DELETE CASCADE, bucket TEXT NOT NULL, path TEXT NOT NULL, info TEXT NOT NULL, PRIMARY KEY(operation_id,bucket,path));`);
+        return (this.db = db);
+      } catch (error) {
+        db.close();
+        throw error;
+      }
+    })());
+  }
+  private transaction<T>(db: SessionDatabase, action: () => T): T {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = action();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
+  }
+  private checkAvailable(db: SessionDatabase, paths: string[]) {
+    for (const row of db.prepare("SELECT record FROM replacements").all()) {
+      const other = parse(String(row.record));
+      if (
+        other.phase !== "settled" &&
+        paths.some((filename) =>
+          [other.source, other.target, other.stage, other.directory].some(
+            (owned) =>
+              withinPath(filename, owned) || withinPath(owned, filename)
+          )
+        )
+      )
+        throw new ToolRuntimeError(
+          "FILE_TRANSFER_ACTIVE",
+          "操作路径仍由另一个文件任务持有，请等待原任务结束后重试"
+        );
+    }
+  }
+  async assertAvailable(paths: string[]) {
+    await this.recover();
+    this.checkAvailable(await this.database(), paths);
+  }
+  async begin(
+    input: Pick<
+      ReplacementRecord,
+      "taskId" | "method" | "source" | "target" | "parent"
+    >
+  ) {
+    await this.recover();
+    const managed = await applicationPath(this.root, FILE_REPLACEMENT_ROOT);
+    if (
+      [input.source, input.target].some(
+        (filename) =>
+          withinPath(filename, managed) || withinPath(managed, filename)
+      )
+    )
+      throw new ToolRuntimeError(
+        "FILE_PATH_CONFLICT",
+        "操作路径与应用文件恢复目录重叠，请选择独立的工作目录"
+      );
+    const db = await this.database(),
+      id = randomUUID(),
+      base = "." + path.basename(input.target) + ".aio-" + id;
+    const record: ReplacementRecord = {
+      ...input,
+      id,
+      owner: this.owner,
+      pid: process.pid,
+      phase: "staging",
+      stage: path.join(path.dirname(input.target), base + ".tmp"),
+      directory: path.join(path.dirname(input.target), base + ".previous"),
+    };
+    parse(JSON.stringify(record));
+    this.transaction(db, () => {
+      if (
+        Number(
+          db.prepare("SELECT COUNT(*) AS count FROM replacements").get()?.count
+        ) >= 1024
+      )
+        throw new ToolRuntimeError(
+          "FILE_RECOVERY_PENDING",
+          "文件恢复记录较多，请先处理待恢复任务后重试"
+        );
+      this.checkAvailable(db, [input.source, input.target]);
+      db.prepare("INSERT INTO replacements VALUES(?,?)").run(
+        id,
+        JSON.stringify(record)
+      );
+    });
+    return new ReplacementOperation(record, db);
+  }
+  private entries(
+    db: SessionDatabase,
+    record: ReplacementRecord
+  ): ReplacementEntries {
+    const entries: ReplacementEntries = {
+      staged: new Map(),
+      published: new Map(),
+      previous: new Map(),
+      container: new Map(),
+      rollback: new Map(),
+    };
+    for (const row of db
+      .prepare(
+        "SELECT bucket,path,info FROM replacement_entries WHERE operation_id=? ORDER BY length(path),path"
+      )
+      .all(record.id)) {
+      const bucket = String(row.bucket) as ReplacementBucket,
+        filename = String(row.path);
+      if (!Object.prototype.hasOwnProperty.call(entries, bucket)) invalid();
+      const root =
+        bucket === "staged"
+          ? record.stage
+          : bucket === "previous"
+            ? path.join(record.directory, "previous")
+            : bucket === "container"
+              ? record.directory
+              : record.target;
+      if (
+        path.normalize(filename) !== filename ||
+        !withinPath(filename, root) ||
+        (bucket === "container" && filename !== root)
+      )
+        invalid();
+      let info: unknown;
+      try {
+        info = JSON.parse(String(row.info));
+      } catch {
+        invalid();
+      }
+      if (!validInfo(info)) invalid();
+      entries[bucket].set(filename, info);
+    }
+    return entries;
+  }
+  recover(): Promise<ReplacementRecoveryReport[]> {
+    return (this.recovering ??= (async () => {
+      const db = await this.database(),
+        reports: ReplacementRecoveryReport[] = [];
+      const rows = db
+        .prepare("SELECT id,record FROM replacements ORDER BY id")
+        .all();
+      if (rows.length > 1024) invalid();
+      for (const row of rows) {
+        const claimed = this.transaction(db, () => {
+          const current = db
+            .prepare("SELECT record FROM replacements WHERE id=?")
+            .get(String(row.id));
+          if (!current) return;
+          const record = parse(String(current.record));
+          if (record.id !== row.id) invalid();
+          if (record.phase !== "settled" && alive(record.pid)) return;
+          record.owner = this.owner;
+          record.pid = process.pid;
+          db.prepare("UPDATE replacements SET record=? WHERE id=?").run(
+            JSON.stringify(record),
+            record.id
+          );
+          return record;
+        });
+        if (!claimed) continue;
+        const operation = new ReplacementOperation(claimed, db);
+        if (claimed.phase !== "settled") {
+          let error: ToolRecoveryError;
+          try {
+            error = await recoverReplacement(
+              operation,
+              this.entries(db, claimed)
+            );
+          } catch (failure) {
+            error = new ToolRecoveryError(
+              "FILE_TRANSFER_RECOVERY_REQUIRED",
+              `文件操作中断后的现场已保留，请检查目标 ${claimed.target}、暂存 ${claimed.stage} 与旧内容保护区 ${claimed.directory}`,
+              {
+                sourcePath: claimed.source,
+                targetPath: claimed.target,
+                stagePath: claimed.stage,
+                backupPath: claimed.directory,
+                reason:
+                  failure instanceof Error ? failure.message : String(failure),
+              }
+            );
+          }
+          operation.settle(error);
+        }
+        const report = operation.record.report!;
+        reports.push({
+          id: claimed.id,
+          taskId: claimed.taskId,
+          error: new ToolRecoveryError(
+            report.code,
+            report.message,
+            report.details
+          ),
+        });
+      }
+      return reports;
+    })());
+  }
+  async acknowledge(id: string) {
+    const db = await this.database();
+    // An acknowledged report has already reached its durable task receipt.
+    db.prepare(
+      "DELETE FROM replacements WHERE id=? AND json_extract(record,'$.phase')='settled'"
+    ).run(id);
+  }
+  async close() {
+    await this.opening?.catch(() => {});
+    this.db?.close();
+    this.db = undefined;
+    this.opening = undefined;
+  }
+}
+
+export class ReplacementOperation {
+  constructor(
+    readonly record: ReplacementRecord,
+    private db: SessionDatabase
+  ) {}
+  phase(value: ReplacementPhase) {
+    const next = { ...this.record, phase: value };
+    this.db
+      .prepare("UPDATE replacements SET record=? WHERE id=?")
+      .run(JSON.stringify(next), next.id);
+    Object.assign(this.record, next);
+  }
+  remember(bucket: ReplacementBucket, filename: string, info: ReplacementInfo) {
+    this.db
+      .prepare(
+        "INSERT INTO replacement_entries VALUES(?,?,?,?) ON CONFLICT(operation_id,bucket,path) DO UPDATE SET info=excluded.info"
+      )
+      .run(this.record.id, bucket, filename, JSON.stringify(info));
+  }
+  snapshot(
+    bucket: ReplacementBucket,
+    entries: Iterable<[string, ReplacementInfo]>
+  ) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const [filename, info] of entries)
+        this.remember(bucket, filename, info);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
+  }
+  forget(bucket: ReplacementBucket, filename: string) {
+    this.db
+      .prepare(
+        "DELETE FROM replacement_entries WHERE operation_id=? AND bucket=? AND path=?"
+      )
+      .run(this.record.id, bucket, filename);
+  }
+  settle(error: ToolRecoveryError) {
+    const next: ReplacementRecord = {
+      ...this.record,
+      phase: "settled",
+      report: {
+        code: error.code,
+        message: error.message,
+        details: error.details ?? null,
+      },
+    };
+    this.db
+      .prepare("UPDATE replacements SET record=? WHERE id=?")
+      .run(JSON.stringify(next), next.id);
+    Object.assign(this.record, next);
+  }
+  finish() {
+    this.db.prepare("DELETE FROM replacements WHERE id=?").run(this.record.id);
+  }
+}

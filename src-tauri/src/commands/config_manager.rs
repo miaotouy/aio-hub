@@ -101,6 +101,7 @@ fn is_repository_transfer_path(relative: &str) -> bool {
         "backend/tool-transfer",
         "backend/repository-transfer",
         "backend/repository-archives",
+        "backend/file-replacements",
     ]
     .iter()
     .any(|root| value == *root || value.starts_with(&format!("{root}/")))

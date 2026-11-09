@@ -37,9 +37,11 @@ const labels: Record<ToolTaskStatus, string> = {
 const active = (task: ToolTaskSnapshot) =>
   ["accepted", "running", "waitingApproval"].includes(task.status);
 const needsRecovery = (task: ToolTaskSnapshot) =>
-  ["FILE_REPLACE_BACKUP_RETAINED", "FILE_MOVE_SOURCE_RETAINED"].includes(
-    task.error?.code ?? ""
-  );
+  [
+    "FILE_REPLACE_BACKUP_RETAINED",
+    "FILE_MOVE_SOURCE_RETAINED",
+    "FILE_TRANSFER_RECOVERY_REQUIRED",
+  ].includes(task.error?.code ?? "");
 const title = (task: ToolTaskSnapshot) => {
   const tool = toolCatalog.get(task.toolId);
   const method = tool?.methods.find((method) => method.name === task.method);

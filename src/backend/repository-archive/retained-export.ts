@@ -22,18 +22,18 @@ import { publishFile, relocate } from "../file-operator/transfer";
 import { ToolRuntimeError } from "../tools/types";
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-const ROOT = "backend/repository-restores/exports";
+export const ROOT = "backend/repository-restores/exports";
 const MAX_FILE = 256 * 1024 ** 2,
   MAX_TOTAL = 1024 ** 3,
   MAX_ENTRIES = 20000;
-interface Entry {
+export interface Entry {
   name: string;
   directory: boolean;
   version: string;
   size?: number;
   sha256?: string;
 }
-interface ExportRecord {
+export interface ExportRecord {
   operationId: string;
   siteId: string;
   directory: string;
@@ -44,7 +44,7 @@ interface ExportRecord {
   sources: { backup: Entry[]; stage: Entry[] };
   manifest: string;
 }
-interface Site {
+export interface Site {
   record: ReplacementRecord;
   retainedAt: number;
   entries: Record<string, string | number | null>[];
@@ -52,21 +52,21 @@ interface Site {
 function fail(message: string): never {
   throw new ToolRuntimeError("REPOSITORY_RECOVERY_EXPORT_REQUIRED", message);
 }
-const identity = (s: Stats) => JSON.stringify([s.dev, s.ino]);
-const version = (s: Stats) =>
+export const identity = (s: Stats) => JSON.stringify([s.dev, s.ino]);
+export const version = (s: Stats) =>
   JSON.stringify([s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs, s.mode]);
-async function stat(filename: string) {
+export async function stat(filename: string) {
   return fs.lstat(filename).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return undefined;
   });
 }
-async function direct(filename: string) {
+export async function direct(filename: string) {
   if (path.relative(filename, await canonicalPath(filename)))
     fail("另存路径包含重定向链接，请选择普通目录并重试");
 }
 /** Bounded streaming read with both open-handle and path identity checks. */
-async function tree(filename: string): Promise<Entry[]> {
+export async function tree(filename: string): Promise<Entry[]> {
   const entries: Entry[] = [];
   let total = 0;
   await direct(filename);
@@ -141,7 +141,7 @@ function content(entries: Entry[]) {
       .sort((a, b) => a.name.localeCompare(b.name))
   );
 }
-function packageEntries(saved: ExportRecord): Entry[] {
+export function packageEntries(saved: ExportRecord): Entry[] {
   return [
     { name: "", directory: true, version: "" },
     ...(["backup", "stage"] as const).flatMap((bucket) =>
@@ -159,9 +159,11 @@ function packageEntries(saved: ExportRecord): Entry[] {
     },
   ];
 }
-async function verify(filename: string, expected: Entry[]) {
-  if (content(await tree(filename)) !== content(expected))
+export async function verify(filename: string, expected: Entry[]) {
+  const actual = await tree(filename);
+  if (content(actual) !== content(expected))
     fail(`副本内容与已受理记录不同，请保留原现场并检查 ${filename}`);
+  return actual;
 }
 
 /** Export is deliberately copy-only. Its trusted receipt survives caller timeouts and host restart. */
@@ -207,13 +209,17 @@ export async function exportRetainedRecovery(
       );
     }
   };
-  await guardSources();
   const row = db
     .prepare(
       "SELECT record FROM retained_recovery_exports WHERE operation_id=?"
     )
     .get(operationId);
   let saved: ExportRecord;
+  const cleanup = db
+    .prepare("SELECT site_id FROM retained_recovery_cleanup WHERE site_id=?")
+    .get(site.record.id);
+  if (cleanup && (!row || !JSON.parse(String(row.record)).verifiedAt))
+    fail("该现场已进入最终确认，请继续清理或查看已保存的副本");
   if (row) {
     saved = JSON.parse(String(row.record));
     if (
@@ -226,6 +232,7 @@ export async function exportRetainedRecovery(
     )
       fail("另存请求与已受理现场或目录不同，请刷新记录后继续");
   } else {
+    await guardSources();
     const count = Number(
       db
         .prepare(
@@ -284,12 +291,13 @@ export async function exportRetainedRecovery(
       JSON.stringify(saved)
     );
   }
-  const workspace = await applicationPath(
-    root,
-    ROOT + "/" + operationId + "/bundle"
-  );
+  const workspace = path.join(root, ...ROOT.split("/"), operationId, "bundle");
   const guard = async (paths: string[] = []) => {
-    await guardSources();
+    checkLock();
+    if (!saved.verifiedAt) {
+      await guardSources();
+      await applicationPath(root, ROOT + "/" + operationId + "/bundle");
+    }
     await direct(directory);
     await direct(saved.destinationPath);
     const now = await fs.lstat(directory);
@@ -299,7 +307,6 @@ export async function exportRetainedRecovery(
       identity(now) !== saved.parentIdentity
     )
       fail("另存目录身份已变化，请检查目的地后重试");
-    await applicationPath(root, ROOT + "/" + operationId + "/bundle");
     for (const filename of paths) await direct(filename);
   };
   const expected = packageEntries(saved);

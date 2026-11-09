@@ -199,6 +199,13 @@ async function removeOwned(
   }
   return complete;
 }
+/** Repository finalization supplies a durable, preverified ownership snapshot. */
+export function removeOwnedEntries(
+  entries: Map<string, ReplacementInfo>,
+  guard: TransferAccess["guard"]
+) {
+  return removeOwned(savedSnapshot(entries), guard);
+}
 async function copyTree(
   source: string,
   destination: string,

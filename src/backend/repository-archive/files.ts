@@ -230,6 +230,17 @@ export class RepositoryFileTransaction {
       true
     );
   }
+  finishRecovery(siteId: string, operationId: string) {
+    return this.serial(
+      () =>
+        this.journals.finishRetainedRecovery(
+          siteId,
+          operationId,
+          this.checkLock
+        ),
+      true
+    );
+  }
   retryRecovery() {
     return this.serial(async () => {
       try {

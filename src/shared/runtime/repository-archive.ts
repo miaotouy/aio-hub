@@ -66,7 +66,15 @@ export interface RetainedRecoveryExport {
   /** Last successful byte-for-byte verification; later external edits remain possible. */
   verifiedAt?: number;
 }
+export interface RetainedRecoveryCleanup {
+  operationId: string;
+  phase: "sources" | "cache" | "complete";
+  startedAt: number;
+  completedAt?: number;
+  rescuePath?: string;
+}
 export interface RetainedRepositoryRecovery {
+  cleanup?: RetainedRecoveryCleanup;
   siteId: string;
   export?: RetainedRecoveryExport;
   targetPath: string;
@@ -79,6 +87,8 @@ export interface RepositoryRecoveryStatus {
   reviewToken?: string;
   reviewProblem?: string;
   preserveAllowed: boolean;
+  completedCount: number;
+  completed: RetainedRepositoryRecovery[];
   retainedCount: number;
   retained: RetainedRepositoryRecovery[];
   pendingCount: number;
@@ -91,8 +101,13 @@ export const REPOSITORY_RECOVERY_METHODS = [
   "repositories.retryRecovery",
   "repositories.preserveRecovery",
   "repositories.exportRecovery",
+  "repositories.finishRecovery",
 ] as const;
 export interface RepositoryArchiveRpc {
+  "repositories.finishRecovery": {
+    params: { siteId: string; operationId: string };
+    result: RepositoryRecoveryStatus;
+  };
   "repositories.exportRecovery": {
     params: { siteId: string; operationId: string; directory: string };
     result: RepositoryRecoveryStatus;

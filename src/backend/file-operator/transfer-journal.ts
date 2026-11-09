@@ -278,6 +278,7 @@ export class FileReplacementJournals {
           CREATE TABLE IF NOT EXISTS retained_replacements(id TEXT PRIMARY KEY, review TEXT NOT NULL REFERENCES retained_recovery_decisions(review), record TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS retained_replacement_entries(operation_id TEXT NOT NULL REFERENCES retained_replacements(id), bucket TEXT NOT NULL, path TEXT NOT NULL, info TEXT NOT NULL, PRIMARY KEY(operation_id,bucket,path));
           CREATE TABLE IF NOT EXISTS retained_recovery_exports(operation_id TEXT PRIMARY KEY, site_id TEXT NOT NULL REFERENCES retained_replacements(id), record TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS retained_recovery_cleanup(site_id TEXT PRIMARY KEY REFERENCES retained_replacements(id), operation_id TEXT NOT NULL REFERENCES retained_recovery_exports(operation_id), record TEXT NOT NULL);
           CREATE INDEX IF NOT EXISTS retained_recovery_exports_site ON retained_recovery_exports(site_id);
           CREATE INDEX IF NOT EXISTS retained_replacements_review ON retained_replacements(review);
           CREATE INDEX IF NOT EXISTS retained_replacements_task ON retained_replacements(json_extract(record,'$.taskId'));
@@ -785,35 +786,61 @@ export class FileReplacementJournals {
   async inspectRetainedRecovery() {
     if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
     const db = await this.database();
-    const count = Number(
-      db.prepare("SELECT COUNT(*) AS count FROM retained_replacements").get()!
-        .count
-    );
-    const retained = db
-      .prepare(
-        `SELECT r.id,record,retained_at FROM retained_replacements r
-      JOIN retained_recovery_decisions d ON d.review=r.review ORDER BY d.retained_at DESC,r.id LIMIT 64`
-      )
-      .all()
-      .map((row) => {
-        const record = parse(String(row.record));
-        return {
-          siteId: record.id,
-          ...retainedExportProjection(db, record.id),
-          targetPath: record.target,
-          stagePath: record.stage,
-          backupPath: record.directory,
-          retainedAt: Number(row.retained_at),
-        };
-      });
-    return { retainedCount: count, retained };
+    const projection = (complete: boolean) => {
+      const where = complete
+        ? "json_extract(c.record,'$.phase')='complete'"
+        : "(c.site_id IS NULL OR json_extract(c.record,'$.phase')!='complete')";
+      const from =
+        "FROM retained_replacements r JOIN retained_recovery_decisions d ON d.review=r.review LEFT JOIN retained_recovery_cleanup c ON c.site_id=r.id WHERE " +
+        where;
+      const count = Number(
+        db.prepare("SELECT COUNT(*) AS count " + from).get()!.count
+      );
+      const sites = db
+        .prepare(
+          "SELECT r.id,r.record,d.retained_at,c.record AS cleanup " +
+            from +
+            " ORDER BY COALESCE(json_extract(c.record,'$.completedAt'),d.retained_at) DESC,r.id LIMIT 64"
+        )
+        .all()
+        .map((row) => {
+          const record = parse(String(row.record));
+          const cleanup = row.cleanup
+            ? JSON.parse(String(row.cleanup))
+            : undefined;
+          return {
+            siteId: record.id,
+            ...retainedExportProjection(db, record.id),
+            ...(cleanup
+              ? {
+                  cleanup: {
+                    operationId: cleanup.operationId,
+                    phase: cleanup.phase,
+                    startedAt: cleanup.startedAt,
+                    ...(cleanup.completedAt
+                      ? { completedAt: cleanup.completedAt }
+                      : { rescuePath: cleanup.bundlePath }),
+                  },
+                }
+              : {}),
+            targetPath: record.target,
+            stagePath: record.stage,
+            backupPath: record.directory,
+            retainedAt: Number(row.retained_at),
+          };
+        });
+      return { count, sites };
+    };
+    const active = projection(false),
+      completed = projection(true);
+    return {
+      retainedCount: active.count,
+      retained: active.sites,
+      completedCount: completed.count,
+      completed: completed.sites,
+    };
   }
-  async exportRetainedRecovery(
-    siteId: string,
-    operationId: string,
-    directory: string,
-    guard: () => void
-  ) {
+  private async retainedSite(siteId: string) {
     if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
     const db = await this.database();
     const row = db
@@ -833,16 +860,38 @@ export class FileReplacementJournals {
         "SELECT bucket,path,info FROM retained_replacement_entries WHERE operation_id=? ORDER BY bucket,path"
       )
       .all(siteId);
+    return {
+      db,
+      site: { record, entries, retainedAt: Number(row.retained_at) },
+    };
+  }
+  async exportRetainedRecovery(
+    siteId: string,
+    operationId: string,
+    directory: string,
+    guard: () => void
+  ) {
+    const { db, site } = await this.retainedSite(siteId);
     const { exportRetainedRecovery } =
       await import("../repository-archive/retained-export");
     return exportRetainedRecovery(
       this.root,
       db,
-      { record, entries, retainedAt: Number(row.retained_at) },
+      site,
       operationId,
       directory,
       guard
     );
+  }
+  async finishRetainedRecovery(
+    siteId: string,
+    operationId: string,
+    guard: () => void
+  ) {
+    const { db, site } = await this.retainedSite(siteId);
+    const { finishRetainedRecovery } =
+      await import("../repository-archive/retained-cleanup");
+    return finishRetainedRecovery(this.root, db, site, operationId, guard);
   }
   private async decide(operation: ReplacementOperation) {
     const committed = await this.repository!.committed(operation.record.taskId);
@@ -972,9 +1021,9 @@ export class FileReplacementJournals {
 function retainedExportProjection(db: SessionDatabase, siteId: string) {
   const row = db
     .prepare(
-      "SELECT record FROM retained_recovery_exports WHERE site_id=? ORDER BY rowid DESC LIMIT 1"
+      "SELECT record FROM retained_recovery_exports WHERE site_id=? ORDER BY (operation_id=(SELECT operation_id FROM retained_recovery_cleanup WHERE site_id=?)) DESC,rowid DESC LIMIT 1"
     )
-    .get(siteId);
+    .get(siteId, siteId);
   if (!row) return {};
   const saved = JSON.parse(String(row.record));
   return {

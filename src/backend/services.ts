@@ -607,6 +607,7 @@ export class BackendServices {
     if ((REPOSITORY_RECOVERY_METHODS as readonly string[]).includes(method)) {
       const preserve = method === "repositories.preserveRecovery";
       const exportRecovery = method === "repositories.exportRecovery";
+      const finishRecovery = method === "repositories.finishRecovery";
       if (preserve) {
         assertArguments(payload);
         if (
@@ -628,6 +629,18 @@ export class BackendServices {
           throw new ToolRuntimeError(
             "INVALID_ARGUMENTS",
             "请选择保留现场及另存目录"
+          );
+      } else if (finishRecovery) {
+        assertArguments(payload);
+        if (
+          Object.keys(payload).length !== 2 ||
+          !["siteId", "operationId"].every(
+            (key) => typeof payload[key] === "string"
+          )
+        )
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "请刷新现场记录后重新确认清理"
           );
       } else if (payload !== null)
         throw new ToolRuntimeError("INVALID_ARGUMENTS", "配置恢复检查无需参数");
@@ -655,6 +668,12 @@ export class BackendServices {
             command.siteId,
             command.operationId,
             command.directory
+          );
+        } else if (finishRecovery) {
+          const command = payload as { siteId: string; operationId: string };
+          await this.repositoryFiles.finishRecovery(
+            command.siteId,
+            command.operationId
           );
         } else if (retry) await this.repositoryFiles.retryRecovery();
         const { issues, ...details } =

@@ -96,6 +96,8 @@ it("exposes a failed startup, retains an external edit, retries rollback and res
     preserveAllowed: false,
     retainedCount: 0,
     retained: [],
+    completedCount: 0,
+    completed: [],
   });
   expect(await fs.readFile(path.join(root, "module/config"), "utf8")).toBe(
     "old"
@@ -118,6 +120,8 @@ it("exposes a failed startup, retains an external edit, retries rollback and res
     preserveAllowed: false,
     retainedCount: 0,
     retained: [],
+    completedCount: 0,
+    completed: [],
   });
 });
 it("keeps legacy reports for review and allows explicit preservation of their evidence", async () => {
@@ -408,7 +412,7 @@ async function retainedSite() {
 async function exportSite(
   siteId: string,
   directory: string,
-  operationId = crypto.randomUUID()
+  operationId: string = crypto.randomUUID()
 ) {
   return (await backend!.call("repositories.exportRecovery", {
     siteId,
@@ -724,4 +728,510 @@ it("drains an admitted physical export before shutdown and preserves its receipt
     copied!.retained[0].export
   );
   expect(await fs.readFile(output, "utf8")).toBe("old");
+});
+
+async function copiedSite() {
+  const site = await retainedSite();
+  const directory = await destination();
+  const status = await exportSite(site.siteId, directory);
+  const copy = status.retained[0].export!;
+  const bundle = path.join(
+    root,
+    REPOSITORY_RESTORE_ROOT,
+    "exports",
+    copy.operationId,
+    "bundle"
+  );
+  return { site, copy, bundle };
+}
+async function finishSite(siteId: string, operationId: string) {
+  return (await backend!.call("repositories.finishRecovery", {
+    siteId,
+    operationId,
+  })) as RepositoryRecoveryStatus;
+}
+it("explicitly transfers a verified site, clears only original and working bytes and keeps completed provenance across restart", async () => {
+  const site = await retainedSite();
+  await fs.mkdir(path.join(site.stagePath, "empty"), { recursive: true });
+  await fs.writeFile(path.join(site.stagePath, "pending"), "pending bytes");
+  const directory = await destination();
+  const copy = (await exportSite(site.siteId, directory)).retained[0].export!;
+  const bundle = path.join(
+    root,
+    REPOSITORY_RESTORE_ROOT,
+    "exports",
+    copy.operationId,
+    "bundle"
+  );
+  const manifest = await fs.readFile(
+    path.join(copy.destinationPath, "recovery.json"),
+    "utf8"
+  );
+  const status = await finishSite(site.siteId, copy.operationId);
+  expect(status).toMatchObject({
+    retainedCount: 0,
+    retained: [],
+    completedCount: 1,
+    restartRequired: true,
+    completed: [
+      {
+        siteId: site.siteId,
+        cleanup: {
+          phase: "complete",
+          operationId: copy.operationId,
+          completedAt: expect.any(Number),
+        },
+      },
+    ],
+  });
+  expect(status.completed[0].cleanup?.rescuePath).toBeUndefined();
+  await expect(fs.lstat(site.backupPath)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await expect(fs.lstat(site.stagePath)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await expect(fs.lstat(bundle)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await fs.readFile(site.targetPath, "utf8")).toBe("external edit");
+  expect(
+    await fs.readFile(
+      path.join(copy.destinationPath, "backup/previous"),
+      "utf8"
+    )
+  ).toBe("old");
+  expect(
+    await fs.readFile(path.join(copy.destinationPath, "stage/pending"), "utf8")
+  ).toBe("pending bytes");
+  expect(
+    (
+      await fs.stat(path.join(copy.destinationPath, "stage/empty"))
+    ).isDirectory()
+  ).toBe(true);
+  expect(
+    await fs.readFile(path.join(copy.destinationPath, "recovery.json"), "utf8")
+  ).toBe(manifest);
+  await backend!.shutdown();
+  backend = new BackendServices(root);
+  await backend.initialize();
+  expect((await call("repositories.readRecovery")).completed).toEqual(
+    status.completed
+  );
+  const transfer = crypto.randomUUID();
+  for (const [method, payload] of [
+    [
+      "repositories.importFiles",
+      {
+        operationId: "interrupted",
+        files: `backend/repository-transfer/${transfer}-files.json`,
+        merge: false,
+      },
+    ],
+    [
+      "repositories.import",
+      {
+        operationId: "interrupted",
+        sessions: `llm-chat/session-transfer/${transfer}.sqlite`,
+        merge: false,
+      },
+    ],
+    [
+      "sessions.importRepository",
+      {
+        operationId: "interrupted",
+        relative: `llm-chat/session-transfer/${transfer}.sqlite`,
+        merge: false,
+      },
+    ],
+  ] as const)
+    await expect(backend.call(method, payload)).rejects.toMatchObject({
+      code: "REPOSITORY_RECOVERY_MANUALLY_RESOLVED",
+    });
+  // A lost final response cannot grant permission to consume later user files.
+  await fs.mkdir(site.backupPath);
+  await fs.writeFile(path.join(site.backupPath, "later"), "later user data");
+  await fs.rename(
+    path.dirname(site.targetPath),
+    path.join(root, "saved-completed-parent")
+  );
+  const redirected = await destination();
+  await fs.symlink(
+    redirected,
+    path.dirname(site.targetPath),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  expect(
+    (await exportSite(site.siteId, directory, copy.operationId)).completedCount
+  ).toBe(1);
+  expect(await fs.readdir(redirected)).toEqual([]);
+  await fs.rename(copy.destinationPath, path.join(directory, "moved-copy"));
+  expect(
+    (await finishSite(site.siteId, copy.operationId)).completed[0].cleanup
+  ).toEqual(status.completed[0].cleanup);
+  expect(
+    await fs.readFile(
+      path.join(
+        root,
+        "saved-completed-parent",
+        path.basename(site.backupPath),
+        "later"
+      ),
+      "utf8"
+    )
+  ).toBe("later user data");
+  await expect(exportSite(site.siteId, directory)).rejects.toThrow("最终确认");
+});
+it.each([
+  "source bytes",
+  "source replacement",
+  "unknown source",
+  "destination bytes",
+  "private bytes",
+])("refuses %s before accepting any cleanup", async (kind) => {
+  const { site, copy, bundle } = await copiedSite();
+  if (kind === "source bytes")
+    await fs.writeFile(
+      path.join(site.backupPath, "previous"),
+      "edited original"
+    );
+  if (kind === "source replacement") {
+    await fs.rename(
+      path.join(site.backupPath, "previous"),
+      path.join(root, "saved-original")
+    );
+    await fs.writeFile(path.join(site.backupPath, "previous"), "old");
+  }
+  if (kind === "unknown source")
+    await fs.writeFile(path.join(site.backupPath, "unregistered"), "new data");
+  if (kind === "destination bytes")
+    await fs.writeFile(
+      path.join(copy.destinationPath, "backup/previous"),
+      "modified copy"
+    );
+  if (kind === "private bytes")
+    await fs.writeFile(path.join(bundle, "backup/previous"), "modified cache");
+  await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
+    kind.startsWith("source") || kind === "unknown source"
+      ? "已有变化"
+      : "副本内容"
+  );
+  const status = await call("repositories.readRecovery");
+  expect(status).toMatchObject({ retainedCount: 1, completedCount: 0 });
+  expect(status.retained[0].cleanup).toBeUndefined();
+  expect(await fs.readFile(site.targetPath, "utf8")).toBe("external edit");
+  expect(
+    await fs.readFile(path.join(site.backupPath, "previous"), "utf8")
+  ).toBe(kind === "source bytes" ? "edited original" : "old");
+  expect(await fs.readFile(path.join(bundle, "backup/previous"), "utf8")).toBe(
+    kind === "private bytes" ? "modified cache" : "old"
+  );
+});
+it("requires a durable accepted cleanup record before removing original content", async () => {
+  const { site, copy, bundle } = await copiedSite();
+  const journal = new DatabaseSync(
+    path.join(root, REPOSITORY_RESTORE_ROOT, "journal.sqlite")
+  );
+  try {
+    journal.exec(
+      "CREATE TRIGGER reject_cleanup BEFORE INSERT ON retained_recovery_cleanup BEGIN SELECT RAISE(ABORT,'cleanup acceptance failed'); END;"
+    );
+    await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
+      "cleanup acceptance failed"
+    );
+    expect(
+      await fs.readFile(path.join(site.backupPath, "previous"), "utf8")
+    ).toBe("old");
+    expect(
+      await fs.readFile(path.join(bundle, "backup/previous"), "utf8")
+    ).toBe("old");
+    expect(
+      (await call("repositories.readRecovery")).retained[0].cleanup
+    ).toBeUndefined();
+    journal.exec("DROP TRIGGER reject_cleanup");
+  } finally {
+    journal.close();
+  }
+  expect((await finishSite(site.siteId, copy.operationId)).completedCount).toBe(
+    1
+  );
+});
+it("resumes partly consumed original content after restart and protects the complete rescue plus request binding", async () => {
+  const site = await retainedSite();
+  await fs.writeFile(
+    path.join(site.backupPath, "z-extra"),
+    "extra retained bytes"
+  );
+  const directory = await destination();
+  const copy = (await exportSite(site.siteId, directory)).retained[0].export!;
+  const original = fs.unlink.bind(fs);
+  const hook = vi.spyOn(fs, "unlink").mockImplementation((async (filename) => {
+    if (String(filename) === path.join(site.backupPath, "previous"))
+      throw new Error("source temporarily busy");
+    return original(filename);
+  }) as typeof fs.unlink);
+  try {
+    await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
+      "source temporarily busy"
+    );
+  } finally {
+    hook.mockRestore();
+  }
+  const pending = (await call("repositories.readRecovery")).retained[0];
+  expect(pending.cleanup).toMatchObject({
+    phase: "sources",
+    operationId: copy.operationId,
+  });
+  await expect(
+    fs.lstat(path.join(site.backupPath, "z-extra"))
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    await fs.readFile(
+      path.join(pending.cleanup!.rescuePath!, "backup/z-extra"),
+      "utf8"
+    )
+  ).toBe("extra retained bytes");
+  await expect(finishSite(site.siteId, crypto.randomUUID())).rejects.toThrow(
+    "原确认"
+  );
+  await expect(exportSite(site.siteId, directory)).rejects.toThrow("最终确认");
+  await backend!.shutdown();
+  backend = new BackendServices(root);
+  await backend.initialize();
+  expect((await finishSite(site.siteId, copy.operationId)).completedCount).toBe(
+    1
+  );
+  expect(
+    await fs.readFile(path.join(copy.destinationPath, "backup/z-extra"), "utf8")
+  ).toBe("extra retained bytes");
+  expect(await fs.readFile(site.targetPath, "utf8")).toBe("external edit");
+});
+it("resumes partly consumed working bytes, retaining external edits to the remaining rescue until they are moved aside", async () => {
+  const { site, copy, bundle } = await copiedSite();
+  const original = fs.unlink.bind(fs);
+  const previous = path.join(bundle, "backup/previous");
+  const hook = vi.spyOn(fs, "unlink").mockImplementation((async (filename) => {
+    if (String(filename) === previous)
+      throw new Error("cache temporarily busy");
+    return original(filename);
+  }) as typeof fs.unlink);
+  try {
+    await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
+      "cache temporarily busy"
+    );
+  } finally {
+    hook.mockRestore();
+  }
+  expect(
+    (await call("repositories.readRecovery")).retained[0].cleanup
+  ).toMatchObject({ phase: "cache", rescuePath: bundle });
+  await expect(fs.lstat(site.backupPath)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await expect(
+    fs.lstat(path.join(bundle, "recovery.json"))
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  await fs.writeFile(previous, "externally changed rescue");
+  await backend!.shutdown();
+  backend = new BackendServices(root);
+  await backend.initialize();
+  await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
+    "新增、替换或修改"
+  );
+  expect(await fs.readFile(previous, "utf8")).toBe("externally changed rescue");
+  await fs.rename(previous, path.join(root, "saved-rescue-edit"));
+  expect((await finishSite(site.siteId, copy.operationId)).completedCount).toBe(
+    1
+  );
+  expect(await fs.readFile(path.join(root, "saved-rescue-edit"), "utf8")).toBe(
+    "externally changed rescue"
+  );
+});
+it.each(["cache", "complete"])(
+  "recovers a lost %s checkpoint after physical cleanup and a new backend owner",
+  async (phase) => {
+    const { site, copy } = await copiedSite();
+    const journal = new DatabaseSync(
+      path.join(root, REPOSITORY_RESTORE_ROOT, "journal.sqlite")
+    );
+    try {
+      journal.exec(
+        `CREATE TRIGGER fail_cleanup_checkpoint BEFORE UPDATE ON retained_recovery_cleanup WHEN json_extract(NEW.record,'$.phase')='${phase}' BEGIN SELECT RAISE(ABORT,'lost cleanup checkpoint'); END;`
+      );
+      await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
+        "lost cleanup checkpoint"
+      );
+      journal.exec("DROP TRIGGER fail_cleanup_checkpoint");
+    } finally {
+      journal.close();
+    }
+    const pending = (await call("repositories.readRecovery")).retained[0];
+    expect(pending.cleanup!.phase).toBe(
+      phase === "cache" ? "sources" : "cache"
+    );
+    if (phase === "complete") {
+      await fs.writeFile(site.stagePath, "later staging bytes");
+      await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
+        "仍有内容"
+      );
+      expect(await fs.readFile(site.stagePath, "utf8")).toBe(
+        "later staging bytes"
+      );
+      await fs.rename(site.stagePath, path.join(root, "saved-later-staging"));
+    }
+    await expect(fs.lstat(site.backupPath)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await backend!.shutdown();
+    backend = new BackendServices(root);
+    await backend.initialize();
+    expect(
+      (await finishSite(site.siteId, copy.operationId)).completedCount
+    ).toBe(1);
+    expect(
+      await fs.readFile(
+        path.join(copy.destinationPath, "backup/previous"),
+        "utf8"
+      )
+    ).toBe("old");
+  }
+);
+it("keeps a complete rescue when the destination changes during original cleanup, then resumes after repair", async () => {
+  const { site, copy, bundle } = await copiedSite();
+  const previous = path.join(site.backupPath, "previous"),
+    output = path.join(copy.destinationPath, "backup/previous");
+  const original = fs.unlink.bind(fs);
+  let changed = false;
+  const hook = vi.spyOn(fs, "unlink").mockImplementation((async (filename) => {
+    if (String(filename) === previous && !changed) {
+      changed = true;
+      await fs.writeFile(output, "changed during cleanup");
+    }
+    return original(filename);
+  }) as typeof fs.unlink);
+  try {
+    await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
+      "副本内容"
+    );
+  } finally {
+    hook.mockRestore();
+  }
+  expect(await fs.readFile(path.join(bundle, "backup/previous"), "utf8")).toBe(
+    "old"
+  );
+  expect(await fs.readFile(output, "utf8")).toBe("changed during cleanup");
+  expect(
+    (await call("repositories.readRecovery")).retained[0].cleanup!.rescuePath
+  ).toBe(bundle);
+  await fs.writeFile(output, "old");
+  expect((await finishSite(site.siteId, copy.operationId)).completedCount).toBe(
+    1
+  );
+});
+it("protects a replaced original parent during continuation and resumes only after restoring its original identity", async () => {
+  const { site, copy } = await copiedSite();
+  const original = fs.unlink.bind(fs);
+  const hook = vi.spyOn(fs, "unlink").mockImplementation((async (filename) => {
+    if (String(filename) === path.join(site.backupPath, "previous"))
+      throw new Error("hold original");
+    return original(filename);
+  }) as typeof fs.unlink);
+  try {
+    await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
+      "hold original"
+    );
+  } finally {
+    hook.mockRestore();
+  }
+  const directory = path.dirname(site.targetPath),
+    savedDirectory = path.join(root, "original-parent");
+  await fs.rename(directory, savedDirectory);
+  await fs.mkdir(site.backupPath, { recursive: true });
+  await fs.writeFile(
+    path.join(site.backupPath, "previous"),
+    "new parent user data"
+  );
+  await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
+    "父目录身份"
+  );
+  expect(
+    await fs.readFile(path.join(site.backupPath, "previous"), "utf8")
+  ).toBe("new parent user data");
+  await fs.rename(directory, path.join(root, "saved-new-parent"));
+  await fs.rename(savedDirectory, directory);
+  expect((await finishSite(site.siteId, copy.operationId)).completedCount).toBe(
+    1
+  );
+  expect(await fs.readFile(site.targetPath, "utf8")).toBe("external edit");
+});
+it("takes over the durable cache checkpoint after a real Bun process exits during cleanup", async () => {
+  const { site, copy, bundle } = await copiedSite();
+  await backend!.shutdown();
+  backend = undefined;
+  const script = path.join(root, "crash-cleanup.mjs");
+  await fs.writeFile(
+    script,
+    `
+    import fs from "node:fs/promises";
+    import {BackendServices} from ${JSON.stringify(fileURLToPath(new URL("../services.ts", import.meta.url)))};
+    const backend = new BackendServices(${JSON.stringify(root)});
+    await backend.initialize();
+    const original = fs.unlink.bind(fs);
+    fs.unlink = async filename => {
+      if (String(filename) === ${JSON.stringify(path.join(bundle, "backup/previous"))}) {
+        console.log("AIO_CACHE_CLEANUP_CHECKPOINT");
+        await new Promise(() => setInterval(() => {}, 1000));
+      }
+      return original(filename);
+    };
+    await backend.call("repositories.finishRecovery", ${JSON.stringify({ siteId: site.siteId, operationId: copy.operationId })});
+    throw Error("expected exit at physical cache cleanup");
+  `
+  );
+  const child = spawn("bun", [script], {
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "",
+    killed = false;
+  child.stdout.on("data", (data) => {
+    output += data;
+    if (!killed && output.includes("AIO_CACHE_CLEANUP_CHECKPOINT"))
+      killed = child.kill("SIGKILL");
+  });
+  child.stderr.on("data", (data) => {
+    output += data;
+  });
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
+  expect(killed, output).toBe(true);
+  expect(code, output).not.toBe(0);
+  expect(await fs.readFile(path.join(bundle, "backup/previous"), "utf8")).toBe(
+    "old"
+  );
+  await expect(
+    fs.lstat(path.join(bundle, "recovery.json"))
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  // The owner has exited. Age only its known lock directory instead of waiting through the stale interval.
+  const stale = new Date(Date.now() - 60000);
+  await fs.utimes(
+    path.join(root, REPOSITORY_RESTORE_ROOT + ".lock"),
+    stale,
+    stale
+  );
+  backend = new BackendServices(root);
+  await backend.initialize();
+  expect(
+    (await call("repositories.readRecovery")).retained[0].cleanup
+  ).toMatchObject({ phase: "cache", operationId: copy.operationId });
+  expect((await finishSite(site.siteId, copy.operationId)).completedCount).toBe(
+    1
+  );
+  expect(await fs.readFile(site.targetPath, "utf8")).toBe("external edit");
+  expect(
+    await fs.readFile(
+      path.join(copy.destinationPath, "backup/previous"),
+      "utf8"
+    )
+  ).toBe("old");
 });

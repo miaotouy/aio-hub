@@ -23,16 +23,39 @@ const busy = ref(false);
 const problem = ref("");
 const problemSite = ref<string>();
 const exportingSite = ref<string>();
+const cleaningSite = ref<string>();
+const groups = computed(() =>
+  state.value
+    ? [
+        {
+          title: "已保留现场",
+          count: state.value.retainedCount,
+          sites: state.value.retained,
+          completed: false,
+        },
+        {
+          title: "已完成移交",
+          count: state.value.completedCount,
+          sites: state.value.completed,
+          completed: true,
+        },
+      ].filter((group) => group.count > 0)
+    : []
+);
 const summary = computed(() => {
   if (!state.value) return "检查中断导入留下的配置文件及旧内容保护区。";
   if (state.value.issues.length)
     return state.value.restartRequired
       ? "配置恢复需要处理。请先重启应用，让后台进入恢复状态。"
       : `有 ${state.value.pendingCount} 处文件现场需要检查。请将需要保留的改动另存，处理提示中的路径后重新尝试。`;
+  if (state.value.retained.some((site) => site.cleanup))
+    return "已确认的现场清理仍有剩余文件，请核对提示后继续处理。副本位置和清理进度已保存。";
   if (state.value.retainedCount)
     return state.value.restartRequired
       ? "已采纳当前文件，旧内容与暂存继续保留。请重启应用以重新加载配置与数据库。"
       : `文件恢复检查已通过，另有 ${state.value.retainedCount} 处保留现场可供核对。`;
+  if (state.value.completedCount && !state.value.restartRequired)
+    return `文件恢复检查已通过，${state.value.completedCount} 处现场已完成移交。`;
   return state.value.restartRequired
     ? "文件现场已处理完成，请重启应用以重新加载配置与数据库。"
     : "配置恢复检查完成，当前文件现场已清理。";
@@ -102,6 +125,64 @@ async function openDirectory() {
     errors.error(error, "打开配置目录失败");
   }
 }
+async function siteFailure(siteId: string, error: unknown, message: string) {
+  problem.value = error instanceof Error ? error.message : String(error);
+  problemSite.value = siteId;
+  logger.error(message, error);
+  try {
+    state.value =
+      await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
+        "repositories.readRecovery",
+        null,
+        120000
+      );
+  } catch {
+    /* Preserve the original actionable failure. */
+  }
+}
+async function finishSite(site: RetainedRepositoryRecovery) {
+  if (busy.value || !site.export) return;
+  busy.value = true;
+  cleaningSite.value = site.siteId;
+  problem.value = "";
+  problemSite.value = undefined;
+  try {
+    await ElMessageBox.confirm(
+      site.cleanup
+        ? "将重新核对目的地并继续已确认的清理。新增、修改或替换的内容会留待处理。"
+        : `将以副本 ${site.export.destinationPath} 保留本次现场。重新核对通过后，清理原保护区、暂存及本次应用内工作副本；当前目标保持原样。中断后可继续清理。请确认保存位置长期可用。`,
+      site.cleanup ? "继续清理保留现场" : "确认移交并清理",
+      {
+        confirmButtonText: site.cleanup ? "继续清理" : "确认清理",
+        cancelButtonText: "取消",
+        type: "warning",
+        lockScroll: false,
+      }
+    );
+    state.value =
+      await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
+        "repositories.finishRecovery",
+        { siteId: site.siteId, operationId: site.export.operationId },
+        120000
+      );
+  } catch (error) {
+    if (error !== "cancel" && error !== "close")
+      await siteFailure(site.siteId, error, "保留现场清理失败");
+  } finally {
+    cleaningSite.value = undefined;
+    busy.value = false;
+  }
+}
+async function openRescue(site: RetainedRepositoryRecovery) {
+  if (!site.cleanup?.rescuePath) return;
+  try {
+    await invoke("open_file_directory", {
+      filePath: site.cleanup.rescuePath,
+    });
+  } catch (error) {
+    errors.error(error, "打开救援副本目录失败");
+  }
+}
 async function exportSite(site: RetainedRepositoryRecovery, choose = false) {
   if (busy.value) return;
   busy.value = true;
@@ -146,20 +227,7 @@ async function exportSite(site: RetainedRepositoryRecovery, choose = false) {
       );
   } catch (error) {
     if (error === "cancel" || error === "close") return;
-    problem.value = error instanceof Error ? error.message : String(error);
-    problemSite.value = site.siteId;
-    logger.error("保留现场另存或核对失败", error);
-    // An accepted operation remains discoverable even when its caller loses the response.
-    try {
-      state.value =
-        await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
-          "repositories.readRecovery",
-          null,
-          120000
-        );
-    } catch {
-      /* Keep the original actionable error. */
-    }
+    await siteFailure(site.siteId, error, "保留现场另存或核对失败");
   } finally {
     exportingSite.value = undefined;
     busy.value = false;
@@ -242,13 +310,17 @@ watch(visible, (value) => {
           </p>
         </li>
       </ol>
-      <details v-if="state?.retainedCount" class="retained-sites">
-        <summary>已保留现场（{{ state.retainedCount }} 处）</summary>
-        <p class="recovery-hint">
+      <details
+        v-for="group in groups"
+        :key="group.title"
+        class="retained-sites"
+      >
+        <summary>{{ group.title }}（{{ group.count }} 处）</summary>
+        <p v-if="!group.completed" class="recovery-hint">
           这些目标已由人工采纳。可将旧内容、暂存及来源记录另存到独立目录，复制后逐项核对。原现场继续保留。
         </p>
         <ol class="recovery-issues">
-          <li v-for="site in state.retained" :key="site.siteId">
+          <li v-for="site in group.sites" :key="site.siteId">
             <p class="recovery-hint">
               保留于
               {{
@@ -256,11 +328,11 @@ watch(visible, (value) => {
               }}
             </p>
             <dl>
-              <dt>当前目标</dt>
+              <dt>{{ group.completed ? "采纳目标" : "当前目标" }}</dt>
               <dd>{{ site.targetPath }}</dd>
-              <dt>旧内容保护区</dt>
+              <dt>{{ group.completed ? "原保护区" : "旧内容保护区" }}</dt>
               <dd>{{ site.backupPath }}</dd>
-              <dt>暂存路径</dt>
+              <dt>{{ group.completed ? "原暂存路径" : "暂存路径" }}</dt>
               <dd>{{ site.stagePath }}</dd>
               <template v-if="site.export">
                 <dt>另存位置</dt>
@@ -277,6 +349,30 @@ watch(visible, (value) => {
                       : "另存已受理，可继续复制与核对"
                   }}
                 </dd>
+              </template>
+              <template v-if="site.cleanup">
+                <dt>移交状态</dt>
+                <dd>
+                  {{
+                    site.cleanup.completedAt
+                      ? "完成于 " +
+                        formatDateTime(
+                          new Date(site.cleanup.completedAt),
+                          "yyyy-MM-dd HH:mm:ss"
+                        )
+                      : "清理已确认，可继续处理剩余文件"
+                  }}
+                </dd>
+                <template v-if="site.cleanup.rescuePath"
+                  ><dt>
+                    {{
+                      site.cleanup.phase === "cache"
+                        ? "剩余工作副本"
+                        : "救援副本"
+                    }}
+                  </dt>
+                  <dd>{{ site.cleanup.rescuePath }}</dd></template
+                >
               </template>
             </dl>
             <div class="site-actions">
@@ -296,10 +392,28 @@ watch(visible, (value) => {
                 <el-button :disabled="busy" @click="openExport(site)"
                   >打开副本目录</el-button
                 >
-                <el-button :disabled="busy" @click="exportSite(site, true)"
+                <el-button
+                  v-if="!site.cleanup"
+                  :disabled="busy"
+                  @click="exportSite(site, true)"
                   >另存新副本</el-button
                 >
               </template>
+              <el-button
+                v-if="site.export?.verifiedAt && !group.completed"
+                type="warning"
+                plain
+                :disabled="busy"
+                :loading="busy && cleaningSite === site.siteId"
+                @click="finishSite(site)"
+                >{{ site.cleanup ? "继续清理" : "确认移交并清理" }}</el-button
+              >
+              <el-button
+                v-if="site.cleanup?.rescuePath"
+                :disabled="busy"
+                @click="openRescue(site)"
+                >打开救援目录</el-button
+              >
             </div>
             <p
               v-if="problem && problemSite === site.siteId"
@@ -308,16 +422,16 @@ watch(visible, (value) => {
             >
               {{ problem }}
             </p>
-            <p v-if="site.export" class="export-note recovery-hint">
+            <p
+              v-if="site.export && !site.cleanup"
+              class="export-note recovery-hint"
+            >
               核对按这次另存受理时的内容检查副本。现场后续有改动时，请另存新副本。
             </p>
           </li>
         </ol>
-        <p
-          v-if="state.retainedCount > state.retained.length"
-          class="recovery-hint"
-        >
-          显示最近 {{ state.retained.length }} 处保留现场。
+        <p v-if="group.count > group.sites.length" class="recovery-hint">
+          显示最近 {{ group.sites.length }} 处记录。
         </p>
       </details>
     </div>
@@ -325,7 +439,9 @@ watch(visible, (value) => {
       <el-button :disabled="busy" @click="openDirectory"
         >打开配置目录</el-button
       >
-      <el-button :loading="busy && !exportingSite" @click="inspect()"
+      <el-button
+        :loading="busy && !exportingSite && !cleaningSite"
+        @click="inspect()"
         >刷新检查</el-button
       >
       <el-button

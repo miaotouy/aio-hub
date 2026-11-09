@@ -24,7 +24,7 @@
 - `src/shared/web-distillery/` 持有六阶段清洗算法、类型、能力目录、内置配方及程序化提取器；解析／清洗／日志通过端口注入。窗口 `core/transformer.ts`、阶段构造器和旧类型入口保持兼容，默认装配 DOMParser 与 DOMPurify。
 - `src/backend/web-distillery/extraction.ts` 提供有界解析池，独立受管 Bun 子进程执行同一共享算法。请求校验并复制数据型规则，内置程序化提取器通过已知 ID 选择；每次解析使用独立惰性 DOM，页面脚本和网络资源保持关闭。池限 2 并发、32 项接受量，30 秒包含排队，取消及退出等待进程排空。
 - `scripts/prepare-distillery-runtime.ts` 生成自包含解析 Worker，由两宿主共享后台准备入口调用；结果与诊断分离，输入／输出限量为 8／16 MiB。工作台现有抓取和 iframe 路径继续运行。
-- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断与工作台共用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 创建隔离无应用桥页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。页面并发为 4，HTML 上限 8 MiB。Tauri 页面叶子、完整公开方法及配置所有权接线见[整体重构方案第 93 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#93-共享页面动作与-electron-受管浏览器2026-11-09)。
+- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断与工作台共用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。完整公开方法及配置所有权接线见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
 
 ### 全局设置体系
 

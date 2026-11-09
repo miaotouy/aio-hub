@@ -33,8 +33,26 @@ const server = createServer((req, res) => {
       <script>
       let hovered = false;
       document.querySelector('#hover').addEventListener('mouseover', () => hovered = true);
-      document.querySelector('#apply').onclick = () => {
-        document.querySelector('#content').textContent = 'Input:' + document.querySelector('#query').value + ';Storage:' + localStorage.getItem('identity') + ';Hover:' + hovered + ';Node:' + typeof require + ';IPC:' + typeof window.aiohub;
+      document.querySelector('#apply').onclick = async () => {
+        let app = 'unavailable';
+        if (window.__TAURI_INTERNALS__) app = await Promise.race([
+          window.__TAURI_INTERNALS__.invoke('greet', {name: 'managed-browser-probe'}).then(() => 'allowed', () => 'blocked'),
+          new Promise(resolve => setTimeout(() => resolve('blocked'), 200)),
+        ]);
+        let file = 'unavailable';
+        if (window.__TAURI_INTERNALS__) file = await new Promise(resolve => {
+          const frame = document.createElement('iframe');
+          frame.sandbox = 'allow-scripts';
+          const asset = window.__TAURI_INTERNALS__.convertFileSrc(${JSON.stringify(path.join(root, "probe-secret.js"))}, 'asset');
+          const finish = value => { clearTimeout(timer); window.removeEventListener('message', listener); frame.remove(); resolve(value); };
+          const listener = event => { if (event.source === frame.contentWindow && event.data === 'managed-file-fixture') finish('allowed'); };
+          const timer = setTimeout(() => finish('blocked'), 600);
+          window.addEventListener('message', listener);
+          frame.srcdoc = '<script src="' + asset + '"></' + 'script>';
+          document.body.append(frame);
+        });
+        alert('fixture dialog');
+        document.querySelector('#content').textContent = 'Input:' + document.querySelector('#query').value + ';Storage:' + localStorage.getItem('identity') + ';Hover:' + hovered + ';Node:' + typeof require + ';IPC:' + typeof window.aiohub + ';App:' + app + ';File:' + file;
         const ready = document.createElement('div'); ready.id = 'ready'; document.body.append(ready);
         window.open('https://example.com');
       };
@@ -124,6 +142,10 @@ beforeAll(async () => {
       : process.platform === "darwin"
         ? "libaiohub_knowledge_addon.dylib"
         : "libaiohub_knowledge_addon.so";
+  await fs.writeFile(
+    path.join(root, "probe-secret.js"),
+    'parent.postMessage("managed-file-fixture", "*");'
+  );
   await fs.mkdir(path.join(root, "native-runtime"));
   await fs.copyFile(
     path.join(target, "release", binary),
@@ -254,7 +276,7 @@ it("cancels an in-flight native body read, closes its connection and accepts a f
 }, 30000);
 
 // Real native pages protect action/navigation semantics and physical teardown across Bun/host IPC.
-async function browserProbe(scenario: string) {
+async function browserProbe(scenario: string, host = "electron") {
   browserStarted = false;
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) =>
@@ -264,13 +286,15 @@ async function browserProbe(scenario: string) {
     )
   ) as Record<string, string>;
   const reply = await runCapturedProcess(
-    electron,
-    [
-      path.join(root, "browser-host.cjs"),
-      Buffer.from(JSON.stringify([bun, root, base, scenario])).toString(
-        "base64"
-      ),
-    ],
+    host === "tauri" ? process.env.AIO_TEST_TAURI_BROWSER! : electron,
+    host === "tauri"
+      ? [bun, root, base, scenario]
+      : [
+          path.join(root, "browser-host.cjs"),
+          Buffer.from(JSON.stringify([bun, root, base, scenario])).toString(
+            "base64"
+          ),
+        ],
     {
       timeoutMs: 30000,
       cwd: root,
@@ -282,53 +306,64 @@ async function browserProbe(scenario: string) {
     throw new Error(error.message + "\n" + error.output?.stderr?.toString());
   });
   expect(reply.exitCode, reply.stderr + reply.stdout).toBe(0);
+  expect(reply.stdout.trim(), reply.stderr).not.toBe("");
   return JSON.parse(reply.stdout.trim().split("\n").slice(-1)[0]);
 }
-browserIt(
-  "runs minified shared page actions in isolated Electron pages and continues after document navigation",
-  async () => {
-    const { result, remaining } = await browserProbe("browser");
-    expect(remaining).toBe(0);
-    for (const [index, identity] of ["one", "two"].entries()) {
-      const row = result.rows[index];
-      expect(row).toMatchObject({ title: "Dynamic article", mode: "smart" });
-      expect(row.content).toContain("Cookie:session=" + identity);
-      expect(row.content).toContain(
-        "Input:" +
-          identity +
-          ";Storage:" +
-          identity +
-          ";Hover:true;Node:undefined;IPC:undefined"
+for (const host of process.env.AIO_TEST_TAURI_BROWSER
+  ? ["electron", "tauri"]
+  : ["electron"]) {
+  browserIt(
+    `runs minified shared page actions in isolated ${host} pages and continues after document navigation`,
+    async () => {
+      const { result, remaining } = await browserProbe("browser", host);
+      expect(remaining).toBe(0);
+      for (const [index, identity] of ["one", "two"].entries()) {
+        const row = result.rows[index];
+        expect(row).toMatchObject({ title: "Dynamic article", mode: "smart" });
+        expect(row.content).toContain("Cookie:session=" + identity);
+        expect(row.content).toContain(
+          "Input:" +
+            identity +
+            ";Storage:" +
+            identity +
+            ";Hover:true;Node:undefined;IPC:undefined"
+        );
+        expect(row.content).toContain(
+          ";App:" + (host === "tauri" ? "blocked" : "unavailable")
+        );
+        expect(row.content).toContain(
+          ";File:" + (host === "tauri" ? "blocked" : "unavailable")
+        );
+        expect(row.content).not.toContain("advertisement");
+      }
+      expect(result.navigation).toMatchObject({
+        title: "Arrived",
+        url: base + "/destination",
+      });
+      expect(result.navigation.content).toContain("Navigation continued");
+    },
+    45000
+  );
+  browserIt.each(["cancel", "timeout", "blocked", "early-cancel"])(
+    `${host} tears down native pages before %s settles and accepts another capture`,
+    async (scenario) => {
+      const { result, counts, remaining } = await browserProbe(scenario, host);
+      expect(result.cancelled.message).toContain(
+        scenario === "timeout" ? "超时" : "probe-cancelled"
       );
-      expect(row.content).not.toContain("advertisement");
-    }
-    expect(result.navigation).toMatchObject({
-      title: "Arrived",
-      url: base + "/destination",
-    });
-    expect(result.navigation.content).toContain("Navigation continued");
-  },
-  45000
-);
-browserIt.each(["cancel", "timeout", "blocked"])(
-  "tears down native pages before %s settles and accepts another capture",
-  async (scenario) => {
-    const { result, counts, remaining } = await browserProbe(scenario);
-    expect(result.cancelled.message).toContain(
-      scenario === "timeout" ? "超时" : "probe-cancelled"
-    );
-    expect(result.reused.content).toContain("后台保留正文和结构。");
-    expect(counts.length).toBeGreaterThanOrEqual(2);
-    expect(counts.every((count: number) => count === 0)).toBe(true);
-    expect(remaining).toBe(0);
-  },
-  45000
-);
-browserIt(
-  "destroys the owned native page when its Bun process exits abruptly",
-  async () => {
-    const { remaining } = await browserProbe("crash");
-    expect(remaining).toBe(0);
-  },
-  45000
-);
+      expect(result.reused.content).toContain("后台保留正文和结构。");
+      expect(counts.length).toBeGreaterThanOrEqual(2);
+      expect(counts.every((count: number) => count === 0)).toBe(true);
+      expect(remaining).toBe(0);
+    },
+    45000
+  );
+  browserIt(
+    `${host} destroys the owned native page when its Bun process exits abruptly`,
+    async () => {
+      const { remaining } = await browserProbe("crash", host);
+      expect(remaining).toBe(0);
+    },
+    45000
+  );
+}

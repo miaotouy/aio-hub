@@ -44,6 +44,24 @@ export async function prepareDistilleryRuntime(output: string) {
           }));
           builder.onLoad(
             {
+              filter:
+                /[\\/]jsdom[\\/]living[\\/]xhr[\\/]XMLHttpRequest-impl\.js$/,
+            },
+            async ({ path: file }) => {
+              const source = await readFile(file, "utf8");
+              const expression =
+                /require\.resolve\("\.\/xhr-sync-worker\.js"\)/;
+              if (!expression.test(source))
+                throw new Error("DOM 解析器 XHR 入口已变化，请更新运行时构建");
+              // Inert parsing never starts XHR. Avoid a build-machine path in the shipped bundle.
+              return {
+                contents: source.replace(expression, "null"),
+                loader: "js",
+              };
+            }
+          );
+          builder.onLoad(
+            {
               filter: /[\\/]jsdom[\\/]living[\\/]helpers[\\/]style-rules\.js$/,
             },
             async ({ path: file }) => {

@@ -252,6 +252,9 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         .manage(SidecarPluginManager::default())
         .manage(frontend_monitor::FrontendMonitorState::default())
         .on_page_load(|webview, payload| {
+            if commands::background_runtime::browser::is_page(webview.label()) {
+                return;
+            }
             #[cfg(target_os = "linux")]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 if let Some(state) = webview.try_state::<commands::media_stream::MediaStreamState>() {

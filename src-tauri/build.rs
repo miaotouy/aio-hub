@@ -14,5 +14,11 @@ fn main() {
         .as_str()
         .expect("package.json version is missing");
     println!("cargo:rustc-env=AIOHUB_APP_VERSION={version}");
+    // Cargo examples do not inherit Tauri's application resource; native probes need ComCtl32 v6 too.
+    #[cfg(windows)]
+    {
+        println!("cargo:rustc-link-arg-examples=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg-examples=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'");
+    }
     tauri_build::build()
 }

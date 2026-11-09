@@ -6,9 +6,15 @@ import { createBrowserCapturePort } from "../../../background-runtime/host/brows
 import { BackendDistilleryLocal } from "../local";
 async function main() {
   const [root, base, scenario] = process.argv.slice(2);
-  const host = new BackgroundHostClient((message) =>
-    process.stdout.write(JSON.stringify(message) + "\n")
-  );
+  let immediateCancel: AbortController | undefined;
+  const host = new BackgroundHostClient((message) => {
+    process.stdout.write(JSON.stringify(message) + "\n");
+    if (message.method === "context.browser.capture" && immediateCancel) {
+      const controller = immediateCancel;
+      immediateCancel = undefined;
+      queueMicrotask(() => controller.abort(Error("probe-cancelled")));
+    }
+  });
   const reader = createInterface({ input: process.stdin });
   reader.on("line", (line) => host.receive(JSON.parse(line)));
   const local = BackendDistilleryLocal.create(
@@ -61,6 +67,7 @@ async function main() {
       result = { rows, navigation };
     } else {
       const controller = new AbortController();
+      if (scenario === "early-cancel") immediateCancel = controller;
       const pending = local.fetchBrowser(
         {
           url: base + (scenario === "blocked" ? "/blocked" : "/endless"),
@@ -74,7 +81,8 @@ async function main() {
         () => "complete",
         (error) => ({ message: error.message })
       );
-      if (scenario !== "timeout") await fetch(base + "/browser-ready");
+      if (scenario !== "timeout" && scenario !== "early-cancel")
+        await fetch(base + "/browser-ready");
       if (scenario === "crash") process.exit(0);
       if (scenario === "blocked")
         await new Promise((resolve) => setTimeout(resolve, 150));

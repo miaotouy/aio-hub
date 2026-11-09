@@ -31,6 +31,7 @@ serde_json = "1"
 aiohub-code-formatter = { path = "crates/code-formatter" }
 aiohub-desktop-entry = { path = "crates/desktop-entry" }
 tauri = { version = "2", features = [ "protocol-asset", "wry", "tray-icon", "image-png", "devtools"] }
+wry = { version = "=0.55.1", default-features = false }
 tauri-plugin-opener = "2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-clipboard-manager = { version = "2" } # Use the same version as main tauri plugin
@@ -124,8 +125,13 @@ rand = "0.8"
 font-kit = "0.14"
 resvg = "0.45.1"
 
-# OCR 依赖 + DPAPI 加密 + windows 10/11 特定功能
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
+
+# OCR 依赖 + DPAPI 加密 + Windows 原生浏览器策略
 [target.'cfg(windows)'.dependencies]
+webview2-com = "=0.38.2"
+windows-core61 = { package = "windows-core", version = "=0.61.2" }
 winreg = "0.55"
 windows = { version = "0.58", features = [
     "Graphics_Imaging",

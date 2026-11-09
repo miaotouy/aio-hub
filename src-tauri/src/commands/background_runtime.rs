@@ -11,6 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, Mutex};
 
+pub(crate) mod browser;
 mod asset_media;
 mod assets;
 mod context;
@@ -330,6 +331,7 @@ async fn start_locked(
         .ok_or_else(|| "后台 Worker 标准输出不可用".to_string())?;
     let initialization = serde_json::json!({
         "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION,
+        "browserCaptureEnabled": browser::supported(),
         "assetStorageEnabled": true, "appVersion": app.package_info().version.to_string(),
         "canvasTemplateRoot": if cfg!(debug_assertions) {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("public/canvases/templates/builtin")
@@ -363,6 +365,7 @@ async fn start_locked(
         let mut lines = BufReader::new(stdout).lines();
         let mut ready = false;
         let mut backup_used = false;
+        let browser = Arc::new(browser::Owner::default());
         loop {
             let frame = match lines.next_line().await {
                 Ok(Some(line)) => serde_json::from_str::<WorkerFrame>(&line)
@@ -388,6 +391,13 @@ async fn start_locked(
                     break;
                 }
                 Ok(WorkerFrame::HostRequest { id, method, params }) => {
+                    // Admission is synchronous: a following cancel must see the accepted capture.
+                    let capture = if method == "context.browser.capture" {
+                        Some(browser.admit(params.clone()))
+                    } else {
+                        None
+                    };
+                    let page_owner = browser.clone();
                     let writer = writer.clone();
                     let context_app = reader_app.clone();
                     let backup = method == "context.recall.backup";
@@ -405,6 +415,14 @@ async fn start_locked(
                     tokio::spawn(async move {
                         let response = if let Some(Err(message)) = &asset_operation {
                             serde_json::json!({"type":"host-response","id":id,"ok":false,"error":{"code":"HOST_UNAVAILABLE","message":message}})
+                        } else if let Some(capture) = capture {
+                            let root = PathBuf::from(crate::get_app_data_dir(context_app.config()));
+                            browser::response(id, match capture {
+                                Ok(capture) => capture.run(context_app, root).await,
+                                Err(error) => Err(error),
+                            })
+                        } else if method == "context.browser.cancel" {
+                            browser::response(id, page_owner.cancel(params).await)
                         } else if method.starts_with("context.") {
                             context::handle(context_app, id, &method, params).await
                         } else {
@@ -499,13 +517,17 @@ async fn start_locked(
         reader_responses
             .close(WorkerError::from("后台 Worker 已退出"))
             .await;
+        let page_cleanup = browser
+            .reset()
+            .await
+            .map_err(|_| "网页浏览资源释放失败，请重启应用".to_string());
         operations.drain().await;
         let cleanup = if backup_used {
             recall_backup::reset_sessions(reader_app).await
         } else {
             Ok(())
         };
-        let _ = recovered.send(cleanup);
+        let _ = recovered.send(page_cleanup.and(cleanup));
         drop(cleanup_owner);
     });
     *process = Some(WorkerProcess {

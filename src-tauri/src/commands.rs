@@ -91,7 +91,7 @@ pub use window_manager::*;
 
 /// 统一注册所有命令处理器，精简 lib.rs
 pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
-    builder.invoke_handler(tauri::generate_handler![
+    let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         greet,
         crate::commands::code_formatter::format_code,
         crate::commands::code_formatter::code_formatter_status,
@@ -489,5 +489,12 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         color_picker_check_disk_space,
         color_picker_check_symlink_permission,
         color_picker_organize_images,
-    ])
+    ];
+    builder.invoke_handler(move |invoke| {
+        if background_runtime::browser::is_page(invoke.message.webview_ref().label()) {
+            invoke.resolver.reject("此页面无应用命令权限");
+            return true;
+        }
+        handler(invoke)
+    })
 }

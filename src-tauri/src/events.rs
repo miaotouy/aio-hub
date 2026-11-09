@@ -91,6 +91,9 @@ pub fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
 }
 
 pub fn handle_global_window_event(window: &tauri::Window, event: &WindowEvent) {
+    if commands::background_runtime::browser::is_page(window.label()) {
+        return;
+    }
     // 先处理文件拖放事件
     handle_window_event(window, event);
     crate::frontend_monitor::record_window_event(window, event);
@@ -133,7 +136,10 @@ pub fn handle_global_window_event(window: &tauri::Window, event: &WindowEvent) {
 
                     let app_handle = window.app_handle();
                     let windows = app_handle.webview_windows();
-                    let relevant_window_count = windows.keys().count();
+                    let relevant_window_count = windows
+                        .keys()
+                        .filter(|label| !commands::background_runtime::browser::is_page(label))
+                        .count();
 
                     // 如果有超过一个窗口（即存在分离窗口），则不允许隐藏，而是聚焦主窗口
                     if relevant_window_count > 1 {

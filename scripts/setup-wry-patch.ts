@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { mkdir, stat, cp, readFile, rm } from "node:fs/promises";
+import { mkdir, stat, cp, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -141,6 +141,33 @@ async function main() {
       recursive: true,
       force: true,
     });
+    // Keep this small construction-policy hook separate from the upstream lib.rs override.
+    let library = await readFile(LIB_RS_PATH, "utf8");
+    const policyModule =
+      "mod construction_policy;\npub use construction_policy::with_unprivileged_webview;";
+    if (!library.includes(policyModule)) {
+      const entry =
+        /    self\.error\?;\r?\n\r?\n    InnerWebView::(new|new_as_child|new_gtk)\(/g;
+      const entries = [...library.matchAll(entry)];
+      if (entries.length !== 3)
+        throw new Error("Wry 构造入口已变化，请更新受管页面隔离补丁");
+      library = library
+        .replace(
+          entry,
+          (_, method) =>
+            `    self.error?;\n    let mut attrs = self.attrs;\n    construction_policy::restrict(&mut attrs);\n\n    InnerWebView::${method}(`
+        )
+        .replaceAll(
+          "(window, self.attrs, self.platform_specific)",
+          "(window, attrs, self.platform_specific)"
+        )
+        .replaceAll(
+          "(widget, self.attrs, self.platform_specific)",
+          "(widget, attrs, self.platform_specific)"
+        );
+      library += `\n${policyModule}\n`;
+      await writeFile(LIB_RS_PATH, library, "utf8");
+    }
     console.log("✨ wry 补丁应用完毕！现在可以顺利进行 Cargo 编译了。");
   } else {
     console.error("❌ 错误：未找到 wry-overrides 目录，无法应用补丁！");

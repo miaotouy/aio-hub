@@ -35,7 +35,7 @@ export type DistilleryHttpRequest = DistilleryFetchRequest &
 /** Private shared local engines. Public tool registration follows browser/cloud composition. */
 export class BackendDistilleryLocal {
   private lifetime = new AbortController();
-  private active = new Set<Promise<FetchResult>>();
+  private active = new Set<Promise<unknown>>();
   private closing?: Promise<void>;
   constructor(
     private native: DistilleryNativeOwner,
@@ -54,6 +54,19 @@ export class BackendDistilleryLocal {
       undefined,
       browserCapture
     );
+  }
+  /** Cloud readers use the same owned native HTTP leaf without local challenge detection or HTML parsing. */
+  async fetchRaw(request: DistilleryFetchRequest, signal: AbortSignal) {
+    const combined = AbortSignal.any([signal, this.lifetime.signal]);
+    combined.throwIfAborted();
+    if (this.active.size >= 32)
+      throw new DistilleryError("DISTILLERY_BUSY", "网页任务较多，请稍后重试");
+    const fetch = distilleryFetchRequest(request);
+    const pending = this.native
+      .withSession(combined, (session) => session.fetch(fetch))
+      .finally(() => this.active.delete(pending));
+    this.active.add(pending);
+    return pending;
   }
   async fetchHttp(
     request: DistilleryHttpRequest,

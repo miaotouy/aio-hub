@@ -22,6 +22,41 @@ runTransportContract({
 });
 
 describe("desktop LLM transport", () => {
+  it("forwards raw provider text verbatim with explicit body semantics", async () => {
+    const fetch = vi.fn(async () => new Response("{}"));
+    const transport = createDesktopLlmTransport({
+      fetch,
+      ensureResponseOk: async () => {},
+      serializeJson: async (value) => JSON.stringify(value),
+    });
+    const body = JSON.stringify({
+      query: "data:image/png;base64,local-file://fixture.png",
+    });
+    const result = await transport.send(
+      {
+        method: "POST",
+        url: "https://example.test/search",
+        headers: { "Content-Type": "application/json" },
+        body: { kind: "text", value: body },
+        streaming: false,
+      },
+      { requestId: "raw-query" }
+    );
+    for await (const _chunk of result.body) {
+      /* drain */
+    }
+    expect(fetch).toHaveBeenCalledWith(
+      "https://example.test/search",
+      expect.objectContaining({
+        body,
+        proxyBodyKind: "raw",
+        hasLocalFile: false,
+      }),
+      undefined,
+      undefined
+    );
+  });
+
   it("serializes JSON and preserves the response stream contract", async () => {
     const fetch = vi.fn(
       async () =>

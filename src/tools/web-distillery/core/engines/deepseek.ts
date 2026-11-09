@@ -6,12 +6,8 @@ import {
 } from "@/llm-apis/adapters/deepseek/tools";
 import type { ToolContext } from "@/services/types";
 import { getLocalISOString } from "@/utils/time";
-import type {
-  FetchResult,
-  QuickFetchOptions,
-  WebDistilleryConfig,
-} from "../../types";
-import { stripMarkdownLinks } from "../../utils/markdown";
+import type { QuickFetchOptions, WebDistilleryConfig } from "../../types";
+import { createDeepSeekPage as createSavedDeepSeekPage } from "@/shared/web-distillery/cloud";
 import { DistilleryError } from "./errors";
 
 async function resolveProfile(config: WebDistilleryConfig) {
@@ -36,7 +32,7 @@ export async function fetchDeepSeek(
   options: QuickFetchOptions,
   config: WebDistilleryConfig,
   context?: ToolContext
-): Promise<FetchResult> {
+) {
   context?.reportStatus("正在通过 DeepSeek 获取网页正文...");
   const page = await callDeepSeekFetchApi(
     await resolveProfile(config),
@@ -48,18 +44,8 @@ export async function fetchDeepSeek(
 export function createDeepSeekPage(
   page: { url: string; title: string; content: string },
   cleanMode = false
-): FetchResult {
-  const content = cleanMode ? stripMarkdownLinks(page.content) : page.content;
-  return {
-    url: page.url,
-    title: page.title || page.url,
-    content,
-    contentLength: content.length,
-    format: "markdown",
-    quality: null,
-    mode: "deepseek",
-    fetchedAt: getLocalISOString(),
-  };
+) {
+  return createSavedDeepSeekPage(page, cleanMode, getLocalISOString());
 }
 
 export async function searchDeepSeek(

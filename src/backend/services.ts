@@ -10,6 +10,7 @@ import {
 } from "./web-distillery/settings";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { BackendDistilleryCloud } from "./web-distillery/cloud";
 import { BackendDistilleryLocal } from "./web-distillery/local";
 import { CanvasFiles } from "./canvas/files";
 import { CanvasProjects } from "./canvas/projects";
@@ -104,6 +105,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
   readonly distillery?: BackendDistilleryLocal;
+  readonly distilleryCloud: BackendDistilleryCloud;
   readonly distillerySettings: DistillerySettingsRepository;
   readonly distilleryRecipes: DistilleryRecipeRepository;
   readonly distilleryCookies: DistilleryCookieRepository;
@@ -174,6 +176,11 @@ export class BackendServices {
         nativeRuntimeRoot,
         browserCapture
       );
+    this.distilleryCloud = new BackendDistilleryCloud({
+      readConfig: async () => (await this.distillerySettings.read()).config,
+      models: () => models?.(),
+      fetchRaw: this.distillery?.fetchRaw.bind(this.distillery),
+    });
     const plugins = (this.plugins = new PluginManagement(
       root,
       pluginDevelopmentRoot,
@@ -937,7 +944,11 @@ export class BackendServices {
             try {
               await this.tools.shutdown();
             } finally {
-              await this.distillery?.shutdown();
+              try {
+                await this.distilleryCloud.shutdown();
+              } finally {
+                await this.distillery?.shutdown();
+              }
             }
           }
         } finally {

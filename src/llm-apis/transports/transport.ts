@@ -102,7 +102,7 @@ async function serializeBody(
 ): Promise<{
   body?: BodyInit | Uint8Array;
   hasLocalFile: boolean;
-  proxyBodyKind?: "file-ref" | "multipart-manifest";
+  proxyBodyKind?: "raw" | "file-ref" | "multipart-manifest";
 }> {
   if (!body) return { hasLocalFile: false };
 
@@ -116,7 +116,7 @@ async function serializeBody(
       };
     }
     case "text":
-      return { body: body.value, hasLocalFile: false };
+      return { body: body.value, hasLocalFile: false, proxyBodyKind: "raw" };
     case "bytes":
       return { body: body.value, hasLocalFile: false };
     case "multipart": {

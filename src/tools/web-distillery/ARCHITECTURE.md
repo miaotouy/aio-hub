@@ -24,7 +24,9 @@
 - `src/shared/web-distillery/` 持有六阶段清洗算法、类型、能力目录、内置配方及程序化提取器；解析／清洗／日志通过端口注入。窗口 `core/transformer.ts`、阶段构造器和旧类型入口保持兼容，默认装配 DOMParser 与 DOMPurify。
 - `src/backend/web-distillery/extraction.ts` 提供有界解析池，独立受管 Bun 子进程执行同一共享算法。请求校验并复制数据型规则，内置程序化提取器通过已知 ID 选择；每次解析使用独立惰性 DOM，页面脚本和网络资源保持关闭。池限 2 并发、32 项接受量，30 秒包含排队，取消及退出等待进程排空。
 - `scripts/prepare-distillery-runtime.ts` 生成自包含解析 Worker，由两宿主共享后台准备入口调用；结果与诊断分离，输入／输出限量为 8／16 MiB。工作台现有抓取和 iframe 路径继续运行。
-- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断与工作台共用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。完整公开方法及 Cookie 身份仓储接线见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
+- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断与工作台共用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。受管浏览器装配与平台边界见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
+
+- `src/backend/web-distillery/cloud.ts` 提供内部 Jina／DeepSeek 网页执行；每次操作固定保存态偏好，DeepSeek 通过 ChannelModelServices 固定渠道、密钥及网络快照。两端复用纯协议和云端结果映射；原窗口入口保持兼容，公开工具和工作台的后台任务提交继续接线。云端作用域有界接受、正文限量并随后台退出排空，见[整体方案第 100 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#100-云端网页引擎与渠道请求作用域2026-11-09)。
 
 ### 全局设置体系
 
@@ -45,7 +47,7 @@
 - `service.ts` 的 `fetchPage()` 统一加载配置、解析默认参数、校验目标地址与格式，并调用引擎适配器。
 - `core/engines/local.ts` 承载本地 HTTP、浏览器渲染及本地内容提取，继续复用配方、身份卡片和 HTML 清洗流水线。
 - `core/engines/jina.ts` 适配云端正文，直接生成统一结果；Markdown 响应保存在正文中，`domSnapshot` 专用于真实 HTML。
-- `config.ts` 使用现有配置管理器与路径，通过合并并发加载的共享响应式配置支持后台冷启动。UI 的 Pinia Store 复用该配置。
+- `config.ts` 通过直接 RPC 读取后台保存态，窗口持有共享的版本化编辑投影；UI 的 Pinia Store 复用该投影，执行读取独立保存快照。
 - `actions.ts` 保留已有 Agent 兼容入口及明确的可空失败返回值。工作台直接调用统一服务，以保留具体错误。
 - 未提供的参数继承全局偏好，显式 `false` 保持原义。快速 HTTP 在页面需要渲染时只回退到本地浏览器；`allowBrowserFallback: false` 可关闭该行为。云端服务由用户显式选择。
 - `FetchResult.quality` 为可空数值，云端缺少评分依据时使用 `null`，UI 隐去评分。交互式配方编辑继续作为独立工作区。
@@ -58,7 +60,7 @@
 
 ### DeepSeek Search / Fetch
 
-- API 适配位于 `src/llm-apis/adapters/deepseek/tools.ts`：负责端点、鉴权、Unicode 参数校验、响应映射和可行动错误。独立于 Chat Completions 的消息及流式工具调用协议。
+- 纯协议位于 `src/llm-apis/adapters/deepseek/tool-protocol.ts`，负责端点、Unicode 参数校验、响应映射和可行动错误。`tools.ts` 保留窗口鉴权／网络适配，后台由 `execution/deepseekToolExecutor.ts` 接渠道任务作用域；两端共享 Search／Fetch 契约。
 - `deepseek.profileId` 引用已启用的 DeepSeek LLM 渠道，复用 API 基础地址、自定义请求头、密钥仓库与网络偏好。空值表示自动选择，由渠道管理按列表顺序解析首个已启用的 DeepSeek 渠道，搜索页和设置界面展示当前自动选择结果；搜索和抓取共用该规则。显式绑定失效时提示重新选择，保留原绑定。原配置通过默认合并自动补齐该字段。
 - 搜索页与偏好设置复用 `DeepSeekChannelConfig`，在当前页面选择渠道并通过弹窗新增或修改连接字段；保存复用 `useLlmProfiles.saveProfile()` 和渠道密钥仓库，合并最新渠道对象以保留模型及高级设置。取消编辑保持共享配置原值。接口地址预览与请求复用 `buildDeepSeekToolUrl()`。
 - 工具请求等待 Key 状态加载，遵守启用、轮询及熔断状态。401 可按现有策略标记鉴权失败；账号级 429 与余额不足仅记录状态，保持 Key 可用性。每次用户操作对应一次请求，重试由调用方决定。

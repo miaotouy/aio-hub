@@ -7,6 +7,8 @@ import {
   createModelRequestExecutor,
   type ModelRequestPorts,
 } from "./modelRequestExecutor";
+import { createDeepSeekToolExecutor } from "./deepseekToolExecutor";
+import type { DeepSeekSearchOptions } from "../adapters/deepseek/tool-protocol";
 import { executeModelList } from "./modelListExecutor";
 import { createChatAdapters } from "./chatAdapters";
 import {
@@ -275,6 +277,46 @@ export class ChannelModelServices {
               : signal;
             return track(
               executor.sendRequest({ ...request, signal: combined })
+            );
+          },
+          fetchDeepSeek: (
+            profileId: string | undefined,
+            request: { url: string; timeout?: number; signal?: AbortSignal }
+          ) => {
+            if (disposed)
+              return Promise.reject(
+                new DOMException("后台任务已释放", "AbortError")
+              );
+            return track(
+              createDeepSeekToolExecutor(
+                { ...adapterPorts, profiles, keys },
+                profileId
+              ).fetch({
+                ...request,
+                signal: request.signal
+                  ? AbortSignal.any([signal, request.signal])
+                  : signal,
+              })
+            );
+          },
+          searchDeepSeek: (
+            profileId: string | undefined,
+            request: DeepSeekSearchOptions
+          ) => {
+            if (disposed)
+              return Promise.reject(
+                new DOMException("后台任务已释放", "AbortError")
+              );
+            return track(
+              createDeepSeekToolExecutor(
+                { ...adapterPorts, profiles, keys },
+                profileId
+              ).search({
+                ...request,
+                signal: request.signal
+                  ? AbortSignal.any([signal, request.signal])
+                  : signal,
+              })
             );
           },
           sendModelList: (

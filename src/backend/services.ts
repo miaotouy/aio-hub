@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { BackendDistilleryLocal } from "./web-distillery/local";
 import { CanvasFiles } from "./canvas/files";
 import { CanvasProjects } from "./canvas/projects";
 import { CanvasRuntime } from "./canvas/runtime";
@@ -92,6 +93,7 @@ import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
+  readonly distillery?: BackendDistilleryLocal;
   readonly startup: BackendStartupRuntime;
   readonly plugins: PluginManagement;
   readonly pluginRuntime: BackendPluginRuntime;
@@ -133,8 +135,11 @@ export class BackendServices {
     pluginDevelopmentRoot?: string,
     publishCanvasChanged?: () => void,
     canvasTemplateRoot?: string,
-    publishCanvasRuntimeChanged?: () => void
+    publishCanvasRuntimeChanged?: () => void,
+    nativeRuntimeRoot?: string
   ) {
+    if (nativeRuntimeRoot)
+      this.distillery = BackendDistilleryLocal.create(root, nativeRuntimeRoot);
     const plugins = (this.plugins = new PluginManagement(
       root,
       pluginDevelopmentRoot,
@@ -803,7 +808,11 @@ export class BackendServices {
           try {
             await this.chatSessions.shutdown();
           } finally {
-            await this.tools.shutdown();
+            try {
+              await this.tools.shutdown();
+            } finally {
+              await this.distillery?.shutdown();
+            }
           }
         } finally {
           try {

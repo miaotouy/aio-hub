@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import fs from "node:fs/promises";
 import path from "node:path";
+import type { DistilleryNetwork as Network } from "../src/background-runtime/web-distillery/network-settings";
+export { distilleryNetworkOptions } from "../src/background-runtime/web-distillery/network-settings";
 import { createRequire } from "node:module";
 
 export const webDistilleryCommands = [
@@ -29,10 +30,7 @@ export const webDistilleryCommands = [
   "distillery_encrypt_cookie_values",
   "distillery_decrypt_cookie_values",
 ] as const;
-interface Network {
-  mode: "system" | "none" | "custom";
-  customUrl?: string;
-}
+
 interface Runtime {
   run(command: string, configuration: string, network: string): Promise<string>;
   cancel(): void;
@@ -49,45 +47,6 @@ interface Owner {
   disposed: boolean;
   runtime?: Runtime;
   tail: Promise<unknown>;
-}
-
-/** Only the network projection is returned; settings/credentials are never logged. */
-export async function distilleryNetworkOptions(
-  userData: string
-): Promise<Network> {
-  const file = path.join(userData, "app-settings", "settings.json");
-  let proxy: Network | undefined;
-  try {
-    if ((await fs.stat(file)).size > 4 * 1024 ** 2) throw Error("size");
-    proxy = JSON.parse(await fs.readFile(file, "utf8"))?.proxy;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { mode: "system" };
-    throw new Error("无法读取网络设置，请在设置中重新保存代理配置");
-  }
-  if (!proxy || proxy.mode === "system") return { mode: "system" };
-  if (proxy.mode === "none") return { mode: "none" };
-  if (
-    proxy.mode === "custom" &&
-    typeof proxy.customUrl === "string" &&
-    !/[\r\n\0]/.test(proxy.customUrl)
-  ) {
-    try {
-      const url = new URL(proxy.customUrl);
-      if (
-        [
-          "http:",
-          "https:",
-          "socks5:",
-          "socks5h:",
-          "socks4:",
-          "socks4a:",
-        ].includes(url.protocol)
-      )
-        return { mode: "custom", customUrl: proxy.customUrl };
-    } catch {}
-  }
-  throw new Error("代理设置无效，请检查网络配置");
 }
 
 export class WebDistillery {

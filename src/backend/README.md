@@ -191,8 +191,9 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `canvas/checkpoints.ts` 在私有完整副本中完成 Git 提交或丢弃，由项目所有者复核版本后发布两侧目录；项目与文本文件共用串行队列。中断保留现场，后台恢复按物理结果分类，用户显式选择恢复版本。
 - 双宿主 `canvas-files://changed` 发布无载荷失效通知。窗口持有创建与文件草稿，成功回执确认后更新投影；任务取消到达后仍向领域所有者确认接受结果。`canvas/runtime.ts` 以独立 SQLite 保存固定预览版本、错误与限量事件回执，窗口只采集和观察；`canvas-runtime://changed` 独立通知，后台 Agent 查询和上下文读取同一有效错误。统一归档继续施工，见[画布架构](../tools/web-canvas/ARCHITECTURE.md)及整体方案第 90 节。
 
-## 网页正文解析基础
+## 网页本地引擎与正文解析
 
 - `web-distillery/extraction.ts` 提供有界受管解析池；`../background-runtime/web-distillery/extraction-worker.ts` 使用独立惰性 DOM 和共享六阶段算法解析传入正文，页面执行与资源加载保持关闭。
 - 每次请求复制数据型提取规则，内置程序化提取器按固定 ID 选择。池限 2 并发、32 项接受量，30 秒截止时间含排队；取消和退出等待物理进程收尾后归还槽位。输入／输出为 8／16 MiB，宿主环境采用白名单。
-- 两宿主共享打包入口包含自包含解析 Worker，独立临时目录中的构建产物已验证。HTTP 抓取、云端引擎、配置仓储、受管浏览器和 BackendServices 装配继续施工，见[整体方案第 91 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#91-网页共享正文提取核心与受管解析进程2026-11-09)。
+- `web-distillery/local.ts` 将原生 HTTP 与解析池装入 BackendServices 生命周期，反爬及 SPA 升级判断与工作台共用。`../background-runtime/web-distillery/native.ts` 直接装配两宿主已有原生叶子，每作用域持有独立抓取／代理／身份状态，取消及退出等待原生收尾；释放故障停止新分配。
+- 原生会话限 8 项、120 秒，解析与本地提取总接受量分别受池及领域限量约束。网络投影按会话固定，凭据与页面内容保持在执行链中，公开错误经安全映射。正式构建产物已在独立目录运行。公开工具、云端引擎、配置仓储及受管浏览器继续施工，见[整体方案第 92 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#92-bun-原生网页会话与-http-提取装配2026-11-09)。

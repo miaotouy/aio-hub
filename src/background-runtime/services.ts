@@ -445,6 +445,8 @@ export class BackgroundRuntimeServices {
           "REPOSITORY_MODELS_ACTIVE",
           "REPOSITORY_CONTEXT_ACTIVE",
           "REPOSITORY_NETWORK_ACTIVE",
+          "REPOSITORY_STARTUP_ACTIVE",
+          "REPOSITORY_VCP_ACTIVE",
         ].includes(code),
       },
     };

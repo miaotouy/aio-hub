@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import { randomUUID } from "node:crypto";
 import { isToolId } from "../../shared/runtime/tool-id";
 import { isEntityId } from "../../shared/runtime/entity-id";
@@ -29,6 +30,23 @@ export class BackendStartupRuntime {
   private repository: StartupRepository;
   private started?: Promise<void>;
   private closing = false;
+  private preparation?: Promise<void>;
+  private archive = new RepositoryOwnerScope(
+    () => this.controllers.size > 0,
+    "REPOSITORY_STARTUP_ACTIVE",
+    "请等待启动任务及资源清理完成，再导入配置"
+  );
+  async withRepositoryRestore<T>(action: () => Promise<T>) {
+    void this.start().catch(() => {});
+    await this.preparation?.catch(() => {});
+    return this.archive.restore(action);
+  }
+  archiveScope<T>(action: () => Promise<T>, restoring: boolean) {
+    return this.repository.archiveScope(action, restoring);
+  }
+  validateArchive(paths?: readonly string[]) {
+    return this.repository.validateArchive(paths);
+  }
   private work = new Set<Promise<void>>();
   private controllers = new Set<AbortController>();
   constructor(
@@ -129,15 +147,44 @@ export class BackendStartupRuntime {
     });
   }
   start(): Promise<void> {
-    return (this.started ??= (async () => {
-      await this.repository.initialize();
-      await Promise.all(this.definitions.map((d) => this.execute(d)));
+    if (this.started) return this.started;
+    this.archive.assertAvailable();
+    let prepared!: () => void, failed!: (error: unknown) => void;
+    this.preparation = new Promise<void>((resolve, reject) => {
+      prepared = resolve;
+      failed = reject;
+    });
+    void this.preparation.catch(() => {});
+    return (this.started = (async () => {
+      try {
+        await this.repository.initialize();
+        const admissions: Promise<void>[] = [];
+        const executions = this.definitions.map((d) => {
+          let admitted!: () => void;
+          admissions.push(
+            new Promise<void>((resolve) => {
+              admitted = resolve;
+            })
+          );
+          return this.execute(d, admitted);
+        });
+        const done = Promise.all(executions);
+        void done.catch(() => {});
+        await Promise.all(admissions);
+        prepared();
+        await done;
+      } catch (error) {
+        failed(error);
+        throw error;
+      }
     })());
   }
-  private async execute(d: StartupTaskDefinition) {
-    if (this.closing) return;
+  private async execute(d: StartupTaskDefinition, admitted: () => void) {
+    if (this.closing) {
+      admitted();
+      return;
+    }
     const c = new AbortController();
-    this.controllers.add(c);
     const work = (async () => {
       const accepted = await this.repository.mutate((doc) => {
         if (this.closing) return;
@@ -154,6 +201,12 @@ export class BackendStartupRuntime {
           execution: structuredClone(state.execution),
         };
       });
+      if (accepted) {
+        this.controllers.add(c);
+        if (this.closing)
+          c.abort(new ToolRuntimeError("STARTUP_STOPPED", "应用正在退出"));
+      }
+      admitted();
       if (!accepted) return;
       const action = Promise.resolve().then(() => {
         c.signal.throwIfAborted();
@@ -234,6 +287,7 @@ export class BackendStartupRuntime {
     } finally {
       this.work.delete(work);
       this.controllers.delete(c);
+      admitted();
     }
   }
   async shutdown() {

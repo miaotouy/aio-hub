@@ -38,6 +38,7 @@ export class StartupRepository {
   private release?: () => Promise<void>;
   private compromised = false;
   private closing = false;
+  private reloadExecution = false;
   constructor(
     private root: string,
     private defaults: Array<{ id: string; defaultEnabled?: boolean }>,
@@ -178,7 +179,25 @@ export class StartupRepository {
     }
     return value as unknown as StartupDocument;
   }
-  private async load() {
+  private recoverExecutions(doc: StartupDocument) {
+    for (const state of Object.values(doc.tasks))
+      if (state.execution?.status === "running") {
+        state.execution.status = "interrupted";
+        state.execution.error = "上次启动执行中断，请检查模块状态";
+        state.execution.duration = Math.max(
+          0,
+          Date.now() - state.execution.startedAt
+        );
+        state.consecutiveFailures++;
+        state.lastError = state.execution.error;
+        if (state.consecutiveFailures >= 3) {
+          state.autoDisabled = true;
+          state.enabled = false;
+        }
+        state.revision = randomUUID();
+      }
+  }
+  private async load(recover = true) {
     const raw = await this.bytes(FILE);
     if (!raw)
       startupError(
@@ -192,6 +211,17 @@ export class StartupRepository {
           "STARTUP_SETTINGS_INVALID",
           "启动项记录缺失，请恢复配置后重新加载"
         );
+    if (recover && this.reloadExecution) {
+      const before = JSON.stringify(doc);
+      this.recoverExecutions(doc);
+      const changed = before !== JSON.stringify(doc);
+      if (changed) await this.commit(doc, raw);
+      this.reloadExecution = false;
+      return {
+        raw: changed ? Buffer.from(JSON.stringify(doc, null, 2)) : raw,
+        doc,
+      };
+    }
     return { raw, doc };
   }
   private async commit(doc: StartupDocument, before?: Buffer) {
@@ -216,37 +246,42 @@ export class StartupRepository {
       /* durable state remains readable */
     }
   }
+  private async ensureOwner() {
+    if (this.compromised)
+      startupError("STARTUP_OWNER_LOST", "启动项保存锁已失效，请重启后台");
+    const target = await applicationPath(this.root, "backend/startup");
+    await fs.mkdir(target, { recursive: true });
+    try {
+      this.release ??= await lock(target, {
+        realpath: false,
+        lockfilePath: await applicationPath(
+          this.root,
+          "backend/startup/owner.lock"
+        ),
+        stale: 30000,
+        update: 5000,
+        retries: 0,
+        onCompromised: () => {
+          this.compromised = true;
+          this.ownerLost?.();
+        },
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ELOCKED")
+        startupError(
+          "STARTUP_OWNER_BUSY",
+          "启动项已由另一个后台持有，请关闭重复实例后重试"
+        );
+      throw error;
+    }
+  }
   initialize(): Promise<void> {
     if (this.closing)
       return Promise.reject(
         new ToolRuntimeError("STARTUP_STOPPED", "启动项服务正在退出")
       );
     return (this.initialized ??= this.serial(async () => {
-      const target = await applicationPath(this.root, "backend/startup");
-      await fs.mkdir(target, { recursive: true });
-      try {
-        this.release = await lock(target, {
-          realpath: false,
-          lockfilePath: await applicationPath(
-            this.root,
-            "backend/startup/owner.lock"
-          ),
-          stale: 30000,
-          update: 5000,
-          retries: 0,
-          onCompromised: () => {
-            this.compromised = true;
-            this.ownerLost?.();
-          },
-        });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ELOCKED")
-          startupError(
-            "STARTUP_OWNER_BUSY",
-            "启动项已由另一个后台持有，请关闭重复实例后重试"
-          );
-        throw error;
-      }
+      await this.ensureOwner();
       try {
         const before = await this.bytes(FILE);
         let doc: StartupDocument;
@@ -283,22 +318,7 @@ export class StartupRepository {
             }
           }
         }
-        for (const state of Object.values(doc.tasks))
-          if (state.execution?.status === "running") {
-            state.execution.status = "interrupted";
-            state.execution.error = "上次启动执行中断，请检查模块状态";
-            state.execution.duration = Math.max(
-              0,
-              Date.now() - state.execution.startedAt
-            );
-            state.consecutiveFailures++;
-            state.lastError = state.execution.error;
-            if (state.consecutiveFailures >= 3) {
-              state.autoDisabled = true;
-              state.enabled = false;
-            }
-            state.revision = randomUUID();
-          }
+        this.recoverExecutions(doc);
         for (const d of this.defaults)
           if (!Object.prototype.hasOwnProperty.call(doc.tasks, d.id))
             doc.tasks[d.id] = {
@@ -316,6 +336,25 @@ export class StartupRepository {
       this.initialized = undefined;
       throw e;
     }));
+  }
+  async archiveScope<T>(
+    action: () => Promise<T>,
+    restoring: boolean
+  ): Promise<T> {
+    if (restoring) await this.initialized?.catch(() => {});
+    else await this.initialize();
+    return this.serial(async () => {
+      await this.ensureOwner();
+      try {
+        return await action();
+      } finally {
+        if (restoring) this.reloadExecution = true;
+      }
+    });
+  }
+  async validateArchive(paths?: readonly string[]) {
+    if (paths && !paths.some((path) => path.toLowerCase() === FILE)) return;
+    await this.load(false);
   }
   async read() {
     await this.initialize();

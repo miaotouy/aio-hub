@@ -70,6 +70,9 @@ it("keeps corrupt bytes recoverable, can retry loading, and refuses a competing 
     await expect(second.initialize()).rejects.toMatchObject({
       code: "VCP_RUNTIME_IN_USE",
     });
+    await expect(
+      second.archiveScope(async () => {}, true)
+    ).rejects.toMatchObject({ code: "VCP_RUNTIME_IN_USE" });
   } finally {
     await second.shutdown();
   }
@@ -89,5 +92,101 @@ it("clear is compare-and-swap and external writes are preserved", async () => {
   // The rejected physical write remains dirty and shutdown reports the same conflict.
   await expect(history.shutdown()).rejects.toMatchObject({
     code: "VCP_HISTORY_CONFLICT",
+  });
+});
+// Snapshot capture must flush deferred history and retain the same physical owner while the host consumes files.
+it("flushes debounced history before capture and queues later messages until release", async () => {
+  await history.append(message("before"), 10);
+  let entered!: () => void, release!: () => void;
+  const reached = new Promise<void>((done) => {
+    entered = done;
+  });
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  const capture = history.archiveScope(async () => {
+    entered();
+    await gate;
+  }, false);
+  await reached;
+  let appended = false;
+  const pending = history.append(message("after"), 10).then(() => {
+    appended = true;
+  });
+  try {
+    await new Promise((done) => setTimeout(done, 300));
+    expect(appended).toBe(false);
+    expect(JSON.parse(await fs.readFile(file(), "utf8")).list).toMatchObject([
+      { data: { content: "before" } },
+    ]);
+  } finally {
+    release();
+    await capture;
+    await pending;
+  }
+  await history.shutdown();
+  const next = new VcpHistory(root, () => {});
+  try {
+    await next.initialize();
+    expect(next.messages).toMatchObject([
+      { data: { content: "before" } },
+      { data: { content: "after" } },
+    ]);
+  } finally {
+    await next.shutdown();
+  }
+});
+it("reloads imported history without reacquiring its own lock and keeps subsequent clear receipts", async () => {
+  await history.append(message("old"), 10);
+  const imported = JSON.stringify({
+    list: [message("imported")],
+    future: { keep: true },
+  });
+  await history.archiveScope(async () => {
+    await fs.writeFile(file(), imported);
+    await history.validateArchive(["vcp-connector/messages.json"]);
+    expect(await fs.readFile(file(), "utf8")).toBe(imported);
+  }, true);
+  await history.initialize();
+  expect(history.messages).toMatchObject([{ data: { content: "imported" } }]);
+  const id = crypto.randomUUID(),
+    before = history.sequence;
+  const receipt = await history.clear(id, before);
+  await history.shutdown();
+  history = new VcpHistory(root, () => {});
+  await history.initialize();
+  expect(await history.clear(id, before)).toEqual(receipt);
+  expect(JSON.parse(await fs.readFile(file(), "utf8")).future).toEqual({
+    keep: true,
+  });
+});
+it("bounds accepted messages while capture is held and accepts new work again after draining", async () => {
+  let entered!: () => void, release!: () => void;
+  const reached = new Promise<void>((done) => {
+    entered = done;
+  });
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  const capturing = history.archiveScope(async () => {
+    entered();
+    await gate;
+  }, false);
+  await reached;
+  const pending = Array.from({ length: 256 }, (_, index) =>
+    history.append(message(String(index)), 10)
+  );
+  try {
+    await expect(history.append(message("overflow"), 10)).rejects.toMatchObject(
+      { code: "VCP_HISTORY_BUSY" }
+    );
+  } finally {
+    release();
+    await capturing;
+    await Promise.all(pending);
+  }
+  await history.append(message("accepted again"), 10);
+  expect(history.messages.slice(-1)[0]).toMatchObject({
+    data: { content: "accepted again" },
   });
 });

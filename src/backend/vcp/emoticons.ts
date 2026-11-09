@@ -75,6 +75,32 @@ async function read(filename: string): Promise<string | null> {
     await file.close();
   }
 }
+function parseIndex(raw: string | null): Record<string, unknown> {
+  let document: Record<string, unknown>;
+  try {
+    document =
+      raw === null ? { items: [] } : JSON.parse(raw.replace(/^\uFEFF/, ""));
+    if (
+      !object(document) ||
+      !Array.isArray(document.items) ||
+      document.items.length > MAX_ITEMS ||
+      !document.items.every(entry)
+    )
+      fail("表情包索引格式无效，原文件已保留，请修复后刷新");
+    const meta = document[META];
+    if (
+      meta !== undefined &&
+      (!object(meta) ||
+        meta.version !== 1 ||
+        typeof meta.source !== "string" ||
+        !/^[a-f0-9]{64}$/.test(meta.source))
+    )
+      fail("表情包索引保存记录无效，原文件已保留，请修复后刷新");
+  } catch {
+    fail("表情包索引格式无效，原文件已保留，请修复后刷新");
+  }
+  return document;
+}
 /** Owns directory traversal and cache writes independently of WebSocket/page lifetime. */
 export class VcpEmoticonIndex {
   private state: VcpEmoticonSnapshot = {
@@ -97,6 +123,7 @@ export class VcpEmoticonIndex {
   private requested = false;
   private force = false;
   private scan?: AbortController;
+  private archiveBarrier?: Promise<void>;
   constructor(
     private root: string,
     private settings: Pick<VcpSettingsRepository, "read">,
@@ -121,8 +148,10 @@ export class VcpEmoticonIndex {
   start() {
     return this.request(false);
   }
-  settingsChanged() {
+  settingsChanged(): Promise<void> {
     if (this.closing) return Promise.resolve();
+    if (this.archiveBarrier)
+      return this.archiveBarrier.then(() => this.settingsChanged());
     this.scan?.abort();
     return this.request(false);
   }
@@ -132,6 +161,8 @@ export class VcpEmoticonIndex {
   }
   private request(force: boolean): Promise<void> {
     if (this.closing) return Promise.resolve();
+    if (this.archiveBarrier)
+      return this.archiveBarrier.then(() => this.request(force));
     // Identical refreshes share the same scan; config notifications always request reconciliation.
     if (
       this.running &&
@@ -144,7 +175,7 @@ export class VcpEmoticonIndex {
     this.force ||= force;
     if (this.running) return this.running;
     this.running = (async () => {
-      while (this.requested && !this.closing) {
+      while (this.requested && !this.closing && !this.archiveBarrier) {
         this.requested = false;
         const rescan = this.force;
         this.force = false;
@@ -166,19 +197,59 @@ export class VcpEmoticonIndex {
       this.running = undefined;
       this.scan = undefined;
       // A notification may land between loop settlement and this finalizer.
-      if (this.requested && !this.closing) return this.request(false);
+      if (this.requested && !this.closing && !this.archiveBarrier)
+        return this.request(false);
     });
     return this.running;
   }
-  private async load() {
-    if (this.loaded) return;
+  async archiveScope<T>(
+    action: () => Promise<T>,
+    restoring: boolean
+  ): Promise<T> {
+    const previous = this.archiveBarrier;
+    let release!: () => void;
+    const barrier = new Promise<void>((done) => {
+      release = done;
+    });
+    this.archiveBarrier = barrier;
+    try {
+      await previous;
+      await this.running;
+      await this.ensureOwner();
+      return await action();
+    } finally {
+      if (restoring) {
+        this.source = "";
+        this.scanned = false;
+        this.loaded = false;
+        this.raw = null;
+        this.document = { items: [] };
+        this.state.generation = randomUUID();
+        this.state.items = [];
+        this.state.configRevision = "";
+        this.state.status = "idle";
+        this.state.error = "";
+        this.publish();
+      }
+      if (this.archiveBarrier === barrier) this.archiveBarrier = undefined;
+      release();
+      if (this.requested && !this.closing && !this.archiveBarrier)
+        void this.request(false);
+    }
+  }
+  async validateArchive(paths?: readonly string[]) {
+    if (paths && !paths.some((path) => path.toLowerCase() === FILE)) return;
+    parseIndex(await read(await applicationPath(this.root, FILE)));
+  }
+  private async ensureOwner() {
+    if (this.compromised) fail("表情包索引写锁失效，请重新启动应用");
     const target = await applicationPath(
       this.root,
       "vcp-connector/emoticons.lock"
     );
     await fs.mkdir(path.dirname(target), { recursive: true });
     try {
-      this.release = await lock(target, {
+      this.release ??= await lock(target, {
         realpath: false,
         lockfilePath: target,
         stale: 30000,
@@ -195,28 +266,13 @@ export class VcpEmoticonIndex {
     } catch {
       fail("表情包索引正在由其他实例使用，请关闭该实例后刷新");
     }
+  }
+  private async load() {
+    if (this.loaded) return;
+    await this.ensureOwner();
     try {
       this.raw = await read(await applicationPath(this.root, FILE));
-      this.document =
-        this.raw === null
-          ? { items: [] }
-          : JSON.parse(this.raw.replace(/^\uFEFF/, ""));
-      if (
-        !object(this.document) ||
-        !Array.isArray(this.document.items) ||
-        this.document.items.length > MAX_ITEMS ||
-        !this.document.items.every(entry)
-      )
-        fail("表情包索引格式无效，原文件已保留，请修复后刷新");
-      const meta = this.document[META];
-      if (
-        meta !== undefined &&
-        (!object(meta) ||
-          meta.version !== 1 ||
-          typeof meta.source !== "string" ||
-          !/^[a-f0-9]{64}$/.test(meta.source))
-      )
-        fail("表情包索引保存记录无效，原文件已保留，请修复后刷新");
+      this.document = parseIndex(this.raw);
       this.loaded = true;
     } catch (e) {
       await this.release?.();

@@ -504,3 +504,141 @@ it("projects remote configuration fields and uses saved settings for later bridg
     )
   );
 });
+async function importFiles(content: Record<string, string>) {
+  const prefix = "backend/repository-transfer/" + crypto.randomUUID() + "-";
+  await fs.mkdir(path.join(root, "backend/repository-transfer"), {
+    recursive: true,
+  });
+  const entries: { relative: string; staged: string }[] = [];
+  for (const [relative, bytes] of Object.entries(content)) {
+    const staged = prefix + entries.length + ".bin";
+    await fs.writeFile(path.join(root, staged), bytes);
+    entries.push({ relative, staged });
+  }
+  const files = prefix + "files.json";
+  await fs.writeFile(path.join(root, files), JSON.stringify(entries));
+  return { operationId: crypto.randomUUID(), files, merge: false };
+}
+it("rejects configuration restore while sockets or their physical retirement remain owned, and permits retry after disconnect", async () => {
+  await connect();
+  const input = await importFiles({ "module/config.json": "restored" });
+  await expect(
+    services.call("repositories.importFiles", input)
+  ).rejects.toMatchObject({ code: "REPOSITORY_VCP_ACTIVE" });
+  const active = [...FixtureSocket.sockets];
+  for (const s of active) s.close = () => {};
+  const stopping = services.vcpRuntime.disconnect();
+  await until(
+    () => state(),
+    (value) => !value.desired
+  );
+  try {
+    await expect(
+      services.call("repositories.importFiles", input)
+    ).rejects.toMatchObject({ code: "REPOSITORY_VCP_ACTIVE" });
+  } finally {
+    for (const s of active) s.end();
+    await stopping;
+  }
+  await expect(
+    services.call("repositories.importFiles", input)
+  ).resolves.toMatchObject({ fileCount: 1 });
+});
+it("blocks restore during accepted startup connection, then permits it after manual disconnect settles startup", async () => {
+  const before = await services.startup.read(),
+    task = before.tasks[0];
+  await services.startup.setEnabled({
+    id: task.id,
+    operationId: crypto.randomUUID(),
+    expectedRevision: task.revision,
+    enabled: true,
+  });
+  await services.shutdown();
+  FixtureSocket.autoOpen = false;
+  services = new BackendServices(root);
+  await services.initialize();
+  await until(
+    () => services.startup.read(),
+    (value) => value.tasks[0].execution?.status === "running"
+  );
+  const input = await importFiles({ "module/config.json": "startup-restored" });
+  await expect(
+    services.call("repositories.importFiles", input)
+  ).rejects.toMatchObject({ code: "REPOSITORY_STARTUP_ACTIVE" });
+  await services.call("vcpRuntime.disconnect", {});
+  await services.startup.start();
+  await expect(
+    services.call("repositories.importFiles", input)
+  ).resolves.toMatchObject({ fileCount: 1 });
+});
+it("reloads restored VCP history and validates all resident files before the database receipt", async () => {
+  const message = {
+    type: "vcp_log" as const,
+    timestamp: Date.now(),
+    data: { content: "restored" },
+  };
+  const history = JSON.stringify({ list: [message], future: { keep: true } });
+  const generation = (await state()).generation;
+  const input = await importFiles({ "vcp-connector/messages.json": history });
+  await services.call("repositories.importFiles", input);
+  expect(await state()).toMatchObject({ messages: [message], sequence: 1 });
+  expect((await state()).generation).not.toBe(generation);
+  for (const [relative, content] of Object.entries({
+    "vcp-connector/config.json": '{"maxHistory":0}',
+    "vcp-connector/distributed-config.json": '{"enableBridge":"invalid"}',
+    "vcp-connector/messages.json": '{"list":[{"type":"invalid"}]}',
+    "vcp-connector/emoticon_library.json": '{"items":[{}]}',
+    "backend/startup/tasks.json": '{"version":1,"tasks":{},"operations":[]}',
+  })) {
+    const incoming = await importFiles({
+      [relative]: content,
+      "module/config.json": "rollback",
+    });
+    await expect(
+      services.call("repositories.importFiles", incoming)
+    ).rejects.toBeDefined();
+    expect((await state()).messages).toEqual([message]);
+    await expect(
+      fs.stat(path.join(root, "module/config.json"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  await services.vcpRuntime.history.append(
+    { ...message, data: { content: "after" } },
+    10
+  );
+  await services.shutdown();
+  services = new BackendServices(root);
+  await services.initialize();
+  expect((await state()).messages).toMatchObject([
+    { data: { content: "restored" } },
+    { data: { content: "after" } },
+  ]);
+});
+it("repairs corrupt resident files using a validated archive while keeping old runtime projections discarded", async () => {
+  const input = await importFiles({
+    "vcp-connector/messages.json": JSON.stringify({
+      list: [],
+      future: "repaired",
+    }),
+    "backend/startup/tasks.json": await fs.readFile(
+      path.join(root, "backend/startup/tasks.json"),
+      "utf8"
+    ),
+    "vcp-connector/emoticon_library.json": '{"items":[],"future":"repaired"}',
+  });
+  await services.shutdown();
+  for (const relative of [
+    "vcp-connector/messages.json",
+    "backend/startup/tasks.json",
+    "vcp-connector/emoticon_library.json",
+  ])
+    await fs.writeFile(path.join(root, relative), "corrupt resident fixture");
+  services = new BackendServices(root);
+  await services.initialize();
+  await expect(services.call("startup.read", null)).rejects.toMatchObject({
+    code: "STARTUP_SETTINGS_INVALID",
+  });
+  await services.call("repositories.importFiles", input);
+  expect((await state()).messages).toEqual([]);
+  expect((await services.startup.read()).tasks).toHaveLength(1);
+});

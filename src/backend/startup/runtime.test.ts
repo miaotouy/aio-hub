@@ -238,6 +238,95 @@ it("rejects a second backend owner and releases the configuration lease on exit"
   await expect(second.read()).rejects.toMatchObject({
     code: "STARTUP_OWNER_BUSY",
   });
+  await expect(
+    second.withRepositoryRestore(() =>
+      second.archiveScope(async () => {}, true)
+    )
+  ).rejects.toMatchObject({ code: "STARTUP_OWNER_BUSY" });
   await r.shutdown();
   expect((await second.read()).tasks).toHaveLength(1);
+});
+it("keeps restore excluded after startup timeout until the accepted physical action settles", async () => {
+  const held = deferred();
+  const runtime = make(
+    async () => {
+      await held.promise;
+    },
+    { defaultEnabled: true, timeoutMs: 10 }
+  );
+  const running = runtime.start();
+  await until(
+    () => state(runtime),
+    (value) => value.execution?.status === "failed"
+  );
+  try {
+    await expect(
+      runtime.withRepositoryRestore(async () => {})
+    ).rejects.toMatchObject({ code: "REPOSITORY_STARTUP_ACTIVE" });
+  } finally {
+    held.resolve();
+    await running;
+  }
+  await runtime.withRepositoryRestore(async () => {});
+});
+it("normalizes imported running executions once without launching the enabled task in this generation", async () => {
+  let calls = 0;
+  const runtime = make(async () => {
+    calls++;
+  });
+  await runtime.start();
+  const doc = JSON.parse(await fs.readFile(file(), "utf8"));
+  doc.tasks.fixture = {
+    ...doc.tasks.fixture,
+    enabled: true,
+    consecutiveFailures: 2,
+    execution: {
+      id: crypto.randomUUID(),
+      status: "running",
+      startedAt: Date.now() - 100,
+      duration: 0,
+    },
+  };
+  const imported = JSON.stringify(doc);
+  await runtime.withRepositoryRestore(() =>
+    runtime.archiveScope(async () => {
+      await fs.writeFile(file(), imported);
+      await runtime.validateArchive(["backend/startup/tasks.json"]);
+      expect(await fs.readFile(file(), "utf8")).toBe(imported);
+    }, true)
+  );
+  const recovered = await state(runtime);
+  expect(recovered.execution?.status).toBe("interrupted");
+  expect(recovered.state).toMatchObject({
+    enabled: false,
+    consecutiveFailures: 3,
+    autoDisabled: true,
+  });
+  expect(await state(runtime)).toEqual(recovered);
+  expect(calls).toBe(0);
+  await runtime.shutdown();
+  const next = make(async () => {
+    calls++;
+  });
+  await next.start();
+  expect((await state(next)).state.consecutiveFailures).toBe(3);
+  expect(calls).toBe(0);
+});
+it("accepts the first revision-checked edit after restoring compact startup bytes", async () => {
+  const runtime = make();
+  await runtime.start();
+  const doc = JSON.parse(await fs.readFile(file(), "utf8"));
+  await runtime.withRepositoryRestore(() =>
+    runtime.archiveScope(async () => {
+      await fs.writeFile(file(), JSON.stringify(doc));
+      await runtime.validateArchive(["backend/startup/tasks.json"]);
+    }, true)
+  );
+  const result = await runtime.setEnabled({
+    id: "fixture",
+    operationId: crypto.randomUUID(),
+    expectedRevision: doc.tasks.fixture.revision,
+    enabled: true,
+  });
+  expect(result.tasks[0].state.enabled).toBe(true);
 });

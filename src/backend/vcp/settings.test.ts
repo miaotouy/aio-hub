@@ -207,5 +207,5 @@ it("exposes direct settings RPC, drains accepted saves on shutdown and keeps cre
   expect(await service.tools.list()).toEqual([]);
   await expect(
     service.call("vcpSettings.read", { scope: "connection" })
-  ).rejects.toMatchObject({ code: "VCP_SETTINGS_STOPPED" });
+  ).rejects.toMatchObject({ code: "RUNTIME_STOPPED" });
 });

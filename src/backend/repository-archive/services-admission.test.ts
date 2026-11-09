@@ -780,3 +780,74 @@ it("keeps file-only admission through commit and reconciliation and drains finis
   await stopped;
   expect(close).toHaveBeenCalledOnce();
 });
+it.each(["release", "shutdown"])(
+  "holds startup and VCP saves behind a snapshot until %s",
+  async (finish) => {
+    const startup = (await services.startup.read()).tasks[0],
+      vcp = await services.vcpSettings.read("connection");
+    const snapshot = await services.repositoryArchives.export(
+      crypto.randomUUID()
+    );
+    const settled: string[] = [];
+    const saving = [
+      services
+        .call("startup.setEnabled", {
+          id: startup.id,
+          operationId: crypto.randomUUID(),
+          expectedRevision: startup.revision,
+          enabled: true,
+        })
+        .then((value) => {
+          settled.push("startup");
+          return value;
+        }),
+      services
+        .call("vcpSettings.save", {
+          scope: "connection",
+          operationId: crypto.randomUUID(),
+          expectedRevision: vcp.revision,
+          config: { ...vcp.config, maxHistory: 321 },
+        })
+        .then((value) => {
+          settled.push("vcp");
+          return value;
+        }),
+    ];
+    try {
+      await new Promise((done) => setImmediate(done));
+      expect(settled).toEqual([]);
+      expect(
+        JSON.parse(
+          await fs.readFile(
+            path.join(root, "target/backend/startup/tasks.json"),
+            "utf8"
+          )
+        ).tasks[startup.id].enabled
+      ).toBe(false);
+    } finally {
+      if (finish === "release")
+        await services.repositoryArchives.release(snapshot.id, snapshot.lease);
+      else {
+        stopped = services.shutdown();
+        await stopped;
+      }
+      await Promise.all(saving);
+    }
+    expect(
+      JSON.parse(
+        await fs.readFile(
+          path.join(root, "target/backend/startup/tasks.json"),
+          "utf8"
+        )
+      ).tasks[startup.id].enabled
+    ).toBe(true);
+    expect(
+      JSON.parse(
+        await fs.readFile(
+          path.join(root, "target/vcp-connector/config.json"),
+          "utf8"
+        )
+      ).maxHistory
+    ).toBe(321);
+  }
+);

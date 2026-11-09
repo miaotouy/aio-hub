@@ -194,6 +194,9 @@ it("rejects redirected category traversal and a competing cache owner", async ()
   try {
     await second.start();
     expect(second.snapshot().error).toContain("其他实例");
+    await expect(
+      second.archiveScope(async () => {}, true)
+    ).rejects.toMatchObject({ code: "VCP_EMOTICONS_FAILED" });
   } finally {
     await second.shutdown();
   }
@@ -208,4 +211,78 @@ it("rejects redirected category traversal and a competing cache owner", async ()
   await index.refresh();
   expect(index.snapshot().error).toContain("重定向");
   expect(await fs.readFile(cache(), "utf8")).toBe(prior);
+});
+it("freezes refresh writes for a held archive and reloads imported metadata before subsequent scanning", async () => {
+  await index.start();
+  const original = await fs.readFile(cache(), "utf8");
+  let entered!: () => void, release!: () => void;
+  const reached = new Promise<void>((done) => {
+    entered = done;
+  });
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  const capture = index.archiveScope(async () => {
+    entered();
+    await gate;
+  }, false);
+  await reached;
+  await image(source, "狗狗表情包", "汪.gif");
+  let refreshed = false;
+  const refreshing = index.refresh().then(() => {
+    refreshed = true;
+  });
+  try {
+    await new Promise((done) => setImmediate(done));
+    expect(refreshed).toBe(false);
+    expect(await fs.readFile(cache(), "utf8")).toBe(original);
+  } finally {
+    release();
+    await capture;
+    await refreshing;
+  }
+  expect(index.snapshot().items).toHaveLength(2);
+  const restored = { ...JSON.parse(original), future: { imported: true } };
+  await index.archiveScope(async () => {
+    await fs.writeFile(cache(), JSON.stringify(restored));
+    await index.validateArchive(["vcp-connector/emoticon_library.json"]);
+  }, true);
+  await index.refresh();
+  expect(index.snapshot().status).toBe("ready");
+  expect(JSON.parse(await fs.readFile(cache(), "utf8")).future).toEqual({
+    imported: true,
+  });
+});
+it("waits for accepted scanning before archive entry and defers a concurrent config notification", async () => {
+  let entered!: () => void, release!: () => void;
+  const reached = new Promise<void>((done) => {
+    entered = done;
+  });
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  const opendir = fs.opendir.bind(fs);
+  vi.spyOn(fs, "opendir").mockImplementationOnce((async (
+    ...args: Parameters<typeof fs.opendir>
+  ) => {
+    entered();
+    await gate;
+    return opendir(...args);
+  }) as typeof fs.opendir);
+  const scanning = index.start();
+  await reached;
+  let captured = false;
+  const capture = index.archiveScope(async () => {
+    captured = true;
+    expect(index.snapshot().status).toBe("ready");
+  }, false);
+  const changed = index.settingsChanged();
+  try {
+    await new Promise((done) => setImmediate(done));
+    expect(captured).toBe(false);
+  } finally {
+    release();
+    await Promise.all([scanning, capture, changed]);
+  }
+  expect(index.snapshot().status).toBe("ready");
 });

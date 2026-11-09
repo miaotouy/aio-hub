@@ -332,6 +332,31 @@ export class BackendServices {
       this.vcpSettings,
       publishVcpEmoticonsChanged
     );
+    repositoryArchives.registerRestoreScope((action) =>
+      this.startup.withRepositoryRestore(() =>
+        this.vcpRuntime.withRepositoryRestore(action)
+      )
+    );
+    repositoryArchives.registerFileScope(
+      (action, mode) =>
+        this.startup.archiveScope(
+          () =>
+            this.vcpSettings.archiveScope(() =>
+              this.vcpRuntime.archiveScope(
+                () =>
+                  this.vcpEmoticons.archiveScope(action, mode === "restore"),
+                mode === "restore"
+              )
+            ),
+          mode === "restore"
+        ),
+      async (paths) => {
+        await this.startup.validateArchive(paths);
+        await this.vcpSettings.validateArchive(paths);
+        await this.vcpRuntime.history.validateArchive(paths);
+        await this.vcpEmoticons.validateArchive(paths);
+      }
+    );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {
       await repositoryFiles.initialize();

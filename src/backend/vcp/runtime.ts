@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { VcpNodeProtocol } from "../../shared/vcp/node-protocol";
@@ -118,6 +119,34 @@ export class VcpRuntime {
   private catalog = "";
   private registrationPending = false;
   private initial?: Promise<void>;
+  private archive = new RepositoryOwnerScope(
+    () =>
+      this.state.desired ||
+      this.sockets.size > 0 ||
+      this.retired.size > 0 ||
+      this.retries.size > 0 ||
+      this.work.size > 0,
+    "REPOSITORY_VCP_ACTIVE",
+    "请先断开 VCP 连接并等待请求清理完成，再导入配置"
+  );
+  async withRepositoryRestore<T>(action: () => Promise<T>) {
+    await this.start();
+    return this.archive.restore(action);
+  }
+  archiveScope<T>(action: () => Promise<T>, restoring: boolean) {
+    return this.history.archiveScope(async () => {
+      try {
+        return await action();
+      } finally {
+        if (restoring) {
+          this.config = undefined;
+          this.state.generation = randomUUID();
+          this.state.error = "";
+          this.changed();
+        }
+      }
+    }, restoring);
+  }
   constructor(
     root: string,
     private ports: VcpRuntimePorts
@@ -170,9 +199,14 @@ export class VcpRuntime {
     ],
   };
   private serial<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      this.archive.assertAvailable();
+    } catch (error) {
+      return Promise.reject(error);
+    }
     const task = this.lifecycle.catch(() => {}).then(fn);
     this.lifecycle = task;
-    return task;
+    return this.track(task);
   }
   private track<T>(task: Promise<T>): Promise<T> {
     this.work.add(task);

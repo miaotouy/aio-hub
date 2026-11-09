@@ -159,6 +159,23 @@ export class VcpSettingsRepository {
       .catch(() => {});
     return task;
   }
+  archiveScope<T>(action: () => Promise<T>): Promise<T> {
+    return this.serial(async (check) => {
+      await check();
+      return action();
+    });
+  }
+  async validateArchive(paths?: readonly string[]) {
+    for (const scope of ["connection", "distributed"] as const) {
+      if (
+        paths &&
+        !paths.some((path) => path.toLowerCase() === VCP_SETTINGS_FILES[scope])
+      )
+        continue;
+      const { value } = await this.document(scope);
+      this.snapshot(scope, value);
+    }
+  }
   private async prepare(
     scope: VcpSettingsScope,
     raw: string | null,

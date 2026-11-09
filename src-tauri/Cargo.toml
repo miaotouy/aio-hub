@@ -159,5 +159,8 @@ windows = { version = "0.58", features = [
 [target."cfg(target_os = \"macos\")".dependencies]
 cocoa = "0.26"
 
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+libc = "0.2"
+
 [patch.crates-io]
 wry = { path = "patches/wry" }

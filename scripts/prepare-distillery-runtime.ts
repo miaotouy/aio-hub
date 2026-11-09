@@ -5,8 +5,23 @@ import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-/** Standalone inert DOM parser, shared by both desktop distributions. */
+/** Shared standalone DOM and strict credential workers for both desktop distributions. */
 export async function prepareDistilleryRuntime(output: string) {
+  const crypto = await Bun.build({
+    entrypoints: [
+      path.join(
+        root,
+        "src/background-runtime/web-distillery/cookie-crypto-worker.ts"
+      ),
+    ],
+    outdir: output,
+    naming: "distillery-cookie-crypto-worker.cjs",
+    target: "bun",
+    format: "cjs",
+    minify: true,
+  });
+  if (!crypto.success)
+    throw new AggregateError(crypto.logs, "Cookie 加密 Worker 构建失败");
   const require = createRequire(import.meta.url);
   const jsdom = path.dirname(require.resolve("jsdom/package.json"));
   const styleRules = path.join(

@@ -112,7 +112,8 @@ impl WebDistilleryRuntime {
                 }
                 "distillery_check_crypto"
                 | "distillery_encrypt_cookie_values"
-                | "distillery_decrypt_cookie_values" => {
+                | "distillery_decrypt_cookie_values"
+                | "distillery_cookie_values_strict" => {
                     tokio::task::spawn_blocking(move || -> Result<Value> {
                         Ok(match command.as_str() {
                             "distillery_check_crypto" => {
@@ -122,6 +123,15 @@ impl WebDistilleryRuntime {
                                 json!(core::crypto::distillery_encrypt_cookie_values(decode(
                                     &args["values"]
                                 )?))
+                            }
+                            "distillery_cookie_values_strict" => {
+                                json!(core::crypto::distillery_cookie_values_strict(
+                                    args["action"]
+                                        .as_str()
+                                        .ok_or_else(|| error("Invalid Cookie crypto action"))?,
+                                    decode(&args["values"])?
+                                )
+                                .map_err(error)?)
                             }
                             _ => json!(core::crypto::distillery_decrypt_cookie_values(decode(
                                 &args["values"]

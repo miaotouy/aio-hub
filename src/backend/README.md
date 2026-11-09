@@ -193,6 +193,8 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 
 ## 网页本地引擎与正文解析
 
+- `web-distillery/cookie-crypto.ts` 提供严格身份批次加密端口；系统凭证调用在正式独立 Worker 中执行，1 个活动进程、8 个接受量、30 秒含排队，取消与退出等待进程树清理。明文回退、部分结果和原生诊断经过固定领域错误隔离，版本化 Cookie 仓储随后接入。
+
 - `web-distillery/extraction.ts` 提供有界受管解析池；`../background-runtime/web-distillery/extraction-worker.ts` 使用独立惰性 DOM 和共享六阶段算法解析传入正文，页面执行与资源加载保持关闭。
 - 每次请求复制数据型提取规则，内置程序化提取器按固定 ID 选择。池限 2 并发、32 项接受量，30 秒截止时间含排队；取消和退出等待物理进程收尾后归还槽位。输入／输出为 8／16 MiB，宿主环境采用白名单。
 - `web-distillery/local.ts` 将原生 HTTP 与解析池装入 BackendServices 生命周期，反爬及 SPA 升级判断与工作台共用。`../background-runtime/web-distillery/native.ts` 直接装配两宿主已有原生叶子，每作用域持有独立抓取／代理／身份状态，取消及退出等待原生收尾；释放故障停止新分配。

@@ -209,6 +209,8 @@ HTML 在 head 开始处注入目标路径 base、真实目标 URL、反检测/�
 
 配方绑定身份优先于 URL 激活身份，Cookie 和 LocalStorage 在首个目标请求与页面脚本运行前同步。加密沿用 `enc:` / `plain:` 及旧明文格式，Windows 使用 DPAPI，macOS/Linux 沿用系统凭证服务与 AES-GCM。
 
+后台身份仓储的严格加密端口见 `src/backend/web-distillery/cookie-crypto.ts`：批次由受管独立进程执行，整批成功后返回，失败保留为领域错误。加密使用 `enc:` 格式；解密兼容旧密文、`plain:` 和旧明文。原生解密只读取已有密钥；macOS／Linux 的首次密钥创建持有用户级锁，服务错误与损坏密钥保留原状。单批最多 20,000 个值，8 个接受量与单进程执行，30 秒包含排队；取消与退出等待进程树清理。窗口 Cookie 仓储继续交接，严格端口尚未替换其文件读写。
+
 ### 4.4 宿主命令
 
 两个宿主提供相同的 11 个命令：快速抓取、启动/停止代理、查询端口/私有来源、设置/读取 Cookie、设置 LocalStorage、检测加密及批量加解密。历史调查的 9/9 为当时统计快照，当前命令表以 `electron/web-distillery.ts` 与 Tauri 适配器为准。

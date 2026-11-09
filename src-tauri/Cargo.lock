@@ -107,6 +107,7 @@ dependencies = [
  "infer 0.16.0",
  "jieba-rs",
  "lazy_static",
+ "libc",
  "libloading 0.8.9",
  "local-ip-address",
  "lofty",

@@ -30,6 +30,68 @@ pub struct CryptoStatus {
     pub backend: String,
 }
 
+// The lock contains no key material. All app instances of this OS user share it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn master_key_lock() -> Result<std::fs::File, String> {
+    use fs2::FileExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let uid = unsafe { libc::geteuid() };
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(std::path::Path::new("/tmp").join(format!("aiohub-cookie-key-{uid}.lock")))
+        .map_err(|_| "Cookie key lock is unavailable".to_string())?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "Cookie key lock is unavailable".to_string())?;
+    if !metadata.is_file() || metadata.uid() != uid || metadata.nlink() != 1 {
+        return Err("Cookie key lock has an invalid owner or type".to_string());
+    }
+    FileExt::lock_exclusive(&file).map_err(|_| "Cookie key lock is unavailable".to_string())?;
+    Ok(file)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn valid_master_key(key: Vec<u8>) -> Result<Vec<u8>, String> {
+    if key.len() != 32 {
+        return Err("Cookie master key has an invalid format".to_string());
+    }
+    Ok(key)
+}
+
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+fn read_or_create_master_key(
+    create: bool,
+    read: impl Fn() -> Result<Option<Vec<u8>>, String>,
+    store: impl Fn(&[u8]) -> Result<(), String>,
+    generate: impl Fn() -> Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    let validate = |key: Vec<u8>| {
+        if key.len() == 32 {
+            Ok(key)
+        } else {
+            Err("Cookie master key has an invalid format".to_string())
+        }
+    };
+    if let Some(key) = read()? {
+        return validate(key);
+    }
+    if !create {
+        return Err("Cookie master key is missing".to_string());
+    }
+    let key = validate(generate())?;
+    store(&key)?;
+    let stored = validate(read()?.ok_or("Cookie key initialization failed")?)?;
+    if stored != key {
+        return Err("Cookie key changed during initialization".to_string());
+    }
+    Ok(stored)
+}
+
 // ============================================================
 // Windows DPAPI 实现
 // ============================================================
@@ -120,17 +182,19 @@ mod platform {
                 return Err(format!("CryptUnprotectData failed: {:?}", result));
             }
 
-            if data_out.pbData.is_null() || data_out.cbData == 0 {
-                return Err("CryptUnprotectData returned empty data".to_string());
+            // Successful DPAPI decryption may legitimately produce an empty Cookie value.
+            // Do not pass a null pointer to from_raw_parts, including for a zero-length slice.
+            let decrypted = if data_out.cbData == 0 {
+                Vec::new()
+            } else {
+                if data_out.pbData.is_null() {
+                    return Err("CryptUnprotectData returned an invalid blob".to_string());
+                }
+                std::slice::from_raw_parts(data_out.pbData, data_out.cbData as usize).to_vec()
+            };
+            if !data_out.pbData.is_null() {
+                LocalFree(data_out.pbData as *mut std::ffi::c_void);
             }
-
-            // 复制输出数据
-            let decrypted =
-                std::slice::from_raw_parts(data_out.pbData, data_out.cbData as usize).to_vec();
-
-            // 释放 DPAPI 分配的内存
-            LocalFree(data_out.pbData as *mut std::ffi::c_void);
-
             Ok(decrypted)
         }
     }
@@ -170,20 +234,8 @@ mod platform {
     const SERVICE_NAME: &str = "AIOHub-CookieCrypto";
     const ACCOUNT_NAME: &str = "cookie-master-key";
 
-    /// 从 Keychain 获取 master key，不存在则生成并存入
-    fn get_or_create_master_key() -> Result<Vec<u8>, String> {
-        // 尝试读取已有 key
-        if let Ok(key) = read_key_from_keychain() {
-            return Ok(key);
-        }
-        // 生成新 key 并存入
-        let key = aes_backend::generate_key();
-        store_key_to_keychain(&key)?;
-        Ok(key)
-    }
-
     /// 从 Keychain 读取 key
-    fn read_key_from_keychain() -> Result<Vec<u8>, String> {
+    fn read_key_from_keychain() -> Result<Option<Vec<u8>>, String> {
         let output = Command::new("security")
             .args([
                 "find-generic-password",
@@ -196,12 +248,16 @@ mod platform {
             .output()
             .map_err(|e| format!("Failed to run security CLI: {}", e))?;
 
-        if !output.status.success() {
-            return Err("Key not found in Keychain".to_string());
+        // security forwards errSecItemNotFound (-25300) as an 8-bit process exit status.
+        if output.status.code() == Some(44) {
+            return Ok(None);
         }
-
-        let hex_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        hex_decode(&hex_str)
+        if !output.status.success() {
+            return Err("Cookie Keychain is unavailable".to_string());
+        }
+        let text =
+            std::str::from_utf8(&output.stdout).map_err(|_| "Invalid Cookie key encoding")?;
+        valid_master_key(hex_decode(text.trim())?).map(Some)
     }
 
     /// 将 key 存入 Keychain
@@ -217,7 +273,6 @@ mod platform {
                 ACCOUNT_NAME,
                 "-w",
                 &hex_str,
-                "-U", // 如果已存在则更新
             ])
             .output()
             .map_err(|e| format!("Failed to run security CLI: {}", e))?;
@@ -231,13 +286,25 @@ mod platform {
     }
 
     pub fn encrypt(plaintext: &[u8]) -> Result<Vec<u8>, String> {
-        let key = get_or_create_master_key()?;
+        let key = batch_key(true)?;
         aes_backend::encrypt_with_key(&key, plaintext)
     }
 
+    pub fn batch_key(create: bool) -> Result<Vec<u8>, String> {
+        let _lock = if create {
+            Some(master_key_lock()?)
+        } else {
+            None
+        };
+        read_or_create_master_key(
+            create,
+            read_key_from_keychain,
+            store_key_to_keychain,
+            aes_backend::generate_key,
+        )
+    }
     pub fn decrypt(ciphertext: &[u8]) -> Result<Vec<u8>, String> {
-        let key = get_or_create_master_key()?;
-        aes_backend::decrypt_with_key(&key, ciphertext)
+        aes_backend::decrypt_with_key(&batch_key(false)?, ciphertext)
     }
 
     /// 探测 Keychain 是否可用
@@ -266,7 +333,7 @@ mod platform {
     }
 
     fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
-        if s.len() % 2 != 0 {
+        if !s.is_ascii() || s.len() % 2 != 0 {
             return Err("Invalid hex string length".to_string());
         }
         (0..s.len())
@@ -295,18 +362,8 @@ mod platform {
     const ATTR_TYPE_VALUE: &str = "cookie-master-key";
     const LABEL: &str = "AIOHub Cookie Encryption Key";
 
-    /// 从 libsecret 获取 master key，不存在则生成并存入
-    fn get_or_create_master_key() -> Result<Vec<u8>, String> {
-        if let Ok(key) = read_key_from_secret_service() {
-            return Ok(key);
-        }
-        let key = aes_backend::generate_key();
-        store_key_to_secret_service(&key)?;
-        Ok(key)
-    }
-
     /// 从 secret-service 读取 key
-    fn read_key_from_secret_service() -> Result<Vec<u8>, String> {
+    fn read_key_from_secret_service() -> Result<Option<Vec<u8>>, String> {
         let output = Command::new("secret-tool")
             .args([
                 "lookup",
@@ -318,13 +375,15 @@ mod platform {
             .output()
             .map_err(|e| format!("Failed to run secret-tool: {}", e))?;
 
-        if !output.status.success() || output.stdout.is_empty() {
-            return Err("Key not found in secret-service".to_string());
+        if output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
+            return Ok(None);
         }
-
-        // secret-tool lookup 输出原始密码（可能带换行）
-        let hex_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        hex_decode(&hex_str)
+        if !output.status.success() {
+            return Err("Cookie secret service is unavailable".to_string());
+        }
+        let text =
+            std::str::from_utf8(&output.stdout).map_err(|_| "Invalid Cookie key encoding")?;
+        valid_master_key(hex_decode(text.trim())?).map(Some)
     }
 
     /// 将 key 存入 secret-service
@@ -367,13 +426,25 @@ mod platform {
     }
 
     pub fn encrypt(plaintext: &[u8]) -> Result<Vec<u8>, String> {
-        let key = get_or_create_master_key()?;
+        let key = batch_key(true)?;
         aes_backend::encrypt_with_key(&key, plaintext)
     }
 
+    pub fn batch_key(create: bool) -> Result<Vec<u8>, String> {
+        let _lock = if create {
+            Some(master_key_lock()?)
+        } else {
+            None
+        };
+        read_or_create_master_key(
+            create,
+            read_key_from_secret_service,
+            store_key_to_secret_service,
+            aes_backend::generate_key,
+        )
+    }
     pub fn decrypt(ciphertext: &[u8]) -> Result<Vec<u8>, String> {
-        let key = get_or_create_master_key()?;
-        aes_backend::decrypt_with_key(&key, ciphertext)
+        aes_backend::decrypt_with_key(&batch_key(false)?, ciphertext)
     }
 
     /// 探测 secret-tool 是否可用
@@ -414,7 +485,7 @@ mod platform {
     }
 
     fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
-        if s.len() % 2 != 0 {
+        if !s.is_ascii() || s.len() % 2 != 0 {
             return Err("Invalid hex string length".to_string());
         }
         (0..s.len())
@@ -600,6 +671,66 @@ fn encrypt_cookie_values_inner(values: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Strict backend leaf: failure rejects the entire batch and never returns fallback plaintext.
+// Used by the shared native addon; the legacy Tauri command adapter keeps its old return type.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn distillery_cookie_values_strict(
+    action: &str,
+    values: Vec<String>,
+) -> Result<Vec<String>, String> {
+    if !matches!(action, "encrypt" | "decrypt")
+        || values.len() > 20_000
+        || values.iter().map(String::len).sum::<usize>() > 8 * 1024 * 1024
+    {
+        return Err("Invalid Cookie crypto batch".to_string());
+    }
+    let needs_cipher = action == "encrypt" && !values.is_empty()
+        || action == "decrypt" && values.iter().any(|v| v.starts_with("enc:"));
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let key = if needs_cipher {
+        Some(platform::batch_key(action == "encrypt")?)
+    } else {
+        None
+    };
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    if needs_cipher {
+        return Err("Cookie crypto is unavailable".to_string());
+    }
+    #[cfg(windows)]
+    let _ = needs_cipher;
+    values
+        .into_iter()
+        .map(|value| {
+            if action == "decrypt" {
+                if let Some(encoded) = value.strip_prefix("enc:") {
+                    let bytes = BASE64
+                        .decode(encoded)
+                        .map_err(|_| "Invalid Cookie ciphertext")?;
+                    #[cfg(windows)]
+                    let plaintext = platform::decrypt(&bytes)?;
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    let plaintext = aes_backend::decrypt_with_key(key.as_ref().unwrap(), &bytes)?;
+                    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+                    let plaintext = platform::decrypt(&bytes)?;
+                    String::from_utf8(plaintext)
+                        .map_err(|_| "Invalid Cookie plaintext encoding".to_string())
+                } else {
+                    Ok(value.strip_prefix("plain:").unwrap_or(&value).to_string())
+                }
+            } else {
+                #[cfg(windows)]
+                let ciphertext = platform::encrypt(value.as_bytes())?;
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                let ciphertext =
+                    aes_backend::encrypt_with_key(key.as_ref().unwrap(), value.as_bytes())?;
+                #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+                let ciphertext = platform::encrypt(value.as_bytes())?;
+                Ok(format!("enc:{}", BASE64.encode(ciphertext)))
+            }
+        })
+        .collect()
+}
+
 // ============================================================
 // 单元测试
 // ============================================================
@@ -607,6 +738,81 @@ fn encrypt_cookie_values_inner(values: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_cookie_key_failures_never_replace_or_create_an_existing_key() {
+        use std::cell::{Cell, RefCell};
+        let writes = Cell::new(0);
+        let store = |_: &[u8]| {
+            writes.set(writes.get() + 1);
+            Ok(())
+        };
+        let generate = || vec![7; 32];
+        assert!(
+            read_or_create_master_key(true, || Err("provider locked".into()), store, generate)
+                .is_err()
+        );
+        assert!(read_or_create_master_key(true, || Ok(Some(vec![1; 3])), store, generate).is_err());
+        assert!(read_or_create_master_key(false, || Ok(None), store, generate).is_err());
+        assert_eq!(writes.get(), 0);
+        let key = RefCell::new(None);
+        let accepted = read_or_create_master_key(
+            true,
+            || Ok(key.borrow().clone()),
+            |value| {
+                writes.set(writes.get() + 1);
+                *key.borrow_mut() = Some(value.to_vec());
+                Ok(())
+            },
+            generate,
+        )
+        .unwrap();
+        assert_eq!(accepted, vec![7; 32]);
+        assert_eq!(writes.get(), 1);
+        assert_eq!(
+            read_or_create_master_key(true, || Ok(Some(accepted.clone())), store, generate)
+                .unwrap(),
+            accepted
+        );
+        assert_eq!(writes.get(), 1);
+    }
+
+    #[test]
+    fn strict_cookie_batch_preserves_legacy_prefixes_and_rejects_damaged_ciphertext() {
+        let values = vec!["plain:".into(), "old".into(), "plain:enc:literal".into()];
+        assert_eq!(
+            distillery_cookie_values_strict("decrypt", values).unwrap(),
+            vec!["", "old", "enc:literal"]
+        );
+        assert!(distillery_cookie_values_strict(
+            "decrypt",
+            vec!["plain:valid".into(), "enc:not-base64!".into()]
+        )
+        .is_err());
+        assert!(distillery_cookie_values_strict("encrypt-or-fallback", vec![]).is_err());
+    }
+    #[test]
+    fn strict_cookie_batch_encrypts_all_values_or_returns_an_error() {
+        let original = vec![
+            "".to_string(),
+            "中文 cookie".into(),
+            "enc:literal".into(),
+            "plain:literal".into(),
+        ];
+        match distillery_cookie_values_strict("encrypt", original.clone()) {
+            Ok(encrypted) => {
+                assert!(encrypted.iter().all(|v| v.starts_with("enc:")));
+                assert_eq!(
+                    distillery_cookie_values_strict("decrypt", encrypted.clone()).unwrap(),
+                    original
+                );
+                let mut damaged = encrypted;
+                damaged[1] = "enc:AA==".into();
+                assert!(distillery_cookie_values_strict("decrypt", damaged).is_err());
+            }
+            Err(_) => assert!(!platform::check_available().available),
+        }
+    }
 
     // ----------------------------------------------------------
     // 平台加密 round-trip 测试
@@ -628,32 +834,9 @@ mod tests {
 
     #[test]
     fn test_platform_encrypt_decrypt_empty_string() {
-        if !platform::check_available().available {
-            return;
-        }
-        let plaintext = b"";
-        let encrypted = platform::encrypt(plaintext);
-        // DPAPI 在 Windows 上对空数据的行为：加密成功但解密返回空 blob 被视为错误
-        // 这是平台限制，实际 cookie value 不会为空
-        #[cfg(windows)]
-        {
-            // Windows DPAPI: 加密空数据可能成功，但解密时 cbData=0 会被判定为失败
-            // 这是可接受的行为——业务层不会传空 cookie value
-            if let Ok(enc) = encrypted {
-                let dec_result = platform::decrypt(&enc);
-                // 无论成功或失败都是合理的平台行为
-                if let Ok(dec) = dec_result {
-                    assert_eq!(dec, plaintext);
-                }
-                // 失败也是可接受的（DPAPI 对空数据的已知限制）
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            // AES-GCM 可以正常处理空数据
-            let enc = encrypted.expect("encrypt empty should succeed on non-Windows");
-            let dec = platform::decrypt(&enc).expect("decrypt empty should succeed on non-Windows");
-            assert_eq!(dec, plaintext);
+        match platform::encrypt(b"") {
+            Ok(encrypted) => assert_eq!(platform::decrypt(&encrypted).unwrap(), b""),
+            Err(_) => assert!(!platform::check_available().available),
         }
     }
 

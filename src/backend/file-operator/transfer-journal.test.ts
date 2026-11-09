@@ -57,7 +57,7 @@ function store() {
   stores.push(value);
   return value;
 }
-async function paused(phase: string, method = "move_file") {
+async function paused(phase: string, method = "move_file", noLinks = false) {
   const script = path.join(root, "owner-" + crypto.randomUUID() + ".ts");
   await fs.writeFile(
     script,
@@ -65,7 +65,7 @@ async function paused(phase: string, method = "move_file") {
     import fs from "node:fs/promises"; import {writeSync} from "node:fs";
     import {createFileOperatorTool} from ${moduleUrl("./runtime.ts")};
     import {FileReplacementJournals,ReplacementOperation} from ${moduleUrl("./transfer-journal.ts")};
-    const files=${JSON.stringify(files)},root=${JSON.stringify(data)},stop=${JSON.stringify(phase)};
+    const files=${JSON.stringify(files)},root=${JSON.stringify(data)},stop=${JSON.stringify(phase)},noLinks=${JSON.stringify(noLinks)};
     const pause=(record)=>{writeSync(1,JSON.stringify(record)+"\\n");Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0);};
     const begin=FileReplacementJournals.prototype.begin;
     FileReplacementJournals.prototype.begin=async function(...args){const operation=await begin.apply(this,args);if(stop==="accepted")pause(operation.record);return operation;};
@@ -74,15 +74,27 @@ async function paused(phase: string, method = "move_file") {
       remember.call(this,bucket,filename,info);
       if ((stop==="staging" && bucket==="staged" && !info.directory) ||
           (stop==="publishing" && bucket==="published" && !info.directory) ||
+          (stop==="copied" && bucket==="published" && !info.directory && info.size>0) ||
           (stop==="restoring" && bucket==="rollback" && !info.directory)) pause(this.record);
     };
     ReplacementOperation.prototype.phase=function(value){phase.call(this,value);if(stop===value && ["committed","restored"].includes(value))pause(this.record);};
     const rename=fs.rename.bind(fs),link=fs.link.bind(fs);
     fs.rename=async(from,to)=>{await rename(from,to);if(stop==="displacing" && String(from)===files+${JSON.stringify(path.sep + "target")})pause({directory:String(to).slice(0,-9)});};
     fs.link=async(from,to)=>{
+      if(noLinks)throw Object.assign(Error("Hardlinks unavailable"),{code:"EPERM"});
       if (["restoring","restored"].includes(stop) && String(to).endsWith(${JSON.stringify(path.sep + "b.txt")})) throw Error("Injected publication failure");
       await link(from,to);
       if(stop==="unrecorded" && (String(to)===files+${JSON.stringify(path.sep + "target")} || String(to).endsWith(${JSON.stringify(path.sep + "a.txt")})))pause({});
+    };
+    const open=fs.open.bind(fs);
+    fs.open=async(...args)=>{
+      if(noLinks&&["restoring","restored"].includes(stop)&&args[1]==="wx+"&&String(args[0]).endsWith(${JSON.stringify(path.sep + "target" + path.sep + "b.txt")}))throw Error("Injected publication failure");
+      const handle=await open(...args);
+      if(noLinks&&stop==="copying"&&args[1]==="wx+"&&String(args[0]).includes(${JSON.stringify(path.sep + "target")})){
+        const write=handle.write.bind(handle);
+        handle.write=async(...params)=>{const result=await write(...params);pause({});return result;};
+      }
+      return handle;
     };
     const service=createFileOperatorTool(root,{loadPolicy:async()=>({sandboxMode:"whitelist",allowedDirectories:[files],blackListRules:[],maxFileSize:1048576})});
     await service.methods.find(m=>m.metadata.name===${JSON.stringify(method)}).invoke({sourcePath:files+${JSON.stringify(path.sep + "source")},targetPath:files+${JSON.stringify(path.sep + "target")},allowOverwrite:true},{taskId:"crash-task",settings:{},signal:new AbortController().signal,reportProgress(){},requestApproval:async()=>{throw Error("Unexpected approval");}});
@@ -619,4 +631,53 @@ it("keeps a previous single file when a concurrent target occupies the publicati
   } finally {
     await tool.dispose?.();
   }
+});
+
+it.each(["publishing", "copied", "committed", "restoring"])(
+  "recovers a linkless-volume transfer after Bun dies during %s",
+  async (phase) => {
+    // A restoring interruption needs a failed later publication, while recovery itself uses exclusive copies.
+    const owner = await paused(phase, "move_file", true);
+    await owner.crash();
+    const noLinks = vi
+      .spyOn(fs, "link")
+      .mockRejectedValue(
+        Object.assign(Error("Hardlinks unavailable"), { code: "EPERM" })
+      );
+    const report = (await store().recover())[0];
+    expect(report.error.code).toBe(
+      phase === "committed"
+        ? "FILE_MOVE_SOURCE_RETAINED"
+        : "FILE_TRANSFER_RECOVERED"
+    );
+    expect(
+      await fs.readFile(
+        phase === "committed" ? target("a.txt") : target("old.txt"),
+        "utf8"
+      )
+    ).toBe(phase === "committed" ? "new a" : "old contents");
+    expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+      "new a"
+    );
+    expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+    noLinks.mockRestore();
+  }
+);
+it("retains an unverified partial exclusive copy after a real owner dies while writing", async () => {
+  await fs.writeFile(path.join(files, "source/a.txt"), Buffer.alloc(600001, 7));
+  const owner = await paused("copying", "move_file", true);
+  await owner.crash();
+  vi.spyOn(fs, "link").mockRejectedValue(
+    Object.assign(Error("Hardlinks unavailable"), { code: "EPERM" })
+  );
+  const report = (await store().recover())[0];
+  expect(report.error.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+  const { backupPath } = report.error.details as { backupPath: string };
+  expect(
+    await fs.readFile(path.join(backupPath, "previous/old.txt"), "utf8")
+  ).toBe("old contents");
+  expect((await fs.stat(target("a.txt"))).size).toBeGreaterThan(0);
+  expect(await fs.stat(path.join(files, "source/a.txt"))).toMatchObject({
+    size: 600001,
+  });
 });

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import type { Stats } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import {
   FileSecurity,
@@ -238,7 +239,124 @@ async function copyTree(
     changed("源文件或目录在复制期间发生变化，请重试");
   await access.guard([source, destination]);
 }
-/** mkdir and hardlink claim every destination exclusively, including directory descendants. */
+const linkUnavailable = (error: unknown) =>
+  ["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EPERM"].includes(
+    (error as NodeJS.ErrnoException).code ?? ""
+  );
+/** A separate handle claims the destination exclusively on filesystems without hardlinks.
+ * Until the complete copy has been checked, only its empty-file identity is owned by cleanup.
+ * An interrupted or externally modified partial file is retained with its recovery paths.
+ */
+async function copyExclusive(
+  source: string,
+  target: string,
+  info: Info,
+  access: PathAccess,
+  published: Snapshot,
+  staged: Snapshot,
+  onPublished?: PublishCheckpoint
+): Promise<Info> {
+  await access.guard([source, target]);
+  const input = await fs.open(source, "r");
+  try {
+    if (version(await input.stat()) !== version(info))
+      changed("待发布文件已变化");
+    const output = await fs.open(target, "wx+", 0o600);
+    try {
+      let expected = await output.stat();
+      if (!expected.isFile() || expected.size !== 0)
+        changed("独占发布文件已变化");
+      published.set(target, { info: expected, directory: false });
+      onPublished?.(published, staged, target, source);
+      const bytes = Buffer.alloc(256 * 1024),
+        hash = createHash("sha256");
+      let position = 0;
+      while (position < info.size) {
+        await access.guard([source, target]);
+        const { bytesRead } = await input.read(
+          bytes,
+          0,
+          Math.min(bytes.length, info.size - position),
+          position
+        );
+        if (!bytesRead) changed("待发布文件在复制期间变化");
+        hash.update(bytes.subarray(0, bytesRead));
+        let written = 0;
+        while (written < bytesRead) {
+          if (version(await output.stat()) !== version(expected))
+            changed("复制中的目标已被其他程序修改");
+          const { bytesWritten } = await output.write(
+            bytes,
+            written,
+            bytesRead - written,
+            position + written
+          );
+          if (!bytesWritten)
+            throw new ToolRuntimeError(
+              "FILE_COPY_FAILED",
+              "文件写入未完成，请检查剩余空间后重试"
+            );
+          written += bytesWritten;
+          expected = await output.stat();
+          if (expected.size !== position + written)
+            changed("复制中的目标大小已变化");
+        }
+        position += bytesRead;
+      }
+      if (version(await output.stat()) !== version(expected))
+        changed("复制中的目标已被其他程序修改");
+      if (process.platform !== "win32") {
+        try {
+          await output.chmod(info.mode & 0o777);
+        } catch (error) {
+          if (
+            !["ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(
+              (error as NodeJS.ErrnoException).code ?? ""
+            )
+          )
+            throw error;
+        }
+      }
+      await output.utimes(info.atimeMs / 1000, info.mtimeMs / 1000);
+      expected = await output.stat();
+      if (expected.size !== info.size) changed("发布副本大小已变化");
+      await output.sync();
+      const actual = createHash("sha256");
+      position = 0;
+      while (position < info.size) {
+        await access.guard([source, target]);
+        const { bytesRead } = await output.read(
+          bytes,
+          0,
+          Math.min(bytes.length, info.size - position),
+          position
+        );
+        if (!bytesRead) changed("发布副本校验未完成");
+        actual.update(bytes.subarray(0, bytesRead));
+        position += bytesRead;
+      }
+      if (
+        actual.digest("hex") !== hash.digest("hex") ||
+        version(await output.stat()) !== version(expected)
+      )
+        changed("发布副本已被其他程序修改");
+      if (
+        version(await input.stat()) !== version(info) ||
+        version(await fs.lstat(source)) !== version(info)
+      )
+        changed("待发布文件在复制期间变化");
+      await access.guard([source, target]);
+      if (version(await fs.lstat(target)) !== version(expected))
+        changed("发布路径已被其他程序替换");
+      return expected;
+    } finally {
+      await output.close();
+    }
+  } finally {
+    await input.close();
+  }
+}
+/** mkdir, hardlink or exclusive handle creation claims each destination, including descendants. */
 async function publishTree(
   stage: string,
   target: string,
@@ -276,19 +394,48 @@ async function publishTree(
         "FILE_LINK_UNSUPPORTED",
         "目录包含链接或特殊文件，请单独处理"
       );
-    await fs.link(stage, target);
+    let copied: Info | undefined;
+    try {
+      await fs.link(stage, target);
+    } catch (error) {
+      if (!linkUnavailable(error)) throw error;
+      copied = await copyExclusive(
+        stage,
+        target,
+        info,
+        access,
+        published,
+        staged,
+        onPublished
+      );
+    }
     const stagedInfo = await fs.lstat(stage);
-    if (!sameFile(info, stagedInfo)) changed();
+    if (
+      copied
+        ? version(info) !== version(stagedInfo)
+        : !sameFile(info, stagedInfo)
+    )
+      changed();
     staged.set(stage, { info: stagedInfo, directory: false });
     const targetInfo = await fs.lstat(target);
-    if (!sameFile(info, targetInfo)) changed();
+    if (
+      copied
+        ? version(copied) !== version(targetInfo)
+        : !sameFile(info, targetInfo)
+    )
+      changed();
     published.set(target, { info: targetInfo, directory: false });
     if (consume) {
       await fs.unlink(stage);
       staged.delete(stage);
     }
     const latest = await fs.lstat(target);
-    if (!sameFile(targetInfo, latest)) changed();
+    if (
+      copied
+        ? version(targetInfo) !== version(latest)
+        : !sameFile(targetInfo, latest)
+    )
+      changed();
     published.set(target, { info: latest, directory: false });
     onPublished?.(published, staged, target, stage);
   }
@@ -415,7 +562,7 @@ class HeldTarget {
     operation?.phase("restoring");
     try {
       // Exclusive publication also protects a target created concurrently with rollback.
-      // Keep the backup links until the complete restored tree has been checked.
+      // Keep the backup content until the complete restored tree has been checked.
       await publishTree(
         this.backup,
         this.target,

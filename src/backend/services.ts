@@ -254,6 +254,11 @@ export class BackendServices {
       async () => {
         await this.ready;
         await this.subAgents?.().checkpoint();
+      },
+      (action) => this.chatSessions.withRepositoryRestore(action),
+      async () => {
+        await this.chatSessions.reconcile();
+        await this.subAgents?.().reconcile();
       }
     );
     this.vcpTools = new BackendVcpTools(root, tools);
@@ -440,6 +445,10 @@ export class BackendServices {
   async call(method: string, payload: unknown): Promise<unknown> {
     if ((REPOSITORY_ARCHIVE_METHODS as readonly string[]).includes(method)) {
       assertArguments(payload);
+      if (method === "repositories.import")
+        return this.repositoryArchives.import(
+          payload as unknown as import("../shared/runtime/repository-archive").RepositoryRestoreCommand
+        );
       if (Object.keys(payload).some((key) => key !== "id"))
         throw new ToolRuntimeError(
           "INVALID_REPOSITORY_SNAPSHOT",
@@ -755,15 +764,12 @@ export class BackendServices {
             ),
             payload.id as string
           );
-        case "sessions.importRepository": {
-          const result = await this.afterSessionCommit(
-            this.sessions.importRepository(
-              payload as unknown as SessionRepositoryRpc["sessions.importRepository"]["params"]
-            )
-          );
-          await this.subAgents?.().reconcile();
-          return result;
-        }
+        case "sessions.importRepository":
+          return this.repositoryArchives.import({
+            operationId: payload.operationId as string,
+            sessions: payload.relative as string,
+            merge: payload.merge as boolean,
+          });
         case "sessions.importSession":
           return this.afterSessionCommit(
             this.sessions.importSession(

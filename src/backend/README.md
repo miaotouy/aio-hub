@@ -56,7 +56,9 @@
 ## 数据库一致快照
 
 - `repository-archive/runtime.ts` 提供 `repositories.export/release`。调用方生成 UUID，在当前租约内重试复用同一组会话／工具快照；响应丢失或窗口重载后仍能按身份取得并释放。捕获等待后台装配、子 Agent 检查点及工具结果保存，随后在工具写队列中同轮同步执行两个 `VACUUM INTO`，包含 WAL、冷结果与回执。
-- `repository-archive/snapshot.ts` 预留私有空文件，核对文件身份后写入；最多两组托管快照，部分失败、并发释放及正常退出均有清理。配置 ZIP 消费、工具记录受管恢复和异常退出遗留清理继续交接，详见[整体方案第 107 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#107-会话与工具数据库同点快照2026-11-09)。
+- `repository-archive/snapshot.ts` 预留私有空文件，核对文件身份后写入；最多两组托管快照，部分失败、并发释放及正常退出均有清理。两宿主配置 ZIP 已消费成对快照并通过 `repositories.import` 恢复，单会话旧包沿相同恢复边界兼容。
+- `repository-archive/restore.ts` 在两库静默期切换回滚日志，通过 SQLite super-journal 在同一事务恢复会话、工具及导入回执，结束后恢复 WAL。`tools/repository-restore.ts` 校验备份、保留本机回执和结果、拒绝身份冲突，将导入的未完成任务与审批结算为中断／过期；覆盖与合并仅影响配置和会话内容的选择，已接受工具效果持续按原身份保留。聊天生成、工具执行和物理清理存活时拒绝导入，恢复期阻止新任务进入。
+- 画布、世界书、转写等其他 SQLite 的一致归档与领域恢复，以及异常退出快照遗留清理继续交接。当前双库保证及实际验收范围见[整体方案第 108 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#108-配置归档双库事务恢复与宿主互通2026-11-09)。
 
 ## 会话、Agent 与用户档案仓储
 

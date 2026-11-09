@@ -786,6 +786,56 @@ it("keeps accepted session trees, paired backups and receipts across a packaged 
       sessionBackup.close();
       toolBackup.close();
     }
+    const restoredData = path.join(temp, "restored");
+    const operationId = crypto.randomUUID();
+    const restoration = {
+      operationId,
+      sessions: `llm-chat/session-transfer/${operationId}.sqlite`,
+      tools: `backend/tool-transfer/${operationId}.sqlite`,
+      merge: false,
+    };
+    for (const [from, relative] of [
+      [snapshot.sessions, restoration.sessions],
+      [snapshot.tools, restoration.tools],
+    ]) {
+      await fs.mkdir(path.dirname(path.join(restoredData, relative)), {
+        recursive: true,
+      });
+      await fs.copyFile(from, path.join(restoredData, relative));
+    }
+    let restored = await worker(bundle, restoredData);
+    try {
+      const receipt = await restored.call("repositories.import", restoration);
+      expect(receipt).toEqual({ sessionCount: 1, taskCount: 1 });
+      expect(
+        await restored.call("tools.getTask", { taskId: task.id })
+      ).toMatchObject({
+        snapshot: {
+          id: task.id,
+          status: "interrupted",
+          approval: { status: "expired" },
+        },
+      });
+      expect(
+        await restored.call("sessions.get", { id: command.session.id })
+      ).toMatchObject({
+        detail: {
+          nodes: { root: { content: command.session.nodes.root.content } },
+        },
+      });
+      for (const relative of [restoration.sessions, restoration.tools])
+        await fs.unlink(path.join(restoredData, relative));
+      await restored.stop();
+      restored = await worker(bundle, restoredData);
+      expect(await restored.call("repositories.import", restoration)).toEqual(
+        receipt
+      );
+      expect(
+        await restored.call("tools.getTask", { taskId: task.id })
+      ).toMatchObject({ snapshot: { status: "interrupted" } });
+    } finally {
+      await restored.stop();
+    }
     await running.call("repositories.release", { id: snapshot.id });
     await expect(fs.stat(snapshot.sessions)).rejects.toMatchObject({
       code: "ENOENT",

@@ -191,6 +191,7 @@ describe("Electron configuration backups", () => {
       "module/trailing. ",
       "Network/Cookies",
       "backend/tool-transfer/hostile.sqlite",
+      "backend/tool-runtime.sqlite-wal",
     ]) {
       const zip = await archive({
         "module/config.json": "changed",
@@ -293,20 +294,48 @@ describe("Electron configuration backups", () => {
   });
 });
 
-it("backs up the live session repository through Bun's snapshot contract and restores before retained JSON sources", async () => {
+it("backs up paired live repositories through Bun and restores before retained JSON sources", async () => {
   const { SessionRepository } = await import("../src/backend/chat/repository");
+  const { RepositoryArchives } =
+    await import("../src/backend/repository-archive/runtime");
+  const { BackendToolRuntime } = await import("../src/backend/tools/runtime");
+  const { BackendToolRegistry } = await import("../src/backend/tools/registry");
+  const { NodeToolRuntimeStorage } =
+    await import("../src/backend/tools/node-storage");
+  const { until } = await import("../src/backend/tools/__tests__/fixture");
   const repository = new SessionRepository(root);
-  service = new ConfigArchive(
-    root,
-    "test",
-    {},
-    {
-      call: ((method: string, payload: any) =>
-        method === "sessions.exportRepository"
-          ? repository.exportRepository()
-          : repository.importRepository(payload)) as any,
-    }
+  const registry = new BackendToolRegistry({
+    debug() {},
+    info() {},
+    warn() {},
+    error() {},
+  });
+  await registry.register({
+    id: "fixture",
+    name: "Fixture",
+    methods: [
+      {
+        metadata: { name: "run", parameters: [], returnType: "string" },
+        invoke: () => "saved in WAL",
+      },
+    ],
+  });
+  const tools = new BackendToolRuntime(
+    registry,
+    new NodeToolRuntimeStorage(root)
   );
+  await tools.initialize();
+  const archives = new RepositoryArchives(repository, tools);
+  const transport = {
+    call: (async (method: string, payload: any) => {
+      if (method === "repositories.export") return archives.export(payload.id);
+      if (method === "repositories.release")
+        return archives.release(payload.id);
+      if (method === "repositories.import") return archives.import(payload);
+      throw Error("Unexpected method " + method);
+    }) as NonNullable<ConstructorParameters<typeof ConfigArchive>[3]>["call"],
+  };
+  service = new ConfigArchive(root, "test", {}, transport);
   try {
     const document = {
       id: "backup-session",
@@ -338,8 +367,47 @@ it("backs up the live session repository through Bun's snapshot contract and res
       `llm-chat/sessions/${document.id}.json`,
       JSON.stringify({ ...document, name: "Old source" })
     );
+    const task = await tools.submit({
+      operationId: "saved-tool",
+      toolId: "fixture",
+      method: "run",
+      args: {},
+    });
+    await until(
+      () => tools.read(task.id),
+      (value) => value.snapshot.status === "completed"
+    );
+    await tools.cancelAndDrain(task.id);
     const bytes = await run<Uint8Array>("export_all_configs_to_zip");
     const zip = await JSZip.loadAsync(bytes);
+    expect(
+      Object.keys(zip.files)
+        .filter((name) => /\.sqlite(?:-|$)/.test(name))
+        .sort()
+    ).toEqual([
+      "backend/tool-runtime.sqlite",
+      "llm-chat/session-repository.sqlite",
+    ]);
+    const archivedTools = path.join(directory, "tools.sqlite");
+    await fs.writeFile(
+      archivedTools,
+      await zip.file("backend/tool-runtime.sqlite")!.async("nodebuffer")
+    );
+    const { DatabaseSync } = await import("node:sqlite");
+    const copy = new DatabaseSync(archivedTools, { readOnly: true });
+    try {
+      expect(
+        JSON.parse(
+          String(
+            copy
+              .prepare("SELECT result_json FROM tool_results WHERE task_id=?")
+              .get(task.id)?.result_json
+          )
+        )
+      ).toBe("saved in WAL");
+    } finally {
+      copy.close();
+    }
     expect(
       Object.keys(zip.files).filter((name) => /session-repository/.test(name))
     ).toEqual(["llm-chat/session-repository.sqlite"]);
@@ -355,7 +423,35 @@ it("backs up the live session repository through Bun's snapshot contract and res
     expect(
       (await repository.get(document.id))?.index.repositoryRevision
     ).toBeGreaterThan(receipt.revision);
+    expect((await tools.read(task.id)).snapshot.result).toBe("saved in WAL");
+    service = new ConfigArchive(root, "test", { file: 128 }, transport);
+    await expect(run("export_all_configs_to_zip")).rejects.toThrow(
+      "读取配置文件失败"
+    );
+    expect(
+      await fs.readdir(path.join(root, "llm-chat/session-transfer"))
+    ).toEqual([]);
+    expect(await fs.readdir(path.join(root, "backend/tool-transfer"))).toEqual(
+      []
+    );
   } finally {
+    await archives.shutdown();
+    await tools.shutdown();
     await repository.close();
   }
+});
+
+it("rejects a tool-only archive before writing unrelated settings", async () => {
+  await write("module/config.json", "original");
+  const zip = await archive({
+    "backend/tool-runtime.sqlite": "unpaired",
+    "module/config.json": "changed",
+  });
+  await expect(importZip(zip)).rejects.toThrow("配套会话数据库");
+  expect(await fs.readFile(path.join(root, "module/config.json"), "utf8")).toBe(
+    "original"
+  );
+  await expect(
+    fs.stat(path.join(root, "backend/tool-runtime.sqlite"))
+  ).rejects.toMatchObject({ code: "ENOENT" });
 });

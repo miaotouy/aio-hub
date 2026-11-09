@@ -98,6 +98,7 @@ export class BackendToolRuntime {
   private retryTimer?: ReturnType<typeof setTimeout>;
   private sequence = 0;
   private closing = false;
+  private restoring = false;
   private archiveSizes = new Map<string, number>();
   private archiveFailed = false;
   private stopping?: Promise<void>;
@@ -286,7 +287,46 @@ export class BackendToolRuntime {
     if (!record) throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
     return this.validateRecord(record);
   }
+  private validateState(value: ToolRuntimeState) {
+    assertJson(value);
+    if (
+      !value ||
+      value.version !== 1 ||
+      !value.settings ||
+      !Number.isSafeInteger(value.settings.revision) ||
+      value.settings.revision < 0 ||
+      !Array.isArray(value.tasks)
+    )
+      throw new ToolRuntimeError("INVALID_STORAGE", "工具运行记录格式无效");
+    validateArguments(value.settings.tools);
+    const ids = new Set<string>(),
+      operations = new Set<string>();
+    for (const record of value.tasks) {
+      const task = this.validateRecord(record);
+      if (ids.has(task.id) || operations.has(task.operationId))
+        throw new ToolRuntimeError("INVALID_STORAGE", "工具任务记录重复");
+      ids.add(task.id);
+      operations.add(task.operationId);
+    }
+    for (const config of Object.values(value.settings.tools)) {
+      if (!config || typeof config.enabled !== "boolean")
+        throw new ToolRuntimeError("INVALID_STORAGE", "工具配置格式无效");
+      validateArguments(config.settings);
+    }
+    this.registry.validateAvailability(value.settings.tools);
+  }
+  private assertNotRestoring() {
+    if (this.restoring)
+      throw new ToolRuntimeError(
+        "REPOSITORY_RESTORING",
+        "配置正在恢复，请稍后重试"
+      );
+  }
   initialize(): Promise<void> {
+    if (this.restoring)
+      return Promise.reject(
+        new ToolRuntimeError("REPOSITORY_RESTORING", "配置正在恢复，请稍后重试")
+      );
     if (this.loaded) return this.loaded;
     this.loaded = this.transaction(async () => {
       const raw = await this.storage.read();
@@ -294,27 +334,11 @@ export class BackendToolRuntime {
         await this.applyAvailability(this.state.settings);
         return;
       }
-      assertJson(raw);
       const value = raw as unknown as ToolRuntimeState;
-      if (
-        !value ||
-        value.version !== 1 ||
-        !value.settings ||
-        !Number.isSafeInteger(value.settings.revision) ||
-        value.settings.revision < 0 ||
-        !Array.isArray(value.tasks)
-      )
-        throw new ToolRuntimeError("INVALID_STORAGE", "工具运行记录格式无效");
-      validateArguments(value.settings.tools);
-      const ids = new Set<string>(),
-        operations = new Set<string>();
+      this.validateState(value);
       const recovered: string[] = [];
       for (const record of value.tasks) {
         const task = this.validateRecord(record);
-        if (ids.has(task.id) || operations.has(task.operationId))
-          throw new ToolRuntimeError("INVALID_STORAGE", "工具任务记录重复");
-        ids.add(task.id);
-        operations.add(task.operationId);
         if (!terminal(task)) {
           recovered.push(task.id);
           if (task.approval?.status === "pending") {
@@ -334,12 +358,6 @@ export class BackendToolRuntime {
           };
         }
       }
-      for (const config of Object.values(value.settings.tools)) {
-        if (!config || typeof config.enabled !== "boolean")
-          throw new ToolRuntimeError("INVALID_STORAGE", "工具配置格式无效");
-        validateArguments(config.settings);
-      }
-      this.registry.validateAvailability(value.settings.tools);
       // Recovery saves interrupted records before startup can produce effects.
       await this.commit(value, recovered);
       await this.applyAvailability(value.settings);
@@ -381,6 +399,7 @@ export class BackendToolRuntime {
     await this.initialize();
     if (this.closing)
       throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+    this.assertNotRestoring();
     const controller = new AbortController();
     const done = this.registry.query(toolId, method, args, {
       taskId: randomUUID(),
@@ -414,6 +433,7 @@ export class BackendToolRuntime {
       throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
     validateArguments(settings);
     const controller = new AbortController();
+    this.assertNotRestoring();
     const done = this.registry.getExtraPromptContext(
       toolId,
       {
@@ -1004,6 +1024,81 @@ export class BackendToolRuntime {
         new Set(this.running.keys())
       )
     );
+  }
+  async withRepositoryRestore<T>(
+    relative: string | undefined,
+    merge: boolean,
+    action: (
+      companion?: import("../repository-archive/restore").RepositoryRestoreCompanion
+    ) => Promise<T>
+  ): Promise<T> {
+    await this.initialize();
+    await this.flushResults();
+    return this.transaction(async () => {
+      if (this.closing)
+        throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+      if (
+        this.running.size ||
+        this.queries.size ||
+        this.state.tasks.some((record) => !terminal(record.snapshot))
+      )
+        throw new ToolRuntimeError(
+          "REPOSITORY_TASKS_ACTIVE",
+          "请先停止后台工具任务，再导入配置"
+        );
+      if (this.unsaved.size || this.pendingResults.size)
+        throw new ToolRuntimeError(
+          "RESULTS_PENDING_SAVE",
+          "工具结果等待保存，请恢复磁盘可写状态后重试导入"
+        );
+      if (relative && !this.storage.withRestore)
+        throw new ToolRuntimeError(
+          "RESTORE_UNAVAILABLE",
+          "工具恢复暂不可用，请重启应用后重试"
+        );
+      this.restoring = true;
+      let result!: T;
+      let failed = false;
+      let failure: unknown;
+      try {
+        try {
+          result = relative
+            ? await this.storage.withRestore!(
+                relative,
+                merge,
+                (value) => this.validateState(value),
+                action
+              )
+            : await action();
+        } catch (error) {
+          failed = true;
+          failure = error;
+        }
+        try {
+          const state = (await this.storage.read()) as
+            ToolRuntimeState | undefined;
+          this.validateState(state ?? initial());
+          this.state = state ?? initial();
+          this.archiveSizes.clear();
+          await this.applyAvailability(this.state.settings);
+          for (const record of this.state.tasks)
+            this.publish(record.snapshot, record.snapshot.status);
+          this.notifySettings();
+        } catch (cause) {
+          const error = new ToolRuntimeError(
+            "RESTORE_RELOAD_FAILED",
+            "工具记录重新加载失败，请重启应用"
+          );
+          this.loaded = Promise.reject(error);
+          void this.loaded.catch(() => {});
+          throw Object.assign(error, { cause });
+        }
+        if (failed) throw failure;
+        return result;
+      } finally {
+        this.restoring = false;
+      }
+    });
   }
   /** Both VACUUM statements run in one JavaScript turn, after all preceding tool commits. */
   async captureRepositories(

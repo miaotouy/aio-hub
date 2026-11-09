@@ -38,5 +38,13 @@ export interface ToolRuntimeStorage {
   prepareSnapshot?(): Promise<
     import("../repository-archive/snapshot").PreparedRepositorySnapshot
   >;
+  withRestore?<T>(
+    relative: string,
+    merge: boolean,
+    validate: (value: ToolRuntimeState) => void,
+    action: (
+      companion: import("../repository-archive/restore").RepositoryRestoreCompanion
+    ) => Promise<T>
+  ): Promise<T>;
   close?(): Promise<void>;
 }

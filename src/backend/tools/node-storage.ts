@@ -5,6 +5,9 @@ import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { prepareRepositorySnapshot } from "../repository-archive/snapshot";
 import path from "node:path";
+import { prepareToolRestore } from "./repository-restore";
+import { ToolRuntimeError } from "./types";
+import type { RepositoryRestoreCompanion } from "../repository-archive/restore";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { openSessionDatabase, type SessionDatabase } from "../chat/database";
 import type {
@@ -333,6 +336,49 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
         return db;
       }
     );
+  }
+  async withRestore<T>(
+    relative: string,
+    merge: boolean,
+    validate: (value: ToolRuntimeState) => void,
+    action: (companion: RepositoryRestoreCompanion) => Promise<T>
+  ): Promise<T> {
+    if (!/^backend\/tool-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(relative))
+      throw new Error("工具任务备份路径无效");
+    const source = await applicationPath(this.root, relative);
+    for (const suffix of ["-wal", "-shm", "-journal"])
+      await applicationPath(this.root, relative + suffix);
+    const info = await fs.lstat(source);
+    if (!info.isFile() || info.isSymbolicLink() || !info.size)
+      throw new Error("工具任务备份文件无效");
+    const target = await applicationPath(this.root, DATABASE);
+    // Switch through the owning connection before Bun soft-closes its prepared statements.
+    const db = await this.database();
+    db.exec("PRAGMA journal_mode=DELETE");
+    await this.close();
+    try {
+      return await action({
+        relative,
+        source,
+        target,
+        prepare: (db) => {
+          try {
+            return prepareToolRestore(db, merge, validate);
+          } catch (cause) {
+            if (cause instanceof ToolRuntimeError) throw cause;
+            throw Object.assign(
+              new ToolRuntimeError(
+                "INVALID_TOOL_ARCHIVE",
+                "工具任务备份格式无效，请重新选择配置包"
+              ),
+              { cause }
+            );
+          }
+        },
+      });
+    } finally {
+      await this.database();
+    }
   }
   async close() {
     await this.opening?.catch(() => {});

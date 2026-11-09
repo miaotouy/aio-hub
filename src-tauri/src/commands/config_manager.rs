@@ -15,7 +15,7 @@
 use super::background_runtime::{background_runtime_call, BackgroundJsRuntimeState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -101,6 +101,82 @@ fn is_repository_transfer_path(relative: &str) -> bool {
         .any(|root| value == *root || value.starts_with(&format!("{root}/")))
 }
 
+#[derive(Deserialize)]
+struct RepositorySnapshot {
+    sessions: PathBuf,
+    tools: PathBuf,
+}
+
+fn is_repository_companion_path(relative: &str) -> bool {
+    let value = relative.replace('\\', "/").to_ascii_lowercase();
+    [
+        "llm-chat/session-repository.sqlite-",
+        "backend/tool-runtime.sqlite-",
+    ]
+    .iter()
+    .any(|root| value.starts_with(root))
+}
+
+#[derive(Default)]
+struct RepositoryTransfers(Vec<PathBuf>);
+impl RepositoryTransfers {
+    fn write(&mut self, root: &Path, relative: &str, bytes: &[u8]) -> Result<(), String> {
+        let canonical_root = fs::canonicalize(root).map_err(|e| e.to_string())?;
+        let target = root.join(relative);
+        let parent = target.parent().ok_or("数据库临时目录无效")?;
+        let mut current = root.to_path_buf();
+        for part in parent
+            .strip_prefix(root)
+            .map_err(|e| e.to_string())?
+            .components()
+        {
+            current.push(part);
+            #[allow(unused_mut)]
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&current) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            let info = fs::symlink_metadata(&current).map_err(|e| e.to_string())?;
+            if !info.is_dir()
+                || info.file_type().is_symlink()
+                || !fs::canonicalize(&current)
+                    .map_err(|e| e.to_string())?
+                    .starts_with(&canonical_root)
+            {
+                return Err("数据库临时目录包含链接，请先处理该目录".into());
+            }
+        }
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&target).map_err(|e| e.to_string())?;
+        self.0.push(target);
+        file.write_all(bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|e| e.to_string())
+    }
+}
+impl Drop for RepositoryTransfers {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let _ = fs::remove_file(format!("{}{suffix}", path.display()));
+            }
+        }
+    }
+}
+
 /// 获取配置文件列表
 #[tauri::command]
 pub async fn list_config_files(app: AppHandle) -> Result<HashMap<String, Vec<String>>, String> {
@@ -167,155 +243,159 @@ struct ZipManifest {
 #[tauri::command]
 pub async fn export_all_configs_to_zip(app: AppHandle) -> Result<Vec<u8>, String> {
     let app_data_dir = get_app_data_dir(&app)?;
-    // Ask Bun for a SQLite-consistent snapshot including committed WAL pages.
-    let snapshot = if app_data_dir
-        .join("llm-chat/session-repository.sqlite")
-        .exists()
-    {
-        let value = background_runtime_call(
-            app.clone(),
-            app.state::<BackgroundJsRuntimeState>(),
-            "sessions.exportRepository".into(),
-            Value::Null,
-            Some(120_000),
-            Some(2),
-        )
-        .await
-        .map_err(|error| format!("会话备份失败: {error:?}"))?;
-        Some(PathBuf::from(value.as_str().ok_or("会话备份路径无效")?))
-    } else {
-        None
-    };
-    struct SnapshotGuard(Option<PathBuf>);
-    impl Drop for SnapshotGuard {
-        fn drop(&mut self) {
-            if let Some(path) = &self.0 {
-                let _ = fs::remove_file(path);
+    let snapshot_id = uuid::Uuid::new_v4().to_string();
+    let snapshot: Result<RepositorySnapshot, String> = background_runtime_call(
+        app.clone(),
+        app.state::<BackgroundJsRuntimeState>(),
+        "repositories.export".into(),
+        serde_json::json!({"id":snapshot_id}),
+        Some(120_000),
+        Some(2),
+    )
+    .await
+    .map_err(|error| format!("数据库备份失败: {error:?}"))
+    .and_then(|value| {
+        serde_json::from_value(value).map_err(|e| format!("数据库备份回执无效: {e}"))
+    });
+    let result = snapshot.and_then(|snapshot| {
+        // 在内存中创建 ZIP
+        let mut zip_buffer = Vec::new();
+        let mut zip = ZipWriter::new(std::io::Cursor::new(&mut zip_buffer));
+        let options = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .compression_level(Some(6));
+
+        let mut file_count = 0;
+
+        // 遍历应用数据目录
+        for entry in WalkDir::new(&app_data_dir).into_iter().filter_entry(|e| {
+            // 过滤掉不需要的目录
+            let file_name = e.file_name().to_string_lossy();
+            !should_exclude_dir(&file_name)
+                && !is_runtime_config_path(
+                    &e.path()
+                        .strip_prefix(&app_data_dir)
+                        .unwrap_or(e.path())
+                        .to_string_lossy(),
+                )
+                && !is_repository_transfer_path(
+                    &e.path()
+                        .strip_prefix(&app_data_dir)
+                        .unwrap_or(e.path())
+                        .to_string_lossy(),
+                )
+        }) {
+            let entry = entry.map_err(|e| format!("遍历目录失败: {}", e))?;
+            let path = entry.path();
+
+            // 只处理文件
+            if path.is_file() {
+                let file_name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| "无效的文件名".to_string())?;
+
+                // 跳过不需要的文件
+                if should_exclude_file(file_name) {
+                    continue;
+                }
+
+                // 计算相对路径
+                let relative_path = path
+                    .strip_prefix(&app_data_dir)
+                    .map_err(|e| format!("计算相对路径失败: {}", e))?;
+
+                let zip_path_str = relative_path.to_string_lossy().replace('\\', "/"); // 统一使用 Unix 风格路径
+
+                if is_repository_companion_path(&zip_path_str) {
+                    continue;
+                }
+                let source = if zip_path_str == "llm-chat/session-repository.sqlite" {
+                    snapshot.sessions.as_path()
+                } else if zip_path_str == "backend/tool-runtime.sqlite" {
+                    snapshot.tools.as_path()
+                } else {
+                    path
+                };
+                // 添加文件到 ZIP
+                zip.start_file(&zip_path_str, options)
+                    .map_err(|e| format!("添加文件到 ZIP 失败: {}", e))?;
+
+                let mut file = fs::File::open(source)
+                    .map_err(|e| format!("打开文件失败 {}: {}", path.display(), e))?;
+
+                std::io::copy(&mut file, &mut zip).map_err(|e| {
+                    format!("写入配置 {} 到 ZIP 失败: {}", relative_path.display(), e)
+                })?;
+
+                file_count += 1;
             }
         }
-    }
-    let snapshot = SnapshotGuard(snapshot);
 
-    // 在内存中创建 ZIP
-    let mut zip_buffer = Vec::new();
-    let mut zip = ZipWriter::new(std::io::Cursor::new(&mut zip_buffer));
-    let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .compression_level(Some(6));
-
-    let mut file_count = 0;
-
-    // 遍历应用数据目录
-    for entry in WalkDir::new(&app_data_dir).into_iter().filter_entry(|e| {
-        // 过滤掉不需要的目录
-        let file_name = e.file_name().to_string_lossy();
-        !should_exclude_dir(&file_name)
-            && !is_runtime_config_path(
-                &e.path()
-                    .strip_prefix(&app_data_dir)
-                    .unwrap_or(e.path())
-                    .to_string_lossy(),
-            )
-            && !is_repository_transfer_path(
-                &e.path()
-                    .strip_prefix(&app_data_dir)
-                    .unwrap_or(e.path())
-                    .to_string_lossy(),
-            )
-    }) {
-        let entry = entry.map_err(|e| format!("遍历目录失败: {}", e))?;
-        let path = entry.path();
-
-        // 只处理文件
-        if path.is_file() {
-            let file_name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or_else(|| "无效的文件名".to_string())?;
-
-            // 跳过不需要的文件
-            if should_exclude_file(file_name) {
-                continue;
-            }
-
-            // 计算相对路径
-            let relative_path = path
-                .strip_prefix(&app_data_dir)
-                .map_err(|e| format!("计算相对路径失败: {}", e))?;
-
-            let zip_path_str = relative_path.to_string_lossy().replace('\\', "/"); // 统一使用 Unix 风格路径
-
-            if zip_path_str.starts_with("llm-chat/session-repository.sqlite-") {
-                continue;
-            }
-            let source = if zip_path_str == "llm-chat/session-repository.sqlite" {
-                snapshot.0.as_deref().unwrap_or(path)
+        // 获取时区设置
+        let timezone_str = {
+            let app_data_dir = get_app_data_dir(&app)?;
+            let settings_path = app_data_dir.join("app-settings").join("settings.json");
+            if settings_path.exists() {
+                let contents = fs::read_to_string(settings_path).unwrap_or_default();
+                let json: serde_json::Value = serde_json::from_str(&contents).unwrap_or_default();
+                json.get("timezone")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("auto")
+                    .to_string()
             } else {
-                path
-            };
-            // 添加文件到 ZIP
-            zip.start_file(&zip_path_str, options)
-                .map_err(|e| format!("添加文件到 ZIP 失败: {}", e))?;
+                "auto".to_string()
+            }
+        };
 
-            let mut file = fs::File::open(source)
-                .map_err(|e| format!("打开文件失败 {}: {}", path.display(), e))?;
-
-            std::io::copy(&mut file, &mut zip)
-                .map_err(|e| format!("写入配置 {} 到 ZIP 失败: {}", relative_path.display(), e))?;
-
-            file_count += 1;
-        }
-    }
-
-    // 获取时区设置
-    let timezone_str = {
-        let app_data_dir = get_app_data_dir(&app)?;
-        let settings_path = app_data_dir.join("app-settings").join("settings.json");
-        if settings_path.exists() {
-            let contents = fs::read_to_string(settings_path).unwrap_or_default();
-            let json: serde_json::Value = serde_json::from_str(&contents).unwrap_or_default();
-            json.get("timezone")
-                .and_then(|v| v.as_str())
-                .unwrap_or("auto")
-                .to_string()
-        } else {
-            "auto".to_string()
-        }
-    };
-
-    // 格式化导出时间戳
-    let timestamp = if timezone_str != "auto" {
-        if let Ok(tz) = timezone_str.parse::<chrono_tz::Tz>() {
-            chrono::Utc::now().with_timezone(&tz).to_rfc3339()
+        // 格式化导出时间戳
+        let timestamp = if timezone_str != "auto" {
+            if let Ok(tz) = timezone_str.parse::<chrono_tz::Tz>() {
+                chrono::Utc::now().with_timezone(&tz).to_rfc3339()
+            } else {
+                chrono::Local::now().to_rfc3339()
+            }
         } else {
             chrono::Local::now().to_rfc3339()
-        }
-    } else {
-        chrono::Local::now().to_rfc3339()
-    };
+        };
 
-    // 创建并添加清单文件
-    let manifest = ZipManifest {
-        timestamp,
-        app_version: app.package_info().version.to_string(),
-        file_count,
-    };
+        // 创建并添加清单文件
+        let manifest = ZipManifest {
+            timestamp,
+            app_version: app.package_info().version.to_string(),
+            file_count,
+        };
 
-    let manifest_json =
-        serde_json::to_string_pretty(&manifest).map_err(|e| format!("序列化清单失败: {}", e))?;
+        let manifest_json = serde_json::to_string_pretty(&manifest)
+            .map_err(|e| format!("序列化清单失败: {}", e))?;
 
-    zip.start_file("manifest.json", options)
-        .map_err(|e| format!("添加清单文件失败: {}", e))?;
+        zip.start_file("manifest.json", options)
+            .map_err(|e| format!("添加清单文件失败: {}", e))?;
 
-    zip.write_all(manifest_json.as_bytes())
-        .map_err(|e| format!("写入清单文件失败: {}", e))?;
+        zip.write_all(manifest_json.as_bytes())
+            .map_err(|e| format!("写入清单文件失败: {}", e))?;
 
-    // 完成 ZIP 文件
-    zip.finish()
-        .map_err(|e| format!("完成 ZIP 文件失败: {}", e))?;
+        // 完成 ZIP 文件
+        zip.finish()
+            .map_err(|e| format!("完成 ZIP 文件失败: {}", e))?;
 
-    // 返回 ZIP 文件的二进制数据
-    Ok(zip_buffer)
+        // 返回 ZIP 文件的二进制数据
+        Ok(zip_buffer)
+    });
+    let released = background_runtime_call(
+        app.clone(),
+        app.state::<BackgroundJsRuntimeState>(),
+        "repositories.release".into(),
+        serde_json::json!({"id":snapshot_id}),
+        Some(120_000),
+        Some(2),
+    )
+    .await
+    .map_err(|error| format!("释放配置快照失败: {error:?}"));
+    if result.is_ok() {
+        released?;
+    }
+    result
 }
 
 /// 从 settings.json 获取代理配置
@@ -386,6 +466,9 @@ pub async fn import_all_configs_from_zip(
 
     // Restore the authoritative snapshot before retained legacy source files.
     let mut indices = Vec::new();
+    let mut names = HashSet::new();
+    let mut session_index = None;
+    let mut tool_index = None;
     for i in 0..archive.len() {
         let entry = archive.by_index(i).map_err(|e| e.to_string())?;
         let name = entry.name().trim_end_matches('/');
@@ -408,9 +491,10 @@ pub async fn import_all_configs_from_zip(
             continue;
         }
         let protected = name.to_ascii_lowercase();
-        if protected.starts_with("llm-chat/session-repository.sqlite-")
-            || is_repository_transfer_path(name)
-        {
+        if !names.insert(protected.clone()) {
+            return Err("配置备份包含重复文件名".into());
+        }
+        if is_repository_companion_path(name) || is_repository_transfer_path(name) {
             return Err("备份含运行中的数据库临时文件，请使用新版应用重新导出配置".into());
         }
         if entry
@@ -419,14 +503,64 @@ pub async fn import_all_configs_from_zip(
         {
             return Err("配置备份包含链接，请先处理该链接".into());
         }
-        indices.push((
-            i,
-            !name.eq_ignore_ascii_case("llm-chat/session-repository.sqlite"),
-        ));
+        if !entry.is_dir() {
+            if name.eq_ignore_ascii_case("llm-chat/session-repository.sqlite") {
+                session_index = Some(i);
+            }
+            if name.eq_ignore_ascii_case("backend/tool-runtime.sqlite") {
+                tool_index = Some(i);
+            }
+        }
+        indices.push(i);
     }
-    indices.sort_by_key(|(_, legacy)| *legacy);
-    // 解压并导入配置文件
-    for (i, _) in indices {
+    if tool_index.is_some() && session_index.is_none() {
+        return Err("配置包缺少配套会话数据库，请重新导出完整配置".into());
+    }
+    if let Some(session_index) = session_index {
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let sessions = format!("llm-chat/session-transfer/{operation_id}.sqlite");
+        let tools = tool_index.map(|_| format!("backend/tool-transfer/{operation_id}.sqlite"));
+        let mut transfers = RepositoryTransfers::default();
+        for (index, relative) in [
+            (Some(session_index), Some(sessions.as_str())),
+            (tool_index, tools.as_deref()),
+        ] {
+            if let (Some(index), Some(relative)) = (index, relative) {
+                let mut bytes = Vec::new();
+                archive
+                    .by_index(index)
+                    .map_err(|e| e.to_string())?
+                    .take(256 * 1024 * 1024 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| format!("读取数据库备份失败: {e}"))?;
+                if bytes.len() > 256 * 1024 * 1024 {
+                    return Err("数据库备份超过 256 MiB，请分批备份大型资产".into());
+                }
+                transfers.write(&app_data_dir, relative, &bytes)?;
+            }
+        }
+        let mut payload =
+            serde_json::json!({"operationId":operation_id,"sessions":sessions,"merge":merge});
+        if let Some(tools) = tools {
+            payload["tools"] = Value::String(tools);
+        }
+        background_runtime_call(
+            app.clone(),
+            app.state::<BackgroundJsRuntimeState>(),
+            "repositories.import".into(),
+            payload,
+            Some(120_000),
+            Some(2),
+        )
+        .await
+        .map_err(|error| format!("恢复数据库备份失败: {error:?}"))?;
+        imported_count += if tool_index.is_some() { 2 } else { 1 };
+    }
+    // 解压并导入其余配置文件
+    for i in indices {
+        if Some(i) == session_index || Some(i) == tool_index {
+            continue;
+        }
         let (file_name, mut content) = {
             let mut file = archive
                 .by_index(i)
@@ -442,31 +576,8 @@ pub async fn import_all_configs_from_zip(
         };
         let target_path = app_data_dir.join(&file_name);
 
-        if file_name.starts_with("llm-chat/session-repository.sqlite-")
-            || is_repository_transfer_path(&file_name)
-        {
+        if is_repository_companion_path(&file_name) || is_repository_transfer_path(&file_name) {
             return Err("备份含运行中的数据库临时文件，请使用新版应用重新导出配置".into());
-        }
-        if file_name.eq_ignore_ascii_case("llm-chat/session-repository.sqlite") {
-            let operation_id = uuid::Uuid::new_v4().to_string();
-            let relative = format!("llm-chat/session-transfer/{operation_id}.sqlite");
-            let temporary = app_data_dir.join(&relative);
-            fs::create_dir_all(temporary.parent().ok_or("会话临时目录无效")?)
-                .map_err(|e| e.to_string())?;
-            fs::write(&temporary, &content).map_err(|e| e.to_string())?;
-            let result = background_runtime_call(
-                app.clone(),
-                app.state::<BackgroundJsRuntimeState>(),
-                "sessions.importRepository".into(),
-                serde_json::json!({"operationId":operation_id,"relative":relative,"merge":merge}),
-                Some(120_000),
-                Some(2),
-            )
-            .await;
-            let _ = fs::remove_file(&temporary);
-            result.map_err(|error| format!("恢复会话备份失败: {error:?}"))?;
-            imported_count += 1;
-            continue;
         }
         // 根据 merge 参数决定是覆盖还是合并
         let should_write = if merge && target_path.exists() && file_name.ends_with(".json") {

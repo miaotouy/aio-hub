@@ -106,6 +106,24 @@ export class ChatGenerationSessionRuntime {
   private readonly resourceDrains = new Set<Promise<void>>();
   private readonly lifetime = new AbortController();
   private stopping?: Promise<void>;
+  private restoring = false;
+  async withRepositoryRestore<T>(action: () => Promise<T>): Promise<T> {
+    if (this.stopping) fail("CHAT_GENERATION_STOPPED", "聊天后台正在退出");
+    if (
+      this.restoring ||
+      this.queues.size ||
+      this.lanes.size ||
+      this.releasing.size ||
+      this.resourceDrains.size
+    )
+      fail("REPOSITORY_CHAT_ACTIVE", "请先停止聊天生成，再导入配置");
+    this.restoring = true;
+    try {
+      return await action();
+    } finally {
+      this.restoring = false;
+    }
+  }
   private releasing = new Map<string, Lane>();
   resourceRuns(sessionId: string) {
     return [...this.lanes.values(), ...this.releasing.values()]
@@ -144,6 +162,8 @@ export class ChatGenerationSessionRuntime {
     ) => Promise<ChatGenerationSeed>
   ): Promise<ChatGenerationReceipt> {
     if (this.stopping) fail("CHAT_GENERATION_STOPPED", "聊天后台正在退出");
+    if (this.restoring)
+      fail("REPOSITORY_RESTORING", "配置正在恢复，请稍后重试发送");
     command = structuredClone(command);
     return this.serial(command.sessionId, async () => {
       await this.ready();

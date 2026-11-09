@@ -5,6 +5,10 @@ import {
   LEGACY_SUB_AGENT_FILES,
 } from "../sub-agents/legacy";
 import { prepareRepositorySnapshot } from "../repository-archive/snapshot";
+import {
+  restoreTransaction,
+  type RepositoryRestoreCompanion,
+} from "../repository-archive/restore";
 import { restoreSubAgentsNow } from "../sub-agents/archive";
 import type { SubAgentAppendCommand } from "../sub-agents/journal";
 import { SubAgentJournal, SUB_AGENT_SCHEMA } from "../sub-agents/journal";
@@ -1084,11 +1088,29 @@ export class SessionRepository {
       }
     });
   }
+  async repositoryImportReceipt(
+    command: SessionRepositoryRpc["sessions.importRepository"]["params"] & {
+      tools?: string;
+    }
+  ): Promise<{ sessionCount: number; taskCount?: number } | undefined> {
+    await this.ready();
+    const prior = this.database
+      .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
+      .get(command.operationId);
+    if (!prior) return undefined;
+    if (prior.fingerprint !== fingerprint({ kind: "import", command }))
+      fail("SESSION_OPERATION_CONFLICT", "同一操作标识已用于其他会话操作");
+    return JSON.parse(String(prior.receipt_json));
+  }
   importRepository(
-    command: SessionRepositoryRpc["sessions.importRepository"]["params"]
-  ): Promise<{ sessionCount: number }> {
+    command: SessionRepositoryRpc["sessions.importRepository"]["params"],
+    companion?: RepositoryRestoreCompanion
+  ): Promise<{ sessionCount: number; taskCount?: number }> {
     assertArguments(command);
     const input = structuredClone(command);
+    const receiptInput = companion
+      ? { ...input, tools: companion.relative }
+      : input;
     return this.track(async () => {
       await this.ready();
       const prior = this.database
@@ -1096,7 +1118,8 @@ export class SessionRepository {
         .get(input.operationId);
       if (prior) {
         if (
-          prior.fingerprint !== fingerprint({ kind: "import", command: input })
+          prior.fingerprint !==
+          fingerprint({ kind: "import", command: receiptInput })
         )
           fail("SESSION_OPERATION_CONFLICT", "同一操作标识已用于其他会话操作");
         return JSON.parse(String(prior.receipt_json));
@@ -1110,11 +1133,15 @@ export class SessionRepository {
       )
         fail("INVALID_SESSION_ARCHIVE", "会话备份路径无效");
       const filename = await this.safe(input.relative);
+      for (const suffix of ["-wal", "-shm", "-journal"])
+        await this.safe(input.relative + suffix);
+      const info = await fs.lstat(filename);
+      if (!info.isFile() || info.isSymbolicLink() || !info.size)
+        fail("INVALID_SESSION_ARCHIVE", "会话备份文件无效");
       // Native archive extraction writes an ordinary file in the confined staging
       // directory. SQLite attaches it only for reading the validated snapshot.
       const db = this.database;
-      db.prepare("ATTACH DATABASE ? AS restored").run(filename);
-      try {
+      return restoreTransaction(db, filename, companion, (applyTools) => {
         if (
           ![1, 2].includes(
             Number(
@@ -1196,7 +1223,8 @@ export class SessionRepository {
           )
             fail("INVALID_SESSION_ARCHIVE", "会话备份回执无效");
         }
-        return this.accepted(input, "import", () => {
+        return this.accepted(receiptInput, "import", () => {
+          const taskCount = applyTools?.();
           if (!input.merge) {
             this.snapshots.invalidateAllNow();
             // Retain tombstones and receipts; restore advances each local entity
@@ -1300,11 +1328,10 @@ export class SessionRepository {
           }
           return {
             sessionCount: sessions.filter((value) => value.document).length,
+            ...(taskCount === undefined ? {} : { taskCount }),
           };
         });
-      } finally {
-        db.exec("DETACH DATABASE restored");
-      }
+      });
     });
   }
   private diagnosticsNow(): SessionRepositoryIssue[] {

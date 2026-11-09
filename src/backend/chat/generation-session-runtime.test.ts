@@ -429,3 +429,20 @@ it("takes ownership of a durable acceptance whose acknowledgement races shutdown
   );
   expect((await saved()).nodes.a.status).toBe("error");
 });
+
+it("holds an idle restore scope against new sends and refuses one while a generation owns resources", async () => {
+  await runtime.withRepositoryRestore(async () => {
+    await expect(accept("blocked-send")).rejects.toMatchObject({
+      code: "REPOSITORY_RESTORING",
+    });
+    return undefined;
+  });
+  const run = await accept("live-send");
+  const action = vi.fn(async () => true);
+  await expect(runtime.withRepositoryRestore(action)).rejects.toMatchObject({
+    code: "REPOSITORY_CHAT_ACTIVE",
+  });
+  expect(action).not.toHaveBeenCalled();
+  await runtime.cancel(run.receipt.id);
+  expect(await runtime.withRepositoryRestore(action)).toBe(true);
+});

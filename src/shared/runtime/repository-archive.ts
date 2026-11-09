@@ -6,11 +6,26 @@ export interface RepositorySnapshot {
   sessions: string;
   tools: string;
 }
+export interface RepositoryRestoreCommand {
+  operationId: string;
+  sessions: string;
+  tools?: string;
+  merge: boolean;
+}
+export interface RepositoryRestoreReceipt {
+  sessionCount: number;
+  taskCount: number;
+}
 export interface RepositoryArchiveRpc {
+  "repositories.import": {
+    params: RepositoryRestoreCommand;
+    result: RepositoryRestoreReceipt;
+  };
   "repositories.export": { params: { id: string }; result: RepositorySnapshot };
   "repositories.release": { params: { id: string }; result: null };
 }
 export const REPOSITORY_ARCHIVE_METHODS = [
+  "repositories.import",
   "repositories.export",
   "repositories.release",
 ] as const satisfies readonly (keyof RepositoryArchiveRpc)[];

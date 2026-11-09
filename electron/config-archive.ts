@@ -23,6 +23,10 @@ import JSZip from "jszip";
 import { validateZipEnvelope, type ZipLimits as Limits } from "./zip-envelope";
 import { applicationPath, relativeApplicationPath } from "./application-path";
 import { filePath, writeAtomic } from "./filesystem";
+import type {
+  RepositoryArchiveRpc,
+  RepositorySnapshot,
+} from "../src/shared/runtime/repository-archive";
 
 // Chromium stores its profile alongside application files in userData.
 const runtimeRoots = new Set([
@@ -106,7 +110,7 @@ function excluded(relative: string): boolean {
     parts.some((part) => part === "logs") ||
     relative.toLowerCase() === "llm-chat/session-transfer" ||
     relative.toLowerCase().startsWith("llm-chat/session-transfer/") ||
-    /^llm-chat\/session-repository\.sqlite-(wal|shm|journal)$/.test(
+    /^(llm-chat\/session-repository|backend\/tool-runtime)\.sqlite-(wal|shm|journal)$/.test(
       relative.toLowerCase()
     ) ||
     name.endsWith(".log") ||
@@ -167,10 +171,12 @@ export class ConfigArchive {
     private root: string,
     private version: string,
     overrides: Partial<Limits> = {},
-    private sessions?: Pick<
-      import("../src/shared/runtime/sessions").SessionRepositoryTransport,
-      "call"
-    >
+    private repositories?: {
+      call<M extends keyof RepositoryArchiveRpc>(
+        method: M,
+        payload: RepositoryArchiveRpc[M]["params"]
+      ): Promise<RepositoryArchiveRpc[M]["result"]>;
+    }
   ) {
     this.limits = { ...limits, ...overrides };
   }
@@ -245,8 +251,10 @@ export class ConfigArchive {
             (async function* () {
               const source = createReadStream(
                 relative === "llm-chat/session-repository.sqlite" && snapshot
-                  ? snapshot
-                  : await applicationPath(service.root, relative)
+                  ? snapshot.sessions
+                  : relative === "backend/tool-runtime.sqlite" && snapshot
+                    ? snapshot.tools
+                    : await applicationPath(service.root, relative)
               );
               let size = 0;
               try {
@@ -278,25 +286,33 @@ export class ConfigArchive {
         );
       }
     };
-    let snapshot: string | undefined;
-    const repository = await applicationPath(
-      this.root,
-      "llm-chat/session-repository.sqlite"
-    );
-    if (
-      await fs.stat(repository).then(
-        () => true,
-        (error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return false;
-          throw error;
-        }
-      )
-    ) {
-      if (!this.sessions)
-        throw new Error("会话后台暂不可用，请稍后重试配置备份");
-      snapshot = await this.sessions.call("sessions.exportRepository", null);
-    }
+    let snapshot: RepositorySnapshot | undefined;
+    let snapshotId: string | undefined;
+    let failed = false;
     try {
+      const existing = await Promise.all(
+        [
+          "llm-chat/session-repository.sqlite",
+          "backend/tool-runtime.sqlite",
+        ].map(async (relative) => {
+          const filename = await applicationPath(this.root, relative);
+          return fs.stat(filename).then(
+            () => true,
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === "ENOENT") return false;
+              throw error;
+            }
+          );
+        })
+      );
+      if (this.repositories || existing.some(Boolean)) {
+        if (!this.repositories)
+          throw new Error("业务后台暂不可用，请稍后重试配置备份");
+        snapshotId = crypto.randomUUID();
+        snapshot = await this.repositories.call("repositories.export", {
+          id: snapshotId,
+        });
+      }
       await visit();
       const manifest: Manifest = {
         timestamp: await this.timestamp(),
@@ -327,8 +343,16 @@ export class ConfigArchive {
         })
       );
       return new Uint8Array(Buffer.concat(chunks));
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      if (snapshot) await fs.rm(snapshot, { force: true });
+      if (snapshotId)
+        await this.repositories!.call("repositories.release", {
+          id: snapshotId,
+        }).catch((error) => {
+          if (!failed) throw error;
+        });
     }
   }
   private async timestamp(): Promise<string> {
@@ -481,17 +505,6 @@ export class ConfigArchive {
         manifest.file_count !== files.length
       )
         throw new Error("配置清单格式或文件数量不匹配");
-      // Restore the authoritative repository before extracting retained legacy
-      // sources, so first-time migration cannot admit an obsolete JSON body.
-      files.sort(
-        (a, b) =>
-          Number(
-            b.relative.toLowerCase() === "llm-chat/session-repository.sqlite"
-          ) -
-          Number(
-            a.relative.toLowerCase() === "llm-chat/session-repository.sqlite"
-          )
-      );
       for (let i = 0; i < files.length; i++)
         await staged(files[i].entry, String(i));
       // CRC validation is deferred until bounded extraction has checked every expanded size.
@@ -501,32 +514,58 @@ export class ConfigArchive {
       let imported = 0,
         merged = 0;
       const errors: string[] = [];
+      const sessionIndex = files.findIndex(
+        (file) =>
+          file.relative.toLowerCase() === "llm-chat/session-repository.sqlite"
+      );
+      const toolIndex = files.findIndex(
+        (file) => file.relative.toLowerCase() === "backend/tool-runtime.sqlite"
+      );
+      if (toolIndex >= 0 && sessionIndex < 0)
+        throw new Error("配置包缺少配套会话数据库，请重新导出完整配置");
+      if (sessionIndex >= 0) {
+        if (!this.repositories)
+          throw new Error("业务后台暂不可用，请稍后重试配置导入");
+        const operationId = crypto.randomUUID();
+        const sessions = `llm-chat/session-transfer/${operationId}.sqlite`;
+        const tools =
+          toolIndex < 0
+            ? undefined
+            : `backend/tool-transfer/${operationId}.sqlite`;
+        const temporary: string[] = [];
+        try {
+          for (const [index, relative] of [
+            [sessionIndex, sessions],
+            [toolIndex, tools],
+          ] as const) {
+            if (index < 0 || !relative) continue;
+            const target = await applicationPath(this.root, relative);
+            temporary.push(target);
+            await writeAtomic(
+              target,
+              await fs.readFile(path.join(staging, String(index)))
+            );
+          }
+          await this.repositories.call("repositories.import", {
+            operationId,
+            sessions,
+            ...(tools ? { tools } : {}),
+            merge,
+          });
+          imported += toolIndex < 0 ? 1 : 2;
+        } finally {
+          for (const target of temporary) {
+            for (const suffix of ["", "-wal", "-shm", "-journal"])
+              await fs.rm(target + suffix, { force: true });
+          }
+        }
+      }
       for (let i = 0; i < files.length; i++) {
+        if (i === sessionIndex || i === toolIndex) continue;
         const file = files[i];
         try {
           const target = await applicationPath(this.root, file.relative);
           let content = await fs.readFile(path.join(staging, String(i)));
-          if (
-            file.relative.toLowerCase() === "llm-chat/session-repository.sqlite"
-          ) {
-            if (!this.sessions)
-              throw new Error("会话后台暂不可用，请稍后重试配置导入");
-            const operationId = crypto.randomUUID();
-            const relative = `llm-chat/session-transfer/${operationId}.sqlite`;
-            const temporary = await applicationPath(this.root, relative);
-            await writeAtomic(temporary, content);
-            try {
-              await this.sessions.call("sessions.importRepository", {
-                operationId,
-                relative,
-                merge,
-              });
-            } finally {
-              await fs.rm(temporary, { force: true });
-            }
-            imported++;
-            continue;
-          }
           if (merge && file.relative.endsWith(".json")) {
             try {
               const existing = JSON.parse(

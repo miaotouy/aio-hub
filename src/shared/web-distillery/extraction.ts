@@ -150,7 +150,12 @@ export function htmlExtractionRequest(value: unknown): HtmlExtractionRequest {
       });
     }
   }
-  if (v.recipe !== undefined && v.builtinRecipeId !== undefined) invalid();
+  if (
+    recipe &&
+    v.builtinRecipeId !== undefined &&
+    recipe.id !== v.builtinRecipeId
+  )
+    invalid();
   return {
     html,
     url: parsed.href,

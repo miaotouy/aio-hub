@@ -10,6 +10,8 @@ import {
 } from "./web-distillery/settings";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { BackendDistilleryExecution } from "./web-distillery/execution";
+import { createDistilleryTool } from "./web-distillery/tool";
 import { BackendDistilleryCloud } from "./web-distillery/cloud";
 import { BackendDistilleryLocal } from "./web-distillery/local";
 import { CanvasFiles } from "./canvas/files";
@@ -106,6 +108,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 export class BackendServices {
   readonly distillery?: BackendDistilleryLocal;
   readonly distilleryCloud: BackendDistilleryCloud;
+  readonly distilleryExecution: BackendDistilleryExecution;
   readonly distillerySettings: DistillerySettingsRepository;
   readonly distilleryRecipes: DistilleryRecipeRepository;
   readonly distilleryCookies: DistilleryCookieRepository;
@@ -181,6 +184,14 @@ export class BackendServices {
       models: () => models?.(),
       fetchRaw: this.distillery?.fetchRaw.bind(this.distillery),
     });
+    const distilleryExecution = (this.distilleryExecution =
+      new BackendDistilleryExecution({
+        readConfig: async () => (await this.distillerySettings.read()).config,
+        recipes: this.distilleryRecipes,
+        cookies: this.distilleryCookies,
+        local: this.distillery,
+        cloud: this.distilleryCloud,
+      }));
     const plugins = (this.plugins = new PluginManagement(
       root,
       pluginDevelopmentRoot,
@@ -298,6 +309,7 @@ export class BackendServices {
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root),
+        createDistilleryTool(distilleryExecution),
         createPluginPackageTool(root, plugins, pluginRuntime, recycleFile),
         createPluginOcrTool(plugins, pluginRuntime, registry),
         ...(skills ? createSkillTools(root, skills) : []),
@@ -945,7 +957,11 @@ export class BackendServices {
               await this.tools.shutdown();
             } finally {
               try {
-                await this.distilleryCloud.shutdown();
+                try {
+                  await this.distilleryExecution.shutdown();
+                } finally {
+                  await this.distilleryCloud.shutdown();
+                }
               } finally {
                 await this.distillery?.shutdown();
               }

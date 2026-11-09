@@ -127,12 +127,29 @@ it("shares built-in evaluators, RSS parsing and local text conversion with the w
     request({
       url: "https://github.com/owner/project",
       builtinRecipeId: "builtin-github-repo",
-      html: `<title>Project</title><strong itemprop="name"><a>project</a></strong><p class="f4">Project description</p><article class="markdown-body">${body}</article>`,
+      recipe: {
+        id: "builtin-github-repo",
+        name: "Saved GitHub recipe",
+        metadataScrapers: [
+          { type: "json-ld", target: "", mapping: { title: "headline" } },
+        ],
+      },
+      html: `<script type="application/ld+json">{"@context":"https://schema.org","headline":"Saved project title"}</script><title>Project</title><strong itemprop="name"><a>project</a></strong><p class="f4">Project description</p><article class="markdown-body">${body}</article>`,
     }),
     signal()
   );
   expect(github.content).toContain("# GitHub Repository: project");
   expect(github.content).toContain("## README");
+  expect(github.title).toBe("Saved project title");
+  await expect(
+    owner.extract(
+      request({
+        builtinRecipeId: "builtin-github-repo",
+        recipe: { id: "different", name: "Mismatched recipe" },
+      }),
+      signal()
+    )
+  ).rejects.toMatchObject({ code: "INVALID_EXTRACTION" });
   const feed = await owner.extract(
     request({
       html: `<rss version="2.0"><channel><title>Feed</title><item><title>Entry</title><link>https://example.test/entry</link><description>Feed body</description></item></channel></rss>`,

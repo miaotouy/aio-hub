@@ -170,27 +170,40 @@ export class DistilleryRecipeRepository {
         ? this.snapshot(source, state, true)
         : null;
   }
+  /** One detached catalog serves both preflight selection and content sniffing throughout an operation. */
+  async capture(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const { items } = await this.list();
+    signal.throwIfAborted();
+    return {
+      match: async (
+        url: string,
+        content?: string
+      ): Promise<RecipeSnapshot | null> => {
+        const id = await this.matcher.matchRecipes(
+          {
+            url,
+            content,
+            recipes: items.map(({ recipe }) => ({
+              id: recipe.id,
+              domain: recipe.domain,
+              pathPattern: recipe.pathPattern,
+              contentPatterns: recipe.contentPatterns,
+              disabled: recipe.disabled,
+            })),
+          },
+          signal
+        );
+        return structuredClone(items.find((r) => r.recipe.id === id) ?? null);
+      },
+    };
+  }
   async match(
     url: string,
     content?: string,
     signal = new AbortController().signal
   ): Promise<RecipeSnapshot | null> {
-    const { items } = await this.list();
-    const id = await this.matcher.matchRecipes(
-      {
-        url,
-        content,
-        recipes: items.map(({ recipe }) => ({
-          id: recipe.id,
-          domain: recipe.domain,
-          pathPattern: recipe.pathPattern,
-          contentPatterns: recipe.contentPatterns,
-          disabled: recipe.disabled,
-        })),
-      },
-      signal
-    );
-    return items.find((r) => r.recipe.id === id) ?? null;
+    return (await this.capture(signal)).match(url, content);
   }
   async mutate(value: unknown): Promise<RecipeReceipt> {
     assertJson(value);

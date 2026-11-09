@@ -28,22 +28,30 @@ export class BackendDistilleryCloud {
   private active = new Set<Promise<unknown>>();
   private closing?: Promise<void>;
   constructor(private ports: DistilleryCloudPorts) {}
-  fetchJina(request: JinaFetchOptions, signal: AbortSignal) {
+  fetchJina(
+    request: JinaFetchOptions,
+    signal: AbortSignal,
+    savedConfig?: WebDistilleryConfig
+  ) {
     const input = structuredClone(request);
-    return this.run(signal, async (signal, config) => {
-      if (!this.ports.fetchRaw)
-        throw new DistilleryError(
-          "DISTILLERY_RUNTIME_UNAVAILABLE",
-          "网页原生运行库不可用，请重新安装当前版本"
+    return this.run(
+      signal,
+      async (signal, config) => {
+        if (!this.ports.fetchRaw)
+          throw new DistilleryError(
+            "DISTILLERY_RUNTIME_UNAVAILABLE",
+            "网页原生运行库不可用，请重新安装当前版本"
+          );
+        input.url = cloudPageUrl(input.url);
+        const payload = await this.ports.fetchRaw(
+          jinaRequest(input, config),
+          signal
         );
-      input.url = cloudPageUrl(input.url);
-      const payload = await this.ports.fetchRaw(
-        jinaRequest(input, config),
-        signal
-      );
-      signal.throwIfAborted();
-      return createJinaPage(input, config, payload);
-    });
+        signal.throwIfAborted();
+        return createJinaPage(input, config, payload);
+      },
+      savedConfig
+    );
   }
   fetchDeepSeek(
     request: {
@@ -52,42 +60,51 @@ export class BackendDistilleryCloud {
       cleanMode?: boolean;
       format?: string;
     },
-    signal: AbortSignal
+    signal: AbortSignal,
+    savedConfig?: WebDistilleryConfig
   ) {
     const input = structuredClone(request);
-    return this.run(signal, async (signal, config) => {
-      const url = cloudPageUrl(input.url);
-      if (input.format !== undefined && input.format !== "markdown")
-        throw new DistilleryError(
-          "UNSUPPORTED_FORMAT",
-          "DeepSeek Fetch 暂不支持所选输出格式"
-        );
-      return this.withModels(signal, async (scope) => {
-        const page = await scope.fetchDeepSeek(
-          config.deepseek.profileId || undefined,
-          { url, timeout: input.timeout ?? config.network.timeout, signal }
-        );
-        signal.throwIfAborted();
-        return createDeepSeekPage(
-          { ...page, url },
-          input.cleanMode ?? config.defaultCleanMode
-        );
-      });
-    });
+    return this.run(
+      signal,
+      async (signal, config) => {
+        const url = cloudPageUrl(input.url);
+        if (input.format !== undefined && input.format !== "markdown")
+          throw new DistilleryError(
+            "UNSUPPORTED_FORMAT",
+            "DeepSeek Fetch 暂不支持所选输出格式"
+          );
+        return this.withModels(signal, async (scope) => {
+          const page = await scope.fetchDeepSeek(
+            config.deepseek.profileId || undefined,
+            { url, timeout: input.timeout ?? config.network.timeout, signal }
+          );
+          signal.throwIfAborted();
+          return createDeepSeekPage(
+            { ...page, url },
+            input.cleanMode ?? config.defaultCleanMode
+          );
+        });
+      },
+      savedConfig
+    );
   }
   searchDeepSeek(
     request: Omit<DeepSeekSearchOptions, "signal">,
-    signal: AbortSignal
+    signal: AbortSignal,
+    savedConfig?: WebDistilleryConfig
   ) {
     const input = structuredClone(request);
-    return this.run(signal, (signal, config) =>
-      this.withModels(signal, (scope) =>
-        scope.searchDeepSeek(config.deepseek.profileId || undefined, {
-          ...input,
-          timeout: input.timeout ?? config.network.timeout,
-          signal,
-        })
-      )
+    return this.run(
+      signal,
+      (signal, config) =>
+        this.withModels(signal, (scope) =>
+          scope.searchDeepSeek(config.deepseek.profileId || undefined, {
+            ...input,
+            timeout: input.timeout ?? config.network.timeout,
+            signal,
+          })
+        ),
+      savedConfig
     );
   }
   private async withModels<T>(
@@ -121,7 +138,8 @@ export class BackendDistilleryCloud {
   }
   private run<T>(
     signal: AbortSignal,
-    execute: (signal: AbortSignal, config: WebDistilleryConfig) => Promise<T>
+    execute: (signal: AbortSignal, config: WebDistilleryConfig) => Promise<T>,
+    savedConfig?: WebDistilleryConfig
   ): Promise<T> {
     const combined = AbortSignal.any([
       signal,
@@ -133,8 +151,9 @@ export class BackendDistilleryCloud {
       return Promise.reject(
         new DistilleryError("DISTILLERY_BUSY", "网页任务较多，请稍后重试")
       );
+    const accepted = savedConfig && structuredClone(savedConfig);
     const pending = (async () => {
-      const config = structuredClone(await this.ports.readConfig());
+      const config = accepted ?? structuredClone(await this.ports.readConfig());
       combined.throwIfAborted();
       const result = await execute(combined, config);
       combined.throwIfAborted();

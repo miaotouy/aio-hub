@@ -85,5 +85,19 @@ it("accepts a validated DOM snapshot and rejects privileged source URLs from pag
     },
   });
   await expect(invalid).rejects.toThrow("来源无效");
+  const failed = port(request, new AbortController().signal);
+  host.receive({
+    type: "host-response",
+    id: sent[2].id,
+    ok: false,
+    error: {
+      code: "BROWSER_LOAD_FAILED",
+      message: "private native diagnostics",
+    },
+  });
+  await expect(failed).rejects.toMatchObject({
+    code: "BROWSER_LOAD_FAILED",
+    message: "网页加载失败，请检查网络与地址",
+  });
   host.close();
 });

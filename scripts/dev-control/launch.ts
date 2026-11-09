@@ -63,8 +63,10 @@ export async function prepareDevControl(
   );
   fs.mkdirSync(settings.dataDir, { recursive: true });
   const browserArgs = `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`;
-  // Explicit builder options are applied consistently to every application WebView.
+  // Explicit options isolate application WebViews without overriding managed pages' own profiles.
   delete process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
+  if (host === "tauri" && process.platform === "win32")
+    delete process.env.WEBVIEW2_USER_DATA_FOLDER;
   Object.assign(process.env, {
     AIO_DEV_CONTROL: "1",
     AIO_DEV_CONTROL_INSTANCE: settings.idSuffix,
@@ -74,7 +76,7 @@ export async function prepareDevControl(
       : process.platform === "win32"
         ? {
             AIO_WEBVIEW2_ADDITIONAL_BROWSER_ARGS: browserArgs,
-            WEBVIEW2_USER_DATA_FOLDER: path.join(
+            AIO_WEBVIEW2_DATA_DIRECTORY: path.join(
               settings.dataDir,
               "webview2-profile"
             ),

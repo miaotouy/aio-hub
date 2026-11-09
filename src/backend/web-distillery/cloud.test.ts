@@ -237,12 +237,13 @@ it("uses saved DeepSeek binding and releases each channel scope on success, erro
     searchDeepSeek,
     dispose,
   }));
+  const readConfig = vi.fn(async () => config);
   const cloud = new BackendDistilleryCloud({
-    readConfig: async () => config,
+    readConfig,
     models: () => ({ createScope }) as unknown as ChannelModelServices,
   });
   expect(
-    await cloud.fetchDeepSeek({ url: "https://example.test" }, signal())
+    await cloud.fetchDeepSeek({ url: "https://example.test" }, signal(), config)
   ).toMatchObject({
     content: "正文",
     mode: "deepseek",
@@ -253,6 +254,7 @@ it("uses saved DeepSeek binding and releases each channel scope on success, erro
     "bound-fixture",
     expect.objectContaining({ timeout: 15000 })
   );
+  expect(readConfig).not.toHaveBeenCalled();
   fetchDeepSeek.mockRejectedValueOnce(new Error("provider failure"));
   await expect(
     cloud.fetchDeepSeek({ url: "https://example.test" }, signal())

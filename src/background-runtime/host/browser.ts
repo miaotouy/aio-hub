@@ -109,6 +109,9 @@ export function createBrowserCapturePort(
       return browserCaptureResult(result);
     } catch (error) {
       if (signal.aborted) throw signal.reason;
+      const code = (error as { code?: string } | null)?.code;
+      if (code && Object.prototype.hasOwnProperty.call(browserMessages, code))
+        throw new BrowserCaptureError(code as keyof typeof browserMessages);
       throw error;
     } finally {
       signal.removeEventListener("abort", cancel);
@@ -141,6 +144,8 @@ export function browserNavigationUrl(
   }
 }
 const browserMessages = {
+  BROWSER_INVALID_REQUEST: "网页浏览参数无效，请检查地址和配方",
+  BROWSER_UNAVAILABLE: "当前宿主的受管浏览器尚未连接",
   BROWSER_BUSY: "网页浏览任务较多，请稍后重试",
   BROWSER_CANCELLED: "网页浏览已取消",
   BROWSER_TIMEOUT: "网页浏览超时，请调整等待条件后重试",

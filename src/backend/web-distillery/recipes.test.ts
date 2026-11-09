@@ -196,7 +196,8 @@ it("keeps built-in evaluator IDs declarative, persists disabling and uses one sa
         finish = resolve;
       })
   );
-  const matching = repository.match("https://example.test/articles/1");
+  const captured = await repository.capture(new AbortController().signal);
+  const matching = captured.match("https://example.test/articles/1");
   await vi.waitFor(() => expect(matchRecipes).toHaveBeenCalledOnce());
   const current = (await repository.get(saved.id))!;
   await repository.mutate(
@@ -207,6 +208,20 @@ it("keeps built-in evaluator IDs declarative, persists disabling and uses one sa
   );
   finish(saved.id);
   expect((await matching)?.recipe.name).toBe("Saved recipe");
+  matchRecipes.mockResolvedValue(saved.id);
+  const sniffed = await captured.match(
+    "https://example.test/articles/1",
+    "body"
+  );
+  expect(sniffed?.recipe.name).toBe("Saved recipe");
+  sniffed!.recipe.name = "Caller mutation";
+  expect(
+    (await captured.match("https://example.test/articles/1"))?.recipe.name
+  ).toBe("Saved recipe");
+  const next = await repository.capture(new AbortController().signal);
+  expect(
+    (await next.match("https://example.test/articles/1"))?.recipe.name
+  ).toBe("Changed after match admission");
   expect((await repository.get(builtin.recipe.id))?.revision).toBe(
     receipt.revision
   );

@@ -59,6 +59,7 @@ async function main() {
         "EXTRACTION_RECIPE_MISSING",
         "提取配方已变化，请重新选择"
       );
+    if (request.recipe) recipe = { ...recipe, ...request.recipe };
   } else if (request.recipe) {
     recipe = {
       ...request.recipe,

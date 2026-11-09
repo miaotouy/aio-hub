@@ -6,15 +6,15 @@
 
 网页蒸馏室是一个多模式网页内容提取工具，设计目标是**高纯度地从任意网页中提炼出有价值的内容**。它同时服务于两个场景：
 
-- **Agent 自动化调用**：通过 `ToolRegistry` 保留 `quickFetch` / `smartExtract` / `jinaFetch`，并提供统一 `fetchPage` 与 `searchWeb` 入口供 LLM Agent 调用。
+- **Agent 自动化调用**：通过后台 `BackendToolRegistry` 保留 `quickFetch` / `smartExtract` / `jinaFetch`，并提供统一 `fetchPage` 与 `searchWeb` 入口供 LLM Agent 调用。
 - **人工交互操作**：提供可视化的交互式配方编辑器，让用户通过点选元素来定制提取规则，并保存为站点配方复用。
 
 工具提供以下提取方式，按页面特点和服务偏好选择：
 
 | 模式          | 触发方式                            | 特点                                                             |
 | ------------- | ----------------------------------- | ---------------------------------------------------------------- |
-| `fast`        | `quickFetch()`                      | 纯 HTTP 请求，无浏览器，毫秒级                                   |
-| `smart`       | `smartExtract()`                    | 隐藏 Iframe + JS 渲染，支持 SPA                                  |
+| `fast`        | `quickFetch()`                      | 优先 HTTP，动态页面可回退本地浏览器                              |
+| `smart`       | `smartExtract()`                    | 后台隔离页面渲染，支持 SPA                                       |
 | `jina`        | `jinaFetch()`                       | Jina Reader 云端提取引擎，免本地渲染高保真输出，支持全局偏好设置 |
 | `deepseek`    | `fetchPage({ engine: "deepseek" })` | DeepSeek 云端 Markdown 正文提取，复用 LLM 渠道                   |
 | `interactive` | 交互配方 Tab                        | 可视化浏览器视口，人工拾取规则                                   |
@@ -26,7 +26,15 @@
 - `scripts/prepare-distillery-runtime.ts` 生成自包含解析 Worker，由两宿主共享后台准备入口调用；结果与诊断分离，输入／输出限量为 8／16 MiB。工作台现有抓取和 iframe 路径继续运行。
 - `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断与工作台共用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。受管浏览器装配与平台边界见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
 
-- `src/backend/web-distillery/cloud.ts` 提供内部 Jina／DeepSeek 网页执行；每次操作固定保存态偏好，DeepSeek 通过 ChannelModelServices 固定渠道、密钥及网络快照。两端复用纯协议和云端结果映射；原窗口入口保持兼容，公开工具和工作台的后台任务提交继续接线。云端作用域有界接受、正文限量并随后台退出排空，见[整体方案第 100 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#100-云端网页引擎与渠道请求作用域2026-11-09)。
+- `src/backend/web-distillery/cloud.ts` 提供内部 Jina／DeepSeek 网页执行；每次操作固定保存态偏好，DeepSeek 通过 ChannelModelServices 固定渠道、密钥及网络快照。两端复用纯协议和云端结果映射；原窗口入口保持兼容，统一执行入口将已接受偏好快照传入云端，复用已有渠道作用域。云端作用域有界接受、正文限量并随后台退出排空，见[整体方案第 100 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#100-云端网页引擎与渠道请求作用域2026-11-09)。
+
+### 统一后台任务与窗口交接
+
+`src/backend/web-distillery/execution.ts` 固定操作偏好与整批配方目录，完成一次身份选择、HTTP／浏览器回退、内容嗅探和最终正文解析。`tool.ts` 将五个公开字符串方法注册到后台目录，并提供 `fetchPageData`、`searchWebData`、`extractContentData`、`fetchSourceData` 四个窗口专用结构化方法。两类入口共用持久任务和固定领域错误，请求摘要保留来源和选择字段。
+
+本地浏览器使用与 HTTP 相同的身份快照、LocalStorage、动作和滚动配置；实际 HTML 捕获完成并清理页面后，进入独立惰性解析进程。内置配方按 ID 复用源提取器，同时应用保存态声明式覆盖。整次操作最多接受 32 项、整体期限 300 秒，取消等待物理清理，关闭观察窗口保留已接受任务。方法元数据与文本结果格式化位于 `src/shared/web-distillery/`。
+
+工作台当前沿用窗口兼容服务；下一批改为提交并观察后台结构化任务。页面停用时分离观察，手动停止通过 `cancelAndDrain` 完成清理。交互式配方编辑器继续持有人工视口。详细施工和运行态验证见[整体方案第 101 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#101-统一网页后台执行与公开工具任务2026-11-09)。
 
 ### 全局设置体系
 
@@ -156,11 +164,15 @@ src-tauri/src/web_distillery/
 
 ## 3. 架构分层图
 
+公开工具链：`BackendToolRegistry → BackendToolRuntime → BackendDistilleryExecution → 原生 HTTP／受管浏览器／云端 → 独立正文解析`。
+
+下图为窗口工作台保留的兼容链，任务提交与观察正在交接：
+
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                    Agent / UI 调用层                         │
 │  WebDistilleryRegistry (quickFetch / smartExtract / jinaFetch)│
-│  WebDistillery.vue (6 Tab UI)                               │
+│  WebDistillery.vue (7 Tab UI)                               │
 └──────────────────┬──────────────────────────────────────────┘
                    │ 调用
 ┌──────────────────▼──────────────────────────────────────────┐

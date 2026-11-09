@@ -32,7 +32,7 @@ export type DistilleryBrowserRequest = DistilleryHttpRequest & {
 };
 export type DistilleryHttpRequest = DistilleryFetchRequest &
   Omit<HtmlExtractionRequest, "html" | "mode">;
-/** Private shared local engines. Public tool registration follows browser/cloud composition. */
+/** Owned local network, managed-browser capture and inert extraction leaves. */
 export class BackendDistilleryLocal {
   private lifetime = new AbortController();
   private active = new Set<Promise<unknown>>();
@@ -122,19 +122,16 @@ export class BackendDistilleryLocal {
     );
     return { ...result, domSnapshot: raw.html };
   }
+  async extractHtml(request: HtmlExtractionRequest, signal: AbortSignal) {
+    return this.extractor.extract(
+      request,
+      AbortSignal.any([signal, this.lifetime.signal])
+    );
+  }
   async fetchBrowser(
     request: DistilleryBrowserRequest,
     signal: AbortSignal
   ): Promise<FetchResult> {
-    if (!this.browserCapture)
-      throw new DistilleryError(
-        "BROWSER_UNAVAILABLE",
-        "当前宿主的受管浏览器尚未连接"
-      );
-    const combined = AbortSignal.any([signal, this.lifetime.signal]);
-    combined.throwIfAborted();
-    if (this.active.size >= 32)
-      throw new DistilleryError("DISTILLERY_BUSY", "网页任务较多，请稍后重试");
     const fetch = distilleryFetchRequest(request);
     const extraction = htmlExtractionRequest({
       html: "",
@@ -146,6 +143,29 @@ export class BackendDistilleryLocal {
       recipe: request.recipe,
       builtinRecipeId: request.builtinRecipeId,
     });
+
+    const captured = await this.captureBrowser(request, signal);
+    const result = await this.extractHtml(
+      { ...extraction, html: captured.html, url: captured.url, mode: "smart" },
+      signal
+    );
+    return {
+      ...result,
+      title: captured.title || result.title,
+      domSnapshot: captured.html,
+    };
+  }
+  async captureBrowser(request: DistilleryBrowserRequest, signal: AbortSignal) {
+    if (!this.browserCapture)
+      throw new DistilleryError(
+        "BROWSER_UNAVAILABLE",
+        "当前宿主的受管浏览器尚未连接"
+      );
+    const combined = AbortSignal.any([signal, this.lifetime.signal]);
+    combined.throwIfAborted();
+    if (this.active.size >= 32)
+      throw new DistilleryError("DISTILLERY_BUSY", "网页任务较多，请稍后重试");
+    const fetch = distilleryFetchRequest(request);
     if (Object.keys(fetch.headers ?? {}).length)
       throw new DistilleryError(
         "BROWSER_HEADERS_UNAVAILABLE",
@@ -180,20 +200,7 @@ export class BackendDistilleryLocal {
           session.signal
         );
         session.signal.throwIfAborted();
-        const result = await this.extractor.extract(
-          {
-            ...extraction,
-            html: captured.html,
-            url: captured.url,
-            mode: "smart",
-          },
-          session.signal
-        );
-        return {
-          ...result,
-          title: captured.title || result.title,
-          domSnapshot: captured.html,
-        };
+        return captured;
       })
       .finally(() => this.active.delete(pending));
     this.active.add(pending);

@@ -72,7 +72,7 @@ export function browserPagePlan(value: {
     actions,
     scroll: {
       disabled: scroll.disabled,
-      maxScrolls: ms(scroll.maxScrolls, 3, 20),
+      maxScrolls: ms(scroll.maxScrolls, 3, 100),
       delay: ms(scroll.delay, 800, 10000),
     },
     waitFor:

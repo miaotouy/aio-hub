@@ -47,16 +47,25 @@ pub fn configure_webview<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
     #[cfg(debug_assertions)]
     let builder = if std::env::var("AIO_DEV_CONTROL").as_deref() == Ok("1") {
         builder.initialization_script(include_str!("dev_control_init.js"))
-    } else { builder };
+    } else {
+        builder
+    };
 
     #[cfg(all(debug_assertions, target_os = "windows"))]
     {
         if std::env::var("AIO_DEV_CONTROL").as_deref() == Ok("1") {
+            let mut builder = builder;
+            if let Ok(directory) = std::env::var("AIO_WEBVIEW2_DATA_DIRECTORY") {
+                if !directory.trim().is_empty() {
+                    builder = builder.data_directory(std::path::PathBuf::from(directory));
+                }
+            }
             if let Ok(arguments) = std::env::var("AIO_WEBVIEW2_ADDITIONAL_BROWSER_ARGS") {
                 if !arguments.trim().is_empty() {
                     return builder.additional_browser_args(&arguments);
                 }
             }
+            return builder;
         }
     }
     builder

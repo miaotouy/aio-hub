@@ -11,7 +11,13 @@ vi.mock("@/services/background-js-runtime-bridge", () => ({
   backgroundJsRuntimeBridge: { call: mocks.call },
 }));
 vi.mock("../core/cookie-profile-store", () => ({
-  cookieProfileStore: { load: vi.fn(), getAll: vi.fn(async () => []) },
+  cookieProfileStore: {
+    list: vi.fn(async () => ({
+      profiles: [],
+      revision: "a".repeat(64),
+      encrypted: true,
+    })),
+  },
 }));
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ handle: vi.fn() }),

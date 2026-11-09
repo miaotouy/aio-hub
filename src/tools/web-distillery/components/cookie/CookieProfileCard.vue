@@ -30,6 +30,7 @@ import type { CookieProfile } from "../../types";
 interface Props {
   profile: CookieProfile;
   isActive: boolean;
+  disabled?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -62,6 +63,7 @@ const lastUsedText = computed(() => {
 });
 
 function handleCardClick() {
+  if (props.disabled) return;
   emit("toggle-active", props.profile.id);
 }
 
@@ -91,6 +93,7 @@ function handleExportNetscape() {
     }"
     role="button"
     :aria-pressed="isActive"
+    :aria-disabled="disabled"
     :aria-label="`${profile.name}，${isActive ? '已激活' : '未激活'}`"
     @click="handleCardClick"
   >
@@ -108,7 +111,13 @@ function handleExportNetscape() {
       <div class="card-actions" @click.stop>
         <el-dropdown trigger="click" placement="bottom-end">
           <div>
-            <el-button text size="small" class="more-btn" aria-label="更多操作">
+            <el-button
+              text
+              size="small"
+              class="more-btn"
+              aria-label="更多操作"
+              :disabled="disabled"
+            >
               <MoreHorizontal :size="14" />
             </el-button>
           </div>

@@ -16,7 +16,7 @@
  */
 
 import { createModuleLogger } from "@/utils/logger";
-import { getLocalISOString } from "@/utils/time";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { invoke } from "@/platform/native/core";
 
 import type {
@@ -37,6 +37,7 @@ import { recipeStore } from "../recipe-store";
 import { transformer } from "../transformer";
 
 const logger = createModuleLogger("web-distillery/actions");
+const errorHandler = createModuleErrorHandler("web-distillery/actions");
 
 import type { ToolContext } from "@/services/types";
 import { BrowserUpgradeRequired } from "./errors";
@@ -50,28 +51,7 @@ async function resolveProfileForUrl(
   url: string,
   recipeCookieProfileId?: string
 ): Promise<CookieProfile | null> {
-  await cookieProfileStore.load();
-
-  // 优先使用配方绑定的身份卡片
-  if (recipeCookieProfileId) {
-    const bound = await cookieProfileStore.getById(recipeCookieProfileId);
-    if (bound) {
-      logger.info("Using recipe-bound cookie profile", {
-        profileId: bound.id,
-        profileName: bound.name,
-      });
-      return bound;
-    }
-    logger.warn(
-      "Recipe-bound cookie profile not found, falling back to URL match",
-      {
-        profileId: recipeCookieProfileId,
-      }
-    );
-  }
-
-  // 回退到 URL 匹配的激活 Profile
-  return cookieProfileStore.getActiveProfileForUrl(url);
+  return cookieProfileStore.resolveProfileForUrl(url, recipeCookieProfileId);
 }
 
 /**
@@ -118,9 +98,9 @@ export async function fetchHttp(
       profileName: activeProfile.name,
       domain: activeProfile.domain,
     });
-    cookieProfileStore.update(activeProfile.id, {
-      lastUsedAt: getLocalISOString(),
-    });
+    void cookieProfileStore
+      .touch(activeProfile.id)
+      .catch((cause) => errorHandler.handle(cause, { showToUser: false }));
   }
 
   // 质量门控：检测是否需要自动升级到 smartExtract
@@ -234,9 +214,9 @@ async function runBrowser(
         await iframeBridge.setCookie(parts.join("; "));
       }
       // 更新 lastUsedAt（非关键，不阻塞主流程）
-      cookieProfileStore.update(activeProfile.id, {
-        lastUsedAt: getLocalISOString(),
-      });
+      void cookieProfileStore
+        .touch(activeProfile.id)
+        .catch((cause) => errorHandler.handle(cause, { showToUser: false }));
     }
 
     // 执行配方动作（如果有）

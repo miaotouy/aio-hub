@@ -197,3 +197,25 @@ it("drains active native work during shutdown and revokes queued and future oper
   });
   expect(children).toHaveLength(1);
 });
+
+// Cross-window invalidation fanout must share the credential process while returned arrays remain independent.
+it("coalesces identical unscoped decryptions and keeps scoped cancellation independent", async () => {
+  const { owner, run, children } = controlled();
+  const shared = Array.from({ length: 12 }, () => owner.decrypt(["enc:AA=="]));
+  const scoped = owner.decrypt(["enc:AA=="], new AbortController().signal);
+  await tick();
+  expect(run).toHaveBeenCalledTimes(1);
+  children[0].finish();
+  const results = await Promise.all(shared);
+  results[0][0] = "changed by caller";
+  expect(results[1]).toEqual(["enc:AA=="]);
+  await tick();
+  expect(run).toHaveBeenCalledTimes(2);
+  children[1].finish();
+  await scoped;
+  const fresh = owner.decrypt(["enc:AA=="]);
+  await tick();
+  expect(run).toHaveBeenCalledTimes(3);
+  children[2].finish();
+  await fresh;
+});

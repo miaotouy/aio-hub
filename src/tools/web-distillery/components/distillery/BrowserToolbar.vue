@@ -16,7 +16,6 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from "vue";
-import { invoke } from "@/platform/native/core";
 import {
   ArrowLeft,
   ArrowRight,
@@ -34,7 +33,12 @@ import {
   fetchEngineCatalog,
   type FetchEngineId,
 } from "../../core/engines/catalog";
-import type { CookieProfile } from "../../types";
+import {
+  useCookieCatalog,
+  useCookieMutation,
+  reloadCookieOperation,
+} from "../../composables/useCookieProfiles";
+import CookieOperationStatus from "../cookie/CookieOperationStatus.vue";
 import { iframeBridge } from "../../core/iframe-bridge";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
@@ -171,71 +175,49 @@ async function handleFileChange(event: Event) {
 
 // =========== 身份快捷切换 ===========
 
-const matchedProfiles = ref<CookieProfile[]>([]);
-const activeProfile = ref<CookieProfile | null>(null);
-
-async function refreshIdentityState(url: string) {
-  if (!url) {
-    matchedProfiles.value = [];
-    activeProfile.value = null;
-    return;
-  }
-  try {
-    const fullUrl = url.startsWith("http") ? url : `https://${url}`;
-    matchedProfiles.value =
-      await cookieProfileStore.getMatchingProfilesForUrl(fullUrl);
-    activeProfile.value =
-      await cookieProfileStore.getActiveProfileForUrl(fullUrl);
-
-    // 自动同步激活的 cookies 到代理层（解决后端重启后身份丢失问题）
-    if (activeProfile.value) {
-      const cookieStr = activeProfile.value.cookies
-        .map((c) => `${c.name}=${c.value}`)
-        .join("; ");
-      await invoke("distillery_set_proxy_cookies", { cookies: cookieStr });
-    }
-  } catch {
-    matchedProfiles.value = [];
-    activeProfile.value = null;
-  }
-}
-
-watch(
-  () => props.modelValue,
-  (url) => {
-    refreshIdentityState(url);
-  },
-  { immediate: true }
-);
-
-async function handleIdentitySwitch(profileId: string | null) {
-  if (profileId === null) {
-    // 取消当前激活的身份
-    if (activeProfile.value) {
-      await cookieProfileStore.toggleActive(activeProfile.value.id);
-    }
-  } else {
-    await cookieProfileStore.toggleActive(profileId);
-  }
-  await refreshIdentityState(props.modelValue);
-
-  // Step 2: 立即更新代理 cookies
-  const newActive = activeProfile.value;
-  if (newActive) {
-    const cookieStr = newActive.cookies
-      .map((c) => `${c.name}=${c.value}`)
-      .join("; ");
-    await invoke("distillery_set_proxy_cookies", { cookies: cookieStr });
-  } else {
-    await invoke("distillery_set_proxy_cookies", { cookies: null });
-  }
-
-  // 触发页面刷新，让新 cookies 生效
+const {
+  profiles: matchedProfiles,
+  active: activeProfile,
+  error: identityReadError,
+  refresh: refreshIdentityState,
+} = useCookieCatalog(() => props.modelValue);
+let switchingUrl = "";
+const identityOperations = useCookieMutation(async () => {
+  await refreshIdentityState();
+  if (switchingUrl !== props.modelValue) return;
+  await iframeBridge.syncActiveCookiesToProxy(props.modelValue);
   emit("refresh");
+});
+const {
+  pending: identityPending,
+  busy: identityBusy,
+  error: identityError,
+  retry: retryIdentity,
+} = identityOperations;
+const reloadIdentity = () =>
+  reloadCookieOperation(identityOperations, refreshIdentityState);
+async function handleIdentitySwitch(profileId: string | null) {
+  if (identityBusy.value || identityPending.value) return;
+  const target =
+    profileId === null
+      ? activeProfile.value
+      : matchedProfiles.value.find((p) => p.id === profileId);
+  if (!target) return;
+  switchingUrl = props.modelValue;
+  await identityOperations.run(
+    cookieProfileStore.activationCommand(target, profileId !== null)
+  );
 }
 </script>
 
 <template>
+  <CookieOperationStatus
+    :error="identityError || identityReadError"
+    :pending="!!identityPending"
+    :busy="identityBusy"
+    @retry="retryIdentity"
+    @reload="reloadIdentity"
+  />
   <div class="browser-toolbar" @click.stop>
     <!-- 隐藏的文件输入 -->
     <input
@@ -326,11 +308,16 @@ async function handleIdentitySwitch(profileId: string | null) {
             v-for="p in matchedProfiles"
             :key="p.id"
             :command="p.id"
+            :disabled="identityBusy || !!identityPending"
           >
             <span class="identity-radio">{{ p.isActive ? "◉" : "○" }}</span>
             <span>{{ p.name }}</span>
           </el-dropdown-item>
-          <el-dropdown-item divided :command="null">
+          <el-dropdown-item
+            divided
+            :command="null"
+            :disabled="identityBusy || !!identityPending"
+          >
             <span class="identity-radio">{{ !activeProfile ? "◉" : "○" }}</span>
             <span>无身份</span>
           </el-dropdown-item>

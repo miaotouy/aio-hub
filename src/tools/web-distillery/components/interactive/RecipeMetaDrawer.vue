@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, ref, onMounted, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import type {
   RecipeInput,
@@ -24,10 +24,10 @@ import type {
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { Save, Info, Cookie } from "lucide-vue-next";
 import { useWebDistilleryStore } from "../../stores/store";
-import { cookieProfileStore } from "../../core/cookie-profile-store";
+import { useCookieCatalog } from "../../composables/useCookieProfiles";
+import CookieOperationStatus from "../cookie/CookieOperationStatus.vue";
 import { recipeStore } from "../../core/recipe-store";
 import { customMessage } from "@/utils/customMessage";
-import type { CookieProfile } from "../../types";
 
 const props = defineProps<{
   modelValue: boolean;
@@ -43,11 +43,14 @@ const visible = computed({
 });
 
 // 身份卡片列表
-const allProfiles = ref<CookieProfile[]>([]);
-
-onMounted(async () => {
-  await cookieProfileStore.load();
-  allProfiles.value = await cookieProfileStore.getAll();
+const {
+  profiles: allProfiles,
+  error: identityError,
+  loading: identityLoading,
+  refresh: refreshIdentities,
+} = useCookieCatalog();
+watch(visible, (value) => {
+  if (value) void refreshIdentities().catch(() => {});
 });
 
 const pending = computed<RecipeMutation | null>({
@@ -198,6 +201,12 @@ const handleSaveAsNew = async () => {
           >另存为新配方</el-button
         >
       </div>
+      <CookieOperationStatus
+        :error="identityError"
+        :pending="false"
+        :busy="identityLoading"
+        @reload="refreshIdentities().catch(() => {})"
+      />
       <el-form label-position="top" :disabled="reloading">
         <el-form-item label="配方名称" required>
           <el-input

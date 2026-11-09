@@ -637,7 +637,6 @@ export class IframeBridge {
       const fullUrl = targetUrl.startsWith("http")
         ? targetUrl
         : `https://${targetUrl}`;
-      await cookieProfileStore.load();
       const activeProfile =
         profile === undefined
           ? await cookieProfileStore.getActiveProfileForUrl(fullUrl)

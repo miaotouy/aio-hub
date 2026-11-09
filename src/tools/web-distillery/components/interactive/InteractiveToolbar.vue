@@ -27,6 +27,7 @@ import {
 import { useWebDistilleryStore } from "../../stores/store";
 import { openUrl } from "@/platform/native/opener";
 
+defineProps<{ savingIdentity?: boolean }>();
 const emit = defineEmits([
   "save",
   "open-cookie",
@@ -107,7 +108,7 @@ watch(
         >
           <el-button
             @click="emit('save-cookies')"
-            :disabled="!store.isWebviewCreated"
+            :disabled="!store.isWebviewCreated || savingIdentity"
           >
             <el-icon><HardDriveDownload /></el-icon>
             <span>保存 Cookie</span>

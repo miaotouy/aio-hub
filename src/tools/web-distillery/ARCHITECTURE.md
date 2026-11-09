@@ -209,7 +209,7 @@ HTML 在 head 开始处注入目标路径 base、真实目标 URL、反检测/�
 
 配方绑定身份优先于 URL 激活身份，Cookie 和 LocalStorage 在首个目标请求与页面脚本运行前同步。加密沿用 `enc:` / `plain:` 及旧明文格式，Windows 使用 DPAPI，macOS/Linux 沿用系统凭证服务与 AES-GCM。
 
-后台身份仓储的严格加密端口见 `src/backend/web-distillery/cookie-crypto.ts`：批次由受管独立进程执行，整批成功后返回，失败保留为领域错误。加密使用 `enc:` 格式；解密兼容旧密文、`plain:` 和旧明文。原生解密只读取已有密钥；macOS／Linux 的首次密钥创建持有用户级锁，服务错误与损坏密钥保留原状。单批最多 20,000 个值，8 个接受量与单进程执行，30 秒包含排队；取消与退出等待进程树清理。后台 `cookie-profiles.ts` 已接既有身份文件的实体／目录版本、原回执、保存前密文预检与首次精确备份；已有密文加密要求既有密钥，空历史身份允许首次初始化。两宿主提供 `distilleryCookies.list/get/match/matching/mutate/touch` 直接 RPC，无载荷通知用于刷新投影。窗口 Cookie 仓储继续交接，旧窗口文件读写随下一批退出，见[整体方案第 98 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#98-cookie-版本仓储与双宿主接口2026-11-09)。
+后台身份仓储的严格加密端口见 `src/backend/web-distillery/cookie-crypto.ts`：批次由受管独立进程执行，整批成功后返回，失败保留为领域错误。加密使用 `enc:` 格式；解密兼容旧密文、`plain:` 和旧明文。原生解密只读取已有密钥；macOS／Linux 的首次密钥创建持有用户级锁，服务错误与损坏密钥保留原状。单批最多 20,000 个值，8 个接受量与单进程执行，30 秒包含排队；取消与退出等待进程树清理。后台 `cookie-profiles.ts` 已接既有身份文件的实体／目录版本、原回执、保存前密文预检与首次精确备份；已有密文加密要求既有密钥，空历史身份允许首次初始化。两宿主提供 `distilleryCookies.list/get/match/matching/mutate/touch` 直接 RPC，无载荷通知用于刷新投影。窗口 `cookie-profile-store.ts` 负责命令与投影适配；CookieLab 保留独立草稿、打开时的实体版本与 LocalStorage，失败重试使用原命令，重新加载与另存由用户确认。`useCookieProfiles` 订阅失效并隔离读取代次；工作台抓取固定身份与保存命令，激活阶段使用保存回执，重试保持原目标状态。普通解密批次合并进行中的相同请求，独立取消作用域保持独立，见[整体方案第 99 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#99-cookie-窗口投影与身份文件交接2026-11-09)。
 
 ### 4.4 宿主命令
 
@@ -418,7 +418,7 @@ type ActionStep =
 
 ### 持久化
 
-偏好设置由 Bun 仓储管理 `web-distillery/settings.json`；工作台 Store 引用窗口共享编辑投影，所有已接受保存通过版本校验与原子写入完成。站点配方已由 Bun 仓储管理；工作台保留独立编辑稿及待确认保存，Cookie 身份仓储继续交接，详见[整体方案第 96 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#96-站点配方版本仓储与受管匹配2026-11-09)。
+偏好设置由 Bun 仓储管理 `web-distillery/settings.json`；工作台 Store 引用窗口共享编辑投影，所有已接受保存通过版本校验与原子写入完成。站点配方已由 Bun 仓储管理；工作台保留独立编辑稿及待确认保存，Cookie 身份已接后台版本仓储，身份选择与执行均读取保存快照，详见[整体方案第 99 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#99-cookie-窗口投影与身份文件交接2026-11-09)。
 
 ---
 

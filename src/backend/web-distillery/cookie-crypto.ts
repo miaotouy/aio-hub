@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import path from "node:path";
+import { createHash } from "node:crypto";
 import {
   runCapturedProcess,
   ProcessExecutionError,
@@ -28,6 +29,7 @@ const failure = (
 /** One active provider process, eight accepted batches. The deadline includes waiting and cleanup precedes settlement. */
 export class DistilleryCookieCrypto implements CookieCryptoPort {
   private lifetime = new AbortController();
+  private decrypting = new Map<string, Promise<string[]>>();
   private active = new Set<Promise<unknown>>();
   private running = false;
   private waiting: Array<{
@@ -57,8 +59,29 @@ export class DistilleryCookieCrypto implements CookieCryptoPort {
       signal
     );
   }
-  decrypt(values: string[], signal = new AbortController().signal) {
-    return this.transform({ action: "decrypt", values }, signal);
+  decrypt(values: string[], signal?: AbortSignal): Promise<string[]> {
+    // Repository reads can fan out across windows after one invalidation. Share only in-flight
+    // unscoped batches; individually cancellable callers retain their own process ownership.
+    if (signal) return this.transform({ action: "decrypt", values }, signal);
+    let request: CookieCryptoRequest;
+    try {
+      request = cookieCryptoRequest({ action: "decrypt", values });
+    } catch {
+      return Promise.reject(
+        failure("INVALID", "Cookie 身份数据过大或格式无效，请整理后重试")
+      );
+    }
+    const key = createHash("sha256")
+      .update(JSON.stringify(request.values))
+      .digest("hex");
+    let pending = this.decrypting.get(key);
+    if (!pending) {
+      pending = this.transform(request, new AbortController().signal).finally(
+        () => this.decrypting.delete(key)
+      );
+      this.decrypting.set(key, pending);
+    }
+    return pending.then((result) => result.slice());
   }
   private transform(
     value: CookieCryptoRequest,

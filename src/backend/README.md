@@ -204,4 +204,4 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 
 - `web-distillery/recipes.ts` 接管站点配方文件，提供独立实体版本、兼容备份及幂等变更回执；`document-file.ts` 复用有界 UTF-8 读取、应用目录校验、文件锁与原子提交。配方匹配使用已接受快照，通过受管解析池执行正则／glob，2 秒截止时间覆盖排队，资源清理先于槽位复用；匹配分支延迟初始化 DOM 依赖。窗口配方适配器只读取保存态、提交显式版本命令并保留编辑草稿，见[整体方案第 96 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#96-站点配方版本仓储与受管匹配2026-11-09)。
 
-- `web-distillery/cookie-profiles.ts` 管理既有身份文件的版本化 RPC：实体编辑版本、目录激活／导入版本、原始幂等回执和 usage 独立更新；首次变更精确备份，未来字段与其他身份密文保留，保存前预检现有密文。两宿主已接直接 RPC 与无载荷失效通知，窗口文件所有者切换继续交接，见[整体方案第 98 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#98-cookie-版本仓储与双宿主接口2026-11-09)。
+- `web-distillery/cookie-profiles.ts` 管理既有身份文件的版本化 RPC：实体编辑版本、目录激活／导入版本、原始幂等回执和 usage 独立更新；首次变更精确备份，未来字段与其他身份密文保留，保存前预检现有密文。两宿主已接直接 RPC 与无载荷失效通知，窗口身份文件所有权已切换，编辑、抓取及快捷激活保留固定版本与原命令重试；执行匹配读取保存快照。相同普通解密批次在进行中合并，结果隔离返回，独立取消保持作用域边界，见[整体方案第 99 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#99-cookie-窗口投影与身份文件交接2026-11-09)。

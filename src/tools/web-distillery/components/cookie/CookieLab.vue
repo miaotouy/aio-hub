@@ -15,7 +15,12 @@
 -->
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
+import { ref, computed } from "vue";
+import {
+  useCookieCatalog,
+  useCookieMutation,
+} from "../../composables/useCookieProfiles";
+import CookieOperationStatus from "./CookieOperationStatus.vue";
 import {
   Plus,
   Upload,
@@ -37,7 +42,10 @@ import {
 import { ElMessageBox } from "element-plus";
 import { save } from "@/platform/native/dialog";
 import { writeTextFile } from "@/platform/native/fs";
-import { cookieProfileStore } from "../../core/cookie-profile-store";
+import {
+  cookieProfileStore,
+  type CookieProjection,
+} from "../../core/cookie-profile-store";
 import type { CookieProfile, CookieEntry } from "../../types";
 import CookieProfileCard from "./CookieProfileCard.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
@@ -49,14 +57,73 @@ import { useWebDistilleryStore } from "../../stores/store";
 const errorHandler = createModuleErrorHandler("web-distillery/cookie-lab");
 const store = useWebDistilleryStore();
 
-// =========== 加密状态 ===========
-const cryptoAvailable = ref<boolean | null>(null); // null = 未检测
-const cryptoBackend = ref("");
-
-// =========== 主要数据 ===========
-const profiles = ref<CookieProfile[]>([]);
-const isLoading = ref(false);
-
+const {
+  profiles,
+  revision: catalogRevision,
+  encrypted,
+  loading: isLoading,
+  error: loadError,
+  refresh: refreshProfiles,
+} = useCookieCatalog();
+const {
+  pending,
+  busy: isSaving,
+  error: mutationError,
+  run,
+  retry,
+  discard,
+} = useCookieMutation(async (command, receipt) => {
+  if (
+    command.type === "save" &&
+    saveOwner?.id === command.profile.id &&
+    saveOwner.session === editSession
+  ) {
+    editRevision.value =
+      receipt.entities.find((entity) => entity.id === command.profile.id)
+        ?.revision ?? null;
+    editingProfileId.value = command.profile.id;
+    isCreating.value = false;
+    if (saveOwner.signature === draftSignature())
+      showDetailDialog.value = false;
+  }
+  if (importOwner?.session === importSession) {
+    importRevision = receipt.revision;
+    if (importOwner.signature === importSignature())
+      showImportDialog.value = false;
+  }
+  saveOwner = null;
+  importOwner = null;
+  await refreshProfiles();
+  customMessage.success("身份操作已保存");
+});
+async function reloadProfiles() {
+  if (isSaving.value) return;
+  const before = pending.value;
+  if (before) {
+    try {
+      await ElMessageBox.confirm(
+        "重新加载会放下待确认操作，当前编辑草稿继续保留，是否继续？",
+        "重新加载身份",
+        {
+          lockScroll: false,
+          confirmButtonText: "重新加载",
+          cancelButtonText: "保留操作",
+        }
+      );
+    } catch {
+      return;
+    }
+  }
+  try {
+    await refreshProfiles();
+    if (pending.value !== before || isSaving.value) return;
+    discard();
+    saveOwner = null;
+    importOwner = null;
+  } catch {
+    /* The catalog exposes its actionable read error. */
+  }
+}
 const groupedProfiles = computed(() => {
   const groups: Record<string, CookieProfile[]> = {};
   for (const p of profiles.value) {
@@ -68,28 +135,11 @@ const groupedProfiles = computed(() => {
 
 const sortedDomains = computed(() => Object.keys(groupedProfiles.value).sort());
 
-async function refreshProfiles() {
-  isLoading.value = true;
-  try {
-    profiles.value = await cookieProfileStore.getAll();
-  } catch (err) {
-    errorHandler.error(err, "加载身份卡片失败");
-  } finally {
-    isLoading.value = false;
-  }
-}
-
-// =========== 激活切换 ===========
 async function handleToggleActive(id: string) {
-  const result = await errorHandler.wrapAsync(
-    () => cookieProfileStore.toggleActive(id),
-    {
-      userMessage: "切换激活状态失败",
-    }
-  );
-  if (result !== null) {
-    await refreshProfiles();
-  }
+  if (pending.value || isSaving.value) return;
+  const profile = profiles.value.find((item) => item.id === id);
+  if (profile)
+    await run(cookieProfileStore.activationCommand(profile, !profile.isActive));
 }
 
 // =========== 详情/编辑对话框 ===========
@@ -104,11 +154,34 @@ const editForm = ref({
 });
 const editCookies = ref<CookieEntry[]>([]);
 const revealedValues = ref<Set<number>>(new Set());
-const isSaving = ref(false);
+const editRevision = ref<string | null>(null);
+const editLocalStorage = ref<Record<string, string> | undefined>();
+let editSession = 0;
+let saveOwner: { id: string; session: number; signature: string } | null = null;
+function draftData() {
+  return {
+    id: editingProfileId.value!,
+    name: editForm.value.name.trim(),
+    domain: editForm.value.domain.trim(),
+    notes: editForm.value.notes.trim() || undefined,
+    domainAliases: editForm.value.domainAliases
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    cookies: editCookies.value,
+    localStorage: editLocalStorage.value,
+  };
+}
+function draftSignature() {
+  return JSON.stringify(draftData());
+}
 
 function openCreateDialog(domain?: string) {
   isCreating.value = true;
-  editingProfileId.value = null;
+  editingProfileId.value = crypto.randomUUID();
+  editSession++;
+  editRevision.value = null;
+  editLocalStorage.value = undefined;
   editForm.value = {
     name: "",
     domain: domain ?? "",
@@ -123,8 +196,17 @@ function openCreateDialog(domain?: string) {
 function openEditDialog(id: string) {
   const profile = profiles.value.find((p) => p.id === id);
   if (!profile) return;
+  applyProfile(profile);
+}
+function applyProfile(profile: CookieProjection) {
+  const id = profile.id;
   isCreating.value = false;
   editingProfileId.value = id;
+  editSession++;
+  editRevision.value = profile.revision;
+  editLocalStorage.value = profile.localStorage
+    ? { ...profile.localStorage }
+    : undefined;
   editForm.value = {
     name: profile.name,
     domain: profile.domain,
@@ -137,78 +219,105 @@ function openEditDialog(id: string) {
 }
 
 async function saveProfile() {
-  if (!editForm.value.name.trim() || !editForm.value.domain.trim()) {
-    customMessage.warning("名称和域名不能为空");
-    return;
-  }
-
-  isSaving.value = true;
-  const domainAliases = editForm.value.domainAliases
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  const profileData = {
-    name: editForm.value.name.trim(),
-    domain: editForm.value.domain.trim(),
-    notes: editForm.value.notes.trim() || undefined,
-    domainAliases: domainAliases.length > 0 ? domainAliases : undefined,
-    cookies: editCookies.value,
-  };
-
-  const result = await errorHandler.wrapAsync(
-    async () => {
-      if (isCreating.value) {
-        await cookieProfileStore.create(profileData);
-      } else {
-        await cookieProfileStore.update(editingProfileId.value!, profileData);
-      }
-    },
-    { userMessage: isCreating.value ? "创建失败" : "保存失败" }
-  );
-
-  isSaving.value = false;
-  if (result !== null) {
-    customMessage.success(
-      isCreating.value ? "身份卡片已创建" : "身份卡片已保存"
+  if (pending.value || isSaving.value) return;
+  try {
+    const command = cookieProfileStore.saveCommand(
+      draftData(),
+      editRevision.value
     );
-    showDetailDialog.value = false;
-    await refreshProfiles();
+    saveOwner = {
+      id: editingProfileId.value!,
+      session: editSession,
+      signature: draftSignature(),
+    };
+    await run(command);
+  } catch (cause) {
+    errorHandler.error(cause, "请检查身份名称、域名和 Cookie 后重试");
   }
 }
-
-async function handleDeleteProfile(id: string) {
-  const profile = profiles.value.find((p) => p.id === id);
-  if (!profile) return;
-
+async function reloadEditingProfile() {
+  if (isSaving.value) return;
+  const before = pending.value;
+  const id = editingProfileId.value,
+    session = editSession;
   try {
     await ElMessageBox.confirm(
-      `确定要删除身份卡片 "${profile.name}" 吗？此操作不可撤销。`,
-      "删除确认",
+      "重新加载会替换当前草稿并放下待确认操作，是否继续？",
+      "重新加载身份",
       {
-        confirmButtonText: "删除",
-        cancelButtonText: "取消",
-        type: "warning",
         lockScroll: false,
+        confirmButtonText: "重新加载",
+        cancelButtonText: "保留草稿",
       }
     );
   } catch {
     return;
   }
-
-  const result = await errorHandler.wrapAsync(
-    () => cookieProfileStore.delete(id),
-    {
-      userMessage: "删除失败",
+  try {
+    const saved = id ? await cookieProfileStore.getById(id) : null;
+    if (session !== editSession || pending.value !== before || isSaving.value)
+      return;
+    if (!saved) {
+      customMessage.warning("该身份已删除，当前草稿可另存为新卡片");
+      return;
     }
-  );
-  if (result !== null) {
-    customMessage.success("身份卡片已删除");
-    if (showDetailDialog.value && editingProfileId.value === id) {
-      showDetailDialog.value = false;
-    }
+    discard();
+    saveOwner = null;
+    importOwner = null;
+    applyProfile(saved);
     await refreshProfiles();
+  } catch (cause) {
+    errorHandler.error(cause, "重新加载身份失败");
   }
+}
+async function saveAsNew() {
+  if (isSaving.value) return;
+  if (pending.value) {
+    try {
+      await ElMessageBox.confirm(
+        "另存会放下待确认操作，并保存独立副本，是否继续？",
+        "另存身份",
+        {
+          lockScroll: false,
+          confirmButtonText: "另存",
+          cancelButtonText: "保留操作",
+        }
+      );
+    } catch {
+      return;
+    }
+  }
+  discard();
+  saveOwner = null;
+  importOwner = null;
+  editingProfileId.value = crypto.randomUUID();
+  editRevision.value = null;
+  editSession++;
+  isCreating.value = true;
+  await saveProfile();
+}
+async function handleDeleteProfile(id: string) {
+  if (pending.value || isSaving.value) return;
+  const profile = profiles.value.find((p) => p.id === id);
+  if (!profile) return;
+  const command = cookieProfileStore.deleteCommand({
+    ...profile,
+    revision:
+      showDetailDialog.value && editingProfileId.value === id
+        ? (editRevision.value ?? profile.revision)
+        : profile.revision,
+  });
+  try {
+    await ElMessageBox.confirm("确定删除身份卡片吗？", "删除身份", {
+      lockScroll: false,
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      type: "warning",
+    });
+  } catch {
+    return;
+  }
+  await run(command);
 }
 
 async function handleExportProfile(id: string) {
@@ -350,10 +459,12 @@ async function captureFromCurrentPage() {
     return;
   }
 
+  const session = editSession;
   isCaptureLoading.value = true;
   try {
     await iframeBridge.getCookies();
     const result = await iframeBridge.waitForCookiesExtracted(5000);
+    if (session !== editSession) return;
     const cookieStr = result.cookies;
     const url = result.url;
 
@@ -427,8 +538,26 @@ const importNetscapeName = ref("");
 const importNetscapeDomain = ref("");
 const isImporting = ref(false);
 const isBrowserCapturing = ref(false);
+let importRevision: string | null = null;
+let importSession = 0;
+let importOwner: { session: number; signature: string } | null = null;
+function importSignature() {
+  return JSON.stringify([
+    importMode.value,
+    importJsonText.value,
+    importNetscapeText.value,
+    importNetscapeName.value,
+    importNetscapeDomain.value,
+  ]);
+}
+async function submitImport(command: Parameters<typeof run>[0]) {
+  importOwner = { session: importSession, signature: importSignature() };
+  await run(command);
+}
 
 function openImportDialog(mode: "browser" | "json" | "netscape" = "browser") {
+  importSession++;
+  importRevision = catalogRevision.value;
   importMode.value = mode;
   importJsonText.value = "";
   importNetscapeText.value = "";
@@ -438,93 +567,66 @@ function openImportDialog(mode: "browser" | "json" | "netscape" = "browser") {
 }
 
 async function handleImportFromBrowser() {
+  if (pending.value || isSaving.value || isBrowserCapturing.value) return;
   if (!store.isWebviewCreated) {
     customMessage.warning("请先在蒸馏工作台打开一个页面");
     return;
   }
-
+  const session = importSession;
   isBrowserCapturing.value = true;
   try {
     await iframeBridge.getCookies();
     const result = await iframeBridge.waitForCookiesExtracted(5000);
-
+    if (session !== importSession) return;
     if (!result.cookies) {
       customMessage.info("当前页面没有可读取的 Cookie");
       return;
     }
-
-    const profile = await cookieProfileStore.captureFromBrowser(
-      result.cookies,
-      result.url
+    await submitImport(
+      cookieProfileStore.saveCommand(
+        cookieProfileStore.browserDraft(result.cookies, result.url),
+        null
+      )
     );
-    customMessage.success(
-      `已从浏览器抓取 ${profile.cookies.length} 条 Cookie，创建了新身份卡片`
-    );
-    showImportDialog.value = false;
-    await refreshProfiles();
-  } catch (err) {
-    errorHandler.error(err, "从浏览器抓取失败");
+  } catch (cause) {
+    errorHandler.error(cause, "从浏览器抓取失败");
   } finally {
     isBrowserCapturing.value = false;
   }
 }
-
 async function handleImportFromJson() {
-  if (!importJsonText.value.trim()) {
-    customMessage.warning("请输入 JSON 内容");
+  if (pending.value || isSaving.value || isImporting.value || !importRevision)
     return;
-  }
-
   isImporting.value = true;
   try {
-    let data: unknown;
-    try {
-      data = JSON.parse(importJsonText.value.trim());
-    } catch {
-      customMessage.error("JSON 格式错误，请检查输入内容");
-      isImporting.value = false;
-      return;
-    }
-
-    const { imported, skipped } = await cookieProfileStore.importFromJson(data);
-    customMessage.success(
-      `导入成功：${imported} 个身份卡片${skipped > 0 ? `，跳过 ${skipped} 个` : ""}`
+    await submitImport(
+      cookieProfileStore.importCommand(
+        JSON.parse(importJsonText.value),
+        importRevision
+      )
     );
-    showImportDialog.value = false;
-    await refreshProfiles();
-  } catch (err) {
-    errorHandler.error(err, "JSON 导入失败");
+  } catch (cause) {
+    errorHandler.error(cause, "请检查 JSON 身份内容后重试");
   } finally {
     isImporting.value = false;
   }
 }
-
 async function handleImportFromNetscape() {
-  if (!importNetscapeText.value.trim()) {
-    customMessage.warning("请输入 Netscape Cookie 文件内容");
-    return;
-  }
-  if (!importNetscapeName.value.trim()) {
-    customMessage.warning("请输入身份卡片名称");
-    return;
-  }
-  if (!importNetscapeDomain.value.trim()) {
-    customMessage.warning("请输入域名");
-    return;
-  }
-
+  if (pending.value || isSaving.value || isImporting.value) return;
   isImporting.value = true;
   try {
-    const profile = await cookieProfileStore.importFromNetscape(
-      importNetscapeText.value,
-      importNetscapeName.value.trim(),
-      importNetscapeDomain.value.trim()
+    await submitImport(
+      cookieProfileStore.saveCommand(
+        cookieProfileStore.netscapeDraft(
+          importNetscapeText.value,
+          importNetscapeName.value.trim(),
+          importNetscapeDomain.value.trim()
+        ),
+        null
+      )
     );
-    customMessage.success(`已导入 ${profile.cookies.length} 条 Cookie`);
-    showImportDialog.value = false;
-    await refreshProfiles();
-  } catch (err) {
-    errorHandler.error(err, "Netscape 格式导入失败");
+  } catch (cause) {
+    errorHandler.error(cause, "请检查 Netscape 身份内容后重试");
   } finally {
     isImporting.value = false;
   }
@@ -534,24 +636,15 @@ function handleJsonFileSelect(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
+  const session = importSession;
   const reader = new FileReader();
   reader.onload = (e) => {
+    if (session !== importSession) return;
     importJsonText.value = (e.target?.result as string) ?? "";
   };
   reader.readAsText(file);
   input.value = "";
 }
-
-// =========== 生命周期 ===========
-onMounted(async () => {
-  await cookieProfileStore.load();
-  await refreshProfiles();
-
-  // 检查加密状态
-  const status = await cookieProfileStore.checkCrypto();
-  cryptoAvailable.value = status.available;
-  cryptoBackend.value = status.backend;
-});
 </script>
 
 <template>
@@ -568,7 +661,7 @@ onMounted(async () => {
           size="small"
           :loading="isLoading"
           title="刷新"
-          @click="refreshProfiles"
+          @click="reloadProfiles"
         >
           <RefreshCw :size="13" />
         </el-button>
@@ -629,16 +722,26 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- 加密状态提示 -->
-    <div v-if="cryptoAvailable === false" class="crypto-warning-banner">
-      <ShieldAlert :size="13" class="crypto-icon" />
-      <span>当前平台不支持加密存储，Cookie 以明文保存在本地磁盘</span>
+    <CookieOperationStatus
+      :error="mutationError || loadError"
+      :pending="!!pending"
+      :busy="isSaving"
+      @retry="retry"
+      @reload="reloadProfiles"
+    />
+    <div
+      v-if="encrypted === false && profiles.length"
+      class="crypto-warning-banner"
+    >
+      <ShieldAlert :size="13" class="crypto-icon" /><span
+        >已有身份将在下次保存时加密 Cookie 值</span
+      >
     </div>
-    <div v-else-if="cryptoAvailable === true" class="crypto-ok-banner">
-      <ShieldCheck :size="13" class="crypto-icon" />
-      <span>Cookie 值已通过 {{ cryptoBackend.toUpperCase() }} 加密保护</span>
+    <div v-else-if="encrypted !== null" class="crypto-ok-banner">
+      <ShieldCheck :size="13" class="crypto-icon" /><span>{{
+        encrypted ? "Cookie 加密保存已启用" : "保存时加密 Cookie 值"
+      }}</span>
     </div>
-
     <!-- 主体：按域名分组 -->
     <div class="lab-body">
       <!-- 空状态 -->
@@ -673,6 +776,7 @@ onMounted(async () => {
             :key="profile.id"
             :profile="profile"
             :is-active="profile.isActive"
+            :disabled="isSaving || !!pending"
             @toggle-active="handleToggleActive"
             @edit="openEditDialog"
             @delete="handleDeleteProfile"
@@ -696,6 +800,13 @@ onMounted(async () => {
       :show-footer="true"
     >
       <template #content>
+        <CookieOperationStatus
+          :error="mutationError || loadError"
+          :pending="!!pending"
+          :busy="isSaving"
+          @retry="retry"
+          @reload="reloadEditingProfile"
+        />
         <div class="detail-content">
           <!-- 基本信息 -->
           <div class="section-title">基本信息</div>
@@ -899,6 +1010,16 @@ onMounted(async () => {
             </el-dropdown>
           </div>
           <div class="footer-right">
+            <el-button
+              v-if="!isCreating"
+              size="small"
+              :disabled="isSaving"
+              @click="reloadEditingProfile"
+              >重新加载</el-button
+            >
+            <el-button size="small" :disabled="isSaving" @click="saveAsNew"
+              >另存新卡片</el-button
+            >
             <el-button size="small" @click="showDetailDialog = false"
               >取消</el-button
             >
@@ -906,6 +1027,7 @@ onMounted(async () => {
               type="primary"
               size="small"
               :loading="isSaving"
+              :disabled="!!pending"
               @click="saveProfile"
             >
               {{ isCreating ? "创建" : "保存" }}
@@ -1002,6 +1124,13 @@ onMounted(async () => {
     >
       <template #content>
         <!-- 导入模式切换 -->
+        <CookieOperationStatus
+          :error="mutationError || loadError"
+          :pending="!!pending"
+          :busy="isSaving"
+          @retry="retry"
+          @reload="reloadProfiles"
+        />
         <div class="import-tabs">
           <button
             class="import-tab"
@@ -1047,7 +1176,7 @@ onMounted(async () => {
             <el-button
               type="primary"
               :loading="isBrowserCapturing"
-              :disabled="!store.isWebviewCreated"
+              :disabled="!store.isWebviewCreated || isSaving || !!pending"
               @click="handleImportFromBrowser"
             >
               <MonitorDown :size="13" style="margin-right: 4px" />
@@ -1059,10 +1188,7 @@ onMounted(async () => {
         <!-- JSON 导入 -->
         <div v-else-if="importMode === 'json'" class="import-panel">
           <div class="import-desc">
-            <p>
-              粘贴 JSON 格式的身份卡片数据，或选择本地 JSON 文件。兼容
-              EditThisCookie 导出格式。
-            </p>
+            <p>粘贴导出的身份卡片 JSON，或选择本地文件。支持单个对象或数组。</p>
           </div>
           <el-input
             v-model="importJsonText"
@@ -1084,6 +1210,7 @@ onMounted(async () => {
             <el-button
               type="primary"
               :loading="isImporting"
+              :disabled="isSaving || !!pending"
               @click="handleImportFromJson"
             >
               导入

@@ -15,82 +15,72 @@
 -->
 
 <script setup lang="ts">
-import { ref, computed, onDeactivated, onUnmounted } from "vue";
+import { ref, computed, onDeactivated, onUnmounted, watch } from "vue";
 import { useWebDistilleryStore } from "../../stores/store";
-import { extractLocalContent } from "../../core/engines/local";
-import { iframeBridge } from "../../core/iframe-bridge";
+import { useDistilleryTask } from "../../composables/useDistilleryTask";
 import { customMessage } from "@/utils/customMessage";
 import { useSendToChat } from "@/composables/useSendToChat";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { createModuleLogger } from "@/utils/logger";
 import { readTextFile } from "@/platform/native/fs";
 import InfoCard from "@/components/common/InfoCard.vue";
 import DropZone from "@/components/common/DropZone.vue";
-import { fetchPage } from "../../service";
+import type { FetchResult } from "../../types";
 import {
   fetchEngineCatalog,
   getFetchEngineName,
   type FetchEngineId,
 } from "../../core/engines/catalog";
-
-// 组件导入
 import BrowserToolbar from "./BrowserToolbar.vue";
 import PreviewPanel from "./PreviewPanel.vue";
-
+import DistilleryTaskStatus from "./DistilleryTaskStatus.vue";
 const errorHandler = createModuleErrorHandler("web-distillery/workbench");
-const logger = createModuleLogger("web-distillery/workbench");
 const { sendToChat } = useSendToChat();
 const store = useWebDistilleryStore();
-
-// 状态管理
 const currentUrl = computed({
   get: () => store.url,
   set: (url: string) => store.setUrl(url),
 });
-const isLoading = ref(false);
-let activeFetch: AbortController | undefined;
-function cancelFetch() {
-  activeFetch?.abort();
-  activeFetch = undefined;
-  isLoading.value = false;
-  store.setLoading(false);
-}
-onDeactivated(cancelFetch);
-const errorMsg = ref<string | null>(null);
+const task = useDistilleryTask<FetchResult>(
+  "fetch",
+  () => store.activeTab === "workbench",
+  (result) => {
+    store.setResult(result);
+    store.setUrl(result.url);
+  }
+);
+const { pending, stopping, reconnectable, message, error: taskError } = task;
+const readingFile = ref(false);
+const isLoading = computed(() => pending.value || readingFile.value);
+const errorMsg = ref("");
 const showTextInput = ref(false);
 const pastedText = ref("");
 const pastedFormat = ref<"auto" | "html" | "md" | "txt">("auto");
-const localContent = ref<{
-  content: string;
-  fileName: string;
-  url: string;
-} | null>(null);
-
-const activeMode = computed(() => {
-  return store.result?.mode === "interactive"
+let fileRead: AbortController | undefined;
+function detachFileRead() {
+  fileRead?.abort();
+  fileRead = undefined;
+  readingFile.value = false;
+}
+onDeactivated(detachFileRead);
+onUnmounted(detachFileRead);
+watch(
+  () => store.activeTab,
+  (tab) => {
+    if (tab !== "workbench") detachFileRead();
+  }
+);
+const activeMode = computed(() =>
+  store.result?.mode === "interactive"
     ? "smart"
-    : (store.result?.mode ?? store.config.defaultMode);
-});
-
+    : (store.result?.mode ?? store.config.defaultMode)
+);
 const qualityPercent = computed(() =>
   Math.round((store.result?.quality ?? 0) * 100)
 );
 const qualityStatus = computed(() => {
   const q = store.result?.quality ?? 0;
-  if (q >= 0.75) return "success";
-  if (q >= 0.45) return "warning";
-  return "exception";
+  return q >= 0.75 ? "success" : q >= 0.45 ? "warning" : "exception";
 });
-
-onUnmounted(async () => {
-  cancelFetch();
-  try {
-    await iframeBridge.destroy();
-  } catch (err) {
-    logger.debug("Cleanup on unmount failed", err);
-  }
-});
-
 async function handleFetch(mode: FetchEngineId) {
   if (isLoading.value) return;
   const url = currentUrl.value.trim();
@@ -98,57 +88,31 @@ async function handleFetch(mode: FetchEngineId) {
     customMessage.warning("请输入目标 URL");
     return;
   }
-
-  if (localContent.value && url === localContent.value.url) {
-    await handleFileUpload(localContent.value);
+  errorMsg.value = "";
+  if (store.localInput && url === store.localInput.url) {
+    await handleFileUpload(store.localInput);
     return;
   }
-
-  const controller = new AbortController();
-  activeFetch = controller;
-  logger.info("Fetch triggered", { url, mode });
-  isLoading.value = true;
-  errorMsg.value = null;
-  store.setLoading(true);
-
-  try {
-    // 处理本地路径 (Windows: C:\... 或 Unix: /...)
-    const isLocalPath =
-      /^[a-zA-Z]:[\\/]/.test(url) ||
-      url.startsWith("/") ||
-      url.startsWith("file://");
-    if (isLocalPath) {
-      const path = url.startsWith("file://") ? url.slice(7) : url;
-      await handleFileDrop([path]);
-      return;
-    }
-
-    const result = await fetchPage({
-      url,
-      engine: mode,
-      signal: controller.signal,
-    });
-    if (controller.signal.aborted) return;
-    store.setResult(result);
-    customMessage.success("蒸馏完成");
-  } catch (err: any) {
-    if (controller.signal.aborted) return;
-    errorHandler.error(err, "操作失败", { url, mode });
-    errorMsg.value = err?.message || "未知错误";
-    store.setError(errorMsg.value || "未知错误");
-  } finally {
-    if (activeFetch === controller) {
-      activeFetch = undefined;
-      isLoading.value = false;
-      store.setLoading(false);
-    }
+  if (
+    /^[a-zA-Z]:[\\/]/.test(url) ||
+    url.startsWith("/") ||
+    url.startsWith("file://")
+  ) {
+    // A restored local result already owns its input snapshot in the durable result.
+    if (store.result?.url === url && store.result.domSnapshot !== undefined) {
+      const fileName = decodeURIComponent(
+        new URL(url).pathname.split("/").pop() || "local-file.html"
+      );
+      await handleFileUpload({ content: store.result.domSnapshot, fileName });
+    } else
+      await handleFileDrop([url.startsWith("file://") ? url.slice(7) : url]);
+    return;
   }
+  await task.run("fetchPageData", { url, engine: mode });
 }
-
 async function handleRefresh() {
   if (currentUrl.value) await handleFetch(activeMode.value);
 }
-
 async function handlePastedContent() {
   if (!pastedText.value.trim() || isLoading.value) return;
   const format =
@@ -157,83 +121,65 @@ async function handlePastedContent() {
         ? "html"
         : "md"
       : pastedFormat.value;
-  const success = await handleFileUpload({
-    content: pastedText.value,
-    fileName: `clipboard.${format}`,
-  });
-  if (success) showTextInput.value = false;
+  if (
+    await handleFileUpload({
+      content: pastedText.value,
+      fileName: `clipboard.${format}`,
+    })
+  )
+    showTextInput.value = false;
 }
-
 async function handleFileUpload(payload: {
   content: string;
   fileName: string;
 }) {
-  logger.info("File upload triggered", { fileName: payload.fileName });
-  isLoading.value = true;
-  errorMsg.value = null;
-  store.setLoading(true);
-
-  try {
-    const result = await extractLocalContent(
-      payload.content,
-      payload.fileName,
-      {
-        format: store.config.defaultFormat,
-        cleanMode: store.config.defaultCleanMode,
-      }
-    );
-    localContent.value = { ...payload, url: result.url };
-    store.setResult(result);
-    store.setUrl(result.url);
-    customMessage.success("内容处理完成");
-    return true;
-  } catch (err: any) {
-    errorHandler.error(err, "内容处理失败", { fileName: payload.fileName });
-    errorMsg.value = err?.message || "未知错误";
-    store.setError(errorMsg.value || "未知错误");
-    return false;
-  } finally {
-    isLoading.value = false;
-    store.setLoading(false);
-  }
+  if (isLoading.value) return false;
+  errorMsg.value = "";
+  store.localInput = {
+    ...payload,
+    url: `file:///${encodeURIComponent(payload.fileName)}`,
+  };
+  return task.run("extractContentData", payload);
 }
-
 async function handleFileDrop(paths: string[]) {
-  if (!paths || paths.length === 0) return;
-
-  const path = paths[0]; // 网页蒸馏通常只处理单个文件
-  const fileName = path.split(/[/\\]/).pop() || "local-file.html";
-
+  if (!paths.length || isLoading.value) return;
+  const path = paths[0],
+    fileName = path.split(/[/\\]/).pop() || "local-file.html";
+  const controller = new AbortController();
+  fileRead = controller;
+  readingFile.value = true;
+  errorMsg.value = "";
   try {
-    isLoading.value = true;
     const content = await readTextFile(path);
+    if (controller.signal.aborted) return;
+    readingFile.value = false;
     await handleFileUpload({ content, fileName });
-  } catch (err: any) {
-    errorHandler.error(err, "读取拖入的文件失败", { path });
+  } catch (cause) {
+    if (controller.signal.aborted) return;
+    errorMsg.value =
+      cause instanceof Error ? cause.message : "文件读取失败，请重新选择文件";
+    errorHandler.handle(cause, { showToUser: false });
   } finally {
-    isLoading.value = false;
+    if (fileRead === controller) {
+      fileRead = undefined;
+      readingFile.value = false;
+    }
   }
 }
-
+function handleStop() {
+  detachFileRead();
+  void task.stop();
+}
 function handleSendToChat() {
   if (!store.result?.content) {
     customMessage.warning("没有可发送的内容");
     return;
   }
-
   const result = store.result;
-
-  // 构建发送内容
-  let textToSend = `# 网页内容\n\n`;
-  if (result.title) {
-    textToSend += `**标题**: ${result.title}\n`;
-  }
-  if (store.url) {
-    textToSend += `**来源**: ${store.url}\n`;
-  }
-  textToSend += `\n---\n\n${result.content}`;
-
-  sendToChat(textToSend, {
+  let text = `# ${result.title || "网页内容"}\n\n`;
+  if (result.url) text += `**来源**: ${result.url}\n`;
+  text += `\n---\n\n${result.content}`;
+  sendToChat(text, {
     format: "plain",
     successMessage: "已将网页内容发送到聊天",
   });
@@ -246,13 +192,23 @@ function handleSendToChat() {
     <BrowserToolbar
       v-model="currentUrl"
       :loading="isLoading"
+      :active="store.activeTab === 'workbench'"
+      :stopping="stopping"
       :active-mode="activeMode"
       @fetch="handleFetch"
       @refresh="handleRefresh"
+      @stop="handleStop"
       @upload="handleFileUpload"
       @paste-text="showTextInput = !showTextInput"
     />
 
+    <DistilleryTaskStatus
+      :message="readingFile ? '正在读取文件…' : message"
+      :error="errorMsg || taskError"
+      :reconnectable="reconnectable"
+      @reconnect="task.reconnect"
+      @dismiss="task.dismiss"
+    />
     <section
       v-if="showTextInput"
       class="text-input-panel"
@@ -276,6 +232,7 @@ function handleSendToChat() {
         <el-button
           type="primary"
           :loading="isLoading"
+          :active="store.activeTab === 'workbench'"
           :disabled="!pastedText.trim()"
           @click="handlePastedContent"
           >处理文本</el-button
@@ -310,7 +267,8 @@ function handleSendToChat() {
         <PreviewPanel
           :result="store.result"
           :loading="isLoading"
-          :error="errorMsg"
+          :active="store.activeTab === 'workbench'"
+          :error="undefined"
           @refresh="handleRefresh"
           @send-to-chat="handleSendToChat"
         />

@@ -205,6 +205,26 @@ it("freezes Jina inputs and saved defaults per operation and keeps cloud quality
     quality: null,
   });
   expect(page.domSnapshot).toBeUndefined();
+  const raw = {
+    url: input.url,
+    html: "rate limited",
+    statusCode: 429,
+    isChallengePage: false,
+    contentLength: 12,
+    responseHeaders: {},
+  };
+  fetchRaw.mockResolvedValueOnce(raw);
+  await expect(
+    cloud.fetchJina({ url: "https://example.test" }, signal())
+  ).rejects.toMatchObject({
+    code: "HTTP_ERROR",
+    status: 429,
+    retryable: true,
+  });
+  fetchRaw.mockResolvedValueOnce({ ...raw, html: "  ", statusCode: 200 });
+  await expect(
+    cloud.fetchJina({ url: "https://example.test" }, signal())
+  ).rejects.toMatchObject({ code: "EMPTY_CONTENT" });
   await cloud.shutdown();
 });
 it("uses saved DeepSeek binding and releases each channel scope on success, error and shutdown", async () => {

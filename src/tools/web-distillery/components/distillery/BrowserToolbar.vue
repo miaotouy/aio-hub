@@ -15,16 +15,14 @@
 -->
 
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, onDeactivated, onUnmounted } from "vue";
 import {
-  ArrowLeft,
-  ArrowRight,
   RotateCw,
   Globe,
   Zap,
   Scan,
   Cloud,
-  Trash2,
+  Square,
   FileUp,
   ClipboardPaste,
   Cookie,
@@ -39,7 +37,6 @@ import {
   reloadCookieOperation,
 } from "../../composables/useCookieProfiles";
 import CookieOperationStatus from "../cookie/CookieOperationStatus.vue";
-import { iframeBridge } from "../../core/iframe-bridge";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 import { cookieProfileStore } from "../../core/cookie-profile-store";
@@ -49,21 +46,20 @@ const logger = createModuleLogger("web-distillery/toolbar");
 interface Props {
   modelValue: string;
   loading?: boolean;
+  active?: boolean;
+  stopping?: boolean;
   activeMode?: FetchEngineId;
-  canGoBack?: boolean;
-  canGoForward?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   loading: false,
+  active: true,
   activeMode: "fast",
-  canGoBack: false,
-  canGoForward: false,
 });
 const emit = defineEmits<{
   "update:modelValue": [url: string];
   fetch: [mode: FetchEngineId];
-  navigate: [direction: "back" | "forward"];
+  stop: [];
   refresh: [];
   pasteText: [];
   upload: [payload: { content: string; fileName: string }];
@@ -113,6 +109,7 @@ function onUrlKeydown(e: KeyboardEvent) {
 }
 
 function triggerFetch() {
+  if (props.loading) return;
   let url = localUrl.value.trim();
   if (!url) return;
 
@@ -141,38 +138,43 @@ function handleModeCommand(mode: FetchEngineId) {
   selectedMode.value = mode;
 }
 
-async function handleForceCleanup() {
-  try {
-    await iframeBridge.forceCleanup();
-    customMessage.success("已强制清理蒸馏环境");
-    emit("refresh"); // 触发父组件刷新状态
-  } catch (e) {
-    logger.error("Force cleanup failed", e);
-  }
-}
-
 function triggerFileUpload() {
   fileInputRef.value?.click();
 }
 
+let fileReadRevision = 0;
+const detachFileRead = () => {
+  fileReadRevision++;
+};
+watch(
+  () => props.active && !props.loading,
+  (available) => {
+    if (!available) detachFileRead();
+  },
+  { flush: "sync" }
+);
+onDeactivated(detachFileRead);
+onUnmounted(detachFileRead);
 async function handleFileChange(event: Event) {
   const target = event.target as HTMLInputElement;
   const file = target.files?.[0];
-  if (!file) return;
-
+  if (!file || !props.active || props.loading) return;
+  const revision = ++fileReadRevision;
+  const current = () =>
+    revision === fileReadRevision && props.active && !props.loading;
   try {
     const content = await file.text();
+    if (!current()) return;
     logger.info("File loaded", { name: file.name, size: file.size });
     emit("upload", { content, fileName: file.name });
-
-    // 清空 input，允许重复上传同一文件
-    target.value = "";
   } catch (err) {
+    if (!current()) return;
     logger.error("Failed to read file", err);
     customMessage.error("文件读取失败");
+  } finally {
+    if (revision === fileReadRevision) target.value = "";
   }
 }
-
 // =========== 身份快捷切换 ===========
 
 const {
@@ -184,8 +186,7 @@ const {
 let switchingUrl = "";
 const identityOperations = useCookieMutation(async () => {
   await refreshIdentityState();
-  if (switchingUrl !== props.modelValue) return;
-  await iframeBridge.syncActiveCookiesToProxy(props.modelValue);
+  if (switchingUrl !== props.modelValue || props.loading) return;
   emit("refresh");
 });
 const {
@@ -197,7 +198,7 @@ const {
 const reloadIdentity = () =>
   reloadCookieOperation(identityOperations, refreshIdentityState);
 async function handleIdentitySwitch(profileId: string | null) {
-  if (identityBusy.value || identityPending.value) return;
+  if (props.loading || identityBusy.value || identityPending.value) return;
   const target =
     profileId === null
       ? activeProfile.value
@@ -228,24 +229,7 @@ async function handleIdentitySwitch(profileId: string | null) {
       @change="handleFileChange"
     />
 
-    <!-- 导航按钮 -->
     <div class="nav-group">
-      <button
-        class="toolbar-btn"
-        :disabled="!canGoBack || loading"
-        title="后退"
-        @click="emit('navigate', 'back')"
-      >
-        <ArrowLeft :size="15" />
-      </button>
-      <button
-        class="toolbar-btn"
-        :disabled="!canGoForward || loading"
-        title="前进"
-        @click="emit('navigate', 'forward')"
-      >
-        <ArrowRight :size="15" />
-      </button>
       <button
         class="toolbar-btn"
         :disabled="loading"
@@ -275,6 +259,7 @@ async function handleIdentitySwitch(profileId: string | null) {
       <input
         ref="urlInputRef"
         v-model="localUrl"
+        :disabled="loading"
         class="url-input"
         placeholder="输入 URL，回车蒸馏 (如 https://example.com)"
         spellcheck="false"
@@ -308,7 +293,7 @@ async function handleIdentitySwitch(profileId: string | null) {
             v-for="p in matchedProfiles"
             :key="p.id"
             :command="p.id"
-            :disabled="identityBusy || !!identityPending"
+            :disabled="loading || identityBusy || !!identityPending"
           >
             <span class="identity-radio">{{ p.isActive ? "◉" : "○" }}</span>
             <span>{{ p.name }}</span>
@@ -316,7 +301,7 @@ async function handleIdentitySwitch(profileId: string | null) {
           <el-dropdown-item
             divided
             :command="null"
-            :disabled="identityBusy || !!identityPending"
+            :disabled="loading || identityBusy || !!identityPending"
           >
             <span class="identity-radio">{{ !activeProfile ? "◉" : "○" }}</span>
             <span>无身份</span>
@@ -357,12 +342,13 @@ async function handleIdentitySwitch(profileId: string | null) {
       </template>
     </el-dropdown>
 
-    <!-- 终极清理 (仅在加载中显示) -->
-    <el-tooltip content="终极强制清理 (终止并销毁所有后台进程)" placement="top">
-      <button class="toolbar-btn cleanup-btn" @click="handleForceCleanup">
-        <Trash2 :size="15" />
-      </button>
-    </el-tooltip>
+    <el-button
+      v-if="loading"
+      :disabled="stopping"
+      :icon="Square"
+      @click="emit('stop')"
+      >{{ stopping ? "正在停止" : "停止" }}</el-button
+    >
 
     <!-- 蒸馏按钮 -->
     <el-button
@@ -418,24 +404,6 @@ async function handleIdentitySwitch(profileId: string | null) {
 .toolbar-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-
-.cleanup-btn {
-  color: var(--danger-color, #f56c6c);
-  border-color: color-mix(
-    in srgb,
-    var(--danger-color, #f56c6c) 30%,
-    transparent
-  );
-}
-.cleanup-btn:hover {
-  background: color-mix(
-    in srgb,
-    var(--danger-color, #f56c6c) 10%,
-    transparent
-  ) !important;
-  border-color: var(--danger-color, #f56c6c) !important;
-  color: var(--danger-color, #f56c6c) !important;
 }
 
 /* 旋转动画 */

@@ -3,8 +3,6 @@ import Defuddle from "defuddle";
 import { Readability } from "@mozilla/readability";
 import MarkdownIt from "markdown-it";
 import { Transformer } from "../core/transformer";
-import { extractLocalContent } from "../core/engines/local";
-import { recipeStore } from "../core/recipe-store";
 import { Extractor } from "../core/stages/extractor";
 import { Converter } from "../core/stages/converter";
 import type { SiteRecipe } from "../types";
@@ -44,8 +42,8 @@ describe("local document extraction", () => {
   ])(
     "preserves pasted local content from %s",
     async (fileName, content, format) => {
-      vi.spyOn(recipeStore, "findBestMatch").mockResolvedValue(null);
-      const result = await extractLocalContent(content, fileName, {
+      const result = await new Transformer().transform(content, {
+        url: `file:///${encodeURIComponent(fileName)}`,
         format: format as "markdown" | "text",
       });
       expect(new URL(result.url).pathname).toBe(`/${fileName}`);

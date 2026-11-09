@@ -23,10 +23,10 @@
 
 - `src/shared/web-distillery/` 持有六阶段清洗算法、类型、能力目录、内置配方及程序化提取器；解析／清洗／日志通过端口注入。窗口 `core/transformer.ts`、阶段构造器和旧类型入口保持兼容，默认装配 DOMParser 与 DOMPurify。
 - `src/backend/web-distillery/extraction.ts` 提供有界解析池，独立受管 Bun 子进程执行同一共享算法。请求校验并复制数据型规则，内置程序化提取器通过已知 ID 选择；每次解析使用独立惰性 DOM，页面脚本和网络资源保持关闭。池限 2 并发、32 项接受量，30 秒包含排队，取消及退出等待进程排空。
-- `scripts/prepare-distillery-runtime.ts` 生成自包含解析 Worker，由两宿主共享后台准备入口调用；结果与诊断分离，输入／输出限量为 8／16 MiB。工作台现有抓取和 iframe 路径继续运行。
-- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断与工作台共用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。受管浏览器装配与平台边界见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
+- `scripts/prepare-distillery-runtime.ts` 生成自包含解析 Worker，由两宿主共享后台准备入口调用；结果与诊断分离，输入／输出限量为 8／16 MiB。工作台通过结构化后台任务使用这些资源；人工配方编辑保留独立 iframe。
+- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断由后台执行入口统一使用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。受管浏览器装配与平台边界见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
 
-- `src/backend/web-distillery/cloud.ts` 提供内部 Jina／DeepSeek 网页执行；每次操作固定保存态偏好，DeepSeek 通过 ChannelModelServices 固定渠道、密钥及网络快照。两端复用纯协议和云端结果映射；原窗口入口保持兼容，统一执行入口将已接受偏好快照传入云端，复用已有渠道作用域。云端作用域有界接受、正文限量并随后台退出排空，见[整体方案第 100 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#100-云端网页引擎与渠道请求作用域2026-11-09)。
+- `src/backend/web-distillery/cloud.ts` 提供内部 Jina／DeepSeek 网页执行；每次操作固定保存态偏好，DeepSeek 通过 ChannelModelServices 固定渠道、密钥及网络快照。纯协议和结果映射由共享模块持有；统一执行入口将已接受偏好快照传入云端，复用已有渠道作用域。云端作用域有界接受、正文限量并随后台退出排空，见[整体方案第 100 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#100-云端网页引擎与渠道请求作用域2026-11-09)。
 
 ### 统一后台任务与窗口交接
 
@@ -34,7 +34,9 @@
 
 本地浏览器使用与 HTTP 相同的身份快照、LocalStorage、动作和滚动配置；实际 HTML 捕获完成并清理页面后，进入独立惰性解析进程。内置配方按 ID 复用源提取器，同时应用保存态声明式覆盖。整次操作最多接受 32 项、整体期限 300 秒，取消等待物理清理，关闭观察窗口保留已接受任务。方法元数据与文本结果格式化位于 `src/shared/web-distillery/`。
 
-工作台当前沿用窗口兼容服务；下一批改为提交并观察后台结构化任务。页面停用时分离观察，手动停止通过 `cancelAndDrain` 完成清理。交互式配方编辑器继续持有人工视口。详细施工和运行态验证见[整体方案第 101 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#101-统一网页后台执行与公开工具任务2026-11-09)。
+工作台的 URL、本地文件／文本、搜索与来源正文分别提交上述结构化方法。`composables/useDistilleryTask.ts` 持有窗口观察适配，Pinia 保存轻量进度与任务引用，`sessionStorage` 仅保存操作身份、任务 ID、停止意图和最后正文选择身份。切 Tab、页面停用及卸载只分离观察；返回或刷新后重连同一任务。接受回执尚未确认时，当前窗口保留固定命令并按原操作身份重试；刷新后通过任务目录找回已接受任务。
+
+手动停止通过 `cancelAndDrain` 等待物理清理；停止回执尚未确认时保持停止态，刷新后继续确认同一任务。观察错误提供重新连接与确认后结束观察。正文选择按最新用户操作归属，旧抓取与来源任务乱序完成时保留新选择。完整结果由后台任务提供，窗口只在可见时应用，避免将大正文复制到响应式任务状态与会话引用中。人工配方编辑器继续持有独立视口，工作台执行使用后台隔离页面。详细施工和运行态验证见[整体方案第 102 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#102-网页工作台任务投影与窗口执行退出2026-11-09)。
 
 ### 全局设置体系
 
@@ -52,17 +54,16 @@
 ## 引擎接入与执行入口
 
 - `core/engines/catalog.ts` 集中声明引擎名称、输出格式、站点身份、选择器和浏览器能力，工作台与默认引擎设置从目录生成。
-- `service.ts` 的 `fetchPage()` 统一加载配置、解析默认参数、校验目标地址与格式，并调用引擎适配器。
-- `core/engines/local.ts` 承载本地 HTTP、浏览器渲染及本地内容提取，继续复用配方、身份卡片和 HTML 清洗流水线。
-- `core/engines/jina.ts` 适配云端正文，直接生成统一结果；Markdown 响应保存在正文中，`domSnapshot` 专用于真实 HTML。
+- 后台 `execution.ts` 固定已保存配置、解析默认参数、校验目标地址与格式，并组合本地与云端执行所有者。
+- 后台 `local.ts` 承载原生 HTTP、受管浏览器渲染及本地内容解析；`cloud.ts` 适配 Jina／DeepSeek，Markdown 响应保存在正文中。
 - `config.ts` 通过直接 RPC 读取后台保存态，窗口持有共享的版本化编辑投影；UI 的 Pinia Store 复用该投影，执行读取独立保存快照。
-- `actions.ts` 保留已有 Agent 兼容入口及明确的可空失败返回值。工作台直接调用统一服务，以保留具体错误。
+- Agent 字符串方法与窗口结构化方法在后台 `tool.ts` 注册，共用工具任务的接受回执、进度、终态结果和排空取消。
 - 未提供的参数继承全局偏好，显式 `false` 保持原义。快速 HTTP 在页面需要渲染时只回退到本地浏览器；`allowBrowserFallback: false` 可关闭该行为。云端服务由用户显式选择。
 - `FetchResult.quality` 为可空数值，云端缺少评分依据时使用 `null`，UI 隐去评分。交互式配方编辑继续作为独立工作区。
 
 ### 本地内容与剪贴板文本
 
-蒸馏工作台工具栏提供「粘贴文本」，展开输入面板后可粘贴 HTML、Markdown 或纯文本，选择输入格式并执行处理。自动识别将 HTML 标签内容交给网页清洗流水线，其余内容按 Markdown 保留结构。文本处理与文件导入共享 `extractLocalContent()`，继承全局输出格式与清洗偏好，结果可预览、复制、导出和发送到聊天。当前工作台保留最近一次本地输入，以支持刷新重处理。
+蒸馏工作台工具栏提供「粘贴文本」，展开输入面板后可粘贴 HTML、Markdown 或纯文本，选择输入格式并执行处理。自动识别将 HTML 标签内容交给网页清洗流水线，其余内容按 Markdown 保留结构。文本处理与文件导入提交 `extractContentData`，继承保存态输出格式与清洗偏好，结果可预览、复制、导出和发送到聊天。当前窗口在 Pinia 保留最近一次本地输入；页面刷新后从后台终态结果的原始快照重处理。文件读取迟到时按页面活动代次丢弃。
 
 本地来源使用 `file:///文件名`，保证文件名处于 URL 路径中，供转换器按扩展名识别 HTML、Markdown 与纯文本。
 
@@ -75,29 +76,27 @@
 - 共享 `fetchWithTimeout` 使用 `requestKind: "tool"`，保持工具请求与模型诊断独立；`proxyBodyKind: "raw"` 保持查询及目标 URL 的 JSON 语义。
 - DeepSeek Fetch 仅提供 Markdown。未指定输出格式时，优先采用引擎兼容的全局偏好，否则使用引擎首选格式；显式不支持的格式返回参数错误。
 - `searchWeb()` 返回独立的结构化来源列表，保留标题、URL、短/长摘要、可选正文、站点和日期。网页搜索 Tab 支持选择来源、阅读摘要、打开原网页及提取正文。
-- 搜索已附带正文时，工作区直接复用该正文；摘要结果通过 DeepSeek Fetch 获取正文后进入蒸馏工作台。云端抓取结果使用 `quality: null`，HTML 快照仅由本地引擎提供。
+- 来源选择提交 `fetchSourceData`；后台直接复用已附带正文，摘要结果通过 DeepSeek Fetch 获取正文后进入蒸馏工作台。搜索输入与来源选择由 Pinia 保留，搜索和来源读取各自提供停止及观察恢复。云端抓取结果使用 `quality: null`，HTML 快照仅由本地引擎提供。
 - Search / Fetch 的官方限速均为账号级 5 QPS，分别计算。429 返回明确的稍后重试提示。接口按有效成功请求计费；工具与 UI 提示按次计费。
 
 ### 扩展方式
 
-新抓取引擎需增加能力目录项、独立执行适配器与服务映射，复用统一结果、默认参数和错误模型。搜索能力使用查询输入和多来源结果类型，与单页抓取共享供应商连接配置；结果选中后可以交给抓取入口。
+新抓取引擎需增加共享能力目录项、后台执行适配器与统一执行映射，复用统一结果、默认参数和错误模型。搜索能力使用查询输入和多来源结果类型，与单页抓取共享供应商连接配置；结果选中后可以交给抓取入口。
 
 ## 2. 目录结构
 
 ```
 src/tools/web-distillery/
 ├── WebDistillery.vue           # 根组件，7 Tab 容器
-├── web-distillery.registry.ts   # 工具注册 + Agent Facade
-├── actions.ts                  # 兼容操作 Facade
-├── service.ts                  # 统一引擎执行、参数与本地回退
-├── config.ts                   # 页面和后台共享配置
-├── formatters.ts               # FetchResult → 字符串格式化
+├── web-distillery.presentation.ts # 窗口展示注册
+├── task-state.ts               # 任务方法与轻量观察引用
+├── config.ts                   # 后台偏好的版本化窗口投影
 ├── types.ts                    # 共享类型兼容导出
 ├── utils/
 │   └── markdown.ts             # Markdown 轻量处理（链接剥离 / 标题提取）
 │
 ├── core/                       # 核心引擎层
-│   ├── engines/                # 能力目录与引擎适配器
+│   ├── engines/                # 共享能力目录兼容导出
 │   ├── iframe-bridge.ts        # Iframe 生命周期 + 双向通信
 │   ├── transformer.ts          # 共享管道的窗口默认装配
 │   ├── recipe-store.ts         # 后台配方客户端
@@ -115,6 +114,7 @@ src/tools/web-distillery/
 │   ├── distillery/             # 蒸馏工作台（快速/智能模式）
 │   │   ├── DistilleryWorkbench.vue # Tab: 蒸馏工作台主容器
 │   │   ├── BrowserToolbar.vue      # 工作台工具栏
+│   │   ├── DistilleryTaskStatus.vue # 进度与观察恢复
 │   │   └── PreviewPanel.vue        # 结果预览面板
 │   │
 │   ├── interactive/            # 交互模式专属组件
@@ -144,6 +144,7 @@ src/tools/web-distillery/
 │       └── ApiSniffer.vue          # Tab: API 嗅探面板
 │
 ├── composables/
+│   ├── useDistilleryTask.ts    # 后台任务观察、恢复与显式停止
 │   └── useLivePreview.ts       # 实时预览防抖逻辑
 │
 ├── stores/
@@ -166,35 +167,24 @@ src-tauri/src/web_distillery/
 
 公开工具链：`BackendToolRegistry → BackendToolRuntime → BackendDistilleryExecution → 原生 HTTP／受管浏览器／云端 → 独立正文解析`。
 
-下图为窗口工作台保留的兼容链，任务提交与观察正在交接：
+窗口工作台链：
 
+```text
+WebDistillery.vue / Pinia
+    → useDistilleryTask（固定操作身份、接受回执、观察与显式停止）
+    → backendToolsClient → BackendToolRuntime
+    → BackendDistilleryExecution
+    → HTTP / 受管浏览器 / 云端 → 共享正文提取 → 持久终态结果
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    Agent / UI 调用层                         │
-│  WebDistilleryRegistry (quickFetch / smartExtract / jinaFetch)│
-│  WebDistillery.vue (7 Tab UI)                               │
-└──────────────────┬──────────────────────────────────────────┘
-                   │ 调用
-┌──────────────────▼──────────────────────────────────────────┐
-│                    Actions Facade 层                         │
-│  actions.ts  →  quickFetch() / smartExtract() / jinaFetch() │
-│               ↘ processLocalContent() / openDistillery()    │
-└────────┬─────────────────────┬───────────────────────────────┘
-         │                     │
-┌────────▼─────────┐  ┌────────▼────────────────────────────┐
-│  Rust 后端层     │  │      前端核心引擎层                  │
-│  proxy.rs        │  │  iframe-bridge.ts (Iframe 通信)      │
-│  Axum HTTP 代理  │  │  transformer.ts  (蒸馏管道)          │
-│  distillery_*    │  │  recipe-store.ts (后台配方客户端)   │
-│  Tauri commands  │  │  action-runner.ts (动作序列执行)     │
-└────────┬─────────┘  └──────────────────────────────────────┘
-         │ 注入
-┌────────▼─────────────────────────────────────────────────┐
-│              被代理网页注入脚本层                         │
-│  anti-detection.js → bridge.js → api-sniffer.js          │
-│              (在目标页 window 上下文执行)                 │
-└──────────────────────────────────────────────────────────┘
+
+人工编辑链：
+
+```text
+InteractiveWorkbench → iframeBridge → 窗口专属原生代理 → 被代理页面
+                  ↘ Transformer / recipe-store / action-runner
 ```
+
+后台隔离页面与人工编辑 iframe 分别管理生命周期；退出整个工具页面时只清理人工视口，后台已接受任务继续执行。
 
 ---
 
@@ -305,7 +295,7 @@ iframeBridge.forceCleanup()               // 强制清理（含回调队列）
 
 Iframe 设置了 `sandbox="allow-scripts allow-same-origin allow-forms allow-popups"`。
 
-页面运行于独立的随机 loopback origin，应用主页面与代理页面保持跨来源隔离。`allow-same-origin` 供页面存储与注入脚本使用；接收消息同时校验 iframe 的 source 与 origin，父窗口向精确代理 origin 发送命令。Electron preload 仅向主 frame 暴露 IPC，子页面保持 sandbox 和 Node 隔离。DOM 快照使用 requestId 关联，超时/清理解绑回调；缓存页面停用会销毁 iframe 和代理，晚到的提取/预览结果按当前请求代次丢弃。
+页面运行于独立的随机 loopback origin，应用主页面与代理页面保持跨来源隔离。`allow-same-origin` 供页面存储与注入脚本使用；接收消息同时校验 iframe 的 source 与 origin，父窗口向精确代理 origin 发送命令。Electron preload 仅向主 frame 暴露 IPC，子页面保持 sandbox 和 Node 隔离。DOM 快照使用 requestId 关联，超时/清理解绑回调；整个工具页面停用会销毁人工 iframe 和代理，晚到的提取/预览结果按当前请求代次丢弃；工具内部 Tab 切换保留人工视口。
 
 ---
 
@@ -422,7 +412,10 @@ type ActionStep =
 
 | 分组     | 字段                                                            | 说明              |
 | -------- | --------------------------------------------------------------- | ----------------- |
-| 基础     | `url`, `result`, `isLoading`, `activeTab`                       | 通用状态          |
+| 基础     | `url`, `result`, `activeTab`, `localInput`                       | 窗口输入与结果投影 |
+| 任务     | `taskSlots`, `resultOperationId`                              | 轻量观察与最后正文选择 |
+| 搜索     | `search`                                                     | 查询与来源列表 |
+| 交互模式 | `isLoading`                                                  | 人工视口加载状态 |
 | 交互模式 | `pickerMode`, `pickerActionIndex`                               | 拾取器当前模式    |
 | 交互模式 | `hoveredElement`                                                | 当前悬停元素信息  |
 | 配方草稿 | `recipeDraft`, `isDraftDirty`                                   | 正在编辑的配方    |
@@ -438,62 +431,32 @@ type ActionStep =
 
 ## 10. 数据流图
 
-### 10.1 快速模式 (quickFetch)
+### 10.1 URL 与本地内容
 
-```
-用户输入 URL
-     │
-     ▼
-actions.quickFetch()
-     │
-     ▼
-invoke("distillery_quick_fetch")  ─── Rust ──→  HTTP GET 目标 URL
-     │                                           ↓ 返回 RawFetchPayload
-     ▼
-recipeStore.findBestMatch(url)    → 查找匹配配方
-     │
-     ▼
-transformer.transform(html, options, recipe, "fast")
-     │                                    ↓
-     │                            6 阶段蒸馏管道
-     ▼
-FetchResult → store.setResult() → UI 渲染
+```text
+用户输入 URL / 文件 / 粘贴文本
+    → useDistilleryTask.run(fetchPageData / extractContentData)
+    → tools.submit(operationId) → 持久接受回执
+    → BackendDistilleryExecution 固定偏好、配方与身份
+    → 原生 HTTP / 本地输入 → 独立正文解析
+    → tools.waitForTask → 当前结果选择归属检查
+    → store.setResult → UI 预览
 ```
 
-### 10.2 智能模式 (smartExtract)
+快速 HTTP 按页面结果回退受管浏览器。窗口停用后分离 `waitForTask` 观察，后台操作继续执行；返回时使用同一回执恢复。
 
+### 10.2 智能模式与浏览器回退
+
+```text
+后台已接受网页任务
+    → local.fetchBrowser → 原生会话与固定身份
+    → Electron / Tauri 受管隔离页面
+    → 共享动作、等待、滚动与 DOM 捕获
+    → 页面关闭与代理排空
+    → 独立正文解析 → 持久终态结果
 ```
-actions.smartExtract()
-     │
-     ▼
-iframeBridge.init()               → distillery_start_proxy (Rust)
-     │                              返回随机端口号
-     ▼
-创建隐藏 div 容器（position: fixed, left: -9999px）
-     │
-     ▼
-iframeBridge.create({ url, hidden: true, container })
-     │         → iframe.src = "http://{session}.localhost:{port}/proxy?url=..."
-     │         → 代理拉取 HTML，注入 3 个脚本，返回给 iframe
-     │
-     ▼
-actionRunner.runSequence(recipe.actions)  [如有配方]
-     │
-     ▼
-iframeBridge.extractDom(waitFor?, timeout)
-     │         → evalScript → bridge.js → tryExtract()
-     │         → 等待 DOM ready + selector 出现
-     │         → postMessage({ type: "dom-extracted", html, url, title })
-     │
-     ▼
-iframeBridge.waitForDomExtracted() → 返回 { html, url, title }
-     │
-     ▼
-transformer.transform(html, finalOptions, recipe)
-     │
-     ▼
-ExtractResult → 清理 iframe 和临时容器
-```
+
+UI 的“停止”持久保存停止意图，通过 `cancelAndDrain` 等待执行资源回收。观察先收到取消终态时，仍等待控制回执确认后再开放后续操作。
 
 ### 10.3 交互模式通信流
 
@@ -533,11 +496,12 @@ LivePreviewTab → useLivePreview → iframeBridge.extractCurrentDom()
 
 ### 根组件 Tab 结构
 
-[`WebDistillery.vue`](src/tools/web-distillery/WebDistillery.vue:49) 通过 Element Plus `el-tabs` 组织 5 个功能区：
+[`WebDistillery.vue`](src/tools/web-distillery/WebDistillery.vue:49) 通过 Element Plus `el-tabs` 组织 7 个功能区：
 
 | Tab name      | 组件                   | 功能                                        |
 | ------------- | ---------------------- | ------------------------------------------- |
-| `workbench`   | `DistilleryWorkbench`  | 快速/智能/Jina 模式输入、结果预览、源码查看 |
+| `workbench`   | `DistilleryWorkbench`  | 本地／云端抓取与文本任务、结果预览、源码查看 |
+| `search`      | `SearchWorkbench`      | 搜索来源、摘要预览与正文任务 |
 | `interactive` | `InteractiveWorkbench` | 可视化配方编辑器                            |
 | `recipes`     | `RecipeManager`        | 配方 CRUD、导入导出                         |
 | `cookies`     | `CookieLab`            | Cookie 配置管理                             |
@@ -568,7 +532,7 @@ InteractiveWorkbench
 
 ## 12. Agent 集成
 
-[`WebDistilleryRegistry`](src/tools/web-distillery/web-distillery.registry.ts:7) 实现 `ToolRegistry` 接口，暴露五个 `agentCallable: true` 的方法：
+`src/backend/web-distillery/tool.ts` 在 `BackendToolRegistry` 中暴露五个 `agentCallable: true` 的方法，窗口入口使用独立的展示注册：
 
 | 方法           | 适用场景                                     | 关键参数                                                            |
 | -------------- | -------------------------------------------- | ------------------------------------------------------------------- |
@@ -578,9 +542,9 @@ InteractiveWorkbench
 | `smartExtract` | SPA、动态内容、登录后页面                    | `url`, `waitFor`, `cleanMode`                                       |
 | `jinaFetch`    | 公开文档、技术文章、学术资料（免浏览器开销） | `url`, `format`, `cleanMode`                                        |
 
-抓取方法将结果通过 [`formatFetchResult()`](src/tools/web-distillery/formatters.ts) 格式化为 Markdown 字符串返回给 Agent。
+抓取方法将结果通过 `src/shared/web-distillery/formatters.ts` 的 `formatFetchResult()` 格式化为 Markdown 字符串返回给 Agent。
 
-`jinaFetch` 的请求通道：在 headers 中构建 Jina Reader 控制头（`X-Respond-With` / `X-Engine` / `X-Wait-For-Selector` 等，API Key 存在时附加 `Authorization: Bearer`），随后复用 Rust 端 `distillery_quick_fetch` 通用 HTTP 客户端向 `https://r.jina.ai/{url}` 发起请求，避开前端 CORS 与 CSP 约束。未配置 Key 时走官方 20 RPM 免费限额。
+`jinaFetch` 的请求通道：在 headers 中构建 Jina Reader 控制头（`X-Respond-With` / `X-Engine` / `X-Wait-For-Selector` 等，API Key 存在时附加 `Authorization: Bearer`），随后通过后台原生会话的原始 HTTP 叶子向 `https://r.jina.ai/{url}` 发起请求，避开前端 CORS 与 CSP 约束。未配置 Key 时走官方 20 RPM 免费限额。
 
 Agent 布尔参数统一走共享归一化逻辑，`quickFetch` / `smartExtract` / `jinaFetch` 等入口不应各自实现字符串、数字和布尔值的分支解析。新增蒸馏模式或 recipe action 时，应补充参数归一化、拖拽交互和真实工具调用三类验证。
 

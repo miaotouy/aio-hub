@@ -16,9 +16,15 @@ vi.mock("@/composables/useLlmProfiles", () => ({
   useLlmProfiles: mocks.profiles,
 }));
 vi.mock("../stores/store", () => ({ useWebDistilleryStore: mocks.store }));
-vi.mock("../service", () => ({
-  searchWeb: mocks.search,
-  fetchSearchResult: vi.fn(),
+vi.mock("../composables/useDistilleryTask", () => ({
+  useDistilleryTask: () => ({
+    pending: ref(false),
+    stopping: ref(false),
+    error: ref(""),
+    message: ref(""),
+    reconnectable: ref(false),
+    run: mocks.search,
+  }),
 }));
 vi.mock("@/llm-apis/common", () => ({ fetchWithTimeout: vi.fn() }));
 vi.mock("@/composables/useLlmKeyManager", () => ({
@@ -39,6 +45,16 @@ let profiles: Ref<LlmProfile[]>;
 let store: {
   config: { deepseek: { profileId: string } };
   updateConfig: ReturnType<typeof vi.fn>;
+  activeTab: string;
+  taskSlots: {};
+  search: {
+    query: string;
+    count: number;
+    needContent: boolean;
+    results: [];
+    selectedIndex: number;
+    hasSearched: boolean;
+  };
 };
 const wrappers: VueWrapper[] = [];
 function render(component: Component = DeepSeekChannelConfig) {
@@ -96,6 +112,16 @@ beforeEach(() => {
   ]);
   store = reactive({
     config: { deepseek: { profileId: "" } },
+    activeTab: "search",
+    taskSlots: {},
+    search: {
+      query: "",
+      count: 10,
+      needContent: false,
+      results: [],
+      selectedIndex: 0,
+      hasSearched: false,
+    },
     updateConfig: vi.fn((partial) => Object.assign(store.config, partial)),
   });
   mocks.store.mockReturnValue(store);
@@ -134,6 +160,7 @@ describe("distillery channel configuration", () => {
     expect(button("搜索").disabled).toBe(false);
     await click("搜索");
     expect(mocks.search).toHaveBeenCalledWith(
+      "searchWebData",
       expect.objectContaining({ query: "query" })
     );
     store.config.deepseek.profileId = "deleted";

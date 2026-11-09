@@ -197,7 +197,7 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 
 - `web-distillery/extraction.ts` 提供有界受管解析池；`../background-runtime/web-distillery/extraction-worker.ts` 使用独立惰性 DOM 和共享六阶段算法解析传入正文，页面执行与资源加载保持关闭。
 - 每次请求复制数据型提取规则，内置程序化提取器按固定 ID 选择。池限 2 并发、32 项接受量，30 秒截止时间含排队；取消和退出等待物理进程收尾后归还槽位。输入／输出为 8／16 MiB，宿主环境采用白名单。
-- `web-distillery/local.ts` 将原生 HTTP 与解析池装入 BackendServices 生命周期，反爬及 SPA 升级判断与工作台共用。`../background-runtime/web-distillery/native.ts` 直接装配两宿主已有原生叶子，每作用域持有独立抓取／代理／身份状态，取消及退出等待原生收尾；释放故障停止新分配。
+- `web-distillery/local.ts` 将原生 HTTP 与解析池装入 BackendServices 生命周期，反爬及 SPA 升级判断由统一后台执行入口使用。`../background-runtime/web-distillery/native.ts` 直接装配两宿主已有原生叶子，每作用域持有独立抓取／代理／身份状态，取消及退出等待原生收尾；释放故障停止新分配。
 - 原生会话限 8 项、120 秒，解析与本地提取总接受量分别受池及领域限量约束。网络投影按会话固定，凭据与页面内容保持在执行链中，公开错误经安全映射。正式构建产物已在独立目录运行。`web-distillery/local.ts` 的内部浏览器入口已接共享页面动作、原生代理与正文解析，Electron 与 Tauri Windows／Linux 通过同一私有捕获／取消端口提供最多 4 个隔离页面；取消及后台代际恢复先关闭页面，再排空请求与代理。Tauri 构造时移除应用协议及 IPC handler，并在原生层关闭页面消息传输，Windows 等待独立 WebView2 进程退出并清理目录，Linux 终止页面进程并清理临时上下文。macOS 能力保持关闭。原生页面与平台边界见[整体方案第 94 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
 
 - `web-distillery/settings.ts` 管理偏好设置保存态，`../shared/web-distillery/settings.ts` 提供默认值、校验及直接 RPC 契约。旧文件首次保存前精确备份，未来字段原样保留；预期版本、操作身份与写入队列保护并发编辑和回执重试。窗口只保留可编辑投影，执行读取独立保存快照；密钥走直接配置 RPC，跨窗口事件仅作失效通知，详见[整体方案第 95 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#95-网页偏好设置所有权与版本化窗口投影2026-11-09)。
@@ -205,6 +205,6 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `web-distillery/recipes.ts` 接管站点配方文件，提供独立实体版本、兼容备份及幂等变更回执；`document-file.ts` 复用有界 UTF-8 读取、应用目录校验、文件锁与原子提交。配方匹配使用已接受快照，通过受管解析池执行正则／glob，2 秒截止时间覆盖排队，资源清理先于槽位复用；匹配分支延迟初始化 DOM 依赖。窗口配方适配器只读取保存态、提交显式版本命令并保留编辑草稿，见[整体方案第 96 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#96-站点配方版本仓储与受管匹配2026-11-09)。
 
 - `web-distillery/cookie-profiles.ts` 管理既有身份文件的版本化 RPC：实体编辑版本、目录激活／导入版本、原始幂等回执和 usage 独立更新；首次变更精确备份，未来字段与其他身份密文保留，保存前预检现有密文。两宿主已接直接 RPC 与无载荷失效通知，窗口身份文件所有权已切换，编辑、抓取及快捷激活保留固定版本与原命令重试；执行匹配读取保存快照。相同普通解密批次在进行中合并，结果隔离返回，独立取消保持作用域边界，见[整体方案第 99 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#99-cookie-窗口投影与身份文件交接2026-11-09)。
-- `web-distillery/cloud.ts` 装配内部 Jina／DeepSeek 网页执行。偏好按操作读取保存快照，DeepSeek 复用渠道任务作用域的固定配置、密钥所有者、网络与请求头模板；共享纯协议供窗口兼容入口和后台同时使用。文本正文明确保持 raw，账号限流维持单次请求，正文限量 8 MiB。云端操作有界接受并随 BackendServices 退出排空，详见[整体方案第 100 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#100-云端网页引擎与渠道请求作用域2026-11-09)。
+- `web-distillery/cloud.ts` 装配内部 Jina／DeepSeek 网页执行。偏好按操作读取保存快照，DeepSeek 复用渠道任务作用域的固定配置、密钥所有者、网络与请求头模板；共享纯协议保持 Search／Fetch 请求与结果契约。文本正文明确保持 raw，账号限流维持单次请求，正文限量 8 MiB。云端操作有界接受并随 BackendServices 退出排空，详见[整体方案第 100 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#100-云端网页引擎与渠道请求作用域2026-11-09)。
 
-- `web-distillery/execution.ts` 组合偏好、固定配方目录、一次身份选择、HTTP／浏览器回退及云端引擎；内容嗅探沿用同一目录快照。`tool.ts` 注册五个公开字符串方法与四个窗口结构化方法，复用持久任务、摘要、进度和取消排空；领域接受量为 32、整体期限为 300 秒，窗口观察分离保留已接受任务。工作台的任务提交与观察适配继续接线，见[整体方案第 101 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#101-统一网页后台执行与公开工具任务2026-11-09)。
+- `web-distillery/execution.ts` 组合偏好、固定配方目录、一次身份选择、HTTP／浏览器回退及云端引擎；内容嗅探沿用同一目录快照。`tool.ts` 注册五个公开字符串方法与四个窗口结构化方法，复用持久任务、摘要、进度和取消排空；领域接受量为 32、整体期限为 300 秒，窗口观察分离保留已接受任务。工作台已通过 `useDistilleryTask` 提交结构化任务，Pinia／会话引用保存轻量观察、接受回执恢复与停止意图；页面停用分离观察，显式停止等待排空，正文按最后选择归属应用。窗口引擎与工具兼容执行入口已退出，人工配方编辑保留专属 iframe，见[整体方案第 102 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#102-网页工作台任务投影与窗口执行退出2026-11-09)。

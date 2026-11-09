@@ -1,87 +1,81 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
+import { computed, ref, toRefs } from "vue";
 import { Search, BookOpen, ExternalLink } from "lucide-vue-next";
 import { openUrl } from "@/platform/native/opener";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import type { WebSearchItem } from "@/llm-apis/adapters/deepseek/tools";
+import type { WebSearchItem } from "@/llm-apis/adapters/deepseek/tool-protocol";
+import type { FetchResult } from "../../types";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import { RendererVersion } from "@/tools/rich-text-renderer/types";
 import { useWebDistilleryStore } from "../../stores/store";
-import { fetchSearchResult, searchWeb } from "../../service";
+import { useDistilleryTask } from "../../composables/useDistilleryTask";
 import DeepSeekChannelConfig from "../settings/DeepSeekChannelConfig.vue";
-
+import DistilleryTaskStatus from "../distillery/DistilleryTaskStatus.vue";
 const store = useWebDistilleryStore();
 const { getEnabledProfileByType, isLoaded } = useLlmProfiles();
 const errorHandler = createModuleErrorHandler("web-distillery/search");
-const query = ref("");
-const count = ref(10);
-const needContent = ref(false);
-const results = ref<WebSearchItem[]>([]);
-const selectedIndex = ref(0);
+const { query, count, needContent, results, selectedIndex, hasSearched } =
+  toRefs(store.search);
 const selected = computed(() => results.value[selectedIndex.value]);
-const loading = ref(false);
-const reading = ref(false);
-const hasSearched = ref(false);
 const error = ref("");
 const profile = computed(() =>
   getEnabledProfileByType("deepseek", store.config.deepseek.profileId)
 );
-let searchController: AbortController | undefined;
-let readController: AbortController | undefined;
-
-function sourceName(item: WebSearchItem) {
-  return item.siteName || new URL(item.url).hostname;
-}
-
-async function runSearch() {
-  if (loading.value || !isLoaded.value || !profile.value || !query.value.trim())
-    return;
-  searchController = new AbortController();
-  const controller = searchController;
-  loading.value = true;
-  error.value = "";
-  try {
-    const response = await searchWeb({
-      query: query.value,
-      count: count.value,
-      needContent: needContent.value,
-      signal: controller.signal,
-    });
+const visible = () => store.activeTab === "search";
+const searchTask = useDistilleryTask<{ results: WebSearchItem[] }>(
+  "search",
+  visible,
+  (response) => {
     results.value = response.results;
     selectedIndex.value = 0;
     hasSearched.value = true;
-  } catch (cause) {
-    if (controller.signal.aborted) return;
-    error.value =
-      cause instanceof Error ? cause.message : "搜索失败，请稍后重试";
-    errorHandler.handle(cause, { showToUser: false });
-  } finally {
-    loading.value = false;
   }
+);
+const sourceTask = useDistilleryTask<FetchResult>("source", visible, (page) => {
+  store.setResult(page);
+  store.setUrl(page.url);
+  store.activeTab = "workbench";
+});
+const {
+  pending: loading,
+  stopping: searchStopping,
+  error: searchError,
+  message: searchMessage,
+  reconnectable: searchReconnectable,
+} = searchTask;
+const {
+  pending: reading,
+  stopping: sourceStopping,
+  error: sourceError,
+  message: sourceMessage,
+  reconnectable: sourceReconnectable,
+} = sourceTask;
+function sourceName(item: WebSearchItem) {
+  return item.siteName || new URL(item.url).hostname;
 }
-
+async function runSearch() {
+  if (
+    loading.value ||
+    reading.value ||
+    !isLoaded.value ||
+    !profile.value ||
+    !query.value.trim()
+  )
+    return;
+  error.value = "";
+  await searchTask.run("searchWebData", {
+    query: query.value,
+    count: count.value,
+    needContent: needContent.value,
+  });
+}
 async function readSelected() {
   const item = selected.value;
-  if (!item || reading.value) return;
-  reading.value = true;
+  if (!item || reading.value || loading.value) return;
   error.value = "";
-  readController = new AbortController();
-  const controller = readController;
-  try {
-    const page = await fetchSearchResult(item, controller.signal);
-    store.setResult(page);
-    store.setUrl(item.url);
-    store.activeTab = "workbench";
-  } catch (cause) {
-    if (controller.signal.aborted) return;
-    error.value = cause instanceof Error ? cause.message : "网页正文提取失败";
-    errorHandler.handle(cause, { showToUser: false });
-  } finally {
-    reading.value = false;
-  }
+  await sourceTask.run("fetchSourceData", item);
 }
-
 async function openSource() {
   if (!selected.value) return;
   try {
@@ -90,11 +84,6 @@ async function openSource() {
     errorHandler.handle(cause, { userMessage: "打开来源失败" });
   }
 }
-
-onUnmounted(() => {
-  searchController?.abort();
-  readController?.abort();
-});
 </script>
 
 <template>
@@ -104,7 +93,7 @@ onUnmounted(() => {
         v-model="query"
         aria-label="搜索词"
         placeholder="搜索网页，支持 site:、lang:、after:"
-        :disabled="loading"
+        :disabled="loading || reading"
         clearable
       />
       <el-input-number
@@ -113,10 +102,10 @@ onUnmounted(() => {
         :min="1"
         :max="50"
         :precision="0"
-        :disabled="loading"
+        :disabled="loading || reading"
         controls-position="right"
       />
-      <el-checkbox v-model="needContent" :disabled="loading"
+      <el-checkbox v-model="needContent" :disabled="loading || reading"
         >附带正文</el-checkbox
       >
       <el-button
@@ -124,13 +113,30 @@ onUnmounted(() => {
         :icon="Search"
         native-type="submit"
         :loading="loading"
-        :disabled="!isLoaded || !profile || !query.trim()"
+        :disabled="reading || !isLoaded || !profile || !query.trim()"
         >搜索</el-button
       >
-      <el-button v-if="loading" @click="searchController?.abort()"
-        >取消</el-button
+      <el-button
+        v-if="loading"
+        :disabled="searchStopping"
+        @click="searchTask.stop"
+        >{{ searchStopping ? "正在停止" : "停止搜索" }}</el-button
       >
     </form>
+    <DistilleryTaskStatus
+      :message="searchMessage"
+      :error="searchError"
+      :reconnectable="searchReconnectable"
+      @reconnect="searchTask.reconnect"
+      @dismiss="searchTask.dismiss"
+    />
+    <DistilleryTaskStatus
+      :message="sourceMessage"
+      :error="sourceError"
+      :reconnectable="sourceReconnectable"
+      @reconnect="sourceTask.reconnect"
+      @dismiss="sourceTask.dismiss"
+    />
     <div class="connection-bar">
       <DeepSeekChannelConfig
         :disabled="loading || reading"
@@ -194,6 +200,12 @@ onUnmounted(() => {
             :loading="reading"
             @click="readSelected"
             >{{ selected?.content ? "查看正文" : "提取正文" }}</el-button
+          >
+          <el-button
+            v-if="reading"
+            :disabled="sourceStopping"
+            @click="sourceTask.stop"
+            >{{ sourceStopping ? "正在停止" : "停止提取" }}</el-button
           >
         </header>
         <div v-if="selected" class="preview-body">

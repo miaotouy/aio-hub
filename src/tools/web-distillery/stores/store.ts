@@ -30,7 +30,20 @@ import type {
   WebDistilleryConfig,
 } from "../types";
 
+import type { DistilleryTaskSlot, DistilleryTaskState } from "../task-state";
+import type { WebSearchItem } from "@/llm-apis/adapters/deepseek/tool-protocol";
 interface WebDistilleryState {
+  taskSlots: Partial<Record<DistilleryTaskSlot, DistilleryTaskState>>;
+  resultOperationId: string;
+  localInput: { content: string; fileName: string; url: string } | null;
+  search: {
+    query: string;
+    count: number;
+    needContent: boolean;
+    results: WebSearchItem[];
+    selectedIndex: number;
+    hasSearched: boolean;
+  };
   url: string;
   result: FetchResult | null;
   isLoading: boolean;
@@ -66,6 +79,17 @@ interface WebDistilleryState {
 
 export const useWebDistilleryStore = defineStore("web-distillery", {
   state: (): WebDistilleryState => ({
+    taskSlots: {},
+    resultOperationId: "",
+    localInput: null,
+    search: {
+      query: "",
+      count: 10,
+      needContent: false,
+      results: [],
+      selectedIndex: 0,
+      hasSearched: false,
+    },
     url: "",
     result: null,
     isLoading: false,
@@ -102,7 +126,7 @@ export const useWebDistilleryStore = defineStore("web-distillery", {
   actions: {
     async init() {
       const config = await ensureDistilleryConfig();
-      this.url = config.lastUrl;
+      if (!this.url) this.url = config.lastUrl;
     },
     updateConfig(partial: Partial<WebDistilleryConfig>) {
       Object.assign(this.config, partial);
@@ -185,7 +209,9 @@ export const useWebDistilleryStore = defineStore("web-distillery", {
 
     setUrl(url: string) {
       this.url = url;
-      this.saveConfig();
+      this.config.lastUrl = this.url;
+      if (this.result?.format) this.config.defaultFormat = this.result.format;
+      this.saveConfigDebounced();
     },
 
     setLoading(loading: boolean) {
@@ -195,7 +221,9 @@ export const useWebDistilleryStore = defineStore("web-distillery", {
     setResult(result: FetchResult) {
       this.result = result;
       this.error = null;
-      this.saveConfig();
+      this.config.lastUrl = this.url;
+      if (this.result?.format) this.config.defaultFormat = this.result.format;
+      this.saveConfigDebounced();
     },
 
     setError(error: string) {

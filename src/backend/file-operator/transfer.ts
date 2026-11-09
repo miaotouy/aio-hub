@@ -612,6 +612,112 @@ class HeldTarget {
   }
 }
 
+/** Keep partial or externally modified staged content for review until the full body is synced and verified. */
+async function stageContent(
+  filename: string,
+  content: Uint8Array,
+  mode: number,
+  access: PathAccess,
+  staged: Snapshot,
+  operation: ReplacementOperation
+) {
+  await access.guard([filename]);
+  const handle = await fs.open(filename, "wx+", 0o600);
+  try {
+    let expected = await handle.stat();
+    if (!expected.isFile() || expected.size !== 0) changed("暂存文件已变化");
+    staged.set(filename, { info: expected, directory: false });
+    operation.remember("staged", filename, savedInfo(expected));
+    let position = 0;
+    while (position < content.byteLength) {
+      await access.guard([filename]);
+      if (version(await handle.stat()) !== version(expected))
+        changed("暂存文件已被其他程序修改");
+      const length = Math.min(256 * 1024, content.byteLength - position);
+      const { bytesWritten } = await handle.write(
+        content,
+        position,
+        length,
+        position
+      );
+      if (!bytesWritten)
+        throw new ToolRuntimeError(
+          "FILE_WRITE_FAILED",
+          "文件写入未完成，请检查剩余空间后重试"
+        );
+      position += bytesWritten;
+      expected = await handle.stat();
+      if (expected.size !== position) changed("暂存文件大小已变化");
+    }
+    if (version(await handle.stat()) !== version(expected))
+      changed("暂存文件已被其他程序修改");
+    if (process.platform !== "win32") {
+      try {
+        await handle.chmod(mode & 0o777);
+      } catch (error) {
+        if (
+          !["ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(
+            (error as NodeJS.ErrnoException).code ?? ""
+          )
+        )
+          throw error;
+      }
+    }
+    expected = await handle.stat();
+    await handle.sync();
+    const actual = createHash("sha256"),
+      bytes = Buffer.alloc(256 * 1024);
+    position = 0;
+    while (position < content.byteLength) {
+      await access.guard([filename]);
+      const { bytesRead } = await handle.read(
+        bytes,
+        0,
+        Math.min(bytes.length, content.byteLength - position),
+        position
+      );
+      if (!bytesRead) changed("暂存文件校验未完成");
+      actual.update(bytes.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+    await access.guard([filename]);
+    if (
+      actual.digest("hex") !==
+        createHash("sha256").update(content).digest("hex") ||
+      version(await handle.stat()) !== version(expected) ||
+      version(await fs.lstat(filename)) !== version(expected)
+    )
+      changed("暂存文件已被其他程序修改");
+    staged.set(filename, { info: expected, directory: false });
+    operation.remember("staged", filename, savedInfo(expected));
+  } finally {
+    await handle.close();
+  }
+}
+
+interface FileWrite {
+  content: Uint8Array;
+  expected: string | null;
+}
+
+export async function publishFile(
+  method: string,
+  filename: string,
+  content: Uint8Array,
+  expected: string | null,
+  access: TransferAccess,
+  context: ToolCallContext,
+  journals: FileReplacementJournals
+) {
+  access.security.ensureSize(content.byteLength);
+  await access.guard([filename]);
+  const target = await canonicalPath(filename);
+  await runTransfer(method, target, target, true, access, context, journals, {
+    content,
+    expected,
+  });
+  return target;
+}
 export async function relocate(
   method: string,
   source: string,
@@ -621,6 +727,26 @@ export async function relocate(
   context: ToolCallContext,
   journals: FileReplacementJournals
 ) {
+  return runTransfer(
+    method,
+    source,
+    destination,
+    overwrite,
+    access,
+    context,
+    journals
+  );
+}
+async function runTransfer(
+  method: string,
+  source: string,
+  destination: string,
+  overwrite: boolean,
+  access: TransferAccess,
+  context: ToolCallContext,
+  journals: FileReplacementJournals,
+  write?: FileWrite
+) {
   if (
     path.dirname(source) === source ||
     path.dirname(destination) === destination
@@ -628,13 +754,17 @@ export async function relocate(
     throw new ToolRuntimeError("FILE_PATH_CONFLICT", "请指定具体子目录或文件");
   const from = await canonicalPath(source),
     to = await canonicalPath(destination);
-  if (withinPath(from, to) || withinPath(to, from))
+  if (!write && (withinPath(from, to) || withinPath(to, from)))
     throw new ToolRuntimeError(
       "FILE_PATH_CONFLICT",
       "源路径与目标路径应相互独立"
     );
   await journals.assertAvailable([from, to]);
   const existing = await stat(to);
+  if (write && (existing ? version(existing) : null) !== write.expected)
+    changed("文件已被其他程序修改，请重新读取后重试");
+  if (write && existing && !existing.isFile())
+    throw new ToolRuntimeError("INVALID_FILE", "请选择普通文件");
   if (existing && !overwrite)
     throw new ToolRuntimeError(
       "FILE_EXISTS",
@@ -701,7 +831,17 @@ export async function relocate(
       held = await HeldTarget.create(to, access, operation.record.directory);
       checkpoint(operation, "container", held.container);
     }
-    await copyTree(from, stage, access, context, original, staged, operation);
+    if (write)
+      await stageContent(
+        stage,
+        write.content,
+        existing?.mode ?? 0o600,
+        access,
+        staged,
+        operation
+      );
+    else
+      await copyTree(from, stage, access, context, original, staged, operation);
     await verify(original, access);
     await verify(staged, access, true);
     await access.guard([source, destination, stage]);
@@ -743,7 +883,9 @@ export async function relocate(
     } catch {
       throw new ToolRecoveryError(
         "FILE_CHANGED",
-        `发布后目标路径发生变化，已保留源路径 ${from}；请检查目标 ${to} 后重试`,
+        write
+          ? `写入后目标路径发生变化，请检查目标 ${to} 后重试`
+          : `发布后目标路径发生变化，已保留源路径 ${from}；请检查目标 ${to} 后重试`,
         { sourcePath: from, targetPath: to }
       );
     }
@@ -852,7 +994,9 @@ export async function recoverReplacement(
         changed("目标父目录仍需人工确认，已保留现场");
       return new ToolRecoveryError(
         "FILE_TRANSFER_RECOVERED",
-        "文件操作中断，已清理本次创建的空父目录，源路径保持原样",
+        record.source === record.target
+          ? "文件写入中断，已清理本次创建的空父目录"
+          : "文件操作中断，已清理本次创建的空父目录，源路径保持原样",
         {
           sourcePath: record.source,
           targetPath: record.target,
@@ -995,8 +1139,12 @@ export async function recoverReplacement(
     committed
       ? "文件操作中断后的暂存已清理，请检查目标后重新发起后续操作"
       : record.hadTarget
-        ? "文件操作中断，旧目标已恢复，源路径保持原样"
-        : "文件操作中断，已撤回未完成的目标，源路径保持原样",
+        ? record.source === record.target
+          ? "文件写入中断，原内容已恢复"
+          : "文件操作中断，旧目标已恢复，源路径保持原样"
+        : record.source === record.target
+          ? "文件写入中断，已撤回未完成的目标"
+          : "文件操作中断，已撤回未完成的目标，源路径保持原样",
     {
       sourcePath: record.source,
       targetPath: record.target,

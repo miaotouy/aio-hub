@@ -4,7 +4,7 @@
 import {
   hasFileRecoveryError,
   needsFileRecovery,
-  isFileTransferTask,
+  isRecoverableFileTask,
 } from "../../shared/runtime/file-recovery";
 import { isToolId } from "../../shared/runtime/tool-id";
 import type {
@@ -237,7 +237,7 @@ export class BackendToolRuntime {
       (!Number.isSafeInteger(task.fileRecoveryResolvedAt) ||
         task.fileRecoveryResolvedAt < 0 ||
         !terminal(task) ||
-        !isFileTransferTask(task) ||
+        !isRecoverableFileTask(task) ||
         !hasFileRecoveryError(task))
     )
       throw new ToolRuntimeError("INVALID_STORAGE", "文件恢复确认记录格式无效");
@@ -980,7 +980,7 @@ export class BackendToolRuntime {
   private fileRecoveryVersion(task: ToolTaskSnapshot): string | undefined {
     if (
       !terminal(task) ||
-      !isFileTransferTask(task) ||
+      !isRecoverableFileTask(task) ||
       !needsFileRecovery(task)
     )
       return undefined;
@@ -1191,7 +1191,7 @@ export class BackendToolRuntime {
       const record = await this.storage.findTask({ id });
       if (!record) return false;
       const task = this.validateRecord(record);
-      if (!isFileTransferTask(task)) return false;
+      if (!isRecoverableFileTask(task)) return false;
       if (
         !terminal(task) ||
         this.running.has(id) ||
@@ -1263,7 +1263,7 @@ export class BackendToolRuntime {
           "TASK_RESULT_IN_USE",
           "任务结果仍在使用或等待保存，请稍后重试"
         );
-      if (!isFileTransferTask(task) || !hasFileRecoveryError(task))
+      if (!isRecoverableFileTask(task) || !hasFileRecoveryError(task))
         throw new ToolRuntimeError(
           "FILE_RECOVERY_NOT_REQUIRED",
           "这项任务没有待确认的文件恢复"

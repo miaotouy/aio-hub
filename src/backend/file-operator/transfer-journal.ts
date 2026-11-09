@@ -7,6 +7,7 @@ import { applicationPath } from "../../background-runtime/host/application-files
 import { withinPath } from "../../background-runtime/host/file-security";
 import { openSessionDatabase, type SessionDatabase } from "../chat/database";
 import { ToolRecoveryError, ToolRuntimeError } from "../tools/types";
+import { FILE_RECOVERY_METHODS } from "../../shared/runtime/file-recovery";
 import type { JsonValue } from "../../shared/runtime/tools";
 import { recoverReplacement } from "./transfer";
 
@@ -101,7 +102,9 @@ function parse(text: string): ReplacementRecord {
     typeof value.taskId !== "string" ||
     !value.taskId ||
     value.taskId.length > 128 ||
-    !["copy_file", "move_file"].includes(String(value.method)) ||
+    !(FILE_RECOVERY_METHODS as readonly string[]).includes(
+      String(value.method)
+    ) ||
     !validInfo(value.parent) ||
     !value.parent.directory ||
     ![
@@ -137,8 +140,10 @@ function parse(text: string): ReplacementRecord {
     base = "." + path.basename(record.target) + ".aio-" + record.id;
   if (
     parent === record.target ||
-    withinPath(record.source, record.target) ||
-    withinPath(record.target, record.source) ||
+    (["copy_file", "move_file"].includes(record.method)
+      ? withinPath(record.source, record.target) ||
+        withinPath(record.target, record.source)
+      : record.source !== record.target) ||
     record.stage !== path.join(parent, base + ".tmp") ||
     record.directory !== path.join(parent, base + ".previous")
   )
@@ -166,7 +171,8 @@ function parse(text: string): ReplacementRecord {
           path.dirname(filename) !==
             (index ? plan.paths[index - 1] : plan.anchorPath)
       ) ||
-      withinPath(record.source, plan.paths[0]) ||
+      (record.source !== record.target &&
+        withinPath(record.source, plan.paths[0])) ||
       plan.paths[plan.paths.length - 1] !== parent
     )
       invalid();

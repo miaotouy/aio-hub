@@ -19,6 +19,7 @@ import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../../background-runtime
 import type {
   ToolTaskSnapshot,
   ToolTaskRead,
+  ToolTaskCommand,
   ToolRuntimeRpc,
 } from "../../../shared/runtime/tools";
 import { createBackendToolsClient } from "../../../shared/runtime/tool-client";
@@ -1083,6 +1084,11 @@ it.each([
   "nested-file-create",
   "nested-directory-create",
   "nested-parent-ready",
+  "write-replace",
+  "append-replace",
+  "diff-replace",
+  "nested-write-create",
+  "write-review",
 ])(
   "recovers a crashed %s into its original receipt before packaged Worker startup admits effects",
   async (kind) => {
@@ -1098,17 +1104,33 @@ it.each([
       data = path.join(temp, "data"),
       workspace = path.join(data, "workspace");
     const directory = kind.includes("directory"),
-      replacing = kind.endsWith("replace") || kind === "file-review";
+      writing = ["write", "append", "diff"].some((name) => kind.includes(name)),
+      review = kind.endsWith("-review"),
+      replacing = kind.endsWith("replace") || review;
     const source = path.join(workspace, "source"),
       target = path.join(
         workspace,
         ...(kind.startsWith("nested") ? ["new", "deep", "target"] : ["target"])
       );
-    const command = {
+    const command: ToolTaskCommand = {
       operationId: "crash-file-transfer",
       toolId: "aio-file-operator",
-      method: "move_file",
-      args: { sourcePath: source, targetPath: target, allowOverwrite: true },
+      method: writing
+        ? kind.startsWith("append")
+          ? "append_file"
+          : kind.startsWith("diff")
+            ? "apply_diff"
+            : "write_file"
+        : "move_file",
+      args: writing
+        ? {
+            path: target,
+            content: "replacement contents",
+            search: "original",
+            replace: "replacement",
+            allowOverwrite: true,
+          }
+        : { sourcePath: source, targetPath: target, allowOverwrite: true },
     };
     let running: Awaited<ReturnType<typeof worker>> | undefined;
     try {
@@ -1164,14 +1186,13 @@ it.each([
       await expect(
         promisify(execFile)("bun", [script], { cwd: root, windowsHide: true })
       ).rejects.toMatchObject({ code: 73 });
-      if (kind === "file-review")
-        await fs.writeFile(target, "external edit to preserve");
+      if (review) await fs.writeFile(target, "external edit to preserve");
       running = await worker(bundle, data);
       const client = createBackendToolsClient({
         call: (method, payload) => running!.call(method, payload),
       });
       let task = (await client.findTask(command.operationId))!;
-      if (kind === "file-review") {
+      if (review) {
         expect(task.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
         await expect(client.clearTaskResult(task.id)).rejects.toMatchObject({
           code: "TASK_RESULT_RECOVERY_REQUIRED",
@@ -1209,7 +1230,7 @@ it.each([
         status: "interrupted",
         error: { code: "FILE_TRANSFER_RECOVERED" },
         result: {
-          sourcePath: source,
+          sourcePath: writing ? target : source,
           targetPath: target,
           recovery: "rolledBack",
         },

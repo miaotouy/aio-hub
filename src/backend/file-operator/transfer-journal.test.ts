@@ -79,6 +79,7 @@ async function paused(
       remember.call(this,bucket,filename,info);
       if ((stop==="parents" && bucket==="parents") ||
           (stop==="staging" && bucket==="staged" && !info.directory) ||
+          (stop==="staged-body" && bucket==="staged" && !info.directory && info.size>0) ||
           (stop==="publishing" && bucket==="published" && !info.directory) ||
           (stop==="copied" && bucket==="published" && !info.directory && info.size>0) ||
           (stop==="restoring" && bucket==="rollback" && !info.directory)) pause(this.record);
@@ -100,6 +101,9 @@ async function paused(
     fs.open=async(...args)=>{
       if(noLinks&&["restoring","restored"].includes(stop)&&args[1]==="wx+"&&String(args[0]).endsWith(${JSON.stringify(path.sep + "target" + path.sep + "b.txt")}))throw Error("Injected publication failure");
       const handle=await open(...args);
+      if(stop==="partial-write"&&args[1]==="wx+"&&String(args[0]).endsWith(".tmp")){
+        const write=handle.write.bind(handle);handle.write=async(...params)=>{const result=await write(...params);pause({});return result;};
+      }
       if(noLinks&&stop==="copying"&&args[1]==="wx+"&&String(args[0]).includes(${JSON.stringify(path.sep + "target")})){
         const write=handle.write.bind(handle);
         handle.write=async(...params)=>{const result=await write(...params);pause({});return result;};
@@ -107,7 +111,7 @@ async function paused(
       return handle;
     };
     const service=createFileOperatorTool(root,{loadPolicy:async()=>({sandboxMode:"whitelist",allowedDirectories:[files],blackListRules:[],maxFileSize:1048576})});
-    await service.methods.find(m=>m.metadata.name===${JSON.stringify(method)}).invoke({sourcePath:files+${JSON.stringify(path.sep + "source")},targetPath:destination,allowOverwrite:true},{taskId:"crash-task",settings:{},signal:new AbortController().signal,reportProgress(){},requestApproval:async()=>{throw Error("Unexpected approval");}});
+    await service.methods.find(m=>m.metadata.name===${JSON.stringify(method)}).invoke({sourcePath:files+${JSON.stringify(path.sep + "source")},targetPath:destination,...(!["copy_file","move_file"].includes(${JSON.stringify(method)})?{path:destination}:{}),content:"replacement".repeat(stop==="partial-write"?60001:1),search:"original",replace:"replacement",allowOverwrite:true},{taskId:"crash-task",settings:{},signal:new AbortController().signal,reportProgress(){},requestApproval:async()=>{throw Error("Unexpected approval");}});
     throw Error("Missed crash point");
   `,
     "utf8"
@@ -870,4 +874,67 @@ it("rejects a corrupted parent creation chain before touching any existing direc
   expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
     "new a"
   );
+});
+
+// Editing shares the complete file transaction: before commit the original is restored, after commit the accepted body remains.
+it.each([
+  "accepted",
+  "staging",
+  "staged-body",
+  "displacing",
+  "publishing",
+  "committed",
+])(
+  "recovers an interrupted existing-file write at %s without losing the original or replaying an edit",
+  async (phase) => {
+    await fs.rm(target(), { recursive: true });
+    await fs.writeFile(target(), "original");
+    const owner = await paused(phase, "write_file");
+    await owner.crash();
+    const reports = await store().recover();
+    expect(reports[0].error).toMatchObject({
+      code: "FILE_TRANSFER_RECOVERED",
+      details: { recovery: phase === "committed" ? "published" : "rolledBack" },
+    });
+    expect(await fs.readFile(target(), "utf8")).toBe(
+      phase === "committed" ? "replacement" : "original"
+    );
+    expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+  }
+);
+it.each(["append_file", "apply_diff"])(
+  "restores the original after a real %s owner dies during publication",
+  async (method) => {
+    await fs.rm(target(), { recursive: true });
+    await fs.writeFile(target(), "original");
+    const owner = await paused("publishing", method);
+    await owner.crash();
+    expect((await store().recover())[0].error.code).toBe(
+      "FILE_TRANSFER_RECOVERED"
+    );
+    expect(await fs.readFile(target(), "utf8")).toBe("original");
+  }
+);
+it("recovers a new nested-file write and prunes its created parents after a real crash", async () => {
+  const owner = await paused("publishing", "write_file", false, true);
+  await owner.crash();
+  const reports = await store().recover();
+  expect(reports[0].error).toMatchObject({
+    code: "FILE_TRANSFER_RECOVERED",
+    details: {
+      parentPaths: [path.join(files, "new"), path.join(files, "new/deep")],
+    },
+  });
+  expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+});
+it("keeps a write's unverified stage and original file after a real partial-body crash", async () => {
+  await fs.rm(target(), { recursive: true });
+  await fs.writeFile(target(), "original");
+  const owner = await paused("partial-write", "write_file");
+  await owner.crash();
+  const reports = await store().recover();
+  expect(reports[0].error.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+  expect(await fs.readFile(target(), "utf8")).toBe("original");
+  const details = reports[0].error.details as { stagePath: string };
+  expect((await fs.stat(details.stagePath)).size).toBeGreaterThan(0);
 });

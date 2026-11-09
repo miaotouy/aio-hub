@@ -26,7 +26,7 @@ import { extractOfficeText } from "../../background-runtime/documents/office-tex
 import { LegacyDocumentText } from "../../background-runtime/documents/legacy-text";
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
 import { FileOperationLanes } from "./lanes";
-import { relocate } from "./transfer";
+import { relocate, publishFile } from "./transfer";
 import { FileReplacementJournals } from "./transfer-journal";
 import { presentFileOperationResult } from "../../tools/aio-file-operator/utils/agentResult";
 
@@ -262,63 +262,6 @@ export function createFileOperatorTool(
       };
     } finally {
       await handle.close();
-    }
-  }
-  async function ensureParent(filename: string, access: Access) {
-    const parent = path.dirname(filename);
-    await access.guard([parent]);
-    await fs.mkdir(parent, { recursive: true });
-    await access.guard([filename, parent]);
-  }
-  /** Publish one fully written temporary file; a rejected/cancelled edit leaves the accepted original intact. */
-  async function publish(
-    filename: string,
-    content: Uint8Array,
-    access: Access,
-    context: ToolCallContext,
-    expected: string | null
-  ) {
-    access.security.ensureSize(content.byteLength);
-    await access.guard([filename]);
-    const target = await canonicalPath(filename);
-    await ensureParent(target, access);
-    const temp = path.join(
-      path.dirname(target),
-      `.${path.basename(target)}.aio-${crypto.randomUUID()}.tmp`
-    );
-    await access.guard([temp]);
-    let opened = false;
-    try {
-      const current = await fs.stat(target).catch((error) => {
-        if (missing(error)) return undefined;
-        throw error;
-      });
-      const handle = await fs.open(temp, "wx", current?.mode ?? 0o600);
-      opened = true;
-      try {
-        await handle.writeFile(content, { signal: context.signal });
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      await access.guard([filename, temp]);
-      const latest = await fs.stat(target).catch((error) => {
-        if (missing(error)) return undefined;
-        throw error;
-      });
-      if (expected !== null && (!latest || version(latest) !== expected))
-        fail("FILE_CHANGED", "文件已被其他程序修改，请重新读取后重试");
-      if (expected === null) {
-        await fs.link(temp, target);
-        await fs.unlink(temp);
-        opened = false;
-      } else {
-        await fs.rename(temp, target);
-        opened = false;
-      }
-      return target;
-    } finally {
-      if (opened) await fs.rm(temp, { force: true });
     }
   }
   async function entries(
@@ -591,7 +534,15 @@ export function createFileOperatorTool(
             if (target === filename) expected = before.version;
           }
           const bytes = Buffer.from(content, "utf8");
-          const saved = await publish(target, bytes, access, context, expected);
+          const saved = await publishFile(
+            method,
+            target,
+            bytes,
+            expected,
+            access,
+            context,
+            replacementJournals
+          );
           return result("文件修改已保存", {
             path: saved,
             size: bytes.length,

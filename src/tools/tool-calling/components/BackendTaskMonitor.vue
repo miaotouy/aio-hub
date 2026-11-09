@@ -5,7 +5,7 @@ import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDi
 import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import {
   needsFileRecovery as needsRecovery,
-  isFileTransferTask,
+  isRecoverableFileTask,
 } from "@/shared/runtime/file-recovery";
 import { backendToolsClient } from "@/services/backend-tools-client";
 import { toolCatalog } from "@/services/tool-catalog";
@@ -177,7 +177,7 @@ async function resolveRecovery() {
     !version ||
     acting.value ||
     active(task) ||
-    !isFileTransferTask(task) ||
+    !isRecoverableFileTask(task) ||
     !needsRecovery(task)
   )
     return;
@@ -378,7 +378,7 @@ onUnmounted(() => {
             >
           </div>
           <section
-            v-if="needsRecovery(selected) && isFileTransferTask(selected)"
+            v-if="needsRecovery(selected) && isRecoverableFileTask(selected)"
             class="task-approval"
           >
             <p>检查执行结果中的保留路径，并完成文件整理后确认。</p>

@@ -10,6 +10,13 @@ export const hasFileRecoveryError = (task: ToolTaskSnapshot) =>
   ].includes(task.error?.code ?? "");
 export const needsFileRecovery = (task: ToolTaskSnapshot) =>
   hasFileRecoveryError(task) && task.fileRecoveryResolvedAt === undefined;
-export const isFileTransferTask = (task: ToolTaskSnapshot) =>
+export const FILE_RECOVERY_METHODS = [
+  "copy_file",
+  "move_file",
+  "write_file",
+  "append_file",
+  "apply_diff",
+] as const;
+export const isRecoverableFileTask = (task: ToolTaskSnapshot) =>
   task.toolId === "aio-file-operator" &&
-  ["copy_file", "move_file"].includes(task.method);
+  (FILE_RECOVERY_METHODS as readonly string[]).includes(task.method);

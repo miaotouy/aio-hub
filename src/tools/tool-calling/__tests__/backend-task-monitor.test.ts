@@ -214,7 +214,7 @@ it("keeps recovery protected on cancellation and enables a separate clear after 
   ).toBeUndefined();
 });
 it("reviews the captured recovery version without replacing a newly selected task", async () => {
-  const pending = recoveryTask(),
+  const pending = { ...recoveryTask(), method: "apply_diff" },
     dialog = deferred<void>();
   mocks.taskHistory.mockResolvedValue({ tasks: [pending, task("other")] });
   mocks.read.mockImplementation(async (id) =>

@@ -35,6 +35,7 @@ import { USER_PROFILE_REPOSITORY_METHODS } from "../src/shared/runtime/user-prof
 import { SESSION_REPOSITORY_METHODS } from "../src/shared/runtime/sessions";
 import { AGENT_REPOSITORY_METHODS } from "../src/shared/runtime/agents";
 
+import { REPOSITORY_ARCHIVE_METHODS } from "../src/shared/runtime/repository-archive";
 import { TOOL_RUNTIME_METHODS } from "../src/shared/runtime/tools";
 import type {
   HostServiceHandler,
@@ -635,6 +636,7 @@ export class BackgroundRuntime {
     if (
       ![
         ...TOOL_RUNTIME_METHODS,
+        ...REPOSITORY_ARCHIVE_METHODS,
         ...STARTUP_METHODS,
         ...PLUGIN_MANAGEMENT_METHODS,
         ...FILE_OPERATOR_SETTINGS_METHODS,

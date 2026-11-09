@@ -75,6 +75,8 @@ import {
   type AgentRepositoryRpc,
 } from "../shared/runtime/agents";
 
+import { RepositoryArchives } from "./repository-archive/runtime";
+import { REPOSITORY_ARCHIVE_METHODS } from "../shared/runtime/repository-archive";
 import { TOOL_RUNTIME_METHODS } from "../shared/runtime/tools";
 import type { ToolRuntimeRpc, ToolTaskCursor } from "../shared/runtime/tools";
 import type { ContextFilePolicy } from "../background-runtime/host/context-file-policy";
@@ -128,6 +130,7 @@ export class BackendServices {
   readonly agents: AgentRepository;
   readonly registry: BackendToolRegistry;
   readonly tools: BackendToolRuntime;
+  readonly repositoryArchives: RepositoryArchives;
   readonly discovery: BackendToolDiscovery;
   private ready: Promise<void>;
   private contextLifetime = new AbortController();
@@ -245,6 +248,14 @@ export class BackendServices {
       new BackendToolApprovalPolicy(root, models ?? (() => undefined)),
       publishToolSettingsChanged
     ));
+    this.repositoryArchives = new RepositoryArchives(
+      sessions,
+      tools,
+      async () => {
+        await this.ready;
+        await this.subAgents?.().checkpoint();
+      }
+    );
     this.vcpTools = new BackendVcpTools(root, tools);
     const vcpRuntime = (this.vcpRuntime = new VcpRuntime(root, {
       settings: this.vcpSettings,
@@ -427,6 +438,17 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    if ((REPOSITORY_ARCHIVE_METHODS as readonly string[]).includes(method)) {
+      assertArguments(payload);
+      if (Object.keys(payload).some((key) => key !== "id"))
+        throw new ToolRuntimeError(
+          "INVALID_REPOSITORY_SNAPSHOT",
+          "备份标识无效，请重新导出配置"
+        );
+      return method === "repositories.export"
+        ? this.repositoryArchives.export(payload.id as string)
+        : this.repositoryArchives.release(payload.id as string);
+    }
     if (
       method === "plugins.readRuntime" ||
       method === "plugins.refreshRuntime"
@@ -943,6 +965,7 @@ export class BackendServices {
     this.contextLifetime.abort();
     try {
       try {
+        await this.repositoryArchives.shutdown();
         await this.ready;
       } finally {
         await this.pluginRuntime.shutdown();

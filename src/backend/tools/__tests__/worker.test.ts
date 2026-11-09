@@ -225,9 +225,11 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       "data-filter",
       "text-diff",
       "process",
+      "web-distillery",
       "aio-plugin-manager",
       "aio-plugin-ocr",
       "aio-file-operator",
+      "web-canvas",
       "vcp-connector",
     ]);
     expect(await client.listTasks()).toEqual([]);
@@ -684,7 +686,7 @@ it("persists versioned Agent RPC writes and retries across a packaged Bun restar
 
 // Covers the actual bundled bun:sqlite path, durable receipts and a full tree
 // larger than the former 8 MiB IPC frame cap.
-it("keeps accepted session trees and receipts across a packaged Bun restart", async () => {
+it("keeps accepted session trees, paired backups and receipts across a packaged Bun restart", async () => {
   const { createSessionRepositoryClient } =
     await import("../../../shared/runtime/sessions");
   type Rpc = import("../../../shared/runtime/sessions").SessionRepositoryRpc;
@@ -743,6 +745,55 @@ it("keeps accepted session trees and receipts across a packaged Bun restart", as
     await client.prepareSnapshotCapture(command.session.id);
     await client.clearSnapshots(command.session.id);
     const diagnostics = await client.readSnapshots(command.session.id);
+    const task = await running.call<ToolTaskSnapshot>("tools.submit", {
+      operationId: "paired-backup-pending-process",
+      toolId: "process",
+      method: "run",
+      args: { executable: process.execPath, args: ["-e", "process.exit(0)"] },
+    });
+    await observe(
+      () => running!.call<ToolTaskRead>("tools.getTask", { taskId: task.id }),
+      (value) => value.snapshot.status === "waitingApproval"
+    );
+    const snapshot = await running.call<
+      import("../../../shared/runtime/repository-archive").RepositorySnapshot
+    >("repositories.export", { id: crypto.randomUUID() });
+    const { DatabaseSync } = await import("node:sqlite");
+    const sessionBackup = new DatabaseSync(snapshot.sessions, {
+      readOnly: true,
+    });
+    const toolBackup = new DatabaseSync(snapshot.tools, { readOnly: true });
+    try {
+      expect(
+        JSON.parse(
+          String(
+            sessionBackup
+              .prepare("SELECT document_json FROM sessions WHERE id=?")
+              .get(command.session.id)?.document_json
+          )
+        ).nodes.root.content
+      ).toBe(command.session.nodes.root.content);
+      const savedTask = toolBackup
+        .prepare("SELECT snapshot_json FROM tool_tasks WHERE id=?")
+        .get(task.id);
+      expect(JSON.parse(String(savedTask?.snapshot_json))).toMatchObject({
+        id: task.id,
+        operationId: "paired-backup-pending-process",
+        status: "waitingApproval",
+        approval: { status: "pending" },
+      });
+    } finally {
+      sessionBackup.close();
+      toolBackup.close();
+    }
+    await running.call("repositories.release", { id: snapshot.id });
+    await expect(fs.stat(snapshot.sessions)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(fs.stat(snapshot.tools)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await running.call("tools.cancelAndDrain", { taskId: task.id });
     expect((await client.list()).sessions).toEqual([
       expect.objectContaining({
         id: command.session.id,

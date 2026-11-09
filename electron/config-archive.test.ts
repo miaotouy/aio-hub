@@ -84,6 +84,7 @@ describe("Electron configuration backups", () => {
       "Network/Cookies",
       "Cache/data",
       "runtime/plugin-chat/call-abcdef/input.json",
+      "backend/tool-transfer/owned-snapshot.sqlite",
       "Local State",
       "declarative_performance_observer.db",
       "Extension State/data",
@@ -189,6 +190,7 @@ describe("Electron configuration backups", () => {
       "module/NUL.txt",
       "module/trailing. ",
       "Network/Cookies",
+      "backend/tool-transfer/hostile.sqlite",
     ]) {
       const zip = await archive({
         "module/config.json": "changed",

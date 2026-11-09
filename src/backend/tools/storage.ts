@@ -34,5 +34,9 @@ export interface ToolRuntimeStorage {
   }): Promise<ToolTaskSnapshot[]>;
   /** Marks terminal records cold without deleting receipts, admission or results. */
   archive(ids: readonly string[], at: number): Promise<void>;
+  /** Real database stores prepare a private file before the shared synchronous capture point. */
+  prepareSnapshot?(): Promise<
+    import("../repository-archive/snapshot").PreparedRepositorySnapshot
+  >;
   close?(): Promise<void>;
 }

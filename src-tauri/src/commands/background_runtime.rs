@@ -765,6 +765,8 @@ pub async fn background_runtime_call(
             | "sessions.reconcile"
             | "sessions.diagnostics"
             | "sessions.clearQuarantine"
+            | "repositories.export"
+            | "repositories.release"
             | "sessions.exportRepository"
             | "sessions.importRepository"
             | "tools.query"

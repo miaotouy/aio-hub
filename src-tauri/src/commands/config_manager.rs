@@ -94,6 +94,13 @@ fn is_runtime_config_path(relative: &str) -> bool {
         || value.starts_with("runtime/plugin-chat/")
 }
 
+fn is_repository_transfer_path(relative: &str) -> bool {
+    let value = relative.replace('\\', "/").to_ascii_lowercase();
+    ["llm-chat/session-transfer", "backend/tool-transfer"]
+        .iter()
+        .any(|root| value == *root || value.starts_with(&format!("{root}/")))
+}
+
 /// 获取配置文件列表
 #[tauri::command]
 pub async fn list_config_files(app: AppHandle) -> Result<HashMap<String, Vec<String>>, String> {
@@ -209,7 +216,12 @@ pub async fn export_all_configs_to_zip(app: AppHandle) -> Result<Vec<u8>, String
                     .unwrap_or(e.path())
                     .to_string_lossy(),
             )
-            && e.path() != app_data_dir.join("llm-chat/session-transfer")
+            && !is_repository_transfer_path(
+                &e.path()
+                    .strip_prefix(&app_data_dir)
+                    .unwrap_or(e.path())
+                    .to_string_lossy(),
+            )
     }) {
         let entry = entry.map_err(|e| format!("遍历目录失败: {}", e))?;
         let path = entry.path();
@@ -397,10 +409,9 @@ pub async fn import_all_configs_from_zip(
         }
         let protected = name.to_ascii_lowercase();
         if protected.starts_with("llm-chat/session-repository.sqlite-")
-            || protected.starts_with("llm-chat/session-transfer/")
-            || protected == "llm-chat/session-transfer"
+            || is_repository_transfer_path(name)
         {
-            return Err("备份含运行中的会话数据库临时文件，请使用新版应用重新导出配置".into());
+            return Err("备份含运行中的数据库临时文件，请使用新版应用重新导出配置".into());
         }
         if entry
             .unix_mode()
@@ -432,9 +443,9 @@ pub async fn import_all_configs_from_zip(
         let target_path = app_data_dir.join(&file_name);
 
         if file_name.starts_with("llm-chat/session-repository.sqlite-")
-            || file_name.starts_with("llm-chat/session-transfer/")
+            || is_repository_transfer_path(&file_name)
         {
-            return Err("备份含运行中的会话数据库临时文件，请使用新版应用重新导出配置".into());
+            return Err("备份含运行中的数据库临时文件，请使用新版应用重新导出配置".into());
         }
         if file_name.eq_ignore_ascii_case("llm-chat/session-repository.sqlite") {
             let operation_id = uuid::Uuid::new_v4().to_string();

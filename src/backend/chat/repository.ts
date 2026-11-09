@@ -4,6 +4,7 @@ import {
   decodeLegacySubAgents,
   LEGACY_SUB_AGENT_FILES,
 } from "../sub-agents/legacy";
+import { prepareRepositorySnapshot } from "../repository-archive/snapshot";
 import { restoreSubAgentsNow } from "../sub-agents/archive";
 import type { SubAgentAppendCommand } from "../sub-agents/journal";
 import { SubAgentJournal, SUB_AGENT_SCHEMA } from "../sub-agents/journal";
@@ -1061,15 +1062,26 @@ export class SessionRepository {
         : null;
     });
   }
-  exportRepository(): Promise<string> {
+  prepareSnapshot() {
     return this.track(async () => {
       await this.ready();
-      const filename = await this.safe(
-        `llm-chat/session-transfer/${crypto.randomUUID()}.sqlite`
+      return prepareRepositorySnapshot(
+        this.root,
+        `llm-chat/session-transfer/${crypto.randomUUID()}.sqlite`,
+        () => this.database
       );
-      await fs.mkdir(path.dirname(filename), { recursive: true });
-      this.database.prepare("VACUUM INTO ?").run(filename);
-      return filename;
+    });
+  }
+  exportRepository(): Promise<string> {
+    return this.track(async () => {
+      const snapshot = await this.prepareSnapshot();
+      try {
+        snapshot.write();
+        return snapshot.path;
+      } catch (error) {
+        await snapshot.dispose();
+        throw error;
+      }
     });
   }
   importRepository(

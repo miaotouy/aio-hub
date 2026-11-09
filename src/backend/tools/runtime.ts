@@ -1005,6 +1005,36 @@ export class BackendToolRuntime {
       )
     );
   }
+  /** Both VACUUM statements run in one JavaScript turn, after all preceding tool commits. */
+  async captureRepositories(
+    sessions: import("../repository-archive/snapshot").PreparedRepositorySnapshot
+  ) {
+    await this.initialize();
+    await this.flushResults();
+    return this.transaction(async () => {
+      if (this.closing)
+        throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+      if (this.unsaved.size || this.pendingResults.size)
+        throw new ToolRuntimeError(
+          "RESULTS_PENDING_SAVE",
+          "工具结果等待保存，请恢复磁盘可写状态后重试备份"
+        );
+      if (!this.storage.prepareSnapshot)
+        throw new ToolRuntimeError(
+          "SNAPSHOT_UNAVAILABLE",
+          "工具备份暂不可用，请重新启动应用"
+        );
+      const tools = await this.storage.prepareSnapshot();
+      try {
+        sessions.write();
+        tools.write();
+        return tools;
+      } catch (error) {
+        await tools.dispose();
+        throw error;
+      }
+    });
+  }
   async findTask(operationId: string): Promise<ToolTaskSnapshot | null> {
     if (
       typeof operationId !== "string" ||

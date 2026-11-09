@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { prepareRepositorySnapshot } from "../repository-archive/snapshot";
 import path from "node:path";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { openSessionDatabase, type SessionDatabase } from "../chat/database";
@@ -320,6 +322,17 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
       } catch {}
       throw error;
     }
+  }
+  async prepareSnapshot() {
+    const db = await this.database();
+    return prepareRepositorySnapshot(
+      this.root,
+      `backend/tool-transfer/${randomUUID()}.sqlite`,
+      () => {
+        if (this.db !== db) throw new Error("工具数据库已关闭，请重新导出配置");
+        return db;
+      }
+    );
   }
   async close() {
     await this.opening?.catch(() => {});

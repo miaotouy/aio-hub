@@ -53,6 +53,11 @@
 - `../shared/runtime/startup.ts`：目录／执行快照与 `startup.read/setEnabled` 契约。保存复核任务版本，稳定操作身份回放已接受的策略变更。两宿主广播无载荷 `startup://changed`，窗口只投影和提交人工操作；开启在下次应用启动执行。
 - VCP 异常断线重试从同一后台策略读取，窗口刷新保持后台代与连接。旧 `startupManager` SDK 导出保留读取兼容门面。
 
+## 数据库一致快照
+
+- `repository-archive/runtime.ts` 提供 `repositories.export/release`。调用方生成 UUID，在当前租约内重试复用同一组会话／工具快照；响应丢失或窗口重载后仍能按身份取得并释放。捕获等待后台装配、子 Agent 检查点及工具结果保存，随后在工具写队列中同轮同步执行两个 `VACUUM INTO`，包含 WAL、冷结果与回执。
+- `repository-archive/snapshot.ts` 预留私有空文件，核对文件身份后写入；最多两组托管快照，部分失败、并发释放及正常退出均有清理。配置 ZIP 消费、工具记录受管恢复和异常退出遗留清理继续交接，详见[整体方案第 107 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#107-会话与工具数据库同点快照2026-11-09)。
+
 ## 会话、Agent 与用户档案仓储
 
 - `chat/repository.ts`：`sessions.mutateTree` 按预期版本执行用户树编辑、Undo/Redo 和历史重置，内容、索引与小型回执在同一事务接受；新节点身份随回执持久保存。纯树操作和历史回放位于 `shared/chat/`，前端只在未保存新会话草稿中复用。
@@ -62,7 +67,7 @@
 - `agents/repository.ts`：Agent 配置、版本化命令、迁移及持久回执；工具准入直接读取权威 Agent。
 - `shared/runtime/sessions.ts` / `shared/runtime/agents.ts`：两种桌面宿主共用的命令及投影契约。完整会话 RPC 单帧限额为 128 MiB，宿主提前校验。
 
-客户端保存自己的阅读分支和编辑版本；仓储的更高版本读取不会替旧编辑稿推进版本。全配置归档经后台一致快照导出及事务导入，SQLite 日志文件保持由数据库管理。
+客户端保存自己的阅读分支和编辑版本；仓储的更高版本读取不会替旧编辑稿推进版本。全配置归档中的会话数据库经后台一致快照导出及事务导入，SQLite 日志文件保持由数据库管理。
 
 ## 上下文宏与工具发现
 

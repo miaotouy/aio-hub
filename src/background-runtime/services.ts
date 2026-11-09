@@ -900,7 +900,8 @@ export class BackgroundRuntimeServices {
     }
     if (
       request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
-      (request.method.startsWith("tools.") ||
+      (request.method.startsWith("repositories.") ||
+        request.method.startsWith("tools.") ||
         request.method.startsWith("startup.") ||
         request.method.startsWith("plugins.") ||
         request.method.startsWith("agents.") ||

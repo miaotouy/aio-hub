@@ -100,6 +100,7 @@ fn is_repository_transfer_path(relative: &str) -> bool {
         "llm-chat/session-transfer",
         "backend/tool-transfer",
         "backend/repository-transfer",
+        "backend/repository-archives",
     ]
     .iter()
     .any(|root| value == *root || value.starts_with(&format!("{root}/")))
@@ -114,6 +115,8 @@ const REPOSITORY_DOMAINS: &[(&str, &str)] = &[
 ];
 #[derive(Deserialize)]
 struct RepositorySnapshot {
+    #[serde(default)]
+    lease: Option<Value>,
     sessions: PathBuf,
     tools: PathBuf,
     #[serde(default)]
@@ -275,6 +278,14 @@ pub async fn export_all_configs_to_zip(app: AppHandle) -> Result<Vec<u8>, String
     .and_then(|value| {
         serde_json::from_value(value).map_err(|e| format!("数据库备份回执无效: {e}"))
     });
+    let mut release_payload = serde_json::json!({"id":snapshot_id});
+    if let Some(lease) = snapshot
+        .as_ref()
+        .ok()
+        .and_then(|snapshot| snapshot.lease.as_ref())
+    {
+        release_payload["lease"] = lease.clone();
+    }
     let result = snapshot.and_then(|snapshot| {
         // 在内存中创建 ZIP
         let mut zip_buffer = Vec::new();
@@ -412,7 +423,7 @@ pub async fn export_all_configs_to_zip(app: AppHandle) -> Result<Vec<u8>, String
         app.clone(),
         app.state::<BackgroundJsRuntimeState>(),
         "repositories.release".into(),
-        serde_json::json!({"id":snapshot_id}),
+        release_payload,
         Some(120_000),
         Some(2),
     )

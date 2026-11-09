@@ -1103,7 +1103,8 @@ export class BackendToolRuntime {
   /** All repository VACUUM statements run in one JavaScript turn after preceding tool commits. */
   async captureRepositories(
     sessions: import("../repository-archive/snapshot").PreparedRepositorySnapshot,
-    domains: readonly import("../repository-archive/snapshot").PreparedRepositorySnapshot[] = []
+    domains: readonly import("../repository-archive/snapshot").PreparedRepositorySnapshot[] = [],
+    relative?: string
   ) {
     await this.initialize();
     await this.flushResults();
@@ -1120,7 +1121,7 @@ export class BackendToolRuntime {
           "SNAPSHOT_UNAVAILABLE",
           "工具备份暂不可用，请重新启动应用"
         );
-      const tools = await this.storage.prepareSnapshot();
+      const tools = await this.storage.prepareSnapshot(relative);
       try {
         sessions.write();
         tools.write();

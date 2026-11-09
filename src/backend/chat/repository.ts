@@ -1066,12 +1066,12 @@ export class SessionRepository {
         : null;
     });
   }
-  prepareSnapshot() {
+  prepareSnapshot(relative?: string) {
     return this.track(async () => {
       await this.ready();
       return prepareRepositorySnapshot(
         this.root,
-        `llm-chat/session-transfer/${crypto.randomUUID()}.sqlite`,
+        relative ?? `llm-chat/session-transfer/${crypto.randomUUID()}.sqlite`,
         () => this.database
       );
     });

@@ -1,3 +1,7 @@
+import {
+  RepositorySnapshotLeases,
+  validateSnapshotLease,
+} from "./repository-archive/leases";
 import { DistilleryCookieRepository } from "./web-distillery/cookie-profiles";
 import { DistilleryCookieCrypto } from "./web-distillery/cookie-crypto";
 import { COOKIE_REPOSITORY_METHODS } from "../shared/web-distillery/cookie-profiles";
@@ -260,7 +264,9 @@ export class BackendServices {
         async () => {
           await this.chatSessions.reconcile();
           await this.subAgents?.().reconcile();
-        }
+        },
+        undefined,
+        new RepositorySnapshotLeases(root)
       ));
     this.vcpTools = new BackendVcpTools(root, tools);
     const vcpRuntime = (this.vcpRuntime = new VcpRuntime(root, {
@@ -358,6 +364,7 @@ export class BackendServices {
           : [])
       );
       await tools.initialize();
+      await repositoryArchives.initialize();
       // Core APIs become available while plugin initialization runs under its own lifetime.
       void pluginRuntime.refresh().catch(() => {});
     })();
@@ -469,14 +476,22 @@ export class BackendServices {
         return this.repositoryArchives.import(
           payload as unknown as import("../shared/runtime/repository-archive").RepositoryRestoreCommand
         );
-      if (Object.keys(payload).some((key) => key !== "id"))
+      if (
+        Object.keys(payload).some(
+          (key) =>
+            key !== "id" &&
+            !(method === "repositories.release" && key === "lease")
+        )
+      )
         throw new ToolRuntimeError(
           "INVALID_REPOSITORY_SNAPSHOT",
           "备份标识无效，请重新导出配置"
         );
+      const lease: unknown = payload.lease;
+      validateSnapshotLease(lease);
       return method === "repositories.export"
         ? this.repositoryArchives.export(payload.id as string)
-        : this.repositoryArchives.release(payload.id as string);
+        : this.repositoryArchives.release(payload.id as string, lease);
     }
     if (
       method === "plugins.readRuntime" ||
@@ -767,8 +782,7 @@ export class BackendServices {
     if ((SESSION_REPOSITORY_METHODS as readonly string[]).includes(method)) {
       await this.ready;
       if (method === "sessions.exportRepository") {
-        await this.subAgents?.().checkpoint();
-        return this.sessions.exportRepository();
+        return this.repositoryArchives.exportSession();
       }
       if (method === "sessions.list") return this.sessions.list();
       if (method === "sessions.reconcile") return this.sessions.reconcile();

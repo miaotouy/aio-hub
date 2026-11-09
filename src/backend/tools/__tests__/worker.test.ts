@@ -844,6 +844,34 @@ it("keeps accepted session trees, paired backups and receipts across a packaged 
       code: "ENOENT",
     });
     await running.call("tools.cancelAndDrain", { taskId: task.id });
+    const abandoned = await running.call<
+      import("../../../shared/runtime/repository-archive").RepositorySnapshot
+    >("repositories.export", { id: crypto.randomUUID() });
+    await running.crash();
+    running = await worker(bundle, data);
+    await expect(
+      running.call("repositories.release", {
+        id: abandoned.id,
+        lease: abandoned.lease,
+      })
+    ).rejects.toMatchObject({ code: "REPOSITORY_SNAPSHOT_INTERRUPTED" });
+    await expect(
+      running.call("repositories.release", {
+        id: abandoned.id,
+        lease: abandoned.lease,
+      })
+    ).rejects.toMatchObject({ code: "REPOSITORY_SNAPSHOT_INTERRUPTED" });
+    await expect(
+      running.call("repositories.export", { id: abandoned.id })
+    ).rejects.toMatchObject({ code: "REPOSITORY_SNAPSHOT_INTERRUPTED" });
+    for (const filename of [
+      abandoned.sessions,
+      abandoned.tools,
+      ...Object.values(abandoned.domains ?? {}),
+    ])
+      await expect(fs.stat(filename!)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     expect((await client.list()).sessions).toEqual([
       expect.objectContaining({
         id: command.session.id,

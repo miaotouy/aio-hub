@@ -9,10 +9,12 @@ import {
   type RepositoryRestoreCommand,
   type RepositoryRestoreReceipt,
   type RepositorySnapshot,
+  type RepositorySnapshotLease,
 } from "../../shared/runtime/repository-archive";
 import type { PreparedRepositorySnapshot } from "./snapshot";
 import type { RepositoryDomain } from "./domain";
 import type { RepositoryDomainRestore } from "./restore";
+import { validateSnapshotLease, type RepositorySnapshotLeases } from "./leases";
 function deferred<T = void>() {
   let resolve!: (value: T) => void, reject!: (error: unknown) => void;
   const promise = new Promise<T>((yes, no) => {
@@ -25,8 +27,12 @@ const busy = () =>
   new ToolRuntimeError("REPOSITORY_RESTORING", "配置归档正在处理，请稍后重试");
 /** Owns immutable database snapshots and keeps file owners frozen until the native ZIP consumer finishes. */
 export class RepositoryArchives {
+  private standalone = new Set<Promise<string>>();
   private captures = new Map<string, Promise<RepositorySnapshot>>();
-  private releases = new Map<string, Promise<null>>();
+  private releases = new Map<
+    string,
+    { lease?: RepositorySnapshotLease; promise: Promise<null> }
+  >();
   private snapshots = new Map<
     string,
     { files: readonly PreparedRepositorySnapshot[]; result: RepositorySnapshot }
@@ -53,8 +59,41 @@ export class RepositoryArchives {
       action: () => Promise<RepositoryRestoreReceipt>
     ) => Promise<RepositoryRestoreReceipt> = async (action) => action(),
     private afterRestore: () => Promise<void> = async () => {},
-    private leaseMs = 10 * 60_000
+    private leaseMs = 10 * 60_000,
+    private leases?: RepositorySnapshotLeases
   ) {}
+  initialize(): Promise<void> {
+    return this.leases?.initialize() ?? Promise.resolve();
+  }
+  exportSession(): Promise<string> {
+    if (this.stopping)
+      return Promise.reject(
+        new ToolRuntimeError("RUNTIME_STOPPED", "配置备份服务正在退出")
+      );
+    if (this.importing) return Promise.reject(busy());
+    const task = (async () => {
+      await this.beforeCapture();
+      if (!this.leases) return this.sessions.exportRepository();
+      const id = crypto.randomUUID();
+      await this.leases.begin(id, this.leaseMs, "session");
+      let snapshot: PreparedRepositorySnapshot | undefined;
+      try {
+        snapshot = await this.sessions.prepareSnapshot(
+          this.leases.relative(id, "sessions")
+        );
+        snapshot.write();
+        await this.leases.captured(id, this.leaseMs);
+        return snapshot.path;
+      } catch (error) {
+        await snapshot?.dispose();
+        await this.leases.failed(id);
+        throw error;
+      }
+    })();
+    this.standalone.add(task);
+    void task.finally(() => this.standalone.delete(task)).catch(() => {});
+    return task;
+  }
   registerDomains(...domains: RepositoryDomain[]) {
     for (const domain of domains) {
       if (this.domains.has(domain.key))
@@ -81,6 +120,7 @@ export class RepositoryArchives {
     } catch (error) {
       return Promise.reject(error);
     }
+    id = id.toLowerCase();
     if (this.stopping)
       return Promise.reject(
         new ToolRuntimeError("RUNTIME_STOPPED", "配置备份服务正在退出")
@@ -97,7 +137,10 @@ export class RepositoryArchives {
     const pending = this.captures.get(id);
     if (pending) return pending;
     const previous = this.snapshots.get(id);
-    if (previous) return Promise.resolve(structuredClone(previous.result));
+    if (previous)
+      return (
+        this.leases?.check(id, previous.result.lease) ?? Promise.resolve()
+      ).then(() => structuredClone(previous.result));
     if (this.captures.size + this.snapshots.size >= 2)
       return Promise.reject(
         new ToolRuntimeError(
@@ -123,38 +166,53 @@ export class RepositoryArchives {
     let expired = false;
     const done = (async () => {
       try {
+        await this.leases?.check(id);
         await this.beforeCapture();
         await this.captureScope(async () => {
           const files: PreparedRepositorySnapshot[] = [];
           try {
-            const sessions = await this.sessions.prepareSnapshot();
+            await this.leases?.begin(id, this.leaseMs);
+            const sessions = await this.sessions.prepareSnapshot(
+              this.leases?.relative(id, "sessions")
+            );
             files.push(sessions);
             const domains: RepositoryDomainFiles = {};
             for (const domain of this.domains.values()) {
-              const prepared = await domain.prepareSnapshot();
+              const prepared = await domain.prepareSnapshot(
+                this.leases?.relative(id, domain.key)
+              );
               files.push(prepared);
               domains[domain.key] = prepared.path;
             }
             const tools = await this.tools.captureRepositories(
               sessions,
-              files.slice(1)
+              files.slice(1),
+              this.leases?.relative(id, "tools")
             );
             files.splice(1, 0, tools);
+            const lease = await this.leases?.captured(id, this.leaseMs);
             const result: RepositorySnapshot = {
               id,
               sessions: sessions.path,
               tools: tools.path,
               ...(Object.keys(domains).length ? { domains } : {}),
+              ...(lease ? { lease } : {}),
             };
             this.snapshots.set(id, { files, result });
-            timer = setTimeout(() => {
-              expired = true;
-              gate.resolve();
-            }, this.leaseMs);
+            timer = setTimeout(
+              () => {
+                expired = true;
+                gate.resolve();
+              },
+              lease === undefined
+                ? this.leaseMs
+                : Math.max(1, lease.expiresAt - Date.now())
+            );
             timer.unref?.();
             ready.resolve(structuredClone(result));
           } catch (error) {
-            await Promise.all(files.map((file) => file.dispose()));
+            await Promise.allSettled(files.map((file) => file.dispose()));
+            await this.leases?.failed(id);
             throw error;
           }
           await gate.promise;
@@ -169,6 +227,7 @@ export class RepositoryArchives {
               await Promise.all(entry.files.map((file) => file.dispose()));
               this.snapshots.delete(id);
             }
+            await this.leases?.sweep();
           }
         });
       } catch (error) {
@@ -182,12 +241,30 @@ export class RepositoryArchives {
     void done.finally(() => this.holds.delete(id)).catch(() => {});
     return ready.promise;
   }
-  async release(id: string): Promise<null> {
+  async release(id: string, lease?: RepositorySnapshotLease): Promise<null> {
     this.validateId(id);
+    validateSnapshotLease(lease);
+    lease = lease ? { ...lease } : undefined;
+    id = id.toLowerCase();
     const prior = this.releases.get(id);
-    if (prior) return prior;
+    const same = (a?: RepositorySnapshotLease, b?: RepositorySnapshotLease) =>
+      a?.owner === b?.owner && a?.expiresAt === b?.expiresAt;
+    if (prior) {
+      if (!same(prior.lease, lease))
+        throw new ToolRuntimeError(
+          "REPOSITORY_SNAPSHOT_CHANGED",
+          "备份租约已变化，请重新导出配置"
+        );
+      return prior.promise;
+    }
     const released = (async () => {
       await this.captures.get(id)?.catch(() => {});
+      const local = this.snapshots.get(id)?.result.lease;
+      if (lease && local && !same(lease, local))
+        throw new ToolRuntimeError(
+          "REPOSITORY_SNAPSHOT_CHANGED",
+          "备份租约已变化，请重新导出配置"
+        );
       const hold = this.holds.get(id);
       hold?.release();
       await hold?.done.catch(() => {});
@@ -196,10 +273,11 @@ export class RepositoryArchives {
         await Promise.all(entry.files.map((file) => file.dispose()));
         this.snapshots.delete(id);
       }
+      await this.leases?.release(id, lease);
       if (this.expiredSnapshots.has(id)) throw this.expired();
       return null;
     })();
-    this.releases.set(id, released);
+    this.releases.set(id, { lease, promise: released });
     void released.finally(() => this.releases.delete(id)).catch(() => {});
     return released;
   }
@@ -281,7 +359,12 @@ export class RepositoryArchives {
       return this.importing.key === key
         ? this.importing.promise
         : Promise.reject(busy());
-    if (this.holds.size || this.captures.size || this.snapshots.size)
+    if (
+      this.holds.size ||
+      this.captures.size ||
+      this.snapshots.size ||
+      this.standalone.size
+    )
       return Promise.reject(
         new ToolRuntimeError(
           "REPOSITORY_SNAPSHOT_BUSY",
@@ -419,9 +502,11 @@ export class RepositoryArchives {
       // Release existing and queued file freezes before waiting for capture preparation.
       for (const hold of this.holds.values()) hold.release();
       await Promise.allSettled(this.captures.values());
+      await Promise.allSettled(this.standalone);
       await Promise.allSettled(
         [...this.snapshots.keys()].map((id) => this.release(id))
       );
+      await this.leases?.close();
     })();
     return this.stopping;
   }

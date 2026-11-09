@@ -11,12 +11,17 @@ export type RepositoryDomainKey = keyof typeof REPOSITORY_DOMAIN_PATHS;
 export type RepositoryDomainFiles = Partial<
   Record<RepositoryDomainKey, string>
 >;
+export interface RepositorySnapshotLease {
+  owner: string;
+  expiresAt: number;
+}
 /** The caller supplies one id for retries. Paths remain valid until release, lease expiry or backend shutdown. */
 export interface RepositorySnapshot {
   id: string;
   sessions: string;
   tools: string;
   domains?: RepositoryDomainFiles;
+  lease?: RepositorySnapshotLease;
 }
 export interface RepositoryRestoreCommand {
   operationId: string;
@@ -41,7 +46,10 @@ export interface RepositoryArchiveRpc {
     result: RepositoryRestoreReceipt;
   };
   "repositories.export": { params: { id: string }; result: RepositorySnapshot };
-  "repositories.release": { params: { id: string }; result: null };
+  "repositories.release": {
+    params: { id: string; lease?: RepositorySnapshotLease };
+    result: null;
+  };
 }
 export const REPOSITORY_ARCHIVE_METHODS = [
   "repositories.finishImport",

@@ -326,11 +326,11 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
       throw error;
     }
   }
-  async prepareSnapshot() {
+  async prepareSnapshot(relative?: string) {
     const db = await this.database();
     return prepareRepositorySnapshot(
       this.root,
-      `backend/tool-transfer/${randomUUID()}.sqlite`,
+      relative ?? `backend/tool-transfer/${randomUUID()}.sqlite`,
       () => {
         if (this.db !== db) throw new Error("工具数据库已关闭，请重新导出配置");
         return db;

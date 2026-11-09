@@ -155,8 +155,10 @@ export class CanvasFiles {
     );
     return {
       key: live.key,
-      prepareSnapshot: () =>
-        (this.closing || !this.ready ? dormant : live).prepareSnapshot(),
+      prepareSnapshot: (relative) =>
+        (this.closing || !this.ready ? dormant : live).prepareSnapshot(
+          relative
+        ),
       withRestore: (relative, merge, action) =>
         (this.closing || !this.ready ? dormant : live).withRestore(
           relative,

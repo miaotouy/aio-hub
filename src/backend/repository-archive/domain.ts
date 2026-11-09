@@ -15,7 +15,7 @@ import {
 import type { RepositoryDomainRestore } from "./restore";
 export interface RepositoryDomain {
   key: RepositoryDomainKey;
-  prepareSnapshot(): Promise<PreparedRepositorySnapshot>;
+  prepareSnapshot(relative?: string): Promise<PreparedRepositorySnapshot>;
   withRestore<T>(
     relative: string,
     merge: boolean,
@@ -39,7 +39,7 @@ export function repositoryDomain(
 ): RepositoryDomain {
   return {
     key,
-    async prepareSnapshot() {
+    async prepareSnapshot(relative?: string) {
       const owner = await database();
       const db = "db" in owner ? owner.db : owner;
       let released = false;
@@ -52,7 +52,7 @@ export function repositoryDomain(
       try {
         const prepared = await prepareRepositorySnapshot(
           root,
-          `backend/repository-transfer/${randomUUID()}.sqlite`,
+          relative ?? `backend/repository-transfer/${randomUUID()}.sqlite`,
           () => db
         );
         return {

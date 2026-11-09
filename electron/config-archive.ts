@@ -110,6 +110,7 @@ function excluded(relative: string): boolean {
     parts.slice(0, 2).join("/") === "runtime/plugin-chat" ||
     parts.slice(0, 2).join("/") === "backend/tool-transfer" ||
     parts.slice(0, 2).join("/") === "backend/repository-transfer" ||
+    parts.slice(0, 2).join("/") === "backend/repository-archives" ||
     Object.values(REPOSITORY_DOMAIN_PATHS).some((path) =>
       ["-wal", "-shm", "-journal"].some(
         (suffix) => relative.toLowerCase() === path + suffix
@@ -368,6 +369,7 @@ export class ConfigArchive {
       if (snapshotId)
         await this.repositories!.call("repositories.release", {
           id: snapshotId,
+          ...(snapshot?.lease ? { lease: snapshot.lease } : {}),
         }).catch((error) => {
           if (!failed) throw error;
         });

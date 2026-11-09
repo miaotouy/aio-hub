@@ -85,6 +85,8 @@ describe("Electron configuration backups", () => {
       "Cache/data",
       "runtime/plugin-chat/call-abcdef/input.json",
       "backend/tool-transfer/owned-snapshot.sqlite",
+      "backend/repository-archives/leases.json",
+      "backend/repository-archives/owned-snapshot/sessions.sqlite",
       "Local State",
       "declarative_performance_observer.db",
       "Extension State/data",
@@ -191,6 +193,7 @@ describe("Electron configuration backups", () => {
       "module/trailing. ",
       "Network/Cookies",
       "backend/tool-transfer/hostile.sqlite",
+      "backend/repository-archives/leases.json",
       "backend/tool-runtime.sqlite-wal",
     ]) {
       const zip = await archive({
@@ -325,7 +328,17 @@ it("backs up live domain repositories through Bun and restores before retained J
     new NodeToolRuntimeStorage(root)
   );
   await tools.initialize();
-  const archives = new RepositoryArchives(repository, tools);
+  const { RepositorySnapshotLeases } =
+    await import("../src/backend/repository-archive/leases");
+  const archives = new RepositoryArchives(
+    repository,
+    tools,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    new RepositorySnapshotLeases(root)
+  );
   const { WorldbooksRepository } =
     await import("../src/backend/worldbooks/repository");
   const books = new WorldbooksRepository(root);
@@ -346,7 +359,7 @@ it("backs up live domain repositories through Bun and restores before retained J
     call: (async (method: string, payload: any) => {
       if (method === "repositories.export") return archives.export(payload.id);
       if (method === "repositories.release")
-        return archives.release(payload.id);
+        return archives.release(payload.id, payload.lease);
       if (method === "repositories.import") return archives.import(payload);
       if (method === "repositories.finishImport")
         return archives.finishImport(payload.operationId);

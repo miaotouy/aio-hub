@@ -122,3 +122,8 @@ export type BackgroundCanvasRuntimeChangedEvent = {
 export type BackgroundCanvasFilesChangedEvent = {
   type: "canvas-files-changed";
 };
+
+/** Invalidation only; keys and complete configuration stay in direct settings replies. */
+export type BackgroundDistillerySettingsChangedEvent = {
+  type: "distillery-settings-changed";
+};

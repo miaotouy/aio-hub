@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import { distillerySettings, reloadDistilleryConfig } from "../../config";
 import { ElMessageBox } from "element-plus";
 import { invoke } from "@/platform/native/core";
 import { openUrl } from "@/platform/native/opener";
@@ -59,7 +60,7 @@ watch(
 const handleReset = async () => {
   try {
     await ElMessageBox.confirm(
-      "确定要将网页蒸馏室的所有偏好设置恢复为默认基线值吗？此操作无法撤销。",
+      "确定要将网页蒸馏室的所有偏好设置恢复为默认设置吗？此操作无法撤销。",
       "重置确认",
       {
         confirmButtonText: "确定重置",
@@ -68,12 +69,37 @@ const handleReset = async () => {
         lockScroll: false,
       }
     );
+  } catch {
+    return;
+  }
+  try {
     await store.resetConfig();
     testResult.value = null;
     customMessage.success("蒸馏室设置已重置为默认值");
-  } catch {
-    // 用户取消操作
+  } catch (error) {
+    errorHandler.handle(error, { showToUser: true });
   }
+};
+const handleReload = async () => {
+  if (
+    distillerySettings.dirty.value ||
+    distillerySettings.hasPendingSave.value
+  ) {
+    try {
+      await ElMessageBox.confirm(
+        "重新加载会替换当前窗口的偏好设置草稿，是否继续？",
+        "重新加载设置",
+        {
+          lockScroll: false,
+          confirmButtonText: "重新加载",
+          cancelButtonText: "保留草稿",
+        }
+      );
+    } catch {
+      return;
+    }
+  }
+  await reloadDistilleryConfig();
 };
 
 const handleOpenJinaDocs = async () => {
@@ -148,12 +174,52 @@ const handleTestJinaConnection = async () => {
         <h3 class="header-title">蒸馏偏好设置</h3>
         <p class="header-desc">配置提取引擎、搜索渠道与网络偏好</p>
       </div>
-      <el-button :icon="RotateCcw" @click="handleReset" plain type="danger">
+      <el-button
+        :disabled="
+          !distillerySettings.ready.value ||
+          distillerySettings.loading.value ||
+          distillerySettings.saving.value ||
+          distillerySettings.hasPendingSave.value
+        "
+        :icon="RotateCcw"
+        @click="handleReset"
+        plain
+        type="danger"
+      >
         一键重置
       </el-button>
     </div>
 
-    <div class="settings-sections">
+    <div class="save-status" role="status" aria-live="polite">
+      <span v-if="distillerySettings.error.value" class="save-error">{{
+        distillerySettings.error.value
+      }}</span>
+      <span v-else-if="distillerySettings.loading.value">正在加载设置…</span>
+      <span v-else-if="distillerySettings.saving.value">正在保存…</span>
+      <span v-else-if="distillerySettings.dirty.value">有待保存的修改</span>
+      <span v-else-if="distillerySettings.ready.value">设置已保存</span>
+      <div class="save-actions">
+        <el-button
+          v-if="distillerySettings.hasPendingSave.value"
+          :loading="distillerySettings.saving.value"
+          @click="distillerySettings.retry()"
+          >重试保存</el-button
+        >
+        <el-button
+          :disabled="
+            distillerySettings.saving.value || distillerySettings.loading.value
+          "
+          @click="handleReload"
+          >重新加载</el-button
+        >
+      </div>
+    </div>
+    <div
+      class="settings-sections"
+      :inert="
+        !distillerySettings.ready.value || distillerySettings.loading.value
+      "
+    >
       <section class="settings-card">
         <div class="card-header">
           <div class="card-title">
@@ -415,6 +481,24 @@ const handleTestJinaConnection = async () => {
 </template>
 
 <style scoped>
+.save-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.save-error {
+  color: var(--el-color-danger);
+}
+.save-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .settings-panel-container {
   max-width: 900px;
   margin: 0 auto;

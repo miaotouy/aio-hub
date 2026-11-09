@@ -24,7 +24,7 @@
 - `src/shared/web-distillery/` 持有六阶段清洗算法、类型、能力目录、内置配方及程序化提取器；解析／清洗／日志通过端口注入。窗口 `core/transformer.ts`、阶段构造器和旧类型入口保持兼容，默认装配 DOMParser 与 DOMPurify。
 - `src/backend/web-distillery/extraction.ts` 提供有界解析池，独立受管 Bun 子进程执行同一共享算法。请求校验并复制数据型规则，内置程序化提取器通过已知 ID 选择；每次解析使用独立惰性 DOM，页面脚本和网络资源保持关闭。池限 2 并发、32 项接受量，30 秒包含排队，取消及退出等待进程排空。
 - `scripts/prepare-distillery-runtime.ts` 生成自包含解析 Worker，由两宿主共享后台准备入口调用；结果与诊断分离，输入／输出限量为 8／16 MiB。工作台现有抓取和 iframe 路径继续运行。
-- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断与工作台共用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。完整公开方法及配置所有权接线见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
+- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断与工作台共用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。完整公开方法及配方／Cookie 仓储接线见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
 
 ### 全局设置体系
 
@@ -33,7 +33,9 @@
 - **Jina 专有**：`jina.apiKey`（Bearer Token）、`jina.engine`（default / readerlm-v2）、`jina.withGeneratedAlt`、`jina.targetSelector` / `waitForSelector` / `removeSelector`（对应 X-Target-Selector 等请求头）
 - **网络偏好**：`network.timeout`（抓取超时）、`network.maxAutoScrolls` / `network.scrollDelay`（智能模式滚动策略）
 - **默认行为**：`defaultMode`、`defaultFormat`、`defaultCleanMode`（纯净模式）
-- **存取路径**：Store 提供 `updateConfig()`（`saveDebounced` 500ms 防抖落盘）与 `resetConfig()`（一键重置），可视化入口为「偏好设置」Tab（[`SettingsPanel.vue`](src/tools/web-distillery/components/settings/SettingsPanel.vue)）
+- **权威存储**：`src/backend/web-distillery/settings.ts` 通过直接 `distillerySettings.read/save` RPC 管理保存态，窗口通过 `config.ts` 持有版本化编辑投影。保存按预期版本校验并保留操作身份，丢失回执时可重试；首次写入备份旧文件原字节，保留未来字段。密钥随直接配置请求传输，跨窗口只广播失效通知。
+- **编辑与执行**：Store 的 `updateConfig()` 使用 400ms 防抖提交，`resetConfig()` 保存默认值；执行入口每次通过 `readSavedDistilleryConfig()` 读取独立保存快照，编辑草稿保持在当前窗口。
+- **界面状态**：「偏好设置」Tab 展示加载、保存及错误状态，提供重试保存和确认后重新加载；干净窗口自动读取其他窗口已保存的更改，有草稿或待确认保存时保留当前编辑。
 
 ---
 
@@ -406,7 +408,7 @@ type ActionStep =
 
 ### 持久化
 
-通过 [`configManager`](src/tools/web-distillery/stores/store.ts:47) 将 `lastUrl`、`extractionRules`、`defaultFormat` 写入 `AppData/web-distillery/settings.json`。
+偏好设置由 Bun 仓储管理 `web-distillery/settings.json`；工作台 Store 引用窗口共享编辑投影，所有已接受保存通过版本校验与原子写入完成。站点配方和 Cookie 身份仓储继续沿用原路径，随后交接后台，详见[整体方案第 95 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#95-网页偏好设置所有权与版本化窗口投影2026-11-09)。
 
 ---
 

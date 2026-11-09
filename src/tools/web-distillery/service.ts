@@ -1,5 +1,5 @@
 import type { ToolContext } from "@/services/types";
-import { ensureDistilleryConfig } from "./config";
+import { readSavedDistilleryConfig } from "./config";
 import type {
   FetchResult,
   SmartExtractOptions,
@@ -60,7 +60,7 @@ export async function fetchPage(
   context?: ToolContext
 ): Promise<FetchResult> {
   request.signal?.throwIfAborted();
-  const config = await ensureDistilleryConfig();
+  const config = await readSavedDistilleryConfig();
   const engineId = request.engine ?? config.defaultMode;
   const engine = getFetchEngine(engineId);
   if (!engine)
@@ -120,7 +120,7 @@ export async function searchWeb(
   options: DeepSeekSearchOptions,
   context?: ToolContext
 ) {
-  return searchDeepSeek(options, await ensureDistilleryConfig(), context);
+  return searchDeepSeek(options, await readSavedDistilleryConfig(), context);
 }
 
 /** 已附带正文的来源复用内容，其余来源显式执行一次抓取。 */
@@ -130,7 +130,7 @@ export async function fetchSearchResult(
 ): Promise<FetchResult> {
   signal?.throwIfAborted();
   if (item.content.trim()) {
-    const config = await ensureDistilleryConfig();
+    const config = await readSavedDistilleryConfig();
     return createDeepSeekPage(item, config.defaultCleanMode);
   }
   return fetchPage({

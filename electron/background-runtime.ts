@@ -78,6 +78,7 @@ interface Host {
   onRecallWorkspaceChanged?(): void;
   onCanvasFilesChanged?(): void;
   onCanvasRuntimeChanged?(): void;
+  onDistillerySettingsChanged?(): void;
   onWorldbooksChanged?(): void;
   onSkillSettingsChanged?(): void;
   onVcpSettingsChanged?(): void;
@@ -298,13 +299,16 @@ export class BackgroundRuntime {
           message?.type === "recall-workspace-changed" ||
           message?.type === "canvas-files-changed" ||
           message?.type === "canvas-runtime-changed" ||
+          message?.type === "distillery-settings-changed" ||
           message?.type === "chat-settings-changed" ||
           message?.type === "worldbooks-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          if (message.type === "canvas-runtime-changed")
+          if (message.type === "distillery-settings-changed")
+            this.host.onDistillerySettingsChanged?.();
+          else if (message.type === "canvas-runtime-changed")
             this.host.onCanvasRuntimeChanged?.();
           else if (message.type === "canvas-files-changed")
             this.host.onCanvasFilesChanged?.();
@@ -631,6 +635,8 @@ export class BackgroundRuntime {
         ...VCP_EMOTICON_METHODS,
         "vcpSettings.read",
         "vcpSettings.save",
+        "distillerySettings.read",
+        "distillerySettings.save",
         ...AGENT_REPOSITORY_METHODS,
         ...USER_PROFILE_REPOSITORY_METHODS,
         ...SESSION_REPOSITORY_METHODS,

@@ -1,3 +1,7 @@
+import {
+  DistillerySettingsRepository,
+  DistillerySettingsError,
+} from "./web-distillery/settings";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { BackendDistilleryLocal } from "./web-distillery/local";
@@ -94,6 +98,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
 export class BackendServices {
   readonly distillery?: BackendDistilleryLocal;
+  readonly distillerySettings: DistillerySettingsRepository;
   readonly startup: BackendStartupRuntime;
   readonly plugins: PluginManagement;
   readonly pluginRuntime: BackendPluginRuntime;
@@ -137,8 +142,13 @@ export class BackendServices {
     canvasTemplateRoot?: string,
     publishCanvasRuntimeChanged?: () => void,
     nativeRuntimeRoot?: string,
-    browserCapture?: import("../background-runtime/host/browser").BrowserCapturePort
+    browserCapture?: import("../background-runtime/host/browser").BrowserCapturePort,
+    publishDistillerySettingsChanged?: () => void
   ) {
+    this.distillerySettings = new DistillerySettingsRepository(
+      root,
+      publishDistillerySettingsChanged
+    );
     if (nativeRuntimeRoot)
       this.distillery = BackendDistilleryLocal.create(
         root,
@@ -440,6 +450,28 @@ export class BackendServices {
     if ((VCP_RUNTIME_METHODS as readonly string[]).includes(method)) {
       await this.ready;
       return this.vcpRuntime.call(method, payload);
+    }
+    if (
+      method === "distillerySettings.read" ||
+      method === "distillerySettings.save"
+    ) {
+      try {
+        if (method === "distillerySettings.read") {
+          if (payload !== null)
+            throw new DistillerySettingsError(
+              "DISTILLERY_SETTINGS_INVALID",
+              "网页偏好设置查询无需参数"
+            );
+          return await this.distillerySettings.read();
+        }
+        return await this.distillerySettings.save(payload);
+      } catch (error) {
+        if (error instanceof DistillerySettingsError) throw error;
+        throw new ToolRuntimeError(
+          "DISTILLERY_SETTINGS_FAILED",
+          "网页偏好设置无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
     }
     if (method === "vcpSettings.read") {
       assertArguments(payload);
@@ -827,6 +859,7 @@ export class BackendServices {
             await this.userProfiles.close();
             await this.fileSettings.close();
             await this.vcpSettings.shutdown();
+            await this.distillerySettings.shutdown();
             await this.plugins.shutdown();
           }
         }

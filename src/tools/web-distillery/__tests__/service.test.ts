@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../config", async (original) => ({
   ...(await original<object>()),
-  ensureDistilleryConfig: mocks.config,
+  readSavedDistilleryConfig: mocks.config,
 }));
 vi.mock("../core/engines/local", () => ({
   fetchHttp: mocks.http,

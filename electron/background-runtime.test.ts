@@ -326,6 +326,7 @@ it.each([
   ["recall-workspace-changed", "onRecallWorkspaceChanged"],
   ["canvas-files-changed", "onCanvasFilesChanged"],
   ["canvas-runtime-changed", "onCanvasRuntimeChanged"],
+  ["distillery-settings-changed", "onDistillerySettingsChanged"],
 ] as const)(
   "projects %s from only the current live worker",
   async (type, hook) => {

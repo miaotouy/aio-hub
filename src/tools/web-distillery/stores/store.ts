@@ -1,13 +1,11 @@
 import {
-  createDefaultWebDistilleryConfig,
-  distilleryConfigManager,
   distilleryConfig,
   ensureDistilleryConfig,
+  saveDistilleryConfigDebounced,
+  saveDistilleryConfig,
+  resetDistilleryConfig,
 } from "../config";
-export {
-  createDefaultWebDistilleryConfig,
-  distilleryConfigManager,
-} from "../config";
+export { createDefaultWebDistilleryConfig } from "../config";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -37,7 +35,6 @@ interface WebDistilleryState {
   isLoading: boolean;
   activeTab: string; // 当前活跃的标签页
   currentRecipe: Partial<SiteRecipe> | null; // 当前编辑中的配方
-  config: WebDistilleryConfig;
 
   // 交互模式专属状态
   pickerMode: "idle" | "include" | "exclude" | "action";
@@ -57,10 +54,6 @@ interface WebDistilleryState {
 
   error: string | null;
   discoveredApis: ApiInfo[];
-  extractionRules: {
-    include: string[];
-    exclude: string[];
-  };
   isWebviewCreated: boolean;
 
   // 当前 iframe 内实际页面信息（导航后可能与初始 url 不同）
@@ -75,7 +68,6 @@ export const useWebDistilleryStore = defineStore("web-distillery", {
     isLoading: false,
     activeTab: "workbench",
     currentRecipe: null,
-    config: distilleryConfig,
 
     // 交互模式初始状态
     pickerMode: "idle",
@@ -91,47 +83,42 @@ export const useWebDistilleryStore = defineStore("web-distillery", {
 
     error: null,
     discoveredApis: [],
-    extractionRules: {
-      include: [],
-      exclude: [],
-    },
     isWebviewCreated: false,
 
     currentPageUrl: "",
     currentPageTitle: "",
   }),
 
+  getters: {
+    config: () => distilleryConfig.value,
+    extractionRules: () => distilleryConfig.value.extractionRules,
+  },
+
   actions: {
     async init() {
       const config = await ensureDistilleryConfig();
-      Object.assign(this.config, config);
       this.url = config.lastUrl;
-      this.extractionRules = config.extractionRules;
     },
     updateConfig(partial: Partial<WebDistilleryConfig>) {
       Object.assign(this.config, partial);
-      distilleryConfigManager.saveDebounced(this.config);
+      saveDistilleryConfigDebounced();
     },
 
     saveConfigDebounced() {
-      distilleryConfigManager.saveDebounced(this.config);
+      saveDistilleryConfigDebounced();
     },
 
     async resetConfig() {
-      const defaults = createDefaultWebDistilleryConfig();
-      Object.assign(this.config, defaults);
-      this.url = defaults.lastUrl;
-      this.extractionRules = defaults.extractionRules;
-      await distilleryConfigManager.save(this.config);
+      await resetDistilleryConfig();
+      this.url = this.config.lastUrl;
     },
 
     async saveConfig() {
       this.config.lastUrl = this.url;
-      this.config.extractionRules = this.extractionRules;
       if (this.result?.format) {
         this.config.defaultFormat = this.result.format;
       }
-      await distilleryConfigManager.save(this.config);
+      await saveDistilleryConfig();
     },
 
     /** 切换到交互模式 */

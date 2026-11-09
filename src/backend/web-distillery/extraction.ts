@@ -1,0 +1,210 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import path from "node:path";
+import {
+  runCapturedProcess,
+  ProcessExecutionError,
+  type CapturedProcess,
+} from "../../background-runtime/host/process-runner";
+import {
+  htmlExtractionRequest,
+  HtmlExtractionError,
+  HTML_EXTRACTION_INPUT_BYTES,
+  HTML_EXTRACTION_OUTPUT_BYTES,
+  type HtmlExtractionRequest,
+} from "../../shared/web-distillery/extraction";
+import type { FetchResult } from "../../shared/web-distillery/types";
+
+interface Waiting {
+  ready(): void;
+  abort(): void;
+  signal: AbortSignal;
+}
+/** Owner-independent, bounded parsing pool. Process termination is awaited before a slot is reused. */
+export class DistilleryHtmlExtractor {
+  private lifetime = new AbortController();
+  private running = 0;
+  private waiting: Waiting[] = [];
+  private active = new Set<Promise<FetchResult>>();
+  private closed?: Promise<void>;
+  constructor(
+    private runtimeDirectory = path.dirname(
+      process.argv[1] ?? process.execPath
+    ),
+    private run: CapturedProcess = runCapturedProcess
+  ) {}
+  async extract(
+    request: HtmlExtractionRequest,
+    signal: AbortSignal
+  ): Promise<FetchResult> {
+    signal.throwIfAborted();
+    if (this.lifetime.signal.aborted)
+      throw new HtmlExtractionError("EXTRACTION_CLOSED", "网页提取服务已关闭");
+    if (this.active.size >= 32)
+      throw new HtmlExtractionError(
+        "EXTRACTION_BUSY",
+        "网页提取任务较多，请稍后重试"
+      );
+    const input = JSON.stringify(htmlExtractionRequest(request));
+    if (Buffer.byteLength(input) > HTML_EXTRACTION_INPUT_BYTES)
+      throw new HtmlExtractionError(
+        "EXTRACTION_INPUT_LIMIT",
+        "网页内容过大，请缩小提取范围"
+      );
+    const timeout = new AbortController();
+    const timer = setTimeout(
+      () =>
+        timeout.abort(
+          new HtmlExtractionError(
+            "EXTRACTION_TIMEOUT",
+            "网页正文提取超时，请缩小提取范围"
+          )
+        ),
+      30000
+    );
+    const combined = AbortSignal.any([
+      signal,
+      this.lifetime.signal,
+      timeout.signal,
+    ]);
+    const owner = this.execute(input, combined).finally(() => {
+      clearTimeout(timer);
+      this.active.delete(owner);
+    });
+    this.active.add(owner);
+    return owner;
+  }
+  private acquire(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    if (this.running < 2) {
+      this.running++;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const item: Waiting = {
+        signal,
+        ready: resolve,
+        abort: () => {
+          this.waiting = this.waiting.filter((entry) => entry !== item);
+          reject(signal.reason);
+        },
+      };
+      this.waiting.push(item);
+      signal.addEventListener("abort", item.abort, { once: true });
+    });
+  }
+  private release() {
+    const next = this.waiting.shift();
+    if (!next) {
+      this.running--;
+      return;
+    }
+    next.signal.removeEventListener("abort", next.abort);
+    next.ready();
+  }
+  private async execute(
+    input: string,
+    signal: AbortSignal
+  ): Promise<FetchResult> {
+    await this.acquire(signal);
+    try {
+      signal.throwIfAborted();
+      const env: Record<string, string> = {};
+      // Keep OS process setup; credentials and host proxy settings stay outside the parser.
+      for (const [key, value] of Object.entries(process.env))
+        if (
+          value !== undefined &&
+          /^(systemroot|windir|temp|tmp|tmpdir|lang|lc_all)$/i.test(key)
+        )
+          env[key] = value;
+      let output;
+      try {
+        output = await this.run(
+          process.execPath,
+          [
+            path.join(
+              this.runtimeDirectory,
+              "distillery-extraction-worker.cjs"
+            ),
+          ],
+          {
+            input,
+            signal,
+            timeoutMs: 30000,
+            maxOutputBytes: HTML_EXTRACTION_OUTPUT_BYTES + 1024 ** 2,
+            inheritEnv: false,
+            env,
+            ownedProcessTree: true,
+          }
+        );
+      } catch (error) {
+        if (signal.aborted) throw signal.reason;
+        if (error instanceof ProcessExecutionError) {
+          const limited = error.code === "PROCESS_OUTPUT_LIMIT";
+          throw new HtmlExtractionError(
+            limited ? "EXTRACTION_OUTPUT_LIMIT" : "EXTRACTION_PROCESS_FAILED",
+            limited
+              ? "提取结果过大，请缩小提取范围"
+              : "网页正文提取进程执行失败，请重试"
+          );
+        }
+        throw error;
+      }
+      signal.throwIfAborted();
+      if (Buffer.byteLength(output.stdout) > HTML_EXTRACTION_OUTPUT_BYTES)
+        throw new HtmlExtractionError(
+          "EXTRACTION_OUTPUT_LIMIT",
+          "提取结果过大，请缩小提取范围"
+        );
+      let frame;
+      try {
+        frame = JSON.parse(output.stdout);
+      } catch {
+        throw new HtmlExtractionError(
+          "EXTRACTION_PROCESS_FAILED",
+          "网页正文提取进程未返回有效结果，请重试"
+        );
+      }
+      if (
+        frame?.ok === false &&
+        typeof frame.code === "string" &&
+        typeof frame.message === "string"
+      )
+        throw new HtmlExtractionError(frame.code, frame.message);
+      const result = frame?.result;
+      if (
+        output.exitCode !== 0 ||
+        frame?.ok !== true ||
+        !result ||
+        typeof result.content !== "string" ||
+        typeof result.title !== "string" ||
+        typeof result.url !== "string" ||
+        !["markdown", "text", "html", "json"].includes(result.format) ||
+        !["fast", "smart"].includes(result.mode) ||
+        !Number.isSafeInteger(result.contentLength) ||
+        result.contentLength < 0 ||
+        typeof result.quality !== "number" ||
+        !Number.isFinite(result.quality) ||
+        result.quality < 0 ||
+        result.quality > 1 ||
+        typeof result.fetchedAt !== "string" ||
+        !Number.isFinite(Date.parse(result.fetchedAt))
+      )
+        throw new HtmlExtractionError(
+          "EXTRACTION_PROCESS_FAILED",
+          "网页正文提取进程未返回有效结果，请重试"
+        );
+      return result as FetchResult;
+    } finally {
+      this.release();
+    }
+  }
+  shutdown(): Promise<void> {
+    return (this.closed ??= (async () => {
+      this.lifetime.abort(
+        new HtmlExtractionError("EXTRACTION_CLOSED", "网页提取服务已关闭")
+      );
+      await Promise.allSettled(this.active);
+    })());
+  }
+}

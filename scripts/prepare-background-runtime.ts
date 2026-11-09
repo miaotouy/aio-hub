@@ -1,3 +1,4 @@
+import { prepareDistilleryRuntime } from "./prepare-distillery-runtime";
 import { prepareNativePluginRuntime } from "./prepare-native-plugin-runtime";
 import { installBunExecutable } from "./background-runtime-assets";
 import path from "node:path";
@@ -84,5 +85,6 @@ export async function prepareBackgroundRuntime(options: {
   if (!native.success)
     throw new AggregateError(native.logs, "原生插件 Worker 构建失败");
   await prepareNativePluginRuntime(output, target);
+  await prepareDistilleryRuntime(output);
   return { bunVersion, target };
 }

@@ -55,25 +55,6 @@ async function readFileHeader(filePath: string): Promise<Uint8Array | null> {
 }
 
 /**
- * 基于扩展名推断 MIME 类型（后备方案）
- * 支持多级扩展名匹配
- */
-function inferMimeTypeFromExtension(fileName: string): string {
-  const extensions = getPossibleExtensions(fileName);
-
-  // 从长到短尝试匹配（优先匹配 .tar.gz 而不是 .gz）
-  for (const ext of extensions) {
-    if (MIME_TYPE_MAP[ext]) {
-      return MIME_TYPE_MAP[ext];
-    }
-  }
-
-  // 如果都不匹配，尝试最后一个扩展名（虽然上面已经涵盖了，但这里作为兜底逻辑清晰一点）
-  const lastExt = getExtension(fileName);
-  return MIME_TYPE_MAP[lastExt] || "application/octet-stream";
-}
-
-/**
  * 根据 MIME 类型判断资产类型
  */
 export function determineAssetType(mimeType: string): Asset["type"] {
@@ -269,16 +250,7 @@ export async function detectMimeTypeFromBuffer(
  * 基于扩展名或 MIME 类型提示推断 MIME 类型
  * @param hint - 文件名、扩展名或完整的 MIME 类型
  */
-export function inferMimeTypeFromHint(hint: string): string | null {
-  if (!hint) return null;
-  // 检查是否已经是有效的 MIME 类型
-  const normalizedHint = hint.trim().toLowerCase();
-  if (normalizedHint.includes("/")) {
-    return normalizedHint;
-  }
-  // 否则，尝试从扩展名推断
-  return inferMimeTypeFromExtension(normalizedHint);
-}
+export { inferMimeTypeFromHint } from "./fileTypeMetadata";
 
 /**
  * 检测文件的 MIME 类型
@@ -327,9 +299,8 @@ export {
   isTextFile,
 } from "./fileTypeMetadata";
 import {
-  MIME_TYPE_MAP,
-  getPossibleExtensions,
-  getExtension,
+  inferMimeTypeFromExtension,
+  inferMimeTypeFromHint,
   isTextMimeType,
   isTextFile,
 } from "./fileTypeMetadata";

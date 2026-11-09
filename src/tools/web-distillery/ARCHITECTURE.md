@@ -1,6 +1,6 @@
 # 网页蒸馏室 (Web Distillery) — 架构文档
 
-> 最后更新：2026-11-05
+> 最后更新：2026-11-09
 
 ## 1. 概述
 
@@ -18,6 +18,12 @@
 | `jina`        | `jinaFetch()`                       | Jina Reader 云端提取引擎，免本地渲染高保真输出，支持全局偏好设置 |
 | `deepseek`    | `fetchPage({ engine: "deepseek" })` | DeepSeek 云端 Markdown 正文提取，复用 LLM 渠道                   |
 | `interactive` | 交互配方 Tab                        | 可视化浏览器视口，人工拾取规则                                   |
+
+### 共享正文提取与后台迁移
+
+- `src/shared/web-distillery/` 持有六阶段清洗算法、类型、能力目录、内置配方及程序化提取器；解析／清洗／日志通过端口注入。窗口 `core/transformer.ts`、阶段构造器和旧类型入口保持兼容，默认装配 DOMParser 与 DOMPurify。
+- `src/backend/web-distillery/extraction.ts` 提供有界解析池，独立受管 Bun 子进程执行同一共享算法。请求校验并复制数据型规则，内置程序化提取器通过已知 ID 选择；每次解析使用独立惰性 DOM，页面脚本和网络资源保持关闭。池限 2 并发、32 项接受量，30 秒包含排队，取消及退出等待进程排空。
+- `scripts/prepare-distillery-runtime.ts` 生成自包含解析 Worker，由两宿主共享后台准备入口调用；结果与诊断分离，输入／输出限量为 8／16 MiB。工作台现有抓取和 iframe 路径继续运行，Agent 后台抓取、受管浏览器及配置所有权接线见[整体重构方案第 91 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#91-网页共享正文提取核心与受管解析进程2026-11-09)。
 
 ### 全局设置体系
 
@@ -73,18 +79,18 @@ src/tools/web-distillery/
 ├── service.ts                  # 统一引擎执行、参数与本地回退
 ├── config.ts                   # 页面和后台共享配置
 ├── formatters.ts               # FetchResult → 字符串格式化
-├── types.ts                    # 全局类型定义
+├── types.ts                    # 共享类型兼容导出
 ├── utils/
 │   └── markdown.ts             # Markdown 轻量处理（链接剥离 / 标题提取）
 │
 ├── core/                       # 核心引擎层
 │   ├── engines/                # 能力目录与引擎适配器
 │   ├── iframe-bridge.ts        # Iframe 生命周期 + 双向通信
-│   ├── transformer.ts          # 蒸馏管道编排器
+│   ├── transformer.ts          # 共享管道的窗口默认装配
 │   ├── recipe-store.ts         # 配方持久化 + 匹配
 │   ├── action-runner.ts        # 动作序列执行器
 │   ├── builtin-recipes.ts      # 内置配方库
-│   └── stages/                 # 蒸馏管道各阶段
+│   └── stages/                 # 共享阶段的窗口兼容构造器
 │       ├── preprocessor.ts     # 阶段1: HTML 解析
 │       ├── metadata-scraper.ts # 阶段2: 元数据提取
 │       ├── denoiser.ts         # 阶段3: 噪音过滤

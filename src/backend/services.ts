@@ -527,6 +527,10 @@ export class BackendServices {
           payload.operationId as string
         );
       }
+      if (method === "repositories.importFiles")
+        return this.repositoryArchives.importFiles(
+          payload as unknown as import("../shared/runtime/repository-archive").RepositoryFileRestoreCommand
+        );
       if (method === "repositories.import")
         return this.repositoryArchives.import(
           payload as unknown as import("../shared/runtime/repository-archive").RepositoryRestoreCommand

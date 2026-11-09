@@ -20,6 +20,27 @@ import JSZip from "jszip";
 import { ConfigArchive } from "./config-archive";
 
 let directory: string, root: string, service: ConfigArchive;
+let importer: ConfigArchive | undefined;
+const owners: { shutdown(): Promise<void> }[] = [];
+function fileService(
+  target: string,
+  limits: ConstructorParameters<typeof ConfigArchive>[2] = {}
+) {
+  let owner:
+    Promise<import("../src/backend/services").BackendServices> | undefined;
+  return new ConfigArchive(target, "test", limits, {
+    call: async (method, payload) => {
+      owner ??= (async () => {
+        const { BackendServices } = await import("../src/backend/services");
+        const backend = new BackendServices(target);
+        owners.push(backend);
+        await backend.initialize();
+        return backend;
+      })();
+      return (await owner).call(method, payload) as any;
+    },
+  });
+}
 const run = <T = unknown>(name: string, args: Record<string, unknown> = {}) =>
   service.run(name, args) as Promise<T>;
 const write = async (relative: string, value: string | Uint8Array) => {
@@ -55,14 +76,19 @@ const archive = async (
   return filename;
 };
 const importZip = (zipFilePath: string, merge = false) =>
-  run<string>("import_all_configs_from_zip", { zipFilePath, merge });
+  (importer ?? service).run("import_all_configs_from_zip", {
+    zipFilePath,
+    merge,
+  }) as Promise<string>;
 beforeEach(async () => {
   directory = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-config-test-"));
   root = path.join(directory, "app");
   await fs.mkdir(root);
   service = new ConfigArchive(root, "0.7.1-test");
+  importer = fileService(root);
 });
 afterEach(async () => {
+  for (const owner of owners.splice(0)) await owner.shutdown();
   await fs.rm(directory, { recursive: true, force: true });
 });
 
@@ -119,7 +145,7 @@ describe("Electron configuration backups", () => {
     await fs.writeFile(filename, bytes);
     const restored = path.join(directory, "restored");
     await fs.mkdir(restored);
-    const other = new ConfigArchive(restored, "later");
+    const other = fileService(restored);
     expect(
       await other.run("import_all_configs_from_zip", {
         zipFilePath: filename,
@@ -139,7 +165,7 @@ describe("Electron configuration backups", () => {
         )
       )
     ).toEqual({ timezone: "Asia/Shanghai", theme: "dark" });
-  });
+  }, 20000);
   it("deep-merges objects, appends unique array values and safely preserves JSON keys; overwrite keeps imported bytes", async () => {
     await write(
       "module/config.json",
@@ -260,7 +286,7 @@ describe("Electron configuration backups", () => {
     bytes[bytes.indexOf("CRC-sentinel")] = 88;
     await fs.writeFile(corrupt, bytes);
     await expect(importZip(corrupt)).rejects.toThrow(/CRC32/);
-    service = new ConfigArchive(root, "test", { file: 256, expanded: 2048 });
+    importer = fileService(root, { file: 256, expanded: 2048 });
     await expect(
       importZip(
         await archive({
@@ -391,6 +417,7 @@ it("backs up live domain repositories through Bun and restores before retained J
     }) as NonNullable<ConstructorParameters<typeof ConfigArchive>[3]>["call"],
   };
   service = new ConfigArchive(root, "test", {}, transport);
+  importer = undefined;
   try {
     const document = {
       id: "backup-session",

@@ -6,6 +6,8 @@ import { ToolRuntimeError } from "../tools/types";
 import {
   REPOSITORY_DOMAIN_PATHS,
   type RepositoryDomainFiles,
+  type RepositoryFileRestoreCommand,
+  type RepositoryFileRestoreReceipt,
   type RepositoryRestoreCommand,
   type RepositoryRestoreReceipt,
   type RepositorySnapshot,
@@ -46,7 +48,7 @@ export class RepositoryArchives {
   private importScope = async <T>(action: () => Promise<T>): Promise<T> =>
     action();
   private fileRestore?: <T>(
-    command: RepositoryRestoreCommand,
+    command: RepositoryFileRestoreCommand,
     commit: (counts: { fileCount: number; mergedCount: number }) => Promise<T>
   ) => Promise<T & { fileCount: number; mergedCount: number }>;
   private stopping?: Promise<void>;
@@ -352,6 +354,103 @@ export class RepositoryArchives {
     }
     return true;
   }
+  private retainImport(
+    operationId: string,
+    key: string,
+    promise: Promise<RepositoryRestoreReceipt>,
+    done: Promise<RepositoryRestoreReceipt>,
+    release: () => void
+  ) {
+    this.importOutcomes.set(operationId, done);
+    if (this.importOutcomes.size > 64)
+      this.importOutcomes.delete(this.importOutcomes.keys().next().value!);
+    this.importing = { operationId, key, promise, done, release };
+    void done
+      .finally(() => {
+        if (this.importing?.done === done) this.importing = undefined;
+      })
+      .catch(() => {});
+  }
+  importFiles(
+    command: RepositoryFileRestoreCommand
+  ): Promise<RepositoryFileRestoreReceipt> {
+    if (this.stopping)
+      return Promise.reject(
+        new ToolRuntimeError("RUNTIME_STOPPED", "配置恢复服务正在退出")
+      );
+    if (
+      !command ||
+      typeof command.operationId !== "string" ||
+      !command.operationId ||
+      command.operationId.length > 128 ||
+      typeof command.merge !== "boolean" ||
+      typeof command.files !== "string" ||
+      !/^backend\/repository-transfer\/[a-zA-Z0-9-]+-files\.json$/.test(
+        command.files
+      ) ||
+      Object.keys(command).some(
+        (key) => !["operationId", "files", "merge"].includes(key)
+      )
+    )
+      return Promise.reject(
+        new ToolRuntimeError(
+          "INVALID_REPOSITORY_ARCHIVE",
+          "配置文件备份参数无效，请重新选择配置包"
+        )
+      );
+    const input = structuredClone(command),
+      key = JSON.stringify([
+        "files",
+        input.operationId,
+        input.files,
+        input.merge,
+      ]);
+    if (this.importing)
+      return this.importing.key === key
+        ? (this.importing.promise as Promise<RepositoryFileRestoreReceipt>)
+        : Promise.reject(busy());
+    if (
+      this.holds.size ||
+      this.captures.size ||
+      this.snapshots.size ||
+      this.standalone.size
+    )
+      return Promise.reject(
+        new ToolRuntimeError(
+          "REPOSITORY_SNAPSHOT_BUSY",
+          "请等待配置备份完成后再导入"
+        )
+      );
+    const done = this.importScope(async () => {
+      await this.beforeCapture();
+      const prior = await this.sessions.fileImportReceipt(input);
+      if (prior) {
+        await this.afterRestore();
+        return prior;
+      }
+      if (!this.fileRestore)
+        throw new ToolRuntimeError(
+          "REPOSITORY_UNAVAILABLE",
+          "配置文件恢复服务尚未连接，请重启应用后重试"
+        );
+      // Preserve current sessions/tasks while freezing the same active owners as a full restore.
+      const receipt = await this.restoreScope(() =>
+        this.tools.withRepositoryRestore(undefined, input.merge, () =>
+          this.captureScope(() =>
+            this.fileRestore!(input, (counts) =>
+              this.sessions.commitFileImport(input, counts)
+            )
+          )
+        )
+      );
+      await this.afterRestore();
+      return receipt as RepositoryFileRestoreReceipt;
+    });
+    const ready = deferred<RepositoryFileRestoreReceipt>();
+    this.retainImport(input.operationId, key, ready.promise, done, () => {});
+    void done.then(ready.resolve, ready.reject);
+    return ready.promise;
+  }
   import(command: RepositoryRestoreCommand): Promise<RepositoryRestoreReceipt> {
     if (this.stopping)
       return Promise.reject(
@@ -475,7 +574,14 @@ export class RepositoryArchives {
                       "配置文件恢复服务尚未连接，请重启应用后重试"
                     );
                   const result = input.files
-                    ? await this.fileRestore!(input, commit)
+                    ? await this.fileRestore!(
+                        {
+                          operationId: input.operationId,
+                          files: input.files,
+                          merge: input.merge,
+                        },
+                        commit
+                      )
                     : await commit();
                   if (
                     typeof result.fileCount === "number" &&
@@ -509,24 +615,10 @@ export class RepositoryArchives {
         if (timer) clearTimeout(timer);
       }
     });
-    this.importOutcomes.set(input.operationId, done);
-    if (this.importOutcomes.size > 64)
-      this.importOutcomes.delete(this.importOutcomes.keys().next().value!);
-    this.importing = {
-      operationId: input.operationId,
-      key,
-      promise: ready.promise,
-      done,
-      release: () => gate.resolve(),
-    };
-    void done
-      .finally(() => {
-        if (this.importing?.done === done) this.importing = undefined;
-      })
-      .then(
-        (receipt) => ready.resolve(receipt),
-        (error) => ready.reject(error)
-      );
+    this.retainImport(input.operationId, key, ready.promise, done, () =>
+      gate.resolve()
+    );
+    void done.then(ready.resolve, ready.reject);
     return ready.promise;
   }
   async finishImport(operationId: string): Promise<null> {

@@ -34,6 +34,16 @@ export interface RepositoryRestoreCommand {
   hold?: boolean;
   merge: boolean;
 }
+/** Restore a legacy ZIP containing ordinary files, preserving current domain databases. */
+export interface RepositoryFileRestoreCommand {
+  operationId: string;
+  files: string;
+  merge: boolean;
+}
+export interface RepositoryFileRestoreReceipt extends RepositoryRestoreReceipt {
+  fileCount: number;
+  mergedCount: number;
+}
 export interface RepositoryRestoreReceipt {
   sessionCount: number;
   taskCount: number;
@@ -44,6 +54,10 @@ export interface RepositoryArchiveRpc {
   "repositories.finishImport": {
     params: { operationId: string };
     result: null;
+  };
+  "repositories.importFiles": {
+    params: RepositoryFileRestoreCommand;
+    result: RepositoryFileRestoreReceipt;
   };
   "repositories.import": {
     params: RepositoryRestoreCommand;
@@ -58,6 +72,7 @@ export interface RepositoryArchiveRpc {
 export const REPOSITORY_ARCHIVE_METHODS = [
   "repositories.finishImport",
   "repositories.import",
+  "repositories.importFiles",
   "repositories.export",
   "repositories.release",
 ] as const satisfies readonly (keyof RepositoryArchiveRpc)[];

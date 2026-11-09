@@ -767,6 +767,7 @@ pub async fn background_runtime_call(
             | "sessions.clearQuarantine"
             | "repositories.finishImport"
             | "repositories.import"
+            | "repositories.importFiles"
             | "repositories.export"
             | "repositories.release"
             | "sessions.exportRepository"

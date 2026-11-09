@@ -36,39 +36,6 @@ fn get_app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::get_app_data_dir(app.config()))
 }
 
-/// 深度合并两个 JSON 值
-/// - 如果两个值都是对象，则递归合并它们的字段
-/// - 如果两个值都是数组，则将 source 的元素追加到 target
-/// - 否则，source 的值会覆盖 target 的值
-fn merge_json_values(target: &mut Value, source: &Value) {
-    match (target, source) {
-        (Value::Object(target_map), Value::Object(source_map)) => {
-            // 两者都是对象，递归合并
-            for (key, source_value) in source_map {
-                if let Some(target_value) = target_map.get_mut(key) {
-                    // 键已存在，递归合并
-                    merge_json_values(target_value, source_value);
-                } else {
-                    // 键不存在，直接插入
-                    target_map.insert(key.clone(), source_value.clone());
-                }
-            }
-        }
-        (Value::Array(target_array), Value::Array(source_array)) => {
-            // 两者都是数组，将 source 的元素追加到 target（去重）
-            for item in source_array {
-                if !target_array.contains(item) {
-                    target_array.push(item.clone());
-                }
-            }
-        }
-        (target_value, source_value) => {
-            // 其他情况，直接用 source 覆盖 target
-            *target_value = source_value.clone();
-        }
-    }
-}
-
 /// 检查是否应该排除该目录
 fn should_exclude_dir(dir_name: &str) -> bool {
     // 排除的目录列表
@@ -509,7 +476,6 @@ pub async fn import_all_configs_from_zip(
     let app_data_dir = get_app_data_dir(&app)?;
     let mut imported_count = 0;
     let mut merged_count = 0;
-    let mut errors: Vec<String> = Vec::new();
 
     // Validate the archive before handing complete file/database restoration to the shared backend.
     let mut indices = Vec::new();
@@ -575,9 +541,10 @@ pub async fn import_all_configs_from_zip(
         if tool_index.is_some() && session_index.is_none() {
             return Err("配置包缺少配套会话数据库，请重新导出完整配置".into());
         }
-        if let Some(session_index) = session_index {
+        {
             let operation_id = uuid::Uuid::new_v4().to_string();
-            let sessions = format!("llm-chat/session-transfer/{operation_id}.sqlite");
+            let sessions =
+                session_index.map(|_| format!("llm-chat/session-transfer/{operation_id}.sqlite"));
             let tools = tool_index.map(|_| format!("backend/tool-transfer/{operation_id}.sqlite"));
             let domain_files: HashMap<String, String> = domain_indices
                 .keys()
@@ -588,7 +555,10 @@ pub async fn import_all_configs_from_zip(
                     )
                 })
                 .collect();
-            let mut staged = vec![(session_index, sessions.clone())];
+            let mut staged = Vec::new();
+            if let (Some(index), Some(sessions)) = (session_index, &sessions) {
+                staged.push((index, sessions.clone()));
+            }
             if let (Some(index), Some(tools)) = (tool_index, &tools) {
                 staged.push((index, tools.clone()));
             }
@@ -613,133 +583,91 @@ pub async fn import_all_configs_from_zip(
             let mut file_entries = Vec::new();
             let mut expanded = 0usize;
             for index in &indices {
-                if *index == session_index || Some(*index) == tool_index || domain_indices.values().any(|value| value == index) { continue; }
+                if Some(*index) == session_index
+                    || Some(*index) == tool_index
+                    || domain_indices.values().any(|value| value == index)
+                {
+                    continue;
+                }
                 let mut entry = archive.by_index(*index).map_err(|e| e.to_string())?;
-                if entry.is_dir() || entry.name() == "manifest.json" { continue; }
+                if entry.is_dir() || entry.name() == "manifest.json" {
+                    continue;
+                }
                 let relative = entry.name().to_string();
-                let staged = format!("backend/repository-transfer/{operation_id}-{}.bin", file_entries.len());
+                let staged = format!(
+                    "backend/repository-transfer/{operation_id}-{}.bin",
+                    file_entries.len()
+                );
                 let mut bytes = Vec::new();
-                entry.by_ref().take(256 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-                expanded = expanded.checked_add(bytes.len()).ok_or("配置包展开内容超过恢复限量")?;
-                if bytes.len() > 256 * 1024 * 1024 || expanded > 1024 * 1024 * 1024 { return Err("配置包展开内容超过恢复限量".into()); }
+                entry
+                    .by_ref()
+                    .take(256 * 1024 * 1024 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| e.to_string())?;
+                expanded = expanded
+                    .checked_add(bytes.len())
+                    .ok_or("配置包展开内容超过恢复限量")?;
+                if bytes.len() > 256 * 1024 * 1024 || expanded > 1024 * 1024 * 1024 {
+                    return Err("配置包展开内容超过恢复限量".into());
+                }
                 transfers.write(&app_data_dir, &staged, &bytes)?;
                 file_entries.push(serde_json::json!({"relative":relative,"staged":staged}));
             }
-            transfers.write(&app_data_dir, &file_manifest, &serde_json::to_vec(&file_entries).map_err(|e| e.to_string())?)?;
-            let mut payload = serde_json::json!({"operationId":operation_id,"sessions":sessions,"merge":merge,"files":file_manifest});
+            transfers.write(
+                &app_data_dir,
+                &file_manifest,
+                &serde_json::to_vec(&file_entries).map_err(|e| e.to_string())?,
+            )?;
+            let method = if sessions.is_some() {
+                "repositories.import"
+            } else {
+                "repositories.importFiles"
+            };
+            let mut payload =
+                serde_json::json!({"operationId":operation_id,"merge":merge,"files":file_manifest});
+            if let Some(sessions) = sessions {
+                payload["sessions"] = Value::String(sessions);
+            }
             if let Some(tools) = tools {
                 payload["tools"] = Value::String(tools);
             }
             if !domain_files.is_empty() {
-                payload["domains"] = serde_json::to_value(domain_files).map_err(|e| e.to_string())?;
+                payload["domains"] =
+                    serde_json::to_value(domain_files).map_err(|e| e.to_string())?;
             }
             held_import = Some(operation_id);
             let receipt = background_runtime_call(
                 app.clone(),
                 app.state::<BackgroundJsRuntimeState>(),
-                "repositories.import".into(),
+                method.into(),
                 payload,
                 Some(120_000),
                 Some(2),
             )
             .await
-            .map_err(|error| format!("恢复数据库备份失败: {error:?}"))?;
-            imported_count += (if tool_index.is_some() { 2 } else { 1 }) + domain_indices.len()
-                + receipt.get("fileCount").and_then(Value::as_u64).unwrap_or(0) as usize;
-            merged_count += receipt.get("mergedCount").and_then(Value::as_u64).unwrap_or(0) as usize;
-        }
-        // 兼容纯文件旧配置包；含会话库的完整包已在共享后台恢复。
-        for i in indices {
-            if session_index.is_some() { break; }
-            if Some(i) == session_index
-                || Some(i) == tool_index
-                || domain_indices.values().any(|index| *index == i)
-            {
-                continue;
-            }
-            let (file_name, mut content) = {
-                let mut file = archive
-                    .by_index(i)
-                    .map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
-                let file_name = file.name().to_string();
-                if file_name == "manifest.json" || file.is_dir() {
-                    continue;
-                }
-                let mut content = Vec::new();
-                file.read_to_end(&mut content)
-                    .map_err(|e| format!("读取文件内容失败 {file_name}: {e}"))?;
-                (file_name, content)
-            };
-            let target_path = app_data_dir.join(&file_name);
-
-            if is_repository_companion_path(&file_name) || is_repository_transfer_path(&file_name) {
-                return Err("备份含运行中的数据库临时文件，请使用新版应用重新导出配置".into());
-            }
-            // 根据 merge 参数决定是覆盖还是合并
-            let should_write = if merge && target_path.exists() && file_name.ends_with(".json") {
-                // 合并模式：对于 JSON 文件，尝试合并
-                match (
-                    fs::read_to_string(&target_path).and_then(|s| {
-                        serde_json::from_str::<Value>(&s)
-                            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-                    }),
-                    serde_json::from_slice::<Value>(&content),
-                ) {
-                    (Ok(mut existing), Ok(new_value)) => {
-                        merge_json_values(&mut existing, &new_value);
-                        content = serde_json::to_vec_pretty(&existing)
-                            .map_err(|e| format!("序列化合并后的配置失败: {}", e))?;
-                        merged_count += 1;
-                        true
-                    }
-                    _ => {
-                        // 合并失败，直接覆盖
-                        log::warn!("合并配置失败 {}，将直接覆盖", file_name);
-                        true
-                    }
-                }
+            .map_err(|error| format!("恢复配置备份失败: {error:?}"))?;
+            imported_count += (if session_index.is_some() {
+                (if tool_index.is_some() { 2 } else { 1 }) + domain_indices.len()
             } else {
-                // 覆盖模式或非 JSON 文件
-                true
-            };
-
-            if should_write {
-                // 确保目标目录存在
-                if let Some(parent) = target_path.parent() {
-                    fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
-                }
-
-                // 写入文件
-                match fs::write(&target_path, &content) {
-                    Ok(_) => {
-                        imported_count += 1;
-                    }
-                    Err(e) => {
-                        errors.push(format!("{}: {}", file_name, e));
-                    }
-                }
-            }
+                0
+            }) + receipt
+                .get("fileCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            merged_count += receipt
+                .get("mergedCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
         }
-
-        // 构建结果消息
-        if errors.is_empty() {
-            if merge && merged_count > 0 {
-                Ok(format!(
-                    "成功导入 {} 个文件（其中 {} 个已合并）\n导出时间: {}\n导出版本: {}",
-                    imported_count, merged_count, manifest.timestamp, manifest.app_version
-                ))
-            } else {
-                Ok(format!(
-                    "成功导入 {} 个文件\n导出时间: {}\n导出版本: {}",
-                    imported_count, manifest.timestamp, manifest.app_version
-                ))
-            }
+        if merge && merged_count > 0 {
+            Ok(format!(
+                "成功导入 {} 个文件（其中 {} 个已合并）\n导出时间: {}\n导出版本: {}",
+                imported_count, merged_count, manifest.timestamp, manifest.app_version
+            ))
         } else {
-            Err(format!(
-                "导入了 {} 个文件，但有 {} 个错误:\n{}",
-                imported_count,
-                errors.len(),
-                errors.join("\n")
+            Ok(format!(
+                "成功导入 {} 个文件\n导出时间: {}\n导出版本: {}",
+                imported_count, manifest.timestamp, manifest.app_version
             ))
         }
     }

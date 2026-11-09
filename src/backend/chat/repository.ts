@@ -4,6 +4,10 @@ import {
   decodeLegacySubAgents,
   LEGACY_SUB_AGENT_FILES,
 } from "../sub-agents/legacy";
+import type {
+  RepositoryFileRestoreCommand,
+  RepositoryFileRestoreReceipt,
+} from "../../shared/runtime/repository-archive";
 import { prepareRepositorySnapshot } from "../repository-archive/snapshot";
 import {
   restoreTransaction,
@@ -1086,6 +1090,33 @@ export class SessionRepository {
         await snapshot.dispose();
         throw error;
       }
+    });
+  }
+  async fileImportReceipt(
+    command: RepositoryFileRestoreCommand
+  ): Promise<RepositoryFileRestoreReceipt | undefined> {
+    await this.ready();
+    const prior = this.database
+      .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
+      .get(command.operationId);
+    if (!prior) return undefined;
+    if (prior.fingerprint !== fingerprint({ kind: "import-files", command }))
+      fail("SESSION_OPERATION_CONFLICT", "同一操作标识已用于其他会话操作");
+    return JSON.parse(String(prior.receipt_json));
+  }
+  commitFileImport(
+    command: RepositoryFileRestoreCommand,
+    counts: { fileCount: number; mergedCount: number }
+  ): Promise<RepositoryFileRestoreReceipt> {
+    const input = structuredClone(command),
+      receipt = structuredClone(counts);
+    return this.track(async () => {
+      await this.ready();
+      return this.accepted(input, "import-files", () => ({
+        sessionCount: 0,
+        taskCount: 0,
+        ...receipt,
+      }));
     });
   }
   async repositoryImportReceipt(

@@ -18,7 +18,6 @@ import path from "node:path";
 import os from "node:os";
 import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { isDeepStrictEqual } from "node:util";
 import JSZip from "jszip";
 import { validateZipEnvelope, type ZipLimits as Limits } from "./zip-envelope";
 import { applicationPath, relativeApplicationPath } from "./application-path";
@@ -147,37 +146,6 @@ interface Manifest {
   app_version: string;
   file_count: number;
 }
-function mergeJson(target: unknown, source: unknown): unknown {
-  if (Array.isArray(target) && Array.isArray(source)) {
-    const merged = [...target];
-    for (const value of source)
-      if (!merged.some((item) => isDeepStrictEqual(item, value)))
-        merged.push(value);
-    return merged;
-  }
-  if (
-    target &&
-    source &&
-    typeof target === "object" &&
-    typeof source === "object" &&
-    !Array.isArray(target) &&
-    !Array.isArray(source)
-  ) {
-    const merged = { ...target } as Record<string, unknown>;
-    for (const [key, value] of Object.entries(source))
-      Object.defineProperty(merged, key, {
-        value: Object.hasOwn(merged, key)
-          ? mergeJson(merged[key], value)
-          : value,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-    return merged;
-  }
-  return source;
-}
-
 /** Existing snake_case ZIP manifest; preflight and stage all entries before touching live data. */
 export class ConfigArchive {
   private queue = Promise.resolve<unknown>(undefined);
@@ -538,7 +506,6 @@ export class ConfigArchive {
       for (const file of files) await applicationPath(this.root, file.relative);
       let imported = 0,
         merged = 0;
-      const errors: string[] = [];
       const sessionIndex = files.findIndex(
         (file) =>
           file.relative.toLowerCase() === "llm-chat/session-repository.sqlite"
@@ -559,11 +526,14 @@ export class ConfigArchive {
         throw new Error("配置包缺少配套工具数据库，请重新导出完整配置");
       if (toolIndex >= 0 && sessionIndex < 0)
         throw new Error("配置包缺少配套会话数据库，请重新导出完整配置");
-      if (sessionIndex >= 0) {
+      {
         if (!this.repositories)
           throw new Error("业务后台暂不可用，请稍后重试配置导入");
         const operationId = crypto.randomUUID();
-        const sessions = `llm-chat/session-transfer/${operationId}.sqlite`;
+        const sessions =
+          sessionIndex < 0
+            ? undefined
+            : `llm-chat/session-transfer/${operationId}.sqlite`;
         const tools =
           toolIndex < 0
             ? undefined
@@ -620,16 +590,23 @@ export class ConfigArchive {
             Buffer.from(JSON.stringify(entries))
           );
           heldImport = operationId;
-          const receipt = await this.repositories.call("repositories.import", {
-            operationId,
-            sessions,
-            ...(tools ? { tools } : {}),
-            ...(domains.length ? { domains: domainFiles } : {}),
-            files: fileManifest,
-            merge,
-          });
+          const receipt = sessions
+            ? await this.repositories.call("repositories.import", {
+                operationId,
+                sessions,
+                ...(tools ? { tools } : {}),
+                ...(domains.length ? { domains: domainFiles } : {}),
+                files: fileManifest,
+                merge,
+              })
+            : await this.repositories.call("repositories.importFiles", {
+                operationId,
+                files: fileManifest,
+                merge,
+              });
           imported +=
-            (toolIndex < 0 ? 1 : 2) + domains.length + (receipt.fileCount ?? 0);
+            (sessions ? (tools ? 2 : 1) + domains.length : 0) +
+            (receipt.fileCount ?? 0);
           merged += receipt.mergedCount ?? 0;
         } finally {
           for (const target of temporary) {
@@ -638,52 +615,6 @@ export class ConfigArchive {
           }
         }
       }
-      for (let i = 0; i < files.length && sessionIndex < 0; i++) {
-        if (i === sessionIndex || i === toolIndex || domainIndices.has(i))
-          continue;
-        const file = files[i];
-        try {
-          const target = await applicationPath(this.root, file.relative);
-          let content = await fs.readFile(path.join(staging, String(i)));
-          if (merge && file.relative.endsWith(".json")) {
-            try {
-              const existing = JSON.parse(
-                new TextDecoder("utf-8", { fatal: true }).decode(
-                  await fs.readFile(target)
-                )
-              );
-              const incoming = JSON.parse(
-                new TextDecoder("utf-8", { fatal: true }).decode(content)
-              );
-              content = Buffer.from(
-                JSON.stringify(mergeJson(existing, incoming), null, 2)
-              );
-              merged++;
-            } catch (error) {
-              // Rust compatibility: malformed JSON and absent destinations use the imported bytes.
-              if (
-                !(error instanceof SyntaxError) &&
-                !(error instanceof TypeError) &&
-                (error as NodeJS.ErrnoException).code !== "ENOENT"
-              )
-                throw error;
-            }
-          }
-          await writeAtomic(target, content);
-          imported++;
-        } catch (error) {
-          errors.push(file.relative + ": " + (error as Error).message);
-        }
-      }
-      if (errors.length)
-        throw new Error(
-          "导入了 " +
-            imported +
-            " 个文件，但有 " +
-            errors.length +
-            " 个错误:\n" +
-            errors.join("\n")
-        );
       return (
         "成功导入 " +
         imported +

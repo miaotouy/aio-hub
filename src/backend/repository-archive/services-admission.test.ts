@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { BackendServices } from "../services";
 import { SessionRepository } from "../chat/repository";
-import { deferred } from "../tools/__tests__/fixture";
+import { deferred, until } from "../tools/__tests__/fixture";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { RepositorySnapshot } from "../../shared/runtime/repository-archive";
 import type { RepositoryRestoreCommand } from "../../shared/runtime/repository-archive";
@@ -83,39 +83,53 @@ async function saveCommand() {
   };
 }
 // Public RPC behavior: config writes, held restore, reconciliation, replay and shutdown share one boundary.
-it("rejects restore promptly while an accepted configuration save is in flight and allows retry afterward", async () => {
-  const entered = deferred(),
-    release = deferred(),
-    input = await saveCommand();
-  const save = services.fileSettings.save.bind(services.fileSettings);
-  vi.spyOn(services.fileSettings, "save").mockImplementationOnce(
-    async (value) => {
-      entered.resolve();
-      await release.promise;
-      return save(value);
-    }
-  );
-  const saving = services.call("fileOperator.saveSettings", input);
-  await entered.promise;
-  try {
-    await expect(
-      services.call("repositories.import", command)
-    ).rejects.toMatchObject({ code: "REPOSITORY_REQUESTS_ACTIVE" });
-    expect((await services.sessions.get(document.id))?.index.name).toBe(
-      "Local"
+it.each(["repositories.import", "repositories.importFiles"])(
+  "rejects %s while a configuration save is in flight and allows retry afterward",
+  async (method) => {
+    const inputCommand =
+      method === "repositories.import"
+        ? command
+        : {
+            operationId: command.operationId,
+            files: (await stageFiles({ "module/config.json": "accepted" }))
+              .files,
+            merge: false,
+          };
+    const entered = deferred(),
+      release = deferred(),
+      input = await saveCommand();
+    const save = services.fileSettings.save.bind(services.fileSettings);
+    vi.spyOn(services.fileSettings, "save").mockImplementationOnce(
+      async (value) => {
+        entered.resolve();
+        await release.promise;
+        return save(value);
+      }
     );
-  } finally {
-    release.resolve();
-    await saving;
+    const saving = services.call("fileOperator.saveSettings", input);
+    await entered.promise;
+    try {
+      await expect(services.call(method, inputCommand)).rejects.toMatchObject({
+        code: "REPOSITORY_REQUESTS_ACTIVE",
+      });
+      expect((await services.sessions.get(document.id))?.index.name).toBe(
+        "Local"
+      );
+    } finally {
+      release.resolve();
+      await saving;
+    }
+    await expect(services.call(method, inputCommand)).resolves.toMatchObject({
+      sessionCount: method === "repositories.import" ? 1 : 0,
+    });
+    expect((await services.sessions.get(document.id))?.index.name).toBe(
+      method === "repositories.import" ? "Source" : "Local"
+    );
+    await expect(
+      services.call("fileOperator.readSettings", null)
+    ).resolves.toMatchObject({ config: { maxFileSize: 2048 } });
   }
-  await expect(
-    services.call("repositories.import", command)
-  ).resolves.toMatchObject({ sessionCount: 1 });
-  expect((await services.sessions.get(document.id))?.index.name).toBe("Source");
-  await expect(
-    services.call("fileOperator.readSettings", null)
-  ).resolves.toMatchObject({ config: { maxFileSize: 2048 } });
-});
+);
 it("holds all domain RPCs until host finish, while archive control remains available", async () => {
   const input = await saveCommand(),
     save = vi.spyOn(services.fileSettings, "save");
@@ -395,9 +409,14 @@ it("binds the ordinary-file manifest to the durable import identity", async () =
   ).toBe("accepted");
 });
 
-it.each([false, true])(
-  "recovers ordinary files before real backend admission after process death (databaseCommitted=%s)",
-  async (databaseCommitted) => {
+it.each([
+  { databaseCommitted: false, fileOnly: false },
+  { databaseCommitted: true, fileOnly: false },
+  { databaseCommitted: false, fileOnly: true },
+  { databaseCommitted: true, fileOnly: true },
+])(
+  "recovers files before backend admission after process death ($databaseCommitted, fileOnly=$fileOnly)",
+  async ({ databaseCommitted, fileOnly }) => {
     const staged = await stageFiles({
       "module/config.json": "incoming",
       "new/deep/body.txt": "incoming body",
@@ -424,10 +443,24 @@ it.each([false, true])(
           ", committed=" +
           JSON.stringify(databaseCommitted) +
           ";",
-        "const original=SessionRepository.prototype.importRepository;",
-        'SessionRepository.prototype.importRepository=async function(...args){if(committed)await original.apply(this,args);writeFileSync(root+"/crash-point",String(committed));process.kill(process.pid,"SIGKILL");};',
-        'const backend=new BackendServices(root);await backend.initialize();await backend.call("repositories.import",' +
-          JSON.stringify({ ...command, files: staged.files }) +
+        "const method=" +
+          JSON.stringify(fileOnly ? "commitFileImport" : "importRepository") +
+          ";const original=SessionRepository.prototype[method];",
+        'SessionRepository.prototype[method]=async function(...args){if(committed)await original.apply(this,args);writeFileSync(root+"/crash-point",String(committed));process.kill(process.pid,"SIGKILL");};',
+        "const backend=new BackendServices(root);await backend.initialize();await backend.call(" +
+          JSON.stringify(
+            fileOnly ? "repositories.importFiles" : "repositories.import"
+          ) +
+          "," +
+          JSON.stringify(
+            fileOnly
+              ? {
+                  operationId: command.operationId,
+                  files: staged.files,
+                  merge: false,
+                }
+              : { ...command, files: staged.files }
+          ) +
           ');throw Error("Missed crash");',
       ].join("\n")
     );
@@ -462,7 +495,9 @@ it.each([false, true])(
     const restored = (await services.call("sessions.get", {
       id: document.id,
     })) as { index: { name: string } };
-    expect(restored.index.name).toBe(databaseCommitted ? "Source" : "Local");
+    expect(restored.index.name).toBe(
+      databaseCommitted && !fileOnly ? "Source" : "Local"
+    );
     expect(
       await fs.readFile(path.join(root, "target/module/config.json"), "utf8")
     ).toBe(databaseCommitted ? "incoming" : "local");
@@ -537,3 +572,211 @@ it("restores files with both live databases under Bun without retaining a witnes
     await fs.readFile(path.join(root, "target/module/config.json"), "utf8")
   ).toBe("accepted");
 }, 20000);
+
+// File-only ZIPs share admission and crash recovery without replacing live databases.
+it("preserves sessions and tool tasks while merging files, with durable replay after staging removal and restart", async () => {
+  await services.registry.register({
+    id: "restore-fixture",
+    name: "Restore fixture",
+    methods: [
+      {
+        metadata: { name: "run", parameters: [], returnType: "string" },
+        invoke: () => "saved result",
+      },
+    ],
+  });
+  const task = await services.tools.submit({
+    operationId: "accepted-task",
+    toolId: "restore-fixture",
+    method: "run",
+    args: {},
+  });
+  await until(
+    () => services.tools.read(task.id),
+    (value) => value.snapshot.status === "completed"
+  );
+  await services.tools.cancelAndDrain(task.id);
+  const before = await services.sessions.get(document.id),
+    tasks = await services.tools.list();
+  await fs.mkdir(path.join(root, "target/module"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "target/module/config.json"),
+    '{"keep":true,"nested":{"local":1}}'
+  );
+  const staged = await stageFiles({
+    "module/config.json": '{"nested":{"imported":2}}',
+    "new/body.txt": "accepted",
+  });
+  const input = {
+    operationId: command.operationId,
+    files: staged.files,
+    merge: true,
+  };
+  const receipt = {
+    sessionCount: 0,
+    taskCount: 0,
+    fileCount: 2,
+    mergedCount: 1,
+  };
+  await expect(
+    services.call("repositories.importFiles", input)
+  ).resolves.toEqual(receipt);
+  expect(await services.sessions.get(document.id)).toEqual(before);
+  expect(await services.tools.list()).toEqual(tasks);
+  expect(
+    JSON.parse(
+      await fs.readFile(path.join(root, "target/module/config.json"), "utf8")
+    )
+  ).toEqual({ keep: true, nested: { local: 1, imported: 2 } });
+  for (const relative of [
+    staged.files,
+    ...staged.manifest.map((entry) => entry.staged),
+  ])
+    await fs.rm(path.join(root, "target", relative));
+  await expect(
+    services.call("repositories.importFiles", input)
+  ).resolves.toEqual(receipt);
+  await expect(
+    services.call("repositories.importFiles", { ...input, merge: false })
+  ).rejects.toMatchObject({ code: "SESSION_OPERATION_CONFLICT" });
+  await expect(
+    services.call("repositories.import", command)
+  ).rejects.toMatchObject({ code: "SESSION_OPERATION_CONFLICT" });
+  stopped = services.shutdown();
+  await stopped;
+  services = new BackendServices(path.join(root, "target"));
+  stopped = undefined;
+  await expect(
+    services.call("repositories.importFiles", input)
+  ).resolves.toEqual(receipt);
+  expect(await services.sessions.get(document.id)).toEqual(before);
+  expect(await services.tools.list()).toEqual(tasks);
+  await expect(
+    services.call("fileOperator.readSettings", null)
+  ).resolves.toHaveProperty("revision");
+});
+it.each(["publication", "receipt"])(
+  "rolls back pure-file imports after %s failure and accepts the same command retry",
+  async (phase) => {
+    await fs.mkdir(path.join(root, "target/module/blocked"), {
+      recursive: true,
+    });
+    await fs.writeFile(
+      path.join(root, "target/module/config.json"),
+      "original"
+    );
+    const staged = await stageFiles({
+      "module/config.json": "incoming",
+      "new/deep/body.txt": "incoming body",
+      "module/blocked": "replacement",
+    });
+    const input = {
+      operationId: command.operationId,
+      files: staged.files,
+      merge: false,
+    };
+    if (phase === "receipt") {
+      await fs.rmdir(path.join(root, "target/module/blocked"));
+      vi.spyOn(services.sessions, "commitFileImport").mockRejectedValueOnce(
+        Error("receipt unavailable")
+      );
+    }
+    await expect(
+      services.call("repositories.importFiles", input)
+    ).rejects.toBeDefined();
+    expect(
+      await fs.readFile(path.join(root, "target/module/config.json"), "utf8")
+    ).toBe("original");
+    await expect(fs.stat(path.join(root, "target/new"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect((await services.sessions.get(document.id))?.index.name).toBe(
+      "Local"
+    );
+    await expect(
+      services.call("fileOperator.readSettings", null)
+    ).resolves.toHaveProperty("revision");
+    if (phase === "publication")
+      await fs.rmdir(path.join(root, "target/module/blocked"));
+    await expect(
+      services.call("repositories.importFiles", input)
+    ).resolves.toEqual({
+      sessionCount: 0,
+      taskCount: 0,
+      fileCount: 3,
+      mergedCount: 0,
+    });
+  }
+);
+it("keeps file-only admission through commit and reconciliation and drains finish and shutdown", async () => {
+  const staged = await stageFiles({ "module/config.json": "accepted" });
+  const input = {
+    operationId: command.operationId,
+    files: staged.files,
+    merge: false,
+  };
+  const snapshot = await services.repositoryArchives.export(
+    crypto.randomUUID()
+  );
+  await expect(
+    services.call("repositories.importFiles", input)
+  ).rejects.toMatchObject({ code: "REPOSITORY_SNAPSHOT_BUSY" });
+  await services.repositoryArchives.release(snapshot.id, snapshot.lease);
+  const entered = deferred(),
+    release = deferred(),
+    reconciled = deferred(),
+    complete = deferred();
+  const commit = services.sessions.commitFileImport.bind(services.sessions);
+  vi.spyOn(services.sessions, "commitFileImport").mockImplementationOnce(
+    async (...args) => {
+      entered.resolve();
+      await release.promise;
+      return commit(...args);
+    }
+  );
+  const reconcile = services.chatSessions.reconcile.bind(services.chatSessions);
+  vi.spyOn(services.chatSessions, "reconcile").mockImplementationOnce(
+    async () => {
+      reconciled.resolve();
+      await complete.promise;
+      await reconcile();
+    }
+  );
+  const restoring = services.call("repositories.importFiles", input),
+    replay = services.call("repositories.importFiles", input);
+  await entered.promise;
+  const finishing = services.call("repositories.finishImport", {
+    operationId: input.operationId,
+  });
+  let finished = false;
+  void finishing.then(() => {
+    finished = true;
+  });
+  const close = vi.spyOn(services.sessions, "close");
+  try {
+    for (const [method, payload] of [
+      ["sessions.get", { id: document.id }],
+      ["fileOperator.readSettings", null],
+      ["repositories.import", command],
+    ] as const)
+      await expect(services.call(method, payload)).rejects.toMatchObject({
+        code: "REPOSITORY_RESTORING",
+      });
+    release.resolve();
+    await reconciled.promise;
+    expect(finished).toBe(false);
+    await expect(
+      services.call("fileOperator.readSettings", null)
+    ).rejects.toMatchObject({ code: "REPOSITORY_RESTORING" });
+    stopped = services.shutdown();
+    expect(close).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    complete.resolve();
+  }
+  const [receipt, replayed] = await Promise.all([restoring, replay]);
+  expect(replayed).toEqual(receipt);
+  await finishing;
+  await stopped;
+  expect(close).toHaveBeenCalledOnce();
+});

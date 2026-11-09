@@ -158,6 +158,7 @@ export class RepositoryFileTransaction {
         };
         try {
           await this.reports(await this.journals.refreshPreparedRecovery());
+          await this.journals.assertPreparedIdle();
           this.checkLock();
           return await action();
         } finally {

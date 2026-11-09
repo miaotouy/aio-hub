@@ -7,6 +7,7 @@ import os from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { FileReplacementJournals } from "../file-operator/transfer-journal";
 import { RepositoryFileTransaction, REPOSITORY_RESTORE_ROOT } from "./files";
 let root: string, db: DatabaseSync, transaction: RepositoryFileTransaction;
 const encoder = new TextEncoder();
@@ -246,6 +247,39 @@ it("preserves fixed accepted bytes and refuses concurrent owners until the origi
     await other.close();
   }
   expect(await read("module/a")).toBe("accepted");
+});
+it("blocks startup when a live journal owner remains after the outer lock is lost", async () => {
+  const journals = new FileReplacementJournals(root, {
+    directory: REPOSITORY_RESTORE_ROOT,
+    committed: async () => false,
+  });
+  const stat = await fs.stat(root);
+  const operation = await journals.begin({
+    taskId: "live-owner",
+    method: "write_file",
+    source: path.join(root, "config.json"),
+    target: path.join(root, "config.json"),
+    hadTarget: false,
+    parent: {
+      dev: stat.dev,
+      ino: stat.ino,
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      ctimeMs: stat.ctimeMs,
+      atimeMs: stat.atimeMs,
+      mode: stat.mode,
+      directory: true,
+    },
+  });
+  try {
+    await expect(transaction.initialize()).rejects.toMatchObject({
+      code: "REPOSITORY_RESTORING",
+    });
+    operation.finish();
+    await expect(transaction.initialize()).resolves.toBeUndefined();
+  } finally {
+    await journals.close();
+  }
 });
 
 // Real Bun process exit: persisted file identities must converge using the SQLite commit witness.

@@ -440,9 +440,7 @@ class HeldTarget {
   retained(error: unknown, recoveryError?: unknown) {
     return new ToolRecoveryError(
       "FILE_REPLACE_BACKUP_RETAINED",
-      "目录替换的旧内容已保留在 " +
-        this.directory +
-        "，请检查目标与保护区后再处理",
+      "替换前的内容已保留在 " + this.directory + "，请检查目标与保护区后再处理",
       {
         targetPath: this.target,
         backupPath: this.directory,
@@ -494,22 +492,25 @@ export async function relocate(
       "FILE_LINK_UNSUPPORTED",
       "目标是符号链接，请单独处理"
     );
-  const replacingTree =
-    !!existing &&
-    (existing.isDirectory() || (await fs.lstat(from)).isDirectory());
   const previous: Snapshot = new Map();
-  if (replacingTree) await captureTree(to, access, previous);
+  if (existing) await captureTree(to, access, previous);
   await ensureParent(to);
-  const operation =
-    replacingTree && journals
-      ? await journals.begin({
+  const operation = journals
+    ? await journals.begin(
+        {
           taskId: context.taskId,
           method,
           source: from,
           target: to,
+          hadTarget: !!existing,
           parent: savedInfo(await fs.lstat(path.dirname(to))),
-        })
-      : undefined;
+        },
+        [...previous].map(([filename, entry]) => [
+          filename,
+          savedInfo(entry.info),
+        ])
+      )
+    : undefined;
   const stage =
     operation?.record.stage ??
     path.join(
@@ -524,21 +525,7 @@ export async function relocate(
     retained: ToolRecoveryError | undefined,
     failure: { error: unknown } | undefined;
   try {
-    if (operation) {
-      checkpoint(
-        operation,
-        "previous",
-        new Map(
-          [...previous].map(([filename, entry]) => [
-            path.join(
-              operation.record.directory,
-              "previous",
-              path.relative(to, filename)
-            ),
-            entry,
-          ])
-        )
-      );
+    if (operation && existing) {
       held = await HeldTarget.create(to, access, operation.record.directory);
       checkpoint(operation, "container", held.container);
     }
@@ -552,31 +539,23 @@ export async function relocate(
       (existing ? version(existing) : null)
     )
       changed("目标已变化，请重试");
-    if (replacingTree) {
+    if (existing) {
       held ??= await HeldTarget.create(to, access);
       operation?.phase("displacing");
       await held.displace(previous, access);
       checkpoint(operation, "previous", held.entries);
-      operation?.phase("publishing");
-      await publishTree(
-        stage,
-        to,
-        access,
-        published,
-        staged,
-        true,
-        publicationCheckpoint(operation, "published", "staged")
-      );
-      await verify(published, access, true);
-    } else if (existing) {
-      const originalStage = staged.get(stage)!.info;
-      await fs.rename(stage, to);
-      committed = true;
-      staged.delete(stage);
-      const saved = await fs.lstat(to);
-      if (!sameFile(originalStage, saved)) changed();
-      published.set(to, { info: saved, directory: false });
-    } else await publishTree(stage, to, access, published, staged);
+    }
+    operation?.phase("publishing");
+    await publishTree(
+      stage,
+      to,
+      access,
+      published,
+      staged,
+      true,
+      publicationCheckpoint(operation, "published", "staged")
+    );
+    await verify(published, access, true);
     operation?.phase("committed");
     committed = true;
     if (held) {
@@ -636,8 +615,9 @@ export async function relocate(
   let cleaned = false,
     cleanupFailure: unknown;
   try {
-    if (!committed) await removeOwned(published);
+    const withdrawn = committed || (await removeOwned(published));
     cleaned = await removeOwned(staged);
+    if (!withdrawn) cleaned = false;
     if (
       operation &&
       !retained &&
@@ -745,6 +725,15 @@ export async function recoverReplacement(
         changed("旧目标保护区有新增或修改内容");
       await held.removeEmptyContainer();
     } else if (backup) changed("旧目标保护区已变化");
+  } else if (!record.hadTarget) {
+    if (backup || container) changed("操作现场有未登记的保护区，已保留");
+    if (
+      !(await removeOwned(savedSnapshot(entries.published), (paths) =>
+        access.guard(paths)
+      )) ||
+      (await stat(record.target))
+    )
+      changed("发布中的目标有新增或修改内容，已保留");
   } else if (backup) {
     await checkContainer();
     const expected = held.entries.get(held.backup);
@@ -786,7 +775,9 @@ export async function recoverReplacement(
     "FILE_TRANSFER_RECOVERED",
     committed
       ? "文件操作中断后的暂存已清理，请检查目标后重新发起后续操作"
-      : "文件操作中断，旧目标已恢复，源路径保持原样",
+      : record.hadTarget
+        ? "文件操作中断，旧目标已恢复，源路径保持原样"
+        : "文件操作中断，已撤回未完成的目标，源路径保持原样",
     {
       sourcePath: record.source,
       targetPath: record.target,

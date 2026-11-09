@@ -256,3 +256,30 @@ it("restores edits made to the old tree during displacement, including directory
   if (process.platform !== "win32") expect(restored.mode & 0o777).toBe(0o750);
   expect((await fs.readdir(root)).sort()).toEqual(["source", "target"]);
 });
+
+it.each(["copy_file", "move_file"])(
+  "%s replaces an ordinary file and releases its temporary protection",
+  async (method) => {
+    await write("source", "new file");
+    await write("target", "old file");
+    await invoke(method);
+    expect(await read("target")).toBe("new file");
+    expect((await fs.readdir(root)).sort()).toEqual(
+      method === "copy_file" ? ["source", "target"] : ["target"]
+    );
+  }
+);
+it("restores an ordinary file after publication fails", async () => {
+  await write("source", "new file");
+  await write("target", "old file");
+  const link = fs.link.bind(fs);
+  vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+    if (String(to) === file("target") && String(from).endsWith(".tmp"))
+      throw Object.assign(Error("Publication failed"), { code: "EIO" });
+    await link(from, to);
+  });
+  await expect(invoke()).rejects.toMatchObject({ code: "EIO" });
+  expect(await read("target")).toBe("old file");
+  expect(await read("source")).toBe("new file");
+  expect((await fs.readdir(root)).sort()).toEqual(["source", "target"]);
+});

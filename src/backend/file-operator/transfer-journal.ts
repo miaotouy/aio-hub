@@ -38,6 +38,7 @@ export interface ReplacementRecord {
   owner: string;
   pid: number;
   method: string;
+  hadTarget: boolean;
   source: string;
   target: string;
   stage: string;
@@ -115,6 +116,14 @@ function parse(text: string): ReplacementRecord {
       (value[key] as string).includes("\0")
     )
       invalid();
+  // The original journal format covered replacement targets only.
+  if (value.hadTarget === undefined) value.hadTarget = true;
+  if (
+    typeof value.hadTarget !== "boolean" ||
+    (!value.hadTarget &&
+      ["displacing", "restoring", "restored"].includes(String(value.phase)))
+  )
+    invalid();
   const record = value as unknown as ReplacementRecord;
   const parent = path.dirname(record.target),
     base = "." + path.basename(record.target) + ".aio-" + record.id;
@@ -209,8 +218,9 @@ export class FileReplacementJournals {
   async begin(
     input: Pick<
       ReplacementRecord,
-      "taskId" | "method" | "source" | "target" | "parent"
-    >
+      "taskId" | "method" | "source" | "target" | "parent" | "hadTarget"
+    >,
+    previous: Iterable<[string, ReplacementInfo]> = []
   ) {
     await this.recover();
     const managed = await applicationPath(this.root, FILE_REPLACEMENT_ROOT);
@@ -237,6 +247,7 @@ export class FileReplacementJournals {
       directory: path.join(path.dirname(input.target), base + ".previous"),
     };
     parse(JSON.stringify(record));
+    const operation = new ReplacementOperation(record, db);
     this.transaction(db, () => {
       if (
         Number(
@@ -252,8 +263,21 @@ export class FileReplacementJournals {
         id,
         JSON.stringify(record)
       );
+      for (const [filename, info] of previous) {
+        if (!record.hadTarget || !withinPath(filename, record.target))
+          invalid();
+        operation.remember(
+          "previous",
+          path.join(
+            record.directory,
+            "previous",
+            path.relative(record.target, filename)
+          ),
+          info
+        );
+      }
     });
-    return new ReplacementOperation(record, db);
+    return operation;
   }
   private entries(
     db: SessionDatabase,

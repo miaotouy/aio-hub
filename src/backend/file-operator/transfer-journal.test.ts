@@ -7,10 +7,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
-import { beforeEach, afterEach, expect, it } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createFileOperatorTool } from "./runtime";
 import {
   FileReplacementJournals,
+  ReplacementOperation,
   FILE_REPLACEMENT_ROOT,
 } from "./transfer-journal";
 
@@ -36,6 +37,7 @@ beforeEach(async () => {
   await write(target("old.txt"), "old contents");
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const child of children.splice(0))
     if (child.exitCode === null && child.signalCode === null) {
       const closed = once(child, "close");
@@ -62,9 +64,11 @@ async function paused(phase: string, method = "move_file") {
     `
     import fs from "node:fs/promises"; import {writeSync} from "node:fs";
     import {createFileOperatorTool} from ${moduleUrl("./runtime.ts")};
-    import {ReplacementOperation} from ${moduleUrl("./transfer-journal.ts")};
+    import {FileReplacementJournals,ReplacementOperation} from ${moduleUrl("./transfer-journal.ts")};
     const files=${JSON.stringify(files)},root=${JSON.stringify(data)},stop=${JSON.stringify(phase)};
     const pause=(record)=>{writeSync(1,JSON.stringify(record)+"\\n");Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0);};
+    const begin=FileReplacementJournals.prototype.begin;
+    FileReplacementJournals.prototype.begin=async function(...args){const operation=await begin.apply(this,args);if(stop==="accepted")pause(operation.record);return operation;};
     const remember=ReplacementOperation.prototype.remember, phase=ReplacementOperation.prototype.phase;
     ReplacementOperation.prototype.remember=function(bucket,filename,info){
       remember.call(this,bucket,filename,info);
@@ -78,7 +82,7 @@ async function paused(phase: string, method = "move_file") {
     fs.link=async(from,to)=>{
       if (["restoring","restored"].includes(stop) && String(to).endsWith(${JSON.stringify(path.sep + "b.txt")})) throw Error("Injected publication failure");
       await link(from,to);
-      if(stop==="unrecorded" && String(to).endsWith(${JSON.stringify(path.sep + "a.txt")}))pause({});
+      if(stop==="unrecorded" && (String(to)===files+${JSON.stringify(path.sep + "target")} || String(to).endsWith(${JSON.stringify(path.sep + "a.txt")})))pause({});
     };
     const service=createFileOperatorTool(root,{loadPolicy:async()=>({sandboxMode:"whitelist",allowedDirectories:[files],blackListRules:[],maxFileSize:1048576})});
     await service.methods.find(m=>m.metadata.name===${JSON.stringify(method)}).invoke({sourcePath:files+${JSON.stringify(path.sep + "source")},targetPath:files+${JSON.stringify(path.sep + "target")},allowOverwrite:true},{taskId:"crash-task",settings:{},signal:new AbortController().signal,reportProgress(){},requestApproval:async()=>{throw Error("Unexpected approval");}});
@@ -393,5 +397,226 @@ it("blocks an overlapping operation from a second living owner without touching 
   } finally {
     await tool.dispose?.();
     await owner.crash();
+  }
+});
+
+// New destinations have no old tree to restore; their owned partial publication must be withdrawn after death.
+it.each([
+  ["directory", "staging"],
+  ["directory", "publishing"],
+  ["directory", "committed"],
+  ["file", "staging"],
+  ["file", "publishing"],
+  ["file", "committed"],
+])(
+  "recovers a new %s destination after an interrupted %s phase",
+  async (kind, phase) => {
+    await fs.rm(target(), { recursive: true });
+    if (kind === "file") {
+      await fs.rm(path.join(files, "source"), { recursive: true });
+      await write(path.join(files, "source"), "new file");
+    }
+    const method =
+      kind === "file" && phase === "committed" ? "copy_file" : "move_file";
+    const owner = await paused(phase, method);
+    await owner.crash();
+    const report = (await store().recover())[0];
+    expect(report.error.code).toBe(
+      phase === "committed" && method === "move_file"
+        ? "FILE_MOVE_SOURCE_RETAINED"
+        : "FILE_TRANSFER_RECOVERED"
+    );
+    expect(
+      await fs.readFile(
+        path.join(files, kind === "file" ? "source" : "source/a.txt"),
+        "utf8"
+      )
+    ).toBe(kind === "file" ? "new file" : "new a");
+    if (phase === "committed")
+      expect(
+        await fs.readFile(kind === "file" ? target() : target("b.txt"), "utf8")
+      ).toBe(kind === "file" ? "new file" : "new b");
+    expect((await fs.readdir(files)).sort()).toEqual(
+      phase === "committed" ? ["source", "target"] : ["source"]
+    );
+  }
+);
+it.each(["accepted", "displacing", "publishing", "committed"])(
+  "recovers an existing single file after Bun dies during %s",
+  async (phase) => {
+    await fs.rm(path.join(files, "source"), { recursive: true });
+    await write(path.join(files, "source"), "replacement file");
+    await fs.rm(target(), { recursive: true });
+    await write(target(), "original file");
+    const owner = await paused(phase);
+    await owner.crash();
+    const report = (await store().recover())[0];
+    expect(report.error.code).toBe(
+      phase === "committed"
+        ? "FILE_MOVE_SOURCE_RETAINED"
+        : "FILE_TRANSFER_RECOVERED"
+    );
+    expect(await fs.readFile(target(), "utf8")).toBe(
+      phase === "committed" ? "replacement file" : "original file"
+    );
+    expect(await fs.readFile(path.join(files, "source"), "utf8")).toBe(
+      "replacement file"
+    );
+    expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+  }
+);
+it("preserves an edited new destination and reports its path after the owner dies", async () => {
+  await fs.rm(target(), { recursive: true });
+  const owner = await paused("publishing");
+  await owner.crash();
+  await write(target("a.txt"), "external content");
+  const report = (await store().recover())[0];
+  expect(report.error).toMatchObject({
+    code: "FILE_TRANSFER_RECOVERY_REQUIRED",
+    details: { targetPath: target() },
+  });
+  expect(await fs.readFile(target("a.txt"), "utf8")).toBe("external content");
+  expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+    "new a"
+  );
+});
+it("continues a replacement journal written before the new-destination field existed", async () => {
+  const owner = await paused("displacing");
+  await owner.crash();
+  const db = new DatabaseSync(
+    path.join(data, FILE_REPLACEMENT_ROOT, "journal.sqlite")
+  );
+  db.exec("UPDATE replacements SET record=json_remove(record,'$.hadTarget')");
+  db.close();
+  expect((await store().recover())[0].error.code).toBe(
+    "FILE_TRANSFER_RECOVERED"
+  );
+  expect(await fs.readFile(target("old.txt"), "utf8")).toBe("old contents");
+});
+it("keeps a single-file target untouched when initial journal capture fails and permits a later retry", async () => {
+  await fs.rm(path.join(files, "source"), { recursive: true });
+  await write(path.join(files, "source"), "replacement");
+  await fs.rm(target(), { recursive: true });
+  await write(target(), "original");
+  const tool = createFileOperatorTool(data, {
+    loadPolicy: async () => ({
+      sandboxMode: "whitelist",
+      allowedDirectories: [files],
+      blackListRules: [],
+      maxFileSize: 1048576,
+    }),
+  });
+  const invoke = () =>
+    tool.methods
+      .find((method) => method.metadata.name === "copy_file")!
+      .invoke(
+        {
+          sourcePath: path.join(files, "source"),
+          targetPath: target(),
+          allowOverwrite: true,
+        },
+        {
+          taskId: crypto.randomUUID(),
+          signal: new AbortController().signal,
+          settings: {},
+          reportProgress() {},
+          requestApproval: async () => {
+            throw Error("Unexpected approval");
+          },
+        }
+      );
+  try {
+    const persist = vi
+      .spyOn(ReplacementOperation.prototype, "remember")
+      .mockImplementationOnce(() => {
+        throw Object.assign(Error("Journal is full"), { code: "SQLITE_FULL" });
+      });
+    await expect(invoke()).rejects.toMatchObject({ code: "SQLITE_FULL" });
+    persist.mockRestore();
+    expect(await fs.readFile(target(), "utf8")).toBe("original");
+    await invoke();
+    expect(await fs.readFile(target(), "utf8")).toBe("replacement");
+    expect(await fs.readFile(path.join(files, "source"), "utf8")).toBe(
+      "replacement"
+    );
+    expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+  } finally {
+    await tool.dispose?.();
+  }
+});
+
+it("retains a new single file created immediately before its publication checkpoint", async () => {
+  await fs.rm(target(), { recursive: true });
+  await fs.rm(path.join(files, "source"), { recursive: true });
+  await write(path.join(files, "source"), "new file");
+  const owner = await paused("unrecorded");
+  await owner.crash();
+  const report = (await store().recover())[0];
+  expect(report.error).toMatchObject({
+    code: "FILE_TRANSFER_RECOVERY_REQUIRED",
+    details: { sourcePath: path.join(files, "source"), targetPath: target() },
+  });
+  expect(await fs.readFile(target(), "utf8")).toBe("new file");
+  expect(await fs.readFile(path.join(files, "source"), "utf8")).toBe(
+    "new file"
+  );
+});
+
+it("keeps a previous single file when a concurrent target occupies the publication window", async () => {
+  await fs.rm(path.join(files, "source"), { recursive: true });
+  await write(path.join(files, "source"), "replacement");
+  await fs.rm(target(), { recursive: true });
+  await write(target(), "original");
+  const tool = createFileOperatorTool(data, {
+    loadPolicy: async () => ({
+      sandboxMode: "whitelist",
+      allowedDirectories: [files],
+      blackListRules: [],
+      maxFileSize: 1048576,
+    }),
+  });
+  const link = fs.link.bind(fs);
+  vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+    if (String(to) === target() && String(from).endsWith(".tmp"))
+      await write(target(), "external replacement");
+    await link(from, to);
+  });
+  try {
+    const failure = await Promise.resolve(
+      tool.methods
+        .find((method) => method.metadata.name === "move_file")!
+        .invoke(
+          {
+            sourcePath: path.join(files, "source"),
+            targetPath: target(),
+            allowOverwrite: true,
+          },
+          {
+            taskId: "concurrent-file",
+            signal: new AbortController().signal,
+            settings: {},
+            reportProgress() {},
+            requestApproval: async () => {
+              throw Error("Unexpected approval");
+            },
+          }
+        )
+    ).catch((error) => error);
+    expect(failure).toMatchObject({
+      code: "FILE_REPLACE_BACKUP_RETAINED",
+      details: { targetPath: target() },
+    });
+    expect(
+      await fs.readFile(
+        path.join(failure.details.backupPath, "previous"),
+        "utf8"
+      )
+    ).toBe("original");
+    expect(await fs.readFile(target(), "utf8")).toBe("external replacement");
+    expect(await fs.readFile(path.join(files, "source"), "utf8")).toBe(
+      "replacement"
+    );
+  } finally {
+    await tool.dispose?.();
   }
 });

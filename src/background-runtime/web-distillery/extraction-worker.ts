@@ -1,11 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { JSDOM, VirtualConsole } from "jsdom";
-import createDOMPurify from "dompurify";
-import { Transformer } from "../../shared/web-distillery/transformer";
-import { builtinRecipes } from "../../shared/web-distillery/builtin-recipes";
+import {
+  recipeMatchRequest,
+  matchRecipe,
+} from "../../shared/web-distillery/recipe-match";
 import type { SiteRecipe } from "../../shared/web-distillery/types";
-import { createModuleLogger } from "../../backend/logging";
 import {
   htmlExtractionRequest,
   HtmlExtractionError,
@@ -27,9 +26,31 @@ async function main() {
       );
     chunks.push(chunk);
   }
-  const request = htmlExtractionRequest(
-    JSON.parse(Buffer.concat(chunks).toString("utf8"))
-  );
+  const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  if (value?.kind === "recipe-match") {
+    process.stdout.write(
+      JSON.stringify({
+        ok: true,
+        result: matchRecipe(recipeMatchRequest(value)),
+      })
+    );
+    return;
+  }
+  const request = htmlExtractionRequest(value);
+  const [
+    dom,
+    { default: createDOMPurify },
+    { Transformer },
+    { builtinRecipes },
+    { createModuleLogger },
+  ] = await Promise.all([
+    import("jsdom"),
+    import("dompurify"),
+    import("../../shared/web-distillery/transformer"),
+    import("../../shared/web-distillery/builtin-recipes"),
+    import("../../backend/logging"),
+  ]);
+  const { JSDOM, VirtualConsole } = dom;
   let recipe: SiteRecipe | undefined;
   if (request.builtinRecipeId !== undefined) {
     recipe = builtinRecipes.find((item) => item.id === request.builtinRecipeId);

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { SiteRecipe } from "./types";
-import { getLocalISOString } from "@/utils/time";
+import { getLocalISOString } from "../../utils/time";
 import {
   githubRepoEvaluator,
   githubIssueListEvaluator,

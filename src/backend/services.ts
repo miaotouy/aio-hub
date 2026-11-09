@@ -1,3 +1,6 @@
+import { DistilleryRecipeRepository } from "./web-distillery/recipes";
+import { DistilleryDataError } from "./web-distillery/document-file";
+import { HtmlExtractionError } from "../shared/web-distillery/extraction";
 import {
   DistillerySettingsRepository,
   DistillerySettingsError,
@@ -99,6 +102,7 @@ import { assertArguments, ToolRuntimeError } from "./tools/types";
 export class BackendServices {
   readonly distillery?: BackendDistilleryLocal;
   readonly distillerySettings: DistillerySettingsRepository;
+  readonly distilleryRecipes: DistilleryRecipeRepository;
   readonly startup: BackendStartupRuntime;
   readonly plugins: PluginManagement;
   readonly pluginRuntime: BackendPluginRuntime;
@@ -143,8 +147,13 @@ export class BackendServices {
     publishCanvasRuntimeChanged?: () => void,
     nativeRuntimeRoot?: string,
     browserCapture?: import("../background-runtime/host/browser").BrowserCapturePort,
-    publishDistillerySettingsChanged?: () => void
+    publishDistillerySettingsChanged?: () => void,
+    publishDistilleryRecipesChanged?: () => void
   ) {
+    this.distilleryRecipes = new DistilleryRecipeRepository(
+      root,
+      publishDistilleryRecipesChanged
+    );
     this.distillerySettings = new DistillerySettingsRepository(
       root,
       publishDistillerySettingsChanged
@@ -450,6 +459,65 @@ export class BackendServices {
     if ((VCP_RUNTIME_METHODS as readonly string[]).includes(method)) {
       await this.ready;
       return this.vcpRuntime.call(method, payload);
+    }
+    if (
+      [
+        "distilleryRecipes.list",
+        "distilleryRecipes.get",
+        "distilleryRecipes.match",
+        "distilleryRecipes.mutate",
+      ].includes(method)
+    ) {
+      try {
+        if (method === "distilleryRecipes.list") {
+          if (payload !== null)
+            throw new DistilleryDataError(
+              "DISTILLERY_RECIPES_INVALID",
+              "配方列表查询无需参数"
+            );
+          return await this.distilleryRecipes.list();
+        }
+        if (method === "distilleryRecipes.get") {
+          assertArguments(payload);
+          if (
+            Object.keys(payload).some((k) => k !== "id") ||
+            typeof payload.id !== "string"
+          )
+            throw new DistilleryDataError(
+              "DISTILLERY_RECIPES_INVALID",
+              "请选择有效的站点配方"
+            );
+          return await this.distilleryRecipes.get(payload.id);
+        }
+        if (method === "distilleryRecipes.match") {
+          assertArguments(payload);
+          if (
+            Object.keys(payload).some((k) => !["url", "content"].includes(k)) ||
+            typeof payload.url !== "string" ||
+            (payload.content !== undefined &&
+              typeof payload.content !== "string")
+          )
+            throw new DistilleryDataError(
+              "DISTILLERY_RECIPES_INVALID",
+              "请输入有效的配方匹配地址和正文"
+            );
+          return await this.distilleryRecipes.match(
+            payload.url,
+            payload.content as string | undefined
+          );
+        }
+        return await this.distilleryRecipes.mutate(payload);
+      } catch (error) {
+        if (
+          error instanceof DistilleryDataError ||
+          error instanceof HtmlExtractionError
+        )
+          throw error;
+        throw new ToolRuntimeError(
+          "DISTILLERY_RECIPES_FAILED",
+          "站点配方无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
     }
     if (
       method === "distillerySettings.read" ||
@@ -860,6 +928,7 @@ export class BackendServices {
             await this.fileSettings.close();
             await this.vcpSettings.shutdown();
             await this.distillerySettings.shutdown();
+            await this.distilleryRecipes.shutdown();
             await this.plugins.shutdown();
           }
         }

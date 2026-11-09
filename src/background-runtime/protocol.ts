@@ -127,3 +127,7 @@ export type BackgroundCanvasFilesChangedEvent = {
 export type BackgroundDistillerySettingsChangedEvent = {
   type: "distillery-settings-changed";
 };
+
+export type BackgroundDistilleryRecipesChangedEvent = {
+  type: "distillery-recipes-changed";
+};

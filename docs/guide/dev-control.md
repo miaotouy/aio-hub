@@ -344,6 +344,8 @@ bun scripts/dev-control/cli.ts eval --expression "document.title" --instance age
 
 `eval` 具备页面脚本与页面现有 IPC 的权限，返回值使用 JSON 表达。含循环引用或其他特殊值时，脚本应自行整理为 JSON 可表达的结构。
 
+验证实际页面重载时，可通过显式 `eval` 延后执行 `location.reload()`，随后用 `wait` 等待页面控件，并检查预先注入的临时页面标记是否已消失。重载期间应用可能尚未装配 Pinia，应在界面就绪后读取 Store。键盘事件能否触发浏览器刷新取决于宿主，单独发送 F5 只证明按键已送达。
+
 ## 静态前端重建
 
 与启动实例保持相同的后缀和基础端口配置，并显式编译开发桥：

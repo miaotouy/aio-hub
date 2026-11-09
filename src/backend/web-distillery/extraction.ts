@@ -14,6 +14,10 @@ import {
   type HtmlExtractionRequest,
 } from "../../shared/web-distillery/extraction";
 import type { FetchResult } from "../../shared/web-distillery/types";
+import {
+  recipeMatchRequest,
+  type RecipeMatchRequest,
+} from "../../shared/web-distillery/recipe-match";
 
 interface Waiting {
   ready(): void;
@@ -25,7 +29,7 @@ export class DistilleryHtmlExtractor {
   private lifetime = new AbortController();
   private running = 0;
   private waiting: Waiting[] = [];
-  private active = new Set<Promise<FetchResult>>();
+  private active = new Set<Promise<unknown>>();
   private closed?: Promise<void>;
   constructor(
     private runtimeDirectory = path.dirname(
@@ -37,6 +41,62 @@ export class DistilleryHtmlExtractor {
     request: HtmlExtractionRequest,
     signal: AbortSignal
   ): Promise<FetchResult> {
+    return this.enqueue(htmlExtractionRequest(request), signal, (value) => {
+      const result = value as FetchResult | null;
+      if (
+        !result ||
+        typeof result.content !== "string" ||
+        typeof result.title !== "string" ||
+        typeof result.url !== "string" ||
+        !["markdown", "text", "html", "json"].includes(result.format) ||
+        !["fast", "smart"].includes(result.mode) ||
+        !Number.isSafeInteger(result.contentLength) ||
+        result.contentLength < 0 ||
+        typeof result.quality !== "number" ||
+        !Number.isFinite(result.quality) ||
+        result.quality < 0 ||
+        result.quality > 1 ||
+        typeof result.fetchedAt !== "string" ||
+        !Number.isFinite(Date.parse(result.fetchedAt))
+      )
+        throw new HtmlExtractionError(
+          "EXTRACTION_PROCESS_FAILED",
+          "网页正文提取进程未返回有效结果，请重试"
+        );
+      return result as FetchResult;
+    });
+  }
+  async matchRecipes(
+    request: RecipeMatchRequest,
+    signal: AbortSignal
+  ): Promise<string | null> {
+    const accepted = recipeMatchRequest(request);
+    return this.enqueue(
+      { kind: "recipe-match", ...accepted },
+      signal,
+      (value) => {
+        if (
+          value === null ||
+          (typeof value === "string" &&
+            accepted.recipes.some((r) => r.id === value))
+        )
+          return value;
+        throw new HtmlExtractionError(
+          "EXTRACTION_PROCESS_FAILED",
+          "配方匹配进程未返回有效结果，请重试"
+        );
+      },
+      2000,
+      "站点配方匹配"
+    );
+  }
+  private enqueue<T>(
+    request: unknown,
+    signal: AbortSignal,
+    decode: (value: unknown) => T,
+    timeoutMs = 30000,
+    label = "网页正文提取"
+  ): Promise<T> {
     signal.throwIfAborted();
     if (this.lifetime.signal.aborted)
       throw new HtmlExtractionError("EXTRACTION_CLOSED", "网页提取服务已关闭");
@@ -45,7 +105,7 @@ export class DistilleryHtmlExtractor {
         "EXTRACTION_BUSY",
         "网页提取任务较多，请稍后重试"
       );
-    const input = JSON.stringify(htmlExtractionRequest(request));
+    const input = JSON.stringify(request);
     if (Buffer.byteLength(input) > HTML_EXTRACTION_INPUT_BYTES)
       throw new HtmlExtractionError(
         "EXTRACTION_INPUT_LIMIT",
@@ -57,20 +117,22 @@ export class DistilleryHtmlExtractor {
         timeout.abort(
           new HtmlExtractionError(
             "EXTRACTION_TIMEOUT",
-            "网页正文提取超时，请缩小提取范围"
+            label + "超时，请缩小内容或调整配方规则"
           )
         ),
-      30000
+      timeoutMs
     );
     const combined = AbortSignal.any([
       signal,
       this.lifetime.signal,
       timeout.signal,
     ]);
-    const owner = this.execute(input, combined).finally(() => {
-      clearTimeout(timer);
-      this.active.delete(owner);
-    });
+    const owner = this.execute(input, combined, decode, timeoutMs).finally(
+      () => {
+        clearTimeout(timer);
+        this.active.delete(owner);
+      }
+    );
     this.active.add(owner);
     return owner;
   }
@@ -102,10 +164,12 @@ export class DistilleryHtmlExtractor {
     next.signal.removeEventListener("abort", next.abort);
     next.ready();
   }
-  private async execute(
+  private async execute<T>(
     input: string,
-    signal: AbortSignal
-  ): Promise<FetchResult> {
+    signal: AbortSignal,
+    decode: (value: unknown) => T,
+    timeoutMs: number
+  ): Promise<T> {
     await this.acquire(signal);
     try {
       signal.throwIfAborted();
@@ -130,7 +194,7 @@ export class DistilleryHtmlExtractor {
           {
             input,
             signal,
-            timeoutMs: 30000,
+            timeoutMs,
             maxOutputBytes: HTML_EXTRACTION_OUTPUT_BYTES + 1024 ** 2,
             inheritEnv: false,
             env,
@@ -171,30 +235,12 @@ export class DistilleryHtmlExtractor {
         typeof frame.message === "string"
       )
         throw new HtmlExtractionError(frame.code, frame.message);
-      const result = frame?.result;
-      if (
-        output.exitCode !== 0 ||
-        frame?.ok !== true ||
-        !result ||
-        typeof result.content !== "string" ||
-        typeof result.title !== "string" ||
-        typeof result.url !== "string" ||
-        !["markdown", "text", "html", "json"].includes(result.format) ||
-        !["fast", "smart"].includes(result.mode) ||
-        !Number.isSafeInteger(result.contentLength) ||
-        result.contentLength < 0 ||
-        typeof result.quality !== "number" ||
-        !Number.isFinite(result.quality) ||
-        result.quality < 0 ||
-        result.quality > 1 ||
-        typeof result.fetchedAt !== "string" ||
-        !Number.isFinite(Date.parse(result.fetchedAt))
-      )
+      if (output.exitCode !== 0 || frame?.ok !== true)
         throw new HtmlExtractionError(
           "EXTRACTION_PROCESS_FAILED",
-          "网页正文提取进程未返回有效结果，请重试"
+          "网页处理进程未返回有效结果，请重试"
         );
-      return result as FetchResult;
+      return decode(frame.result);
     } finally {
       this.release();
     }

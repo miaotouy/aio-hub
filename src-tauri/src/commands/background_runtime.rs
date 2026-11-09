@@ -147,6 +147,7 @@ enum WorkerFrame {
     SkillSettingsChanged {},
     VcpSettingsChanged {},
     DistillerySettingsChanged {},
+    DistilleryRecipesChanged {},
     VcpRuntimeChanged {},
     VcpEmoticonsChanged {},
     ToolSettingsChanged {},
@@ -475,6 +476,9 @@ async fn start_locked(
                 Ok(WorkerFrame::VcpRuntimeChanged {}) => {
                     let _ = reader_app.emit("vcp-runtime://changed", ());
                 }
+                Ok(WorkerFrame::DistilleryRecipesChanged {}) => {
+                    let _ = reader_app.emit("distillery-recipes://changed", ());
+                }
                 Ok(WorkerFrame::DistillerySettingsChanged {}) => {
                     let _ = reader_app.emit("distillery-settings://changed", ());
                 }
@@ -579,6 +583,7 @@ async fn start_locked(
                 | WorkerFrame::SkillSettingsChanged {}
                 | WorkerFrame::VcpSettingsChanged {}
                 | WorkerFrame::DistillerySettingsChanged {}
+                | WorkerFrame::DistilleryRecipesChanged {}
                 | WorkerFrame::VcpRuntimeChanged {}
                 | WorkerFrame::VcpEmoticonsChanged {}
                 | WorkerFrame::ToolSettingsChanged {}
@@ -672,6 +677,10 @@ pub async fn background_runtime_call(
             | "vcpSettings.save"
             | "distillerySettings.read"
             | "distillerySettings.save"
+            | "distilleryRecipes.list"
+            | "distilleryRecipes.get"
+            | "distilleryRecipes.match"
+            | "distilleryRecipes.mutate"
             | "vcpTools.submit"
             | "fileOperator.prepareTransfer"
             | "fileOperator.readTransferChunk"

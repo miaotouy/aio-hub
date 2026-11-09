@@ -79,6 +79,7 @@ interface Host {
   onCanvasFilesChanged?(): void;
   onCanvasRuntimeChanged?(): void;
   onDistillerySettingsChanged?(): void;
+  onDistilleryRecipesChanged?(): void;
   onWorldbooksChanged?(): void;
   onSkillSettingsChanged?(): void;
   onVcpSettingsChanged?(): void;
@@ -300,13 +301,16 @@ export class BackgroundRuntime {
           message?.type === "canvas-files-changed" ||
           message?.type === "canvas-runtime-changed" ||
           message?.type === "distillery-settings-changed" ||
+          message?.type === "distillery-recipes-changed" ||
           message?.type === "chat-settings-changed" ||
           message?.type === "worldbooks-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          if (message.type === "distillery-settings-changed")
+          if (message.type === "distillery-recipes-changed")
+            this.host.onDistilleryRecipesChanged?.();
+          else if (message.type === "distillery-settings-changed")
             this.host.onDistillerySettingsChanged?.();
           else if (message.type === "canvas-runtime-changed")
             this.host.onCanvasRuntimeChanged?.();
@@ -637,6 +641,10 @@ export class BackgroundRuntime {
         "vcpSettings.save",
         "distillerySettings.read",
         "distillerySettings.save",
+        "distilleryRecipes.list",
+        "distilleryRecipes.get",
+        "distilleryRecipes.match",
+        "distilleryRecipes.mutate",
         ...AGENT_REPOSITORY_METHODS,
         ...USER_PROFILE_REPOSITORY_METHODS,
         ...SESSION_REPOSITORY_METHODS,

@@ -24,7 +24,7 @@
 - `src/shared/web-distillery/` 持有六阶段清洗算法、类型、能力目录、内置配方及程序化提取器；解析／清洗／日志通过端口注入。窗口 `core/transformer.ts`、阶段构造器和旧类型入口保持兼容，默认装配 DOMParser 与 DOMPurify。
 - `src/backend/web-distillery/extraction.ts` 提供有界解析池，独立受管 Bun 子进程执行同一共享算法。请求校验并复制数据型规则，内置程序化提取器通过已知 ID 选择；每次解析使用独立惰性 DOM，页面脚本和网络资源保持关闭。池限 2 并发、32 项接受量，30 秒包含排队，取消及退出等待进程排空。
 - `scripts/prepare-distillery-runtime.ts` 生成自包含解析 Worker，由两宿主共享后台准备入口调用；结果与诊断分离，输入／输出限量为 8／16 MiB。工作台现有抓取和 iframe 路径继续运行。
-- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断与工作台共用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。完整公开方法及配方／Cookie 仓储接线见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
+- `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断与工作台共用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。完整公开方法及 Cookie 身份仓储接线见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
 
 ### 全局设置体系
 
@@ -90,7 +90,7 @@ src/tools/web-distillery/
 │   ├── engines/                # 能力目录与引擎适配器
 │   ├── iframe-bridge.ts        # Iframe 生命周期 + 双向通信
 │   ├── transformer.ts          # 共享管道的窗口默认装配
-│   ├── recipe-store.ts         # 配方持久化 + 匹配
+│   ├── recipe-store.ts         # 后台配方客户端
 │   ├── action-runner.ts        # 动作序列执行器
 │   ├── builtin-recipes.ts      # 内置配方库
 │   └── stages/                 # 共享阶段的窗口兼容构造器
@@ -171,7 +171,7 @@ src-tauri/src/web_distillery/
 │  Rust 后端层     │  │      前端核心引擎层                  │
 │  proxy.rs        │  │  iframe-bridge.ts (Iframe 通信)      │
 │  Axum HTTP 代理  │  │  transformer.ts  (蒸馏管道)          │
-│  distillery_*    │  │  recipe-store.ts (配方匹配/持久化)   │
+│  distillery_*    │  │  recipe-store.ts (后台配方客户端)   │
 │  Tauri commands  │  │  action-runner.ts (动作序列执行)     │
 └────────┬─────────┘  └──────────────────────────────────────┘
          │ 注入
@@ -362,7 +362,7 @@ interface SiteRecipe {
   metadataScrapers?: MetadataScraperRule[]; // 自定义元数据提取规则
   protectedSelectors?: string[]; // 去噪阶段保护名单
   useCount: number; // 使用次数
-  disabled?: boolean; // 软删除
+  disabled?: boolean; // 禁用开关
 }
 ```
 
@@ -381,14 +381,22 @@ type ActionStep =
 
 ### 8.3 匹配优先级
 
-`recipeStore.findBestMatch(url)` 按以下优先级匹配：
+`recipeStore.findBestMatch(url, content?)` 通过后台读取一次保存态快照，按以下优先级匹配：
 
 1. `domain` + `pathPattern` 精确匹配
 2. `domain` 域名匹配（忽略 path）
-3. `contentPatterns` 正则内容嗅探（仅用于本地文件）
+3. `contentPatterns` 正则内容嗅探（URL 规则未匹配且提供了正文时）
 4. 无匹配 → 返回 `null`，使用 Defuddle 通用提取；无结果或异常时回退到 Readability
 
 ---
+
+### 8.4 后台版本仓储与窗口编辑
+
+- `src/backend/web-distillery/recipes.ts` 管理 `web-distillery/recipes.json`，提供 `distilleryRecipes.list/get/match/mutate` 直接 RPC。每条配方独立版本，保存与删除携带预期版本和操作身份；回执仅返回实体身份、接受版本及删除状态。
+- 旧文件只读阶段保持原文；首次写入精确备份，缺少 ID 的旧配方获得稳定身份，随后固化到文件。顶层、配方附加字段及其他条目的原始数据继续保留。用户配方沿用域名与路径覆盖规则，内置配方可禁用并保留源定义。
+- `RecipeData` 只承载声明式字段。内置程序化提取器由已知 ID 选择；窗口需要原有 Transformer 时在本地接回源函数。
+- 匹配复用受管解析池，正则和 glob 在独立进程执行，2 秒截止时间包含排队；取消、超时与退出等待进程实际释放。匹配分支延迟初始化 DOM 依赖，结果对应接受时的配方快照。
+- 窗口 `core/recipe-store.ts` 负责命令与投影适配。编辑器保存打开时的版本，失败保存保留原命令；重试成功后继续保留期间新增的草稿。重新加载需确认，已删除或冲突草稿可另存为独立配方。配方列表订阅失效通知并读取新投影，单个编辑草稿保持独立。
 
 ## 9. 状态管理
 
@@ -408,7 +416,7 @@ type ActionStep =
 
 ### 持久化
 
-偏好设置由 Bun 仓储管理 `web-distillery/settings.json`；工作台 Store 引用窗口共享编辑投影，所有已接受保存通过版本校验与原子写入完成。站点配方和 Cookie 身份仓储继续沿用原路径，随后交接后台，详见[整体方案第 95 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#95-网页偏好设置所有权与版本化窗口投影2026-11-09)。
+偏好设置由 Bun 仓储管理 `web-distillery/settings.json`；工作台 Store 引用窗口共享编辑投影，所有已接受保存通过版本校验与原子写入完成。站点配方已由 Bun 仓储管理；工作台保留独立编辑稿及待确认保存，Cookie 身份仓储继续交接，详见[整体方案第 96 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#96-站点配方版本仓储与受管匹配2026-11-09)。
 
 ---
 

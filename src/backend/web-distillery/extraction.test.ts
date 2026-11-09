@@ -387,3 +387,67 @@ it("rejects broken worker frames and enforces the result budget independently fr
     format: "markdown",
   });
 });
+
+// User patterns execute in the same bounded pool, preserving URL precedence and invalid-regex literal fallback.
+it("matches saved recipes by path, domain and content using the standalone artifact", async () => {
+  const owner = make();
+  const recipes = [
+    { id: "domain", domain: "example.test" },
+    { id: "path", domain: "example.test", pathPattern: "/articles/**" },
+    { id: "disabled", domain: "", contentPatterns: ["marker"], disabled: true },
+    {
+      id: "content",
+      domain: "other.test",
+      contentPatterns: ["marker", "[invalid"],
+    },
+  ];
+  expect(
+    await owner.matchRecipes(
+      { recipes, url: "https://example.test/articles/1" },
+      signal()
+    )
+  ).toBe("path");
+  expect(
+    await owner.matchRecipes(
+      { recipes, url: "https://example.test/elsewhere", content: "marker" },
+      signal()
+    )
+  ).toBe("domain");
+  expect(
+    await owner.matchRecipes(
+      { recipes, url: "file:///saved.html", content: "[invalid" },
+      signal()
+    )
+  ).toBe("content");
+  expect(
+    await owner.matchRecipes(
+      { recipes, url: "https://missing.test/" },
+      signal()
+    )
+  ).toBeNull();
+});
+it("enforces the recipe matching deadline and waits for physical cleanup before reuse", async () => {
+  vi.useFakeTimers();
+  const { owner, children } = controlled();
+  let settled = false;
+  const matching = owner
+    .matchRecipes({ recipes: [], url: "https://example.test/" }, signal())
+    .catch((error) => error)
+    .finally(() => {
+      settled = true;
+    });
+  await tick();
+  expect(children).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(2000);
+  try {
+    expect(children[0].options.signal!.aborted).toBe(true);
+    expect(settled).toBe(false);
+  } finally {
+    children[0].finish();
+  }
+  expect(await matching).toMatchObject({ code: "EXTRACTION_TIMEOUT" });
+  const next = owner.extract(request(), signal());
+  await tick();
+  children[1].finish();
+  expect((await next).content).toBe("Body");
+});

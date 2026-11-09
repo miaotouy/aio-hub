@@ -20,6 +20,7 @@ export { createDefaultWebDistilleryConfig } from "../config";
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import { defineStore } from "pinia";
+import type { RecipeMutation } from "@/shared/web-distillery/recipes";
 
 import type {
   FetchResult,
@@ -45,6 +46,8 @@ interface WebDistilleryState {
     textPreview: string;
   } | null;
   recipeDraft: Partial<SiteRecipe> | null;
+  recipeDraftRevision: string | null;
+  recipePendingMutation: RecipeMutation | null;
   isDraftDirty: boolean;
   livePreviewContent: string | null;
   livePreviewQuality: number;
@@ -74,6 +77,8 @@ export const useWebDistilleryStore = defineStore("web-distillery", {
     pickerActionIndex: null,
     hoveredElement: null,
     recipeDraft: null,
+    recipeDraftRevision: null,
+    recipePendingMutation: null,
     isDraftDirty: false,
     livePreviewContent: null,
     livePreviewQuality: 0,
@@ -131,7 +136,10 @@ export const useWebDistilleryStore = defineStore("web-distillery", {
 
     initRecipeDraft() {
       const domain = this.url ? new URL(this.url).hostname : "";
+      this.recipeDraftRevision = null;
+      this.recipePendingMutation = null;
       this.recipeDraft = {
+        id: crypto.randomUUID(),
         name: domain || "未命名配方",
         domain: domain,
         pathPattern: "*",
@@ -142,8 +150,16 @@ export const useWebDistilleryStore = defineStore("web-distillery", {
       this.isDraftDirty = false;
     },
 
-    setCurrentRecipe(recipe: Partial<SiteRecipe> | null) {
-      this.currentRecipe = recipe;
+    setCurrentRecipe(
+      recipe: Partial<SiteRecipe> | null,
+      revision: string | null = null
+    ) {
+      const data = recipe ? JSON.parse(JSON.stringify(recipe)) : null;
+      this.currentRecipe = data;
+      this.recipeDraft = data ? JSON.parse(JSON.stringify(data)) : null;
+      this.recipeDraftRevision = revision;
+      this.recipePendingMutation = null;
+      this.isDraftDirty = false;
     },
 
     setPickerMode(

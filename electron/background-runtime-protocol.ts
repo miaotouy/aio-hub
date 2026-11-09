@@ -30,6 +30,7 @@ import type {
   BackgroundCanvasFilesChangedEvent,
   BackgroundCanvasRuntimeChangedEvent,
   BackgroundDistillerySettingsChangedEvent,
+  BackgroundDistilleryRecipesChangedEvent,
   BackgroundUserProfilesChangedEvent,
   BackgroundJsRuntimeRequest,
   BackgroundJsRuntimeResponse,
@@ -56,6 +57,7 @@ export type BackgroundWorkerMessage =
   | BackgroundCanvasFilesChangedEvent
   | BackgroundCanvasRuntimeChangedEvent
   | BackgroundDistillerySettingsChangedEvent
+  | BackgroundDistilleryRecipesChangedEvent
   | BackgroundRecallBackupProgressEvent
   | BackgroundAssetEvent
   | BackgroundSkillSettingsChangedEvent

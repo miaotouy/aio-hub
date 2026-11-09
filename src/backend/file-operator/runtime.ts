@@ -628,7 +628,6 @@ export function createFileOperatorTool(
                 bool(args.allowOverwrite)),
             access,
             context,
-            (target) => ensureParent(target, access),
             replacementJournals
           );
           return result(

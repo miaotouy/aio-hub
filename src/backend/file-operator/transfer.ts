@@ -23,6 +23,13 @@ import type {
   ReplacementBucket,
 } from "./transfer-journal";
 
+import {
+  planTransferParents,
+  createTransferParents,
+  inspectTransferParents,
+  removeTransferParents,
+} from "./transfer-parents";
+
 interface PathAccess {
   guard(paths?: string[]): Promise<void>;
 }
@@ -612,8 +619,7 @@ export async function relocate(
   overwrite: boolean,
   access: TransferAccess,
   context: ToolCallContext,
-  ensureParent: (filename: string) => Promise<void>,
-  journals?: FileReplacementJournals
+  journals: FileReplacementJournals
 ) {
   if (
     path.dirname(source) === source ||
@@ -627,7 +633,7 @@ export async function relocate(
       "FILE_PATH_CONFLICT",
       "源路径与目标路径应相互独立"
     );
-  await journals?.assertAvailable([from, to]);
+  await journals.assertAvailable([from, to]);
   const existing = await stat(to);
   if (existing && !overwrite)
     throw new ToolRuntimeError(
@@ -641,29 +647,27 @@ export async function relocate(
     );
   const previous: Snapshot = new Map();
   if (existing) await captureTree(to, access, previous);
-  await ensureParent(to);
-  const operation = journals
-    ? await journals.begin(
-        {
-          taskId: context.taskId,
-          method,
-          source: from,
-          target: to,
-          hadTarget: !!existing,
-          parent: savedInfo(await fs.lstat(path.dirname(to))),
-        },
-        [...previous].map(([filename, entry]) => [
-          filename,
-          savedInfo(entry.info),
-        ])
-      )
+  const parentCreation = await planTransferParents(to, access);
+  const operation = await journals.begin(
+    {
+      taskId: context.taskId,
+      method,
+      source: from,
+      target: to,
+      hadTarget: !!existing,
+      parent:
+        parentCreation?.anchor ?? savedInfo(await fs.lstat(path.dirname(to))),
+      ...(parentCreation ? { parentCreation } : {}),
+    },
+    [...previous].map(([filename, entry]) => [filename, savedInfo(entry.info)])
+  );
+  const createdParents = new Map<string, ReplacementInfo>();
+  const guardParents = parentCreation
+    ? async () => {
+        await inspectTransferParents(parentCreation, createdParents);
+      }
     : undefined;
-  const stage =
-    operation?.record.stage ??
-    path.join(
-      path.dirname(to),
-      "." + path.basename(to) + ".aio-" + crypto.randomUUID() + ".tmp"
-    );
+  const stage = operation.record.stage;
   const original: Snapshot = new Map(),
     staged: Snapshot = new Map(),
     published: Snapshot = new Map();
@@ -672,7 +676,28 @@ export async function relocate(
     retained: ToolRecoveryError | undefined,
     failure: { error: unknown } | undefined;
   try {
-    if (operation && existing) {
+    if (parentCreation) {
+      await createTransferParents(
+        parentCreation,
+        createdParents,
+        operation,
+        access
+      );
+      const originalAccess = access;
+      access = {
+        ...originalAccess,
+        async guard(paths) {
+          await originalAccess.guard(paths);
+          const present = await inspectTransferParents(
+            parentCreation,
+            createdParents
+          );
+          if (present.length !== parentCreation.paths.length)
+            changed("目标父目录已变化，请检查保留路径后重试");
+        },
+      };
+    }
+    if (existing) {
       held = await HeldTarget.create(to, access, operation.record.directory);
       checkpoint(operation, "container", held.container);
     }
@@ -688,11 +713,11 @@ export async function relocate(
       changed("目标已变化，请重试");
     if (existing) {
       held ??= await HeldTarget.create(to, access);
-      operation?.phase("displacing");
+      operation.phase("displacing");
       await held.displace(previous, access);
       checkpoint(operation, "previous", held.entries);
     }
-    operation?.phase("publishing");
+    operation.phase("publishing");
     await publishTree(
       stage,
       to,
@@ -703,7 +728,7 @@ export async function relocate(
       publicationCheckpoint(operation, "published", "staged")
     );
     await verify(published, access, true);
-    operation?.phase("committed");
+    operation.phase("committed");
     committed = true;
     if (held) {
       try {
@@ -762,44 +787,45 @@ export async function relocate(
   let cleaned = false,
     cleanupFailure: unknown;
   try {
-    const withdrawn = committed || (await removeOwned(published));
-    cleaned = await removeOwned(staged);
+    if (parentCreation)
+      await inspectTransferParents(parentCreation, createdParents);
+    const withdrawn = committed || (await removeOwned(published, guardParents));
+    cleaned = await removeOwned(staged, guardParents);
     if (!withdrawn) cleaned = false;
     if (
-      operation &&
       !retained &&
       ((await stat(stage)) || (await stat(operation.record.directory)))
     )
       cleaned = false;
+    if (parentCreation && !committed && cleaned && !retained)
+      cleaned = await removeTransferParents(parentCreation, createdParents);
   } catch (error) {
-    if (!operation) throw error;
     cleaned = false;
     cleanupFailure = error;
   }
-  if (operation) {
-    if (!cleaned && !retained)
-      retained = new ToolRecoveryError(
-        "FILE_TRANSFER_RECOVERY_REQUIRED",
-        `文件操作收尾仍需处理，请检查目标 ${to}、暂存 ${stage} 与旧内容保护区 ${operation.record.directory}`,
-        {
-          sourcePath: from,
-          targetPath: to,
-          stagePath: stage,
-          backupPath: operation.record.directory,
-          ...(cleanupFailure === undefined
-            ? {}
-            : {
-                reason:
-                  cleanupFailure instanceof Error
-                    ? cleanupFailure.message
-                    : String(cleanupFailure),
-              }),
-        }
-      );
-    if (retained) operation.settle(retained);
-    else operation.finish();
-    if (!cleaned) failure = { error: retained };
-  }
+  if (!cleaned && !retained)
+    retained = new ToolRecoveryError(
+      "FILE_TRANSFER_RECOVERY_REQUIRED",
+      `文件操作收尾仍需处理，请检查目标 ${to}、暂存 ${stage} 与旧内容保护区 ${operation.record.directory}`,
+      {
+        sourcePath: from,
+        targetPath: to,
+        stagePath: stage,
+        backupPath: operation.record.directory,
+        ...(parentCreation ? { parentPaths: parentCreation.paths } : {}),
+        ...(cleanupFailure === undefined
+          ? {}
+          : {
+              reason:
+                cleanupFailure instanceof Error
+                  ? cleanupFailure.message
+                  : String(cleanupFailure),
+            }),
+      }
+    );
+  if (retained) operation.settle(retained);
+  else operation.finish();
+  if (!cleaned) failure = { error: retained };
   if (failure) throw failure.error;
 }
 
@@ -810,11 +836,45 @@ export async function recoverReplacement(
 ): Promise<ToolRecoveryError> {
   const record = operation.record,
     parent = path.dirname(record.target);
+  if (record.parentCreation) {
+    const present = await inspectTransferParents(
+      record.parentCreation,
+      entries.parents
+    );
+    if (
+      record.phase === "preparing" ||
+      present.length < record.parentCreation.paths.length
+    ) {
+      if (
+        record.phase === "committed" ||
+        !(await removeTransferParents(record.parentCreation, entries.parents))
+      )
+        changed("目标父目录仍需人工确认，已保留现场");
+      return new ToolRecoveryError(
+        "FILE_TRANSFER_RECOVERED",
+        "文件操作中断，已清理本次创建的空父目录，源路径保持原样",
+        {
+          sourcePath: record.source,
+          targetPath: record.target,
+          parentPaths: record.parentCreation.paths,
+          recovery: "rolledBack",
+        }
+      );
+    }
+  }
   const parentInfo = savedSnapshot(new Map([[parent, record.parent]])).get(
     parent
   )!.info;
   const access: PathAccess = {
     async guard(paths = []) {
+      if (record.parentCreation) {
+        const present = await inspectTransferParents(
+          record.parentCreation,
+          entries.parents
+        );
+        if (present.length !== record.parentCreation.paths.length)
+          changed("目标父目录已变化，恢复现场已保留");
+      }
       const current = await stat(parent);
       if (
         !current ||
@@ -912,11 +972,23 @@ export async function recoverReplacement(
   // An entry created just before its checkpoint has no proven identity and is deliberately retained.
   if ((await stat(record.stage)) || (await stat(record.directory)))
     changed("操作现场仍有待确认内容");
+  if (
+    !committed &&
+    record.parentCreation &&
+    !(await removeTransferParents(record.parentCreation, entries.parents))
+  )
+    changed("目标父目录有新增、修改或待确认内容，已保留现场");
   if (committed && record.method === "move_file" && (await stat(record.source)))
     return new ToolRecoveryError(
       "FILE_MOVE_SOURCE_RETAINED",
       `目标副本已保存到 ${record.target}，中断后的源路径 ${record.source} 已保留，请检查两处内容后处理源路径`,
-      { sourcePath: record.source, targetPath: record.target }
+      {
+        sourcePath: record.source,
+        targetPath: record.target,
+        ...(record.parentCreation
+          ? { parentPaths: record.parentCreation.paths }
+          : {}),
+      }
     );
   return new ToolRecoveryError(
     "FILE_TRANSFER_RECOVERED",
@@ -929,6 +1001,9 @@ export async function recoverReplacement(
       sourcePath: record.source,
       targetPath: record.target,
       recovery: committed ? "published" : "rolledBack",
+      ...(record.parentCreation
+        ? { parentPaths: record.parentCreation.paths }
+        : {}),
     }
   );
 }

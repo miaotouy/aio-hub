@@ -13,6 +13,7 @@ import { recoverReplacement } from "./transfer";
 export const FILE_REPLACEMENT_ROOT = "backend/file-replacements";
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export type ReplacementPhase =
+  | "preparing"
   | "staging"
   | "displacing"
   | "publishing"
@@ -21,7 +22,7 @@ export type ReplacementPhase =
   | "restored"
   | "settled";
 export type ReplacementBucket =
-  "staged" | "published" | "previous" | "container" | "rollback";
+  "staged" | "published" | "previous" | "container" | "rollback" | "parents";
 export interface ReplacementInfo {
   dev: number;
   ino: number;
@@ -31,6 +32,11 @@ export interface ReplacementInfo {
   atimeMs: number;
   mode: number;
   directory: boolean;
+}
+export interface ReplacementParentPlan {
+  anchorPath: string;
+  anchor: ReplacementInfo;
+  paths: string[];
 }
 export interface ReplacementRecord {
   id: string;
@@ -44,6 +50,7 @@ export interface ReplacementRecord {
   stage: string;
   directory: string;
   parent: ReplacementInfo;
+  parentCreation?: ReplacementParentPlan;
   phase: ReplacementPhase;
   report?: { code: string; message: string; details: JsonValue };
 }
@@ -98,6 +105,7 @@ function parse(text: string): ReplacementRecord {
     !validInfo(value.parent) ||
     !value.parent.directory ||
     ![
+      "preparing",
       "staging",
       "displacing",
       "publishing",
@@ -135,6 +143,34 @@ function parse(text: string): ReplacementRecord {
     record.directory !== path.join(parent, base + ".previous")
   )
     invalid();
+  if (record.parentCreation !== undefined) {
+    const plan = record.parentCreation;
+    if (
+      !object(plan) ||
+      typeof plan.anchorPath !== "string" ||
+      !path.isAbsolute(plan.anchorPath) ||
+      path.normalize(plan.anchorPath) !== plan.anchorPath ||
+      plan.anchorPath.includes("\0") ||
+      !validInfo(plan.anchor) ||
+      !plan.anchor.directory ||
+      !Array.isArray(plan.paths) ||
+      !plan.paths.length ||
+      plan.paths.length > 256 ||
+      record.hadTarget ||
+      plan.paths.some(
+        (filename, index) =>
+          typeof filename !== "string" ||
+          path.normalize(filename) !== filename ||
+          filename.includes("\0") ||
+          filename === (index ? plan.paths[index - 1] : plan.anchorPath) ||
+          path.dirname(filename) !==
+            (index ? plan.paths[index - 1] : plan.anchorPath)
+      ) ||
+      withinPath(record.source, plan.paths[0]) ||
+      plan.paths[plan.paths.length - 1] !== parent
+    )
+      invalid();
+  } else if (record.phase === "preparing") invalid();
   if (
     record.phase === "settled" &&
     (!object(record.report) ||
@@ -199,7 +235,13 @@ export class FileReplacementJournals {
       if (
         other.phase !== "settled" &&
         paths.some((filename) =>
-          [other.source, other.target, other.stage, other.directory].some(
+          [
+            other.source,
+            other.target,
+            other.stage,
+            other.directory,
+            ...(other.parentCreation?.paths.slice(0, 1) ?? []),
+          ].some(
             (owned) =>
               withinPath(filename, owned) || withinPath(owned, filename)
           )
@@ -218,14 +260,24 @@ export class FileReplacementJournals {
   async begin(
     input: Pick<
       ReplacementRecord,
-      "taskId" | "method" | "source" | "target" | "parent" | "hadTarget"
+      | "taskId"
+      | "method"
+      | "source"
+      | "target"
+      | "parent"
+      | "hadTarget"
+      | "parentCreation"
     >,
     previous: Iterable<[string, ReplacementInfo]> = []
   ) {
     await this.recover();
     const managed = await applicationPath(this.root, FILE_REPLACEMENT_ROOT);
     if (
-      [input.source, input.target].some(
+      [
+        input.source,
+        input.target,
+        ...(input.parentCreation?.paths.slice(0, 1) ?? []),
+      ].some(
         (filename) =>
           withinPath(filename, managed) || withinPath(managed, filename)
       )
@@ -242,7 +294,7 @@ export class FileReplacementJournals {
       id,
       owner: this.owner,
       pid: process.pid,
-      phase: "staging",
+      phase: input.parentCreation ? "preparing" : "staging",
       stage: path.join(path.dirname(input.target), base + ".tmp"),
       directory: path.join(path.dirname(input.target), base + ".previous"),
     };
@@ -258,7 +310,11 @@ export class FileReplacementJournals {
           "FILE_RECOVERY_PENDING",
           "文件恢复记录较多，请先处理待恢复任务后重试"
         );
-      this.checkAvailable(db, [input.source, input.target]);
+      this.checkAvailable(db, [
+        input.source,
+        input.target,
+        ...(input.parentCreation?.paths.slice(0, 1) ?? []),
+      ]);
       db.prepare("INSERT INTO replacements VALUES(?,?)").run(
         id,
         JSON.stringify(record)
@@ -289,6 +345,7 @@ export class FileReplacementJournals {
       previous: new Map(),
       container: new Map(),
       rollback: new Map(),
+      parents: new Map(),
     };
     for (const row of db
       .prepare(
@@ -308,7 +365,9 @@ export class FileReplacementJournals {
               : record.target;
       if (
         path.normalize(filename) !== filename ||
-        !withinPath(filename, root) ||
+        (bucket === "parents"
+          ? !record.parentCreation?.paths.includes(filename)
+          : !withinPath(filename, root)) ||
         (bucket === "container" && filename !== root)
       )
         invalid();
@@ -318,7 +377,8 @@ export class FileReplacementJournals {
       } catch {
         invalid();
       }
-      if (!validInfo(info)) invalid();
+      if (!validInfo(info) || (bucket === "parents" && !info.directory))
+        invalid();
       entries[bucket].set(filename, info);
     }
     return entries;
@@ -366,6 +426,9 @@ export class FileReplacementJournals {
                 targetPath: claimed.target,
                 stagePath: claimed.stage,
                 backupPath: claimed.directory,
+                ...(claimed.parentCreation
+                  ? { parentPaths: claimed.parentCreation.paths }
+                  : {}),
                 reason:
                   failure instanceof Error ? failure.message : String(failure),
               }
@@ -414,6 +477,23 @@ export class ReplacementOperation {
     readonly record: ReplacementRecord,
     private db: SessionDatabase
   ) {}
+  parentsReady(parent: ReplacementInfo) {
+    if (
+      this.record.phase !== "preparing" ||
+      !validInfo(parent) ||
+      !parent.directory
+    )
+      invalid();
+    const next: ReplacementRecord = {
+      ...this.record,
+      parent,
+      phase: "staging",
+    };
+    this.db
+      .prepare("UPDATE replacements SET record=? WHERE id=?")
+      .run(JSON.stringify(next), next.id);
+    Object.assign(this.record, next);
+  }
   phase(value: ReplacementPhase) {
     const next = { ...this.record, phase: value };
     this.db

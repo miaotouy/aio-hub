@@ -57,7 +57,12 @@ function store() {
   stores.push(value);
   return value;
 }
-async function paused(phase: string, method = "move_file", noLinks = false) {
+async function paused(
+  phase: string,
+  method = "move_file",
+  noLinks = false,
+  nested = false
+) {
   const script = path.join(root, "owner-" + crypto.randomUUID() + ".ts");
   await fs.writeFile(
     script,
@@ -65,18 +70,23 @@ async function paused(phase: string, method = "move_file", noLinks = false) {
     import fs from "node:fs/promises"; import {writeSync} from "node:fs";
     import {createFileOperatorTool} from ${moduleUrl("./runtime.ts")};
     import {FileReplacementJournals,ReplacementOperation} from ${moduleUrl("./transfer-journal.ts")};
-    const files=${JSON.stringify(files)},root=${JSON.stringify(data)},stop=${JSON.stringify(phase)},noLinks=${JSON.stringify(noLinks)};
+    const files=${JSON.stringify(files)},root=${JSON.stringify(data)},stop=${JSON.stringify(phase)},noLinks=${JSON.stringify(noLinks)},destination=${JSON.stringify(path.join(files, ...(nested ? ["new", "deep", "target"] : ["target"])))};
     const pause=(record)=>{writeSync(1,JSON.stringify(record)+"\\n");Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0);};
     const begin=FileReplacementJournals.prototype.begin;
     FileReplacementJournals.prototype.begin=async function(...args){const operation=await begin.apply(this,args);if(stop==="accepted")pause(operation.record);return operation;};
     const remember=ReplacementOperation.prototype.remember, phase=ReplacementOperation.prototype.phase;
     ReplacementOperation.prototype.remember=function(bucket,filename,info){
       remember.call(this,bucket,filename,info);
-      if ((stop==="staging" && bucket==="staged" && !info.directory) ||
+      if ((stop==="parents" && bucket==="parents") ||
+          (stop==="staging" && bucket==="staged" && !info.directory) ||
           (stop==="publishing" && bucket==="published" && !info.directory) ||
           (stop==="copied" && bucket==="published" && !info.directory && info.size>0) ||
           (stop==="restoring" && bucket==="rollback" && !info.directory)) pause(this.record);
     };
+    const parentsReady=ReplacementOperation.prototype.parentsReady;
+    ReplacementOperation.prototype.parentsReady=function(value){parentsReady.call(this,value);if(stop==="parents-ready")pause(this.record);};
+    const mkdir=fs.mkdir.bind(fs);
+    fs.mkdir=async(...args)=>{const result=await mkdir(...args);if(stop==="unrecorded-parent"&&String(args[0])===files+${JSON.stringify(path.sep + "new")})pause({});return result;};
     ReplacementOperation.prototype.phase=function(value){phase.call(this,value);if(stop===value && ["committed","restored"].includes(value))pause(this.record);};
     const rename=fs.rename.bind(fs),link=fs.link.bind(fs);
     fs.rename=async(from,to)=>{await rename(from,to);if(stop==="displacing" && String(from)===files+${JSON.stringify(path.sep + "target")})pause({directory:String(to).slice(0,-9)});};
@@ -97,7 +107,7 @@ async function paused(phase: string, method = "move_file", noLinks = false) {
       return handle;
     };
     const service=createFileOperatorTool(root,{loadPolicy:async()=>({sandboxMode:"whitelist",allowedDirectories:[files],blackListRules:[],maxFileSize:1048576})});
-    await service.methods.find(m=>m.metadata.name===${JSON.stringify(method)}).invoke({sourcePath:files+${JSON.stringify(path.sep + "source")},targetPath:files+${JSON.stringify(path.sep + "target")},allowOverwrite:true},{taskId:"crash-task",settings:{},signal:new AbortController().signal,reportProgress(){},requestApproval:async()=>{throw Error("Unexpected approval");}});
+    await service.methods.find(m=>m.metadata.name===${JSON.stringify(method)}).invoke({sourcePath:files+${JSON.stringify(path.sep + "source")},targetPath:destination,allowOverwrite:true},{taskId:"crash-task",settings:{},signal:new AbortController().signal,reportProgress(){},requestApproval:async()=>{throw Error("Unexpected approval");}});
     throw Error("Missed crash point");
   `,
     "utf8"
@@ -719,4 +729,145 @@ it("acknowledges a task's settled reports while leaving active journals and reta
     db.close();
     await active.crash();
   }
+});
+
+// Missing target parents are part of the operation: a real owner crash unwinds only checkpointed empty directories.
+it.each(["accepted", "parents", "parents-ready", "staging", "publishing"])(
+  "recovers newly created parents after a real Bun owner dies at %s",
+  async (phase) => {
+    const owner = await paused(phase, "move_file", false, true);
+    await owner.crash();
+    const recovery = store(),
+      reports = await recovery.recover();
+    expect(reports).toHaveLength(1);
+    expect(reports[0].error).toMatchObject({
+      code: "FILE_TRANSFER_RECOVERED",
+      details: {
+        recovery: "rolledBack",
+        parentPaths: [path.join(files, "new"), path.join(files, "new/deep")],
+      },
+    });
+    expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+    expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+      "new a"
+    );
+    expect(await fs.readFile(target("old.txt"), "utf8")).toBe("old contents");
+    await recovery.close();
+    expect((await store().recover())[0].error.details).toEqual(
+      reports[0].error.details
+    );
+  }
+);
+it("preserves committed target parents and remaining source files after a real Bun crash", async () => {
+  const owner = await paused("committed", "move_file", false, true);
+  await owner.crash();
+  const reports = await store().recover();
+  expect(reports[0].error.code).toBe("FILE_MOVE_SOURCE_RETAINED");
+  expect(
+    await fs.readFile(path.join(files, "new/deep/target/a.txt"), "utf8")
+  ).toBe("new a");
+  expect(await fs.readFile(path.join(files, "source/b.txt"), "utf8")).toBe(
+    "new b"
+  );
+});
+it("preserves a parent created immediately before its missing checkpoint and reports its exact paths", async () => {
+  const owner = await paused("unrecorded-parent", "move_file", false, true);
+  await owner.crash();
+  const reports = await store().recover();
+  expect(reports[0].error).toMatchObject({
+    code: "FILE_TRANSFER_RECOVERY_REQUIRED",
+    details: {
+      parentPaths: [path.join(files, "new"), path.join(files, "new/deep")],
+    },
+  });
+  expect(await fs.readdir(path.join(files, "new"))).toEqual([]);
+  expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+    "new a"
+  );
+});
+it("preserves external additions in a created parent while withdrawing its incomplete target", async () => {
+  const owner = await paused("publishing", "move_file", false, true);
+  await owner.crash();
+  await write(path.join(files, "new/external.txt"), "external contents");
+  const reports = await store().recover();
+  expect(reports[0].error.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+  expect(await fs.readdir(path.join(files, "new"))).toEqual(["external.txt"]);
+  expect(await fs.readFile(path.join(files, "new/external.txt"), "utf8")).toBe(
+    "external contents"
+  );
+  expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+    "new a"
+  );
+});
+it("leaves a replaced provisional parent and its displaced original tree untouched during startup", async () => {
+  const owner = await paused("parents-ready", "move_file", false, true);
+  await owner.crash();
+  await fs.rename(path.join(files, "new"), path.join(files, "displaced"));
+  await write(path.join(files, "new/deep/external.txt"), "external contents");
+  const reports = await store().recover();
+  expect(reports[0].error.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+  expect(await fs.readdir(path.join(files, "displaced"))).toEqual(["deep"]);
+  expect(
+    await fs.readFile(path.join(files, "new/deep/external.txt"), "utf8")
+  ).toBe("external contents");
+});
+
+// A second crash while pruning parents must resume from the surviving prefix without requiring the removed deepest parent.
+it("resumes after a recovery process dies just after removing the deepest created parent", async () => {
+  const owner = await paused("staging", "move_file", false, true);
+  await owner.crash();
+  const script = path.join(root, "prune-parent-owner.ts");
+  await fs.writeFile(
+    script,
+    `
+    import fs from "node:fs/promises";
+    import {FileReplacementJournals} from ${moduleUrl("./transfer-journal.ts")};
+    const rmdir=fs.rmdir.bind(fs);
+    fs.rmdir=async(...args)=>{const result=await rmdir(...args);if(String(args[0])===${JSON.stringify(path.join(files, "new/deep"))})process.exit(73);return result;};
+    await new FileReplacementJournals(${JSON.stringify(data)}).recover();
+  `,
+    "utf8"
+  );
+  const child = spawn("bun", [script], {
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  children.push(child);
+  let errors = "";
+  child.stderr!.on("data", (data) => {
+    errors += data;
+  });
+  const [code] = await once(child, "close");
+  expect(code, errors).toBe(73);
+  expect(await fs.readdir(path.join(files, "new"))).toEqual([]);
+  const reports = await store().recover();
+  expect(reports[0].error.code).toBe("FILE_TRANSFER_RECOVERED");
+  expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+  expect(await fs.readFile(path.join(files, "source/b.txt"), "utf8")).toBe(
+    "new b"
+  );
+});
+
+// A corrupted creation plan must never authorize deletion of an existing ancestor outside its planned chain.
+it("rejects a corrupted parent creation chain before touching any existing directory", async () => {
+  const owner = await paused("parents-ready", "move_file", false, true);
+  await owner.crash();
+  const db = new DatabaseSync(
+    path.join(data, FILE_REPLACEMENT_ROOT, "journal.sqlite")
+  );
+  try {
+    db.prepare(
+      "UPDATE replacements SET record=json_set(record,'$.parentCreation.paths[0]',?)"
+    ).run(files);
+  } finally {
+    db.close();
+  }
+  await expect(store().recover()).rejects.toMatchObject({
+    code: "FILE_RECOVERY_JOURNAL_INVALID",
+  });
+  expect(await fs.readdir(path.join(files, "new"))).toEqual(["deep"]);
+  expect(await fs.readFile(target("old.txt"), "utf8")).toBe("old contents");
+  expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+    "new a"
+  );
 });

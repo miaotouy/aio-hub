@@ -140,6 +140,14 @@ function project(task: ToolTaskSnapshot): OperationLogEntry {
     ])
       if (typeof value[field] === "string")
         safeParams[label] = clean(value[field]);
+    if (
+      Array.isArray(value.parentPaths) &&
+      value.parentPaths.length <= 256 &&
+      value.parentPaths.every((filename) => typeof filename === "string")
+    )
+      safeParams["本次创建的父目录"] = value.parentPaths.map((filename) =>
+        clean(filename as string)
+      );
   }
   if (
     typeof object.path === "string" &&

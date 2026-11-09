@@ -475,6 +475,7 @@ it("projects interrupted transfer recovery paths and keeps reviewed outcomes dis
       backupPath: "/held",
       stagePath: "/staged",
       privateBody: "private content",
+      parentPaths: ["/new", "/new/deep"],
     },
   };
   const pending = projectFileTaskAudit([task]);
@@ -483,6 +484,7 @@ it("projects interrupted transfer recovery paths and keeps reviewed outcomes dis
     目标路径: "/target",
     旧目标保护区: "/held",
     暂存路径: "/staged",
+    本次创建的父目录: ["/new", "/new/deep"],
   });
   const reviewed = projectFileTaskAudit([
     { ...task, fileRecoveryResolvedAt: 3 },

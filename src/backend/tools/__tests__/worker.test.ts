@@ -1080,6 +1080,9 @@ it.each([
   "file-create",
   "directory-create",
   "file-review",
+  "nested-file-create",
+  "nested-directory-create",
+  "nested-parent-ready",
 ])(
   "recovers a crashed %s into its original receipt before packaged Worker startup admits effects",
   async (kind) => {
@@ -1094,10 +1097,13 @@ it.each([
     const bundle = path.join(temp, "worker.cjs"),
       data = path.join(temp, "data"),
       workspace = path.join(data, "workspace");
-    const directory = kind.startsWith("directory"),
+    const directory = kind.includes("directory"),
       replacing = kind.endsWith("replace") || kind === "file-review";
     const source = path.join(workspace, "source"),
-      target = path.join(workspace, "target");
+      target = path.join(
+        workspace,
+        ...(kind.startsWith("nested") ? ["new", "deep", "target"] : ["target"])
+      );
     const command = {
       operationId: "crash-file-transfer",
       toolId: "aio-file-operator",
@@ -1144,6 +1150,8 @@ it.each([
       import {createFileOperatorTool} from ${module("../../file-operator/runtime.ts")};
       import {ReplacementOperation} from ${module("../../file-operator/transfer-journal.ts")};
       const root=${JSON.stringify(data)},remember=ReplacementOperation.prototype.remember;
+      const parentsReady=ReplacementOperation.prototype.parentsReady;
+      ReplacementOperation.prototype.parentsReady=function(value){parentsReady.call(this,value);if(${JSON.stringify(kind)}==="nested-parent-ready")process.exit(73);};
       ReplacementOperation.prototype.remember=function(bucket,filename,info){remember.call(this,bucket,filename,info);if(bucket==="published"&&!info.directory)process.exit(73);};
       const registry=new BackendToolRegistry({debug(){},info(){},warn(){},error(){}});
       await registry.register(createFileOperatorTool(root));

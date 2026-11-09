@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RepositoryOwnerScope } from "../shared/runtime/repository-owner";
 import type { ChannelTaskRecords } from "./channel-task-records";
 import { ChannelPreviewAssets } from "./channel-preview-assets";
 import { ChannelInputAssets } from "./channel-input-assets";
@@ -323,6 +324,34 @@ export class ChannelTaskRuntime {
   readonly ownerId = randomUUID();
   private tasks = new Map<string, Task>();
   private pending = new Set<Promise<void>>();
+  private archive = new RepositoryOwnerScope(
+    () => this.pending.size > 0,
+    "REPOSITORY_CHANNELS_ACTIVE",
+    "请先完成或停止渠道任务，再导入配置"
+  );
+  withRepositoryRestore<T>(action: () => Promise<T>) {
+    return this.archive.restore(action);
+  }
+  archiveScope<T>(action: () => Promise<T>, restoring: boolean): Promise<T> {
+    const scope = async () => {
+      try {
+        return await action();
+      } finally {
+        if (restoring) {
+          this.tasks.clear();
+          this.inputs.clear();
+          this.outputs.clear();
+          this.previews.clear();
+        }
+      }
+    };
+    return this.ports.records
+      ? this.ports.records.archiveScope(scope, restoring)
+      : scope();
+  }
+  validateArchive(paths?: readonly string[]) {
+    return this.ports.records?.validateArchive(paths) ?? Promise.resolve();
+  }
   private stopping?: Promise<void>;
   private closing = false;
   private limits: Limits;
@@ -372,6 +401,7 @@ export class ChannelTaskRuntime {
     );
   }
   async admit(value: unknown): Promise<ChannelTaskMetadata> {
+    this.archive.assertAvailable();
     await this.ready();
     const metadata = this.submit(value);
     await this.tasks.get(metadata.requestId)?.admitted;
@@ -437,6 +467,7 @@ export class ChannelTaskRuntime {
     return task;
   }
   submit(value: unknown): ChannelTaskMetadata {
+    this.archive.assertAvailable();
     if (this.closing)
       throw new ChannelTaskError(
         "RUNTIME_STOPPED",

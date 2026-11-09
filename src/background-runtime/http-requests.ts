@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RepositoryOwnerScope } from "../shared/runtime/repository-owner";
 import { ChannelInputAssets } from "./channel-input-assets";
 import { CHANNEL_OUTPUT_MAX_BYTES } from "./channel-output-protocol";
 import { ChannelTaskError } from "./channel-tasks";
@@ -22,6 +23,23 @@ type Entry = {
  * Tauri can admit cancellation while upstream headers or stream bytes are pending. */
 export class BackgroundHttpRequests {
   private service: HttpRequests;
+  private pending = new Set<Promise<unknown>>();
+  private archive = new RepositoryOwnerScope(
+    () => this.entries.size > 0 || this.pending.size > 0,
+    "REPOSITORY_NETWORK_ACTIVE",
+    "请先完成或停止网络请求，再导入配置"
+  );
+  withRepositoryRestore<T>(action: () => Promise<T>) {
+    return this.archive.restore(action);
+  }
+  private track<T>(task: Promise<T>): Promise<T> {
+    this.pending.add(task);
+    void task.then(
+      () => this.pending.delete(task),
+      () => this.pending.delete(task)
+    );
+    return task;
+  }
   private entries = new Map<string, Entry>();
   private inputs = new ChannelInputAssets(
     CHANNEL_OUTPUT_MAX_BYTES,
@@ -86,6 +104,7 @@ export class BackgroundHttpRequests {
     const ref = { ownerId: "network", requestId: id };
     switch (method) {
       case "network.prepare":
+        this.archive.assertAvailable();
         return this.inputs.prepare(ref, input.byteLength);
       case "network.write":
         return this.inputs.write(
@@ -99,6 +118,7 @@ export class BackgroundHttpRequests {
         this.cancel(id);
         return { cancelled: true };
       case "network.start": {
+        this.archive.assertAvailable();
         if (this.entries.has(id)) throw new TypeError("网络请求标识已占用");
         if (this.entries.size >= 32)
           throw new TypeError("并行网络请求过多，请稍后重试");
@@ -130,7 +150,7 @@ export class BackgroundHttpRequests {
         };
         this.entries.set(id, entry);
         this.touch(id, entry);
-        void this.service.start(1, id, { ...options, body }).then(
+        void this.track(this.service.start(1, id, { ...options, body })).then(
           (info) => {
             entry.info = info;
           },
@@ -166,8 +186,7 @@ export class BackgroundHttpRequests {
         }
         if (!entry.reading) {
           entry.reading = true;
-          void this.service
-            .read(1, id)
+          void this.track(this.service.read(1, id))
             .then(
               (chunk) => {
                 entry.result = {
@@ -195,5 +214,6 @@ export class BackgroundHttpRequests {
   shutdown() {
     for (const id of this.entries.keys()) this.cancel(id);
     this.inputs.clear();
+    return Promise.allSettled(this.pending).then(() => {});
   }
 }

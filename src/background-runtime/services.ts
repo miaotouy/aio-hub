@@ -3,6 +3,8 @@
 import { createPluginOcrClient } from "../shared/runtime/plugin-ocr-client";
 import { createBackendToolsClient } from "../shared/runtime/tool-client";
 import type { ToolRuntimeRpc } from "../shared/runtime/tools";
+import { RepositoryOwnerError } from "../shared/runtime/repository-owner";
+import { REPOSITORY_ARCHIVE_METHODS } from "../shared/runtime/repository-archive";
 import { RecallBackup } from "./recall/backup";
 import {
   RECALL_BACKUP_HOST_METHOD,
@@ -251,6 +253,25 @@ export class BackgroundRuntimeServices {
       this.backend.repositoryArchives.registerDomains(
         this.worldbooks.repositoryDomain()
       );
+      this.backend.repositoryArchives.registerRestoreScope((action) =>
+        this.withRestoredOwners(action)
+      );
+      this.backend.repositoryArchives.registerFileScope(
+        (action, mode) =>
+          this.configuration!.archiveScope(() =>
+            this.keys!.archiveScope(
+              () =>
+                this.tasks
+                  ? this.tasks.archiveScope(action, mode === "restore")
+                  : action(),
+              mode === "restore"
+            )
+          ),
+        async (paths) => {
+          await this.configuration!.validateArchive(paths);
+          await this.tasks?.validateArchive(paths);
+        }
+      );
       if (this.assets) {
         const manager = this.assets.manager;
         this.backend.repositoryArchives.registerFileScope(
@@ -413,7 +434,19 @@ export class BackgroundRuntimeServices {
       protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
       id: request.id,
       ok: false,
-      error: { code, message, retryable: false },
+      error: {
+        code,
+        message,
+        retryable: [
+          "REPOSITORY_RESTORING",
+          "REPOSITORY_REQUESTS_ACTIVE",
+          "REPOSITORY_SNAPSHOT_BUSY",
+          "REPOSITORY_CHANNELS_ACTIVE",
+          "REPOSITORY_MODELS_ACTIVE",
+          "REPOSITORY_CONTEXT_ACTIVE",
+          "REPOSITORY_NETWORK_ACTIVE",
+        ].includes(code),
+      },
     };
   }
   dispatch(
@@ -424,13 +457,57 @@ export class BackgroundRuntimeServices {
       return Promise.resolve(
         this.failure(request, "RUNTIME_STOPPED", "后台服务正在退出，请稍后重试")
       );
-    const task = this.respond(request, runtimeInfo);
+    const task = this.admittedResponse(request, runtimeInfo);
     this.pending.add(task);
     const settled = () => {
       this.pending.delete(task);
     };
     void task.then(settled, settled);
     return task;
+  }
+  private withRestoredOwners<T>(action: () => Promise<T>): Promise<T> {
+    const owners = [this.tasks, this.models, this.contexts, this.http].filter(
+      (owner) => owner !== undefined
+    );
+    const enter = (index: number): Promise<T> =>
+      index === owners.length
+        ? action()
+        : owners[index]!.withRepositoryRestore(() => enter(index + 1));
+    return enter(0);
+  }
+  private async admittedResponse(
+    request: BackgroundJsRuntimeRequest,
+    runtimeInfo: object
+  ): Promise<BackgroundJsRuntimeResponse> {
+    if (request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION)
+      return dispatchBackgroundRuntimeRequest(request, runtimeInfo);
+    if (
+      !this.backend ||
+      [
+        "runtime.ping",
+        "runtime.getInfo",
+        "sessions.importRepository",
+        ...REPOSITORY_ARCHIVE_METHODS,
+      ].includes(request.method)
+    )
+      return this.respond(request, runtimeInfo);
+    try {
+      return await this.backend.withRepositoryAccess(() =>
+        this.respond(request, runtimeInfo)
+      );
+    } catch (error) {
+      return this.failure(
+        request,
+        error instanceof ToolRuntimeError ||
+          error instanceof RepositoryOwnerError
+          ? error.code
+          : "RUNTIME_INITIALIZATION_FAILED",
+        error instanceof ToolRuntimeError ||
+          error instanceof RepositoryOwnerError
+          ? error.message
+          : "业务后台尚未就绪，请检查恢复现场后重试或重启应用"
+      );
+    }
   }
   private async respond(
     request: BackgroundJsRuntimeRequest,
@@ -449,9 +526,7 @@ export class BackgroundRuntimeServices {
           protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
           id: request.id,
           ok: true,
-          result: await this.backend!.withRepositoryAccess(() =>
-            this.recallBackups!.run(command, args, owner)
-          ),
+          result: await this.recallBackups.run(command, args, owner),
         };
       } catch (error) {
         return this.failure(
@@ -479,11 +554,9 @@ export class BackgroundRuntimeServices {
           protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
           id: request.id,
           ok: true,
-          result: await this.backend!.withRepositoryAccess(() =>
-            this.assets!.callPrivate(
-              request.method as AssetHostMethod,
-              request.payload
-            )
+          result: await this.assets.callPrivate(
+            request.method as AssetHostMethod,
+            request.payload
           ),
         };
       } catch (error) {
@@ -952,6 +1025,7 @@ export class BackgroundRuntimeServices {
         return this.failure(
           request,
           error instanceof ToolRuntimeError ||
+            error instanceof RepositoryOwnerError ||
             error instanceof AgentRepositoryError ||
             error instanceof UserProfileRepositoryError ||
             error instanceof SessionRepositoryError
@@ -1218,7 +1292,7 @@ export class BackgroundRuntimeServices {
       await this.backend?.repositoryArchives.shutdown();
       await this.recallBackups?.shutdown();
       this.probeDrafts.clear();
-      this.http?.shutdown();
+      await this.http?.shutdown();
       await this.subAgents?.shutdown();
       await this.chatCompressions?.shutdown();
       await this.chatGenerations?.shutdown();

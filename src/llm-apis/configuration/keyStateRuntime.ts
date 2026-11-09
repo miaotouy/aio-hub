@@ -170,6 +170,26 @@ export class LlmKeyState {
       () => {}
     ));
   }
+  archiveScope<T>(action: () => Promise<T>, restoring = false): Promise<T> {
+    if (this.stopping)
+      return Promise.reject(new Error("应用正在退出，请稍后重试"));
+    const task = this.storage.transaction(async () => {
+      try {
+        return await action();
+      } finally {
+        if (restoring) {
+          this.knownKeys.clear();
+          this.revision++;
+        }
+      }
+    });
+    this.pending.add(task);
+    void task.then(
+      () => this.pending.delete(task),
+      () => this.pending.delete(task)
+    );
+    return task;
+  }
   run(input: unknown): Promise<KeyCommandReply> {
     if (this.stopping)
       return Promise.reject(new Error("应用正在退出，请稍后重试"));

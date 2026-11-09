@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import { resolveChannelCandidates, type LlmTransport } from "@aiohub/llm-core";
 import type { LlmProxySettings } from "../transports/capabilities";
 import {
@@ -55,6 +56,14 @@ export class ChannelModelServices {
   private preparing = new Set<Promise<unknown>>();
   private closing = false;
   private stopping?: Promise<void>;
+  private archive = new RepositoryOwnerScope(
+    () => this.scopes.size > 0 || this.preparing.size > 0,
+    "REPOSITORY_MODELS_ACTIVE",
+    "请先完成或停止模型请求，再导入配置"
+  );
+  withRepositoryRestore<T>(action: () => Promise<T>) {
+    return this.archive.restore(action);
+  }
   constructor(private ports: ModelServicePorts) {}
   createScope(options: ModelScopeOptions) {
     return this.prepareScope(options);
@@ -67,6 +76,11 @@ export class ChannelModelServices {
     );
   }
   private prepareScope(options: ModelScopeOptions, draft?: LlmProfile) {
+    try {
+      this.archive.assertAvailable();
+    } catch (error) {
+      return Promise.reject(error);
+    }
     if (this.closing) return Promise.reject(new Error("后台模型服务已关闭"));
     const input = {
       ...options,

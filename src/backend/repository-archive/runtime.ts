@@ -43,8 +43,10 @@ export class RepositoryArchives {
   private expiredSnapshots = new Set<string>();
   private importOutcomes = new Map<string, Promise<RepositoryRestoreReceipt>>();
   private domains = new Map<string, RepositoryDomain>();
-  private captureScope = async <T>(action: () => Promise<T>): Promise<T> =>
-    action();
+  private captureScope = async <T>(
+    action: () => Promise<T>,
+    _mode: "capture" | "restore"
+  ): Promise<T> => action();
   private importScope = async <T>(action: () => Promise<T>): Promise<T> =>
     action();
   private fileValidators: ((paths?: readonly string[]) => Promise<void>)[] = [];
@@ -120,12 +122,24 @@ export class RepositoryArchives {
     this.importScope = scope;
   }
   registerFileScope(
-    scope: <T>(action: () => Promise<T>) => Promise<T>,
+    scope: <T>(
+      action: () => Promise<T>,
+      mode: "capture" | "restore"
+    ) => Promise<T>,
     validate?: (paths?: readonly string[]) => Promise<void>
   ) {
     const previous = this.captureScope;
-    this.captureScope = (action) => previous(() => scope(action));
+    this.captureScope = (action, mode) =>
+      previous(() => scope(action, mode), mode);
     if (validate) this.fileValidators.push(validate);
+  }
+  registerRestoreScope(
+    scope: (
+      action: () => Promise<RepositoryRestoreReceipt>
+    ) => Promise<RepositoryRestoreReceipt>
+  ) {
+    const previous = this.restoreScope;
+    this.restoreScope = (action) => previous(() => scope(action));
   }
   private restoreFiles<T>(
     command: RepositoryFileRestoreCommand,
@@ -266,7 +280,7 @@ export class RepositoryArchives {
             }
             await this.leases?.sweep();
           }
-        });
+        }, "capture");
       } catch (error) {
         ready.reject(error);
         throw error;
@@ -454,10 +468,12 @@ export class RepositoryArchives {
       // Preserve current sessions/tasks while freezing the same active owners as a full restore.
       const receipt = await this.restoreScope(() =>
         this.tools.withRepositoryRestore(undefined, input.merge, () =>
-          this.captureScope(() =>
-            this.restoreFiles(input, (counts) =>
-              this.sessions.commitFileImport(input, counts)
-            )
+          this.captureScope(
+            () =>
+              this.restoreFiles(input, (counts) =>
+                this.sessions.commitFileImport(input, counts)
+              ),
+            "restore"
           )
         )
       );
@@ -612,7 +628,7 @@ export class RepositoryArchives {
                   return receipt;
                 };
                 return enter(0);
-              })
+              }, "restore")
           )
         );
         await this.afterRestore();

@@ -49,7 +49,11 @@ function memory(initial?: ChannelTaskRecordFile) {
   };
   return { storage, snapshot: () => structuredClone(file) };
 }
-function fixture(storage: ChannelTaskRecordStorage, now = Date.now) {
+function fixture(
+  storage: ChannelTaskRecordStorage,
+  now = Date.now,
+  dispose = async () => {}
+) {
   const response = deferred<LlmResponse>();
   const sendRequest = vi.fn(
     (options: LlmRequestOptions) =>
@@ -78,7 +82,7 @@ function fixture(storage: ChannelTaskRecordStorage, now = Date.now) {
     ],
     sendRequest,
     sendEmbedding: vi.fn(),
-    dispose: vi.fn(async () => {}),
+    dispose: vi.fn(dispose),
   };
   const createScope = vi.fn(async () => scope);
   const runtime = new ChannelTaskRuntime(
@@ -327,4 +331,43 @@ it("persists atomic records and preserves malformed files or redirected paths fo
       "utf8"
     )
   ).toBe("{broken");
+});
+
+// Accepted channel work retains its owner through upstream completion, physical disposal and the terminal journal write.
+it("excludes restore through channel execution and physical cleanup, then reloads restored history", async () => {
+  const m = memory(),
+    entered = deferred<void>(),
+    release = deferred<void>();
+  const f = fixture(m.storage, Date.now, async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  await f.runtime.admit(f.input);
+  try {
+    await expect(
+      f.runtime.withRepositoryRestore(async () => {})
+    ).rejects.toMatchObject({ code: "REPOSITORY_CHANNELS_ACTIVE" });
+    f.respond({ content: "finished" });
+    await entered.promise;
+    await expect(
+      f.runtime.withRepositoryRestore(async () => {})
+    ).rejects.toMatchObject({ code: "REPOSITORY_CHANNELS_ACTIVE" });
+  } finally {
+    release.resolve();
+  }
+  await vi.waitFor(() =>
+    expect(f.runtime.read(f.input).task.status).toBe("succeeded")
+  );
+  await vi.waitFor(async () => {
+    await f.runtime.withRepositoryRestore(() =>
+      f.runtime.archiveScope(async () => {
+        await expect(f.runtime.admit(f.input)).rejects.toMatchObject({
+          code: "REPOSITORY_RESTORING",
+        });
+        await m.storage.write({ version: 1, records: [] });
+      }, true)
+    );
+  });
+  await f.runtime.ready();
+  expect(f.runtime.list()).toEqual([]);
 });

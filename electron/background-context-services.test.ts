@@ -145,9 +145,9 @@ describe("current application file policy", () => {
       sandboxMode: "whitelist",
       maxFileSize: 10 * 1024 * 1024,
     });
-    expect((await fs.stat(path.join(root, "workspace"))).isDirectory()).toBe(
-      true
-    );
+    await expect(fs.stat(path.join(root, "workspace"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     await expect(
       fs.stat(path.join(root, "aio-file-operator/config.json"))
     ).rejects.toMatchObject({ code: "ENOENT" });

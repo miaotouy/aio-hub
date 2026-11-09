@@ -46,6 +46,7 @@ function profilesFrom(value: unknown): LlmProfile[] {
 export class LlmConfiguration {
   private pending = new Set<Promise<unknown>>();
   private stopping?: Promise<void>;
+  private archiveCheck?: () => Promise<void>;
   constructor(private storage: LlmConfigurationStorage) {}
   get hasPendingOperations() {
     return this.pending.size > 0;
@@ -67,6 +68,32 @@ export class LlmConfiguration {
     };
     void task.then(settled, settled);
     return task;
+  }
+  archiveScope<T>(action: () => Promise<T>): Promise<T> {
+    return this.transaction(async (check) => {
+      this.archiveCheck = check;
+      try {
+        return await action();
+      } finally {
+        this.archiveCheck = undefined;
+      }
+    });
+  }
+  async validateArchive(paths?: readonly string[]): Promise<void> {
+    if (
+      paths &&
+      !paths.some((path) =>
+        /^llm-service\/(?:profiles\.json|secrets\.dat(?:\.bak)?)$/i.test(path)
+      )
+    )
+      return;
+    if (!this.archiveCheck) throw new Error("渠道配置归档作用域尚未持有");
+    const current = await this.read(this.archiveCheck);
+    if (
+      current.config.secretRevision &&
+      current.loaded.revision !== current.config.secretRevision
+    )
+      throw new Error("渠道配置与凭据版本不匹配，请检查配置包后重试");
   }
   private vault(check: () => Promise<void>, expectedRevision?: string) {
     const decode = (content: string): unknown => {

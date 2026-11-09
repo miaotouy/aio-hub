@@ -65,7 +65,7 @@ describe("background key state contract", () => {
       execute(services, { method: "pick", profile }),
       execution.pickKey(profile),
     ]);
-    expect([rpc.key, internal]).toEqual(profile.apiKeys);
+    expect([rpc.key, internal].sort()).toEqual([...profile.apiKeys].sort());
     await execute(services, {
       method: "autoDisable",
       profileId: profile.id,

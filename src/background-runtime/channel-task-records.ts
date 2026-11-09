@@ -78,11 +78,69 @@ function projection(value: unknown): ChannelTaskMetadata {
     result.configurationRevision = text("configurationRevision", 512);
   return result;
 }
+function readRecords(file: unknown): Map<string, ChannelTaskMetadata> {
+  if (file === undefined) return new Map();
+  if (!file || typeof file !== "object" || Array.isArray(file)) throw invalid();
+  const value = file as Record<string, unknown>;
+  if (
+    value.version !== 1 ||
+    !Array.isArray(value.records) ||
+    value.records.length > MAX_RECORDS
+  )
+    throw invalid();
+  const loaded = new Map<string, ChannelTaskMetadata>();
+  for (const input of value.records) {
+    const metadata = projection(input);
+    if (loaded.has(key(metadata))) throw invalid();
+    loaded.set(key(metadata), metadata);
+  }
+  return loaded;
+}
 /** Application-owned metadata journal; each change becomes visible only after its atomic write succeeds. */
 export class ChannelTaskRecords {
   private records = new Map<string, ChannelTaskMetadata>();
   private initializing?: Promise<void>;
-  private tail = Promise.resolve();
+  private tail: Promise<unknown> = Promise.resolve();
+  private archiveBarrier?: Promise<void>;
+  archiveScope<T>(action: () => Promise<T>, restoring: boolean): Promise<T> {
+    const operation = this.tail
+      .catch(() => {})
+      .then(async () => {
+        if (restoring) await this.initializing?.catch(() => {});
+        else await this.ready();
+        let release!: () => void;
+        this.archiveBarrier = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        try {
+          return await action();
+        } finally {
+          if (restoring) {
+            this.records = new Map();
+            this.initializing = undefined;
+          }
+          this.archiveBarrier = undefined;
+          release();
+        }
+      });
+    this.tail = operation;
+    void operation.catch(() => {});
+    return operation;
+  }
+  async validateArchive(paths?: readonly string[]): Promise<void> {
+    if (
+      paths &&
+      !paths.some(
+        (path) => path.toLowerCase() === "llm-runtime/task-records.json"
+      )
+    )
+      return;
+    try {
+      readRecords(await this.storage.read());
+    } catch {
+      throw invalid();
+    }
+  }
   constructor(
     private storage: ChannelTaskRecordStorage,
     private now = Date.now
@@ -104,29 +162,17 @@ export class ChannelTaskRecords {
     );
   }
   ready(): Promise<void> {
+    if (this.archiveBarrier)
+      return this.archiveBarrier.then(() => this.ready());
     return (this.initializing ??= (async () => {
-      const file = await this.storage.read();
-      if (file === undefined) return;
-      if (!file || typeof file !== "object" || Array.isArray(file))
-        throw invalid();
-      const value = file as Record<string, unknown>;
-      if (
-        value.version !== 1 ||
-        !Array.isArray(value.records) ||
-        value.records.length > MAX_RECORDS
-      )
-        throw invalid();
-      const loaded = new Map<string, ChannelTaskMetadata>();
+      const loaded = readRecords(await this.storage.read());
       let changed = false;
-      for (const input of value.records) {
-        const metadata = projection(input);
-        if (loaded.has(key(metadata))) throw invalid();
+      for (const metadata of loaded.values()) {
         if (running(metadata)) {
           metadata.status = "interrupted";
           metadata.finishedAt = Math.max(this.now(), metadata.createdAt);
           changed = true;
         }
-        loaded.set(key(metadata), metadata);
       }
       const retained = this.retained(loaded);
       if (changed || retained.size !== loaded.size)

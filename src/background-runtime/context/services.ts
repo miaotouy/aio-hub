@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import type { SlicerConfig, ImageBlock } from "../../tools/smart-ocr/types";
 import { NodeContextPdf } from "./pdf";
 import path from "node:path";
@@ -33,6 +34,18 @@ export class BackgroundContextServices {
   private preparing = new Set<Promise<unknown>>();
   private closing = false;
   private stopping?: Promise<void>;
+  private archive = new RepositoryOwnerScope(
+    () =>
+      this.scopes.size > 0 ||
+      this.preparing.size > 0 ||
+      this.attachmentScopes.size > 0 ||
+      this.rasterScopes.size > 0,
+    "REPOSITORY_CONTEXT_ACTIVE",
+    "请先完成或停止上下文与附件处理，再导入配置"
+  );
+  withRepositoryRestore<T>(action: () => Promise<T>) {
+    return this.archive.restore(action);
+  }
   constructor(
     private root: string,
     private host: BackgroundContextHostCapabilities
@@ -45,10 +58,26 @@ export class BackgroundContextServices {
     });
   }
   extractPdfText(data: Uint8Array, signal: AbortSignal) {
+    try {
+      this.archive.assertAvailable();
+    } catch (error) {
+      return Promise.reject(error);
+    }
     if (this.closing) return Promise.reject(new Error("后台文档服务已关闭"));
-    return this.pdf.extractText(data, { signal });
+    const operation = this.pdf.extractText(data, { signal });
+    this.preparing.add(operation);
+    void operation.then(
+      () => this.preparing.delete(operation),
+      () => this.preparing.delete(operation)
+    );
+    return operation;
   }
   createScope(options: ScopeOptions) {
+    try {
+      this.archive.assertAvailable();
+    } catch (error) {
+      return Promise.reject(error);
+    }
     if (this.closing) return Promise.reject(new Error("后台上下文服务已关闭"));
     options = {
       ...options,
@@ -118,6 +147,7 @@ export class BackgroundContextServices {
   }
   /** Text/export readers share file policy and native dimensions without loading token registries. */
   createAttachmentScope(options: { signal?: AbortSignal } = {}) {
+    this.archive.assertAvailable();
     if (this.closing) throw new Error("后台附件服务已关闭");
     const lifetime = new AbortController();
     const signal = AbortSignal.any([
@@ -178,6 +208,7 @@ export class BackgroundContextServices {
   }
   /** Image/PDF execution uses the shared native owners without preparing token registries. */
   createRasterScope(options: { signal?: AbortSignal } = {}) {
+    this.archive.assertAvailable();
     if (this.closing) throw new Error("后台图片与文档服务已关闭");
     const lifetime = new AbortController();
     const signal = AbortSignal.any([

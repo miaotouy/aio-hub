@@ -919,66 +919,75 @@ it("reports a cleared replay through the public client without repeating the too
 });
 
 // Cancellation may expose a terminal receipt while physical cleanup or recovery persistence is still pending.
-it("waits for file work and durable recovery outcome before accepting user review", async () => {
-  const { createToolFixture, until } = await import("./fixture");
-  const { ToolRecoveryError } = await import("../types");
-  const entered = deferred(),
-    release = deferred();
-  const fixture = createToolFixture(
-    service("aio-file-operator", {
-      methods: [
-        {
-          metadata: { name: "move_file", parameters: [], returnType: "object" },
-          completionBound: true,
-          async invoke() {
-            entered.resolve();
-            await release.promise;
-            throw new ToolRecoveryError(
-              "FILE_MOVE_SOURCE_RETAINED",
-              "Inspect remaining source",
-              { sourcePath: "/source" }
-            );
+it.each([
+  ["aio-file-operator", "move_file"],
+  ["aio-file-operator", "create_directory"],
+  ["process", "run"],
+])(
+  "waits for %s/%s work and durable recovery outcome before accepting user review",
+  async (toolId, method) => {
+    const { createToolFixture, until } = await import("./fixture");
+    const { ToolRecoveryError } = await import("../types");
+    const entered = deferred(),
+      release = deferred();
+    const fixture = createToolFixture(
+      service(toolId, {
+        methods: [
+          {
+            metadata: { name: method, parameters: [], returnType: "object" },
+            completionBound: true,
+            async invoke() {
+              entered.resolve();
+              await release.promise;
+              throw new ToolRecoveryError(
+                "FILE_TRANSFER_RECOVERY_REQUIRED",
+                "Inspect remaining source",
+                { sourcePath: "/source" }
+              );
+            },
           },
-        },
-      ],
-    })
-  );
-  await fixture.ready;
-  try {
-    const task = await fixture.client.submit({
-      operationId: "review-after-drain",
-      toolId: "aio-file-operator",
-      method: "move_file",
-      args: {},
-    });
-    await entered.promise;
-    await fixture.client.cancel(task.id);
-    await expect(
-      fixture.client.resolveFileRecovery(task.id, "a".repeat(64))
-    ).rejects.toMatchObject({ code: "TASK_RESULT_IN_USE" });
-    fixture.storage.fail = true;
-    release.resolve();
-    await until(
-      () => fixture.client.read(task.id),
-      (value) => value.snapshot.error?.code === "RESULT_NOT_SAVED"
+        ],
+      })
     );
-    await fixture.runtime.cancelAndDrain(task.id);
-    await expect(
-      fixture.client.resolveFileRecovery(task.id, "a".repeat(64))
-    ).rejects.toMatchObject({ code: "TASK_RESULT_IN_USE" });
-    fixture.storage.fail = false;
-    const saved = await fixture.client.read(task.id);
-    expect(saved.snapshot.status).toBe("cancelled");
-    expect(saved.snapshot.error?.code).toBe("FILE_MOVE_SOURCE_RETAINED");
-    const reviewed = await fixture.client.resolveFileRecovery(
-      task.id,
-      saved.fileRecoveryVersion!
-    );
-    expect(reviewed.result).toEqual({ sourcePath: "/source" });
-    expect(reviewed.fileRecoveryResolvedAt).toEqual(expect.any(Number));
-  } finally {
-    fixture.storage.fail = false;
-    release.resolve();
-    await fixture.runtime.shutdown();
+    await fixture.ready;
+    try {
+      const task = await fixture.client.submit({
+        operationId: "review-after-drain",
+        toolId,
+        method,
+        args: {},
+      });
+      await entered.promise;
+      await fixture.client.cancel(task.id);
+      await expect(
+        fixture.client.resolveFileRecovery(task.id, "a".repeat(64))
+      ).rejects.toMatchObject({ code: "TASK_RESULT_IN_USE" });
+      fixture.storage.fail = true;
+      release.resolve();
+      await until(
+        () => fixture.client.read(task.id),
+        (value) => value.snapshot.error?.code === "RESULT_NOT_SAVED"
+      );
+      await fixture.runtime.cancelAndDrain(task.id);
+      await expect(
+        fixture.client.resolveFileRecovery(task.id, "a".repeat(64))
+      ).rejects.toMatchObject({ code: "TASK_RESULT_IN_USE" });
+      fixture.storage.fail = false;
+      const saved = await fixture.client.read(task.id);
+      expect(saved.snapshot.status).toBe("cancelled");
+      expect(saved.snapshot.error?.code).toBe(
+        "FILE_TRANSFER_RECOVERY_REQUIRED"
+      );
+      const reviewed = await fixture.client.resolveFileRecovery(
+        task.id,
+        saved.fileRecoveryVersion!
+      );
+      expect(reviewed.result).toEqual({ sourcePath: "/source" });
+      expect(reviewed.fileRecoveryResolvedAt).toEqual(expect.any(Number));
+    } finally {
+      fixture.storage.fail = false;
+      release.resolve();
+      await fixture.runtime.shutdown();
+    }
   }
-});
+);

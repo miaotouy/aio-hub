@@ -7,9 +7,13 @@ import { applicationPath } from "../../background-runtime/host/application-files
 import { withinPath } from "../../background-runtime/host/file-security";
 import { openSessionDatabase, type SessionDatabase } from "../chat/database";
 import { ToolRecoveryError, ToolRuntimeError } from "../tools/types";
-import { FILE_RECOVERY_METHODS } from "../../shared/runtime/file-recovery";
+import {
+  FILE_RECOVERY_METHODS,
+  isDirectoryCreationMethod,
+} from "../../shared/runtime/file-recovery";
 import type { JsonValue } from "../../shared/runtime/tools";
 import { recoverReplacement } from "./transfer";
+import { recoverDirectoryCreation } from "./directory";
 
 export const FILE_REPLACEMENT_ROOT = "backend/file-replacements";
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -136,6 +140,14 @@ function parse(text: string): ReplacementRecord {
   )
     invalid();
   const record = value as unknown as ReplacementRecord;
+  const directoryCreation = isDirectoryCreationMethod(record.method);
+  if (
+    directoryCreation &&
+    (record.hadTarget ||
+      !record.parentCreation ||
+      !["preparing", "staging", "committed", "settled"].includes(record.phase))
+  )
+    invalid();
   const parent = path.dirname(record.target),
     base = "." + path.basename(record.target) + ".aio-" + record.id;
   if (
@@ -173,7 +185,8 @@ function parse(text: string): ReplacementRecord {
       ) ||
       (record.source !== record.target &&
         withinPath(record.source, plan.paths[0])) ||
-      plan.paths[plan.paths.length - 1] !== parent
+      plan.paths[plan.paths.length - 1] !==
+        (directoryCreation ? record.target : parent)
     )
       invalid();
   } else if (record.phase === "preparing") invalid();
@@ -383,7 +396,11 @@ export class FileReplacementJournals {
       } catch {
         invalid();
       }
-      if (!validInfo(info) || (bucket === "parents" && !info.directory))
+      if (
+        (isDirectoryCreationMethod(record.method) && bucket !== "parents") ||
+        !validInfo(info) ||
+        (bucket === "parents" && !info.directory)
+      )
         invalid();
       entries[bucket].set(filename, info);
     }
@@ -419,19 +436,23 @@ export class FileReplacementJournals {
         if (claimed.phase !== "settled") {
           let error: ToolRecoveryError;
           try {
-            error = await recoverReplacement(
-              operation,
-              this.entries(db, claimed)
-            );
+            error = await (
+              isDirectoryCreationMethod(claimed.method)
+                ? recoverDirectoryCreation
+                : recoverReplacement
+            )(operation, this.entries(db, claimed));
           } catch (failure) {
             error = new ToolRecoveryError(
               "FILE_TRANSFER_RECOVERY_REQUIRED",
-              `文件操作中断后的现场已保留，请检查目标 ${claimed.target}、暂存 ${claimed.stage} 与旧内容保护区 ${claimed.directory}`,
+              isDirectoryCreationMethod(claimed.method)
+                ? `目录创建中断后的现场已保留，请检查目录 ${claimed.target} 及创建路径`
+                : `文件操作中断后的现场已保留，请检查目标 ${claimed.target}、暂存 ${claimed.stage} 与旧内容保护区 ${claimed.directory}`,
               {
                 sourcePath: claimed.source,
                 targetPath: claimed.target,
-                stagePath: claimed.stage,
-                backupPath: claimed.directory,
+                ...(!isDirectoryCreationMethod(claimed.method)
+                  ? { stagePath: claimed.stage, backupPath: claimed.directory }
+                  : {}),
                 ...(claimed.parentCreation
                   ? { parentPaths: claimed.parentCreation.paths }
                   : {}),

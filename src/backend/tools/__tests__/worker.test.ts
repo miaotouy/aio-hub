@@ -1089,6 +1089,8 @@ it.each([
   "diff-replace",
   "nested-write-create",
   "write-review",
+  "mkdir-create",
+  "nested-mkdir-create",
 ])(
   "recovers a crashed %s into its original receipt before packaged Worker startup admits effects",
   async (kind) => {
@@ -1103,6 +1105,7 @@ it.each([
     const bundle = path.join(temp, "worker.cjs"),
       data = path.join(temp, "data"),
       workspace = path.join(data, "workspace");
+    const creating = kind.endsWith("mkdir-create");
     const directory = kind.includes("directory"),
       writing = ["write", "append", "diff"].some((name) => kind.includes(name)),
       review = kind.endsWith("-review"),
@@ -1115,22 +1118,26 @@ it.each([
     const command: ToolTaskCommand = {
       operationId: "crash-file-transfer",
       toolId: "aio-file-operator",
-      method: writing
-        ? kind.startsWith("append")
-          ? "append_file"
-          : kind.startsWith("diff")
-            ? "apply_diff"
-            : "write_file"
-        : "move_file",
-      args: writing
-        ? {
-            path: target,
-            content: "replacement contents",
-            search: "original",
-            replace: "replacement",
-            allowOverwrite: true,
-          }
-        : { sourcePath: source, targetPath: target, allowOverwrite: true },
+      method: creating
+        ? "create_directory"
+        : writing
+          ? kind.startsWith("append")
+            ? "append_file"
+            : kind.startsWith("diff")
+              ? "apply_diff"
+              : "write_file"
+          : "move_file",
+      args: creating
+        ? { path: target }
+        : writing
+          ? {
+              path: target,
+              content: "replacement contents",
+              search: "original",
+              replace: "replacement",
+              allowOverwrite: true,
+            }
+          : { sourcePath: source, targetPath: target, allowOverwrite: true },
     };
     let running: Awaited<ReturnType<typeof worker>> | undefined;
     try {
@@ -1173,7 +1180,7 @@ it.each([
       import {ReplacementOperation} from ${module("../../file-operator/transfer-journal.ts")};
       const root=${JSON.stringify(data)},remember=ReplacementOperation.prototype.remember;
       const parentsReady=ReplacementOperation.prototype.parentsReady;
-      ReplacementOperation.prototype.parentsReady=function(value){parentsReady.call(this,value);if(${JSON.stringify(kind)}==="nested-parent-ready")process.exit(73);};
+      ReplacementOperation.prototype.parentsReady=function(value){parentsReady.call(this,value);if(${JSON.stringify(kind)}==="nested-parent-ready" || ${JSON.stringify(creating)})process.exit(73);};
       ReplacementOperation.prototype.remember=function(bucket,filename,info){remember.call(this,bucket,filename,info);if(bucket==="published"&&!info.directory)process.exit(73);};
       const registry=new BackendToolRegistry({debug(){},info(){},warn(){},error(){}});
       await registry.register(createFileOperatorTool(root));
@@ -1230,7 +1237,7 @@ it.each([
         status: "interrupted",
         error: { code: "FILE_TRANSFER_RECOVERED" },
         result: {
-          sourcePath: writing ? target : source,
+          sourcePath: writing || creating ? target : source,
           targetPath: target,
           recovery: "rolledBack",
         },
@@ -1260,6 +1267,150 @@ it.each([
       await running.stop();
       running = await worker(bundle, data);
       expect(await client.findTask(command.operationId)).toEqual(cleared);
+    } finally {
+      await running?.stop();
+      await fs.rm(temp, { recursive: true, force: true });
+    }
+  },
+  30000
+);
+
+// Startup recovery must attach implicit workspace creation to its actual file/process task, including manual settlement.
+it.each(["workspace-rollback", "workspace-review", "process-review"])(
+  "hands a crashed %s back to its original Worker receipt",
+  async (kind) => {
+    const temp = await fs.mkdtemp(
+      path.join(os.tmpdir(), "aiohub-directory-worker-")
+    );
+    if (
+      path.dirname(temp) !== os.tmpdir() ||
+      !path.basename(temp).startsWith("aiohub-directory-worker-")
+    )
+      throw Error("Unsafe cleanup");
+    const bundle = path.join(temp, "worker.cjs"),
+      data = path.join(temp, "data"),
+      workspace = path.join(data, "workspace"),
+      processTask = kind.startsWith("process"),
+      review = kind.endsWith("review");
+    const command: ToolTaskCommand = {
+      operationId: "workspace-crash",
+      toolId: processTask ? "process" : "aio-file-operator",
+      method: processTask ? "run" : "get_working_directory",
+      args: processTask
+        ? {
+            executable: process.execPath,
+            args: [
+              "-e",
+              "require('fs').writeFileSync('never-run.txt','unexpected')",
+            ],
+          }
+        : {},
+    };
+    let running: Awaited<ReturnType<typeof worker>> | undefined;
+    try {
+      await promisify(execFile)(
+        "bun",
+        [
+          "build",
+          "src/background-runtime/worker.ts",
+          "--target=bun",
+          "--format=cjs",
+          "--minify",
+          "--outfile",
+          bundle,
+        ],
+        { cwd: root, windowsHide: true }
+      );
+      const module = (name: string) =>
+          JSON.stringify(fileURLToPath(new URL(name, import.meta.url))),
+        script = path.join(temp, "crash.ts");
+      await fs.writeFile(
+        script,
+        "import {BackendToolRuntime} from " +
+          module("../runtime.ts") +
+          ";" +
+          "import {BackendToolRegistry} from " +
+          module("../registry.ts") +
+          ";" +
+          "import {NodeToolRuntimeStorage} from " +
+          module("../node-storage.ts") +
+          ";" +
+          "import {createFileOperatorTool} from " +
+          module("../../file-operator/runtime.ts") +
+          ";" +
+          "import {createProcessTool} from " +
+          module("../process.ts") +
+          ";" +
+          "import {ReplacementOperation} from " +
+          module("../../file-operator/transfer-journal.ts") +
+          ";" +
+          "const ready=ReplacementOperation.prototype.parentsReady;ReplacementOperation.prototype.parentsReady=function(info){ready.call(this,info);process.exit(73);};" +
+          "const root=" +
+          JSON.stringify(data) +
+          ";const registry=new BackendToolRegistry({debug(){},info(){},warn(){},error(){}});await registry.register(" +
+          (processTask
+            ? "createProcessTool(root)"
+            : "createFileOperatorTool(root)") +
+          ");" +
+          "const runtime=new BackendToolRuntime(registry,new NodeToolRuntimeStorage(root));const task=await runtime.submit(" +
+          JSON.stringify(command) +
+          ");" +
+          (processTask
+            ? 'for(let i=0;i<1000;i++){const read=await runtime.read(task.id);if(read.snapshot.approval){await runtime.resolveApproval({taskId:task.id,approvalId:read.snapshot.approval.id,decision:"approve"});break;}await new Promise(r=>setTimeout(r,5));}'
+            : "") +
+          "await new Promise(()=>{});",
+        "utf8"
+      );
+      await expect(
+        promisify(execFile)("bun", [script], { cwd: root, windowsHide: true })
+      ).rejects.toMatchObject({ code: 73 });
+      const retained = path.join(workspace, "foreign.txt");
+      if (review) await fs.writeFile(retained, "preserve external contents");
+      running = await worker(bundle, data);
+      const client = createBackendToolsClient({
+        call: (method, payload) => running!.call(method, payload),
+      });
+      let task = (await client.findTask(command.operationId))!;
+      expect(task).toMatchObject({
+        toolId: command.toolId,
+        method: command.method,
+        status: "interrupted",
+        error: {
+          code: review
+            ? "FILE_TRANSFER_RECOVERY_REQUIRED"
+            : "FILE_TRANSFER_RECOVERED",
+        },
+        result: { targetPath: workspace },
+      });
+      if (review) {
+        await expect(client.clearTaskResult(task.id)).rejects.toMatchObject({
+          code: "TASK_RESULT_RECOVERY_REQUIRED",
+        });
+        const read = await client.read(task.id);
+        task = await client.resolveFileRecovery(
+          task.id,
+          read.fileRecoveryVersion!
+        );
+        expect(task.fileRecoveryResolvedAt).toEqual(expect.any(Number));
+        expect(await fs.readFile(retained, "utf8")).toBe(
+          "preserve external contents"
+        );
+      } else
+        await expect(fs.stat(workspace)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      await expect(
+        fs.stat(path.join(workspace, "never-run.txt"))
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await client.submit(command)).toEqual(task);
+      const cleared = await client.clearTaskResult(task.id);
+      await running.stop();
+      running = await worker(bundle, data);
+      expect(await client.findTask(command.operationId)).toEqual(cleared);
+      if (review)
+        expect(await fs.readFile(retained, "utf8")).toBe(
+          "preserve external contents"
+        );
     } finally {
       await running?.stop();
       await fs.rm(temp, { recursive: true, force: true });

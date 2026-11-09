@@ -16,6 +16,8 @@ import type { BinaryProcessOutput } from "../../background-runtime/host/process-
 import type { ToolArguments, ToolParameter } from "../../shared/runtime/tools";
 import type { ToolCallContext, ToolService } from "./types";
 import { ToolRuntimeError } from "./types";
+import { createDirectory } from "../file-operator/directory";
+import { FileReplacementJournals } from "../file-operator/transfer-journal";
 
 const environmentNames = new Set([
   "path",
@@ -119,7 +121,11 @@ function outputValue(output: BinaryProcessOutput, durationMs: number) {
 }
 
 /** Full-host commands always require a task-bound, durable approval. */
-export function createProcessTool(root: string): ToolService {
+export function createProcessTool(
+  root: string,
+  replacementJournals?: FileReplacementJournals
+): ToolService {
+  const journals = replacementJournals ?? new FileReplacementJournals(root);
   const sharedParameters: ToolParameter[] = [
     {
       name: "cwd",
@@ -213,14 +219,17 @@ export function createProcessTool(root: string): ToolService {
     let cwd: string;
     if (args.cwd === undefined) {
       cwd = await applicationPath(root, "workspace");
-      await fs.mkdir(cwd, { recursive: true });
-      await applicationPath(root, "workspace");
     } else cwd = text(args.cwd, "工作目录");
     cwd = await canonicalPath(cwd);
-    const directory = await fs.stat(cwd);
-    if (!directory.isDirectory())
+    const directory = await fs
+      .stat(cwd)
+      .catch((error: NodeJS.ErrnoException) => {
+        if (args.cwd === undefined && error.code === "ENOENT") return undefined;
+        throw error;
+      });
+    if (directory && !directory.isDirectory())
       throw new ToolRuntimeError("INVALID_DIRECTORY", "工作目录需为已有目录");
-    const directoryId = [directory.dev, directory.ino].join(":");
+    const directoryId = directory && [directory.dev, directory.ino].join(":");
     const programId = identity(await fs.stat(executable));
     const timeoutMs = Math.min(
       integer(args.timeoutMs, 60000, 100, 3600000),
@@ -250,10 +259,36 @@ export function createProcessTool(root: string): ToolService {
       context.signal
     );
     context.signal.throwIfAborted();
+    const guardWorkspace = async () => {
+      context.signal.throwIfAborted();
+      if (
+        (await applicationPath(root, "workspace")) !== cwd ||
+        (await canonicalPath(executable)) !== executable ||
+        identity(await fs.stat(executable)) !== programId
+      )
+        throw new ToolRuntimeError(
+          "PROCESS_TARGET_CHANGED",
+          "程序或工作目录已变化，请重新发起审批"
+        );
+    };
+    if (!directory && args.cwd === undefined) {
+      await guardWorkspace();
+      await createDirectory(
+        "get_working_directory",
+        cwd,
+        { guard: guardWorkspace },
+        context,
+        journals,
+        true
+      );
+    }
     const currentDirectory = await fs.stat(cwd);
     if (
       (await canonicalPath(cwd)) !== cwd ||
-      [currentDirectory.dev, currentDirectory.ino].join(":") !== directoryId ||
+      !currentDirectory.isDirectory() ||
+      (directoryId !== undefined &&
+        [currentDirectory.dev, currentDirectory.ino].join(":") !==
+          directoryId) ||
       (await canonicalPath(executable)) !== executable ||
       identity(await fs.stat(executable)) !== programId
     )
@@ -289,12 +324,14 @@ export function createProcessTool(root: string): ToolService {
   }
   return {
     id: "process",
+    dispose: () => (replacementJournals ? undefined : journals.close()),
     name: "进程与脚本",
     description:
       "在后台运行程序、Shell 和脚本；执行前需确认本机权限，产物保留在显式工作目录中",
     methods: [
       {
         timeoutMs: null,
+        completionBound: true,
         metadata: {
           name: "run",
           displayName: "运行程序",
@@ -313,6 +350,7 @@ export function createProcessTool(root: string): ToolService {
       },
       {
         timeoutMs: null,
+        completionBound: true,
         metadata: {
           name: "shell",
           displayName: "运行 Shell 命令",

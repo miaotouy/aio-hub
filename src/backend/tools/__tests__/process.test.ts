@@ -94,6 +94,9 @@ it("runs only after approval, preserves argv and artifacts, and excludes inherit
       cwd: path.join(root, "workspace"),
     });
     expect(await client.listApprovals()).toHaveLength(1);
+    await expect(fs.stat(path.join(root, "workspace"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     await expect(
       fs.readFile(path.join(root, "workspace/artifact.txt"))
     ).rejects.toMatchObject({ code: "ENOENT" });
@@ -207,3 +210,62 @@ it.each(["completion", "cancel", "timeout"] as const)(
     );
   }
 );
+
+// Approval rejection must leave a missing default workspace untouched.
+it("rejects a command without creating its default workspace", async () => {
+  const { waiting } = await pending({
+    executable: process.execPath,
+    args: ["-e", "process.stdout.write('unexpected')"],
+  });
+  await client.resolveApproval({
+    taskId: waiting.id,
+    approvalId: waiting.approval!.id,
+    decision: "deny",
+  });
+  const result = await finished(waiting.id);
+  expect(result.status).toBe("failed");
+  await expect(fs.stat(path.join(root, "workspace"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+// The approval observed an absent default workspace; a concurrent creator requires a fresh decision.
+it("preserves a default workspace created during approval and requires a fresh command", async () => {
+  const { waiting } = await pending({
+    executable: process.execPath,
+    args: ["-e", "require('fs').writeFileSync('never-run.txt','unexpected')"],
+  });
+  const workspace = path.join(root, "workspace");
+  await fs.mkdir(workspace);
+  await fs.writeFile(path.join(workspace, "foreign.txt"), "external");
+  await approve(waiting);
+  const result = await finished(waiting.id);
+  expect(result).toMatchObject({
+    status: "failed",
+    error: { code: "FILE_PATH_CHANGED" },
+  });
+  expect(await fs.readFile(path.join(workspace, "foreign.txt"), "utf8")).toBe(
+    "external"
+  );
+  await expect(
+    fs.stat(path.join(workspace, "never-run.txt"))
+  ).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("rechecks an approved executable before preparing a missing default workspace", async () => {
+  const executable = path.join(
+    root,
+    process.platform === "win32" ? "program.exe" : "program"
+  );
+  await fs.writeFile(executable, "initial program", { mode: 0o700 });
+  const { waiting } = await pending({ executable, args: [] });
+  await fs.appendFile(executable, " modified");
+  await approve(waiting);
+  expect(await finished(waiting.id)).toMatchObject({
+    status: "failed",
+    error: { code: "PROCESS_TARGET_CHANGED" },
+  });
+  await expect(fs.stat(path.join(root, "workspace"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});

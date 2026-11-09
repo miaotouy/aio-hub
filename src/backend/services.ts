@@ -353,7 +353,7 @@ export class BackendServices {
       );
       await registry.register(
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
-        createProcessTool(root),
+        createProcessTool(root, replacementJournals),
         createDistilleryTool(distilleryExecution),
         createPluginPackageTool(root, plugins, pluginRuntime, recycleFile),
         createPluginOcrTool(plugins, pluginRuntime, registry),

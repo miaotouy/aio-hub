@@ -817,40 +817,48 @@ it("leaves a replaced provisional parent and its displaced original tree untouch
 });
 
 // A second crash while pruning parents must resume from the surviving prefix without requiring the removed deepest parent.
-it("resumes after a recovery process dies just after removing the deepest created parent", async () => {
-  const owner = await paused("staging", "move_file", false, true);
-  await owner.crash();
-  const script = path.join(root, "prune-parent-owner.ts");
-  await fs.writeFile(
-    script,
-    `
+it.each(["move_file", "create_directory"])(
+  "resumes %s after a recovery process dies just after removing the deepest created parent",
+  async (method) => {
+    const owner = await paused(
+      method === "create_directory" ? "parents-ready" : "staging",
+      method,
+      false,
+      true
+    );
+    await owner.crash();
+    const script = path.join(root, "prune-parent-owner.ts");
+    await fs.writeFile(
+      script,
+      `
     import fs from "node:fs/promises";
     import {FileReplacementJournals} from ${moduleUrl("./transfer-journal.ts")};
     const rmdir=fs.rmdir.bind(fs);
     fs.rmdir=async(...args)=>{const result=await rmdir(...args);if(String(args[0])===${JSON.stringify(path.join(files, "new/deep"))})process.exit(73);return result;};
     await new FileReplacementJournals(${JSON.stringify(data)}).recover();
   `,
-    "utf8"
-  );
-  const child = spawn("bun", [script], {
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  children.push(child);
-  let errors = "";
-  child.stderr!.on("data", (data) => {
-    errors += data;
-  });
-  const [code] = await once(child, "close");
-  expect(code, errors).toBe(73);
-  expect(await fs.readdir(path.join(files, "new"))).toEqual([]);
-  const reports = await store().recover();
-  expect(reports[0].error.code).toBe("FILE_TRANSFER_RECOVERED");
-  expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
-  expect(await fs.readFile(path.join(files, "source/b.txt"), "utf8")).toBe(
-    "new b"
-  );
-});
+      "utf8"
+    );
+    const child = spawn("bun", [script], {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    children.push(child);
+    let errors = "";
+    child.stderr!.on("data", (data) => {
+      errors += data;
+    });
+    const [code] = await once(child, "close");
+    expect(code, errors).toBe(73);
+    expect(await fs.readdir(path.join(files, "new"))).toEqual([]);
+    const reports = await store().recover();
+    expect(reports[0].error.code).toBe("FILE_TRANSFER_RECOVERED");
+    expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+    expect(await fs.readFile(path.join(files, "source/b.txt"), "utf8")).toBe(
+      "new b"
+    );
+  }
+);
 
 // A corrupted creation plan must never authorize deletion of an existing ancestor outside its planned chain.
 it("rejects a corrupted parent creation chain before touching any existing directory", async () => {
@@ -937,4 +945,82 @@ it("keeps a write's unverified stage and original file after a real partial-body
   expect(await fs.readFile(target(), "utf8")).toBe("original");
   const details = reports[0].error.details as { stagePath: string };
   expect((await fs.stat(details.stagePath)).size).toBeGreaterThan(0);
+});
+
+// Directory creation owns its complete absent chain, including the requested leaf.
+it.each(["accepted", "parents", "parents-ready", "committed"])(
+  "recovers a real directory creation interrupted at %s",
+  async (phase) => {
+    const owner = await paused(phase, "create_directory", false, true);
+    await owner.crash();
+    if (phase === "committed")
+      await fs.writeFile(
+        path.join(files, "new/deep/target/kept.txt"),
+        "published content"
+      );
+    const reports = await store().recover();
+    expect(reports).toHaveLength(1);
+    expect(reports[0].error).toMatchObject({
+      code: "FILE_TRANSFER_RECOVERED",
+      details: { recovery: phase === "committed" ? "published" : "rolledBack" },
+    });
+    if (phase === "committed")
+      expect(
+        (await fs.stat(path.join(files, "new/deep/target"))).isDirectory()
+      ).toBe(true);
+    else expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
+    if (phase === "committed")
+      expect(
+        await fs.readFile(path.join(files, "new/deep/target/kept.txt"), "utf8")
+      ).toBe("published content");
+  }
+);
+it("keeps an unrecorded directory after a real creation owner exits", async () => {
+  const owner = await paused(
+    "unrecorded-parent",
+    "create_directory",
+    false,
+    true
+  );
+  await owner.crash();
+  expect((await store().recover())[0].error.code).toBe(
+    "FILE_TRANSFER_RECOVERY_REQUIRED"
+  );
+  expect((await fs.stat(path.join(files, "new"))).isDirectory()).toBe(true);
+});
+it("retains new external contents in an interrupted directory creation", async () => {
+  const owner = await paused("parents-ready", "create_directory", false, true);
+  const filename = path.join(files, "new/deep/target/foreign.txt");
+  await fs.writeFile(filename, "external");
+  await owner.crash();
+  const reports = await store().recover();
+  expect(reports[0].error).toMatchObject({
+    code: "FILE_TRANSFER_RECOVERY_REQUIRED",
+    details: { targetPath: path.join(files, "new/deep/target") },
+  });
+  expect(await fs.readFile(filename, "utf8")).toBe("external");
+});
+it("rejects a corrupted directory creation chain before cleaning physical paths", async () => {
+  const owner = await paused("parents-ready", "create_directory", false, true);
+  await owner.crash();
+  const db = new DatabaseSync(
+    path.join(data, "backend/file-replacements/journal.sqlite")
+  );
+  try {
+    const row = db.prepare("SELECT id,record FROM replacements").get()!;
+    const record = JSON.parse(String(row.record));
+    record.parentCreation.paths.pop();
+    db.prepare("UPDATE replacements SET record=? WHERE id=?").run(
+      JSON.stringify(record),
+      row.id
+    );
+  } finally {
+    db.close();
+  }
+  await expect(store().recover()).rejects.toMatchObject({
+    code: "FILE_RECOVERY_JOURNAL_INVALID",
+  });
+  expect(
+    (await fs.stat(path.join(files, "new/deep/target"))).isDirectory()
+  ).toBe(true);
 });

@@ -43,9 +43,10 @@ function changed(): never {
 /** Capture the nearest existing physical ancestor before any mkdir; the journal persists this intent first. */
 export async function planTransferParents(
   target: string,
-  access: Access
+  access: Access,
+  includeTarget = false
 ): Promise<ReplacementParentPlan | undefined> {
-  let parent = path.dirname(target);
+  let parent = includeTarget ? target : path.dirname(target);
   await access.guard([parent]);
   const paths: string[] = [];
   for (;;) {

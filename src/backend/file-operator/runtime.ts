@@ -27,6 +27,7 @@ import { LegacyDocumentText } from "../../background-runtime/documents/legacy-te
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
 import { FileOperationLanes } from "./lanes";
 import { relocate, publishFile } from "./transfer";
+import { createDirectory } from "./directory";
 import { FileReplacementJournals } from "./transfer-journal";
 import { presentFileOperationResult } from "../../tools/aio-file-operator/utils/agentResult";
 
@@ -315,7 +316,13 @@ export function createFileOperatorTool(
         real = access.paths.get(filename)!;
       switch (method) {
         case "get_working_directory":
-          await fs.mkdir(real, { recursive: true });
+          await createDirectory(
+            method,
+            real,
+            access,
+            context,
+            replacementJournals
+          );
           return result("任务工作目录", { path: real });
         case "path_exists":
           return result("路径检查已完成", {
@@ -332,7 +339,13 @@ export function createFileOperatorTool(
             metadata: metadata(await fs.stat(real)),
           });
         case "create_directory":
-          await fs.mkdir(real, { recursive: true });
+          await createDirectory(
+            method,
+            real,
+            access,
+            context,
+            replacementJournals
+          );
           await access.guard();
           return result("目录已创建", { path: real });
         case "list_directory":
@@ -675,6 +688,7 @@ export function createFileOperatorTool(
         "append_file",
         "apply_diff",
         "create_directory",
+        "get_working_directory",
       ].includes(metadata.name),
       ...(ports.summarizeRequest
         ? {

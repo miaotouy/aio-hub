@@ -213,33 +213,40 @@ it("keeps recovery protected on cancellation and enables a separate clear after 
     wrapper.get('[data-testid="task-clear-result"]').attributes("disabled")
   ).toBeUndefined();
 });
-it("reviews the captured recovery version without replacing a newly selected task", async () => {
-  const pending = { ...recoveryTask(), method: "apply_diff" },
-    dialog = deferred<void>();
-  mocks.taskHistory.mockResolvedValue({ tasks: [pending, task("other")] });
-  mocks.read.mockImplementation(async (id) =>
-    id === pending.id
-      ? { snapshot: pending, fileRecoveryVersion: "captured-version" }
-      : { snapshot: task(id, "other output") }
-  );
-  mocks.confirm.mockReturnValue(dialog.promise);
-  mocks.resolveFileRecovery.mockResolvedValue({
-    ...pending,
-    fileRecoveryResolvedAt: 10,
-  });
-  view();
-  await flushPromises();
-  await wrapper.get('[data-testid="task-resolve-recovery"]').trigger("click");
-  await wrapper.findAll(".task-row")[1].trigger("click");
-  await flushPromises();
-  dialog.resolve();
-  await flushPromises();
-  expect(mocks.resolveFileRecovery).toHaveBeenCalledExactlyOnceWith(
-    pending.id,
-    "captured-version"
-  );
-  expect(wrapper.get(".task-detail").text()).toContain("other output");
-});
+it.each([
+  ["aio-file-operator", "apply_diff"],
+  ["aio-file-operator", "create_directory"],
+  ["process", "run"],
+])(
+  "reviews the captured %s/%s recovery version without replacing a newly selected task",
+  async (toolId, method) => {
+    const pending = { ...recoveryTask(), toolId, method },
+      dialog = deferred<void>();
+    mocks.taskHistory.mockResolvedValue({ tasks: [pending, task("other")] });
+    mocks.read.mockImplementation(async (id) =>
+      id === pending.id
+        ? { snapshot: pending, fileRecoveryVersion: "captured-version" }
+        : { snapshot: task(id, "other output") }
+    );
+    mocks.confirm.mockReturnValue(dialog.promise);
+    mocks.resolveFileRecovery.mockResolvedValue({
+      ...pending,
+      fileRecoveryResolvedAt: 10,
+    });
+    view();
+    await flushPromises();
+    await wrapper.get('[data-testid="task-resolve-recovery"]').trigger("click");
+    await wrapper.findAll(".task-row")[1].trigger("click");
+    await flushPromises();
+    dialog.resolve();
+    await flushPromises();
+    expect(mocks.resolveFileRecovery).toHaveBeenCalledExactlyOnceWith(
+      pending.id,
+      "captured-version"
+    );
+    expect(wrapper.get(".task-detail").text()).toContain("other output");
+  }
+);
 it("refreshes changed recovery bodies and cross-window review markers while preserving failed confirmation", async () => {
   const pending = recoveryTask();
   mocks.taskHistory.mockResolvedValue({ tasks: [pending] });

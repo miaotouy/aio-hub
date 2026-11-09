@@ -69,8 +69,6 @@ export class ContextFilePolicyReader {
       };
     });
     const workspace = await applicationPath(this.root, "workspace");
-    await fs.mkdir(workspace, { recursive: true });
-    await applicationPath(this.root, "workspace");
     const key = (value: string) =>
       process.platform === "win32"
         ? path.resolve(value).toLowerCase()

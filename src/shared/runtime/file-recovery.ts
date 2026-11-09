@@ -10,7 +10,14 @@ export const hasFileRecoveryError = (task: ToolTaskSnapshot) =>
   ].includes(task.error?.code ?? "");
 export const needsFileRecovery = (task: ToolTaskSnapshot) =>
   hasFileRecoveryError(task) && task.fileRecoveryResolvedAt === undefined;
+export const DIRECTORY_CREATION_METHODS = [
+  "create_directory",
+  "get_working_directory",
+] as const;
+export const isDirectoryCreationMethod = (method: string) =>
+  (DIRECTORY_CREATION_METHODS as readonly string[]).includes(method);
 export const FILE_RECOVERY_METHODS = [
+  ...DIRECTORY_CREATION_METHODS,
   "copy_file",
   "move_file",
   "write_file",
@@ -18,5 +25,6 @@ export const FILE_RECOVERY_METHODS = [
   "apply_diff",
 ] as const;
 export const isRecoverableFileTask = (task: ToolTaskSnapshot) =>
-  task.toolId === "aio-file-operator" &&
-  (FILE_RECOVERY_METHODS as readonly string[]).includes(task.method);
+  (task.toolId === "aio-file-operator" &&
+    (FILE_RECOVERY_METHODS as readonly string[]).includes(task.method)) ||
+  (task.toolId === "process" && ["run", "shell"].includes(task.method));

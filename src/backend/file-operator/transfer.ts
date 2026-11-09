@@ -698,6 +698,7 @@ async function stageContent(
 interface FileWrite {
   content: Uint8Array;
   expected: string | null;
+  deferred?: boolean;
 }
 
 export async function publishFile(
@@ -717,6 +718,35 @@ export async function publishFile(
     expected,
   });
   return target;
+}
+/** Publish a file while retaining rollback state; the repository journal owns final settlement. */
+export async function prepareFile(
+  filename: string,
+  content: Uint8Array,
+  expected: string | null,
+  access: TransferAccess,
+  context: ToolCallContext,
+  journals: FileReplacementJournals
+): Promise<string> {
+  if (!journals.acceptsPrepared)
+    throw new Error("文件组发布需要数据库提交见证");
+  access.security.ensureSize(content.byteLength);
+  await access.guard([filename]);
+  const target = await canonicalPath(filename);
+  return (await runTransfer(
+    "write_file",
+    target,
+    target,
+    true,
+    access,
+    context,
+    journals,
+    {
+      content,
+      expected,
+      deferred: true,
+    }
+  ))!;
 }
 export async function relocate(
   method: string,
@@ -759,7 +789,7 @@ async function runTransfer(
       "FILE_PATH_CONFLICT",
       "源路径与目标路径应相互独立"
     );
-  await journals.assertAvailable([from, to]);
+  await journals.assertAvailable([from, to], context.taskId);
   const existing = await stat(to);
   if (write && (existing ? version(existing) : null) !== write.expected)
     changed("文件已被其他程序修改，请重新读取后重试");
@@ -868,6 +898,8 @@ async function runTransfer(
       publicationCheckpoint(operation, "published", "staged")
     );
     await verify(published, access, true);
+    // Keep before-images and publication identities until the companion database commits.
+    if (write?.deferred) return operation.record.id;
     operation.phase("committed");
     committed = true;
     if (held) {
@@ -971,6 +1003,31 @@ async function runTransfer(
   if (failure) throw failure.error;
 }
 
+/** Verify every member again immediately before its companion database transaction. */
+export async function verifyPreparedReplacement(
+  operation: ReplacementOperation,
+  entries: ReplacementEntries
+) {
+  const record = operation.record;
+  if (record.phase !== "publishing") changed("配置文件尚未完成发布");
+  const parent = await fs.lstat(path.dirname(record.target));
+  if (
+    parent.dev !== record.parent.dev ||
+    parent.ino !== record.parent.ino ||
+    !parent.isDirectory()
+  )
+    changed("配置文件父目录已变化");
+  const access: PathAccess = {
+    async guard(paths = []) {
+      for (const filename of paths)
+        if ((await canonicalPath(filename)) !== filename)
+          changed("配置文件路径已变化");
+    },
+  };
+  if (!entries.published.has(record.target)) changed("配置文件缺少发布身份");
+  await verify(savedSnapshot(entries.published), access, true);
+  await verify(savedSnapshot(entries.previous), access);
+}
 /** Reconcile a dead owner's recorded paths only. The source is never removed during recovery. */
 export async function recoverReplacement(
   operation: ReplacementOperation,

@@ -4,10 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { BackendServices } from "../services";
 import { SessionRepository } from "../chat/repository";
 import { deferred } from "../tools/__tests__/fixture";
 import type { SessionDocument } from "../../shared/runtime/sessions";
+import type { RepositorySnapshot } from "../../shared/runtime/repository-archive";
 import type { RepositoryRestoreCommand } from "../../shared/runtime/repository-archive";
 let root: string, services: BackendServices, command: RepositoryRestoreCommand;
 let stopped: Promise<void> | undefined;
@@ -302,3 +305,235 @@ it("retains host admission when replaying a durable held receipt after staging f
     services.call("fileOperator.readSettings", null)
   ).resolves.toHaveProperty("revision");
 });
+
+async function stageFiles(entries: Record<string, string>) {
+  const prefix = "backend/repository-transfer/" + crypto.randomUUID() + "-";
+  const files = prefix + "files.json";
+  const manifest: { relative: string; staged: string }[] = [];
+  for (const [relative, content] of Object.entries(entries)) {
+    const staged = prefix + manifest.length + ".bin";
+    const filename = path.join(root, "target", staged);
+    await fs.mkdir(path.dirname(filename), { recursive: true });
+    await fs.writeFile(filename, content);
+    manifest.push({ relative, staged });
+  }
+  await fs.writeFile(
+    path.join(root, "target", files),
+    JSON.stringify(manifest)
+  );
+  return { files, manifest };
+}
+it("commits ordinary files with the real session receipt and replays persisted counts after staging is removed", async () => {
+  const staged = await stageFiles({
+    "module/config.json": '{"restored":true}',
+    "new/deep/body.txt": "restored body",
+  });
+  const input = { ...command, files: staged.files };
+  await expect(services.call("repositories.import", input)).resolves.toEqual({
+    sessionCount: 1,
+    taskCount: 0,
+    fileCount: 2,
+    mergedCount: 0,
+  });
+  expect((await services.sessions.get(document.id))?.index.name).toBe("Source");
+  expect(
+    await fs.readFile(path.join(root, "target/module/config.json"), "utf8")
+  ).toBe('{"restored":true}');
+  for (const relative of [
+    command.sessions,
+    staged.files,
+    ...staged.manifest.map((entry) => entry.staged),
+  ])
+    await fs.rm(path.join(root, "target", relative));
+  await expect(services.call("repositories.import", input)).resolves.toEqual({
+    sessionCount: 1,
+    taskCount: 0,
+    fileCount: 2,
+    mergedCount: 0,
+  });
+});
+it("restores ordinary before-images when a real staged database fails validation", async () => {
+  await fs.mkdir(path.join(root, "target/module"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "target/module/config.json"),
+    "original bytes"
+  );
+  const staged = await stageFiles({
+    "module/config.json": "incoming bytes",
+    "new/deep/body.txt": "incoming body",
+  });
+  await fs.writeFile(
+    path.join(root, "target", command.sessions),
+    "damaged database"
+  );
+  await expect(
+    services.call("repositories.import", { ...command, files: staged.files })
+  ).rejects.toBeDefined();
+  expect((await services.sessions.get(document.id))?.index.name).toBe("Local");
+  expect(
+    await fs.readFile(path.join(root, "target/module/config.json"), "utf8")
+  ).toBe("original bytes");
+  await expect(fs.stat(path.join(root, "target/new"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await expect(
+    services.call("fileOperator.readSettings", null)
+  ).resolves.toHaveProperty("revision");
+});
+it("binds the ordinary-file manifest to the durable import identity", async () => {
+  const staged = await stageFiles({ "module/config.json": "accepted" });
+  await services.call("repositories.import", {
+    ...command,
+    files: staged.files,
+  });
+  const other = await stageFiles({ "module/config.json": "different" });
+  await expect(
+    services.call("repositories.import", { ...command, files: other.files })
+  ).rejects.toMatchObject({ code: "SESSION_OPERATION_CONFLICT" });
+  expect(
+    await fs.readFile(path.join(root, "target/module/config.json"), "utf8")
+  ).toBe("accepted");
+});
+
+it.each([false, true])(
+  "recovers ordinary files before real backend admission after process death (databaseCommitted=%s)",
+  async (databaseCommitted) => {
+    const staged = await stageFiles({
+      "module/config.json": "incoming",
+      "new/deep/body.txt": "incoming body",
+    });
+    await fs.mkdir(path.join(root, "target/module"), { recursive: true });
+    await fs.writeFile(path.join(root, "target/module/config.json"), "local");
+    stopped = services.shutdown();
+    await stopped;
+    const script = path.join(root, "backend-crash.mjs");
+    const modulePath = (relative: string) =>
+      fileURLToPath(new URL(relative, import.meta.url));
+    await fs.writeFile(
+      script,
+      [
+        'import {writeFileSync} from "node:fs";',
+        "import {BackendServices} from " +
+          JSON.stringify(modulePath("../services.ts")) +
+          ";",
+        "import {SessionRepository} from " +
+          JSON.stringify(modulePath("../chat/repository.ts")) +
+          ";",
+        "const root=" +
+          JSON.stringify(path.join(root, "target")) +
+          ", committed=" +
+          JSON.stringify(databaseCommitted) +
+          ";",
+        "const original=SessionRepository.prototype.importRepository;",
+        'SessionRepository.prototype.importRepository=async function(...args){if(committed)await original.apply(this,args);writeFileSync(root+"/crash-point",String(committed));process.kill(process.pid,"SIGKILL");};',
+        'const backend=new BackendServices(root);await backend.initialize();await backend.call("repositories.import",' +
+          JSON.stringify({ ...command, files: staged.files }) +
+          ');throw Error("Missed crash");',
+      ].join("\n")
+    );
+    const child = spawn("bun", [script], {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (data) => {
+      output += data;
+    });
+    child.stderr.on("data", (data) => {
+      output += data;
+    });
+    await new Promise<void>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", () => resolve());
+    });
+    expect(
+      await fs.readFile(path.join(root, "target/crash-point"), "utf8"),
+      output
+    ).toBe(String(databaseCommitted));
+    const old = new Date(Date.now() - 60000);
+    await fs.utimes(
+      path.join(root, "target/backend/repository-restores.lock"),
+      old,
+      old
+    );
+    services = new BackendServices(path.join(root, "target"));
+    stopped = undefined;
+    // Public calls themselves wait for physical startup compensation.
+    const restored = (await services.call("sessions.get", {
+      id: document.id,
+    })) as { index: { name: string } };
+    expect(restored.index.name).toBe(databaseCommitted ? "Source" : "Local");
+    expect(
+      await fs.readFile(path.join(root, "target/module/config.json"), "utf8")
+    ).toBe(databaseCommitted ? "incoming" : "local");
+    if (databaseCommitted)
+      expect(
+        await fs.readFile(path.join(root, "target/new/deep/body.txt"), "utf8")
+      ).toBe("incoming body");
+    else
+      await expect(
+        fs.stat(path.join(root, "target/new"))
+      ).rejects.toMatchObject({ code: "ENOENT" });
+  },
+  20000
+);
+
+it("restores files with both live databases under Bun without retaining a witness read lock", async () => {
+  const staged = await stageFiles({ "module/config.json": "accepted" });
+  const snapshot = (await services.call("repositories.export", {
+    id: crypto.randomUUID(),
+  })) as RepositorySnapshot;
+  const tools = "backend/tool-transfer/" + crypto.randomUUID() + ".sqlite";
+  await fs.mkdir(path.dirname(path.join(root, "target", tools)), {
+    recursive: true,
+  });
+  await fs.copyFile(snapshot.tools, path.join(root, "target", tools));
+  await services.call("repositories.release", {
+    id: snapshot.id,
+    lease: snapshot.lease,
+  });
+  stopped = services.shutdown();
+  await stopped;
+  const script = path.join(root, "bun-import.mjs");
+  await fs.writeFile(
+    script,
+    [
+      "import {BackendServices} from " +
+        JSON.stringify(
+          fileURLToPath(new URL("../services.ts", import.meta.url))
+        ) +
+        ";",
+      'import {writeFileSync} from "node:fs";',
+      "const root=" +
+        JSON.stringify(path.join(root, "target")) +
+        ";const backend=new BackendServices(root);",
+      'try{await backend.initialize();const receipt=await backend.call("repositories.import",' +
+        JSON.stringify({ ...command, tools, files: staged.files }) +
+        ');writeFileSync(root+"/receipt.json",JSON.stringify(receipt));}finally{await backend.shutdown();}',
+    ].join("\n")
+  );
+  const child = spawn("bun", [script], {
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.on("data", (data) => {
+    output += data;
+  });
+  child.stderr.on("data", (data) => {
+    output += data;
+  });
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
+  expect(code, output).toBe(0);
+  expect(
+    JSON.parse(
+      await fs.readFile(path.join(root, "target/receipt.json"), "utf8")
+    )
+  ).toEqual({ sessionCount: 1, taskCount: 0, fileCount: 1, mergedCount: 0 });
+  expect(
+    await fs.readFile(path.join(root, "target/module/config.json"), "utf8")
+  ).toBe("accepted");
+}, 20000);

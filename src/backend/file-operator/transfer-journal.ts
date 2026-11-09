@@ -12,7 +12,7 @@ import {
   isDirectoryCreationMethod,
 } from "../../shared/runtime/file-recovery";
 import type { JsonValue } from "../../shared/runtime/tools";
-import { recoverReplacement } from "./transfer";
+import { recoverReplacement, verifyPreparedReplacement } from "./transfer";
 import { recoverDirectoryCreation } from "./directory";
 
 export const FILE_REPLACEMENT_ROOT = "backend/file-replacements";
@@ -209,16 +209,35 @@ function alive(pid: number) {
   }
 }
 
+export interface RepositoryReplacementOptions {
+  /** Private journal namespace; separate from user tool task recovery. */
+  directory: string;
+  /** Durable database commit witness, shared by every file in one restore. */
+  committed(operationId: string): Promise<boolean>;
+}
+
 /** Local-only operation journal. Each filesystem checkpoint writes bounded rows, never a whole growing tree. */
 export class FileReplacementJournals {
   private owner = randomUUID();
   private db?: SessionDatabase;
   private opening?: Promise<SessionDatabase>;
   private recovering?: Promise<ReplacementRecoveryReport[]>;
-  constructor(private root: string) {}
+  constructor(
+    private root: string,
+    private repository?: RepositoryReplacementOptions
+  ) {}
+  private get directory() {
+    return this.repository?.directory ?? FILE_REPLACEMENT_ROOT;
+  }
+  private get maximum() {
+    return this.repository ? 20000 : 1024;
+  }
+  get acceptsPrepared() {
+    return !!this.repository;
+  }
   private database() {
     return (this.opening ??= (async () => {
-      const relative = FILE_REPLACEMENT_ROOT + "/journal.sqlite";
+      const relative = this.directory + "/journal.sqlite";
       const filename = await applicationPath(this.root, relative);
       for (const suffix of ["-wal", "-shm", "-journal"])
         await applicationPath(this.root, relative + suffix);
@@ -248,7 +267,24 @@ export class FileReplacementJournals {
       throw error;
     }
   }
-  private checkAvailable(db: SessionDatabase, paths: string[]) {
+  private checkAvailable(
+    db: SessionDatabase,
+    paths: string[],
+    taskId?: string
+  ) {
+    if (this.repository && taskId) {
+      const other = db
+        .prepare(
+          "SELECT id FROM replacements WHERE json_extract(record,'$.phase')!='settled' AND (json_extract(record,'$.owner')!=? OR json_extract(record,'$.taskId')!=?) LIMIT 1"
+        )
+        .get(this.owner, taskId);
+      if (other)
+        throw new ToolRuntimeError(
+          "FILE_TRANSFER_ACTIVE",
+          "其他配置文件恢复仍未收尾，请等待完成后重试"
+        );
+      return;
+    }
     for (const row of db.prepare("SELECT record FROM replacements").all()) {
       const other = parse(String(row.record));
       if (
@@ -272,9 +308,9 @@ export class FileReplacementJournals {
         );
     }
   }
-  async assertAvailable(paths: string[]) {
+  async assertAvailable(paths: string[], taskId?: string) {
     await this.recover();
-    this.checkAvailable(await this.database(), paths);
+    this.checkAvailable(await this.database(), paths, taskId);
   }
   async begin(
     input: Pick<
@@ -290,7 +326,7 @@ export class FileReplacementJournals {
     previous: Iterable<[string, ReplacementInfo]> = []
   ) {
     await this.recover();
-    const managed = await applicationPath(this.root, FILE_REPLACEMENT_ROOT);
+    const managed = await applicationPath(this.root, this.directory);
     if (
       [
         input.source,
@@ -323,17 +359,21 @@ export class FileReplacementJournals {
       if (
         Number(
           db.prepare("SELECT COUNT(*) AS count FROM replacements").get()?.count
-        ) >= 1024
+        ) >= this.maximum
       )
         throw new ToolRuntimeError(
           "FILE_RECOVERY_PENDING",
           "文件恢复记录较多，请先处理待恢复任务后重试"
         );
-      this.checkAvailable(db, [
-        input.source,
-        input.target,
-        ...(input.parentCreation?.paths.slice(0, 1) ?? []),
-      ]);
+      this.checkAvailable(
+        db,
+        [
+          input.source,
+          input.target,
+          ...(input.parentCreation?.paths.slice(0, 1) ?? []),
+        ],
+        input.taskId
+      );
       db.prepare("INSERT INTO replacements VALUES(?,?)").run(
         id,
         JSON.stringify(record)
@@ -411,9 +451,13 @@ export class FileReplacementJournals {
       const db = await this.database(),
         reports: ReplacementRecoveryReport[] = [];
       const rows = db
-        .prepare("SELECT id,record FROM replacements ORDER BY id")
+        .prepare(
+          this.repository
+            ? "SELECT id,record FROM replacements ORDER BY rowid DESC"
+            : "SELECT id,record FROM replacements ORDER BY id"
+        )
         .all();
-      if (rows.length > 1024) invalid();
+      if (rows.length > this.maximum) invalid();
       for (const row of rows) {
         const claimed = this.transaction(db, () => {
           const current = db
@@ -434,6 +478,21 @@ export class FileReplacementJournals {
         if (!claimed) continue;
         const operation = new ReplacementOperation(claimed, db);
         if (claimed.phase !== "settled") {
+          if (this.repository) {
+            try {
+              await this.decide(operation);
+            } catch (failure) {
+              // No filesystem work has started; leave a failed witness lookup reclaimable.
+              const previous = parse(String(row.record));
+              operation.record.owner = previous.owner;
+              operation.record.pid = previous.pid;
+              db.prepare("UPDATE replacements SET record=? WHERE id=?").run(
+                JSON.stringify(operation.record),
+                claimed.id
+              );
+              throw failure;
+            }
+          }
           let error: ToolRecoveryError;
           try {
             error = await (
@@ -476,6 +535,105 @@ export class FileReplacementJournals {
       }
       return reports;
     })());
+  }
+  /** Refresh recovery after acquiring the repository-wide restore lock. */
+  refreshPreparedRecovery(): Promise<ReplacementRecoveryReport[]> {
+    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
+    this.recovering = undefined;
+    return this.recover();
+  }
+  private async decide(operation: ReplacementOperation) {
+    const committed = await this.repository!.committed(operation.record.taskId);
+    if (committed) {
+      if (!["publishing", "committed"].includes(operation.record.phase))
+        throw new Error("数据库已提交，文件发布记录需要人工确认");
+      operation.phase("committed");
+    } else if (operation.record.phase === "committed") {
+      throw new Error("文件提交记录与数据库回执不一致，请保留现场");
+    }
+  }
+  async assertPreparedIdle() {
+    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
+    const db = await this.database();
+    if (
+      db
+        .prepare(
+          "SELECT id FROM replacements WHERE json_extract(record,'$.phase')!='settled' LIMIT 1"
+        )
+        .get()
+    )
+      throw new ToolRuntimeError(
+        "REPOSITORY_RESTORING",
+        "配置文件仍由其他后台持有，请等待原后台结束后重试"
+      );
+  }
+  async verifyPrepared(taskId: string) {
+    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
+    const db = await this.database();
+    for (const row of db
+      .prepare(
+        "SELECT record FROM replacements WHERE json_extract(record,'$.taskId')=? ORDER BY rowid"
+      )
+      .all(taskId)) {
+      const record = parse(String(row.record));
+      if (record.owner !== this.owner)
+        throw new Error("文件恢复仍由其他后台持有");
+      await verifyPreparedReplacement(
+        new ReplacementOperation(record, db),
+        this.entries(db, record)
+      );
+    }
+  }
+  /** Complete a live restore in reverse publication order using its durable database witness. */
+  async finishPrepared(taskId: string): Promise<ReplacementRecoveryReport[]> {
+    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
+    const db = await this.database(),
+      reports: ReplacementRecoveryReport[] = [];
+    const rows = db
+      .prepare(
+        "SELECT record FROM replacements WHERE json_extract(record,'$.taskId')=? ORDER BY rowid DESC"
+      )
+      .all(taskId);
+    for (const row of rows) {
+      const record = parse(String(row.record));
+      if (record.owner !== this.owner)
+        throw new Error("文件恢复仍由其他后台持有");
+      const operation = new ReplacementOperation(record, db);
+      if (record.phase !== "settled") {
+        // A witness read failure leaves both published files and before-images intact.
+        await this.decide(operation);
+        try {
+          operation.settle(
+            await recoverReplacement(operation, this.entries(db, record))
+          );
+        } catch (failure) {
+          operation.settle(
+            new ToolRecoveryError(
+              "FILE_TRANSFER_RECOVERY_REQUIRED",
+              `配置文件恢复仍需处理，请检查目标 ${record.target} 及旧内容保护区 ${record.directory}`,
+              {
+                targetPath: record.target,
+                stagePath: record.stage,
+                backupPath: record.directory,
+                reason:
+                  failure instanceof Error ? failure.message : String(failure),
+              }
+            )
+          );
+        }
+      }
+      const report = operation.record.report!;
+      reports.push({
+        id: record.id,
+        taskId,
+        error: new ToolRecoveryError(
+          report.code,
+          report.message,
+          report.details
+        ),
+      });
+    }
+    return reports;
   }
   /** User review consumes settled reports only; active recovery and external files are untouched. */
   async acknowledgeTask(taskId: string) {

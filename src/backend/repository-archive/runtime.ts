@@ -45,6 +45,10 @@ export class RepositoryArchives {
     action();
   private importScope = async <T>(action: () => Promise<T>): Promise<T> =>
     action();
+  private fileRestore?: <T>(
+    command: RepositoryRestoreCommand,
+    commit: (counts: { fileCount: number; mergedCount: number }) => Promise<T>
+  ) => Promise<T & { fileCount: number; mergedCount: number }>;
   private stopping?: Promise<void>;
   private importing?: {
     operationId: string;
@@ -102,6 +106,9 @@ export class RepositoryArchives {
         throw Error("Duplicate repository domain: " + domain.key);
       this.domains.set(domain.key, domain);
     }
+  }
+  setFileRestore(scope: NonNullable<RepositoryArchives["fileRestore"]>) {
+    this.fileRestore = scope;
   }
   setImportScope(scope: <T>(action: () => Promise<T>) => Promise<T>) {
     this.importScope = scope;
@@ -302,6 +309,11 @@ export class RepositoryArchives {
           !/^backend\/tool-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
             command.tools
           ))) ||
+      (command.files !== undefined &&
+        (typeof command.files !== "string" ||
+          !/^backend\/repository-transfer\/[a-zA-Z0-9-]+-files\.json$/.test(
+            command.files
+          ))) ||
       (command.hold !== undefined && typeof command.hold !== "boolean") ||
       Object.keys(command).some(
         (key) =>
@@ -310,6 +322,7 @@ export class RepositoryArchives {
             "sessions",
             "tools",
             "domains",
+            "files",
             "hold",
             "merge",
           ].includes(key)
@@ -357,6 +370,7 @@ export class RepositoryArchives {
         input.sessions,
         input.tools,
         input.domains,
+        input.files,
         input.merge,
         input.hold,
       ]);
@@ -403,6 +417,7 @@ export class RepositoryArchives {
           ...sessionCommand,
           ...(input.tools ? { tools: input.tools } : {}),
           ...(input.domains ? { domains: input.domains } : {}),
+          ...(input.files ? { files: input.files } : {}),
         };
         const prior =
           await this.sessions.repositoryImportReceipt(receiptCommand);
@@ -412,6 +427,7 @@ export class RepositoryArchives {
           await this.afterRestore();
           return receipt;
         }
+        let fileCounts: { fileCount: number; mergedCount: number } | undefined;
         await this.restoreScope(() =>
           this.tools.withRepositoryRestore(
             input.tools,
@@ -440,13 +456,35 @@ export class RepositoryArchives {
                       }
                     );
                   }
-                  const result = await this.sessions.importRepository(
-                    sessionCommand,
-                    companion
-                      ? { ...companion, domains: participants }
-                      : undefined,
-                    input.domains
-                  );
+                  const commit = (counts?: {
+                    fileCount: number;
+                    mergedCount: number;
+                  }) =>
+                    this.sessions.importRepository(
+                      sessionCommand,
+                      companion
+                        ? { ...companion, domains: participants }
+                        : undefined,
+                      input.domains,
+                      input.files,
+                      counts
+                    );
+                  if (input.files && !this.fileRestore)
+                    throw new ToolRuntimeError(
+                      "REPOSITORY_UNAVAILABLE",
+                      "配置文件恢复服务尚未连接，请重启应用后重试"
+                    );
+                  const result = input.files
+                    ? await this.fileRestore!(input, commit)
+                    : await commit();
+                  if (
+                    typeof result.fileCount === "number" &&
+                    typeof result.mergedCount === "number"
+                  )
+                    fileCounts = {
+                      fileCount: result.fileCount,
+                      mergedCount: result.mergedCount,
+                    };
                   const receipt = {
                     ...result,
                     taskCount: result.taskCount ?? 0,
@@ -462,7 +500,11 @@ export class RepositoryArchives {
         // Publish completion after the import scope releases all owners and admission.
         const restored =
           await this.sessions.repositoryImportReceipt(receiptCommand);
-        return { ...restored!, taskCount: restored!.taskCount ?? 0 };
+        return {
+          ...restored!,
+          taskCount: restored!.taskCount ?? 0,
+          ...fileCounts,
+        };
       } finally {
         if (timer) clearTimeout(timer);
       }

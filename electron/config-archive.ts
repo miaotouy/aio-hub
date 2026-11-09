@@ -111,6 +111,9 @@ function excluded(relative: string): boolean {
     parts.slice(0, 2).join("/") === "backend/tool-transfer" ||
     parts.slice(0, 2).join("/") === "backend/repository-transfer" ||
     parts.slice(0, 2).join("/") === "backend/repository-archives" ||
+    parts.slice(0, 2).join("/") === "backend/repository-restores" ||
+    parts.slice(0, 2).join("/") === "backend/repository-restores.lock" ||
+    parts.some((part) => /\.aio-[a-f0-9-]+\.(tmp|previous)$/i.test(part)) ||
     parts.slice(0, 2).join("/") === "backend/file-replacements" ||
     Object.values(REPOSITORY_DOMAIN_PATHS).some((path) =>
       ["-wal", "-shm", "-journal"].some(
@@ -590,16 +593,44 @@ export class ConfigArchive {
               await fs.readFile(path.join(staging, String(index)))
             );
           }
+          const fileManifest = `backend/repository-transfer/${operationId}-files.json`;
+          const ordinary = files
+            .map((file, index) => ({ file, index }))
+            .filter(
+              ({ index }) =>
+                index !== sessionIndex &&
+                index !== toolIndex &&
+                !domainIndices.has(index)
+            );
+          const entries: { relative: string; staged: string }[] = [];
+          for (const [index, entry] of ordinary.entries()) {
+            const staged = `backend/repository-transfer/${operationId}-${index}.bin`;
+            const target = await applicationPath(this.root, staged);
+            temporary.push(target);
+            await writeAtomic(
+              target,
+              await fs.readFile(path.join(staging, String(entry.index)))
+            );
+            entries.push({ relative: entry.file.relative, staged });
+          }
+          const manifestTarget = await applicationPath(this.root, fileManifest);
+          temporary.push(manifestTarget);
+          await writeAtomic(
+            manifestTarget,
+            Buffer.from(JSON.stringify(entries))
+          );
           heldImport = operationId;
-          await this.repositories.call("repositories.import", {
+          const receipt = await this.repositories.call("repositories.import", {
             operationId,
             sessions,
             ...(tools ? { tools } : {}),
             ...(domains.length ? { domains: domainFiles } : {}),
-            hold: true,
+            files: fileManifest,
             merge,
           });
-          imported += (toolIndex < 0 ? 1 : 2) + domains.length;
+          imported +=
+            (toolIndex < 0 ? 1 : 2) + domains.length + (receipt.fileCount ?? 0);
+          merged += receipt.mergedCount ?? 0;
         } finally {
           for (const target of temporary) {
             for (const suffix of ["", "-wal", "-shm", "-journal"])
@@ -607,7 +638,7 @@ export class ConfigArchive {
           }
         }
       }
-      for (let i = 0; i < files.length; i++) {
+      for (let i = 0; i < files.length && sessionIndex < 0; i++) {
         if (i === sessionIndex || i === toolIndex || domainIndices.has(i))
           continue;
         const file = files[i];

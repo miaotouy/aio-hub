@@ -28,6 +28,8 @@ export interface RepositoryRestoreCommand {
   sessions: string;
   tools?: string;
   domains?: RepositoryDomainFiles;
+  /** Private manifest of ordinary files published before the database receipt commits. */
+  files?: string;
   /** Hold owners until the host finishes extracting ordinary files. */
   hold?: boolean;
   merge: boolean;
@@ -35,6 +37,8 @@ export interface RepositoryRestoreCommand {
 export interface RepositoryRestoreReceipt {
   sessionCount: number;
   taskCount: number;
+  fileCount?: number;
+  mergedCount?: number;
 }
 export interface RepositoryArchiveRpc {
   "repositories.finishImport": {

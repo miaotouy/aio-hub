@@ -1092,8 +1092,17 @@ export class SessionRepository {
     command: SessionRepositoryRpc["sessions.importRepository"]["params"] & {
       tools?: string;
       domains?: import("../../shared/runtime/repository-archive").RepositoryDomainFiles;
+      files?: string;
     }
-  ): Promise<{ sessionCount: number; taskCount?: number } | undefined> {
+  ): Promise<
+    | {
+        sessionCount: number;
+        taskCount?: number;
+        fileCount?: number;
+        mergedCount?: number;
+      }
+    | undefined
+  > {
     await this.ready();
     const prior = this.database
       .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
@@ -1106,14 +1115,22 @@ export class SessionRepository {
   importRepository(
     command: SessionRepositoryRpc["sessions.importRepository"]["params"],
     companion?: RepositoryRestoreCompanion,
-    domains?: import("../../shared/runtime/repository-archive").RepositoryDomainFiles
-  ): Promise<{ sessionCount: number; taskCount?: number }> {
+    domains?: import("../../shared/runtime/repository-archive").RepositoryDomainFiles,
+    files?: string,
+    fileCounts?: { fileCount: number; mergedCount: number }
+  ): Promise<{
+    sessionCount: number;
+    taskCount?: number;
+    fileCount?: number;
+    mergedCount?: number;
+  }> {
     assertArguments(command);
     const input = structuredClone(command);
     const receiptInput = {
       ...input,
       ...(companion ? { tools: companion.relative } : {}),
       ...(domains ? { domains } : {}),
+      ...(files ? { files } : {}),
     };
     return this.track(async () => {
       await this.ready();
@@ -1333,6 +1350,7 @@ export class SessionRepository {
           return {
             sessionCount: sessions.filter((value) => value.document).length,
             ...(taskCount === undefined ? {} : { taskCount }),
+            ...fileCounts,
           };
         });
       });

@@ -341,6 +341,28 @@ it("backs up live domain repositories through Bun and restores before retained J
     undefined,
     new RepositorySnapshotLeases(root)
   );
+  const {
+    RepositoryFileTransaction,
+    repositoryFileCommitted,
+    readRepositoryFiles,
+  } = await import("../src/backend/repository-archive/files");
+  const fileTransaction = new RepositoryFileTransaction(root, (id) =>
+    repositoryFileCommitted(root, id)
+  );
+  await fileTransaction.initialize();
+  archives.setFileRestore(async (command, commit) => {
+    const result = await fileTransaction.run(
+      command.operationId,
+      await readRepositoryFiles(root, command.files!),
+      command.merge,
+      commit
+    );
+    return {
+      ...result.value,
+      fileCount: result.fileCount,
+      mergedCount: result.mergedCount,
+    };
+  });
   const { WorldbooksRepository } =
     await import("../src/backend/worldbooks/repository");
   const books = new WorldbooksRepository(root);
@@ -482,6 +504,7 @@ it("backs up live domain repositories through Bun and restores before retained J
     );
   } finally {
     await archives.shutdown();
+    await fileTransaction.close();
     await books.shutdown();
     await tools.shutdown();
     await repository.close();

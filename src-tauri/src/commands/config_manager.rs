@@ -101,10 +101,19 @@ fn is_repository_transfer_path(relative: &str) -> bool {
         "backend/tool-transfer",
         "backend/repository-transfer",
         "backend/repository-archives",
+        "backend/repository-restores",
+        "backend/repository-restores.lock",
         "backend/file-replacements",
     ]
     .iter()
     .any(|root| value == *root || value.starts_with(&format!("{root}/")))
+        || value.split('/').any(|part| {
+            part.rsplit_once(".aio-").is_some_and(|(_, tail)| {
+                tail.strip_suffix(".tmp")
+                    .or_else(|| tail.strip_suffix(".previous"))
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            })
+        })
 }
 
 const REPOSITORY_DOMAINS: &[(&str, &str)] = &[
@@ -502,7 +511,7 @@ pub async fn import_all_configs_from_zip(
     let mut merged_count = 0;
     let mut errors: Vec<String> = Vec::new();
 
-    // Restore the authoritative snapshot before retained legacy source files.
+    // Validate the archive before handing complete file/database restoration to the shared backend.
     let mut indices = Vec::new();
     let mut names = HashSet::new();
     let mut session_index = None;
@@ -600,7 +609,24 @@ pub async fn import_all_configs_from_zip(
                 }
                 transfers.write(&app_data_dir, &relative, &bytes)?;
             }
-            let mut payload = serde_json::json!({"operationId":operation_id,"sessions":sessions,"merge":merge,"hold":true});
+            let file_manifest = format!("backend/repository-transfer/{operation_id}-files.json");
+            let mut file_entries = Vec::new();
+            let mut expanded = 0usize;
+            for index in &indices {
+                if *index == session_index || Some(*index) == tool_index || domain_indices.values().any(|value| value == index) { continue; }
+                let mut entry = archive.by_index(*index).map_err(|e| e.to_string())?;
+                if entry.is_dir() || entry.name() == "manifest.json" { continue; }
+                let relative = entry.name().to_string();
+                let staged = format!("backend/repository-transfer/{operation_id}-{}.bin", file_entries.len());
+                let mut bytes = Vec::new();
+                entry.by_ref().take(256 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+                expanded = expanded.checked_add(bytes.len()).ok_or("配置包展开内容超过恢复限量")?;
+                if bytes.len() > 256 * 1024 * 1024 || expanded > 1024 * 1024 * 1024 { return Err("配置包展开内容超过恢复限量".into()); }
+                transfers.write(&app_data_dir, &staged, &bytes)?;
+                file_entries.push(serde_json::json!({"relative":relative,"staged":staged}));
+            }
+            transfers.write(&app_data_dir, &file_manifest, &serde_json::to_vec(&file_entries).map_err(|e| e.to_string())?)?;
+            let mut payload = serde_json::json!({"operationId":operation_id,"sessions":sessions,"merge":merge,"files":file_manifest});
             if let Some(tools) = tools {
                 payload["tools"] = Value::String(tools);
             }
@@ -608,7 +634,7 @@ pub async fn import_all_configs_from_zip(
                 payload["domains"] = serde_json::to_value(domain_files).map_err(|e| e.to_string())?;
             }
             held_import = Some(operation_id);
-            background_runtime_call(
+            let receipt = background_runtime_call(
                 app.clone(),
                 app.state::<BackgroundJsRuntimeState>(),
                 "repositories.import".into(),
@@ -618,10 +644,13 @@ pub async fn import_all_configs_from_zip(
             )
             .await
             .map_err(|error| format!("恢复数据库备份失败: {error:?}"))?;
-            imported_count += (if tool_index.is_some() { 2 } else { 1 }) + domain_indices.len();
+            imported_count += (if tool_index.is_some() { 2 } else { 1 }) + domain_indices.len()
+                + receipt.get("fileCount").and_then(Value::as_u64).unwrap_or(0) as usize;
+            merged_count += receipt.get("mergedCount").and_then(Value::as_u64).unwrap_or(0) as usize;
         }
-        // 解压并导入其余配置文件
+        // 兼容纯文件旧配置包；含会话库的完整包已在共享后台恢复。
         for i in indices {
+            if session_index.is_some() { break; }
             if Some(i) == session_index
                 || Some(i) == tool_index
                 || domain_indices.values().any(|index| *index == i)

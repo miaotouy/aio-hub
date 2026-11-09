@@ -80,6 +80,11 @@ import {
 } from "../shared/runtime/agents";
 
 import { RepositoryArchives } from "./repository-archive/runtime";
+import {
+  RepositoryFileTransaction,
+  readRepositoryFiles,
+  repositoryFileCommitted,
+} from "./repository-archive/files";
 import { RepositoryAccessScope } from "./repository-archive/access";
 import { REPOSITORY_ARCHIVE_METHODS } from "../shared/runtime/repository-archive";
 import { TOOL_RUNTIME_METHODS } from "../shared/runtime/tools";
@@ -141,6 +146,7 @@ export class BackendServices {
   readonly discovery: BackendToolDiscovery;
   private ready: Promise<void>;
   private readonly repositoryAccess = new RepositoryAccessScope();
+  private readonly repositoryFiles: RepositoryFileTransaction;
   private contextLifetime = new AbortController();
   constructor(
     root: string,
@@ -278,6 +284,23 @@ export class BackendServices {
     repositoryArchives.setImportScope((action) =>
       this.repositoryAccess.restore(action)
     );
+    const repositoryFiles = (this.repositoryFiles =
+      new RepositoryFileTransaction(root, (operationId) =>
+        repositoryFileCommitted(root, operationId)
+      ));
+    repositoryArchives.setFileRestore(async (command, commit) => {
+      const result = await repositoryFiles.run(
+        command.operationId,
+        await readRepositoryFiles(root, command.files!),
+        command.merge,
+        commit
+      );
+      return {
+        ...result.value,
+        fileCount: result.fileCount,
+        mergedCount: result.mergedCount,
+      };
+    });
     this.vcpTools = new BackendVcpTools(root, tools);
     const vcpRuntime = (this.vcpRuntime = new VcpRuntime(root, {
       settings: this.vcpSettings,
@@ -306,6 +329,7 @@ export class BackendServices {
     );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {
+      await repositoryFiles.initialize();
       await plugins.packageStore.initialize();
       await sessions.generations.recover();
       const replacementJournals = (this.fileReplacements =
@@ -484,7 +508,11 @@ export class BackendServices {
       method === "sessions.importRepository"
     )
       return this.dispatch(method, payload);
-    return this.repositoryAccess.run(() => this.dispatch(method, payload));
+    return this.repositoryAccess.run(async () => {
+      await this.ready;
+      this.repositoryFiles.assertAvailable();
+      return this.dispatch(method, payload);
+    });
   }
   private async dispatch(method: string, payload: unknown): Promise<unknown> {
     if ((REPOSITORY_ARCHIVE_METHODS as readonly string[]).includes(method)) {
@@ -1105,6 +1133,7 @@ export class BackendServices {
           } finally {
             // Cancel long-lived work first, then drain accepted domain calls before closing repositories.
             await this.repositoryAccess.drain();
+            await this.repositoryFiles.close();
             await this.fileReplacements?.close();
             await this.sessions.close();
             await this.userProfiles.close();

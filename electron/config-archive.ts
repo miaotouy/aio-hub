@@ -116,6 +116,15 @@ function excluded(relative: string): boolean {
     parts.slice(0, 2).join("/") === "backend/file-replacements" ||
     parts.slice(0, 2).join("/") === "backend/plugins" ||
     parts[0] === ".plugin-install" ||
+    [
+      "web-distillery/settings.lock",
+      "web-distillery/recipes.json.lock",
+      "web-distillery/cookie-profiles.json.lock",
+    ].some(
+      (root) =>
+        relative.toLowerCase() === root ||
+        relative.toLowerCase().startsWith(root + "/")
+    ) ||
     Object.values(REPOSITORY_DOMAIN_PATHS).some((path) =>
       ["-wal", "-shm", "-journal"].some(
         (suffix) => relative.toLowerCase() === path + suffix

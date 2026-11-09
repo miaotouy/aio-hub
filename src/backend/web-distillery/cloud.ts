@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import os from "node:os";
 import { version } from "../../../package.json";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
@@ -26,6 +27,14 @@ export interface DistilleryCloudPorts {
 export class BackendDistilleryCloud {
   private lifetime = new AbortController();
   private active = new Set<Promise<unknown>>();
+  private archive = new RepositoryOwnerScope(
+    () => this.active.size > 0,
+    "REPOSITORY_DISTILLERY_ACTIVE",
+    "请等待网页请求及身份处理完成，再导入配置"
+  );
+  withRepositoryRestore<T>(action: () => Promise<T>) {
+    return this.archive.restore(action);
+  }
   private closing?: Promise<void>;
   constructor(private ports: DistilleryCloudPorts) {}
   fetchJina(
@@ -136,11 +145,12 @@ export class BackendDistilleryCloud {
       await scope.dispose();
     }
   }
-  private run<T>(
+  private async run<T>(
     signal: AbortSignal,
     execute: (signal: AbortSignal, config: WebDistilleryConfig) => Promise<T>,
     savedConfig?: WebDistilleryConfig
   ): Promise<T> {
+    this.archive.assertAvailable();
     const combined = AbortSignal.any([
       signal,
       this.lifetime.signal,

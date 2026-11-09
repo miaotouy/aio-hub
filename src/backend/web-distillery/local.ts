@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import {
   DistilleryNativeOwner,
   distilleryFetchRequest,
@@ -36,6 +37,14 @@ export type DistilleryHttpRequest = DistilleryFetchRequest &
 export class BackendDistilleryLocal {
   private lifetime = new AbortController();
   private active = new Set<Promise<unknown>>();
+  private archive = new RepositoryOwnerScope(
+    () => this.active.size > 0,
+    "REPOSITORY_DISTILLERY_ACTIVE",
+    "请等待网页请求及身份处理完成，再导入配置"
+  );
+  withRepositoryRestore<T>(action: () => Promise<T>) {
+    return this.archive.restore(action);
+  }
   private closing?: Promise<void>;
   constructor(
     private native: DistilleryNativeOwner,
@@ -57,30 +66,17 @@ export class BackendDistilleryLocal {
   }
   /** Cloud readers use the same owned native HTTP leaf without local challenge detection or HTML parsing. */
   async fetchRaw(request: DistilleryFetchRequest, signal: AbortSignal) {
-    const combined = AbortSignal.any([signal, this.lifetime.signal]);
-    combined.throwIfAborted();
-    if (this.active.size >= 32)
-      throw new DistilleryError("DISTILLERY_BUSY", "网页任务较多，请稍后重试");
-    const fetch = distilleryFetchRequest(request);
-    const pending = this.native
-      .withSession(combined, (session) => session.fetch(fetch))
-      .finally(() => this.active.delete(pending));
-    this.active.add(pending);
-    return pending;
+    const input = distilleryFetchRequest(request);
+    return this.run(
+      (active) =>
+        this.native.withSession(active, (session) => session.fetch(input)),
+      signal
+    );
   }
   async fetchHttp(
     request: DistilleryHttpRequest,
     signal: AbortSignal
   ): Promise<FetchResult> {
-    const combined = AbortSignal.any([signal, this.lifetime.signal]);
-    combined.throwIfAborted();
-    if (this.active.size >= 32)
-      throw new DistilleryError(
-        "DISTILLERY_BUSY",
-        "网页任务较多，请稍后重试",
-        undefined,
-        true
-      );
     const fetch = distilleryFetchRequest(request);
     const extraction = htmlExtractionRequest({
       html: "",
@@ -92,11 +88,10 @@ export class BackendDistilleryLocal {
       recipe: request.recipe,
       builtinRecipeId: request.builtinRecipeId,
     });
-    const pending = this.execute(fetch, extraction, combined).finally(() =>
-      this.active.delete(pending)
+    return this.run(
+      (active) => this.execute(fetch, extraction, active),
+      signal
     );
-    this.active.add(pending);
-    return pending;
   }
   private async execute(
     fetch: DistilleryFetchRequest,
@@ -123,48 +118,53 @@ export class BackendDistilleryLocal {
     return { ...result, domSnapshot: raw.html };
   }
   async extractHtml(request: HtmlExtractionRequest, signal: AbortSignal) {
-    return this.extractor.extract(
-      request,
-      AbortSignal.any([signal, this.lifetime.signal])
-    );
+    const input = structuredClone(request);
+    return this.run((active) => this.extractor.extract(input, active), signal);
   }
   async fetchBrowser(
     request: DistilleryBrowserRequest,
     signal: AbortSignal
   ): Promise<FetchResult> {
-    const fetch = distilleryFetchRequest(request);
+    const input = structuredClone(request),
+      fetch = distilleryFetchRequest(input);
     const extraction = htmlExtractionRequest({
       html: "",
       url: fetch.url,
-      format: request.format,
-      cleanMode: request.cleanMode,
-      extractSelectors: request.extractSelectors,
-      excludeSelectors: request.excludeSelectors,
-      recipe: request.recipe,
-      builtinRecipeId: request.builtinRecipeId,
+      format: input.format,
+      cleanMode: input.cleanMode,
+      extractSelectors: input.extractSelectors,
+      excludeSelectors: input.excludeSelectors,
+      recipe: input.recipe,
+      builtinRecipeId: input.builtinRecipeId,
     });
-
-    const captured = await this.captureBrowser(request, signal);
-    const result = await this.extractHtml(
-      { ...extraction, html: captured.html, url: captured.url, mode: "smart" },
-      signal
-    );
-    return {
-      ...result,
-      title: captured.title || result.title,
-      domSnapshot: captured.html,
-    };
+    return this.run(async (active) => {
+      const captured = await this.capture(input, active);
+      const result = await this.extractor.extract(
+        {
+          ...extraction,
+          html: captured.html,
+          url: captured.url,
+          mode: "smart",
+        },
+        active
+      );
+      return {
+        ...result,
+        title: captured.title || result.title,
+        domSnapshot: captured.html,
+      };
+    }, signal);
   }
   async captureBrowser(request: DistilleryBrowserRequest, signal: AbortSignal) {
+    const input = structuredClone(request);
+    return this.run((active) => this.capture(input, active), signal);
+  }
+  private capture(request: DistilleryBrowserRequest, signal: AbortSignal) {
     if (!this.browserCapture)
       throw new DistilleryError(
         "BROWSER_UNAVAILABLE",
         "当前宿主的受管浏览器尚未连接"
       );
-    const combined = AbortSignal.any([signal, this.lifetime.signal]);
-    combined.throwIfAborted();
-    if (this.active.size >= 32)
-      throw new DistilleryError("DISTILLERY_BUSY", "网页任务较多，请稍后重试");
     const fetch = distilleryFetchRequest(request);
     const plan = browserPagePlan({
       actions: request.actions,
@@ -172,30 +172,40 @@ export class BackendDistilleryLocal {
       waitFor: request.waitFor,
       waitTimeout: request.waitTimeout,
     });
-    const storage =
-      request.localStorage === undefined
-        ? undefined
-        : structuredClone(request.localStorage);
-    const pending = this.native
-      .withSession(combined, async (session) => {
-        if (fetch.cookies !== undefined)
-          await session.setCookies(fetch.cookies);
-        if (storage !== undefined) await session.setLocalStorage(storage);
-        const origin = await session.startProxy(fetch);
-        const id = crypto.randomUUID();
-        const resultKey = "__aioCapture_" + id.replace(/-/g, "");
-        const captured = await this.browserCapture!(
-          {
-            id,
-            resultKey,
-            url: origin + "/proxy?url=" + encodeURIComponent(fetch.url),
-            timeoutMs: Math.min(120000, fetch.timeout ?? 60000),
-            script: browserPageScript(plan, resultKey, fetch.url),
-          },
-          session.signal
-        );
-        session.signal.throwIfAborted();
-        return captured;
+    const storage = request.localStorage;
+    return this.native.withSession(signal, async (session) => {
+      if (fetch.cookies !== undefined) await session.setCookies(fetch.cookies);
+      if (storage !== undefined) await session.setLocalStorage(storage);
+      const origin = await session.startProxy(fetch);
+      const id = crypto.randomUUID(),
+        resultKey = "__aioCapture_" + id.replace(/-/g, "");
+      const captured = await this.browserCapture!(
+        {
+          id,
+          resultKey,
+          url: origin + "/proxy?url=" + encodeURIComponent(fetch.url),
+          timeoutMs: Math.min(120000, fetch.timeout ?? 60000),
+          script: browserPageScript(plan, resultKey, fetch.url),
+        },
+        session.signal
+      );
+      session.signal.throwIfAborted();
+      return captured;
+    });
+  }
+  private async run<T>(
+    action: (signal: AbortSignal) => Promise<T>,
+    signal: AbortSignal
+  ): Promise<T> {
+    this.archive.assertAvailable();
+    const combined = AbortSignal.any([signal, this.lifetime.signal]);
+    combined.throwIfAborted();
+    if (this.active.size >= 32)
+      throw new DistilleryError("DISTILLERY_BUSY", "网页任务较多，请稍后重试");
+    const pending = Promise.resolve()
+      .then(() => {
+        combined.throwIfAborted();
+        return action(combined);
       })
       .finally(() => this.active.delete(pending));
     this.active.add(pending);

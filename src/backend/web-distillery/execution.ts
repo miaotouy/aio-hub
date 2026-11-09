@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import type {
   CookieProfile,
   FetchResult,
@@ -57,6 +58,14 @@ export interface DistilleryExecutionPorts {
 export class BackendDistilleryExecution {
   private lifetime = new AbortController();
   private active = new Set<Promise<unknown>>();
+  private archive = new RepositoryOwnerScope(
+    () => this.active.size > 0,
+    "REPOSITORY_DISTILLERY_ACTIVE",
+    "请等待网页请求及身份处理完成，再导入配置"
+  );
+  withRepositoryRestore<T>(action: () => Promise<T>) {
+    return this.archive.restore(action);
+  }
   private closing?: Promise<void>;
   constructor(private ports: DistilleryExecutionPorts) {}
   fetchPage(
@@ -358,13 +367,14 @@ export class BackendDistilleryExecution {
       );
     return this.ports.local;
   }
-  private run<T>(
+  private async run<T>(
     context: DistilleryExecutionContext,
     execute: (
       config: WebDistilleryConfig,
       scope: DistilleryExecutionContext
     ) => Promise<T>
   ): Promise<T> {
+    this.archive.assertAvailable();
     const signal = AbortSignal.any([
       context.signal,
       this.lifetime.signal,

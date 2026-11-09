@@ -78,14 +78,7 @@ export class DistilleryDocumentFile {
     }
   }
   read() {
-    if (this.closing)
-      return Promise.reject(
-        new DistilleryDataError(
-          this.code + "_STOPPED",
-          this.label + "服务正在退出"
-        )
-      );
-    return this.document();
+    return this.serial(() => this.document());
   }
   transact<T>(
     action: (
@@ -94,6 +87,68 @@ export class DistilleryDocumentFile {
       | Promise<{ result: T; next?: Record<string, unknown> }>
       | { result: T; next?: Record<string, unknown> },
     committed?: () => void
+  ): Promise<T> {
+    return this.serial(async (check) => {
+      const before = await this.document();
+      const { result, next } = await action(before.value);
+      if (next === undefined) return result;
+      const content = JSON.stringify(next, null, 2);
+      if (Buffer.byteLength(content) > this.limit)
+        this.fail("INVALID", this.label + "过大，请精简后重试");
+      if ((await this.document()).raw !== before.raw)
+        this.fail(
+          "CONFLICT",
+          this.label + "已有外部更新，请保留草稿并重新加载"
+        );
+      if (before.raw !== null && before.value[this.meta] === undefined) {
+        const hash = createHash("sha256").update(before.raw).digest("hex");
+        const name = path.posix.basename(this.file, ".json");
+        await writeAtomic(
+          await applicationPath(
+            this.root,
+            "web-distillery/backups/" + name + "-" + hash + ".json"
+          ),
+          before.raw,
+          0o600
+        );
+      }
+      await check();
+      await writeAtomic(
+        await applicationPath(this.root, this.file),
+        content,
+        0o600
+      );
+      try {
+        committed?.();
+      } catch {
+        /* Publishing never revokes an accepted write. */
+      }
+      return result;
+    });
+  }
+  /** The caller holds this file queue; validation must stay read-only and unqueued. */
+  async validateArchive(
+    paths: readonly string[] | undefined,
+    validate: (value: Record<string, unknown>) => unknown
+  ) {
+    if (paths && !paths.some((p) => p.toLowerCase() === this.file)) return;
+    validate((await this.document()).value);
+  }
+  archiveScope<T>(action: () => Promise<T>, changed?: () => void) {
+    return this.serial(async () => {
+      try {
+        return await action();
+      } finally {
+        try {
+          changed?.();
+        } catch {
+          /* Preserve the physical outcome. */
+        }
+      }
+    });
+  }
+  private serial<T>(
+    action: (check: () => Promise<void>) => Promise<T>
   ): Promise<T> {
     if (this.closing)
       return Promise.reject(
@@ -131,41 +186,7 @@ export class DistilleryDocumentFile {
         };
         try {
           await check();
-          const before = await this.document();
-          const { result, next } = await action(before.value);
-          if (next === undefined) return result;
-          const content = JSON.stringify(next, null, 2);
-          if (Buffer.byteLength(content) > this.limit)
-            this.fail("INVALID", this.label + "过大，请精简后重试");
-          if ((await this.document()).raw !== before.raw)
-            this.fail(
-              "CONFLICT",
-              this.label + "已有外部更新，请保留草稿并重新加载"
-            );
-          if (before.raw !== null && before.value[this.meta] === undefined) {
-            const hash = createHash("sha256").update(before.raw).digest("hex");
-            const name = path.posix.basename(this.file, ".json");
-            await writeAtomic(
-              await applicationPath(
-                this.root,
-                "web-distillery/backups/" + name + "-" + hash + ".json"
-              ),
-              before.raw,
-              0o600
-            );
-          }
-          await check();
-          await writeAtomic(
-            await applicationPath(this.root, this.file),
-            content,
-            0o600
-          );
-          try {
-            committed?.();
-          } catch {
-            /* Publishing never revokes an accepted write. */
-          }
-          return result;
+          return await action(check);
         } finally {
           await release().catch((e) => {
             if (!compromised) throw e;

@@ -311,3 +311,51 @@ it("executes the production Bun channel scope and loopback transport, then drain
     disposed: 3,
   });
 }, 20000);
+
+it("keeps a cancelled cloud leaf outside restore until its physical fetch completes", async () => {
+  let entered!: () => void, release!: () => void;
+  const ready = new Promise<void>((done) => {
+    entered = done;
+  });
+  const finish = new Promise<void>((done) => {
+    release = done;
+  });
+  const cloud = new BackendDistilleryCloud({
+    readConfig: async () => createDefaultWebDistilleryConfig(),
+    models: () => undefined,
+    fetchRaw: async () => {
+      entered();
+      await finish;
+      return {
+        url: "https://example.test/",
+        html: "body",
+        statusCode: 200,
+        contentLength: 4,
+        isChallengePage: false,
+        responseHeaders: {},
+      };
+    },
+  });
+  const controller = new AbortController(),
+    pending = cloud.fetchJina(
+      { url: "https://example.test/" },
+      controller.signal
+    );
+  const checked = expect(pending).rejects.toThrow("cancelled");
+  try {
+    await ready;
+    controller.abort(Error("cancelled"));
+    await expect(
+      cloud.withRepositoryRestore(async () => {})
+    ).rejects.toMatchObject({ code: "REPOSITORY_DISTILLERY_ACTIVE" });
+  } finally {
+    release();
+  }
+  await checked;
+  await cloud.withRepositoryRestore(async () => {
+    await expect(
+      cloud.fetchJina({ url: "https://example.test/" }, signal())
+    ).rejects.toMatchObject({ code: "REPOSITORY_RESTORING" });
+  });
+  await cloud.shutdown();
+});

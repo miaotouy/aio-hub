@@ -488,6 +488,9 @@ it.each([
       "backend/repository-restores.lock",
       "backend/plugins/settings-owner.lock",
       "backend/plugins/packages-owner.lock",
+      "web-distillery/settings.lock",
+      "web-distillery/recipes.json.lock",
+      "web-distillery/cookie-profiles.json.lock",
     ])
       await fs.utimes(path.join(root, "target", relative), old, old);
     services = new BackendServices(path.join(root, "target"));
@@ -1032,3 +1035,194 @@ it("validates retained settings against an imported plugin schema before committ
     fs.stat(path.join(root, "target/module/config.json"))
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
+
+async function seedArchivedDistillery() {
+  const files = {
+    "web-distillery/settings.json": JSON.stringify({
+      defaultCleanMode: false,
+      network: { timeout: 15000 },
+    }),
+    "web-distillery/recipes.json": JSON.stringify({
+      recipes: [
+        {
+          id: "archive-recipe",
+          name: "Captured recipe",
+          domain: "example.test",
+          extractSelectors: ["article"],
+        },
+      ],
+    }),
+    "web-distillery/cookie-profiles.json": JSON.stringify({
+      encrypted: false,
+      profiles: [
+        {
+          id: "archive-identity",
+          name: "Captured identity",
+          domain: "example.test",
+          cookies: [
+            {
+              name: "session",
+              value: "fixture-only",
+              domain: "example.test",
+              path: "/",
+            },
+          ],
+          isActive: true,
+          createdAt: "",
+          updatedAt: "",
+        },
+      ],
+    }),
+  };
+  for (const [relative, content] of Object.entries(files)) {
+    const filename = path.join(root, "target", relative);
+    await fs.mkdir(path.dirname(filename), { recursive: true });
+    await fs.writeFile(filename, content);
+  }
+  return files;
+}
+it("holds settings, recipes and delayed identity usage writes through a repository snapshot", async () => {
+  const original = await seedArchivedDistillery();
+  const settings = await services.distillerySettings.read(),
+    recipe = (await services.distilleryRecipes.get("archive-recipe"))!;
+  const snapshot = await services.repositoryArchives.export(
+    crypto.randomUUID()
+  );
+  let saved = false;
+  const saving = Promise.all([
+    services.call("distillerySettings.save", {
+      operationId: crypto.randomUUID(),
+      expectedRevision: settings.revision,
+      config: { ...settings.config, defaultCleanMode: true },
+    }),
+    services.call("distilleryRecipes.mutate", {
+      type: "save",
+      operationId: crypto.randomUUID(),
+      expectedRevision: recipe.revision,
+      recipe: { ...recipe.recipe, name: "Queued recipe" },
+    }),
+    services.call("distilleryCookies.touch", { id: "archive-identity" }),
+  ]).then(() => {
+    saved = true;
+  });
+  try {
+    await new Promise((done) => setTimeout(done, 40));
+    expect(saved).toBe(false);
+    for (const [relative, content] of Object.entries(original))
+      expect(
+        await fs.readFile(path.join(root, "target", relative), "utf8")
+      ).toBe(content);
+  } finally {
+    await services.repositoryArchives.release(snapshot.id, snapshot.lease);
+  }
+  await saving;
+  expect(
+    (await services.distillerySettings.read()).config.defaultCleanMode
+  ).toBe(true);
+  expect(
+    (await services.distilleryRecipes.get("archive-recipe"))?.recipe.name
+  ).toBe("Queued recipe");
+  expect(
+    (await services.distilleryCookies.get("archive-identity"))?.profile
+      .lastUsedAt
+  ).toEqual(expect.any(String));
+});
+it.each([
+  ["web-distillery/settings.json", '{"network":{"timeout":-1}}'],
+  [
+    "web-distillery/recipes.json",
+    '{"recipes":[{"id":"archive-recipe","name":"","domain":"example.test"}]}',
+  ],
+  [
+    "web-distillery/cookie-profiles.json",
+    '{"profiles":[{"id":"archive-identity","name":"Invalid","domain":"example.test","cookies":[{"name":"session","value":42}]}]}',
+  ],
+  [
+    "web-distillery/settings.json",
+    '{"__distillerySettingsBackend":{"version":1,"operations":[{"id":"bad","fingerprint":"bad"}]}}',
+  ],
+])(
+  "compensates the whole repository file group before a receipt when a webpage document is invalid: %s",
+  async (relative, content) => {
+    const files = await seedArchivedDistillery();
+    const staged = await stageFiles({
+      [relative]: content,
+      "module/config.json": "should-rollback",
+    });
+    await expect(
+      services.call("repositories.import", { ...command, files: staged.files })
+    ).rejects.toBeDefined();
+    for (const [file, body] of Object.entries(files))
+      expect(await fs.readFile(path.join(root, "target", file), "utf8")).toBe(
+        body
+      );
+    await expect(
+      fs.stat(path.join(root, "target/module/config.json"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await services.sessions.get(document.id))?.index.name).toBe(
+      "Local"
+    );
+    const repaired = await stageFiles({
+      [relative]: files[relative as keyof typeof files],
+      "module/config.json": "retry",
+    });
+    await expect(
+      services.call("repositories.import", {
+        ...command,
+        files: repaired.files,
+      })
+    ).resolves.toMatchObject({ sessionCount: 1, fileCount: 2 });
+  }
+);
+it.each([false, true])(
+  "repairs corrupt webpage documents and uses restored revisions for the next edit (database=%s)",
+  async (database) => {
+    const files = await seedArchivedDistillery();
+    for (const relative of Object.keys(files))
+      await fs.writeFile(path.join(root, "target", relative), "{corrupt");
+    const incoming = {
+      "web-distillery/settings.json": '{"defaultCleanMode":true}',
+      "web-distillery/recipes.json":
+        '{"recipes":[{"id":"archive-recipe","name":"Restored recipe","domain":"example.test"}]}',
+      "web-distillery/cookie-profiles.json": files[
+        "web-distillery/cookie-profiles.json"
+      ].replace("Captured identity", "Restored identity"),
+    };
+    const staged = await stageFiles(incoming),
+      input = {
+        operationId: command.operationId,
+        files: staged.files,
+        merge: false,
+      };
+    await expect(
+      services.call(
+        database ? "repositories.import" : "repositories.importFiles",
+        database ? { ...command, ...input } : input
+      )
+    ).resolves.toMatchObject({ fileCount: 3 });
+    expect(
+      (await services.distillerySettings.read()).config.defaultCleanMode
+    ).toBe(true);
+    expect(
+      (await services.distilleryRecipes.get("archive-recipe"))?.recipe.name
+    ).toBe("Restored recipe");
+    expect(
+      (await services.distilleryCookies.get("archive-identity"))?.profile.name
+    ).toBe("Restored identity");
+    const recipe = (await services.distilleryRecipes.get("archive-recipe"))!;
+    const update = {
+      type: "save",
+      operationId: crypto.randomUUID(),
+      expectedRevision: recipe.revision,
+      recipe: { ...recipe.recipe, name: "Edited after restore" },
+    };
+    await services.distilleryRecipes.mutate(update);
+    await services.distilleryCookies.touch("archive-identity");
+    expect(
+      (await services.distilleryRecipes.get("archive-recipe"))?.recipe.name
+    ).toBe("Edited after restore");
+    await expect(
+      services.distilleryRecipes.mutate(update)
+    ).resolves.toHaveProperty("revision");
+  }
+);

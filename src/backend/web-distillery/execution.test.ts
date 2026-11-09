@@ -419,3 +419,43 @@ it("waits for physical browser cleanup when an accepted task is cancelled", asyn
     await r.close();
   }
 });
+
+it("retains restore exclusion after cancellation until the physical request and identity bookkeeping finish", async () => {
+  const f = fixture(),
+    entered = gate(),
+    release = gate(),
+    controller = new AbortController();
+  f.local.fetchRaw.mockImplementationOnce(async () => {
+    entered.resolve();
+    await release.promise;
+    return {
+      url: result.url,
+      html: "<article>body</article>",
+      statusCode: 200,
+      contentLength: 23,
+      isChallengePage: false,
+      responseHeaders: {},
+    };
+  });
+  const pending = f.execution.fetchPage(
+    { url: result.url },
+    { signal: controller.signal }
+  );
+  const checked = expect(pending).rejects.toThrow("cancelled");
+  try {
+    await entered.promise;
+    controller.abort(Error("cancelled"));
+    await expect(
+      f.execution.withRepositoryRestore(async () => {})
+    ).rejects.toMatchObject({ code: "REPOSITORY_DISTILLERY_ACTIVE" });
+  } finally {
+    release.resolve();
+  }
+  await checked;
+  await f.execution.withRepositoryRestore(async () => {
+    await expect(
+      f.execution.fetchPage({ url: result.url }, scope())
+    ).rejects.toMatchObject({ code: "REPOSITORY_RESTORING" });
+  });
+  await f.execution.shutdown();
+});

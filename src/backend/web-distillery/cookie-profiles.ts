@@ -53,6 +53,17 @@ export class DistilleryCookieRepository {
       "Cookie 身份"
     );
   }
+  withRepositoryRestore<T>(action: () => Promise<T>): Promise<T> {
+    return this.crypto.withRepositoryRestore
+      ? this.crypto.withRepositoryRestore(action)
+      : action();
+  }
+  archiveScope<T>(action: () => Promise<T>, restoring: boolean) {
+    return this.file.archiveScope(action, restoring ? this.changed : undefined);
+  }
+  validateArchive(paths?: readonly string[]) {
+    return this.file.validateArchive(paths, (value) => this.views(value));
+  }
   async call(method: string, payload: unknown): Promise<unknown> {
     if (method === "distilleryCookies.list") {
       if (payload !== null) this.file.fail("INVALID", "身份列表查询无需参数");

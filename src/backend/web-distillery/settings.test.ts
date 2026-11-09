@@ -177,3 +177,64 @@ it("exposes saved snapshots through private settings RPC without creating tool t
     await backend.shutdown();
   }
 });
+
+it("drains an accepted save before capture and queues competing-owner reads until the archive releases", async () => {
+  const input = command(await repository.read());
+  input.config.defaultCleanMode = true;
+  const rename = fs.rename.bind(fs);
+  let written!: () => void,
+    continueWrite!: () => void,
+    captured!: () => void,
+    release!: () => void;
+  const writing = new Promise<void>((done) => {
+    written = done;
+  });
+  const writeGate = new Promise<void>((done) => {
+    continueWrite = done;
+  });
+  const ready = new Promise<void>((done) => {
+    captured = done;
+  });
+  const archiveGate = new Promise<void>((done) => {
+    release = done;
+  });
+  vi.spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
+    written();
+    await writeGate;
+    return rename(from, to);
+  });
+  const save = repository.save(input);
+  await writing;
+  let entered = false;
+  const capture = repository.archiveScope(async () => {
+    entered = true;
+    captured();
+    expect(JSON.parse(await fs.readFile(file(), "utf8")).defaultCleanMode).toBe(
+      true
+    );
+    await archiveGate;
+  }, false);
+  const other = new DistillerySettingsRepository(root);
+  try {
+    await new Promise((done) => setTimeout(done, 30));
+    expect(entered).toBe(false);
+    continueWrite();
+    await save;
+    await ready;
+    let read = false;
+    const pendingRead = other.read().then((value) => {
+      read = true;
+      return value;
+    });
+    await new Promise((done) => setTimeout(done, 30));
+    expect(read).toBe(false);
+    release();
+    await capture;
+    expect((await pendingRead).config.defaultCleanMode).toBe(true);
+  } finally {
+    continueWrite();
+    release();
+    await capture;
+    await other.shutdown();
+  }
+});

@@ -51,6 +51,12 @@ export class DistilleryRecipeRepository {
       "站点配方"
     );
   }
+  archiveScope<T>(action: () => Promise<T>, restoring: boolean) {
+    return this.file.archiveScope(action, restoring ? this.changed : undefined);
+  }
+  validateArchive(paths?: readonly string[]) {
+    return this.file.validateArchive(paths, (value) => this.views(value));
+  }
   private invalid(): never {
     return this.file.fail(
       "INVALID",

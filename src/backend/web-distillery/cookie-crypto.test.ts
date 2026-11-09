@@ -219,3 +219,25 @@ it("coalesces identical unscoped decryptions and keeps scoped cancellation indep
   children[2].finish();
   await fresh;
 });
+
+it("holds restore admission until a cancelled credential provider physically settles and freezes new batches", async () => {
+  const { owner, children } = controlled(),
+    controller = new AbortController();
+  const pending = owner.encrypt(["fixture-secret"], controller.signal),
+    checked = expect(pending).rejects.toThrow("cancelled");
+  await tick();
+  controller.abort(Error("cancelled"));
+  await expect(
+    owner.withRepositoryRestore(async () => {})
+  ).rejects.toMatchObject({ code: "REPOSITORY_DISTILLERY_ACTIVE" });
+  children[0].finish();
+  await checked;
+  await owner.withRepositoryRestore(async () => {
+    await expect(owner.encrypt(["fixture-next"])).rejects.toMatchObject({
+      code: "REPOSITORY_RESTORING",
+    });
+    await expect(owner.decrypt(["enc:AA=="])).rejects.toMatchObject({
+      code: "REPOSITORY_RESTORING",
+    });
+  });
+});

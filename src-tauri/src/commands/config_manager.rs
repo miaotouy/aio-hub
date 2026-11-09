@@ -73,6 +73,9 @@ fn is_repository_transfer_path(relative: &str) -> bool {
         "backend/file-replacements",
         "backend/plugins",
         ".plugin-install",
+        "web-distillery/settings.lock",
+        "web-distillery/recipes.json.lock",
+        "web-distillery/cookie-profiles.json.lock",
     ]
     .iter()
     .any(|root| value == *root || value.starts_with(&format!("{root}/")))

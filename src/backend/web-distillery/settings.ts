@@ -148,9 +148,25 @@ export class DistillerySettingsRepository {
   async read(signal?: AbortSignal) {
     if (this.closing)
       fail("DISTILLERY_SETTINGS_STOPPED", "网页偏好设置服务正在退出");
-    return this.snapshot((await this.document(signal)).value);
+    return this.serial(async () =>
+      this.snapshot((await this.document(signal)).value)
+    );
   }
 
+  archiveScope<T>(action: () => Promise<T>, restoring: boolean) {
+    return this.serial(async () => {
+      try {
+        return await action();
+      } finally {
+        if (restoring) this.notify();
+      }
+    });
+  }
+  /** Only called within the archive file scope, including repair of corrupt source files. */
+  async validateArchive(paths?: readonly string[]) {
+    if (paths && !paths.some((p) => p.toLowerCase() === FILE)) return;
+    this.snapshot((await this.document()).value);
+  }
   private notify() {
     try {
       this.changed?.();

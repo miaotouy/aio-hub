@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import {
@@ -14,6 +15,7 @@ import {
   type CookieCryptoRequest,
 } from "../../shared/web-distillery/cookie-crypto";
 export interface CookieCryptoPort {
+  withRepositoryRestore?<T>(action: () => Promise<T>): Promise<T>;
   encrypt(
     values: string[],
     signal?: AbortSignal,
@@ -31,6 +33,14 @@ export class DistilleryCookieCrypto implements CookieCryptoPort {
   private lifetime = new AbortController();
   private decrypting = new Map<string, Promise<string[]>>();
   private active = new Set<Promise<unknown>>();
+  private archive = new RepositoryOwnerScope(
+    () => this.active.size > 0,
+    "REPOSITORY_DISTILLERY_ACTIVE",
+    "请等待网页请求及身份处理完成，再导入配置"
+  );
+  withRepositoryRestore<T>(action: () => Promise<T>) {
+    return this.archive.restore(action);
+  }
   private running = false;
   private waiting: Array<{
     ready(): void;
@@ -59,7 +69,8 @@ export class DistilleryCookieCrypto implements CookieCryptoPort {
       signal
     );
   }
-  decrypt(values: string[], signal?: AbortSignal): Promise<string[]> {
+  async decrypt(values: string[], signal?: AbortSignal): Promise<string[]> {
+    this.archive.assertAvailable();
     // Repository reads can fan out across windows after one invalidation. Share only in-flight
     // unscoped batches; individually cancellable callers retain their own process ownership.
     if (signal) return this.transform({ action: "decrypt", values }, signal);
@@ -83,10 +94,11 @@ export class DistilleryCookieCrypto implements CookieCryptoPort {
     }
     return pending.then((result) => result.slice());
   }
-  private transform(
+  private async transform(
     value: CookieCryptoRequest,
     signal: AbortSignal
   ): Promise<string[]> {
+    this.archive.assertAvailable();
     let request: CookieCryptoRequest;
     try {
       request = cookieCryptoRequest(value);

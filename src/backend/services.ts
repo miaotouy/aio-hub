@@ -367,6 +367,34 @@ export class BackendServices {
         await this.vcpEmoticons.validateArchive(paths);
       }
     );
+    repositoryArchives.registerRestoreScope((action) =>
+      this.distilleryExecution.withRepositoryRestore(() =>
+        this.distilleryCloud.withRepositoryRestore(() =>
+          this.distilleryCookies.withRepositoryRestore(() =>
+            this.distillery
+              ? this.distillery.withRepositoryRestore(action)
+              : action()
+          )
+        )
+      )
+    );
+    repositoryArchives.registerFileScope(
+      (action, mode) =>
+        this.distillerySettings.archiveScope(
+          () =>
+            this.distilleryRecipes.archiveScope(
+              () =>
+                this.distilleryCookies.archiveScope(action, mode === "restore"),
+              mode === "restore"
+            ),
+          mode === "restore"
+        ),
+      async (paths) => {
+        await this.distillerySettings.validateArchive(paths);
+        await this.distilleryRecipes.validateArchive(paths);
+        await this.distilleryCookies.validateArchive(paths);
+      }
+    );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     this.ready = (async () => {
       await repositoryFiles.initialize();

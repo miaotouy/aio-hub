@@ -5,6 +5,7 @@ import { ElMessageBox } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { backgroundJsRuntimeBridge } from "@/services/background-js-runtime-bridge";
 import type { RepositoryRecoveryStatus } from "@/shared/runtime/repository-archive";
+import { formatDateTime } from "@/utils/time";
 import { getAppConfigDir } from "@/utils/appPath";
 import { invoke } from "@/platform/native/core";
 import { relaunch } from "@/platform/native/process";
@@ -22,19 +23,27 @@ const summary = computed(() => {
     return state.value.restartRequired
       ? "配置恢复需要处理。请先重启应用，让后台进入恢复状态。"
       : `有 ${state.value.pendingCount} 处文件现场需要检查。请将需要保留的改动另存，处理提示中的路径后重新尝试。`;
+  if (state.value.retainedCount)
+    return state.value.restartRequired
+      ? "已采纳当前文件，旧内容与暂存继续保留。请重启应用以重新加载配置与数据库。"
+      : `文件恢复检查已通过，另有 ${state.value.retainedCount} 处保留现场可供核对。`;
   return state.value.restartRequired
     ? "文件现场已处理完成，请重启应用以重新加载配置与数据库。"
     : "配置恢复检查完成，当前文件现场已清理。";
 });
-async function inspect(retry = false) {
+async function inspect(retry = false, reviewToken?: string) {
   if (busy.value) return;
   busy.value = true;
   problem.value = "";
   try {
     state.value =
       await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
-        retry ? "repositories.retryRecovery" : "repositories.readRecovery",
-        null,
+        reviewToken
+          ? "repositories.preserveRecovery"
+          : retry
+            ? "repositories.retryRecovery"
+            : "repositories.readRecovery",
+        reviewToken ? { reviewToken } : null,
         120000
       );
   } catch (error) {
@@ -59,6 +68,25 @@ async function retry() {
     return;
   }
   await inspect(true);
+}
+async function preserve() {
+  const token = state.value?.reviewToken;
+  if (!token) return;
+  try {
+    await ElMessageBox.confirm(
+      `将采纳当前 ${state.value!.pendingCount} 个目标文件并停止本次自动补偿。请先人工核对关联配置。旧内容、暂存及原恢复记录继续保留，可在“已保留现场”查看；重启后直接加载当前文件。`,
+      "采纳当前文件并保留现场",
+      {
+        confirmButtonText: "确认采纳",
+        cancelButtonText: "取消",
+        type: "warning",
+        lockScroll: false,
+      }
+    );
+  } catch {
+    return;
+  }
+  await inspect(false, token);
 }
 async function openDirectory() {
   try {
@@ -107,6 +135,9 @@ watch(visible, (value) => {
     <div class="recovery-body" :aria-busy="busy">
       <p role="status">{{ summary }}</p>
       <p v-if="problem" class="recovery-error" role="alert">{{ problem }}</p>
+      <p v-if="state?.reviewProblem" class="recovery-hint">
+        {{ state.reviewProblem }}
+      </p>
       <p
         v-if="state && state.pendingCount > state.issues.length"
         class="recovery-hint"
@@ -129,12 +160,50 @@ watch(visible, (value) => {
           </p>
         </li>
       </ol>
+      <details v-if="state?.retainedCount" class="retained-sites">
+        <summary>已保留现场（{{ state.retainedCount }} 处）</summary>
+        <p class="recovery-hint">
+          这些目标已由人工采纳。旧内容与暂存保留在原路径，可按需另存供后续核对。
+        </p>
+        <ol class="recovery-issues">
+          <li v-for="site in state.retained" :key="site.backupPath">
+            <p class="recovery-hint">
+              保留于
+              {{
+                formatDateTime(new Date(site.retainedAt), "yyyy-MM-dd HH:mm:ss")
+              }}
+            </p>
+            <dl>
+              <dt>当前目标</dt>
+              <dd>{{ site.targetPath }}</dd>
+              <dt>旧内容保护区</dt>
+              <dd>{{ site.backupPath }}</dd>
+              <dt>暂存路径</dt>
+              <dd>{{ site.stagePath }}</dd>
+            </dl>
+          </li>
+        </ol>
+        <p
+          v-if="state.retainedCount > state.retained.length"
+          class="recovery-hint"
+        >
+          显示最近 {{ state.retained.length }} 处保留现场。
+        </p>
+      </details>
     </div>
     <template #footer>
       <el-button :disabled="busy" @click="openDirectory"
         >打开配置目录</el-button
       >
       <el-button :loading="busy" @click="inspect()">刷新检查</el-button>
+      <el-button
+        v-if="state?.preserveAllowed"
+        type="warning"
+        plain
+        :disabled="busy || !!problem"
+        @click="preserve"
+        >采纳当前文件</el-button
+      >
       <el-button
         v-if="state?.restartRequired"
         type="primary"
@@ -181,6 +250,13 @@ watch(visible, (value) => {
   margin: 0;
   overflow-wrap: anywhere;
   user-select: text;
+}
+.retained-sites {
+  margin-top: 16px;
+}
+.retained-sites summary {
+  margin-bottom: 12px;
+  cursor: pointer;
 }
 .recovery-error {
   color: var(--el-color-danger);

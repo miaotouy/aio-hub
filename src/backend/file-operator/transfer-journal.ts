@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { withinPath } from "../../background-runtime/host/file-security";
 import { openSessionDatabase, type SessionDatabase } from "../chat/database";
@@ -59,6 +59,8 @@ export interface ReplacementRecord {
   phase: ReplacementPhase;
   /** Last physical recovery checkpoint; retained when a report settles. */
   recoveryPhase?: Exclude<ReplacementPhase, "settled">;
+  /** The physical owner drained and closed, even if its host process remains alive. */
+  released?: boolean;
   report?: { code: string; message: string; details: JsonValue };
 }
 export interface ReplacementRecoveryReport {
@@ -155,6 +157,8 @@ function parse(text: string): ReplacementRecord {
       ].includes(String(value.recoveryPhase)))
   )
     invalid();
+  if (value.released !== undefined && typeof value.released !== "boolean")
+    invalid();
   const record = value as unknown as ReplacementRecord;
   const directoryCreation = isDirectoryCreationMethod(record.method);
   if (
@@ -225,6 +229,10 @@ function alive(pid: number) {
   }
 }
 
+function ownerAlive(record: ReplacementRecord) {
+  return !record.released && alive(record.pid);
+}
+
 export interface RepositoryReplacementOptions {
   /** Private journal namespace; separate from user tool task recovery. */
   directory: string;
@@ -263,6 +271,14 @@ export class FileReplacementJournals {
         await fs.chmod(filename, 0o600);
         db.exec(`CREATE TABLE IF NOT EXISTS replacements(id TEXT PRIMARY KEY, record TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS replacement_entries(operation_id TEXT NOT NULL REFERENCES replacements(id) ON DELETE CASCADE, bucket TEXT NOT NULL, path TEXT NOT NULL, info TEXT NOT NULL, PRIMARY KEY(operation_id,bucket,path));`);
+        if (this.repository)
+          db.exec(`
+          CREATE TABLE IF NOT EXISTS retained_recovery_decisions(review TEXT PRIMARY KEY, retained_at INTEGER NOT NULL, inspection TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS retained_replacements(id TEXT PRIMARY KEY, review TEXT NOT NULL REFERENCES retained_recovery_decisions(review), record TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS retained_replacement_entries(operation_id TEXT NOT NULL REFERENCES retained_replacements(id), bucket TEXT NOT NULL, path TEXT NOT NULL, info TEXT NOT NULL, PRIMARY KEY(operation_id,bucket,path));
+          CREATE INDEX IF NOT EXISTS retained_replacements_review ON retained_replacements(review);
+          CREATE INDEX IF NOT EXISTS retained_replacements_task ON retained_replacements(json_extract(record,'$.taskId'));
+        `);
         return (this.db = db);
       } catch (error) {
         db.close();
@@ -489,15 +505,16 @@ export class FileReplacementJournals {
             !retryPrepared &&
             record.phase === "settled" &&
             record.owner !== this.owner &&
-            alive(record.pid)
+            ownerAlive(record)
           )
             return record;
           const retry =
             retryPrepared && record.report?.code !== "FILE_TRANSFER_RECOVERED";
-          if (retry && record.owner !== this.owner && alive(record.pid)) return;
+          if (retry && record.owner !== this.owner && ownerAlive(record))
+            return;
           if (
             record.phase !== "settled" &&
-            alive(record.pid) &&
+            ownerAlive(record) &&
             !(retry && record.owner === this.owner)
           )
             return;
@@ -509,6 +526,7 @@ export class FileReplacementJournals {
           }
           record.owner = this.owner;
           record.pid = process.pid;
+          delete record.released;
           db.prepare("UPDATE replacements SET record=? WHERE id=?").run(
             JSON.stringify(record),
             record.id
@@ -604,9 +622,186 @@ export class FileReplacementJournals {
             : undefined,
         retryable:
           (record.phase !== "settled" || !!record.recoveryPhase) &&
-          (record.owner === this.owner || !alive(record.pid)),
+          (record.owner === this.owner || !ownerAlive(record)),
       };
     });
+  }
+  private recoveryRows(db: SessionDatabase) {
+    const records = db
+      .prepare("SELECT id,record FROM replacements ORDER BY id")
+      .all();
+    if (records.length > this.maximum) invalid();
+    const entries = db
+      .prepare(
+        "SELECT operation_id,bucket,path,info FROM replacement_entries ORDER BY operation_id,bucket,path"
+      )
+      .all();
+    return { records, entries };
+  }
+  /** Review only current ordinary targets. Before-images and staging remain at their original paths. */
+  private async preservationReview(db: SessionDatabase) {
+    const rows = this.recoveryRows(db);
+    if (!rows.records.length) return;
+    const records = rows.records.map((row) => {
+      const record = parse(String(row.record));
+      if (record.id !== row.id) invalid();
+      this.entries(db, record);
+      return record;
+    });
+    if (
+      records.some(
+        (record) => record.owner !== this.owner && ownerAlive(record)
+      )
+    )
+      return;
+    const targets = [];
+    for (const record of records) {
+      for (const filename of [record.target, record.stage, record.directory]) {
+        const relative = path
+          .relative(this.root, filename)
+          .split(path.sep)
+          .join("/");
+        await applicationPath(this.root, relative);
+      }
+      const info = await fs
+        .lstat(record.target)
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return undefined;
+        });
+      if (info && (!info.isFile() || info.isSymbolicLink()))
+        throw new ToolRuntimeError(
+          "REPOSITORY_RECOVERY_TARGET_INVALID",
+          "请先检查目标文件中的目录、链接或特殊文件，再刷新恢复检查"
+        );
+      const parent = await fs
+        .lstat(path.dirname(record.target))
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return undefined;
+        });
+      targets.push([
+        record.target,
+        info
+          ? [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]
+          : null,
+        parent ? [parent.dev, parent.ino] : null,
+      ]);
+    }
+    const witnesses = [];
+    for (const taskId of [
+      ...new Set(records.map((record) => record.taskId)),
+    ].sort())
+      witnesses.push([taskId, await this.repository!.committed(taskId)]);
+    const journal = JSON.stringify(rows);
+    const inspection = JSON.stringify({ journal, targets, witnesses });
+    return {
+      journal,
+      inspection,
+      token: createHash("sha256").update(inspection).digest("hex"),
+    };
+  }
+  async reviewPreparedRecovery() {
+    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
+    try {
+      return {
+        reviewToken: (await this.preservationReview(await this.database()))
+          ?.token,
+      };
+    } catch (error) {
+      return {
+        reviewProblem:
+          error instanceof ToolRuntimeError
+            ? error.message
+            : "当前文件或提交记录暂时无法核对，请检查目标路径与数据目录后刷新",
+      };
+    }
+  }
+  /** Atomically transfer all records and entry provenance to retained ownership; no retained file is removed. */
+  async preservePreparedRecovery(token: string, allowNew = true) {
+    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token))
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        "请刷新恢复检查后重新确认"
+      );
+    const db = await this.database();
+    if (
+      db
+        .prepare(
+          "SELECT review FROM retained_recovery_decisions WHERE review=?"
+        )
+        .get(token)
+    )
+      return;
+    if (!allowNew)
+      throw new ToolRuntimeError(
+        "REPOSITORY_RECOVERY_RESTART_REQUIRED",
+        "请先重启应用，再处理配置恢复现场"
+      );
+    const review = await this.preservationReview(db);
+    if (!review || review.token !== token)
+      throw new ToolRuntimeError(
+        "REPOSITORY_RECOVERY_REVIEW_CHANGED",
+        "恢复现场已变化或仍由其他后台持有，请刷新检查后重新确认"
+      );
+    this.transaction(db, () => {
+      if (JSON.stringify(this.recoveryRows(db)) !== review.journal)
+        throw new ToolRuntimeError(
+          "REPOSITORY_RECOVERY_REVIEW_CHANGED",
+          "恢复记录已变化，请刷新检查后重新确认"
+        );
+      db.prepare("INSERT INTO retained_recovery_decisions VALUES(?,?,?)").run(
+        token,
+        Date.now(),
+        review.inspection
+      );
+      db.prepare(
+        "INSERT INTO retained_replacements SELECT id,?,record FROM replacements"
+      ).run(token);
+      db.exec(
+        "INSERT INTO retained_replacement_entries SELECT * FROM replacement_entries; DELETE FROM replacements;"
+      );
+    });
+    this.recovering = undefined;
+  }
+  async assertPreparedTaskOpen(taskId: string) {
+    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
+    if (
+      (await this.database())
+        .prepare(
+          "SELECT id FROM retained_replacements WHERE json_extract(record,'$.taskId')=? LIMIT 1"
+        )
+        .get(taskId)
+    )
+      throw new ToolRuntimeError(
+        "REPOSITORY_RECOVERY_MANUALLY_RESOLVED",
+        "该次导入已由人工采纳当前文件，请重新选择配置包开始新的导入"
+      );
+  }
+  async inspectRetainedRecovery() {
+    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
+    const db = await this.database();
+    const count = Number(
+      db.prepare("SELECT COUNT(*) AS count FROM retained_replacements").get()!
+        .count
+    );
+    const retained = db
+      .prepare(
+        `SELECT record,retained_at FROM retained_replacements r
+      JOIN retained_recovery_decisions d ON d.review=r.review ORDER BY d.retained_at DESC,r.id LIMIT 64`
+      )
+      .all()
+      .map((row) => {
+        const record = parse(String(row.record));
+        return {
+          targetPath: record.target,
+          stagePath: record.stage,
+          backupPath: record.directory,
+          retainedAt: Number(row.retained_at),
+        };
+      });
+    return { retainedCount: count, retained };
   }
   private async decide(operation: ReplacementOperation) {
     const committed = await this.repository!.committed(operation.record.taskId);
@@ -717,9 +912,19 @@ export class FileReplacementJournals {
   }
   async close() {
     await this.opening?.catch(() => {});
-    this.db?.close();
-    this.db = undefined;
-    this.opening = undefined;
+    const db = this.db;
+    try {
+      if (db && this.repository)
+        this.transaction(db, () => {
+          db.prepare(
+            "UPDATE replacements SET record=json_set(record,'$.released',json('true')) WHERE json_extract(record,'$.owner')=?"
+          ).run(this.owner);
+        });
+    } finally {
+      db?.close();
+      this.db = undefined;
+      this.opening = undefined;
+    }
   }
 }
 

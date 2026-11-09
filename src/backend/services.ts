@@ -276,8 +276,10 @@ export class BackendServices {
       new RepositoryArchives(
         sessions,
         tools,
-        async () => {
+        async (restoreOperationId) => {
           await this.ready;
+          if (restoreOperationId)
+            await this.repositoryFiles.assertOperationOpen(restoreOperationId);
           await this.pluginPreparation;
           await this.subAgents?.().checkpoint();
         },
@@ -603,7 +605,18 @@ export class BackendServices {
   }
   private async dispatch(method: string, payload: unknown): Promise<unknown> {
     if ((REPOSITORY_RECOVERY_METHODS as readonly string[]).includes(method)) {
-      if (payload !== null)
+      const preserve = method === "repositories.preserveRecovery";
+      if (preserve) {
+        assertArguments(payload);
+        if (
+          Object.keys(payload).length !== 1 ||
+          typeof payload.reviewToken !== "string"
+        )
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "请刷新恢复检查后重新确认"
+          );
+      } else if (payload !== null)
         throw new ToolRuntimeError("INVALID_ARGUMENTS", "配置恢复检查无需参数");
       // Recovery must remain reachable when the first startup step rejects. Keep all initialized owners closed.
       await this.filePreparation.catch(() => {});
@@ -614,10 +627,17 @@ export class BackendServices {
             "REPOSITORY_RECOVERY_RESTART_REQUIRED",
             "请先重启应用，再处理配置恢复现场"
           );
-        const issues = retry
-          ? await this.repositoryFiles.retryRecovery()
-          : await this.repositoryFiles.inspectRecovery();
+        if (preserve)
+          await this.repositoryFiles.preserveRecovery(
+            (payload as { reviewToken: string }).reviewToken,
+            this.fileStartupFailed
+          );
+        else if (retry) await this.repositoryFiles.retryRecovery();
+        const { issues, ...details } =
+          await this.repositoryFiles.readRecovery();
         return {
+          ...details,
+          preserveAllowed: this.fileStartupFailed && !!details.reviewToken,
           issues: issues.slice(0, 64),
           pendingCount: issues.length,
           retryAllowed:

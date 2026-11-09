@@ -189,6 +189,35 @@ export class RepositoryFileTransaction {
   inspectRecovery() {
     return this.serial(() => this.journals.inspectPreparedRecovery(), true);
   }
+  assertOperationOpen(operationId: string) {
+    return this.serial(
+      () => this.journals.assertPreparedTaskOpen(operationId),
+      true
+    );
+  }
+  readRecovery() {
+    return this.serial(
+      async () => ({
+        issues: await this.journals.inspectPreparedRecovery(),
+        ...(await this.journals.reviewPreparedRecovery()),
+        ...(await this.journals.inspectRetainedRecovery()),
+      }),
+      true
+    );
+  }
+  preserveRecovery(token: string, allowNew = true) {
+    return this.serial(async () => {
+      this.checkLock();
+      await this.journals.preservePreparedRecovery(token, allowNew);
+      this.checkLock();
+      const issues = await this.journals.inspectPreparedRecovery();
+      if (!issues.length) {
+        await this.journals.assertPreparedIdle();
+        this.uncertain = undefined;
+      }
+      return issues;
+    }, true);
+  }
   retryRecovery() {
     return this.serial(async () => {
       try {
@@ -265,6 +294,7 @@ export class RepositoryFileTransaction {
           invalid("配置包文件与目录路径相互重叠");
     }
     return this.serial(async () => {
+      await this.journals.assertPreparedTaskOpen(operationId);
       if (await this.committed(operationId))
         invalid("配置恢复已有数据库回执，请通过原导入命令重试");
       const plan: {

@@ -549,6 +549,13 @@ it("keeps a committed target and before-image when external changes block cleanu
   expect(
     await fs.readFile(path.join(issue.backupPath, "previous"), "utf8")
   ).toBe("old");
+  const review = await transaction.readRecovery();
+  await transaction.preserveRecovery(review.reviewToken!);
+  await transaction.initialize();
+  expect(await read("module/a")).toBe("external committed edit");
+  expect(
+    await fs.readFile(path.join(issue.backupPath, "previous"), "utf8")
+  ).toBe("old");
 });
 
 it("leaves another live owner's settled recovery untouched until that owner completes", async () => {
@@ -570,6 +577,10 @@ it("leaves another live owner's settled recovery untouched until that owner comp
     expect(await transaction.retryRecovery()).toMatchObject([
       { retryable: false },
     ]);
+    expect((await transaction.readRecovery()).reviewToken).toBeUndefined();
+    await expect(
+      transaction.preserveRecovery("a".repeat(64))
+    ).rejects.toMatchObject({ code: "REPOSITORY_RECOVERY_REVIEW_CHANGED" });
     await fs.rename(
       path.join(root, "module/a"),
       path.join(root, "external-copy")
@@ -580,4 +591,34 @@ it("leaves another live owner's settled recovery untouched until that owner comp
   } finally {
     await owner.close();
   }
+});
+
+it("keeps a later failed restore frozen when an earlier preservation request is replayed", async () => {
+  await seed("module/a", "old");
+  const fail = async (id: string) => {
+    await expect(
+      transaction.run(id, [file("module/a", "new")], false, async () => {
+        await seed("module/a", "external-" + id);
+        throw Error("commit failed");
+      })
+    ).rejects.toMatchObject({ code: "REPOSITORY_FILE_RECOVERY_REQUIRED" });
+  };
+  await fail("first");
+  const review = await transaction.readRecovery();
+  await transaction.preserveRecovery(review.reviewToken!);
+  await expect(
+    transaction.run("first", [file("module/a", "replayed")], false, async () =>
+      commit("first")
+    )
+  ).rejects.toMatchObject({ code: "REPOSITORY_RECOVERY_MANUALLY_RESOLVED" });
+  await fail("second");
+  expect(
+    await transaction.preserveRecovery(review.reviewToken!, false)
+  ).toHaveLength(1);
+  expect(() => transaction.assertAvailable()).toThrow();
+  expect(await transaction.readRecovery()).toMatchObject({
+    issues: [{ targetPath: path.join(root, "module/a") }],
+    retainedCount: 1,
+  });
+  expect(await read("module/a")).toBe("external-second");
 });

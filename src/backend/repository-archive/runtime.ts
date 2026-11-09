@@ -68,7 +68,9 @@ export class RepositoryArchives {
   constructor(
     private sessions: SessionRepository,
     private tools: BackendToolRuntime,
-    private beforeCapture: () => Promise<void> = async () => {},
+    private beforeCapture: (
+      restoreOperationId?: string
+    ) => Promise<void> = async () => {},
     private restoreScope: (
       action: () => Promise<RepositoryRestoreReceipt>
     ) => Promise<RepositoryRestoreReceipt> = async (action) => action(),
@@ -459,7 +461,7 @@ export class RepositoryArchives {
         )
       );
     const done = this.importScope(async () => {
-      await this.beforeCapture();
+      await this.beforeCapture(input.operationId);
       const prior = await this.sessions.fileImportReceipt(input);
       if (prior) {
         await this.afterRestore();
@@ -540,7 +542,7 @@ export class RepositoryArchives {
     };
     const done = this.importScope(async () => {
       try {
-        await this.beforeCapture();
+        await this.beforeCapture(input.operationId);
         const sessionCommand = {
           operationId: input.operationId,
           relative: input.sessions,

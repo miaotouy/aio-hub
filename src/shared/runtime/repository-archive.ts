@@ -58,7 +58,19 @@ export interface RepositoryRecoveryIssue {
   reason?: string;
   retryable: boolean;
 }
+export interface RetainedRepositoryRecovery {
+  targetPath: string;
+  stagePath: string;
+  backupPath: string;
+  retainedAt: number;
+}
 export interface RepositoryRecoveryStatus {
+  /** Opaque review of the current complete file group; refreshed when files or records change. */
+  reviewToken?: string;
+  reviewProblem?: string;
+  preserveAllowed: boolean;
+  retainedCount: number;
+  retained: RetainedRepositoryRecovery[];
   pendingCount: number;
   issues: RepositoryRecoveryIssue[];
   retryAllowed: boolean;
@@ -67,8 +79,13 @@ export interface RepositoryRecoveryStatus {
 export const REPOSITORY_RECOVERY_METHODS = [
   "repositories.readRecovery",
   "repositories.retryRecovery",
+  "repositories.preserveRecovery",
 ] as const;
 export interface RepositoryArchiveRpc {
+  "repositories.preserveRecovery": {
+    params: { reviewToken: string };
+    result: RepositoryRecoveryStatus;
+  };
   "repositories.readRecovery": {
     params: null;
     result: RepositoryRecoveryStatus;

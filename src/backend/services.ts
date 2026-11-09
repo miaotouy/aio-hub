@@ -606,6 +606,7 @@ export class BackendServices {
   private async dispatch(method: string, payload: unknown): Promise<unknown> {
     if ((REPOSITORY_RECOVERY_METHODS as readonly string[]).includes(method)) {
       const preserve = method === "repositories.preserveRecovery";
+      const exportRecovery = method === "repositories.exportRecovery";
       if (preserve) {
         assertArguments(payload);
         if (
@@ -615,6 +616,18 @@ export class BackendServices {
           throw new ToolRuntimeError(
             "INVALID_ARGUMENTS",
             "请刷新恢复检查后重新确认"
+          );
+      } else if (exportRecovery) {
+        assertArguments(payload);
+        if (
+          Object.keys(payload).length !== 3 ||
+          !["siteId", "operationId", "directory"].every(
+            (key) => typeof payload[key] === "string"
+          )
+        )
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "请选择保留现场及另存目录"
           );
       } else if (payload !== null)
         throw new ToolRuntimeError("INVALID_ARGUMENTS", "配置恢复检查无需参数");
@@ -632,7 +645,18 @@ export class BackendServices {
             (payload as { reviewToken: string }).reviewToken,
             this.fileStartupFailed
           );
-        else if (retry) await this.repositoryFiles.retryRecovery();
+        else if (exportRecovery) {
+          const command = payload as {
+            siteId: string;
+            operationId: string;
+            directory: string;
+          };
+          await this.repositoryFiles.exportRecovery(
+            command.siteId,
+            command.operationId,
+            command.directory
+          );
+        } else if (retry) await this.repositoryFiles.retryRecovery();
         const { issues, ...details } =
           await this.repositoryFiles.readRecovery();
         return {

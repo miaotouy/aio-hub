@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { BackendServices } from "../services";
 import { REPOSITORY_RESTORE_ROOT } from "./files";
 import type { RepositoryRecoveryStatus } from "../../shared/runtime/repository-archive";
+const destinations: string[] = [];
 let root: string, backend: BackendServices | undefined;
 beforeEach(async () => {
   root = await fs.realpath(
@@ -19,6 +20,8 @@ beforeEach(async () => {
 afterEach(async () => {
   await backend?.shutdown();
   backend = undefined;
+  for (const directory of destinations.splice(0))
+    await fs.rm(directory, { recursive: true, force: true });
   await fs.rm(root, { recursive: true, force: true });
 });
 async function interrupted(count = 1) {
@@ -388,4 +391,337 @@ it("leaves redirected paths for manual repair and keeps diagnostics reachable", 
   expect(
     await fs.readFile(path.join(root, "saved-module/config"), "utf8")
   ).toBe("external edit");
+});
+
+async function retainedSite() {
+  await interrupted();
+  backend = new BackendServices(root);
+  await expect(backend.initialize()).rejects.toMatchObject({
+    code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
+  });
+  const review = await call("repositories.readRecovery");
+  const status = (await backend.call("repositories.preserveRecovery", {
+    reviewToken: review.reviewToken,
+  })) as RepositoryRecoveryStatus;
+  return status.retained[0];
+}
+async function exportSite(
+  siteId: string,
+  directory: string,
+  operationId = crypto.randomUUID()
+) {
+  return (await backend!.call("repositories.exportRecovery", {
+    siteId,
+    operationId,
+    directory,
+  })) as RepositoryRecoveryStatus;
+}
+async function destination() {
+  const directory = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "aio-retained-copy-"))
+  );
+  destinations.push(directory);
+  return directory;
+}
+it("copies retained bytes and provenance, verifies them and keeps current files plus the terminal import fence", async () => {
+  const site = await retainedSite();
+  await fs.mkdir(path.join(site.stagePath, "empty"), { recursive: true });
+  await fs.writeFile(path.join(site.stagePath, "pending"), "staged bytes");
+  const status = await exportSite(site.siteId, await destination());
+  const copy = status.retained[0].export!;
+  expect(copy.verifiedAt).toBeGreaterThanOrEqual(copy.acceptedAt);
+  expect(
+    await fs.readFile(
+      path.join(copy.destinationPath, "backup/previous"),
+      "utf8"
+    )
+  ).toBe("old");
+  expect(
+    await fs.readFile(path.join(copy.destinationPath, "stage/pending"), "utf8")
+  ).toBe("staged bytes");
+  expect(
+    (
+      await fs.stat(path.join(copy.destinationPath, "stage/empty"))
+    ).isDirectory()
+  ).toBe(true);
+  const manifest = JSON.parse(
+    await fs.readFile(path.join(copy.destinationPath, "recovery.json"), "utf8")
+  );
+  expect(manifest).toMatchObject({
+    format: "aio-recovery-site",
+    version: 1,
+    targetPath: site.targetPath,
+    backupPath: site.backupPath,
+    siteId: site.siteId,
+    record: { taskId: "interrupted" },
+    entries: expect.arrayContaining([
+      expect.objectContaining({ bucket: "previous" }),
+    ]),
+  });
+  expect(await fs.readFile(site.targetPath, "utf8")).toBe("external edit");
+  expect(
+    await fs.readFile(path.join(site.backupPath, "previous"), "utf8")
+  ).toBe("old");
+  expect(await fs.readFile(path.join(site.stagePath, "pending"), "utf8")).toBe(
+    "staged bytes"
+  );
+  expect(status).toMatchObject({
+    pendingCount: 0,
+    retainedCount: 1,
+    restartRequired: true,
+  });
+  await expect(backend!.call("sessions.list", null)).rejects.toMatchObject({
+    code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
+  });
+  await backend!.shutdown();
+  backend = new BackendServices(root);
+  await backend.initialize();
+  expect((await call("repositories.readRecovery")).retained[0].export).toEqual(
+    copy
+  );
+  await expect(
+    backend.call("repositories.importFiles", {
+      operationId: "interrupted",
+      files: "backend/repository-transfer/missing-files.json",
+      merge: false,
+    })
+  ).rejects.toMatchObject({ code: "REPOSITORY_RECOVERY_MANUALLY_RESOLVED" });
+});
+it("refuses a foreign output and changed request binding, then resumes without overwriting anything", async () => {
+  const site = await retainedSite(),
+    directory = await destination(),
+    operationId = crypto.randomUUID();
+  const output = path.join(directory, "AIO-Recovery-" + operationId);
+  await fs.mkdir(output);
+  await fs.writeFile(path.join(output, "foreign"), "keep me");
+  await expect(exportSite(site.siteId, directory, operationId)).rejects.toThrow(
+    "副本内容"
+  );
+  expect(await fs.readFile(path.join(output, "foreign"), "utf8")).toBe(
+    "keep me"
+  );
+  expect(
+    (await call("repositories.readRecovery")).retained[0].export
+  ).toMatchObject({ operationId, destinationPath: output });
+  await expect(
+    exportSite(site.siteId, await destination(), operationId)
+  ).rejects.toThrow("已受理");
+  await fs.rename(output, path.join(directory, "saved-foreign"));
+  expect(
+    (await exportSite(site.siteId, directory, operationId)).retained[0].export!
+      .verifiedAt
+  ).toBeDefined();
+  expect(
+    await fs.readFile(path.join(directory, "saved-foreign/foreign"), "utf8")
+  ).toBe("keep me");
+});
+it("replays a lost export receipt after restart using the exact published copy even if original content changed", async () => {
+  const site = await retainedSite(),
+    directory = await destination(),
+    operationId = crypto.randomUUID();
+  const journal = new DatabaseSync(
+    path.join(root, REPOSITORY_RESTORE_ROOT, "journal.sqlite")
+  );
+  try {
+    journal.exec(
+      "CREATE TRIGGER fail_export_receipt BEFORE UPDATE ON retained_recovery_exports BEGIN SELECT RAISE(ABORT,'lost export receipt'); END;"
+    );
+    await expect(
+      exportSite(site.siteId, directory, operationId)
+    ).rejects.toThrow("lost export receipt");
+    journal.exec("DROP TRIGGER fail_export_receipt");
+  } finally {
+    journal.close();
+  }
+  const output = path.join(directory, "AIO-Recovery-" + operationId);
+  const before = await fs.stat(path.join(output, "backup/previous"));
+  await fs.writeFile(
+    path.join(site.backupPath, "previous"),
+    "later source edit"
+  );
+  await backend!.shutdown();
+  backend = new BackendServices(root);
+  await backend.initialize();
+  const status = await exportSite(site.siteId, directory, operationId);
+  expect(status.retained[0].export!.verifiedAt).toBeDefined();
+  const after = await fs.stat(path.join(output, "backup/previous"));
+  expect([after.dev, after.ino, after.mtimeMs, after.ctimeMs]).toEqual([
+    before.dev,
+    before.ino,
+    before.mtimeMs,
+    before.ctimeMs,
+  ]);
+  expect(await fs.readFile(path.join(output, "backup/previous"), "utf8")).toBe(
+    "old"
+  );
+  expect(
+    await fs.readFile(path.join(site.backupPath, "previous"), "utf8")
+  ).toBe("later source edit");
+  await expect(
+    exportSite(site.siteId, directory, operationId)
+  ).resolves.toMatchObject({ retainedCount: 1 });
+});
+it.each(["changed bytes", "added file"])(
+  "detects %s in a previously verified destination and keeps both sites",
+  async (change) => {
+    const site = await retainedSite(),
+      directory = await destination(),
+      operationId = crypto.randomUUID();
+    const status = await exportSite(site.siteId, directory, operationId);
+    const output = status.retained[0].export!.destinationPath;
+    const filename = path.join(
+      output,
+      change === "changed bytes" ? "backup/previous" : "extra"
+    );
+    await fs.writeFile(
+      filename,
+      change === "changed bytes" ? "OLD" : "unregistered"
+    );
+    await expect(
+      exportSite(site.siteId, directory, operationId)
+    ).rejects.toThrow("副本内容");
+    expect(await fs.readFile(filename, "utf8")).toBe(
+      change === "changed bytes" ? "OLD" : "unregistered"
+    );
+    expect(
+      await fs.readFile(path.join(site.backupPath, "previous"), "utf8")
+    ).toBe("old");
+    expect(await fs.readFile(site.targetPath, "utf8")).toBe("external edit");
+  }
+);
+it("rejects redirected source trees and application-private destinations before accepting an export", async () => {
+  const site = await retainedSite(),
+    directory = await destination();
+  await expect(exportSite(site.siteId, root)).rejects.toThrow("独立目录");
+  await fs.symlink(
+    directory,
+    path.join(site.backupPath, "redirect"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  await expect(exportSite(site.siteId, directory)).rejects.toThrow("链接");
+  expect(
+    (await call("repositories.readRecovery")).retained[0].export
+  ).toBeUndefined();
+  expect(
+    await fs.readFile(path.join(site.backupPath, "previous"), "utf8")
+  ).toBe("old");
+  expect(await fs.readdir(directory)).toEqual([]);
+});
+it("retains an accepted export after preparation fails and refuses changed source bytes on continuation", async () => {
+  const site = await retainedSite(),
+    directory = await destination(),
+    operationId = crypto.randomUUID();
+  const original = fs.mkdir.bind(fs);
+  const hook = vi.spyOn(fs, "mkdir").mockImplementation(((
+    filename: string,
+    options: object
+  ) => {
+    if (String(filename).endsWith(path.sep + "bundle"))
+      return Promise.reject(new Error("disk temporarily unavailable"));
+    return original(filename, options);
+  }) as typeof fs.mkdir);
+  try {
+    await expect(
+      exportSite(site.siteId, directory, operationId)
+    ).rejects.toThrow("disk temporarily unavailable");
+  } finally {
+    hook.mockRestore();
+  }
+  expect(
+    (await call("repositories.readRecovery")).retained[0].export
+  ).toMatchObject({ operationId });
+  await fs.writeFile(
+    path.join(site.backupPath, "previous"),
+    "changed after acceptance"
+  );
+  await backend!.shutdown();
+  backend = new BackendServices(root);
+  await backend.initialize();
+  await expect(exportSite(site.siteId, directory, operationId)).rejects.toThrow(
+    "受理后有变化"
+  );
+  expect(
+    await fs.readFile(path.join(site.backupPath, "previous"), "utf8")
+  ).toBe("changed after acceptance");
+  expect(
+    (await exportSite(site.siteId, directory)).retained[0].export!.verifiedAt
+  ).toBeDefined();
+});
+it("protects the selected destination identity when the directory is replaced between verifications", async () => {
+  const site = await retainedSite(),
+    directory = await destination(),
+    operationId = crypto.randomUUID();
+  const status = await exportSite(site.siteId, directory, operationId);
+  const moved = directory + "-saved";
+  destinations.push(moved);
+  await fs.rename(directory, moved);
+  await fs.mkdir(directory);
+  await expect(exportSite(site.siteId, directory, operationId)).rejects.toThrow(
+    "已受理"
+  );
+  expect(await fs.readdir(directory)).toEqual([]);
+  expect(
+    await fs.readFile(
+      path.join(
+        moved,
+        path.basename(status.retained[0].export!.destinationPath),
+        "backup/previous"
+      ),
+      "utf8"
+    )
+  ).toBe("old");
+  expect(
+    await fs.readFile(path.join(site.backupPath, "previous"), "utf8")
+  ).toBe("old");
+});
+it("drains an admitted physical export before shutdown and preserves its receipt for the next owner", async () => {
+  const site = await retainedSite(),
+    directory = await destination(),
+    operationId = crypto.randomUUID();
+  const output = path.join(
+    directory,
+    "AIO-Recovery-" + operationId,
+    "backup/previous"
+  );
+  let release!: () => void,
+    arrived!: () => void,
+    held = false;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reading = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  const original = fs.open.bind(fs);
+  const hook = vi.spyOn(fs, "open").mockImplementation((async (
+    filename: string,
+    flags: string,
+    mode?: number
+  ) => {
+    if (!held && String(filename) === output && flags === "r") {
+      held = true;
+      arrived();
+      await gate;
+    }
+    return original(filename, flags, mode);
+  }) as typeof fs.open);
+  let copied: RepositoryRecoveryStatus;
+  try {
+    const work = exportSite(site.siteId, directory, operationId);
+    await reading;
+    const closing = backend!.shutdown();
+    release();
+    copied = await work;
+    await closing;
+  } finally {
+    release();
+    hook.mockRestore();
+  }
+  expect(copied!.retained[0].export!.verifiedAt).toBeDefined();
+  backend = new BackendServices(root);
+  await backend.initialize();
+  expect((await call("repositories.readRecovery")).retained[0].export).toEqual(
+    copied!.retained[0].export
+  );
+  expect(await fs.readFile(output, "utf8")).toBe("old");
 });

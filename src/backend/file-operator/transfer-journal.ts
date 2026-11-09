@@ -248,10 +248,11 @@ export class FileReplacementJournals {
   private recovering?: Promise<ReplacementRecoveryReport[]>;
   constructor(
     private root: string,
-    private repository?: RepositoryReplacementOptions
+    private repository?: RepositoryReplacementOptions,
+    private namespace = FILE_REPLACEMENT_ROOT
   ) {}
   private get directory() {
-    return this.repository?.directory ?? FILE_REPLACEMENT_ROOT;
+    return this.repository?.directory ?? this.namespace;
   }
   private get maximum() {
     return this.repository ? 20000 : 1024;
@@ -276,6 +277,8 @@ export class FileReplacementJournals {
           CREATE TABLE IF NOT EXISTS retained_recovery_decisions(review TEXT PRIMARY KEY, retained_at INTEGER NOT NULL, inspection TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS retained_replacements(id TEXT PRIMARY KEY, review TEXT NOT NULL REFERENCES retained_recovery_decisions(review), record TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS retained_replacement_entries(operation_id TEXT NOT NULL REFERENCES retained_replacements(id), bucket TEXT NOT NULL, path TEXT NOT NULL, info TEXT NOT NULL, PRIMARY KEY(operation_id,bucket,path));
+          CREATE TABLE IF NOT EXISTS retained_recovery_exports(operation_id TEXT PRIMARY KEY, site_id TEXT NOT NULL REFERENCES retained_replacements(id), record TEXT NOT NULL);
+          CREATE INDEX IF NOT EXISTS retained_recovery_exports_site ON retained_recovery_exports(site_id);
           CREATE INDEX IF NOT EXISTS retained_replacements_review ON retained_replacements(review);
           CREATE INDEX IF NOT EXISTS retained_replacements_task ON retained_replacements(json_extract(record,'$.taskId'));
         `);
@@ -788,13 +791,15 @@ export class FileReplacementJournals {
     );
     const retained = db
       .prepare(
-        `SELECT record,retained_at FROM retained_replacements r
+        `SELECT r.id,record,retained_at FROM retained_replacements r
       JOIN retained_recovery_decisions d ON d.review=r.review ORDER BY d.retained_at DESC,r.id LIMIT 64`
       )
       .all()
       .map((row) => {
         const record = parse(String(row.record));
         return {
+          siteId: record.id,
+          ...retainedExportProjection(db, record.id),
           targetPath: record.target,
           stagePath: record.stage,
           backupPath: record.directory,
@@ -802,6 +807,42 @@ export class FileReplacementJournals {
         };
       });
     return { retainedCount: count, retained };
+  }
+  async exportRetainedRecovery(
+    siteId: string,
+    operationId: string,
+    directory: string,
+    guard: () => void
+  ) {
+    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
+    const db = await this.database();
+    const row = db
+      .prepare(
+        "SELECT record,retained_at FROM retained_replacements r JOIN retained_recovery_decisions d ON d.review=r.review WHERE r.id=?"
+      )
+      .get(siteId);
+    if (!row)
+      throw new ToolRuntimeError(
+        "REPOSITORY_RECOVERY_NOT_FOUND",
+        "保留现场已变化，请刷新后重试"
+      );
+    const record = parse(String(row.record));
+    if (record.id !== siteId) invalid();
+    const entries = db
+      .prepare(
+        "SELECT bucket,path,info FROM retained_replacement_entries WHERE operation_id=? ORDER BY bucket,path"
+      )
+      .all(siteId);
+    const { exportRetainedRecovery } =
+      await import("../repository-archive/retained-export");
+    return exportRetainedRecovery(
+      this.root,
+      db,
+      { record, entries, retainedAt: Number(row.retained_at) },
+      operationId,
+      directory,
+      guard
+    );
   }
   private async decide(operation: ReplacementOperation) {
     const committed = await this.repository!.committed(operation.record.taskId);
@@ -914,7 +955,7 @@ export class FileReplacementJournals {
     await this.opening?.catch(() => {});
     const db = this.db;
     try {
-      if (db && this.repository)
+      if (db && (this.repository || this.namespace !== FILE_REPLACEMENT_ROOT))
         this.transaction(db, () => {
           db.prepare(
             "UPDATE replacements SET record=json_set(record,'$.released',json('true')) WHERE json_extract(record,'$.owner')=?"
@@ -926,6 +967,25 @@ export class FileReplacementJournals {
       this.opening = undefined;
     }
   }
+}
+
+function retainedExportProjection(db: SessionDatabase, siteId: string) {
+  const row = db
+    .prepare(
+      "SELECT record FROM retained_recovery_exports WHERE site_id=? ORDER BY rowid DESC LIMIT 1"
+    )
+    .get(siteId);
+  if (!row) return {};
+  const saved = JSON.parse(String(row.record));
+  return {
+    export: {
+      operationId: saved.operationId,
+      directory: saved.directory,
+      destinationPath: saved.destinationPath,
+      acceptedAt: saved.acceptedAt,
+      ...(saved.verifiedAt ? { verifiedAt: saved.verifiedAt } : {}),
+    },
+  };
 }
 
 export class ReplacementOperation {

@@ -58,7 +58,17 @@ export interface RepositoryRecoveryIssue {
   reason?: string;
   retryable: boolean;
 }
+export interface RetainedRecoveryExport {
+  operationId: string;
+  directory: string;
+  destinationPath: string;
+  acceptedAt: number;
+  /** Last successful byte-for-byte verification; later external edits remain possible. */
+  verifiedAt?: number;
+}
 export interface RetainedRepositoryRecovery {
+  siteId: string;
+  export?: RetainedRecoveryExport;
   targetPath: string;
   stagePath: string;
   backupPath: string;
@@ -80,8 +90,13 @@ export const REPOSITORY_RECOVERY_METHODS = [
   "repositories.readRecovery",
   "repositories.retryRecovery",
   "repositories.preserveRecovery",
+  "repositories.exportRecovery",
 ] as const;
 export interface RepositoryArchiveRpc {
+  "repositories.exportRecovery": {
+    params: { siteId: string; operationId: string; directory: string };
+    result: RepositoryRecoveryStatus;
+  };
   "repositories.preserveRecovery": {
     params: { reviewToken: string };
     result: RepositoryRecoveryStatus;

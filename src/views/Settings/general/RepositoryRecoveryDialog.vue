@@ -4,7 +4,11 @@ import { computed, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { backgroundJsRuntimeBridge } from "@/services/background-js-runtime-bridge";
-import type { RepositoryRecoveryStatus } from "@/shared/runtime/repository-archive";
+import { open as openDialog } from "@/platform/native/dialog";
+import type {
+  RetainedRepositoryRecovery,
+  RepositoryRecoveryStatus,
+} from "@/shared/runtime/repository-archive";
 import { formatDateTime } from "@/utils/time";
 import { getAppConfigDir } from "@/utils/appPath";
 import { invoke } from "@/platform/native/core";
@@ -17,6 +21,8 @@ const errors = createModuleErrorHandler("RepositoryRecovery");
 const state = ref<RepositoryRecoveryStatus>();
 const busy = ref(false);
 const problem = ref("");
+const problemSite = ref<string>();
+const exportingSite = ref<string>();
 const summary = computed(() => {
   if (!state.value) return "检查中断导入留下的配置文件及旧内容保护区。";
   if (state.value.issues.length)
@@ -35,6 +41,7 @@ async function inspect(retry = false, reviewToken?: string) {
   if (busy.value) return;
   busy.value = true;
   problem.value = "";
+  problemSite.value = undefined;
   try {
     state.value =
       await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
@@ -95,6 +102,79 @@ async function openDirectory() {
     errors.error(error, "打开配置目录失败");
   }
 }
+async function exportSite(site: RetainedRepositoryRecovery, choose = false) {
+  if (busy.value) return;
+  busy.value = true;
+  exportingSite.value = site.siteId;
+  problem.value = "";
+  problemSite.value = undefined;
+  try {
+    let command = site.export
+      ? {
+          siteId: site.siteId,
+          operationId: site.export.operationId,
+          directory: site.export.directory,
+        }
+      : undefined;
+    if (choose || !command) {
+      const directory = await openDialog({
+        directory: true,
+        multiple: false,
+        title: "另存保留现场：请选择独立目录",
+      });
+      if (typeof directory !== "string") return;
+      await ElMessageBox.confirm(
+        "将复制旧内容、暂存和来源记录，并逐项核对目的地。副本可能包含配置与凭据，请选择可信的保存位置。原现场继续保留。",
+        "另存保留现场",
+        {
+          confirmButtonText: "开始另存",
+          cancelButtonText: "取消",
+          lockScroll: false,
+        }
+      );
+      command = {
+        siteId: site.siteId,
+        operationId: crypto.randomUUID(),
+        directory,
+      };
+    }
+    state.value =
+      await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
+        "repositories.exportRecovery",
+        command,
+        120000
+      );
+  } catch (error) {
+    if (error === "cancel" || error === "close") return;
+    problem.value = error instanceof Error ? error.message : String(error);
+    problemSite.value = site.siteId;
+    logger.error("保留现场另存或核对失败", error);
+    // An accepted operation remains discoverable even when its caller loses the response.
+    try {
+      state.value =
+        await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
+          "repositories.readRecovery",
+          null,
+          120000
+        );
+    } catch {
+      /* Keep the original actionable error. */
+    }
+  } finally {
+    exportingSite.value = undefined;
+    busy.value = false;
+  }
+}
+async function openExport(site: RetainedRepositoryRecovery) {
+  if (!site.export) return;
+  try {
+    await invoke("open_file_directory", {
+      filePath: site.export.destinationPath + "/recovery.json",
+    });
+  } catch (error) {
+    errors.error(error, "打开副本目录失败");
+  }
+}
 async function restart() {
   try {
     await ElMessageBox.confirm(
@@ -134,7 +214,9 @@ watch(visible, (value) => {
   >
     <div class="recovery-body" :aria-busy="busy">
       <p role="status">{{ summary }}</p>
-      <p v-if="problem" class="recovery-error" role="alert">{{ problem }}</p>
+      <p v-if="problem && !problemSite" class="recovery-error" role="alert">
+        {{ problem }}
+      </p>
       <p v-if="state?.reviewProblem" class="recovery-hint">
         {{ state.reviewProblem }}
       </p>
@@ -163,10 +245,10 @@ watch(visible, (value) => {
       <details v-if="state?.retainedCount" class="retained-sites">
         <summary>已保留现场（{{ state.retainedCount }} 处）</summary>
         <p class="recovery-hint">
-          这些目标已由人工采纳。旧内容与暂存保留在原路径，可按需另存供后续核对。
+          这些目标已由人工采纳。可将旧内容、暂存及来源记录另存到独立目录，复制后逐项核对。原现场继续保留。
         </p>
         <ol class="recovery-issues">
-          <li v-for="site in state.retained" :key="site.backupPath">
+          <li v-for="site in state.retained" :key="site.siteId">
             <p class="recovery-hint">
               保留于
               {{
@@ -180,7 +262,55 @@ watch(visible, (value) => {
               <dd>{{ site.backupPath }}</dd>
               <dt>暂存路径</dt>
               <dd>{{ site.stagePath }}</dd>
+              <template v-if="site.export">
+                <dt>另存位置</dt>
+                <dd>{{ site.export.destinationPath }}</dd>
+                <dt>副本状态</dt>
+                <dd>
+                  {{
+                    site.export.verifiedAt
+                      ? "上次核对于 " +
+                        formatDateTime(
+                          new Date(site.export.verifiedAt),
+                          "yyyy-MM-dd HH:mm:ss"
+                        )
+                      : "另存已受理，可继续复制与核对"
+                  }}
+                </dd>
+              </template>
             </dl>
+            <div class="site-actions">
+              <el-button
+                :disabled="busy"
+                :loading="busy && exportingSite === site.siteId"
+                @click="exportSite(site)"
+                >{{
+                  site.export
+                    ? site.export.verifiedAt
+                      ? "核对副本"
+                      : "继续另存"
+                    : "另存现场"
+                }}</el-button
+              >
+              <template v-if="site.export">
+                <el-button :disabled="busy" @click="openExport(site)"
+                  >打开副本目录</el-button
+                >
+                <el-button :disabled="busy" @click="exportSite(site, true)"
+                  >另存新副本</el-button
+                >
+              </template>
+            </div>
+            <p
+              v-if="problem && problemSite === site.siteId"
+              class="export-note recovery-error"
+              role="alert"
+            >
+              {{ problem }}
+            </p>
+            <p v-if="site.export" class="export-note recovery-hint">
+              核对按这次另存受理时的内容检查副本。现场后续有改动时，请另存新副本。
+            </p>
           </li>
         </ol>
         <p
@@ -195,7 +325,9 @@ watch(visible, (value) => {
       <el-button :disabled="busy" @click="openDirectory"
         >打开配置目录</el-button
       >
-      <el-button :loading="busy" @click="inspect()">刷新检查</el-button>
+      <el-button :loading="busy && !exportingSite" @click="inspect()"
+        >刷新检查</el-button
+      >
       <el-button
         v-if="state?.preserveAllowed"
         type="warning"
@@ -250,6 +382,17 @@ watch(visible, (value) => {
   margin: 0;
   overflow-wrap: anywhere;
   user-select: text;
+}
+.recovery-body .export-note {
+  margin: 10px 0 0;
+}
+.site-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.site-actions .el-button {
+  margin-left: 0;
 }
 .retained-sites {
   margin-top: 16px;

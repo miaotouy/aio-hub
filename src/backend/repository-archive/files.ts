@@ -218,6 +218,18 @@ export class RepositoryFileTransaction {
       return issues;
     }, true);
   }
+  exportRecovery(siteId: string, operationId: string, directory: string) {
+    return this.serial(
+      () =>
+        this.journals.exportRetainedRecovery(
+          siteId,
+          operationId,
+          directory,
+          this.checkLock
+        ),
+      true
+    );
+  }
   retryRecovery() {
     return this.serial(async () => {
       try {

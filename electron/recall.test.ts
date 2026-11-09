@@ -228,3 +228,99 @@ it.each(["recall_run_legacy_migration", "recall_batch_import_files"])(
     }
   }
 );
+
+it("keeps native initialization and cache calls frozen through restore recovery", async () => {
+  const commands: string[] = [];
+  let finish!: () => void;
+  const waiting = new Promise<void>((resolve) => (finish = resolve));
+  const service = new Recall("data", "app", () => ({
+    RecallRuntime: class {
+      drainEvents() {
+        return [];
+      }
+      async initialize() {
+        commands.push("initialize");
+      }
+      async archive(operation: string) {
+        commands.push(operation);
+        return true;
+      }
+      async execute(command: string) {
+        commands.push(command);
+        if (command === "recall_list_bases") await waiting;
+        return "[]";
+      }
+    },
+  }));
+  const operation = service.run("recall_list_bases", {});
+  const id = crypto.randomUUID();
+  expect(await service.archive({ action: "begin", id, mode: "restore" })).toBe(
+    "busy"
+  );
+  finish();
+  await operation;
+  expect(await service.archive({ action: "begin", id, mode: "restore" })).toBe(
+    "ready"
+  );
+  await expect(service.initialize()).rejects.toThrow("归档");
+  expect(
+    await service.archive({ action: "end", id: crypto.randomUUID() })
+  ).toBe("changed");
+  service.resetArchiveOwner();
+  await expect(service.run("recall_clear_embedding_cache", {})).rejects.toThrow(
+    "归档"
+  );
+  expect(
+    await service.archive({ action: "recover", id: crypto.randomUUID() })
+  ).toBe("ready");
+  await service.run("recall_load_base_meta", {});
+  expect(commands.filter((c) => c === "initialize")).toHaveLength(2);
+  expect(commands).toContain("invalidate");
+  await service.shutdown();
+});
+
+it.each(["recall", "knowledge"] as const)(
+  "blocks a fresh %s owner on prior publication until background recovery",
+  async (domain) => {
+    const fs = await import("node:fs/promises");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { Knowledge } = await import("./knowledge");
+    const root = await fs.mkdtemp(
+      path.join(os.tmpdir(), "aio-native-startup-")
+    );
+    try {
+      await fs.mkdir(path.join(root, "backend/repository-restores"), {
+        recursive: true,
+      });
+      await fs.writeFile(
+        path.join(root, "backend/repository-restores/journal.sqlite"),
+        "backend journal"
+      );
+      const binding = class {
+        async initialize() {}
+        drainEvents() {
+          return [];
+        }
+        async archive() {
+          return true;
+        }
+        async execute() {
+          return "[]";
+        }
+      };
+      const service =
+        domain === "recall"
+          ? new Recall(root, "app", () => ({ RecallRuntime: binding }))
+          : new Knowledge(root, "app", () => ({ KnowledgeRuntime: binding }));
+      await expect(service.initialize()).rejects.toThrow("归档");
+      expect(
+        await service.archive({ action: "recover", id: crypto.randomUUID() })
+      ).toBe("ready");
+      await service.initialize();
+      await service.shutdown();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }
+);

@@ -75,6 +75,11 @@ export function createBackgroundHostServices(owners: {
     run(command: string, args?: Record<string, unknown>): Promise<unknown>;
   };
   recall?: {
+    archive?(
+      request: import("../src/shared/runtime/native-database-archive").NativeDatabaseArchiveRequest
+    ): Promise<
+      import("../src/shared/runtime/native-database-archive").NativeDatabaseArchiveStatus
+    >;
     run(command: string, args: Record<string, unknown>): Promise<unknown>;
   };
 }): HostServiceHandler {
@@ -102,6 +107,10 @@ export function createBackgroundHostServices(owners: {
         if (!owners.knowledge || request.params != null)
           throw new Error("知识库目录请求无效");
         return owners.knowledge.run("knowledge_list_libraries", {});
+      }
+      case "context.recall.archive": {
+        if (!owners.recall?.archive) throw Error("思绪集归档服务尚未连接");
+        return owners.recall.archive(request.params);
       }
       case "context.recall.backup": {
         if (!owners.recall) throw Error("召回服务尚未连接");

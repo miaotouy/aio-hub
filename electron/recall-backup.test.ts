@@ -99,3 +99,50 @@ it("retains restored files when the native database commit reply is lost on a li
  const fresh=new AssetManager({root:app,emit:()=>{},trashItem:async()=>{},inspectMedia:async()=>({metadata:{}})});
  expect(await fresh.run("list_all_assets")).toEqual([expect.objectContaining({id:committedId})]);
 });
+
+it("keeps joint configuration archives out until the whole backup job settles", async () => {
+  const { NativeDatabaseArchive } =
+    await import("../src/background-runtime/host/native-database-archive");
+  const finishing = deferred(),
+    release = deferred();
+  const backup = new RecallBackup(
+    {
+      run: async (command: string, args: Record<string, unknown> = {}) => {
+        if (command === "recall_list_bases") return [];
+        if (command === "_recall_backup_finish_batch") {
+          finishing.resolve();
+          await release.promise;
+          return args;
+        }
+        throw Error(command);
+      },
+    },
+    noAssets,
+    "test"
+  );
+  const archiveCalls: string[] = [];
+  const archive = new NativeDatabaseArchive(
+    async (request) => {
+      archiveCalls.push(request.action);
+      return "ready";
+    },
+    Promise.resolve(),
+    "recall",
+    (p) => p.startsWith("recall/"),
+    () => backup.hasPendingOperations
+  );
+  const pending = backup.run("recall_export_backups", {
+    recallIds: [],
+    targetDirectory: directory,
+  });
+  await finishing.promise;
+  await expect(archive.scope(async () => {}, "restore")).rejects.toMatchObject({
+    code: "REPOSITORY_RECALL_ACTIVE",
+  });
+  expect(archiveCalls).toEqual(["recover"]);
+  release.resolve();
+  await pending;
+  await archive.scope(async () => {}, "restore");
+  expect(archiveCalls).toEqual(["recover", "begin", "end"]);
+  await backup.shutdown();
+});

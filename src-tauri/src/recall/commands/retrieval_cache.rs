@@ -22,6 +22,7 @@ pub async fn recall_retrieval_cache_get(
     state: State<'_, RecallState>,
     input: RetrievalCacheInput,
 ) -> Result<Option<CachedRetrievalEntry>, String> {
+    let _operation = state.enter()?;
     let mut cache = state
         .retrieval_cache
         .write()
@@ -36,6 +37,7 @@ pub async fn recall_retrieval_cache_set(
     entry: CachedRetrievalEntry,
     max_items: usize,
 ) -> Result<(), String> {
+    let _operation = state.enter()?;
     let mut cache = state
         .retrieval_cache
         .write()
@@ -46,11 +48,13 @@ pub async fn recall_retrieval_cache_set(
 
 #[tauri::command]
 pub async fn recall_retrieval_cache_clear(state: State<'_, RecallState>) -> Result<(), String> {
+    let _operation = state.enter()?;
     state.clear_retrieval_cache()
 }
 
 #[tauri::command]
 pub async fn recall_retrieval_cache_stats(state: State<'_, RecallState>) -> Result<usize, String> {
+    let _operation = state.enter()?;
     let cache = state
         .retrieval_cache
         .read()

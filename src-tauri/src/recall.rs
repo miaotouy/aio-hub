@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+pub(crate) mod archive;
+mod archive_owner;
 pub(crate) mod backup_archive;
 pub(crate) mod backup_conversion;
 pub(crate) mod backup_sessions;

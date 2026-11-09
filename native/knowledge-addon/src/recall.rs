@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+#[path = "../../../src-tauri/src/recall/archive.rs"]
+mod archive;
 mod backup;
 #[path = "../../../src-tauri/src/recall/backup_sessions.rs"]
 mod backup_sessions;
@@ -146,6 +148,41 @@ impl RecallRuntime {
         .map_err(error)?
     }
 
+    #[napi]
+    pub async fn archive(&self, operation: String) -> Result<bool> {
+        let repository = self.repository.clone();
+        let caches = self.caches.clone();
+        tokio::task::spawn_blocking(move || {
+            let _operation = caches.operation.lock().map_err(error)?;
+            if matches!(operation.as_str(), "prepare" | "settle")
+                && caches.backup.lock().map_err(error)?.has_pending()
+            {
+                return Ok(false);
+            }
+            let root = repository
+                .main_db_path()
+                .parent()
+                .and_then(|p| p.parent())
+                .ok_or_else(|| error("思绪集目录无效"))?;
+            match operation.as_str() {
+                "prepare" => archive::prepare(root).map_err(error)?,
+                "settle" => archive::settle(root).map_err(error)?,
+                "validate" => archive::validate(root).map_err(error)?,
+                "invalidate" => {
+                    caches.pipeline.invalidate()?;
+                    caches.retrieval_cache.lock().map_err(error)?.clear();
+                    caches.loaded_vectors.lock().map_err(error)?.clear();
+                    caches.tag_pools.lock().map_err(error)?.clear();
+                    caches.embedding_cache.lock().map_err(error)?.clear();
+                    caches.events.lock().map_err(error)?.clear();
+                }
+                _ => return Err(error("思绪集归档操作无效")),
+            }
+            Ok(true)
+        })
+        .await
+        .map_err(error)?
+    }
     #[napi]
     pub fn drain_events(&self) -> Vec<String> {
         self.caches

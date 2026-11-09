@@ -27,6 +27,9 @@ pub type EmbeddingCache = HashMap<String, (Vec<f32>, u64)>;
 pub use crate::recall::retrieval_cache::{CachedRetrievalEntry, RetrievalCache};
 
 pub struct RecallState {
+    pub(super) admission: Arc<Mutex<super::archive_owner::Admission>>,
+    pub(super) archive_reload: std::sync::atomic::AtomicBool,
+    pub(super) archive_root: Mutex<Option<std::path::PathBuf>>,
     pub(crate) backup_sessions: Mutex<crate::recall::backup_sessions::Sessions>,
     // 互斥锁保护，防止并发写入导致冲突
     pub lock: Mutex<()>,
@@ -51,6 +54,9 @@ impl RecallState {
         );
 
         Self {
+            admission: Default::default(),
+            archive_reload: std::sync::atomic::AtomicBool::new(false),
+            archive_root: Mutex::new(None),
             backup_sessions: Mutex::new(crate::recall::backup_sessions::Sessions::default()),
             lock: Mutex::new(()),
             imdb: Arc::new(RwLock::new(InMemoryDatabase::new())),
@@ -64,6 +70,8 @@ impl RecallState {
 
     /// 幂等初始化 SQLite repository 并从持久化真源恢复内存读模型。
     pub fn initialize(&self, app_data_dir: &Path) -> Result<(), String> {
+        let _operation = self.enter()?;
+        *self.archive_root.lock().map_err(|_| "获取思绪集目录失败")? = Some(app_data_dir.into());
         let _guard = self
             .lock
             .lock()

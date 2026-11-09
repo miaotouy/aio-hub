@@ -335,7 +335,7 @@ async fn start_locked(
     let initialization = serde_json::json!({
         "type": "host-initialize", "protocolVersion": PROTOCOL_VERSION,
         "browserCaptureEnabled": browser::supported(),
-        "knowledgeArchiveEnabled": true,
+        "knowledgeArchiveEnabled": true, "recallArchiveEnabled": true,
         "assetStorageEnabled": true, "appVersion": app.package_info().version.to_string(),
         "canvasTemplateRoot": if cfg!(debug_assertions) {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("public/canvases/templates/builtin")
@@ -408,13 +408,16 @@ async fn start_locked(
                     if backup {
                         backup_used = true;
                     }
-                    let knowledge_control = method == "context.knowledge.archive"
+                    let native_archive_control = matches!(
+                        method.as_str(), "context.knowledge.archive" | "context.recall.archive"
+                    )
                         && matches!(params.get("action").and_then(Value::as_str), Some("end" | "recover"));
-                    let asset_operation = if knowledge_control {
+                    let asset_operation = if native_archive_control {
                         Some(operations.admit_control())
                     } else if matches!(
                         method.as_str(),
                         "context.assets.inspect" | "context.assets.trash" | "context.recall.backup"
+                            | "context.recall.archive" | "context.recall.run"
                             | "context.knowledge.archive" | "context.knowledge.run"
                             | "context.knowledge.listLibraries"
                     ) {
@@ -545,10 +548,13 @@ async fn start_locked(
             .state::<crate::knowledge::KnowledgeState>()
             .reset_archive_owner();
         let cleanup = if backup_used {
-            recall_backup::reset_sessions(reader_app).await
+            recall_backup::reset_sessions(reader_app.clone()).await
         } else {
             Ok(())
         };
+        reader_app
+            .state::<crate::recall::RecallState>()
+            .reset_archive_owner();
         let _ = recovered.send(page_cleanup.and(cleanup));
         drop(cleanup_owner);
     });

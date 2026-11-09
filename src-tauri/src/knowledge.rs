@@ -59,6 +59,17 @@ impl KnowledgeState {
         }
     }
 
+    pub(crate) fn prepare_startup(&self, root: &std::path::Path) {
+        if root
+            .join("backend/repository-restores/journal.sqlite")
+            .try_exists()
+            .unwrap_or(true)
+        {
+            let mut admission = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+            admission.archive = Some(("startup".into(), true));
+            admission.orphaned = true;
+        }
+    }
     fn enter(&self) -> Result<Operation<'_>, String> {
         let mut admission = self.admission.lock().map_err(|_| "知识库归档状态不可用")?;
         if admission.archive.is_some() {

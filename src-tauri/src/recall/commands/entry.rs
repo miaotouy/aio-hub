@@ -31,6 +31,7 @@ pub async fn recall_load_entry(
     recall_id: Uuid,
     entry_id: Uuid,
 ) -> Result<Option<RecallEntry>, String> {
+    let _operation = state.enter()?;
     let imdb = state.imdb.read().map_err(|_| "获取内存数据库读锁失败")?;
     if let Some(base_lock) = imdb.bases.get(&recall_id) {
         let base = base_lock.read().map_err(|_| "获取思绪集读锁失败")?;
@@ -49,6 +50,7 @@ pub async fn recall_get_entries(
     state: State<'_, RecallState>,
     ids: Vec<Uuid>,
 ) -> Result<Vec<serde_json::Value>, String> {
+    let _operation = state.enter()?;
     let imdb = state.imdb.read().map_err(|_| "获取内存数据库读锁失败")?;
     let mut results = Vec::new();
 
@@ -85,6 +87,7 @@ pub async fn recall_list_entry_ids(
     state: State<'_, RecallState>,
     recall_id: Uuid,
 ) -> Result<Vec<Uuid>, String> {
+    let _operation = state.enter()?;
     let imdb = state.imdb.read().map_err(|_| "获取内存数据库读锁失败")?;
     if let Some(base_lock) = imdb.bases.get(&recall_id) {
         let base = base_lock.read().map_err(|_| "获取思绪集读锁失败")?;
@@ -107,6 +110,7 @@ pub async fn recall_upsert_entry(
     mut entry: RecallEntry,
     config: Option<ImportConfig>,
 ) -> Result<RecallEntry, String> {
+    let _operation = state.enter()?;
     let start_time = std::time::Instant::now();
     if let Some(cfg) = config {
         if cfg.auto_extract_title {
@@ -177,6 +181,7 @@ pub async fn recall_delete_entry(
     recall_id: Uuid,
     entry_id: Uuid,
 ) -> Result<(), String> {
+    let _operation = state.enter()?;
     delete_entries(&state, recall_id, &[entry_id])
 }
 
@@ -189,6 +194,7 @@ pub async fn recall_batch_import_files(
     deduplicate: bool,
     config: ImportConfig,
 ) -> Result<BatchImportResult, String> {
+    let _operation = state.enter()?;
     use crate::recall::entry_import::{monitor_message, scan_files, ImportOutcome};
     let started = std::time::Instant::now();
     let total = paths.len();
@@ -245,6 +251,7 @@ pub async fn recall_batch_upsert_entries(
     deduplicate: bool,
     config: Option<ImportConfig>,
 ) -> Result<BatchImportResult, String> {
+    let _operation = state.enter()?;
     entries.par_iter_mut().for_each(|entry| {
         if let Some(cfg) = &config {
             if cfg.auto_extract_title {
@@ -286,6 +293,7 @@ pub async fn recall_batch_patch_entries(
     entry_ids: Vec<Uuid>,
     patch: crate::recall::core::RecallEntryPatch,
 ) -> Result<usize, String> {
+    let _operation = state.enter()?;
     let updated_count = patch_entries(&state, recall_id, &entry_ids, &patch)?;
 
     log::info!(
@@ -361,6 +369,7 @@ pub async fn recall_batch_delete_entries(
     recall_id: Uuid,
     entry_ids: Vec<Uuid>,
 ) -> Result<(), String> {
+    let _operation = state.enter()?;
     delete_entries(&state, recall_id, &entry_ids)
 }
 

@@ -3,6 +3,7 @@
 // Licensed under the Apache License, Version 2.0 (the "License");
 
 import path from "node:path";
+import { nativeArchiveRecoveryPending } from "./native-database-archive";
 import {
   knowledgeArchiveRequest,
   type KnowledgeArchiveStatus,
@@ -96,7 +97,13 @@ export class Knowledge {
     private readonly appPath: string,
     private readonly loadAddon: (file: string) => KnowledgeAddon = (file) =>
       createRequire(import.meta.url)(file) as KnowledgeAddon
-  ) {}
+  ) {
+    if (nativeArchiveRecoveryPending(userData)) {
+      this.archiveId = "startup";
+      this.archiveMode = "restore";
+      this.orphanedArchive = true;
+    }
+  }
 
   withAccess<T>(action: () => Promise<T>): Promise<T> {
     if (this.archiveId || this.closing)

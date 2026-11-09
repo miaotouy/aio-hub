@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { isKnowledgeArchiveControl } from "../../shared/runtime/knowledge-archive";
+import { isNativeArchiveControl } from "../../shared/runtime/native-database-archive";
 import type {
   BackgroundHostServices,
   HostServiceMethod,
@@ -36,7 +36,7 @@ export class BackgroundHostClient {
     if (this.closed)
       return Promise.reject(failure("HOST_CLOSED", "后台宿主连接已关闭"));
     if (signal?.aborted) return Promise.reject(signal.reason);
-    const control = isKnowledgeArchiveControl(method, params);
+    const control = isNativeArchiveControl(method, params);
     if (
       control
         ? this.archiveControls >= 2

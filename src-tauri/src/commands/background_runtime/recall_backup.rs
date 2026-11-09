@@ -38,6 +38,7 @@ fn request(value: Value) -> Result<Request, String> {
     Ok(input)
 }
 fn execute(state: &RecallState, value: Value) -> Result<Value, String> {
+    let _operation=state.enter()?;
     let input = request(value)?;
     let repository = state.repository()?;
     if input.command == "recall_list_bases" {

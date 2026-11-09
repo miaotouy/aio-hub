@@ -21,6 +21,7 @@ export interface BackgroundHostServices {
       assetStorageEnabled?: true;
       browserCaptureEnabled?: true;
       knowledgeArchiveEnabled?: true;
+      recallArchiveEnabled?: true;
       appVersion?: string;
     };
   };
@@ -35,6 +36,10 @@ export interface BackgroundHostServices {
   "context.knowledge.listLibraries": {
     params: undefined;
     result: import("../../tools/knowledge-base/types").KnowledgeLibrary[];
+  };
+  "context.recall.archive": {
+    params: import("../../shared/runtime/native-database-archive").NativeDatabaseArchiveRequest;
+    result: import("../../shared/runtime/native-database-archive").NativeDatabaseArchiveStatus;
   };
   "context.recall.backup": {
     params: import("./recall-backup").NativeRecallBackupRequest;

@@ -744,37 +744,42 @@ it("limits native backup callbacks to package work and sanitizes native failures
   });
 });
 
-it("keeps Knowledge release controls reachable when both host request queues are full", async () => {
-  const gate = deferred();
-  const { start } = setup(async (request) => {
-    if (request.method === "host.initialize") return environment;
-    if (request.method === "context.knowledge.archive") return "ready";
-    await gate.promise;
-    return null;
-  });
-  releaseGates.push(gate.resolve);
-  const worker = await start();
-  const pending: Promise<unknown>[] = Array.from({ length: 32 }, () =>
-    worker.client.call("llm.configuration.load", undefined)
-  );
-  pending.push(
-    ...Array.from({ length: 2 }, () =>
-      worker.client.call("context.browser.cancel", { id: crypto.randomUUID() })
-    )
-  );
-  await expect(
-    worker.client.call("context.knowledge.archive", {
-      action: "begin",
-      id: crypto.randomUUID(),
-      mode: "capture",
-    })
-  ).rejects.toMatchObject({ code: "HOST_BUSY" });
-  await expect(
-    worker.client.call("context.knowledge.archive", {
-      action: "end",
-      id: crypto.randomUUID(),
-    })
-  ).resolves.toBe("ready");
-  gate.resolve();
-  await Promise.all(pending);
-});
+it.each(["knowledge", "recall"] as const)(
+  "keeps %s release controls reachable when both host request queues are full",
+  async (domain) => {
+    const gate = deferred();
+    const { start } = setup(async (request) => {
+      if (request.method === "host.initialize") return environment;
+      if (request.method === `context.${domain}.archive`) return "ready";
+      await gate.promise;
+      return null;
+    });
+    releaseGates.push(gate.resolve);
+    const worker = await start();
+    const pending: Promise<unknown>[] = Array.from({ length: 32 }, () =>
+      worker.client.call("llm.configuration.load", undefined)
+    );
+    pending.push(
+      ...Array.from({ length: 2 }, () =>
+        worker.client.call("context.browser.cancel", {
+          id: crypto.randomUUID(),
+        })
+      )
+    );
+    await expect(
+      worker.client.call(`context.${domain}.archive`, {
+        action: "begin",
+        id: crypto.randomUUID(),
+        mode: "capture",
+      })
+    ).rejects.toMatchObject({ code: "HOST_BUSY" });
+    await expect(
+      worker.client.call(`context.${domain}.archive`, {
+        action: "end",
+        id: crypto.randomUUID(),
+      })
+    ).resolves.toBe("ready");
+    gate.resolve();
+    await Promise.all(pending);
+  }
+);

@@ -225,6 +225,7 @@ const managedBrowser = new ManagedBrowser();
 const backgroundRuntime = new BackgroundRuntime({
   onBrowserOwnerClosed: () => managedBrowser.reset(),
   onKnowledgeOwnerClosed: () => knowledge.resetArchiveOwner(),
+  onRecallOwnerClosed: () => recall.resetArchiveOwner(),
   services: createBackgroundHostServices({
     browser: managedBrowser,
     trashItem: filename => shell.trashItem(filename),
@@ -235,6 +236,7 @@ const backgroundRuntime = new BackgroundRuntime({
       assetStorageEnabled: true,
       browserCaptureEnabled: true,
       knowledgeArchiveEnabled: true,
+      recallArchiveEnabled: true,
       appVersion: app.getVersion(),
       canvasTemplateRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "canvases/templates/builtin"),
       pluginDevelopmentRoot: app.isPackaged ? undefined : process.env.AIO_PLUGIN_DEVELOPMENT_ROOT,
@@ -252,7 +254,7 @@ const backgroundRuntime = new BackgroundRuntime({
     keys: llmKeyState,
   }),
   onBackupOwnerClosed: async () => {
-    await recall.run("_recall_backup_reset_sessions", {});
+    await recall.resetBackupSessions();
   },
   onRecallBackupProgress: (payload) => publish("recall-backup-progress", payload),
   onAssetEvent: (event, payload) => publish(event, payload),

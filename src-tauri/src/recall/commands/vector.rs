@@ -40,6 +40,7 @@ pub async fn recall_update_entry_vector(
     model: String,
     tokens: Option<u32>,
 ) -> Result<(), String> {
+    let _operation = state.enter()?;
     let start_time = std::time::Instant::now();
     let _guard = state
         .lock
@@ -136,6 +137,7 @@ pub async fn recall_clear_legacy_vectors(
     recall_id: Uuid,
     current_model: String,
 ) -> Result<u32, String> {
+    let _operation = state.enter()?;
     let cleared = state
         .repository()?
         .clear_vectors_except_model(Some(recall_id), &current_model)?;
@@ -159,6 +161,7 @@ pub async fn recall_check_vector_coverage(
     recall_ids: Vec<Uuid>,
     model_id: String,
 ) -> Result<VectorCoverage, String> {
+    let _operation = state.enter()?;
     let repository = state.repository()?;
 
     let mut total_entries = 0;
@@ -207,6 +210,7 @@ pub async fn recall_load_model_vectors(
     recall_id: Uuid,
     model_id: String,
 ) -> Result<LoadStats, String> {
+    let _operation = state.enter()?;
     let repository = state.repository()?;
     let imdb = state.imdb.read().map_err(|_| "获取内存数据库读锁失败")?;
 
@@ -289,6 +293,7 @@ pub async fn recall_clear_all_other_vectors(
     state: State<'_, RecallState>,
     keep_model_id: String,
 ) -> Result<u32, String> {
+    let _operation = state.enter()?;
     let total_deleted = state
         .repository()?
         .clear_vectors_except_model(None, &keep_model_id)?;
@@ -307,6 +312,7 @@ pub async fn recall_get_embedding_cache(
     model_id: String,
     text: String,
 ) -> Result<Option<Vec<f32>>, String> {
+    let _operation = state.enter()?;
     let mut hasher = Sha256::new();
     hasher.update(model_id.as_bytes());
     hasher.update(b"|"); // 增加分隔符防止碰撞
@@ -335,6 +341,7 @@ pub async fn recall_set_embedding_cache(
     vector: Vec<f32>,
     max_items: usize,
 ) -> Result<(), String> {
+    let _operation = state.enter()?;
     let mut hasher = Sha256::new();
     hasher.update(model_id.as_bytes());
     hasher.update(b"|"); // 增加分隔符防止碰撞
@@ -371,6 +378,7 @@ pub async fn recall_set_embedding_cache(
 
 #[tauri::command]
 pub async fn recall_clear_embedding_cache(state: State<'_, RecallState>) -> Result<(), String> {
+    let _operation = state.enter()?;
     let mut cache = state
         .embedding_cache
         .write()

@@ -61,13 +61,14 @@ fn is_runtime_config_path(relative: &str) -> bool {
         || value.starts_with("runtime/plugin-chat/")
 }
 
-fn is_knowledge_journal_path(value: &str) -> bool {
+fn is_native_database_journal_path(value: &str) -> bool {
     let parts: Vec<_> = value.split('/').collect();
     parts.iter().enumerate().any(|(i, _)| {
         let candidate = parts[..=i].join("/");
         ["-wal", "-shm", "-journal"].iter().any(|suffix| {
             candidate.strip_suffix(suffix).is_some_and(|base| {
-                base == "knowledge/knowledge_meta.db"
+                matches!(base, "recall/recall.db" | "recall/recall-vectors.db")
+                    || base == "knowledge/knowledge_meta.db"
                     || (base.starts_with("knowledge/libraries/")
                         && base.ends_with(".kdb")
                         && !base["knowledge/libraries/".len()..].contains('/'))
@@ -78,8 +79,9 @@ fn is_knowledge_journal_path(value: &str) -> bool {
 
 fn is_repository_transfer_path(relative: &str) -> bool {
     let value = relative.replace('\\', "/").to_ascii_lowercase();
-    is_knowledge_journal_path(&value)
+    is_native_database_journal_path(&value)
         || [
+            "recall/backup-staging",
             "llm-chat/session-transfer",
             "backend/tool-transfer",
             "backend/repository-transfer",

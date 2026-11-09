@@ -21,6 +21,7 @@ export interface BackgroundContextHostCapabilities {
   ownedAssets?: import("../assets/types").AssetStoragePorts;
   manageAssets?: import("./asset-management").AssetManagementPort;
   getBuiltinSkillRoot?(): Promise<string>;
+  recallArchive?: import("./native-database-archive").NativeDatabaseArchivePort;
   knowledgeArchive?: import("./knowledge-archive").KnowledgeArchivePort;
   knowledge?: import("./context-knowledge").ContextKnowledgePort;
   listKnowledgeLibraries?(

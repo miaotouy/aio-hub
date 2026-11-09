@@ -3,6 +3,10 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value) -> Value {
     let result: Result<Value, String> = match method {
+        "context.recall.archive" => {
+            let state = app.state::<crate::recall::RecallState>();
+            state.archive(&crate::get_app_data_dir(app.config()), params)
+        }
         "context.knowledge.archive" => {
             let state = app.state::<crate::knowledge::KnowledgeState>();
             state.archive(&crate::get_app_data_dir(app.config()), params)

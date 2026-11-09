@@ -33,6 +33,12 @@ pub(crate) struct Sessions {
     import: Option<ImportSession>,
 }
 
+impl Sessions {
+    pub(crate) fn has_pending(&self) -> bool {
+        self.export.is_some() || self.import.is_some()
+    }
+}
+
 struct OwnedDirectory {
     path: PathBuf,
     canonical: PathBuf,

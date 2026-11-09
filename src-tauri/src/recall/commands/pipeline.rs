@@ -60,6 +60,7 @@ pub async fn recall_list_retrieval_presets() -> Result<Vec<PresetSummary>, Strin
 pub async fn recall_list_retrieval_modules(
     state: State<'_, RecallState>,
 ) -> Result<Vec<RetrievalModuleInfo>, String> {
+    let _operation = state.enter()?;
     Ok(state.pipeline_modules.list())
 }
 
@@ -78,6 +79,7 @@ pub async fn recall_compile_retrieval_pipeline(
     run_id: String,
     limit: Option<usize>,
 ) -> Result<PipelineCompileResult, String> {
+    let _operation = state.enter()?;
     let pipeline = executable_pipeline(preset_id, limit)?;
     Ok(
         RetrievalPipelineCompiler::new(state.pipeline_modules.clone())
@@ -92,6 +94,7 @@ pub async fn recall_compile_custom_retrieval_pipeline(
     pipeline: RetrievalPipelineV1,
     run_id: String,
 ) -> Result<PipelineCompileResult, String> {
+    let _operation = state.enter()?;
     let pipeline = normalize_custom_pipeline(pipeline)?;
     Ok(
         RetrievalPipelineCompiler::new(state.pipeline_modules.clone())
@@ -106,6 +109,7 @@ pub async fn recall_run_retrieval_pipeline(
     state: State<'_, RecallState>,
     request: RetrievalPipelineRunRequest,
 ) -> Result<PipelineRunResponse, String> {
+    let _operation = state.enter()?;
     let started_at = std::time::Instant::now();
     let RetrievalPipelineRunRequest {
         query,
@@ -184,6 +188,7 @@ pub async fn recall_run_custom_retrieval_pipeline(
     state: State<'_, RecallState>,
     request: CustomRetrievalPipelineRunRequest,
 ) -> Result<PipelineRunResponse, String> {
+    let _operation = state.enter()?;
     let started_at = std::time::Instant::now();
     let CustomRetrievalPipelineRunRequest {
         query,

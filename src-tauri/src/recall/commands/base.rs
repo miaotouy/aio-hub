@@ -25,12 +25,14 @@ pub async fn recall_initialize(
     app: AppHandle,
     state: State<'_, RecallState>,
 ) -> Result<(), String> {
+    let _operation = state.enter()?;
     let app_data_dir = crate::get_app_data_dir(app.config());
     state.initialize(&app_data_dir)
 }
 
 #[tauri::command]
 pub async fn recall_warmup(_app: AppHandle, state: State<'_, RecallState>) -> Result<(), String> {
+    let _operation = state.enter()?;
     let repository = state.repository()?;
     warmup_recall_repository(repository.as_ref(), &state.imdb, &state.tag_pool)?;
     state.clear_retrieval_cache()
@@ -40,6 +42,7 @@ pub async fn recall_warmup(_app: AppHandle, state: State<'_, RecallState>) -> Re
 pub async fn recall_list_bases(
     state: State<'_, RecallState>,
 ) -> Result<Vec<RecallCollectionMeta>, String> {
+    let _operation = state.enter()?;
     state.repository()?.list_collections()
 }
 
@@ -49,6 +52,7 @@ pub async fn recall_load_base_meta(
     recall_id: Uuid,
     model_id: Option<String>,
 ) -> Result<Option<RecallCollectionMeta>, String> {
+    let _operation = state.enter()?;
     let imdb = state.imdb.read().map_err(|_| "获取内存数据库读锁失败")?;
     if let Some(base_lock) = imdb.bases.get(&recall_id) {
         let base = base_lock.read().map_err(|_| "获取思绪集读锁失败")?;
@@ -91,6 +95,7 @@ pub async fn recall_save_base_meta(
     recall_id: Uuid,
     meta: RecallCollectionMeta,
 ) -> Result<(), String> {
+    let _operation = state.enter()?;
     let repository = state.repository()?;
     let entries = repository
         .load_collection(recall_id)?
@@ -126,6 +131,7 @@ pub async fn recall_delete_base(
     state: State<'_, RecallState>,
     recall_id: Uuid,
 ) -> Result<(), String> {
+    let _operation = state.enter()?;
     state.repository()?.delete_collection(recall_id)?;
 
     state
@@ -144,6 +150,7 @@ pub async fn recall_clone_base(
     recall_id: Uuid,
     new_name: String,
 ) -> Result<Uuid, String> {
+    let _operation = state.enter()?;
     let new_recall_id = Uuid::new_v4();
     let repository = state.repository()?;
     let mut collection = repository
@@ -181,6 +188,7 @@ pub async fn recall_export_base(
     state: State<'_, RecallState>,
     recall_id: Uuid,
 ) -> Result<RecallCollection, String> {
+    let _operation = state.enter()?;
     state
         .repository()?
         .load_collection(recall_id)?

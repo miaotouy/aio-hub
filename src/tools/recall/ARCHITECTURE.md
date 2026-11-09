@@ -110,7 +110,7 @@ running -> outcome` 状态机。controller 只接受与当前 `runId + configHas
 
 ### 4.1 初始化与预热
 
-1. Tauri `setup` 调用 `RecallState::initialize`，在主窗口创建前幂等建立 SQLite repository。
+1. Tauri `setup` 通常调用 `RecallState::initialize`，在主窗口创建前幂等建立 SQLite repository。若存在后台配置文件发布日志，先冻结 Recall 与 Knowledge 原生入口；Bun 完成启动恢复后解除持有，下一次原生访问再初始化和预热。
 2. 同一后端初始化临界区从 `recall.db` 构建 `InMemoryDatabase`，并从 `recall-vectors.db` 恢复向量矩阵和标签池索引。
 3. `recall_initialize` 作为兼容 command 复用同一幂等入口；`recall_warmup` 只用于显式重建派生读模型。
 4. `recallCollectionStore` 从 Bun 读取工作区配置及版本，从原生 repository 读取集合列表，并订阅 `recall-workspace://changed` 刷新保存态。设置草稿固定其显示版本，失败保留输入并提供重试或确认重新加载；窗口切库及实验室查询条件使用本地阅读偏好。
@@ -183,6 +183,14 @@ appData/knowledge/
 Windows 生产资源已通过真实系统选择器验证多文件导入、损坏文件失败隔离、冲突导入副本及跳过、单包/批量目录导出。运行中点击“停止后续项目”后，当前集合完成、后续集合显示跳过，源集合保留且暂存目录清理；随后可完整导出原选择。含资产包、联合主键隔离和退出后独立进程恢复已验证。替换现有集合的二次确认 UI 与跨平台交互按 [Electron 执行待办](../../../docs/Plan/electron-feature-gap-execution.md) 接续。
 
 `appData/recall/recall.db` 与 `recall-vectors.db` 构成 Recall SQLite repository，并各自维护 migration 表；主库 schema v3 在保留集合活动模型的基础上，将条目主键迁移为 `(collection_id, id)`；复制恢复保留条目 ID，条目内容、向量状态与删除均按集合隔离。旧 v2 数据在事务内保留迁移，模型维度、tokens 和最后索引时间从向量库统计恢复。Tauri 启动阶段只初始化 repository、检测旧目录并 warmup 内存读模型，不执行旧用户数据迁移；`recall_initialize` 是幂等初始化入口。集合、条目、向量、标签池 command 与备份导入导出均以 repository 为真源。`LegacyFileRecallImporter` 负责旧集合、条目、向量与 tag pool 的幂等导入、运行状态续跑和结构化报告；执行迁移前必须校验 migration ID、source fingerprint 和用户确认，迁移可在中断后从已提交状态继续。迁移失败或验证未通过时必须保留源目录并返回原因，只有验证完成且用户再次确认后才能清理。
+
+### 配置联合归档
+
+配置归档通过私有 `context.recall.archive` 接入原生所有者，双宿主共用 SQLite 归档核心。捕获和恢复按整组持有主库与向量库；普通命令、缓存访问、初始化和旧数据迁移均参与原生准入。后台 Recall 备份编排及已准备的原生导入／导出会话存续期间，配置归档返回可重试提示。异步迁移的准入随物理任务持有，IPC 等待结束后仍覆盖实际工作。
+
+捕获前将已提交 WAL 页合入主文件；恢复前处理现存 SQLite 日志，无日志的损坏旧主文件可由有效归档修复。文件发布后、联合数据库回执前只读检查两库完整性、版本、领域 JSON、集合／条目引用、向量维度和标签池索引。校验保留文件字节，旧主库版本在后续初始化中迁移。校验失败沿后台文件事务撤回整组。
+
+恢复结束或失败补偿后，下一次原生访问从当前数据库重建检索读模型、向量矩阵与标签池，清除检索及嵌入缓存。Worker 中断后的未确认恢复继续冻结原生访问，替代 Worker 完成文件恢复后再接管。冷启动遇到既有发布日志沿同一恢复屏障处理，避免原生初始化先打开中间文件。归档完成控制复用独立的有界宿主容量；SQLite WAL／SHM／回滚日志及 `recall/backup-staging` 由三层归档统一保护。
 
 稳定的数据真源、写入顺序、备份格式、旧目录清理条件和迁移报告字段见 `docs/architecture/storage-migration-contract.md`。
 

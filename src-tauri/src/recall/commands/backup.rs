@@ -86,6 +86,7 @@ pub async fn recall_inspect_backup(
     state: State<'_, RecallState>,
     source_path: String,
 ) -> Result<BackupInspectResult, String> {
+    let _operation = state.enter()?;
     crate::recall::backup_archive::recall_inspect_backup(state.repository()?.as_ref(), source_path)
 }
 
@@ -95,6 +96,7 @@ pub async fn recall_inspect_backups(
     state: State<'_, RecallState>,
     source_path: String,
 ) -> Result<Vec<BackupInspectItem>, String> {
+    let _operation = state.enter()?;
     crate::recall::backup_archive::recall_inspect_backups(state.repository()?.as_ref(), source_path)
 }
 

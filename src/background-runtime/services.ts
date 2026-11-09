@@ -3,6 +3,8 @@
 import { createPluginOcrClient } from "../shared/runtime/plugin-ocr-client";
 import { createBackendToolsClient } from "../shared/runtime/tool-client";
 import type { ToolRuntimeRpc } from "../shared/runtime/tools";
+import { NativeDatabaseArchive } from "./host/native-database-archive";
+import { isRecallArchivePath } from "../shared/runtime/recall-archive";
 import { NativeKnowledgeArchive } from "./host/knowledge-archive";
 import { RepositoryOwnerError } from "../shared/runtime/repository-owner";
 import { REPOSITORY_ARCHIVE_METHODS } from "../shared/runtime/repository-archive";
@@ -283,6 +285,19 @@ export class BackgroundRuntimeServices {
           (paths) => native.validate(paths)
         );
       }
+      if (context?.recallArchive) {
+        const native = new NativeDatabaseArchive(
+          context.recallArchive,
+          this.backend.initialize(),
+          "recall",
+          isRecallArchivePath,
+          () => this.recallBackups?.hasPendingOperations ?? false
+        );
+        this.backend.repositoryArchives.registerFileScope(
+          (action, mode) => native.scope(action, mode),
+          (paths) => native.validate(paths)
+        );
+      }
       if (this.assets) {
         const manager = this.assets.manager;
         this.backend.repositoryArchives.registerFileScope(
@@ -460,6 +475,7 @@ export class BackgroundRuntimeServices {
           "REPOSITORY_PLUGINS_ACTIVE",
           "REPOSITORY_DISTILLERY_ACTIVE",
           "REPOSITORY_KNOWLEDGE_ACTIVE",
+          "REPOSITORY_RECALL_ACTIVE",
           "PLUGIN_REPOSITORY_BUSY",
           "REPOSITORY_VCP_ACTIVE",
         ].includes(code),

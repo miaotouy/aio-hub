@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import { isRecallPrivatePath } from "../../shared/runtime/recall-archive";
 import { isKnowledgeJournalPath } from "../../shared/runtime/knowledge-archive";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -212,6 +213,7 @@ export class RepositoryFileTransaction {
         normalized = relative.toLowerCase();
       if (
         isKnowledgeJournalPath(normalized) ||
+        isRecallPrivatePath(normalized) ||
         protectedRoots.some(
           (root) => normalized === root || normalized.startsWith(root + "/")
         ) ||

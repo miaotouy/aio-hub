@@ -302,6 +302,11 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
                 log::info!("[SCOPE] 已允许访问数据目录 (asset): {:?}", app_data_dir);
             }
 
+            // Previous file publication journals are recovered by Bun before native databases are admitted.
+            app.state::<knowledge::KnowledgeState>()
+                .prepare_startup(&app_data_dir);
+            app.state::<recall::RecallState>()
+                .prepare_startup(&app_data_dir);
             // Recall repository 和内存读模型属于应用后端生命周期，不依赖任何前端页面挂载。
             if let Some(state) = app.try_state::<recall::RecallState>() {
                 if let Err(error) = state.initialize(&app_data_dir) {

@@ -1,4 +1,4 @@
-import { isKnowledgeArchiveControl } from "../src/shared/runtime/knowledge-archive";
+import { isNativeArchiveControl } from "../src/shared/runtime/native-database-archive";
 import { COOKIE_REPOSITORY_METHODS } from "../src/shared/web-distillery/cookie-profiles";
 import { BrowserCaptureError } from "../src/background-runtime/host/browser";
 import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
@@ -68,11 +68,13 @@ const completionLeaves = new Set([
   "context.browser.capture",
   "context.browser.cancel",
   "context.knowledge.archive",
+  "context.recall.archive",
 ]);
 
 interface Host {
   onBrowserOwnerClosed?(): Promise<void>;
   onKnowledgeOwnerClosed?(): void;
+  onRecallOwnerClosed?(): void;
   onBackupOwnerClosed?(): Promise<void>;
   onRecallBackupProgress?(payload: unknown): void;
   onAssetEvent?(event: string, payload: unknown): void;
@@ -393,13 +395,15 @@ export class BackgroundRuntime {
       if (
         instance.backupUsed ||
         this.host.onBrowserOwnerClosed ||
-        this.host.onKnowledgeOwnerClosed
+        this.host.onKnowledgeOwnerClosed ||
+        this.host.onRecallOwnerClosed
       ) {
         const recovery = (this.recovery ?? Promise.resolve()).then(async () => {
           await this.host.onBrowserOwnerClosed?.();
           await Promise.allSettled(operations);
           this.host.onKnowledgeOwnerClosed?.();
           if (instance.backupUsed) await this.host.onBackupOwnerClosed?.();
+          this.host.onRecallOwnerClosed?.();
         });
         this.recovery = recovery;
         void recovery.then(
@@ -483,6 +487,7 @@ export class BackgroundRuntime {
         "context.knowledge.listLibraries",
         "context.knowledge.run",
         "context.knowledge.archive",
+        "context.recall.archive",
         "llm.keys.execute",
       ].includes(request.method)
     ) {
@@ -504,7 +509,7 @@ export class BackgroundRuntime {
       reject("HOST_ALREADY_INITIALIZED", "后台宿主服务已初始化");
       return;
     }
-    const archiveControl = isKnowledgeArchiveControl(
+    const archiveControl = isNativeArchiveControl(
       request.method,
       request.params
     );

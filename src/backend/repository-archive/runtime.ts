@@ -39,16 +39,18 @@ export class RepositoryArchives {
   >();
   private holds = new Map<string, { release(): void; done: Promise<void> }>();
   private expiredSnapshots = new Set<string>();
-  private importOutcomes = new Map<string, Promise<void>>();
+  private importOutcomes = new Map<string, Promise<RepositoryRestoreReceipt>>();
   private domains = new Map<string, RepositoryDomain>();
   private captureScope = async <T>(action: () => Promise<T>): Promise<T> =>
+    action();
+  private importScope = async <T>(action: () => Promise<T>): Promise<T> =>
     action();
   private stopping?: Promise<void>;
   private importing?: {
     operationId: string;
     key: string;
     promise: Promise<RepositoryRestoreReceipt>;
-    done: Promise<void>;
+    done: Promise<RepositoryRestoreReceipt>;
     release(): void;
   };
   constructor(
@@ -100,6 +102,9 @@ export class RepositoryArchives {
         throw Error("Duplicate repository domain: " + domain.key);
       this.domains.set(domain.key, domain);
     }
+  }
+  setImportScope(scope: <T>(action: () => Promise<T>) => Promise<T>) {
+    this.importScope = scope;
   }
   setFileScope(scope: <T>(action: () => Promise<T>) => Promise<T>) {
     this.captureScope = scope;
@@ -375,7 +380,18 @@ export class RepositoryArchives {
       gate = deferred();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let expired = false;
-    const done = (async () => {
+    const holdForHost = async (receipt: RepositoryRestoreReceipt) => {
+      if (!input.hold) return;
+      ready.resolve(receipt);
+      timer = setTimeout(() => {
+        expired = true;
+        gate.resolve();
+      }, this.leaseMs);
+      timer.unref?.();
+      await gate.promise;
+      if (expired) throw this.expired();
+    };
+    const done = this.importScope(async () => {
       try {
         await this.beforeCapture();
         const sessionCommand = {
@@ -391,10 +407,10 @@ export class RepositoryArchives {
         const prior =
           await this.sessions.repositoryImportReceipt(receiptCommand);
         if (prior) {
+          const receipt = { ...prior, taskCount: prior.taskCount ?? 0 };
+          await holdForHost(receipt);
           await this.afterRestore();
-          if (this.importing?.key === key) this.importing = undefined;
-          ready.resolve({ ...prior, taskCount: prior.taskCount ?? 0 });
-          return;
+          return receipt;
         }
         await this.restoreScope(() =>
           this.tools.withRepositoryRestore(
@@ -435,16 +451,7 @@ export class RepositoryArchives {
                     ...result,
                     taskCount: result.taskCount ?? 0,
                   };
-                  if (input.hold) {
-                    ready.resolve(receipt);
-                    timer = setTimeout(() => {
-                      expired = true;
-                      gate.resolve();
-                    }, this.leaseMs);
-                    timer.unref?.();
-                    await gate.promise;
-                    if (expired) throw this.expired();
-                  }
+                  await holdForHost(receipt);
                   return receipt;
                 };
                 return enter(0);
@@ -452,20 +459,14 @@ export class RepositoryArchives {
           )
         );
         await this.afterRestore();
-        // A held import has already returned the durable receipt; finishImport observes owner cleanup.
-        if (!input.hold) {
-          const prior =
-            await this.sessions.repositoryImportReceipt(receiptCommand);
-          if (this.importing?.key === key) this.importing = undefined;
-          ready.resolve({ ...prior!, taskCount: prior!.taskCount ?? 0 });
-        }
-      } catch (error) {
-        ready.reject(error);
-        throw error;
+        // Publish completion after the import scope releases all owners and admission.
+        const restored =
+          await this.sessions.repositoryImportReceipt(receiptCommand);
+        return { ...restored!, taskCount: restored!.taskCount ?? 0 };
       } finally {
         if (timer) clearTimeout(timer);
       }
-    })();
+    });
     this.importOutcomes.set(input.operationId, done);
     if (this.importOutcomes.size > 64)
       this.importOutcomes.delete(this.importOutcomes.keys().next().value!);
@@ -480,7 +481,10 @@ export class RepositoryArchives {
       .finally(() => {
         if (this.importing?.done === done) this.importing = undefined;
       })
-      .catch(() => {});
+      .then(
+        (receipt) => ready.resolve(receipt),
+        (error) => ready.reject(error)
+      );
     return ready.promise;
   }
   async finishImport(operationId: string): Promise<null> {

@@ -11,6 +11,7 @@ import { BackendToolRuntime } from "../tools/runtime";
 import { BackendToolRegistry } from "../tools/registry";
 import { NodeToolRuntimeStorage } from "../tools/node-storage";
 import { RepositoryArchives } from "./runtime";
+import { RepositoryAccessScope } from "./access";
 import { TOOL_HOT_AGE_MS } from "../tools/task-history";
 import { deferred, until } from "../tools/__tests__/fixture";
 import type { SessionDocument } from "../../shared/runtime/sessions";
@@ -337,4 +338,43 @@ it("refuses to overwrite a changed prepared destination and leaves the live sess
   } finally {
     await snapshot.dispose();
   }
+});
+
+// Expiry must release the admission hook as well as the inner database/file owners.
+it("releases request admission after a held restore lease expires and retains the finish error", async () => {
+  await archives.shutdown();
+  const scope = new RepositoryAccessScope();
+  archives = new RepositoryArchives(
+    sessions,
+    tools,
+    undefined,
+    undefined,
+    undefined,
+    50
+  );
+  archives.setImportScope((action) => scope.restore(action));
+  const relative = path
+    .relative(root, await sessions.exportRepository())
+    .split(path.sep)
+    .join("/");
+  const operationId = crypto.randomUUID();
+  await archives.import({
+    operationId,
+    sessions: relative,
+    merge: false,
+    hold: true,
+  });
+  await expect(scope.run(() => null)).rejects.toMatchObject({
+    code: "REPOSITORY_RESTORING",
+  });
+  await until(
+    () => scope.run(() => true).catch(() => false),
+    (available) => available
+  );
+  await expect(archives.finishImport(operationId)).rejects.toMatchObject({
+    code: "REPOSITORY_LEASE_EXPIRED",
+  });
+  await expect(
+    scope.run(() => sessions.get(document.id))
+  ).resolves.toHaveProperty("index.name", "before");
 });

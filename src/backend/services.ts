@@ -80,6 +80,7 @@ import {
 } from "../shared/runtime/agents";
 
 import { RepositoryArchives } from "./repository-archive/runtime";
+import { RepositoryAccessScope } from "./repository-archive/access";
 import { REPOSITORY_ARCHIVE_METHODS } from "../shared/runtime/repository-archive";
 import { TOOL_RUNTIME_METHODS } from "../shared/runtime/tools";
 import type { ToolRuntimeRpc, ToolTaskCursor } from "../shared/runtime/tools";
@@ -139,6 +140,7 @@ export class BackendServices {
   readonly repositoryArchives: RepositoryArchives;
   readonly discovery: BackendToolDiscovery;
   private ready: Promise<void>;
+  private readonly repositoryAccess = new RepositoryAccessScope();
   private contextLifetime = new AbortController();
   constructor(
     root: string,
@@ -273,6 +275,9 @@ export class BackendServices {
         undefined,
         new RepositorySnapshotLeases(root)
       ));
+    repositoryArchives.setImportScope((action) =>
+      this.repositoryAccess.restore(action)
+    );
     this.vcpTools = new BackendVcpTools(root, tools);
     const vcpRuntime = (this.vcpRuntime = new VcpRuntime(root, {
       settings: this.vcpSettings,
@@ -473,6 +478,15 @@ export class BackendServices {
     return result;
   }
   async call(method: string, payload: unknown): Promise<unknown> {
+    // Import owns admission through native file extraction; its finish/release RPCs must stay reachable.
+    if (
+      (REPOSITORY_ARCHIVE_METHODS as readonly string[]).includes(method) ||
+      method === "sessions.importRepository"
+    )
+      return this.dispatch(method, payload);
+    return this.repositoryAccess.run(() => this.dispatch(method, payload));
+  }
+  private async dispatch(method: string, payload: unknown): Promise<unknown> {
     if ((REPOSITORY_ARCHIVE_METHODS as readonly string[]).includes(method)) {
       assertArguments(payload);
       if (method === "repositories.finishImport") {
@@ -1047,6 +1061,7 @@ export class BackendServices {
   }
   async shutdown() {
     this.contextLifetime.abort();
+    this.repositoryAccess.stop();
     try {
       try {
         await this.repositoryArchives.shutdown();
@@ -1088,6 +1103,8 @@ export class BackendServices {
           try {
             await this.registry.shutdown();
           } finally {
+            // Cancel long-lived work first, then drain accepted domain calls before closing repositories.
+            await this.repositoryAccess.drain();
             await this.fileReplacements?.close();
             await this.sessions.close();
             await this.userProfiles.close();

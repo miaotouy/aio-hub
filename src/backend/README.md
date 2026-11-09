@@ -196,4 +196,4 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `web-distillery/extraction.ts` 提供有界受管解析池；`../background-runtime/web-distillery/extraction-worker.ts` 使用独立惰性 DOM 和共享六阶段算法解析传入正文，页面执行与资源加载保持关闭。
 - 每次请求复制数据型提取规则，内置程序化提取器按固定 ID 选择。池限 2 并发、32 项接受量，30 秒截止时间含排队；取消和退出等待物理进程收尾后归还槽位。输入／输出为 8／16 MiB，宿主环境采用白名单。
 - `web-distillery/local.ts` 将原生 HTTP 与解析池装入 BackendServices 生命周期，反爬及 SPA 升级判断与工作台共用。`../background-runtime/web-distillery/native.ts` 直接装配两宿主已有原生叶子，每作用域持有独立抓取／代理／身份状态，取消及退出等待原生收尾；释放故障停止新分配。
-- 原生会话限 8 项、120 秒，解析与本地提取总接受量分别受池及领域限量约束。网络投影按会话固定，凭据与页面内容保持在执行链中，公开错误经安全映射。正式构建产物已在独立目录运行。公开工具、云端引擎、配置仓储及受管浏览器继续施工，见[整体方案第 92 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#92-bun-原生网页会话与-http-提取装配2026-11-09)。
+- 原生会话限 8 项、120 秒，解析与本地提取总接受量分别受池及领域限量约束。网络投影按会话固定，凭据与页面内容保持在执行链中，公开错误经安全映射。正式构建产物已在独立目录运行。`web-distillery/local.ts` 的内部浏览器入口已接共享页面动作、原生代理与正文解析，Electron 通过私有捕获／取消端口提供 4 个隔离页面；取消及后台代际恢复先关闭页面，再排空请求与代理。宿主能力显式声明，Tauri 页面叶子、公开工具、云端引擎与配置仓储接线见[整体方案第 93 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#93-共享页面动作与-electron-受管浏览器2026-11-09)。

@@ -136,10 +136,15 @@ export class BackendServices {
     publishCanvasChanged?: () => void,
     canvasTemplateRoot?: string,
     publishCanvasRuntimeChanged?: () => void,
-    nativeRuntimeRoot?: string
+    nativeRuntimeRoot?: string,
+    browserCapture?: import("../background-runtime/host/browser").BrowserCapturePort
   ) {
     if (nativeRuntimeRoot)
-      this.distillery = BackendDistilleryLocal.create(root, nativeRuntimeRoot);
+      this.distillery = BackendDistilleryLocal.create(
+        root,
+        nativeRuntimeRoot,
+        browserCapture
+      );
     const plugins = (this.plugins = new PluginManagement(
       root,
       pluginDevelopmentRoot,

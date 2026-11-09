@@ -1,3 +1,4 @@
+import { BrowserCaptureError } from "../src/background-runtime/host/browser";
 import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
@@ -61,9 +62,12 @@ const completionLeaves = new Set([
   "context.assets.inspect",
   "context.assets.trash",
   "context.recall.backup",
+  "context.browser.capture",
+  "context.browser.cancel",
 ]);
 
 interface Host {
+  onBrowserOwnerClosed?(): Promise<void>;
   onBackupOwnerClosed?(): Promise<void>;
   onRecallBackupProgress?(payload: unknown): void;
   onAssetEvent?(event: string, payload: unknown): void;
@@ -368,8 +372,9 @@ export class BackgroundRuntime {
       // Finish old-generation native work before discarding its package sessions
       // or admitting a replacement Worker. No package payload survives this barrier.
       const operations = [...this.hostOperations];
-      if (instance.backupUsed) {
+      if (instance.backupUsed || this.host.onBrowserOwnerClosed) {
         const recovery = (this.recovery ?? Promise.resolve()).then(async () => {
+          await this.host.onBrowserOwnerClosed?.();
           await Promise.allSettled(operations);
           if (instance.backupUsed) await this.host.onBackupOwnerClosed?.();
         });
@@ -434,6 +439,8 @@ export class BackgroundRuntime {
     if (
       !this.host.services ||
       ![
+        "context.browser.capture",
+        "context.browser.cancel",
         "host.initialize",
         "llm.configuration.load",
         "llm.proxy.resolve",
@@ -473,7 +480,10 @@ export class BackgroundRuntime {
       reject("HOST_ALREADY_INITIALIZED", "后台宿主服务已初始化");
       return;
     }
-    if (this.hostOperations.size >= 32) {
+    if (
+      this.hostOperations.size >= 32 &&
+      request.method !== "context.browser.cancel"
+    ) {
       reject("HOST_BUSY", "后台宿主请求较多，请稍后重试");
       return;
     }
@@ -485,14 +495,20 @@ export class BackgroundRuntime {
         const result = await this.host.services!(request);
         if (request.method === "host.initialize") instance.initialized = true;
         reply({ type: "host-response", id: request.id, ok: true, result });
-      } catch {
+      } catch (error) {
         // Owner errors can contain credential-bearing data or paths. Keep them off the wire.
         if (request.method === "context.recall.backup")
           reject(
             "NATIVE_BACKUP_FAILED",
             "备份包或数据库操作失败，请检查备份文件及思绪集状态"
           );
-        else reject("HOST_SERVICE_FAILED", "后台宿主服务调用失败");
+        else if (request.method.startsWith("context.browser.")) {
+          const safe =
+            error instanceof BrowserCaptureError
+              ? error
+              : new BrowserCaptureError("BROWSER_FAILED");
+          reject(safe.code, safe.message);
+        } else reject("HOST_SERVICE_FAILED", "后台宿主服务调用失败");
       }
     })();
     this.hostOperations.add(operation);

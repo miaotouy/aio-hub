@@ -10,6 +10,7 @@ export interface BackgroundModelHostCapabilities {
 /** File and resource capabilities provided by the owning desktop host. */
 export interface BackgroundContextHostCapabilities {
   runtimeRoot: string;
+  browserCapture?: import("./browser").BrowserCapturePort;
   canvasTemplateRoot?: string;
   pluginDevelopmentRoot?: string;
   recallBackup?: {

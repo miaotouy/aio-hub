@@ -17,6 +17,19 @@ import {
 import { detectShouldUpgrade } from "../../shared/web-distillery/quality";
 import { DistilleryHtmlExtractor } from "./extraction";
 import type { FetchResult } from "../../shared/web-distillery/types";
+import type { BrowserCapturePort } from "../../background-runtime/host/browser";
+import {
+  browserPagePlan,
+  browserPageScript,
+  type BrowserPagePlan,
+} from "../../shared/web-distillery/browser-page";
+export type DistilleryBrowserRequest = DistilleryHttpRequest & {
+  actions?: BrowserPagePlan["actions"];
+  scroll?: BrowserPagePlan["scroll"];
+  waitFor?: string;
+  waitTimeout?: number;
+  localStorage?: Record<string, string>;
+};
 export type DistilleryHttpRequest = DistilleryFetchRequest &
   Omit<HtmlExtractionRequest, "html" | "mode">;
 /** Private shared local engines. Public tool registration follows browser/cloud composition. */
@@ -26,13 +39,20 @@ export class BackendDistilleryLocal {
   private closing?: Promise<void>;
   constructor(
     private native: DistilleryNativeOwner,
-    private extractor = new DistilleryHtmlExtractor()
+    private extractor = new DistilleryHtmlExtractor(),
+    private browserCapture?: BrowserCapturePort
   ) {}
-  static create(root: string, runtimeRoot: string) {
+  static create(
+    root: string,
+    runtimeRoot: string,
+    browserCapture?: BrowserCapturePort
+  ) {
     return new BackendDistilleryLocal(
       new DistilleryNativeOwner(runtimeRoot, () =>
         distilleryNetworkOptions(root)
-      )
+      ),
+      undefined,
+      browserCapture
     );
   }
   async fetchHttp(
@@ -88,6 +108,83 @@ export class BackendDistilleryLocal {
       signal
     );
     return { ...result, domSnapshot: raw.html };
+  }
+  async fetchBrowser(
+    request: DistilleryBrowserRequest,
+    signal: AbortSignal
+  ): Promise<FetchResult> {
+    if (!this.browserCapture)
+      throw new DistilleryError(
+        "BROWSER_UNAVAILABLE",
+        "当前宿主的受管浏览器尚未连接"
+      );
+    const combined = AbortSignal.any([signal, this.lifetime.signal]);
+    combined.throwIfAborted();
+    if (this.active.size >= 32)
+      throw new DistilleryError("DISTILLERY_BUSY", "网页任务较多，请稍后重试");
+    const fetch = distilleryFetchRequest(request);
+    const extraction = htmlExtractionRequest({
+      html: "",
+      url: fetch.url,
+      format: request.format,
+      cleanMode: request.cleanMode,
+      extractSelectors: request.extractSelectors,
+      excludeSelectors: request.excludeSelectors,
+      recipe: request.recipe,
+      builtinRecipeId: request.builtinRecipeId,
+    });
+    if (Object.keys(fetch.headers ?? {}).length)
+      throw new DistilleryError(
+        "BROWSER_HEADERS_UNAVAILABLE",
+        "受管浏览器暂未支持自定义请求头，请使用 HTTP 抓取"
+      );
+    const plan = browserPagePlan({
+      actions: request.actions,
+      scroll: request.scroll,
+      waitFor: request.waitFor,
+      waitTimeout: request.waitTimeout,
+    });
+    const storage =
+      request.localStorage === undefined
+        ? undefined
+        : structuredClone(request.localStorage);
+    const pending = this.native
+      .withSession(combined, async (session) => {
+        if (fetch.cookies !== undefined)
+          await session.setCookies(fetch.cookies);
+        if (storage !== undefined) await session.setLocalStorage(storage);
+        const origin = await session.startProxy();
+        const id = crypto.randomUUID();
+        const resultKey = "__aioCapture_" + id.replace(/-/g, "");
+        const captured = await this.browserCapture!(
+          {
+            id,
+            resultKey,
+            url: origin + "/proxy?url=" + encodeURIComponent(fetch.url),
+            timeoutMs: Math.min(120000, fetch.timeout ?? 60000),
+            script: browserPageScript(plan, resultKey, fetch.url),
+          },
+          session.signal
+        );
+        session.signal.throwIfAborted();
+        const result = await this.extractor.extract(
+          {
+            ...extraction,
+            html: captured.html,
+            url: captured.url,
+            mode: "smart",
+          },
+          session.signal
+        );
+        return {
+          ...result,
+          title: captured.title || result.title,
+          domSnapshot: captured.html,
+        };
+      })
+      .finally(() => this.active.delete(pending));
+    this.active.add(pending);
+    return pending;
   }
   shutdown(): Promise<void> {
     return (this.closing ??= (async () => {

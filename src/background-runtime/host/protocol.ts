@@ -19,6 +19,7 @@ export interface BackgroundHostServices {
       canvasTemplateRoot?: string;
       pluginDevelopmentRoot?: string;
       assetStorageEnabled?: true;
+      browserCaptureEnabled?: true;
       appVersion?: string;
     };
   };
@@ -73,6 +74,11 @@ export interface BackgroundHostServices {
     params: { id: string };
     result: import("../../types/asset-management").Asset | null;
   };
+  "context.browser.capture": {
+    params: import("./browser").BrowserCaptureRequest;
+    result: import("./browser").BrowserCaptureResult;
+  };
+  "context.browser.cancel": { params: { id: string }; result: null };
   "context.files.directories": { params: undefined; result: string[] };
   "llm.proxy.resolve": { params: { url: string }; result: string };
   "llm.configuration.load": { params: undefined; result: LlmProfilesSnapshot };

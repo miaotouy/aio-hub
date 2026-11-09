@@ -239,7 +239,8 @@ export class BackgroundRuntimeServices {
         publishCanvasFilesChanged,
         context?.canvasTemplateRoot,
         publishCanvasRuntimeChanged,
-        context?.runtimeRoot
+        context?.runtimeRoot,
+        context?.browserCapture
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);

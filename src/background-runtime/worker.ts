@@ -1,3 +1,4 @@
+import { createBrowserCapturePort } from "./host/browser";
 import { nativeRecallBackupRequest } from "./host/recall-backup";
 import {
   contextKnowledgeRequest,
@@ -229,6 +230,10 @@ function receive(message: unknown) {
       },
       {
         runtimeRoot: runtimeRoot!,
+        browserCapture:
+          frame.browserCaptureEnabled === true
+            ? createBrowserCapturePort(host)
+            : undefined,
         canvasTemplateRoot:
           typeof frame.canvasTemplateRoot === "string"
             ? frame.canvasTemplateRoot
@@ -347,6 +352,10 @@ if (electronHost) {
         },
         {
           runtimeRoot: environment.runtimeRoot,
+          browserCapture:
+            environment.browserCaptureEnabled === true
+              ? createBrowserCapturePort(host)
+              : undefined,
           canvasTemplateRoot: environment.canvasTemplateRoot,
           pluginDevelopmentRoot: environment.pluginDevelopmentRoot,
           ...assetOwnership(environment),

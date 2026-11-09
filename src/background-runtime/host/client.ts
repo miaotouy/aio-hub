@@ -34,7 +34,7 @@ export class BackgroundHostClient {
     if (this.closed)
       return Promise.reject(failure("HOST_CLOSED", "后台宿主连接已关闭"));
     if (signal?.aborted) return Promise.reject(signal.reason);
-    if (this.pending.size >= 32)
+    if (this.pending.size >= 32 && method !== "context.browser.cancel")
       return Promise.reject(
         failure("HOST_BUSY", "后台宿主请求较多，请稍后重试")
       );

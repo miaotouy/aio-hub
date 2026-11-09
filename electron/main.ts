@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { ContextFilePolicyReader } from "./context-file-policy";
+import { ManagedBrowser } from "./managed-browser";
 import { createBackgroundHostServices } from "./background-host-services";
 import {
   app,
@@ -220,14 +221,18 @@ const directorySearch = new DirectorySearch(app.getAppPath(), { emit: publishOwn
 const symlinkMover = new SymlinkMover(app.getAppPath(), { emit: publishOwned });
 const systemPulse = new SystemPulse(app.getAppPath(), { emit: publishOwned });
 const imageCapture = new ImageCapture(app.getAppPath());
+const managedBrowser = new ManagedBrowser();
 const backgroundRuntime = new BackgroundRuntime({
+  onBrowserOwnerClosed: () => managedBrowser.reset(),
   services: createBackgroundHostServices({
+    browser: managedBrowser,
     trashItem: filename => shell.trashItem(filename),
     builtinSkillRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "skills"),
     recall,
     knowledge,
     environment: {
       assetStorageEnabled: true,
+      browserCaptureEnabled: true,
       appVersion: app.getVersion(),
       canvasTemplateRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "canvases/templates/builtin"),
       pluginDevelopmentRoot: app.isPackaged ? undefined : process.env.AIO_PLUGIN_DEVELOPMENT_ROOT,

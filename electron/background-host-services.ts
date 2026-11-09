@@ -59,6 +59,10 @@ export function createBackgroundHostServices(owners: {
     ): Promise<AssetInspection>;
     trashItem(path: string): Promise<void>;
   };
+  browser?: Pick<
+    import("./managed-browser").ManagedBrowser,
+    "capture" | "cancel"
+  >;
   builtinSkillRoot?: string;
   trashItem?: (filename: string) => Promise<void>;
   keys: Pick<LlmKeyState, "run">;
@@ -73,6 +77,13 @@ export function createBackgroundHostServices(owners: {
     switch (request.method) {
       case "host.initialize":
         return { ...owners.environment };
+      case "context.browser.capture":
+        if (!owners.browser) throw Error("网页浏览服务尚未连接");
+        return owners.browser.capture(request.params);
+      case "context.browser.cancel":
+        if (!owners.browser) return null;
+        await owners.browser.cancel(request.params);
+        return null;
       case "context.knowledge.run": {
         if (!owners.knowledge) throw new Error("知识库服务尚未连接");
         const { command, args } = contextKnowledgeRequest(request.params);

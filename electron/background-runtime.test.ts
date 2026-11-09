@@ -14,6 +14,7 @@
 
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BrowserCaptureError } from "../src/background-runtime/host/browser";
 import { BackgroundRuntime } from "./background-runtime";
 import { BACKGROUND_RUNTIME_VERSION } from "./background-runtime-protocol";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../src/background-runtime/protocol";
@@ -513,3 +514,123 @@ it("routes VCP settings, controls and relative index requests through the shared
     await expect(pending).resolves.toEqual({ accepted: i });
   }
 });
+
+// Browser reset must precede draining host requests: capture completion depends on page destruction.
+it("closes old-generation browser pages before draining captures and admitting another Worker", async () => {
+  await runtime.shutdown();
+  let finishCapture!: () => void, finishTeardown!: () => void;
+  const capture = new Promise<void>((resolve) => {
+    finishCapture = resolve;
+  });
+  const teardown = new Promise<void>((resolve) => {
+    finishTeardown = resolve;
+  });
+  const reset = vi.fn(async () => {
+    finishCapture();
+    await teardown;
+  });
+  runtime = new BackgroundRuntime({
+    spawnWorker: () => {
+      const worker = new Worker();
+      workers.push(worker);
+      return worker;
+    },
+    services: async (request) =>
+      request.method === "host.initialize"
+        ? {
+            root: "C:/isolated",
+            runtimeRoot: "C:/runtime",
+            browserCaptureEnabled: true,
+          }
+        : capture,
+    onBrowserOwnerClosed: reset,
+    shutdownTimeoutMs: 10,
+  });
+  const connected = runtime.start();
+  const old = workers[0];
+  old.emit("message", {
+    type: "host-request",
+    id: 1,
+    method: "host.initialize",
+  });
+  await flush();
+  old.ready();
+  await connected;
+  old.emit("message", {
+    type: "host-request",
+    id: 2,
+    method: "context.browser.capture",
+    params: {},
+  });
+  await flush();
+  old.emit("exit", 1);
+  const replacement = runtime.start();
+  await flush();
+  expect(reset).toHaveBeenCalledTimes(1);
+  expect(workers).toHaveLength(1);
+  finishTeardown();
+  await flush();
+  expect(workers).toHaveLength(2);
+  const next = workers[1];
+  next.emit("message", {
+    type: "host-request",
+    id: 1,
+    method: "host.initialize",
+  });
+  await flush();
+  next.ready();
+  await replacement;
+  expect(
+    old.postMessage.mock.calls.filter(
+      ([message]) => message.type === "host-response"
+    )
+  ).toHaveLength(1);
+});
+
+it.each([true, false])(
+  "returns actionable browser errors while keeping unknown native failures private (known: %s)",
+  async (known) => {
+    await runtime.shutdown();
+    runtime = new BackgroundRuntime({
+      spawnWorker: () => {
+        const worker = new Worker();
+        workers.push(worker);
+        return worker;
+      },
+      services: async (request) => {
+        if (request.method === "host.initialize")
+          return { root: "C:/isolated", runtimeRoot: "C:/runtime" };
+        throw known
+          ? new BrowserCaptureError("BROWSER_TIMEOUT")
+          : Error("private-query=secret");
+      },
+      shutdownTimeoutMs: 10,
+    });
+    const connected = runtime.start();
+    const worker = workers[0];
+    worker.emit("message", {
+      type: "host-request",
+      id: 1,
+      method: "host.initialize",
+    });
+    await flush();
+    worker.ready();
+    await connected;
+    worker.emit("message", {
+      type: "host-request",
+      id: 2,
+      method: "context.browser.capture",
+      params: {},
+    });
+    await flush();
+    const response = worker.postMessage.mock.calls.find(
+      ([message]) => message.id === 2
+    )?.[0];
+    expect(response).toMatchObject({
+      ok: false,
+      error: { code: known ? "BROWSER_TIMEOUT" : "BROWSER_FAILED" },
+    });
+    expect(response.error.message).toContain(known ? "超时" : "网页浏览失败");
+    expect(response.error.message).not.toContain("private-query");
+  }
+);

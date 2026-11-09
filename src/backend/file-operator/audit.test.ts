@@ -363,6 +363,33 @@ it("retains actionable recovery paths after cancellation, audit clearing and bac
   expect((await services.tools.read(task.id)).snapshot.result).toEqual(
     finished.result
   );
+  const read = await services.tools.read(task.id);
+  await services.call("tools.resolveFileRecovery", {
+    taskId: task.id,
+    expectedVersion: read.fileRecoveryVersion!,
+  });
+  const reviewed = await audit();
+  expect(reviewed.revision).not.toBe(history.revision);
+  expect(reviewed.entries).toEqual([
+    {
+      ...history.entries[0],
+      result: { success: false, message: "文件恢复已确认处理" },
+    },
+  ]);
+  await services.tools.clearTaskResult(task.id);
+  expect((await audit()).entries[0]).toMatchObject({
+    timestamp: finished.updatedAt,
+    result: reviewed.entries[0].result,
+  });
+  expect(
+    await fs.readFile(
+      path.join(recovery.backupPath, "previous/old.txt"),
+      "utf8"
+    )
+  ).toBe("old");
+  expect(await fs.readFile(path.join(target, "foreign.txt"), "utf8")).toBe(
+    "external content"
+  );
 });
 
 // Earlier versions saved a global acceptance boundary, which may belong to another tool.
@@ -426,4 +453,43 @@ it("preserves a legacy cross-tool clear boundary after cold archival and later f
   await services.initialize();
   expect((await audit()).entries).toHaveLength(1);
   expect((await audit()).entries[0].method).toBe("检查路径是否存在");
+});
+
+// Startup recovery errors must retain every actionable path in the bounded file-audit projection.
+it("projects interrupted transfer recovery paths and keeps reviewed outcomes distinct from successful execution", () => {
+  const task: ToolTaskSnapshot = {
+    id: "transfer-recovery",
+    operationId: "transfer-recovery",
+    toolId: "aio-file-operator",
+    method: "copy_file",
+    status: "interrupted",
+    createdAt: 1,
+    updatedAt: 2,
+    error: {
+      code: "FILE_TRANSFER_RECOVERY_REQUIRED",
+      message: "Inspect paths",
+    },
+    result: {
+      sourcePath: "/source",
+      targetPath: "/target",
+      backupPath: "/held",
+      stagePath: "/staged",
+      privateBody: "private content",
+    },
+  };
+  const pending = projectFileTaskAudit([task]);
+  expect(pending.entries[0].params).toEqual({
+    源路径: "/source",
+    目标路径: "/target",
+    旧目标保护区: "/held",
+    暂存路径: "/staged",
+  });
+  const reviewed = projectFileTaskAudit([
+    { ...task, fileRecoveryResolvedAt: 3 },
+  ]);
+  expect(reviewed.entries[0]).toEqual({
+    ...pending.entries[0],
+    result: { success: false, message: "文件恢复已确认处理" },
+  });
+  expect(reviewed.revision).not.toBe(pending.revision);
 });

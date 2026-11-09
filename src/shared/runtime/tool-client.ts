@@ -184,6 +184,8 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
         taskId,
         ...(cursor ? { cursor } : {}),
       }),
+    resolveFileRecovery: (taskId: string, expectedVersion: string) =>
+      transport.call("tools.resolveFileRecovery", { taskId, expectedVersion }),
     clearTaskResult: (taskId: string) =>
       transport.call("tools.clearTaskResult", { taskId }),
     cancel: (taskId: string) => transport.call("tools.cancel", { taskId }),

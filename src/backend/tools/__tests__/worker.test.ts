@@ -1079,6 +1079,7 @@ it.each([
   "file-replace",
   "file-create",
   "directory-create",
+  "file-review",
 ])(
   "recovers a crashed %s into its original receipt before packaged Worker startup admits effects",
   async (kind) => {
@@ -1094,7 +1095,7 @@ it.each([
       data = path.join(temp, "data"),
       workspace = path.join(data, "workspace");
     const directory = kind.startsWith("directory"),
-      replacing = kind.endsWith("replace");
+      replacing = kind.endsWith("replace") || kind === "file-review";
     const source = path.join(workspace, "source"),
       target = path.join(workspace, "target");
     const command = {
@@ -1155,11 +1156,47 @@ it.each([
       await expect(
         promisify(execFile)("bun", [script], { cwd: root, windowsHide: true })
       ).rejects.toMatchObject({ code: 73 });
+      if (kind === "file-review")
+        await fs.writeFile(target, "external edit to preserve");
       running = await worker(bundle, data);
       const client = createBackendToolsClient({
         call: (method, payload) => running!.call(method, payload),
       });
-      const task = (await client.findTask(command.operationId))!;
+      let task = (await client.findTask(command.operationId))!;
+      if (kind === "file-review") {
+        expect(task.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+        await expect(client.clearTaskResult(task.id)).rejects.toMatchObject({
+          code: "TASK_RESULT_RECOVERY_REQUIRED",
+        });
+        const read = await client.read(task.id);
+        task = await client.resolveFileRecovery(
+          task.id,
+          read.fileRecoveryVersion!
+        );
+        expect(task.fileRecoveryResolvedAt).toEqual(expect.any(Number));
+        expect(
+          await client.resolveFileRecovery(task.id, read.fileRecoveryVersion!)
+        ).toEqual(task);
+        expect(await fs.readFile(target, "utf8")).toBe(
+          "external edit to preserve"
+        );
+        const paths = task.result as { backupPath: string };
+        expect(await fs.readdir(paths.backupPath)).not.toHaveLength(0);
+        await running.stop();
+        running = await worker(bundle, data);
+        expect(await client.findTask(command.operationId)).toEqual(task);
+        expect(await client.submit(command)).toEqual(task);
+        const cleared = await client.clearTaskResult(task.id);
+        await running.stop();
+        running = await worker(bundle, data);
+        expect(await client.findTask(command.operationId)).toEqual(cleared);
+        expect(await fs.readFile(target, "utf8")).toBe(
+          "external edit to preserve"
+        );
+        expect(await fs.readFile(source, "utf8")).toBe("new file");
+        expect(await fs.readdir(paths.backupPath)).not.toHaveLength(0);
+        return;
+      }
       expect(task).toMatchObject({
         status: "interrupted",
         error: { code: "FILE_TRANSFER_RECOVERED" },

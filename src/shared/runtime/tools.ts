@@ -109,6 +109,8 @@ export interface ToolTaskSnapshot {
   result?: JsonValue;
   /** Explicitly cleared body; the original terminal receipt remains authoritative. */
   resultClearedAt?: number;
+  /** User reviewed the retained files; original outcome and execution time remain intact. */
+  fileRecoveryResolvedAt?: number;
   error?: { code: string; message: string };
   progress?: { message: string; value?: number; data?: JsonValue };
   /** Backend-selected descriptive parameters for audit views; null records capture being disabled. */
@@ -148,6 +150,7 @@ export interface ToolTaskEvent {
     | "waitingApproval"
     | "progress"
     | "resultCleared"
+    | "fileRecoveryResolved"
     | "completed"
     | "failed"
     | "cancelled"
@@ -156,6 +159,8 @@ export interface ToolTaskEvent {
 }
 export interface ToolTaskRead {
   snapshot: ToolTaskSnapshot;
+  /** Opaque version of the recovery outcome currently awaiting user review. */
+  fileRecoveryVersion?: string;
   cursor: ToolTaskCursor;
   resetRequired: boolean;
   events: ToolTaskEvent[];
@@ -198,6 +203,10 @@ export interface ToolRuntimeRpc {
   "tools.taskHistory": {
     params: ToolTaskHistoryQuery;
     result: ToolTaskHistoryPage;
+  };
+  "tools.resolveFileRecovery": {
+    params: { taskId: string; expectedVersion: string };
+    result: ToolTaskSnapshot;
   };
   "tools.clearTaskResult": {
     params: { taskId: string };
@@ -244,6 +253,7 @@ export const TOOL_RUNTIME_METHODS = [
   "tools.taskHistory",
   "tools.findTask",
   "tools.clearTaskResult",
+  "tools.resolveFileRecovery",
   "tools.cancel",
   "tools.cancelAndDrain",
   "tools.listApprovals",

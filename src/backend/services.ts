@@ -943,6 +943,32 @@ export class BackendServices {
       case "tools.taskHistory":
         assertArguments(payload);
         return this.tools.history(payload);
+      case "tools.resolveFileRecovery": {
+        assertArguments(payload);
+        if (
+          Object.keys(payload).some(
+            (key) => !["taskId", "expectedVersion"].includes(key)
+          )
+        )
+          throw new ToolRuntimeError(
+            "INVALID_COMMAND",
+            "请刷新任务详情后确认文件恢复"
+          );
+        const task = await this.tools.resolveFileRecovery(
+          payload.taskId as string,
+          payload.expectedVersion as string
+        );
+        // Save the review first. A retry may finish journal cleanup after a crash or disk error.
+        try {
+          await this.fileReplacements?.acknowledgeTask(task.id);
+        } catch (cause) {
+          createModuleLogger("backend/file-recovery").error(
+            "已保存的文件恢复确认等待下次启动清理日志",
+            cause
+          );
+        }
+        return task;
+      }
       case "tools.clearTaskResult":
         assertArguments(payload);
         if (Object.keys(payload).some((key) => key !== "taskId"))

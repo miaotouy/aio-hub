@@ -1,6 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  hasFileRecoveryError,
+  needsFileRecovery,
+  isFileTransferTask,
+} from "../../shared/runtime/file-recovery";
 import { isToolId } from "../../shared/runtime/tool-id";
 import type {
   ToolSettingsSave,
@@ -227,6 +232,15 @@ export class BackendToolRuntime {
         !terminal(task))
     )
       throw new ToolRuntimeError("INVALID_STORAGE", "工具结果清理记录格式无效");
+    if (
+      task.fileRecoveryResolvedAt !== undefined &&
+      (!Number.isSafeInteger(task.fileRecoveryResolvedAt) ||
+        task.fileRecoveryResolvedAt < 0 ||
+        !terminal(task) ||
+        !isFileTransferTask(task) ||
+        !hasFileRecoveryError(task))
+    )
+      throw new ToolRuntimeError("INVALID_STORAGE", "文件恢复确认记录格式无效");
     if (task.result !== undefined) assertJson(task.result);
     return task;
   }
@@ -963,6 +977,28 @@ export class BackendToolRuntime {
     await this.update(id, outcome, recordRecovery, true);
   }
 
+  private fileRecoveryVersion(task: ToolTaskSnapshot): string | undefined {
+    if (
+      !terminal(task) ||
+      !isFileTransferTask(task) ||
+      !needsFileRecovery(task)
+    )
+      return undefined;
+    return createHash("sha256")
+      .update(
+        stable({
+          id: task.id,
+          operationId: task.operationId,
+          updatedAt: task.updatedAt,
+          error: task.error ?? null,
+          result:
+            task.result === undefined
+              ? { present: false }
+              : { present: true, value: task.result },
+        })
+      )
+      .digest("hex");
+  }
   async read(id: string, cursor?: ToolTaskCursor): Promise<ToolTaskRead> {
     await this.initialize();
     if (!this.closing) await this.flushResults().catch(() => {});
@@ -979,8 +1015,11 @@ export class BackendToolRuntime {
       cursor.generation !== this.generation ||
       cursor.sequence < first - 1 ||
       cursor.sequence > this.sequence;
+    const snapshot = structuredClone(await this.snapshot(id));
+    const fileRecoveryVersion = this.fileRecoveryVersion(snapshot);
     return {
-      snapshot: structuredClone(await this.snapshot(id)),
+      snapshot,
+      ...(fileRecoveryVersion ? { fileRecoveryVersion } : {}),
       cursor: { generation: this.generation, sequence: this.sequence },
       resetRequired,
       events: resetRequired
@@ -1152,11 +1191,7 @@ export class BackendToolRuntime {
       const record = await this.storage.findTask({ id });
       if (!record) return false;
       const task = this.validateRecord(record);
-      if (
-        task.toolId !== "aio-file-operator" ||
-        !["copy_file", "move_file"].includes(task.method)
-      )
-        return false;
+      if (!isFileTransferTask(task)) return false;
       if (
         !terminal(task) ||
         this.running.has(id) ||
@@ -1164,8 +1199,12 @@ export class BackendToolRuntime {
         this.unsaved.has(id)
       )
         return false;
-      // Completed effects and explicitly cleared receipts have already settled their observable outcome.
-      if (task.status === "completed" || task.resultClearedAt !== undefined)
+      // Completed effects, cleared results and reviewed recovery have settled their observable outcome.
+      if (
+        task.status === "completed" ||
+        task.resultClearedAt !== undefined ||
+        task.fileRecoveryResolvedAt !== undefined
+      )
         return true;
       task.error = { code: error.code, message: error.message };
       task.result = error.details;
@@ -1179,6 +1218,84 @@ export class BackendToolRuntime {
       this.archiveSizes.delete(id);
       this.publish(task, task.status);
       return true;
+    });
+  }
+  /** Explicit user review settles the audit record; filesystem contents stay under user control. */
+  async resolveFileRecovery(
+    id: string,
+    expectedVersion: string
+  ): Promise<ToolTaskSnapshot> {
+    if (
+      typeof id !== "string" ||
+      !id ||
+      id.length > 128 ||
+      typeof expectedVersion !== "string" ||
+      !/^[a-f0-9]{64}$/.test(expectedVersion)
+    )
+      throw new ToolRuntimeError(
+        "INVALID_COMMAND",
+        "请刷新任务详情后确认文件恢复"
+      );
+    const available = () => {
+      if (this.closing || this.restoring)
+        throw new ToolRuntimeError(
+          "TOOL_RUNTIME_BUSY",
+          "工具后台正在处理数据，请稍后重试"
+        );
+    };
+    available();
+    await this.initialize();
+    return this.transaction(async () => {
+      available();
+      const record = await this.storage.findTask({ id });
+      available();
+      if (!record)
+        throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
+      const task = this.validateRecord(record);
+      if (
+        !terminal(task) ||
+        this.running.has(id) ||
+        this.pendingResults.has(id) ||
+        this.unsaved.has(id) ||
+        this.resultInUse(task)
+      )
+        throw new ToolRuntimeError(
+          "TASK_RESULT_IN_USE",
+          "任务结果仍在使用或等待保存，请稍后重试"
+        );
+      if (!isFileTransferTask(task) || !hasFileRecoveryError(task))
+        throw new ToolRuntimeError(
+          "FILE_RECOVERY_NOT_REQUIRED",
+          "这项任务没有待确认的文件恢复"
+        );
+      if (task.fileRecoveryResolvedAt !== undefined)
+        return structuredClone(task);
+      if (expectedVersion !== this.fileRecoveryVersion(task))
+        throw new ToolRuntimeError(
+          "FILE_RECOVERY_CHANGED",
+          "文件恢复信息已更新，请刷新并检查当前路径后再确认"
+        );
+      task.fileRecoveryResolvedAt = Math.max(Date.now(), task.updatedAt);
+      try {
+        await this.storage.write({ ...this.state, tasks: [record] }, [id]);
+      } catch (cause) {
+        throw Object.assign(
+          new ToolRuntimeError(
+            "FILE_RECOVERY_NOT_SAVED",
+            "文件恢复确认保存失败，请检查磁盘空间和文件占用后重试"
+          ),
+          { cause }
+        );
+      }
+      this.state = {
+        ...this.state,
+        tasks: this.state.tasks.map((current) =>
+          current.snapshot.id === id ? record : current
+        ),
+      };
+      this.archiveSizes.delete(id);
+      this.publish(task, "fileRecoveryResolved");
+      return structuredClone(task);
     });
   }
   async clearTaskResult(id: string): Promise<ToolTaskSnapshot> {
@@ -1199,13 +1316,7 @@ export class BackendToolRuntime {
         .clearResult(id, Date.now(), (record) => {
           const task = this.validateRecord(record);
           available();
-          if (
-            [
-              "FILE_REPLACE_BACKUP_RETAINED",
-              "FILE_MOVE_SOURCE_RETAINED",
-              "FILE_TRANSFER_RECOVERY_REQUIRED",
-            ].includes(task.error?.code ?? "")
-          )
+          if (needsFileRecovery(task))
             throw new ToolRuntimeError(
               "TASK_RESULT_RECOVERY_REQUIRED",
               "任务包含待处理的文件恢复信息，请先完成文件恢复"

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { hasFileRecoveryError } from "../../shared/runtime/file-recovery";
 import type {
   ToolArguments,
   ToolTaskSnapshot,
@@ -89,6 +90,8 @@ const failures: Record<string, string> = {
   FILE_CHANGED: "文件内容已变化，请重新读取后重试",
   FILE_EXISTS: "目标已存在，请确认覆盖或选择其他路径",
   FILE_REPLACE_BACKUP_RETAINED: "旧目标已保留在保护区，请检查目标与保留路径",
+  FILE_TRANSFER_RECOVERY_REQUIRED:
+    "文件操作现场已保留，请检查源、目标、暂存与保护区",
   FILE_NOT_FOUND: "待操作的文件已不存在，请检查路径",
   FILE_MOVE_SOURCE_RETAINED: "目标已发布，部分源内容保留，请检查两处路径",
   FILE_PERMISSION_REQUIRED: "文件操作需要审批，请重新发起并确认",
@@ -121,11 +124,9 @@ function project(task: ToolTaskSnapshot): OperationLogEntry {
   const params = task.requestSummary ?? summarizeFileRequest(historical);
   const safeParams = { ...params };
   const recoveryCode = task.error?.code;
-  const needsRecovery =
-    recoveryCode === "FILE_REPLACE_BACKUP_RETAINED" ||
-    recoveryCode === "FILE_MOVE_SOURCE_RETAINED";
+  const recoveryOutcome = hasFileRecoveryError(task);
   if (
-    needsRecovery &&
+    recoveryOutcome &&
     value &&
     typeof value === "object" &&
     !Array.isArray(value)
@@ -135,6 +136,7 @@ function project(task: ToolTaskSnapshot): OperationLogEntry {
       ["sourcePath", "源路径"],
       ["targetPath", "目标路径"],
       ["backupPath", "旧目标保护区"],
+      ["stagePath", "暂存路径"],
     ])
       if (typeof value[field] === "string")
         safeParams[label] = clean(value[field]);
@@ -155,14 +157,16 @@ function project(task: ToolTaskSnapshot): OperationLogEntry {
       success,
       message: success
         ? "操作已完成"
-        : needsRecovery
-          ? failures[recoveryCode!]
-          : task.status === "cancelled"
-            ? "操作已取消"
-            : task.status === "interrupted"
-              ? "操作已中断，请确认文件状态后重试"
-              : (failures[task.error?.code ?? ""] ??
-                "文件操作失败，请检查路径、权限和文件状态后重试"),
+        : task.fileRecoveryResolvedAt !== undefined
+          ? "文件恢复已确认处理"
+          : recoveryOutcome
+            ? failures[recoveryCode!]
+            : task.status === "cancelled"
+              ? "操作已取消"
+              : task.status === "interrupted"
+                ? "操作已中断，请确认文件状态后重试"
+                : (failures[task.error?.code ?? ""] ??
+                  "文件操作失败，请检查路径、权限和文件状态后重试"),
     },
   };
 }

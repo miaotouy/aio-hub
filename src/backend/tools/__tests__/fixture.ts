@@ -133,6 +133,11 @@ export function createToolFixtureWithPolicy(
             return runtime.history(
               payload as ToolRuntimeRpc["tools.taskHistory"]["params"]
             );
+          case "tools.resolveFileRecovery": {
+            const p =
+              payload as ToolRuntimeRpc["tools.resolveFileRecovery"]["params"];
+            return runtime.resolveFileRecovery(p.taskId, p.expectedVersion);
+          }
           case "tools.clearTaskResult":
             return runtime.clearTaskResult(
               (payload as ToolRuntimeRpc["tools.clearTaskResult"]["params"])

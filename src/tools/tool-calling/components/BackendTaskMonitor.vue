@@ -3,6 +3,10 @@
 import { ElMessageBox } from "element-plus";
 import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
 import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
+import {
+  needsFileRecovery as needsRecovery,
+  isFileTransferTask,
+} from "@/shared/runtime/file-recovery";
 import { backendToolsClient } from "@/services/backend-tools-client";
 import { toolCatalog } from "@/services/tool-catalog";
 import type {
@@ -14,6 +18,7 @@ import type {
 const tasks = shallowRef<ToolTaskSnapshot[]>([]);
 const selectedId = ref("");
 const selected = shallowRef<ToolTaskSnapshot>();
+const selectedRecoveryVersion = ref<string>();
 const detailLoading = ref(false);
 const detailError = ref("");
 const nextPage = shallowRef<ToolTaskHistoryCursor>();
@@ -36,12 +41,6 @@ const labels: Record<ToolTaskStatus, string> = {
 };
 const active = (task: ToolTaskSnapshot) =>
   ["accepted", "running", "waitingApproval"].includes(task.status);
-const needsRecovery = (task: ToolTaskSnapshot) =>
-  [
-    "FILE_REPLACE_BACKUP_RETAINED",
-    "FILE_MOVE_SOURCE_RETAINED",
-    "FILE_TRANSFER_RECOVERY_REQUIRED",
-  ].includes(task.error?.code ?? "");
 const title = (task: ToolTaskSnapshot) => {
   const tool = toolCatalog.get(task.toolId);
   const method = tool?.methods.find((method) => method.name === task.method);
@@ -64,10 +63,12 @@ async function readSelected() {
     selected.value?.id === id &&
     summary &&
     !active(selected.value) &&
+    !needsRecovery(selected.value) &&
     selected.value.updatedAt === summary.updatedAt &&
     selected.value.status === summary.status &&
     selected.value.error?.code === summary.error?.code &&
-    selected.value.resultClearedAt === summary.resultClearedAt
+    selected.value.resultClearedAt === summary.resultClearedAt &&
+    selected.value.fileRecoveryResolvedAt === summary.fileRecoveryResolvedAt
   )
     return;
   const version = ++detailVersion;
@@ -77,6 +78,7 @@ async function readSelected() {
     if (disposed || version !== detailVersion || selectedId.value !== id)
       return;
     selected.value = value.snapshot;
+    selectedRecoveryVersion.value = value.fileRecoveryVersion;
     detailError.value = "";
   } catch (failure) {
     if (!disposed && version === detailVersion && selectedId.value === id)
@@ -90,6 +92,7 @@ function selectTask(id: string) {
   detailVersion++;
   selectedId.value = id;
   selected.value = undefined;
+  selectedRecoveryVersion.value = undefined;
   detailError.value = "";
   void readSelected();
 }
@@ -153,9 +156,69 @@ async function act(decision: "approve" | "deny" | "cancel") {
     acting.value = false;
   }
 }
+function applySnapshot(snapshot: ToolTaskSnapshot) {
+  if (disposed) return;
+  const { result: _body, ...summary } = snapshot;
+  tasks.value = tasks.value.map((current) =>
+    current.id === snapshot.id ? summary : current
+  );
+  if (selectedId.value === snapshot.id) {
+    detailVersion++;
+    selected.value = snapshot;
+    selectedRecoveryVersion.value = undefined;
+    detailLoading.value = false;
+  }
+}
+async function resolveRecovery() {
+  const task = selected.value;
+  const version = selectedRecoveryVersion.value;
+  if (
+    !task ||
+    !version ||
+    acting.value ||
+    active(task) ||
+    !isFileTransferTask(task) ||
+    !needsRecovery(task)
+  )
+    return;
+  acting.value = true;
+  actionError.value = "";
+  try {
+    try {
+      await ElMessageBox.confirm(
+        "请先检查结果中的源路径、目标路径和保留文件，完成所需的手动整理后再确认。确认会保存处理状态，执行结果可另行清除。",
+        "确认文件恢复已处理",
+        {
+          type: "warning",
+          confirmButtonText: "已检查并处理",
+          cancelButtonText: "继续检查",
+          lockScroll: false,
+        }
+      );
+    } catch (failure) {
+      if (failure === "cancel" || failure === "close") return;
+      throw failure;
+    }
+    applySnapshot(
+      await backendToolsClient.resolveFileRecovery(task.id, version)
+    );
+  } catch (failure) {
+    if (!disposed)
+      actionError.value =
+        failure instanceof Error ? failure.message : "确认失败，请刷新后重试";
+  } finally {
+    acting.value = false;
+  }
+}
 async function clearResult() {
   const task = selected.value;
-  if (!task || active(task) || task.result === undefined || acting.value)
+  if (
+    !task ||
+    active(task) ||
+    needsRecovery(task) ||
+    task.result === undefined ||
+    acting.value
+  )
     return;
   acting.value = true;
   actionError.value = "";
@@ -176,16 +239,7 @@ async function clearResult() {
       throw failure;
     }
     const cleared = await backendToolsClient.clearTaskResult(task.id);
-    if (disposed) return;
-    const { result: _body, ...summary } = cleared;
-    tasks.value = tasks.value.map((current) =>
-      current.id === cleared.id ? summary : current
-    );
-    if (selectedId.value === cleared.id) {
-      detailVersion++;
-      selected.value = cleared;
-      detailLoading.value = false;
-    }
+    applySnapshot(cleared);
   } catch (failure) {
     if (!disposed)
       actionError.value =
@@ -248,8 +302,22 @@ onUnmounted(() => {
             <span>{{ labels[selected.status] }}</span>
           </header>
           <p v-if="selected.progress">{{ selected.progress.message }}</p>
-          <div v-if="selected.error" class="task-error" role="alert">
-            {{ selected.error.message }}
+          <div
+            v-if="selected.error"
+            class="task-error"
+            :class="{
+              'task-error-settled':
+                selected.fileRecoveryResolvedAt !== undefined,
+            }"
+            :role="
+              selected.fileRecoveryResolvedAt !== undefined
+                ? undefined
+                : 'alert'
+            "
+          >
+            <span v-if="selected.fileRecoveryResolvedAt !== undefined"
+              >原执行提示：</span
+            >{{ selected.error.message }}
           </div>
           <section
             v-if="
@@ -309,6 +377,25 @@ onUnmounted(() => {
               >取消任务</el-button
             >
           </div>
+          <section
+            v-if="needsRecovery(selected) && isFileTransferTask(selected)"
+            class="task-approval"
+          >
+            <p>检查执行结果中的保留路径，并完成文件整理后确认。</p>
+            <el-button
+              :disabled="acting || active(selected) || !selectedRecoveryVersion"
+              data-testid="task-resolve-recovery"
+              @click="resolveRecovery"
+              >确认已处理</el-button
+            >
+          </section>
+          <p
+            v-else-if="selected.fileRecoveryResolvedAt !== undefined"
+            class="task-placeholder"
+            role="status"
+          >
+            文件恢复已确认处理
+          </p>
           <template v-if="selected.result !== undefined"
             ><div class="result-header">
               <h4>执行结果</h4>
@@ -449,6 +536,9 @@ onUnmounted(() => {
   padding: 10px 16px;
   color: var(--el-color-danger);
   overflow-wrap: anywhere;
+}
+.task-error-settled {
+  color: var(--el-text-color-secondary);
 }
 .task-placeholder {
   padding: 16px;

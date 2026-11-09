@@ -813,3 +813,203 @@ it("attaches file recovery to hot and archived interrupted receipts without repl
   await next.recordFileRecovery("file-cold", recovered);
   expect((await next.read("file-cold")).snapshot).toEqual(cleared);
 });
+
+// User review protects the recovery outcome shown in the dialog and preserves cold receipts across restarts.
+it.each(["hot", "cold"])(
+  "settles reviewed %s file recovery once without losing its original outcome",
+  async (tier) => {
+    const repository = storage();
+    const original = record("reviewed", "retained paths");
+    Object.assign(original.snapshot, {
+      toolId: "aio-file-operator",
+      method: "move_file",
+      status: "cancelled",
+      error: {
+        code:
+          tier === "hot"
+            ? "FILE_REPLACE_BACKUP_RETAINED"
+            : "FILE_MOVE_SOURCE_RETAINED",
+        message: "Inspect paths",
+      },
+      approval: {
+        id: "approval",
+        title: "Allowed",
+        details: {},
+        status: "approved",
+        requestedAt: 1,
+        resolvedAt: 2,
+      },
+    });
+    await repository.write(state([original, record("unrelated", "keep me")]));
+    if (tier === "cold") await repository.archive(["reviewed"], 3);
+    const value = await runtime(vi.fn(), repository);
+    const before = await value.read("reviewed");
+    expect(before.fileRecoveryVersion).toMatch(/^[a-f0-9]{64}$/);
+    await expect(value.clearTaskResult("reviewed")).rejects.toMatchObject({
+      code: "TASK_RESULT_RECOVERY_REQUIRED",
+    });
+    const [resolved, retry] = await Promise.all([
+      value.resolveFileRecovery("reviewed", before.fileRecoveryVersion!),
+      value.resolveFileRecovery("reviewed", before.fileRecoveryVersion!),
+    ]);
+    expect(retry).toEqual(resolved);
+    expect(resolved).toEqual({
+      ...before.snapshot,
+      fileRecoveryResolvedAt: expect.any(Number),
+    });
+    expect(
+      (await value.read("reviewed", before.cursor)).events.filter(
+        (event) => event.kind === "fileRecoveryResolved"
+      )
+    ).toHaveLength(1);
+    expect((await value.read("reviewed")).fileRecoveryVersion).toBeUndefined();
+    expect((await repository.findTask({ id: "reviewed" }))?.fingerprint).toBe(
+      original.fingerprint
+    );
+    expect((await value.read("unrelated")).snapshot.result).toBe("keep me");
+    await value.recordFileRecovery(
+      "reviewed",
+      new ToolRecoveryError(
+        "FILE_TRANSFER_RECOVERY_REQUIRED",
+        "Old journal replay",
+        { changed: true }
+      )
+    );
+    expect((await value.read("reviewed")).snapshot).toEqual(resolved);
+    await value.shutdown();
+    await expect(
+      value.resolveFileRecovery("reviewed", before.fileRecoveryVersion!)
+    ).rejects.toMatchObject({ code: "TOOL_RUNTIME_BUSY" });
+    const restored = await runtime(vi.fn());
+    expect((await restored.read("reviewed")).snapshot).toEqual(resolved);
+    if (tier === "cold")
+      expect(
+        (await restored.list()).some((task) => task.id === "reviewed")
+      ).toBe(false);
+    const cleared = await restored.clearTaskResult("reviewed");
+    expect(cleared.fileRecoveryResolvedAt).toBe(
+      resolved.fileRecoveryResolvedAt
+    );
+    expect(cleared.result).toBeUndefined();
+    expect(
+      await restored.resolveFileRecovery(
+        "reviewed",
+        before.fileRecoveryVersion!
+      )
+    ).toEqual(cleared);
+  }
+);
+
+it("rejects stale recovery review and rolls back a denied acknowledgment before retry", async () => {
+  const repository = storage();
+  const original = record("review", "first paths");
+  Object.assign(original.snapshot, {
+    toolId: "aio-file-operator",
+    method: "copy_file",
+    status: "interrupted",
+    error: { code: "FILE_TRANSFER_RECOVERY_REQUIRED", message: "Inspect" },
+  });
+  await repository.write(state([original]));
+  const value = await runtime(vi.fn(), repository);
+  const old = await value.read("review");
+  const enteredRestore = deferred(),
+    releaseRestore = deferred();
+  const restoring = value.withRepositoryRestore(undefined, false, async () => {
+    enteredRestore.resolve();
+    await releaseRestore.promise;
+  });
+  await enteredRestore.promise;
+  try {
+    await expect(
+      value.resolveFileRecovery("review", old.fileRecoveryVersion!)
+    ).rejects.toMatchObject({ code: "TOOL_RUNTIME_BUSY" });
+  } finally {
+    releaseRestore.resolve();
+    await restoring;
+  }
+  await value.recordFileRecovery(
+    "review",
+    new ToolRecoveryError("FILE_TRANSFER_RECOVERY_REQUIRED", "Inspect", {
+      backupPath: "/current-backup",
+    })
+  );
+  const current = await value.read("review");
+  expect(current.snapshot.updatedAt).toBe(old.snapshot.updatedAt);
+  expect(current.fileRecoveryVersion).not.toBe(old.fileRecoveryVersion);
+  await expect(
+    value.resolveFileRecovery("review", old.fileRecoveryVersion!)
+  ).rejects.toMatchObject({ code: "FILE_RECOVERY_CHANGED" });
+  const db = new DatabaseSync(path.join(root, "backend/tool-runtime.sqlite"));
+  try {
+    db.exec(
+      "CREATE TRIGGER deny_review BEFORE UPDATE ON tool_tasks WHEN json_extract(NEW.snapshot_json,'$.fileRecoveryResolvedAt') IS NOT NULL BEGIN SELECT RAISE(ABORT,'injected disk failure'); END"
+    );
+    await expect(
+      value.resolveFileRecovery("review", current.fileRecoveryVersion!)
+    ).rejects.toMatchObject({ code: "FILE_RECOVERY_NOT_SAVED" });
+    expect(await value.read("review")).toEqual(current);
+    expect((await repository.findTask({ id: "review" }))?.snapshot).toEqual(
+      current.snapshot
+    );
+    db.exec("DROP TRIGGER deny_review");
+    const saved = await value.resolveFileRecovery(
+      "review",
+      current.fileRecoveryVersion!
+    );
+    expect(saved.fileRecoveryResolvedAt).toEqual(expect.any(Number));
+    expect(saved.result).toEqual({ backupPath: "/current-backup" });
+  } finally {
+    db.close();
+  }
+});
+
+it("keeps parent-owned recovery pending and rejects acknowledgment on unrelated tasks", async () => {
+  const repository = storage();
+  const original = record("owned-recovery", "paths");
+  Object.assign(original.snapshot, {
+    toolId: "aio-file-operator",
+    method: "move_file",
+    status: "failed",
+    error: { code: "FILE_TRANSFER_RECOVERY_REQUIRED", message: "Inspect" },
+    owner: {
+      kind: "chatGeneration",
+      sessionId: "session",
+      generationId: "generation",
+    },
+  });
+  const unrelated = record("unrelated-recovery", "paths");
+  unrelated.snapshot.error = original.snapshot.error;
+  await repository.write(state([original, unrelated]));
+  let inUse = true;
+  const value = new BackendToolRuntime(
+    new BackendToolRegistry({ debug() {}, info() {}, warn() {}, error() {} }),
+    repository,
+    undefined,
+    undefined,
+    undefined,
+    () => inUse
+  );
+  runtimes.push(value);
+  const before = await value.read("owned-recovery");
+  await expect(
+    value.resolveFileRecovery("owned-recovery", before.fileRecoveryVersion!)
+  ).rejects.toMatchObject({ code: "TASK_RESULT_IN_USE" });
+  expect((await value.read("owned-recovery")).snapshot).toEqual(
+    before.snapshot
+  );
+  inUse = false;
+  await expect(
+    value.resolveFileRecovery("unrelated-recovery", before.fileRecoveryVersion!)
+  ).rejects.toMatchObject({ code: "FILE_RECOVERY_NOT_REQUIRED" });
+  await expect(
+    value.clearTaskResult("unrelated-recovery")
+  ).rejects.toMatchObject({ code: "TASK_RESULT_RECOVERY_REQUIRED" });
+  expect(
+    (
+      await value.resolveFileRecovery(
+        "owned-recovery",
+        before.fileRecoveryVersion!
+      )
+    ).fileRecoveryResolvedAt
+  ).toEqual(expect.any(Number));
+});

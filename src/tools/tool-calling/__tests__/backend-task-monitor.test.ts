@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
   resolveApproval: vi.fn(),
   clearTaskResult: vi.fn(),
+  resolveFileRecovery: vi.fn(),
   confirm: vi.fn(),
 }));
 vi.mock("element-plus", () => ({ ElMessageBox: { confirm: mocks.confirm } }));
@@ -167,4 +168,134 @@ it("keeps a saved result on cancelled confirmation and reports a failed clear wi
   expect(mocks.clearTaskResult).toHaveBeenCalledExactlyOnceWith("a");
   expect(wrapper.get(".task-detail").text()).toContain("a output");
   expect(wrapper.get('[role="alert"]').text()).toContain("Storage unavailable");
+});
+
+const recoveryTask = (id = "recovery"): ToolTaskSnapshot => ({
+  ...task(id, "Inspect retained files"),
+  toolId: "aio-file-operator",
+  method: "move_file",
+  status: "interrupted",
+  error: {
+    code: "FILE_TRANSFER_RECOVERY_REQUIRED",
+    message: "Check the retained paths",
+  },
+});
+// Review and clearing are separate actions; cancelling the dialog must preserve both files and the recovery report.
+it("keeps recovery protected on cancellation and enables a separate clear after review", async () => {
+  const pending = recoveryTask(),
+    saved = { ...pending, fileRecoveryResolvedAt: 10 };
+  mocks.taskHistory.mockResolvedValue({ tasks: [pending] });
+  mocks.read.mockResolvedValue({
+    snapshot: pending,
+    fileRecoveryVersion: "version-a",
+  });
+  mocks.confirm.mockRejectedValueOnce("cancel").mockResolvedValue(undefined);
+  mocks.resolveFileRecovery.mockResolvedValue(saved);
+  view();
+  await flushPromises();
+  expect(
+    wrapper.get('[data-testid="task-clear-result"]').attributes("disabled")
+  ).toBeDefined();
+  await wrapper.get('[data-testid="task-resolve-recovery"]').trigger("click");
+  await flushPromises();
+  expect(mocks.resolveFileRecovery).not.toHaveBeenCalled();
+  await wrapper.get('[data-testid="task-resolve-recovery"]').trigger("click");
+  await flushPromises();
+  expect(mocks.resolveFileRecovery).toHaveBeenCalledExactlyOnceWith(
+    pending.id,
+    "version-a"
+  );
+  expect(mocks.clearTaskResult).not.toHaveBeenCalled();
+  expect(wrapper.get(".task-detail").text()).toContain(
+    "Inspect retained files"
+  );
+  expect(
+    wrapper.get('[data-testid="task-clear-result"]').attributes("disabled")
+  ).toBeUndefined();
+});
+it("reviews the captured recovery version without replacing a newly selected task", async () => {
+  const pending = recoveryTask(),
+    dialog = deferred<void>();
+  mocks.taskHistory.mockResolvedValue({ tasks: [pending, task("other")] });
+  mocks.read.mockImplementation(async (id) =>
+    id === pending.id
+      ? { snapshot: pending, fileRecoveryVersion: "captured-version" }
+      : { snapshot: task(id, "other output") }
+  );
+  mocks.confirm.mockReturnValue(dialog.promise);
+  mocks.resolveFileRecovery.mockResolvedValue({
+    ...pending,
+    fileRecoveryResolvedAt: 10,
+  });
+  view();
+  await flushPromises();
+  await wrapper.get('[data-testid="task-resolve-recovery"]').trigger("click");
+  await wrapper.findAll(".task-row")[1].trigger("click");
+  await flushPromises();
+  dialog.resolve();
+  await flushPromises();
+  expect(mocks.resolveFileRecovery).toHaveBeenCalledExactlyOnceWith(
+    pending.id,
+    "captured-version"
+  );
+  expect(wrapper.get(".task-detail").text()).toContain("other output");
+});
+it("refreshes changed recovery bodies and cross-window review markers while preserving failed confirmation", async () => {
+  const pending = recoveryTask();
+  mocks.taskHistory.mockResolvedValue({ tasks: [pending] });
+  mocks.read.mockResolvedValue({
+    snapshot: pending,
+    fileRecoveryVersion: "old",
+  });
+  mocks.confirm.mockResolvedValue(undefined);
+  mocks.resolveFileRecovery.mockRejectedValue(
+    new Error("Recovery changed; refresh")
+  );
+  view();
+  await flushPromises();
+  await wrapper.get('[data-testid="task-resolve-recovery"]').trigger("click");
+  await flushPromises();
+  expect(wrapper.get('[role="alert"]').text()).toContain(
+    "Recovery changed; refresh"
+  );
+  expect(
+    wrapper.get('[data-testid="task-clear-result"]').attributes("disabled")
+  ).toBeDefined();
+  const changed = { ...pending, result: "Current retained files" };
+  mocks.read.mockResolvedValue({
+    snapshot: changed,
+    fileRecoveryVersion: "current",
+  });
+  await vi.advanceTimersByTimeAsync(1000);
+  await flushPromises();
+  expect(wrapper.get(".task-detail").text()).toContain(
+    "Current retained files"
+  );
+  mocks.resolveFileRecovery.mockResolvedValue({
+    ...changed,
+    fileRecoveryResolvedAt: 10,
+  });
+  await wrapper.get('[data-testid="task-resolve-recovery"]').trigger("click");
+  await flushPromises();
+  expect(mocks.resolveFileRecovery).toHaveBeenLastCalledWith(
+    pending.id,
+    "current"
+  );
+  // A result cleared in another window invalidates the settled cache without changing execution time.
+  const cleared = {
+    ...changed,
+    result: undefined,
+    fileRecoveryResolvedAt: 10,
+    resultClearedAt: 11,
+  };
+  mocks.taskHistory.mockResolvedValue({ tasks: [cleared] });
+  mocks.read.mockResolvedValue({ snapshot: cleared });
+  await vi.advanceTimersByTimeAsync(1000);
+  await flushPromises();
+  expect(wrapper.get(".task-detail").text()).not.toContain(
+    "Current retained files"
+  );
+  expect(wrapper.find('[data-testid="task-clear-result"]').exists()).toBe(
+    false
+  );
 });

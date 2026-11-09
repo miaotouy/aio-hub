@@ -19,12 +19,28 @@ export class MemoryStorage implements ToolRuntimeStorage {
   async read() {
     return structuredClone(this.value);
   }
-  async write(value: ToolRuntimeState) {
+  async write(value: ToolRuntimeState, taskIds?: readonly string[]) {
     if (this.fail) throw new Error("disk unavailable");
     for (const record of value.tasks)
       if (!this.order.has(record.snapshot.id))
         this.order.set(record.snapshot.id, this.order.size);
-    this.value = structuredClone(value);
+    if (taskIds === undefined) this.value = structuredClone(value);
+    else {
+      const selected = new Set(taskIds);
+      const hot = [...(this.value?.tasks ?? [])];
+      for (const record of value.tasks) {
+        const id = record.snapshot.id;
+        if (!selected.has(id)) continue;
+        if (this.archived.has(id))
+          this.archived.set(id, structuredClone(record));
+        else {
+          const index = hot.findIndex((current) => current.snapshot.id === id);
+          if (index < 0) hot.push(structuredClone(record));
+          else hot[index] = structuredClone(record);
+        }
+      }
+      this.value = { ...structuredClone(value), tasks: hot };
+    }
   }
   private records() {
     return [...(this.value?.tasks ?? []), ...this.archived.values()].sort(

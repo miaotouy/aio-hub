@@ -681,3 +681,42 @@ it("retains an unverified partial exclusive copy after a real owner dies while w
     size: 600001,
   });
 });
+
+// A review consumes only this task's settled report, even if another process is still handling a newer operation.
+it("acknowledges a task's settled reports while leaving active journals and retained files available", async () => {
+  const first = await paused("committed");
+  await first.crash();
+  const recovery = store();
+  const report = (await recovery.recover())[0];
+  expect(report.error.code).toBe("FILE_MOVE_SOURCE_RETAINED");
+  const active = await paused("staging");
+  await recovery.acknowledgeTask("unrelated-task");
+  const db = new DatabaseSync(
+    path.join(data, FILE_REPLACEMENT_ROOT, "journal.sqlite")
+  );
+  try {
+    expect(db.prepare("SELECT count(*) AS n FROM replacements").get()?.n).toBe(
+      2
+    );
+    await recovery.acknowledgeTask(report.taskId);
+    await recovery.acknowledgeTask(report.taskId);
+    const remaining = db.prepare("SELECT record FROM replacements").all();
+    expect(remaining).toHaveLength(1);
+    expect(JSON.parse(String(remaining[0].record))).toMatchObject({
+      phase: "staging",
+      pid: active.child.pid,
+    });
+    expect(
+      db
+        .prepare("SELECT 1 FROM replacement_entries WHERE operation_id=?")
+        .get(report.id)
+    ).toBeUndefined();
+    expect(await fs.readFile(target("a.txt"), "utf8")).toBe("new a");
+    expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
+      "new a"
+    );
+  } finally {
+    db.close();
+    await active.crash();
+  }
+});

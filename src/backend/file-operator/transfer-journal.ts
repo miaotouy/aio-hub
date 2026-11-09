@@ -387,6 +387,13 @@ export class FileReplacementJournals {
       return reports;
     })());
   }
+  /** User review consumes settled reports only; active recovery and external files are untouched. */
+  async acknowledgeTask(taskId: string) {
+    const db = await this.database();
+    db.prepare(
+      "DELETE FROM replacements WHERE json_extract(record,'$.taskId')=? AND json_extract(record,'$.phase')='settled'"
+    ).run(taskId);
+  }
   async acknowledge(id: string) {
     const db = await this.database();
     // An acknowledged report has already reached its durable task receipt.

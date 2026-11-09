@@ -438,3 +438,49 @@ it("preserves explicit result clearing through stale overwrite restore and a fre
   ).toEqual(cleared);
   expect(fresh.invoke).not.toHaveBeenCalled();
 });
+
+// Recovery review travels with receipts, while a stale overwrite keeps the local acknowledgment authoritative.
+it("keeps file recovery review across stale overwrite and fresh owner restore", async () => {
+  const source = await owner("source"),
+    target = await owner("target"),
+    fresh = await owner("fresh");
+  const original = {
+    fingerprint: "b".repeat(64),
+    snapshot: {
+      id: "reviewed-file",
+      operationId: "reviewed-file",
+      toolId: "aio-file-operator",
+      method: "move_file",
+      status: "interrupted" as const,
+      createdAt: 1,
+      updatedAt: 2,
+      error: { code: "FILE_TRANSFER_RECOVERY_REQUIRED", message: "Inspect" },
+      result: { backupPath: "/held" },
+    },
+  };
+  await source.storage.write(
+    { version: 1, settings: { revision: 0, tools: {} }, tasks: [original] },
+    [original.snapshot.id]
+  );
+  await source.storage.archive([original.snapshot.id], 3);
+  await target.archives.import(await transfer(source, target));
+  const pending = await target.tools.read(original.snapshot.id);
+  const reviewed = await target.tools.resolveFileRecovery(
+    original.snapshot.id,
+    pending.fileRecoveryVersion!
+  );
+  await target.archives.import(await transfer(source, target));
+  expect((await target.tools.read(original.snapshot.id)).snapshot).toEqual(
+    reviewed
+  );
+  await fresh.archives.import(await transfer(target, fresh));
+  expect((await fresh.tools.read(original.snapshot.id)).snapshot).toEqual(
+    reviewed
+  );
+  expect(
+    (await fresh.tools.list()).some((task) => task.id === original.snapshot.id)
+  ).toBe(false);
+  const cleared = await fresh.tools.clearTaskResult(original.snapshot.id);
+  expect(cleared.fileRecoveryResolvedAt).toBe(reviewed.fileRecoveryResolvedAt);
+  expect(fresh.invoke).not.toHaveBeenCalled();
+});

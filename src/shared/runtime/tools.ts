@@ -118,6 +118,21 @@ export interface ToolTaskSnapshot {
   approvalOrigin?: import("../../services/decision-arbiter/types").ArbiterAuditInfo["origin"];
   owner?: ToolTaskOwner;
 }
+/** Stable keyset cursor; newly accepted tasks never shift an older history page. */
+export interface ToolTaskHistoryCursor {
+  createdAt: number;
+  id: string;
+}
+export interface ToolTaskHistoryQuery {
+  limit?: number;
+  before?: ToolTaskHistoryCursor;
+  toolId?: string;
+}
+export interface ToolTaskHistoryPage {
+  /** Summaries intentionally exclude result bodies; getTask reads one complete record. */
+  tasks: Omit<ToolTaskSnapshot, "result">[];
+  next?: ToolTaskHistoryCursor;
+}
 export interface ToolTaskCursor {
   generation: string;
   sequence: number;
@@ -175,7 +190,16 @@ export interface ToolRuntimeRpc {
     params: { taskId: string; cursor?: ToolTaskCursor };
     result: ToolTaskRead;
   };
+  /** Hot tasks only. History and operation lookup include archived records. */
   "tools.listTasks": { params: null; result: ToolTaskSnapshot[] };
+  "tools.taskHistory": {
+    params: ToolTaskHistoryQuery;
+    result: ToolTaskHistoryPage;
+  };
+  "tools.findTask": {
+    params: { operationId: string };
+    result: ToolTaskSnapshot | null;
+  };
   "tools.cancel": { params: { taskId: string }; result: ToolTaskSnapshot };
   "tools.cancelAndDrain": {
     params: { taskId: string };
@@ -210,6 +234,8 @@ export const TOOL_RUNTIME_METHODS = [
   "tools.describeAgent",
   "tools.getTask",
   "tools.listTasks",
+  "tools.taskHistory",
+  "tools.findTask",
   "tools.cancel",
   "tools.cancelAndDrain",
   "tools.listApprovals",

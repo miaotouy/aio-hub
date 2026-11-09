@@ -151,6 +151,10 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
     getContext: (toolId: string, settings: ToolArguments) =>
       transport.call("tools.getContext", { toolId, settings }),
     listTasks: () => transport.call("tools.listTasks", null),
+    taskHistory: (query: ToolRuntimeRpc["tools.taskHistory"]["params"] = {}) =>
+      transport.call("tools.taskHistory", query),
+    findTask: (operationId: string) =>
+      transport.call("tools.findTask", { operationId }),
     listApprovals: () => transport.call("tools.listApprovals", null),
     resolveApproval: (
       decision: ToolRuntimeRpc["tools.resolveApproval"]["params"]

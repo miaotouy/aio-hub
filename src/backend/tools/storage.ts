@@ -3,6 +3,8 @@
 
 import type {
   ToolRuntimeSettings,
+  ToolTaskHistoryQuery,
+  ToolTaskHistoryPage,
   ToolTaskSnapshot,
 } from "../../shared/runtime/tools";
 export interface StoredToolTask {
@@ -17,7 +19,20 @@ export interface ToolRuntimeState {
 }
 export interface ToolRuntimeStorage {
   read(): Promise<unknown>;
-  /** Omitted taskIds replaces the journal; an empty list updates settings only. */
+  /** Omitted taskIds replaces hot records while retaining archives; an empty list updates settings only. */
   write(state: ToolRuntimeState, taskIds?: readonly string[]): Promise<void>;
+  findTask(
+    key: { id: string } | { operationId: string }
+  ): Promise<StoredToolTask | undefined>;
+  history(query: ToolTaskHistoryQuery): Promise<ToolTaskHistoryPage>;
+  project(filter: {
+    toolId?: string;
+    generationId?: string;
+    results?: boolean;
+    /** Retains a saved audit boundary even when its task belongs to another tool. */
+    includeId?: string;
+  }): Promise<ToolTaskSnapshot[]>;
+  /** Marks terminal records cold without deleting receipts, admission or results. */
+  archive(ids: readonly string[], at: number): Promise<void>;
   close?(): Promise<void>;
 }

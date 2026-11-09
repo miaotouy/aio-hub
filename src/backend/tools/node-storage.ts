@@ -6,6 +6,12 @@ import path from "node:path";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { openSessionDatabase, type SessionDatabase } from "../chat/database";
 import type {
+  ToolTaskHistoryQuery,
+  ToolTaskHistoryPage,
+  ToolTaskSnapshot,
+} from "../../shared/runtime/tools";
+import { taskHistoryQuery } from "./task-history";
+import type {
   StoredToolTask,
   ToolRuntimeState,
   ToolRuntimeStorage,
@@ -19,6 +25,11 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS tool_runtime_state(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL,settings_json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tool_tasks(id TEXT PRIMARY KEY,operation_id TEXT NOT NULL UNIQUE,ordinal INTEGER NOT NULL,fingerprint TEXT NOT NULL,snapshot_json TEXT NOT NULL,admission_json TEXT);
 CREATE TABLE IF NOT EXISTS tool_results(task_id TEXT PRIMARY KEY REFERENCES tool_tasks(id) ON DELETE CASCADE,result_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tool_archives(task_id TEXT PRIMARY KEY REFERENCES tool_tasks(id) ON DELETE CASCADE,archived_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS tool_task_order ON tool_tasks(ordinal);
+CREATE INDEX IF NOT EXISTS tool_task_history ON tool_tasks(json_extract(snapshot_json,'$.createdAt') DESC,id DESC);
+CREATE INDEX IF NOT EXISTS tool_task_domain ON tool_tasks(json_extract(snapshot_json,'$.toolId'));
+CREATE INDEX IF NOT EXISTS tool_task_generation ON tool_tasks(json_extract(snapshot_json,'$.owner.generationId'));
 `;
 
 /** Receipts and results commit together without sharing the legacy JSON size ceiling. */
@@ -91,7 +102,7 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
     if (state.version !== 1) throw new Error("工具运行记录版本无效");
     const tasks = db
       .prepare(
-        `SELECT t.*,r.result_json FROM tool_tasks t LEFT JOIN tool_results r ON r.task_id=t.id ORDER BY t.ordinal`
+        `SELECT t.*,r.result_json FROM tool_tasks t LEFT JOIN tool_results r ON r.task_id=t.id WHERE NOT EXISTS(SELECT 1 FROM tool_archives a WHERE a.task_id=t.id) ORDER BY t.ordinal,t.id`
       )
       .all();
     return {
@@ -128,7 +139,7 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
     const replace = taskIds === undefined || this.legacy !== undefined;
     const selected = replace ? undefined : new Set(taskIds);
     const put = db.prepare(
-      `INSERT INTO tool_tasks(id,operation_id,ordinal,fingerprint,snapshot_json,admission_json) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET operation_id=excluded.operation_id,ordinal=excluded.ordinal,fingerprint=excluded.fingerprint,snapshot_json=excluded.snapshot_json,admission_json=excluded.admission_json`
+      `INSERT INTO tool_tasks(id,operation_id,ordinal,fingerprint,snapshot_json,admission_json) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET operation_id=excluded.operation_id,fingerprint=excluded.fingerprint,snapshot_json=excluded.snapshot_json,admission_json=excluded.admission_json`
     );
     const result = db.prepare(
       `INSERT INTO tool_results(task_id,result_json) VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET result_json=excluded.result_json`
@@ -136,17 +147,29 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
     const removeResult = db.prepare("DELETE FROM tool_results WHERE task_id=?");
     db.exec("BEGIN IMMEDIATE");
     try {
-      if (replace) db.exec("DELETE FROM tool_tasks");
+      if (replace)
+        db.exec(
+          "DELETE FROM tool_tasks WHERE id NOT IN (SELECT task_id FROM tool_archives)"
+        );
       db.prepare(
         "INSERT INTO tool_runtime_state(id,version,settings_json) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,settings_json=excluded.settings_json"
       ).run(state.version, JSON.stringify(state.settings));
-      state.tasks.forEach((record: StoredToolTask, ordinal) => {
+      // Stable acceptance order survives hot eviction and keeps historical audit cursors meaningful.
+      let ordinal =
+        Number(
+          db
+            .prepare(
+              "SELECT COALESCE(MAX(ordinal),-1) AS ordinal FROM tool_tasks"
+            )
+            .get()?.ordinal
+        ) + 1;
+      state.tasks.forEach((record: StoredToolTask) => {
         if (selected && !selected.has(record.snapshot.id)) return;
         const { result: value, ...snapshot } = record.snapshot;
         put.run(
           snapshot.id,
           snapshot.operationId,
-          ordinal,
+          ordinal++,
           record.fingerprint,
           JSON.stringify(snapshot),
           record.admission ? JSON.stringify(record.admission) : null
@@ -162,6 +185,139 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
       } catch {
         // SQLite can roll a transaction back itself on disk exhaustion.
       }
+      throw error;
+    }
+  }
+  async findTask(
+    key: { id: string } | { operationId: string }
+  ): Promise<StoredToolTask | undefined> {
+    const db = await this.database();
+    const row = db
+      .prepare(
+        "SELECT t.*,r.result_json FROM tool_tasks t LEFT JOIN tool_results r ON r.task_id=t.id WHERE " +
+          ("id" in key ? "t.id=?" : "t.operation_id=?")
+      )
+      .get("id" in key ? key.id : key.operationId);
+    if (!row) return undefined;
+    const snapshot = JSON.parse(String(row.snapshot_json));
+    if (row.result_json !== null)
+      snapshot.result = JSON.parse(String(row.result_json));
+    return {
+      fingerprint: String(row.fingerprint),
+      snapshot,
+      ...(row.admission_json === null
+        ? {}
+        : { admission: JSON.parse(String(row.admission_json)) }),
+    };
+  }
+  async history(input: ToolTaskHistoryQuery): Promise<ToolTaskHistoryPage> {
+    const query = taskHistoryQuery(input);
+    const db = await this.database();
+    const where: string[] = [];
+    const values: (string | number)[] = [];
+    if (query.toolId) {
+      where.push("json_extract(snapshot_json,'$.toolId')=?");
+      values.push(query.toolId);
+    }
+    if (query.before) {
+      where.push(
+        "(json_extract(snapshot_json,'$.createdAt') < ? OR (json_extract(snapshot_json,'$.createdAt') = ? AND id < ?))"
+      );
+      values.push(
+        query.before.createdAt,
+        query.before.createdAt,
+        query.before.id
+      );
+    }
+    const rows = db
+      .prepare(
+        "SELECT snapshot_json FROM tool_tasks" +
+          (where.length ? " WHERE " + where.join(" AND ") : "") +
+          " ORDER BY json_extract(snapshot_json,'$.createdAt') DESC,id DESC LIMIT ?"
+      )
+      .all(...values, query.limit + 1);
+    const more = rows.length > query.limit;
+    const tasks = rows
+      .slice(0, query.limit)
+      .map((row) => JSON.parse(String(row.snapshot_json)) as ToolTaskSnapshot);
+    const last = tasks[tasks.length - 1];
+    return {
+      tasks,
+      ...(more && last
+        ? { next: { createdAt: last.createdAt, id: last.id } }
+        : {}),
+    };
+  }
+  async project(filter: {
+    toolId?: string;
+    generationId?: string;
+    results?: boolean;
+    includeId?: string;
+  }): Promise<ToolTaskSnapshot[]> {
+    const db = await this.database();
+    const where: string[] = [];
+    const values: string[] = [];
+    if (filter.toolId) {
+      where.push(
+        filter.includeId
+          ? "(json_extract(t.snapshot_json,'$.toolId')=? OR t.id=?)"
+          : "json_extract(t.snapshot_json,'$.toolId')=?"
+      );
+      values.push(filter.toolId);
+      if (filter.includeId) values.push(filter.includeId);
+    }
+    if (filter.generationId) {
+      where.push("json_extract(t.snapshot_json,'$.owner.generationId')=?");
+      values.push(filter.generationId);
+    }
+    if (filter.results && filter.toolId) values.unshift(filter.toolId);
+    return db
+      .prepare(
+        "SELECT t.snapshot_json" +
+          (filter.results ? ",r.result_json" : "") +
+          " FROM tool_tasks t" +
+          (filter.results
+            ? " LEFT JOIN tool_results r ON r.task_id=t.id" +
+              (filter.toolId
+                ? " AND json_extract(t.snapshot_json,'$.toolId')=?"
+                : "")
+            : "") +
+          (where.length ? " WHERE " + where.join(" AND ") : "") +
+          " ORDER BY t.ordinal,t.id"
+      )
+      .all(...values)
+      .map((row) => {
+        const task = JSON.parse(String(row.snapshot_json));
+        if (filter.results && row.result_json !== null)
+          task.result = JSON.parse(String(row.result_json));
+        return task;
+      });
+  }
+  async archive(ids: readonly string[], at: number): Promise<void> {
+    if (!ids.length) return;
+    const db = await this.database();
+    const read = db.prepare("SELECT snapshot_json FROM tool_tasks WHERE id=?");
+    const put = db.prepare(
+      "INSERT OR IGNORE INTO tool_archives(task_id,archived_at) VALUES(?,?)"
+    );
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const id of ids) {
+        const row = read.get(id);
+        if (
+          !row ||
+          !["completed", "failed", "cancelled", "interrupted"].includes(
+            JSON.parse(String(row.snapshot_json)).status
+          )
+        )
+          throw new Error("仅可归档已完成的工具任务");
+        put.run(id, at);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {}
       throw error;
     }
   }

@@ -776,6 +776,8 @@ pub async fn background_runtime_call(
             | "tools.describeAgent"
             | "tools.getTask"
             | "tools.listTasks"
+            | "tools.taskHistory"
+            | "tools.findTask"
             | "tools.cancel"
             | "tools.cancelAndDrain"
             | "tools.listApprovals"

@@ -189,14 +189,13 @@ export function useDistilleryTask<T>(
       if (!entry.reference.taskId) {
         const receipt = entry.command
           ? await backendToolsClient.submit(JSON.parse(entry.command))
-          : (await backendToolsClient.listTasks()).find(
-              (task) =>
-                task.toolId === "web-distillery" &&
-                task.operationId === entry.reference.operationId &&
-                task.method === entry.reference.method
-            );
+          : await backendToolsClient.findTask(entry.reference.operationId);
         if (!current(entry)) return;
-        if (!receipt)
+        if (
+          !receipt ||
+          receipt.toolId !== "web-distillery" ||
+          receipt.method !== entry.reference.method
+        )
           throw Error(
             "尚未找到任务回执，请重新连接；也可结束本次观察后重新操作"
           );

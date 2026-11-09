@@ -10,7 +10,7 @@ import type { ToolTaskSnapshot, ToolTaskCommand } from "@/shared/runtime/tools";
 const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
   waitForTask: vi.fn(),
-  listTasks: vi.fn(),
+  findTask: vi.fn(),
   cancelAndDrain: vi.fn(),
   confirm: vi.fn(),
 }));
@@ -78,6 +78,7 @@ beforeEach(() => {
   mocks.confirm.mockResolvedValue(undefined);
   mocks.submit.mockImplementation(async (command: ToolTaskCommand) => ({
     ...snapshot("task-a"),
+    method: command.method,
     operationId: command.operationId,
   }));
   mocks.waitForTask.mockImplementation(
@@ -160,7 +161,7 @@ it("retains a late admission after unmount and restores observation after a wind
     fileName: "note.md",
   });
   wrapper.unmount();
-  admission.resolve(snapshot("task-a"));
+  admission.resolve({ ...snapshot("task-a"), method: "extractContentData" });
   await running;
   expect(mocks.waitForTask).not.toHaveBeenCalled();
   expect(mocks.cancelAndDrain).not.toHaveBeenCalled();
@@ -178,12 +179,14 @@ it("recovers a lost acceptance receipt from the durable operation identity after
     "aiohub.distillery.task.v1.fetch",
     JSON.stringify({ operationId: "lost-operation", method: "fetchPageData" })
   );
-  mocks.listTasks.mockResolvedValue([
-    { ...snapshot("found-task"), operationId: "lost-operation" },
-  ]);
+  mocks.findTask.mockResolvedValue({
+    ...snapshot("found-task"),
+    operationId: "lost-operation",
+  });
   view();
   await flushPromises();
   expect(waits[0].id).toBe("found-task");
+  expect(mocks.findTask).toHaveBeenCalledExactlyOnceWith("lost-operation");
   expect(mocks.submit).not.toHaveBeenCalled();
   waits[0].finish(snapshot("found-task", "completed", page));
   await flushPromises();
@@ -267,6 +270,7 @@ it("keeps the latest body selection when fetch and source finish out of order, i
       command.method === "fetchPageData" ? "old-fetch" : "new-source"
     ),
     operationId: command.operationId,
+    method: command.method,
   }));
   const fetch = view("fetch");
   const source = view("source");

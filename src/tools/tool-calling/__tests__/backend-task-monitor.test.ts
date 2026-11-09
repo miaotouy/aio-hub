@@ -1,0 +1,122 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import BackendTaskMonitor from "../components/BackendTaskMonitor.vue";
+import type { ToolTaskSnapshot } from "@/shared/runtime/tools";
+const mocks = vi.hoisted(() => ({
+  taskHistory: vi.fn(),
+  read: vi.fn(),
+  cancel: vi.fn(),
+  resolveApproval: vi.fn(),
+}));
+vi.mock("@/services/backend-tools-client", () => ({
+  backendToolsClient: mocks,
+}));
+vi.mock("@/services/tool-catalog", () => ({
+  toolCatalog: { get: () => undefined },
+}));
+vi.mock("@/tools/web-canvas/components/CanvasCandidateDiff.vue", () => ({
+  default: { template: "<div />" },
+}));
+const task = (id: string, result?: string): ToolTaskSnapshot => ({
+  id,
+  operationId: id,
+  toolId: "tool",
+  method: "run",
+  status: "completed",
+  createdAt: 1,
+  updatedAt: 2,
+  ...(result === undefined ? {} : { result }),
+});
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((yes) => {
+    resolve = yes;
+  });
+  return { promise, resolve };
+}
+let wrapper: VueWrapper;
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.resetAllMocks();
+  mocks.read.mockImplementation(async (id: string) => ({
+    snapshot: task(id, id + " output"),
+  }));
+});
+afterEach(() => {
+  wrapper?.unmount();
+  vi.useRealTimers();
+});
+function view() {
+  wrapper = mount(BackendTaskMonitor, {
+    global: {
+      stubs: {
+        ElButton: { template: "<button><slot /></button>" },
+      },
+    },
+  });
+  return wrapper;
+}
+// Protect the summary/detail transfer boundary and keyset navigation, independent of presentation wording.
+it("loads history pages without transferring every result and caches settled selected details across polling", async () => {
+  const cursor = { createdAt: 1, id: "a" };
+  mocks.taskHistory.mockImplementation(async (query) =>
+    query.before
+      ? { tasks: [task("older")] }
+      : { tasks: [task("a"), task("b")], next: cursor }
+  );
+  view();
+  await flushPromises();
+  expect(mocks.taskHistory).toHaveBeenCalledWith({ limit: 50 });
+  expect(mocks.read).toHaveBeenCalledExactlyOnceWith("a");
+  await vi.advanceTimersByTimeAsync(1000);
+  await flushPromises();
+  expect(mocks.read).toHaveBeenCalledTimes(1);
+  await wrapper.get(".history-more").trigger("click");
+  await flushPromises();
+  expect(mocks.taskHistory).toHaveBeenLastCalledWith({
+    limit: 50,
+    before: cursor,
+  });
+  expect(wrapper.findAll(".task-row")).toHaveLength(3);
+  expect(mocks.read).toHaveBeenCalledTimes(1);
+  await wrapper.findAll(".task-row")[2].trigger("click");
+  await flushPromises();
+  expect(mocks.read).toHaveBeenLastCalledWith("older");
+  expect(wrapper.get(".task-detail").text()).toContain("older output");
+});
+it("keeps the chosen result when an earlier detail response arrives late", async () => {
+  const first = deferred<{ snapshot: ToolTaskSnapshot }>();
+  mocks.taskHistory.mockResolvedValue({ tasks: [task("a"), task("b")] });
+  mocks.read.mockReturnValueOnce(first.promise);
+  view();
+  await flushPromises();
+  await wrapper.findAll(".task-row")[1].trigger("click");
+  await flushPromises();
+  expect(wrapper.get(".task-detail").text()).toContain("b output");
+  first.resolve({ snapshot: task("a", "late a output") });
+  await flushPromises();
+  expect(wrapper.get(".task-detail").text()).toContain("b output");
+  expect(wrapper.get(".task-detail").text()).not.toContain("late a output");
+});
+it("refreshes changed terminal details and retries a failed detail read", async () => {
+  mocks.taskHistory.mockResolvedValue({ tasks: [task("a")] });
+  mocks.read.mockRejectedValueOnce(new Error("Connection lost"));
+  view();
+  await flushPromises();
+  expect(wrapper.get("[role=alert]").text()).toContain("Connection lost");
+  await vi.advanceTimersByTimeAsync(1000);
+  await flushPromises();
+  expect(wrapper.get(".task-detail").text()).toContain("a output");
+  mocks.taskHistory.mockResolvedValue({
+    tasks: [{ ...task("a"), updatedAt: 3 }],
+  });
+  mocks.read.mockResolvedValue({
+    snapshot: { ...task("a", "saved output"), updatedAt: 3 },
+  });
+  await vi.advanceTimersByTimeAsync(1000);
+  await flushPromises();
+  expect(mocks.read).toHaveBeenCalledTimes(3);
+  expect(wrapper.get(".task-detail").text()).toContain("saved output");
+});

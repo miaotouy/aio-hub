@@ -6,6 +6,7 @@ import path from "node:path";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { BackendServices } from "../services";
 import { NodeToolRuntimeStorage } from "../tools/node-storage";
+import { projectFileTaskAudit } from "./settings";
 import type {
   ToolArguments,
   ToolTaskSnapshot,
@@ -229,7 +230,12 @@ it("projects bounded historical task results and keeps older rows hidden after c
   await services.initialize();
   expect((await audit()).entries).toHaveLength(1);
   expect((await audit()).entries[0].method).toBe("检查路径是否存在");
-  expect(await services.tools.list()).toHaveLength(106);
+  expect(await services.tools.list()).toHaveLength(1);
+  const retained = await services.tools.history({ limit: 100 });
+  expect(retained.tasks).toHaveLength(100);
+  expect(
+    (await services.tools.history({ limit: 100, before: retained.next })).tasks
+  ).toHaveLength(6);
 });
 
 // Identical rows can share a clock tick; clearing must still notice a newly settled task.
@@ -357,4 +363,67 @@ it("retains actionable recovery paths after cancellation, audit clearing and bac
   expect((await services.tools.read(task.id)).snapshot.result).toEqual(
     finished.result
   );
+});
+
+// Earlier versions saved a global acceptance boundary, which may belong to another tool.
+it("preserves a legacy cross-tool clear boundary after cold archival and later file calls", async () => {
+  await services.shutdown();
+  const tasks: ToolTaskSnapshot[] = [
+    {
+      id: "old-file",
+      operationId: "old-file",
+      toolId: "aio-file-operator",
+      method: "path_exists",
+      status: "completed",
+      createdAt: 1,
+      updatedAt: 2,
+      requestSummary: { 路径: filename() },
+    },
+    {
+      id: "other-tool-boundary",
+      operationId: "other-tool-boundary",
+      toolId: "another-tool",
+      method: "run",
+      status: "completed",
+      createdAt: 3,
+      updatedAt: 4,
+      result: "unrelated full body",
+    },
+  ];
+  const journal = new NodeToolRuntimeStorage(root);
+  await journal.write({
+    version: 1,
+    settings: { revision: 0, tools: {} },
+    tasks: tasks.map((snapshot) => ({ snapshot, fingerprint: "a".repeat(64) })),
+  });
+  services = new BackendServices(root);
+  await services.initialize();
+  const legacySource = async (
+    position?: Parameters<typeof projectFileTaskAudit>[1]
+  ) => projectFileTaskAudit(tasks, position);
+  const observed = await services.fileSettings.readAudit(legacySource);
+  await services.fileSettings.clearAudit(
+    {
+      operationId: crypto.randomUUID(),
+      expectedAuditRevision: observed.revision,
+    },
+    legacySource
+  );
+  expect((await audit()).entries).toEqual([]);
+  const projection = await journal.project({
+    toolId: "aio-file-operator",
+    includeId: "other-tool-boundary",
+    results: true,
+  });
+  expect(projection.map((task) => task.id)).toEqual(
+    tasks.map((task) => task.id)
+  );
+  expect(projection[1]).not.toHaveProperty("result");
+  await journal.close();
+  await submit("path_exists", { path: filename() });
+  await services.shutdown();
+  services = new BackendServices(root);
+  await services.initialize();
+  expect((await audit()).entries).toHaveLength(1);
+  expect((await audit()).entries[0].method).toBe("检查路径是否存在");
 });

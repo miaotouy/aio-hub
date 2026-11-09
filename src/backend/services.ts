@@ -658,8 +658,10 @@ export class BackendServices {
       const source = (
         position?: import("./file-operator/audit").FileTaskAuditPosition
       ) =>
-        this.tools.projectTasks((tasks, active) =>
-          projectFileTaskAudit(tasks, position, active)
+        this.tools.projectTasks(
+          (tasks, active) => projectFileTaskAudit(tasks, position, active),
+          "aio-file-operator",
+          position?.through
         );
       if (method === "fileOperator.readAudit")
         return this.fileSettings.readAudit(source);
@@ -863,6 +865,14 @@ export class BackendServices {
         return this.registry.describe();
       case "tools.listTasks":
         return this.tools.list();
+      case "tools.taskHistory":
+        assertArguments(payload);
+        return this.tools.history(payload);
+      case "tools.findTask":
+        assertArguments(payload);
+        if (Object.keys(payload).some((key) => key !== "operationId"))
+          throw new ToolRuntimeError("INVALID_COMMAND", "工具操作标识无效");
+        return this.tools.findTask(payload.operationId as string);
       case "tools.listApprovals":
         return this.tools.listApprovals();
       case "tools.resolveApproval":

@@ -3,7 +3,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { BackendToolRegistry } from "../registry";
 import { BackendToolRuntime } from "../runtime";
-import type { ToolRuntimeState, ToolRuntimeStorage } from "../storage";
+import type { ToolRuntimeState } from "../storage";
 import type { ToolCallContext, ToolLogger, ToolService } from "../types";
 import { createBuiltinTools } from "../builtins";
 const logger: ToolLogger = { debug() {}, info() {}, warn() {}, error() {} };
@@ -23,17 +23,7 @@ const deferred = <T = void>() => {
   });
   return { promise, resolve };
 };
-class MemoryStorage implements ToolRuntimeStorage {
-  value?: ToolRuntimeState;
-  fail = false;
-  async read() {
-    return structuredClone(this.value);
-  }
-  async write(state: ToolRuntimeState) {
-    if (this.fail) throw new Error("disk unavailable");
-    this.value = structuredClone(state);
-  }
-}
+import { MemoryStorage } from "./memory-storage";
 function service(id: string, extra: Partial<ToolService> = {}): ToolService {
   return {
     id,

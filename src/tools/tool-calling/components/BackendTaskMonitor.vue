@@ -4,13 +4,20 @@ import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDi
 import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { backendToolsClient } from "@/services/backend-tools-client";
 import { toolCatalog } from "@/services/tool-catalog";
-import type { ToolTaskSnapshot, ToolTaskStatus } from "@/shared/runtime/tools";
+import type {
+  ToolTaskSnapshot,
+  ToolTaskStatus,
+  ToolTaskHistoryCursor,
+} from "@/shared/runtime/tools";
 
 const tasks = shallowRef<ToolTaskSnapshot[]>([]);
 const selectedId = ref("");
-const selected = computed(() =>
-  tasks.value.find((task) => task.id === selectedId.value)
-);
+const selected = shallowRef<ToolTaskSnapshot>();
+const detailLoading = ref(false);
+const detailError = ref("");
+const nextPage = shallowRef<ToolTaskHistoryCursor>();
+let pages = 1;
+let detailVersion = 0;
 const error = ref("");
 const actionError = ref("");
 const loading = ref(false);
@@ -39,15 +46,65 @@ const processApproval = computed(() => {
     return undefined;
   return details;
 });
+async function readSelected() {
+  const id = selectedId.value;
+  if (!id) {
+    selected.value = undefined;
+    return;
+  }
+  const summary = tasks.value.find((task) => task.id === id);
+  if (
+    selected.value?.id === id &&
+    summary &&
+    !active(selected.value) &&
+    selected.value.updatedAt === summary.updatedAt &&
+    selected.value.status === summary.status &&
+    selected.value.error?.code === summary.error?.code
+  )
+    return;
+  const version = ++detailVersion;
+  detailLoading.value = true;
+  try {
+    const value = await backendToolsClient.read(id);
+    if (disposed || version !== detailVersion || selectedId.value !== id)
+      return;
+    selected.value = value.snapshot;
+    detailError.value = "";
+  } catch (failure) {
+    if (!disposed && version === detailVersion && selectedId.value === id)
+      detailError.value =
+        failure instanceof Error ? failure.message : "任务读取失败，请重试";
+  } finally {
+    if (version === detailVersion) detailLoading.value = false;
+  }
+}
+function selectTask(id: string) {
+  detailVersion++;
+  selectedId.value = id;
+  selected.value = undefined;
+  detailError.value = "";
+  void readSelected();
+}
 async function refresh() {
   if (loading.value || disposed) return;
   loading.value = true;
   try {
-    const value = await backendToolsClient.listTasks();
-    if (disposed) return;
-    tasks.value = value.sort((a, b) => b.createdAt - a.createdAt);
-    if (!tasks.value.some((task) => task.id === selectedId.value))
-      selectedId.value = tasks.value[0]?.id ?? "";
+    const value: ToolTaskSnapshot[] = [];
+    let before: ToolTaskHistoryCursor | undefined;
+    for (let page = 0; page < pages; page++) {
+      const result = await backendToolsClient.taskHistory({
+        limit: 50,
+        ...(before ? { before } : {}),
+      });
+      if (disposed) return;
+      value.push(...result.tasks);
+      before = result.next;
+      if (!before) break;
+    }
+    tasks.value = value;
+    nextPage.value = before;
+    if (!selectedId.value && value.length) selectedId.value = value[0].id;
+    await readSelected();
     error.value = "";
   } catch (failure) {
     if (!disposed)
@@ -56,6 +113,11 @@ async function refresh() {
   } finally {
     loading.value = false;
   }
+}
+async function loadMore() {
+  if (!nextPage.value || loading.value) return;
+  pages++;
+  await refresh();
 }
 async function poll() {
   await refresh();
@@ -111,7 +173,7 @@ onUnmounted(() => {
           :key="task.id"
           class="task-row"
           :class="{ selected: task.id === selectedId }"
-          @click="selectedId = task.id"
+          @click="selectTask(task.id)"
         >
           <strong>{{ title(task) }}</strong>
           <span
@@ -119,8 +181,18 @@ onUnmounted(() => {
             {{ new Date(task.createdAt).toLocaleString() }}</span
           >
         </button>
+        <el-button
+          v-if="nextPage"
+          class="history-more"
+          :loading="loading"
+          @click="loadMore"
+          >加载更早任务</el-button
+        >
       </nav>
-      <article class="task-detail">
+      <article class="task-detail" :aria-busy="detailLoading">
+        <p v-if="detailError" class="task-error" role="alert">
+          {{ detailError }}
+        </p>
         <template v-if="selected">
           <header class="detail-header">
             <h3>{{ title(selected) }}</h3>
@@ -197,7 +269,9 @@ onUnmounted(() => {
             }}</pre>
           </template>
         </template>
-        <p v-else class="task-placeholder">选择任务查看进度、审批和结果</p>
+        <p v-else class="task-placeholder">
+          {{ detailLoading ? "正在读取任务…" : "选择任务查看进度、审批和结果" }}
+        </p>
       </article>
     </div>
   </section>
@@ -248,6 +322,9 @@ onUnmounted(() => {
   border: 0;
   border-bottom: var(--border-width) solid var(--border-color);
   cursor: pointer;
+}
+.history-more {
+  margin: 12px;
 }
 .task-row strong {
   overflow-wrap: anywhere;

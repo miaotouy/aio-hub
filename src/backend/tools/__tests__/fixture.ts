@@ -8,24 +8,14 @@ import {
   DEFAULT_TOOL_CALL_CONFIG,
   type ChatAgent,
 } from "../../../shared/agents/types";
-import type { ToolRuntimeState, ToolRuntimeStorage } from "../storage";
 import type { ToolService } from "../types";
 import {
   createBackendToolsClient,
   type BackendToolTransport,
 } from "../../../shared/runtime/tool-client";
 import type { ToolRuntimeRpc } from "../../../shared/runtime/tools";
-export class MemoryStorage implements ToolRuntimeStorage {
-  value?: ToolRuntimeState;
-  fail = false;
-  async read() {
-    return structuredClone(this.value);
-  }
-  async write(value: ToolRuntimeState) {
-    if (this.fail) throw new Error("disk unavailable");
-    this.value = structuredClone(value);
-  }
-}
+import { MemoryStorage } from "./memory-storage";
+export { MemoryStorage };
 export const deferred = <T = void>() => {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -139,6 +129,15 @@ export function createToolFixtureWithPolicy(
             );
           case "tools.listTasks":
             return runtime.list();
+          case "tools.taskHistory":
+            return runtime.history(
+              payload as ToolRuntimeRpc["tools.taskHistory"]["params"]
+            );
+          case "tools.findTask":
+            return runtime.findTask(
+              (payload as ToolRuntimeRpc["tools.findTask"]["params"])
+                .operationId
+            );
           case "tools.listApprovals":
             return runtime.listApprovals();
           case "tools.cancel":

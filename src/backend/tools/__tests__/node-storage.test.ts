@@ -12,7 +12,12 @@ import { BackendToolRegistry } from "../registry";
 import { BackendToolRuntime } from "../runtime";
 import type { StoredToolTask, ToolRuntimeState } from "../storage";
 import { ToolRuntimeError, type ToolMethod } from "../types";
-import { until } from "./fixture";
+import { until, deferred } from "./fixture";
+import {
+  TOOL_HOT_TASK_LIMIT,
+  TOOL_HOT_BYTES,
+  TOOL_HOT_AGE_MS,
+} from "../task-history";
 
 const MiB = 1024 * 1024;
 let root: string;
@@ -245,10 +250,18 @@ it("retries an accepted outcome in the background after observers detach", async
     "RESULT_NOT_SAVED"
   );
   unavailable = false;
-  // Watch only the persistence port; no client read triggers this retry.
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(
+    () => now() + TOOL_HOT_AGE_MS + 1000
+  );
+  // Watch only the persistence port; no client read triggers retry or archival.
   await until(
     () => saved,
     (value) => value
+  );
+  await until(
+    async () => ((await repository.read()) as ToolRuntimeState).tasks.length,
+    (count) => count === 0
   );
   expect(invoke).toHaveBeenCalledTimes(1);
   await value.shutdown();
@@ -355,3 +368,182 @@ it("commits the independent result store with the production Bun SQLite driver",
   });
   expect(stdout.trim()).toBe("restored");
 }, 20000);
+
+// Cold receipts preserve accepted effects and full results even after mutable configuration changes.
+it("archives old results without losing operation identity or restart reads", async () => {
+  const repository = storage();
+  const invoke = vi.fn(() => ({ saved: "body" }));
+  const value = await runtime(invoke, repository);
+  const receipt = await value.submit(command);
+  await settled(value, receipt.id);
+  await value.cancelAndDrain(receipt.id);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + TOOL_HOT_AGE_MS + 1000);
+  expect(await value.list()).toEqual([]);
+  expect(((await repository.read()) as ToolRuntimeState).tasks).toEqual([]);
+  expect((await value.history({})).tasks).toMatchObject([
+    { id: receipt.id, status: "completed" },
+  ]);
+  expect((await value.history({})).tasks[0]).not.toHaveProperty("result");
+  expect((await value.findTask(command.operationId))?.result).toEqual({
+    saved: "body",
+  });
+  expect(await value.cancel(receipt.id)).toMatchObject({
+    status: "completed",
+    result: { saved: "body" },
+  });
+  await value.shutdown();
+  const restored = await runtime(invoke);
+  expect(await restored.list()).toEqual([]);
+  const config = await restored.getSettings();
+  await restored.saveSettings({
+    ...config,
+    tools: { tool: { enabled: false, settings: {} } },
+  });
+  const replays = await Promise.all(
+    Array.from({ length: 4 }, () => restored.submit(command))
+  );
+  expect(
+    replays.every(
+      (task) => task.id === receipt.id && task.status === "completed"
+    )
+  ).toBe(true);
+  await expect(
+    restored.submit({ ...command, args: { changed: true } })
+  ).rejects.toMatchObject({ code: "OPERATION_CONFLICT" });
+  expect((await restored.read(receipt.id)).snapshot.result).toEqual({
+    saved: "body",
+  });
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it("keeps hot task counts bounded and paginates tied creation times across cold and new records", async () => {
+  const repository = storage();
+  const now = Date.now();
+  const tasks = Array.from({ length: TOOL_HOT_TASK_LIMIT + 3 }, (_, i) => {
+    const value = record("history-" + String(i).padStart(4, "0"), "retained");
+    value.snapshot.createdAt = now;
+    value.snapshot.updatedAt = now;
+    return value;
+  });
+  await repository.write(state(tasks));
+  const value = await runtime(() => null, repository);
+  expect((await value.list()).length).toBe(TOOL_HOT_TASK_LIMIT);
+  const first = await value.history({ limit: 100 });
+  vi.spyOn(Date, "now").mockReturnValue(now + 1);
+  const recent = await value.submit({
+    ...command,
+    operationId: "new-history-task",
+  });
+  await settled(value, recent.id);
+  const seen = first.tasks.map((task) => task.id);
+  let before = first.next;
+  while (before) {
+    const page = await value.history({ limit: 100, before });
+    seen.push(...page.tasks.map((task) => task.id));
+    before = page.next;
+  }
+  expect(new Set(seen).size).toBe(tasks.length);
+  expect(seen).not.toContain(recent.id);
+  expect(seen.length).toBe(tasks.length);
+  expect((await value.read("history-0000")).snapshot.result).toBe("retained");
+  expect((await value.history({ limit: 1 })).tasks[0].id).toBe(recent.id);
+  await expect(value.history({ limit: 101 })).rejects.toMatchObject({
+    code: "INVALID_TASK_HISTORY",
+  });
+  await expect(
+    value.history({ before: { createdAt: 1, id: "" } })
+  ).rejects.toMatchObject({ code: "INVALID_TASK_HISTORY" });
+});
+
+it("moves a result above the hot byte budget to cold storage while retaining its complete body", async () => {
+  const repository = storage();
+  const body = "x".repeat(TOOL_HOT_BYTES + 1);
+  const large = record("large", body);
+  large.snapshot.createdAt = large.snapshot.updatedAt = Date.now();
+  await repository.write(state([large]));
+  const value = await runtime(() => null, repository);
+  expect(await value.list()).toEqual([]);
+  expect((await value.read("large")).snapshot.result).toBe(body);
+  expect((await value.history({})).tasks).toHaveLength(1);
+  expect(((await repository.read()) as ToolRuntimeState).tasks).toEqual([]);
+}, 20000);
+
+it("keeps a cancelled task hot until physical cleanup, then preserves its cold receipt", async () => {
+  const cleanup = deferred(),
+    entered = deferred();
+  const value = await runtime(async (_args, context) => {
+    entered.resolve();
+    await new Promise<void>((resolve) =>
+      context.signal.addEventListener("abort", () => resolve(), { once: true })
+    );
+    await cleanup.promise;
+    return "late output";
+  });
+  const receipt = await value.submit(command);
+  await entered.promise;
+  await value.cancel(receipt.id);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + TOOL_HOT_AGE_MS + 1000);
+  try {
+    expect((await value.list()).map((task) => task.id)).toContain(receipt.id);
+  } finally {
+    cleanup.resolve();
+  }
+  await value.cancelAndDrain(receipt.id);
+  expect(await value.list()).toEqual([]);
+  expect((await value.read(receipt.id)).snapshot.status).toBe("cancelled");
+});
+
+it("retries failed archival without losing saved results and rejects partial active-task archival atomically", async () => {
+  const repository = storage();
+  const complete = record("done", "retained");
+  const active = record("running", "pending");
+  active.snapshot.status = "running";
+  await repository.write(state([complete, active]));
+  await expect(
+    repository.archive(["done", "running"], Date.now())
+  ).rejects.toThrow();
+  expect(((await repository.read()) as ToolRuntimeState).tasks).toHaveLength(2);
+  const archive = vi
+    .spyOn(repository, "archive")
+    .mockRejectedValueOnce(new Error("archive write unavailable"));
+  const value = await runtime(() => null, repository);
+  // Startup recovers the active record; a failed cold transition keeps both durable hot rows.
+  expect(archive).toHaveBeenCalledOnce();
+  expect(((await repository.read()) as ToolRuntimeState).tasks).toHaveLength(2);
+  expect((await value.read("done")).snapshot.result).toBe("retained");
+  await value.list();
+  expect(((await repository.read()) as ToolRuntimeState).tasks).toHaveLength(1);
+  expect((await value.read("done")).snapshot.result).toBe("retained");
+});
+
+it("includes archived approval and legacy file audit metadata in scoped projections after hot rewrites", async () => {
+  const repository = storage();
+  const file = record("file", "body");
+  file.snapshot.toolId = "aio-file-operator";
+  file.snapshot.owner = {
+    kind: "chatGeneration",
+    sessionId: "session",
+    generationId: "generation",
+  };
+  file.snapshot.approval = {
+    id: "approval",
+    status: "approved",
+    title: "Allow",
+    details: { path: "sample.txt" },
+    requestedAt: 1,
+    resolvedAt: 2,
+  };
+  await repository.write(state([file]));
+  const value = await runtime(() => null, repository);
+  expect(await value.list()).toEqual([]);
+  expect(await value.approvalsForGeneration("generation")).toMatchObject([
+    { taskId: "file", approval: { id: "approval", status: "approved" } },
+  ]);
+  expect(
+    await value.projectTasks((tasks) => tasks, "aio-file-operator")
+  ).toMatchObject([{ id: "file", result: "body" }]);
+  // A complete hot journal replacement must keep archived receipts and their independent results.
+  await repository.write(state([]));
+  expect((await value.read("file")).snapshot.result).toBe("body");
+  expect((await value.history({ toolId: "tool" })).tasks).toEqual([]);
+});

@@ -22,12 +22,20 @@ import type {
   ToolTaskEvent,
   ToolTaskRead,
   ToolTaskSnapshot,
+  ToolTaskHistoryQuery,
 } from "../../shared/runtime/tools";
 import type {
   StoredToolTask,
   ToolRuntimeState,
   ToolRuntimeStorage,
 } from "./storage";
+import { createModuleLogger } from "../logging";
+import {
+  TOOL_HOT_TASK_LIMIT,
+  TOOL_HOT_BYTES,
+  TOOL_HOT_AGE_MS,
+  taskHistoryQuery,
+} from "./task-history";
 import { BackendToolRegistry } from "./registry";
 import {
   admitSavedAgent,
@@ -51,6 +59,7 @@ class ToolStateSaveError extends ToolRuntimeError {
     );
   }
 }
+const archiveLogger = createModuleLogger("工具任务归档");
 const terminal = (task: ToolTaskSnapshot) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(task.status);
 const initial = (): ToolRuntimeState => ({
@@ -89,6 +98,8 @@ export class BackendToolRuntime {
   private retryTimer?: ReturnType<typeof setTimeout>;
   private sequence = 0;
   private closing = false;
+  private archiveSizes = new Map<string, number>();
+  private archiveFailed = false;
   private stopping?: Promise<void>;
   constructor(
     readonly registry: BackendToolRegistry,
@@ -148,7 +159,132 @@ export class BackendToolRuntime {
         this.unsaved.delete(record.snapshot.id);
         this.publish(record.snapshot, record.snapshot.status);
       }
-    });
+    }).then(() => this.archiveTerminalTasks());
+  }
+  private validateRecord(record: StoredToolTask): ToolTaskSnapshot {
+    const task = record?.snapshot;
+    if (
+      !task ||
+      typeof task.id !== "string" ||
+      !task.id ||
+      typeof task.operationId !== "string" ||
+      !task.operationId ||
+      typeof record.fingerprint !== "string" ||
+      !/^[a-f0-9]{64}$/.test(record.fingerprint) ||
+      typeof task.toolId !== "string" ||
+      typeof task.method !== "string" ||
+      ![
+        "accepted",
+        "running",
+        "waitingApproval",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted",
+      ].includes(task.status) ||
+      !Number.isSafeInteger(task.createdAt) ||
+      !Number.isSafeInteger(task.updatedAt)
+    )
+      throw new ToolRuntimeError("INVALID_STORAGE", "工具任务记录格式无效");
+    if (task.requestSummary !== undefined && task.requestSummary !== null)
+      validateArguments(task.requestSummary);
+    if (task.owner !== undefined) this.validateOwner(task.owner);
+    if (task.approval) {
+      const approval = task.approval;
+      if (
+        !approval.id ||
+        typeof approval.id !== "string" ||
+        !["pending", "approved", "denied", "expired"].includes(
+          approval.status
+        ) ||
+        (approval.policyOwner !== undefined &&
+          approval.policyOwner !== "backend") ||
+        (approval.phase !== undefined &&
+          !["arbitrating", "manual"].includes(approval.phase)) ||
+        (approval.expiresAt !== undefined &&
+          (!Number.isSafeInteger(approval.expiresAt) ||
+            approval.expiresAt < approval.requestedAt)) ||
+        typeof approval.title !== "string" ||
+        !approval.title ||
+        !Number.isSafeInteger(approval.requestedAt) ||
+        (approval.resolvedAt !== undefined &&
+          !Number.isSafeInteger(approval.resolvedAt)) ||
+        (approval.status === "pending") !== (task.status === "waitingApproval")
+      )
+        throw new ToolRuntimeError("INVALID_STORAGE", "工具审批记录格式无效");
+      validateArguments(approval.details);
+    } else if (task.status === "waitingApproval") {
+      throw new ToolRuntimeError("INVALID_STORAGE", "工具审批记录缺失");
+    }
+
+    if (task.result !== undefined) assertJson(task.result);
+    return task;
+  }
+  /** Archive only settled, durably saved tasks; active cleanup and pending outcomes stay hot. */
+  private async archiveInTransaction() {
+    if (this.closing) return;
+    const now = Date.now();
+    let kept = 0,
+      bytes = 0;
+    const candidates = this.state.tasks
+      .filter(
+        (record) =>
+          terminal(record.snapshot) &&
+          !this.running.has(record.snapshot.id) &&
+          !this.pendingResults.has(record.snapshot.id) &&
+          !this.unsaved.has(record.snapshot.id)
+      )
+      .sort(
+        (a, b) =>
+          b.snapshot.updatedAt - a.snapshot.updatedAt ||
+          b.snapshot.id.localeCompare(a.snapshot.id)
+      );
+    const archived = new Set<string>();
+    for (const record of candidates) {
+      const task = record.snapshot;
+      let size = this.archiveSizes.get(task.id);
+      if (size === undefined) {
+        size = Buffer.byteLength(JSON.stringify(record));
+        this.archiveSizes.set(task.id, size);
+      }
+      if (
+        task.updatedAt < now - TOOL_HOT_AGE_MS ||
+        kept >= TOOL_HOT_TASK_LIMIT ||
+        bytes + size > TOOL_HOT_BYTES
+      )
+        archived.add(task.id);
+      else {
+        kept++;
+        bytes += size;
+      }
+    }
+    if (archived.size) {
+      await this.storage.archive([...archived], now);
+      this.state = {
+        ...this.state,
+        tasks: this.state.tasks.filter(
+          (record) => !archived.has(record.snapshot.id)
+        ),
+      };
+      for (const id of archived) this.archiveSizes.delete(id);
+    }
+    this.archiveFailed = false;
+  }
+  private archiveTerminalTasks(): Promise<void> {
+    return this.transaction(() => this.archiveInTransaction()).catch(
+      (error) => {
+        if (!this.archiveFailed)
+          archiveLogger.warn("任务归档暂未完成，后续读取时重试", error);
+        this.archiveFailed = true;
+      }
+    );
+  }
+  private async snapshot(id: string): Promise<ToolTaskSnapshot> {
+    const hot = this.state.tasks.find((record) => record.snapshot.id === id);
+    if (hot) return this.current(id);
+    const record = await this.storage.findTask({ id });
+    if (!record) throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
+    return this.validateRecord(record);
   }
   initialize(): Promise<void> {
     if (this.loaded) return this.loaded;
@@ -174,66 +310,9 @@ export class BackendToolRuntime {
         operations = new Set<string>();
       const recovered: string[] = [];
       for (const record of value.tasks) {
-        const task = record?.snapshot;
-        if (
-          !task ||
-          typeof task.id !== "string" ||
-          !task.id ||
-          ids.has(task.id) ||
-          typeof task.operationId !== "string" ||
-          !task.operationId ||
-          operations.has(task.operationId) ||
-          typeof record.fingerprint !== "string" ||
-          !/^[a-f0-9]{64}$/.test(record.fingerprint) ||
-          typeof task.toolId !== "string" ||
-          typeof task.method !== "string" ||
-          ![
-            "accepted",
-            "running",
-            "waitingApproval",
-            "completed",
-            "failed",
-            "cancelled",
-            "interrupted",
-          ].includes(task.status) ||
-          !Number.isSafeInteger(task.createdAt) ||
-          !Number.isSafeInteger(task.updatedAt)
-        )
-          throw new ToolRuntimeError("INVALID_STORAGE", "工具任务记录格式无效");
-        if (task.requestSummary !== undefined && task.requestSummary !== null)
-          validateArguments(task.requestSummary);
-        if (task.owner !== undefined) this.validateOwner(task.owner);
-        if (task.approval) {
-          const approval = task.approval;
-          if (
-            !approval.id ||
-            typeof approval.id !== "string" ||
-            !["pending", "approved", "denied", "expired"].includes(
-              approval.status
-            ) ||
-            (approval.policyOwner !== undefined &&
-              approval.policyOwner !== "backend") ||
-            (approval.phase !== undefined &&
-              !["arbitrating", "manual"].includes(approval.phase)) ||
-            (approval.expiresAt !== undefined &&
-              (!Number.isSafeInteger(approval.expiresAt) ||
-                approval.expiresAt < approval.requestedAt)) ||
-            typeof approval.title !== "string" ||
-            !approval.title ||
-            !Number.isSafeInteger(approval.requestedAt) ||
-            (approval.resolvedAt !== undefined &&
-              !Number.isSafeInteger(approval.resolvedAt)) ||
-            (approval.status === "pending") !==
-              (task.status === "waitingApproval")
-          )
-            throw new ToolRuntimeError(
-              "INVALID_STORAGE",
-              "工具审批记录格式无效"
-            );
-          validateArguments(approval.details);
-        } else if (task.status === "waitingApproval") {
-          throw new ToolRuntimeError("INVALID_STORAGE", "工具审批记录缺失");
-        }
+        const task = this.validateRecord(record);
+        if (ids.has(task.id) || operations.has(task.operationId))
+          throw new ToolRuntimeError("INVALID_STORAGE", "工具任务记录重复");
         ids.add(task.id);
         operations.add(task.operationId);
         if (!terminal(task)) {
@@ -264,6 +343,12 @@ export class BackendToolRuntime {
       // Recovery saves interrupted records before startup can produce effects.
       await this.commit(value, recovered);
       await this.applyAvailability(value.settings);
+      try {
+        await this.archiveInTransaction();
+      } catch (error) {
+        archiveLogger.warn("任务归档暂未完成，后续读取时重试", error);
+        this.archiveFailed = true;
+      }
     });
     return this.loaded;
   }
@@ -454,9 +539,12 @@ export class BackendToolRuntime {
     const receipt = await this.transaction(async () => {
       if (this.closing)
         throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
-      const existing = this.state.tasks.find(
+      const hot = this.state.tasks.find(
         (record) => record.snapshot.operationId === input.operationId
       );
+      const existing =
+        hot ??
+        (await this.storage.findTask({ operationId: input.operationId }));
       if (existing) {
         if (existing.fingerprint !== fingerprint)
           throw new ToolRuntimeError(
@@ -464,7 +552,9 @@ export class BackendToolRuntime {
             "同一操作标识已用于其他调用"
           );
         return {
-          snapshot: structuredClone(this.current(existing.snapshot.id)),
+          snapshot: structuredClone(
+            hot ? this.current(hot.snapshot.id) : this.validateRecord(existing)
+          ),
           fresh: false,
         };
       }
@@ -613,9 +703,11 @@ export class BackendToolRuntime {
       caller,
       admission,
       boundary
-    ).finally(() => {
+    ).finally(async () => {
       clearTimeout(timer);
+      await this.registry.drainTask(id);
       this.running.delete(id);
+      await this.archiveTerminalTasks();
     });
     // Pending outcomes stay observable while persistence retries, and shutdown drains them.
     void active.done.catch(() => {});
@@ -859,7 +951,7 @@ export class BackendToolRuntime {
       cursor.sequence < first - 1 ||
       cursor.sequence > this.sequence;
     return {
-      snapshot: structuredClone(this.current(id)),
+      snapshot: structuredClone(await this.snapshot(id)),
       cursor: { generation: this.generation, sequence: this.sequence },
       resetRequired,
       events: resetRequired
@@ -886,34 +978,69 @@ export class BackendToolRuntime {
   /** Approval projection deliberately omits tool results and unrelated generation history. */
   async approvalsForGeneration(generationId: string) {
     await this.initialize();
+    const tasks = await this.storage.project({ generationId });
     return structuredClone(
-      this.state.tasks
-        .map((record) => this.current(record.snapshot.id))
-        .filter(
-          (task) => task.owner?.generationId === generationId && task.approval
-        )
+      tasks
+        .map((task) => this.unsaved.get(task.id) ?? task)
+        .filter((task) => task.approval)
         .map((task) => ({ taskId: task.id, approval: task.approval! }))
     );
   }
-  /** Internal, synchronous read projection avoids copying file bodies into unrelated UI snapshots. */
+  /** Scoped audit projection includes cold records and preserves historical clear boundaries. */
   async projectTasks<T>(
     select: (
       tasks: readonly ToolTaskSnapshot[],
       active: ReadonlySet<string>
-    ) => T
+    ) => T,
+    toolId: string,
+    includeId?: string
   ): Promise<T> {
     await this.initialize();
     return structuredClone(
       select(
-        this.state.tasks.map(
-          (record) => this.unsaved.get(record.snapshot.id) ?? record.snapshot
+        (await this.storage.project({ toolId, includeId, results: true })).map(
+          (task) => this.unsaved.get(task.id) ?? task
         ),
         new Set(this.running.keys())
       )
     );
   }
+  async findTask(operationId: string): Promise<ToolTaskSnapshot | null> {
+    if (
+      typeof operationId !== "string" ||
+      !operationId ||
+      operationId.length > 128
+    )
+      throw new ToolRuntimeError("INVALID_COMMAND", "工具操作标识无效");
+    await this.initialize();
+    if (!this.closing) await this.flushResults().catch(() => {});
+    const hot = this.state.tasks.find(
+      (record) => record.snapshot.operationId === operationId
+    );
+    if (hot) return structuredClone(this.current(hot.snapshot.id));
+    const record = await this.storage.findTask({ operationId });
+    return record ? structuredClone(this.validateRecord(record)) : null;
+  }
+  async history(input: ToolTaskHistoryQuery) {
+    const query = taskHistoryQuery(input);
+    await this.initialize();
+    if (!this.closing) {
+      await this.flushResults().catch(() => {});
+      await this.archiveTerminalTasks();
+    }
+    const page = await this.storage.history(query);
+    page.tasks = page.tasks.map((task) => {
+      const snapshot: ToolTaskSnapshot = {
+        ...(this.unsaved.get(task.id) ?? task),
+      };
+      delete snapshot.result;
+      return snapshot;
+    });
+    return structuredClone(page);
+  }
   async list() {
     await this.initialize();
+    if (!this.closing) await this.archiveTerminalTasks();
     if (!this.closing) await this.flushResults().catch(() => {});
     return structuredClone(
       this.state.tasks.map((record) => this.current(record.snapshot.id))
@@ -921,7 +1048,8 @@ export class BackendToolRuntime {
   }
   async cancel(id: string) {
     await this.initialize();
-    if (terminal(this.current(id))) return structuredClone(this.current(id));
+    const snapshot = await this.snapshot(id);
+    if (terminal(snapshot)) return structuredClone(snapshot);
     this.running.get(id)?.controller.abort(new Error("任务已取消"));
     await this.update(id, {
       status: "cancelled",

@@ -8,7 +8,7 @@ import { DistilleryError } from "../../shared/web-distillery/errors";
 import { BackendToolRegistry } from "../tools/registry";
 import { BackendToolRuntime } from "../tools/runtime";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
-import type { ToolRuntimeState, ToolRuntimeStorage } from "../tools/storage";
+import { MemoryStorage } from "../tools/__tests__/memory-storage";
 import type { ToolRuntimeRpc } from "../../shared/runtime/tools";
 import type { RecipeSnapshot } from "../../shared/web-distillery/recipes";
 import type {
@@ -294,15 +294,6 @@ it("rejects invalid input before network activity and allows callers to forbid b
   expect(f.local.captureBrowser).not.toHaveBeenCalled();
   await f.execution.shutdown();
 });
-class MemoryStorage implements ToolRuntimeStorage {
-  value?: ToolRuntimeState;
-  async read() {
-    return structuredClone(this.value);
-  }
-  async write(value: ToolRuntimeState) {
-    this.value = structuredClone(value);
-  }
-}
 async function runtime(f: ReturnType<typeof fixture>) {
   const registry = new BackendToolRegistry(logger);
   await registry.register(createDistilleryTool(f.execution));

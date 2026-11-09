@@ -23,7 +23,7 @@ async function main() {
   const request = cookieCryptoRequest(JSON.parse(input));
   const root = path.dirname(process.argv[1]);
   const addon = createRequire(import.meta.url)(
-    path.join(root, "native-runtime/knowledge-addon.node")
+    process.argv[2] ?? path.join(root, "native-runtime/knowledge-addon.node")
   ) as DistilleryNativeAddon;
   const runtime = new addon.WebDistilleryRuntime();
   let values: unknown;

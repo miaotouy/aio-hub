@@ -678,6 +678,15 @@ pub fn distillery_cookie_values_strict(
     action: &str,
     values: Vec<String>,
 ) -> Result<Vec<String>, String> {
+    distillery_cookie_values_strict_with_key(action, values, false)
+}
+
+/// Existing encrypted documents must never initialize a replacement system key.
+pub fn distillery_cookie_values_strict_with_key(
+    action: &str,
+    values: Vec<String>,
+    existing_key: bool,
+) -> Result<Vec<String>, String> {
     if !matches!(action, "encrypt" | "decrypt")
         || values.len() > 20_000
         || values.iter().map(String::len).sum::<usize>() > 8 * 1024 * 1024
@@ -688,7 +697,7 @@ pub fn distillery_cookie_values_strict(
         || action == "decrypt" && values.iter().any(|v| v.starts_with("enc:"));
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let key = if needs_cipher {
-        Some(platform::batch_key(action == "encrypt")?)
+        Some(platform::batch_key(action == "encrypt" && !existing_key)?)
     } else {
         None
     };
@@ -697,7 +706,7 @@ pub fn distillery_cookie_values_strict(
         return Err("Cookie crypto is unavailable".to_string());
     }
     #[cfg(windows)]
-    let _ = needs_cipher;
+    let _ = (needs_cipher, existing_key);
     values
         .into_iter()
         .map(|value| {

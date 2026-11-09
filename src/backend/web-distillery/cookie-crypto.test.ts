@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { DistilleryCookieCrypto } from "./cookie-crypto";
 import {
@@ -20,7 +21,7 @@ const output = (values = ["enc:AA=="]): ProcessOutput => ({
   exitCode: 0,
 });
 const make = (run: CapturedProcess) => {
-  const owner = new DistilleryCookieCrypto("runtime", run);
+  const owner = new DistilleryCookieCrypto("runtime", run, "host-resources");
   owners.push(owner);
   return owner;
 };
@@ -63,6 +64,10 @@ it("freezes accepted batches, serializes providers and limits outstanding operat
     action: "encrypt",
     values: ["fixture-before"],
   });
+  expect(args).toEqual([
+    path.join("runtime", "distillery-cookie-crypto-worker.cjs"),
+    path.join("host-resources", "native-runtime/knowledge-addon.node"),
+  ]);
   expect([exe, ...args].join(" ")).not.toContain("fixture-before");
   expect(options).toMatchObject({ inheritEnv: false, ownedProcessTree: true });
   expect(options.env).not.toHaveProperty("AIO_COOKIE_TEST_SECRET");
@@ -95,6 +100,17 @@ it("rejects plaintext and malformed replies while preserving legitimate empty de
     expect(error).toMatchObject({ code: "DISTILLERY_CRYPTO_FAILED" });
     expect(error.message).not.toContain("fixture-secret");
   }
+  run.mockRejectedValueOnce(
+    new ProcessExecutionError("PROCESS_FAILED", "fixture-secret")
+  );
+  await expect(
+    owner.encrypt(["fixture-secret"], undefined, true)
+  ).rejects.toMatchObject({ code: "DISTILLERY_CRYPTO_FAILED" });
+  expect(
+    JSON.parse(run.mock.calls[run.mock.calls.length - 1]![2].input as string)
+  ).toMatchObject({
+    existingKey: true,
+  });
   run.mockRejectedValueOnce(
     new ProcessExecutionError("PROCESS_FAILED", "fixture-secret")
   );

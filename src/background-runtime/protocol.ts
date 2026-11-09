@@ -131,3 +131,7 @@ export type BackgroundDistillerySettingsChangedEvent = {
 export type BackgroundDistilleryRecipesChangedEvent = {
   type: "distillery-recipes-changed";
 };
+
+export type BackgroundDistilleryCookiesChangedEvent = {
+  type: "distillery-cookies-changed";
+};

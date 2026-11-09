@@ -1,3 +1,6 @@
+import { DistilleryCookieRepository } from "./web-distillery/cookie-profiles";
+import { DistilleryCookieCrypto } from "./web-distillery/cookie-crypto";
+import { COOKIE_REPOSITORY_METHODS } from "../shared/web-distillery/cookie-profiles";
 import { DistilleryRecipeRepository } from "./web-distillery/recipes";
 import { DistilleryDataError } from "./web-distillery/document-file";
 import { HtmlExtractionError } from "../shared/web-distillery/extraction";
@@ -103,6 +106,7 @@ export class BackendServices {
   readonly distillery?: BackendDistilleryLocal;
   readonly distillerySettings: DistillerySettingsRepository;
   readonly distilleryRecipes: DistilleryRecipeRepository;
+  readonly distilleryCookies: DistilleryCookieRepository;
   readonly startup: BackendStartupRuntime;
   readonly plugins: PluginManagement;
   readonly pluginRuntime: BackendPluginRuntime;
@@ -148,8 +152,14 @@ export class BackendServices {
     nativeRuntimeRoot?: string,
     browserCapture?: import("../background-runtime/host/browser").BrowserCapturePort,
     publishDistillerySettingsChanged?: () => void,
-    publishDistilleryRecipesChanged?: () => void
+    publishDistilleryRecipesChanged?: () => void,
+    publishDistilleryCookiesChanged?: () => void
   ) {
+    this.distilleryCookies = new DistilleryCookieRepository(
+      root,
+      publishDistilleryCookiesChanged,
+      new DistilleryCookieCrypto(undefined, undefined, nativeRuntimeRoot)
+    );
     this.distilleryRecipes = new DistilleryRecipeRepository(
       root,
       publishDistilleryRecipesChanged
@@ -459,6 +469,17 @@ export class BackendServices {
     if ((VCP_RUNTIME_METHODS as readonly string[]).includes(method)) {
       await this.ready;
       return this.vcpRuntime.call(method, payload);
+    }
+    if ((COOKIE_REPOSITORY_METHODS as readonly string[]).includes(method)) {
+      try {
+        return await this.distilleryCookies.call(method, payload);
+      } catch (error) {
+        if (error instanceof ToolRuntimeError) throw error;
+        throw new ToolRuntimeError(
+          "DISTILLERY_COOKIES_FAILED",
+          "Cookie 身份无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
     }
     if (
       [
@@ -929,6 +950,7 @@ export class BackendServices {
             await this.vcpSettings.shutdown();
             await this.distillerySettings.shutdown();
             await this.distilleryRecipes.shutdown();
+            await this.distilleryCookies.shutdown();
             await this.plugins.shutdown();
           }
         }

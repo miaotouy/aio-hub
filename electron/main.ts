@@ -265,6 +265,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onVcpSettingsChanged: () => publish('vcp-settings://changed', null),
   onDistillerySettingsChanged: () => publish('distillery-settings://changed', null),
   onDistilleryRecipesChanged: () => publish('distillery-recipes://changed', null),
+  onDistilleryCookiesChanged: () => publish('distillery-cookies://changed', null),
   onVcpRuntimeChanged: () => publish('vcp-runtime://changed', null),
   onVcpEmoticonsChanged: () => publish('vcp-emoticons://changed', null),
   onToolSettingsChanged: () => publish('tool-settings://changed', null),

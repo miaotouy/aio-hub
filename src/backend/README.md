@@ -193,7 +193,7 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 
 ## 网页本地引擎与正文解析
 
-- `web-distillery/cookie-crypto.ts` 提供严格身份批次加密端口；系统凭证调用在正式独立 Worker 中执行，1 个活动进程、8 个接受量、30 秒含排队，取消与退出等待进程树清理。明文回退、部分结果和原生诊断经过固定领域错误隔离，版本化 Cookie 仓储随后接入。
+- `web-distillery/cookie-crypto.ts` 提供严格身份批次加密端口；系统凭证调用在正式独立 Worker 中执行，1 个活动进程、8 个接受量、30 秒含排队，取消与退出等待进程树清理。明文回退、部分结果和原生诊断经过固定领域错误隔离，已有密文保存要求读取既有密钥；凭证 Worker 与宿主原生库的资源根独立装配。
 
 - `web-distillery/extraction.ts` 提供有界受管解析池；`../background-runtime/web-distillery/extraction-worker.ts` 使用独立惰性 DOM 和共享六阶段算法解析传入正文，页面执行与资源加载保持关闭。
 - 每次请求复制数据型提取规则，内置程序化提取器按固定 ID 选择。池限 2 并发、32 项接受量，30 秒截止时间含排队；取消和退出等待物理进程收尾后归还槽位。输入／输出为 8／16 MiB，宿主环境采用白名单。
@@ -203,3 +203,5 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `web-distillery/settings.ts` 管理偏好设置保存态，`../shared/web-distillery/settings.ts` 提供默认值、校验及直接 RPC 契约。旧文件首次保存前精确备份，未来字段原样保留；预期版本、操作身份与写入队列保护并发编辑和回执重试。窗口只保留可编辑投影，执行读取独立保存快照；密钥走直接配置 RPC，跨窗口事件仅作失效通知，详见[整体方案第 95 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#95-网页偏好设置所有权与版本化窗口投影2026-11-09)。
 
 - `web-distillery/recipes.ts` 接管站点配方文件，提供独立实体版本、兼容备份及幂等变更回执；`document-file.ts` 复用有界 UTF-8 读取、应用目录校验、文件锁与原子提交。配方匹配使用已接受快照，通过受管解析池执行正则／glob，2 秒截止时间覆盖排队，资源清理先于槽位复用；匹配分支延迟初始化 DOM 依赖。窗口配方适配器只读取保存态、提交显式版本命令并保留编辑草稿，见[整体方案第 96 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#96-站点配方版本仓储与受管匹配2026-11-09)。
+
+- `web-distillery/cookie-profiles.ts` 管理既有身份文件的版本化 RPC：实体编辑版本、目录激活／导入版本、原始幂等回执和 usage 独立更新；首次变更精确备份，未来字段与其他身份密文保留，保存前预检现有密文。两宿主已接直接 RPC 与无载荷失效通知，窗口文件所有者切换继续交接，见[整体方案第 98 节](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#98-cookie-版本仓储与双宿主接口2026-11-09)。

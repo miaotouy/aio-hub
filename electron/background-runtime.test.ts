@@ -328,6 +328,7 @@ it.each([
   ["canvas-runtime-changed", "onCanvasRuntimeChanged"],
   ["distillery-settings-changed", "onDistillerySettingsChanged"],
   ["distillery-recipes-changed", "onDistilleryRecipesChanged"],
+  ["distillery-cookies-changed", "onDistilleryCookiesChanged"],
 ] as const)(
   "projects %s from only the current live worker",
   async (type, hook) => {

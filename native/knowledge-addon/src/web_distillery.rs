@@ -125,11 +125,12 @@ impl WebDistilleryRuntime {
                                 )?))
                             }
                             "distillery_cookie_values_strict" => {
-                                json!(core::crypto::distillery_cookie_values_strict(
+                                json!(core::crypto::distillery_cookie_values_strict_with_key(
                                     args["action"]
                                         .as_str()
                                         .ok_or_else(|| error("Invalid Cookie crypto action"))?,
-                                    decode(&args["values"])?
+                                    decode(&args["values"])?,
+                                    decode::<Option<bool>>(&args["existingKey"])?.unwrap_or(false)
                                 )
                                 .map_err(error)?)
                             }

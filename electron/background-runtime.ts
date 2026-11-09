@@ -1,3 +1,4 @@
+import { COOKIE_REPOSITORY_METHODS } from "../src/shared/web-distillery/cookie-profiles";
 import { BrowserCaptureError } from "../src/background-runtime/host/browser";
 import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
@@ -80,6 +81,7 @@ interface Host {
   onCanvasRuntimeChanged?(): void;
   onDistillerySettingsChanged?(): void;
   onDistilleryRecipesChanged?(): void;
+  onDistilleryCookiesChanged?(): void;
   onWorldbooksChanged?(): void;
   onSkillSettingsChanged?(): void;
   onVcpSettingsChanged?(): void;
@@ -302,13 +304,16 @@ export class BackgroundRuntime {
           message?.type === "canvas-runtime-changed" ||
           message?.type === "distillery-settings-changed" ||
           message?.type === "distillery-recipes-changed" ||
+          message?.type === "distillery-cookies-changed" ||
           message?.type === "chat-settings-changed" ||
           message?.type === "worldbooks-changed") &&
         instance.ready &&
         !instance.stopping
       ) {
         try {
-          if (message.type === "distillery-recipes-changed")
+          if (message.type === "distillery-cookies-changed")
+            this.host.onDistilleryCookiesChanged?.();
+          else if (message.type === "distillery-recipes-changed")
             this.host.onDistilleryRecipesChanged?.();
           else if (message.type === "distillery-settings-changed")
             this.host.onDistillerySettingsChanged?.();
@@ -645,6 +650,7 @@ export class BackgroundRuntime {
         "distilleryRecipes.get",
         "distilleryRecipes.match",
         "distilleryRecipes.mutate",
+        ...COOKIE_REPOSITORY_METHODS,
         ...AGENT_REPOSITORY_METHODS,
         ...USER_PROFILE_REPOSITORY_METHODS,
         ...SESSION_REPOSITORY_METHODS,

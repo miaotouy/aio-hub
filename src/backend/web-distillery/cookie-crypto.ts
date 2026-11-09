@@ -13,7 +13,11 @@ import {
   type CookieCryptoRequest,
 } from "../../shared/web-distillery/cookie-crypto";
 export interface CookieCryptoPort {
-  encrypt(values: string[], signal?: AbortSignal): Promise<string[]>;
+  encrypt(
+    values: string[],
+    signal?: AbortSignal,
+    existingKey?: boolean
+  ): Promise<string[]>;
   decrypt(values: string[], signal?: AbortSignal): Promise<string[]>;
   shutdown(): Promise<void>;
 }
@@ -36,10 +40,22 @@ export class DistilleryCookieCrypto implements CookieCryptoPort {
     private runtimeDirectory = path.dirname(
       process.argv[1] ?? process.execPath
     ),
-    private run: CapturedProcess = runCapturedProcess
+    private run: CapturedProcess = runCapturedProcess,
+    private nativeRuntimeRoot = runtimeDirectory
   ) {}
-  encrypt(values: string[], signal = new AbortController().signal) {
-    return this.transform({ action: "encrypt", values }, signal);
+  encrypt(
+    values: string[],
+    signal = new AbortController().signal,
+    existingKey = false
+  ) {
+    return this.transform(
+      {
+        action: "encrypt",
+        values,
+        ...(existingKey ? { existingKey: true } : {}),
+      },
+      signal
+    );
   }
   decrypt(values: string[], signal = new AbortController().signal) {
     return this.transform({ action: "decrypt", values }, signal);
@@ -149,6 +165,10 @@ export class DistilleryCookieCrypto implements CookieCryptoPort {
           path.join(
             this.runtimeDirectory,
             "distillery-cookie-crypto-worker.cjs"
+          ),
+          path.join(
+            this.nativeRuntimeRoot,
+            "native-runtime/knowledge-addon.node"
           ),
         ],
         {

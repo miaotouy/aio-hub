@@ -155,7 +155,8 @@ export class BackgroundRuntimeServices {
     publishCanvasFilesChanged?: () => void,
     publishCanvasRuntimeChanged?: () => void,
     publishDistillerySettingsChanged?: () => void,
-    publishDistilleryRecipesChanged?: () => void
+    publishDistilleryRecipesChanged?: () => void,
+    publishDistilleryCookiesChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -244,7 +245,8 @@ export class BackgroundRuntimeServices {
         context?.runtimeRoot,
         context?.browserCapture,
         publishDistillerySettingsChanged,
-        publishDistilleryRecipesChanged
+        publishDistilleryRecipesChanged,
+        publishDistilleryCookiesChanged
       );
       if (context) {
         this.chatResponses = new ChatResponseRuntime(context);
@@ -907,6 +909,7 @@ export class BackgroundRuntimeServices {
         request.method.startsWith("vcpSettings.") ||
         request.method.startsWith("distillerySettings.") ||
         request.method.startsWith("distilleryRecipes.") ||
+        request.method.startsWith("distilleryCookies.") ||
         request.method.startsWith("vcpRuntime.") ||
         request.method.startsWith("vcpEmoticons.") ||
         request.method.startsWith("userProfiles.") ||

@@ -148,6 +148,7 @@ enum WorkerFrame {
     VcpSettingsChanged {},
     DistillerySettingsChanged {},
     DistilleryRecipesChanged {},
+    DistilleryCookiesChanged {},
     VcpRuntimeChanged {},
     VcpEmoticonsChanged {},
     ToolSettingsChanged {},
@@ -476,6 +477,9 @@ async fn start_locked(
                 Ok(WorkerFrame::VcpRuntimeChanged {}) => {
                     let _ = reader_app.emit("vcp-runtime://changed", ());
                 }
+                Ok(WorkerFrame::DistilleryCookiesChanged {}) => {
+                    let _ = reader_app.emit("distillery-cookies://changed", ());
+                }
                 Ok(WorkerFrame::DistilleryRecipesChanged {}) => {
                     let _ = reader_app.emit("distillery-recipes://changed", ());
                 }
@@ -584,6 +588,7 @@ async fn start_locked(
                 | WorkerFrame::VcpSettingsChanged {}
                 | WorkerFrame::DistillerySettingsChanged {}
                 | WorkerFrame::DistilleryRecipesChanged {}
+                | WorkerFrame::DistilleryCookiesChanged {}
                 | WorkerFrame::VcpRuntimeChanged {}
                 | WorkerFrame::VcpEmoticonsChanged {}
                 | WorkerFrame::ToolSettingsChanged {}
@@ -681,6 +686,12 @@ pub async fn background_runtime_call(
             | "distilleryRecipes.get"
             | "distilleryRecipes.match"
             | "distilleryRecipes.mutate"
+            | "distilleryCookies.list"
+            | "distilleryCookies.get"
+            | "distilleryCookies.match"
+            | "distilleryCookies.matching"
+            | "distilleryCookies.mutate"
+            | "distilleryCookies.touch"
             | "vcpTools.submit"
             | "fileOperator.prepareTransfer"
             | "fileOperator.readTransferChunk"

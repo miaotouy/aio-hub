@@ -145,6 +145,7 @@ export class BackendServices {
   readonly repositoryArchives: RepositoryArchives;
   readonly discovery: BackendToolDiscovery;
   private ready: Promise<void>;
+  private pluginPreparation = Promise.resolve();
   private readonly repositoryAccess = new RepositoryAccessScope();
   private readonly repositoryFiles: RepositoryFileTransaction;
   private contextLifetime = new AbortController();
@@ -271,6 +272,7 @@ export class BackendServices {
         tools,
         async () => {
           await this.ready;
+          await this.pluginPreparation;
           await this.subAgents?.().checkpoint();
         },
         (action) => this.chatSessions.withRepositoryRestore(action),
@@ -331,6 +333,14 @@ export class BackendServices {
       root,
       this.vcpSettings,
       publishVcpEmoticonsChanged
+    );
+    repositoryArchives.registerRestoreScope((action) =>
+      this.pluginRuntime.withRepositoryRestore(action)
+    );
+    repositoryArchives.registerFileScope(
+      (action, mode) =>
+        this.pluginRuntime.archiveScope(action, mode === "restore"),
+      (paths) => this.plugins.validateArchive(paths)
     );
     repositoryArchives.registerRestoreScope((action) =>
       this.startup.withRepositoryRestore(() =>
@@ -438,7 +448,10 @@ export class BackendServices {
       }
       await repositoryArchives.initialize();
       // Core APIs become available while plugin initialization runs under its own lifetime.
-      void pluginRuntime.refresh().catch(() => {});
+      this.pluginPreparation = pluginRuntime.refresh().then(
+        () => {},
+        () => {}
+      );
     })();
     void this.ready.catch(() => {});
     this.chatTools = new ChatToolCycleRuntime(

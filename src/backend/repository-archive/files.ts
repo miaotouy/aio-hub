@@ -27,6 +27,8 @@ const protectedRoots = [
   REPOSITORY_RESTORE_ROOT + ".lock",
   "backend/repository-archives",
   "backend/file-replacements",
+  "backend/plugins",
+  ".plugin-install",
   "backend/repository-transfer",
   "backend/tool-transfer",
   "llm-chat/session-transfer",

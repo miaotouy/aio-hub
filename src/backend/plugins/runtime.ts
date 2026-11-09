@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -91,6 +92,77 @@ export class BackendPluginRuntime {
   private engine: SidecarEngine;
   private loaded = new Map<string, Loaded>();
   private queue: Promise<unknown> = Promise.resolve();
+  private lifecycleWork = 0;
+  private invocations = 0;
+  private fileFrozen = false;
+  private reloadRequired = false;
+  private archive = new RepositoryOwnerScope(
+    () => this.fileFrozen || this.lifecycleWork > 0 || this.hasPhysicalWork(),
+    "REPOSITORY_PLUGINS_ACTIVE",
+    "请等待插件操作完成，并停用常驻插件后再导入配置"
+  );
+  private hasPhysicalWork() {
+    return (
+      this.invocations > 0 ||
+      [...this.loaded.values()].some(
+        (c) =>
+          c.starting || c.stopping || this.engine.residentGeneration(c.entry.id)
+      )
+    );
+  }
+  private assertExecutionAvailable() {
+    this.archive.assertAvailable();
+    if (this.fileFrozen)
+      pluginError(
+        "REPOSITORY_SNAPSHOT_BUSY",
+        "配置备份正在读取插件文件，请稍后重试"
+      );
+  }
+  async withRepositoryRestore<T>(action: () => Promise<T>): Promise<T> {
+    try {
+      return await this.archive.restore(action);
+    } finally {
+      // File scopes and the tool transaction have released, including compensated imports.
+      if (this.reloadRequired && !this.closing) await this.refresh();
+    }
+  }
+  archiveScope<T>(action: () => Promise<T>, restoring: boolean): Promise<T> {
+    const task = this.queue
+      .catch(() => {})
+      .then(async () => {
+        this.fileFrozen = true;
+        try {
+          if (!restoring && this.hasPhysicalWork())
+            pluginError(
+              "REPOSITORY_PLUGINS_ACTIVE",
+              "请等待插件操作完成，并停用常驻插件后再备份配置"
+            );
+          if (restoring) {
+            // Availability reload eagerly starts services after the file scope returns.
+            this.reloadRequired = true;
+            for (const current of this.loaded.values())
+              await this.remove(current);
+            this.loaded.clear();
+          }
+          return await this.management.archiveScope(action);
+        } finally {
+          if (restoring) this.reloadRequired = true;
+          this.fileFrozen = false;
+        }
+      });
+    this.queue = task;
+    return task;
+  }
+  private retainLifecycle<T>(task: Promise<T>) {
+    this.lifecycleWork++;
+    void task
+      .finally(() => {
+        this.lifecycleWork--;
+      })
+      .catch(() => {});
+    this.queue = task;
+    return task;
+  }
   private lifetime = new AbortController();
   private closing = false;
   private error?: string;
@@ -284,6 +356,7 @@ export class BackendPluginRuntime {
     };
   }
   refresh(): Promise<PluginRuntimeSnapshot> {
+    this.archive.assertAvailable();
     if (this.closing)
       pluginError("PLUGIN_RUNTIME_STOPPED", "插件运行服务正在退出");
     const task = this.queue
@@ -291,6 +364,13 @@ export class BackendPluginRuntime {
       .then(async () => {
         this.lifetime.signal.throwIfAborted();
         try {
+          if (this.reloadRequired) {
+            for (const current of this.loaded.values())
+              await this.remove(current);
+            this.loaded.clear();
+            this.failures = [];
+            this.reloadRequired = false;
+          }
           await this.prepareChatTransfers();
           await this.management.packageStore.retryRecovery();
           await this.reconcile();
@@ -302,8 +382,7 @@ export class BackendPluginRuntime {
         this.notify();
         return this.snapshot();
       });
-    this.queue = task;
-    return task;
+    return this.retainLifecycle(task);
   }
   mutatePackage<T>(
     id: string,
@@ -311,6 +390,7 @@ export class BackendPluginRuntime {
     signal: AbortSignal
   ): Promise<T> {
     pluginId(id);
+    this.archive.assertAvailable();
     if (this.closing)
       pluginError("PLUGIN_RUNTIME_STOPPED", "插件运行服务正在退出");
     const task = this.queue
@@ -332,8 +412,7 @@ export class BackendPluginRuntime {
           }
         }
       });
-    this.queue = task;
-    return task;
+    return this.retainLifecycle(task);
   }
   private async resolve(args: Record<string, unknown>): Promise<SidecarSpec> {
     pluginId(args.pluginId);
@@ -644,6 +723,7 @@ export class BackendPluginRuntime {
           }
         : {}),
       initialize: async (scope) => {
+        this.assertExecutionAvailable();
         current.scope = scope;
         this.status(current, "starting");
         if (this.isResident(entry)) await this.resident(current, scope.signal);
@@ -1017,6 +1097,7 @@ export class BackendPluginRuntime {
     return task;
   }
   private resident(current: Loaded, signal: AbortSignal): Promise<void> {
+    this.assertExecutionAvailable();
     if (
       current.generation &&
       this.engine.residentGeneration(current.entry.id) === current.generation
@@ -1175,6 +1256,20 @@ export class BackendPluginRuntime {
     return result;
   }
   private async invoke(
+    current: Loaded,
+    method: string,
+    params: ToolArguments,
+    context: ToolCallContext
+  ) {
+    this.assertExecutionAvailable();
+    this.invocations++;
+    try {
+      return await this.executeInvocation(current, method, params, context);
+    } finally {
+      this.invocations--;
+    }
+  }
+  private async executeInvocation(
     current: Loaded,
     method: string,
     params: ToolArguments,

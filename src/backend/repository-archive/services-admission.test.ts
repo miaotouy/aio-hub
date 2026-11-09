@@ -484,11 +484,12 @@ it.each([
       output
     ).toBe(String(databaseCommitted));
     const old = new Date(Date.now() - 60000);
-    await fs.utimes(
-      path.join(root, "target/backend/repository-restores.lock"),
-      old,
-      old
-    );
+    for (const relative of [
+      "backend/repository-restores.lock",
+      "backend/plugins/settings-owner.lock",
+      "backend/plugins/packages-owner.lock",
+    ])
+      await fs.utimes(path.join(root, "target", relative), old, old);
     services = new BackendServices(path.join(root, "target"));
     stopped = undefined;
     // Public calls themselves wait for physical startup compensation.
@@ -851,3 +852,183 @@ it.each(["release", "shutdown"])(
     ).toBe(321);
   }
 );
+
+async function seedArchivedPlugin() {
+  const target = path.join(root, "target");
+  const manifest = {
+    id: "archive-fixture",
+    name: "Archive fixture",
+    version: "1",
+    type: "javascript",
+    host: { appVersion: "*", apiVersion: 3 },
+    main: "index.js",
+    settingsSchema: {
+      version: "1",
+      properties: { count: { type: "number", default: 1, label: "Count" } },
+    },
+  };
+  const files = {
+    "plugins/archive-fixture/manifest.json": JSON.stringify(manifest),
+    "plugins-config/archive-fixture/config.json": JSON.stringify({
+      version: "1",
+      count: 2,
+    }),
+    "plugin-manager/plugin-states.json": JSON.stringify({
+      enabledStates: { "archive-fixture": false },
+    }),
+  };
+  for (const [relative, content] of Object.entries(files)) {
+    const filename = path.join(target, relative);
+    await fs.mkdir(path.dirname(filename), { recursive: true });
+    await fs.writeFile(filename, content);
+  }
+  await services.pluginRuntime.refresh();
+  return { manifest, files };
+}
+// Published plugin files must validate as one group before any durable repository receipt.
+it.each([
+  [
+    "plugin-manager/plugin-states.json",
+    JSON.stringify({ enabledStates: { "archive-fixture": "enabled" } }),
+  ],
+  [
+    "plugins-config/archive-fixture/config.json",
+    JSON.stringify({ count: "private-invalid-number" }),
+  ],
+  [
+    "plugins-config/offline/config.json",
+    JSON.stringify({ __pluginBackend: { version: 2 } }),
+  ],
+  [
+    "plugins/archive-fixture/manifest.json",
+    JSON.stringify({ id: "archive-fixture", type: "unsupported" }),
+  ],
+])(
+  "compensates the entire file group when an imported plugin document is invalid: %s",
+  async (relative, body) => {
+    const { files } = await seedArchivedPlugin();
+    const staged = await stageFiles({
+      "module/config.json": "should-rollback",
+      [relative]: body,
+    });
+    const input = { ...command, files: staged.files };
+    await expect(
+      services.call("repositories.import", input)
+    ).rejects.toBeDefined();
+    for (const [file, content] of Object.entries(files))
+      expect(await fs.readFile(path.join(root, "target", file), "utf8")).toBe(
+        content
+      );
+    await expect(
+      fs.stat(path.join(root, "target/module/config.json"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await services.sessions.get(document.id))?.index.name).toBe(
+      "Local"
+    );
+    expect(
+      (await services.plugins.readSettings("archive-fixture")).values.count
+    ).toBe(2);
+    expect(services.pluginRuntime.snapshot().entries).toContainEqual(
+      expect.objectContaining({ id: "archive-fixture", status: "disabled" })
+    );
+    const repaired = await stageFiles({
+      "module/config.json": "retry",
+      [relative]: files[relative as keyof typeof files] ?? "{}",
+    });
+    await expect(
+      services.call("repositories.import", { ...input, files: repaired.files })
+    ).resolves.toMatchObject({ sessionCount: 1, fileCount: 2 });
+  }
+);
+it.each([false, true])(
+  "repairs corrupt plugin files and reloads the manifest, settings and policy after import (database=%s)",
+  async (database) => {
+    const { manifest } = await seedArchivedPlugin();
+    await fs.writeFile(
+      path.join(root, "target/plugins-config/archive-fixture/config.json"),
+      "{broken"
+    );
+    await services.pluginRuntime.refresh();
+    const staged = await stageFiles({
+      "plugins/archive-fixture/manifest.json": JSON.stringify({
+        ...manifest,
+        name: "Restored plugin",
+        version: "2",
+      }),
+      "plugins-config/archive-fixture/config.json": JSON.stringify({
+        version: "1",
+        count: 8,
+      }),
+      "plugin-manager/plugin-states.json": JSON.stringify({
+        enabledStates: { "archive-fixture": false, offline: false },
+      }),
+    });
+    const input = {
+      operationId: command.operationId,
+      files: staged.files,
+      merge: false,
+    };
+    await expect(
+      services.call(
+        database ? "repositories.import" : "repositories.importFiles",
+        database ? { ...command, ...input } : input
+      )
+    ).resolves.toMatchObject({ fileCount: 3 });
+    expect(
+      (await services.plugins.readSettings("archive-fixture")).values.count
+    ).toBe(8);
+    expect(
+      (await services.plugins.readCatalog()).entries[0].manifest.name
+    ).toBe("Restored plugin");
+    expect((await services.plugins.readStates()).enabledStates.offline).toBe(
+      false
+    );
+    expect(services.pluginRuntime.snapshot().entries).toContainEqual(
+      expect.objectContaining({ id: "archive-fixture", status: "disabled" })
+    );
+    const state = await services.plugins.readSettings("archive-fixture");
+    await services.plugins.saveSettings({
+      id: state.id,
+      operationId: crypto.randomUUID(),
+      expectedRevision: state.revision,
+      schemaRevision: state.schemaRevision,
+      values: { count: 9 },
+    });
+    expect((await services.plugins.readSettings(state.id)).values.count).toBe(
+      9
+    );
+  }
+);
+
+it("validates retained settings against an imported plugin schema before committing the file group", async () => {
+  const { manifest, files } = await seedArchivedPlugin();
+  const relative = "plugins/archive-fixture/manifest.json";
+  const staged = await stageFiles({
+    [relative]: JSON.stringify({
+      ...manifest,
+      settingsSchema: {
+        version: "2",
+        properties: {
+          count: { type: "string", default: "new", label: "Count" },
+        },
+      },
+    }),
+    "module/config.json": "should-rollback",
+  });
+  await expect(
+    services.call("repositories.importFiles", {
+      operationId: command.operationId,
+      files: staged.files,
+      merge: false,
+    })
+  ).rejects.toBeDefined();
+  expect(await fs.readFile(path.join(root, "target", relative), "utf8")).toBe(
+    files[relative]
+  );
+  expect(
+    (await services.plugins.readSettings("archive-fixture")).values.count
+  ).toBe(2);
+  await expect(
+    fs.stat(path.join(root, "target/module/config.json"))
+  ).rejects.toMatchObject({ code: "ENOENT" });
+});

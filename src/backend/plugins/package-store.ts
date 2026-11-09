@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { withPluginRepositoryLock } from "./repository-lock";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -62,7 +63,9 @@ export class PluginPackageStore {
     if (port) this.recycle = port;
   }
   private serial<T>(action: () => Promise<T>): Promise<T> {
-    const task = this.queue.catch(() => {}).then(action);
+    const task = this.queue
+      .catch(() => {})
+      .then(() => withPluginRepositoryLock(this.root, "packages", action));
     this.queue = task;
     return task;
   }
@@ -82,6 +85,17 @@ export class PluginPackageStore {
   async read<T>(action: () => Promise<T>): Promise<T> {
     await this.initialize();
     return this.serial(action);
+  }
+  /** Hold publication/recovery and catalog reads through host archive completion. */
+  archiveScope<T>(action: () => Promise<T>) {
+    return this.read(async () => {
+      if (this.problems.size)
+        pluginError(
+          "PLUGIN_PACKAGE_RECOVERY_REQUIRED",
+          "插件包恢复尚未完成，请修复恢复记录后再归档"
+        );
+      return action();
+    });
   }
   failures() {
     return [...this.problems].map(([id, message]) => ({ id, message }));

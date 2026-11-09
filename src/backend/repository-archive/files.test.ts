@@ -153,6 +153,14 @@ it("preflights every target and rejects duplicate, overlapping and reserved path
     [file("module/a", "new"), file("backend/tool-runtime.sqlite", "bad")],
     [
       file("module/a", "new"),
+      file("backend/plugins/package-transactions/owned.json", "bad"),
+    ],
+    [
+      file("module/a", "new"),
+      file(".plugin-install/package-prepared/manifest.json", "bad"),
+    ],
+    [
+      file("module/a", "new"),
       file("backend/repository-restores/journal.sqlite", "bad"),
     ],
   ]) {

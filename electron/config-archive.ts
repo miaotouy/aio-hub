@@ -114,6 +114,8 @@ function excluded(relative: string): boolean {
     parts.slice(0, 2).join("/") === "backend/repository-restores.lock" ||
     parts.some((part) => /\.aio-[a-f0-9-]+\.(tmp|previous)$/i.test(part)) ||
     parts.slice(0, 2).join("/") === "backend/file-replacements" ||
+    parts.slice(0, 2).join("/") === "backend/plugins" ||
+    parts[0] === ".plugin-install" ||
     Object.values(REPOSITORY_DOMAIN_PATHS).some((path) =>
       ["-wal", "-shm", "-journal"].some(
         (suffix) => relative.toLowerCase() === path + suffix

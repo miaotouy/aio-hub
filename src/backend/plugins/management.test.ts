@@ -313,3 +313,107 @@ it("serializes competing editors and drains an accepted filesystem commit before
   await Promise.all([writing, stopping]);
   expect(JSON.parse(await fs.readFile(config(), "utf8")).name).toBe("drained");
 });
+
+it("freezes settings and installed packages together across owners, then releases queued saves and publication", async () => {
+  const p = owner(),
+    other = owner();
+  const input = await command(p, { name: "queued" });
+  const states = await other.readStates();
+  await other.packageStore.initialize();
+  const stage = path.join(root, ".plugin-install/package-next");
+  await fs.mkdir(stage, { recursive: true });
+  await fs.writeFile(
+    path.join(stage, "manifest.json"),
+    JSON.stringify(manifest({ version: "2" }))
+  );
+  let release!: () => void, entered!: () => void;
+  const ready = new Promise<void>((done) => {
+    entered = done;
+  });
+  const finish = new Promise<void>((done) => {
+    release = done;
+  });
+  const capture = p.archiveScope(async () => {
+    entered();
+    await finish;
+  });
+  await ready;
+  let saved = false,
+    toggled = false,
+    installed = false;
+  const save = p.saveSettings(input).then(() => {
+    saved = true;
+  });
+  const toggle = other
+    .saveStates({
+      operationId: crypto.randomUUID(),
+      expectedRevision: states.revision,
+      states: { fixture: false },
+    })
+    .then(() => {
+      toggled = true;
+    });
+  const install = other.packageStore
+    .install("fixture", stage, new AbortController().signal)
+    .then(() => {
+      installed = true;
+    });
+  try {
+    await new Promise((done) => setTimeout(done, 80));
+    expect([saved, toggled, installed]).toEqual([false, false, false]);
+    expect(
+      JSON.parse(
+        await fs.readFile(
+          path.join(root, "plugins/fixture/manifest.json"),
+          "utf8"
+        )
+      ).version
+    ).toBe("1.0.0");
+    await expect(fs.stat(config())).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    release();
+  }
+  await capture;
+  await Promise.all([save, toggle, install]);
+  expect((await p.readSettings("fixture")).values.name).toBe("queued");
+  expect((await other.readStates()).enabledStates.fixture).toBe(false);
+  expect((await p.readCatalog()).entries[0].manifest.version).toBe("2");
+});
+
+it("drains an accepted settings save before capturing its exact persisted revision", async () => {
+  const p = owner(),
+    input = await command(p, { count: 7 });
+  let entered!: () => void, release!: () => void;
+  const ready = new Promise<void>((done) => {
+    entered = done;
+  });
+  const finish = new Promise<void>((done) => {
+    release = done;
+  });
+  const get = p.catalog.get.bind(p.catalog);
+  vi.spyOn(p.catalog, "get").mockImplementationOnce(async (id) => {
+    entered();
+    await finish;
+    return get(id);
+  });
+  const saving = p.saveSettings(input);
+  await ready;
+  let captured = false;
+  const capture = p.archiveScope(async () => {
+    captured = true;
+    const raw = JSON.parse(await fs.readFile(config(), "utf8"));
+    expect(raw.count).toBe(7);
+    expect(raw.__pluginBackend.operations).toContainEqual(
+      expect.objectContaining({ id: input.operationId })
+    );
+  });
+  try {
+    await new Promise((done) => setTimeout(done, 30));
+    expect(captured).toBe(false);
+  } finally {
+    release();
+  }
+  await saving;
+  await capture;
+  expect(captured).toBe(true);
+});

@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { PluginPackageStore, type PluginRecyclePort } from "./package-store";
+import { withPluginRepositoryLock } from "./repository-lock";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -111,7 +112,9 @@ export class PluginManagement {
   readonly catalog: PluginCatalog;
   readonly packageStore: PluginPackageStore;
   private closing = false;
+  private archiveBarrier?: Promise<void>;
   private pending = new Set<Promise<unknown>>();
+  private operations: Promise<unknown> = Promise.resolve();
   constructor(
     private root: string,
     developmentRoot?: string,
@@ -124,10 +127,76 @@ export class PluginManagement {
   private track<T>(action: () => Promise<T>): Promise<T> {
     if (this.closing)
       pluginError("PLUGIN_MANAGEMENT_STOPPED", "插件管理正在退出");
-    const task = Promise.resolve().then(action);
+    const barrier = this.archiveBarrier;
+    const task = this.operations
+      .catch(() => {})
+      .then(() => barrier)
+      .then(() => withPluginRepositoryLock(this.root, "settings", action));
+    this.operations = task;
     this.pending.add(task);
     void task.finally(() => this.pending.delete(task)).catch(() => {});
     return task;
+  }
+  async archiveScope<T>(action: () => Promise<T>): Promise<T> {
+    const accepted = [...this.pending],
+      previous = this.archiveBarrier;
+    let release!: () => void;
+    const barrier = new Promise<void>((done) => {
+      release = done;
+    });
+    this.archiveBarrier = barrier;
+    try {
+      await previous;
+      await Promise.allSettled(accepted);
+      return await withPluginRepositoryLock(this.root, "settings", () =>
+        this.packageStore.archiveScope(action)
+      );
+    } finally {
+      if (this.archiveBarrier === barrier) this.archiveBarrier = undefined;
+      release();
+    }
+  }
+  /** Called only while both settings and package publication are frozen. */
+  async validateArchive(paths?: readonly string[]) {
+    await this.catalog.validateArchive(paths);
+    if (!paths || paths.some((p) => p.toLowerCase() === STATES))
+      this.statesSnapshot((await this.load(STATES)).doc);
+    const configs = paths && [
+      ...new Set([
+        ...paths.filter((p) =>
+          /^plugins-config\/[^/]+\/config\.json$/i.test(p)
+        ),
+        ...paths
+          .filter((p) => /^plugins\/[^/]+\/manifest\.json$/i.test(p))
+          .map((p) => "plugins-config/" + p.split("/")[1] + "/config.json"),
+      ]),
+    ];
+    if (configs?.length === 0) return;
+    const entries = await this.catalog.archiveEntries();
+    const selected = configs ?? (await this.configurationPaths());
+    for (const relative of selected) {
+      const id = relative.split("/")[1];
+      pluginId(id);
+      const { doc } = await this.load(relative);
+      validateValues(
+        configValues(doc),
+        entries.find((e) => e.id === id)?.manifest.settingsSchema
+      );
+    }
+  }
+  private async configurationPaths() {
+    const directory = await applicationPath(this.root, "plugins-config");
+    const children = await fs
+      .readdir(directory, { withFileTypes: true })
+      .catch((error) => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      });
+    if (children.length > 512)
+      pluginError("PLUGIN_CATALOG_FULL", "插件配置目录过大，请先整理目录");
+    return children
+      .filter((c) => c.isDirectory())
+      .map((c) => "plugins-config/" + c.name + "/config.json");
   }
   readCatalog() {
     return this.track(() => this.catalog.read());

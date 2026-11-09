@@ -197,6 +197,28 @@ export class PluginCatalog {
     if (developmentRoot && !path.isAbsolute(developmentRoot))
       pluginError("PLUGIN_HOST_INVALID", "插件开发目录需要绝对路径");
   }
+  /** Archive caller already owns the package queue; never enqueue recursively. */
+  async archiveEntries() {
+    return (await this.scan()).entries;
+  }
+  async validateArchive(paths?: readonly string[]) {
+    const manifests = paths?.filter((p) =>
+      /^plugins\/[^/]+\/manifest\.json$/i.test(p)
+    );
+    if (!manifests) {
+      const catalog = await this.scan();
+      if (catalog.failures.length)
+        pluginError("PLUGIN_MANIFEST_INVALID", "插件清单无效，请检查配置包");
+      return;
+    }
+    for (const relative of manifests) {
+      const raw = await readBytes(this.root, relative);
+      if (!raw) continue;
+      const data = manifest(parseDocument(raw));
+      if (data.id !== relative.split("/")[1])
+        pluginError("PLUGIN_MANIFEST_INVALID", "插件目录与清单标识不一致");
+    }
+  }
   private entries() {
     return this.packages ? this.packages.read(() => this.scan()) : this.scan();
   }

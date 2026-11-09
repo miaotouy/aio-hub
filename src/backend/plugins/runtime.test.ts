@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BackendPluginRuntime } from "./runtime";
 import { PluginManagement } from "./management";
 import { BackendToolRegistry } from "../tools/registry";
@@ -14,6 +14,7 @@ import type {
   ToolTaskSnapshot,
 } from "../../shared/runtime/tools";
 import type { ToolLogger } from "../tools/types";
+import { deferred } from "../tools/__tests__/fixture";
 let root: string,
   dev: string,
   registry: BackendToolRegistry,
@@ -296,6 +297,12 @@ it.each([false, true])(
         Boolean
       )
     ) as { pid: number; child: number };
+    await expect(
+      runtime.withRepositoryRestore(async () => {})
+    ).rejects.toMatchObject({ code: "REPOSITORY_PLUGINS_ACTIVE" });
+    await expect(
+      runtime.archiveScope(async () => {}, false)
+    ).rejects.toMatchObject({ code: "REPOSITORY_PLUGINS_ACTIVE" });
     await tools.cancelAndDrain(receipt.id);
     const result = await wait(
       async () => (await tools.read(receipt.id)).snapshot,
@@ -457,4 +464,126 @@ it("shuts down backend-owned residents and pending one-shot descendants before r
   expect(await alive(pids.child)).toBe(false);
   await wait(async () => (await tools.read(receipt.id)).snapshot, terminal);
   expect(() => runtime.refresh()).toThrow();
+});
+
+// Restore must distinguish an idle request factory from a live process and rebuild its captured inputs.
+it("reloads an initialized idle request plugin after restore, even when only executable bytes and settings changed", async () => {
+  const folder = await fixture("reload");
+  await runtime.refresh();
+  expect((await call("reload")).status).toBe("completed");
+  await runtime.withRepositoryRestore(() =>
+    runtime.archiveScope(async () => {
+      const config = path.join(root, "plugins-config/reload/config.json");
+      await fs.mkdir(path.dirname(config), { recursive: true });
+      await fs.writeFile(config, JSON.stringify({ name: "restored" }));
+      await fs.writeFile(
+        path.join(folder, "worker.cjs"),
+        code.replace("const data={pid:", "const data={restored:true,pid:")
+      );
+      await management.validateArchive([
+        "plugins-config/reload/config.json",
+        "plugins/reload/worker.cjs",
+      ]);
+      await expect(
+        Promise.resolve().then(() => runtime.refresh())
+      ).rejects.toMatchObject({ code: "REPOSITORY_RESTORING" });
+    }, true)
+  );
+  const result = await call("reload");
+  expect(result.status).toBe("completed");
+  expect(result.result).toMatchObject({
+    restored: true,
+    settings: { name: "restored" },
+  });
+});
+it("blocks archives while a resident generation owns files, then permits retry after disable and physical exit", async () => {
+  await fixture("archive-resident", true);
+  await runtime.refresh();
+  const running = await call("archive-resident");
+  const pid = (running.result as { pid: number }).pid;
+  await expect(
+    runtime.withRepositoryRestore(async () => {})
+  ).rejects.toMatchObject({ code: "REPOSITORY_PLUGINS_ACTIVE" });
+  await expect(
+    runtime.archiveScope(async () => {}, false)
+  ).rejects.toMatchObject({ code: "REPOSITORY_PLUGINS_ACTIVE" });
+  expect(await alive(pid)).toBe(true);
+  await policy({ "archive-resident": false });
+  expect(await alive(pid)).toBe(false);
+  await expect(
+    runtime.withRepositoryRestore(() =>
+      runtime.archiveScope(async () => "restored", true)
+    )
+  ).resolves.toBe("restored");
+});
+it("holds accepted refresh and package lifecycle work outside an archive and rejects restore while they are unfinished", async () => {
+  const entered = deferred(),
+    release = deferred(),
+    original = management.readCatalog.bind(management);
+  vi.spyOn(management, "readCatalog").mockImplementationOnce(async () => {
+    entered.resolve();
+    await release.promise;
+    return original();
+  });
+  const refreshing = runtime.refresh();
+  await entered.promise;
+  await expect(
+    runtime.withRepositoryRestore(async () => {})
+  ).rejects.toMatchObject({ code: "REPOSITORY_PLUGINS_ACTIVE" });
+  const captured = deferred(),
+    finish = deferred();
+  const capture = runtime.archiveScope(async () => {
+    captured.resolve();
+    await finish.promise;
+  }, false);
+  release.resolve();
+  await refreshing;
+  await captured.promise;
+  let mutated = false;
+  const mutation = runtime.mutatePackage(
+    "next",
+    async () => {
+      mutated = true;
+    },
+    new AbortController().signal
+  );
+  try {
+    await new Promise((r) => setTimeout(r, 30));
+    expect(mutated).toBe(false);
+    await expect(
+      runtime.withRepositoryRestore(async () => {})
+    ).rejects.toMatchObject({ code: "REPOSITORY_PLUGINS_ACTIVE" });
+  } finally {
+    finish.resolve();
+  }
+  await capture;
+  await mutation;
+  expect(mutated).toBe(true);
+});
+
+it("starts restored availability only after retiring old factories and publishing the replacement code", async () => {
+  const folder = await fixture("availability", true);
+  const worker = (label: string) =>
+    code.replace(
+      "if(p.method==='initialize') {",
+      "if(p.method==='initialize') {fs.writeFileSync('startup-marker'," +
+        JSON.stringify(label) +
+        ");"
+    );
+  await fs.writeFile(path.join(folder, "worker.cjs"), worker("old"));
+  await registry.configureAvailability({ availability: { enabled: false } });
+  await runtime.refresh();
+  await runtime.withRepositoryRestore(() =>
+    runtime.archiveScope(async () => {
+      await registry.configureAvailability({});
+      await expect(
+        fs.stat(path.join(folder, "startup-marker"))
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await fs.writeFile(path.join(folder, "worker.cjs"), worker("restored"));
+    }, true)
+  );
+  expect(await fs.readFile(path.join(folder, "startup-marker"), "utf8")).toBe(
+    "restored"
+  );
+  expect((await call("availability")).status).toBe("completed");
 });

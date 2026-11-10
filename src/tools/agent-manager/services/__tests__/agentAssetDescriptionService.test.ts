@@ -42,8 +42,8 @@ vi.mock("@/composables/useLlmProfiles", () => ({
 vi.mock("@/composables/useLlmRequest", () => ({
   useLlmRequest: () => ({ sendRequest: mocks.send }),
 }));
-vi.mock("@/tools/transcription/utils/persistence", () => ({
-  transcriptionConfigManager: { load: mocks.loadConfig },
+vi.mock("@/tools/transcription/settings-state", () => ({
+  readSavedTranscriptionConfig: mocks.loadConfig,
 }));
 vi.mock("@/utils/base64", () => ({ convertArrayBufferToBase64: mocks.base64 }));
 vi.mock("@/utils/imageProcessor", () => ({

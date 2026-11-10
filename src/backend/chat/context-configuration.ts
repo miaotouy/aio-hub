@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { TranscriptionSettingsRepository } from "../transcription/settings";
 import {
   applyPluginChatDefaults,
   PluginChatSettingsError,
@@ -28,6 +29,14 @@ export class ChatContextConfiguration {
     relative: string,
     signal?: AbortSignal
   ): Promise<Record<string, unknown> | null> {
+    if (relative === "transcription/config.json") {
+      const repository = new TranscriptionSettingsRepository(this.root);
+      try {
+        return { ...(await repository.read(signal)).config };
+      } finally {
+        await repository.shutdown();
+      }
+    }
     if (relative === "knowledge/workspace.json") {
       const repository = new RecallWorkspaceRepository(this.root);
       try {

@@ -147,6 +147,7 @@ enum WorkerFrame {
     CanvasRuntimeChanged {},
     SkillSettingsChanged {},
     VcpSettingsChanged {},
+    TranscriptionSettingsChanged {},
     DistillerySettingsChanged {},
     DistilleryRecipesChanged {},
     DistilleryCookiesChanged {},
@@ -494,6 +495,9 @@ async fn start_locked(
                 Ok(WorkerFrame::DistilleryRecipesChanged {}) => {
                     let _ = reader_app.emit("distillery-recipes://changed", ());
                 }
+                Ok(WorkerFrame::TranscriptionSettingsChanged {}) => {
+                    let _ = reader_app.emit("transcription-settings://changed", ());
+                }
                 Ok(WorkerFrame::DistillerySettingsChanged {}) => {
                     let _ = reader_app.emit("distillery-settings://changed", ());
                 }
@@ -606,6 +610,7 @@ async fn start_locked(
                 | WorkerFrame::UserProfilesChanged {}
                 | WorkerFrame::SkillSettingsChanged {}
                 | WorkerFrame::VcpSettingsChanged {}
+                | WorkerFrame::TranscriptionSettingsChanged {}
                 | WorkerFrame::DistillerySettingsChanged {}
                 | WorkerFrame::DistilleryRecipesChanged {}
                 | WorkerFrame::DistilleryCookiesChanged {}
@@ -701,6 +706,8 @@ pub async fn background_runtime_call(
             | "vcpRuntime.clearMessages"
             | "vcpSettings.read"
             | "vcpSettings.save"
+            | "transcriptionSettings.read"
+            | "transcriptionSettings.save"
             | "distillerySettings.read"
             | "distillerySettings.save"
             | "distilleryRecipes.list"

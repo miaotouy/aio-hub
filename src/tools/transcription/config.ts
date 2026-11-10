@@ -182,7 +182,7 @@ export const transcriptionSettingsConfig: SettingsSection<TranscriptionConfig>[]
           id: "maxConcurrentTasks",
           label: "最大并发任务数 ({{ localSettings.maxConcurrentTasks }})",
           component: "SliderWithInput",
-          props: { min: 1, max: 15, step: 1 },
+          props: { min: 1, max: 8, step: 1 },
           modelPath: "maxConcurrentTasks",
           hint: "同时进行的转写任务数量",
           keywords: "concurrent task 并发 任务",

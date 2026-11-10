@@ -1,8 +1,15 @@
 # 多模态转写管理 (Transcription): 架构与开发者指南
 
-> 最后更新：2026-11-07
+> 最后更新：2026-11-10
 
 本文档旨在深入解析 `transcription` 工具的内部架构、设计理念和数据流，为后续的开发和维护提供清晰的指引。
+
+## 当前后台交接边界
+
+- **共享配置**：Bun 的 `src/backend/transcription/settings.ts` 持有 `transcription/config.json`。直接 RPC `transcriptionSettings.read/save` 使用预期版本和持久操作身份保存；跨窗口广播 `transcription-settings://changed`，窗口通过 `settings-state.ts` 维护版本化草稿、自动保存、重试与显式重载。
+- **兼容与恢复**：旧配置按当前字段补齐默认值，首次保存备份原字节；保留未知扩展字段，重置会清除已移除的可选设置。配置读取、保存和归档恢复共享作用域，恢复完成后通知窗口重新读取。
+- **聊天转写**：后台 `ChatTranscriptionTasks` 持有持久任务和接受时配置快照，`ChatTranscriptionRuntime` 执行识别；发送前准备等待资产结果发布后组装上下文。窗口草稿只影响编辑投影；Agent 资产描述读取后台已保存绑定。
+- **独立工作台**：下文的 Store、Manager 与页面任务队列仍描述现有工作台路径。页面任务持久化及公开转写命令的进一步交接见[整体施工计划](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
 ## 1. 核心概念 (Core Concepts)
 
@@ -39,8 +46,8 @@
 
 ### 2.1. 逻辑分层
 
-- **Registry (外观层)**: `transcription.registry.ts` 提供单例接口，供外部工具（如 `llm-chat`）调用。
-- **Store (状态层)**: `transcriptionStore.ts` 维护任务队列和配置。
+- **Presentation (展示层)**: `transcription.presentation.ts` 登记工作台、导航和资产菜单；聊天执行通过后台转写服务接入。
+- **Store (状态层)**: `transcriptionStore.ts` 维护工作台任务队列，并消费共享配置编辑投影。
 - **Manager (调度层)**: `useTranscriptionManager.ts` 执行任务队列的调度逻辑。
 - **Engines (执行层)**: 各模态引擎负责具体的 LLM 请求构建和数据转换。
 
@@ -69,9 +76,9 @@
 
 转写工具作为 `llm-chat` 上下文管道中的一个重要插件：
 
-1.  `llm-chat` 的 `transcription-processor` 扫描消息附件。
-2.  通过 `transcriptionRegistry` 查询或发起转写任务。
-3.  转写完成后，结果被注入到对话上下文中，使模型能够“理解”多模态内容。
+1. 后台发送前准备读取已保存转写配置，查询或提交持久转写任务。
+2. 转写任务发布衍生数据及资产元数据，失败状态与重试决定由后台持有。
+3. 上下文管道读取已发布的正文与缓存，纳入模型请求。
 
 ## 4. 关键类型定义
 

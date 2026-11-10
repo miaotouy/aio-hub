@@ -88,6 +88,7 @@ interface Host {
   onCanvasFilesChanged?(): void;
   onCanvasRuntimeChanged?(): void;
   onDistillerySettingsChanged?(): void;
+  onTranscriptionSettingsChanged?(): void;
   onDistilleryRecipesChanged?(): void;
   onDistilleryCookiesChanged?(): void;
   onWorldbooksChanged?(): void;
@@ -311,6 +312,7 @@ export class BackgroundRuntime {
           message?.type === "recall-workspace-changed" ||
           message?.type === "canvas-files-changed" ||
           message?.type === "canvas-runtime-changed" ||
+          message?.type === "transcription-settings-changed" ||
           message?.type === "distillery-settings-changed" ||
           message?.type === "distillery-recipes-changed" ||
           message?.type === "distillery-cookies-changed" ||
@@ -325,6 +327,8 @@ export class BackgroundRuntime {
             this.host.onDistilleryCookiesChanged?.();
           else if (message.type === "distillery-recipes-changed")
             this.host.onDistilleryRecipesChanged?.();
+          else if (message.type === "transcription-settings-changed")
+            this.host.onTranscriptionSettingsChanged?.();
           else if (message.type === "distillery-settings-changed")
             this.host.onDistillerySettingsChanged?.();
           else if (message.type === "canvas-runtime-changed")
@@ -676,6 +680,8 @@ export class BackgroundRuntime {
         ...VCP_EMOTICON_METHODS,
         "vcpSettings.read",
         "vcpSettings.save",
+        "transcriptionSettings.read",
+        "transcriptionSettings.save",
         "distillerySettings.read",
         "distillerySettings.save",
         "distilleryRecipes.list",

@@ -603,3 +603,57 @@ it("drains a cancelled physical network request before completing Worker shutdow
     code: "RUNTIME_STOPPED",
   });
 });
+
+// Archive-visible task recovery must be independent from the settings lock and configuration repair.
+it("compacts cold transcription history and restores its archive without waiting on the configuration lock", async () => {
+  const { services, restart } = await fixture();
+  const usage = await ok(services, "repositories.readStorage");
+  expect(usage).toEqual(
+    expect.arrayContaining([expect.objectContaining({ key: "transcription" })])
+  );
+  const compacted = await ok(services, "repositories.compactStorage", {
+    key: "transcription",
+  });
+  expect(compacted).toMatchObject({ key: "transcription" });
+  const captureId = crypto.randomUUID();
+  const captured = await ok(services, "repositories.export", { id: captureId });
+  const root = fixtures.at(-1)!.root;
+  const domainPath =
+    "backend/repository-transfer/" + crypto.randomUUID() + ".sqlite";
+  const sessions =
+    "llm-chat/session-transfer/" + crypto.randomUUID() + ".sqlite";
+  const tools = "backend/tool-transfer/" + crypto.randomUUID() + ".sqlite";
+  await fs.mkdir(path.dirname(path.join(root, sessions)), { recursive: true });
+  await fs.mkdir(path.dirname(path.join(root, tools)), { recursive: true });
+  await fs.mkdir(path.dirname(path.join(root, domainPath)), {
+    recursive: true,
+  });
+  await fs.copyFile(captured.sessions, path.join(root, sessions));
+  await fs.copyFile(captured.tools, path.join(root, tools));
+  await fs.copyFile(
+    captured.domains.transcription,
+    path.join(root, domainPath)
+  );
+  await ok(services, "repositories.release", {
+    id: captureId,
+    lease: captured.lease,
+  });
+  await fs.mkdir(path.join(root, "transcription"), { recursive: true });
+  await fs.writeFile(path.join(root, "transcription/config.json"), "{broken");
+  const cold = await restart();
+  const repair = await stage(root, {
+    "transcription/config.json": JSON.stringify({ timeout: 240 }),
+  });
+  await ok(cold, "repositories.importFiles", repair);
+  const receipt = await ok(cold, "repositories.import", {
+    operationId: crypto.randomUUID(),
+    sessions,
+    tools,
+    domains: { transcription: domainPath },
+    merge: false,
+  });
+  expect(receipt).toMatchObject({ sessionCount: 0, taskCount: 0 });
+  expect(await ok(cold, "transcriptionSettings.read")).toMatchObject({
+    config: { timeout: 240 },
+  });
+}, 15000);

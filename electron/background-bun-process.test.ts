@@ -6,6 +6,7 @@ import {
   DEFAULT_TOOL_CALL_CONFIG,
   DEFAULT_AGENT_EXTENSION_CONFIG,
 } from "../src/shared/agents/types";
+import type { TranscriptionSettingsSnapshot } from "../src/shared/transcription/settings";
 import type { ContextPreviewData } from "../src/tools/llm-chat/types/context";
 import os from "node:os";
 import path from "node:path";
@@ -36,6 +37,7 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
   const workers: NativeWorker[] = [];
   const exits: (number | null)[] = [];
   const wireMethods: string[] = [];
+  const transcriptionSettingsChanged = vi.fn();
   let authorized = true;
   const requests: string[] = [];
   let runtime: BackgroundRuntime | undefined;
@@ -138,6 +140,7 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
       },
     });
     runtime = new BackgroundRuntime({
+      onTranscriptionSettingsChanged: transcriptionSettingsChanged,
       services: (request) => {
         wireMethods.push(request.method);
         return services(request);
@@ -157,6 +160,22 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
       null
     );
     expect(info.engine).toBe("bun");
+    const settings = await call<TranscriptionSettingsSnapshot>(
+      "transcriptionSettings.read",
+      null
+    );
+    const settingsCommand = {
+      operationId: crypto.randomUUID(),
+      expectedRevision: settings.revision,
+      config: { ...settings.config, timeout: 240 },
+    };
+    const settingsReceipt = await call(
+      "transcriptionSettings.save",
+      settingsCommand
+    );
+    await vi.waitFor(() =>
+      expect(transcriptionSettingsChanged).toHaveBeenCalledTimes(1)
+    );
     const fetch = createBackgroundHttpClient(call);
     const llm = {
       bodyKind: "raw",
@@ -434,6 +453,12 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     );
     expect(recovered.engine).toBe("bun");
     expect(recovered.pid).not.toBe(info.pid);
+    expect(await call("transcriptionSettings.read", null)).toMatchObject({
+      config: { timeout: 240 },
+    });
+    expect(await call("transcriptionSettings.save", settingsCommand)).toEqual(
+      settingsReceipt
+    );
     expect(await call("configuration.load", null)).toMatchObject({
       profiles: [
         expect.objectContaining({ id: "fixture", apiKeys: ["fixture-key"] }),

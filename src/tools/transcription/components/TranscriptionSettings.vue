@@ -15,7 +15,14 @@
 -->
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import type { TranscriptionConfig } from "../types";
+import {
+  transcriptionSettings as settings,
+  reloadTranscriptionConfig,
+  resetTranscriptionConfig,
+} from "../settings-state";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useTranscriptionStore } from "../stores/transcriptionStore";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import { transcriptionSettingsConfig } from "../config";
@@ -25,6 +32,14 @@ import { RotateCcw } from "lucide-vue-next";
 import { customMessage } from "@/utils/customMessage";
 
 const store = useTranscriptionStore();
+const errors = createModuleErrorHandler("transcription/settings-view");
+const editable = computed(
+  () => settings.ready.value && !settings.loading.value
+);
+const resetDisabled = computed(
+  () =>
+    !editable.value || settings.saving.value || settings.hasPendingSave.value
+);
 const activeCollapse = ref(transcriptionSettingsConfig.map((s) => s.title));
 
 const handleAction = async (actionName: string) => {
@@ -44,7 +59,7 @@ const handleAction = async (actionName: string) => {
   }
 };
 
-const handleUpdate = (newConfig: any) => {
+const handleUpdate = (newConfig: TranscriptionConfig) => {
   store.config = newConfig;
 };
 
@@ -60,10 +75,31 @@ const handleReset = async () => {
         lockScroll: false,
       }
     );
-    store.resetConfig();
+    await resetTranscriptionConfig();
     customMessage.success("设置已重置为默认值");
-  } catch {
-    // 用户取消
+  } catch (error) {
+    if (error === "cancel" || error === "close") return;
+    errors.handle(error, { showToUser: false });
+  }
+};
+const handleReload = async () => {
+  try {
+    if (settings.dirty.value || settings.hasPendingSave.value) {
+      await ElMessageBox.confirm(
+        "重新加载会放弃当前编辑，并读取已保存的转写设置。",
+        "重新加载设置",
+        {
+          confirmButtonText: "重新加载",
+          cancelButtonText: "继续编辑",
+          type: "warning",
+          lockScroll: false,
+        }
+      );
+    }
+    await reloadTranscriptionConfig();
+  } catch (error) {
+    if (error === "cancel" || error === "close") return;
+    errors.handle(error, { showToUser: false });
   }
 };
 </script>
@@ -76,12 +112,41 @@ const handleReset = async () => {
           <h3 class="header-title">转写配置</h3>
           <p class="header-desc">配置多模态转写的全局模型、提示词及并发策略</p>
         </div>
-        <el-button :icon="RotateCcw" @click="handleReset" plain type="danger">
+        <el-button
+          :disabled="resetDisabled"
+          :icon="RotateCcw"
+          @click="handleReset"
+          plain
+          type="danger"
+        >
           一键重置
         </el-button>
       </div>
 
-      <el-collapse v-model="activeCollapse">
+      <div class="save-status" role="status" aria-live="polite">
+        <span v-if="settings.error.value" class="save-error">{{
+          settings.error.value
+        }}</span>
+        <span v-else-if="settings.loading.value">正在加载设置…</span>
+        <span v-else-if="settings.saving.value">正在保存…</span>
+        <span v-else-if="settings.dirty.value">有待保存的修改</span>
+        <span v-else-if="settings.ready.value">设置已保存</span>
+        <div class="save-actions">
+          <el-button
+            v-if="settings.hasPendingSave.value"
+            :loading="settings.saving.value"
+            :disabled="settings.loading.value"
+            @click="settings.retry()"
+            >重试保存</el-button
+          >
+          <el-button
+            :disabled="settings.saving.value || settings.loading.value"
+            @click="handleReload"
+            >重新加载</el-button
+          >
+        </div>
+      </div>
+      <el-collapse v-model="activeCollapse" :inert="!editable">
         <el-collapse-item
           v-for="section in transcriptionSettingsConfig"
           :key="section.title"
@@ -134,6 +199,23 @@ const handleReset = async () => {
   margin-bottom: 8px;
 }
 
+.save-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.save-error {
+  color: var(--el-color-danger);
+  overflow-wrap: anywhere;
+}
+.save-actions {
+  display: flex;
+  flex-shrink: 0;
+}
 .header-title {
   margin: 0;
   font-size: 18px;

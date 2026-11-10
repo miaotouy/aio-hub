@@ -15,15 +15,17 @@
 import { defineStore } from "pinia";
 import { ref, watch } from "vue";
 import type { TranscriptionTask, TranscriptionConfig } from "../types";
-import { DEFAULT_TRANSCRIPTION_CONFIG } from "../config";
+import {
+  transcriptionConfig,
+  ensureTranscriptionConfig,
+  saveTranscriptionConfig,
+  saveTranscriptionConfigDebounced,
+} from "../settings-state";
 import { useTranscriptionManager } from "../composables/useTranscriptionManager";
 import { sanitizeErrorMessage } from "../utils/text";
 import { createModuleLogger } from "@/utils/logger";
 import type { Asset } from "@/types/asset-management";
-import {
-  transcriptionConfigManager,
-  transcriptionTasksManager,
-} from "../utils/persistence";
+import { transcriptionTasksManager } from "../utils/persistence";
 
 const logger = createModuleLogger("transcriptionStore");
 
@@ -38,21 +40,19 @@ export const useTranscriptionStore = defineStore("transcription", () => {
   const pendingWorkbenchAssetId = ref<string | null>(null);
 
   // 配置
-  const config = ref<TranscriptionConfig>({ ...DEFAULT_TRANSCRIPTION_CONFIG });
+  const config = transcriptionConfig;
 
   // 初始化配置
   const loadConfig = async () => {
     try {
-      config.value = await transcriptionConfigManager.load();
+      await ensureTranscriptionConfig();
     } catch (e) {
       logger.warn("加载转写配置失败", e);
     }
   };
 
   // 保存配置
-  const saveConfig = () => {
-    transcriptionConfigManager.saveDebounced(config.value);
-  };
+  const saveConfig = saveTranscriptionConfig;
 
   // 加载任务
   const loadTasks = async () => {
@@ -96,7 +96,7 @@ export const useTranscriptionStore = defineStore("transcription", () => {
     config,
     () => {
       if (!isInitialized.value) return;
-      saveConfig();
+      saveTranscriptionConfigDebounced();
     },
     { deep: true }
   );
@@ -191,13 +191,6 @@ export const useTranscriptionStore = defineStore("transcription", () => {
     manager.cancelTask(assetId);
   };
 
-  /**
-   * 重置配置为默认值
-   */
-  const resetConfig = () => {
-    config.value = { ...DEFAULT_TRANSCRIPTION_CONFIG };
-  };
-
   // 立即尝试初始化
   init();
 
@@ -216,7 +209,6 @@ export const useTranscriptionStore = defineStore("transcription", () => {
     getTaskByAssetId,
     submitTask,
     cancelTask,
-    resetConfig,
     saveConfig,
   };
 });

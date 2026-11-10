@@ -21,7 +21,7 @@ import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import { convertArrayBufferToBase64 } from "@/utils/base64";
 import { getImageDimensions, resizeImage } from "@/utils/imageProcessor";
 import { parseModelCombo } from "@/utils/modelIdUtils";
-import { transcriptionConfigManager } from "@/tools/transcription/utils/persistence";
+import { readSavedTranscriptionConfig } from "@/tools/transcription/settings-state";
 import {
   resolveTranscriptionModelIdentifier,
   type TranscriptionMediaType,
@@ -135,7 +135,7 @@ function resolveBinding(
 async function loadBindings() {
   const profiles = useLlmProfiles();
   const [config] = await Promise.all([
-    transcriptionConfigManager.load(),
+    readSavedTranscriptionConfig(),
     profiles.loadProfiles(),
   ]);
   return { config, profiles: profiles.profiles.value };

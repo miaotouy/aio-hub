@@ -56,6 +56,7 @@ export class ChatTranscriptionTasks {
   readonly journal: TranscriptionJournal;
   private configuration: ChatContextConfiguration;
   private opening?: Promise<void>;
+  private recovering?: Promise<void>;
   private tail: Promise<unknown> = Promise.resolve();
   private active = new Map<
     string,
@@ -99,7 +100,8 @@ export class ChatTranscriptionTasks {
   }
   repositoryDomain() {
     return this.journal.repositoryDomain(async (action) => {
-      await this.ready();
+      // Archive ownership recovers records without reading the settings lock it already holds.
+      await this.recover();
       return this.serial(async () => {
         const jobs = await this.journal.list();
         if (
@@ -145,9 +147,8 @@ export class ChatTranscriptionTasks {
     };
     return config;
   }
-  ready() {
-    return (this.opening ??= (async () => {
-      await this.loadConfig();
+  private recover() {
+    return (this.recovering ??= (async () => {
       for (const job of await this.journal.list()) {
         this.lastStart = Math.max(
           this.lastStart,
@@ -163,6 +164,12 @@ export class ChatTranscriptionTasks {
               : "后台转写已中断，请重新发起任务",
           });
       }
+    })());
+  }
+  ready() {
+    return (this.opening ??= (async () => {
+      await this.loadConfig();
+      await this.recover();
       this.kick();
     })());
   }
@@ -561,6 +568,7 @@ export class ChatTranscriptionTasks {
     for (const active of this.active.values()) active.controller.abort();
     return (this.stopping = (async () => {
       await this.opening?.catch(() => {});
+      await this.recovering?.catch(() => {});
       await this.pumping?.catch(() => {});
       for (const active of this.active.values()) active.controller.abort();
       await Promise.allSettled(

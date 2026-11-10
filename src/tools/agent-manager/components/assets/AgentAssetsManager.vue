@@ -144,14 +144,11 @@ const updateTranscriptionSettingsVisible = async (visible: boolean) => {
   }
   try {
     // Persist the debounced editor state before the next description reads bindings.
-    const [{ useTranscriptionStore }, { transcriptionConfigManager }] =
-      await Promise.all([
-        import("@/tools/transcription/stores/transcriptionStore"),
-        import("@/tools/transcription/utils/persistence"),
-      ]);
+    const { useTranscriptionStore } =
+      await import("@/tools/transcription/stores/transcriptionStore");
     const store = useTranscriptionStore();
     await store.init();
-    await transcriptionConfigManager.save(store.config);
+    await store.saveConfig();
     transcriptionSettingsVisible.value = false;
     if (props.active) descriptionSettingsVisible.value = true;
   } catch (error) {

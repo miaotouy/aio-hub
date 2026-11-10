@@ -1,3 +1,7 @@
+import {
+  TranscriptionSettingsRepository,
+  TranscriptionSettingsError,
+} from "./transcription/settings";
 import { RepositoryImportStaging } from "./repository-archive/input-staging";
 import {
   REPOSITORY_INPUT_METHODS,
@@ -138,6 +142,7 @@ export class BackendServices {
   readonly distilleryCloud: BackendDistilleryCloud;
   readonly distilleryExecution: BackendDistilleryExecution;
   readonly distillerySettings: DistillerySettingsRepository;
+  readonly transcriptionSettings: TranscriptionSettingsRepository;
   readonly distilleryRecipes: DistilleryRecipeRepository;
   readonly distilleryCookies: DistilleryCookieRepository;
   readonly startup: BackendStartupRuntime;
@@ -195,8 +200,13 @@ export class BackendServices {
     publishDistillerySettingsChanged?: () => void,
     publishDistilleryRecipesChanged?: () => void,
     publishDistilleryCookiesChanged?: () => void,
-    publishQuickActionsChanged?: () => void
+    publishQuickActionsChanged?: () => void,
+    publishTranscriptionSettingsChanged?: () => void
   ) {
+    this.transcriptionSettings = new TranscriptionSettingsRepository(
+      root,
+      publishTranscriptionSettingsChanged
+    );
     this.distilleryCookies = new DistilleryCookieRepository(
       root,
       publishDistilleryCookiesChanged,
@@ -435,6 +445,11 @@ export class BackendServices {
       (action, mode) =>
         this.quickActions.archiveScope(action, mode === "restore"),
       (paths) => this.quickActions.validateArchive(paths)
+    );
+    repositoryArchives.registerFileScope(
+      (action, mode) =>
+        this.transcriptionSettings.archiveScope(action, mode === "restore"),
+      (paths) => this.transcriptionSettings.validateArchive(paths)
     );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     const filePreparation = (this.filePreparation = repositoryFiles
@@ -1026,6 +1041,28 @@ export class BackendServices {
       }
     }
     if (
+      method === "transcriptionSettings.read" ||
+      method === "transcriptionSettings.save"
+    ) {
+      try {
+        if (method === "transcriptionSettings.read") {
+          if (payload !== null)
+            throw new TranscriptionSettingsError(
+              "TRANSCRIPTION_SETTINGS_INVALID",
+              "转写设置查询无需参数"
+            );
+          return await this.transcriptionSettings.read();
+        }
+        return await this.transcriptionSettings.save(payload);
+      } catch (error) {
+        if (error instanceof TranscriptionSettingsError) throw error;
+        throw new ToolRuntimeError(
+          "TRANSCRIPTION_SETTINGS_FAILED",
+          "转写设置无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
+    }
+    if (
       method === "distillerySettings.read" ||
       method === "distillerySettings.save"
     ) {
@@ -1498,6 +1535,7 @@ export class BackendServices {
             await this.userProfiles.close();
             await this.fileSettings.close();
             await this.vcpSettings.shutdown();
+            await this.transcriptionSettings.shutdown();
             await this.distillerySettings.shutdown();
             await this.distilleryRecipes.shutdown();
             await this.distilleryCookies.shutdown();

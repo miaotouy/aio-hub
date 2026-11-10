@@ -8,6 +8,11 @@ import {
 import { deletionRecord } from "../transcription/deletion-records";
 import type { TranscriptionResultDeletion } from "../../shared/transcription/results";
 import { ToolRuntimeError } from "../tools/types";
+import {
+  retainTranscriptionReceipt,
+  transcriptionJobTerminal,
+} from "../transcription/task-retention";
+import type { TranscriptionJob } from "./transcription-journal";
 export function prepareTranscriptionRestore(
   db: SessionDatabase,
   source: string,
@@ -43,7 +48,12 @@ export function prepareTranscriptionRestore(
       Number(job.revision) < 0 ||
       !Number.isSafeInteger(job.createdAt) ||
       !Number.isSafeInteger(job.attempts) ||
-      !job.config ||
+      (!job.config &&
+        !(
+          Number.isSafeInteger(job.hiddenAt) &&
+          Number(job.hiddenAt) > 0 &&
+          transcriptionJobTerminal(job as unknown as TranscriptionJob)
+        )) ||
       ![
         "queued",
         "processing",
@@ -86,7 +96,11 @@ export function prepareTranscriptionRestore(
       delete job.publicationError;
       delete job.resultReference;
     }
-    missing.push(job);
+    missing.push(
+      retainTranscriptionReceipt(
+        job as unknown as TranscriptionJob
+      ) as unknown as Record<string, unknown>
+    );
   }
   const deletions: TranscriptionResultDeletion[] = [];
   if (

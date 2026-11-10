@@ -245,3 +245,17 @@ it("serializes new admissions behind the result commit and still replays an old 
   ).rejects.toMatchObject({ code: "TRANSCRIPTION_ACTIVE_TASK" });
   await owner.cancel(task.id);
 });
+
+it("retires old edit receipts within the bounded window and rejects their original stale commands", async () => {
+  const results = assets.transcriptionResults(),
+    first = command((await results.read(asset.id)).revision, "first"),
+    initial = await results.save(first);
+  let current = initial;
+  for (let i = 0; i < 128; i++)
+    current = await results.save(command(current.revision, "edit-" + i));
+  expect(await results.replay(first)).toBeUndefined();
+  await expect(results.save(first)).rejects.toMatchObject({
+    code: "TRANSCRIPTION_RESULT_CONFLICT",
+  });
+  expect(await results.read(asset.id)).toEqual(current);
+});

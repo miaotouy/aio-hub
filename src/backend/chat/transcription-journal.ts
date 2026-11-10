@@ -21,12 +21,16 @@ export interface TranscriptionJob extends TranscriptionJobSnapshot {
   legacyResultText?: string;
   resultReference?: import("../../background-runtime/host/transcription-result").TranscriptionResultReference;
   fingerprint: string;
-  config: TranscriptionConfig;
+  /** Hidden terminal receipts release their private execution configuration. */
+  config?: TranscriptionConfig;
   overrideConfig?: Partial<TranscriptionConfig>;
   fallbackModelIdentifier?: string;
 }
-export const transcriptionJobTerminal = (job: TranscriptionJobSnapshot) =>
-  ["completed", "error", "cancelled", "interrupted"].includes(job.status);
+import {
+  transcriptionJobTerminal,
+  retainTranscriptionReceipt,
+} from "../transcription/task-retention";
+export { transcriptionJobTerminal } from "../transcription/task-retention";
 import { deletionRecord } from "../transcription/deletion-records";
 import type {
   TranscriptionResultDeletion,
@@ -63,6 +67,32 @@ export class TranscriptionJournal {
         CREATE TABLE IF NOT EXISTS transcription_result_deletions(operation_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, status TEXT NOT NULL, body_json TEXT NOT NULL);
         CREATE UNIQUE INDEX IF NOT EXISTS transcription_pending_deletion ON transcription_result_deletions(asset_id) WHERE status='pending';`);
       await migrateLegacyTranscriptionTasks(this.root, this.db);
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS transcription_visible_tasks ON transcription_tasks(asset_id) WHERE json_extract(body_json,'$.hiddenAt') IS NULL"
+      );
+      if (
+        !this.db
+          .prepare(
+            "SELECT value FROM transcription_metadata WHERE key='hidden-receipts-v1'"
+          )
+          .get()
+      ) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db.exec(
+            `UPDATE transcription_tasks SET body_json=json_remove(body_json,'$.config','$.fallbackModelIdentifier','$.resultReference') WHERE json_extract(body_json,'$.hiddenAt') > 0 AND status IN ('completed','error','cancelled','interrupted');`
+          );
+          this.db
+            .prepare(
+              "INSERT INTO transcription_metadata(key,value) VALUES('hidden-receipts-v1','1')"
+            )
+            .run();
+          this.db.exec("COMMIT");
+        } catch (error) {
+          this.db.exec("ROLLBACK");
+          throw error;
+        }
+      }
     })());
     for (const suffix of ["", "-wal", "-shm", "-journal"])
       await applicationPath(this.root, FILE + suffix);
@@ -78,7 +108,11 @@ export class TranscriptionJournal {
     return task;
   }
   private decode(row?: Record<string, unknown>): TranscriptionJob | undefined {
-    return row ? JSON.parse(String(row.body_json)) : undefined;
+    if (!row) return;
+    const job = JSON.parse(String(row.body_json)) as TranscriptionJob;
+    if (!job.config && !(job.hiddenAt && transcriptionJobTerminal(job)))
+      throw Error("转写任务缺少执行配置，原记录已保留，请检查数据目录");
+    return job;
   }
   get(id: string) {
     return this.run((db) =>
@@ -114,7 +148,9 @@ export class TranscriptionJournal {
   list() {
     return this.run((db) =>
       db
-        .prepare("SELECT body_json FROM transcription_tasks ORDER BY rowid")
+        .prepare(
+          "SELECT body_json FROM transcription_tasks WHERE json_extract(body_json,'$.hiddenAt') IS NULL ORDER BY rowid"
+        )
         .all()
         .map((row) => this.decode(row)!)
     );
@@ -208,7 +244,7 @@ export class TranscriptionJournal {
           };
           db.prepare(
             "UPDATE transcription_tasks SET body_json=? WHERE id=?"
-          ).run(JSON.stringify(next), job.id);
+          ).run(JSON.stringify(retainTranscriptionReceipt(next)), job.id);
         }
         db.exec("COMMIT");
       } catch (error) {
@@ -227,10 +263,12 @@ export class TranscriptionJournal {
       throw Error("转写删除记录损坏，原记录已保留，请检查数据目录");
     return record;
   }
-  deletions() {
+  pendingDeletions() {
     return this.run((db) =>
       db
-        .prepare("SELECT * FROM transcription_result_deletions ORDER BY rowid")
+        .prepare(
+          "SELECT * FROM transcription_result_deletions WHERE status='pending' ORDER BY rowid"
+        )
         .all()
         .map((row) => this.decodeDeletion(row))
     );
@@ -272,7 +310,9 @@ export class TranscriptionJournal {
       db.exec("BEGIN IMMEDIATE");
       try {
         const jobs = db
-          .prepare("SELECT body_json FROM transcription_tasks WHERE asset_id=?")
+          .prepare(
+            "SELECT body_json FROM transcription_tasks WHERE asset_id=? AND json_extract(body_json,'$.hiddenAt') IS NULL"
+          )
           .all(record.command.assetId)
           .map((row) => this.decode(row)!);
         if (jobs.some((job) => !transcriptionJobTerminal(job)))
@@ -283,11 +323,13 @@ export class TranscriptionJournal {
         for (const job of jobs)
           if (!job.hiddenAt)
             put.run(
-              JSON.stringify({
-                ...job,
-                hiddenAt: Date.now(),
-                revision: job.revision + 1,
-              }),
+              JSON.stringify(
+                retainTranscriptionReceipt({
+                  ...job,
+                  hiddenAt: Date.now(),
+                  revision: job.revision + 1,
+                })
+              ),
               job.id
             );
         const completed = { ...record, status: "completed" as const, receipt };

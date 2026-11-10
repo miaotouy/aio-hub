@@ -190,7 +190,7 @@ export class ChatTranscriptionTasks {
               : "后台转写已中断，请重新发起任务",
           });
       }
-      for (const record of await this.journal.deletions())
+      for (const record of await this.journal.pendingDeletions())
         if (record.status === "pending")
           this.deleting.set(record.command.assetId, record);
     })());
@@ -592,8 +592,10 @@ export class ChatTranscriptionTasks {
     }
   }
   private async run(job: TranscriptionJob, controller: AbortController) {
+    const config = job.config;
+    if (!config) throw Error("转写任务缺少执行配置，请检查原记录");
     const timeout = AbortSignal.timeout(
-        Math.ceil((job.overrideConfig?.timeout ?? job.config.timeout) * 1000)
+        Math.ceil((job.overrideConfig?.timeout ?? config.timeout) * 1000)
       ),
       signal = AbortSignal.any([controller.signal, timeout]);
     let output: Awaited<ReturnType<ChatTranscriptionRuntime["execute"]>>;
@@ -624,7 +626,7 @@ export class ChatTranscriptionTasks {
           id: job.id,
           retryCount: job.attempts - 1,
           createdAt: job.createdAt,
-          config: job.config,
+          config,
         },
       });
     } catch (error) {
@@ -653,11 +655,11 @@ export class ChatTranscriptionTasks {
           : errorText(error) || "转写失败，请检查服务设置后重试";
         const repetition =
           (job.overrideConfig?.enableRepetitionDetection ??
-            job.config.enableRepetitionDetection) &&
+            config.enableRepetitionDetection) &&
           text.includes("复读");
         if (
           job.attempts <=
-            (job.overrideConfig?.maxRetries ?? job.config.maxRetries) &&
+            (job.overrideConfig?.maxRetries ?? config.maxRetries) &&
           (!repetition || job.attempts < 2)
         ) {
           await this.save({

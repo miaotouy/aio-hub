@@ -22,6 +22,8 @@ import {
   removeResult,
   cleanupResultDelete,
 } from "./transcription-results";
+import { TranscriptionBodyRetention } from "./transcription-retention";
+import { createModuleLogger } from "../../backend/logging";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -97,17 +99,60 @@ export interface BackupAssetAccess {
   ): Promise<Asset>;
 }
 
+const retentionLogger = createModuleLogger(
+  "backend/assets/transcription-retention"
+);
 /** One durable catalog owner across renderer windows; operations serialize through a single queue. */
 export class AssetManager {
   private store: AssetStore;
   private documents: DocumentConverter;
   private queue = Promise.resolve<unknown>(undefined);
   private closing = false;
+  private retention = new TranscriptionBodyRetention();
+  private retentionTimer?: ReturnType<typeof setTimeout>;
   constructor(private host: AssetHost) {
     this.store = new AssetStore(host.root);
     this.documents =
       host.documents ??
       new DocumentConverter({ ...host, detectMime: detectAssetMime });
+    this.scheduleRetention(10_000);
+  }
+  private scheduleRetention(delay: number) {
+    if (this.closing) return;
+    if (this.retentionTimer) clearTimeout(this.retentionTimer);
+    this.retentionTimer = setTimeout(() => {
+      this.retentionTimer = undefined;
+      void this.pruneTranscriptionBodies().then(
+        (result) => {
+          if (result.failed)
+            retentionLogger.warn(
+              "部分旧转写正文暂时无法清理，将在后续扫描重试",
+              { count: result.failed }
+            );
+          this.scheduleRetention(result.pending ? 250 : 60 * 60 * 1000);
+        },
+        (error) => {
+          retentionLogger.warn(
+            "旧转写正文清理暂时无法进行，将在后续扫描重试",
+            error
+          );
+          this.scheduleRetention(60 * 60 * 1000);
+        }
+      );
+    }, delay);
+    this.retentionTimer.unref?.();
+  }
+  /** Maintenance uses the catalog queue; callers cannot select files or a different root. */
+  pruneTranscriptionBodies() {
+    if (this.closing) return Promise.reject(Error("资产目录正在退出"));
+    const work = this.queue
+      .catch(() => {})
+      .then(async () => {
+        await this.store.selectRoot();
+        return this.retention.step(this.store);
+      });
+    this.queue = work;
+    return work;
   }
   run(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
     if (this.closing) return Promise.reject(new Error("资产目录正在退出"));
@@ -131,7 +176,10 @@ export class AssetManager {
     if (this.closing) return Promise.reject(new Error("资产目录正在退出"));
     const operation = this.queue
       .catch(() => {})
-      .then(action)
+      .then(async () => {
+        await this.retention.reset();
+        return action();
+      })
       .finally(() => {
         // The archive may have replaced the catalog or its root setting, including after compensation.
         this.store.invalidate();
@@ -161,6 +209,7 @@ export class AssetManager {
     const operation = this.queue
       .catch(() => {})
       .then(async () => {
+        await this.retention.reset();
         await this.store.selectRoot();
         const snapshot = this.store.entries;
         const existing = async (id: string) => {
@@ -270,7 +319,9 @@ export class AssetManager {
 
   async shutdown(): Promise<void> {
     this.closing = true;
+    if (this.retentionTimer) clearTimeout(this.retentionTimer);
     await this.queue.catch(() => {});
+    await this.retention.reset();
   }
 
   private async findBackupDuplicate(
@@ -769,6 +820,8 @@ export class AssetManager {
         return replayResult(this.store, resultSave(args));
       case "_save_transcription_result": {
         const result = await saveResult(this.store, resultSave(args));
+        this.retention.request(result.assetId);
+        this.scheduleRetention(1000);
         try {
           this.host.emit(
             "asset-updated",

@@ -6,6 +6,11 @@ import {
   DEFAULT_TOOL_CALL_CONFIG,
   DEFAULT_AGENT_EXTENSION_CONFIG,
 } from "../src/shared/agents/types";
+import type {
+  AssetSettingsSnapshot,
+  DocumentConversionConfig,
+  AssetManagerViewConfig,
+} from "../src/shared/runtime/asset-manager-settings";
 import type { ApprovalSettingsSnapshot } from "../src/shared/runtime/approval-settings";
 import type { TranscriptionSettingsSnapshot } from "../src/shared/transcription/settings";
 import type { ContextPreviewData } from "../src/tools/llm-chat/types/context";
@@ -40,6 +45,7 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
   const wireMethods: string[] = [];
   const transcriptionSettingsChanged = vi.fn();
   const toolSettingsChanged = vi.fn();
+  const assetSettingsChanged = vi.fn();
   let authorized = true;
   const requests: string[] = [];
   let runtime: BackgroundRuntime | undefined;
@@ -143,6 +149,7 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     });
     runtime = new BackgroundRuntime({
       onTranscriptionSettingsChanged: transcriptionSettingsChanged,
+      onAssetSettingsChanged: assetSettingsChanged,
       onToolSettingsChanged: toolSettingsChanged,
       services: (request) => {
         wireMethods.push(request.method);
@@ -199,6 +206,34 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     );
     await vi.waitFor(() =>
       expect(toolSettingsChanged).toHaveBeenCalledTimes(1)
+    );
+    const assetView = await call<AssetSettingsSnapshot<AssetManagerViewConfig>>(
+      "assetSettings.readView",
+      null
+    );
+    const conversion = await call<
+      AssetSettingsSnapshot<DocumentConversionConfig>
+    >("assetSettings.read", null);
+    const assetViewCommand = {
+      operationId: crypto.randomUUID(),
+      expectedRevision: assetView.revision,
+      config: { ...assetView.config, viewMode: "list" },
+    };
+    const conversionCommand = {
+      operationId: crypto.randomUUID(),
+      expectedRevision: conversion.revision,
+      config: { ...conversion.config, timeoutSeconds: 350 },
+    };
+    const assetViewReceipt = await call(
+      "assetSettings.saveView",
+      assetViewCommand
+    );
+    const conversionReceipt = await call(
+      "assetSettings.save",
+      conversionCommand
+    );
+    await vi.waitFor(() =>
+      expect(assetSettingsChanged).toHaveBeenCalledTimes(2)
     );
     const fetch = createBackgroundHttpClient(call);
     const llm = {
@@ -482,6 +517,18 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     });
     expect(await call("transcriptionSettings.save", settingsCommand)).toEqual(
       settingsReceipt
+    );
+    expect(await call("assetSettings.read", null)).toMatchObject({
+      config: { timeoutSeconds: 350 },
+    });
+    expect(await call("assetSettings.readView", null)).toMatchObject({
+      config: { viewMode: "list" },
+    });
+    expect(await call("assetSettings.save", conversionCommand)).toEqual(
+      conversionReceipt
+    );
+    expect(await call("assetSettings.saveView", assetViewCommand)).toEqual(
+      assetViewReceipt
     );
     expect(await call("approvalSettings.read", null)).toMatchObject({
       config: {

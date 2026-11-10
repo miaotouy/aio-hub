@@ -90,6 +90,7 @@ interface Host {
   onCanvasRuntimeChanged?(): void;
   onDistillerySettingsChanged?(): void;
   onTranscriptionSettingsChanged?(): void;
+  onAssetSettingsChanged?(): void;
   onDistilleryRecipesChanged?(): void;
   onDistilleryCookiesChanged?(): void;
   onWorldbooksChanged?(): void;
@@ -314,6 +315,7 @@ export class BackgroundRuntime {
           message?.type === "canvas-files-changed" ||
           message?.type === "canvas-runtime-changed" ||
           message?.type === "transcription-settings-changed" ||
+          message?.type === "asset-settings-changed" ||
           message?.type === "distillery-settings-changed" ||
           message?.type === "distillery-recipes-changed" ||
           message?.type === "distillery-cookies-changed" ||
@@ -328,6 +330,8 @@ export class BackgroundRuntime {
             this.host.onDistilleryCookiesChanged?.();
           else if (message.type === "distillery-recipes-changed")
             this.host.onDistilleryRecipesChanged?.();
+          else if (message.type === "asset-settings-changed")
+            this.host.onAssetSettingsChanged?.();
           else if (message.type === "transcription-settings-changed")
             this.host.onTranscriptionSettingsChanged?.();
           else if (message.type === "distillery-settings-changed")
@@ -682,6 +686,10 @@ export class BackgroundRuntime {
         "vcpSettings.read",
         "vcpSettings.save",
         ...TRANSCRIPTION_METHODS,
+        "assetSettings.read",
+        "assetSettings.save",
+        "assetSettings.readView",
+        "assetSettings.saveView",
         "approvalSettings.read",
         "approvalSettings.save",
         "transcriptionSettings.read",

@@ -63,7 +63,8 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 - **Backend (`src/backend/assets/management.ts`)**: 管理查询与持久任务，执行前检查服务状态及取消，管理后台写队列。
 - **Catalog**: 两端的文件、索引、查询、去重与备份目录事务由 Bun 持有。两端原有数据格式与存储根规则沿用原样。
 - **DocumentViewer (`src/components/common/DocumentViewer.vue`)**: 负责资产管理器中的文档预览；资产管理器提供资产文件路径、文件名和 MIME 类型提示，不重复实现文档解析与渲染。
-- **DocumentConversionSettingsDialog**: 负责承接文档转换设置，并将配置持久化到资产管理器配置；转换程序选择、路径、超时和隔离配置由共享文档查看/转换流程使用。
+- **Settings (`src/backend/assets/settings.ts`)**: 统一持有 `asset-manager/config.json`。视图偏好与文档转换配置使用独立编辑代次，共用原子文件事务、历史原字节备份、保存操作回执、归档互斥和退出排空；未知字段留在磁盘，公开查询返回声明字段。
+- **DocumentConversionSettingsDialog**: 每个窗口独立持有草稿与基础版本，通过 `assetSettings.read/save` 保存转换配置。冲突保留草稿，回执丢失沿原身份重试，重新加载前确认；依赖自动检测只读，显式检测仅补齐空路径。
 
 ### 2.1. 文档预览与转换边界
 
@@ -95,7 +96,7 @@ sequenceDiagram
 
 - **无限滚动**: 使用共享 `useScrollPagination` 处理分页。首屏加载一页，页面激活且用户向下滚动接近底部时追加；请求期间去重，数据耗尽后停止追加。
 - **重复文件扫描**: 通过 `find_duplicate_files` 命令扫描所有文件的哈希值，找出重复项并计算可节省的空间。
-- **配置持久化**: 用户的视图偏好（如视图模式、分组方式、排序规则）会自动保存，并在下次启动时恢复。
+- **配置持久化**: 用户的视图偏好（如视图模式、分组方式、排序规则）通过 `assetSettings.readView/saveView` 自动保存，下次启动时恢复。保存与重新加载错误在工具栏下提供恢复操作；视图更新与文档转换设置相互独立，跨窗口的同域陈旧保存返回版本冲突。
 
 ## 5. 未来展望
 
@@ -115,5 +116,6 @@ sequenceDiagram
 - 文档转换由 `src/background-runtime/documents/document-converter.ts` 承接检测、配置读取、路径导入预处理与旧文档预览；支持 LibreOffice、Microsoft Office COM、AbiWord 和 macOS textutil。DOC/PPT/XLS 分别转为 DOCX/PPTX/XLSX，PPT/XLS 由 LibreOffice 或 Microsoft Office 处理。
 - WPS 按容器识别 OOXML、未加密 Word CFB 或 RTF；转换副本使用真实格式扩展名，源文件保持原样。其他或加密结构按原格式保存并提示另存为 DOCX；现代 WPS 预览直接复制为 DOCX。CFB 判别复用 `cfb` 库。
 - 转换前用原始 SHA-256 去重，转换后分别保存 `sha256` 与 `originalSha256`，进度事件携带转换后文件名。原格式资产在启用转换器后再次导入会补做转换，同时保留原资产；之后优先复用已完成转换的条目，避免反复启动转换器。此处补齐旧 Rust 原格式去重可能阻断重新转换的恢复路径。
+- 导入、旧文档读取和预览从同一后台仓储读取已保存转换配置，单次转换固定该快照；后续保存供下一次转换使用。缺少历史转换配置段时保留原格式，打开设置并保存后启用默认配置。损坏配置保留原文件并报告错误。
 - 转换使用独立工作目录；进程无 shell 插值、有超时与输出上限，失败时清理输出及临时资源。LibreOffice 使用独立配置目录并将宏安全级别设为最高；Office COM 禁用宏，按本次拥有的进程 PID 与创建时间清理，遇到已打开的 PowerPoint 窗口时提示关闭后重试。
 - 缺少或禁用转换器时保留原格式并返回可行动提示；已启动转换器但生成失败时中止导入。预览返回应用工作目录中的独立文件，供后续读取。实施验证与各平台范围见[Electron 缺口补齐待办](../../../docs/Plan/electron-feature-gap-execution.md)。

@@ -143,3 +143,7 @@ export type BackgroundDistilleryCookiesChangedEvent = {
 export type BackgroundTranscriptionSettingsChangedEvent = {
   type: "transcription-settings-changed";
 };
+
+export type BackgroundAssetSettingsChangedEvent = {
+  type: "asset-settings-changed";
+};

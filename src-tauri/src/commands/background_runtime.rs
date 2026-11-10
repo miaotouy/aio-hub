@@ -148,6 +148,7 @@ enum WorkerFrame {
     SkillSettingsChanged {},
     VcpSettingsChanged {},
     TranscriptionSettingsChanged {},
+    AssetSettingsChanged {},
     DistillerySettingsChanged {},
     DistilleryRecipesChanged {},
     DistilleryCookiesChanged {},
@@ -495,6 +496,9 @@ async fn start_locked(
                 Ok(WorkerFrame::DistilleryRecipesChanged {}) => {
                     let _ = reader_app.emit("distillery-recipes://changed", ());
                 }
+                Ok(WorkerFrame::AssetSettingsChanged {}) => {
+                    let _ = reader_app.emit("asset-settings://changed", ());
+                }
                 Ok(WorkerFrame::TranscriptionSettingsChanged {}) => {
                     let _ = reader_app.emit("transcription-settings://changed", ());
                 }
@@ -611,6 +615,7 @@ async fn start_locked(
                 | WorkerFrame::SkillSettingsChanged {}
                 | WorkerFrame::VcpSettingsChanged {}
                 | WorkerFrame::TranscriptionSettingsChanged {}
+                | WorkerFrame::AssetSettingsChanged {}
                 | WorkerFrame::DistillerySettingsChanged {}
                 | WorkerFrame::DistilleryRecipesChanged {}
                 | WorkerFrame::DistilleryCookiesChanged {}
@@ -714,6 +719,10 @@ pub async fn background_runtime_call(
             | "transcription.get"
             | "transcription.cancel"
             | "transcription.hide"
+            | "assetSettings.read"
+            | "assetSettings.save"
+            | "assetSettings.readView"
+            | "assetSettings.saveView"
             | "approvalSettings.read"
             | "approvalSettings.save"
             | "transcriptionSettings.read"

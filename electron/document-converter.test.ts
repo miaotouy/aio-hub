@@ -23,6 +23,7 @@ import { DocumentConverter } from "./document-converter";
 import { AssetManager } from "./asset-manager";
 import { detectAssetMime } from "./asset-mime";
 import type { DocumentProcess } from "./document-process";
+import { AssetManagerSettingsRepository } from "../src/backend/assets/settings";
 import type { AssetImportResult } from "../src/types/asset-management";
 
 let directory: string,
@@ -136,6 +137,58 @@ afterEach(async () => {
 });
 
 describe("Electron document conversion contracts", () => {
+  it("freezes accepted conversion settings while later conversions use the newly saved provider", async () => {
+    await configure();
+    const input = await source(),
+      settings = new AssetManagerSettingsRepository(root);
+    let entered!: () => void, release!: () => void;
+    const ready = new Promise<void>((done) => (entered = done)),
+      gate = new Promise<void>((done) => (release = done));
+    run.mockImplementation(async (executable, args, options) => {
+      if (executable === "libre-fake" && args[0] === "--version") {
+        entered();
+        await gate;
+      }
+      return fakeProcess(executable, args, options);
+    });
+    const pending = service.prepare(input, base, input);
+    await ready;
+    try {
+      const saved = await settings.read("conversion");
+      await settings.save("conversion", {
+        operationId: crypto.randomUUID(),
+        expectedRevision: saved.revision,
+        config: {
+          ...saved.config,
+          preferredProvider: "abiWord",
+          abiWordPath: "abi-fake",
+          timeoutSeconds: 80,
+          isolatedProfile: false,
+        },
+      });
+    } finally {
+      release();
+      await settings.shutdown();
+    }
+    const first = await pending;
+    expect(first.path).not.toBe(input);
+    expect(
+      run.mock.calls.find(([, args]) => args.includes("--convert-to"))
+    ).toEqual([
+      "libre-fake",
+      expect.any(Array),
+      expect.objectContaining({ timeoutMs: 30000 }),
+    ]);
+    await first.cleanup();
+    const second = await service.prepare(input, base, input);
+    expect(second.path).not.toBe(input);
+    expect(run.mock.calls.find(([, args]) => args[0] === "--to=docx")).toEqual([
+      "abi-fake",
+      expect.any(Array),
+      expect.objectContaining({ timeoutMs: 80000 }),
+    ]);
+    await second.cleanup();
+  });
   it("detects candidates with existing provider fields and reports unsupported host providers without executing them", async () => {
     const candidates = (await service.command(
       "detect_asset_manager_document_converters"

@@ -169,7 +169,8 @@ export class BackgroundRuntimeServices {
     publishDistilleryRecipesChanged?: () => void,
     publishDistilleryCookiesChanged?: () => void,
     publishQuickActionsChanged?: () => void,
-    publishTranscriptionSettingsChanged?: () => void
+    publishTranscriptionSettingsChanged?: () => void,
+    publishAssetSettingsChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -261,7 +262,8 @@ export class BackgroundRuntimeServices {
         publishDistilleryRecipesChanged,
         publishDistilleryCookiesChanged,
         publishQuickActionsChanged,
-        publishTranscriptionSettingsChanged
+        publishTranscriptionSettingsChanged,
+        publishAssetSettingsChanged
       );
       this.backend.repositoryArchives.registerDomains(
         this.worldbooks.repositoryDomain()
@@ -1087,6 +1089,7 @@ export class BackgroundRuntimeServices {
         request.method.startsWith("fileOperator.") ||
         request.method.startsWith("vcpTools.") ||
         request.method.startsWith("vcpSettings.") ||
+        request.method.startsWith("assetSettings.") ||
         request.method.startsWith("approvalSettings.") ||
         request.method.startsWith("transcriptionSettings.") ||
         request.method.startsWith("distillerySettings.") ||

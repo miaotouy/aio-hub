@@ -1,3 +1,4 @@
+import { AssetManagerSettingsRepository } from "./assets/settings";
 import { ApprovalSettingsRepository } from "./tools/approval-settings";
 import { JsonDocumentError } from "./storage/json-document";
 import {
@@ -144,6 +145,7 @@ export class BackendServices {
   readonly distilleryCloud: BackendDistilleryCloud;
   readonly distilleryExecution: BackendDistilleryExecution;
   readonly distillerySettings: DistillerySettingsRepository;
+  readonly assetSettings: AssetManagerSettingsRepository;
   readonly approvalSettings: ApprovalSettingsRepository;
   readonly transcriptionSettings: TranscriptionSettingsRepository;
   readonly distilleryRecipes: DistilleryRecipeRepository;
@@ -204,8 +206,13 @@ export class BackendServices {
     publishDistilleryRecipesChanged?: () => void,
     publishDistilleryCookiesChanged?: () => void,
     publishQuickActionsChanged?: () => void,
-    publishTranscriptionSettingsChanged?: () => void
+    publishTranscriptionSettingsChanged?: () => void,
+    publishAssetSettingsChanged?: () => void
   ) {
+    this.assetSettings = new AssetManagerSettingsRepository(
+      root,
+      publishAssetSettingsChanged
+    );
     this.approvalSettings = new ApprovalSettingsRepository(
       root,
       publishToolSettingsChanged
@@ -466,6 +473,11 @@ export class BackendServices {
       (action, mode) =>
         this.approvalSettings.archiveScope(action, mode === "restore"),
       (paths) => this.approvalSettings.validateArchive(paths)
+    );
+    repositoryArchives.registerFileScope(
+      (action, mode) =>
+        this.assetSettings.archiveScope(action, mode === "restore"),
+      (paths) => this.assetSettings.validateArchive(paths)
     );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     const filePreparation = (this.filePreparation = repositoryFiles
@@ -1057,6 +1069,36 @@ export class BackendServices {
       }
     }
     if (
+      [
+        "assetSettings.read",
+        "assetSettings.save",
+        "assetSettings.readView",
+        "assetSettings.saveView",
+      ].includes(method)
+    ) {
+      try {
+        const domain = method.endsWith("View") ? "view" : "conversion";
+        if (
+          method === "assetSettings.read" ||
+          method === "assetSettings.readView"
+        ) {
+          if (payload !== null)
+            throw new ToolRuntimeError(
+              "ASSET_SETTINGS_INVALID",
+              "资产管理设置查询无需参数"
+            );
+          return await this.assetSettings.read(domain);
+        }
+        return await this.assetSettings.save(domain, payload);
+      } catch (error) {
+        if (error instanceof ToolRuntimeError) throw error;
+        throw new ToolRuntimeError(
+          "ASSET_SETTINGS_FAILED",
+          "资产管理设置无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
+    }
+    if (
       method === "approvalSettings.read" ||
       method === "approvalSettings.save"
     ) {
@@ -1577,6 +1619,7 @@ export class BackendServices {
             await this.userProfiles.close();
             await this.fileSettings.close();
             await this.vcpSettings.shutdown();
+            await this.assetSettings.shutdown();
             await this.approvalSettings.shutdown();
             await this.transcriptionSettings.shutdown();
             await this.distillerySettings.shutdown();

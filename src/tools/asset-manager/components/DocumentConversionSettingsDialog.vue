@@ -15,14 +15,15 @@
 -->
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { invoke } from "@/platform/native/core";
 import { open as openDialog } from "@/platform/native/dialog";
 import { Check, FolderOpened, Refresh } from "@element-plus/icons-vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import type { AssetManagerDocumentConversionConfig } from "../config";
+import { createAssetSettingsEditor } from "../config";
+import { ElMessageBox } from "element-plus";
 
 type DocumentConverterProvider =
   "auto" | "libreOffice" | "microsoftWord" | "abiWord" | "textutil";
@@ -42,12 +43,10 @@ interface ConverterCandidate extends ConverterCheckResult {
 
 const props = defineProps<{
   modelValue: boolean;
-  settings: AssetManagerDocumentConversionConfig;
 }>();
 
 const emit = defineEmits<{
   "update:modelValue": [value: boolean];
-  "update:settings": [value: AssetManagerDocumentConversionConfig];
 }>();
 
 const errorHandler = createModuleErrorHandler(
@@ -91,9 +90,23 @@ const providerOptions: Array<{
   },
 ];
 
-const localSettings = ref<AssetManagerDocumentConversionConfig>(
-  normalizeSettings(props.settings)
-);
+const editor = createAssetSettingsEditor("conversion");
+const {
+  config: localSettings,
+  loading,
+  saving,
+  ready,
+  dirty,
+  hasPendingSave,
+  error: saveError,
+} = editor;
+let disposed = false,
+  detectionGeneration = 0;
+onBeforeUnmount(() => {
+  disposed = true;
+  detectionGeneration++;
+  editor.stop();
+});
 const isChecking = ref(false);
 const isDetecting = ref(false);
 const checkResult = ref<ConverterCheckResult | null>(null);
@@ -159,35 +172,24 @@ const executablePlaceholder = computed(() => {
 });
 
 watch(
-  () => props.settings,
-  (settings) => {
-    localSettings.value = normalizeSettings(settings);
+  () => props.modelValue,
+  async (open) => {
+    detectionGeneration++;
+    if (open) {
+      await editor.refresh();
+      if (!disposed && props.modelValue && ready.value)
+        void handleDetect(false);
+    }
+  },
+  { immediate: true }
+);
+watch(
+  localSettings,
+  () => {
     checkResult.value = null;
   },
-  { deep: true }
+  { deep: true, flush: "sync" }
 );
-
-watch(
-  () => props.modelValue,
-  (visible) => {
-    if (visible) {
-      handleDetect();
-    }
-  }
-);
-
-function normalizeSettings(
-  settings: AssetManagerDocumentConversionConfig
-): AssetManagerDocumentConversionConfig {
-  return {
-    autoConvertLegacyDoc: settings.autoConvertLegacyDoc ?? true,
-    preferredProvider: settings.preferredProvider ?? "auto",
-    libreOfficePath: settings.libreOfficePath ?? "",
-    abiWordPath: settings.abiWordPath ?? "",
-    timeoutSeconds: settings.timeoutSeconds ?? 120,
-    isolatedProfile: settings.isolatedProfile ?? true,
-  };
-}
 
 function providerLabel(provider: DocumentConverterProvider) {
   return (
@@ -198,25 +200,31 @@ function providerLabel(provider: DocumentConverterProvider) {
 
 function applyDetectedCandidate(candidate: ConverterCandidate) {
   if (candidate.provider === "libreOffice" && candidate.path) {
-    localSettings.value.libreOfficePath = candidate.path;
+    if (!localSettings.value.libreOfficePath)
+      localSettings.value.libreOfficePath = candidate.path;
   } else if (candidate.provider === "abiWord" && candidate.path) {
-    localSettings.value.abiWordPath = candidate.path;
+    if (!localSettings.value.abiWordPath)
+      localSettings.value.abiWordPath = candidate.path;
   }
 }
 
-async function handleDetect() {
+async function handleDetect(applyPaths = false) {
+  const generation = ++detectionGeneration;
   try {
     isDetecting.value = true;
     const candidates = await invoke<ConverterCandidate[]>(
       "detect_asset_manager_document_converters"
     );
+    if (disposed || generation !== detectionGeneration || !visible.value)
+      return;
     detectedCandidates.value = candidates;
 
-    candidates
-      .filter((candidate) => candidate.available)
-      .forEach((candidate) => {
-        applyDetectedCandidate(candidate);
-      });
+    if (applyPaths)
+      candidates
+        .filter((candidate) => candidate.available)
+        .forEach((candidate) => {
+          applyDetectedCandidate(candidate);
+        });
 
     const preferredCandidate = candidates.find(
       (candidate) =>
@@ -235,9 +243,9 @@ async function handleDetect() {
           message: "未检测到可用的文档转换依赖",
         };
 
-    if (firstAvailable) {
+    if (applyPaths && firstAvailable) {
       customMessage.success(`已检测到 ${firstAvailable.label}`);
-    } else {
+    } else if (applyPaths) {
       customMessage.warning("未检测到可用的文档转换依赖");
     }
   } catch (error) {
@@ -245,7 +253,7 @@ async function handleDetect() {
       userMessage: "自动检测文档转换依赖失败",
     });
   } finally {
-    isDetecting.value = false;
+    if (generation === detectionGeneration) isDetecting.value = false;
   }
 }
 
@@ -288,10 +296,45 @@ async function handleCheck() {
   }
 }
 
-function handleSave() {
-  emit("update:settings", normalizeSettings(localSettings.value));
-  visible.value = false;
-  customMessage.success("文档转换设置已保存");
+async function confirmDiscard() {
+  if (saving.value) return false;
+  if (!dirty.value && !hasPendingSave.value) return true;
+  try {
+    await ElMessageBox.confirm(
+      "放弃当前编辑并读取已保存的文档转换设置？",
+      "重新加载设置",
+      {
+        confirmButtonText: "重新加载",
+        cancelButtonText: "保留编辑",
+        lockScroll: false,
+      }
+    );
+    return true;
+  } catch (cause) {
+    if (cause !== "cancel" && cause !== "close")
+      errorHandler.handle(cause, { showToUser: false });
+    return false;
+  }
+}
+async function handleReload() {
+  if (!(await confirmDiscard())) return;
+  detectionGeneration++;
+  isDetecting.value = false;
+  if (await editor.refresh(true)) checkResult.value = null;
+}
+async function beforeClose() {
+  if (!(await confirmDiscard())) return false;
+  if (dirty.value || hasPendingSave.value) return editor.refresh(true);
+  return true;
+}
+async function handleCancel() {
+  if (await beforeClose()) visible.value = false;
+}
+async function handleSave() {
+  if ((await editor.save()) && (!dirty.value || (await editor.flush()))) {
+    visible.value = false;
+    customMessage.success("文档转换设置已保存");
+  }
 }
 </script>
 
@@ -299,11 +342,24 @@ function handleSave() {
   <BaseDialog
     v-model="visible"
     title="文档转换设置"
+    :before-close="beforeClose"
     width="620px"
     height="auto"
     content-class="document-conversion-dialog-content"
   >
-    <div class="document-conversion-settings">
+    <div v-if="loading" role="status">正在加载文档转换设置…</div>
+    <el-alert
+      v-if="saveError"
+      :title="saveError"
+      type="error"
+      :closable="false"
+      show-icon
+    />
+    <div
+      class="document-conversion-settings"
+      :inert="loading || saving || !ready"
+      :aria-busy="loading || saving"
+    >
       <div class="setting-item">
         <div class="setting-label">自动转换 DOC / WPS / PPT / XLS</div>
         <el-switch v-model="localSettings.autoConvertLegacyDoc" />
@@ -358,7 +414,7 @@ function handleSave() {
           <el-button
             :icon="Refresh"
             :loading="isDetecting"
-            @click="handleDetect"
+            @click="handleDetect(true)"
           >
             检测
           </el-button>
@@ -423,8 +479,17 @@ function handleSave() {
     </div>
 
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" @click="handleSave">保存</el-button>
+      <el-button :disabled="saving || loading" @click="handleReload"
+        >重新加载</el-button
+      >
+      <el-button :disabled="saving" @click="handleCancel">取消</el-button>
+      <el-button
+        type="primary"
+        :loading="saving"
+        :disabled="!ready || loading"
+        @click="handleSave"
+        >{{ hasPendingSave ? "重试保存" : "保存" }}</el-button
+      >
     </template>
   </BaseDialog>
 </template>
@@ -491,7 +556,7 @@ function handleSave() {
 
 .candidate-item {
   display: grid;
-  grid-template-columns: 130px auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
   min-width: 0;
@@ -500,10 +565,10 @@ function handleSave() {
 }
 
 .candidate-item small {
-  overflow: hidden;
+  grid-column: 1 / -1;
+  min-width: 0;
   color: var(--el-text-color-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .setting-grid {

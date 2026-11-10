@@ -18,6 +18,7 @@
   <div class="asset-manager-container">
     <!-- 工具栏 -->
     <Toolbar
+      :inert="!viewSettingsReady"
       v-model:view-mode="viewMode"
       v-model:grid-card-size="gridCardSize"
       v-model:search-query="listPayload.searchQuery"
@@ -39,6 +40,23 @@
       "
     />
 
+    <el-alert
+      v-if="viewSettingsError"
+      :title="viewSettingsError"
+      type="error"
+      :closable="false"
+      show-icon
+    >
+      <el-button
+        size="small"
+        :loading="viewSettingsSaving"
+        @click="retryViewSettings"
+        >重试保存</el-button
+      >
+      <el-button size="small" @click="reloadViewSettings"
+        >重新加载视图设置</el-button
+      >
+    </el-alert>
     <!-- 重建索引进度条 -->
     <div v-if="rebuildProgress.total > 0" class="progress-container">
       <el-progress
@@ -144,15 +162,20 @@
 
     <DocumentConversionSettingsDialog
       v-model="isDocumentConversionSettingsVisible"
-      :settings="config.documentConversion"
-      @update:settings="handleUpdateDocumentConversionSettings"
     />
   </div>
 </template>
 
 <script setup lang="ts">
 import { invokeAsset } from "@/services/backend-assets-client";
-import { ref, computed, onMounted, watch, reactive } from "vue";
+import {
+  ref,
+  computed,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+  reactive,
+} from "vue";
 import { invoke } from "@/platform/native/core";
 import { join } from "@/platform/native/path";
 import { Loading } from "@element-plus/icons-vue";
@@ -172,17 +195,11 @@ import type {
   AssetType,
   AssetOriginType,
   DuplicateFilesResult,
-  AssetGroupBy,
   AssetSortBy,
 } from "@/types/asset-management";
 import { useDebounceFn } from "@vueuse/core";
 import { useScrollPagination } from "@/composables/useScrollPagination";
-import {
-  assetManagerConfigManager,
-  debouncedSaveConfig,
-  createDefaultConfig,
-  type AssetManagerDocumentConversionConfig,
-} from "./config";
+import { createAssetSettingsEditor } from "./config";
 import Toolbar from "./components/Toolbar.vue";
 import Sidebar from "./components/Sidebar.vue";
 import AssetGroup from "./components/AssetGroup.vue";
@@ -213,16 +230,45 @@ const videoViewer = useVideoViewer();
 const audioViewer = useAudioViewer();
 
 // --- 状态管理 ---
-const config = ref(createDefaultConfig());
+const viewEditor = createAssetSettingsEditor("view");
+const {
+  config,
+  error: viewSettingsError,
+  ready: viewSettingsReady,
+  saving: viewSettingsSaving,
+} = viewEditor;
+const scheduleViewSave = useDebounceFn(() => {
+  if (viewEditor.ready.value && !viewEditor.error.value) void viewEditor.save();
+}, 300);
 const assetBasePath = ref<string>("");
 
 // UI & 筛选状态
-const viewMode = ref(config.value.viewMode);
-const gridCardSize = ref(config.value.gridCardSize);
-const groupBy = ref<AssetGroupBy>(config.value.groupBy);
+const viewMode = computed({
+  get: () => config.value.viewMode,
+  set: (value) => {
+    config.value.viewMode = value;
+  },
+});
+const gridCardSize = computed({
+  get: () => config.value.gridCardSize,
+  set: (value) => {
+    config.value.gridCardSize = value;
+  },
+});
+const groupBy = computed({
+  get: () => config.value.groupBy,
+  set: (value) => {
+    config.value.groupBy = value;
+  },
+});
 const selectedAssetIds = ref<Set<string>>(new Set());
 const lastSelectedAssetId = ref<string | null>(null);
-const isSidebarCollapsed = ref(config.value.sidebarCollapsed);
+const isSidebarCollapsed = computed({
+  get: () => config.value.sidebarCollapsed,
+  set: (value) => {
+    config.value.sidebarCollapsed = value;
+  },
+});
 const isPreviewDialogVisible = ref(false);
 const isDocumentConversionSettingsVisible = ref(false);
 const selectedAssetForPreview = ref<Asset | null>(null);
@@ -271,15 +317,7 @@ const debouncedFetchData = useDebounceFn(() => fetchData(false), 300);
 // 组件挂载时加载初始数据
 onMounted(async () => {
   assetBasePath.value = await assetManagerEngine.getAssetBasePath();
-  config.value = await assetManagerConfigManager.load();
-
-  // 从加载的配置初始化状态
-  viewMode.value = config.value.viewMode;
-  gridCardSize.value = config.value.gridCardSize;
-  groupBy.value = config.value.groupBy;
-  listPayload.sortBy = config.value.sortBy;
-  listPayload.searchQuery = config.value.searchQuery;
-  isSidebarCollapsed.value = config.value.sidebarCollapsed;
+  await viewEditor.refresh();
 
   await fetchAssetStats();
   await fetchData();
@@ -301,44 +339,66 @@ watch(
 );
 watch(() => listPayload.searchQuery, debouncedFetchData);
 
-// 监听配置项变化并保存
-watch(viewMode, (value) => {
-  config.value.viewMode = value;
-  debouncedSaveConfig(config.value);
-});
-watch(gridCardSize, (value) => {
-  config.value.gridCardSize = value;
-  debouncedSaveConfig(config.value);
-});
-watch(groupBy, (value) => {
-  config.value.groupBy = value;
-  debouncedSaveConfig(config.value);
-});
-watch(isSidebarCollapsed, (value) => {
-  config.value.sidebarCollapsed = value;
-  debouncedSaveConfig(config.value);
-});
+// Apply accepted reloads without writing them back; only user edits schedule a save.
+watch(
+  config,
+  (value) => {
+    listPayload.sortBy = value.sortBy;
+    listPayload.searchQuery = value.searchQuery;
+  },
+  { flush: "sync" }
+);
 watch(
   () => listPayload.sortBy,
   (value) => {
     config.value.sortBy = value;
-    debouncedSaveConfig(config.value);
-  }
+  },
+  { flush: "sync" }
 );
 watch(
   () => listPayload.searchQuery,
   (value) => {
     config.value.searchQuery = value;
-    debouncedSaveConfig(config.value);
-  }
+  },
+  { flush: "sync" }
 );
-
-const handleUpdateDocumentConversionSettings = (
-  value: AssetManagerDocumentConversionConfig
-) => {
-  config.value.documentConversion = value;
-  debouncedSaveConfig(config.value);
-};
+watch(
+  config,
+  () => {
+    if (
+      viewEditor.dirty.value &&
+      !viewEditor.hasPendingSave.value &&
+      !viewEditor.error.value
+    )
+      scheduleViewSave();
+  },
+  { deep: true, flush: "sync" }
+);
+async function retryViewSettings() {
+  if (viewEditor.ready.value) await viewEditor.flush();
+  else await viewEditor.refresh();
+}
+async function reloadViewSettings() {
+  try {
+    if (viewEditor.dirty.value || viewEditor.hasPendingSave.value)
+      await ElMessageBox.confirm(
+        "重新加载会放弃当前视图设置编辑，并读取已保存的设置。",
+        "重新加载视图设置",
+        {
+          confirmButtonText: "重新加载",
+          cancelButtonText: "保留编辑",
+          lockScroll: false,
+        }
+      );
+    await viewEditor.refresh(true);
+  } catch (cause) {
+    if (cause !== "cancel" && cause !== "close")
+      errorHandler.handle(cause, { showToUser: false });
+  }
+}
+onBeforeUnmount(() => {
+  void viewEditor.flush().finally(() => viewEditor.stop());
+});
 
 // --- 无限滚动 ---
 const handleAssetScroll = useScrollPagination({

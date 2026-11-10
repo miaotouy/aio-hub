@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { readDocumentConversionSettings } from "../../backend/assets/settings";
+import type { DocumentConversionConfig } from "../../shared/runtime/asset-manager-settings";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -25,14 +27,7 @@ import type { AssetImportWarning } from "../../types/asset-management";
 type Provider =
   "auto" | "libreOffice" | "microsoftWord" | "abiWord" | "textutil";
 type Format = "docx" | "pptx" | "xlsx";
-interface Config {
-  autoConvertLegacyDoc: boolean;
-  preferredProvider: Provider;
-  libreOfficePath: string;
-  abiWordPath: string;
-  timeoutSeconds: number;
-  isolatedProfile: boolean;
-}
+type Config = DocumentConversionConfig;
 export interface ConverterCheck {
   available: boolean;
   version: string | null;
@@ -175,41 +170,8 @@ export class DocumentConverter {
     }
     throw new Error("未知文档转换命令: " + name);
   }
-  private async config(): Promise<Config | undefined> {
-    let item: Partial<Config>;
-    try {
-      item = JSON.parse(
-        await fs.readFile(
-          await applicationPath(this.host.root, "asset-manager/config.json"),
-          "utf8"
-        )
-      )?.documentConversion;
-      if (!item || typeof item !== "object") return;
-    } catch (error) {
-      if (
-        error instanceof SyntaxError ||
-        (error as NodeJS.ErrnoException).code === "ENOENT"
-      )
-        return;
-      throw error;
-    }
-    return {
-      autoConvertLegacyDoc:
-        typeof item.autoConvertLegacyDoc === "boolean"
-          ? item.autoConvertLegacyDoc
-          : true,
-      preferredProvider: provider(item.preferredProvider),
-      libreOfficePath:
-        typeof item.libreOfficePath === "string"
-          ? item.libreOfficePath.trim()
-          : "",
-      abiWordPath:
-        typeof item.abiWordPath === "string" ? item.abiWordPath.trim() : "",
-      timeoutSeconds: Number.isFinite(item.timeoutSeconds)
-        ? Math.max(10, Math.min(1800, Number(item.timeoutSeconds)))
-        : 120,
-      isolatedProfile: item.isolatedProfile !== false,
-    };
+  private config(): Promise<Config | undefined> {
+    return readDocumentConversionSettings(this.host.root);
   }
   private async check(
     id: Exclude<Provider, "auto">,

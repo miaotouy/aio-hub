@@ -15,6 +15,11 @@
 import { ref, watch, computed } from "vue";
 import { ElMessageBox } from "element-plus";
 import { invoke } from "@/platform/native/core";
+import {
+  importAgentPrivateAsset,
+  removeAgentPrivateAssets,
+  getAgentPrivateAssetPath,
+} from "../../services/agentPrivateAssetClient";
 import { convertFileSrc } from "@/platform/native/core";
 import { join } from "@/platform/native/path";
 import { getAppConfigDir } from "@/utils/appPath";
@@ -246,9 +251,13 @@ export function useAgentAssetsManager(props: Props, emit: any) {
   const handleBatchDelete = async () => {
     if (selectedAssetIds.value.size === 0) return;
 
+    const deleteAgentId = props.agentId;
+    const assetsToDelete = assets.value.filter((a) =>
+      selectedAssetIds.value.has(a.id)
+    );
     try {
       await ElMessageBox.confirm(
-        `确定要删除选中的 ${selectedAssetIds.value.size} 个资产吗？此操作不可恢复。`,
+        `确定要删除选中的 ${selectedAssetIds.value.size} 个资产吗？文件将移入系统回收站。`,
         "批量删除确认",
         {
           confirmButtonText: "确定删除",
@@ -261,31 +270,52 @@ export function useAgentAssetsManager(props: Props, emit: any) {
       return;
     }
 
-    const assetsToDelete = assets.value.filter((a) =>
-      selectedAssetIds.value.has(a.id)
-    );
-    const assetPaths = assetsToDelete.map((a) => a.path);
+    if (props.agentId !== deleteAgentId) return;
+    await deleteAssets(deleteAgentId, assetsToDelete);
+  };
 
+  const deleteAssets = async (agentId: string, snapshots: AgentAsset[]) => {
+    let result;
     try {
-      await invoke("batch_delete_agent_assets", {
-        agentId: props.agentId,
-        assetPaths,
-      });
-
-      assets.value = assets.value.filter(
-        (a) => !selectedAssetIds.value.has(a.id)
+      result = await removeAgentPrivateAssets(
+        agentId,
+        snapshots.map((a) => a.path)
       );
-
-      customMessage.success(`成功删除 ${assetsToDelete.length} 个资产`);
+    } catch (error) {
+      const partial = (
+        error as {
+          details?: {
+            removed?: string[];
+            failed?: { path: string; message: string }[];
+          };
+        }
+      )?.details;
+      if (partial?.removed)
+        result = { removed: partial.removed, failed: partial.failed ?? [] };
+      errorHandler.error(error, "删除资产失败");
+    }
+    if (!result || props.agentId !== agentId) return;
+    const removed = new Set(result.removed);
+    const matches = (a: AgentAsset) =>
+      removed.has(a.path) &&
+      snapshots.some((s) => s.id === a.id && s.path === a.path);
+    const count = assets.value.filter(matches).length;
+    assets.value = assets.value.filter((a) => !matches(a));
+    if (count) {
       notifyUpdate();
       emit("physical-change");
-    } catch (error) {
-      logger.error("批量删除资产失败", error);
-      errorHandler.error(error, "批量删除资产失败");
+      customMessage.success("已移入回收站 " + count + " 个资产");
     }
-
-    selectedAssetIds.value.clear();
-    isSelectionMode.value = false;
+    selectedAssetIds.value = new Set(
+      assets.value
+        .filter((a) => selectedAssetIds.value.has(a.id))
+        .map((a) => a.id)
+    );
+    if (!selectedAssetIds.value.size) isSelectionMode.value = false;
+    if (result.failed.length)
+      customMessage.warning(
+        result.failed.map((f) => f.path + "：" + f.message).join("；")
+      );
   };
 
   // 执行批量移动
@@ -452,10 +482,10 @@ export function useAgentAssetsManager(props: Props, emit: any) {
   // 获取资产的真实 URL
   const getAssetUrl = async (asset: AgentAsset) => {
     try {
-      const fullPath = await invoke<string>("get_agent_asset_path", {
-        agentId: props.agentId,
-        assetPath: asset.path,
-      });
+      const fullPath = await getAgentPrivateAssetPath(
+        props.agentId,
+        asset.path
+      );
       return convertFileSrc(fullPath);
     } catch (error) {
       logger.error("获取资产路径失败", error);
@@ -478,24 +508,22 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     return "file";
   };
 
-  const saveAssetBytes = async (
+  const saveAssetInput = async (
+    agentId: string,
     fileName: string,
-    bytes: Uint8Array,
+    input: File | string,
     group: string
   ) => {
-    const customId = extractBaseName(fileName);
-
-    const info = await invoke<any>("save_agent_asset", {
-      agentId: props.agentId,
+    const info = await importAgentPrivateAsset(
+      agentId,
       fileName,
-      data: bytes,
-      customId,
-    });
-
-    const actualId = extractBaseName(info.filename);
-
+      input,
+      extractBaseName(fileName)
+    );
+    // Late completion belongs to the original editor; the background receipt retains its result.
+    if (props.agentId !== agentId) return false;
     const newAsset: AgentAsset = {
-      id: actualId,
+      id: extractBaseName(info.filename),
       path: info.path,
       filename: fileName,
       type: inferAssetType(info.mimeType),
@@ -505,8 +533,9 @@ export function useAgentAssetsManager(props: Props, emit: any) {
       group,
       thumbnailPath: info.thumbnailPath,
     };
-
     assets.value.push(newAsset);
+    if (info.warning) customMessage.warning(info.warning);
+    return true;
   };
 
   const getSelectedUploadGroup = () =>
@@ -528,7 +557,7 @@ export function useAgentAssetsManager(props: Props, emit: any) {
 
   interface AssetUpload {
     fileName: string;
-    readBytes: () => Promise<Uint8Array>;
+    input: File | string;
   }
 
   const queueAssetUploads = async (uploads: AssetUpload[]) => {
@@ -537,17 +566,18 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     const queuedUploads: AssetUpload[] = [];
     let existingAssetCount = 0;
     const uploadGroup = getSelectedUploadGroup();
+    const uploadAgentId = props.agentId;
 
     for (const upload of uploads) {
       if (assets.value.some((asset) => asset.filename === upload.fileName)) {
         existingAssetCount++;
         continue;
       }
-      if (pendingUploadFileNames.has(upload.fileName)) {
+      if (pendingUploadFileNames.has(uploadAgentId + ":" + upload.fileName)) {
         continue;
       }
 
-      pendingUploadFileNames.add(upload.fileName);
+      pendingUploadFileNames.add(uploadAgentId + ":" + upload.fileName);
       queuedUploads.push(upload);
     }
 
@@ -557,22 +587,31 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     }
 
     isUploading.value = true;
+    let applied = 0;
     const uploadTask = uploadQueue.then(async () => {
       for (const upload of queuedUploads) {
-        const bytes = await upload.readBytes();
-        await saveAssetBytes(upload.fileName, bytes, uploadGroup);
+        if (
+          await saveAssetInput(
+            uploadAgentId,
+            upload.fileName,
+            upload.input,
+            uploadGroup
+          )
+        )
+          applied++;
       }
     });
     uploadQueue = uploadTask.catch(() => undefined);
 
     try {
       await uploadTask;
-      finalizeUpload(queuedUploads.length, existingAssetCount);
     } catch (error) {
       errorHandler.error(error, "上传资产失败");
     } finally {
+      if (props.agentId === uploadAgentId)
+        finalizeUpload(applied, existingAssetCount);
       queuedUploads.forEach((upload) =>
-        pendingUploadFileNames.delete(upload.fileName)
+        pendingUploadFileNames.delete(uploadAgentId + ":" + upload.fileName)
       );
       isUploading.value = pendingUploadFileNames.size > 0;
     }
@@ -583,8 +622,7 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     await queueAssetUploads(
       paths.map((path) => ({
         fileName: path.split(/[/\\]/).pop() || "file",
-        readBytes: async () =>
-          new Uint8Array(await invoke<number[]>("read_file_binary", { path })),
+        input: path,
       }))
     );
   };
@@ -594,16 +632,17 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     await queueAssetUploads(
       files.map((file) => ({
         fileName: file.name,
-        readBytes: async () => new Uint8Array(await file.arrayBuffer()),
+        input: file,
       }))
     );
   };
 
   // 删除资产
   const handleDeleteAsset = async (asset: AgentAsset) => {
+    const deleteAgentId = props.agentId;
     try {
       await ElMessageBox.confirm(
-        `确定要删除资产 "${asset.filename}" 吗？此操作不可恢复。`,
+        `确定要删除资产 "${asset.filename}" 吗？文件将移入系统回收站。`,
         "删除确认",
         {
           confirmButtonText: "确定删除",
@@ -613,21 +652,10 @@ export function useAgentAssetsManager(props: Props, emit: any) {
         }
       );
 
-      await invoke("delete_agent_asset", {
-        agentId: props.agentId,
-        assetPath: asset.path,
-      });
-
-      const index = assets.value.findIndex((a) => a.id === asset.id);
-      if (index > -1) {
-        assets.value.splice(index, 1);
-        notifyUpdate();
-        emit("physical-change");
-        customMessage.success("资产已删除");
-      }
+      if (props.agentId === deleteAgentId)
+        await deleteAssets(deleteAgentId, [asset]);
     } catch (error) {
       if (error === "cancel") return;
-      logger.error("删除资产失败", error);
       errorHandler.error(error, "删除资产失败");
     }
   };

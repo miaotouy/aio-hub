@@ -17,11 +17,20 @@ import { useAgentAssetsManager } from "../useAgentAssetsManager";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  importAsset: vi.fn(),
+  removeAssets: vi.fn(),
+  confirm: vi.fn(),
   error: vi.fn(),
   success: vi.fn(),
   warning: vi.fn(),
 }));
 
+vi.mock("../../../services/agentPrivateAssetClient", () => ({
+  importAgentPrivateAsset: mocks.importAsset,
+  removeAgentPrivateAssets: mocks.removeAssets,
+  getAgentPrivateAssetPath: vi.fn(),
+}));
+vi.mock("element-plus", () => ({ ElMessageBox: { confirm: mocks.confirm } }));
 vi.mock("@/platform/native/core", () => ({
   invoke: mocks.invoke,
   convertFileSrc: vi.fn(),
@@ -61,7 +70,10 @@ describe("useAgentAssetsManager", () => {
     mocks.error.mockReset();
     mocks.success.mockReset();
     mocks.warning.mockReset();
-    mocks.invoke.mockResolvedValue({
+    mocks.importAsset.mockReset();
+    mocks.removeAssets.mockReset();
+    mocks.confirm.mockReset().mockResolvedValue(true);
+    mocks.importAsset.mockResolvedValue({
       filename: "听歌.png",
       path: "assets/听歌.png",
       mimeType: "image/png",
@@ -89,19 +101,68 @@ describe("useAgentAssetsManager", () => {
       manager.handleFileUpload(["C:\\fixtures\\听歌.png"]),
     ]);
 
-    expect(mocks.invoke).toHaveBeenCalledTimes(1);
-    expect(mocks.invoke).toHaveBeenCalledWith("save_agent_asset", {
-      agentId: "agent-1",
-      fileName: "听歌.png",
-      data: expect.any(Uint8Array),
-      customId: "听歌",
-    });
+    expect(mocks.importAsset).toHaveBeenCalledTimes(1);
+    expect(mocks.importAsset).toHaveBeenCalledWith(
+      "agent-1",
+      "听歌.png",
+      file,
+      "听歌"
+    );
     expect(manager.assets.value).toHaveLength(1);
     expect(manager.assets.value[0]).toMatchObject({
       filename: "听歌.png",
       group: "default",
     });
     expect(emit).toHaveBeenCalledWith("physical-change");
+  });
+  it("keeps late uploads with their original Agent and preserves the selected upload group", async () => {
+    const props = { modelValue: [], assetGroups: [], agentId: "first" };
+    const emit = vi.fn();
+    const manager = useAgentAssetsManager(props, emit);
+    manager.selectedGroup.value = "scenes";
+    let finish!: (v: unknown) => void;
+    mocks.importAsset.mockImplementationOnce(
+      () => new Promise((r) => (finish = r))
+    );
+    const pending = manager.handleFileUpload(["C:/fixture/late.png"]);
+    await Promise.resolve();
+    props.agentId = "second";
+    manager.assets.value = [];
+    finish({
+      filename: "late.png",
+      path: "assets/late.png",
+      mimeType: "image/png",
+      size: 3,
+    });
+    await pending;
+    expect(manager.assets.value).toEqual([]);
+    expect(emit).not.toHaveBeenCalled();
+    expect(mocks.success).not.toHaveBeenCalled();
+    await manager.handleFileUpload(["C:/fixture/current.png"]);
+    expect(manager.assets.value[0].group).toBe("scenes");
+  });
+  it("removes successful physical deletions only and keeps failed items selected", async () => {
+    const a = {
+      id: "a",
+      path: "assets/a.png",
+      filename: "a.png",
+      type: "image" as const,
+    };
+    const b = { ...a, id: "b", path: "assets/b.png" };
+    const manager = useAgentAssetsManager(
+      { modelValue: [a, b], agentId: "first" },
+      vi.fn()
+    );
+    manager.selectedAssetIds.value = new Set(["a", "b"]);
+    manager.isSelectionMode.value = true;
+    mocks.removeAssets.mockResolvedValue({
+      removed: [a.path],
+      failed: [{ path: b.path, message: "locked" }],
+    });
+    await manager.handleBatchDelete();
+    expect(manager.assets.value).toEqual([b]);
+    expect([...manager.selectedAssetIds.value]).toEqual(["b"]);
+    expect(manager.isSelectionMode.value).toBe(true);
   });
   it("applies generated descriptions immutably and protects edited or removed assets", () => {
     const original = {

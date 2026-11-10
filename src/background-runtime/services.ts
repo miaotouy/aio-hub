@@ -265,7 +265,8 @@ export class BackgroundRuntimeServices {
         publishTranscriptionSettingsChanged,
         publishAssetSettingsChanged,
         (ids, signal) =>
-          this.worldbooks!.readMany(ids, signal, 64 * 1024 * 1024)
+          this.worldbooks!.readMany(ids, signal, 64 * 1024 * 1024),
+        context?.ownedAssets
       );
       this.backend.repositoryArchives.registerDomains(
         this.worldbooks.repositoryDomain()

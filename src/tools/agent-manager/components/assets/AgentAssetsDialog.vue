@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import AgentAssetsManager from "./AgentAssetsManager.vue";
 import type { AgentAsset, AssetGroup } from "../../types/agent";
@@ -35,6 +35,18 @@ const emit = defineEmits<{
   (e: "update:assetGroups", value: AssetGroup[]): void;
   (e: "physical-change"): void;
 }>();
+
+const filesChanged = ref(false);
+watch(
+  () => props.agentId,
+  () => {
+    filesChanged.value = false;
+  }
+);
+const onFilesChanged = () => {
+  filesChanged.value = true;
+  emit("physical-change");
+};
 
 const visible = computed({
   get: () => props.modelValue,
@@ -60,14 +72,39 @@ const localAssetGroups = computed({
     height="85vh"
     :show-footer="false"
   >
-    <AgentAssetsManager
-      v-model="localAssets"
-      v-model:asset-groups="localAssetGroups"
-      :agent-id="agentId"
-      :active="modelValue"
-      @physical-change="emit('physical-change')"
-    />
+    <div class="asset-workspace">
+      <p v-if="filesChanged" class="asset-file-notice" role="status">
+        资源文件已更新，请在智能体编辑器中保存资产列表。
+      </p>
+      <AgentAssetsManager
+        v-model="localAssets"
+        v-model:asset-groups="localAssetGroups"
+        :agent-id="agentId"
+        :active="modelValue"
+        @physical-change="onFilesChanged"
+      />
+    </div>
   </BaseDialog>
 </template>
 
-<style scoped></style>
+<style scoped>
+.asset-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.asset-file-notice {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--el-color-warning);
+  background: var(--el-fill-color-light);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.asset-workspace > :deep(.agent-assets-manager) {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+</style>

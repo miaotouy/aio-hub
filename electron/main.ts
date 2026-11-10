@@ -94,7 +94,6 @@ import { toWindowMonitor } from "./window-monitor";
 import { CanvasPreviews } from "./canvas-preview";
 import { inspectAssetMedia } from "./asset-media";
 import { ConfigArchive } from "./config-archive";
-import { AgentAssets } from "./agent-assets";
 import { parseNativeDragDrop } from "./drag-drop";
 import { FileWatches } from "./file-watches";
 import { ImageClipboard } from "./image-clipboard";
@@ -201,11 +200,6 @@ const configArchive = new ConfigArchive(
   app.getVersion(), {},
   { call: (method, payload) => backgroundRuntime.call(0, method, payload) as never }
 );
-const agentAssets = new AgentAssets({
-  root: app.getPath("userData"),
-  trashItem: (value) => shell.trashItem(value),
-  inspectMedia: inspectAssetMedia,
-});
 const llmKeyState: Pick<LlmKeyState, "run"> = {
   run: command => backgroundRuntime.call(0, "keys.call", command) as ReturnType<LlmKeyState["run"]>,
 };
@@ -1426,14 +1420,6 @@ async function command(
     case "export_all_configs_to_zip":
     case "import_all_configs_from_zip":
       return configArchive.run(name, args);
-    case "save_agent_asset":
-    case "delete_agent_asset":
-    case "batch_delete_agent_assets":
-    case "list_agent_assets":
-    case "delete_all_agent_assets":
-    case "get_agent_asset_path":
-    case "read_agent_asset_binary":
-      return agentAssets.run(name, args);
     case "convert_legacy_document":
     case "get_asset_base_path":
     case "import_asset_from_path":

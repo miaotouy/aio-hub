@@ -351,7 +351,6 @@ defineExpose({
       v-model:asset-groups="modelValue.assetGroups"
       :agent-id="agent.id"
       :agent-name="modelValue.displayName || modelValue.name"
-      @physical-change="$emit('save', { silent: true })"
     />
   </div>
 </template>

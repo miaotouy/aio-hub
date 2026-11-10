@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { getAgentPrivateAssetPath } from "../../services/agentPrivateAssetClient";
 import { ref, computed, watch, defineAsyncComponent } from "vue";
 import { ElMessageBox } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
@@ -22,7 +23,6 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { generateAssetDescriptions } from "../../services/agentAssetDescriptionService";
 import { useAssetDescriptionGeneration } from "./useAssetDescriptionGeneration";
 import AgentAssetDescriptionSettingsDialog from "./AgentAssetDescriptionSettingsDialog.vue";
-import { invoke } from "@/platform/native/core";
 import { convertFileSrc } from "@/platform/native/core";
 import { Plus } from "@element-plus/icons-vue";
 import { useImageViewer } from "@/composables/useImageViewer";
@@ -214,10 +214,10 @@ const handlePreview = async (asset: AgentAsset) => {
 
     if (asset.type === "audio" && asset.thumbnailPath) {
       try {
-        const fullPath = await invoke<string>("get_agent_asset_path", {
-          agentId: props.agentId,
-          assetPath: asset.thumbnailPath,
-        });
+        const fullPath = await getAgentPrivateAssetPath(
+          props.agentId,
+          asset.thumbnailPath
+        );
         mediaPreviewPoster.value = convertFileSrc(fullPath);
       } catch (error) {
         logger.warn("加载预览封面失败", error);

@@ -1,3 +1,4 @@
+import { AgentPrivateAssets } from "./agents/private-assets";
 import { AgentExports } from "./agents/exports";
 import { AgentAssetDescriptions } from "./agents/asset-descriptions";
 import { AssetDescriptionSettingsRepository } from "./agents/asset-description-settings";
@@ -218,6 +219,10 @@ export class BackendServices {
       signal: AbortSignal
     ) => Promise<
       import("../tools/st-worldbook-manager/types/worldbook").STWorldbook[]
+    >,
+    agentAssetPorts?: Pick<
+      import("../background-runtime/assets/types").AssetStoragePorts,
+      "trashItem" | "inspectMedia"
     >
   ) {
     this.assetSettings = new AssetManagerSettingsRepository(
@@ -568,6 +573,11 @@ export class BackendServices {
       );
       await registry.register(
         assetDescriptions.tool(),
+        new AgentPrivateAssets(
+          root,
+          agentAssetPorts,
+          replacementJournals
+        ).tool(),
         new AgentExports(
           root,
           agents,

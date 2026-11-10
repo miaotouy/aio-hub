@@ -13,7 +13,8 @@
 // limitations under the License.
 
 import { computed, type Ref } from "vue";
-import { invoke, convertFileSrc } from "@/platform/native/core";
+import { convertFileSrc } from "@/platform/native/core";
+import { getAgentPrivateAssetPath } from "../services/agentPrivateAssetClient";
 import { getAppConfigDir } from "@/utils/appPath";
 import type { ChatAgent, AgentAsset } from "../types/agent";
 import { createModuleLogger } from "@/utils/logger";
@@ -497,10 +498,7 @@ export async function resolveAgentAssetUrl(
   }
 
   try {
-    const fullPath = await invoke<string>("get_agent_asset_path", {
-      agentId: agent.id,
-      assetPath: asset.path,
-    });
+    const fullPath = await getAgentPrivateAssetPath(agent.id, asset.path);
     return convertFileSrc(fullPath);
   } catch (error) {
     logger.error("Failed to resolve asset path", error as Error);

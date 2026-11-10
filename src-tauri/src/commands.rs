@@ -13,7 +13,6 @@
 // limitations under the License.
 
 // 命令模块汇总
-pub mod agent_asset_manager;
 pub mod agent_control;
 pub mod asset_manager;
 pub mod background_runtime;
@@ -54,7 +53,6 @@ pub mod window_effects;
 pub mod window_manager;
 
 // 重新导出所有命令
-pub use agent_asset_manager::*;
 pub use asset_manager::*;
 pub use background_runtime::*;
 pub use canvas_window::*;
@@ -329,14 +327,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         update_asset_derived_data,
         get_asset_by_id,
         update_audio_waveform,
-        // Agent 资产管理命令
-        save_agent_asset,
-        read_agent_asset_binary,
-        delete_agent_asset,
-        batch_delete_agent_assets,
-        list_agent_assets,
-        delete_all_agent_assets,
-        get_agent_asset_path,
         // Sidecar 插件命令
         execute_sidecar,
         // 常驻 Sidecar 进程命令

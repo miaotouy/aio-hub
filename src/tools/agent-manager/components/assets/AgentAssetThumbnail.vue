@@ -16,7 +16,8 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
-import { convertFileSrc, invoke } from "@/platform/native/core";
+import { convertFileSrc } from "@/platform/native/core";
+import { getAgentPrivateAssetPath } from "../../services/agentPrivateAssetClient";
 
 const props = defineProps<{
   agentId: string;
@@ -27,10 +28,7 @@ const src = ref("");
 const loaded = ref(false);
 
 onMounted(() => {
-  void invoke<string>("get_agent_asset_path", {
-    agentId: props.agentId,
-    assetPath: props.assetPath,
-  }).then(
+  void getAgentPrivateAssetPath(props.agentId, props.assetPath).then(
     (path) => {
       src.value = convertFileSrc(path);
       loaded.value = true;

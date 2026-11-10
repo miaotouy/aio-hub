@@ -1,0 +1,442 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { ReplacementOperation } from "../file-operator/transfer-journal";
+import os from "node:os";
+import path from "node:path";
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { BackgroundRuntimeServices } from "../../background-runtime/services";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../background-runtime/protocol";
+import { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import {
+  AGENT_ASSET_TOOL,
+  AGENT_ASSET_MAX_BYTES,
+} from "../../shared/runtime/agent-assets";
+import type { ToolArguments } from "../../shared/runtime/tools";
+let home: string,
+  root: string,
+  external: string,
+  runtime: BackgroundRuntimeServices;
+const pixel = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64"
+);
+const inspect = vi.fn(),
+  trash = vi.fn();
+const client = () =>
+  createBackendToolsClient({
+    call: async (method, payload) => {
+      const r = await runtime.dispatch(
+        {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: crypto.randomUUID(),
+          method,
+          payload,
+        },
+        {}
+      );
+      if (!r.ok) throw Object.assign(Error(r.error?.message), r.error);
+      return r.result as never;
+    },
+  });
+const query = <T = unknown>(method: string, args: ToolArguments) =>
+  client().query<T>(AGENT_ASSET_TOOL, method, args);
+const run = async (
+  method: string,
+  args: ToolArguments,
+  operationId = crypto.randomUUID()
+) => {
+  const c = client(),
+    r = await c.submit({ toolId: AGENT_ASSET_TOOL, method, args, operationId });
+  return c.waitForTask(r.id);
+};
+const upload = async (name = "picture.png", bytes: Buffer = pixel) => {
+  const { token } = await query<{ token: string }>("beginUpload", {
+    agentId: "one",
+    fileName: name,
+    size: bytes.length,
+  });
+  if (bytes.length)
+    await query("appendUpload", {
+      agentId: "one",
+      token,
+      offset: 0,
+      data: bytes.toString("base64"),
+    });
+  return { agentId: "one", fileName: name, source: { kind: "upload", token } };
+};
+const put = async (relative: string, bytes: string | Buffer) => {
+  const target = path.join(root, relative);
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, bytes);
+  return target;
+};
+beforeEach(async () => {
+  home = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "aio-agent-private-"))
+  );
+  root = path.join(home, "app");
+  external = path.join(home, "source.png");
+  await fs.mkdir(root);
+  await fs.writeFile(external, pixel);
+  inspect.mockReset().mockResolvedValue({
+    metadata: { width: 600, height: 400 },
+    thumbnail: pixel,
+  });
+  trash.mockReset().mockImplementation((p: string) => fs.unlink(p));
+  runtime = new BackgroundRuntimeServices(root, undefined, undefined, {
+    runtimeRoot: root,
+    getLocalSecurity: async () => ({
+      sandboxMode: "whitelist",
+      allowedDirectories: [root],
+      blackListRules: [],
+      maxFileSize: 256 * 1024 * 1024,
+    }),
+    ownedAssets: { inspectMedia: inspect, trashItem: trash, emit: () => {} },
+  } as never);
+  await runtime.backend!.initialize();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await runtime?.shutdown();
+  if (!path.basename(home).startsWith("aio-agent-private-"))
+    throw Error("Unsafe cleanup");
+  await fs.rm(home, { recursive: true, force: true });
+});
+// Public task/query contracts: duplicate upload delivery, stable publication and explicit partial effects.
+it("accepts one chunk retry, rejects out-of-order/mismatched ownership and consumes uploads once", async () => {
+  const args = await upload();
+  const source = args.source;
+  expect(
+    await query("appendUpload", {
+      agentId: "one",
+      token: source.token,
+      offset: 0,
+      data: pixel.toString("base64"),
+    })
+  ).toEqual({ offset: pixel.length });
+  await expect(
+    query("appendUpload", {
+      agentId: "one",
+      token: source.token,
+      offset: 1,
+      data: "YQ==",
+    })
+  ).rejects.toThrow();
+  await expect(
+    query("discardUpload", { agentId: "other", token: source.token })
+  ).rejects.toThrow();
+  const task = await run("import", args);
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  expect(task.result).toMatchObject({
+    path: "assets/picture.png",
+    mimeType: "image/png",
+    thumbnailPath: "assets/.thumbnails/picture.jpg",
+  });
+  expect((await run("import", args)).status).toBe("failed");
+  const read = await query<{ data: string; size: number; offset: number }>(
+    "read",
+    { agentId: "one", path: "assets/picture.png", offset: 1, length: 4 }
+  );
+  expect(Buffer.from(read.data, "base64")).toEqual(pixel.subarray(1, 5));
+  expect(read.offset).toBe(5);
+  expect(read.size).toBe(pixel.length);
+  const avatar = await put("agent-manager/agents/one/avatar.png", pixel);
+  expect(await query("path", { agentId: "one", path: "avatar.png" })).toBe(
+    avatar
+  );
+  const hidden = await run("import", await upload(".private.png"));
+  expect(hidden.result).toMatchObject({ path: "assets/private.png" });
+  expect(
+    (await run("remove", { agentId: "one", paths: ["assets/private.png"] }))
+      .result
+  ).toMatchObject({ removed: ["assets/private.png"], failed: [] });
+});
+it("publishes unique stems across extensions and operation receipt retries without touching Agent config", async () => {
+  const config = await put(
+    "agent-manager/agents/one/agent.json",
+    "draft remains explicit"
+  );
+  const args = await upload();
+  const op = crypto.randomUUID();
+  const [a, b] = await Promise.all([
+    run("import", args, op),
+    run("import", args, op),
+  ]);
+  expect(a.id).toBe(b.id);
+  const next = await upload("picture.jpg");
+  const others = await Promise.all([
+    run("import", {
+      agentId: "one",
+      fileName: "PICTURE.webp",
+      source: { kind: "path", path: external },
+    }),
+    run("import", next),
+  ]);
+  expect(others.map((t) => t.status)).toEqual(["completed", "completed"]);
+  const names = others
+    .map((t) =>
+      (t.result as { filename: string }).filename
+        .toLowerCase()
+        .replace(/\.[^.]+$/, "")
+    )
+    .sort();
+  expect(names).toEqual(["picture-1", "picture-2"]);
+  for (const task of others)
+    expect(task.result).toMatchObject({ mimeType: "image/png" });
+  expect(await fs.readFile(config, "utf8")).toBe("draft remains explicit");
+  expect(await query<unknown[]>("list", { agentId: "one" })).toHaveLength(3);
+  expect(await client().findTask(op)).toMatchObject({
+    id: a.id,
+    status: "completed",
+  });
+});
+it("bounds reservations, canonical chunks and expiry without allocating declared input", async () => {
+  await expect(
+    query("beginUpload", {
+      agentId: "one",
+      fileName: "huge",
+      size: AGENT_ASSET_MAX_BYTES + 1,
+    })
+  ).rejects.toThrow();
+  const first = await query<{ token: string }>("beginUpload", {
+    agentId: "one",
+    fileName: "a",
+    size: AGENT_ASSET_MAX_BYTES,
+  });
+  await query("beginUpload", {
+    agentId: "one",
+    fileName: "b",
+    size: AGENT_ASSET_MAX_BYTES,
+  });
+  await expect(
+    query("beginUpload", { agentId: "one", fileName: "c", size: 1 })
+  ).rejects.toThrow();
+  await expect(
+    query("appendUpload", {
+      agentId: "one",
+      token: first.token,
+      offset: 0,
+      data: "YR==",
+    })
+  ).rejects.toThrow();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120001);
+  await expect(
+    query("appendUpload", {
+      agentId: "one",
+      token: first.token,
+      offset: 0,
+      data: "YQ==",
+    })
+  ).rejects.toThrow();
+  clock.mockRestore();
+  expect(
+    (
+      await query<{ token: string }>("beginUpload", {
+        agentId: "one",
+        fileName: "c",
+        size: 1,
+      })
+    ).token
+  ).toBeTruthy();
+});
+it("rejects app-owned sources, traversal and redirected resource directories before publishing", async () => {
+  const inside = await put("private.png", pixel);
+  for (const args of [
+    {
+      agentId: "../one",
+      fileName: "a.png",
+      source: { kind: "path", path: external },
+    },
+    {
+      agentId: "one",
+      fileName: "../a.png",
+      source: { kind: "path", path: external },
+    },
+    {
+      agentId: "one",
+      fileName: "a.png",
+      source: { kind: "path", path: inside },
+    },
+  ])
+    expect((await run("import", args)).status).toBe("failed");
+  await fs.mkdir(path.join(root, "agent-manager/agents/one"), {
+    recursive: true,
+  });
+  const outside = path.join(home, "outside");
+  await fs.mkdir(outside);
+  await fs.symlink(
+    outside,
+    path.join(root, "agent-manager/agents/one/assets"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  expect(
+    (
+      await run("import", {
+        agentId: "one",
+        fileName: "a.png",
+        source: { kind: "path", path: external },
+      })
+    ).status
+  ).toBe("failed");
+  await expect(
+    query("path", { agentId: "one", path: "agent.json" })
+  ).rejects.toThrow();
+  expect(await fs.readdir(outside)).toEqual([]);
+});
+it("retains original with preview warning, and records saved path on cancel after native work drains", async () => {
+  inspect.mockRejectedValueOnce(Error("thumbnail decoder failed"));
+  const result = await run("import", await upload());
+  expect(result.status, JSON.stringify(result)).toBe("completed");
+  expect(result.result).toMatchObject({
+    path: "assets/picture.png",
+    warning: expect.any(String),
+  });
+  let release!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>((r) => (entered = r));
+  inspect.mockImplementationOnce(async () => {
+    entered();
+    await new Promise<void>((r) => (release = r));
+    return { metadata: {} };
+  });
+  const c = client(),
+    receipt = await c.submit({
+      operationId: crypto.randomUUID(),
+      toolId: AGENT_ASSET_TOOL,
+      method: "import",
+      args: await upload("second.png"),
+    });
+  await started;
+  await c.cancel(receipt.id);
+  release();
+  await c.cancelAndDrain(receipt.id);
+  const cancelled = await c.waitForTask(receipt.id);
+  expect(cancelled.error?.code).toBe("AGENT_ASSET_SAVED");
+  expect(cancelled.result).toMatchObject({ savedPath: "assets/second.png" });
+  expect(
+    await fs.readFile(
+      path.join(root, "agent-manager/agents/one/assets/second.png")
+    )
+  ).toEqual(pixel);
+});
+it("reports external replacement after preview rather than claiming successful upload", async () => {
+  inspect.mockImplementationOnce(async (p: string) => {
+    await fs.writeFile(p, "external change");
+    return { metadata: {} };
+  });
+  const result = await run("import", await upload());
+  expect(result.error?.code, JSON.stringify(result)).toBe("AGENT_ASSET_SAVED");
+  expect(result.result).toMatchObject({ savedPath: "assets/picture.png" });
+});
+it("applies per-file trash outcomes, preserves failed originals and shared legacy thumbnails", async () => {
+  await put("agent-manager/agents/one/assets/a.png", pixel);
+  await put("agent-manager/agents/one/assets/a.webp", pixel);
+  const thumb = await put(
+    "agent-manager/agents/one/assets/.thumbnails/a.jpg",
+    pixel
+  );
+  const b = await put("agent-manager/agents/one/assets/b.png", pixel);
+  trash.mockImplementation(async (p: string) => {
+    if (p === b) throw Error("trash denied");
+    await fs.unlink(p);
+  });
+  const result = await run("remove", {
+    agentId: "one",
+    paths: ["assets/a.png", "assets/b.png"],
+  });
+  expect(result.status).toBe("completed");
+  expect(result.result).toEqual({
+    removed: ["assets/a.png"],
+    failed: [{ path: "assets/b.png", message: "trash denied" }],
+  });
+  expect(await fs.readFile(thumb)).toEqual(pixel);
+  expect(await fs.readFile(b)).toEqual(pixel);
+  expect(
+    (
+      await run("remove", {
+        agentId: "one",
+        paths: ["assets/a.webp", "agent.json"],
+      })
+    ).status
+  ).toBe("failed");
+  expect(await fs.readFile(thumb)).toEqual(pixel);
+  await run("remove", { agentId: "one", paths: ["assets/a.webp"] });
+  await expect(fs.stat(thumb)).rejects.toThrow();
+});
+
+it("retains final physical deletion details when cancellation arrives during native trash", async () => {
+  const target = await put("agent-manager/agents/one/assets/a.png", pixel);
+  let release!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>((r) => (entered = r));
+  trash.mockImplementationOnce(async (p: string) => {
+    await fs.unlink(p);
+    entered();
+    await new Promise<void>((r) => (release = r));
+  });
+  const c = client();
+  const receipt = await c.submit({
+    operationId: crypto.randomUUID(),
+    toolId: AGENT_ASSET_TOOL,
+    method: "remove",
+    args: { agentId: "one", paths: ["assets/a.png"] },
+  });
+  await started;
+  await c.cancel(receipt.id);
+  release();
+  await c.cancelAndDrain(receipt.id);
+  expect(await c.waitForTask(receipt.id)).toMatchObject({
+    status: "cancelled",
+    error: { code: "AGENT_ASSET_PARTIAL" },
+    result: { removed: ["assets/a.png"] },
+  });
+  await expect(fs.stat(target)).rejects.toThrow();
+});
+it("preserves an externally replaced later file in a trash batch", async () => {
+  await put("agent-manager/agents/one/assets/a.png", pixel);
+  const second = await put("agent-manager/agents/one/assets/b.png", pixel);
+  trash.mockImplementationOnce(async (p: string) => {
+    await fs.unlink(p);
+    await fs.writeFile(second, "new user file");
+  });
+  const result = await run("remove", {
+    agentId: "one",
+    paths: ["assets/a.png", "assets/b.png"],
+  });
+  expect(result.result).toMatchObject({
+    removed: ["assets/a.png"],
+    failed: [{ path: "assets/b.png" }],
+  });
+  expect(await fs.readFile(second, "utf8")).toBe("new user file");
+});
+it("reattaches retained private publication recovery after restart and supports explicit review", async () => {
+  let retained = "";
+  const original = ReplacementOperation.prototype.phase;
+  const spy = vi
+    .spyOn(ReplacementOperation.prototype, "phase")
+    .mockImplementation(function (this: ReplacementOperation, phase) {
+      original.call(this, phase);
+      if (phase === "publishing" && !retained) {
+        retained = this.record.stage;
+        writeFileSync(retained, "concurrent user content");
+      }
+    });
+  const task = await run("import", await upload());
+  expect(task.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+  expect(
+    (await runtime.backend!.tools.read(task.id)).fileRecoveryVersion
+  ).toBeTruthy();
+  spy.mockRestore();
+  await runtime.shutdown();
+  runtime = new BackgroundRuntimeServices(root);
+  await runtime.backend!.initialize();
+  const read = await runtime.backend!.tools.read(task.id);
+  expect(read.fileRecoveryVersion).toBeTruthy();
+  expect(
+    (await client().resolveFileRecovery(task.id, read.fileRecoveryVersion!))
+      .fileRecoveryResolvedAt
+  ).toEqual(expect.any(Number));
+  expect(await fs.readFile(retained, "utf8")).toBe("concurrent user content");
+});

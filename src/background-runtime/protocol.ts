@@ -154,3 +154,7 @@ export type BackgroundChatSearchEvent = {
   type: "chat-search-event";
   event: import("../shared/runtime/chat-search").ChatSearchEvent;
 };
+
+export type BackgroundRequestSnapshotSettingsChangedEvent = {
+  type: "request-snapshot-settings-changed";
+};

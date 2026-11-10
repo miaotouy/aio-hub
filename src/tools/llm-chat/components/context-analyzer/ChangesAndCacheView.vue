@@ -85,7 +85,12 @@
         <el-tag v-if="crossBranch" size="small" type="warning"
           >跨分支比较</el-tag
         >
-        <el-popover placement="bottom-end" :width="360" trigger="click">
+        <el-popover
+          v-model:visible="settingsPanelVisible"
+          placement="bottom-end"
+          :width="360"
+          trigger="click"
+        >
           <template #reference>
             <el-button text :icon="Setting">
               {{ captureSummary }}
@@ -95,15 +100,52 @@
             <el-switch
               v-model="snapshotSettings.enabled"
               active-text="记录请求摘要"
-              :disabled="savingSettings"
+              :disabled="
+                savingSettings ||
+                !snapshotSettingsState.ready.value ||
+                snapshotSettingsState.loading.value ||
+                snapshotSettingsState.hasPendingSave.value
+              "
               @change="updateSettings"
             />
             <el-switch
               v-model="snapshotSettings.saveTextPreview"
               active-text="保存去敏文本预览"
-              :disabled="savingSettings"
+              :disabled="
+                savingSettings ||
+                !snapshotSettingsState.ready.value ||
+                snapshotSettingsState.loading.value ||
+                snapshotSettingsState.hasPendingSave.value
+              "
               @change="updateSettings"
             />
+            <el-alert
+              v-if="snapshotSettingsState.error.value"
+              :title="snapshotSettingsState.error.value"
+              type="error"
+              :closable="false"
+            />
+            <div
+              v-if="
+                snapshotSettingsState.error.value ||
+                snapshotSettingsState.hasPendingSave.value
+              "
+            >
+              <el-button
+                v-if="snapshotSettingsState.hasPendingSave.value"
+                size="small"
+                :loading="savingSettings"
+                @click="updateSettings"
+                >重试保存</el-button
+              >
+              <el-button
+                size="small"
+                :disabled="savingSettings"
+                :loading="snapshotSettingsState.loading.value"
+                @click="reloadSnapshotSettings"
+                >重新加载</el-button
+              >
+            </div>
             <p class="settings-desc">
               摘要记录结构、来源与用量；文本预览从开启后的新请求生效，可读内容仍可能包含私人语境。
             </p>
@@ -660,6 +702,8 @@ import {
   loadSnapshotSettings,
   snapshotSettings,
   saveSnapshotSettings,
+  snapshotSettingsState,
+  reloadSnapshotSettings,
   snapshotStorageError,
   snapshotRevision,
 } from "../../services/requestSnapshots";
@@ -687,12 +731,12 @@ const baselineId = ref("");
 const loading = ref(false);
 const clearing = ref(false);
 const savingSettings = ref(false);
+const settingsPanelVisible = ref(false);
 const debugOpen = ref(false);
 const localError = ref("");
 const diffMode = ref<"inline" | "split">("inline");
 const focusKey = ref<string | null>(null);
 let refreshGeneration = 0;
-let savedSettings = { enabled: true, saveTextPreview: false };
 
 const selected = computed(() =>
   attempts.value.find((attempt) => attempt.attemptId === selectedId.value)
@@ -755,8 +799,8 @@ const hasCacheWriteBreakdown = computed(
 );
 
 const captureSummary = computed(() => {
-  if (!snapshotSettings.enabled) return "记录已关闭";
-  return snapshotSettings.saveTextPreview ? "摘要 + 预览" : "仅记录摘要";
+  if (!snapshotSettings.value.enabled) return "记录已关闭";
+  return snapshotSettings.value.saveTextPreview ? "摘要 + 预览" : "仅记录摘要";
 });
 
 const usageStatusLabel = computed(() => {
@@ -1301,10 +1345,6 @@ async function refresh() {
   localError.value = "";
   try {
     await loadSnapshotSettings();
-    savedSettings = {
-      enabled: snapshotSettings.enabled,
-      saveTextPreview: snapshotSettings.saveTextPreview,
-    };
     const records = await requestSnapshots.list(id);
     if (generation !== refreshGeneration) return;
     attempts.value = records;
@@ -1366,30 +1406,23 @@ async function updateSettings() {
   savingSettings.value = true;
   try {
     await saveSnapshotSettings();
-    savedSettings = {
-      enabled: snapshotSettings.enabled,
-      saveTextPreview: snapshotSettings.saveTextPreview,
-    };
-  } catch (error) {
-    Object.assign(snapshotSettings, savedSettings);
-    errorHandler.handle(error as Error, {
-      userMessage: "保存记录设置失败，请重试",
-    });
+    return true;
+  } catch {
+    settingsPanelVisible.value = true;
+    return false;
   } finally {
     savingSettings.value = false;
   }
 }
 
 async function enableRecording() {
-  snapshotSettings.enabled = true;
-  await updateSettings();
-  if (snapshotSettings.enabled) customMessage.success("已开启请求记录");
+  snapshotSettings.value.enabled = true;
+  if (await updateSettings()) customMessage.success("已开启请求记录");
 }
 
 async function enableTextPreview() {
-  snapshotSettings.saveTextPreview = true;
-  await updateSettings();
-  if (snapshotSettings.saveTextPreview)
+  snapshotSettings.value.saveTextPreview = true;
+  if (await updateSettings())
     customMessage.success("已开启文本预览，从下次发送生效");
 }
 

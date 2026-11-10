@@ -182,7 +182,8 @@ export class BackgroundRuntimeServices {
     publishTranscriptionSettingsChanged?: () => void,
     publishAssetSettingsChanged?: () => void,
     publishAgentsChanged?: () => void,
-    publishChatSearchEvent?: (event: ChatSearchEvent) => void
+    publishChatSearchEvent?: (event: ChatSearchEvent) => void,
+    publishRequestSnapshotSettingsChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -281,7 +282,8 @@ export class BackgroundRuntimeServices {
         context?.ownedAssets,
         this.worldbooks,
         context?.agentPresetRoot,
-        publishAgentsChanged
+        publishAgentsChanged,
+        publishRequestSnapshotSettingsChanged
       );
       this.chatSearch = new ChatSearchRuntime(
         this.backend,
@@ -454,7 +456,6 @@ export class BackgroundRuntimeServices {
         );
         if (this.chatResponses && this.chatMaintenance) {
           this.chatSingleNodes = new ChatSingleNodeRuntime(
-            root,
             this.backend,
             this.chatResponses,
             this.chatMaintenance,
@@ -1146,6 +1147,7 @@ export class BackgroundRuntimeServices {
         request.method.startsWith("vcpSettings.") ||
         request.method.startsWith("assetDescriptionSettings.") ||
         request.method.startsWith("assetSettings.") ||
+        request.method.startsWith("snapshotSettings.") ||
         request.method.startsWith("approvalSettings.") ||
         request.method.startsWith("transcriptionSettings.") ||
         request.method.startsWith("distillerySettings.") ||

@@ -38,6 +38,7 @@ import type {
   BackgroundUserProfilesChangedEvent,
   BackgroundAgentsChangedEvent,
   BackgroundChatSearchEvent,
+  BackgroundRequestSnapshotSettingsChangedEvent,
   BackgroundJsRuntimeRequest,
   BackgroundJsRuntimeResponse,
 } from "../src/background-runtime/protocol";
@@ -58,6 +59,7 @@ export type BackgroundWorkerMessage =
   | BackgroundUserProfilesChangedEvent
   | BackgroundAgentsChangedEvent
   | BackgroundChatSearchEvent
+  | BackgroundRequestSnapshotSettingsChangedEvent
   | BackgroundChatPipelineSettingsChangedEvent
   | BackgroundQuickActionsChangedEvent
   | BackgroundChatSettingsChangedEvent

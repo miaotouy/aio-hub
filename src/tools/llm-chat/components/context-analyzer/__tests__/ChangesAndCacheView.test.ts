@@ -9,12 +9,19 @@ import type { ChatSessionDetail } from "../../../types/session";
 
 const { list } = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock("../../../services/requestSnapshots", async () => {
-  const { reactive, ref } = await import("vue");
+  const { ref } = await import("vue");
   return {
     requestSnapshots: { list },
     loadSnapshotSettings: vi.fn(),
     saveSnapshotSettings: vi.fn(),
-    snapshotSettings: reactive({ enabled: true, saveTextPreview: true }),
+    snapshotSettings: ref({ enabled: true, saveTextPreview: true }),
+    snapshotSettingsState: {
+      ready: ref(true),
+      loading: ref(false),
+      hasPendingSave: ref(false),
+      error: ref(""),
+    },
+    reloadSnapshotSettings: vi.fn(),
     snapshotStorageError: ref(""),
     snapshotRevision: ref(0),
   };

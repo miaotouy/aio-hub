@@ -153,6 +153,7 @@ enum WorkerFrame {
     VcpSettingsChanged {},
     TranscriptionSettingsChanged {},
     AssetSettingsChanged {},
+    RequestSnapshotSettingsChanged {},
     DistillerySettingsChanged {},
     DistilleryRecipesChanged {},
     DistilleryCookiesChanged {},
@@ -511,6 +512,9 @@ async fn start_locked(
                 Ok(WorkerFrame::DistilleryRecipesChanged {}) => {
                     let _ = reader_app.emit("distillery-recipes://changed", ());
                 }
+                Ok(WorkerFrame::RequestSnapshotSettingsChanged {}) => {
+                    let _ = reader_app.emit("request-snapshot-settings://changed", ());
+                }
                 Ok(WorkerFrame::AssetSettingsChanged {}) => {
                     let _ = reader_app.emit("asset-settings://changed", ());
                 }
@@ -633,6 +637,7 @@ async fn start_locked(
                 | WorkerFrame::VcpSettingsChanged {}
                 | WorkerFrame::TranscriptionSettingsChanged {}
                 | WorkerFrame::AssetSettingsChanged {}
+                | WorkerFrame::RequestSnapshotSettingsChanged {}
                 | WorkerFrame::DistillerySettingsChanged {}
                 | WorkerFrame::DistilleryRecipesChanged {}
                 | WorkerFrame::DistilleryCookiesChanged {}
@@ -738,6 +743,8 @@ pub async fn background_runtime_call(
             | "transcription.hide"
             | "assetDescriptionSettings.read"
             | "assetDescriptionSettings.save"
+            | "snapshotSettings.read"
+            | "snapshotSettings.save"
             | "assetSettings.read"
             | "assetSettings.save"
             | "assetSettings.readView"

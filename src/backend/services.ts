@@ -1,3 +1,4 @@
+import { RequestSnapshotSettingsRepository } from "./chat/request-snapshot-settings";
 import { AgentPrivateAssets } from "./agents/private-assets";
 import { AgentImports } from "./agents/imports";
 import { AgentCopies } from "./agents/copies";
@@ -155,6 +156,7 @@ export class BackendServices {
   readonly assetDescriptionSettings: AssetDescriptionSettingsRepository;
   readonly assetDescriptions: AgentAssetDescriptions;
   readonly assetSettings: AssetManagerSettingsRepository;
+  readonly requestSnapshotSettings: RequestSnapshotSettingsRepository;
   readonly approvalSettings: ApprovalSettingsRepository;
   readonly transcriptionSettings: TranscriptionSettingsRepository;
   readonly distilleryRecipes: DistilleryRecipeRepository;
@@ -232,8 +234,13 @@ export class BackendServices {
       "importMany"
     >,
     agentPresetRoot?: string,
-    publishAgentsChanged?: () => void
+    publishAgentsChanged?: () => void,
+    publishRequestSnapshotSettingsChanged?: () => void
   ) {
+    this.requestSnapshotSettings = new RequestSnapshotSettingsRepository(
+      root,
+      publishRequestSnapshotSettingsChanged
+    );
     this.assetSettings = new AssetManagerSettingsRepository(
       root,
       publishAssetSettingsChanged
@@ -330,7 +337,10 @@ export class BackendServices {
       root,
       publishUserProfilesChanged
     );
-    const agents = (this.agents = new AgentRepository(root, publishAgentsChanged));
+    const agents = (this.agents = new AgentRepository(
+      root,
+      publishAgentsChanged
+    ));
     const registry = (this.registry = new BackendToolRegistry(
       createModuleLogger("backend/tools")
     ));
@@ -530,6 +540,11 @@ export class BackendServices {
         this.assetDescriptionSettings.archiveScope(action, mode === "restore"),
       (paths) => this.assetDescriptionSettings.validateArchive(paths)
     );
+    repositoryArchives.registerFileScope(
+      (action, mode) =>
+        this.requestSnapshotSettings.archiveScope(action, mode === "restore"),
+      (paths) => this.requestSnapshotSettings.validateArchive(paths)
+    );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     const filePreparation = (this.filePreparation = repositoryFiles
       .initialize()
@@ -599,7 +614,12 @@ export class BackendServices {
         privateAssets.tool(),
         new AgentImports(agents, privateAssets, importWorldbooks).tool(),
         new AgentCopies(root, agents, privateAssets).tool(),
-        new AgentPresetAssets(root, agents, privateAssets, agentPresetRoot).tool(),
+        new AgentPresetAssets(
+          root,
+          agents,
+          privateAssets,
+          agentPresetRoot
+        ).tool(),
         new AgentExports(
           root,
           agents,
@@ -1136,6 +1156,28 @@ export class BackendServices {
         throw new ToolRuntimeError(
           "DISTILLERY_RECIPES_FAILED",
           "站点配方无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
+    }
+    if (
+      method === "snapshotSettings.read" ||
+      method === "snapshotSettings.save"
+    ) {
+      try {
+        if (method === "snapshotSettings.read") {
+          if (payload !== null)
+            throw new ToolRuntimeError(
+              "REQUEST_SNAPSHOT_SETTINGS_INVALID",
+              "请求记录设置查询无需参数"
+            );
+          return await this.requestSnapshotSettings.read();
+        }
+        return await this.requestSnapshotSettings.save(payload);
+      } catch (error) {
+        if (error instanceof ToolRuntimeError) throw error;
+        throw new ToolRuntimeError(
+          "REQUEST_SNAPSHOT_SETTINGS_FAILED",
+          "请求记录设置无法读取或保存，请检查磁盘空间和目录权限后重试"
         );
       }
     }
@@ -1714,6 +1756,7 @@ export class BackendServices {
             await this.vcpSettings.shutdown();
             await this.assetDescriptionSettings.shutdown();
             await this.assetSettings.shutdown();
+            await this.requestSnapshotSettings.shutdown();
             await this.approvalSettings.shutdown();
             await this.transcriptionSettings.shutdown();
             await this.distillerySettings.shutdown();

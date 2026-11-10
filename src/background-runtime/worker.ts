@@ -165,7 +165,8 @@ const initialize = (
     () => write({ type: "transcription-settings-changed" }),
     () => write({ type: "asset-settings-changed" }),
     () => write({ type: "agents-changed" }),
-    (event) => write({ type: "chat-search-event", event })
+    (event) => write({ type: "chat-search-event", event }),
+    () => write({ type: "request-snapshot-settings-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
   write({ type: "canvas-runtime-changed" });
@@ -255,7 +256,10 @@ function receive(message: unknown) {
           frame.browserCaptureEnabled === true
             ? createBrowserCapturePort(host)
             : undefined,
-        agentPresetRoot: typeof frame.agentPresetRoot === "string" ? frame.agentPresetRoot : undefined,
+        agentPresetRoot:
+          typeof frame.agentPresetRoot === "string"
+            ? frame.agentPresetRoot
+            : undefined,
         canvasTemplateRoot:
           typeof frame.canvasTemplateRoot === "string"
             ? frame.canvasTemplateRoot

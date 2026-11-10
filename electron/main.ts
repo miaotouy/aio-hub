@@ -264,6 +264,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onSkillSettingsChanged: () => publish('skill-settings://changed', null),
   onVcpSettingsChanged: () => publish('vcp-settings://changed', null),
   onAssetSettingsChanged: () => publish('asset-settings://changed', null),
+  onRequestSnapshotSettingsChanged: () => publish('request-snapshot-settings://changed', null),
   onTranscriptionSettingsChanged: () => publish('transcription-settings://changed', null),
   onDistillerySettingsChanged: () => publish('distillery-settings://changed', null),
   onDistilleryRecipesChanged: () => publish('distillery-recipes://changed', null),

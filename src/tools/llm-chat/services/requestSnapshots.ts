@@ -1,8 +1,6 @@
 import { backendSessionsClient } from "@/services/backend-sessions-client";
-import { reactive, ref } from "vue";
+import { ref } from "vue";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";
-import { createConfigManager } from "@/utils/configManager";
-import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import {
   RequestSnapshotRepository,
@@ -15,38 +13,16 @@ import type {
   SessionRequestSnapshotFile,
 } from "../types/requestSnapshot";
 
-const logger = createModuleLogger("llm-chat/request-snapshots");
 const errorHandler = createModuleErrorHandler("llm-chat/request-snapshots");
 export const snapshotStorageError = ref("");
 export const snapshotRevision = ref(0);
-const manager = createConfigManager({
-  moduleName: "llm-chat",
-  fileName: "request-snapshot-settings.json",
-  version: "1.0.0",
-  createDefault: () => ({ enabled: true, saveTextPreview: false }),
-});
-export const snapshotSettings = reactive({
-  enabled: true,
-  saveTextPreview: false,
-});
-let loading: Promise<void> | undefined;
-export function loadSnapshotSettings() {
-  return (loading ??= manager
-    .load()
-    .then((settings) => {
-      Object.assign(snapshotSettings, settings);
-    })
-    .catch((error) => {
-      snapshotStorageError.value = "读取记录设置失败，请重新打开分析器后重试";
-      logger.warn("读取请求记录设置失败", error);
-    }));
-}
-export async function saveSnapshotSettings() {
-  await manager.save({
-    enabled: snapshotSettings.enabled,
-    saveTextPreview: snapshotSettings.saveTextPreview,
-  });
-}
+export {
+  snapshotSettings,
+  snapshotSettingsState,
+  loadSnapshotSettings,
+  saveSnapshotSettings,
+  reloadSnapshotSettings,
+} from "./request-snapshot-settings";
 function safeId(id: string) {
   if (!id || id.length > 180 || id.includes("..") || /[\\/:]/.test(id))
     throw new Error("会话标识无效");

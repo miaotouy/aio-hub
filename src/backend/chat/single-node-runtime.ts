@@ -25,7 +25,6 @@ import { createPortableSnapshotRecorder } from "../../tools/llm-chat/core/execut
 import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
 import { isAbortError } from "../../llm-apis/errors";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
-import { ChatContextConfiguration } from "./context-configuration";
 import { executionNodes } from "./execution-nodes";
 import { prepareTokenInput } from "../../tools/llm-chat/core/context-utils/token-input-runtime";
 import { resolveEffectiveImageMaxDimension } from "../../tools/llm-chat/core/pipeline/image-dimensions";
@@ -38,19 +37,15 @@ export interface BackendSingleNodeOptions {
 }
 /** Production single-model-turn assembly. Public sending and full orchestration are assembled separately. */
 export class ChatSingleNodeRuntime {
-  private configuration: ChatContextConfiguration;
   private scopes = new Map<() => Promise<void>, () => void>();
   private stopping?: Promise<void>;
   constructor(
-    root: string,
     private backend: BackendServices,
     private responses: ChatResponseRuntime,
     private maintenance: ChatMaintenanceRuntime,
     private models: () => ChannelModelServices | undefined,
     private transcriptions: ChatTranscriptionPreparation
-  ) {
-    this.configuration = new ChatContextConfiguration(root);
-  }
+  ) {}
   createScope(
     owner: ChatGenerationSessionScope,
     options: BackendSingleNodeOptions
@@ -363,24 +358,9 @@ export class ChatSingleNodeRuntime {
             isAbortError: (error) => signal.aborted || isAbortError(error),
             nodes: executionNodes,
             snapshots: {
-              loadSettings: async () => {
-                const saved = await this.configuration.read(
-                  "llm-chat/request-snapshot-settings.json",
-                  signal
-                );
-                if (
-                  saved &&
-                  ((saved.enabled !== undefined &&
-                    typeof saved.enabled !== "boolean") ||
-                    (saved.saveTextPreview !== undefined &&
-                      typeof saved.saveTextPreview !== "boolean"))
-                )
-                  throw new Error("请求记录设置格式无效，请重新保存设置");
-                return {
-                  enabled: saved?.enabled !== false,
-                  saveTextPreview: saved?.saveTextPreview === true,
-                };
-              },
+              loadSettings: async () =>
+                (await this.backend.requestSnapshotSettings.read(signal))
+                  .config,
               prepare: (id) => this.backend.sessions.snapshots.prepare(id),
               reportError: (error) => logger.warn("保存请求诊断失败", error),
               createRecorder: (context) =>

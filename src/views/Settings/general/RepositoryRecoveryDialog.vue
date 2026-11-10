@@ -49,6 +49,11 @@ const summary = computed(() => {
     return state.value.restartRequired
       ? "配置恢复需要处理。请先重启应用，让后台进入恢复状态。"
       : `有 ${state.value.pendingCount} 处文件现场需要检查。请将需要保留的改动另存，处理提示中的路径后重新尝试。`;
+  if (
+    state.value.inputCount &&
+    state.value.inputs?.some((input) => input.problem)
+  )
+    return `有 ${state.value.inputCount} 处导入暂存需要检查，请按显示路径保存要保留的文件。`;
   if (state.value.orphanCount)
     return `发现 ${state.value.orphanCount} 处遗留工作目录，可登记保留后另存与整理。`;
   if (state.value.retained.some((site) => site.cleanup))
@@ -383,6 +388,38 @@ watch(visible, (value) => {
           </p>
         </li>
       </ol>
+      <p v-if="state?.inputProblem" class="recovery-error" role="alert">
+        {{ state.inputProblem }}
+      </p>
+      <details v-if="state?.inputCount" class="retained-sites">
+        <summary>导入暂存（{{ state.inputCount }} 处）</summary>
+        <ol class="recovery-issues">
+          <li v-for="input in state.inputs" :key="input.operationId">
+            <dl>
+              <dt>暂存目录</dt>
+              <dd>{{ input.directory }}</dd>
+              <dt>状态</dt>
+              <dd>
+                {{
+                  input.phase === "writing"
+                    ? "宿主正在准备文件"
+                    : input.phase === "sealed"
+                      ? "文件已核对，等待导入收尾"
+                      : input.phase === "released"
+                        ? "剩余文件待整理"
+                        : "导入中断，工作文件已保留"
+                }}
+              </dd>
+            </dl>
+            <p v-if="input.problem" class="recovery-error">
+              {{ input.problem }}
+            </p>
+          </li>
+        </ol>
+        <p class="recovery-hint">
+          正在进行的导入会保留暂存文件；中断且尚未核对的内容请先另存，再检查暂存目录。
+        </p>
+      </details>
       <p v-if="state?.orphanProblem" class="recovery-error" role="alert">
         {{ state.orphanProblem }}
       </p>

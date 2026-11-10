@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { isRepositoryInputPath } from "../../shared/runtime/repository-archive";
 import fs from "node:fs/promises";
 import { isRecallPrivatePath } from "../../shared/runtime/recall-archive";
 import { isKnowledgeJournalPath } from "../../shared/runtime/knowledge-archive";
@@ -27,6 +28,8 @@ const MAX_FILE = 256 * 1024 ** 2,
 const protectedRoots = [
   REPOSITORY_RESTORE_ROOT,
   REPOSITORY_RESTORE_ROOT + ".lock",
+  "backend/repository-inputs",
+  "backend/repository-inputs.lock",
   "backend/repository-archives",
   "backend/file-replacements",
   "backend/plugins",
@@ -496,7 +499,10 @@ export async function readRepositoryFiles(
   relative: string
 ): Promise<RepositoryRestoreFile[]> {
   if (
-    !/^backend\/repository-transfer\/[a-zA-Z0-9-]+-files\.json$/.test(relative)
+    !/^backend\/repository-transfer\/[a-zA-Z0-9-]+-files\.json$/.test(
+      relative
+    ) &&
+    !isRepositoryInputPath(relative, "files")
   )
     invalid();
   const read = async (relative: string, maximum: number) => {

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { isRepositoryInputPath } from "../../shared/runtime/repository-archive";
 import {
   decodeLegacySubAgents,
   LEGACY_SUB_AGENT_FILES,
@@ -1179,9 +1180,10 @@ export class SessionRepository {
       if (
         typeof input.merge !== "boolean" ||
         typeof input.relative !== "string" ||
-        !/^llm-chat\/session-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
+        (!/^llm-chat\/session-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
           input.relative
-        )
+        ) &&
+          !isRepositoryInputPath(input.relative, "sessions"))
       )
         fail("INVALID_SESSION_ARCHIVE", "会话备份路径无效");
       const filename = await this.safe(input.relative);

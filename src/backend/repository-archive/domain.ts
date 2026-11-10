@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { isRepositoryInputPath } from "../../shared/runtime/repository-archive";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { applicationPath } from "../../background-runtime/host/application-files";
@@ -76,7 +77,10 @@ export function repositoryDomain(
     },
     async withRestore(relative, merge, action) {
       if (
-        !/^backend\/repository-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(relative)
+        !/^backend\/repository-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
+          relative
+        ) &&
+        !isRepositoryInputPath(relative, "domain")
       )
         throw Error("数据库备份暂存路径无效");
       const source = await applicationPath(root, relative);

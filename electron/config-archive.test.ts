@@ -423,8 +423,18 @@ it("backs up live domain repositories through Bun and restores before retained J
     ],
   });
 
+  const { RepositoryImportStaging } =
+    await import("../src/backend/repository-archive/input-staging");
+  const inputs = new RepositoryImportStaging(root);
+  owners.push({ shutdown: () => inputs.close() });
+  archives.setInputValidation((command) => inputs.verify(command));
   const transport = {
     call: (async (method: string, payload: any) => {
+      if (method === "repositories.beginInput")
+        return inputs.begin(payload.operationId, payload.pid);
+      if (method === "repositories.sealInput") return inputs.seal(payload);
+      if (method === "repositories.releaseInput")
+        return inputs.release(payload);
       if (method === "repositories.export") return archives.export(payload.id);
       if (method === "repositories.release")
         return archives.release(payload.id, payload.lease);
@@ -541,12 +551,12 @@ it("backs up live domain repositories through Bun and restores before retained J
     await expect(run("export_all_configs_to_zip")).rejects.toThrow(
       "读取配置文件失败"
     );
+    expect(await inputs.status()).toEqual({});
     expect(
-      await fs.readdir(path.join(root, "llm-chat/session-transfer"))
+      (await fs.readdir(path.join(root, "backend/repository-inputs"))).filter(
+        (name) => !name.startsWith("journal.sqlite")
+      )
     ).toEqual([]);
-    expect(await fs.readdir(path.join(root, "backend/tool-transfer"))).toEqual(
-      []
-    );
   } finally {
     await archives.shutdown();
     await fileTransaction.close();

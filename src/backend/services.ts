@@ -1,3 +1,8 @@
+import { RepositoryImportStaging } from "./repository-archive/input-staging";
+import {
+  REPOSITORY_INPUT_METHODS,
+  type RepositoryInputLease,
+} from "../shared/runtime/repository-archive";
 import {
   RepositorySnapshotLeases,
   validateSnapshotLease,
@@ -147,6 +152,7 @@ export class BackendServices {
   readonly registry: BackendToolRegistry;
   readonly tools: BackendToolRuntime;
   readonly repositoryArchives: RepositoryArchives;
+  private readonly repositoryInputs: RepositoryImportStaging;
   readonly discovery: BackendToolDiscovery;
   private ready: Promise<void>;
   private filePreparation: Promise<void>;
@@ -272,6 +278,8 @@ export class BackendServices {
         !!task.owner &&
         this.chatSessions.usesToolResults(task.owner.generationId)
     ));
+    const repositoryInputs = (this.repositoryInputs =
+      new RepositoryImportStaging(root));
     const repositoryArchives = (this.repositoryArchives =
       new RepositoryArchives(
         sessions,
@@ -291,6 +299,9 @@ export class BackendServices {
         undefined,
         new RepositorySnapshotLeases(root)
       ));
+    repositoryArchives.setInputValidation((command) =>
+      this.repositoryInputs.verify(command)
+    );
     repositoryArchives.setImportScope((action) =>
       this.repositoryAccess.restore(action)
     );
@@ -489,6 +500,7 @@ export class BackendServices {
           await replacementJournals.acknowledge(recovery.id);
       }
       await repositoryArchives.initialize();
+      await repositoryInputs.initialize();
       // Core APIs become available while plugin initialization runs under its own lifetime.
       this.pluginPreparation = pluginRuntime.refresh().then(
         () => {},
@@ -604,6 +616,42 @@ export class BackendServices {
     });
   }
   private async dispatch(method: string, payload: unknown): Promise<unknown> {
+    if ((REPOSITORY_INPUT_METHODS as readonly string[]).includes(method)) {
+      assertArguments(payload);
+      if (method === "repositories.beginInput") {
+        if (
+          Object.keys(payload).length !== 2 ||
+          typeof payload.operationId !== "string" ||
+          typeof payload.pid !== "number"
+        )
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "导入暂存参数无效");
+        return this.withRepositoryAccess(async () => {
+          return this.repositoryInputs.begin(
+            payload.operationId as string,
+            payload.pid as number
+          );
+        });
+      }
+      if (
+        Object.keys(payload).length !== 3 ||
+        typeof payload.operationId !== "string" ||
+        typeof payload.owner !== "string" ||
+        typeof payload.directory !== "string"
+      )
+        throw new ToolRuntimeError("INVALID_ARGUMENTS", "导入暂存凭据无效");
+      const lease = payload as unknown as RepositoryInputLease;
+      if (method === "repositories.sealInput")
+        return this.withRepositoryAccess(async () => {
+          return this.repositoryInputs.seal(lease);
+        });
+      await this.repositoryArchives
+        .finishImport(lease.operationId)
+        .catch(() => {});
+      return this.repositoryAccess.restore(async () => {
+        await this.filePreparation.catch(() => {});
+        return this.repositoryInputs.release(lease);
+      });
+    }
     if ((REPOSITORY_RECOVERY_METHODS as readonly string[]).includes(method)) {
       const preserve = method === "repositories.preserveRecovery";
       const exportRecovery = method === "repositories.exportRecovery";
@@ -713,6 +761,9 @@ export class BackendServices {
           await this.repositoryFiles.readRecovery();
         return {
           ...details,
+          ...(await this.repositoryInputs.status().catch(() => ({
+            inputProblem: "导入暂存记录暂时无法检查，请保留应用数据目录后重试",
+          }))),
           preserveAllowed: this.fileStartupFailed && !!details.reviewToken,
           issues: issues.slice(0, 64),
           pendingCount: issues.length,
@@ -1348,6 +1399,7 @@ export class BackendServices {
             // Cancel long-lived work first, then drain accepted domain calls before closing repositories.
             await this.repositoryAccess.drain();
             await this.repositoryFiles.close();
+            await this.repositoryInputs.close();
             await this.fileReplacements?.close();
             await this.sessions.close();
             await this.userProfiles.close();

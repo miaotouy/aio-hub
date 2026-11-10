@@ -31,6 +31,7 @@ import {
 import type {
   RepositoryArchiveRpc,
   RepositorySnapshot,
+  RepositoryInputLease,
 } from "../src/shared/runtime/repository-archive";
 
 // Chromium stores its profile alongside application files in userData.
@@ -115,6 +116,8 @@ function excluded(relative: string): boolean {
     isRecallPrivatePath(relative) ||
     parts.slice(0, 2).join("/") === "backend/repository-archives" ||
     parts.slice(0, 2).join("/") === "backend/repository-restores" ||
+    parts.slice(0, 2).join("/") === "backend/repository-inputs" ||
+    parts.slice(0, 2).join("/") === "backend/repository-inputs.lock" ||
     parts.slice(0, 2).join("/") === "backend/repository-restores.lock" ||
     parts.some((part) => /\.aio-[a-f0-9-]+\.(tmp|previous)$/i.test(part)) ||
     parts.slice(0, 2).join("/") === "backend/file-replacements" ||
@@ -498,6 +501,7 @@ export class ConfigArchive {
       );
     };
     let heldImport: string | undefined;
+    let inputLease: RepositoryInputLease | undefined;
     try {
       const manifestEntry = zip.file("manifest.json");
       if (!manifestEntry) throw new Error("ZIP 文件中未找到清单文件");
@@ -545,20 +549,20 @@ export class ConfigArchive {
         if (!this.repositories)
           throw new Error("业务后台暂不可用，请稍后重试配置导入");
         const operationId = crypto.randomUUID();
+        inputLease = await this.repositories.call("repositories.beginInput", {
+          operationId,
+          pid: process.pid,
+        });
+        const inputDirectory = inputLease.directory;
         const sessions =
-          sessionIndex < 0
-            ? undefined
-            : `llm-chat/session-transfer/${operationId}.sqlite`;
+          sessionIndex < 0 ? undefined : `${inputDirectory}/sessions.sqlite`;
         const tools =
-          toolIndex < 0
-            ? undefined
-            : `backend/tool-transfer/${operationId}.sqlite`;
+          toolIndex < 0 ? undefined : `${inputDirectory}/tools.sqlite`;
         const domainFiles: RepositoryDomainFiles = {};
         for (const domain of domains)
           domainFiles[domain.key as keyof RepositoryDomainFiles] =
-            `backend/repository-transfer/${operationId}-${domain.key}.sqlite`;
-        const temporary: string[] = [];
-        try {
+            `${inputDirectory}/${domain.key}.sqlite`;
+        {
           for (const [index, relative] of [
             [sessionIndex, sessions],
             [toolIndex, tools],
@@ -572,13 +576,12 @@ export class ConfigArchive {
           ] as const) {
             if (index < 0 || !relative) continue;
             const target = await applicationPath(this.root, relative);
-            temporary.push(target);
             await writeAtomic(
               target,
               await fs.readFile(path.join(staging, String(index)))
             );
           }
-          const fileManifest = `backend/repository-transfer/${operationId}-files.json`;
+          const fileManifest = `${inputDirectory}/files.json`;
           const ordinary = files
             .map((file, index) => ({ file, index }))
             .filter(
@@ -589,9 +592,8 @@ export class ConfigArchive {
             );
           const entries: { relative: string; staged: string }[] = [];
           for (const [index, entry] of ordinary.entries()) {
-            const staged = `backend/repository-transfer/${operationId}-${index}.bin`;
+            const staged = `${inputDirectory}/${index}.bin`;
             const target = await applicationPath(this.root, staged);
-            temporary.push(target);
             await writeAtomic(
               target,
               await fs.readFile(path.join(staging, String(entry.index)))
@@ -599,11 +601,11 @@ export class ConfigArchive {
             entries.push({ relative: entry.file.relative, staged });
           }
           const manifestTarget = await applicationPath(this.root, fileManifest);
-          temporary.push(manifestTarget);
           await writeAtomic(
             manifestTarget,
             Buffer.from(JSON.stringify(entries))
           );
+          await this.repositories.call("repositories.sealInput", inputLease);
           heldImport = operationId;
           const receipt = sessions
             ? await this.repositories.call("repositories.import", {
@@ -623,11 +625,6 @@ export class ConfigArchive {
             (sessions ? (tools ? 2 : 1) + domains.length : 0) +
             (receipt.fileCount ?? 0);
           merged += receipt.mergedCount ?? 0;
-        } finally {
-          for (const target of temporary) {
-            for (const suffix of ["", "-wal", "-shm", "-journal"])
-              await fs.rm(target + suffix, { force: true });
-          }
         }
       }
       return (
@@ -647,7 +644,15 @@ export class ConfigArchive {
             operationId: heldImport,
           });
       } finally {
-        await fs.rm(staging, { recursive: true, force: true });
+        try {
+          if (inputLease)
+            await this.repositories!.call(
+              "repositories.releaseInput",
+              inputLease
+            );
+        } finally {
+          await fs.rm(staging, { recursive: true, force: true });
+        }
       }
     }
   }

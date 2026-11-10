@@ -85,6 +85,8 @@ fn is_repository_transfer_path(relative: &str) -> bool {
             "llm-chat/session-transfer",
             "backend/tool-transfer",
             "backend/repository-transfer",
+            "backend/repository-inputs",
+            "backend/repository-inputs.lock",
             "backend/repository-archives",
             "backend/repository-restores",
             "backend/repository-restores.lock",
@@ -139,7 +141,7 @@ fn is_repository_companion_path(relative: &str) -> bool {
 }
 
 #[derive(Default)]
-struct RepositoryTransfers(Vec<PathBuf>);
+struct RepositoryTransfers;
 impl RepositoryTransfers {
     fn write(&mut self, root: &Path, relative: &str, bytes: &[u8]) -> Result<(), String> {
         let canonical_root = fs::canonicalize(root).map_err(|e| e.to_string())?;
@@ -182,19 +184,9 @@ impl RepositoryTransfers {
             options.mode(0o600);
         }
         let mut file = options.open(&target).map_err(|e| e.to_string())?;
-        self.0.push(target);
         file.write_all(bytes)
             .and_then(|_| file.sync_all())
             .map_err(|e| e.to_string())
-    }
-}
-impl Drop for RepositoryTransfers {
-    fn drop(&mut self) {
-        for path in &self.0 {
-            for suffix in ["", "-wal", "-shm", "-journal"] {
-                let _ = fs::remove_file(format!("{}{suffix}", path.display()));
-            }
-        }
     }
 }
 
@@ -560,23 +552,34 @@ pub async fn import_all_configs_from_zip(
         return Err("配置包缺少配套工具数据库，请重新导出完整配置".into());
     }
     let mut held_import: Option<String> = None;
+    let mut input_lease: Option<Value> = None;
     let result = async {
         if tool_index.is_some() && session_index.is_none() {
             return Err("配置包缺少配套会话数据库，请重新导出完整配置".into());
         }
         {
             let operation_id = uuid::Uuid::new_v4().to_string();
-            let sessions =
-                session_index.map(|_| format!("llm-chat/session-transfer/{operation_id}.sqlite"));
-            let tools = tool_index.map(|_| format!("backend/tool-transfer/{operation_id}.sqlite"));
+            let lease = background_runtime_call(
+                app.clone(),
+                app.state::<BackgroundJsRuntimeState>(),
+                "repositories.beginInput".into(),
+                serde_json::json!({"operationId":operation_id,"pid":std::process::id()}),
+                Some(120_000),
+                Some(2),
+            )
+            .await
+            .map_err(|error| format!("准备导入暂存失败: {error:?}"))?;
+            let input_directory = lease
+                .get("directory")
+                .and_then(Value::as_str)
+                .ok_or("导入暂存目录缺失")?
+                .to_string();
+            input_lease = Some(lease);
+            let sessions = session_index.map(|_| format!("{input_directory}/sessions.sqlite"));
+            let tools = tool_index.map(|_| format!("{input_directory}/tools.sqlite"));
             let domain_files: HashMap<String, String> = domain_indices
                 .keys()
-                .map(|key| {
-                    (
-                        key.clone(),
-                        format!("backend/repository-transfer/{operation_id}-{key}.sqlite"),
-                    )
-                })
+                .map(|key| (key.clone(), format!("{input_directory}/{key}.sqlite")))
                 .collect();
             let mut staged = Vec::new();
             if let (Some(index), Some(sessions)) = (session_index, &sessions) {
@@ -602,7 +605,7 @@ pub async fn import_all_configs_from_zip(
                 }
                 transfers.write(&app_data_dir, &relative, &bytes)?;
             }
-            let file_manifest = format!("backend/repository-transfer/{operation_id}-files.json");
+            let file_manifest = format!("{input_directory}/files.json");
             let mut file_entries = Vec::new();
             let mut expanded = 0usize;
             for index in &indices {
@@ -617,10 +620,7 @@ pub async fn import_all_configs_from_zip(
                     continue;
                 }
                 let relative = entry.name().to_string();
-                let staged = format!(
-                    "backend/repository-transfer/{operation_id}-{}.bin",
-                    file_entries.len()
-                );
+                let staged = format!("{input_directory}/{}.bin", file_entries.len());
                 let mut bytes = Vec::new();
                 entry
                     .by_ref()
@@ -641,6 +641,16 @@ pub async fn import_all_configs_from_zip(
                 &file_manifest,
                 &serde_json::to_vec(&file_entries).map_err(|e| e.to_string())?,
             )?;
+            background_runtime_call(
+                app.clone(),
+                app.state::<BackgroundJsRuntimeState>(),
+                "repositories.sealInput".into(),
+                input_lease.clone().ok_or("导入暂存凭据缺失")?,
+                Some(120_000),
+                Some(2),
+            )
+            .await
+            .map_err(|error| format!("核对导入暂存失败: {error:?}"))?;
             let method = if sessions.is_some() {
                 "repositories.import"
             } else {
@@ -695,6 +705,7 @@ pub async fn import_all_configs_from_zip(
         }
     }
     .await;
+    let mut finish_error: Option<String> = None;
     if let Some(operation_id) = held_import {
         let released = background_runtime_call(
             app.clone(),
@@ -706,8 +717,26 @@ pub async fn import_all_configs_from_zip(
         )
         .await
         .map_err(|error| format!("配置恢复收尾失败: {error:?}"));
-        if result.is_ok() {
-            released?;
+        finish_error = released.err();
+    }
+    if let Some(lease) = input_lease {
+        let released = background_runtime_call(
+            app.clone(),
+            app.state::<BackgroundJsRuntimeState>(),
+            "repositories.releaseInput".into(),
+            lease,
+            Some(120_000),
+            Some(2),
+        )
+        .await
+        .map_err(|error| format!("导入暂存收尾失败: {error:?}"));
+        if finish_error.is_none() {
+            finish_error = released.err();
+        }
+    }
+    if result.is_ok() {
+        if let Some(error) = finish_error {
+            return Err(error);
         }
     }
     result

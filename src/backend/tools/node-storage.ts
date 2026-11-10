@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { isRepositoryInputPath } from "../../shared/runtime/repository-archive";
 
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -403,7 +404,10 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
     validate: (value: ToolRuntimeState) => void,
     action: (companion: RepositoryRestoreCompanion) => Promise<T>
   ): Promise<T> {
-    if (!/^backend\/tool-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(relative))
+    if (
+      !/^backend\/tool-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(relative) &&
+      !isRepositoryInputPath(relative, "tools")
+    )
       throw new Error("工具任务备份路径无效");
     const source = await applicationPath(this.root, relative);
     for (const suffix of ["-wal", "-shm", "-journal"])

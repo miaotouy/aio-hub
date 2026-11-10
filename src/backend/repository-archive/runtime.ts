@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { isRepositoryInputPath } from "../../shared/runtime/repository-archive";
 import type { SessionRepository } from "../chat/repository";
 import type { BackendToolRuntime } from "../tools/runtime";
 import { ToolRuntimeError } from "../tools/types";
@@ -49,6 +50,12 @@ export class RepositoryArchives {
   ): Promise<T> => action();
   private importScope = async <T>(action: () => Promise<T>): Promise<T> =>
     action();
+  private validateInput: (
+    command: RepositoryRestoreCommand | RepositoryFileRestoreCommand
+  ) => Promise<void> = async () => {};
+  setInputValidation(validate: RepositoryArchives["validateInput"]) {
+    this.validateInput = validate;
+  }
   private fileValidators: ((paths?: readonly string[]) => Promise<void>)[] = [];
   private fileRestore?: <T>(
     command: RepositoryFileRestoreCommand,
@@ -342,19 +349,22 @@ export class RepositoryArchives {
       command.operationId.length > 128 ||
       typeof command.merge !== "boolean" ||
       typeof command.sessions !== "string" ||
-      !/^llm-chat\/session-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
+      (!/^llm-chat\/session-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
         command.sessions
-      ) ||
+      ) &&
+        !isRepositoryInputPath(command.sessions, "sessions")) ||
       (command.tools !== undefined &&
         (typeof command.tools !== "string" ||
-          !/^backend\/tool-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
+          (!/^backend\/tool-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
             command.tools
-          ))) ||
+          ) &&
+            !isRepositoryInputPath(command.tools, "tools")))) ||
       (command.files !== undefined &&
         (typeof command.files !== "string" ||
-          !/^backend\/repository-transfer\/[a-zA-Z0-9-]+-files\.json$/.test(
+          (!/^backend\/repository-transfer\/[a-zA-Z0-9-]+-files\.json$/.test(
             command.files
-          ))) ||
+          ) &&
+            !isRepositoryInputPath(command.files, "files")))) ||
       (command.hold !== undefined && typeof command.hold !== "boolean") ||
       Object.keys(command).some(
         (key) =>
@@ -382,7 +392,10 @@ export class RepositoryArchives {
         if (
           !Object.prototype.hasOwnProperty.call(REPOSITORY_DOMAIN_PATHS, key) ||
           typeof path !== "string" ||
-          !/^backend\/repository-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(path)
+          (!/^backend\/repository-transfer\/[a-zA-Z0-9-]+\.sqlite$/.test(
+            path
+          ) &&
+            !isRepositoryInputPath(path, "domain"))
         )
           return false;
       if (
@@ -424,9 +437,10 @@ export class RepositoryArchives {
       command.operationId.length > 128 ||
       typeof command.merge !== "boolean" ||
       typeof command.files !== "string" ||
-      !/^backend\/repository-transfer\/[a-zA-Z0-9-]+-files\.json$/.test(
+      (!/^backend\/repository-transfer\/[a-zA-Z0-9-]+-files\.json$/.test(
         command.files
-      ) ||
+      ) &&
+        !isRepositoryInputPath(command.files, "files")) ||
       Object.keys(command).some(
         (key) => !["operationId", "files", "merge"].includes(key)
       )
@@ -467,6 +481,7 @@ export class RepositoryArchives {
         await this.afterRestore();
         return prior;
       }
+      await this.validateInput(input);
       // Preserve current sessions/tasks while freezing the same active owners as a full restore.
       const receipt = await this.restoreScope(() =>
         this.tools.withRepositoryRestore(undefined, input.merge, () =>
@@ -562,6 +577,7 @@ export class RepositoryArchives {
           await this.afterRestore();
           return receipt;
         }
+        await this.validateInput(input);
         let fileCounts: { fileCount: number; mergedCount: number } | undefined;
         await this.restoreScope(() =>
           this.tools.withRepositoryRestore(

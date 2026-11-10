@@ -11,6 +11,41 @@ export type RepositoryDomainKey = keyof typeof REPOSITORY_DOMAIN_PATHS;
 export type RepositoryDomainFiles = Partial<
   Record<RepositoryDomainKey, string>
 >;
+export const REPOSITORY_INPUT_ROOT = "backend/repository-inputs";
+export function isRepositoryInputPath(
+  value: string,
+  slot: "sessions" | "tools" | "files" | "domain"
+) {
+  if (typeof value !== "string") return false;
+  const prefix =
+    /^backend\/repository-inputs\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\//;
+  if (!prefix.test(value)) return false;
+  const name = value.replace(prefix, "");
+  return slot === "files"
+    ? name === "files.json"
+    : slot === "domain"
+      ? Object.keys(REPOSITORY_DOMAIN_PATHS).some(
+          (key) => name === key + ".sqlite"
+        )
+      : name === slot + ".sqlite";
+}
+export interface RepositoryInputLease {
+  operationId: string;
+  owner: string;
+  directory: string;
+}
+export interface RepositoryInputStatus {
+  operationId: string;
+  directory: string;
+  phase: "writing" | "sealed" | "released" | "interrupted" | "complete";
+  startedAt: number;
+  problem?: string;
+}
+export const REPOSITORY_INPUT_METHODS = [
+  "repositories.beginInput",
+  "repositories.sealInput",
+  "repositories.releaseInput",
+] as const;
 export interface RepositorySnapshotLease {
   owner: string;
   expiresAt: number;
@@ -101,6 +136,9 @@ export interface RetainedRepositoryRecovery {
   retainedAt: number;
 }
 export interface RepositoryRecoveryStatus {
+  inputCount?: number;
+  inputs?: RepositoryInputStatus[];
+  inputProblem?: string;
   orphanCount?: number;
   orphans?: RepositoryOrphanWorkspace[];
   orphanProblem?: string;
@@ -127,6 +165,12 @@ export const REPOSITORY_RECOVERY_METHODS = [
   "repositories.retainWorkspace",
 ] as const;
 export interface RepositoryArchiveRpc {
+  "repositories.beginInput": {
+    params: { operationId: string; pid: number };
+    result: RepositoryInputLease;
+  };
+  "repositories.sealInput": { params: RepositoryInputLease; result: null };
+  "repositories.releaseInput": { params: RepositoryInputLease; result: null };
   "repositories.retainWorkspace": {
     params: { name: string; reviewToken: string };
     result: RepositoryRecoveryStatus;
@@ -174,6 +218,7 @@ export interface RepositoryArchiveRpc {
   };
 }
 export const REPOSITORY_ARCHIVE_METHODS = [
+  ...REPOSITORY_INPUT_METHODS,
   ...REPOSITORY_RECOVERY_METHODS,
   "repositories.finishImport",
   "repositories.import",

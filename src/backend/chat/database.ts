@@ -14,15 +14,23 @@ export interface SessionDatabase {
   close(finalizeStatements?: boolean): void;
 }
 export async function openSessionDatabase(
-  filename: string
+  filename: string,
+  options: { readonly?: boolean } = {}
 ): Promise<SessionDatabase> {
   // Production always runs in Bun. Node's built-in driver exercises the same SQL
   // transactions in the repository test runner without loading a native addon.
   const db = !(globalThis as { Bun?: unknown }).Bun
-    ? new (await import("node:sqlite")).DatabaseSync(filename)
-    : new (await import("bun:sqlite")).Database(filename, { create: true });
+    ? new (await import("node:sqlite")).DatabaseSync(filename, {
+        readOnly: !!options.readonly,
+      })
+    : new (await import("bun:sqlite")).Database(
+        filename,
+        options.readonly ? { readonly: true } : { create: true }
+      );
   db.exec(
-    "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;"
+    options.readonly
+      ? "PRAGMA busy_timeout=5000; PRAGMA query_only=ON;"
+      : "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;"
   );
   return db as unknown as SessionDatabase;
 }

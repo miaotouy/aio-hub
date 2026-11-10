@@ -4,6 +4,6 @@
 declare module "bun:sqlite" {
   export const Database: new (
     filename: string,
-    options: { create: boolean }
+    options: { create?: boolean; readonly?: boolean }
   ) => import("./database").SessionDatabase;
 }

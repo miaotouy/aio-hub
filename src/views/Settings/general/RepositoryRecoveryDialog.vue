@@ -7,6 +7,7 @@ import { backgroundJsRuntimeBridge } from "@/services/background-js-runtime-brid
 import { open as openDialog } from "@/platform/native/dialog";
 import type {
   RetainedRepositoryRecovery,
+  RepositoryOrphanWorkspace,
   RepositoryRecoveryStatus,
 } from "@/shared/runtime/repository-archive";
 import { formatDateTime } from "@/utils/time";
@@ -48,6 +49,8 @@ const summary = computed(() => {
     return state.value.restartRequired
       ? "配置恢复需要处理。请先重启应用，让后台进入恢复状态。"
       : `有 ${state.value.pendingCount} 处文件现场需要检查。请将需要保留的改动另存，处理提示中的路径后重新尝试。`;
+  if (state.value.orphanCount)
+    return `发现 ${state.value.orphanCount} 处遗留工作目录，可登记保留后另存与整理。`;
   if (state.value.retained.some((site) => site.cleanup))
     return "已确认的现场清理仍有剩余文件，请核对提示后继续处理。副本位置和清理进度已保存。";
   if (state.value.retainedCount)
@@ -140,6 +143,35 @@ async function siteFailure(siteId: string, error: unknown, message: string) {
     /* Preserve the original actionable failure. */
   }
 }
+async function retainWorkspace(workspace: RepositoryOrphanWorkspace) {
+  if (busy.value || !workspace.reviewToken) return;
+  busy.value = true;
+  problem.value = "";
+  problemSite.value = workspace.directory;
+  try {
+    await ElMessageBox.confirm(
+      "将把此目录登记为独立保留现场。请确认原后台已经退出；登记后可另存副本、核对并显式清理原目录。目录内现有文件保持原样。",
+      "登记遗留工作目录",
+      {
+        confirmButtonText: "确认登记",
+        cancelButtonText: "取消",
+        type: "warning",
+        lockScroll: false,
+      }
+    );
+    state.value =
+      await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
+        "repositories.retainWorkspace",
+        { name: workspace.name, reviewToken: workspace.reviewToken },
+        120000
+      );
+  } catch (error) {
+    if (error !== "cancel" && error !== "close")
+      await siteFailure(workspace.directory, error, "遗留工作目录登记失败");
+  } finally {
+    busy.value = false;
+  }
+}
 async function finishSite(site: RetainedRepositoryRecovery) {
   if (busy.value || !site.export) return;
   busy.value = true;
@@ -150,7 +182,9 @@ async function finishSite(site: RetainedRepositoryRecovery) {
     await ElMessageBox.confirm(
       site.cleanup
         ? "将重新核对目的地并继续已确认的清理。新增、修改或替换的内容会留待处理。"
-        : `将以副本 ${site.export.destinationPath} 保留本次现场。重新核对通过后，清理原保护区、暂存及本次应用内工作副本；当前目标保持原样。中断后可继续清理。请确认保存位置长期可用。`,
+        : site.kind === "orphan-workspace"
+          ? `将以副本 ${site.export.destinationPath} 保存遗留工作文件及来源记录。重新核对通过后，清理原工作目录及本次应用内工作副本。中断后可继续清理。请确认保存位置长期可用。`
+          : `将以副本 ${site.export.destinationPath} 保留本次现场。重新核对通过后，清理原保护区、暂存及本次应用内工作副本；当前目标保持原样。中断后可继续清理。请确认保存位置长期可用。`,
       site.cleanup ? "继续清理保留现场" : "确认移交并清理",
       {
         confirmButtonText: site.cleanup ? "继续清理" : "确认清理",
@@ -349,6 +383,50 @@ watch(visible, (value) => {
           </p>
         </li>
       </ol>
+      <p v-if="state?.orphanProblem" class="recovery-error" role="alert">
+        {{ state.orphanProblem }}
+      </p>
+      <details v-if="state?.orphanCount" class="retained-sites" open>
+        <summary>遗留工作目录（{{ state.orphanCount }}）</summary>
+        <p class="recovery-hint">
+          这些目录尚无对应的保留记录。检查文件占用与内容后，可登记保留，再沿另存与核对流程整理。
+        </p>
+        <p
+          v-if="state.orphanCount > (state.orphans?.length ?? 0)"
+          class="recovery-hint"
+        >
+          先显示前 {{ state.orphans?.length ?? 0 }} 处，处理后刷新可继续查看。
+        </p>
+        <ol class="recovery-issues">
+          <li v-for="workspace in state.orphans" :key="workspace.directory">
+            <dl>
+              <dt>工作目录</dt>
+              <dd>{{ workspace.directory }}</dd>
+              <dt>文件数量</dt>
+              <dd>{{ workspace.fileCount }}</dd>
+              <dt>文件大小</dt>
+              <dd>{{ (workspace.totalBytes / 1024 / 1024).toFixed(1) }} MB</dd>
+            </dl>
+            <p v-if="workspace.problem" class="recovery-hint">
+              {{ workspace.problem }}
+            </p>
+            <div class="site-actions">
+              <el-button
+                :disabled="busy || !workspace.reviewToken"
+                @click="retainWorkspace(workspace)"
+                >登记保留</el-button
+              >
+            </div>
+            <p
+              v-if="problem && problemSite === workspace.directory"
+              class="recovery-error"
+              role="alert"
+            >
+              {{ problem }}
+            </p>
+          </li>
+        </ol>
+      </details>
       <details
         v-for="group in groups"
         :key="group.title"
@@ -356,7 +434,7 @@ watch(visible, (value) => {
       >
         <summary>{{ group.title }}（{{ group.count }} 处）</summary>
         <p v-if="!group.completed" class="recovery-hint">
-          这些目标已由人工采纳。可将旧内容、暂存及来源记录另存到独立目录，复制后逐项核对。原现场继续保留。
+          可将已登记的保留内容、暂存及来源记录另存到独立目录，复制后逐项核对。原现场继续保留。
         </p>
         <ol class="recovery-issues">
           <li v-for="site in group.sites" :key="site.siteId">
@@ -367,12 +445,28 @@ watch(visible, (value) => {
               }}
             </p>
             <dl>
-              <dt>{{ group.completed ? "采纳目标" : "当前目标" }}</dt>
-              <dd>{{ site.targetPath }}</dd>
-              <dt>{{ group.completed ? "原保护区" : "旧内容保护区" }}</dt>
+              <dt v-if="site.kind !== 'orphan-workspace'">
+                {{ group.completed ? "采纳目标" : "当前目标" }}
+              </dt>
+              <dd v-if="site.kind !== 'orphan-workspace'">
+                {{ site.targetPath }}
+              </dd>
+              <dt>
+                {{
+                  site.kind === "orphan-workspace"
+                    ? "遗留工作目录"
+                    : group.completed
+                      ? "原保护区"
+                      : "旧内容保护区"
+                }}
+              </dt>
               <dd>{{ site.backupPath }}</dd>
-              <dt>{{ group.completed ? "原暂存路径" : "暂存路径" }}</dt>
-              <dd>{{ site.stagePath }}</dd>
+              <dt v-if="site.kind !== 'orphan-workspace'">
+                {{ group.completed ? "原暂存路径" : "暂存路径" }}
+              </dt>
+              <dd v-if="site.kind !== 'orphan-workspace'">
+                {{ site.stagePath }}
+              </dd>
               <template v-if="site.export">
                 <dt>另存位置</dt>
                 <dd>{{ site.export.destinationPath }}</dd>

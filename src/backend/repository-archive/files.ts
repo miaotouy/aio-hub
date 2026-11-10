@@ -201,6 +201,7 @@ export class RepositoryFileTransaction {
         issues: await this.journals.inspectPreparedRecovery(),
         ...(await this.journals.reviewPreparedRecovery()),
         ...(await this.journals.inspectRetainedRecovery()),
+        ...(await this.journals.inspectOrphanWorkspaces()),
       }),
       true
     );
@@ -238,6 +239,12 @@ export class RepositoryFileTransaction {
           operationId,
           this.checkLock
         ),
+      true
+    );
+  }
+  retainWorkspace(name: string, token: string) {
+    return this.serial(
+      () => this.journals.retainOrphanWorkspace(name, token, this.checkLock),
       true
     );
   }

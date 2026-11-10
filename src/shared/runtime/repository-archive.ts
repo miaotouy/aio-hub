@@ -81,7 +81,16 @@ export interface RetainedRecoveryStorage {
   totalWorkspaces: number;
   directory: string;
 }
+export interface RepositoryOrphanWorkspace {
+  name: string;
+  directory: string;
+  fileCount: number;
+  totalBytes: number;
+  reviewToken?: string;
+  problem?: string;
+}
 export interface RetainedRepositoryRecovery {
+  kind?: "orphan-workspace";
   storage?: RetainedRecoveryStorage;
   cleanup?: RetainedRecoveryCleanup;
   siteId: string;
@@ -92,6 +101,9 @@ export interface RetainedRepositoryRecovery {
   retainedAt: number;
 }
 export interface RepositoryRecoveryStatus {
+  orphanCount?: number;
+  orphans?: RepositoryOrphanWorkspace[];
+  orphanProblem?: string;
   /** Opaque review of the current complete file group; refreshed when files or records change. */
   reviewToken?: string;
   reviewProblem?: string;
@@ -112,8 +124,13 @@ export const REPOSITORY_RECOVERY_METHODS = [
   "repositories.exportRecovery",
   "repositories.finishRecovery",
   "repositories.tidyRecovery",
+  "repositories.retainWorkspace",
 ] as const;
 export interface RepositoryArchiveRpc {
+  "repositories.retainWorkspace": {
+    params: { name: string; reviewToken: string };
+    result: RepositoryRecoveryStatus;
+  };
   "repositories.tidyRecovery": {
     params: { siteId: string };
     result: RepositoryRecoveryStatus;

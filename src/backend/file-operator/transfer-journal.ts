@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { withinPath } from "../../background-runtime/host/file-security";
@@ -14,6 +15,7 @@ import {
 import type { JsonValue } from "../../shared/runtime/tools";
 import { recoverReplacement, verifyPreparedReplacement } from "./transfer";
 import { recoverDirectoryCreation } from "./directory";
+import { parseOrphanWorkspace } from "../repository-archive/retained-orphans";
 
 export const FILE_REPLACEMENT_ROOT = "backend/file-replacements";
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -785,6 +787,28 @@ export class FileReplacementJournals {
         "该次导入已由人工采纳当前文件，请重新选择配置包开始新的导入"
       );
   }
+  private retainedRecord(text: string) {
+    const record = JSON.parse(text);
+    return record?.kind === "orphan-workspace"
+      ? parseOrphanWorkspace(this.root, record)
+      : parse(text);
+  }
+  async inspectOrphanWorkspaces() {
+    const { inspectOrphanWorkspaces } =
+      await import("../repository-archive/retained-orphans");
+    return inspectOrphanWorkspaces(this.root, await this.database());
+  }
+  async retainOrphanWorkspace(name: string, token: string, guard: () => void) {
+    const { retainOrphanWorkspace } =
+      await import("../repository-archive/retained-orphans");
+    return retainOrphanWorkspace(
+      this.root,
+      await this.database(),
+      name,
+      token,
+      guard
+    );
+  }
   async inspectRetainedRecovery() {
     if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
     const db = await this.database();
@@ -806,7 +830,7 @@ export class FileReplacementJournals {
         )
         .all()
         .map((row) => {
-          const record = parse(String(row.record));
+          const record = this.retainedRecord(String(row.record));
           const cleanup = row.cleanup
             ? JSON.parse(String(row.cleanup))
             : undefined;
@@ -815,6 +839,7 @@ export class FileReplacementJournals {
             : undefined;
           return {
             siteId: record.id,
+            ...("kind" in record ? { kind: record.kind } : {}),
             ...(storage
               ? {
                   storage: {
@@ -870,7 +895,7 @@ export class FileReplacementJournals {
         "REPOSITORY_RECOVERY_NOT_FOUND",
         "保留现场已变化，请刷新后重试"
       );
-    const record = parse(String(row.record));
+    const record = this.retainedRecord(String(row.record));
     if (record.id !== siteId) invalid();
     const entries = db
       .prepare(
@@ -918,6 +943,111 @@ export class FileReplacementJournals {
       operation.phase("committed");
     } else if (operation.record.phase === "committed") {
       throw new Error("文件提交记录与数据库回执不一致，请保留现场");
+    }
+  }
+  /** An unclaimed workspace has no authority to replay side effects on its former external targets. */
+  async assertPrivateQuiescent() {
+    if (this.repository || this.namespace === FILE_REPLACEMENT_ROOT)
+      throw new Error("此入口仅用于私有传输日志");
+    const relative = this.namespace + "/journal.sqlite";
+    const temporary = await fs.mkdtemp(
+      path.join(os.tmpdir(), "aio-orphan-journal-")
+    );
+    let db: SessionDatabase | undefined;
+    try {
+      const snapshots: { relative: string; version: string | null }[] = [];
+      const stamp = (info: Awaited<ReturnType<typeof fs.lstat>>) =>
+        JSON.stringify([
+          info.dev,
+          info.ino,
+          info.size,
+          info.mtimeMs,
+          info.ctimeMs,
+          info.mode,
+        ]);
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+        const filename = await applicationPath(this.root, relative + suffix);
+        const info = await fs
+          .lstat(filename)
+          .catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+            return undefined;
+          });
+        snapshots.push({
+          relative: relative + suffix,
+          version: info ? stamp(info) : null,
+        });
+        if (info) {
+          if (
+            !info.isFile() ||
+            info.isSymbolicLink() ||
+            info.size > 2 * 1024 ** 3
+          )
+            invalid();
+          // Rebuild the WAL index in the disposable copy. Opening the original can create sidecars even in read-only mode.
+          if (suffix !== "-shm")
+            await fs.copyFile(
+              filename,
+              path.join(temporary, "journal.sqlite" + suffix)
+            );
+        }
+      }
+      db = await openSessionDatabase(path.join(temporary, "journal.sqlite"), {
+        readonly: true,
+      });
+      for (const snapshot of snapshots) {
+        const filename = await applicationPath(this.root, snapshot.relative);
+        const info = await fs
+          .lstat(filename)
+          .catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+            return undefined;
+          });
+        if ((info ? stamp(info) : null) !== snapshot.version)
+          throw new ToolRuntimeError(
+            "FILE_CHANGED",
+            "私有传输日志在检查期间发生变化，请刷新后重试"
+          );
+      }
+      if (
+        db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type IN ('table','trigger','view') AND name NOT IN ('replacements','replacement_entries') LIMIT 1"
+          )
+          .get()
+      )
+        throw new ToolRuntimeError(
+          "FILE_RECOVERY_JOURNAL_INVALID",
+          "私有传输日志包含额外内容，请保留工作目录并检查"
+        );
+      const records = db.prepare("SELECT id,record FROM replacements").all();
+      const ids = new Set<string>();
+      for (const row of records) {
+        const record = parse(String(row.record));
+        if (record.id !== row.id) invalid();
+        ids.add(record.id);
+        if (ownerAlive(record))
+          throw new ToolRuntimeError(
+            "FILE_TRANSFER_ACTIVE",
+            "工作目录仍由文件传输持有，请等待原后台结束后重试"
+          );
+      }
+      if (
+        db
+          .prepare("SELECT operation_id FROM replacement_entries")
+          .all()
+          .some((row) => !ids.has(String(row.operation_id)))
+      )
+        throw new ToolRuntimeError(
+          "FILE_RECOVERY_JOURNAL_INVALID",
+          "私有传输日志包含无归属条目，请保留工作目录并检查"
+        );
+    } finally {
+      try {
+        db?.close(true);
+      } finally {
+        await fs.rm(temporary, { recursive: true, force: true });
+      }
     }
   }
   /** Private workspace owners drain before their closed journal can be transferred. */

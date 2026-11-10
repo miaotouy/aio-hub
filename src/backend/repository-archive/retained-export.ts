@@ -20,6 +20,7 @@ import {
 } from "../file-operator/transfer-journal";
 import { publishFile, relocate } from "../file-operator/transfer";
 import { ToolRuntimeError } from "../tools/types";
+import type { OrphanWorkspaceRecord } from "./retained-orphans";
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export const ROOT = "backend/repository-restores/exports";
@@ -35,8 +36,13 @@ const WORKSPACE_LIMITS = {
   maxEntries: 40000,
   maxManifest: 64 * 1024 ** 2,
 };
-export function limitsFor(record: { workspaceSource?: string }) {
-  return record.workspaceSource ? WORKSPACE_LIMITS : RETAINED_LIMITS;
+export function limitsFor(record: {
+  workspaceSource?: string;
+  orphanSource?: string;
+}) {
+  return record.workspaceSource || record.orphanSource
+    ? WORKSPACE_LIMITS
+    : RETAINED_LIMITS;
 }
 export interface Entry {
   name: string;
@@ -46,6 +52,7 @@ export interface Entry {
   sha256?: string;
 }
 export interface ExportRecord {
+  orphanSource?: string;
   workspaceSource?: string;
   /** Trusted content-only receipt after physical workspaces have been handed off. */
   archive?: Entry[];
@@ -60,7 +67,7 @@ export interface ExportRecord {
   manifest: string;
 }
 export interface Site {
-  record: ReplacementRecord;
+  record: ReplacementRecord | OrphanWorkspaceRecord;
   retainedAt: number;
   entries: Record<string, string | number | null>[];
 }
@@ -232,6 +239,16 @@ export async function exportRetainedRecovery(
         path.relative(root, filename).split(path.sep).join("/")
       );
     }
+    if ("kind" in site.record && !workspaceSource) {
+      if (
+        identity(await fs.lstat(site.record.directory)) !==
+          site.record.sourceIdentity ||
+        identity(await fs.lstat(path.dirname(site.record.directory))) !==
+          site.record.parentIdentity ||
+        (await stat(site.record.stage))
+      )
+        fail("遗留工作目录身份已变化，请保留原记录并检查该路径");
+    }
   };
   const row = db
     .prepare(
@@ -239,7 +256,22 @@ export async function exportRetainedRecovery(
     )
     .get(operationId);
   let saved: ExportRecord;
-  let limits = limitsFor({ workspaceSource });
+  const orphanSource =
+    "kind" in site.record ? site.record.sourceName : undefined;
+  let limits = limitsFor({ workspaceSource, orphanSource });
+  if (orphanSource && !workspaceSource && !row) {
+    const record = site.record as OrphanWorkspaceRecord;
+    await guardSources();
+    if (
+      identity(await fs.lstat(record.directory)) !== record.sourceIdentity ||
+      identity(await fs.lstat(path.dirname(record.directory))) !==
+        record.parentIdentity ||
+      (await stat(record.stage))
+    )
+      fail("遗留工作目录身份已变化，请保留原记录并检查该路径");
+    const { idleOrphanWorkspace } = await import("./retained-orphans");
+    await idleOrphanWorkspace(root, record.sourceName);
+  }
   const cleanup = db
     .prepare("SELECT record FROM retained_recovery_cleanup WHERE site_id=?")
     .get(site.record.id);
@@ -293,6 +325,7 @@ export async function exportRetainedRecovery(
     saved = {
       operationId,
       ...(workspaceSource ? { workspaceSource } : {}),
+      ...(orphanSource ? { orphanSource } : {}),
       siteId: site.record.id,
       directory,
       destinationPath: path.join(directory, "AIO-Recovery-" + operationId),
@@ -306,7 +339,10 @@ export async function exportRetainedRecovery(
         {
           format: workspaceSource
             ? "aio-recovery-workspace"
-            : "aio-recovery-site",
+            : orphanSource
+              ? "aio-recovery-orphan"
+              : "aio-recovery-site",
+          ...(orphanSource ? { orphanSource } : {}),
           ...(workspaceSource ? { workspaceSource } : {}),
           version: 1,
           operationId,

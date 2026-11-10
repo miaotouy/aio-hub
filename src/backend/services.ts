@@ -609,6 +609,7 @@ export class BackendServices {
       const exportRecovery = method === "repositories.exportRecovery";
       const finishRecovery = method === "repositories.finishRecovery";
       const tidyRecovery = method === "repositories.tidyRecovery";
+      const retainWorkspace = method === "repositories.retainWorkspace";
       if (preserve) {
         assertArguments(payload);
         if (
@@ -630,6 +631,17 @@ export class BackendServices {
           throw new ToolRuntimeError(
             "INVALID_ARGUMENTS",
             "请选择保留现场及另存目录"
+          );
+      } else if (retainWorkspace) {
+        assertArguments(payload);
+        if (
+          Object.keys(payload).length !== 2 ||
+          typeof payload.name !== "string" ||
+          typeof payload.reviewToken !== "string"
+        )
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "请刷新遗留工作目录后重新确认"
           );
       } else if (tidyRecovery) {
         assertArguments(payload);
@@ -685,6 +697,12 @@ export class BackendServices {
           await this.repositoryFiles.finishRecovery(
             command.siteId,
             command.operationId
+          );
+        } else if (retainWorkspace) {
+          const command = payload as { name: string; reviewToken: string };
+          await this.repositoryFiles.retainWorkspace(
+            command.name,
+            command.reviewToken
           );
         } else if (tidyRecovery) {
           await this.repositoryFiles.tidyRecovery(

@@ -16,7 +16,7 @@
  * 异步任务上下文处理器
  *
  * 在构建发送给 LLM 的上下文时，自动检测工具调用节点中的异步任务，
- * 从 asyncTaskStore 获取最新状态，并根据状态动态替换或增强节点内容。
+ * 通过注入的任务读取端口获取后台保存态，并根据状态动态替换或增强节点内容。
  *
  * 这是 Tool Calling 异步任务系统的关键组件，实现了"动态上下文注入"机制。
  */
@@ -34,6 +34,7 @@ import type { AsyncTaskProcessorPorts } from "../service-ports";
 export function createAsyncTaskProcessor({
   logger,
   getTasks,
+  resolveAsset,
 }: AsyncTaskProcessorPorts) {
   /**
    * 根据任务状态生成替换内容
@@ -154,7 +155,7 @@ export function createAsyncTaskProcessor({
       // 遍历所有消息，查找包含 taskId 的工具调用节点
       for (const msg of context.messages) {
         // 只处理 tool 角色的消息
-        if (msg.role !== "tool") {
+        if ((msg._historyRole ?? msg.role) !== "tool") {
           continue;
         }
 
@@ -180,7 +181,7 @@ export function createAsyncTaskProcessor({
         processedCount++;
 
         // 从 Store 获取最新任务状态
-        const task = asyncTaskStore.getTask(taskId);
+        const task = await asyncTaskStore.getTask(taskId);
         if (!task) {
           logger.debug("未找到任务", { taskId });
           continue;
@@ -218,10 +219,16 @@ export function createAsyncTaskProcessor({
             assetCount: task.resultAssetIds.length,
           });
 
-          // 注意：这里只记录资产 ID，实际的资产解析由 asset-resolver 处理
-          // 我们需要将资产 ID 转换为 Asset 对象
-          // 但由于我们在 context processor 中，无法直接访问 assetManager
-          // 所以我们将资产 ID 存储在 sharedData 中，供后续处理器使用
+          if (resolveAsset) {
+            const attachments = (msg._attachments ??= []);
+            for (const id of new Set(task.resultAssetIds)) {
+              if (attachments.some((asset) => asset.id === id)) continue;
+              const asset = await resolveAsset(id);
+              if (asset) attachments.push(asset);
+              else logger.warn("任务关联资产已移除", { taskId, assetId: id });
+            }
+          }
+          // Compatibility consumers can still inspect the referenced IDs.
           const existingAssetIds =
             context.sharedData.get("asyncTaskAssetIds") || [];
           context.sharedData.set("asyncTaskAssetIds", [

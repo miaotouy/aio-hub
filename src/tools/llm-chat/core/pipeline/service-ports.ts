@@ -19,8 +19,17 @@ import type { createMacroProcessorClass } from "../../macro-engine/runtime/proce
 import type { createMacroProcessingFunctions } from "../../macro-engine/runtime/processing";
 export interface AsyncTaskProcessorPorts {
   logger: ContextLogger;
+  resolveAsset?(id: string): Promise<PipelineAttachment | null>;
   getTasks():
-    { getTask(taskId: string): AsyncTaskMetadata | undefined } | undefined;
+    | {
+        getTask(
+          taskId: string
+        ):
+          | AsyncTaskMetadata
+          | undefined
+          | Promise<AsyncTaskMetadata | undefined>;
+      }
+    | undefined;
 }
 export interface RecallProcessorPorts {
   resolvePlaceholderRetrieval(

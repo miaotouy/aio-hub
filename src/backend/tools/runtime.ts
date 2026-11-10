@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { validateLegacyAsyncMetadata } from "./legacy-async";
 import {
   hasFileRecoveryError,
   needsFileRecovery,
@@ -196,6 +197,8 @@ export class BackendToolRuntime {
     if (task.requestSummary !== undefined && task.requestSummary !== null)
       validateArguments(task.requestSummary);
     if (task.owner !== undefined) this.validateOwner(task.owner);
+    if (task.legacyAsync !== undefined)
+      validateLegacyAsyncMetadata(task.legacyAsync);
     if (task.approval) {
       const approval = task.approval;
       if (

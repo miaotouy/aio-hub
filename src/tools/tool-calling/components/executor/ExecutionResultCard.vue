@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { reactive, computed, onMounted, ref } from "vue";
+import { reactive, computed, onUnmounted, watch, ref } from "vue";
 import {
   CheckCircle2,
   XCircle,
@@ -25,7 +25,6 @@ import {
   FileJson,
   Loader2,
   Ban,
-  RotateCw,
 } from "lucide-vue-next";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
@@ -57,38 +56,26 @@ const task = computed(() => {
   return asyncTaskStore.getTask(taskId.value) || null;
 });
 
-// 检测是否包含异步任务 ID
-onMounted(async () => {
-  const resultStr =
-    typeof props.res.result === "string"
-      ? props.res.result
-      : JSON.stringify(props.res.result);
-  const extractedTaskId = extractTaskId(resultStr);
-
-  if (extractedTaskId) {
-    taskId.value = extractedTaskId;
-    // 确保 Store 已初始化以接收实时更新
-    if (!asyncTaskStore.isInitialized) {
-      await asyncTaskStore.initialize();
-    }
-  }
-});
+let stopTaskObservation: (() => void) | undefined;
+watch(
+  () => props.res.result,
+  (result) => {
+    stopTaskObservation?.();
+    taskId.value = extractTaskId(
+      typeof result === "string" ? result : JSON.stringify(result)
+    );
+    stopTaskObservation = taskId.value
+      ? asyncTaskStore.observeTask(taskId.value)
+      : undefined;
+  },
+  { immediate: true }
+);
+onUnmounted(() => stopTaskObservation?.());
 
 // 取消任务
 async function handleCancelTask() {
   if (!taskId.value) return;
   await asyncTaskStore.cancelTask(taskId.value);
-}
-
-// 重试任务
-async function handleRetryTask() {
-  if (!taskId.value) return;
-  try {
-    const newTaskId = await asyncTaskStore.retryTask(taskId.value);
-    taskId.value = newTaskId;
-  } catch (error) {
-    console.error("重试任务失败:", error);
-  }
 }
 
 // 计算属性
@@ -162,10 +149,6 @@ const showCancelButton = computed(() => {
     ["pending", "running"].includes(task.value.status) &&
     task.value.cancellable
   );
-});
-
-const showRetryButton = computed(() => {
-  return task.value && ["failed", "interrupted"].includes(task.value.status);
 });
 
 /**
@@ -258,6 +241,12 @@ const formatDisplayResult = (
         <div v-if="!res.result" class="raw-empty">结果为空字符串</div>
       </div>
 
+      <div v-if="taskId && asyncTaskStore.errors.has(taskId)" role="status">
+        {{ asyncTaskStore.errors.get(taskId) }}
+        <el-button size="small" @click="asyncTaskStore.readTask(taskId)"
+          >重新加载任务</el-button
+        >
+      </div>
       <!-- 异步任务状态面板 -->
       <div v-if="taskId && task" class="async-task-panel">
         <div class="task-panel-header">
@@ -342,15 +331,9 @@ const formatDisplayResult = (
             <Ban :size="14" />
             取消
           </el-button>
-          <el-button
-            v-if="showRetryButton"
-            size="small"
-            type="primary"
-            @click="handleRetryTask"
+          <span v-if="task.status === 'failed' || task.status === 'interrupted'"
+            >可选择当前可用的方法重新发起。</span
           >
-            <RotateCw :size="14" />
-            重试
-          </el-button>
         </div>
       </div>
     </div>

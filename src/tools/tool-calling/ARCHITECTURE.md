@@ -126,6 +126,14 @@ tool-calling/
 
 全局审批模型由 `src/backend/tools/approval-settings.ts` 统一保存，后台审批和窗口编辑读取同一仓储。`approvalSettings.read/save` 提供版本快照、幂等保存回执与冲突保护；`ApprovalModelSettings.vue` 为每个编辑器独立持有草稿，跨窗口通知只自动更新干净表单。保存后新审核读取新配置，进行中的审核保留原快照。历史文件备份、归档恢复、校验和退出排空沿共享文档所有者处理，详见[工具自动审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
 
+### 3.3. 历史异步任务
+
+窗口时代的 `tool-calling/async-tasks.json` 由后台启动接管，完整校验后先在 `tool-calling/backups/` 保存原字节，再与迁移来源记录一并写入工具 SQLite。原任务 ID、结果、错误、进度与关联资产保留；等待／运行记录由后台恢复为中断。原文件保持只读，旧参数、日志及扩展字段留在精确保留的来源备份中。
+
+迁入任务共用冷热归档、分页历史、定向读取及结果清理。重复来源读取优先保留现有回执和已清理标记；来源新增历史按身份合并，身份冲突保留现场并报错。聊天卡片和沙盒结果卡片仅持有后台观察，离开卡片释放订阅；旧任务重新执行通过当前工具目录显式发起，沿现有权限和参数检查处理。
+
+生产上下文按任务 ID 异步读取后台冷／热记录，识别 `_historyRole` 保留的原工具角色，并将结果资产加入该消息附件供后续转写与资源解析。前端 `asyncTaskStore` 为定向观察投影；旧 TaskManager、TaskStore、TaskExecutor、Registry、动作层与未使用监控组件已移除。
+
 ## 4. 核心层详解
 
 ### 4.1. 协议抽象 (`core/protocols/base.ts`)
@@ -280,7 +288,7 @@ Bun 内部的 `BackendToolDiscovery.createScope()` 将 Agent 和目录固定为�
 
 `manual` 模式创建常规待审批；`auto` 模式按方法、工具和默认规则放行。领域权限审批在两种模式下均保留。当前聊天的 JEV／普通 LLM 回调处理后台请求，仲裁服务本身的后台交接仍列后续。
 
-前端信号只结束观察。取消任务使用 `tools.cancel`；停止服务和宿主退出由后台结束租约与审批。旧前端预览 hook、`method.call`、TaskManager 提交与主窗口转发已退出此执行链；画布预览、文件提交和异步中心按各自后台服务继续迁移。
+前端信号只结束观察。取消任务使用 `tools.cancel`；停止服务和宿主退出由后台结束租约与审批。旧前端预览 hook、`method.call`、TaskManager 提交与主窗口转发已退出此执行链；画布预览、文件提交与任务工作台均由对应后台所有者提供投影。
 
 ### 4.6. 引擎 (`core/engine.ts`)
 

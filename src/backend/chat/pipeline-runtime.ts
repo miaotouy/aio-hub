@@ -9,10 +9,7 @@ import type { BackendServices } from "../services";
 import type { PipelineContext } from "../../tools/llm-chat/types/pipeline";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 import { ChatContextConfiguration } from "./context-configuration";
-import {
-  createContextAttachments,
-  contextUnavailable,
-} from "./context-attachments";
+import { createContextAttachments } from "./context-attachments";
 import { createBackendRecallScope } from "./recall";
 import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
 import { createContextProcessors } from "../../tools/llm-chat/core/pipeline/createContextProcessors";
@@ -20,6 +17,9 @@ import { executeContextPipeline } from "../../tools/llm-chat/core/pipeline/execu
 import { createPresetAttachmentResolver } from "../../tools/llm-chat/core/pipeline/preset-attachments";
 import { freezeDatetimeDisplay } from "../../tools/llm-chat/macro-engine/macros/datetime";
 import { createModuleLogger } from "../logging";
+import { toPipelineAttachment } from "../../tools/llm-chat/types/pipeline-attachment";
+import { projectAsyncTask } from "../../shared/runtime/async-task-projection";
+import { ToolRuntimeError } from "../tools/types";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 const logger = createModuleLogger("backend/chat/pipeline");
 export interface ChatPipelineScopeOptions {
@@ -143,8 +143,25 @@ export class ChatPipelineRuntime {
           },
           asyncTaskProcessor: {
             logger,
+            resolveAsset: async (id) => {
+              const asset = await run(() => attachments.getAssetById(id));
+              return asset ? toPipelineAttachment(asset) : null;
+            },
             getTasks: () => ({
-              getTask: () => contextUnavailable("旧异步工具任务状态"),
+              getTask: async (id) => {
+                try {
+                  return projectAsyncTask(
+                    (await run(() => this.backend.tools.read(id))).snapshot
+                  );
+                } catch (cause) {
+                  if (
+                    cause instanceof ToolRuntimeError &&
+                    cause.code === "TASK_NOT_FOUND"
+                  )
+                    return undefined;
+                  throw cause;
+                }
+              },
             }),
           },
           transcriptionProcessor: {

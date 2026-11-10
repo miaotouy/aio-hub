@@ -15,10 +15,6 @@ export const asyncTaskProcessor = createAsyncTaskProcessor({
       return undefined;
     }
     const store = useAsyncTaskStore();
-    if (!store.isInitialized) {
-      logger.debug("异步任务 Store 未初始化，跳过处理");
-      return undefined;
-    }
-    return store;
+    return { getTask: store.readTask };
   },
 });

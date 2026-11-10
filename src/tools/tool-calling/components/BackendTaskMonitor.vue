@@ -44,7 +44,9 @@ const active = (task: ToolTaskSnapshot) =>
 const title = (task: ToolTaskSnapshot) => {
   const tool = toolCatalog.get(task.toolId);
   const method = tool?.methods.find((method) => method.name === task.method);
-  return `${tool?.name ?? "工具任务"} · ${method?.displayName ?? "执行"}`;
+  return tool
+    ? `${tool.name} · ${method?.displayName ?? "执行"}`
+    : (task.legacyAsync?.toolName ?? "工具任务");
 };
 const processApproval = computed(() => {
   const details = selected.value?.approval?.details;

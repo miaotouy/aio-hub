@@ -46,7 +46,6 @@ import {
   MessageSquareText,
   Loader2,
   XCircle,
-  RotateCcw,
   Eye,
 } from "lucide-vue-next";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
@@ -167,85 +166,21 @@ const isEditing = ref(false);
 
 // ----- 异步任务状态管理 -----
 const taskId = ref<string | null>(null);
-const asyncTask = ref<AsyncTaskMetadata | null>(null);
-let pollingTimer: ReturnType<typeof setInterval> | null = null;
-
-// 从消息内容中提取 taskId
-onMounted(() => {
-  // 初始挂载时通知重新测量
-  emit("resize", messageRef.value);
-
-  const extractedTaskId = extractTaskId(props.message.content);
-  if (extractedTaskId) {
-    taskId.value = extractedTaskId;
-
-    // 尝试从 Store 获取任务
-    asyncTask.value = asyncTaskStore.getTask(extractedTaskId) ?? null;
-
-    // 如果任务正在运行,启动轮询
-    if (
-      asyncTask.value &&
-      (asyncTask.value.status === "running" ||
-        asyncTask.value.status === "pending")
-    ) {
-      startPolling();
-    }
-  }
-});
-
-onUnmounted(() => {
-  stopPolling();
-});
-
-// 监听任务状态变化
-watch(
-  () => (taskId.value ? (asyncTaskStore.getTask(taskId.value) ?? null) : null),
-  (newTask) => {
-    asyncTask.value = newTask ?? null;
-
-    // 如果任务完成或失败，停止轮询
-    if (
-      newTask &&
-      (newTask.status === "completed" ||
-        newTask.status === "failed" ||
-        newTask.status === "cancelled")
-    ) {
-      stopPolling();
-    }
-  },
-  { deep: true }
+const asyncTask = computed<AsyncTaskMetadata | null>(() =>
+  taskId.value ? (asyncTaskStore.getTask(taskId.value) ?? null) : null
 );
-
-// 启动轮询
-const startPolling = () => {
-  if (pollingTimer) return;
-
-  pollingTimer = setInterval(() => {
-    if (taskId.value) {
-      const task = asyncTaskStore.getTask(taskId.value);
-      if (task) {
-        asyncTask.value = task;
-
-        // 如果任务完成，停止轮询
-        if (
-          task.status === "completed" ||
-          task.status === "failed" ||
-          task.status === "cancelled"
-        ) {
-          stopPolling();
-        }
-      }
-    }
-  }, 2000); // 每 2 秒轮询一次
-};
-
-// 停止轮询
-const stopPolling = () => {
-  if (pollingTimer) {
-    clearInterval(pollingTimer);
-    pollingTimer = null;
-  }
-};
+let stopTaskObservation: (() => void) | undefined;
+watch(
+  () => extractTaskId(props.message.content),
+  (id) => {
+    stopTaskObservation?.();
+    taskId.value = id;
+    stopTaskObservation = id ? asyncTaskStore.observeTask(id) : undefined;
+  },
+  { immediate: true }
+);
+onMounted(() => emit("resize", messageRef.value));
+onUnmounted(() => stopTaskObservation?.());
 
 // 取消任务
 const handleCancelTask = async () => {
@@ -256,20 +191,6 @@ const handleCancelTask = async () => {
     customMessage.success("任务已取消");
   } catch (error) {
     customMessage.error("取消任务失败");
-  }
-};
-
-// 重试任务
-const handleRetryTask = async () => {
-  if (isSessionReadOnly.value || !taskId.value) return;
-
-  try {
-    const newTaskId = await asyncTaskStore.retryTask(taskId.value);
-    customMessage.success(
-      `任务已重新提交，新任务 ID: ${newTaskId.slice(0, 8)}`
-    );
-  } catch (error) {
-    customMessage.error("重试任务失败");
   }
 };
 
@@ -554,7 +475,10 @@ const {
   preview: rawResultPreview,
   current: getDisplayContent,
 } = useToolResultDisplay({
-  source: () => props.message.content,
+  source: () =>
+    asyncTask.value?.status === "completed"
+      ? (asyncTask.value.result ?? "")
+      : props.message.content,
   expanded: () => !isCollapsed.value && !isEditing.value,
   streaming: () => resultIsStreaming.value,
 });
@@ -1106,6 +1030,16 @@ defineExpose({
             </div>
           </div>
 
+          <div
+            v-if="taskId && asyncTaskStore.errors.has(taskId)"
+            class="task-error-message"
+            role="status"
+          >
+            {{ asyncTaskStore.errors.get(taskId) }}
+            <el-button size="small" @click="asyncTaskStore.readTask(taskId)"
+              >重新加载任务</el-button
+            >
+          </div>
           <!-- 异步任务状态块 -->
           <div v-if="asyncTaskStatus" class="async-task-status-block">
             <!-- 运行中 -->
@@ -1149,12 +1083,9 @@ defineExpose({
               <div v-if="asyncTaskStatus.error" class="task-error-message">
                 {{ asyncTaskStatus.error }}
               </div>
-              <div class="task-actions">
-                <el-button size="small" type="warning" @click="handleRetryTask">
-                  <RotateCcw :size="14" />
-                  重试任务
-                </el-button>
-              </div>
+              <p class="task-error-message">
+                可在工具调用工作台选择当前可用的方法重新发起。
+              </p>
             </div>
 
             <!-- 已取消 -->

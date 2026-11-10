@@ -3,7 +3,13 @@
 import { isRepositoryInputPath } from "../../shared/runtime/repository-archive";
 
 import fs from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
+import {
+  importLegacyAsyncTasks,
+  LEGACY_ASYNC_FILE,
+  LEGACY_ASYNC_BACKUP,
+} from "./legacy-async";
+import { writeAtomic } from "../../background-runtime/host/application-files";
 import { prepareRepositorySnapshot } from "../repository-archive/snapshot";
 import path from "node:path";
 import { prepareToolRestore } from "./repository-restore";
@@ -28,6 +34,7 @@ const BACKUP = "backend/tool-runtime.legacy-backup.json";
 const DATABASE = "backend/tool-runtime.sqlite";
 const MAX_LEGACY_BYTES = 32 * 1024 * 1024;
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS tool_legacy_imports(source TEXT PRIMARY KEY, hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tool_runtime_state(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL,settings_json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tool_tasks(id TEXT PRIMARY KEY,operation_id TEXT NOT NULL UNIQUE,ordinal INTEGER NOT NULL,fingerprint TEXT NOT NULL,snapshot_json TEXT NOT NULL,admission_json TEXT);
 CREATE TABLE IF NOT EXISTS tool_results(task_id TEXT PRIMARY KEY REFERENCES tool_tasks(id) ON DELETE CASCADE,result_json TEXT NOT NULL);
@@ -43,6 +50,7 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
   private db?: SessionDatabase;
   private opening?: Promise<SessionDatabase>;
   private legacy?: Buffer;
+  private asyncLegacy?: { bytes: Buffer; records: StoredToolTask[] };
   constructor(private root: string) {}
 
   private database(): Promise<SessionDatabase> {
@@ -62,8 +70,10 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
       }
     })());
   }
-  private async readLegacy(): Promise<unknown> {
-    const target = await applicationPath(this.root, LEGACY);
+  private async readSource(
+    relative: string
+  ): Promise<{ value: unknown; bytes: Buffer } | undefined> {
+    const target = await applicationPath(this.root, relative);
     let file;
     try {
       file = await fs.open(target, "r");
@@ -86,13 +96,12 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
       }
       if (size > info.size || size > MAX_LEGACY_BYTES)
         throw new Error("工具运行记录在读取时发生变化");
-      await applicationPath(this.root, LEGACY);
+      await applicationPath(this.root, relative);
       const text = new TextDecoder("utf-8", { fatal: true }).decode(
         buffer.subarray(0, size)
       );
       const value: unknown = JSON.parse(text);
-      this.legacy = Buffer.from(buffer.subarray(0, size));
-      return value;
+      return { value, bytes: Buffer.from(buffer.subarray(0, size)) };
     } finally {
       await file.close();
     }
@@ -104,29 +113,80 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
         "SELECT version,settings_json FROM tool_runtime_state WHERE id=1"
       )
       .get();
-    if (!state) return this.readLegacy();
-    if (state.version !== 1) throw new Error("工具运行记录版本无效");
-    const tasks = db
-      .prepare(
-        `SELECT t.*,r.result_json FROM tool_tasks t LEFT JOIN tool_results r ON r.task_id=t.id WHERE NOT EXISTS(SELECT 1 FROM tool_archives a WHERE a.task_id=t.id) ORDER BY t.ordinal,t.id`
-      )
-      .all();
-    return {
-      version: 1,
-      settings: JSON.parse(String(state.settings_json)),
-      tasks: tasks.map((row) => {
-        const snapshot = JSON.parse(String(row.snapshot_json));
-        if (row.result_json !== null)
-          snapshot.result = JSON.parse(String(row.result_json));
-        return {
-          fingerprint: row.fingerprint,
-          snapshot,
-          ...(row.admission_json === null
-            ? {}
-            : { admission: JSON.parse(String(row.admission_json)) }),
-        };
-      }),
-    };
+    let base: unknown;
+    if (!state) {
+      const legacy = await this.readSource(LEGACY);
+      if (legacy) {
+        this.legacy = legacy.bytes;
+        base = legacy.value;
+      }
+    } else {
+      if (state.version !== 1) throw new Error("工具运行记录版本无效");
+      const tasks = db
+        .prepare(
+          `SELECT t.*,r.result_json FROM tool_tasks t LEFT JOIN tool_results r ON r.task_id=t.id WHERE NOT EXISTS(SELECT 1 FROM tool_archives a WHERE a.task_id=t.id) ORDER BY t.ordinal,t.id`
+        )
+        .all();
+      base = {
+        version: 1,
+        settings: JSON.parse(String(state.settings_json)),
+        tasks: tasks.map((row) => {
+          const snapshot = JSON.parse(String(row.snapshot_json));
+          if (row.result_json !== null)
+            snapshot.result = JSON.parse(String(row.result_json));
+          return {
+            fingerprint: row.fingerprint,
+            snapshot,
+            ...(row.admission_json === null
+              ? {}
+              : { admission: JSON.parse(String(row.admission_json)) }),
+          };
+        }),
+      };
+    }
+    {
+      const source = await this.readSource(LEGACY_ASYNC_FILE);
+      const hash =
+        source && createHash("sha256").update(source.bytes).digest("hex");
+      const imported = db
+        .prepare("SELECT hash FROM tool_legacy_imports WHERE source=?")
+        .get(LEGACY_ASYNC_FILE);
+      if (source && imported?.hash !== hash) {
+        const records = importLegacyAsyncTasks(source.value);
+        const value = (base ?? {
+          version: 1,
+          settings: { revision: 0, tools: {} },
+          tasks: [],
+        }) as ToolRuntimeState;
+        if (!Array.isArray(value.tasks))
+          throw new ToolRuntimeError("INVALID_STORAGE", "工具运行记录格式无效");
+        const fresh: StoredToolTask[] = [];
+        for (const record of records) {
+          const current =
+            value.tasks.find(
+              (r) =>
+                r.snapshot?.id === record.snapshot.id ||
+                r.snapshot?.operationId === record.snapshot.operationId
+            ) ??
+            (await this.findTask({ id: record.snapshot.id })) ??
+            (await this.findTask({ operationId: record.snapshot.operationId }));
+          if (current) {
+            if (
+              current.snapshot.id !== record.snapshot.id ||
+              current.snapshot.operationId !== record.snapshot.operationId ||
+              current.fingerprint !== record.fingerprint
+            )
+              throw new ToolRuntimeError(
+                "LEGACY_TASK_CONFLICT",
+                "旧异步任务标识与后台记录冲突，原文件已保留，请检查后重新启动"
+              );
+          } else fresh.push(record);
+        }
+        this.asyncLegacy = { bytes: source.bytes, records: fresh };
+        base = { ...value, tasks: [...value.tasks, ...fresh] };
+      }
+    }
+    return base;
   }
   async write(state: ToolRuntimeState, taskIds?: readonly string[]) {
     const db = await this.database();
@@ -141,9 +201,40 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
           throw new Error("工具运行记录迁移备份已存在且内容不同，请先检查备份");
       }
     }
+    if (this.asyncLegacy) {
+      const backup = await applicationPath(
+        this.root,
+        LEGACY_ASYNC_BACKUP +
+          createHash("sha256").update(this.asyncLegacy.bytes).digest("hex") +
+          ".json"
+      );
+      let bytes: Buffer | undefined;
+      try {
+        bytes = await fs.readFile(backup);
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+      }
+      if (bytes && !bytes.equals(this.asyncLegacy.bytes))
+        throw new ToolRuntimeError(
+          "LEGACY_TASK_BACKUP_CONFLICT",
+          "旧异步任务备份内容不同，请检查后重新启动"
+        );
+      if (!bytes) await writeAtomic(backup, this.asyncLegacy.bytes, 0o600);
+      const current = await this.readSource(LEGACY_ASYNC_FILE);
+      if (!current || !current.bytes.equals(this.asyncLegacy.bytes))
+        throw new ToolRuntimeError(
+          "LEGACY_TASK_CHANGED",
+          "旧异步任务在迁移时发生变化，请重新启动"
+        );
+    }
     // Legacy imports always capture every record, including already-terminal tasks.
     const replace = taskIds === undefined || this.legacy !== undefined;
-    const selected = replace ? undefined : new Set(taskIds);
+    const selected = replace
+      ? undefined
+      : new Set([
+          ...(taskIds ?? []),
+          ...(this.asyncLegacy?.records.map((r) => r.snapshot.id) ?? []),
+        ]);
     const put = db.prepare(
       `INSERT INTO tool_tasks(id,operation_id,ordinal,fingerprint,snapshot_json,admission_json) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET operation_id=excluded.operation_id,fingerprint=excluded.fingerprint,snapshot_json=excluded.snapshot_json,admission_json=excluded.admission_json`
     );
@@ -183,8 +274,16 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
         if (value === undefined) removeResult.run(snapshot.id);
         else result.run(snapshot.id, JSON.stringify(value));
       });
+      if (this.asyncLegacy)
+        db.prepare(
+          "INSERT INTO tool_legacy_imports(source,hash) VALUES(?,?) ON CONFLICT(source) DO UPDATE SET hash=excluded.hash"
+        ).run(
+          LEGACY_ASYNC_FILE,
+          createHash("sha256").update(this.asyncLegacy.bytes).digest("hex")
+        );
       db.exec("COMMIT");
       this.legacy = undefined;
+      this.asyncLegacy = undefined;
     } catch (error) {
       try {
         db.exec("ROLLBACK");

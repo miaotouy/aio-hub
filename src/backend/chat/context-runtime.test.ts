@@ -98,14 +98,8 @@ beforeAll(async () => {
   );
 }, 30000);
 afterAll(() => cleanup(runtimeRoot));
-beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-context-preview-"));
-  lookup = async () => null;
-  listLibraries = async () => [];
-  recall = async () => {
-    throw Error("unexpected Recall call");
-  };
-  runtime = new BackgroundRuntimeServices(root, undefined, undefined, {
+function createRuntime() {
+  return new BackgroundRuntimeServices(root, undefined, undefined, {
     runtimeRoot,
     listKnowledgeLibraries: () => listLibraries(),
     recall: (command, args, signal) => recall(command, args, signal),
@@ -118,6 +112,15 @@ beforeEach(async () => {
       maxFileSize: 1024 * 1024,
     }),
   });
+}
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-context-preview-"));
+  lookup = async () => null;
+  listLibraries = async () => [];
+  recall = async () => {
+    throw Error("unexpected Recall call");
+  };
+  runtime = createRuntime();
   const owner = runtime.backend!;
   await owner.agents.save({
     operationId: crypto.randomUUID(),
@@ -1339,4 +1342,67 @@ it("uses the same plugin catalogue and executable extension for preview and prod
     spy.mockRestore();
     settingsSpy.mockRestore();
   }
+});
+
+it("hydrates a cold migrated tool result through the production preview pipeline without mutating saved messages", async () => {
+  await runtime.shutdown();
+  await put("tool-calling/async-tasks.json", {
+    version: "1.0.0",
+    tasks: {
+      task_saved: {
+        taskId: "task_saved",
+        requestId: "legacy-request",
+        toolId: "old-tool",
+        methodName: "run",
+        toolName: "Old tool",
+        args: {},
+        createdAt: 1,
+        completedAt: 2,
+        status: "completed",
+        cancellable: true,
+        result: "Migrated context result",
+      },
+    },
+  });
+  runtime = createRuntime();
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  saved.detail.nodes.user.role = "tool";
+  saved.detail.nodes.user.content = JSON.stringify({
+    type: "async_task",
+    taskId: "task_saved",
+  });
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.index.repositoryRevision!,
+    session: { ...saved.index, ...saved.detail },
+  });
+  const config = await call("chat.readPipelineSettings", null);
+  const snapshot =
+    config.result as import("../../shared/runtime/chat-pipeline-settings").ChatPipelineSettingsSnapshot;
+  const settings = {
+    ...snapshot.settings,
+    enabledProcessorIds: [
+      ...new Set([
+        ...snapshot.settings.enabledProcessorIds,
+        "async-task-processor",
+      ]),
+    ],
+  };
+  expect(
+    await call("chat.savePipelineSettings", {
+      operationId: crypto.randomUUID(),
+      expectedRevision: snapshot.revision,
+      settings,
+    })
+  ).toMatchObject({ ok: true });
+  const result = await preview();
+  expect(JSON.stringify(result.finalMessages)).toContain(
+    "Migrated context result"
+  );
+  expect(
+    (await runtime.backend!.sessions.get("session"))!.detail.nodes.user.content
+  ).toContain("task_saved");
+  expect((await runtime.backend!.tools.history({})).tasks).toContainEqual(
+    expect.objectContaining({ id: "task_saved", status: "completed" })
+  );
 });

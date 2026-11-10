@@ -249,7 +249,7 @@ export interface ToolContext {
   reportStatus: (message: string, progress?: number) => void;
 
   /**
-   * 取消信号（异步任务由 TaskManager 提供；同步 Tool Calling/VCP 调用也会在超时或断线时 abort）
+   * 执行所有者提供的取消信号；同步 Tool Calling/VCP 调用也会在超时或断线时 abort
    */
   signal?: AbortSignal;
 
@@ -267,7 +267,7 @@ export interface ToolContext {
 
   /**
    * 是否处于异步任务模式
-   * - true：由 TaskManager 管理，支持持久化进度、取消、重试
+   * - true：由后台任务运行时管理，进度与取消跟随后台任务生命周期
    * - false：同步阻塞执行，进度仅用于实时 UI 反馈
    */
   isAsync: boolean;

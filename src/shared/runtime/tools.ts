@@ -116,6 +116,15 @@ export interface ToolTaskSnapshot {
   /** Backend-selected descriptive parameters for audit views; null records capture being disabled. */
   requestSummary?: ToolArguments | null;
   approval?: ToolApproval;
+  /** Imported window-era history; execution continues through the current tool catalogue. */
+  legacyAsync?: {
+    requestId: string;
+    toolName: string;
+    startedAt?: number;
+    completedAt?: number;
+    retriedFrom?: string;
+    resultAssetIds?: string[];
+  };
   caller?: "agent" | "user" | "vcp";
   source?: { kind: "vcp"; server: string; requestId: string };
   agent?: { id: string; revision: number };

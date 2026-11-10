@@ -42,19 +42,18 @@ export function extractTaskId(content: string): string | null {
     // 尝试解析为 JSON
     const parsed = JSON.parse(content);
 
-    // 检查是否包含 taskId 字段
-    if (parsed && typeof parsed === "object" && "taskId" in parsed) {
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed.taskId === "string" &&
+      parsed.taskId.length > 0 &&
+      parsed.taskId.length <= 128
+    )
       return parsed.taskId;
-    }
-
-    // 检查是否是异步任务响应格式
-    if (parsed && parsed.type === "async_task" && parsed.taskId) {
-      return parsed.taskId;
-    }
   } catch {
     // 不是 JSON，尝试正则匹配
     const match = content.match(/"taskId"\s*:\s*"([^"]+)"/);
-    if (match) {
+    if (match && match[1].length <= 128) {
       return match[1];
     }
   }

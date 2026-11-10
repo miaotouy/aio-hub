@@ -57,6 +57,8 @@ const summary = computed(() => {
     return `有 ${state.value.inputCount} 处导入暂存需要检查，请按显示路径保存要保留的文件。`;
   if (state.value.inputOrphanCount)
     return `发现 ${state.value.inputOrphanCount} 处遗留导入目录，请确认原实例已退出，再登记保留并另存。`;
+  if (state.value.legacyTransferCount)
+    return `发现 ${state.value.legacyTransferCount} 处旧暂存目录，请确认原实例已退出，再登记保留并另存。`;
   if (state.value.orphanCount)
     return `发现 ${state.value.orphanCount} 处遗留工作目录，可登记保留后另存与整理。`;
   if (state.value.retained.some((site) => site.cleanup))
@@ -188,15 +190,20 @@ async function retainInput(
     busy.value = false;
   }
 }
-async function retainWorkspace(workspace: RepositoryOrphanWorkspace) {
+async function retainWorkspace(
+  workspace: RepositoryOrphanWorkspace,
+  legacy = false
+) {
   if (busy.value || !workspace.reviewToken) return;
   busy.value = true;
   problem.value = "";
   problemSite.value = workspace.directory;
   try {
     await ElMessageBox.confirm(
-      "将把此目录登记为独立保留现场。请确认原后台已经退出；登记后可另存副本、核对并显式清理原目录。目录内现有文件保持原样。",
-      "登记遗留工作目录",
+      legacy
+        ? "请确认使用旧暂存目录的原应用实例已经退出。登记后会保留整份旧导入与兼容导出文件，并停止接受此旧路径的新导入；随后可另存、核对并确认清理。"
+        : "将把此目录登记为独立保留现场。请确认原后台已经退出；登记后可另存副本、核对并显式清理原目录。目录内现有文件保持原样。",
+      legacy ? "保留旧暂存目录" : "登记遗留工作目录",
       {
         confirmButtonText: "确认登记",
         cancelButtonText: "取消",
@@ -206,7 +213,9 @@ async function retainWorkspace(workspace: RepositoryOrphanWorkspace) {
     );
     state.value =
       await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
-        "repositories.retainWorkspace",
+        legacy
+          ? "repositories.retainLegacyTransfer"
+          : "repositories.retainWorkspace",
         { name: workspace.name, reviewToken: workspace.reviewToken },
         120000
       );
@@ -538,6 +547,52 @@ watch(visible, (value) => {
           {{ state.inputOrphans?.length ?? 0 }} 处；处理后刷新可继续查看。
         </p>
       </details>
+      <p
+        v-if="state?.legacyTransferProblem"
+        class="recovery-error"
+        role="alert"
+      >
+        {{ state.legacyTransferProblem }}
+      </p>
+      <details v-if="state?.legacyTransferCount" class="retained-sites" open>
+        <summary>旧暂存目录（{{ state.legacyTransferCount }} 处）</summary>
+        <p class="recovery-hint">
+          旧导入与兼容导出文件按整份目录保留。请确认原实例已经退出，再登记并另存核对。
+        </p>
+        <ol class="recovery-issues">
+          <li v-for="transfer in state.legacyTransfers" :key="transfer.name">
+            <dl>
+              <dt>暂存目录</dt>
+              <dd>{{ transfer.directory }}</dd>
+              <template v-if="transfer.reviewToken"
+                ><dt>文件数量</dt>
+                <dd>{{ transfer.fileCount }}</dd>
+                <dt>文件大小</dt>
+                <dd>
+                  {{ (transfer.totalBytes / 1024 / 1024).toFixed(1) }} MB
+                </dd></template
+              >
+            </dl>
+            <p v-if="transfer.problem" class="recovery-error">
+              {{ transfer.problem }}
+            </p>
+            <div class="site-actions">
+              <el-button
+                :disabled="busy || !transfer.reviewToken"
+                @click="retainWorkspace(transfer, true)"
+                >登记保留</el-button
+              >
+            </div>
+            <p
+              v-if="problemSite === transfer.directory && problem"
+              class="recovery-error"
+              role="alert"
+            >
+              {{ problem }}
+            </p>
+          </li>
+        </ol>
+      </details>
       <p v-if="state?.orphanProblem" class="recovery-error" role="alert">
         {{ state.orphanProblem }}
       </p>
@@ -610,11 +665,13 @@ watch(visible, (value) => {
                 {{
                   site.kind === "import-input"
                     ? "导入暂存目录"
-                    : site.kind === "orphan-workspace"
-                      ? "遗留工作目录"
-                      : group.completed
-                        ? "原保护区"
-                        : "旧内容保护区"
+                    : site.kind === "legacy-transfer"
+                      ? "旧暂存目录"
+                      : site.kind === "orphan-workspace"
+                        ? "遗留工作目录"
+                        : group.completed
+                          ? "原保护区"
+                          : "旧内容保护区"
                 }}
               </dt>
               <dd>{{ site.backupPath }}</dd>

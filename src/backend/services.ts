@@ -299,9 +299,10 @@ export class BackendServices {
         undefined,
         new RepositorySnapshotLeases(root)
       ));
-    repositoryArchives.setInputValidation((command) =>
-      this.repositoryInputs.verify(command)
-    );
+    repositoryArchives.setInputValidation(async (command) => {
+      await this.repositoryFiles.assertLegacyTransferOpen(command);
+      await this.repositoryInputs.verify(command);
+    });
     repositoryArchives.setImportScope((action) =>
       this.repositoryAccess.restore(action)
     );
@@ -660,6 +661,8 @@ export class BackendServices {
       const tidyRecovery = method === "repositories.tidyRecovery";
       const retainWorkspace = method === "repositories.retainWorkspace";
       const retainInput = method === "repositories.retainInput";
+      const retainLegacyTransfer =
+        method === "repositories.retainLegacyTransfer";
       if (preserve) {
         assertArguments(payload);
         if (
@@ -693,7 +696,7 @@ export class BackendServices {
             "INVALID_ARGUMENTS",
             "请刷新导入暂存后重新确认"
           );
-      } else if (retainWorkspace) {
+      } else if (retainWorkspace || retainLegacyTransfer) {
         assertArguments(payload);
         if (
           Object.keys(payload).length !== 2 ||
@@ -769,6 +772,12 @@ export class BackendServices {
             command.reviewToken,
             (record) => this.repositoryFiles.retainInput(record),
             await this.repositoryFiles.retainedInputs()
+          );
+        } else if (retainLegacyTransfer) {
+          const command = payload as { name: string; reviewToken: string };
+          await this.repositoryFiles.retainLegacyTransfer(
+            command.name,
+            command.reviewToken
           );
         } else if (retainWorkspace) {
           const command = payload as { name: string; reviewToken: string };

@@ -205,6 +205,7 @@ export class RepositoryFileTransaction {
         ...(await this.journals.reviewPreparedRecovery()),
         ...(await this.journals.inspectRetainedRecovery()),
         ...(await this.journals.inspectOrphanWorkspaces()),
+        ...(await this.journals.legacyTransfers()),
       }),
       true
     );
@@ -242,6 +243,22 @@ export class RepositoryFileTransaction {
           operationId,
           this.checkLock
         ),
+      true
+    );
+  }
+  retainLegacyTransfer(name: string, token: string) {
+    return this.serial(
+      () => this.journals.retainLegacyTransfer(name, token, this.checkLock),
+      true
+    );
+  }
+  assertLegacyTransferOpen(
+    command:
+      | import("../../shared/runtime/repository-archive").RepositoryRestoreCommand
+      | import("../../shared/runtime/repository-archive").RepositoryFileRestoreCommand
+  ) {
+    return this.serial(
+      () => this.journals.assertLegacyTransferOpen(command),
       true
     );
   }

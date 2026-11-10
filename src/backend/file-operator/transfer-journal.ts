@@ -22,6 +22,13 @@ import {
   type RetainedInputRecord,
 } from "../repository-archive/input-recovery";
 
+import {
+  parseLegacyTransfer,
+  inspectLegacyTransfers,
+  retainLegacyTransfer,
+  assertLegacyTransferOpen,
+} from "../repository-archive/legacy-transfers";
+
 export const FILE_REPLACEMENT_ROOT = "backend/file-replacements";
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export type ReplacementPhase =
@@ -794,11 +801,32 @@ export class FileReplacementJournals {
   }
   private retainedRecord(text: string) {
     const record = JSON.parse(text);
+    if (record?.kind === "legacy-transfer")
+      return parseLegacyTransfer(this.root, record);
     if (record?.kind === "import-input")
       return parseRetainedInput(this.root, record);
     return record?.kind === "orphan-workspace"
       ? parseOrphanWorkspace(this.root, record)
       : parse(text);
+  }
+  async legacyTransfers() {
+    return inspectLegacyTransfers(this.root, await this.database());
+  }
+  async retainLegacyTransfer(name: string, token: string, guard: () => void) {
+    return retainLegacyTransfer(
+      this.root,
+      await this.database(),
+      name,
+      token,
+      guard
+    );
+  }
+  async assertLegacyTransferOpen(
+    command:
+      | import("../../shared/runtime/repository-archive").RepositoryRestoreCommand
+      | import("../../shared/runtime/repository-archive").RepositoryFileRestoreCommand
+  ) {
+    return assertLegacyTransferOpen(this.root, await this.database(), command);
   }
   async retainedInputs() {
     const db = await this.database();

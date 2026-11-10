@@ -127,11 +127,22 @@ export interface RepositoryOrphanWorkspace {
   reviewToken?: string;
   problem?: string;
 }
+export const LEGACY_TRANSFER_ROOTS = {
+  sessions: "llm-chat/session-transfer",
+  tools: "backend/tool-transfer",
+  domains: "backend/repository-transfer",
+} as const;
+export interface RepositoryLegacyTransfer extends Omit<
+  RepositoryOrphanWorkspace,
+  "name"
+> {
+  name: keyof typeof LEGACY_TRANSFER_ROOTS;
+}
 export interface RepositoryOrphanInput extends RepositoryOrphanWorkspace {
   registrationPending?: boolean;
 }
 export interface RetainedRepositoryRecovery {
-  kind?: "orphan-workspace" | "import-input";
+  kind?: "orphan-workspace" | "import-input" | "legacy-transfer";
   storage?: RetainedRecoveryStorage;
   cleanup?: RetainedRecoveryCleanup;
   siteId: string;
@@ -142,6 +153,9 @@ export interface RetainedRepositoryRecovery {
   retainedAt: number;
 }
 export interface RepositoryRecoveryStatus {
+  legacyTransferCount?: number;
+  legacyTransfers?: RepositoryLegacyTransfer[];
+  legacyTransferProblem?: string;
   inputOrphanCount?: number;
   inputOrphans?: RepositoryOrphanInput[];
   inputOrphanProblem?: string;
@@ -173,6 +187,7 @@ export const REPOSITORY_RECOVERY_METHODS = [
   "repositories.tidyRecovery",
   "repositories.retainWorkspace",
   "repositories.retainInput",
+  "repositories.retainLegacyTransfer",
 ] as const;
 export interface RepositoryArchiveRpc {
   "repositories.beginInput": {
@@ -181,6 +196,10 @@ export interface RepositoryArchiveRpc {
   };
   "repositories.sealInput": { params: RepositoryInputLease; result: null };
   "repositories.releaseInput": { params: RepositoryInputLease; result: null };
+  "repositories.retainLegacyTransfer": {
+    params: { name: keyof typeof LEGACY_TRANSFER_ROOTS; reviewToken: string };
+    result: RepositoryRecoveryStatus;
+  };
   "repositories.retainInput": {
     params: { operationId: string; reviewToken: string };
     result: RepositoryRecoveryStatus;

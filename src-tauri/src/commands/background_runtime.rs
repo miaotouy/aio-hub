@@ -789,6 +789,7 @@ pub async fn background_runtime_call(
             | "repositories.tidyRecovery"
             | "repositories.retainWorkspace"
             | "repositories.retainInput"
+            | "repositories.retainLegacyTransfer"
             | "repositories.beginInput"
             | "repositories.sealInput"
             | "repositories.releaseInput"

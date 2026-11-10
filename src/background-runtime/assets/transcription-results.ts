@@ -14,10 +14,13 @@ import type {
   TranscriptionResultReceipt,
   TranscriptionResultSnapshot,
   TranscriptionResultSave,
+  TranscriptionResultDelete,
+  TranscriptionResultDeleteTarget,
 } from "../../shared/transcription/results";
 interface EditState {
   version: 1;
   generation: string;
+  cleanup?: string;
   operations: {
     id: string;
     fingerprint: string;
@@ -61,6 +64,7 @@ function state(entry: CatalogEntry): EditState | undefined {
     (!value ||
       value.version !== 1 ||
       !isId(value.generation) ||
+      (value.cleanup !== undefined && !isId(value.cleanup)) ||
       !Array.isArray(value.operations) ||
       value.operations.length > 128 ||
       value.operations.some(
@@ -224,4 +228,167 @@ export async function saveResult(
     );
   await store.save(new Map(store.entries).set(entry.id, entry));
   return { ...receipt, text: command.text };
+}
+
+export function resultDelete(
+  value: Record<string, unknown>
+): TranscriptionResultDelete {
+  if (
+    Object.keys(value).some(
+      (key) => !["operationId", "assetId", "expectedRevision"].includes(key)
+    ) ||
+    !isId(value.operationId) ||
+    !isId(value.assetId) ||
+    typeof value.expectedRevision !== "string" ||
+    !/^[a-f0-9]{64}$/.test(value.expectedRevision)
+  )
+    invalid();
+  return value as unknown as TranscriptionResultDelete;
+}
+export async function prepareResultDelete(
+  store: AssetStore,
+  command: TranscriptionResultDelete
+): Promise<TranscriptionResultDeleteTarget> {
+  const prior = state(store.get(command.assetId))?.operations.find(
+    (op) => op.id === command.operationId
+  );
+  if (prior)
+    throw new ToolRuntimeError(
+      "TRANSCRIPTION_RESULT_OPERATION_CONFLICT",
+      "该删除标识已有操作回执，请重新加载后确认删除"
+    );
+  const snapshot = await readResult(store, command.assetId);
+  if (snapshot.revision !== command.expectedRevision)
+    throw new ToolRuntimeError(
+      "TRANSCRIPTION_RESULT_CONFLICT",
+      "转写内容已有更新，请重新加载后确认删除"
+    );
+  return {
+    root: store.root,
+    directory: path.posix.dirname(
+      transcriptionResultPath(store.get(command.assetId))
+    ),
+  };
+}
+function deleteScope(
+  store: AssetStore,
+  command: TranscriptionResultDelete,
+  target: TranscriptionResultDeleteTarget
+) {
+  if (
+    !target ||
+    target.root !== store.root ||
+    typeof target.directory !== "string" ||
+    !/^derived\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+$/.test(
+      target.directory
+    ) ||
+    path.posix.basename(target.directory) !== command.assetId
+  )
+    throw new ToolRuntimeError(
+      "TRANSCRIPTION_RESULT_DELETE_SCOPE",
+      "资产目录已切换，请切回原目录后重试删除"
+    );
+  const entry = store.entries.get(command.assetId);
+  if (
+    entry &&
+    path.posix.dirname(transcriptionResultPath(entry)) !== target.directory
+  )
+    throw new ToolRuntimeError(
+      "TRANSCRIPTION_RESULT_DELETE_SCOPE",
+      "资产路径已更新，请恢复原路径后重试删除"
+    );
+  return entry;
+}
+/** Commit the absence and its receipt before touching any previously published body. */
+export async function removeResult(
+  store: AssetStore,
+  command: TranscriptionResultDelete,
+  target: TranscriptionResultDeleteTarget
+): Promise<TranscriptionResultSnapshot> {
+  const found = deleteScope(store, command, target);
+  if (!found)
+    return {
+      assetId: command.assetId,
+      revision: hash([target, command.operationId, "missing"]),
+      text: null,
+    };
+  const previous = state(found),
+    prior = previous?.operations.find((op) => op.id === command.operationId);
+  if (prior) {
+    if (prior.fingerprint !== hash(command))
+      throw new ToolRuntimeError(
+        "TRANSCRIPTION_RESULT_OPERATION_CONFLICT",
+        "该删除标识已用于其他操作，请重新加载后确认删除"
+      );
+    return { ...structuredClone(prior.receipt), text: null };
+  }
+  const entry = structuredClone(found),
+    generation = randomUUID();
+  if (entry.derived) {
+    delete entry.derived.transcription;
+    if (!Object.keys(entry.derived).length) delete entry.derived;
+  }
+  const receipt = {
+    assetId: entry.id,
+    revision: hash([store.root, entry.path, null, null, generation]),
+  };
+  (
+    entry as CatalogEntry & { _transcriptionEdits: EditState }
+  )._transcriptionEdits = {
+    version: 1,
+    generation,
+    cleanup: command.operationId,
+    operations: [
+      ...(previous?.operations ?? []),
+      { id: command.operationId, fingerprint: hash(command), receipt },
+    ].slice(-128),
+  };
+  await store.save(new Map(store.entries).set(entry.id, entry));
+  return { ...receipt, text: null };
+}
+/** The durable absence remains retryable if a body or final cleanup checkpoint cannot be removed. */
+export async function cleanupResultDelete(
+  store: AssetStore,
+  command: TranscriptionResultDelete,
+  target: TranscriptionResultDeleteTarget
+) {
+  const entry = deleteScope(store, command, target),
+    pending = entry && state(entry)?.cleanup;
+  if (entry && !pending) return;
+  if (pending && pending !== command.operationId)
+    throw new ToolRuntimeError(
+      "TRANSCRIPTION_RESULT_DELETE_PENDING",
+      "请先确认已有的转写删除"
+    );
+  const directory = await assetPath(store.root, target.directory);
+  let files;
+  try {
+    files = await fs.opendir(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (files)
+    for await (const file of files) {
+      if (
+        file.name !== "transcription.md" &&
+        !/^transcription-edit-[a-zA-Z0-9_-]{1,256}[.]md$/.test(file.name)
+      )
+        continue;
+      const relative = target.directory + "/" + file.name;
+      if (
+        [...store.entries.values()].some((asset) =>
+          Object.values(asset.derived ?? {}).some(
+            (info) => info.path === relative
+          )
+        )
+      )
+        continue;
+      await fs.rm(await assetPath(store.root, relative), { force: true });
+    }
+  if (entry) {
+    const next = structuredClone(entry);
+    delete (next as CatalogEntry & { _transcriptionEdits: EditState })
+      ._transcriptionEdits.cleanup;
+    await store.save(new Map(store.entries).set(entry.id, next));
+  }
 }

@@ -22,6 +22,7 @@
     height="85vh"
     :show-close-button="!isSaving && !isDeleting"
     :close-on-backdrop-click="false"
+    :before-close="() => !isSaving && !isDeleting"
     @update:model-value="$emit('update:modelValue', $event)"
     @close="handleClose"
   >
@@ -422,6 +423,7 @@ const handleSave = async () => {
 
 const handleDelete = async () => {
   if (isSaving.value || isDeleting.value) return;
+  isDeleting.value = true;
   try {
     await ElMessageBox.confirm(
       "确定要删除该资产的转写内容吗？此操作不可撤销，且会物理删除转写文件。",
@@ -433,7 +435,6 @@ const handleDelete = async () => {
         lockScroll: false,
       }
     );
-    isDeleting.value = true;
     saveError.value = "";
     if (!props.deleteContent) throw Error("删除入口尚未就绪，请重新打开后重试");
     await props.deleteContent();

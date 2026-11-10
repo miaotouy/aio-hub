@@ -15,7 +15,35 @@ export interface TranscriptionResultSave {
   expectedRevision: string;
   text: string;
 }
+export interface TranscriptionResultDelete {
+  operationId: string;
+  assetId: string;
+  expectedRevision: string;
+}
+export interface TranscriptionResultDeleteTarget {
+  root: string;
+  directory: string;
+}
+export interface TranscriptionResultDeletion {
+  command: TranscriptionResultDelete;
+  fingerprint: string;
+  target: TranscriptionResultDeleteTarget;
+  createdAt: number;
+  status: "pending" | "completed" | "interrupted";
+  receipt?: TranscriptionResultSnapshot;
+}
 export interface TranscriptionResultsPort {
+  prepareDelete(
+    command: TranscriptionResultDelete
+  ): Promise<TranscriptionResultDeleteTarget>;
+  remove(
+    command: TranscriptionResultDelete,
+    target: TranscriptionResultDeleteTarget
+  ): Promise<TranscriptionResultSnapshot>;
+  cleanup(
+    command: TranscriptionResultDelete,
+    target: TranscriptionResultDeleteTarget
+  ): Promise<void>;
   read(assetId: string): Promise<TranscriptionResultSnapshot>;
   replay(
     command: TranscriptionResultSave

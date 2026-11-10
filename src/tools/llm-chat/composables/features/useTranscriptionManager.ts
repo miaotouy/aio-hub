@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { invokeAsset } from "@/services/backend-assets-client";
+import { useTranscriptionManager as useSharedTranscriptionManager } from "@/tools/transcription/composables/useTranscriptionManager";
+import type { TranscriptionResultDraft } from "@/services/transcription-result-editor";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { watch, computed } from "vue";
 import { listen, type UnlistenFn } from "@/platform/native/events";
@@ -339,20 +340,12 @@ export function useTranscriptionManager() {
   };
 
   /**
-   * 删除转写（物理删除衍生数据文件和 Catalog 中的记录）
+   * 按已读取版本删除转写，等待共享后台完成清理并确认回执
    */
-  const deleteTranscription = async (assetId: string) => {
-    await invokeAsset("remove_asset_derived_data", {
-      assetId,
-      key: "transcription",
-    });
-    // 显式从 store 中移除任务，防止 completed 状态的任务残留导致 UI 误判
-    const task = transcriptionStore.getTaskByAssetId(assetId);
-    if (task) {
-      transcriptionStore.removeTask(task.id);
-    }
-    cancelTranscription(assetId);
-  };
+  const deleteTranscription = (
+    assetId: string,
+    draft?: TranscriptionResultDraft
+  ) => useSharedTranscriptionManager().deleteTranscription(assetId, draft);
 
   /**
    * 获取转写文本

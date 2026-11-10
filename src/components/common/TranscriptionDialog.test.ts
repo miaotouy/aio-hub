@@ -21,7 +21,8 @@ vi.mock("@/utils/logger", () => ({
 vi.mock("@/utils/customMessage", () => ({
   customMessage: { success: vi.fn(), error: vi.fn() },
 }));
-vi.mock("element-plus", () => ({ ElMessageBox: { confirm: async () => {} } }));
+const { confirm } = vi.hoisted(() => ({ confirm: vi.fn(async () => {}) }));
+vi.mock("element-plus", () => ({ ElMessageBox: { confirm } }));
 vi.mock("./RichCodeEditor.vue", () => ({
   default: {
     props: ["modelValue"],
@@ -63,9 +64,16 @@ function dialog(props: Record<string, unknown>) {
     global: {
       stubs: {
         BaseDialog: defineComponent({
-          props: ["modelValue"],
+          props: ["modelValue", "beforeClose"],
+          emits: ["update:modelValue"],
+          methods: {
+            async close() {
+              if (!this.beforeClose || (await this.beforeClose()))
+                this.$emit("update:modelValue", false);
+            },
+          },
           template:
-            '<section v-if="modelValue"><slot name="content"/><slot name="footer"/></section>',
+            '<section v-if="modelValue" tabindex="-1" @keydown.esc="close"><slot name="content"/><slot name="footer"/></section>',
         }),
         DocumentViewer: true,
         FileIcon: true,
@@ -87,6 +95,8 @@ it("waits for save acknowledgement and keeps the editable draft after rejection"
   expect(wrapper.find(".btn-primary").attributes("disabled")).toBeDefined();
   const cancel = wrapper.findAll(".right-actions button")[0];
   await cancel.trigger("click");
+  await wrapper.find("section").trigger("keydown", { key: "Escape" });
+  await flushPromises();
   expect(wrapper.emitted("update:modelValue")).toBeUndefined();
   pending.reject(Error("conflict"));
   await flushPromises();
@@ -101,10 +111,20 @@ it("waits for save acknowledgement and keeps the editable draft after rejection"
 });
 it("waits for delete acknowledgement and preserves content after failure", async () => {
   const pending = gate(),
+    confirmation = gate(),
     remove = vi.fn(() => pending.promise),
-    wrapper = dialog({ deleteContent: remove });
+    wrapper = dialog({ deleteContent: remove }),
+    previousConfirmations = confirm.mock.calls.length;
+  confirm.mockImplementationOnce(() => confirmation.promise);
   await flushPromises();
   await wrapper.find(".btn-delete-hover").trigger("click");
+  await wrapper.find(".btn-delete-hover").trigger("click");
+  await wrapper.find("section").trigger("keydown", { key: "Escape" });
+  await flushPromises();
+  expect(confirm).toHaveBeenCalledTimes(previousConfirmations + 1);
+  expect(remove).not.toHaveBeenCalled();
+  expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+  confirmation.resolve();
   await flushPromises();
   expect(remove).toHaveBeenCalledOnce();
   expect(wrapper.find(".btn-primary").attributes("disabled")).toBeDefined();
@@ -113,5 +133,8 @@ it("waits for delete acknowledgement and preserves content after failure", async
   expect(wrapper.find("textarea").element).toHaveProperty("value", "Original");
   expect(wrapper.find("[role=alert]").exists()).toBe(true);
   expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+  await wrapper.find("section").trigger("keydown", { key: "Escape" });
+  await flushPromises();
+  expect(wrapper.emitted("update:modelValue")).toEqual([[false]]);
   wrapper.unmount();
 });

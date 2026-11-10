@@ -360,7 +360,7 @@ const handleTranscriptionClick = async (e: Event) => {
         transcriptionViewer.close();
       },
       onDelete: async () => {
-        await deleteTranscription(asset.id);
+        await deleteTranscription(asset.id, draft);
         // 关键：手动移除本地响应式对象的转写元数据，让 UI 状态立刻变回"未转写"
         if (asset.metadata?.derived) {
           delete asset.metadata.derived.transcription;

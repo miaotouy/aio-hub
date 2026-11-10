@@ -27,6 +27,11 @@ export interface TranscriptionJob extends TranscriptionJobSnapshot {
 }
 export const transcriptionJobTerminal = (job: TranscriptionJobSnapshot) =>
   ["completed", "error", "cancelled", "interrupted"].includes(job.status);
+import { deletionRecord } from "../transcription/deletion-records";
+import type {
+  TranscriptionResultDeletion,
+  TranscriptionResultSnapshot,
+} from "../../shared/transcription/results";
 const FILE = "transcription/tasks.sqlite";
 /** Private durable queue; it shares the repository's Bun/Node SQLite adapter, not session data. */
 export class TranscriptionJournal {
@@ -54,7 +59,9 @@ export class TranscriptionJournal {
       this.db = await openSessionDatabase(filename);
       this.db
         .exec(`CREATE TABLE IF NOT EXISTS transcription_tasks (id TEXT PRIMARY KEY, operation_id TEXT UNIQUE NOT NULL, asset_id TEXT NOT NULL, status TEXT NOT NULL, body_json TEXT NOT NULL);
-        CREATE UNIQUE INDEX IF NOT EXISTS transcription_active_asset ON transcription_tasks(asset_id) WHERE status IN ('queued','processing','retrying','publishingFailure','publishingSuccess');`);
+        CREATE UNIQUE INDEX IF NOT EXISTS transcription_active_asset ON transcription_tasks(asset_id) WHERE status IN ('queued','processing','retrying','publishingFailure','publishingSuccess');
+        CREATE TABLE IF NOT EXISTS transcription_result_deletions(operation_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, status TEXT NOT NULL, body_json TEXT NOT NULL);
+        CREATE UNIQUE INDEX IF NOT EXISTS transcription_pending_deletion ON transcription_result_deletions(asset_id) WHERE status='pending';`);
       await migrateLegacyTranscriptionTasks(this.root, this.db);
     })());
     for (const suffix of ["", "-wal", "-shm", "-journal"])
@@ -204,6 +211,91 @@ export class TranscriptionJournal {
           ).run(JSON.stringify(next), job.id);
         }
         db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    });
+  }
+  private decodeDeletion(row: Record<string, unknown>) {
+    const record = deletionRecord(JSON.parse(String(row.body_json)));
+    if (
+      row.operation_id !== record.command.operationId ||
+      row.asset_id !== record.command.assetId ||
+      row.status !== record.status
+    )
+      throw Error("转写删除记录损坏，原记录已保留，请检查数据目录");
+    return record;
+  }
+  deletions() {
+    return this.run((db) =>
+      db
+        .prepare("SELECT * FROM transcription_result_deletions ORDER BY rowid")
+        .all()
+        .map((row) => this.decodeDeletion(row))
+    );
+  }
+  deletion(operationId: string) {
+    return this.run((db) => {
+      const row = db
+        .prepare(
+          "SELECT * FROM transcription_result_deletions WHERE operation_id=?"
+        )
+        .get(operationId);
+      return row ? this.decodeDeletion(row) : undefined;
+    });
+  }
+  acceptDeletion(record: TranscriptionResultDeletion) {
+    return this.run((db) => {
+      const count = db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM transcription_result_deletions WHERE status='pending'"
+        )
+        .get()!;
+      if (Number(count.count) >= 32)
+        throw Error("待确认的转写删除过多，请先重试已有删除");
+      db.prepare(
+        "INSERT INTO transcription_result_deletions(operation_id,asset_id,status,body_json) VALUES(?,?,?,?)"
+      ).run(
+        record.command.operationId,
+        record.command.assetId,
+        record.status,
+        JSON.stringify(record)
+      );
+    });
+  }
+  completeDeletion(
+    record: TranscriptionResultDeletion,
+    receipt: TranscriptionResultSnapshot
+  ) {
+    return this.run((db) => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const jobs = db
+          .prepare("SELECT body_json FROM transcription_tasks WHERE asset_id=?")
+          .all(record.command.assetId)
+          .map((row) => this.decode(row)!);
+        if (jobs.some((job) => !transcriptionJobTerminal(job)))
+          throw Error("转写删除仍在等待执行排空");
+        const put = db.prepare(
+          "UPDATE transcription_tasks SET body_json=? WHERE id=?"
+        );
+        for (const job of jobs)
+          if (!job.hiddenAt)
+            put.run(
+              JSON.stringify({
+                ...job,
+                hiddenAt: Date.now(),
+                revision: job.revision + 1,
+              }),
+              job.id
+            );
+        const completed = { ...record, status: "completed" as const, receipt };
+        db.prepare(
+          "UPDATE transcription_result_deletions SET status='completed',body_json=? WHERE operation_id=? AND status='pending'"
+        ).run(JSON.stringify(completed), record.command.operationId);
+        db.exec("COMMIT");
+        return completed;
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;

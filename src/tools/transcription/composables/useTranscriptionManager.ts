@@ -1,9 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { invokeAsset } from "@/services/backend-assets-client";
 import type { Asset } from "@/types/asset-management";
 import type { TranscriptionConfig } from "../types";
 import { backendTranscriptionClient } from "@/services/backend-transcription-client";
+import type { TranscriptionResultDraft } from "@/services/transcription-result-editor";
 import { openTranscriptionResult } from "../result-state";
 import { useTranscriptionStore } from "../stores/transcriptionStore";
 /** Command facade and result reading. All scheduling, cancellation and publication belong to Bun. */
@@ -19,16 +19,12 @@ export function useTranscriptionManager() {
     const task = store.getTaskByAssetId(asset.id);
     return task ? ((await store.readTask(task.id)).resultText ?? null) : null;
   };
-  const deleteTranscription = async (assetId: string) => {
-    await store.cancelTask(assetId);
-    await invokeAsset("remove_asset_derived_data", {
-      assetId,
-      key: "transcription",
-    });
-    const ids = store.tasks
-      .filter((task) => task.assetId === assetId)
-      .map((task) => task.id);
-    for (const id of ids) await store.removeTask(id);
+  const deleteTranscription = async (
+    assetId: string,
+    draft?: TranscriptionResultDraft
+  ) => {
+    await (draft ?? (await openTranscriptionResult(assetId))).remove();
+    await store.refreshTasks().catch(() => {});
   };
   return {
     addTask,

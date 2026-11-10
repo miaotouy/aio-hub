@@ -47,7 +47,7 @@ export async function openTranscriptionViewer(asset: Asset): Promise<void> {
         transcriptionViewer.close();
       },
       onDelete: async () => {
-        await useTranscriptionManager().deleteTranscription(asset.id);
+        await useTranscriptionManager().deleteTranscription(asset.id, draft);
         // 同步更新本地 asset 元数据，使右键菜单的 isVisible 条件重新计算
         if (asset.metadata?.derived) {
           delete asset.metadata.derived.transcription;

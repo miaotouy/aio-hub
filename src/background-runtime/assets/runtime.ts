@@ -38,6 +38,20 @@ export class AssetRuntime {
       return this.manager.run(name, { ...args });
     };
     return {
+      prepareDelete: (command) =>
+        run("_prepare_transcription_delete", command) as ReturnType<
+          TranscriptionResultsPort["prepareDelete"]
+        >,
+      remove: (command, target) =>
+        run("_delete_transcription_result", {
+          ...command,
+          target,
+        }) as ReturnType<TranscriptionResultsPort["remove"]>,
+      cleanup: (command, target) =>
+        run("_cleanup_transcription_delete", {
+          ...command,
+          target,
+        }) as ReturnType<TranscriptionResultsPort["cleanup"]>,
       read: (assetId) =>
         run("_read_transcription_result", { assetId }) as ReturnType<
           TranscriptionResultsPort["read"]
@@ -54,6 +68,13 @@ export class AssetRuntime {
   }
   run(command: string, args: Record<string, unknown> = {}) {
     if (this.closing) return Promise.reject(new Error("资产服务正在退出"));
+    if (
+      ["update_asset_derived_data", "remove_asset_derived_data"].includes(
+        command
+      ) &&
+      args.key === "transcription"
+    )
+      return Promise.reject(Error("请通过转写结果入口保存或删除识别内容"));
     if (!commands.has(command))
       return Promise.reject(new Error("资产管理命令无效"));
     return this.manager.run(command, args);

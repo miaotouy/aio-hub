@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   addTask: vi.fn(),
+  deleteTranscription: vi.fn(),
   getAssetById: vi.fn(),
   getProfileById: vi.fn(),
   getTaskByAssetId: vi.fn(),
@@ -42,6 +43,12 @@ vi.mock("../../input/useChatInputManager", () => ({
 
 vi.mock("../../settings/useChatSettings", () => ({
   useChatSettings: () => ({ settings: mocks.settings }),
+}));
+
+vi.mock("@/tools/transcription/composables/useTranscriptionManager", () => ({
+  useTranscriptionManager: () => ({
+    deleteTranscription: mocks.deleteTranscription,
+  }),
 }));
 
 vi.mock("@/tools/transcription/transcription.registry", () => ({
@@ -172,4 +179,19 @@ it("uses the configured reference model when no explicit chat model is supplied"
       ""
     )
   ).toBe(false);
+});
+
+it("forwards chat deletion with its original result draft to the shared background command", async () => {
+  const draft = {
+    snapshot: {
+      assetId: "image-1",
+      revision: "a".repeat(64),
+      text: "original",
+    },
+    save: vi.fn(),
+    remove: vi.fn(),
+  };
+  mocks.deleteTranscription.mockResolvedValueOnce(undefined);
+  await useTranscriptionManager().deleteTranscription("image-1", draft);
+  expect(mocks.deleteTranscription).toHaveBeenCalledWith("image-1", draft);
 });

@@ -10,6 +10,7 @@ import { createNodeLlmTransport } from "./llm-transport";
 import * as network from "../src/background-runtime/host/network/node-fetch";
 import type { LlmProfile } from "../src/types/llm-profiles";
 import type { RepositorySnapshot } from "../src/shared/runtime/repository-archive";
+import type { TranscriptionResultsPort } from "../src/shared/transcription/results";
 import type { ChannelTaskMetadata } from "../src/background-runtime/channel-task-protocol";
 
 const fixtures: { root: string; services: BackgroundRuntimeServices[] }[] = [];
@@ -657,3 +658,47 @@ it("compacts cold transcription history and restores its archive without waiting
     config: { timeout: 240 },
   });
 }, 15000);
+
+// File-only imports share transcription admission even without a transcription database participant.
+it("rejects file restore while a durable transcription deletion is pending and permits retry after cleanup", async () => {
+  const { root, services } = await fixture(),
+    input = await stage(root, { "module/config.json": "after-delete" }),
+    owner = services.chatTranscriptionTasks!,
+    snapshot = { assetId: "asset", revision: "b".repeat(64), text: null },
+    cleanup = vi.fn<TranscriptionResultsPort["cleanup"]>(async () => {
+      throw Error("locked body");
+    });
+  const results: TranscriptionResultsPort = {
+    prepareDelete: async () => ({
+      root,
+      directory: "derived/audio/2026-11/asset",
+    }),
+    remove: async () => snapshot,
+    cleanup,
+    read: async () => snapshot,
+    save: async () => snapshot,
+    replay: async () => undefined,
+  };
+  owner.connectResults(results);
+  const command = {
+    operationId: "pending-delete",
+    assetId: "asset",
+    expectedRevision: "a".repeat(64),
+  };
+  await expect(owner.deleteResult(command)).rejects.toThrow("locked body");
+  expect(await call(services, "repositories.importFiles", input)).toMatchObject(
+    {
+      ok: false,
+      error: { message: "请先停止转写任务，再导入配置" },
+    }
+  );
+  await expect(
+    fs.readFile(path.join(root, "module/config.json"), "utf8")
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  cleanup.mockImplementation(async () => {});
+  await owner.deleteResult(command);
+  await ok(services, "repositories.importFiles", input);
+  expect(await fs.readFile(path.join(root, "module/config.json"), "utf8")).toBe(
+    "after-delete"
+  );
+});

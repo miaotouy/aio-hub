@@ -1,6 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { resultSave } from "../../background-runtime/assets/transcription-results";
+import {
+  resultSave,
+  resultDelete,
+} from "../../background-runtime/assets/transcription-results";
 import type { TranscriptionResultsPort } from "../../shared/transcription/results";
 import { createHash, randomUUID } from "node:crypto";
 import { ChatTranscriptionTasks } from "../chat/transcription-tasks";
@@ -71,7 +74,9 @@ export class TranscriptionRuntime {
     private owner: ChatTranscriptionTasks,
     private host: Pick<BackgroundContextHostCapabilities, "getAssetById">,
     private results?: TranscriptionResultsPort
-  ) {}
+  ) {
+    if (results) owner.connectResults(results);
+  }
   private async view(
     job: TranscriptionJob,
     detail = false
@@ -138,7 +143,8 @@ export class TranscriptionRuntime {
   private async dispatch(method: keyof TranscriptionRpc, payload: unknown) {
     if (
       method === "transcription.result.read" ||
-      method === "transcription.result.save"
+      method === "transcription.result.save" ||
+      method === "transcription.result.delete"
     ) {
       if (!this.results)
         throw new ToolRuntimeError(
@@ -149,6 +155,10 @@ export class TranscriptionRuntime {
         fields(payload, ["assetId"]);
         if (!id(payload.assetId)) invalid();
         return this.results.read(payload.assetId as string);
+      }
+      if (method === "transcription.result.delete") {
+        fields(payload, ["assetId", "operationId", "expectedRevision"]);
+        return this.owner.deleteResult(resultDelete(payload));
       }
       fields(payload, ["assetId", "operationId", "expectedRevision", "text"]);
       const command = resultSave(payload);

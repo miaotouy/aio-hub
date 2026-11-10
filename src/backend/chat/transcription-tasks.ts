@@ -3,7 +3,7 @@
 import { createModuleLogger } from "../logging";
 import { createHash } from "node:crypto";
 import { stableJson } from "../../shared/runtime/json";
-import { assertJson } from "../tools/types";
+import { ToolRuntimeError, assertJson } from "../tools/types";
 import {
   ChatContextConfiguration,
   mergeContextDefaults,
@@ -22,6 +22,13 @@ import {
 import type { TranscriptionConfig } from "../../tools/transcription/types";
 import type { ChatTranscriptionRuntime } from "./transcription-runtime";
 import type { BackgroundContextHostCapabilities } from "../../background-runtime/host/capabilities";
+import type {
+  TranscriptionResultDelete,
+  TranscriptionResultDeletion,
+  TranscriptionResultSnapshot,
+  TranscriptionResultsPort,
+} from "../../shared/transcription/results";
+import { deletionFingerprint } from "../transcription/deletion-records";
 const logger = createModuleLogger("backend/chat/transcription-tasks");
 export interface TranscriptionAdmission {
   operationId: string;
@@ -74,6 +81,13 @@ export class ChatTranscriptionTasks {
   private stopping?: Promise<void>;
   private closing = false;
   private restoring = false;
+  private results?: TranscriptionResultsPort;
+  private deleting = new Map<string, TranscriptionResultDeletion>();
+  private deletionWork = new Map<
+    string,
+    Promise<TranscriptionResultSnapshot>
+  >();
+  private deletionRetries = new Map<string, ReturnType<typeof setTimeout>>();
   constructor(
     root: string,
     private executor: Pick<ChatTranscriptionRuntime, "execute">,
@@ -101,27 +115,37 @@ export class ChatTranscriptionTasks {
     return next;
   }
   repositoryDomain() {
-    return this.journal.repositoryDomain(async (action) => {
-      // Archive ownership recovers records without reading the settings lock it already holds.
-      await this.recover();
-      return this.serial(async () => {
-        const jobs = await this.journal.list();
-        if (
-          this.active.size ||
-          jobs.some((job) => !transcriptionJobTerminal(job))
-        )
-          throw Error("请先停止转写任务，再导入配置");
-        this.restoring = true;
-        if (this.timer) clearTimeout(this.timer);
-        try {
-          return await action();
-        } finally {
-          this.restoring = false;
-          this.notify();
-          this.kick();
-        }
-      });
+    return this.journal.repositoryDomain((action) =>
+      this.withRepositoryRestore(action)
+    );
+  }
+  /** Freeze admissions before archive file owners; nested domain scopes retain the outer pause. */
+  async withRepositoryRestore<T>(action: () => Promise<T>): Promise<T> {
+    // Recovery must remain independent of the configuration lock during a cold restore.
+    await this.recover();
+    const previous = await this.serial(async () => {
+      const jobs = await this.journal.list();
+      if (
+        this.deleting.size ||
+        this.active.size ||
+        jobs.some((job) => !transcriptionJobTerminal(job))
+      )
+        throw Error("请先停止转写任务，再导入配置");
+      const previous = this.restoring;
+      this.restoring = true;
+      if (this.timer) clearTimeout(this.timer);
+      return previous;
     });
+    // Keep the pause, not the queue: the domain restore joins this same owner inside file scopes.
+    try {
+      return await action();
+    } finally {
+      await this.serial(async () => {
+        this.restoring = previous;
+        this.notify();
+        this.kick();
+      });
+    }
   }
   private assertRunning() {
     if (this.restoring) throw Error("配置正在恢复，请稍后重试转写");
@@ -166,12 +190,16 @@ export class ChatTranscriptionTasks {
               : "后台转写已中断，请重新发起任务",
           });
       }
+      for (const record of await this.journal.deletions())
+        if (record.status === "pending")
+          this.deleting.set(record.command.assetId, record);
     })());
   }
   ready() {
     return (this.opening ??= (async () => {
       await this.loadConfig();
       await this.recover();
+      this.resumeDeletions();
       this.kick();
     })());
   }
@@ -242,6 +270,7 @@ export class ChatTranscriptionTasks {
       throw Error("该资产格式暂不支持转写");
     return this.serial(async () => {
       this.assertRunning();
+      this.assertNotDeleting(request.assetId);
       if (observe) {
         const active = await this.journal.activeAsset(request.assetId);
         if (active) return snapshot(active);
@@ -300,10 +329,117 @@ export class ChatTranscriptionTasks {
       this.assertRunning();
       const accepted = await replay?.();
       if (accepted !== undefined) return accepted;
+      this.assertNotDeleting(assetId);
       if (await this.journal.activeAsset(assetId))
         throw Error("该资产已有转写任务，请等待或取消当前任务");
       return action();
     });
+  }
+  connectResults(results: TranscriptionResultsPort) {
+    this.results = results;
+    if (this.opening)
+      void this.opening.then(
+        () => this.resumeDeletions(),
+        () => {}
+      );
+  }
+  private assertNotDeleting(assetId: string) {
+    if (this.deleting.has(assetId))
+      throw new ToolRuntimeError(
+        "TRANSCRIPTION_RESULT_DELETE_PENDING",
+        "该资产正在删除转写，请等待或重试原删除"
+      );
+  }
+  private resumeDeletions() {
+    if (!this.results || this.closing) return;
+    for (const record of this.deleting.values())
+      void this.startDeletion(record).catch(() => {});
+  }
+  async deleteResult(
+    command: TranscriptionResultDelete
+  ): Promise<TranscriptionResultSnapshot> {
+    await this.ready();
+    const record = await this.serial(async () => {
+      this.assertRunning();
+      const prior = await this.journal.deletion(command.operationId);
+      if (prior) {
+        if (prior.fingerprint !== deletionFingerprint(command))
+          throw new ToolRuntimeError(
+            "TRANSCRIPTION_RESULT_OPERATION_CONFLICT",
+            "该删除标识已用于其他操作，请重新加载后确认删除"
+          );
+        if (prior.status === "interrupted")
+          throw new ToolRuntimeError(
+            "TRANSCRIPTION_RESULT_DELETE_INTERRUPTED",
+            "该删除来自配置备份，请重新加载后确认删除"
+          );
+        return prior;
+      }
+      this.assertNotDeleting(command.assetId);
+      if (!this.results) throw Error("转写结果服务尚未连接");
+      const target = await this.results.prepareDelete(command);
+      const accepted: TranscriptionResultDeletion = {
+        command: structuredClone(command),
+        fingerprint: deletionFingerprint(command),
+        target,
+        createdAt: Date.now(),
+        status: "pending",
+      };
+      await this.journal.acceptDeletion(accepted);
+      this.deleting.set(command.assetId, accepted);
+      this.notify();
+      return accepted;
+    });
+    return record.status === "completed"
+      ? structuredClone(record.receipt!)
+      : this.startDeletion(record);
+  }
+  private startDeletion(record: TranscriptionResultDeletion) {
+    const operationId = record.command.operationId,
+      prior = this.deletionWork.get(operationId);
+    if (prior) return prior;
+    const retry = this.deletionRetries.get(operationId);
+    if (retry) clearTimeout(retry);
+    this.deletionRetries.delete(operationId);
+    const work = Promise.resolve().then(async () => {
+      await this.ready();
+      this.assertRunning();
+      const active = await this.journal.activeAsset(record.command.assetId);
+      if (active) {
+        const stopped = await this.cancel(active.id);
+        if (!transcriptionJobTerminal(stopped)) await this.wait(stopped.id);
+      }
+      return this.serial(async () => {
+        this.assertRunning();
+        if (!this.results) throw Error("转写结果服务尚未连接");
+        const receipt = await this.results.remove(
+          record.command,
+          record.target
+        );
+        await this.results.cleanup(record.command, record.target);
+        await this.journal.completeDeletion(record, receipt);
+        this.deleting.delete(record.command.assetId);
+        this.notify();
+        this.kick();
+        return receipt;
+      });
+    });
+    this.deletionWork.set(operationId, work);
+    void work.then(
+      () => this.deletionWork.delete(operationId),
+      () => {
+        this.deletionWork.delete(operationId);
+        if (!this.closing && this.deleting.has(record.command.assetId)) {
+          const timer = setTimeout(() => {
+            this.deletionRetries.delete(operationId);
+            void this.startDeletion(record).catch(() => {});
+          }, 1000);
+          timer.unref?.();
+          this.deletionRetries.set(operationId, timer);
+        }
+      }
+    );
+    return work;
   }
   async hide(ids: readonly string[]) {
     await this.ready();
@@ -408,7 +544,10 @@ export class ChatTranscriptionTasks {
               "retrying",
               "publishingFailure",
               "publishingSuccess",
-            ].includes(job.status) && !this.active.has(job.id)
+            ].includes(job.status) &&
+            !this.active.has(job.id) &&
+            (!this.deleting.has(job.assetId) ||
+              job.status.startsWith("publishing"))
         );
         if (!queued.length) return false;
         const now = Date.now();
@@ -599,6 +738,8 @@ export class ChatTranscriptionTasks {
   shutdown() {
     if (this.stopping) return this.stopping;
     this.closing = true;
+    for (const retry of this.deletionRetries.values()) clearTimeout(retry);
+    this.deletionRetries.clear();
     if (this.timer) clearTimeout(this.timer);
     this.notify();
     for (const active of this.active.values()) active.controller.abort();
@@ -610,6 +751,7 @@ export class ChatTranscriptionTasks {
       await Promise.allSettled(
         [...this.active.values()].map((active) => active.work)
       );
+      await Promise.allSettled(this.deletionWork.values());
       await this.tail;
       await this.journal.close();
     })());

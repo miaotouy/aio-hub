@@ -17,6 +17,10 @@ import {
   replayResult,
   saveResult,
   resultSave,
+  resultDelete,
+  prepareResultDelete,
+  removeResult,
+  cleanupResultDelete,
 } from "./transcription-results";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -733,6 +737,32 @@ export class AssetManager {
     args: Record<string, unknown>
   ): Promise<unknown> {
     switch (name) {
+      case "_prepare_transcription_delete":
+        return prepareResultDelete(this.store, resultDelete(args));
+      case "_delete_transcription_result": {
+        const { target, ...command } = args;
+        const result = await removeResult(
+          this.store,
+          resultDelete(command),
+          target as import("../../shared/transcription/results").TranscriptionResultDeleteTarget
+        );
+        try {
+          const entry = this.store.entries.get(result.assetId);
+          if (entry)
+            this.host.emit("asset-updated", await this.store.asset(entry));
+        } catch {
+          /* Deletion is already committed. */
+        }
+        return result;
+      }
+      case "_cleanup_transcription_delete": {
+        const { target, ...command } = args;
+        return cleanupResultDelete(
+          this.store,
+          resultDelete(command),
+          target as import("../../shared/transcription/results").TranscriptionResultDeleteTarget
+        );
+      }
       case "_read_transcription_result":
         return readResult(this.store, assetId(args.assetId));
       case "_replay_transcription_result":

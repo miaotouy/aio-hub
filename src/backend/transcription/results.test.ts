@@ -128,7 +128,7 @@ it("detects an external body update and preserves legacy bytes and metadata on r
   await fs.mkdir(path.dirname(filename), { recursive: true });
   const original = Buffer.from("\uFEFF原始正文");
   await fs.writeFile(filename, original);
-  await assets.run("update_asset_derived_data", {
+  await assets.manager.run("update_asset_derived_data", {
     assetId: asset.id,
     key: "transcription",
     data: {
@@ -167,7 +167,7 @@ it("preserves unknown catalog fields and accepts a committed save when event del
   ).toEqual({ keep: true });
 });
 it("rejects unrelated paths and missing bodies without creating replacement content", async () => {
-  await assets.run("update_asset_derived_data", {
+  await assets.manager.run("update_asset_derived_data", {
     assetId: asset.id,
     key: "transcription",
     data: { path: "derived/unrelated.md", updatedAt: new Date().toISOString() },
@@ -175,7 +175,7 @@ it("rejects unrelated paths and missing bodies without creating replacement cont
   await expect(assets.transcriptionResults().read(asset.id)).rejects.toThrow(
     "路径"
   );
-  await assets.run("update_asset_derived_data", {
+  await assets.manager.run("update_asset_derived_data", {
     assetId: asset.id,
     key: "transcription",
     data: {

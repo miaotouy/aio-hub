@@ -708,6 +708,7 @@ pub async fn background_runtime_call(
             | "vcpSettings.save"
             | "transcription.result.read"
             | "transcription.result.save"
+            | "transcription.result.delete"
             | "transcription.submit"
             | "transcription.list"
             | "transcription.get"

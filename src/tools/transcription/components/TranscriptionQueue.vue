@@ -314,7 +314,7 @@ const handleViewResult = async (task: TranscriptionTask) => {
           );
       },
       onDelete: async () => {
-        await deleteTranscription(asset.id);
+        await deleteTranscription(asset.id, draft);
         customMessage.success("转写内容已删除");
         transcriptionViewer.close();
       },

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
   TranscriptionResultSave,
+  TranscriptionResultDelete,
   TranscriptionResultSnapshot,
 } from "./results";
 import type {
@@ -56,6 +57,7 @@ export interface TranscriptionSubmit {
 export const TRANSCRIPTION_METHODS = [
   "transcription.result.read",
   "transcription.result.save",
+  "transcription.result.delete",
   "transcription.submit",
   "transcription.list",
   "transcription.get",
@@ -63,6 +65,10 @@ export const TRANSCRIPTION_METHODS = [
   "transcription.hide",
 ] as const;
 export interface TranscriptionRpc {
+  "transcription.result.delete": {
+    params: TranscriptionResultDelete;
+    result: TranscriptionResultSnapshot;
+  };
   "transcription.result.read": {
     params: { assetId: string };
     result: TranscriptionResultSnapshot;

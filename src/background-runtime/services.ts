@@ -514,9 +514,13 @@ export class BackgroundRuntimeServices {
     return task;
   }
   private withRestoredOwners<T>(action: () => Promise<T>): Promise<T> {
-    const owners = [this.tasks, this.models, this.contexts, this.http].filter(
-      (owner) => owner !== undefined
-    );
+    const owners = [
+      this.tasks,
+      this.models,
+      this.contexts,
+      this.http,
+      this.chatTranscriptionTasks,
+    ].filter((owner) => owner !== undefined);
     const enter = (index: number): Promise<T> =>
       index === owners.length
         ? action()

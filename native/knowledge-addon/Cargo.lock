@@ -83,11 +83,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "aiohub-file-metadata"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "aiohub-knowledge-addon"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "aiohub-code-formatter",
+ "aiohub-file-metadata",
  "axum",
  "base64",
  "blake3",

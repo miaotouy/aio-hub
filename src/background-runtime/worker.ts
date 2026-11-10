@@ -1,3 +1,4 @@
+import { configureFileMetadataRuntime } from "../backend/file-operator/metadata";
 import { createBrowserCapturePort } from "./host/browser";
 import { nativeRecallBackupRequest } from "./host/recall-backup";
 import {
@@ -139,6 +140,7 @@ const initialize = (
   context?: BackgroundContextHostCapabilities
 ) => {
   if (services || closing) throw new Error("后台能力已初始化或正在关闭");
+  if (context?.runtimeRoot) configureFileMetadataRuntime(context.runtimeRoot);
   services = new BackgroundRuntimeServices(
     root,
     (snapshot) => write({ type: "key-state", snapshot }),

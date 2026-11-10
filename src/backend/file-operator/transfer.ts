@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import { captureFileMetadata, type FileMetadataSnapshot } from "./metadata";
 import type { Stats } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -129,6 +130,21 @@ function sameFile(a: Info, b: Info) {
     identity(a) === identity(b) && a.size === b.size && a.mtimeMs === b.mtimeMs
   );
 }
+async function preserveMetadata(
+  metadata: FileMetadataSnapshot,
+  filename: string,
+  expected: Info,
+  access: PathAccess
+) {
+  await access.guard([filename]);
+  if (version(await fs.lstat(filename)) !== version(expected))
+    changed("元数据目标在应用前发生变化");
+  await metadata.apply(filename);
+  await access.guard([filename]);
+  const actual = await fs.lstat(filename);
+  if (!sameFile(expected, actual)) changed("元数据目标在应用期间被替换或修改");
+  return actual;
+}
 async function remember(filename: string, snapshot: Snapshot) {
   const info = await fs.lstat(filename);
   snapshot.set(filename, { info, directory: info.isDirectory() });
@@ -225,45 +241,62 @@ async function copyTree(
       "FILE_LINK_UNSUPPORTED",
       "目录包含符号链接，请单独处理该链接"
     );
-  original.set(source, { info, directory: info.isDirectory() });
-  if (info.isDirectory()) {
-    await fs.mkdir(destination);
-    const created = await remember(destination, staged);
-    operation?.remember("staged", destination, savedInfo(created));
-    for (const name of (await fs.readdir(source)).sort()) {
-      context.signal.throwIfAborted();
-      if (
-        excluded?.has(
-          process.platform === "win32"
-            ? path.join(source, name).toLowerCase()
-            : path.join(source, name)
+  const metadata = await captureFileMetadata(source);
+  try {
+    if (version(await fs.lstat(source)) !== version(info)) changed();
+    original.set(source, { info, directory: info.isDirectory() });
+    if (info.isDirectory()) {
+      await fs.mkdir(destination);
+      const created = await remember(destination, staged);
+      operation?.remember("staged", destination, savedInfo(created));
+      for (const name of (await fs.readdir(source)).sort()) {
+        context.signal.throwIfAborted();
+        if (
+          excluded?.has(
+            process.platform === "win32"
+              ? path.join(source, name).toLowerCase()
+              : path.join(source, name)
+          )
         )
-      )
-        continue;
-      await copyTree(
-        path.join(source, name),
-        path.join(destination, name),
-        access,
-        context,
-        original,
-        staged,
-        operation,
-        excluded
+          continue;
+        await copyTree(
+          path.join(source, name),
+          path.join(destination, name),
+          access,
+          context,
+          original,
+          staged,
+          operation,
+          excluded
+        );
+      }
+    } else if (info.isFile()) {
+      access.security.ensureSize(info.size);
+      await fs.copyFile(source, destination, fs.constants.COPYFILE_EXCL);
+      // CopyFile can inherit a read-only source bit. The new staged file is ours; restore the captured bit after metadata writes.
+      if (process.platform === "win32" && (info.mode & 0o200) === 0)
+        await fs.chmod(destination, 0o600);
+      const created = await remember(destination, staged);
+      operation?.remember("staged", destination, savedInfo(created));
+    } else
+      throw new ToolRuntimeError(
+        "INVALID_FILE",
+        "目录中包含特殊文件，请单独处理"
       );
-    }
-  } else if (info.isFile()) {
-    access.security.ensureSize(info.size);
-    await fs.copyFile(source, destination, fs.constants.COPYFILE_EXCL);
-    const created = await remember(destination, staged);
-    operation?.remember("staged", destination, savedInfo(created));
-  } else
-    throw new ToolRuntimeError(
-      "INVALID_FILE",
-      "目录中包含特殊文件，请单独处理"
-    );
-  if (version(await fs.lstat(source)) !== version(info))
-    changed("源文件或目录在复制期间发生变化，请重试");
-  await access.guard([source, destination]);
+    await access.guard([source, destination]);
+    const beforeMetadata = await fs.lstat(destination);
+    if (identity(beforeMetadata) !== identity(staged.get(destination)!.info))
+      changed();
+    await preserveMetadata(metadata, destination, beforeMetadata, access);
+    await fs.utimes(destination, info.atime, info.mtime);
+    const complete = await remember(destination, staged);
+    operation?.remember("staged", destination, savedInfo(complete));
+    if (version(await fs.lstat(source)) !== version(info))
+      changed("源文件或目录在复制期间发生变化，请重试");
+    await access.guard([source, destination]);
+  } finally {
+    metadata.dispose();
+  }
 }
 const linkUnavailable = (error: unknown) =>
   ["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EPERM"].includes(
@@ -284,9 +317,12 @@ async function copyExclusive(
 ): Promise<Info> {
   await access.guard([source, target]);
   const input = await fs.open(source, "r");
+  let metadata: FileMetadataSnapshot | undefined;
   try {
     if (version(await input.stat()) !== version(info))
       changed("待发布文件已变化");
+    metadata = await captureFileMetadata(source);
+    if (version(await input.stat()) !== version(info)) changed();
     const output = await fs.open(target, "wx+", 0o600);
     try {
       let expected = await output.stat();
@@ -331,18 +367,8 @@ async function copyExclusive(
       }
       if (version(await output.stat()) !== version(expected))
         changed("复制中的目标已被其他程序修改");
-      if (process.platform !== "win32") {
-        try {
-          await output.chmod(info.mode & 0o777);
-        } catch (error) {
-          if (
-            !["ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(
-              (error as NodeJS.ErrnoException).code ?? ""
-            )
-          )
-            throw error;
-        }
-      }
+      await access.guard([source, target]);
+      await preserveMetadata(metadata, target, expected, access);
       await output.utimes(info.atimeMs / 1000, info.mtimeMs / 1000);
       expected = await output.stat();
       if (expected.size !== info.size) changed("发布副本大小已变化");
@@ -379,6 +405,7 @@ async function copyExclusive(
       await output.close();
     }
   } finally {
+    metadata?.dispose();
     await input.close();
   }
 }
@@ -403,24 +430,41 @@ async function publishTree(
   )
     changed("暂存内容有新增或修改，请检查保留现场");
   if (info.isDirectory()) {
-    await fs.mkdir(target, consume ? undefined : { mode: 0o700 });
-    await remember(target, published);
-    onPublished?.(published, staged, target, stage);
-    for (const name of (await fs.readdir(stage)).sort())
-      await publishTree(
-        path.join(stage, name),
-        path.join(target, name),
-        access,
-        published,
-        staged,
-        consume,
-        onPublished
-      );
-    if (!consume) {
-      // Restore portable directory metadata after children; file hardlinks keep their metadata.
+    const metadata = await captureFileMetadata(stage);
+    try {
+      // The private stage must allow child removal even when the source directory is read-only.
+      // Capture first so the published directory still receives the original mode and ACL.
+      if (
+        consume &&
+        process.platform !== "win32" &&
+        (info.mode & 0o700) !== 0o700
+      ) {
+        await fs.chmod(stage, (info.mode & 0o7777) | 0o700);
+        await remember(stage, staged);
+      }
+      await fs.mkdir(target, { mode: 0o700 });
+      await remember(target, published);
+      onPublished?.(published, staged, target, stage);
+      for (const name of (await fs.readdir(stage)).sort())
+        await publishTree(
+          path.join(stage, name),
+          path.join(target, name),
+          access,
+          published,
+          staged,
+          consume,
+          onPublished
+        );
+      await access.guard([stage, target]);
+      const beforeMetadata = await fs.lstat(target);
+      if (identity(beforeMetadata) !== identity(published.get(target)!.info))
+        changed();
+      await preserveMetadata(metadata, target, beforeMetadata, access);
       await fs.utimes(target, info.atime, info.mtime);
-      if (process.platform !== "win32")
-        await fs.chmod(target, info.mode & 0o777);
+      await remember(target, published);
+      onPublished?.(published, staged, target, stage);
+    } finally {
+      metadata.dispose();
     }
   } else {
     if (!info.isFile())
@@ -646,10 +690,17 @@ async function stageContent(
   mode: number,
   access: PathAccess,
   staged: Snapshot,
-  operation: ReplacementOperation
+  operation: ReplacementOperation,
+  metadata?: FileMetadataSnapshot
 ) {
-  await access.guard([filename]);
-  const handle = await fs.open(filename, "wx+", 0o600);
+  let handle;
+  try {
+    await access.guard([filename]);
+    handle = await fs.open(filename, "wx+", 0o600);
+  } catch (error) {
+    metadata?.dispose();
+    throw error;
+  }
   try {
     let expected = await handle.stat();
     if (!expected.isFile() || expected.size !== 0) changed("暂存文件已变化");
@@ -678,7 +729,7 @@ async function stageContent(
     }
     if (version(await handle.stat()) !== version(expected))
       changed("暂存文件已被其他程序修改");
-    if (process.platform !== "win32") {
+    if (!metadata && process.platform !== "win32") {
       try {
         await handle.chmod(mode & 0o777);
       } catch (error) {
@@ -690,6 +741,8 @@ async function stageContent(
           throw error;
       }
     }
+    await access.guard([filename]);
+    if (metadata) await preserveMetadata(metadata, filename, expected, access);
     expected = await handle.stat();
     await handle.sync();
     const actual = createHash("sha256"),
@@ -718,6 +771,7 @@ async function stageContent(
     staged.set(filename, { info: expected, directory: false });
     operation.remember("staged", filename, savedInfo(expected));
   } finally {
+    metadata?.dispose();
     await handle.close();
   }
 }
@@ -1049,7 +1103,8 @@ async function runTransfer(
         existing?.mode ?? 0o600,
         access,
         staged,
-        operation
+        operation,
+        existing ? await captureFileMetadata(to) : undefined
       );
     else
       await copyTree(

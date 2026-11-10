@@ -146,6 +146,7 @@
     "electron:package:portable": "bun scripts/electron.ts package --portable",
     "electron:package:portable:local": "bun scripts/electron.ts package --portable --local",
     "test:distillery-browser": "bun scripts/test-distillery-browser.ts",
+    "test:file-metadata": "cargo test --manifest-path src-tauri/crates/file-metadata/Cargo.toml",
     "test:backend-runtime": "vitest --run --config src/backend/vitest.config.ts"
   },
   "dependencies": {

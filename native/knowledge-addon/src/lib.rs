@@ -14,6 +14,7 @@ mod image_capture;
 mod raster_image;
 mod window_automation;
 mod code_formatter;
+mod file_metadata;
 #[path = "../../../src-tauri/src/file_operation_types.rs"]
 mod file_operation_types;
 mod recall;

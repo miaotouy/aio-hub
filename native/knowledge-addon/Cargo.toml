@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 napi-build = "2.2.3"
 
 [dependencies]
+aiohub-file-metadata = { path = "../../src-tauri/crates/file-metadata" }
 aiohub-code-formatter = { path = "../../src-tauri/crates/code-formatter" }
 napi = { version = "=3.16.1", features = ["async"] }
 napi-derive = "=3.7.0"

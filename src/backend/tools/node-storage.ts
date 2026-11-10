@@ -387,6 +387,17 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
       throw failure;
     }
   }
+  async storageUsage(compact: boolean) {
+    const db = await this.database();
+    const { readDatabaseStorage, compactDatabase } =
+      await import("../repository-archive/storage");
+    return compact
+      ? compactDatabase(this.root, DATABASE, db)
+      : readDatabaseStorage(this.root, DATABASE, db).then((before) => ({
+          before,
+          after: before,
+        }));
+  }
   async prepareSnapshot(relative?: string) {
     const db = await this.database();
     return prepareRepositorySnapshot(

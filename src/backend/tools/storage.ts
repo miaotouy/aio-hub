@@ -54,5 +54,9 @@ export interface ToolRuntimeStorage {
       companion: import("../repository-archive/restore").RepositoryRestoreCompanion
     ) => Promise<T>
   ): Promise<T>;
+  storageUsage?(compact: boolean): Promise<{
+    before: import("../../shared/runtime/repository-storage").DatabaseStorageUsage;
+    after: import("../../shared/runtime/repository-storage").DatabaseStorageUsage;
+  }>;
   close?(): Promise<void>;
 }

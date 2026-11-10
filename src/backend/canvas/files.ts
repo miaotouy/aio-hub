@@ -155,6 +155,8 @@ export class CanvasFiles {
     );
     return {
       key: live.key,
+      storageUsage: (compact) =>
+        (this.closing || !this.ready ? dormant : live).storageUsage(compact),
       prepareSnapshot: (relative) =>
         (this.closing || !this.ready ? dormant : live).prepareSnapshot(
           relative

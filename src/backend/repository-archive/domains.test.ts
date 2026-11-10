@@ -753,3 +753,73 @@ it("archives never-started canvas owners without recovering their pending work",
     after: "local pending",
   });
 });
+
+it.each([false, true])(
+  "compacts every domain on its owner while preserving retained rows and dormant tools (disabled=%s)",
+  async (disabled) => {
+    const o = await owner("compact-" + disabled);
+    await seed(o);
+    if (disabled) {
+      await o.projects.close();
+      await o.runtime.close();
+      await o.files.close();
+    }
+    const paths = [
+      "llm-chat/session-repository.sqlite",
+      "backend/tool-runtime.sqlite",
+      ...Object.values(REPOSITORY_DOMAIN_PATHS),
+    ];
+    const records = (relative: string) => {
+      const db = new DatabaseSync(path.join(o.root, relative));
+      try {
+        return db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+          )
+          .all()
+          .map((row) => ({
+            name: row.name,
+            rows: db
+              .prepare(
+                'SELECT * FROM "' +
+                  String(row.name).replace(/"/g, '""') +
+                  '" ORDER BY rowid'
+              )
+              .all(),
+          }));
+      } finally {
+        db.close();
+      }
+    };
+    for (const relative of paths) {
+      const db = new DatabaseSync(path.join(o.root, relative));
+      try {
+        db.exec("CREATE TABLE compact_scratch(id TEXT PRIMARY KEY,body TEXT)");
+        db.prepare("INSERT INTO compact_scratch VALUES('removed',?)").run(
+          "garbage".repeat(160000)
+        );
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE); DROP TABLE compact_scratch");
+      } finally {
+        db.close();
+      }
+    }
+    const before = paths.map((relative) => ({
+      relative,
+      records: records(relative),
+    }));
+    const usage = await o.archives.storageUsage();
+    expect(usage).toHaveLength(paths.length);
+    for (const item of usage) {
+      expect(item.reusableBytes).toBeGreaterThan(1024 * 1024);
+      const result = await o.archives.compactStorage(item.key);
+      expect(result.after.reusableBytes).toBe(0);
+      expect(result.after.fileBytes + result.after.walBytes).toBeLessThan(
+        result.before.fileBytes + result.before.walBytes
+      );
+    }
+    expect(
+      paths.map((relative) => ({ relative, records: records(relative) }))
+    ).toEqual(before);
+  },
+  30000
+);

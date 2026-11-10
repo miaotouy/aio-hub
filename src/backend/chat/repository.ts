@@ -1071,6 +1071,19 @@ export class SessionRepository {
         : null;
     });
   }
+  storageUsage(compact = false) {
+    return this.track(async () => {
+      await this.ready();
+      const { readDatabaseStorage, compactDatabase } =
+        await import("../repository-archive/storage");
+      const relative = "llm-chat/session-repository.sqlite";
+      return compact
+        ? compactDatabase(this.root, relative, this.database)
+        : readDatabaseStorage(this.root, relative, this.database).then(
+            (before) => ({ before, after: before })
+          );
+    });
+  }
   prepareSnapshot(relative?: string) {
     return this.track(async () => {
       await this.ready();

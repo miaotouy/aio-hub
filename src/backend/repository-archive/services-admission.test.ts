@@ -1226,3 +1226,64 @@ it.each([false, true])(
     ).resolves.toHaveProperty("revision");
   }
 );
+
+it("exposes storage usage and protects compaction from active public writes, restoring admission after failure", async () => {
+  const usage = (await services.call(
+    "repositories.readStorage",
+    null
+  )) as import("../../shared/runtime/repository-storage").RepositoryStorageEntry[];
+  expect(usage.map((item) => item.key).sort()).toEqual([
+    "canvasFiles",
+    "canvasProjects",
+    "canvasRuntime",
+    "sessions",
+    "tools",
+  ]);
+  await expect(
+    services.call("repositories.compactStorage", { key: "../database" })
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  await expect(
+    services.call("repositories.readStorage", {})
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  const entered = deferred(),
+    release = deferred();
+  const input = await saveCommand(),
+    save = services.fileSettings.save.bind(services.fileSettings);
+  vi.spyOn(services.fileSettings, "save").mockImplementationOnce(
+    async (value) => {
+      entered.resolve();
+      await release.promise;
+      return save(value);
+    }
+  );
+  const saving = services.call("fileOperator.saveSettings", input);
+  await entered.promise;
+  try {
+    await expect(
+      services.call("repositories.compactStorage", { key: "sessions" })
+    ).rejects.toMatchObject({ code: "REPOSITORY_REQUESTS_ACTIVE" });
+  } finally {
+    release.resolve();
+    await saving;
+  }
+  vi.spyOn(services.sessions, "storageUsage").mockRejectedValueOnce(
+    Object.assign(Error("database maintenance failed"), {
+      code: "REPOSITORY_STORAGE_FAILED",
+    })
+  );
+  await expect(
+    services.call("repositories.compactStorage", { key: "sessions" })
+  ).rejects.toMatchObject({ code: "REPOSITORY_STORAGE_FAILED" });
+  await expect(
+    services.call("fileOperator.readSettings", null)
+  ).resolves.toHaveProperty("revision");
+  await expect(
+    services.call("repositories.compactStorage", { key: "sessions" })
+  ).resolves.toMatchObject({
+    key: "sessions",
+    completedAt: expect.any(Number),
+  });
+  await expect(
+    services.call("fileOperator.readSettings", null)
+  ).resolves.toHaveProperty("revision");
+});

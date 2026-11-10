@@ -654,6 +654,24 @@ export class SubAgentRuntime {
       await sleep(50, undefined, { signal: combined });
     }
   }
+  async withStorageMaintenance<T>(action: () => Promise<T>) {
+    await this.ready();
+    this.lifetime.signal.throwIfAborted();
+    const working = await this.journal.working();
+    if (
+      working.length ||
+      this.lanes.size ||
+      this.watchers.size ||
+      this.deliveries.size ||
+      this.admissions.size ||
+      this.asking.size
+    )
+      throw new ToolRuntimeError(
+        "REPOSITORY_SUB_AGENTS_ACTIVE",
+        "请先等待子智能体任务及结果投递完成，再整理数据库"
+      );
+    return action();
+  }
   /** Freeze settled tool evidence into the transaction-consistent session export. */
   async checkpoint() {
     await this.ready();

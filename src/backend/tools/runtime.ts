@@ -1073,6 +1073,62 @@ export class BackendToolRuntime {
       )
     );
   }
+  async withStorageMaintenance<T>(
+    action: (
+      compactTools: () => Promise<{
+        before: import("../../shared/runtime/repository-storage").DatabaseStorageUsage;
+        after: import("../../shared/runtime/repository-storage").DatabaseStorageUsage;
+      }>
+    ) => Promise<T>
+  ): Promise<T> {
+    await this.initialize();
+    await this.flushResults();
+    return this.transaction(async () => {
+      if (this.closing || this.restoring)
+        throw new ToolRuntimeError(
+          "RUNTIME_STOPPED",
+          "后台工具正在退出或恢复，请稍后重试"
+        );
+      if (
+        this.running.size ||
+        this.queries.size ||
+        this.state.tasks.some((record) => !terminal(record.snapshot))
+      )
+        throw new ToolRuntimeError(
+          "REPOSITORY_TASKS_ACTIVE",
+          "请先停止后台工具任务，再整理数据库"
+        );
+      if (this.unsaved.size || this.pendingResults.size)
+        throw new ToolRuntimeError(
+          "RESULTS_PENDING_SAVE",
+          "工具结果等待保存，请恢复磁盘可写状态后重试整理"
+        );
+      this.restoring = true;
+      try {
+        return await action(() => {
+          if (!this.storage.storageUsage)
+            throw new ToolRuntimeError(
+              "REPOSITORY_STORAGE_UNAVAILABLE",
+              "当前工具存储暂不支持体积整理"
+            );
+          return this.storage.storageUsage(true);
+        });
+      } finally {
+        this.restoring = false;
+      }
+    });
+  }
+  async storageUsage() {
+    await this.initialize();
+    return this.transaction(async () => {
+      if (this.closing || !this.storage.storageUsage)
+        throw new ToolRuntimeError(
+          "REPOSITORY_STORAGE_UNAVAILABLE",
+          "工具存储暂时无法读取，请稍后重试"
+        );
+      return this.storage.storageUsage(false);
+    });
+  }
   async withRepositoryRestore<T>(
     relative: string | undefined,
     merge: boolean,

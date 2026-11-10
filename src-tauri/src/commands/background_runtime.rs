@@ -798,6 +798,8 @@ pub async fn background_runtime_call(
             | "repositories.finishImport"
             | "repositories.import"
             | "repositories.importFiles"
+            | "repositories.readStorage"
+            | "repositories.compactStorage"
             | "repositories.export"
             | "repositories.release"
             | "sessions.exportRepository"

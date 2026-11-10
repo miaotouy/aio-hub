@@ -1236,6 +1236,9 @@ it("keeps active and foreground-consumed summaries leased until their original r
   await expect(
     call("subAgents.clearTaskResult", { taskId: active.snapshot.taskId })
   ).rejects.toThrow("SUB_AGENT_RESULT_IN_USE");
+  await expect(
+    call("repositories.compactStorage", { key: "sessions" })
+  ).rejects.toThrow("REPOSITORY_SUB_AGENTS_ACTIVE");
   release.resolve();
   const original = await pending,
     handle = result(original);
@@ -1263,6 +1266,9 @@ it("keeps active and foreground-consumed summaries leased until their original r
   } as import("../tools/types").ToolCallContext);
   try {
     await reading.promise;
+    await expect(
+      call("repositories.compactStorage", { key: "sessions" })
+    ).rejects.toThrow("REPOSITORY_SUB_AGENTS_ACTIVE");
     await expect(
       call("subAgents.clearTaskResult", { taskId: handle.taskId })
     ).rejects.toThrow("SUB_AGENT_RESULT_IN_USE");

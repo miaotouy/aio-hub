@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import RepositoryRecoveryDialog from "./RepositoryRecoveryDialog.vue";
+import RepositoryStorageDialog from "./RepositoryStorageDialog.vue";
 import { InfoFilled } from "@element-plus/icons-vue";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
@@ -34,6 +35,7 @@ import type {
 } from "@/utils/appSettings";
 
 const recoveryVisible = ref(false);
+const storageVisible = ref(false);
 const logger = createModuleLogger("GeneralSettings");
 const errorHandler = createModuleErrorHandler("GeneralSettings");
 
@@ -346,6 +348,9 @@ const handleImportConfig = async () => {
       </el-button>
       <el-button @click="handleExportConfig" size="small"> 导出配置 </el-button>
       <el-button @click="handleImportConfig" size="small"> 导入配置 </el-button>
+      <el-button @click="storageVisible = true" size="small"
+        >数据库空间</el-button
+      >
       <el-button @click="recoveryVisible = true" size="small"
         >恢复检查</el-button
       >
@@ -353,6 +358,7 @@ const handleImportConfig = async () => {
   </div>
 
   <RepositoryRecoveryDialog v-model="recoveryVisible" />
+  <RepositoryStorageDialog v-model="storageVisible" />
   <el-divider />
 
   <div class="general-settings">

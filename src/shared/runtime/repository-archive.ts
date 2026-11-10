@@ -190,6 +190,14 @@ export const REPOSITORY_RECOVERY_METHODS = [
   "repositories.retainLegacyTransfer",
 ] as const;
 export interface RepositoryArchiveRpc {
+  "repositories.readStorage": {
+    params: null;
+    result: import("./repository-storage").RepositoryStorageEntry[];
+  };
+  "repositories.compactStorage": {
+    params: { key: import("./repository-storage").RepositoryStorageKey };
+    result: import("./repository-storage").RepositoryStorageCompaction;
+  };
   "repositories.beginInput": {
     params: { operationId: string; pid: number };
     result: RepositoryInputLease;
@@ -251,6 +259,8 @@ export interface RepositoryArchiveRpc {
   };
 }
 export const REPOSITORY_ARCHIVE_METHODS = [
+  "repositories.readStorage",
+  "repositories.compactStorage",
   ...REPOSITORY_INPUT_METHODS,
   ...REPOSITORY_RECOVERY_METHODS,
   "repositories.finishImport",

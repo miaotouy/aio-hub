@@ -299,6 +299,11 @@ export class BackendServices {
         undefined,
         new RepositorySnapshotLeases(root)
       ));
+    repositoryArchives.setMaintenanceScope((action) =>
+      this.subAgents
+        ? this.subAgents().withStorageMaintenance(action)
+        : action()
+    );
     repositoryArchives.setInputValidation(async (command) => {
       await this.repositoryFiles.assertLegacyTransferOpen(command);
       await this.repositoryInputs.verify(command);
@@ -617,6 +622,29 @@ export class BackendServices {
     });
   }
   private async dispatch(method: string, payload: unknown): Promise<unknown> {
+    if (method === "repositories.readStorage") {
+      if (payload !== null)
+        throw new ToolRuntimeError(
+          "INVALID_ARGUMENTS",
+          "数据库占用查询参数无效"
+        );
+      return this.withRepositoryAccess(() =>
+        this.repositoryArchives.storageUsage()
+      );
+    }
+    if (method === "repositories.compactStorage") {
+      assertArguments(payload);
+      if (Object.keys(payload).length !== 1 || typeof payload.key !== "string")
+        throw new ToolRuntimeError(
+          "INVALID_ARGUMENTS",
+          "请选择需要整理的数据库"
+        );
+      await this.ready;
+      this.repositoryFiles.assertAvailable();
+      return this.repositoryArchives.compactStorage(
+        payload.key as import("../shared/runtime/repository-storage").RepositoryStorageKey
+      );
+    }
     if ((REPOSITORY_INPUT_METHODS as readonly string[]).includes(method)) {
       assertArguments(payload);
       if (method === "repositories.beginInput") {

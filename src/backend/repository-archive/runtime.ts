@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type {
+  RepositoryStorageKey,
+  RepositoryStorageEntry,
+  RepositoryStorageCompaction,
+} from "../../shared/runtime/repository-storage";
 import { isRepositoryInputPath } from "../../shared/runtime/repository-archive";
 import type { SessionRepository } from "../chat/repository";
 import type { BackendToolRuntime } from "../tools/runtime";
@@ -30,6 +35,12 @@ const busy = () =>
   new ToolRuntimeError("REPOSITORY_RESTORING", "配置归档正在处理，请稍后重试");
 /** Owns immutable database snapshots and keeps file owners frozen until the native ZIP consumer finishes. */
 export class RepositoryArchives {
+  private maintenance?: Promise<RepositoryStorageCompaction>;
+  private maintenanceScope = async <T>(action: () => Promise<T>): Promise<T> =>
+    action();
+  setMaintenanceScope(scope: RepositoryArchives["maintenanceScope"]) {
+    this.maintenanceScope = scope;
+  }
   private standalone = new Set<Promise<string>>();
   private captures = new Map<string, Promise<RepositorySnapshot>>();
   private releases = new Map<
@@ -78,9 +89,9 @@ export class RepositoryArchives {
     private beforeCapture: (
       restoreOperationId?: string
     ) => Promise<void> = async () => {},
-    private restoreScope: (
-      action: () => Promise<RepositoryRestoreReceipt>
-    ) => Promise<RepositoryRestoreReceipt> = async (action) => action(),
+    private restoreScope: <T>(action: () => Promise<T>) => Promise<T> = async (
+      action
+    ) => action(),
     private afterRestore: () => Promise<void> = async () => {},
     private leaseMs = 10 * 60_000,
     private leases?: RepositorySnapshotLeases
@@ -93,7 +104,7 @@ export class RepositoryArchives {
       return Promise.reject(
         new ToolRuntimeError("RUNTIME_STOPPED", "配置备份服务正在退出")
       );
-    if (this.importing) return Promise.reject(busy());
+    if (this.importing || this.maintenance) return Promise.reject(busy());
     const task = (async () => {
       await this.beforeCapture();
       if (!this.leases) return this.sessions.exportRepository();
@@ -142,11 +153,7 @@ export class RepositoryArchives {
       previous(() => scope(action, mode), mode);
     if (validate) this.fileValidators.push(validate);
   }
-  registerRestoreScope(
-    scope: (
-      action: () => Promise<RepositoryRestoreReceipt>
-    ) => Promise<RepositoryRestoreReceipt>
-  ) {
+  registerRestoreScope(scope: <T>(action: () => Promise<T>) => Promise<T>) {
     const previous = this.restoreScope;
     this.restoreScope = (action) => previous(() => scope(action));
   }
@@ -185,7 +192,7 @@ export class RepositoryArchives {
       return Promise.reject(
         new ToolRuntimeError("RUNTIME_STOPPED", "配置备份服务正在退出")
       );
-    if (this.importing) return Promise.reject(busy());
+    if (this.importing || this.maintenance) return Promise.reject(busy());
     if (this.releases.has(id))
       return Promise.reject(
         new ToolRuntimeError(
@@ -426,6 +433,7 @@ export class RepositoryArchives {
   importFiles(
     command: RepositoryFileRestoreCommand
   ): Promise<RepositoryFileRestoreReceipt> {
+    if (this.maintenance) return Promise.reject(busy());
     if (this.stopping)
       return Promise.reject(
         new ToolRuntimeError("RUNTIME_STOPPED", "配置恢复服务正在退出")
@@ -503,6 +511,7 @@ export class RepositoryArchives {
     return ready.promise;
   }
   import(command: RepositoryRestoreCommand): Promise<RepositoryRestoreReceipt> {
+    if (this.maintenance) return Promise.reject(busy());
     if (this.stopping)
       return Promise.reject(
         new ToolRuntimeError("RUNTIME_STOPPED", "配置恢复服务正在退出")
@@ -679,9 +688,97 @@ export class RepositoryArchives {
     await this.importOutcomes.get(operationId);
     return null;
   }
+  async storageUsage(): Promise<RepositoryStorageEntry[]> {
+    if (this.stopping)
+      throw new ToolRuntimeError("RUNTIME_STOPPED", "数据库服务正在退出");
+    if (this.importing || this.maintenance) throw busy();
+    const result: RepositoryStorageEntry[] = [];
+    for (const [key, owner] of this.storageOwners()) {
+      const { before } = await owner.storageUsage();
+      result.push({ key, ...before });
+    }
+    return result;
+  }
+  private storageOwners() {
+    return new Map<
+      RepositoryStorageKey,
+      {
+        storageUsage(compact?: boolean): Promise<{
+          before: import("../../shared/runtime/repository-storage").DatabaseStorageUsage;
+          after: import("../../shared/runtime/repository-storage").DatabaseStorageUsage;
+        }>;
+      }
+    >([
+      ["sessions", this.sessions],
+      ["tools", this.tools],
+      ...[...this.domains.values()].map(
+        (domain) => [domain.key, domain] as const
+      ),
+    ]);
+  }
+  compactStorage(
+    key: RepositoryStorageKey
+  ): Promise<RepositoryStorageCompaction> {
+    if (this.stopping)
+      return Promise.reject(
+        new ToolRuntimeError("RUNTIME_STOPPED", "数据库服务正在退出")
+      );
+    if (
+      this.maintenance ||
+      this.importing ||
+      this.holds.size ||
+      this.captures.size ||
+      this.snapshots.size ||
+      this.standalone.size
+    )
+      return Promise.reject(busy());
+    const owner = this.storageOwners().get(key);
+    if (!owner)
+      return Promise.reject(
+        new ToolRuntimeError("INVALID_ARGUMENTS", "请选择有效的数据库")
+      );
+    const task = this.importScope(async () => {
+      await this.beforeCapture();
+      return this.maintenanceScope(() =>
+        this.restoreScope(() =>
+          this.captureScope(async () => {
+            // Freeze tool admission and require all accepted tasks/resources to be settled.
+            // This boundary also protects maintenance of non-tool databases.
+            return this.tools.withStorageMaintenance(async (compactTools) => {
+              const result = await (key === "tools"
+                ? compactTools()
+                : owner.storageUsage(true));
+              return { key, ...result, completedAt: Date.now() };
+            });
+          }, "capture")
+        )
+      );
+    }).catch((cause) => {
+      if (cause instanceof Error && /导入配置|备份配置/.test(cause.message)) {
+        const code = (cause as Error & { code?: unknown }).code;
+        throw Object.assign(
+          new ToolRuntimeError(
+            typeof code === "string" ? code : "REPOSITORY_STORAGE_BUSY",
+            cause.message.replace(/导入配置|备份配置/g, "整理数据库")
+          ),
+          { cause }
+        );
+      }
+      throw cause;
+    });
+
+    this.maintenance = task;
+    void task
+      .finally(() => {
+        if (this.maintenance === task) this.maintenance = undefined;
+      })
+      .catch(() => {});
+    return task;
+  }
   shutdown(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.stopping = (async () => {
+      await this.maintenance?.catch(() => {});
       this.importing?.release();
       await this.importing?.done.catch(() => {});
       // Release existing and queued file freezes before waiting for capture preparation.

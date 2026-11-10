@@ -378,3 +378,89 @@ it("releases request admission after a held restore lease expires and retains th
     scope.run(() => sessions.get(document.id))
   ).resolves.toHaveProperty("index.name", "before");
 });
+
+it("compacts task storage with complete hot/cold receipts preserved and rejects active work or snapshot leases", async () => {
+  invoke.mockResolvedValueOnce("large result".repeat(200000));
+  const receipt = await complete();
+  const original = (await tools.read(receipt.id)).snapshot;
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.now() + TOOL_HOT_AGE_MS + 1000);
+  expect(await tools.list()).toEqual([]);
+  clock.mockRestore();
+  await tools.clearTaskResult(receipt.id);
+  const cleared = (await tools.read(receipt.id)).snapshot;
+  const usage = await archives.storageUsage();
+  expect(
+    usage.find((item) => item.key === "tools")!.reusableBytes
+  ).toBeGreaterThan(1024 * 1024);
+  const snapshot = await archives.export(crypto.randomUUID());
+  await expect(archives.compactStorage("tools")).rejects.toMatchObject({
+    code: "REPOSITORY_RESTORING",
+  });
+  await archives.release(snapshot.id);
+  const compacted = await archives.compactStorage("tools");
+  expect(compacted.after.reusableBytes).toBe(0);
+  expect((await tools.read(receipt.id)).snapshot).toEqual(cleared);
+  expect((await tools.submit(command)).id).toBe(original.id);
+  expect((await sessions.get(document.id))?.detail).toMatchObject({
+    id: document.id,
+    nodes: document.nodes,
+  });
+  const held = deferred();
+  invoke.mockImplementationOnce(() => held.promise.then(() => null));
+  const active = await tools.submit({ ...command, operationId: "active" });
+  await until(
+    () => tools.read(active.id),
+    (value) => value.snapshot.status === "running"
+  );
+  try {
+    await expect(archives.compactStorage("sessions")).rejects.toMatchObject({
+      code: "REPOSITORY_TASKS_ACTIVE",
+    });
+  } finally {
+    held.resolve();
+    await tools.cancelAndDrain(active.id);
+  }
+  await expect(archives.compactStorage("sessions")).resolves.toHaveProperty(
+    "completedAt"
+  );
+});
+it("holds maintenance admission against archive producers and waits for it before shutdown", async () => {
+  const scope = new RepositoryAccessScope();
+  archives.setImportScope((action) => scope.restore(action));
+  const entered = deferred(),
+    release = deferred();
+  const usage = storage.storageUsage.bind(storage);
+  vi.spyOn(storage, "storageUsage").mockImplementationOnce(async (value) => {
+    entered.resolve();
+    await release.promise;
+    return usage(value);
+  });
+  const task = archives.compactStorage("tools");
+  await entered.promise;
+  const stopped = vi.fn();
+  try {
+    await expect(scope.run(() => null)).rejects.toMatchObject({
+      code: "REPOSITORY_RESTORING",
+    });
+    await expect(archives.export(crypto.randomUUID())).rejects.toMatchObject({
+      code: "REPOSITORY_RESTORING",
+    });
+    await expect(archives.compactStorage("sessions")).rejects.toMatchObject({
+      code: "REPOSITORY_RESTORING",
+    });
+    const stopping = archives.shutdown().then(stopped);
+    await Promise.resolve();
+    expect(stopped).not.toHaveBeenCalled();
+    release.resolve();
+    await task;
+    await stopping;
+  } finally {
+    release.resolve();
+  }
+  expect(stopped).toHaveBeenCalledOnce();
+  await expect(archives.compactStorage("tools")).rejects.toMatchObject({
+    code: "RUNTIME_STOPPED",
+  });
+});

@@ -16,6 +16,10 @@ import {
 import type { RepositoryDomainRestore } from "./restore";
 export interface RepositoryDomain {
   key: RepositoryDomainKey;
+  storageUsage(compact?: boolean): Promise<{
+    before: import("../../shared/runtime/repository-storage").DatabaseStorageUsage;
+    after: import("../../shared/runtime/repository-storage").DatabaseStorageUsage;
+  }>;
   prepareSnapshot(relative?: string): Promise<PreparedRepositorySnapshot>;
   withRestore<T>(
     relative: string,
@@ -40,6 +44,26 @@ export function repositoryDomain(
 ): RepositoryDomain {
   return {
     key,
+    async storageUsage(compact = false) {
+      const { readDatabaseStorage, compactDatabase } =
+        await import("./storage");
+      if (compact)
+        return scope((db) =>
+          compactDatabase(root, REPOSITORY_DOMAIN_PATHS[key], db)
+        );
+      const owner = await database();
+      const db = "db" in owner ? owner.db : owner;
+      try {
+        const before = await readDatabaseStorage(
+          root,
+          REPOSITORY_DOMAIN_PATHS[key],
+          db
+        );
+        return { before, after: before };
+      } finally {
+        if ("db" in owner) owner.release();
+      }
+    },
     async prepareSnapshot(relative?: string) {
       const owner = await database();
       const db = "db" in owner ? owner.db : owner;

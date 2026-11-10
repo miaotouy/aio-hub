@@ -349,3 +349,15 @@ it("serves the public RPC and publishes notifications only after an accepted tra
     await owner.shutdown();
   }
 });
+
+it("bounds a requested batch before materializing its documents and counts duplicate bindings once", async () => {
+  const owner = create();
+  await insert(owner, "bounded");
+  await expect(owner.readMany(["bounded"], undefined, 1)).rejects.toMatchObject(
+    { code: "WORLDBOOK_TOO_LARGE" }
+  );
+  expect(
+    await owner.readMany(["bounded", "bounded"], undefined, 4096)
+  ).toHaveLength(1);
+  expect((await owner.read("bounded")).metadata.name).toBe("bounded");
+});

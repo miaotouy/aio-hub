@@ -1,3 +1,4 @@
+import { AgentExports } from "./agents/exports";
 import { AgentAssetDescriptions } from "./agents/asset-descriptions";
 import { AssetDescriptionSettingsRepository } from "./agents/asset-description-settings";
 import { AssetManagerSettingsRepository } from "./assets/settings";
@@ -211,7 +212,13 @@ export class BackendServices {
     publishDistilleryCookiesChanged?: () => void,
     publishQuickActionsChanged?: () => void,
     publishTranscriptionSettingsChanged?: () => void,
-    publishAssetSettingsChanged?: () => void
+    publishAssetSettingsChanged?: () => void,
+    readExportWorldbooks?: (
+      ids: string[],
+      signal: AbortSignal
+    ) => Promise<
+      import("../tools/st-worldbook-manager/types/worldbook").STWorldbook[]
+    >
   ) {
     this.assetSettings = new AssetManagerSettingsRepository(
       root,
@@ -309,7 +316,7 @@ export class BackendServices {
       root,
       publishUserProfilesChanged
     );
-    this.agents = new AgentRepository(root);
+    const agents = (this.agents = new AgentRepository(root));
     const registry = (this.registry = new BackendToolRegistry(
       createModuleLogger("backend/tools")
     ));
@@ -561,6 +568,16 @@ export class BackendServices {
       );
       await registry.register(
         assetDescriptions.tool(),
+        new AgentExports(
+          root,
+          agents,
+          readExportWorldbooks ??
+            (async () => {
+              throw Error("世界书服务暂未就绪，请稍后重试");
+            }),
+          replacementJournals,
+          nativeRuntimeRoot ?? root
+        ).tool(),
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root, replacementJournals),
         createDistilleryTool(distilleryExecution),

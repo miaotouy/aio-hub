@@ -300,6 +300,9 @@ const canExport = computed(() => {
         <!-- 导出选项 -->
         <div class="options-section">
           <h4>导出选项</h4>
+          <p class="export-task-note">
+            受理后可关闭窗口，在工具任务中查看进度与输出路径。
+          </p>
 
           <div class="option-item">
             <span class="label">导出方式：</span>
@@ -399,6 +402,13 @@ const canExport = computed(() => {
 </template>
 
 <style scoped>
+.export-task-note {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+
 .export-dialog-content {
   display: flex;
   flex-direction: column;

@@ -27,4 +27,5 @@ export const FILE_RECOVERY_METHODS = [
 export const isRecoverableFileTask = (task: ToolTaskSnapshot) =>
   (task.toolId === "aio-file-operator" &&
     (FILE_RECOVERY_METHODS as readonly string[]).includes(task.method)) ||
-  (task.toolId === "process" && ["run", "shell"].includes(task.method));
+  (task.toolId === "process" && ["run", "shell"].includes(task.method)) ||
+  (task.toolId === "agent-exports" && task.method === "export");

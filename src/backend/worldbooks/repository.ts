@@ -456,7 +456,18 @@ export class WorldbooksRepository {
       );
     return this.track(this.database().then((db) => this.snapshot(db, id)));
   }
-  readMany(ids: string[], signal?: AbortSignal): Promise<STWorldbook[]> {
+  readMany(
+    ids: string[],
+    signal?: AbortSignal,
+    maxBytes?: number
+  ): Promise<STWorldbook[]> {
+    if (
+      maxBytes !== undefined &&
+      (!Number.isSafeInteger(maxBytes) || maxBytes < 0)
+    )
+      return Promise.reject(
+        new WorldbooksError("WORLDBOOK_INVALID", "世界书读取容量无效")
+      );
     if (ids.some((id) => !isEntityId(id)))
       return Promise.reject(
         new WorldbooksError("WORLDBOOK_INVALID", "世界书标识无效，请检查绑定")
@@ -466,7 +477,24 @@ export class WorldbooksRepository {
         signal?.throwIfAborted();
         db.exec("BEGIN");
         try {
-          const result = [...new Set(ids)].map((id) => {
+          const unique = [...new Set(ids)];
+          if (maxBytes !== undefined) {
+            // Check UTF-8 storage size within the same snapshot before materializing large documents.
+            let bytes = 0;
+            const measure = db.prepare(
+              "SELECT length(CAST(content_json AS BLOB)) + length(CAST(metadata_json AS BLOB)) AS bytes FROM worldbooks WHERE id=?"
+            );
+            for (const id of unique) {
+              signal?.throwIfAborted();
+              bytes += Number(measure.get(id)?.bytes ?? 0);
+              if (bytes > maxBytes)
+                fail(
+                  "WORLDBOOK_TOO_LARGE",
+                  "所选世界书超过读取容量，请减少选择后重试"
+                );
+            }
+          }
+          const result = unique.map((id) => {
             const value = this.snapshot(db, id);
             return {
               ...value.content,

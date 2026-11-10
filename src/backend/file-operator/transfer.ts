@@ -23,6 +23,8 @@ import type {
   ReplacementBucket,
 } from "./transfer-journal";
 
+import { relativeApplicationPath } from "../../background-runtime/host/application-files";
+
 import {
   planTransferParents,
   createTransferParents,
@@ -382,6 +384,14 @@ async function publishTree(
 ) {
   await access.guard([stage, target]);
   const info = await fs.lstat(stage);
+  const expected = staged.get(stage);
+  if (
+    !expected ||
+    (expected.directory
+      ? identity(info) !== identity(expected.info)
+      : !sameFile(info, expected.info))
+  )
+    changed("暂存内容有新增或修改，请检查保留现场");
   if (info.isDirectory()) {
     await fs.mkdir(target, consume ? undefined : { mode: 0o700 });
     await remember(target, published);
@@ -702,10 +712,120 @@ async function stageContent(
   }
 }
 
-interface FileWrite {
-  content: Uint8Array;
-  expected: string | null;
-  deferred?: boolean;
+type FileWrite =
+  | {
+      content: Uint8Array;
+      expected: string | null;
+      deferred?: boolean;
+    }
+  | {
+      entries: ReadonlyMap<string, Uint8Array>;
+      expected: null;
+      deferred?: false;
+    };
+/** Publish a new directory with the existing staging, rollback and crash-recovery journal. */
+export async function publishDirectory(
+  filename: string,
+  entries: ReadonlyMap<string, Uint8Array>,
+  access: TransferAccess,
+  context: ToolCallContext,
+  journals: FileReplacementJournals
+) {
+  if (!entries.size || entries.size > 4096)
+    throw new ToolRuntimeError(
+      "INVALID_DIRECTORY",
+      "导出文件数量需在 1 至 4096 之间"
+    );
+  const names = new Set<string>();
+  for (const [name, bytes] of entries) {
+    relativeApplicationPath(name);
+    const key = name.normalize("NFC").toLowerCase();
+    if (names.has(key))
+      throw new ToolRuntimeError("FILE_PATH_CONFLICT", "导出文件名重复");
+    names.add(key);
+    access.security.ensureSize(bytes.byteLength);
+  }
+  for (const name of names) {
+    let parent = path.posix.dirname(name);
+    while (parent !== ".") {
+      if (names.has(parent))
+        throw new ToolRuntimeError("FILE_PATH_CONFLICT", "导出文件与目录重名");
+      parent = path.posix.dirname(parent);
+    }
+  }
+  const snapshot = new Map(entries);
+  await access.guard([filename]);
+  const target = await canonicalPath(filename);
+  await runTransfer(
+    "write_file",
+    target,
+    target,
+    false,
+    access,
+    context,
+    journals,
+    { entries: snapshot, expected: null }
+  );
+  return target;
+}
+async function stageDirectory(
+  filename: string,
+  entries: ReadonlyMap<string, Uint8Array>,
+  access: TransferAccess,
+  context: ToolCallContext,
+  staged: Snapshot,
+  operation: ReplacementOperation
+) {
+  const checked: TransferAccess = {
+    ...access,
+    async guard(paths = []) {
+      await access.guard(paths);
+      for (const child of paths) {
+        let parent = path.dirname(child);
+        while (withinPath(parent, filename)) {
+          const saved = staged.get(parent);
+          if (saved?.directory) {
+            const current = await fs.lstat(parent);
+            if (
+              !current.isDirectory() ||
+              current.isSymbolicLink() ||
+              identity(current) !== identity(saved.info)
+            )
+              changed("暂存目录身份已变化");
+          }
+          if (parent === filename) break;
+          parent = path.dirname(parent);
+        }
+      }
+    },
+  };
+  const directory = async (name: string) => {
+    await checked.guard([name]);
+    if (staged.has(name)) return;
+    await fs.mkdir(name, { mode: 0o700 });
+    const info = await fs.lstat(name);
+    if (!info.isDirectory() || info.isSymbolicLink()) changed("暂存目录已变化");
+    staged.set(name, { info, directory: true });
+    operation.remember("staged", name, savedInfo(info));
+  };
+  await directory(filename);
+  for (const [relative, content] of entries) {
+    context.signal.throwIfAborted();
+    const parts = relative.split("/");
+    let parent = filename;
+    for (const part of parts.slice(0, -1)) {
+      parent = path.join(parent, part);
+      await directory(parent);
+    }
+    await stageContent(
+      path.join(filename, ...parts),
+      content,
+      0o600,
+      checked,
+      staged,
+      operation
+    );
+  }
 }
 
 export async function publishFile(
@@ -800,7 +920,7 @@ async function runTransfer(
   const existing = await stat(to);
   if (write && (existing ? version(existing) : null) !== write.expected)
     changed("文件已被其他程序修改，请重新读取后重试");
-  if (write && existing && !existing.isFile())
+  if (write && "content" in write && existing && !existing.isFile())
     throw new ToolRuntimeError("INVALID_FILE", "请选择普通文件");
   if (existing && !overwrite)
     throw new ToolRuntimeError(
@@ -868,7 +988,16 @@ async function runTransfer(
       held = await HeldTarget.create(to, access, operation.record.directory);
       checkpoint(operation, "container", held.container);
     }
-    if (write)
+    if (write && "entries" in write)
+      await stageDirectory(
+        stage,
+        write.entries,
+        access,
+        context,
+        staged,
+        operation
+      );
+    else if (write)
       await stageContent(
         stage,
         write.content,

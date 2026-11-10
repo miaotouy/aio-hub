@@ -425,6 +425,8 @@ const handleExportAgents = (
   agentIds: string[],
   options: {
     includeAssets: boolean;
+    includeWorldbooks?: boolean;
+    embedWorldbooks?: boolean;
     format?: "json" | "yaml";
     exportType?: "zip" | "folder" | "file" | "png";
     separateFolders?: boolean;

@@ -156,6 +156,20 @@ export class NodeContextImages {
       );
     });
   }
+  /** Re-encode a selected preview even when its dimensions stay unchanged. */
+  encodeImage(
+    buffer: ArrayBuffer,
+    format: "png" | "jpeg" | "webp",
+    signal?: AbortSignal
+  ) {
+    return this.bitmap(buffer, signal, async (image, dimensions) => {
+      if (dimensions.width * dimensions.height > 32 * 1024 * 1024)
+        throw new Error("图片像素过多，请缩小图片后重试");
+      return standalone(
+        await image.encode(JSON.stringify({ ...dimensions, format }))
+      );
+    });
+  }
   async plan(
     buffer: ArrayBuffer,
     config: LongImageSlicingConfig & Partial<SlicerConfig>,

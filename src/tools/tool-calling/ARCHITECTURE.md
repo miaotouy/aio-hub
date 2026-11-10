@@ -487,3 +487,7 @@ interface ToolCallingProtocol {
 ### Agent 资产描述任务
 
 `agent-asset-descriptions.generate` 接入持久任务，后台独占文件读取、多模态准备、模型快照、双并发调度和资源收尾；`bindings` 提供保存态模型来源查询。两方法仅供用户操作，Agent 调用保持关闭。进度与结果按输入序号返回状态，输出沿窗口草稿写入保护应用，Agent 保存仍由编辑器显式提交。关闭窗口只结束观察，取消使用 `tools.cancel`，需等待物理收尾时使用 `tools.cancelAndDrain`。提示词通过版本化 `assetDescriptionSettings.read/save` 管理，设置失效复用 `tool-settings://changed`。
+
+### Agent 导出任务
+
+`agent-exports.export` 接入持久任务，后台按保存版本读取 Agent 与世界书快照，处理私有资源、ZIP／文件夹／配置／PNG 打包和外部文件发布。方法仅供用户操作，任务摘要关闭。窗口负责路径选择、预览输入与结果观察，关闭或刷新后仍可从任务详情查看输出路径；显式取消等待执行排空。文件与新目录发布复用文件替换日志，原文件、并发写入与未完成现场沿统一恢复入口处理。批量配置保留已完成路径，后续失败在任务详情说明。

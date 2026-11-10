@@ -1,0 +1,519 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { ReplacementOperation } from "../file-operator/transfer-journal";
+import os from "node:os";
+import path from "node:path";
+import JSZip from "jszip";
+import yaml from "js-yaml";
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { BackgroundRuntimeServices } from "../../background-runtime/services";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../background-runtime/protocol";
+import { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import {
+  AGENT_EXPORT_TOOL,
+  type AgentExportCommand,
+} from "../../shared/runtime/agent-exports";
+import {
+  DEFAULT_TOOL_CALL_CONFIG,
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  type ChatAgent,
+} from "../../shared/agents/types";
+import { embedAgentBundle } from "./export-png";
+let home: string,
+  root: string,
+  external: string,
+  runtime: BackgroundRuntimeServices;
+const pixel = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64"
+);
+const fixture = (id = "one", name = "Agent"): ChatAgent => ({
+  id,
+  name,
+  profileId: "profile",
+  modelId: "model",
+  createdAt: "2026-11-10T00:00:00Z",
+  parameters: { temperature: 1 },
+  presetMessages: [],
+  greetings: [],
+  toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+  extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+});
+const client = () =>
+  createBackendToolsClient({
+    call: async (method, payload) => {
+      const response = await runtime.dispatch(
+        {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: crypto.randomUUID(),
+          method,
+          payload,
+        },
+        {}
+      );
+      if (!response.ok)
+        throw Object.assign(Error(response.error?.message), response.error);
+      return response.result as never;
+    },
+  });
+const save = async (agent: ChatAgent) => {
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision ?? null,
+    agent,
+  });
+  return (await runtime.backend!.agents.get(agent.id))!;
+};
+const put = async (relative: string, content: string | Buffer) => {
+  const target = path.join(root, relative);
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, content);
+};
+const command = (
+  agents: ChatAgent[],
+  options: Partial<AgentExportCommand> = {}
+): AgentExportCommand => ({
+  agents: agents.map((a) => ({
+    id: a.id,
+    expectedRevision: a.repositoryRevision!,
+  })),
+  destination: path.join(external, "result.zip"),
+  includeAssets: true,
+  format: "json",
+  exportType: "zip",
+  ...options,
+});
+const submit = (args: AgentExportCommand) =>
+  client().submit({
+    operationId: crypto.randomUUID(),
+    toolId: AGENT_EXPORT_TOOL,
+    method: "export",
+    args: args as never,
+  });
+const run = async (args: AgentExportCommand) => {
+  const tools = client(),
+    accepted = await submit(args);
+  return tools.waitForTask(accepted.id);
+};
+const bundle = async (name = path.join(external, "result.zip")) =>
+  JSZip.loadAsync(await fs.readFile(name));
+const config = async (zip: JSZip, name: string) =>
+  JSON.parse(await zip.file(name)!.async("string"));
+beforeEach(async () => {
+  home = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "aio-agent-exports-"))
+  );
+  root = path.join(home, "app");
+  external = path.join(home, "exports");
+  await fs.mkdir(root);
+  await fs.mkdir(external);
+  runtime = new BackgroundRuntimeServices(root);
+  await runtime.backend!.initialize();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await runtime.shutdown();
+  if (!path.basename(home).startsWith("aio-agent-exports-"))
+    throw Error("Unsafe cleanup");
+  await fs.rm(home, { recursive: true, force: true });
+});
+// These protect the interchange/publication contracts through public task submission, independent of UI implementation.
+it("bundles saved configuration, typed assets and collision-safe worldbooks without scanning prose as paths", async () => {
+  const one = fixture();
+  one.icon = "avatar.png";
+  one.avatarHistory = ["avatar.png", "old.png"];
+  one.description = "agent.json";
+  one.assets = [
+    {
+      id: "pic",
+      path: "assets/pic.png",
+      thumbnailPath: "assets/thumb.png",
+      filename: "pic.png",
+      type: "image",
+    },
+  ];
+  one.presetMessages = [
+    {
+      id: "message",
+      role: "system",
+      content: "  source\n\n",
+      metadata: { lastCalcHash: "runtime", contentTokens: 2, custom: "keep" },
+      presetComposition: { version: 1, role: "system", blocks: [] },
+    } as unknown as NonNullable<ChatAgent["presetMessages"]>[number],
+  ];
+  one.worldbookIds = ["book-a", "book-b"];
+  for (const [id, name] of [
+    ["book-a", "Book"],
+    ["book-b", "book"],
+  ])
+    await runtime.worldbooks!.write({
+      operationId: "create-" + id,
+      changes: [
+        {
+          id,
+          expectedRevision: null,
+          metadata: { name },
+          content: { entries: {}, metadata: { custom: id } },
+        },
+      ],
+    });
+  const a = await save(one),
+    b = await save({ ...fixture("two", "agent"), worldbookIds: ["book-a"] });
+  for (const name of [
+    "avatar.png",
+    "old.png",
+    "assets/pic.png",
+    "assets/thumb.png",
+  ])
+    await put("agent-manager/agents/one/" + name, pixel);
+  const task = await run(command([a, b], { includeWorldbooks: true }));
+  expect(task).toMatchObject({
+    status: "completed",
+    requestSummary: null,
+    result: { count: 2, paths: [path.join(external, "result.zip")] },
+  });
+  const zip = await bundle(),
+    data = await config(zip, "Agent.agent.json");
+  expect(data.version).toBe(2);
+  expect(data.requiredFeatures).toContain("preset-composition-v1");
+  expect(data.agents[0]).toMatchObject({
+    description: "agent.json",
+    icon: "avatar.png",
+    avatarHistory: ["avatar.png", "old.png"],
+    presetMessages: [{ content: "  source\n\n", metadata: { custom: "keep" } }],
+  });
+  expect(data.agents[0]).not.toHaveProperty("repositoryRevision");
+  expect(data.agents[0]).not.toHaveProperty("profileId");
+  expect(await zip.file("Agent/old.png")!.async("nodebuffer")).toEqual(pixel);
+  expect(await zip.file("Agent/assets/pic.png")!.async("nodebuffer")).toEqual(
+    pixel
+  );
+  expect(zip.file("agent.json")).toBeNull();
+  expect(zip.file("agent_1.agent.json")).not.toBeNull();
+  expect(
+    data.agents[0].bundledWorldbooks.map(
+      (b: { fileName: string }) => b.fileName
+    )
+  ).toEqual(["worldbooks/Book.json", "worldbooks/book_1.json"]);
+  expect(
+    JSON.parse(await zip.file("worldbooks/book_1.json")!.async("string"))
+      .metadata.custom
+  ).toBe("book-b");
+});
+it("publishes a complete YAML folder, embeds worldbooks and keeps an existing export intact", async () => {
+  await runtime.worldbooks!.write({
+    operationId: "create",
+    changes: [
+      {
+        id: "book",
+        expectedRevision: null,
+        metadata: { name: "世界书" },
+        content: { entries: {}, metadata: { extension: { keep: true } } },
+      },
+    ],
+  });
+  const a = await save({ ...fixture(), worldbookIds: ["book"] });
+  const destination = path.join(external, "folder"),
+    args = command([a], {
+      destination,
+      exportType: "folder",
+      format: "yaml",
+      separateFolders: true,
+      includeWorldbooks: true,
+      embedWorldbooks: true,
+    });
+  expect((await run(args)).status).toBe("completed");
+  const exported = yaml.load(
+    await fs.readFile(path.join(destination, "Agent/Agent.agent.yaml"), "utf8")
+  ) as { agents: { bundledWorldbooks: unknown[] }[] };
+  expect(exported.agents[0].bundledWorldbooks).toMatchObject([
+    { name: "世界书", content: { metadata: { extension: { keep: true } } } },
+  ]);
+  expect((await run(args)).status).toBe("failed");
+  expect(
+    yaml.load(
+      await fs.readFile(
+        path.join(destination, "Agent/Agent.agent.yaml"),
+        "utf8"
+      )
+    )
+  ).toEqual(exported);
+  expect((await fs.readdir(external)).sort()).toEqual(["folder"]);
+});
+it("exports single and batch config files while ignoring optional resources in file mode", async () => {
+  const a = await save({
+      ...fixture(),
+      assets: [
+        {
+          id: "missing",
+          path: "assets/missing",
+          filename: "missing",
+          type: "file",
+        },
+      ],
+      worldbookIds: ["missing-book"],
+    }),
+    b = await save(fixture("two", "agent"));
+  const target = path.join(external, "one.json");
+  await fs.writeFile(target, "original");
+  expect(
+    (
+      await run(
+        command([a], {
+          destination: target,
+          exportType: "file",
+          includeWorldbooks: true,
+        })
+      )
+    ).status
+  ).toBe("completed");
+  expect(JSON.parse(await fs.readFile(target, "utf8")).agents[0].name).toBe(
+    "Agent"
+  );
+  const task = await run(
+    command([a, b], {
+      destination: external,
+      exportType: "file",
+      separateFolders: true,
+    })
+  );
+  expect(task.status).toBe("completed");
+  expect(
+    JSON.parse(
+      await fs.readFile(
+        path.join(external, "agent_1/agent_1.agent.json"),
+        "utf8"
+      )
+    ).agents[0].name
+  ).toBe("agent");
+});
+it("writes a compatible PNG bundle, replaces old embedded data and rejects malformed previews before writing", async () => {
+  const a = await save(fixture()),
+    target = path.join(external, "agent.png");
+  const old = embedAgentBundle(pixel, Buffer.from("old bundle"));
+  const task = await run(
+    command([a], {
+      destination: target,
+      exportType: "png",
+      preview: { kind: "bytes", data: old.toString("base64") },
+    })
+  );
+  expect(task.status).toBe("completed");
+  const bytes = await fs.readFile(target);
+  let offset = 8;
+  const payloads: string[] = [];
+  while (offset < bytes.length) {
+    const length = bytes.readUInt32BE(offset);
+    if (
+      bytes.toString("ascii", offset + 4, offset + 8) === "tEXt" &&
+      bytes.toString("ascii", offset + 8, offset + 13) === "aiob\0"
+    )
+      payloads.push(bytes.toString("ascii", offset + 13, offset + 8 + length));
+    offset += length + 12;
+  }
+  expect(payloads).toHaveLength(1);
+  const metadata = JSON.parse(
+    Buffer.from(payloads[0], "base64").toString("utf8")
+  );
+  expect(metadata.type).toBe("AIO_Agent_Bundle");
+  const zip = await JSZip.loadAsync(Buffer.from(metadata.data, "base64"));
+  expect((await config(zip, "Agent.agent.json")).agents[0].name).toBe("Agent");
+  const bad = command([a], {
+    destination: target,
+    exportType: "png",
+    preview: { kind: "bytes", data: pixel.subarray(0, -5).toString("base64") },
+  });
+  expect((await run(bad)).status).toBe("failed");
+  expect(await fs.readFile(target)).toEqual(bytes);
+});
+it("rejects stale saved selections, missing bound assets, unsafe private paths and application-owned destinations", async () => {
+  let a = await save(fixture());
+  const stale = command([a]);
+  a = await save({ ...a, description: "new" });
+  expect((await run(stale)).status).toBe("failed");
+  for (const relative of [
+    "assets/missing",
+    "../agent.json",
+    "assets/link/private.txt",
+  ]) {
+    a = await save({
+      ...a,
+      assets: [{ id: "file", path: relative, filename: "file", type: "file" }],
+    });
+    if (relative.includes("link")) {
+      await fs.mkdir(path.join(root, "agent-manager/agents/one/assets"), {
+        recursive: true,
+      });
+      await fs.writeFile(path.join(external, "private.txt"), "private");
+      await fs.symlink(
+        external,
+        path.join(root, "agent-manager/agents/one/assets/link"),
+        process.platform === "win32" ? "junction" : "dir"
+      );
+    }
+    expect((await run(command([a]))).status).toBe("failed");
+  }
+  expect(
+    (
+      await run(
+        command([a], {
+          destination: path.join(root, "stolen.zip"),
+          includeAssets: false,
+        })
+      )
+    ).status
+  ).toBe("failed");
+  expect(await fs.readdir(external)).toEqual(["private.txt"]);
+});
+it("freezes saved Agents and books for accepted work, and protects a target changed during assembly", async () => {
+  await runtime.worldbooks!.write({
+    operationId: "create",
+    changes: [
+      {
+        id: "book",
+        expectedRevision: null,
+        metadata: { name: "Old" },
+        content: { entries: {} },
+      },
+    ],
+  });
+  const a = await save({ ...fixture(), worldbookIds: ["book"] });
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const original = runtime.worldbooks!.readMany.bind(runtime.worldbooks);
+  const spy = vi
+    .spyOn(runtime.worldbooks!, "readMany")
+    .mockImplementation(async (ids, signal) => {
+      const saved = await original(ids, signal);
+      await gate;
+      return saved;
+    });
+  const receipt = await submit(
+    command([a], { includeWorldbooks: true, embedWorldbooks: true })
+  );
+  await vi.waitFor(() => expect(spy).toHaveBeenCalledOnce());
+  await save({ ...a, name: "Updated" });
+  const book = await runtime.worldbooks!.read("book");
+  await runtime.worldbooks!.write({
+    operationId: "update",
+    changes: [
+      {
+        id: "book",
+        expectedRevision: book.revision,
+        metadata: { name: "New" },
+      },
+    ],
+  });
+  release();
+  expect((await client().waitForTask(receipt.id)).status).toBe("completed");
+  expect(
+    (await config(await bundle(), "Agent.agent.json")).agents[0]
+      .bundledWorldbooks[0].name
+  ).toBe("Old");
+  const now = (await runtime.backend!.agents.get("one"))!,
+    target = path.join(external, "guard.zip");
+  await fs.writeFile(target, "initial");
+  let resume!: () => void;
+  const block = new Promise<void>((r) => (resume = r));
+  spy.mockImplementation(async (ids, signal) => {
+    const saved = await original(ids, signal);
+    await block;
+    return saved;
+  });
+  spy.mockClear();
+  const pending = await submit(
+    command([now], { destination: target, includeWorldbooks: true })
+  );
+  await vi.waitFor(() => expect(spy).toHaveBeenCalledOnce());
+  await fs.writeFile(target, "external change");
+  resume();
+  expect((await client().waitForTask(pending.id)).status).toBe("failed");
+  expect(await fs.readFile(target, "utf8")).toBe("external change");
+});
+it("settles explicit cancellation without publishing a partial export", async () => {
+  const a = await save({ ...fixture(), worldbookIds: ["book"] });
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const spy = vi
+    .spyOn(runtime.worldbooks!, "readMany")
+    .mockImplementation(async () => {
+      await gate;
+      return [{ entries: {}, metadata: { name: "Book" } }];
+    });
+  const receipt = await submit(command([a], { includeWorldbooks: true }));
+  await vi.waitFor(() => expect(spy).toHaveBeenCalledOnce());
+  const cancelled = client().cancel(receipt.id);
+  release();
+  await cancelled;
+  expect((await client().waitForTask(receipt.id)).status).toBe("cancelled");
+  expect(await fs.readdir(external)).toEqual([]);
+});
+
+it("preserves earlier config outputs and the old second target when a later batch publication fails", async () => {
+  const a = await save(fixture("first", "First")),
+    b = await save(fixture("second", "Second"));
+  const target = path.join(external, "Second.agent.json");
+  await fs.writeFile(target, "old second target");
+  const link = fs.link.bind(fs);
+  let failed = false;
+  vi.spyOn(fs, "link").mockImplementation(async (source, destination) => {
+    if (String(destination) === target && !failed) {
+      failed = true;
+      throw Object.assign(Error("Disk full"), { code: "ENOSPC" });
+    }
+    return link(source, destination);
+  });
+  const task = await run(
+    command([a, b], { destination: external, exportType: "file" })
+  );
+  expect(task).toMatchObject({
+    status: "failed",
+    error: { code: "AGENT_EXPORT_PARTIAL" },
+    result: { paths: [path.join(external, "First.agent.json")] },
+  });
+  expect(
+    JSON.parse(
+      await fs.readFile(path.join(external, "First.agent.json"), "utf8")
+    ).agents[0].name
+  ).toBe("First");
+  expect(await fs.readFile(target, "utf8")).toBe("old second target");
+});
+it("reattaches retained export publication recovery after backend restart and supports explicit review", async () => {
+  const a = await save(fixture());
+  let unexpected = "";
+  const phase = ReplacementOperation.prototype.phase;
+  const spy = vi
+    .spyOn(ReplacementOperation.prototype, "phase")
+    .mockImplementation(function (this: ReplacementOperation, value) {
+      phase.call(this, value);
+      if (value === "publishing" && !unexpected) {
+        unexpected = path.join(this.record.stage, "user.txt");
+        writeFileSync(unexpected, "user content");
+      }
+    });
+  const task = await run(
+    command([a], {
+      destination: path.join(external, "folder"),
+      exportType: "folder",
+    })
+  );
+  expect(task.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+  expect(
+    (await runtime.backend!.tools.read(task.id)).fileRecoveryVersion
+  ).toBeTruthy();
+  spy.mockRestore();
+  await runtime.shutdown();
+  runtime = new BackgroundRuntimeServices(root);
+  await runtime.backend!.initialize();
+  const recovered = await runtime.backend!.tools.read(task.id);
+  expect(recovered.snapshot.status).toBe("failed");
+  expect(recovered.fileRecoveryVersion).toBeTruthy();
+  const reviewed = await client().resolveFileRecovery(
+    task.id,
+    recovered.fileRecoveryVersion!
+  );
+  expect(reviewed.fileRecoveryResolvedAt).toEqual(expect.any(Number));
+  expect(await fs.readFile(unexpected, "utf8")).toBe("user content");
+});

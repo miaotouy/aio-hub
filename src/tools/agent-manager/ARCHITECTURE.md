@@ -76,21 +76,24 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 ## 4. 导入导出
 
-### 4.1 导出（agentExportService）
+### 4.1 导出（后台 AgentExports）
 
-导出文件契约：`{ version: 1 | 2, type: "AIO_Agent_Export", agents: ExportableAgent[], requiredFeatures?: string[] }`（含组合正文时使用文件版本 2，正文自身使用结构版本 1），格式 JSON 或 YAML。`ExportableAgent` 通过黑名单剥离 `id` / `repositoryRevision` / `profileId` / `createdAt` / `lastUsedAt` 等本地专属字段（批量 file 模式还剥离 `userProfileId` 之外的运行时字段），并清理预设消息的运行时元数据（`lastCalcHash`、`contentTokens`）。
+窗口侧 `agentExportService` 负责原生路径选择、所选预览图输入及任务观察，向后台提交 Agent 标识与预期保存版本。`agent-exports.export` 是用户专用持久任务，后台读取保存态配置与世界书快照，持有私有资源读取、打包、目标写入与收尾。旧版本选择返回可操作错误；受理回执丢失时按原操作标识查回任务。
 
-四种 `exportType`：
+导出文件契约：`{ version: 1 | 2, type: "AIO_Agent_Export", agents: ExportableAgent[], requiredFeatures?: string[] }`。组合正文使用文件版本 2，正文自身使用结构版本 1。JSON 与 YAML 保留正文空白、组合结构和扩展配置，剥离本地标识、仓储版本、Profile 和使用时间，清理预设消息中的 `lastCalcHash` 与 `contentTokens`。
 
-| 类型          | 行为                                                                                                                                            |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `zip`（默认） | 打包为 `{baseName}.agent.zip`；含资产时写入 `assets/`，头像在智能体根目录                                                                       |
-| `folder`      | 用户选择目录后按同名结构落盘                                                                                                                    |
-| `file`        | 单文件导出；批量时自动退化为逐个分离导出（支持 `separateFolders`）                                                                              |
-| `png`         | zip 转 Base64 后以 `{ version: 1, type: "AIO_Agent_Bundle", compressed: true, data }` 经 `embedDataIntoPng` 以 `aiob` 键内嵌到预览图 PNG 元数据 |
+| 类型          | 行为                                                                     |
+| ------------- | ------------------------------------------------------------------------ |
+| `zip`（默认） | 打包为 `{baseName}.agent.zip`，保留现有配置与资产布局                    |
+| `folder`      | 在所选父目录创建带时间戳的完整导出目录；同名目录已有内容时提示重新选择   |
+| `file`        | 单个配置文件；批量时在所选目录分别发布配置，支持 `separateFolders`       |
+| `png`         | 以 `aiob` tEXt 元数据保存 Base64 编码的 `AIO_Agent_Bundle`，内部仍为 ZIP |
 
-- **资产重定位**：`processAssetsRecursively` 遍历配置中的字符串字段，私有相对路径资产读出二进制并改写为包内相对路径（`icon` / `avatarHistory` 置于根目录，其余入 `assets/`）；`appdata://`、绝对路径、网络地址视为非私有资产，原样保留。
-- **世界书捆绑**：`includeWorldbooks` 时按 `worldbookIds` 从 `st-worldbook-manager` 读取内容，`embedWorldbooks` 决定内嵌到 `bundledWorldbooks[].content` 还是写为 `worldbooks/{name}.{format}` 文件并记录 `fileName`。
+- **资产范围**：按 `assets[].path/thumbnailPath`、头像、头像历史及分组图标读取明确的私有文件引用；描述和预设正文保持原样。路径检查覆盖越界、链接与读取期间的身份／版本变化，缺失的绑定资源返回失败。头像位于 Agent 根目录，其余资源位于 `assets/`；多 Agent 的资产使用独立目录。网络、内置静态资源等外部图标引用保留。
+- **世界书**：从后台 WorldbooksRepository 单事务读取绑定内容，支持内嵌 `bundledWorldbooks[].content` 或独立 `worldbooks/{name}.{format}` 文件。Agent、世界书和输出文件名按跨平台大小写及规范化规则处理重名，遇到文件与目录冲突时返回明确错误。
+- **PNG 预览**：私有头像由后台读取，自定义文件与页面 URL 作为有界临时输入传入。JPEG／WebP 经后台原生编解码器转换为 PNG；PNG 检查分块边界与校验，替换已有 `aiob` 元数据后写入新包。
+- **发布与恢复**：目标位于应用数据目录外。单文件沿现有文件替换日志检查目标版本、保护原文件并发布；完整目录沿相同日志暂存、发布和恢复。批量配置逐文件发布，后续失败保留已完成路径；取消与失败仅清理仍归本次操作所有的内容，新增或修改的现场供用户检查。
+- **生命周期与容量**：关闭／刷新窗口释放观察，受理后的任务继续执行，结果保存输出路径；显式取消沿工具任务取消并排空。每批最多 64 个 Agent、4096 个输出文件、64 MiB 内容，每文件最多 32 MiB，预览图最多 16 MiB、3200 万像素，同时最多 2 批。任务请求摘要关闭，预览正文只留在当前执行作用域；ZIP 进度按整数百分比投影。
 
 ### 4.2 导入（agentImportService，两段式）
 

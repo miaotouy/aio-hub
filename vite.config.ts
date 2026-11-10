@@ -263,6 +263,7 @@ export default mergeConfig(
         "tests/tauri-e2e/**",
         "tests/mobile-android-e2e/**",
         "scripts/dev-control/**", // local controller uses its standalone Node test config
+        "scripts/perf/memory/fixture-backend.test.ts", // actual SQLite fixture migration runs in test:backend-runtime
         ".dev-data/**",
       ],
     },

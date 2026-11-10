@@ -716,3 +716,76 @@ it("keeps Undo available after derived token cache updates and invalidates only 
   expect(redone.snapshot!.detail.nodes.a.content).toBe("Edited");
   expect(redone.snapshot!.detail.nodes.b.metadata?.contentTokens).toBe(123);
 });
+
+it.each([
+  { name: "primary", primary: true, temporary: true, expected: 1 },
+  { name: "backup", primary: false, temporary: false, expected: 7 },
+  { name: "latest temporary", primary: false, temporary: true, expected: 9 },
+])(
+  "selects the $name legacy index while retaining every original source",
+  async ({ primary, temporary, expected }) => {
+    const document = sessionFixture("recovered");
+    await put("llm-chat/sessions/recovered.json", document);
+    const index = (revision: number) =>
+      JSON.stringify({
+        version: "1.1.2",
+        sessions: [{ id: document.id }],
+        currentSessionId: document.id,
+        favoriteFolders: [
+          {
+            id: "folder-" + revision,
+            name: "Recovered " + revision,
+            createdAt: "2026-11-10",
+            updatedAt: "2026-11-10",
+          },
+        ],
+        _persistence: { revision },
+      });
+    const sources = new Map([
+      ["llm-chat/sessions-index.json", primary ? index(1) : "{broken"],
+      ["llm-chat/sessions-index.json.bak", index(7)],
+    ]);
+    if (temporary) {
+      sources.set("llm-chat/.sessions-index.json.old.tmp", index(2));
+      sources.set("llm-chat/.sessions-index.json.latest.tmp", index(9));
+    }
+    for (const [relative, raw] of sources) await put(relative, raw);
+    const owner = repository(),
+      catalog = await owner.list();
+    expect(catalog.sessions.map((s) => s.id)).toEqual([document.id]);
+    expect(catalog.favoriteFolders[0].id).toBe("folder-" + expected);
+    expect(catalog.legacySelection).toBe(document.id);
+    for (const [relative, raw] of sources)
+      expect(await fs.readFile(path.join(root, relative), "utf8")).toBe(raw);
+    const backups = await fs.readdir(
+      path.join(root, "llm-chat/session-backups")
+    );
+    const rawBackups = await Promise.all(
+      backups.map((name) =>
+        fs.readFile(path.join(root, "llm-chat/session-backups", name), "utf8")
+      )
+    );
+    expect(rawBackups).toEqual(expect.arrayContaining([...sources.values()]));
+  }
+);
+it("clears only quarantined files through the current owner while retaining diagnostics, original sources and the manifest", async () => {
+  await put("llm-chat/sessions/broken.json", "{broken");
+  const owner = repository();
+  await owner.list();
+  const issues = await owner.diagnostics();
+  expect(issues.some((issue) => issue.id === "broken")).toBe(true);
+  await put("llm-chat/sessions-corrupt/corruption-manifest.json", {
+    retained: true,
+  });
+  const before = await fs.readdir(path.join(root, "llm-chat/sessions-corrupt"));
+  expect(before.some((name) => name.startsWith("broken."))).toBe(true);
+  expect(await owner.clearQuarantine()).toBe(before.length - 1);
+  expect(await owner.clearQuarantine()).toBe(0);
+  expect(
+    await fs.readdir(path.join(root, "llm-chat/sessions-corrupt"))
+  ).toEqual(["corruption-manifest.json"]);
+  expect(await owner.diagnostics()).toEqual(issues);
+  expect(
+    await fs.readFile(path.join(root, "llm-chat/sessions/broken.json"), "utf8")
+  ).toBe("{broken");
+});

@@ -39,7 +39,7 @@
 直接相关源码：
 
 - [桌面 Agent 导出](../../src/tools/agent-manager/services/agentExportService.ts)、[手机 Agent 导入](../../mobile/src/tools/agent-manager/composables/useAgentImporter.ts)、[手机 Agent 架构](../../mobile/src/tools/agent-manager/ARCHITECTURE.md)。
-- [桌面会话持久化](../../src/tools/llm-chat/services/sessionPersistenceRepository.ts)、[桌面会话导入导出](../../src/tools/llm-chat/services/sessionImportExportService.ts)、[手机聊天 DTO 转换](../../mobile/src/tools/llm-chat/services/chatStorageCodec.ts)、[手机聊天存储](../../mobile/src-tauri/src/llm_chat_storage.rs)。
+- [桌面会话仓储](../../src/backend/chat/repository.ts)、[桌面会话导入导出](../../src/tools/llm-chat/services/sessionImportExportService.ts)、[手机聊天 DTO 转换](../../mobile/src/tools/llm-chat/services/chatStorageCodec.ts)、[手机聊天存储](../../mobile/src-tauri/src/llm_chat_storage.rs)。
 - [手机请求传输](../../mobile/src/tools/llm-api/core/transports/mobile.ts)、[手机原生请求](../../mobile/src-tauri/src/llm_file_transport.rs)、[桌面内部 LLM proxy](../../src-tauri/src/commands/llm_proxy.rs)。
 - [桌面聊天 service](../../src/tools/llm-chat/services/llmChatService.ts)、[后台任务 registry](../../src/services/background-tasks/registry.ts)、[跨窗口架构](../architecture/window-sync-architecture.md)。
 

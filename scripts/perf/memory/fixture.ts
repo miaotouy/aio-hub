@@ -169,9 +169,10 @@ export function writeMemoryFixture(
     updatedAt: PERF_FIXTURE_TIMESTAMP,
     isFavorite: false,
   }));
-  // Padding keeps large real libraries in memory without copying titles, identities or bodies.
-  for (let i = indexes.length; i < libraryCount; i++)
-    indexes.push({
+  // The backend migrates only complete sessions. Materialize minimal valid bodies
+  // so the measured library keeps its requested scale after ownership handoff.
+  for (let i = indexes.length; i < libraryCount; i++) {
+    const index = {
       id: `memory-library-${i}`,
       name: `Archived conversation ${i}`,
       displayAgentId: PERF_AGENT_ID,
@@ -179,7 +180,29 @@ export function writeMemoryFixture(
       createdAt: "2025-01-01T00:00:00.000Z",
       updatedAt: "2025-01-01T00:00:00.000Z",
       isFavorite: false,
-    });
+    };
+    indexes.push(index);
+    const rootNodeId = index.id + "-root";
+    files[`llm-chat/sessions/${index.id}.json`] = {
+      ...index,
+      rootNodeId,
+      activeLeafId: rootNodeId,
+      nodes: {
+        [rootNodeId]: {
+          id: rootNodeId,
+          parentId: null,
+          childrenIds: [],
+          role: "system",
+          content: "",
+          status: "complete",
+          isEnabled: true,
+          timestamp: index.createdAt,
+        },
+      },
+      history: [],
+      historyIndex: -1,
+    };
+  }
   files["llm-chat/sessions-index.json"] = {
     version: "1.1.2",
     currentSessionId: EMPTY_SESSION_ID,

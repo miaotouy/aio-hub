@@ -14,9 +14,8 @@ import {
   type MemoryCorpus,
 } from "./corpus";
 import { appearanceMatrix, appearanceSettings } from "./matrix";
-import { writeMemoryFixture, EMPTY_SESSION_ID, imagePng } from "./fixture";
+import { writeMemoryFixture, imagePng } from "./fixture";
 import { memoryMarkdown, summarizeMemory } from "./report";
-import { isValidSessionPayload } from "../../../src/tools/llm-chat/services/sessionPersistenceRepository";
 import type { ResourceSample } from "../resources";
 import { CustomParser } from "../../../src/tools/rich-text-renderer/core/CustomParser";
 
@@ -352,74 +351,6 @@ describe("memory workload contracts", () => {
           }
     expect(appearanceMatrix("quick")).toHaveLength(8);
     expect(appearanceMatrix("native")).toHaveLength(12);
-  });
-
-  // Isolated fixtures must keep selected identities, empty-state contract and real index scale.
-  it("seeds a complete isolated library and materializes unique image files rather than broken references", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "aio-memory-test-"));
-    try {
-      const detail = anonymizeSession(session(), "sample");
-      const stats = inspectSession(detail);
-      const corpus: MemoryCorpus = {
-        version: 1,
-        createdAt: "fixed",
-        libraryCount: 30,
-        inventory: { indexed: 30, readable: 30, skipped: 0, quantiles: {} },
-        limitations: [],
-        sessions: [
-          {
-            id: "sample",
-            profile: "tools",
-            source: stats,
-            replay: stats,
-            detail,
-          },
-        ],
-      };
-      const manifest = writeMemoryFixture(
-        root,
-        corpus,
-        appearanceMatrix("quick")[0]
-      );
-      const index = JSON.parse(
-        fs.readFileSync(path.join(root, "llm-chat/sessions-index.json"), "utf8")
-      );
-      expect(index.sessions).toHaveLength(30);
-      expect(index.currentSessionId).toBe(EMPTY_SESSION_ID);
-      const copy = JSON.parse(
-        fs.readFileSync(
-          path.join(root, "llm-chat/sessions/sample.json"),
-          "utf8"
-        )
-      );
-      expect(isValidSessionPayload(copy, "sample")).toBe(true);
-      const empty = JSON.parse(
-        fs.readFileSync(
-          path.join(root, `llm-chat/sessions/${EMPTY_SESSION_ID}.json`),
-          "utf8"
-        )
-      );
-      expect(isValidSessionPayload(empty, EMPTY_SESSION_ID)).toBe(true);
-      const user = Object.values(copy.nodes).find(
-        (n: any) => n.role === "user"
-      ) as any;
-      expect(user.content).toContain("http://asset.localhost/");
-      const image = fs.readFileSync(
-        path.join(root, "assets", user.attachments[0].path)
-      );
-      expect([...image.subarray(0, 8)]).toEqual([
-        137, 80, 78, 71, 13, 10, 26, 10,
-      ]);
-      expect(image.readUInt32BE(16)).toBe(1536);
-      expect(image.readUInt32BE(20)).toBe(1024);
-      expect(manifest.libraryCount).toBe(30);
-      expect(detail.nodes["sample-n1"].attachments[0].path).toBe(
-        "memory-placeholder"
-      );
-    } finally {
-      // root is the exact fresh temporary directory returned by mkdtempSync above.
-      fs.rmSync(root, { recursive: true, force: true });
-    }
   });
 
   // Missing counters and shared working sets must not turn into false low-memory results.

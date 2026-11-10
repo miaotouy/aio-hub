@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import os from "node:os";
+import { ApprovalSettingsRepository } from "./approval-settings";
 import { configuredApprovalTimeoutMs } from "../../services/decision-arbiter/manual-timeout";
 import { version } from "../../../package.json";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
@@ -8,11 +9,7 @@ import {
   createDecisionArbiter,
   createDecisionArbiterState,
 } from "../../services/decision-arbiter/core";
-import {
-  DEFAULT_DECISION_CHANNEL_SETTINGS,
-  type ArbiterDecision,
-  type DecisionChannelSettings,
-} from "../../services/decision-arbiter/types";
+import type { ArbiterDecision } from "../../services/decision-arbiter/types";
 import type {
   ToolApprovalPrompt,
   ToolTaskSnapshot,
@@ -39,7 +36,8 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
   private state = createDecisionArbiterState();
   constructor(
     root: string,
-    private models: () => Pick<ChannelModelServices, "createScope"> | undefined
+    private models: () => Pick<ChannelModelServices, "createScope"> | undefined,
+    private settings = new ApprovalSettingsRepository(root)
   ) {
     this.configuration = new ChatContextConfiguration(root);
   }
@@ -58,30 +56,8 @@ export class BackendToolApprovalPolicy implements ToolApprovalPolicy {
       Awaited<ReturnType<ChannelModelServices["createScope"]>> | undefined;
     try {
       signal.throwIfAborted();
-      const saved = await this.configuration.read(
-        "decision-arbiter/channel.json",
-        signal
-      );
-      const settings = {
-        ...DEFAULT_DECISION_CHANNEL_SETTINGS,
-        ...saved,
-      } as DecisionChannelSettings;
-      if (
-        !["jev", "llm"].includes(settings.engine) ||
-        (settings.profileId !== null &&
-          typeof settings.profileId !== "string") ||
-        typeof settings.model !== "string" ||
-        !settings.model ||
-        !Number.isSafeInteger(settings.timeoutMs) ||
-        settings.timeoutMs < 500 ||
-        settings.timeoutMs > 2147483647 ||
-        !Number.isSafeInteger(settings.maxRetries) ||
-        settings.maxRetries < 0 ||
-        settings.maxRetries > 10 ||
-        (settings.llmInstructions !== undefined &&
-          typeof settings.llmInstructions !== "string")
-      )
-        throw new Error("审批模型设置无效，请重新保存");
+      const { config: settings } = await this.settings.read(signal);
+      if (!settings.model) throw new Error("审批模型设置无效，请重新保存");
       const models = this.models();
       if (!models) throw new Error("后台审批模型服务尚未连接");
       scope = await models.createScope({

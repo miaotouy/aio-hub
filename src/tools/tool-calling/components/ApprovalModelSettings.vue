@@ -15,13 +15,10 @@
 -->
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onBeforeUnmount, watch } from "vue";
+import { ElMessageBox } from "element-plus";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
-import {
-  getDecisionChannelSettings,
-  loadDecisionChannelSettings,
-  saveDecisionChannelSettings,
-} from "@/services/decision-arbiter/channelConfig";
+import { createApprovalSettingsEditor } from "@/services/decision-arbiter/channelConfig";
 import type { DecisionEngine } from "@/services/decision-arbiter/types";
 import { LLM_APPROVAL_MODEL_CAPABILITIES } from "@/services/decision-arbiter/llmApproval";
 import { customMessage } from "@/utils/customMessage";
@@ -32,9 +29,16 @@ const errorHandler = createModuleErrorHandler(
   "tool-calling/approval-model-settings"
 );
 
-const decisionChannelSettings = ref({
-  ...getDecisionChannelSettings(),
-});
+const editor = createApprovalSettingsEditor();
+const {
+  config: decisionChannelSettings,
+  loading: isLoading,
+  saving: isDecisionChannelSaving,
+  ready,
+  dirty,
+  hasPendingSave,
+  error: saveError,
+} = editor;
 const decisionEngine = computed<DecisionEngine>({
   get: () => decisionChannelSettings.value.engine ?? "jev",
   set: (engine) => {
@@ -75,34 +79,36 @@ const decisionChannelCombo = computed<string>({
     };
   },
 });
-const isDecisionChannelSaving = ref(false);
-const isLoading = ref(true);
 
 watch(decisionEngine, (engine) => emit("engine-change", engine), {
   immediate: true,
 });
 
 const handleSaveDecisionChannel = async () => {
-  isDecisionChannelSaving.value = true;
+  if (await editor.flush()) customMessage.success("审批模型配置已保存");
+};
+const handleReload = async () => {
   try {
-    await saveDecisionChannelSettings(decisionChannelSettings.value);
-    customMessage.success("审批模型配置已保存");
+    if (dirty.value || hasPendingSave.value)
+      await ElMessageBox.confirm(
+        "重新加载会放弃当前编辑，并读取已保存的审批模型设置。",
+        "重新加载设置",
+        {
+          confirmButtonText: "重新加载",
+          cancelButtonText: "保留编辑",
+          lockScroll: false,
+        }
+      );
+    await editor.refresh(true);
   } catch (error) {
-    errorHandler.error(error, "保存审批模型配置失败");
-  } finally {
-    isDecisionChannelSaving.value = false;
+    if (error === "cancel" || error === "close") return;
+    errorHandler.handle(error, { showToUser: false });
   }
 };
-
-onMounted(async () => {
-  try {
-    decisionChannelSettings.value = {
-      ...(await loadDecisionChannelSettings()),
-    };
-  } finally {
-    isLoading.value = false;
-  }
+onMounted(() => {
+  void editor.refresh();
 });
+onBeforeUnmount(() => editor.stop());
 </script>
 
 <template>
@@ -117,7 +123,7 @@ onMounted(async () => {
     <el-form
       label-position="top"
       size="small"
-      :disabled="isLoading || isDecisionChannelSaving"
+      :disabled="!ready || isLoading || isDecisionChannelSaving"
     >
       <el-form-item label="审批模型类型">
         <el-radio-group
@@ -139,7 +145,7 @@ onMounted(async () => {
               : LLM_APPROVAL_MODEL_CAPABILITIES
           "
           :clearable="true"
-          :disabled="isLoading || isDecisionChannelSaving"
+          :disabled="!ready || isLoading || isDecisionChannelSaving"
           placeholder="请选择用于工具审批的模型"
           test-id="decision-channel-selector"
           popper-class="approval-model-selector-popper"
@@ -171,7 +177,7 @@ onMounted(async () => {
           type="primary"
           plain
           data-testid="decision-channel-save"
-          :disabled="isLoading"
+          :disabled="!ready || isLoading || hasPendingSave"
           :loading="isDecisionChannelSaving"
           @click="handleSaveDecisionChannel"
         >
@@ -179,6 +185,26 @@ onMounted(async () => {
         </el-button>
       </el-form-item>
     </el-form>
+    <div class="approval-save-status" role="status" aria-live="polite">
+      <span v-if="saveError" class="save-error">{{ saveError }}</span>
+      <span v-else-if="isLoading">正在加载设置…</span>
+      <span v-else-if="isDecisionChannelSaving">正在保存…</span>
+      <span v-else-if="dirty">有待保存的修改</span>
+      <el-button
+        v-if="hasPendingSave"
+        size="small"
+        :disabled="isLoading || isDecisionChannelSaving"
+        @click="editor.retry()"
+        >重试保存</el-button
+      >
+      <el-button
+        v-if="saveError || dirty"
+        size="small"
+        :disabled="isLoading || isDecisionChannelSaving"
+        @click="handleReload"
+        >重新加载</el-button
+      >
+    </div>
   </section>
 </template>
 
@@ -194,6 +220,19 @@ onMounted(async () => {
   font-size: 13px;
   font-weight: 600;
   color: var(--el-text-color-primary);
+}
+
+.approval-save-status {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.save-error {
+  color: var(--el-color-danger);
+  overflow-wrap: anywhere;
 }
 
 .form-hint {

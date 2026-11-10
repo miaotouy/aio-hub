@@ -4,7 +4,7 @@
 
 后台工具执行器先检查工具自身的安全策略，再检查保存态 Agent 的静态自动批准配置。聊天及子 Agent 的工具请求由 `BackendToolApprovalPolicy` 调用共用仲裁服务，返回批准、拒绝或升级人工；审批与审计写入后台工具任务，窗口通过 `tools.resolveApproval` 提交人工决定。
 
-旧外部请求兼容入口继续使用窗口 `toolCallingStore.requestApproval()`，仲裁器由 `setupApprovalArbiter` 注入。窗口审批条直接结算其所属窗口的待处理请求，分离组件沿现有窗口动作通道转发。VCP 动态工厂及外部执行链随整体后台交接继续迁移。
+VCP 动态工厂及外部执行链已接后台持久任务，按后台审批命令结算。窗口保留 `toolCallingStore.requestApproval()` 与 `setupApprovalArbiter` 的旧兼容装配；生产执行使用后台调用链，兼容状态供旧展示适配读取。
 
 全局决策渠道保存审批引擎、渠道、模型、超时与重试配置；智能体保存启用状态、保守灰区或激进策略，以及 JEV 的概率阈值。历史渠道配置经默认值合并后继续使用 JEV。
 
@@ -15,6 +15,16 @@
 - **全局模型配置**：审批引擎、渠道与模型、审核超时和补充审批规则由所有启用自动审批的智能体共用，点击「保存审批模型配置」后立即生效。
 - **智能体审批策略**：启用状态、仲裁策略、JEV 阈值和外部来源策略随当前智能体保存。
 - **渠道管理**：「AI 服务配置」负责渠道连接和模型元数据；审批模型选择器复用其中已启用的渠道与模型。
+
+## 全局设置所有权
+
+`ApprovalSettingsRepository` 持有 `decision-arbiter/channel.json`，窗口通过 `approvalSettings.read/save` 读取快照和提交带预期版本的保存命令。每次保存原子提交配置代与最近 128 条操作回执；相同命令恢复原回执，旧编辑版本冲突时保留草稿。历史文件首次写入前按原字节备份到 `decision-arbiter/backups/`，未知字段继续保留，公开投影只含声明的审批设置。
+
+每个审批模型编辑器独立持有草稿、基线版本和待确认操作；复用 `tool-settings://changed` 无载荷通知刷新干净表单，编辑中的表单保持原基线。保存失败提供重试与重新加载，重新加载已有草稿前要求确认。初次读取失败时保留错误和加载入口，保存等待有效快照。
+
+后台每次自动审核从同一仓储读取已保存配置，并固定到本次审核结束；进行中审核继续使用原引擎、模型和规则，下一次审核读取最新保存态。窗口未保存修改只参与当前表单。仓储与配置归档共用文件所有者作用域，恢复期间暂停读取／写入，校验恢复内容后广播更新；退出先排空执行，再关闭设置所有者。
+
+共享 JSON 文档事务位于 `src/backend/storage/json-document.ts`，同时服务站点配方和 Cookie 身份，保持原文件备份、受限路径、进程内队列、文件锁和提交后通知语义。
 
 ## 两种审批引擎
 
@@ -65,7 +75,9 @@
 
 ## 实现入口
 
-- `src/tools/tool-calling/components/ApprovalModelSettings.vue`：全局审批模型配置 UI。
+- `src/tools/tool-calling/components/ApprovalModelSettings.vue`：版本化全局审批模型编辑 UI。
+- `src/backend/tools/approval-settings.ts`、`src/shared/runtime/approval-settings.ts`：共享保存态仓储、校验及命令。
+- `src/services/decision-arbiter/channelConfig.ts`：已保存设置观察与独立编辑投影。
 - `src/tools/agent-manager/components/agent-editor/sections/ToolCallingSection.vue`：智能体管理与 Chat 共用的工具审批设置入口。
 - `src/services/decision-arbiter/index.ts`：公共仲裁流程与引擎分流。
 - `src/services/decision-arbiter/llmApproval.ts`：普通 LLM 请求、解析与裁决。

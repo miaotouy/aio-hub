@@ -714,6 +714,8 @@ pub async fn background_runtime_call(
             | "transcription.get"
             | "transcription.cancel"
             | "transcription.hide"
+            | "approvalSettings.read"
+            | "approvalSettings.save"
             | "transcriptionSettings.read"
             | "transcriptionSettings.save"
             | "distillerySettings.read"

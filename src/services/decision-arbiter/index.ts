@@ -43,5 +43,4 @@ export type { ArbitrationPresentation } from "./presentation";
 export {
   getDecisionChannelSettings,
   loadDecisionChannelSettings,
-  saveDecisionChannelSettings,
 } from "./channelConfig";

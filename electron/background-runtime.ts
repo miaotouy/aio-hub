@@ -682,6 +682,8 @@ export class BackgroundRuntime {
         "vcpSettings.read",
         "vcpSettings.save",
         ...TRANSCRIPTION_METHODS,
+        "approvalSettings.read",
+        "approvalSettings.save",
         "transcriptionSettings.read",
         "transcriptionSettings.save",
         "distillerySettings.read",

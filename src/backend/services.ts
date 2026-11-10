@@ -1,3 +1,5 @@
+import { ApprovalSettingsRepository } from "./tools/approval-settings";
+import { JsonDocumentError } from "./storage/json-document";
 import {
   TranscriptionSettingsRepository,
   TranscriptionSettingsError,
@@ -142,6 +144,7 @@ export class BackendServices {
   readonly distilleryCloud: BackendDistilleryCloud;
   readonly distilleryExecution: BackendDistilleryExecution;
   readonly distillerySettings: DistillerySettingsRepository;
+  readonly approvalSettings: ApprovalSettingsRepository;
   readonly transcriptionSettings: TranscriptionSettingsRepository;
   readonly distilleryRecipes: DistilleryRecipeRepository;
   readonly distilleryCookies: DistilleryCookieRepository;
@@ -203,6 +206,10 @@ export class BackendServices {
     publishQuickActionsChanged?: () => void,
     publishTranscriptionSettingsChanged?: () => void
   ) {
+    this.approvalSettings = new ApprovalSettingsRepository(
+      root,
+      publishToolSettingsChanged
+    );
     this.transcriptionSettings = new TranscriptionSettingsRepository(
       root,
       publishTranscriptionSettingsChanged
@@ -293,7 +300,11 @@ export class BackendServices {
       this.registry,
       new NodeToolRuntimeStorage(root),
       this.agents,
-      new BackendToolApprovalPolicy(root, models ?? (() => undefined)),
+      new BackendToolApprovalPolicy(
+        root,
+        models ?? (() => undefined),
+        this.approvalSettings
+      ),
       publishToolSettingsChanged,
       (task) =>
         !!task.owner &&
@@ -450,6 +461,11 @@ export class BackendServices {
       (action, mode) =>
         this.transcriptionSettings.archiveScope(action, mode === "restore"),
       (paths) => this.transcriptionSettings.validateArchive(paths)
+    );
+    repositoryArchives.registerFileScope(
+      (action, mode) =>
+        this.approvalSettings.archiveScope(action, mode === "restore"),
+      (paths) => this.approvalSettings.validateArchive(paths)
     );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     const filePreparation = (this.filePreparation = repositoryFiles
@@ -1041,6 +1057,32 @@ export class BackendServices {
       }
     }
     if (
+      method === "approvalSettings.read" ||
+      method === "approvalSettings.save"
+    ) {
+      try {
+        if (method === "approvalSettings.read") {
+          if (payload !== null)
+            throw new ToolRuntimeError(
+              "APPROVAL_SETTINGS_INVALID",
+              "审批模型设置查询无需参数"
+            );
+          return await this.approvalSettings.read();
+        }
+        return await this.approvalSettings.save(payload);
+      } catch (error) {
+        if (
+          error instanceof JsonDocumentError ||
+          error instanceof ToolRuntimeError
+        )
+          throw error;
+        throw new ToolRuntimeError(
+          "APPROVAL_SETTINGS_FAILED",
+          "审批模型设置无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
+    }
+    if (
       method === "transcriptionSettings.read" ||
       method === "transcriptionSettings.save"
     ) {
@@ -1535,6 +1577,7 @@ export class BackendServices {
             await this.userProfiles.close();
             await this.fileSettings.close();
             await this.vcpSettings.shutdown();
+            await this.approvalSettings.shutdown();
             await this.transcriptionSettings.shutdown();
             await this.distillerySettings.shutdown();
             await this.distilleryRecipes.shutdown();

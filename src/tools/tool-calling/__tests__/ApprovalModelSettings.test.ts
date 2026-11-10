@@ -5,6 +5,7 @@ import {
   ElFormItem,
   ElInput,
   ElInputNumber,
+  ElMessageBox,
   ElRadioButton,
   ElRadioGroup,
 } from "element-plus";
@@ -17,21 +18,25 @@ import { LLM_APPROVAL_MODEL_CAPABILITIES } from "@/services/decision-arbiter/llm
 import ApprovalModelSettings from "../components/ApprovalModelSettings.vue";
 
 const config = vi.hoisted(() => ({
-  get: vi.fn(),
   load: vi.fn(),
   save: vi.fn(),
+  events: new Set<() => void>(),
 }));
 
-vi.mock("@/services/decision-arbiter/channelConfig", () => ({
-  getDecisionChannelSettings: config.get,
-  loadDecisionChannelSettings: config.load,
-  saveDecisionChannelSettings: config.save,
+vi.mock("@/services/backend-approval-settings-client", () => ({
+  approvalSettingsClient: { read: config.load, save: config.save },
+}));
+vi.mock("@/platform/native/events", () => ({
+  listen: vi.fn(async (_event, callback) => {
+    config.events.add(callback);
+    return () => config.events.delete(callback);
+  }),
 }));
 vi.mock("@/utils/customMessage", () => ({
   customMessage: { success: vi.fn() },
 }));
 vi.mock("@/utils/errorHandler", () => ({
-  createModuleErrorHandler: () => ({ error: vi.fn() }),
+  createModuleErrorHandler: () => ({ error: vi.fn(), handle: vi.fn() }),
 }));
 
 const modelSelector = {
@@ -60,9 +65,12 @@ function mountSettings() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  config.get.mockReturnValue({ ...DEFAULT_DECISION_CHANNEL_SETTINGS });
-  config.load.mockResolvedValue({ ...DEFAULT_DECISION_CHANNEL_SETTINGS });
-  config.save.mockResolvedValue(undefined);
+  config.events.clear();
+  config.load.mockResolvedValue({
+    config: { ...DEFAULT_DECISION_CHANNEL_SETTINGS },
+    revision: "a".repeat(64),
+  });
+  config.save.mockResolvedValue({ revision: "b".repeat(64) });
 });
 
 describe("ApprovalModelSettings", () => {
@@ -75,7 +83,7 @@ describe("ApprovalModelSettings", () => {
       maxRetries: 2,
       llmInstructions: "Ask before overwriting files.",
     };
-    config.load.mockResolvedValue(saved);
+    config.load.mockResolvedValue({ config: saved, revision: "a".repeat(64) });
     const wrapper = mountSettings();
     await flushPromises();
 
@@ -84,17 +92,25 @@ describe("ApprovalModelSettings", () => {
     );
     expect(wrapper.findComponent(ElInputNumber).props("modelValue")).toBe(45);
     expect(wrapper.find("textarea").element.value).toBe(saved.llmInstructions);
+    await wrapper.find("textarea").setValue("Updated review instructions.");
     await wrapper.get('[data-testid="decision-channel-save"]').trigger("click");
     await flushPromises();
-    expect(config.save).toHaveBeenCalledExactlyOnceWith(saved);
+    expect(config.save).toHaveBeenCalledExactlyOnceWith({
+      operationId: expect.any(String),
+      expectedRevision: "a".repeat(64),
+      config: { ...saved, llmInstructions: "Updated review instructions." },
+    });
     wrapper.unmount();
   });
 
   it("switches model capabilities and saves the selected model, timeout and review rules", async () => {
     config.load.mockResolvedValue({
-      ...DEFAULT_DECISION_CHANNEL_SETTINGS,
-      profileId: "jev-channel",
-      model: "jev-model",
+      config: {
+        ...DEFAULT_DECISION_CHANNEL_SETTINGS,
+        profileId: "jev-channel",
+        model: "jev-model",
+      },
+      revision: "a".repeat(64),
     });
     const wrapper = mountSettings();
     await flushPromises();
@@ -120,13 +136,125 @@ describe("ApprovalModelSettings", () => {
     await wrapper.get('[data-testid="decision-channel-save"]').trigger("click");
     await flushPromises();
     expect(config.save).toHaveBeenCalledExactlyOnceWith({
-      ...DEFAULT_DECISION_CHANNEL_SETTINGS,
-      engine: "llm",
-      profileId: "text-channel",
-      model: "review-model:latest",
-      timeoutMs: 47_000,
-      llmInstructions: "Only read files inside the workspace.",
+      operationId: expect.any(String),
+      expectedRevision: "a".repeat(64),
+      config: {
+        ...DEFAULT_DECISION_CHANNEL_SETTINGS,
+        engine: "llm",
+        profileId: "text-channel",
+        model: "review-model:latest",
+        timeoutMs: 47_000,
+        llmInstructions: "Only read files inside the workspace.",
+      },
     });
     wrapper.unmount();
   });
+});
+
+it("refreshes a clean editor while preserving another editor's draft and stale save base", async () => {
+  const clean = mountSettings(),
+    dirty = mountSettings();
+  await flushPromises();
+  dirty
+    .findComponent(modelSelector)
+    .vm.$emit("update:modelValue", "local:review");
+  await flushPromises();
+  config.load.mockResolvedValue({
+    config: {
+      ...DEFAULT_DECISION_CHANNEL_SETTINGS,
+      profileId: "remote",
+      model: "accepted",
+    },
+    revision: "b".repeat(64),
+  });
+  for (const callback of config.events) callback();
+  await flushPromises();
+  expect(clean.findComponent(modelSelector).props("modelValue")).toBe(
+    "remote:accepted"
+  );
+  expect(dirty.findComponent(modelSelector).props("modelValue")).toBe(
+    "local:review"
+  );
+  config.save.mockRejectedValueOnce(
+    Object.assign(Error("审批模型设置已更新，请重新加载"), {
+      code: "APPROVAL_SETTINGS_CONFLICT",
+    })
+  );
+  await dirty.get('[data-testid="decision-channel-save"]').trigger("click");
+  await flushPromises();
+  const original = config.save.mock.calls[0][0];
+  expect(original.expectedRevision).toBe("a".repeat(64));
+  expect(dirty.findComponent(modelSelector).props("modelValue")).toBe(
+    "local:review"
+  );
+  const confirm = vi
+    .spyOn(ElMessageBox, "confirm")
+    .mockResolvedValue(
+      "confirm" as Awaited<ReturnType<typeof ElMessageBox.confirm>>
+    );
+  await dirty
+    .findAllComponents(ElButton)
+    .find((button) => button.text() === "重新加载")!
+    .trigger("click");
+  await flushPromises();
+  expect(dirty.findComponent(modelSelector).props("modelValue")).toBe(
+    "remote:accepted"
+  );
+  dirty
+    .findComponent(modelSelector)
+    .vm.$emit("update:modelValue", "local:rebased");
+  await flushPromises();
+  await dirty.get('[data-testid="decision-channel-save"]').trigger("click");
+  await flushPromises();
+  expect(config.save.mock.calls[1][0].expectedRevision).toBe("b".repeat(64));
+  expect(config.save.mock.calls[1][0].operationId).not.toBe(
+    original.operationId
+  );
+  confirm.mockRestore();
+  clean.unmount();
+  dirty.unmount();
+  expect(config.events.size).toBe(0);
+});
+it("retries an uncertain save with the original identity and keeps the selected model until confirmed", async () => {
+  const wrapper = mountSettings();
+  await flushPromises();
+  wrapper
+    .findComponent(modelSelector)
+    .vm.$emit("update:modelValue", "review:chosen");
+  await flushPromises();
+  config.save.mockRejectedValueOnce(Error("reply lost"));
+  await wrapper.get('[data-testid="decision-channel-save"]').trigger("click");
+  await flushPromises();
+  const original = structuredClone(config.save.mock.calls[0][0]);
+  expect(wrapper.findComponent(modelSelector).props("modelValue")).toBe(
+    "review:chosen"
+  );
+  await wrapper
+    .findAllComponents(ElButton)
+    .find((button) => button.text() === "重试保存")!
+    .trigger("click");
+  await flushPromises();
+  expect(config.save.mock.calls[1][0]).toEqual(original);
+  expect(
+    wrapper.get('[data-testid="decision-channel-save"]').attributes("disabled")
+  ).toBeUndefined();
+  wrapper.unmount();
+  expect(config.events.size).toBe(0);
+});
+it("keeps saving disabled after a failed initial read and recovers through explicit reload", async () => {
+  config.load.mockRejectedValueOnce(Error("unavailable"));
+  const wrapper = mountSettings();
+  await flushPromises();
+  expect(
+    wrapper.get('[data-testid="decision-channel-save"]').attributes("disabled")
+  ).toBeDefined();
+  await wrapper.get('[data-testid="decision-channel-save"]').trigger("click");
+  expect(config.save).not.toHaveBeenCalled();
+  await wrapper
+    .findAllComponents(ElButton)
+    .find((button) => button.text() === "重新加载")!
+    .trigger("click");
+  await flushPromises();
+  expect(wrapper.findComponent(modelSelector).props("disabled")).toBe(false);
+  wrapper.unmount();
 });

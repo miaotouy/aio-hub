@@ -116,11 +116,15 @@ tool-calling/
                            快照／进度／结果 → 界面
 ```
 
-`src/backend/tools/runtime.ts` 持有任务和审批，`registry.ts` 持有服务、工厂及资源。窗口结束观察后，后台继续持有已接受任务。主聊天循环仍由现有聊天适配调用，后续按整体计划迁入 Bun。
+`src/backend/tools/runtime.ts` 持有任务和审批，`registry.ts` 持有服务、工厂及资源。窗口结束观察后，后台继续持有已接受任务。主聊天生成由 `src/backend/chat/generation-runtime.ts` 受理，工具循环由 `tool-cycle-runtime.ts` 执行，窗口负责观察流式投影和提交控制命令。
 
 `src/backend/chat/tool-cycle-runtime.ts` 已装配内部生成所属的工具周期。它与前端共用 `cycle.ts`、`request-executor.ts` 及 `vcp-protocol-core.ts` 的完整生产算法，目录、日志和任务客户端由各宿主注入。旧 `engine.ts`、`executor.ts`、`vcp-protocol.ts` 保留前端薄适配，现有调用入口延续原交互。
 
-内部接受将会话／生成归属写入持久工具任务并参与操作指纹。父生成停止或释放时显式取消所属任务，等待迟到接受回执与真实调用租约收尾；窗口结束观察继续沿原任务生命周期处理。并行待审批任务共同决定生成的等待状态，决策仍走持久审批命令。完整聊天发送与规则／JEV／LLM／人工审批策略、审计的后台迁移继续按整体计划接线。
+内部接受将会话／生成归属写入持久工具任务并参与操作指纹。父生成停止或释放时显式取消所属任务，等待迟到接受回执与真实调用租约收尾；窗口结束观察继续沿原任务生命周期处理。并行待审批任务共同决定生成的等待状态，决策仍走持久审批命令。完整聊天发送及规则／JEV／LLM／人工审批策略、审计已由同一后台执行；模型审批设置由下述版本化仓储提供保存态。
+
+### 3.2. 审批模型配置
+
+全局审批模型由 `src/backend/tools/approval-settings.ts` 统一保存，后台审批和窗口编辑读取同一仓储。`approvalSettings.read/save` 提供版本快照、幂等保存回执与冲突保护；`ApprovalModelSettings.vue` 为每个编辑器独立持有草稿，跨窗口通知只自动更新干净表单。保存后新审核读取新配置，进行中的审核保留原快照。历史文件备份、归档恢复、校验和退出排空沿共享文档所有者处理，详见[工具自动审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
 
 ## 4. 核心层详解
 

@@ -6,6 +6,7 @@ import {
   DEFAULT_TOOL_CALL_CONFIG,
   DEFAULT_AGENT_EXTENSION_CONFIG,
 } from "../src/shared/agents/types";
+import type { ApprovalSettingsSnapshot } from "../src/shared/runtime/approval-settings";
 import type { TranscriptionSettingsSnapshot } from "../src/shared/transcription/settings";
 import type { ContextPreviewData } from "../src/tools/llm-chat/types/context";
 import os from "node:os";
@@ -38,6 +39,7 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
   const exits: (number | null)[] = [];
   const wireMethods: string[] = [];
   const transcriptionSettingsChanged = vi.fn();
+  const toolSettingsChanged = vi.fn();
   let authorized = true;
   const requests: string[] = [];
   let runtime: BackgroundRuntime | undefined;
@@ -141,6 +143,7 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     });
     runtime = new BackgroundRuntime({
       onTranscriptionSettingsChanged: transcriptionSettingsChanged,
+      onToolSettingsChanged: toolSettingsChanged,
       services: (request) => {
         wireMethods.push(request.method);
         return services(request);
@@ -175,6 +178,27 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     );
     await vi.waitFor(() =>
       expect(transcriptionSettingsChanged).toHaveBeenCalledTimes(1)
+    );
+    const approval = await call<ApprovalSettingsSnapshot>(
+      "approvalSettings.read",
+      null
+    );
+    const approvalCommand = {
+      operationId: crypto.randomUUID(),
+      expectedRevision: approval.revision,
+      config: {
+        ...approval.config,
+        engine: "llm",
+        model: "review-model",
+        llmInstructions: "saved review rule",
+      },
+    };
+    const approvalReceipt = await call(
+      "approvalSettings.save",
+      approvalCommand
+    );
+    await vi.waitFor(() =>
+      expect(toolSettingsChanged).toHaveBeenCalledTimes(1)
     );
     const fetch = createBackgroundHttpClient(call);
     const llm = {
@@ -458,6 +482,16 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     });
     expect(await call("transcriptionSettings.save", settingsCommand)).toEqual(
       settingsReceipt
+    );
+    expect(await call("approvalSettings.read", null)).toMatchObject({
+      config: {
+        engine: "llm",
+        model: "review-model",
+        llmInstructions: "saved review rule",
+      },
+    });
+    expect(await call("approvalSettings.save", approvalCommand)).toEqual(
+      approvalReceipt
     );
     expect(await call("configuration.load", null)).toMatchObject({
       profiles: [

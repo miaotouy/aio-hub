@@ -226,12 +226,17 @@ it.each(["jev", "llm"] as const)(
   async (engine) => {
     if (engine === "llm") {
       // Configure model/channel without replacing the already-saved Agent.
-      await write("decision-arbiter/channel.json", {
-        ...DEFAULT_DECISION_CHANNEL_SETTINGS,
-        engine,
-        profileId: "profile",
-        model: "approval",
-        maxRetries: 0,
+      const settings = await runtime.backend!.approvalSettings.read();
+      await runtime.backend!.call("approvalSettings.save", {
+        operationId: crypto.randomUUID(),
+        expectedRevision: settings.revision,
+        config: {
+          ...settings.config,
+          engine,
+          profileId: "profile",
+          model: "approval",
+          maxRetries: 0,
+        },
       });
       const saved = await runtime.configuration!.load();
       const profiles = structuredClone(saved.profiles);

@@ -103,7 +103,6 @@ import {
   normalizeFontFamilies,
   FONT_FAMILIES_SCRIPT,
 } from "./system-fonts";
-import { LlmSearch } from "./llm-search";
 import { FFmpegProcesses } from "./ffmpeg";
 import { GitCommands } from "./git";
 import { gitNetworkOptions } from "./git-network";
@@ -208,7 +207,6 @@ const llmConfiguration: Pick<LlmConfiguration, "load" | "save"> = {
   save: (profiles, expectedRevision) => backgroundRuntime.call(0, "configuration.save", { profiles, expectedRevision }) as ReturnType<LlmConfiguration["save"]>,
 };
 const llmChatPersistence = new LlmChatPersistence(app.getPath("userData"));
-const llmSearch = new LlmSearch(app.getPath("userData"));
 const directoryTrees = new DirectoryTrees();
 const directoryJanitor = new DirectoryJanitor({ trashItem: file => shell.trashItem(file), emit: publishOwned });
 const directorySearch = new DirectorySearch(app.getAppPath(), { emit: publishOwned });
@@ -254,6 +252,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onRecallBackupProgress: (payload) => publish("recall-backup-progress", payload),
   onAssetEvent: (event, payload) => publish(event, payload),
   onAgentsChanged: () => publish("agents://changed", null),
+  onChatSearchEvent: (event) => publish("chat-search://event", event),
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),
   onChatSettingsChanged: () => publish('chat-settings://changed', null),
@@ -346,7 +345,6 @@ const gitCommands = new GitCommands({ trash: (file) => shell.trashItem(file), em
 const channelEpochs = new Map<number, number>();
 function disposeSearchOwner(owner: number) {
   channelEpochs.set(owner, (channelEpochs.get(owner) ?? 0) + 1);
-  llmSearch.disposeOwner(owner);
 }
 function commandChannelTokens(value: unknown): Set<string> {
   const tokens = new Set<string>(),
@@ -1014,7 +1012,7 @@ const hostShutdown = new HostShutdown({
   stop: () => {
     quitting = true;
     return [
-      () => llmSearch.disposeAll(), () => fileWatches.disposeAll(),
+      () => fileWatches.disposeAll(),
       () => clipboardMonitor.disposeAll(), () => directoryTrees.disposeAll(),
       () => desktopControls.destroy(), () => agentControl.stop(),
       () => ffmpeg.shutdown(), () => gitCommands.shutdown(),
@@ -1348,24 +1346,8 @@ async function command(
       return normalizeFontFamilies(
         await win.webContents.executeJavaScript(FONT_FAMILIES_SCRIPT, true)
       );
-    case "search_llm_data_stream": {
-      const channel = record(args.onEvent);
-      if (
-        typeof channel.__aiohubChannel !== "string" ||
-        !/^[0-9a-f-]{36}$/i.test(channel.__aiohubChannel)
-      )
-        throw new Error("搜索结果 Channel 无效");
-      const token = channel.__aiohubChannel;
-      return llmSearch.search(win.webContents.id, args, (payload) => {
-        if (win.isDestroyed() || win.webContents.isDestroyed()) return false;
-        win.webContents.send(IPC_CHANNEL, { token, payload });
-        return true;
-      });
-    }
     case "search_media_generator_data":
       return searchMediaGeneratorData(app.getPath("userData"), args);
-    case "cancel_llm_chat_search":
-      return llmSearch.cancel(win.webContents.id);
     case "llm_chat_atomic_write":
       return llmChatPersistence.write(args.request);
     case "llm_chat_delete_session":

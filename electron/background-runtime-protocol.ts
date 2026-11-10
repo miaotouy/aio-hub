@@ -37,6 +37,7 @@ import type {
   BackgroundDistilleryCookiesChangedEvent,
   BackgroundUserProfilesChangedEvent,
   BackgroundAgentsChangedEvent,
+  BackgroundChatSearchEvent,
   BackgroundJsRuntimeRequest,
   BackgroundJsRuntimeResponse,
 } from "../src/background-runtime/protocol";
@@ -56,6 +57,7 @@ export type BackgroundWorkerMessage =
   | { type: "response"; response: BackgroundJsRuntimeResponse }
   | BackgroundUserProfilesChangedEvent
   | BackgroundAgentsChangedEvent
+  | BackgroundChatSearchEvent
   | BackgroundChatPipelineSettingsChangedEvent
   | BackgroundQuickActionsChangedEvent
   | BackgroundChatSettingsChangedEvent

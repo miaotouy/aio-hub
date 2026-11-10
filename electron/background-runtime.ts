@@ -24,6 +24,10 @@ import { VCP_TOOL_METHODS } from "../src/shared/vcp/tools";
 import { FILE_TRANSFER_METHODS } from "../src/shared/file-operator/transfers";
 import { FILE_OPERATOR_SETTINGS_METHODS } from "../src/shared/file-operator/settings";
 import { CHAT_GENERATION_METHODS } from "../src/shared/runtime/chat-generation";
+import {
+  CHAT_SEARCH_METHODS,
+  type ChatSearchEvent,
+} from "../src/shared/runtime/chat-search";
 import { CHAT_INPUT_METHODS } from "../src/shared/runtime/chat-input";
 import { WORLDBOOK_METHODS } from "../src/shared/runtime/worldbooks";
 import { RECALL_WORKSPACE_METHODS } from "../src/shared/runtime/recall-workspace";
@@ -83,6 +87,7 @@ interface Host {
   spawnWorker(): NativeWorker;
   onUserProfilesChanged?(): void;
   onAgentsChanged?(): void;
+  onChatSearchEvent?(event: ChatSearchEvent): void;
   onPipelineSettingsChanged?(): void;
   onChatSettingsChanged?(): void;
   onQuickActionsChanged?(): void;
@@ -271,6 +276,16 @@ export class BackgroundRuntime {
           this.host.onKeyState?.(message.snapshot);
         } catch {
           /* A detached view cannot invalidate a committed key transaction. */
+        }
+      } else if (
+        message?.type === "chat-search-event" &&
+        instance.ready &&
+        !instance.stopping
+      ) {
+        try {
+          this.host.onChatSearchEvent?.(message.event);
+        } catch {
+          /* The final search reply remains available. */
         }
       } else if (
         message?.type === "agents-changed" &&
@@ -727,6 +742,7 @@ export class BackgroundRuntime {
         ...CHAT_ATTACHMENT_TEXT_METHODS,
         ...CHAT_COMPRESSION_METHODS,
         ...CHAT_INPUT_METHODS,
+        ...CHAT_SEARCH_METHODS,
         ...CHAT_GENERATION_METHODS,
         ...SUB_AGENT_METHODS,
         "runtime.ping",

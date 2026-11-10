@@ -286,11 +286,14 @@ message:「始」valid-after-bad「末」
 
 **状态：已确认，需设计索引方案。**
 
-当前 Rust 搜索会遍历会话与 Agent 文件，读取完整文本，执行正则预过滤后再反序列化；并发度 50 只能改善吞吐，不能改变数据量增长时总扫描量增加的事实。
+2026-11-11 已统一由 Bun 读取 Agent 与 Session 权威仓储，双宿主旧扫描入口已撤下。当前仍按实体读取和匹配，搜索成本随数据量增长，索引方案继续保留为待办。请求作用域的取消、并发及结果限额见聊天搜索架构。
 
-主要证据：
+当前实现：
 
-- `src-tauri/src/commands/llmchat_search.rs`
+- `src/backend/chat/search-runtime.ts`
+- `src/backend/chat/search-match.ts`
+
+下方压测保留迁移前 Rust 文件扫描实现的数据，仅用于历史量级参考。
 
 #### 2026-08-13 压测记录
 

@@ -321,6 +321,7 @@ it.each([
   ["plugins-changed", "onPluginsChanged"],
   ["user-profiles-changed", "onUserProfilesChanged"],
   ["agents-changed", "onAgentsChanged"],
+  ["chat-search-event", "onChatSearchEvent"],
   ["chat-pipeline-settings-changed", "onPipelineSettingsChanged"],
   ["chat-settings-changed", "onChatSettingsChanged"],
   ["quick-actions-changed", "onQuickActionsChanged"],
@@ -347,13 +348,23 @@ it.each([
     });
     await start();
     const first = workers.at(-1)!;
-    first.emit("message", { type });
+    const event = {
+      requestId: "search-request",
+      payload: {
+        type: "progress",
+        data: { filesScanned: 3, filesMatched: 1 },
+      },
+    };
+    const message = { type, ...(type === "chat-search-event" ? { event } : {}) };
+    first.emit("message", message);
+    if (type === "chat-search-event")
+      expect(changed).toHaveBeenLastCalledWith(event);
     expect(changed).toHaveBeenCalledTimes(1);
     first.emit("exit", 1);
     await start();
-    first.emit("message", { type });
+    first.emit("message", message);
     expect(changed).toHaveBeenCalledTimes(1);
-    workers.at(-1)!.emit("message", { type });
+    workers.at(-1)!.emit("message", message);
     expect(changed).toHaveBeenCalledTimes(2);
   }
 );

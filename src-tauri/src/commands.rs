@@ -36,7 +36,6 @@ pub mod git_analyzer;
 pub mod git_committer;
 pub mod llm_chat_persistence;
 pub mod llm_inspector;
-pub mod llmchat_search;
 pub mod media_generator_search;
 #[cfg(target_os = "linux")]
 pub mod media_stream;
@@ -73,7 +72,6 @@ pub use git_analyzer::*;
 pub use git_committer::*;
 pub use llm_chat_persistence::*;
 pub use llm_inspector::*;
-pub use llmchat_search::*;
 pub use media_generator_search::*;
 pub use ocr::*;
 pub use sidecar_plugin::*;
@@ -356,8 +354,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         dir_search_copy_files,
         dir_search_move_files,
         // LLM 搜索命令
-        search_llm_data_stream,
-        cancel_llm_chat_search,
         search_media_generator_data,
         // 基于 rdev 的拖拽会话命令 (仅在非 macOS 上注册)
         #[cfg(not(target_os = "macos"))]

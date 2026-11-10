@@ -137,6 +137,9 @@ enum WorkerFrame {
     RecallBackupProgress {
         payload: Value,
     },
+    ChatSearchEvent {
+        event: Value,
+    },
     AgentsChanged {},
     UserProfilesChanged {},
     ChatPipelineSettingsChanged {},
@@ -478,6 +481,9 @@ async fn start_locked(
                         .last_heartbeat_at
                         .store(at.unwrap_or_else(now_millis), Ordering::SeqCst);
                 }
+                Ok(WorkerFrame::ChatSearchEvent { event }) => {
+                    let _ = reader_app.emit("chat-search://event", event);
+                }
                 Ok(WorkerFrame::AgentsChanged {}) => {
                     let _ = reader_app.emit("agents://changed", ());
                 }
@@ -620,6 +626,7 @@ async fn start_locked(
                 WorkerFrame::Response { .. }
                 | WorkerFrame::AssetEvent { .. }
                 | WorkerFrame::RecallBackupProgress { .. }
+                | WorkerFrame::ChatSearchEvent { .. }
                 | WorkerFrame::AgentsChanged {}
                 | WorkerFrame::UserProfilesChanged {}
                 | WorkerFrame::SkillSettingsChanged {}
@@ -776,6 +783,8 @@ pub async fn background_runtime_call(
             | "agents.save"
             | "agents.delete"
             | "agents.refreshFile"
+            | "chat.search"
+            | "chat.cancelSearch"
             | "chat.completeInput"
             | "chat.cancelInputCompletion"
             | "chat.readAttachmentText"

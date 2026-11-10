@@ -14,12 +14,20 @@
 
 /**
  * useLlmSearch - LLM 聊天数据搜索组合式函数
- * 封装对后端 search_llm_data_stream 命令的调用，提供智能体和会话的全文搜索功能。
- * 采用流式返回（Channel）机制，边搜边展示结果。
+ * 消费后台保存态搜索的渐进结果与最终快照，按请求身份隔离取消。
  */
 
-import { ref, computed, unref } from "vue";
-import { invoke, Channel } from "@/platform/native/core";
+import { ref, computed, unref, getCurrentScope, onScopeDispose } from "vue";
+import { listen } from "@/platform/native/events";
+import { backendChatSearchClient } from "@/services/backend-chat-search-client";
+import {
+  CHAT_SEARCH_EVENT,
+  type ChatSearchEvent,
+  type ChatSearchPayload,
+  type ChatSearchMatch,
+  type ChatSearchResult,
+  type ChatSearchMatchMode,
+} from "@/shared/runtime/chat-search";
 import { useDebounceFn } from "@vueuse/core";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -30,55 +38,13 @@ const errorHandler = createModuleErrorHandler("llm-chat/useLlmSearch");
 
 // --- 类型定义 ---
 
-/** 流式 Payload 类型 */
-type SearchStreamPayload =
-  | { type: "progress"; data: { filesScanned: number; filesMatched: number } }
-  | { type: "resultBatch"; data: SearchResult[] }
-  | { type: "done"; data: { durationMs: number } };
-
-/** 匹配详情 */
-export interface MatchDetail {
-  /** 匹配的字段名 */
-  field:
-    | "name"
-    | "displayName"
-    | "description"
-    | "presetMessage"
-    | "presetMessageName"
-    | "content"
-    | "reasoningContent";
-  /** 包含匹配项的上下文片段 */
-  context: string;
-  /** 消息角色（仅在消息匹配时存在） */
-  role?: string;
-  /** 匹配项在 context 中的起止字节偏移 (start, end) */
-  match_offsets: [number, number][];
-}
-
-/** 高亮片段 */
+export type MatchDetail = ChatSearchMatch;
+export type SearchResult = ChatSearchResult;
+export type SearchMatchMode = ChatSearchMatchMode;
 export interface HighlightPart {
   text: string;
   isMatch: boolean;
 }
-
-/** 搜索结果项 */
-export interface SearchResult {
-  /** 智能体或会话的 ID */
-  id: string;
-  /** 结果类型 */
-  kind: "agent" | "session";
-  /** 标题（智能体显示名或会话名） */
-  title: string;
-  /** 匹配详情列表 */
-  matches: MatchDetail[];
-  /** 更新时间 */
-  updatedAt?: string;
-  /** 文件相对路径 */
-  path: string;
-}
-
-/** 搜索匹配模式 */
-export type SearchMatchMode = "exact" | "and" | "or";
 
 /** 搜索选项 */
 export interface SearchOptions {
@@ -135,6 +101,11 @@ export function useLlmSearch(options: SearchOptions = {}) {
   let activeSearchRunId = 0;
   let queuedSearchVersion = 0;
   let pendingCancelSearch: Promise<void> | null = null;
+  let activeRequest: {
+    id: string;
+    started: boolean;
+    canceled: boolean;
+  } | null = null;
 
   // 按类型分组的结果
   const agentResults = computed(() =>
@@ -172,7 +143,10 @@ export function useLlmSearch(options: SearchOptions = {}) {
    */
   const cancelSearch = async () => {
     try {
-      await invoke("cancel_llm_chat_search");
+      const request = activeRequest;
+      if (!request) return;
+      request.canceled = true;
+      if (request.started) await backendChatSearchClient.cancel(request.id);
     } catch (e) {
       // 取消命令失败通常无需处理
       logger.debug("取消搜索命令失败", { error: e });
@@ -207,10 +181,14 @@ export function useLlmSearch(options: SearchOptions = {}) {
     filesScanned.value = 0;
     filesMatched.value = 0;
 
-    const channel = new Channel<SearchStreamPayload>();
-
-    channel.onmessage = (payload) => {
-      if (searchRunId !== activeSearchRunId) {
+    const request = {
+      id: crypto.randomUUID(),
+      started: false,
+      canceled: false,
+    };
+    activeRequest = request;
+    const receive = (payload: ChatSearchPayload) => {
+      if (searchRunId !== activeSearchRunId || request.canceled) {
         return;
       }
 
@@ -239,6 +217,7 @@ export function useLlmSearch(options: SearchOptions = {}) {
       }
     };
 
+    let stop: (() => void) | undefined;
     try {
       if (pendingCancelSearch) {
         await pendingCancelSearch;
@@ -248,13 +227,29 @@ export function useLlmSearch(options: SearchOptions = {}) {
         return;
       }
 
-      await invoke("search_llm_data_stream", {
+      stop = await listen<ChatSearchEvent>(CHAT_SEARCH_EVENT, ({ payload }) => {
+        if (payload.requestId === request.id) receive(payload.payload);
+      });
+      if (request.canceled || searchRunId !== activeSearchRunId) return;
+      request.started = true;
+      const outcome = await backendChatSearchClient.search({
+        requestId: request.id,
         query: trimmedQuery,
         limit: resolvedLimit.value,
         scope,
         matchMode: matchMode.value,
-        onEvent: channel,
       });
+      if (searchRunId === activeSearchRunId && !request.canceled) {
+        searchResults.value = [...outcome.results].sort(
+          (a, b) =>
+            b.matches.length - a.matches.length ||
+            (b.updatedAt || "").localeCompare(a.updatedAt || "")
+        );
+        filesScanned.value = outcome.filesScanned;
+        filesMatched.value = outcome.filesMatched;
+        if (outcome.truncated)
+          searchError.value = "搜索结果较多，请缩小范围后重试";
+      }
     } catch (error) {
       if (searchRunId !== activeSearchRunId) {
         return;
@@ -262,8 +257,18 @@ export function useLlmSearch(options: SearchOptions = {}) {
       isSearching.value = false;
       showLoadingIndicator.value = false;
       clearLoadingTimer();
-      searchError.value = error instanceof Error ? error.message : "搜索失败";
-      errorHandler.error(error, "流式搜索失败");
+      if (!request.canceled) {
+        searchError.value = error instanceof Error ? error.message : "搜索失败";
+        errorHandler.error(error, "流式搜索失败");
+      }
+    } finally {
+      stop?.();
+      if (activeRequest === request) activeRequest = null;
+      if (searchRunId === activeSearchRunId) {
+        isSearching.value = false;
+        showLoadingIndicator.value = false;
+        clearLoadingTimer();
+      }
     }
   };
 
@@ -349,6 +354,11 @@ export function useLlmSearch(options: SearchOptions = {}) {
       requestCancelSearch();
       searchResults.value = [];
       searchError.value = null;
+      isSearching.value = false;
+      showLoadingIndicator.value = false;
+      filesScanned.value = 0;
+      filesMatched.value = 0;
+      clearLoadingTimer();
       return [];
     }
 
@@ -495,6 +505,8 @@ export function useLlmSearch(options: SearchOptions = {}) {
 
     return parts;
   };
+
+  if (getCurrentScope()) onScopeDispose(clearSearch);
 
   return {
     // 状态

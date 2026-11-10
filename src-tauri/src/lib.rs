@@ -242,7 +242,6 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         .manage(commands::directory_janitor::CleanupCancellation::new())
         .manage(commands::dir_search::DirSearchCancellation::new())
         .manage(commands::content_deduplicator::DedupScanCancellation::new())
-        .manage(commands::llmchat_search::LlmChatSearchCancellation::new())
         .manage(AppState::default())
         .manage(commands::ffmpeg_processor::FFmpegState::default())
         .manage(Arc::new(CancellationToken::new()))

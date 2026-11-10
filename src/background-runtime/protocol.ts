@@ -149,3 +149,8 @@ export type BackgroundAssetSettingsChangedEvent = {
 };
 
 export type BackgroundAgentsChangedEvent = { type: "agents-changed" };
+
+export type BackgroundChatSearchEvent = {
+  type: "chat-search-event";
+  event: import("../shared/runtime/chat-search").ChatSearchEvent;
+};

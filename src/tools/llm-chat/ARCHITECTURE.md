@@ -215,10 +215,10 @@ graph TD
 
 ### 1.13. 搜索系统 (Search System)
 
-为海量对话和智能体提供了毫秒级的全文检索能力。前端通过 `useLlmSearch`，后端通过 Tauri command `search_llm_data_stream` **以流式通道（Channel）边搜边推送结果**，显著提升搜索响应速度。支持 `agent` / `session` / `all` 三种作用域和 `exact` / `and` / `or` 三种匹配模式。
+`useLlmSearch` 通过 `chat.search` 消费 Bun 权威仓储搜索，Tauri 与 Electron 共用匹配和高亮规则。后台渐进发布结果与进度，直接 RPC 回应提供最终结果快照。支持 `agent` / `session` / `all` 三种范围和 `exact` / `and` / `or` 三种匹配模式。
 
-- **流式取消**: 支持通过 `cancel_llm_chat_search` 命令取消正在进行的搜索，`useLlmSearch` 通过 `activeSearchRunId` 追踪运行状态，忽略已过期的搜索结果事件，避免连续快速输入时产生竞态条件。
-- **结果数量控制**: 后端使用原子操作精确控制结果数量，搜索任务在达到用户配置的最大结果数后自动停止扫描，避免结果超限。
+- **请求作用域**：`chat.cancelSearch` 按独立请求身份取消并等待读取收尾；窗口按请求及运行序号过滤事件，多个窗口与消费者互相隔离。后台限制并发与时长，宿主退出时排空搜索。
+- **结果控制**：达到配置数量或 24 MiB 结果体积上限后停止扫描，最终快照对账渐进事件；组合预设按当前选择检索，两端高亮区间统一为 UTF-16。
 
 详见 [`search-system.md`](./docs/architecture/search-system.md)。
 

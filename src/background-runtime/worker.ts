@@ -164,7 +164,8 @@ const initialize = (
     () => write({ type: "quick-actions-changed" }),
     () => write({ type: "transcription-settings-changed" }),
     () => write({ type: "asset-settings-changed" }),
-    () => write({ type: "agents-changed" })
+    () => write({ type: "agents-changed" }),
+    (event) => write({ type: "chat-search-event", event })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
   write({ type: "canvas-runtime-changed" });

@@ -59,6 +59,15 @@ import {
   CHAT_INPUT_METHODS,
   type ChatInputRpc,
 } from "../shared/runtime/chat-input";
+import {
+  ChatSearchRuntime,
+  ChatSearchError,
+} from "../backend/chat/search-runtime";
+import {
+  CHAT_SEARCH_METHODS,
+  type ChatSearchRpc,
+  type ChatSearchEvent,
+} from "../shared/runtime/chat-search";
 import { ChatGenerationRuntime } from "../backend/chat/generation-runtime";
 import {
   CHAT_GENERATION_METHODS,
@@ -128,6 +137,7 @@ export class BackgroundRuntimeServices {
   readonly chatTokens?: ChatTokenRuntime;
   readonly chatAttachmentText?: ChatAttachmentTextRuntime;
   readonly chatInput?: ChatInputCompletionRuntime;
+  readonly chatSearch?: ChatSearchRuntime;
   readonly chatPipelines?: ChatPipelineRuntime;
   readonly chatResponses?: ChatResponseRuntime;
   readonly chatMaintenance?: ChatMaintenanceRuntime;
@@ -171,7 +181,8 @@ export class BackgroundRuntimeServices {
     publishQuickActionsChanged?: () => void,
     publishTranscriptionSettingsChanged?: () => void,
     publishAssetSettingsChanged?: () => void,
-    publishAgentsChanged?: () => void
+    publishAgentsChanged?: () => void,
+    publishChatSearchEvent?: (event: ChatSearchEvent) => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -271,6 +282,10 @@ export class BackgroundRuntimeServices {
         this.worldbooks,
         context?.agentPresetRoot,
         publishAgentsChanged
+      );
+      this.chatSearch = new ChatSearchRuntime(
+        this.backend,
+        publishChatSearchEvent
       );
       this.backend.repositoryArchives.registerDomains(
         this.worldbooks.repositoryDomain()
@@ -660,6 +675,39 @@ export class BackgroundRuntimeServices {
           request,
           error instanceof ToolRuntimeError ? error.code : "ASSET_HOST_FAILED",
           error instanceof Error ? error.message : "后台资产操作失败"
+        );
+      }
+    }
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (CHAT_SEARCH_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.chatSearch)
+        return this.failure(
+          request,
+          "CHAT_SEARCH_UNAVAILABLE",
+          "后台搜索服务尚未连接，请重启应用"
+        );
+      try {
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: await this.chatSearch.call(
+            request.method as keyof ChatSearchRpc,
+            request.payload
+          ),
+        };
+      } catch (error) {
+        const known =
+          error instanceof ChatSearchError ||
+          error instanceof ToolRuntimeError ||
+          error instanceof AgentRepositoryError ||
+          error instanceof SessionRepositoryError;
+        return this.failure(
+          request,
+          known ? error.code : "CHAT_SEARCH_FAILED",
+          known ? error.message : "搜索失败，请检查数据目录后重试"
         );
       }
     }
@@ -1402,6 +1450,7 @@ export class BackgroundRuntimeServices {
       await this.chatAttachmentText?.shutdown();
       await this.chatTokens?.shutdown();
       await this.chatInput?.shutdown();
+      await this.chatSearch?.shutdown();
       await this.chatTranscriptionTasks?.shutdown();
       await this.chatTranscriptions?.shutdown();
       await this.chatMaintenance?.shutdown();

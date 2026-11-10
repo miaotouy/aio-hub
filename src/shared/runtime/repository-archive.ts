@@ -35,9 +35,12 @@ export interface RepositoryInputLease {
   directory: string;
 }
 export interface RepositoryInputStatus {
+  reviewToken?: string;
+  reviewProblem?: string;
   operationId: string;
   directory: string;
-  phase: "writing" | "sealed" | "released" | "interrupted" | "complete";
+  phase:
+    "writing" | "sealed" | "released" | "interrupted" | "retained" | "complete";
   startedAt: number;
   problem?: string;
 }
@@ -125,7 +128,7 @@ export interface RepositoryOrphanWorkspace {
   problem?: string;
 }
 export interface RetainedRepositoryRecovery {
-  kind?: "orphan-workspace";
+  kind?: "orphan-workspace" | "import-input";
   storage?: RetainedRecoveryStorage;
   cleanup?: RetainedRecoveryCleanup;
   siteId: string;
@@ -163,6 +166,7 @@ export const REPOSITORY_RECOVERY_METHODS = [
   "repositories.finishRecovery",
   "repositories.tidyRecovery",
   "repositories.retainWorkspace",
+  "repositories.retainInput",
 ] as const;
 export interface RepositoryArchiveRpc {
   "repositories.beginInput": {
@@ -171,6 +175,10 @@ export interface RepositoryArchiveRpc {
   };
   "repositories.sealInput": { params: RepositoryInputLease; result: null };
   "repositories.releaseInput": { params: RepositoryInputLease; result: null };
+  "repositories.retainInput": {
+    params: { operationId: string; reviewToken: string };
+    result: RepositoryRecoveryStatus;
+  };
   "repositories.retainWorkspace": {
     params: { name: string; reviewToken: string };
     result: RepositoryRecoveryStatus;

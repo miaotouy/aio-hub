@@ -3,6 +3,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { inspectPrivateWorkspace } from "./retained-orphans";
+import { parseRetainedInput, type RetainedInputRecord } from "./input-recovery";
 import { lock } from "proper-lockfile";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import {
@@ -26,7 +28,10 @@ const LIMITS = limitsFor({ workspaceSource: "input" });
 interface Record extends RepositoryInputLease {
   pid: number;
   backendPid: number;
-  phase: "writing" | "sealed" | "released" | "interrupted" | "complete";
+  phase:
+    "writing" | "sealed" | "released" | "interrupted" | "retained" | "complete";
+  handoff?: RetainedInputRecord;
+  handedOff?: boolean;
   startedAt: number;
   completedAt?: number;
   parentIdentity: string;
@@ -132,9 +137,14 @@ export class RepositoryImportStaging {
       ![record.pid, record.backendPid].every(
         (pid) => Number.isSafeInteger(pid) && pid > 0
       ) ||
-      !["writing", "sealed", "released", "interrupted", "complete"].includes(
-        record.phase
-      ) ||
+      ![
+        "writing",
+        "sealed",
+        "released",
+        "interrupted",
+        "retained",
+        "complete",
+      ].includes(record.phase) ||
       !Number.isSafeInteger(record.startedAt) ||
       record.startedAt < 0 ||
       (record.completedAt !== undefined &&
@@ -145,6 +155,22 @@ export class RepositoryImportStaging {
       (record.identity !== undefined && !/^\[\d+,\d+\]$/.test(record.identity))
     )
       fail("导入暂存记录已损坏，请保留应用数据目录并检查");
+    if (record.handoff) {
+      parseRetainedInput(this.root, record.handoff);
+      if (
+        record.phase !== "retained" ||
+        record.handoff.sourceName !== record.operationId ||
+        record.handoff.sourceIdentity !== record.identity ||
+        record.handoff.parentIdentity !== record.parentIdentity
+      )
+        fail("导入暂存移交身份不一致，请保留现场并检查");
+    }
+    if (
+      (record.phase === "retained" && !record.handoff) ||
+      (record.handedOff !== undefined &&
+        (typeof record.handedOff !== "boolean" || !record.handoff))
+    )
+      fail("导入暂存移交记录已损坏，请保留现场并检查");
     if (record.entries) {
       entriesMap(record.entries);
       if (
@@ -354,7 +380,8 @@ export class RepositoryImportStaging {
     return this.serial(async (db, guard) => {
       const record = this.read(db, lease.operationId);
       this.credential(record, lease);
-      if (record.phase === "complete") return null;
+      if (record.phase === "complete" || record.phase === "retained")
+        return null;
       this.takeBackend(record);
       if (record.phase !== "interrupted") record.phase = "released";
       this.save(db, record, guard);
@@ -371,11 +398,86 @@ export class RepositoryImportStaging {
       return null;
     });
   }
+  private canRetain(record: Record) {
+    if (record.phase === "complete" || record.phase === "retained")
+      return false;
+    if (record.backendPid !== process.pid && alive(record.backendPid))
+      return false;
+    return (
+      record.phase === "released" ||
+      record.phase === "interrupted" ||
+      (!alive(record.pid) && !alive(record.backendPid))
+    );
+  }
+  /** Durable two-ledger handoff: a failed registration always keeps the source out of automatic cleanup. */
+  retain(
+    operationId: string,
+    token: string,
+    register: (record: RetainedInputRecord) => Promise<void>
+  ) {
+    return this.serial(async (db, guard) => {
+      const record = this.read(db, operationId);
+      if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token))
+        fail("请刷新导入暂存后重新确认");
+      if (!record.handoff) {
+        if (!this.canRetain(record))
+          fail("导入仍由宿主或后台持有，请等待收尾后刷新");
+        await this.guardPath(record);
+        const reviewed = await inspectPrivateWorkspace(
+          this.root,
+          record.directory
+        );
+        if (reviewed.reviewToken !== token)
+          fail(reviewed.problem ?? "导入暂存已变化，请刷新后重新确认");
+        const id = randomUUID();
+        const handoff: RetainedInputRecord = {
+          kind: "import-input",
+          id,
+          sourceName: record.operationId,
+          directory: reviewed.directory,
+          target: reviewed.directory,
+          stage: path.join(
+            path.dirname(reviewed.directory),
+            ".input-stage-" + id
+          ),
+          sourceIdentity: record.identity!,
+          parentIdentity: record.parentIdentity,
+          reviewToken: token,
+        };
+        if (
+          await stat(
+            await applicationPath(
+              this.root,
+              REPOSITORY_INPUT_ROOT + "/.input-stage-" + id
+            )
+          )
+        )
+          fail("移交暂存路径已被占用，请保留现场并刷新");
+        const confirmed = await inspectPrivateWorkspace(
+          this.root,
+          record.directory
+        );
+        if (confirmed.reviewToken !== token)
+          fail(confirmed.problem ?? "导入暂存已变化，请刷新后重新确认");
+        await this.guardPath(record);
+        record.handoff = handoff;
+        record.phase = "retained";
+        this.save(db, record, guard);
+      }
+      if (record.handoff.reviewToken !== token)
+        fail("该导入已有移交记录，请刷新后继续原记录");
+      await register(record.handoff);
+      record.handedOff = true;
+      record.entries = [];
+      delete record.problem;
+      this.save(db, record, guard);
+    });
+  }
   sweep() {
     return this.serial(async (db, guard) => {
       for (const row of db
         .prepare(
-          "SELECT record FROM inputs WHERE json_extract(record,'$.phase')!='complete'"
+          "SELECT record FROM inputs WHERE json_extract(record,'$.phase') NOT IN ('complete','retained')"
         )
         .all()) {
         const record = this.parse(row.record);
@@ -409,29 +511,52 @@ export class RepositoryImportStaging {
       const count = Number(
         db
           .prepare(
-            "SELECT COUNT(*) AS n FROM inputs WHERE json_extract(record,'$.phase')!='complete'"
+            "SELECT COUNT(*) AS n FROM inputs WHERE json_extract(record,'$.phase')!='complete' AND COALESCE(json_extract(record,'$.handedOff'),0)!=1"
           )
           .get()!.n
       );
       if (!count) return {};
       const records = db
         .prepare(
-          "SELECT record FROM inputs WHERE json_extract(record,'$.phase')!='complete' ORDER BY rowid DESC LIMIT 64"
+          "SELECT record FROM inputs WHERE json_extract(record,'$.phase')!='complete' AND COALESCE(json_extract(record,'$.handedOff'),0)!=1 ORDER BY rowid DESC LIMIT 64"
         )
         .all();
-      return {
-        inputCount: count,
-        inputs: records.map((row) => {
-          const record = this.parse(row.record);
-          return {
-            operationId: record.operationId,
-            directory: path.join(this.root, ...record.directory.split("/")),
-            phase: record.phase,
-            startedAt: record.startedAt,
-            problem: record.problem,
-          };
-        }),
-      };
+      const inputs: RepositoryInputStatus[] = [];
+      for (const row of records) {
+        const record = this.parse(row.record);
+        let review: { reviewToken?: string; reviewProblem?: string } = {};
+        if (record.handoff)
+          review = { reviewToken: record.handoff.reviewToken };
+        else if (this.canRetain(record)) {
+          try {
+            await this.guardPath(record);
+            const inspected = await inspectPrivateWorkspace(
+              this.root,
+              record.directory
+            );
+            review = {
+              reviewToken: inspected.reviewToken,
+              reviewProblem: inspected.problem,
+            };
+          } catch (error) {
+            review = {
+              reviewProblem:
+                error instanceof Error
+                  ? error.message
+                  : "导入暂存暂时无法核对，请刷新后重试",
+            };
+          }
+        }
+        inputs.push({
+          ...review,
+          operationId: record.operationId,
+          directory: path.join(this.root, ...record.directory.split("/")),
+          phase: record.phase,
+          startedAt: record.startedAt,
+          problem: record.problem,
+        });
+      }
+      return { inputCount: count, inputs };
     });
   }
   initialize(): Promise<void> {

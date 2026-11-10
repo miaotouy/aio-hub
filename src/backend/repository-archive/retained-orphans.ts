@@ -100,11 +100,12 @@ function ownership(root: string, db: SessionDatabase) {
   return names;
 }
 /** Metadata-only review: no journal opens, WAL replay, content parsing or filesystem mutations. */
-async function inspect(
+export async function inspectPrivateWorkspace(
   root: string,
-  name: string
+  relativePath: string
 ): Promise<RepositoryOrphanWorkspace> {
-  const filename = path.join(root, ...ROOT.split("/"), name);
+  const filename = path.join(root, ...relativePath.split("/"));
+  const name = path.basename(filename);
   const result: RepositoryOrphanWorkspace = {
     name,
     directory: filename,
@@ -112,22 +113,21 @@ async function inspect(
     totalBytes: 0,
   };
   try {
-    if (!NAME.test(name)) fail("目录名称无法确认归属，请人工保留并检查");
-    await applicationPath(root, ROOT + "/" + name);
+    await applicationPath(root, relativePath);
     await direct(filename);
     const parent = await fs.lstat(path.dirname(filename)),
       source = await fs.lstat(filename);
     if (!source.isDirectory() || source.isSymbolicLink())
       fail("该路径包含链接或特殊文件，请保留并人工检查");
     const hash = createHash("sha256").update(
-      JSON.stringify([name, identity(parent), identity(source)])
+      JSON.stringify([relativePath, identity(parent), identity(source)])
     );
     let entries = 0;
     const visit = async (current: string, relative: string): Promise<void> => {
       if (++entries > 40000) fail("目录条目超过检查上限，请人工另存并检查");
       await applicationPath(
         root,
-        ROOT + "/" + name + (relative ? "/" + relative : "")
+        relativePath + (relative ? "/" + relative : "")
       );
       const before = await fs.lstat(current);
       if (
@@ -172,6 +172,20 @@ async function inspect(
         : "工作目录暂时无法检查，请关闭文件占用并刷新";
   }
   return result;
+}
+async function inspect(
+  root: string,
+  name: string
+): Promise<RepositoryOrphanWorkspace> {
+  if (!NAME.test(name))
+    return {
+      name,
+      directory: path.join(root, ...ROOT.split("/"), name),
+      fileCount: 0,
+      totalBytes: 0,
+      problem: "目录名称无法确认归属，请人工保留并检查",
+    };
+  return inspectPrivateWorkspace(root, ROOT + "/" + name);
 }
 export async function inspectOrphanWorkspaces(
   root: string,

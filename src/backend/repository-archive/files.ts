@@ -245,6 +245,12 @@ export class RepositoryFileTransaction {
       true
     );
   }
+  retainInput(record: import("./input-recovery").RetainedInputRecord) {
+    return this.serial(
+      () => this.journals.retainInput(record, this.checkLock),
+      true
+    );
+  }
   retainWorkspace(name: string, token: string) {
     return this.serial(
       () => this.journals.retainOrphanWorkspace(name, token, this.checkLock),

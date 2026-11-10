@@ -16,6 +16,11 @@ import type { JsonValue } from "../../shared/runtime/tools";
 import { recoverReplacement, verifyPreparedReplacement } from "./transfer";
 import { recoverDirectoryCreation } from "./directory";
 import { parseOrphanWorkspace } from "../repository-archive/retained-orphans";
+import {
+  parseRetainedInput,
+  registerRetainedInput,
+  type RetainedInputRecord,
+} from "../repository-archive/input-recovery";
 
 export const FILE_REPLACEMENT_ROOT = "backend/file-replacements";
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -789,9 +794,19 @@ export class FileReplacementJournals {
   }
   private retainedRecord(text: string) {
     const record = JSON.parse(text);
+    if (record?.kind === "import-input")
+      return parseRetainedInput(this.root, record);
     return record?.kind === "orphan-workspace"
       ? parseOrphanWorkspace(this.root, record)
       : parse(text);
+  }
+  async retainInput(record: RetainedInputRecord, guard: () => void) {
+    return registerRetainedInput(
+      this.root,
+      await this.database(),
+      record,
+      guard
+    );
   }
   async inspectOrphanWorkspaces() {
     const { inspectOrphanWorkspaces } =

@@ -8,6 +8,7 @@ import { open as openDialog } from "@/platform/native/dialog";
 import type {
   RetainedRepositoryRecovery,
   RepositoryOrphanWorkspace,
+  RepositoryInputStatus,
   RepositoryRecoveryStatus,
 } from "@/shared/runtime/repository-archive";
 import { formatDateTime } from "@/utils/time";
@@ -148,6 +149,35 @@ async function siteFailure(siteId: string, error: unknown, message: string) {
     /* Preserve the original actionable failure. */
   }
 }
+async function retainInput(input: RepositoryInputStatus) {
+  if (busy.value || !input.reviewToken) return;
+  busy.value = true;
+  problem.value = "";
+  problemSite.value = input.directory;
+  try {
+    await ElMessageBox.confirm(
+      "将把此导入暂存登记为保留现场，现有文件保持原样。登记后可另存并核对副本，再确认清理原目录。",
+      "保留导入暂存",
+      {
+        confirmButtonText: "确认登记",
+        cancelButtonText: "取消",
+        type: "warning",
+        lockScroll: false,
+      }
+    );
+    state.value =
+      await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
+        "repositories.retainInput",
+        { operationId: input.operationId, reviewToken: input.reviewToken },
+        120000
+      );
+  } catch (error) {
+    if (error !== "cancel" && error !== "close")
+      await siteFailure(input.directory, error, "导入暂存登记失败");
+  } finally {
+    busy.value = false;
+  }
+}
 async function retainWorkspace(workspace: RepositoryOrphanWorkspace) {
   if (busy.value || !workspace.reviewToken) return;
   busy.value = true;
@@ -187,7 +217,7 @@ async function finishSite(site: RetainedRepositoryRecovery) {
     await ElMessageBox.confirm(
       site.cleanup
         ? "将重新核对目的地并继续已确认的清理。新增、修改或替换的内容会留待处理。"
-        : site.kind === "orphan-workspace"
+        : site.kind
           ? `将以副本 ${site.export.destinationPath} 保存遗留工作文件及来源记录。重新核对通过后，清理原工作目录及本次应用内工作副本。中断后可继续清理。请确认保存位置长期可用。`
           : `将以副本 ${site.export.destinationPath} 保留本次现场。重新核对通过后，清理原保护区、暂存及本次应用内工作副本；当前目标保持原样。中断后可继续清理。请确认保存位置长期可用。`,
       site.cleanup ? "继续清理保留现场" : "确认移交并清理",
@@ -407,17 +437,36 @@ watch(visible, (value) => {
                       ? "文件已核对，等待导入收尾"
                       : input.phase === "released"
                         ? "剩余文件待整理"
-                        : "导入中断，工作文件已保留"
+                        : input.phase === "retained"
+                          ? "移交已受理，可继续登记"
+                          : "导入中断，工作文件已保留"
                 }}
               </dd>
             </dl>
             <p v-if="input.problem" class="recovery-error">
               {{ input.problem }}
             </p>
+            <p v-if="input.reviewProblem" class="recovery-error">
+              {{ input.reviewProblem }}
+            </p>
+            <div class="recovery-actions">
+              <el-button
+                :disabled="busy || !input.reviewToken"
+                @click="retainInput(input)"
+                >登记保留</el-button
+              >
+            </div>
+            <p
+              v-if="problemSite === input.directory && problem"
+              class="recovery-error"
+              role="alert"
+            >
+              {{ problem }}
+            </p>
           </li>
         </ol>
         <p class="recovery-hint">
-          正在进行的导入会保留暂存文件；中断且尚未核对的内容请先另存，再检查暂存目录。
+          正在进行的导入由宿主持有；可登记的暂存会转入保留现场，再另存副本并确认清理。
         </p>
       </details>
       <p v-if="state?.orphanProblem" class="recovery-error" role="alert">
@@ -482,26 +531,28 @@ watch(visible, (value) => {
               }}
             </p>
             <dl>
-              <dt v-if="site.kind !== 'orphan-workspace'">
+              <dt v-if="!site.kind">
                 {{ group.completed ? "采纳目标" : "当前目标" }}
               </dt>
-              <dd v-if="site.kind !== 'orphan-workspace'">
+              <dd v-if="!site.kind">
                 {{ site.targetPath }}
               </dd>
               <dt>
                 {{
-                  site.kind === "orphan-workspace"
-                    ? "遗留工作目录"
-                    : group.completed
-                      ? "原保护区"
-                      : "旧内容保护区"
+                  site.kind === "import-input"
+                    ? "导入暂存目录"
+                    : site.kind === "orphan-workspace"
+                      ? "遗留工作目录"
+                      : group.completed
+                        ? "原保护区"
+                        : "旧内容保护区"
                 }}
               </dt>
               <dd>{{ site.backupPath }}</dd>
-              <dt v-if="site.kind !== 'orphan-workspace'">
+              <dt v-if="!site.kind">
                 {{ group.completed ? "原暂存路径" : "暂存路径" }}
               </dt>
-              <dd v-if="site.kind !== 'orphan-workspace'">
+              <dd v-if="!site.kind">
                 {{ site.stagePath }}
               </dd>
               <template v-if="site.export">

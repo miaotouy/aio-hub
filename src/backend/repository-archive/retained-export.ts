@@ -21,6 +21,7 @@ import {
 import { publishFile, relocate } from "../file-operator/transfer";
 import { ToolRuntimeError } from "../tools/types";
 import type { OrphanWorkspaceRecord } from "./retained-orphans";
+import type { RetainedInputRecord } from "./input-recovery";
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export const ROOT = "backend/repository-restores/exports";
@@ -39,8 +40,9 @@ const WORKSPACE_LIMITS = {
 export function limitsFor(record: {
   workspaceSource?: string;
   orphanSource?: string;
+  inputSource?: string;
 }) {
-  return record.workspaceSource || record.orphanSource
+  return record.workspaceSource || record.orphanSource || record.inputSource
     ? WORKSPACE_LIMITS
     : RETAINED_LIMITS;
 }
@@ -52,6 +54,7 @@ export interface Entry {
   sha256?: string;
 }
 export interface ExportRecord {
+  inputSource?: string;
   orphanSource?: string;
   workspaceSource?: string;
   /** Trusted content-only receipt after physical workspaces have been handed off. */
@@ -67,7 +70,7 @@ export interface ExportRecord {
   manifest: string;
 }
 export interface Site {
-  record: ReplacementRecord | OrphanWorkspaceRecord;
+  record: ReplacementRecord | OrphanWorkspaceRecord | RetainedInputRecord;
   retainedAt: number;
   entries: Record<string, string | number | null>[];
 }
@@ -257,8 +260,14 @@ export async function exportRetainedRecovery(
     .get(operationId);
   let saved: ExportRecord;
   const orphanSource =
-    "kind" in site.record ? site.record.sourceName : undefined;
-  let limits = limitsFor({ workspaceSource, orphanSource });
+    "kind" in site.record && site.record.kind === "orphan-workspace"
+      ? site.record.sourceName
+      : undefined;
+  const inputSource =
+    "kind" in site.record && site.record.kind === "import-input"
+      ? site.record.sourceName
+      : undefined;
+  let limits = limitsFor({ workspaceSource, orphanSource, inputSource });
   if (orphanSource && !workspaceSource && !row) {
     const record = site.record as OrphanWorkspaceRecord;
     await guardSources();
@@ -326,6 +335,7 @@ export async function exportRetainedRecovery(
       operationId,
       ...(workspaceSource ? { workspaceSource } : {}),
       ...(orphanSource ? { orphanSource } : {}),
+      ...(inputSource ? { inputSource } : {}),
       siteId: site.record.id,
       directory,
       destinationPath: path.join(directory, "AIO-Recovery-" + operationId),
@@ -339,10 +349,13 @@ export async function exportRetainedRecovery(
         {
           format: workspaceSource
             ? "aio-recovery-workspace"
-            : orphanSource
-              ? "aio-recovery-orphan"
-              : "aio-recovery-site",
+            : inputSource
+              ? "aio-recovery-input"
+              : orphanSource
+                ? "aio-recovery-orphan"
+                : "aio-recovery-site",
           ...(orphanSource ? { orphanSource } : {}),
+          ...(inputSource ? { inputSource } : {}),
           ...(workspaceSource ? { workspaceSource } : {}),
           version: 1,
           operationId,

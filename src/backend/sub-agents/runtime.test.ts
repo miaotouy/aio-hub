@@ -910,7 +910,7 @@ it("adopts old handles beside existing backend tasks, permits explicit continuat
   ).toEqual(["root"]);
   await repository.close();
 });
-it("restores live subtask work without replaying inference, rejects old queued guidance and delivers the restored interruption independently of the observer", async () => {
+it("requires settled work before restoring, fences old guidance and delivers the restored interruption independently of the observer", async () => {
   const entered = deferred(),
     released = deferred();
   let signal: AbortSignal | undefined;
@@ -972,18 +972,32 @@ it("restores live subtask work without replaying inference, rejects old queued g
   });
   const archived = (await call("sessions.exportRepository", null)) as string;
   const relative = `llm-chat/session-transfer/${crypto.randomUUID()}.sqlite`;
+  await fs.mkdir(path.dirname(path.join(root, relative)), { recursive: true });
   await fs.copyFile(archived, path.join(root, relative));
-  const original = await snapshot(handle.taskId);
+  const originalRecord = await runtime.backend!.sessions.subAgents.get(
+    handle.taskId
+  );
+  const original = originalRecord.snapshot;
   const guidance = {
     operationId: "guidance-across-restore",
     taskId: handle.taskId,
     message: "retry after restore",
   };
-  const waiting = call("subAgents.sendMessage", guidance).then(
-    (value) => ({ value }),
-    (error) => ({ error: String(error) })
+  await expect(
+    call("sessions.importRepository", {
+      operationId: "restore-live-subtask",
+      relative,
+      merge: false,
+    })
+  ).rejects.toThrow("REPOSITORY_CHAT_ACTIVE");
+  await call("subAgents.cancelTask", { taskId: handle.taskId });
+  await until(
+    async () =>
+      runtime.backend!.chatSessions.usesToolResults(
+        original.generationId ?? ""
+      ),
+    (active) => !active
   );
-  await new Promise((resolve) => setTimeout(resolve, 30));
   await call("sessions.importRepository", {
     operationId: "restore-live-subtask",
     relative,
@@ -994,9 +1008,24 @@ it("restores live subtask work without replaying inference, rejects old queued g
   expect(restored.seq).toBeGreaterThan(original.seq);
   expect(signal?.aborted).toBe(true);
   expect(requests).toHaveLength(1);
-  expect(await waiting).toMatchObject({
-    error: expect.stringContaining("SUB_AGENT_RECORD_CHANGED"),
-  });
+  await expect(
+    runtime.backend!.sessions.subAgents.appendGuidance(
+      handle.taskId,
+      originalRecord.epoch,
+      {
+        operationId: guidance.operationId,
+        sessionId: handle.childSessionId,
+        node: {
+          id: "stale-guidance",
+          parentId: null,
+          childrenIds: [],
+          role: "user",
+          content: guidance.message,
+          status: "complete",
+        },
+      }
+    )
+  ).rejects.toMatchObject({ code: "SUB_AGENT_RECORD_CHANGED" });
   await until(
     () => runtime.backend!.sessions.get("restore-parent"),
     (saved) =>
@@ -1033,4 +1062,81 @@ it("restores live subtask work without replaying inference, rejects old queued g
   expect(continued.response).toBe("continued after restore");
   expect(requests).toHaveLength(2);
   released.resolve();
+});
+it("serves bounded public subtask history while preserving cold dispatch replay and continuation authorization", async () => {
+  const args = {
+    agentId: "child",
+    message: "remember this",
+    mode: "background",
+  };
+  const original = await ask(args);
+  const handle = result(original);
+  await completed(handle.taskId);
+  await until(
+    () => runtime.backend!.sessions.subAgents.get(handle.taskId),
+    (record) =>
+      record.delivery !== "pending" &&
+      !runtime.backend!.chatSessions.usesToolResults(record.generationId ?? "")
+  );
+  const { openSessionDatabase } = await import("../chat/database");
+  const db = await openSessionDatabase(
+    path.join(root, "llm-chat/session-repository.sqlite")
+  );
+  try {
+    db.prepare(
+      "UPDATE sub_agent_tasks SET body_json=json_set(body_json,'$.snapshot.updatedAt','2020-01-01T00:00:00.000Z') WHERE id=?"
+    ).run(handle.taskId);
+  } finally {
+    db.close();
+  }
+  expect(await call("subAgents.listTasks", null)).toEqual([]);
+  const page = (await call("subAgents.taskHistory", {
+    limit: 1,
+  })) as import("../../shared/runtime/sub-agents").SubAgentHistoryPage;
+  expect(page.tasks.map((task) => task.taskId)).toEqual([handle.taskId]);
+  expect(
+    (
+      (await call("subAgents.getTask", {
+        taskId: handle.taskId,
+      })) as SubAgentTaskSnapshot
+    ).state
+  ).toBe("completed");
+  for (const invalid of [
+    { limit: 0 },
+    { limit: 101 },
+    { limit: 1, other: true },
+    { limit: 1, before: { createdAt: "bad", taskId: handle.taskId } },
+    { limit: 1, before: { createdAt: page.tasks[0].createdAt, taskId: "" } },
+  ])
+    await expect(call("subAgents.taskHistory", invalid)).rejects.toThrow(
+      "INVALID_ARGUMENTS"
+    );
+  const requestsBefore = requests.length;
+  const replay = await runtime.backend!.tools.submitAgent({
+    operationId: original.operationId,
+    toolId: "sub-agent",
+    method: "ask",
+    args,
+    agent: { id: "parent" },
+  });
+  expect(replay.id).toBe(original.id);
+  expect(requests).toHaveLength(requestsBefore);
+  const denied = await ask(
+    {
+      agentId: "child",
+      message: "take over",
+      conversationId: handle.conversationId,
+    },
+    "other"
+  );
+  expect(denied.error?.code).toBe("SUB_AGENT_ACCESS_DENIED");
+  const continued = result(
+    await ask({
+      agentId: "child",
+      message: "continue",
+      conversationId: handle.conversationId,
+    })
+  );
+  expect(continued.childSessionId).toBe(handle.childSessionId);
+  expect(requests).toHaveLength(requestsBefore + 1);
 });

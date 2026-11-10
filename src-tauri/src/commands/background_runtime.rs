@@ -760,6 +760,7 @@ pub async fn background_runtime_call(
             | "subAgents.getApprovals"
             | "subAgents.ensureBaseline"
             | "subAgents.listTasks"
+            | "subAgents.taskHistory"
             | "subAgents.getTask"
             | "subAgents.cancelTask"
             | "subAgents.sendMessage"

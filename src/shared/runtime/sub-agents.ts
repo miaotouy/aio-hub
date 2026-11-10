@@ -7,6 +7,14 @@ import type {
 export interface SubAgentTaskSnapshot extends BackgroundTaskSnapshot {
   generationId?: string;
 }
+export interface SubAgentHistoryQuery {
+  limit: number;
+  before?: { createdAt: string; taskId: string };
+}
+export interface SubAgentHistoryPage {
+  tasks: SubAgentTaskSnapshot[];
+  next?: NonNullable<SubAgentHistoryQuery["before"]>;
+}
 export interface SubAgentApproval {
   taskId: string;
   approval: import("./tools").ToolApproval;
@@ -40,6 +48,10 @@ export interface SubAgentRpc {
     result: SubAgentApproval[];
   };
   "subAgents.listTasks": { params: null; result: SubAgentTaskSnapshot[] };
+  "subAgents.taskHistory": {
+    params: SubAgentHistoryQuery;
+    result: SubAgentHistoryPage;
+  };
   "subAgents.getTask": {
     params: { taskId: string };
     result: SubAgentTaskSnapshot;
@@ -57,6 +69,7 @@ export const SUB_AGENT_METHODS = [
   "subAgents.ensureBaseline",
   "subAgents.getApprovals",
   "subAgents.listTasks",
+  "subAgents.taskHistory",
   "subAgents.getTask",
   "subAgents.cancelTask",
   "subAgents.sendMessage",
@@ -72,6 +85,8 @@ export function createSubAgentClient(transport: {
     approvals: (taskId: string) =>
       transport.call("subAgents.getApprovals", { taskId }),
     list: () => transport.call("subAgents.listTasks", null),
+    history: (query: SubAgentHistoryQuery) =>
+      transport.call("subAgents.taskHistory", query),
     get: (taskId: string) => transport.call("subAgents.getTask", { taskId }),
     cancel: (taskId: string) =>
       transport.call("subAgents.cancelTask", { taskId }),

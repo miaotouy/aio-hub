@@ -215,6 +215,8 @@ function subscribeIfLinked(): void {
   if (!mounted || links.value.size === 0 || unsubscribe) return;
   unsubscribe = subAgentTasks.subscribe(refresh);
   void subAgentTasks.refresh().catch(() => {});
+  for (const link of links.value.values())
+    void subAgentTasks.ensure(link.taskId).catch(() => {});
 }
 onMounted(() => {
   mounted = true;
@@ -226,6 +228,8 @@ onUnmounted(() => {
   unsubscribe?.();
 });
 watch(links, () => {
+  for (const link of links.value.values())
+    void subAgentTasks.ensure(link.taskId).catch(() => {});
   refresh();
   subscribeIfLinked();
 });

@@ -55,6 +55,7 @@ export class SubAgentRuntime {
   private deliveries = new Map<string, Promise<void>>();
   private admissions = new Set<Promise<unknown>>();
   private initialized?: Promise<void>;
+  private archiveFailed = false;
   private baseline: SubAgentBaseline;
   constructor(
     private backend: BackendServices,
@@ -70,7 +71,7 @@ export class SubAgentRuntime {
     return (this.initialized ??= (async () => {
       await this.backend.initialize();
       await this.journal.recover();
-      for (const record of await this.journal.list()) {
+      for (const record of await this.journal.working()) {
         if (!subAgentTerminal(record.snapshot.state))
           this.watch(record.snapshot.taskId);
         else this.deliver(record);
@@ -120,11 +121,9 @@ export class SubAgentRuntime {
     const generation = await this.backend.sessions.generations.get(
       tool.owner.generationId
     );
-    const parent = (await this.journal.list()).find(
-      (record) =>
-        record.generationId === generation.id ||
-        (record.source !== "legacy" &&
-          record.generationOperationId === generation.operationId)
+    const parent = await this.journal.ownerOfGeneration(
+      generation.id,
+      generation.operationId
     );
     return {
       agent: tool.agent,
@@ -258,9 +257,8 @@ export class SubAgentRuntime {
               "SUB_AGENT_CONVERSATION_MISMATCH",
               "子对话与目标智能体不匹配"
             );
-          const owner = (await this.journal.list()).find(
-            (record) =>
-              record.snapshot.conversationId === conversation!.conversationId
+          const owner = await this.journal.ownerOfConversation(
+            conversation.conversationId
           );
           if (owner) await this.access(owner, caller);
           else if (caller.agent)
@@ -653,7 +651,7 @@ export class SubAgentRuntime {
   }
   async reconcile() {
     await this.ready();
-    for (const record of await this.journal.list()) {
+    for (const record of await this.journal.working()) {
       if (subAgentTerminal(record.snapshot.state)) this.deliver(record);
       else this.watch(record.snapshot.taskId);
     }
@@ -742,7 +740,9 @@ export class SubAgentRuntime {
       );
     return this.serial(record.snapshot.conversationId, async () => {
       // Reserve the lane before waiting: guidance precedes all subsequently accepted asks.
-      for (const prior of await this.journal.list())
+      for (const prior of await this.journal.working(
+        record.snapshot.conversationId
+      ))
         if (prior.snapshot.conversationId === record.snapshot.conversationId)
           await this.wait(prior.snapshot.taskId, context?.signal);
       context?.signal.throwIfAborted();
@@ -795,11 +795,59 @@ export class SubAgentRuntime {
       return null;
     }
     if (method === "subAgents.listTasks")
-      return (await this.journal.list()).map((record) => {
+      return (
+        await this.journal
+          .hot((id) => this.backend.chatSessions.usesToolResults(id), true)
+          .then((records) => {
+            this.archiveFailed = false;
+            return records;
+          })
+          .catch((error) => {
+            if (!this.archiveFailed)
+              logger.warn("子任务归档暂未完成，后续观察时重试", error);
+            this.archiveFailed = true;
+            return this.journal.working();
+          })
+      ).map((record) => {
         this.deliver(record);
         return record.snapshot;
       });
     assertArguments(value);
+    if (method === "subAgents.taskHistory") {
+      if (
+        Object.keys(value).some((key) => !["limit", "before"].includes(key)) ||
+        !Number.isSafeInteger(value.limit) ||
+        Number(value.limit) < 1 ||
+        Number(value.limit) > 100
+      )
+        throw new ToolRuntimeError(
+          "INVALID_ARGUMENTS",
+          "请提供 1–100 项的任务历史页大小"
+        );
+      if (value.before !== undefined) {
+        assertArguments(value.before);
+        if (
+          Object.keys(value.before).length !== 2 ||
+          typeof value.before.createdAt !== "string" ||
+          !Number.isFinite(Date.parse(value.before.createdAt))
+        )
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "任务历史位置无效，请刷新后重试"
+          );
+        try {
+          identity(value.before.taskId);
+        } catch {
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "任务历史位置无效，请刷新后重试"
+          );
+        }
+      }
+      return this.journal.history(
+        value as unknown as SubAgentRpc["subAgents.taskHistory"]["params"]
+      );
+    }
     identity(value.taskId);
     if (method === "subAgents.getApprovals") {
       const record = await this.journal.get(value.taskId);

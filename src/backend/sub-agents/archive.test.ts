@@ -386,3 +386,187 @@ it("accepts older archives without sub-agent tables while invalidating the repla
   ).toBeUndefined();
   expect((await target.get("old-session"))!.index.name).toBe("old-session");
 });
+it("archives bounded terminal history without losing receipts, ownership, deliveries or cursor continuity across restart", async () => {
+  const owner = await repository("history");
+  const template = await admit(owner, "template");
+  const db = await openSessionDatabase(
+    path.join(roots.get(owner)!, "llm-chat/session-repository.sqlite")
+  );
+  try {
+    const insert = db.prepare(
+      "INSERT INTO sub_agent_tasks(id,operation_id,body_json) VALUES(?,?,?)"
+    );
+    const put = (
+      id: string,
+      options: Partial<SubAgentExecutionRecord> = {}
+    ) => {
+      const record = structuredClone(template);
+      record.snapshot.taskId = id;
+      record.operationId = "operation-" + id;
+      record.delivery = "none";
+      Object.assign(record, options);
+      insert.run(id, record.operationId, JSON.stringify(record));
+    };
+    db.exec("BEGIN");
+    for (let i = 0; i < 1005; i++) put("history-" + String(i).padStart(4, "0"));
+    put("lease", { generationId: "leased-generation" });
+    put("running", {
+      snapshot: {
+        ...template.snapshot,
+        taskId: "running",
+        state: "running",
+        phase: "running",
+      },
+    });
+    db.exec("COMMIT");
+    const protectedHot = await owner.subAgents.hot(
+      (id) => id === "leased-generation"
+    );
+    expect(
+      protectedHot.filter(
+        (record) =>
+          record.delivery === "none" &&
+          record.snapshot.taskId !== "running" &&
+          record.snapshot.taskId !== "lease"
+      )
+    ).toHaveLength(1000);
+    expect(protectedHot.map((record) => record.snapshot.taskId)).toEqual(
+      expect.arrayContaining(["template", "running", "lease"])
+    );
+    expect(
+      (await owner.subAgents.working()).map((record) => record.snapshot.taskId)
+    ).toEqual(["template", "running"]);
+    const cold = await owner.subAgents.get("history-0000");
+    expect(await owner.subAgents.find(cold.operationId)).toEqual(cold);
+    expect(
+      await owner.subAgents.ownerOfConversation(cold.snapshot.conversationId)
+    ).toEqual(template);
+    expect(
+      (await owner.subAgents.ownerOfGeneration("leased-generation", "missing"))
+        ?.snapshot.taskId
+    ).toBe("lease");
+    const first = await owner.subAgents.history({ limit: 50 });
+    expect(first.tasks).toHaveLength(50);
+    put("zz-new-after-first-page");
+    const seen = new Set(first.tasks.map((task) => task.taskId));
+    let cursor = first.next;
+    while (cursor) {
+      const page = await owner.subAgents.history({
+        limit: 100,
+        before: cursor,
+      });
+      for (const task of page.tasks) {
+        expect(seen.has(task.taskId)).toBe(false);
+        seen.add(task.taskId);
+      }
+      cursor = page.next;
+    }
+    expect(seen.size).toBe(1008);
+    expect(seen.has("history-0000")).toBe(true);
+    expect(seen.has("zz-new-after-first-page")).toBe(false);
+    await owner.close();
+    const reopened = new SessionRepository(roots.get(owner)!);
+    owners.push(reopened);
+    expect(await reopened.subAgents.get("history-0000")).toEqual(cold);
+    expect(await reopened.subAgents.find(cold.operationId)).toEqual(cold);
+    expect(
+      (await reopened.subAgents.hot()).some(
+        (record) => record.snapshot.taskId === "history-0000"
+      )
+    ).toBe(false);
+  } finally {
+    db.close();
+  }
+}, 60000);
+it("keeps an entire archive decision atomic and reclassifies updated cold records", async () => {
+  const owner = await repository("archive-failure");
+  const record = await admit(owner, "old");
+  await owner.subAgents.deliver("old", record.epoch);
+  const db = await openSessionDatabase(
+    path.join(roots.get(owner)!, "llm-chat/session-repository.sqlite")
+  );
+  try {
+    db.prepare(
+      "UPDATE sub_agent_tasks SET body_json=json_set(body_json,'$.snapshot.updatedAt','2020-01-01T00:00:00.000Z') WHERE id='old'"
+    ).run();
+    db.exec(
+      "CREATE TRIGGER fail_archive BEFORE INSERT ON sub_agent_archives BEGIN SELECT RAISE(ABORT,'disk unavailable'); END;"
+    );
+    await expect(owner.subAgents.hot()).rejects.toThrow("disk unavailable");
+    expect(
+      db.prepare("SELECT count(*) AS n FROM sub_agent_archives").get()?.n
+    ).toBe(0);
+    expect((await owner.subAgents.get("old")).snapshot.result?.summary).toBe(
+      "Saved answer"
+    );
+    db.exec("DROP TRIGGER fail_archive");
+    expect(await owner.subAgents.hot()).toEqual([]);
+    await owner.subAgents.patch("old", (current) => {
+      current.snapshot.lastOperationSummary = "updated after recovery";
+    });
+    expect(
+      (await owner.subAgents.hot()).map((current) => current.snapshot.taskId)
+    ).toEqual(["old"]);
+    expect((await owner.subAgents.get("old")).delivery).toBe("delivered");
+  } finally {
+    db.close();
+  }
+});
+it("bounds hot request bytes while preserving complete cold records through a repository restore", async () => {
+  const source = await repository("byte-source"),
+    target = await repository("byte-target");
+  const record = await admit(source, "large");
+  record.delivery = "none";
+  record.message = "长".repeat(200000);
+  const db = await openSessionDatabase(
+    path.join(roots.get(source)!, "llm-chat/session-repository.sqlite")
+  );
+  try {
+    const insert = db.prepare(
+      "INSERT INTO sub_agent_tasks(id,operation_id,body_json) VALUES(?,?,?)"
+    );
+    db.exec("BEGIN");
+    for (let i = 0; i < 115; i++) {
+      const id = "large-" + String(i).padStart(3, "0");
+      record.snapshot.taskId = id;
+      record.operationId = "dispatch-" + id;
+      insert.run(id, record.operationId, JSON.stringify(record));
+    }
+    db.exec("COMMIT");
+    const hot = await source.subAgents.hot();
+    expect(hot.length).toBeLessThan(115);
+    expect(
+      hot.reduce(
+        (bytes, item) =>
+          bytes +
+          (item.delivery === "pending"
+            ? 0
+            : Buffer.byteLength(JSON.stringify(item))),
+        0
+      )
+    ).toBeLessThanOrEqual(64 * 1024 * 1024);
+    expect(
+      ((await source.subAgents.get("large-000")) as SubAgentExecutionRecord)
+        .message
+    ).toBe(record.message);
+    const archive = await source.exportRepository();
+    await restore(target, archive);
+    expect(
+      (
+        (await target.subAgents.find(
+          "dispatch-large-000"
+        )) as SubAgentExecutionRecord
+      ).message
+    ).toBe(record.message);
+    expect(
+      (
+        await target.subAgents.ownerOfConversation(
+          record.snapshot.conversationId
+        )
+      )?.snapshot.childSessionId
+    ).toBe("child");
+    expect((await target.subAgents.history({ limit: 100 })).next).toBeDefined();
+  } finally {
+    db.close();
+  }
+}, 60000);

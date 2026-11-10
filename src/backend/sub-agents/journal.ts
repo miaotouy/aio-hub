@@ -5,7 +5,11 @@ import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 import type { SessionWriteReceipt } from "../../shared/runtime/sessions";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";
-import type { SubAgentTaskSnapshot } from "../../shared/runtime/sub-agents";
+import type {
+  SubAgentHistoryQuery,
+  SubAgentHistoryPage,
+  SubAgentTaskSnapshot,
+} from "../../shared/runtime/sub-agents";
 import {
   identity,
   fail,
@@ -45,7 +49,18 @@ export interface LegacySubAgentRecord {
   generationId?: never;
 }
 export type SubAgentRecord = SubAgentExecutionRecord | LegacySubAgentRecord;
-export const SUB_AGENT_SCHEMA = `CREATE TABLE IF NOT EXISTS sub_agent_tasks(id TEXT PRIMARY KEY,operation_id TEXT UNIQUE NOT NULL,body_json TEXT NOT NULL);CREATE TABLE IF NOT EXISTS sub_agent_conversations(id TEXT PRIMARY KEY,body_json TEXT NOT NULL);`;
+export const SUB_AGENT_HOT_LIMIT = 1000;
+export const SUB_AGENT_HOT_BYTES = 64 * 1024 * 1024;
+export const SUB_AGENT_HOT_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const terminalSql =
+  "json_extract(body_json,'$.snapshot.state') IN ('completed','failed','cancelled','interrupted')";
+export const SUB_AGENT_SCHEMA = `CREATE TABLE IF NOT EXISTS sub_agent_tasks(id TEXT PRIMARY KEY,operation_id TEXT UNIQUE NOT NULL,body_json TEXT NOT NULL);CREATE TABLE IF NOT EXISTS sub_agent_conversations(id TEXT PRIMARY KEY,body_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sub_agent_archives(task_id TEXT PRIMARY KEY,archived_at INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS sub_agent_reheat AFTER UPDATE OF body_json ON sub_agent_tasks BEGIN DELETE FROM sub_agent_archives WHERE task_id=NEW.id; END;
+CREATE INDEX IF NOT EXISTS sub_agent_history ON sub_agent_tasks(json_extract(body_json,'$.snapshot.createdAt') DESC,id DESC) WHERE json_valid(body_json);
+CREATE INDEX IF NOT EXISTS sub_agent_conversation ON sub_agent_tasks(json_extract(body_json,'$.snapshot.conversationId')) WHERE json_valid(body_json);
+CREATE INDEX IF NOT EXISTS sub_agent_generation ON sub_agent_tasks(json_extract(body_json,'$.generationId')) WHERE json_valid(body_json);
+CREATE INDEX IF NOT EXISTS sub_agent_generation_operation ON sub_agent_tasks(json_extract(body_json,'$.generationOperationId')) WHERE json_valid(body_json);`;
 export const subAgentTerminal = (state: string) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(state);
 export interface SubAgentAppendCommand {
@@ -97,6 +112,120 @@ export class SubAgentJournal {
       .prepare("SELECT body_json FROM sub_agent_tasks ORDER BY rowid")
       .all()
       .map((row) => JSON.parse(String(row.body_json)) as SubAgentRecord);
+  }
+  /** Only unfinished execution and undelivered outcomes participate in scheduling. */
+  async working(conversationId?: string) {
+    await this.ports.ready();
+    return this.db
+      .prepare(
+        "SELECT body_json FROM sub_agent_tasks WHERE id NOT IN (SELECT task_id FROM sub_agent_archives) AND (NOT (" +
+          terminalSql +
+          ") OR json_extract(body_json,'$.delivery')='pending')" +
+          (conversationId
+            ? " AND json_extract(body_json,'$.snapshot.conversationId')=?"
+            : "") +
+          " ORDER BY rowid"
+      )
+      .all(...(conversationId ? [conversationId] : []))
+      .map((row) => JSON.parse(String(row.body_json)) as SubAgentRecord);
+  }
+  async ownerOfConversation(id: string) {
+    await this.ports.ready();
+    const row = this.db
+      .prepare(
+        "SELECT body_json FROM sub_agent_tasks WHERE json_valid(body_json) AND json_extract(body_json,'$.snapshot.conversationId')=? ORDER BY rowid LIMIT 1"
+      )
+      .get(id);
+    return row
+      ? (JSON.parse(String(row.body_json)) as SubAgentRecord)
+      : undefined;
+  }
+  async ownerOfGeneration(id: string, operationId: string) {
+    await this.ports.ready();
+    const row = this.db
+      .prepare(
+        "SELECT body_json FROM sub_agent_tasks WHERE json_valid(body_json) AND (json_extract(body_json,'$.generationId')=? OR json_extract(body_json,'$.generationOperationId')=?) ORDER BY rowid LIMIT 1"
+      )
+      .get(id, operationId);
+    return row
+      ? (JSON.parse(String(row.body_json)) as SubAgentRecord)
+      : undefined;
+  }
+  /** Cold membership never deletes receipts, conversation ownership or result bytes. */
+  hot(
+    usesGeneration: (id: string) => boolean = () => false,
+    workingOnly = false
+  ) {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const now = Date.now();
+        const candidates = this.db
+          .prepare(
+            "SELECT id,json_extract(body_json,'$.generationId') AS generation,json_extract(body_json,'$.snapshot.updatedAt') AS updated,length(CAST(body_json AS BLOB)) AS bytes FROM sub_agent_tasks WHERE id NOT IN (SELECT task_id FROM sub_agent_archives) AND " +
+              terminalSql +
+              " AND json_extract(body_json,'$.delivery')!='pending' ORDER BY json_extract(body_json,'$.snapshot.updatedAt') DESC,id DESC"
+          )
+          .all();
+        let count = 0,
+          bytes = 0;
+        const archive = this.db.prepare(
+          "INSERT INTO sub_agent_archives(task_id,archived_at) VALUES(?,?)"
+        );
+        for (const row of candidates) {
+          if (row.generation && usesGeneration(String(row.generation)))
+            continue;
+          const size = Number(row.bytes);
+          if (
+            Date.parse(String(row.updated)) < now - SUB_AGENT_HOT_AGE_MS ||
+            count >= SUB_AGENT_HOT_LIMIT ||
+            bytes + size > SUB_AGENT_HOT_BYTES
+          )
+            archive.run(String(row.id), now);
+          else {
+            count++;
+            bytes += size;
+          }
+        }
+        return this.db
+          .prepare(
+            "SELECT body_json FROM sub_agent_tasks WHERE id NOT IN (SELECT task_id FROM sub_agent_archives)" +
+              (workingOnly
+                ? " AND (NOT (" +
+                  terminalSql +
+                  ") OR json_extract(body_json,'$.delivery')='pending')"
+                : "") +
+              " ORDER BY rowid"
+          )
+          .all()
+          .map((row) => JSON.parse(String(row.body_json)) as SubAgentRecord);
+      });
+    });
+  }
+  async history(query: SubAgentHistoryQuery): Promise<SubAgentHistoryPage> {
+    await this.ports.ready();
+    const rows = this.db
+      .prepare(
+        "SELECT json_extract(body_json,'$.snapshot') AS snapshot FROM sub_agent_tasks WHERE json_valid(body_json)" +
+          (query.before
+            ? " AND (json_extract(body_json,'$.snapshot.createdAt'),id)<(?,?)"
+            : "") +
+          " ORDER BY json_extract(body_json,'$.snapshot.createdAt') DESC,id DESC LIMIT ?"
+      )
+      .all(
+        ...(query.before ? [query.before.createdAt, query.before.taskId] : []),
+        query.limit + 1
+      );
+    const tasks = rows
+      .slice(0, query.limit)
+      .map((row) => JSON.parse(String(row.snapshot)) as SubAgentTaskSnapshot);
+    const last = tasks[tasks.length - 1];
+    return {
+      tasks,
+      ...(rows.length > query.limit && last
+        ? { next: { createdAt: last.createdAt, taskId: last.taskId } }
+        : {}),
+    };
   }
   async conversation(id: string) {
     identity(id);
@@ -273,14 +402,12 @@ export class SubAgentJournal {
     return this.ports.track(async () => {
       await this.ports.ready();
       this.ports.atomic(() => {
-        const generations = this.db
-          .prepare("SELECT body_json FROM chat_generations")
-          .all()
-          .map(
-            (row) => JSON.parse(String(row.body_json)) as ChatGenerationSnapshot
-          );
         for (const row of this.db
-          .prepare("SELECT body_json FROM sub_agent_tasks")
+          .prepare(
+            "SELECT body_json FROM sub_agent_tasks WHERE id NOT IN (SELECT task_id FROM sub_agent_archives) AND NOT (" +
+              terminalSql +
+              ")"
+          )
           .all()) {
           const record = JSON.parse(String(row.body_json)) as SubAgentRecord;
           if (
@@ -288,9 +415,16 @@ export class SubAgentJournal {
             subAgentTerminal(record.snapshot.state)
           )
             continue;
-          const generation = generations.find(
-            (run) => run.operationId === record.generationOperationId
-          );
+          const generationRow = this.db
+            .prepare(
+              "SELECT body_json FROM chat_generations WHERE json_extract(body_json,'$.operationId')=? LIMIT 1"
+            )
+            .get(record.generationOperationId);
+          const generation = generationRow
+            ? (JSON.parse(
+                String(generationRow.body_json)
+              ) as ChatGenerationSnapshot)
+            : undefined;
           if (generation) {
             record.generationId = generation.id;
             record.snapshot.generationId = generation.id;

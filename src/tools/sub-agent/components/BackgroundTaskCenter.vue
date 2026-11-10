@@ -69,6 +69,22 @@ const availableSubagentCount = computed(
 const tasks = shallowRef<BackgroundTaskSnapshot[]>([]);
 const refreshError = ref<string | null>(null);
 const refreshing = ref(false);
+const hasMore = ref(subAgentTasks.hasMore);
+const loadingHistory = ref(false);
+async function loadHistory() {
+  try {
+    await subAgentTasks.loadMore();
+  } catch {
+    /* Projection exposes the retryable error. */
+  }
+}
+async function focusHistory(id: string) {
+  try {
+    await subAgentTasks.ensure(id);
+  } catch {
+    /* Preserve the current selection on failed reads. */
+  }
+}
 async function retryRefresh() {
   refreshing.value = true;
   try {
@@ -94,6 +110,8 @@ const activeCount = computed(
 function refreshTasks(): void {
   tasks.value = subAgentTasks.listTasks();
   refreshError.value = subAgentTasks.error;
+  hasMore.value = subAgentTasks.hasMore;
+  loadingHistory.value = subAgentTasks.loadingHistory;
 
   const requestedTaskId = focusedTaskId.value;
   if (
@@ -121,6 +139,8 @@ let unsubscribe: (() => void) | undefined;
 onMounted(() => {
   refreshTasks();
   unsubscribe = subAgentTasks.subscribe(() => refreshTasks());
+  if (props.modelValue && focusedTaskId.value)
+    void focusHistory(focusedTaskId.value);
   logger.debug("后台任务中心已订阅任务变更");
 });
 
@@ -135,6 +155,7 @@ watch(
     if (visible) {
       refreshTasks();
       void retryRefresh();
+      if (focusedTaskId.value) void focusHistory(focusedTaskId.value);
     }
   }
 );
@@ -142,7 +163,12 @@ watch(
 watch(focusedTaskId, () => {
   if (props.modelValue) {
     refreshTasks();
+    if (focusedTaskId.value) void focusHistory(focusedTaskId.value);
   }
+});
+
+watch(selectedTaskId, (id) => {
+  if (id) void focusHistory(id);
 });
 
 function handleSelect(taskId: string): void {
@@ -234,6 +260,13 @@ async function handleOpenChild(task: BackgroundTaskSnapshot): Promise<void> {
             :selected-task-id="selectedTaskId"
             @select="handleSelect"
           />
+          <el-button
+            v-if="hasMore"
+            class="history-more"
+            :loading="loadingHistory"
+            @click="loadHistory"
+            >加载更早任务</el-button
+          >
         </div>
         <div class="center-detail-pane">
           <BackgroundTaskDetail
@@ -375,7 +408,17 @@ async function handleOpenChild(task: BackgroundTaskSnapshot): Promise<void> {
   min-height: 0;
 }
 
+.history-more {
+  margin: 8px;
+  flex-shrink: 0;
+}
 .center-list-pane {
+  display: flex;
+  flex-direction: column;
+  :deep(.task-list) {
+    flex: 1;
+    min-height: 0;
+  }
   width: 300px;
   flex-shrink: 0;
   min-height: 0;

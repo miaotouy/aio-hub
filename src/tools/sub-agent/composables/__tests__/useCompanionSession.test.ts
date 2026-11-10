@@ -13,7 +13,7 @@ vi.mock("@/tools/llm-chat/composables/ui/useChatCompanionDock", () => ({
   useChatCompanionDock: () => ({ closeDock: vi.fn() }),
 }));
 vi.mock("@/services/backend-sub-agents-client", () => ({
-  subAgentTasks: { getSnapshot: () => null },
+  subAgentTasks: { getSnapshot: () => null, ensure: vi.fn(async () => null) },
 }));
 import { useCompanionSession } from "../useCompanionSession";
 

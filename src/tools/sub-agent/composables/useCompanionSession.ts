@@ -154,6 +154,8 @@ async function openCompanion(options: OpenCompanionOptions): Promise<void> {
     mode.value = options.mode;
   }
   isOpen.value = true;
+  if (options.taskId)
+    await subAgentTasks.ensure(options.taskId).catch(() => {});
   syncSnapshot();
   await loadSessionData();
 }

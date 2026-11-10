@@ -21,6 +21,14 @@ function deferred<T>() {
 function fixture() {
   const client = {
     list: vi.fn(async () => [snapshot()]),
+    history: vi.fn(
+      async (
+        _query: import("../shared/runtime/sub-agents").SubAgentHistoryQuery
+      ): Promise<
+        import("../shared/runtime/sub-agents").SubAgentHistoryPage
+      > => ({ tasks: [] })
+    ),
+    get: vi.fn(async (_id: string) => snapshot()),
     cancel: vi.fn(async () => snapshot(3, "cancelled")),
     sendMessage: vi.fn(
       async (_command: {
@@ -98,4 +106,103 @@ it("retries uncertain guidance with the same operation identity and renews it fo
   expect(client.sendMessage.mock.calls[2][0].operationId).not.toBe(
     client.sendMessage.mock.calls[0][0].operationId
   );
+});
+it("pages cold history once, keeps older selections across polling and refreshes their restored snapshots", async () => {
+  const { client, view } = fixture();
+  const old = { ...snapshot(2, "completed"), taskId: "old" };
+  client.history.mockResolvedValueOnce({
+    tasks: [old],
+    next: { createdAt: old.createdAt, taskId: old.taskId },
+  });
+  await view.refresh();
+  expect(view.hasMore).toBe(true);
+  client.get.mockResolvedValueOnce(old);
+  await view.ensure("old");
+  const page =
+    deferred<import("../shared/runtime/sub-agents").SubAgentHistoryPage>();
+  client.history.mockReturnValueOnce(page.promise);
+  const first = view.loadMore(),
+    duplicate = view.loadMore();
+  expect(first).toBe(duplicate);
+  const older = { ...old, taskId: "older" };
+  page.resolve({ tasks: [older] });
+  await first;
+  expect(view.hasMore).toBe(false);
+  client.get.mockImplementation(async (id) => ({
+    ...old,
+    taskId: id,
+    seq: 8,
+    lastOperationSummary: "restored",
+  }));
+  await view.refresh();
+  expect(view.getSnapshot("older")?.seq).toBe(8);
+  expect(view.getSnapshot("old")?.lastOperationSummary).toBe("restored");
+  expect(view.listTasks()).toHaveLength(3);
+});
+it("recovers a cold dispatch card by identity and retries a failed page without advancing its cursor", async () => {
+  const { client, view } = fixture();
+  client.get.mockResolvedValueOnce({
+    ...snapshot(4, "completed"),
+    taskId: "cold",
+  });
+  await view.ensure("cold");
+  client.history.mockRejectedValueOnce(new Error("暂时无法读取"));
+  await expect(view.loadMore()).rejects.toThrow("暂时无法读取");
+  expect(view.hasMore).toBe(true);
+  expect(view.loadingHistory).toBe(false);
+  client.history.mockResolvedValueOnce({ tasks: [] });
+  await view.loadMore();
+  expect(view.getSnapshot("cold")?.state).toBe("completed");
+  expect(client.history.mock.calls.slice(0, 2).map(([query]) => query)).toEqual(
+    [{ limit: 50 }, { limit: 50 }]
+  );
+});
+it("replaces the recent history window without retaining every record ever polled", async () => {
+  const { client, view } = fixture();
+  client.history.mockResolvedValueOnce({
+    tasks: [{ ...snapshot(1, "completed"), taskId: "previous-recent" }],
+  });
+  await view.refresh();
+  client.history.mockResolvedValueOnce({
+    tasks: [{ ...snapshot(1, "completed"), taskId: "latest-recent" }],
+  });
+  await view.refresh();
+  expect(view.getSnapshot("previous-recent")).toBeUndefined();
+  expect(view.getSnapshot("latest-recent")?.state).toBe("completed");
+  expect(client.get).not.toHaveBeenCalled();
+});
+it("discovers newly available history after an initially empty connection without losing the next-page position", async () => {
+  const { client, view } = fixture();
+  await view.refresh();
+  expect(view.hasMore).toBe(false);
+  const old = { ...snapshot(1, "completed"), taskId: "old" };
+  client.history.mockResolvedValueOnce({
+    tasks: [old],
+    next: { createdAt: old.createdAt, taskId: old.taskId },
+  });
+  await view.refresh();
+  expect(view.hasMore).toBe(true);
+  client.history.mockResolvedValueOnce({
+    tasks: [{ ...old, taskId: "older" }],
+  });
+  await view.loadMore();
+  expect(client.history.mock.calls[2][0].before).toEqual({
+    createdAt: old.createdAt,
+    taskId: old.taskId,
+  });
+  expect(view.hasMore).toBe(false);
+});
+it("retries a cold card after reconnecting while an unavailable historical identity leaves active polling usable", async () => {
+  const { client, view } = fixture();
+  client.get.mockRejectedValueOnce(new Error("后台重连中"));
+  await expect(view.ensure("cold")).rejects.toThrow("重连");
+  client.get.mockImplementation(async (id) => {
+    if (id === "missing") throw new Error("任务不存在");
+    return { ...snapshot(3, "completed"), taskId: id };
+  });
+  await expect(view.ensure("missing")).rejects.toThrow("不存在");
+  await view.refresh();
+  expect(view.getSnapshot("cold")?.state).toBe("completed");
+  expect(view.getSnapshot("child")?.state).toBe("running");
+  expect(view.error).toBeNull();
 });

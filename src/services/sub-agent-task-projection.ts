@@ -1,9 +1,15 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { SubAgentTaskSnapshot } from "../shared/runtime/sub-agents";
+import type {
+  SubAgentHistoryPage,
+  SubAgentHistoryQuery,
+  SubAgentTaskSnapshot,
+} from "../shared/runtime/sub-agents";
 import type { BackgroundTaskState } from "./background-tasks/types";
 interface Client {
   list(): Promise<SubAgentTaskSnapshot[]>;
+  history(query: SubAgentHistoryQuery): Promise<SubAgentHistoryPage>;
+  get(taskId: string): Promise<SubAgentTaskSnapshot>;
   cancel(taskId: string): Promise<SubAgentTaskSnapshot>;
   sendMessage(command: {
     operationId: string;
@@ -21,6 +27,17 @@ export class SubAgentTaskProjection {
     string,
     { message: string; operationId: string }
   >();
+  private retained = new Set<string>();
+  private historyStarted = false;
+  private historyExpanded = false;
+  private historyNext?: SubAgentHistoryQuery["before"];
+  private historyPending?: Promise<void>;
+  get hasMore() {
+    return !this.historyStarted || !!this.historyNext;
+  }
+  get loadingHistory() {
+    return !!this.historyPending;
+  }
   private pending?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
   error: string | null = null;
@@ -84,11 +101,36 @@ export class SubAgentTaskProjection {
     const started = this.stamp;
     return (this.pending = this.client
       .list()
-      .then((tasks) => {
-        const ids = new Set(tasks.map((task) => task.taskId));
+      .then(async (tasks) => {
+        const page = await this.client.history({ limit: 50 });
+        if (!this.historyExpanded && !this.historyPending) {
+          this.historyStarted = true;
+          this.historyNext = page.next;
+        }
+        const fresh = new Set(
+          [...tasks, ...page.tasks].map((task) => task.taskId)
+        );
+        const reads = await Promise.allSettled(
+          [...this.retained]
+            .filter((id) => !fresh.has(id))
+            .map((id) => this.client.get(id))
+        );
+        const older = reads.flatMap((read) =>
+          read.status === "fulfilled" ? [read.value] : []
+        );
+        for (const task of [...page.tasks, ...older]) {
+          this.merge(task);
+        }
+        const ids = new Set(
+          [...tasks, ...page.tasks, ...older].map((task) => task.taskId)
+        );
         for (const task of tasks) this.merge(task);
         for (const id of this.tasks.keys())
-          if (!ids.has(id) && (this.mutations.get(id) ?? 0) <= started) {
+          if (
+            !ids.has(id) &&
+            !this.retained.has(id) &&
+            (this.mutations.get(id) ?? 0) <= started
+          ) {
             this.tasks.delete(id);
             this.mutations.delete(id);
           }
@@ -104,6 +146,56 @@ export class SubAgentTaskProjection {
       .finally(() => {
         this.pending = undefined;
       }));
+  }
+  /** History pages and explicit card reads stay observable after leaving the active set. */
+  async ensure(taskId: string) {
+    this.retained.add(taskId);
+    let task: SubAgentTaskSnapshot;
+    try {
+      task = await this.client.get(taskId);
+    } catch (error) {
+      this.error =
+        error instanceof Error ? error.message : "任务暂时无法读取，请重试";
+      this.notify();
+      throw error;
+    }
+    this.mutations.set(taskId, ++this.stamp);
+    this.merge(task);
+    this.notify();
+    return task;
+  }
+  loadMore(): Promise<void> {
+    if (this.historyPending) return this.historyPending;
+    if (!this.hasMore) return Promise.resolve();
+    const expanding = !!this.historyNext;
+    this.historyPending = this.client
+      .history({
+        limit: 50,
+        ...(this.historyNext ? { before: this.historyNext } : {}),
+      })
+      .then((page) => {
+        for (const task of page.tasks) {
+          this.retained.add(task.taskId);
+          this.merge(task);
+        }
+        this.historyStarted = true;
+        this.historyExpanded ||= expanding;
+        this.historyNext = page.next;
+        this.error = null;
+      })
+      .catch((error) => {
+        this.error =
+          error instanceof Error
+            ? error.message
+            : "历史任务暂时无法读取，请重试";
+        throw error;
+      })
+      .finally(() => {
+        this.historyPending = undefined;
+        this.notify();
+      });
+    this.notify();
+    return this.historyPending;
   }
   async cancel(taskId: string) {
     const task = await this.client.cancel(taskId);

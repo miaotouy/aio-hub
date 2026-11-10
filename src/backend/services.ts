@@ -1,3 +1,5 @@
+import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-transfers";
+import { QuickActionTransfers } from "./quick-actions/transfers";
 import { RequestSnapshotSettingsRepository } from "./chat/request-snapshot-settings";
 import { AgentPrivateAssets } from "./agents/private-assets";
 import { AgentImports } from "./agents/imports";
@@ -329,10 +331,10 @@ export class BackendServices {
       async () => (await this.fileSettings.read()).config
     ));
     const sessions = (this.sessions = new SessionRepository(root));
-    this.quickActions = new QuickActionRepository(
+    const quickActions = (this.quickActions = new QuickActionRepository(
       root,
       publishQuickActionsChanged
-    );
+    ));
     this.userProfiles = new UserProfileRepository(
       root,
       publishUserProfilesChanged
@@ -610,6 +612,26 @@ export class BackendServices {
         replacementJournals
       );
       await registry.register(
+        new QuickActionTransfers(
+          root,
+          quickActions,
+          replacementJournals,
+          createFileOperatorTool(root, {
+            replacementJournals,
+            loadPolicy: async () => {
+              const policy = loadPolicy
+                ? await loadPolicy()
+                : (await this.fileSettings.read()).config;
+              return {
+                ...policy,
+                maxFileSize: Math.min(
+                  policy.maxFileSize ?? QUICK_ACTION_IMPORT_MAX_BYTES,
+                  QUICK_ACTION_IMPORT_MAX_BYTES
+                ),
+              };
+            },
+          })
+        ).tool(),
         assetDescriptions.tool(),
         privateAssets.tool(),
         new AgentImports(agents, privateAssets, importWorldbooks).tool(),

@@ -11,6 +11,7 @@ interface Client {
   history(query: SubAgentHistoryQuery): Promise<SubAgentHistoryPage>;
   get(taskId: string): Promise<SubAgentTaskSnapshot>;
   cancel(taskId: string): Promise<SubAgentTaskSnapshot>;
+  clearResult(taskId: string): Promise<SubAgentTaskSnapshot>;
   sendMessage(command: {
     operationId: string;
     taskId: string;
@@ -196,6 +197,14 @@ export class SubAgentTaskProjection {
       });
     this.notify();
     return this.historyPending;
+  }
+  async clearResult(taskId: string) {
+    const task = await this.client.clearResult(taskId);
+    this.retained.add(taskId);
+    this.mutations.set(taskId, ++this.stamp);
+    this.merge(task);
+    this.notify();
+    return task;
   }
   async cancel(taskId: string) {
     const task = await this.client.cancel(taskId);

@@ -132,8 +132,10 @@ export function getTaskDispatchAnchorId(taskId: string): string {
 export function getTaskSummary(snapshot: {
   lastOperationSummary?: string;
   result?: BackgroundTaskResult;
+  resultClearedAt?: string;
   state: BackgroundTaskState;
 }): string {
+  if (snapshot.resultClearedAt) return "结果摘要已清除";
   if (!isActiveTaskState(snapshot.state)) {
     return snapshot.state === "completed"
       ? snapshot.result?.summary?.trim() ||

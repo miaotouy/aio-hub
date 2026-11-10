@@ -6,7 +6,11 @@ import type { ChatGenerationRuntime } from "../chat/generation-runtime";
 import type { LlmConfiguration } from "../../llm-apis/configuration/configurationRuntime";
 import type { ToolCallContext } from "../tools/types";
 import { ToolRuntimeError, assertArguments } from "../tools/types";
-import { identity, fingerprint } from "../chat/document";
+import {
+  identity,
+  fingerprint,
+  SessionRepositoryError,
+} from "../chat/document";
 import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type {
@@ -56,6 +60,7 @@ export class SubAgentRuntime {
   private admissions = new Set<Promise<unknown>>();
   private initialized?: Promise<void>;
   private archiveFailed = false;
+  private asking = new Map<string, number>();
   private baseline: SubAgentBaseline;
   constructor(
     private backend: BackendServices,
@@ -162,6 +167,17 @@ export class SubAgentRuntime {
     };
   }
   async ask(args: unknown, context: ToolCallContext) {
+    const operationId = "sub-" + context.taskId;
+    this.asking.set(operationId, (this.asking.get(operationId) ?? 0) + 1);
+    try {
+      return await this.executeAsk(args, context);
+    } finally {
+      const remaining = this.asking.get(operationId)! - 1;
+      if (remaining) this.asking.set(operationId, remaining);
+      else this.asking.delete(operationId);
+    }
+  }
+  private async executeAsk(args: unknown, context: ToolCallContext) {
     await this.ready();
     this.lifetime.signal.throwIfAborted();
     assertArguments(args);
@@ -406,6 +422,11 @@ export class SubAgentRuntime {
       }
     }
     const snapshot = record.snapshot;
+    if (snapshot.resultClearedAt)
+      throw new ToolRuntimeError(
+        "SUB_AGENT_RESULT_CLEARED",
+        "该任务结果摘要已清除，可打开子会话查看保留的消息"
+      );
     const reply =
       mode === "foreground" && record.generationId
         ? await this.reply(
@@ -788,6 +809,49 @@ export class SubAgentRuntime {
     this.deliver(record);
     return record.snapshot;
   }
+  async clearResult(taskId: string) {
+    identity(taskId);
+    const available = () => {
+      if (this.lifetime.signal.aborted)
+        throw new ToolRuntimeError(
+          "SUB_AGENT_STOPPED",
+          "子任务后台正在退出，请稍后重试"
+        );
+    };
+    available();
+    await this.ready();
+    return this.journal
+      .clearResult(taskId, (record) => {
+        available();
+        if (
+          !subAgentTerminal(record.snapshot.state) ||
+          record.delivery === "pending" ||
+          this.asking.has(record.operationId) ||
+          this.watchers.has(taskId) ||
+          this.deliveries.has(taskId + ":" + (record.epoch ?? "")) ||
+          (record.generationId &&
+            this.backend.chatSessions.usesToolResults(record.generationId))
+        )
+          throw new ToolRuntimeError(
+            "SUB_AGENT_RESULT_IN_USE",
+            "任务结果仍在使用或等待投递，请稍后重试"
+          );
+      })
+      .catch((cause) => {
+        if (
+          cause instanceof ToolRuntimeError ||
+          cause instanceof SessionRepositoryError
+        )
+          throw cause;
+        throw Object.assign(
+          new ToolRuntimeError(
+            "SUB_AGENT_RESULT_NOT_CLEARED",
+            "清除结果摘要失败，请检查磁盘空间和文件占用后重试"
+          ),
+          { cause }
+        );
+      });
+  }
   async call(method: keyof SubAgentRpc, value: unknown): Promise<unknown> {
     await this.ready();
     if (method === "subAgents.ensureBaseline") {
@@ -859,6 +923,14 @@ export class SubAgentRuntime {
         : items;
     }
     if (method === "subAgents.getTask") return this.get(value.taskId);
+    if (method === "subAgents.clearTaskResult") {
+      if (Object.keys(value).length !== 1)
+        throw new ToolRuntimeError(
+          "INVALID_ARGUMENTS",
+          "请选择需要清除摘要的任务"
+        );
+      return this.clearResult(value.taskId);
+    }
     if (method === "subAgents.cancelTask") return this.cancel(value.taskId);
     identity(value.operationId);
     return this.sendMessage({

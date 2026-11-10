@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { clearSubAgentSummary } from "../../shared/runtime/sub-agents";
 import type { SessionDatabase } from "../chat/database";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";
@@ -37,7 +38,8 @@ function readTask(row: Record<string, unknown>, now: string): SubAgentRecord {
     typeof value.operationId !== "string" ||
     !value.operationId ||
     value.operationId.length > 256 ||
-    typeof value.requestHash !== "string"
+    typeof value.requestHash !== "string" ||
+    (snapshot.resultClearedAt !== undefined && value.delivery === "pending")
   )
     return invalid();
   if (value.epoch !== undefined) identity(value.epoch);
@@ -319,6 +321,14 @@ export function restoreSubAgentsNow(
           !session(snapshot.parentSessionId))
       )
         record.delivery = "unavailable";
+    }
+    const clearedAt =
+      previous?.snapshot.resultClearedAt ?? snapshot.resultClearedAt;
+    if (clearedAt) {
+      clearSubAgentSummary(snapshot, clearedAt);
+      if (record.source !== "legacy" && previous?.snapshot.resultClearedAt)
+        record.delivery =
+          previous.delivery === "pending" ? "unavailable" : previous.delivery;
     }
     const conversation = conversations.get(snapshot.conversationId);
     if (

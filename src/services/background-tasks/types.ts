@@ -325,6 +325,8 @@ export interface BackgroundTaskSnapshot {
   runtimeGeneration: number;
   /** 任务结果（completed 终态附带） */
   result?: BackgroundTaskResult;
+  /** 主人显式清除任务结果摘要的时间，原执行时间保持。 */
+  resultClearedAt?: string;
   /** 任务错误（failed / cancelled 终态可附带） */
   error?: BackgroundTaskError;
   /** 工具审批精简审计记录（只保留最近若干条，随快照持久化） */

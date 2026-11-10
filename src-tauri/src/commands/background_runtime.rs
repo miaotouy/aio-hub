@@ -763,6 +763,7 @@ pub async fn background_runtime_call(
             | "subAgents.taskHistory"
             | "subAgents.getTask"
             | "subAgents.cancelTask"
+            | "subAgents.clearTaskResult"
             | "subAgents.sendMessage"
             | "sessions.list"
             | "sessions.readSnapshots"

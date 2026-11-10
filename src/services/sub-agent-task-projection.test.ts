@@ -30,6 +30,10 @@ function fixture() {
     ),
     get: vi.fn(async (_id: string) => snapshot()),
     cancel: vi.fn(async () => snapshot(3, "cancelled")),
+    clearResult: vi.fn(async (_id: string) => ({
+      ...snapshot(4, "completed"),
+      resultClearedAt: "2026-11-10T00:00:00.000Z",
+    })),
     sendMessage: vi.fn(
       async (_command: {
         operationId: string;
@@ -205,4 +209,17 @@ it("retries a cold card after reconnecting while an unavailable historical ident
   expect(view.getSnapshot("cold")?.state).toBe("completed");
   expect(view.getSnapshot("child")?.state).toBe("running");
   expect(view.error).toBeNull();
+});
+it("applies a summary clear receipt despite an older late read and preserves a different current task", async () => {
+  const { client, view } = fixture();
+  await view.refresh();
+  const late = deferred<SubAgentTaskSnapshot[]>();
+  client.list.mockReturnValueOnce(late.promise);
+  const refreshing = view.refresh();
+  const cleared = await view.clearResult("child");
+  late.resolve([snapshot(2, "completed"), { ...snapshot(), taskId: "other" }]);
+  await refreshing;
+  expect(view.getSnapshot("child")).toEqual(cleared);
+  expect(view.getSnapshot("other")?.state).toBe("running");
+  expect(client.clearResult).toHaveBeenCalledWith("child");
 });

@@ -99,6 +99,7 @@ interface DispatchDisplayTask {
   targetAgent: MessageOrigin;
   lastOperationSummary: string;
   result?: BackgroundTaskResult;
+  resultClearedAt?: string;
   recentActivity: BackgroundTaskActivity[];
   /** 是否存在可用的 后台实时快照；false 表示仅内嵌快照降级展示 */
   live: boolean;
@@ -187,6 +188,7 @@ function refresh(): void {
         targetAgent: live.targetAgent,
         lastOperationSummary: live.lastOperationSummary,
         result: live.result,
+        resultClearedAt: live.resultClearedAt,
         recentActivity: [...live.recentActivity],
         live: true,
       });
@@ -253,6 +255,7 @@ function hasActivity(task: DispatchDisplayTask): boolean {
 
 /** 单行 Ticker 展示最近一条活动摘要；无活动时回落到状态摘要 */
 function tickerSummary(task: DispatchDisplayTask): string {
+  if (task.resultClearedAt) return getTaskSummary(task);
   const latest = task.recentActivity[task.recentActivity.length - 1];
   const summary = latest?.summary?.trim();
   return summary || getTaskSummary(task);

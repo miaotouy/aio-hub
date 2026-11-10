@@ -7,6 +7,27 @@ import type {
 export interface SubAgentTaskSnapshot extends BackgroundTaskSnapshot {
   generationId?: string;
 }
+/** Remove the task-owned summary and its exact activity copies, preserving receipts and audit identities. */
+export function clearSubAgentSummary(
+  snapshot: BackgroundTaskSnapshot,
+  at: string
+) {
+  const copies = new Set(
+    [snapshot.result?.summary, snapshot.lastOperationSummary].filter(
+      (value) => !!value
+    )
+  );
+  snapshot.resultClearedAt = at;
+  delete snapshot.result;
+  snapshot.lastOperationSummary = "结果摘要已清除";
+  snapshot.recentActivity = snapshot.recentActivity.map((item) => ({
+    ...item,
+    ...(copies.has(item.summary) ? { summary: "子任务已结束" } : {}),
+    ...(item.operation && copies.has(item.operation.summary)
+      ? { operation: { ...item.operation, summary: "子任务已结束" } }
+      : {}),
+  }));
+}
 export interface SubAgentHistoryQuery {
   limit: number;
   before?: { createdAt: string; taskId: string };
@@ -56,6 +77,10 @@ export interface SubAgentRpc {
     params: { taskId: string };
     result: SubAgentTaskSnapshot;
   };
+  "subAgents.clearTaskResult": {
+    params: { taskId: string };
+    result: SubAgentTaskSnapshot;
+  };
   "subAgents.cancelTask": {
     params: { taskId: string };
     result: SubAgentTaskSnapshot;
@@ -72,6 +97,7 @@ export const SUB_AGENT_METHODS = [
   "subAgents.taskHistory",
   "subAgents.getTask",
   "subAgents.cancelTask",
+  "subAgents.clearTaskResult",
   "subAgents.sendMessage",
 ] as const satisfies readonly (keyof SubAgentRpc)[];
 export function createSubAgentClient(transport: {
@@ -88,6 +114,8 @@ export function createSubAgentClient(transport: {
     history: (query: SubAgentHistoryQuery) =>
       transport.call("subAgents.taskHistory", query),
     get: (taskId: string) => transport.call("subAgents.getTask", { taskId }),
+    clearResult: (taskId: string) =>
+      transport.call("subAgents.clearTaskResult", { taskId }),
     cancel: (taskId: string) =>
       transport.call("subAgents.cancelTask", { taskId }),
     sendMessage: (command: SubAgentRpc["subAgents.sendMessage"]["params"]) =>

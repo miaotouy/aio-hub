@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { isEntityId } from "../../shared/runtime/entity-id";
 import type { SessionRepositoryIssue } from "../../shared/runtime/sessions";
-import type { SubAgentTaskSnapshot } from "../../shared/runtime/sub-agents";
+import {
+  clearSubAgentSummary,
+  type SubAgentTaskSnapshot,
+} from "../../shared/runtime/sub-agents";
 import type {
   MessageOrigin,
   BackgroundTaskActivity,
@@ -182,6 +185,15 @@ export function decodeStoredTaskSnapshot(
       summary: raw.result.summary,
       completedAt: raw.result.completedAt,
     };
+  if (raw.resultClearedAt !== undefined) {
+    if (
+      !date(raw.resultClearedAt) ||
+      !subAgentTerminal(snapshot.state) ||
+      raw.result !== undefined
+    )
+      return;
+    clearSubAgentSummary(snapshot, raw.resultClearedAt);
+  }
   if (
     object(raw.error) &&
     typeof raw.error.message === "string" &&

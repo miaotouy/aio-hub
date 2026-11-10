@@ -146,6 +146,47 @@ const activities = computed(() => {
   return [...list].reverse();
 });
 
+const clearingResult = ref(false);
+const resultProblem = ref<{ taskId: string; message: string } | null>(null);
+const canClearResult = computed(
+  () =>
+    !!props.task?.result &&
+    !isActiveTaskState(props.task.state) &&
+    !props.task.resultClearedAt
+);
+async function handleClearResult() {
+  const task = props.task;
+  if (!task || !canClearResult.value || clearingResult.value) return;
+  try {
+    await ElMessageBox.confirm(
+      "将清除这项任务保存的结果摘要及活动中的相同摘要。子会话消息和调用工具任务的结果分别保留，可在对应入口管理。",
+      "清除任务结果摘要",
+      {
+        confirmButtonText: "确认清除",
+        cancelButtonText: "取消",
+        type: "warning",
+        lockScroll: false,
+      }
+    );
+  } catch {
+    return;
+  }
+  clearingResult.value = true;
+  resultProblem.value = null;
+  try {
+    await subAgentTasks.clearResult(task.taskId);
+    customMessage.success("已清除任务结果摘要");
+  } catch (error) {
+    logger.warn("清除子任务结果摘要失败", { taskId: task.taskId, error });
+    resultProblem.value = {
+      taskId: task.taskId,
+      message: error instanceof Error ? error.message : "清除失败，请稍后重试",
+    };
+  } finally {
+    clearingResult.value = false;
+  }
+}
+
 const canOpenChild = computed(() => !!props.task?.childSessionId);
 
 /** 仅非终态任务可取消；终态任务隐藏取消按钮 */
@@ -457,10 +498,34 @@ async function handleCancelTask(): Promise<void> {
 
       <!-- 结果 / 错误 -->
       <section
-        v-if="props.task.result || props.task.error"
+        v-if="
+          props.task.result ||
+          props.task.error ||
+          props.task.resultClearedAt ||
+          resultProblem?.taskId === props.task.taskId
+        "
         class="detail-section"
       >
         <h4 class="detail-section-title">执行结果</h4>
+        <el-button
+          v-if="canClearResult"
+          :loading="clearingResult"
+          @click="handleClearResult"
+          >清除结果摘要</el-button
+        >
+        <div v-if="props.task.resultClearedAt" class="result-block">
+          <span class="result-label">结果摘要已清除</span>
+          <span class="result-text">{{
+            formatTime(props.task.resultClearedAt)
+          }}</span>
+        </div>
+        <p
+          v-if="resultProblem?.taskId === props.task.taskId"
+          class="approval-item-error"
+          role="alert"
+        >
+          {{ resultProblem.message }}
+        </p>
         <div v-if="props.task.result" class="result-block result-success">
           <span class="result-label">完成摘要</span>
           <span class="result-text">{{ props.task.result.summary }}</span>

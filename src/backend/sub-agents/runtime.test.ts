@@ -1140,3 +1140,152 @@ it("serves bounded public subtask history while preserving cold dispatch replay 
   expect(continued.childSessionId).toBe(handle.childSessionId);
   expect(requests).toHaveLength(requestsBefore + 1);
 });
+it("clears only task-owned summaries through the public command, retaining independent outputs, identity and restart receipts", async () => {
+  const args = { agentId: "child", message: "keep this conversation" };
+  const original = await ask(args),
+    handle = result(original);
+  await until(
+    () => runtime.backend!.sessions.subAgents.get(handle.taskId),
+    (record) =>
+      record.delivery !== "pending" &&
+      !runtime.backend!.chatSessions.usesToolResults(record.generationId ?? "")
+  );
+  const before = await snapshot(handle.taskId),
+    child = await runtime.backend!.sessions.get(handle.childSessionId),
+    originalTool = await runtime.backend!.tools.read(original.id);
+  const command = { taskId: handle.taskId };
+  const { openSessionDatabase } = await import("../chat/database");
+  const db = await openSessionDatabase(
+    path.join(root, "llm-chat/session-repository.sqlite")
+  );
+  try {
+    db.exec(
+      "CREATE TRIGGER fail_public_clear BEFORE UPDATE OF body_json ON sub_agent_tasks BEGIN SELECT RAISE(ABORT,'disk unavailable'); END;"
+    );
+    await expect(call("subAgents.clearTaskResult", command)).rejects.toThrow(
+      "SUB_AGENT_RESULT_NOT_CLEARED"
+    );
+    expect(await snapshot(handle.taskId)).toEqual(before);
+  } finally {
+    db.exec("DROP TRIGGER fail_public_clear");
+    db.close();
+  }
+  const cleared = (await call(
+    "subAgents.clearTaskResult",
+    command
+  )) as SubAgentTaskSnapshot;
+  expect(cleared.result).toBeUndefined();
+  expect(cleared.updatedAt).toBe(before.updatedAt);
+  expect(cleared.seq).toBe(before.seq + 1);
+  expect(cleared.resultClearedAt).toEqual(expect.any(String));
+  expect(await call("subAgents.clearTaskResult", command)).toEqual(cleared);
+  expect(await runtime.backend!.sessions.get(handle.childSessionId)).toEqual(
+    child
+  );
+  expect(
+    (await runtime.backend!.tools.read(original.id)).snapshot.result
+  ).toEqual(originalTool.snapshot.result);
+  await expect(
+    call("subAgents.clearTaskResult", { ...command, all: true })
+  ).rejects.toThrow("INVALID_ARGUMENTS");
+  const requestsBefore = requests.length;
+  await expect(
+    runtime.subAgents!.ask(args, {
+      taskId: original.id,
+      signal: new AbortController().signal,
+    } as import("../tools/types").ToolCallContext)
+  ).rejects.toMatchObject({ code: "SUB_AGENT_RESULT_CLEARED" });
+  expect(requests).toHaveLength(requestsBefore);
+  const replay = await runtime.backend!.tools.submitAgent({
+    operationId: original.operationId,
+    toolId: "sub-agent",
+    method: "ask",
+    args,
+    agent: { id: "parent" },
+  });
+  expect(replay.id).toBe(original.id);
+  const previous = runtime.subAgents!;
+  await runtime.shutdown();
+  await expect(previous.clearResult(handle.taskId)).rejects.toMatchObject({
+    code: "SUB_AGENT_STOPPED",
+  });
+  runtime = create();
+  expect(await call("subAgents.getTask", command)).toEqual(cleared);
+  const continued = result(
+    await ask({
+      agentId: "child",
+      message: "continue explicitly",
+      conversationId: handle.conversationId,
+    })
+  );
+  expect(continued.childSessionId).toBe(handle.childSessionId);
+});
+it("keeps active and foreground-consumed summaries leased until their original reader finishes", async () => {
+  const entered = deferred(),
+    release = deferred();
+  frames = async function* () {
+    entered.resolve();
+    await release.promise;
+    yield frame("protected answer");
+    yield "data: [DONE]\n\n";
+  };
+  const args = { agentId: "child", message: "wait for my answer" };
+  const pending = ask(args);
+  await entered.promise;
+  const active = (await runtime.backend!.sessions.subAgents.working())[0];
+  await expect(
+    call("subAgents.clearTaskResult", { taskId: active.snapshot.taskId })
+  ).rejects.toThrow("SUB_AGENT_RESULT_IN_USE");
+  release.resolve();
+  const original = await pending,
+    handle = result(original);
+  await until(
+    () => runtime.backend!.sessions.subAgents.get(handle.taskId),
+    (record) =>
+      record.delivery !== "pending" &&
+      !runtime.backend!.chatSessions.usesToolResults(record.generationId ?? "")
+  );
+  const reading = deferred(),
+    readRelease = deferred();
+  const repository = runtime.backend!.sessions,
+    originalGet = repository.get.bind(repository);
+  const spy = vi.spyOn(repository, "get").mockImplementation(async (id) => {
+    const saved = await originalGet(id);
+    if (id === handle.childSessionId) {
+      reading.resolve();
+      await readRelease.promise;
+    }
+    return saved;
+  });
+  const replay = runtime.subAgents!.ask(args, {
+    taskId: original.id,
+    signal: new AbortController().signal,
+  } as import("../tools/types").ToolCallContext);
+  try {
+    await reading.promise;
+    await expect(
+      call("subAgents.clearTaskResult", { taskId: handle.taskId })
+    ).rejects.toThrow("SUB_AGENT_RESULT_IN_USE");
+  } finally {
+    readRelease.resolve();
+    spy.mockRestore();
+  }
+  expect(JSON.parse((await replay).result).response).toBe("protected answer");
+  const lease = vi
+    .spyOn(runtime.backend!.chatSessions, "usesToolResults")
+    .mockReturnValue(true);
+  try {
+    await expect(
+      call("subAgents.clearTaskResult", { taskId: handle.taskId })
+    ).rejects.toThrow("SUB_AGENT_RESULT_IN_USE");
+  } finally {
+    lease.mockRestore();
+  }
+  expect(
+    (
+      (await call("subAgents.clearTaskResult", {
+        taskId: handle.taskId,
+      })) as SubAgentTaskSnapshot
+    ).result
+  ).toBeUndefined();
+});

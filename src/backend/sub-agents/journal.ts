@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { clearSubAgentSummary } from "../../shared/runtime/sub-agents";
 import type { GenerationJournalPorts } from "../chat/generation-journal";
 import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 import type { SessionWriteReceipt } from "../../shared/runtime/sessions";
@@ -307,6 +308,39 @@ export class SubAgentJournal {
             "子任务已从备份恢复，请刷新后重新提交指导"
           );
         return this.ports.appendMessageNow(command);
+      });
+    });
+  }
+  clearResult(id: string, guard: (record: SubAgentRecord) => void) {
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      return this.ports.atomic(() => {
+        const record = this.stored(id);
+        if (
+          !subAgentTerminal(record.snapshot.state) ||
+          record.delivery === "pending"
+        )
+          fail(
+            "SUB_AGENT_RESULT_IN_USE",
+            "任务结果仍在使用或等待投递，请稍后重试"
+          );
+        guard(record);
+        if (record.snapshot.resultClearedAt) return record.snapshot;
+        if (!record.snapshot.result)
+          fail("SUB_AGENT_RESULT_MISSING", "此任务没有可清除的结果摘要");
+        const cold = this.db
+          .prepare("SELECT archived_at FROM sub_agent_archives WHERE task_id=?")
+          .get(id);
+        clearSubAgentSummary(record.snapshot, new Date().toISOString());
+        record.snapshot.seq++;
+        this.write(record);
+        if (cold)
+          this.db
+            .prepare(
+              "INSERT INTO sub_agent_archives(task_id,archived_at) VALUES(?,?)"
+            )
+            .run(id, Number(cold.archived_at));
+        return structuredClone(record.snapshot);
       });
     });
   }

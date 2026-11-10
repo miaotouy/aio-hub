@@ -570,3 +570,169 @@ it("bounds hot request bytes while preserving complete cold records through a re
     db.close();
   }
 }, 60000);
+it("clears hot and cold task summaries atomically while preserving receipts, execution times and independent conversation content", async () => {
+  const owner = await repository("result-cleanup");
+  const accepted = await admit(owner, "result");
+  await owner.subAgents.deliver("result", accepted.epoch);
+  await owner.subAgents.patch("result", (record) => {
+    record.snapshot.result!.summary = "retained summary".repeat(2000);
+    record.snapshot.lastOperationSummary = record.snapshot.result!.summary;
+    record.snapshot.recentActivity = [
+      {
+        id: "finished",
+        taskId: "result",
+        kind: "state_changed",
+        actor: record.snapshot.targetAgent,
+        timestamp: at,
+        summary: record.snapshot.result!.summary,
+      },
+    ];
+    record.snapshot.approvals = [
+      {
+        requestId: "approved",
+        toolId: "file",
+        methodName: "read",
+        toolName: "Read",
+        decision: "approved",
+        origin: "manual",
+        at,
+      },
+    ];
+  });
+  const original = await owner.subAgents.get("result"),
+    child = await owner.get("child"),
+    parent = await owner.get("parent");
+  const db = await openSessionDatabase(
+    path.join(roots.get(owner)!, "llm-chat/session-repository.sqlite")
+  );
+  try {
+    db.prepare("INSERT INTO sub_agent_archives VALUES(?,?)").run("result", 123);
+    const [cleared, duplicate] = await Promise.all([
+      owner.subAgents.clearResult("result", () => {}),
+      owner.subAgents.clearResult("result", () => {}),
+    ]);
+    expect(duplicate).toEqual(cleared);
+    expect(cleared.result).toBeUndefined();
+    expect(cleared.resultClearedAt).toEqual(expect.any(String));
+    expect(cleared.updatedAt).toBe(original.snapshot.updatedAt);
+    expect(cleared.seq).toBe(original.snapshot.seq + 1);
+    expect(cleared.recentActivity[0]).toMatchObject({
+      id: "finished",
+      timestamp: at,
+      actor: original.snapshot.targetAgent,
+    });
+    expect(cleared.recentActivity[0].summary).not.toBe(
+      original.snapshot.result!.summary
+    );
+    expect(cleared.approvals).toEqual(original.snapshot.approvals);
+    expect(
+      db
+        .prepare(
+          "SELECT archived_at FROM sub_agent_archives WHERE task_id='result'"
+        )
+        .get()?.archived_at
+    ).toBe(123);
+    const saved = await owner.subAgents.find(original.operationId);
+    expect(saved).toEqual({ ...original, snapshot: cleared });
+    expect(await owner.get("child")).toEqual(child);
+    expect(await owner.get("parent")).toEqual(parent);
+    await owner.close();
+    const restarted = new SessionRepository(roots.get(owner)!);
+    owners.push(restarted);
+    expect(
+      (await restarted.subAgents.find(original.operationId))?.snapshot
+    ).toEqual(cleared);
+    expect(await restarted.subAgents.clearResult("result", () => {})).toEqual(
+      cleared
+    );
+  } finally {
+    db.close();
+  }
+});
+it("rejects unsettled summaries and rolls back the entire clear if cold membership cannot be saved", async () => {
+  const owner = await repository("clear-failure");
+  const record = await admit(owner, "pending");
+  await expect(
+    owner.subAgents.clearResult("pending", () => {})
+  ).rejects.toMatchObject({ code: "SUB_AGENT_RESULT_IN_USE" });
+  await owner.subAgents.deliver("pending", record.epoch);
+  const original = await owner.subAgents.get("pending");
+  const db = await openSessionDatabase(
+    path.join(roots.get(owner)!, "llm-chat/session-repository.sqlite")
+  );
+  try {
+    db.prepare("INSERT INTO sub_agent_archives VALUES(?,?)").run("pending", 11);
+    db.exec(
+      "CREATE TRIGGER fail_clear BEFORE INSERT ON sub_agent_archives BEGIN SELECT RAISE(ABORT,'storage unavailable'); END;"
+    );
+    await expect(
+      owner.subAgents.clearResult("pending", () => {})
+    ).rejects.toThrow("storage unavailable");
+    expect(await owner.subAgents.get("pending")).toEqual(original);
+    expect(
+      db
+        .prepare(
+          "SELECT archived_at FROM sub_agent_archives WHERE task_id='pending'"
+        )
+        .get()?.archived_at
+    ).toBe(11);
+    db.exec("DROP TRIGGER fail_clear");
+    expect(
+      (await owner.subAgents.clearResult("pending", () => {})).result
+    ).toBeUndefined();
+  } finally {
+    db.close();
+  }
+});
+it("keeps local cleanup through older running backups and carries cleared summaries into new backups without changing receipt identity", async () => {
+  const source = await repository("clear-source"),
+    target = await repository("clear-target");
+  const record = await admit(
+    source,
+    "clear-restore",
+    "child",
+    "parent",
+    "running"
+  );
+  const oldArchive = await source.exportRepository();
+  await source.subAgents.patch("clear-restore", (current) => {
+    current.snapshot.state = current.snapshot.phase = "completed";
+    current.snapshot.result = { summary: "saved completion", completedAt: at };
+  });
+  await source.subAgents.deliver("clear-restore", record.epoch);
+  const cleared = await source.subAgents.clearResult("clear-restore", () => {});
+  await restore(source, oldArchive);
+  const restored = await source.subAgents.get("clear-restore");
+  expect(restored.snapshot.resultClearedAt).toBe(cleared.resultClearedAt);
+  expect(restored.snapshot.result).toBeUndefined();
+  expect(restored.delivery).toBe("delivered");
+  expect(restored.operationId).toBe(record.operationId);
+  const freshArchive = await source.exportRepository();
+  await restore(target, freshArchive);
+  expect(
+    (await target.subAgents.find(record.operationId))?.snapshot
+  ).toMatchObject({ resultClearedAt: cleared.resultClearedAt });
+  expect(
+    (await target.subAgents.get("clear-restore")).snapshot.result
+  ).toBeUndefined();
+  expect(
+    await target.subAgents.ownerOfConversation(record.snapshot.conversationId)
+  ).toMatchObject({ operationId: record.operationId });
+  const malformed = await source.exportRepository();
+  const db = await openSessionDatabase(malformed);
+  try {
+    db.prepare(
+      "UPDATE sub_agent_tasks SET body_json=json_set(body_json,'$.snapshot.result',json(?)) WHERE id=?"
+    ).run(
+      JSON.stringify({ summary: "resurrected", completedAt: at }),
+      "clear-restore"
+    );
+  } finally {
+    db.close();
+  }
+  const before = await target.subAgents.get("clear-restore");
+  await expect(restore(target, malformed)).rejects.toMatchObject({
+    code: "INVALID_SESSION_ARCHIVE",
+  });
+  expect(await target.subAgents.get("clear-restore")).toEqual(before);
+});

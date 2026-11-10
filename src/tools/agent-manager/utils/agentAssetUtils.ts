@@ -764,7 +764,7 @@ export function resolveAgentAvatarPath(
 
   // 自动推断：如果看起来像文件名（包含扩展名且无路径分隔符），
   // 则认为是 AppData 中的资源，自动拼接路径。
-  if (isLikelyFilename(icon)) {
+  if (isLikelyFilename(icon) || icon.startsWith("assets/")) {
     return `appdata://${getAgentStorageSubdirectory(agent.id)}/${icon}`;
   }
 

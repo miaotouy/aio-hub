@@ -30,14 +30,13 @@ import { customMessage } from "@/utils/customMessage";
 import type { ChatAgent } from "../../types/agent";
 import { useAgentStore } from "../../stores/agentStore";
 import { useWorldbookStore } from "@/tools/st-worldbook-manager/stores/worldbookStore";
-import { normalizeWorldbook } from "@/tools/st-worldbook-manager/services/worldbookImportService";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import jsYaml from "js-yaml";
 import { open } from "@/platform/native/dialog";
 import { readFile, readDir } from "@/platform/native/fs";
-import { isEqual } from "lodash-es";
-import { restoreImportedAgentAssets } from "../../services/agentImportedAssetService";
+import { importAgentsInBackground } from "../../services/agentImportClient";
+import type { JsonValue } from "@/shared/runtime/tools";
 
 const logger = createModuleLogger("llm-chat/AgentUpgradeDialog");
 const errorHandler = createModuleErrorHandler("llm-chat/AgentUpgradeDialog");
@@ -66,6 +65,15 @@ const parsedBundledWorldbooks = ref<any[]>([]);
 const parsedEmbeddedWorldbook = ref<any>(null);
 const parseError = ref<string | null>(null);
 const isParsing = ref(false);
+const isImporting = ref(false);
+let requestGeneration = 0;
+watch(
+  () => [props.visible, props.agent.id],
+  () => {
+    requestGeneration++;
+    isImporting.value = false;
+  }
+);
 
 // ========== 常量 ==========
 const MAX_DIR_DEPTH = 3;
@@ -280,151 +288,70 @@ const handleSelectDirectory = async () => {
     isParsing.value = false;
   }
 };
-// ========== 世界书处理 ==========
-
-/** 查找内容完全一致的现有世界书 */
-const findDuplicateWorldbook = async (
-  content: any,
-  name: string
-): Promise<string | null> => {
-  const candidates = worldbookStore.worldbooks.filter((wb) => wb.name === name);
-  for (const candidate of candidates) {
-    const existingContent = await worldbookStore.getWorldbookContent(
-      candidate.id
-    );
-    if (existingContent && isEqual(existingContent.entries, content.entries)) {
-      return candidate.id;
-    }
-  }
-  return null;
-};
-
-/** 导入单个世界书，返回其 ID（去重或新建） */
-const importSingleWorldbook = async (
-  content: any,
-  name: string
-): Promise<string> => {
-  const existingId = await findDuplicateWorldbook(content, name);
-  if (existingId) return existingId;
-  return await worldbookStore.importWorldbook(name, content);
-};
-
-/** 处理所有世界书导入，返回导入的 ID 列表 */
-const processWorldbookImports = async (
-  agentName: string
-): Promise<string[]> => {
-  const importedIds: string[] = [];
-
-  // 处理嵌入的世界书
-  if (parsedEmbeddedWorldbook.value) {
-    const wb = parsedEmbeddedWorldbook.value;
-    const wbName = wb.metadata?.name || `${agentName} 的世界书`;
-    const normalizedWb = normalizeWorldbook(wb);
-    const wbId = await importSingleWorldbook(normalizedWb, wbName);
-    importedIds.push(wbId);
-  }
-
-  // 处理随包打包的世界书
-  for (const bundled of parsedBundledWorldbooks.value) {
-    if (bundled.content) {
-      const wbId = await importSingleWorldbook(bundled.content, bundled.name);
-      importedIds.push(wbId);
-    }
-  }
-
-  return importedIds;
-};
-
-// ========== 配置合并策略 ==========
-
-/** 构建合并模式的更新数据 */
-const buildMergeUpdate = (
-  currentAgent: ChatAgent,
-  newConfig: Partial<ChatAgent>,
-  importedWorldbookIds: string[]
-): Partial<ChatAgent> => ({
-  presetMessages: newConfig.presetMessages ?? currentAgent.presetMessages,
-  parameters: { ...currentAgent.parameters, ...(newConfig.parameters || {}) },
-  llmThinkRules: newConfig.llmThinkRules ?? currentAgent.llmThinkRules,
-  richTextStyleOptions:
-    newConfig.richTextStyleOptions ?? currentAgent.richTextStyleOptions,
-  regexConfig: newConfig.regexConfig ?? currentAgent.regexConfig,
-  interactionConfig:
-    newConfig.interactionConfig ?? currentAgent.interactionConfig,
-  virtualTimeConfig:
-    newConfig.virtualTimeConfig ?? currentAgent.virtualTimeConfig,
-  worldbookIds: [
-    ...new Set([
-      ...(currentAgent.worldbookIds || []),
-      ...(newConfig.worldbookIds || []),
-      ...importedWorldbookIds,
-    ]),
-  ],
-  agentVersion: newConfig.agentVersion ?? currentAgent.agentVersion,
-  worldbookSettings:
-    newConfig.worldbookSettings ?? currentAgent.worldbookSettings,
-  assetGroups: newConfig.assetGroups ?? currentAgent.assetGroups,
-  assets: newConfig.assets ?? currentAgent.assets,
-  tags: [...new Set([...(currentAgent.tags || []), ...(newConfig.tags || [])])],
-});
-
-/** 构建替换模式的更新数据 */
-const buildOverwriteUpdate = (
-  newConfig: Partial<ChatAgent>,
-  importedWorldbookIds: string[]
-): Partial<ChatAgent> => {
-  const { id, createdAt, lastUsedAt, ...rest } = newConfig as any;
-  return {
-    ...rest,
-    worldbookIds: [
-      ...new Set([...(newConfig.worldbookIds || []), ...importedWorldbookIds]),
-    ],
-  };
-};
-
-// ========== 核心执行逻辑 ==========
-
-/** 执行升级/覆盖 */
+// ========== 后台覆盖任务 ==========
 const handleConfirm = async () => {
-  if (!parsedConfig.value) return;
-
+  if (!parsedConfig.value || isImporting.value) return;
+  const generation = ++requestGeneration,
+    id = props.agent.id;
+  const config = JSON.parse(JSON.stringify(parsedConfig.value)) as Record<
+    string,
+    JsonValue
+  >;
+  const assets = parsedAssets.value,
+    strategy = upgradeStrategy.value;
+  const books = [
+    ...(parsedEmbeddedWorldbook.value
+      ? [
+          {
+            content: parsedEmbeddedWorldbook.value as JsonValue,
+            normalize: true,
+          },
+        ]
+      : []),
+    ...parsedBundledWorldbooks.value
+      .filter((book) => book.content)
+      .map((book) => ({
+        name: book.name,
+        content: book.content as JsonValue,
+        normalize: false,
+      })),
+  ];
+  const baseline = props.agent.repositoryRevision;
+  isImporting.value = true;
   try {
-    const currentAgent = await agentStore.loadAgentDetails(props.agent.id);
-    if (!currentAgent) throw new Error("目标智能体已不存在，请重新选择");
-    const assetSource =
-      upgradeStrategy.value === "merge"
-        ? { ...parsedConfig.value, icon: undefined, avatarHistory: undefined }
-        : parsedConfig.value;
-    const newConfig = await restoreImportedAgentAssets(
-      assetSource,
-      parsedAssets.value,
-      currentAgent.id
-    );
-    const agentName =
-      newConfig.displayName || newConfig.name || currentAgent.name;
-
-    // 1. 处理世界书
-    const importedWorldbookIds = await processWorldbookImports(agentName);
-
-    // 2. 准备更新数据
-    const updatedData =
-      upgradeStrategy.value === "merge"
-        ? buildMergeUpdate(currentAgent, newConfig, importedWorldbookIds)
-        : buildOverwriteUpdate(newConfig, importedWorldbookIds);
-
-    // 3. 执行更新
-    agentStore.updateAgent(currentAgent.id, updatedData);
-
-    customMessage.success("智能体配置覆盖成功");
-    emit("upgraded");
-    handleClose();
+    const current = await agentStore.loadAgentDetails(id);
+    if (!current?.repositoryRevision)
+      throw Error("目标智能体已变化，请重新加载后再覆盖");
+    await importAgentsInBackground([
+      {
+        mode: strategy,
+        config,
+        assets,
+        worldbooks: books,
+        target: { id, revision: baseline ?? current.repositoryRevision },
+      },
+    ]);
+    if (generation === requestGeneration) {
+      customMessage.success("智能体配置覆盖成功");
+      emit("upgraded");
+      handleClose();
+    }
   } catch (error) {
-    errorHandler.error(error, "升级失败");
+    if (generation === requestGeneration) errorHandler.error(error, "升级失败");
+    else logger.warn("后台覆盖任务已结束，当前窗口已切换", { error });
+  } finally {
+    await Promise.allSettled([
+      agentStore.loadAgents(),
+      worldbookStore.loadWorldbooks(),
+    ]);
+    if (generation === requestGeneration) isImporting.value = false;
   }
 };
 
 /** 关闭对话框并重置状态 */
 const handleClose = () => {
+  requestGeneration++;
+  isImporting.value = false;
   emit("update:visible", false);
   importText.value = "";
   parsedConfig.value = null;
@@ -589,7 +516,7 @@ const previewInfo = computed(() => {
           {{
             upgradeStrategy === "merge"
               ? "保留当前名称、头像和模型，更新提示词、参数、规则与资产。"
-              : "除了唯一 ID 外，将所有配置替换为导入的内容。"
+              : "采用导入配置并补全默认项，保留当前智能体的身份与使用记录。"
           }}
         </div>
       </div>
@@ -599,7 +526,8 @@ const previewInfo = computed(() => {
       <el-button @click="handleClose">取消</el-button>
       <el-button
         type="primary"
-        :disabled="!parsedConfig"
+        :disabled="!parsedConfig || isImporting"
+        :loading="isImporting"
         @click="handleConfirm"
       >
         确认覆盖

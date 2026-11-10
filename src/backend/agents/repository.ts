@@ -736,3 +736,5 @@ export class AgentRepository {
     });
   }
 }
+
+export { document as validateAgentDocument };

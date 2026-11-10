@@ -466,60 +466,93 @@ export class AgentPrivateAssets {
             },
             context
           );
-          const directory = "assets/import-" + randomUUID();
-          const { entries, changes } = prepareAgentAssetRestore(
-            config,
-            files,
-            bytes,
-            id,
-            directory
-          );
-          context.signal.throwIfAborted();
-          if (!entries.size) return { directory: null, changes: [] };
-          const target = await this.target(id, directory, true);
-          const access = await this.access(id, context);
-          context.reportProgress("正在恢复导入资产", 0.2);
-          try {
-            await publishDirectory(
-              target,
-              entries,
-              access,
-              context,
-              this.journals
-            );
-          } catch (error) {
-            if (error instanceof ToolRecoveryError)
-              throw new ToolRecoveryError(error.code, error.message, {
-                ...(error.details &&
-                typeof error.details === "object" &&
-                !Array.isArray(error.details)
-                  ? error.details
-                  : {}),
-                directory,
-                changes: changes.map((change) => ({ ...change })),
-              });
-            throw error;
-          }
-          try {
-            await access.guard([target]);
-            context.signal.throwIfAborted();
-          } catch (error) {
-            throw new ToolRecoveryError(
-              "AGENT_ASSET_SAVED",
-              "导入资产已保存，请检查目录后继续处理",
-              {
-                directory,
-                changes: changes.map((change) => ({ ...change })),
-                reason: error instanceof Error ? error.message : String(error),
-              }
-            );
-          }
-          return { directory, changes };
+          return this.publishRestoredBytes(id, config, files, bytes, context);
         }
       );
     } finally {
       this.drop(token);
     }
+  }
+
+  /** Process-owned intake for a batch; caller holds its own execution/cancellation lease. */
+  takeRestoreInput(owner: string, uploadToken: string): Buffer {
+    const token = this.claimUpload(
+      agentId(owner),
+      AGENT_ASSET_RESTORE_INPUT,
+      uploadToken
+    );
+    try {
+      const { entry } = this.upload({ agentId: owner, token });
+      return Buffer.concat(entry.chunks, entry.size);
+    } finally {
+      this.drop(token);
+    }
+  }
+  async restoreBytes(
+    id: string,
+    config: object,
+    files: import("../../shared/runtime/agent-assets").AgentAssetRestoreFile[],
+    bytes: Uint8Array,
+    context: ToolCallContext
+  ): Promise<AgentAssetRestoreResult> {
+    validateAgentRestoreInput(config, files);
+    return this.lanes.run(
+      [await applicationPath(this.root, "agent-manager/agents")],
+      context.signal,
+      () =>
+        this.publishRestoredBytes(agentId(id), config, files, bytes, context)
+    );
+  }
+  private async publishRestoredBytes(
+    id: string,
+    config: object,
+    files: import("../../shared/runtime/agent-assets").AgentAssetRestoreFile[],
+    bytes: Uint8Array,
+    context: ToolCallContext
+  ): Promise<AgentAssetRestoreResult> {
+    const directory = "assets/import-" + randomUUID();
+    const { entries, changes } = prepareAgentAssetRestore(
+      config,
+      files,
+      bytes,
+      id,
+      directory
+    );
+    context.signal.throwIfAborted();
+    if (!entries.size) return { directory: null, changes: [] };
+    const target = await this.target(id, directory, true);
+    const access = await this.access(id, context);
+    context.reportProgress("正在恢复导入资产", 0.2);
+    try {
+      await publishDirectory(target, entries, access, context, this.journals);
+    } catch (error) {
+      if (error instanceof ToolRecoveryError)
+        throw new ToolRecoveryError(error.code, error.message, {
+          ...(error.details &&
+          typeof error.details === "object" &&
+          !Array.isArray(error.details)
+            ? error.details
+            : {}),
+          directory,
+          changes: changes.map((change) => ({ ...change })),
+        });
+      throw error;
+    }
+    try {
+      await access.guard([target]);
+      context.signal.throwIfAborted();
+    } catch (error) {
+      throw new ToolRecoveryError(
+        "AGENT_ASSET_SAVED",
+        "导入资产已保存，请检查目录后继续处理",
+        {
+          directory,
+          changes: changes.map((change) => ({ ...change })),
+          reason: error instanceof Error ? error.message : String(error),
+        }
+      );
+    }
+    return { directory, changes };
   }
   private async importAsset(
     value: unknown,

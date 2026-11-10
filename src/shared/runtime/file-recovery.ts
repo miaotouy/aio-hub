@@ -29,5 +29,6 @@ export const isRecoverableFileTask = (task: ToolTaskSnapshot) =>
     (FILE_RECOVERY_METHODS as readonly string[]).includes(task.method)) ||
   (task.toolId === "process" && ["run", "shell"].includes(task.method)) ||
   (task.toolId === "agent-exports" && task.method === "export") ||
+  (task.toolId === "agent-imports" && task.method === "import") ||
   (task.toolId === "agent-assets" &&
     ["import", "restore"].includes(task.method));

@@ -27,6 +27,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS worldbook_state(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL,revision TEXT NOT NULL,index_json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS worldbooks(id TEXT PRIMARY KEY,ordinal INTEGER NOT NULL,revision TEXT NOT NULL,metadata_json TEXT NOT NULL,content_json TEXT);
 CREATE TABLE IF NOT EXISTS worldbook_operations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,receipt_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS worldbook_imports(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,receipt_json TEXT NOT NULL);
 `;
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -641,6 +642,164 @@ export class WorldbooksRepository {
       })
     );
   }
+
+  /** Name/content resolution and catalogue publication share one transaction across windows. */
+  importMany(
+    operationId: string,
+    imports: { name: string; content: STWorldbook }[]
+  ): Promise<{ ids: string[]; created: string[] }> {
+    if (!isEntityId(operationId) || imports.length > 512)
+      return Promise.reject(
+        new WorldbooksError("WORLDBOOK_INVALID", "世界书导入参数无效")
+      );
+    let input: typeof imports;
+    try {
+      input = JSON.parse(JSON.stringify(imports));
+      assertJson(input);
+      for (const item of input) {
+        if (
+          typeof item.name !== "string" ||
+          !item.name.trim() ||
+          item.name.length > 512
+        )
+          fail("WORLDBOOK_INVALID", "世界书名称无效");
+        book(item.content);
+      }
+      if (Buffer.byteLength(JSON.stringify(input)) > 32 * 1024 * 1024)
+        fail("WORLDBOOK_INVALID", "导入世界书总量需在 32 MiB 以内");
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.track(
+      this.database().then((db) => {
+        const fingerprint = digest(input);
+        db.exec("BEGIN IMMEDIATE");
+        let changed = false;
+        try {
+          const prior = db
+            .prepare("SELECT * FROM worldbook_imports WHERE id=?")
+            .get(operationId);
+          if (prior) {
+            if (prior.fingerprint !== fingerprint)
+              fail(
+                "WORLDBOOK_OPERATION_CONFLICT",
+                "世界书导入标识已用于其他内容"
+              );
+            db.exec("COMMIT");
+            return JSON.parse(String(prior.receipt_json));
+          }
+          const rows = db
+            .prepare("SELECT id,metadata_json FROM worldbooks ORDER BY ordinal")
+            .all()
+            .map((row) => ({
+              id: String(row.id),
+              metadata: JSON.parse(
+                String(row.metadata_json)
+              ) as WorldbookMetadata,
+            }));
+          const receipt: { ids: string[]; created: string[] } = {
+            ids: [],
+            created: [],
+          };
+          const resolved = new Map<string, string>();
+          const contents = new Map<string, string | null>();
+          const sameContent = (id: string, expected: string) => {
+            if (!contents.has(id)) {
+              const row = db
+                .prepare("SELECT content_json FROM worldbooks WHERE id=?")
+                .get(id);
+              contents.set(
+                id,
+                row?.content_json
+                  ? digest(
+                      (JSON.parse(String(row.content_json)) as STWorldbook)
+                        .entries
+                    )
+                  : null
+              );
+            }
+            return contents.get(id) === expected;
+          };
+          let ordinal = Number(
+            db
+              .prepare(
+                "SELECT COALESCE(MAX(ordinal),-1) AS ordinal FROM worldbooks"
+              )
+              .get()!.ordinal
+          );
+          for (const item of input) {
+            const key = digest([item.name, item.content.entries]);
+            const cached = resolved.get(key);
+            if (cached) {
+              receipt.ids.push(cached);
+              continue;
+            }
+            const contentDigest = digest(item.content.entries);
+            const equivalent = rows.find(
+              (row) =>
+                row.metadata.name === item.name &&
+                sameContent(row.id, contentDigest)
+            );
+            if (equivalent) {
+              receipt.ids.push(equivalent.id);
+              resolved.set(key, equivalent.id);
+              continue;
+            }
+            const used = new Set(rows.map((row) => row.metadata.name));
+            let name = item.name;
+            for (let index = 1; used.has(name); index++)
+              name = item.name + " (" + index + ")";
+            const id = "wb-" + randomUUID(),
+              now = new Date().toISOString();
+            const metadata: WorldbookMetadata = {
+              id,
+              name,
+              entryCount: Object.keys(item.content.entries).length,
+              createdAt: now,
+              updatedAt: now,
+              ...(item.content.metadata?.description
+                ? { description: item.content.metadata.description }
+                : {}),
+            };
+            db.prepare("INSERT INTO worldbooks VALUES(?,?,?,?,?)").run(
+              id,
+              ++ordinal,
+              randomUUID(),
+              JSON.stringify(metadata),
+              JSON.stringify(item.content)
+            );
+            rows.push({ id, metadata });
+            contents.set(id, contentDigest);
+            receipt.ids.push(id);
+            receipt.created.push(id);
+            resolved.set(key, id);
+            changed = true;
+          }
+          db.prepare("INSERT INTO worldbook_imports VALUES(?,?,?)").run(
+            operationId,
+            fingerprint,
+            JSON.stringify(receipt)
+          );
+          if (changed)
+            db.prepare("UPDATE worldbook_state SET revision=? WHERE id=1").run(
+              randomUUID()
+            );
+          db.exec("COMMIT");
+          if (changed) {
+            try {
+              this.changed?.();
+            } catch {
+              /* Accepted catalogue edits outlive observers. */
+            }
+          }
+          return receipt;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      })
+    );
+  }
   async shutdown() {
     this.closing = true;
     await Promise.allSettled(this.pending);
@@ -649,3 +808,5 @@ export class WorldbooksRepository {
     this.db = undefined;
   }
 }
+
+export { book as validateWorldbookContent };

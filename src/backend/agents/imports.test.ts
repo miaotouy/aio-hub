@@ -1,0 +1,624 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { BackgroundRuntimeServices } from "../../background-runtime/services";
+import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../background-runtime/protocol";
+import { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import {
+  AGENT_IMPORT_TOOL,
+  type AgentImportEntry,
+  type AgentImportResult,
+} from "../../shared/runtime/agent-imports";
+import {
+  AGENT_ASSET_TOOL,
+  AGENT_ASSET_RESTORE_INPUT,
+} from "../../shared/runtime/agent-assets";
+import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
+import * as transfer from "../file-operator/transfer";
+let root: string, runtime: BackgroundRuntimeServices;
+const pixel = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64"
+);
+const client = () =>
+  createBackendToolsClient({
+    call: async (method, payload) => {
+      const result = await runtime.dispatch(
+        {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: crypto.randomUUID(),
+          method,
+          payload,
+        },
+        {}
+      );
+      if (!result.ok)
+        throw Object.assign(Error(result.error?.message), result.error);
+      return result.result as never;
+    },
+  });
+const config = (name = "Imported") => ({
+  name,
+  parameters: { temperature: 0.3 },
+  presetMessages: [
+    {
+      id: "prompt",
+      role: "system",
+      content: "  <description>内容</description>\r\n{{CHAR}} <user> ",
+      status: "complete",
+    },
+  ],
+  category: "编程",
+  plugin: { keep: true },
+});
+const entry = (
+  overrides: Partial<AgentImportEntry> = {}
+): AgentImportEntry => ({
+  mode: "create",
+  name: "Imported",
+  profileId: "profile",
+  modelId: "model",
+  config: config(),
+  files: [],
+  worldbooks: [],
+  ...overrides,
+});
+const book = (text = "fact") => ({
+  entries: { "0": { uid: 0, key: ["key"], content: text } },
+  metadata: { name: "Shared" },
+});
+async function input(entries: AgentImportEntry[], bytes = Buffer.alloc(0)) {
+  const owner = "import-" + crypto.randomUUID();
+  const { token } = await client().query<{ token: string }>(
+    AGENT_ASSET_TOOL,
+    "beginUpload",
+    { agentId: owner, fileName: AGENT_ASSET_RESTORE_INPUT, size: bytes.length }
+  );
+  if (bytes.length)
+    await client().query(AGENT_ASSET_TOOL, "appendUpload", {
+      agentId: owner,
+      token,
+      offset: 0,
+      data: bytes.toString("base64"),
+    });
+  return JSON.parse(JSON.stringify({ owner, token, entries })) as ToolArguments;
+}
+const run = async (args: ToolArguments, operationId = crypto.randomUUID()) => {
+  const task = await client().submit({
+    toolId: AGENT_IMPORT_TOOL,
+    method: "import",
+    args,
+    operationId,
+  });
+  return client().waitForTask(task.id);
+};
+const result = (task: { result?: JsonValue }) =>
+  task.result as unknown as AgentImportResult;
+async function savedAgent(configOverrides: Record<string, JsonValue> = {}) {
+  const task = await run(
+    await input([entry({ config: { ...config(), ...configOverrides } })])
+  );
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  return (await runtime.backend!.agents.get(result(task).saved[0].id))!;
+}
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-agent-import-"));
+  runtime = new BackgroundRuntimeServices(root);
+  await runtime.backend!.initialize();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await runtime.shutdown();
+  if (!path.basename(root).startsWith("aio-agent-import-"))
+    throw Error("unsafe cleanup");
+  await fs.rm(root, { recursive: true, force: true });
+});
+// Protect accepted import lifecycle, saved version boundaries and domain-owned interpretation.
+it("persists complete Agents with resources, shared books and opaque native preset bodies before reporting completion", async () => {
+  const composed = {
+    id: "composed",
+    role: "system",
+    content: "",
+    status: "complete",
+    presetComposition: {
+      version: 1,
+      separator: "\r\n",
+      parts: [
+        {
+          id: "choice",
+          kind: "choice",
+          selectedOptionId: "a",
+          options: [
+            { id: "a", content: "  {{CHAR}} <user>\r\n" },
+            { id: "b", content: "<char>未选中</char>" },
+          ],
+        },
+      ],
+    },
+  };
+  const messages = [
+    ...config().presetMessages,
+    {
+      id: "disabled",
+      role: "system",
+      content: "other",
+      status: "complete",
+      groupId: "g",
+      isEnabled: true,
+    },
+    composed,
+  ];
+  const args = await input(
+    [
+      entry({
+        config: {
+          ...config(),
+          icon: "avatar.png",
+          avatarHistory: ["assets/avatar.png"],
+          assetGroups: [
+            { id: "g", displayName: "Group", icon: "assets/avatar.png" },
+          ],
+          assets: [
+            {
+              id: "p",
+              path: "assets/pic.png",
+              thumbnailPath: "assets/avatar.png",
+              filename: "pic.png",
+              type: "image",
+            },
+          ],
+          description: "assets/pic.png",
+          presetMessages: messages,
+          presetGroups: [
+            {
+              id: "g",
+              name: "Disabled",
+              selectionMode: "radio",
+              enabled: false,
+            },
+          ],
+        },
+        files: [
+          { path: "assets/avatar.png", offset: 0, size: pixel.length },
+          { path: "assets/pic.png", offset: pixel.length, size: pixel.length },
+        ],
+        worldbooks: [{ name: "Shared", content: book(), normalize: false }],
+      }),
+      entry({
+        name: "Second",
+        config: config("Second"),
+        worldbooks: [{ name: "Shared", content: book(), normalize: false }],
+      }),
+    ],
+    Buffer.concat([pixel, pixel])
+  );
+  const operationId = crypto.randomUUID(),
+    task = await run(args, operationId);
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  expect(task.requestSummary).toBeNull();
+  const output = result(task);
+  expect(output.saved).toHaveLength(2);
+  expect(output.failed).toEqual([]);
+  expect(output.pending).toEqual([]);
+  const first = (await runtime.backend!.agents.get(output.saved[0].id))!,
+    second = (await runtime.backend!.agents.get(output.saved[1].id))!;
+  expect(first.repositoryRevision).toBe(1);
+  expect(first.category).toBe("expert");
+  expect((first as unknown as Record<string, unknown>).plugin).toEqual({
+    keep: true,
+  });
+  expect(first.parameters!.maxTokens).toBeGreaterThan(0);
+  expect(first.presetMessages![0].content).toBe(messages[0].content);
+  expect(first.presetMessages![1].isEnabled).toBe(false);
+  expect(first.presetMessages![2]).toEqual(composed);
+  expect(first.description).toBe("assets/pic.png");
+  expect(first.worldbookIds).toHaveLength(1);
+  expect(first.worldbookIds).toEqual(second.worldbookIds);
+  expect((await runtime.worldbooks!.list()).items).toHaveLength(1);
+  const folder = output.saved[0].directory!;
+  expect(first.icon).toBe(folder + "/assets/avatar.png");
+  expect(first.avatarHistory![0]).toBe(
+    "appdata://agent-manager/agents/" +
+      first.id +
+      "/" +
+      folder +
+      "/assets/avatar.png"
+  );
+  expect(
+    await fs.readFile(
+      path.join(root, "agent-manager/agents", first.id, first.assets![0].path)
+    )
+  ).toEqual(pixel);
+  const persisted = JSON.parse(
+    await fs.readFile(
+      path.join(root, "agent-manager/agents", first.id, "agent.json"),
+      "utf8"
+    )
+  );
+  expect(persisted.worldbookIds).toEqual(first.worldbookIds);
+  expect(
+    (
+      await client().submit({
+        toolId: AGENT_IMPORT_TOOL,
+        method: "import",
+        args,
+        operationId,
+      })
+    ).id
+  ).toBe(task.id);
+  await runtime.shutdown();
+  runtime = new BackgroundRuntimeServices(root);
+  await runtime.backend!.initialize();
+  expect((await client().read(task.id)).snapshot.status).toBe("completed");
+  expect((await runtime.backend!.agents.list()).agents).toHaveLength(2);
+});
+it.each(["merge", "overwrite"] as const)(
+  "owns %s upgrade policy while retaining durable identity and original resources",
+  async (mode) => {
+    const current = await savedAgent({
+      icon: "old.png",
+      tags: ["local"],
+      description: "old description",
+      parameters: { temperature: 1, topP: 0.9 },
+      worldbookIds: ["previous"],
+      profileId: "old-profile",
+      modelId: "old-model",
+    });
+    const original = path.join(
+      root,
+      "agent-manager/agents",
+      current.id,
+      "old.png"
+    );
+    await fs.writeFile(original, pixel);
+    const task = await run(
+      await input(
+        [
+          entry({
+            mode,
+            target: { id: current.id, revision: current.repositoryRevision! },
+            name: undefined,
+            profileId: undefined,
+            modelId: undefined,
+            config: {
+              name: "Incoming",
+              icon: "assets/avatar.png",
+              tags: ["incoming"],
+              parameters: { temperature: 0.1 },
+              presetMessages: [],
+              description: "new description",
+            },
+            files: [
+              { path: "assets/avatar.png", offset: 0, size: pixel.length },
+            ],
+            worldbooks: [
+              {
+                content: {
+                  entries: [
+                    { id: 0, content: "<char> {{USER}}", keys: ["key"] },
+                  ],
+                  metadata: { name: "Upgrade" },
+                },
+                normalize: true,
+              },
+            ],
+          }),
+        ],
+        pixel
+      )
+    );
+    expect(task.status, JSON.stringify(task)).toBe("completed");
+    const after = (await runtime.backend!.agents.get(current.id))!;
+    expect(after.id).toBe(current.id);
+    expect(after.createdAt).toBe(current.createdAt);
+    expect(after.repositoryRevision).toBe(2);
+    expect(await fs.readFile(original)).toEqual(pixel);
+    if (mode === "merge") {
+      expect(after.name).toBe(current.name);
+      expect(after.icon).toBe("old.png");
+      expect(after.description).toBe("old description");
+      expect(after.tags).toEqual(["local", "incoming"]);
+      expect(after.parameters).toMatchObject({ temperature: 0.1, topP: 0.9 });
+      expect(after.worldbookIds).toContain("previous");
+    } else {
+      expect(after.name).toBe("Incoming");
+      expect(after.icon).toContain("assets/import-");
+      expect(after.description).toBe("new description");
+      expect(after.tags).toEqual(["incoming"]);
+      expect(after.parameters!.topP).toBeUndefined();
+    }
+    const wb = await runtime.worldbooks!.read(
+      after.worldbookIds!.find((id) => id !== "previous")!
+    );
+    expect(wb.content.entries["0"].content).toBe("{{char}} {{user}}");
+  }
+);
+it("rejects stale target versions before publication and preserves saved data", async () => {
+  const current = await savedAgent();
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: 1,
+    agent: { ...current, description: "peer" },
+  });
+  const task = await run(
+    await input(
+      [
+        entry({
+          mode: "update",
+          target: { id: current.id, revision: 1 },
+          config: { ...config(), icon: "assets/avatar.png" },
+          files: [{ path: "assets/avatar.png", offset: 0, size: pixel.length }],
+        }),
+      ],
+      pixel
+    )
+  );
+  expect(task.error?.code).toBe("AGENT_REVISION_CONFLICT");
+  expect((await runtime.backend!.agents.get(current.id))!.description).toBe(
+    "peer"
+  );
+  expect(
+    await fs.readdir(path.join(root, "agent-manager/agents", current.id))
+  ).toEqual(["agent.json"]);
+});
+it("validates every incoming worldbook before creating resource directories or publishing any Agent", async () => {
+  const task = await run(
+    await input(
+      [
+        entry({
+          config: { ...config(), icon: "assets/avatar.png" },
+          files: [{ path: "assets/avatar.png", offset: 0, size: pixel.length }],
+        }),
+        entry({
+          worldbooks: [
+            {
+              content: { entries: { bad: { uid: 0, content: "bad" } } },
+              normalize: false,
+            },
+          ],
+        }),
+      ],
+      pixel
+    )
+  );
+  expect(task.error?.code).toBe("WORLDBOOK_INVALID");
+  expect((await runtime.backend!.agents.list()).agents).toEqual([]);
+  expect((await runtime.worldbooks!.list()).items).toEqual([]);
+  await expect(
+    fs.stat(path.join(root, "agent-manager/agents"))
+  ).rejects.toThrow();
+});
+it("reports accepted earlier Agents and retained resources/worldbooks when a later save fails", async () => {
+  const original = runtime.backend!.agents.save.bind(runtime.backend!.agents);
+  let count = 0;
+  vi.spyOn(runtime.backend!.agents, "save").mockImplementation(
+    async (command) => {
+      if (++count === 2) throw Error("disk full");
+      return original(command);
+    }
+  );
+  const task = await run(
+    await input(
+      [
+        entry(),
+        entry({
+          name: "Second",
+          config: { ...config("Second"), icon: "assets/avatar.png" },
+          files: [{ path: "assets/avatar.png", offset: 0, size: pixel.length }],
+          worldbooks: [{ name: "New book", content: book(), normalize: false }],
+        }),
+      ],
+      pixel
+    )
+  );
+  expect(task.error?.code, JSON.stringify(task)).toBe("AGENT_IMPORT_PARTIAL");
+  const output = result(task);
+  expect(output.saved).toHaveLength(1);
+  expect(output.failed[0]).toMatchObject({
+    index: 1,
+    name: "Second",
+    message: "disk full",
+    directory: expect.stringMatching(/^assets\/import-/),
+    worldbookIds: [expect.any(String)],
+  });
+  expect((await runtime.backend!.agents.list()).agents).toHaveLength(1);
+  expect((await runtime.worldbooks!.list()).items).toHaveLength(1);
+  expect(
+    await fs.readFile(
+      path.join(
+        root,
+        "agent-manager/agents",
+        output.failed[0].id!,
+        output.failed[0].directory!,
+        "assets/avatar.png"
+      )
+    )
+  ).toEqual(pixel);
+});
+it("preserves durable success details when cancellation arrives after repository acceptance", async () => {
+  const original = runtime.backend!.agents.save.bind(runtime.backend!.agents);
+  let taskId = "";
+  let release!: () => void, entered!: () => void;
+  const saving = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  vi.spyOn(runtime.backend!.agents, "save").mockImplementationOnce(
+    async (command) => {
+      const result = await original(command);
+      entered();
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return result;
+    }
+  );
+  const receipt = await client().submit({
+    toolId: AGENT_IMPORT_TOOL,
+    method: "import",
+    operationId: crypto.randomUUID(),
+    args: await input([entry(), entry({ name: "Pending" })]),
+  });
+  taskId = receipt.id;
+  await saving;
+  await client().cancel(taskId);
+  release();
+  await client().cancelAndDrain(taskId);
+  const task = await client().waitForTask(taskId);
+  expect(task.status).toBe("cancelled");
+  expect(task.error?.code).toBe("AGENT_IMPORT_PARTIAL");
+  expect(result(task).saved).toHaveLength(1);
+  expect(result(task).pending).toEqual([{ index: 1, name: "Pending" }]);
+  expect((await runtime.backend!.agents.list()).agents).toHaveLength(1);
+});
+it("keeps external edits made during resource publication and reports the retained batch", async () => {
+  const current = await savedAgent();
+  const original = transfer.publishDirectory;
+  vi.spyOn(transfer, "publishDirectory").mockImplementationOnce(
+    async (...args) => {
+      const result = await original(...args);
+      await fs.writeFile(
+        path.join(root, "agent-manager/agents", current.id, "agent.json"),
+        "external edit"
+      );
+      return result;
+    }
+  );
+  const task = await run(
+    await input(
+      [
+        entry({
+          mode: "update",
+          target: { id: current.id, revision: 1 },
+          config: { ...config(), icon: "assets/avatar.png" },
+          files: [{ path: "assets/avatar.png", offset: 0, size: pixel.length }],
+        }),
+      ],
+      pixel
+    )
+  );
+  expect(task.error?.code).toBe("AGENT_IMPORT_PARTIAL");
+  expect(result(task).failed[0].directory).toBeTruthy();
+  expect(
+    await fs.readFile(
+      path.join(root, "agent-manager/agents", current.id, "agent.json"),
+      "utf8"
+    )
+  ).toBe("external edit");
+  expect(
+    (await runtime.backend!.agents.get(current.id))!.repositoryRevision
+  ).toBe(1);
+});
+
+it("resets absent defaulted import fields on normal update while preserving the saved identity and name", async () => {
+  const current = await savedAgent({
+    greetings: ["old"],
+    avatarHistory: ["old.png"],
+    description: "keep",
+    toolCallConfig: { enabled: true },
+    parameters: { temperature: 1, topP: 0.9 },
+  });
+  const task = await run(
+    await input([
+      entry({
+        mode: "update",
+        target: { id: current.id, revision: current.repositoryRevision! },
+        name: "Incoming",
+        config: { parameters: { temperature: 0.2 } },
+      }),
+    ])
+  );
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  const after = (await runtime.backend!.agents.get(current.id))!;
+  expect(after).toMatchObject({
+    name: current.name,
+    id: current.id,
+    createdAt: current.createdAt,
+    description: "keep",
+    profileId: "profile",
+    modelId: "model",
+    greetings: [],
+    avatarHistory: [],
+    presetMessages: [],
+    toolCallConfig: { enabled: false },
+    parameters: { temperature: 0.2 },
+  });
+  expect(after.parameters!.topP).toBeUndefined();
+  expect(after.repositoryRevision).toBe(current.repositoryRevision! + 1);
+});
+it("rejects an invalid fallback worldbook name before publishing resources", async () => {
+  const task = await run(
+    await input(
+      [
+        entry({
+          config: { ...config(), icon: "assets/avatar.png" },
+          files: [{ path: "assets/avatar.png", offset: 0, size: pixel.length }],
+          worldbooks: [
+            {
+              content: { ...book(), metadata: { name: "x".repeat(513) } },
+              normalize: false,
+            },
+          ],
+        }),
+      ],
+      pixel
+    )
+  );
+  expect(task.error?.code).toBe("AGENT_IMPORT_INVALID");
+  expect((await runtime.backend!.agents.list()).agents).toEqual([]);
+  await expect(
+    fs.stat(path.join(root, "agent-manager/agents"))
+  ).rejects.toThrow();
+});
+
+it("drains accepted worldbook publication before closing its repository during application exit", async () => {
+  const books = runtime.worldbooks!,
+    tools = runtime.backend!.tools;
+  const publish = books.importMany.bind(books),
+    shutdown = tools.shutdown.bind(tools);
+  let release!: () => void, admitted!: () => void, draining!: () => void;
+  const entered = new Promise<void>((r) => {
+      admitted = r;
+    }),
+    drainStarted = new Promise<void>((r) => {
+      draining = r;
+    });
+  vi.spyOn(books, "importMany").mockImplementationOnce(async (...args) => {
+    admitted();
+    await new Promise<void>((r) => {
+      release = r;
+    });
+    return publish(...args);
+  });
+  vi.spyOn(tools, "shutdown").mockImplementation(() => {
+    const result = shutdown();
+    draining();
+    return result;
+  });
+  const task = await client().submit({
+    toolId: AGENT_IMPORT_TOOL,
+    method: "import",
+    operationId: crypto.randomUUID(),
+    args: await input([
+      entry({
+        worldbooks: [{ name: "Accepted", content: book(), normalize: false }],
+      }),
+    ]),
+  });
+  await entered;
+  const stopping = runtime.shutdown();
+  await drainStarted;
+  await new Promise((r) => setTimeout(r, 0));
+  release();
+  await stopping;
+  runtime = new BackgroundRuntimeServices(root);
+  await runtime.backend!.initialize();
+  const after = (await client().read(task.id)).snapshot;
+  expect(after.error?.code, JSON.stringify(after)).toBe("AGENT_IMPORT_PARTIAL");
+  expect(result(after).failed[0].worldbookIds).toHaveLength(1);
+  expect((await runtime.worldbooks!.list()).items.map((b) => b.name)).toEqual([
+    "Accepted",
+  ]);
+});

@@ -19,6 +19,7 @@
  * 并将它们转换为本应用的 Agent 和 ChatMessageNode 格式。
  */
 
+import { convertMacros } from "../../../shared/worldbooks/macros";
 import { createModuleLogger } from "@/utils/logger";
 import type {
   ChatAgent,
@@ -125,26 +126,7 @@ export interface SillyTavernPrompt {
 /**
  * 将 SillyTavern 的快捷宏 (如 <char>, <user>) 转换为本系统支持的格式 (如 {{char}}, {{user}})
  */
-export function convertMacros(text: string): string {
-  if (!text) return text;
-  return (
-    text
-      // 转换 <macro> 格式 (不区分大小写)
-      .replace(/<char>/gi, "{{char}}")
-      .replace(/<user>/gi, "{{user}}")
-      .replace(/<persona>/gi, "{{persona}}")
-      .replace(/<description>/gi, "{{description}}")
-      .replace(/<scenario>/gi, "{{scenario}}")
-      .replace(/<world>/gi, "{{world}}")
-      // 转换 {{Macro}} 格式为小写，确保宏引擎能识别 (我们的宏引擎是大小写敏感的)
-      .replace(/\{\{char\}\}/gi, "{{char}}")
-      .replace(/\{\{user\}\}/gi, "{{user}}")
-      .replace(/\{\{persona\}\}/gi, "{{persona}}")
-      .replace(/\{\{description\}\}/gi, "{{description}}")
-      .replace(/\{\{scenario\}\}/gi, "{{scenario}}")
-      .replace(/\{\{world\}\}/gi, "{{world}}")
-  );
-}
+export { convertMacros } from "../../../shared/worldbooks/macros";
 
 /**
  * 标准化后的角色卡数据，用于统一处理 v2 和 v3 格式

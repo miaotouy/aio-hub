@@ -20,13 +20,17 @@ import type {
 } from "@/shared/runtime/tools";
 const query = <T>(method: string, args: ToolArguments) =>
   backendToolsClient.query<T>(AGENT_ASSET_TOOL, method, args);
-async function execute<T>(method: string, args: ToolArguments): Promise<T> {
+export async function executeAgentTask<T>(
+  toolId: string,
+  method: string,
+  args: ToolArguments
+): Promise<T> {
   const operationId = crypto.randomUUID();
   let receipt: ToolTaskSnapshot | null;
   try {
     receipt = await backendToolsClient.submit({
       operationId,
-      toolId: AGENT_ASSET_TOOL,
+      toolId,
       method,
       args,
     });
@@ -57,9 +61,12 @@ export const getAgentPrivateAssetPath = (agentId: string, path: string) =>
 export const listAgentPrivateAssets = (agentId: string) =>
   query<AgentPrivateAssetInfo[]>("list", { agentId });
 export const removeAgentPrivateAssets = (agentId: string, paths: string[]) =>
-  execute<AgentAssetRemoval>("remove", { agentId, paths });
+  executeAgentTask<AgentAssetRemoval>(AGENT_ASSET_TOOL, "remove", {
+    agentId,
+    paths,
+  });
 /** File objects stay window input; bounded chunks feed a process-owned transient upload reservation. */
-async function withAssetSource<T>(
+export async function withAssetSource<T>(
   agentId: string,
   fileName: string,
   input: Blob | string,
@@ -118,7 +125,7 @@ export function importAgentPrivateAsset(
   customId?: string
 ): Promise<AgentPrivateAssetInfo> {
   return withAssetSource(agentId, fileName, input, (source) =>
-    execute<AgentPrivateAssetInfo>("import", {
+    executeAgentTask<AgentPrivateAssetInfo>(AGENT_ASSET_TOOL, "import", {
       agentId,
       fileName,
       ...(customId ? { customId } : {}),
@@ -152,7 +159,7 @@ export async function restoreAgentPrivateAssets(
     AGENT_ASSET_RESTORE_INPUT,
     new Blob(parts),
     (source) =>
-      execute<AgentAssetRestoreResult>("restore", {
+      executeAgentTask<AgentAssetRestoreResult>(AGENT_ASSET_TOOL, "restore", {
         agentId,
         config: snapshot,
         files: files.map((file) => ({ ...file })),

@@ -72,7 +72,7 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 `loadAgentsState` 从 Bun 获取完整 Agent 快照、实体计数和问题列表。存在暂不可读的历史实体时保留其计数，避免误建默认 Agent；读取异常保留当前内存状态。Tauri 和 Electron 搜索在仓储建立后读取已接受的配置，识别删除标记；仓储建立前沿用历史文件读取。
 
-当前 Pinia 继续持有编辑投影及导入导出编排。跨窗口旧草稿通过版本冲突提示用户合并；工具调用权限由 Bun 从已保存 Agent 解析，接收时冻结绑定、审批、预设和知识库范围；聊天按后台当前已保存权限准入，显式固定版本的调用识别旧投影。普通私有资产上传、读取、删除及导入包资产恢复已由 Bun 独占；实时变更广播、Agent 导入／预设资产本地化／复制及其余窗口编排继续按整体后台重构计划推进。
+当前 Pinia 持有编辑投影、文件解析预检和用户选择，普通导入／升级与导出提交后台任务。跨窗口旧草稿通过版本冲突提示用户合并；工具调用权限由 Bun 从已保存 Agent 解析，接收时冻结绑定、审批、预设和知识库范围；聊天按后台当前已保存权限准入，显式固定版本的调用识别旧投影。普通私有资产上传、读取、删除及导入包资产恢复已由 Bun 独占；实时变更广播、预设资产本地化／复制及其余窗口编排继续按整体后台重构计划推进。
 
 ## 4. 导入导出
 
@@ -95,12 +95,16 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 - **发布与恢复**：目标位于应用数据目录外。单文件沿现有文件替换日志检查目标版本、保护原文件并发布；完整目录沿相同日志暂存、发布和恢复。批量配置逐文件发布，后续失败保留已完成路径；取消与失败仅清理仍归本次操作所有的内容，新增或修改的现场供用户检查。
 - **生命周期与容量**：关闭／刷新窗口释放观察，受理后的任务继续执行，结果保存输出路径；显式取消沿工具任务取消并排空。每批最多 64 个 Agent、4096 个输出文件、64 MiB 内容，每文件最多 32 MiB，预览图最多 16 MiB、3200 万像素，同时最多 2 批。任务请求摘要关闭，预览正文只留在当前执行作用域；ZIP 进度按整数百分比投影。
 
-### 4.2 导入（agentImportService，两段式）
+### 4.2 导入与升级（后台 AgentImports）
 
 1. **预检** `preflightImportAgents` / `preflightParsedAgentImportBundle`：解析输入并产出 `AgentImportPreflightResult`——显示名冲突自动编号、模型匹配（不在当前 Profile 的模型列入 `unmatchedModels`）、世界书查重、来源元信息与模型推荐。
-2. **提交** `confirmImportAgents` → `commitImportAgents`：对每个智能体执行 `sanitizeImportedAgent`（默认字段强补全 + `migrateAgent`），写入资产文件，导入/覆盖世界书，最终经 `createAgent(customId?)` 建实体。
+2. **提交** `confirmImportAgents` → `commitImportAgents`：窗口捕获所选模型／名称、目标保存版本及包内容，经 `agentImportClient` 一次上传并提交用户专用持久任务 `agent-imports.import`。
 
-普通导入和 `AgentUpgradeDialog` 统一调用 `restoreImportedAgentAssets`：头像恢复到智能体根目录，普通资源与缩略图保留 `assets/` 层级，配置引用随实际写入路径更新。写入失败会中止该智能体的配置更新并报告失败；新建导入在资产写入成功后创建实体。升级合并继续保留当前名称、头像和模型绑定。
+后台先校验整批配置、目标版本和世界书，执行共享配置迁移、分类映射与预设整理。每个智能体依次恢复显式资源引用、原子解析世界书重名及同内容复用，最后等待 `AgentRepository.save` 回执。普通更新保留目标标识、创建时间与名称；升级合并保留当前名称、头像与模型绑定，替换采用导入配置及默认值并延续目标标识和使用时间。目标保存版本或外部 `agent.json` 已变化时保留当前实体。
+
+资源恢复复用 `AgentPrivateAssets` 的上传预留、发布日志与新 `assets/import-<批次>/` 目录，原值校验补丁只应用于后台快照。世界书命名、同名同正文复用和创建在后台同一事务内完成，导入回执随世界书备份恢复；酒馆内嵌内容执行宏转换，原生随包内容保留原文。
+
+窗口等待持久任务完成后刷新 Agent／世界书投影；关闭或刷新释放观察，受理后的整批执行继续。任务保存已完成、失败和待处理项，失败项记录已发布目录及新建世界书标识。资源、世界书和 Agent 保存分属独立存储，后续保存失败或取消时保留已完成副作用并在详情说明；文件发布现场沿统一恢复入口处理。每批最多 128 个 Agent、16 MiB 请求、256 MiB 资源，单 Agent 最多 4096 个资源与 512 本世界书，同时最多执行 2 批；任务摘要关闭。
 
 支持的输入来源（`source: "aio" | "silly-tavern" | "vcp-chat"`）：
 
@@ -121,7 +125,7 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 - **目录映射**：窗口通过 `getAgentStorageSubdirectory(agentId, sub?)` 构造展示及兼容导入所需的相对子目录；普通资源访问提交 Agent 标识和相对路径，由后台 `AgentPrivateAssets` 校验并解析 `agent-manager/agents/{id}`。
 - **`agent-asset://{group}/{id}.{ext}`**：消息内容中的资产引用协议。`resolveAgentAssetUrlSync` 依赖 `initAgentAssetCache()` 预热的 appData 路径缓存做同步解析；匹配优先级为 group+id 精确 → group+文件名 → 仅 id → 仅文件名 → 同 group 内模糊匹配（Levenshtein 相似度，阈值 0.7）。
 - **缺失占位**：无法解析的引用渲染为带文件名的紫黑棋盘占位卡片（`createMissingImagePlaceholder`），保留原始 URL 供排查。
-- **头像路径解析**：`resolveAgentAvatarPath` 将旧前缀 `appdata://llm-chat/agents/` 动态重定向到 `appdata://agent-manager/agents/`，纯文件名（疑似内置文件名）自动拼接智能体目录。
+- **头像路径解析**：`resolveAgentAvatarPath` 将旧前缀 `appdata://llm-chat/agents/` 动态重定向到 `appdata://agent-manager/agents/`，嵌套 `assets/` 私有路径和纯文件名（疑似内置文件名）自动拼接智能体目录。
 
 ### 5.2 内置预设资产导入
 

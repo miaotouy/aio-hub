@@ -5,10 +5,11 @@ import AgentUpgradeDialog from "../AgentUpgradeDialog.vue";
 // Protect actual file-import/confirm behavior, including target identity and save failures.
 const mocks = vi.hoisted(() => ({
   preflight: vi.fn(),
-  updateAgent: vi.fn(),
+  submit: vi.fn(),
+  loadAgents: vi.fn(),
+  loadWorldbooks: vi.fn(),
   loadAgentDetails: vi.fn(),
   invoke: vi.fn(),
-  restoreAssets: vi.fn(),
   open: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
@@ -16,16 +17,19 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../../stores/agentStore", () => ({
   useAgentStore: () => ({
     preflightImportAgents: mocks.preflight,
-    updateAgent: mocks.updateAgent,
+    loadAgents: mocks.loadAgents,
     loadAgentDetails: mocks.loadAgentDetails,
   }),
 }));
 vi.mock("@/tools/st-worldbook-manager/stores/worldbookStore", () => ({
-  useWorldbookStore: () => ({ worldbooks: [] }),
+  useWorldbookStore: () => ({
+    worldbooks: [],
+    loadWorldbooks: mocks.loadWorldbooks,
+  }),
 }));
 vi.mock("@/platform/native/core", () => ({ invoke: mocks.invoke }));
-vi.mock("../../../services/agentImportedAssetService", () => ({
-  restoreImportedAgentAssets: mocks.restoreAssets,
+vi.mock("../../../services/agentImportClient", () => ({
+  importAgentsInBackground: mocks.submit,
 }));
 vi.mock("@/platform/native/dialog", () => ({ open: mocks.open }));
 vi.mock("@/platform/native/fs", () => ({
@@ -75,21 +79,13 @@ const current = {
   profileId: "local-profile",
   modelId: "local-model",
   parameters: {},
+  repositoryRevision: 4,
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.invoke.mockResolvedValue(undefined);
-  mocks.restoreAssets.mockImplementation(async (source: any) => {
-    const copy = JSON.parse(JSON.stringify(source));
-    if (copy.icon)
-      copy.icon =
-        "appdata://agent-manager/agents/target/assets/import-fixture/assets/avatar.png";
-    for (const asset of copy.assets ?? [])
-      for (const key of ["path", "thumbnailPath"])
-        if (asset[key]) asset[key] = "assets/import-fixture/" + asset[key];
-    return copy;
-  });
+  mocks.submit.mockResolvedValue({ saved: [], failed: [] });
   mocks.open.mockResolvedValue("C:/package.zip");
   mocks.loadAgentDetails.mockResolvedValue(current);
   mocks.preflight.mockResolvedValue({
@@ -134,49 +130,80 @@ async function openPackage(strategy = "merge") {
 
 describe("agent package upgrades", () => {
   it.each(["merge", "overwrite"])(
-    "restores asset directories before confirming %s",
+    "captures %s target revision and input without applying save policy in the window",
     async (strategy) => {
       const wrapper = await openPackage(strategy);
       try {
-        expect(wrapper.find(".error-msg").exists()).toBe(false);
         await wrapper.find("footer button:last-child").trigger("click");
         await flushPromises();
-        const update = mocks.updateAgent.mock.lastCall!;
-        expect(update[0]).toBe("target");
-        expect(update[1].assets[0]).toMatchObject({
-          path: "assets/import-fixture/assets/images/picture.png",
-          thumbnailPath: "assets/import-fixture/assets/thumbs/picture.png",
-        });
-        expect(mocks.restoreAssets).toHaveBeenCalledWith(
-          expect.objectContaining({ assets: expect.any(Array) }),
-          expect.objectContaining({
-            "assets/images/picture.png": expect.any(ArrayBuffer),
-            "assets/thumbs/picture.png": expect.any(ArrayBuffer),
-          }),
-          "target"
-        );
-        if (strategy === "overwrite")
-          expect(update[1].icon).toBe(
-            "appdata://agent-manager/agents/target/assets/import-fixture/assets/avatar.png"
-          );
-        else expect(update[1].icon).toBeUndefined();
+        expect(mocks.submit).toHaveBeenCalledOnce();
+        expect(mocks.submit.mock.calls[0][0]).toMatchObject([
+          {
+            mode: strategy,
+            target: { id: "target", revision: 4 },
+            config: {
+              name: "Incoming",
+              icon: "assets/avatar.png",
+              assets: [
+                {
+                  path: "assets/images/picture.png",
+                  thumbnailPath: "assets/thumbs/picture.png",
+                },
+              ],
+            },
+            assets: { "assets/avatar.png": expect.any(ArrayBuffer) },
+            worldbooks: [],
+          },
+        ]);
+        expect(mocks.success).toHaveBeenCalledOnce();
         expect(wrapper.emitted("upgraded")).toHaveLength(1);
+        expect(mocks.loadAgents).toHaveBeenCalledOnce();
       } finally {
         wrapper.unmount();
       }
     }
   );
-
-  it("keeps the dialog open and leaves configuration intact if asset saving fails", async () => {
+  it("keeps the dialog open on failure and waits for durable acceptance before emitting success", async () => {
     const wrapper = await openPackage();
     try {
-      mocks.restoreAssets.mockRejectedValue(new Error("disk full"));
+      let reject!: (error: Error) => void;
+      mocks.submit.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, fail) => {
+            reject = fail;
+          })
+      );
       await wrapper.find("footer button:last-child").trigger("click");
       await flushPromises();
-      expect(mocks.updateAgent).not.toHaveBeenCalled();
       expect(mocks.success).not.toHaveBeenCalled();
       expect(wrapper.emitted("upgraded")).toBeUndefined();
+      reject(Error("disk full"));
+      await flushPromises();
       expect(mocks.error).toHaveBeenCalled();
+      expect(mocks.success).not.toHaveBeenCalled();
+      expect(wrapper.emitted("upgraded")).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+  it("detaches a switched target from a late completion without cancelling the accepted task", async () => {
+    const wrapper = await openPackage();
+    try {
+      let finish!: (value: unknown) => void;
+      mocks.submit.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      await wrapper.find("footer button:last-child").trigger("click");
+      await flushPromises();
+      await wrapper.setProps({ agent: { ...current, id: "other" } as any });
+      finish({ saved: [], failed: [] });
+      await flushPromises();
+      expect(mocks.success).not.toHaveBeenCalled();
+      expect(wrapper.emitted("upgraded")).toBeUndefined();
+      expect(mocks.loadAgents).toHaveBeenCalledOnce();
     } finally {
       wrapper.unmount();
     }

@@ -1,7 +1,3 @@
-import {
-  importPresetMessage,
-  normalizePresetGroupState,
-} from "@aiohub/agent-preset-core";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,7 +12,6 @@ import {
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import JSZip from "jszip";
@@ -29,7 +24,6 @@ import type {
   BundledWorldbook,
   ParsedAgentImportBundle,
 } from "../types/agentImportExport";
-import { AgentCategory, AgentCategoryLabels } from "../types/agent";
 import { STWorldbook } from "@/tools/st-worldbook-manager/types/worldbook";
 import {
   isCharacterCard,
@@ -44,82 +38,14 @@ import {
   convertVcpChatConfigToImportBundle,
   isVcpChatConfig,
 } from "./vcpChatAgentImportService";
-import { DEFAULT_AGENT_EXTENSION_CONFIG } from "../types/agent";
-import { migrateAgent } from "./agentMigrationService";
-import { restoreImportedAgentAssets } from "./agentImportedAssetService";
 import {
-  DEFAULT_AGENT_KNOWLEDGE_ACCESS,
-  normalizeAgentKnowledgeAccess,
-} from "@/tools/knowledge-base/services/access";
+  importAgentsInBackground,
+  type AgentImportInput,
+} from "./agentImportClient";
+import type { JsonValue } from "@/shared/runtime/tools";
 
 const logger = createModuleLogger("llm-chat/agentImportService");
 const errorHandler = createModuleErrorHandler("llm-chat/agentImportService");
-
-/**
- * 对导入的智能体数据进行强力补全，确保写入磁盘的每一份 agent.json 都是结构完美的
- */
-function sanitizeImportedAgent(agent: any): any {
-  const source = { ...agent };
-  delete source.repositoryRevision;
-  migrateAgent(source);
-  source.presetMessages = (source.presetMessages ?? []).map(
-    (message: import("@/tools/llm-chat/types").ChatMessageNode) =>
-      importPresetMessage(message)
-  );
-  source.presetMessages = normalizePresetGroupState(
-    source.presetMessages,
-    source.presetGroups
-  );
-  const sanitized = {
-    ...source,
-    parameters: {
-      maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
-      ...(source.parameters || {}),
-    },
-    presetMessages: source.presetMessages ?? [],
-    greetings: source.greetings ?? [],
-    avatarHistory: source.avatarHistory ?? [],
-    worldbookIds: source.worldbookIds ?? [],
-    quickActionSetIds: source.quickActionSetIds ?? [],
-    presetGroups: source.presetGroups ?? [],
-    subAgentConfig: source.subAgentConfig ?? { enabled: false },
-    extensionConfig: source.extensionConfig ?? {
-      ...DEFAULT_AGENT_EXTENSION_CONFIG,
-      enabled: true,
-      extensionToggles: {},
-      defaultExtensionEnabled: true,
-    },
-    toolCallConfig: source.toolCallConfig ?? {
-      enabled: false,
-      mode: "auto",
-      toolToggles: {},
-      methodToggles: {},
-      autoApproveTools: {},
-      autoApproveMethods: {},
-      defaultToolEnabled: false,
-      defaultAutoApprove: false,
-      maxIterations: 20,
-      timeout: 30000,
-      parallelExecution: false,
-      protocol: "vcp",
-      convertToolRoleToUser: true,
-    },
-    recallConfig: source.recallConfig ?? {
-      enabled: false,
-      bindings: [],
-      groups: [],
-      autoInjectIfMacroMissing: true,
-      autoInjectPosition: "context_head",
-    },
-    recallSettings: source.recallSettings ?? {
-      defaultPresetId: "comprehensive",
-    },
-    knowledgeAccess: normalizeAgentKnowledgeAccess(
-      source.knowledgeAccess ?? DEFAULT_AGENT_KNOWLEDGE_ACCESS
-    ),
-  };
-  return sanitized;
-}
 
 export interface PreflightContext {
   /** 更新已有智能体时保留导入名称；新增导入默认自动避让重名。 */
@@ -729,213 +655,49 @@ export async function preflightImportAgents(
 export async function commitImportAgents(
   params: ConfirmImportParams
 ): Promise<void> {
-  const {
-    resolvedAgents,
-    assets: allAssets,
-    bundledWorldbooks = {},
-    embeddedWorldbooks = {},
-  } = params;
-  const agentStore = useAgentStore();
-  const worldbookStore = useWorldbookStore();
-  logger.info("开始提交导入", { agentCount: resolvedAgents.length });
-  const failedAgents: string[] = [];
-
-  for (const resolvedAgent of resolvedAgents) {
-    try {
-      // 获取属于该 Agent 的资产桶 (根本上隔离，无需临时前缀)
-      const agentAssets = allAssets[resolvedAgent.id || ""] || {};
-
-      const agentName = resolvedAgent.newName || resolvedAgent.name;
-
-      // 验证并迁移 category
-      let validCategory: AgentCategory | undefined = undefined;
-      if (resolvedAgent.category) {
-        const category = resolvedAgent.category as string;
-        if (Object.values(AgentCategory).includes(category as AgentCategory)) {
-          validCategory = category as AgentCategory;
-        } else {
-          const entry = Object.entries(AgentCategoryLabels).find(
-            ([_, label]) => label === category
-          );
-          if (entry) {
-            validCategory = entry[0] as AgentCategory;
-          } else {
-            const legacyMapping: Record<string, AgentCategory> = {
-              工具: AgentCategory.Workflow,
-              编程: AgentCategory.Expert,
-              写作: AgentCategory.Creative,
-              角色扮演: AgentCategory.Character,
-              助手: AgentCategory.Assistant,
-            };
-            validCategory = legacyMapping[category];
-          }
-        }
-      }
-
-      const {
-        id: _id,
-        name: _name,
-        modelId: _modelId,
-        finalProfileId: _finalProfileId,
-        finalModelId: _finalModelId,
-        overwriteExisting: _overwriteExisting,
-        newName: _newName,
-        icon: originalIcon,
-        assets: originalAssets,
-        category: _category,
-        ...restOptions
-      } = resolvedAgent;
-
-      // 辅助函数：查找内容完全一致的现有世界书
-      const findDuplicateWorldbook = async (
-        content: STWorldbook,
-        name: string
-      ): Promise<string | null> => {
-        // 先按名字筛选候选
-        const candidates = worldbookStore.worldbooks.filter(
-          (wb) => wb.name === name
-        );
-
-        for (const candidate of candidates) {
-          const existingContent = await worldbookStore.getWorldbookContent(
-            candidate.id
-          );
-          if (
-            existingContent &&
-            JSON.stringify(existingContent.entries) ===
-              JSON.stringify(content.entries)
-          ) {
-            logger.info("发现内容完全一致的世界书，复用现有 ID", {
-              existingId: candidate.id,
-              name,
-            });
-            return candidate.id;
-          }
-        }
-        return null;
-      };
-
-      // 辅助函数：获取不冲突的世界书名称
-      const getUniqueWorldbookName = (name: string): string => {
-        const existingNames = new Set(
-          worldbookStore.worldbooks.map((wb) => wb.name)
-        );
-        if (!existingNames.has(name)) return name;
-
-        let counter = 1;
-        let newName = `${name} (${counter})`;
-        while (existingNames.has(newName)) {
-          counter++;
-          newName = `${name} (${counter})`;
-        }
-        return newName;
-      };
-
-      // 处理嵌入的世界书 (角色卡内嵌)
-      const worldbookContent = embeddedWorldbooks[resolvedAgent.id || ""];
-      const importedWorldbookIds: string[] = [];
-
-      if (worldbookContent) {
-        const baseWbName =
-          worldbookContent.metadata?.name || `${agentName} 的世界书`;
-        const normalizedWb = normalizeWorldbook(worldbookContent);
-
-        // 先检查是否有内容完全一致的重复
-        const existingId = await findDuplicateWorldbook(
-          normalizedWb,
-          baseWbName
-        );
-        if (existingId) {
-          importedWorldbookIds.push(existingId);
-        } else {
-          // 如果内容不一致但名字冲突，则重命名
-          const uniqueName = getUniqueWorldbookName(baseWbName);
-          const wbId = await worldbookStore.importWorldbook(
-            uniqueName,
-            normalizedWb
-          );
-          importedWorldbookIds.push(wbId);
-        }
-      }
-
-      // 处理随包打包的世界书
-      const bundledList = bundledWorldbooks[resolvedAgent.id || ""];
-      if (bundledList && bundledList.length > 0) {
-        for (const bundled of bundledList) {
-          if (bundled.content) {
-            // 先检查是否有内容完全一致的重复
-            const existingId = await findDuplicateWorldbook(
-              bundled.content,
-              bundled.name
-            );
-            if (existingId) {
-              importedWorldbookIds.push(existingId);
-            } else {
-              // 如果内容不一致但名字冲突，则重命名
-              const uniqueName = getUniqueWorldbookName(bundled.name);
-              const wbId = await worldbookStore.importWorldbook(
-                uniqueName,
-                bundled.content
-              );
-              importedWorldbookIds.push(wbId);
-            }
-          }
-        }
-      }
-
-      const agentOptions = sanitizeImportedAgent({
-        ...restOptions,
-        icon: originalIcon,
-        assets: originalAssets,
-        category: validCategory,
-        worldbookIds:
-          importedWorldbookIds.length > 0
-            ? importedWorldbookIds
-            : resolvedAgent.worldbookIds,
-      });
-
-      const existingAgent = resolvedAgent.overwriteExisting
-        ? agentStore.agents.find((agent) => agent.name === resolvedAgent.name)
-        : undefined;
-      if (existingAgent) {
-        // 写入成功后再替换完整配置，避免资产失败时先破坏现有智能体。
-        await agentStore.loadAgentDetails(existingAgent.id);
-        const restoredOptions = await restoreImportedAgentAssets(
-          agentOptions,
-          agentAssets,
-          existingAgent.id
-        );
-        agentStore.updateAgent(existingAgent.id, {
-          ...restoredOptions,
-          profileId: resolvedAgent.finalProfileId,
-          modelId: resolvedAgent.finalModelId,
-        });
-      } else {
-        const finalAgentId = `agent-${crypto.randomUUID()}`;
-        const restoredOptions = await restoreImportedAgentAssets(
-          agentOptions,
-          agentAssets,
-          finalAgentId
-        );
-        agentStore.createAgent(
-          agentName,
-          resolvedAgent.finalProfileId,
-          resolvedAgent.finalModelId,
-          { ...restoredOptions, customId: finalAgentId }
-        );
-      }
-    } catch (error) {
-      failedAgents.push(resolvedAgent.newName || resolvedAgent.name);
-      errorHandler.handle(error, {
-        userMessage: `持久化 Agent "${resolvedAgent.name}" 失败`,
-        showToUser: false,
-      });
-    }
+  const store = useAgentStore(),
+    worldbooks = useWorldbookStore();
+  const inputs: AgentImportInput[] = params.resolvedAgents.map((resolved) => {
+    const {
+      finalProfileId,
+      finalModelId,
+      overwriteExisting,
+      newName,
+      ...config
+    } = resolved;
+    const target = overwriteExisting
+      ? store.agents.find((agent) => agent.name === resolved.name)
+      : undefined;
+    if (target && !target.repositoryRevision)
+      throw Error("请重新加载智能体后再导入");
+    const embedded = params.embeddedWorldbooks?.[resolved.id ?? ""];
+    return {
+      mode: target ? "update" : "create",
+      config: JSON.parse(JSON.stringify(config)) as Record<string, JsonValue>,
+      ...(target
+        ? { target: { id: target.id, revision: target.repositoryRevision! } }
+        : {}),
+      name: newName ?? resolved.name,
+      profileId: finalProfileId,
+      modelId: finalModelId,
+      assets: params.assets[resolved.id ?? ""] ?? {},
+      worldbooks: [
+        ...(embedded
+          ? [{ content: embedded as unknown as JsonValue, normalize: true }]
+          : []),
+        ...(params.bundledWorldbooks?.[resolved.id ?? ""] ?? [])
+          .filter((book) => book.content)
+          .map((book) => ({
+            name: book.name,
+            content: book.content as unknown as JsonValue,
+            normalize: false,
+          })),
+      ],
+    };
+  });
+  try {
+    await importAgentsInBackground(inputs);
+  } finally {
+    await Promise.allSettled([store.loadAgents(), worldbooks.loadWorldbooks()]);
   }
-  if (failedAgents.length > 0) {
-    throw new Error(
-      `以下智能体导入失败，请检查资产文件和存储权限：${failedAgents.join("、")}`
-    );
-  }
-  logger.info("导入流程全部完成");
 }

@@ -1,4 +1,5 @@
 import { AgentPrivateAssets } from "./agents/private-assets";
+import { AgentImports } from "./agents/imports";
 import { AgentExports } from "./agents/exports";
 import { AgentAssetDescriptions } from "./agents/asset-descriptions";
 import { AssetDescriptionSettingsRepository } from "./agents/asset-description-settings";
@@ -223,6 +224,10 @@ export class BackendServices {
     agentAssetPorts?: Pick<
       import("../background-runtime/assets/types").AssetStoragePorts,
       "trashItem" | "inspectMedia"
+    >,
+    importWorldbooks?: Pick<
+      import("./worldbooks/repository").WorldbooksRepository,
+      "importMany"
     >
   ) {
     this.assetSettings = new AssetManagerSettingsRepository(
@@ -571,13 +576,15 @@ export class BackendServices {
       repositoryArchives.registerFileScope((action) =>
         canvasRuntime.archiveScope(() => canvasFiles.archiveScope(action))
       );
+      const privateAssets = new AgentPrivateAssets(
+        root,
+        agentAssetPorts,
+        replacementJournals
+      );
       await registry.register(
         assetDescriptions.tool(),
-        new AgentPrivateAssets(
-          root,
-          agentAssetPorts,
-          replacementJournals
-        ).tool(),
+        privateAssets.tool(),
+        new AgentImports(agents, privateAssets, importWorldbooks).tool(),
         new AgentExports(
           root,
           agents,

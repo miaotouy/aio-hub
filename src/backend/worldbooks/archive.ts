@@ -48,6 +48,18 @@ export function prepareWorldbookRestore(
     "fingerprint",
     "receipt_json",
   ]);
+  const hasImports = !!db
+    .prepare(
+      `SELECT name FROM ${source}.sqlite_master WHERE type='table' AND name='worldbook_imports'`
+    )
+    .get();
+  const imports = hasImports
+    ? receiptRows(db, source, target, "worldbook_imports", [
+        "id",
+        "fingerprint",
+        "receipt_json",
+      ])
+    : [];
   const local = new Set(
     db
       .prepare(`SELECT id FROM ${target}.worldbooks`)
@@ -95,6 +107,13 @@ export function prepareWorldbookRestore(
       "worldbook_operations",
       ["id", "fingerprint", "receipt_json"],
       operations
+    );
+    insertRows(
+      db,
+      target,
+      "worldbook_imports",
+      ["id", "fingerprint", "receipt_json"],
+      imports
     );
   };
 }

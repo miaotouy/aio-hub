@@ -31,6 +31,17 @@ describe("agent avatar path", () => {
     );
   });
 
+  it("resolves saved nested resource avatars after repository canonicalization", () => {
+    expect(
+      resolveAgentAvatarPath({
+        id: "agent-1",
+        icon: "assets/import-batch/assets/avatar.png",
+      })
+    ).toBe(
+      "appdata://agent-manager/agents/agent-1/assets/import-batch/assets/avatar.png"
+    );
+  });
+
   it("redirects the legacy llm-chat protocol path", () => {
     expect(
       resolveAgentAvatarPath({

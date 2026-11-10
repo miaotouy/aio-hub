@@ -266,7 +266,8 @@ export class BackgroundRuntimeServices {
         publishAssetSettingsChanged,
         (ids, signal) =>
           this.worldbooks!.readMany(ids, signal, 64 * 1024 * 1024),
-        context?.ownedAssets
+        context?.ownedAssets,
+        this.worldbooks
       );
       this.backend.repositoryArchives.registerDomains(
         this.worldbooks.repositoryDomain()
@@ -1402,7 +1403,6 @@ export class BackgroundRuntimeServices {
       await this.chatTranscriptions?.shutdown();
       await this.chatMaintenance?.shutdown();
       await this.chatPipelines?.shutdown();
-      await this.worldbooks?.shutdown();
       await this.chatSettings?.shutdown();
       await this.recallWorkspace?.shutdown();
       await this.chatPipelineSettings?.shutdown();
@@ -1413,6 +1413,8 @@ export class BackgroundRuntimeServices {
         this.backend?.shutdown(),
         this.assets?.shutdown(),
       ]);
+      // Import/export tasks drain before their shared worldbook repository closes.
+      await this.worldbooks?.shutdown();
       await this.models?.shutdown();
       await Promise.allSettled([...this.pending]);
       await Promise.all([

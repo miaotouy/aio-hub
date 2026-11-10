@@ -1,0 +1,431 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { randomUUID } from "node:crypto";
+import {
+  validateAgentDocument,
+  AgentRepositoryError,
+  type AgentRepository,
+} from "./repository";
+import type { AgentPrivateAssets } from "./private-assets";
+import {
+  validateWorldbookContent,
+  WorldbooksError,
+  type WorldbooksRepository,
+} from "../worldbooks/repository";
+import {
+  ToolRuntimeError,
+  ToolRecoveryError,
+  type ToolCallContext,
+  type ToolService,
+  assertArguments,
+} from "../tools/types";
+import type { JsonValue } from "../../shared/runtime/tools";
+import {
+  AGENT_IMPORT_TOOL,
+  type AgentImportEntry,
+  type AgentImportResult,
+} from "../../shared/runtime/agent-imports";
+import { AGENT_ASSET_MAX_BYTES } from "../../shared/runtime/agent-assets";
+import { isAgentId } from "../../shared/agents/identity";
+import type { ChatAgent } from "../../shared/agents/types";
+import { applyAgentResourceChanges } from "../../shared/agents/resource-references";
+import { normalizeWorldbook } from "../../shared/worldbooks/import";
+import type { STWorldbook } from "../../tools/st-worldbook-manager/types/worldbook";
+import { validateAgentRestoreInput } from "./asset-restore";
+import {
+  sanitizeImportedAgent,
+  mergeAgentUpgrade,
+  importedCategory,
+} from "./import-config";
+function invalid(message = "智能体导入参数无效，请重新选择导入包"): never {
+  throw new ToolRuntimeError("AGENT_IMPORT_INVALID", message);
+}
+const message = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error)).slice(0, 2048);
+const json = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+function validate(value: unknown): {
+  owner: string;
+  token: string;
+  entries: AgentImportEntry[];
+  size: number;
+} {
+  assertArguments(value);
+  if (
+    Object.keys(value).some(
+      (k) => !["owner", "token", "entries"].includes(k)
+    ) ||
+    !isAgentId(value.owner) ||
+    typeof value.token !== "string" ||
+    !value.token ||
+    !Array.isArray(value.entries) ||
+    !value.entries.length ||
+    value.entries.length > 128
+  )
+    invalid();
+  if (Buffer.byteLength(JSON.stringify(value)) > 16 * 1024 * 1024)
+    invalid("导入配置与世界书总量需在 16 MiB 以内");
+  let size = 0;
+  const targets = new Set<string>();
+  for (const entry of value.entries) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) invalid();
+    const e = entry as unknown as AgentImportEntry;
+    if (
+      Object.keys(e).some(
+        (k) =>
+          ![
+            "mode",
+            "config",
+            "target",
+            "name",
+            "profileId",
+            "modelId",
+            "worldbooks",
+            "files",
+          ].includes(k)
+      ) ||
+      !["create", "update", "merge", "overwrite"].includes(e.mode) ||
+      !Array.isArray(e.worldbooks) ||
+      e.worldbooks.length > 512
+    )
+      invalid();
+    validateAgentRestoreInput(e.config, e.files);
+    if (e.mode === "create") {
+      if (e.target !== undefined) invalid();
+    } else {
+      if (
+        !e.target ||
+        !isAgentId(e.target.id) ||
+        !Number.isSafeInteger(e.target.revision) ||
+        e.target.revision < 1 ||
+        targets.has(e.target.id) ||
+        Object.keys(e.target).some((k) => !["id", "revision"].includes(k))
+      )
+        invalid("请选择当前版本的智能体后重新导入");
+      targets.add(e.target.id);
+    }
+    for (const key of ["name", "profileId", "modelId"] as const) {
+      if (
+        (e.mode === "create" || e.mode === "update" || e[key] !== undefined) &&
+        (typeof e[key] !== "string" || !e[key]!.trim() || e[key]!.length > 512)
+      )
+        invalid();
+    }
+    for (const book of e.worldbooks)
+      if (
+        !book ||
+        typeof book !== "object" ||
+        Array.isArray(book) ||
+        typeof book.normalize !== "boolean" ||
+        (book.name !== undefined &&
+          (typeof book.name !== "string" ||
+            !book.name.trim() ||
+            book.name.length > 512)) ||
+        !book.content ||
+        typeof book.content !== "object" ||
+        Array.isArray(book.content) ||
+        Object.keys(book).some(
+          (k) => !["name", "content", "normalize"].includes(k)
+        )
+      )
+        invalid();
+    size += e.files.reduce((total, file) => total + file.size, 0);
+    if (size > AGENT_ASSET_MAX_BYTES) invalid("导入资源总量需在 256 MiB 以内");
+  }
+  return {
+    owner: value.owner,
+    token: value.token,
+    entries: value.entries as unknown as AgentImportEntry[],
+    size,
+  };
+}
+interface Plan {
+  entry: AgentImportEntry;
+  id: string;
+  current: ChatAgent | null;
+  config: Partial<ChatAgent>;
+  books: { name: string; content: STWorldbook }[];
+  start: number;
+  size: number;
+}
+/** Owns accepted batch execution through resource publication, worldbook resolution and durable Agent saves. */
+export class AgentImports {
+  private active = 0;
+  private closing = false;
+  constructor(
+    private agents: AgentRepository,
+    private assets: AgentPrivateAssets,
+    private worldbooks: Pick<WorldbooksRepository, "importMany"> | undefined
+  ) {}
+  private async plan(
+    entries: AgentImportEntry[],
+    signal: AbortSignal
+  ): Promise<Plan[]> {
+    const result: Plan[] = [];
+    let start = 0;
+    for (const entry of entries) {
+      signal.throwIfAborted();
+      const current = entry.target
+        ? await this.agents.get(entry.target.id)
+        : null;
+      if (entry.target && current?.repositoryRevision !== entry.target.revision)
+        throw new ToolRuntimeError(
+          "AGENT_REVISION_CONFLICT",
+          "智能体已在其他窗口更新，请重新加载后导入"
+        );
+      const id = current?.id ?? "agent-" + randomUUID();
+      const config = json(entry.config) as Partial<ChatAgent> &
+        Record<string, unknown>;
+      for (const key of [
+        "id",
+        "repositoryRevision",
+        "createdAt",
+        "lastUsedAt",
+        "customId",
+        "finalProfileId",
+        "finalModelId",
+        "newName",
+        "overwriteExisting",
+        "knowledgeConfig",
+        "knowledgeSettings",
+        "knowledgeBaseConfig",
+      ])
+        delete config[key];
+      if (entry.mode === "merge") {
+        delete config.icon;
+        delete config.avatarHistory;
+      }
+      const name =
+        entry.name ??
+        config.displayName ??
+        config.name ??
+        current?.name ??
+        "智能体";
+      const books = entry.worldbooks.map((b) => {
+        const content = json(
+          b.normalize ? normalizeWorldbook(b.content) : b.content
+        ) as STWorldbook;
+        validateWorldbookContent(content);
+        const bookName = b.name || content.metadata?.name || name + " 的世界书";
+        if (
+          typeof bookName !== "string" ||
+          !bookName.trim() ||
+          bookName.length > 512
+        )
+          invalid("世界书名称需为 1 至 512 个字符");
+        return { name: bookName, content };
+      });
+      if (books.length && !this.worldbooks)
+        throw new ToolRuntimeError(
+          "AGENT_IMPORT_UNAVAILABLE",
+          "世界书服务暂未就绪，请稍后重试"
+        );
+      const size = entry.files.reduce((n, file) => n + file.size, 0);
+      // Admission freezes all configuration transformations before the first filesystem side effect.
+      validateAgentDocument(
+        sanitizeImportedAgent({
+          ...config,
+          id,
+          name,
+          profileId: entry.profileId ?? config.profileId ?? current?.profileId,
+          modelId: entry.modelId ?? config.modelId ?? current?.modelId,
+          createdAt: current?.createdAt ?? new Date().toISOString(),
+        }),
+        id
+      );
+      result.push({ entry, id, current, config, books, start, size });
+      start += size;
+    }
+    return result;
+  }
+  private async execute(
+    value: unknown,
+    context: ToolCallContext
+  ): Promise<JsonValue> {
+    const command = validate(value);
+    if (this.closing || this.active >= 2)
+      throw new ToolRuntimeError(
+        "AGENT_IMPORT_BUSY",
+        "已有导入任务正在处理，请稍后重试"
+      );
+    this.active++;
+    try {
+      const bytes = this.assets.takeRestoreInput(command.owner, command.token);
+      if (bytes.length !== command.size)
+        invalid("上传的资源内容与清单长度不一致");
+      const plans = await this.plan(command.entries, context.signal);
+      const result: AgentImportResult = {
+        saved: [],
+        failed: [],
+        pending: plans.map((plan, index) => ({
+          index,
+          name: (
+            plan.entry.name ??
+            plan.config.displayName ??
+            plan.config.name ??
+            plan.current?.name ??
+            "智能体"
+          ).slice(0, 512),
+        })),
+      };
+      let recovery: ToolRecoveryError | undefined;
+      for (const [index, plan] of plans.entries()) {
+        result.pending.shift();
+        const { entry, id, current } = plan;
+        let directory: string | null = null,
+          createdBooks: string[] = [];
+        const name = (
+          entry.name ??
+          plan.config.displayName ??
+          plan.config.name ??
+          current?.name ??
+          "智能体"
+        ).slice(0, 512);
+        try {
+          context.signal.throwIfAborted();
+          const restored = await this.assets.restoreBytes(
+            id,
+            plan.config,
+            entry.files,
+            bytes.subarray(plan.start, plan.start + plan.size),
+            context
+          );
+          directory = restored.directory;
+          const config = applyAgentResourceChanges(
+            plan.config,
+            restored.changes
+          );
+          context.signal.throwIfAborted();
+          const books = plan.books.length
+            ? await this.worldbooks!.importMany(randomUUID(), plan.books)
+            : { ids: [], created: [] };
+          createdBooks = books.created;
+          context.signal.throwIfAborted();
+          let agent: ChatAgent;
+          if (entry.mode === "merge")
+            agent = sanitizeImportedAgent(
+              mergeAgentUpgrade(current!, config, books.ids)
+            );
+          else {
+            const raw =
+              entry.mode === "update"
+                ? { ...current, ...sanitizeImportedAgent(config) }
+                : config;
+            agent = sanitizeImportedAgent({
+              ...raw,
+              id,
+              name:
+                entry.mode === "update"
+                  ? current!.name
+                  : (entry.name ?? config.name ?? current?.name ?? name),
+              profileId:
+                entry.profileId ?? config.profileId ?? current?.profileId,
+              modelId: entry.modelId ?? config.modelId ?? current?.modelId,
+              createdAt: current?.createdAt ?? new Date().toISOString(),
+              ...(current?.lastUsedAt
+                ? { lastUsedAt: current.lastUsedAt }
+                : {}),
+              category: importedCategory(config.category),
+              worldbookIds:
+                entry.mode === "overwrite"
+                  ? [...new Set([...(config.worldbookIds ?? []), ...books.ids])]
+                  : books.ids.length
+                    ? books.ids
+                    : config.worldbookIds,
+            });
+          }
+          // Repository CAS and external-editor checks remain the durable acceptance boundary.
+          const receipt = await this.agents.save({
+            operationId: randomUUID(),
+            expectedRevision: current?.repositoryRevision ?? null,
+            agent: json(agent),
+          });
+          result.saved.push({
+            index,
+            id,
+            name: agent.name,
+            revision: receipt.revision,
+            directory,
+            worldbookIds: createdBooks,
+          });
+          context.reportProgress(
+            "已保存智能体",
+            (index + 1) / plans.length,
+            json(result) as unknown as JsonValue
+          );
+          context.signal.throwIfAborted();
+        } catch (error) {
+          if (error instanceof ToolRecoveryError) recovery = error;
+          if (!result.saved.some((saved) => saved.index === index))
+            result.failed.push({
+              index,
+              id,
+              name,
+              message: message(error),
+              directory,
+              worldbookIds: createdBooks,
+            });
+          if (context.signal.aborted || recovery) break;
+        }
+      }
+      if (context.signal.aborted || result.failed.length) {
+        const details = {
+          ...json(result),
+          ...(recovery ? { recovery: recovery.details ?? null } : {}),
+        } as unknown as JsonValue;
+        if (
+          result.saved.length ||
+          result.failed.some((f) => f.directory || f.worldbookIds?.length) ||
+          recovery
+        )
+          throw new ToolRecoveryError(
+            recovery?.code ?? "AGENT_IMPORT_PARTIAL",
+            "导入任务已结束，请查看完成项与保留资源后继续处理",
+            details
+          );
+        context.signal.throwIfAborted();
+        throw new ToolRuntimeError(
+          "AGENT_IMPORT_FAILED",
+          result.failed.map((f) => f.name + "：" + f.message).join("；"),
+          details
+        );
+      }
+      return json(result) as unknown as JsonValue;
+    } catch (error) {
+      if (
+        error instanceof AgentRepositoryError ||
+        error instanceof WorldbooksError
+      )
+        throw new ToolRuntimeError(error.code, error.message);
+      throw error;
+    } finally {
+      this.active--;
+    }
+  }
+  tool(): ToolService {
+    return {
+      id: AGENT_IMPORT_TOOL,
+      name: "智能体导入",
+      initialize: () => {
+        this.closing = false;
+      },
+      dispose: () => {
+        this.closing = true;
+      },
+      methods: [
+        {
+          timeoutMs: null,
+          completionBound: true,
+          summarizeRequest: () => null,
+          metadata: {
+            name: "import",
+            displayName: "导入智能体",
+            parameters: [],
+            returnType: "object",
+            agentCallable: false,
+          },
+          invoke: (args, context) => this.execute(args, context),
+        },
+      ],
+    };
+  }
+}

@@ -823,3 +823,41 @@ it.each([false, true])(
   },
   30000
 );
+
+it.each([false, true])(
+  "retains worldbook import identity through archive restoration (merge=%s)",
+  async (merge) => {
+    const source = await owner("source"),
+      target = await owner("target");
+    const input = [{ name: "Imported", content: content("imported") }];
+    const receipt = await source.books.importMany("agent-import-book", input);
+    const command = await transfer(source, target);
+    await target.archives.import({ ...command, merge });
+    expect(await target.books.importMany("agent-import-book", input)).toEqual(
+      receipt
+    );
+    expect((await target.books.list()).items).toHaveLength(1);
+    await expect(
+      target.books.importMany("agent-import-book", [
+        { name: "changed", content: content("other") },
+      ])
+    ).rejects.toMatchObject({ code: "WORLDBOOK_OPERATION_CONFLICT" });
+  }
+);
+it("restores older worldbook archives that predate import receipts", async () => {
+  const source = await owner("source"),
+    target = await owner("target");
+  await book(source, "legacy");
+  const command = await transfer(source, target);
+  query(
+    target.root,
+    command.domains.worldbooks!,
+    "DROP TABLE worldbook_imports"
+  );
+  await target.archives.import(command);
+  expect((await target.books.read("book")).content).toEqual(content("legacy"));
+  const imported = await target.books.importMany("after-restore", [
+    { name: "New", content: content("new") },
+  ]);
+  expect(imported.created).toHaveLength(1);
+});

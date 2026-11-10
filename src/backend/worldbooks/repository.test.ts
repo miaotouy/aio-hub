@@ -361,3 +361,31 @@ it("bounds a requested batch before materializing its documents and counts dupli
   ).toHaveLength(1);
   expect((await owner.read("bounded")).metadata.name).toBe("bounded");
 });
+
+it("resolves concurrent import names and equivalent content atomically with durable receipt reuse", async () => {
+  const first = create(),
+    second = create();
+  const op = "import-one";
+  const input = [{ name: "Shared", content: content() }];
+  const [a, b] = await Promise.all([
+    first.importMany(op, input),
+    second.importMany("import-two", input),
+  ]);
+  expect(a.ids).toEqual(b.ids);
+  expect(a.created.length + b.created.length).toBe(1);
+  expect((await first.list()).items).toHaveLength(1);
+  expect(await first.importMany(op, input)).toEqual(a);
+  await expect(
+    first.importMany(op, [{ name: "changed", content: content() }])
+  ).rejects.toMatchObject({ code: "WORLDBOOK_OPERATION_CONFLICT" });
+  const renamed = await first.importMany("import-three", [
+    { name: "Shared", content: content("other") },
+    { name: "Shared", content: content("other") },
+  ]);
+  expect(renamed.ids[0]).toBe(renamed.ids[1]);
+  expect(renamed.created).toHaveLength(1);
+  expect((await first.list()).items.map((item) => item.name)).toEqual([
+    "Shared",
+    "Shared (1)",
+  ]);
+});

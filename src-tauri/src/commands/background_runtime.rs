@@ -154,6 +154,7 @@ enum WorkerFrame {
     TranscriptionSettingsChanged {},
     AssetSettingsChanged {},
     RequestSnapshotSettingsChanged {},
+    SessionImportsChanged {},
     DistillerySettingsChanged {},
     DistilleryRecipesChanged {},
     DistilleryCookiesChanged {},
@@ -512,6 +513,9 @@ async fn start_locked(
                 Ok(WorkerFrame::DistilleryRecipesChanged {}) => {
                     let _ = reader_app.emit("distillery-recipes://changed", ());
                 }
+                Ok(WorkerFrame::SessionImportsChanged {}) => {
+                    let _ = reader_app.emit("session-imports://changed", ());
+                }
                 Ok(WorkerFrame::RequestSnapshotSettingsChanged {}) => {
                     let _ = reader_app.emit("request-snapshot-settings://changed", ());
                 }
@@ -638,6 +642,7 @@ async fn start_locked(
                 | WorkerFrame::TranscriptionSettingsChanged {}
                 | WorkerFrame::AssetSettingsChanged {}
                 | WorkerFrame::RequestSnapshotSettingsChanged {}
+                | WorkerFrame::SessionImportsChanged {}
                 | WorkerFrame::DistillerySettingsChanged {}
                 | WorkerFrame::DistilleryRecipesChanged {}
                 | WorkerFrame::DistilleryCookiesChanged {}

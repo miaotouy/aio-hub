@@ -90,7 +90,6 @@ export type LlmChatAction =
   | "update-new-session-agent"
   | "delete-session"
   | "batch-delete-sessions"
-  | "import-sessions"
   | "clear-empty-sessions"
   | "refresh-sessions-index"
   | "update-session"
@@ -124,7 +123,6 @@ export const CHAT_ACTIONS = {
   UPDATE_NEW_SESSION_AGENT: "update-new-session-agent" as const,
   DELETE_SESSION: "delete-session" as const,
   BATCH_DELETE_SESSIONS: "batch-delete-sessions" as const,
-  IMPORT_SESSIONS: "import-sessions" as const,
   CLEAR_EMPTY_SESSIONS: "clear-empty-sessions" as const,
   REFRESH_SESSIONS_INDEX: "refresh-sessions-index" as const,
   UPDATE_SESSION: "update-session" as const,

@@ -20,12 +20,6 @@ import type {
   ChatSessionDraft,
   ChatSessionIndex,
 } from "../../types/session";
-import type {
-  ExportableChatSession,
-  ResolvedSessionImport,
-  SessionImportConflictStrategy,
-} from "../../services/sessionImportExportService";
-import { resolveConflicts } from "../../services/sessionImportExportService";
 import type { FavoriteFolder } from "../../composables/storage/useChatStorageSeparated";
 import {
   refreshLiveGreetingsIfNeeded,
@@ -42,7 +36,6 @@ import {
   loadNewSessionDraft,
   saveNewSessionDraft,
 } from "../../composables/storage/useNewSessionDraftStorage";
-import { getEffectiveMessageCount } from "../../utils/sessionMessageCount";
 import { clearRetrievalCache } from "@/tools/recall/services/api";
 import { createModuleLogger } from "@/utils/logger";
 import type { createSessionHistoryManager } from "./sessionHistoryManager";
@@ -548,64 +541,6 @@ export function createSessionLifecycleManager(
 
         persistSessions();
         logger.info("已批量删除会话", { count: idsToDelete.length });
-      }
-    );
-  }
-
-  async function importSessions(
-    sessionsToImport: ExportableChatSession[],
-    strategy: SessionImportConflictStrategy = "keep"
-  ): Promise<ResolvedSessionImport> {
-    return managers.executeOrProxy(
-      "import-sessions",
-      { sessions: sessionsToImport, strategy },
-      async () => {
-        const storage = await getStorage();
-        const resolved = resolveConflicts(
-          sessionsToImport,
-          strategy,
-          new Set(state.sessionIndexMap.value.keys())
-        );
-
-        for (const session of resolved.sessions) {
-          const messageCount = getEffectiveMessageCount(
-            session.detail.nodes,
-            session.detail.rootNodeId
-          );
-          const index: ChatSessionIndex = {
-            ...session.index,
-            messageCount,
-            updatedAt: session.detail.updatedAt || session.index.updatedAt,
-            favoriteFolderId: session.index.favoriteFolderId ?? null,
-          };
-          const detail: ChatSessionDetail = {
-            ...session.detail,
-            id: index.id,
-            updatedAt: index.updatedAt,
-            history: session.detail.history || [],
-            historyIndex: session.detail.historyIndex ?? -1,
-          };
-
-          // Explicit overwrite uses the local catalog's version, never a version
-          // carried by a foreign backup. Publish the import after acceptance.
-          const baseline = state.sessionIndexMap.value.get(
-            index.id
-          )?.repositoryRevision;
-          index.repositoryRevision = baseline;
-          detail.repositoryRevision = baseline;
-          await storage.importSession(index, detail);
-          state.sessionIndexMap.value.set(index.id, index);
-          state.sessionDetailMap.value.set(index.id, detail);
-        }
-
-        persistSessions();
-        logger.info("会话批量导入完成", {
-          importedCount: resolved.importedCount,
-          skippedCount: resolved.skippedCount,
-          renamedCount: resolved.renamedCount,
-          overwrittenCount: resolved.overwrittenCount,
-        });
-        return resolved;
       }
     );
   }
@@ -1401,7 +1336,6 @@ export function createSessionLifecycleManager(
     createSession,
     deleteSession,
     batchDeleteSessions,
-    importSessions,
     clearEmptySessions,
     refreshSessionsIndex,
     cancelIndexRecovery,

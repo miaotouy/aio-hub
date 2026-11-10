@@ -158,3 +158,7 @@ export type BackgroundChatSearchEvent = {
 export type BackgroundRequestSnapshotSettingsChangedEvent = {
   type: "request-snapshot-settings-changed";
 };
+
+export type BackgroundSessionImportsChangedEvent = {
+  type: "session-imports-changed";
+};

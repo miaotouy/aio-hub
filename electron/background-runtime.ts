@@ -98,6 +98,7 @@ interface Host {
   onTranscriptionSettingsChanged?(): void;
   onAssetSettingsChanged?(): void;
   onRequestSnapshotSettingsChanged?(): void;
+  onSessionImportsChanged?(): void;
   onDistilleryRecipesChanged?(): void;
   onDistilleryCookiesChanged?(): void;
   onWorldbooksChanged?(): void;
@@ -344,6 +345,7 @@ export class BackgroundRuntime {
           message?.type === "transcription-settings-changed" ||
           message?.type === "asset-settings-changed" ||
           message?.type === "request-snapshot-settings-changed" ||
+          message?.type === "session-imports-changed" ||
           message?.type === "distillery-settings-changed" ||
           message?.type === "distillery-recipes-changed" ||
           message?.type === "distillery-cookies-changed" ||
@@ -358,6 +360,8 @@ export class BackgroundRuntime {
             this.host.onDistilleryCookiesChanged?.();
           else if (message.type === "distillery-recipes-changed")
             this.host.onDistilleryRecipesChanged?.();
+          else if (message.type === "session-imports-changed")
+            this.host.onSessionImportsChanged?.();
           else if (message.type === "request-snapshot-settings-changed")
             this.host.onRequestSnapshotSettingsChanged?.();
           else if (message.type === "asset-settings-changed")

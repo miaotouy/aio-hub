@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type {
+  SessionImportBatch,
+  SessionImportResult,
+  SessionReference,
+} from "../../shared/runtime/session-transfers";
 import { isRepositoryInputPath } from "../../shared/runtime/repository-archive";
 import {
   decodeLegacySubAgents,
@@ -640,6 +645,11 @@ export class SessionRepository {
     await this.ready();
     const row = this.row(id);
     if (!row || row.document_json === null) return null;
+    return this.snapshot(row);
+  }
+  private snapshot(
+    row: Record<string, string | number | null>
+  ): SessionSnapshot {
     const value = JSON.parse(String(row.document_json)) as SessionDocument;
     const {
       name: _name,
@@ -796,6 +806,96 @@ export class SessionRepository {
     return snapshot?.index.repositoryRevision === receipt.revision
       ? snapshot
       : null;
+  }
+  /** One SQLite turn fixes both selected content and all saved versions for a portable export. */
+  exportSessions(selected: SessionReference[]) {
+    return this.track(async () => {
+      await this.ready();
+      return this.atomic(() =>
+        selected.map((reference) => {
+          const row = this.expected(reference.id, reference.expectedRevision)!;
+          return this.snapshot(row);
+        })
+      );
+    });
+  }
+  /** Parse first, then commit the entire imported set and its operation receipt together. */
+  importBatch(command: SessionImportBatch): Promise<SessionImportResult> {
+    const input = structuredClone(command);
+    const documents = input.sessions.map((value) => normalizeDocument(value));
+    const seen = new Set<string>();
+    for (const document of documents) {
+      if (seen.has(document.id))
+        fail("INVALID_SESSION_COMMAND", "导入会话标识重复，请检查原文件");
+      seen.add(document.id);
+    }
+    return this.track(async () => {
+      await this.ready();
+      return this.accepted(input, "import-batch", () => {
+        const baseline = new Map(
+          input.existing.map((item) => [item.id, item.expectedRevision])
+        );
+        const result: SessionImportResult = {
+          ids: [],
+          importedCount: 0,
+          skippedCount: 0,
+          renamedCount: 0,
+          overwrittenCount: 0,
+        };
+        for (const [index, source] of documents.entries()) {
+          const document = structuredClone(source);
+          let previous = this.row(document.id);
+          const exists = !!previous?.document_json;
+          if (exists && input.strategy === "skip") {
+            result.skippedCount++;
+            continue;
+          }
+          if (exists && input.strategy === "keep") {
+            let suffix = 0;
+            do {
+              document.id =
+                "session-" +
+                input.operationId +
+                "-" +
+                index +
+                (suffix ? "-" + suffix : "");
+              suffix++;
+            } while (seen.has(document.id) || this.row(document.id));
+            seen.add(document.id);
+            document.name += " (导入副本)";
+            previous = undefined;
+            result.renamedCount++;
+          } else if (exists) {
+            if (baseline.get(document.id) !== previous!.revision)
+              fail(
+                "SESSION_REVISION_CONFLICT",
+                "待覆盖的会话已变化，请重新加载列表后导入"
+              );
+            result.overwrittenCount++;
+          } else if (
+            input.strategy === "overwrite" &&
+            baseline.has(document.id)
+          ) {
+            fail(
+              "SESSION_REVISION_CONFLICT",
+              "待覆盖的会话已删除，请重新加载列表后导入"
+            );
+          }
+          // A foreign capture may carry epochs and transport revisions. Local ownership stays authoritative.
+          this.snapshots.invalidateNow(document.id);
+          if (previous?.document_json === null)
+            this.database
+              .prepare(
+                "UPDATE request_snapshots SET revision=0,body_json=NULL WHERE id=?"
+              )
+              .run(document.id);
+          this.put(document, Number(previous?.revision ?? 0) + 1);
+          result.ids.push(document.id);
+          result.importedCount++;
+        }
+        return result;
+      });
+    });
   }
   importSession(command: SessionWriteCommand) {
     return this.saveDocument(command, true);

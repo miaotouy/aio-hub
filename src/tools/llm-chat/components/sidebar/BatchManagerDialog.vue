@@ -299,7 +299,6 @@ import {
   Upload,
 } from "@element-plus/icons-vue";
 import { open, save } from "@/platform/native/dialog";
-import { readFile, writeFile } from "@/platform/native/fs";
 import Avatar from "@/components/common/Avatar.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { customMessage } from "@/utils/customMessage";
@@ -314,12 +313,12 @@ import {
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
-import {
-  exportSessionsAsZip,
-  parseImportFile,
-  type ExportableChatSession,
-  type SessionImportConflictStrategy,
-} from "../../services/sessionImportExportService";
+import type { SessionImportConflictStrategy } from "@/shared/chat/session-backup";
+import type {
+  SessionImportResult,
+  SessionExportResult,
+} from "@/shared/runtime/session-transfers";
+import { executeSessionTransfer } from "../../services/sessionTransferClient";
 
 const props = defineProps<{
   modelValue: boolean;
@@ -597,57 +596,30 @@ const openSession = (sessionId: string) => {
   emit("switch", sessionId);
 };
 
-const loadExportableSession = async (
-  index: ChatSessionIndex
-): Promise<ExportableChatSession | null> => {
-  let detail = llmChatStore.sessionDetailMap.get(index.id);
-  if (!detail) {
-    const { useChatStorageSeparated } =
-      await import("../../composables/storage/useChatStorageSeparated");
-    const storage = useChatStorageSeparated();
-    const fullSession = await storage.loadSession(index.id);
-    detail = fullSession?.detail || undefined;
-  }
-
-  if (!detail) return null;
-  return { index, detail };
-};
-
 const handleExport = async () => {
-  if (selectedSessions.value.length === 0) return;
-
-  let loading: { close: () => void } | null = null;
+  if (!selectedSessions.value.length) return;
   try {
     exporting.value = true;
-    loading = customMessage.info({
-      message: "正在准备会话导出包...",
-      duration: 0,
+    const sessions = selectedSessions.value.map((session) => {
+      if (!session.repositoryRevision)
+        throw Error("请先保存会话或重新加载列表后导出");
+      return { id: session.id, expectedRevision: session.repositoryRevision };
     });
-
-    const sessions = (
-      await Promise.all(selectedSessions.value.map(loadExportableSession))
-    ).filter((session): session is ExportableChatSession => !!session);
-
-    if (sessions.length === 0) {
-      customMessage.warning("没有可导出的会话详情");
-      return;
-    }
-
-    const zipContent = await exportSessionsAsZip(sessions);
-    const dateStr = formatDateTime(new Date(), "yyyyMMdd");
-    const savePath = await save({
-      defaultPath: `aiohub-chat-backup-${dateStr}.zip`,
-      filters: [{ name: "AIO Hub Chat Backup", extensions: ["zip", "json"] }],
+    const destination = await save({
+      defaultPath:
+        "aiohub-chat-backup-" + formatDateTime(new Date(), "yyyyMMdd") + ".zip",
+      filters: [{ name: "AIO Hub Chat Backup", extensions: ["zip"] }],
     });
-
-    if (savePath) {
-      await writeFile(savePath, zipContent);
-      customMessage.success(`成功导出 ${sessions.length} 个会话`);
-    }
+    if (!destination) return;
+    const result = await executeSessionTransfer<SessionExportResult>(
+      "export",
+      { sessions, destination },
+      () => customMessage.info("已开始导出，可在工具任务查看进度与结果")
+    );
+    customMessage.success("成功导出 " + result.count + " 个会话");
   } catch (error) {
     errorHandler.error(error, "批量导出会话失败");
   } finally {
-    loading?.close();
     exporting.value = false;
   }
 };
@@ -681,9 +653,22 @@ const handleImport = async () => {
     if (!selected || Array.isArray(selected)) return;
 
     const strategy = await askConflictStrategy();
-    const bytes = await readFile(selected);
-    const parsed = await parseImportFile(bytes);
-    const result = await llmChatStore.importSessions(parsed.sessions, strategy);
+    const existing = [...llmChatStore.sessionIndexMap.values()]
+      .filter((session) => session.repositoryRevision !== undefined)
+      .map((session) => ({
+        id: session.id,
+        expectedRevision: session.repositoryRevision!,
+      }));
+    const result = await executeSessionTransfer<SessionImportResult>(
+      "import",
+      { path: selected, strategy, existing },
+      () => customMessage.info("已开始导入，可在工具任务查看进度与结果")
+    );
+    try {
+      await llmChatStore.refreshImportedSessions();
+    } catch {
+      throw Error("会话已保存，请重新加载列表；导入结果可在工具任务查看");
+    }
 
     if (result.importedCount === 0) {
       customMessage.warning("没有导入任何会话");

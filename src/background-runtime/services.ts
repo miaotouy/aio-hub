@@ -183,7 +183,8 @@ export class BackgroundRuntimeServices {
     publishAssetSettingsChanged?: () => void,
     publishAgentsChanged?: () => void,
     publishChatSearchEvent?: (event: ChatSearchEvent) => void,
-    publishRequestSnapshotSettingsChanged?: () => void
+    publishRequestSnapshotSettingsChanged?: () => void,
+    publishSessionsImported?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -283,7 +284,8 @@ export class BackgroundRuntimeServices {
         this.worldbooks,
         context?.agentPresetRoot,
         publishAgentsChanged,
-        publishRequestSnapshotSettingsChanged
+        publishRequestSnapshotSettingsChanged,
+        publishSessionsImported
       );
       this.chatSearch = new ChatSearchRuntime(
         this.backend,

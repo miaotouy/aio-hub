@@ -84,8 +84,10 @@
   - `exportBranchAsMarkdown`: 导出指定分支。
   - `exportSessionAsMarkdownTree`: 以树状结构导出完整会话。
   - `exportBranchAsJson`: 导出分支为 JSON 数据。
-- **`sessionImportExportService`** ([`services/sessionImportExportService.ts`](../../services/sessionImportExportService.ts)): **会话导入导出服务**。
+- **`sessionTransferClient`**：批量备份窗口的持久任务客户端。提交路径、冲突策略或保存态会话引用，复用后台任务接受回执恢复、观察与取消排空；后台负责有界解析、事务导入、ZIP 压缩和原子文件发布。原生导入失效通知通过会话基线读取器刷新各窗口，保留本地编辑稿。
+- **`sessionImportExportService`** ([`services/sessionImportExportService.ts`](../../services/sessionImportExportService.ts)): 共享编解码器 `shared/chat/session-backup.ts` 的兼容导出入口，供单会话备份预览及相邻调用复用。
   - `exportSessionAsBackupJson`: 生成单会话备份 JSON（`format: "aiohub-chat-session"`、`version`、`exportedAt` 与完整的 `session.index` + `session.detail`），与只含当前路径的阅读型 JSON 区分。
+  - JSON 与 ZIP 保留未知字段及撤销／重做历史。批量导入导出限制为 4096 个会话，输入、输出和 ZIP 展开总量各限 64 MiB。
   - 导入时会识别该信封并校验版本；对普通 Raw JSON 则要求能解析出完整的 `id` / `nodes` / `rootNodeId` / `activeLeafId`，否则给出"请使用 Raw JSON 或 AIO Hub 备份 JSON"的提示。
 
 ## 10. 翻译服务

@@ -1,18 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import fs from "node:fs/promises";
-import path from "node:path";
-import type { Stats } from "node:fs";
 import { randomUUID } from "node:crypto";
 import JSZip from "jszip";
-import {
-  absoluteFilePath,
-  canonicalPath,
-} from "../../background-runtime/host/application-files";
-import {
-  FileSecurity,
-  withinPath,
-} from "../../background-runtime/host/file-security";
+import { absoluteFilePath } from "../../background-runtime/host/application-files";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import {
   QUICK_ACTION_TRANSFER_TOOL,
@@ -21,7 +11,7 @@ import {
 } from "../../shared/runtime/quick-action-transfers";
 import type { QuickActionSet } from "../../shared/quick-actions/types";
 import { quickActionExportName } from "../../shared/runtime/quick-action-transfers";
-import { publishFile } from "../file-operator/transfer";
+import { prepareSelectedFile } from "../file-operator/selected-output";
 import type { FileReplacementJournals } from "../file-operator/transfer-journal";
 import {
   ToolRuntimeError,
@@ -35,9 +25,6 @@ import type { QuickActionRepository } from "./repository";
 const MAX_EXPORT = 64 * 1024 * 1024;
 const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
-const version = (s: Stats) =>
-  JSON.stringify([s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs]);
-const identity = (s: Stats) => JSON.stringify([s.dev, s.ino]);
 function invalid(message: string): never {
   throw new ToolRuntimeError("QUICK_ACTION_TRANSFER_INVALID", message);
 }
@@ -192,38 +179,13 @@ export class QuickActionTransfers {
     command: QuickActionExportCommand,
     context: ToolCallContext
   ) {
-    const destination = absoluteFilePath(command.destination),
-      directory = path.dirname(destination);
-    const appRoot = await canonicalPath(this.root);
-    const direct = async (name: string) => {
-      if (path.relative(name, await canonicalPath(name)))
-        invalid("导出路径包含重定向链接，请重新选择路径");
-      if (withinPath(name, appRoot))
-        invalid("请选择应用数据目录以外的导出路径");
-    };
-    await direct(directory);
-    await direct(destination);
-    const parent = await fs.lstat(directory);
-    if (!parent.isDirectory() || parent.isSymbolicLink())
-      invalid("请选择已有的导出目录");
-    const guard = async (paths: string[] = []) => {
-      context.signal.throwIfAborted();
-      await direct(directory);
-      const current = await fs.lstat(directory);
-      if (!current.isDirectory() || identity(current) !== identity(parent))
-        invalid("导出目录已变化，请重新选择目录");
-      for (const name of paths) {
-        if (!withinPath(name, directory)) invalid("导出路径超出选择目录");
-        await direct(name);
-      }
-    };
-    const initial = await fs
-      .lstat(destination)
-      .catch((e: NodeJS.ErrnoException) => {
-        if (e.code !== "ENOENT") throw e;
-        return undefined;
-      });
-    if (initial && !initial.isFile()) invalid("请选择普通文件作为导出目标");
+    const output = await prepareSelectedFile(
+      this.root,
+      command.destination,
+      MAX_EXPORT,
+      context,
+      this.journals
+    );
     const saved = await this.repository.read();
     const byId = new Map(saved.sets.map((set) => [set.id, set]));
     const sets = command.sets.map((selected) => {
@@ -275,24 +237,8 @@ export class QuickActionTransfers {
           );
     if (bytes.byteLength > MAX_EXPORT)
       invalid("导出文件超过 64 MiB，请分批导出");
-    await publishFile(
-      "write_file",
-      destination,
-      bytes,
-      initial ? version(initial) : null,
-      {
-        guard,
-        security: new FileSecurity({
-          sandboxMode: "whitelist",
-          allowedDirectories: [directory],
-          blackListRules: [],
-          maxFileSize: MAX_EXPORT,
-        }),
-      },
-      context,
-      this.journals
-    );
-    return { count: sets.length, path: destination };
+    await output.publish(bytes);
+    return { count: sets.length, path: output.destination };
   }
   tool(): ToolService {
     return {

@@ -369,8 +369,6 @@ export function useLlmChatSync() {
         return store.deleteSession(params.sessionId);
       case "batch-delete-sessions":
         return (store as any).batchDeleteSessions(params.sessionIds);
-      case "import-sessions":
-        return (store as any).importSessions(params.sessions, params.strategy);
       case "clear-empty-sessions":
         return (store as any).clearEmptySessions(params.options);
       case "reload-session":

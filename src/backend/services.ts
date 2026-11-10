@@ -1,3 +1,5 @@
+import { SessionTransfers } from "./chat/transfers";
+import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
 import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-transfers";
 import { QuickActionTransfers } from "./quick-actions/transfers";
 import { RequestSnapshotSettingsRepository } from "./chat/request-snapshot-settings";
@@ -237,7 +239,8 @@ export class BackendServices {
     >,
     agentPresetRoot?: string,
     publishAgentsChanged?: () => void,
-    publishRequestSnapshotSettingsChanged?: () => void
+    publishRequestSnapshotSettingsChanged?: () => void,
+    publishSessionsImported?: () => void
   ) {
     this.requestSnapshotSettings = new RequestSnapshotSettingsRepository(
       root,
@@ -612,6 +615,35 @@ export class BackendServices {
         replacementJournals
       );
       await registry.register(
+        new SessionTransfers(
+          root,
+          sessions,
+          replacementJournals,
+          createFileOperatorTool(root, {
+            replacementJournals,
+            loadPolicy: async () => {
+              const policy = loadPolicy
+                ? await loadPolicy()
+                : (await this.fileSettings.read()).config;
+              return {
+                ...policy,
+                maxFileSize: Math.min(
+                  policy.maxFileSize ?? SESSION_BACKUP_MAX_BYTES,
+                  SESSION_BACKUP_MAX_BYTES
+                ),
+              };
+            },
+          }),
+          async (ids) => {
+            try {
+              await Promise.all(
+                ids.map((id) => this.chatSessions.reconcile(id))
+              );
+            } finally {
+              publishSessionsImported?.();
+            }
+          }
+        ).tool(),
         new QuickActionTransfers(
           root,
           quickActions,

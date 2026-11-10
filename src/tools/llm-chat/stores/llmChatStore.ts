@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { createSessionImportProjection } from "./session/importProjection";
+import { listen } from "@/platform/native/events";
+import { SESSION_IMPORTS_CHANGED_EVENT } from "@/shared/runtime/session-transfers";
 import type { VirtualTextAttachment } from "@/tools/llm-chat/types/virtual-attachment";
 /**
  * LLM Chat 状态管理（树形历史结构）
@@ -149,6 +152,29 @@ export const useLlmChatStore = defineStore("llmChat", () => {
         observedStorage.applyRuntimeSession(index, detail, incoming),
     }
   );
+  const refreshImportedSessions = createSessionImportProjection(
+    { sessionIndexMap, sessionDetailMap },
+    {
+      list: () => backendSessionsClient.list(),
+      refresh: refreshObservedSession,
+    }
+  );
+  let stopImportEvents: (() => void) | undefined;
+  let importEventsDisposed = false;
+  void listen(SESSION_IMPORTS_CHANGED_EVENT, () => {
+    void refreshImportedSessions().catch((error) =>
+      logger.warn("导入会话投影刷新失败，请重新加载列表", error)
+    );
+  })
+    .then((stop) => {
+      if (importEventsDisposed) stop();
+      else stopImportEvents = stop;
+    })
+    .catch((error) => logger.warn("会话导入同步连接失败", error));
+  onScopeDispose(() => {
+    importEventsDisposed = true;
+    stopImportEvents?.();
+  });
   const sessionRuntime = createSessionRuntimeManager({
     backend: {
       ownsNode: (id) => backendGenerations.ownsNode(id),
@@ -436,7 +462,6 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     reloadSession,
     deleteSession,
     batchDeleteSessions,
-    importSessions,
     clearEmptySessions,
     refreshSessionsIndex,
     cancelIndexRecovery,
@@ -906,6 +931,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     getActivePathBySessionId,
     ensureSessionDetailLoaded,
     refreshObservedSession,
+    refreshImportedSessions,
 
     // 历史记录
     undo,
@@ -924,7 +950,6 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     reloadSession,
     deleteSession,
     batchDeleteSessions,
-    importSessions,
     clearEmptySessions,
     refreshSessionsIndex,
     cancelIndexRecovery,

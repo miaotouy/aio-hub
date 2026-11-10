@@ -130,6 +130,7 @@
 ## 会话、Agent 与用户档案仓储
 
 - `chat/repository.ts`：`sessions.mutateTree` 按预期版本执行用户树编辑、Undo/Redo 和历史重置，内容、索引与小型回执在同一事务接受；新节点身份随回执持久保存。纯树操作和历史回放位于 `shared/chat/`，前端只在未保存新会话草稿中复用。
+- `chat/transfers.ts`：会话批量 JSON／ZIP 导入及 ZIP 导出的私有持久任务，按保存态版本固定全部导出内容，整批导入与冲突回执在 SQLite 同事务提交。复用有界文件读取、路径审批和 `file-operator/selected-output.ts` 原子发布；任务可跨窗口刷新观察，取消等待排空，已提交结果及发布恢复现场保留。共享编解码器 `shared/chat/session-backup.ts` 保留未知字段与撤销历史，输入／输出／展开总量上限 64 MiB、会话数上限 4096；导入后的原生失效事件交由窗口基线读取器刷新，保留本地编辑稿。
 - `chat/repository.ts`：Bun 内置 SQLite 持有会话内容、索引、收藏夹、诊断快照、删除标记和操作回执。内容、索引和回执同事务接受，删除同时清除可读的请求诊断；迟到写入按删除状态拒绝。
 - `chat/document.ts` / `shared/chat/content.ts`：完整消息树校验、历史数据修复、阅读状态分离和稳定命令指纹。
 - `user-profiles/repository.ts`：档案配置、全局身份选择、使用时间与回执；按原子文件接受并保留旧详情投影，后台可直接解析生效身份。接受后通过两种宿主广播失效通知，各窗口重载已保存状态。

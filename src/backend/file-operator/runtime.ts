@@ -133,7 +133,12 @@ interface Access {
 export function createFileOperatorTool(
   root: string,
   ports: FileOperatorPorts = {}
-): ToolService {
+): ToolService & {
+  readFileBytes(
+    filename: string,
+    context: ToolCallContext
+  ): Promise<Uint8Array>;
+} {
   const load =
     ports.loadPolicy ??
     (() => new ContextFilePolicyReader(root, async () => []).load());
@@ -644,6 +649,13 @@ export function createFileOperatorTool(
     });
   }
   return {
+    readFileBytes(filename, context) {
+      const target = targetPath(filename);
+      return lanes.run([target], context.signal, async () => {
+        const access = await authorize("read_file", [target], context);
+        return (await readBytes(target, access, context.signal)).bytes;
+      });
+    },
     id: "aio-file-operator",
     name: "本地文件操作器",
     description: "本地文件读写、目录管理、搜索与安全差异修改",

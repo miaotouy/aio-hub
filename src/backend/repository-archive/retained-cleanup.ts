@@ -13,6 +13,8 @@ import { removeOwnedEntries } from "../file-operator/transfer";
 import { ToolRuntimeError } from "../tools/types";
 import {
   ROOT,
+  RETAINED_LIMITS,
+  limitsFor,
   direct,
   identity,
   packageEntries,
@@ -58,8 +60,8 @@ function directoryVersion(entry: Entry) {
   const [dev, ino, , , , mode] = numbers(entry);
   return JSON.stringify([dev, ino, mode]);
 }
-function entriesMap(entries: Entry[]) {
-  if (!Array.isArray(entries) || entries.length > 20000)
+export function entriesMap(entries: Entry[]) {
+  if (!Array.isArray(entries) || entries.length > 40000)
     fail("清理条目记录已损坏，请保留恢复记录并检查");
   const map = new Map<string, Entry>();
   for (const entry of entries) {
@@ -93,9 +95,13 @@ function entriesMap(entries: Entry[]) {
   return map;
 }
 /** Missing entries are checkpoints already consumed by a prior attempt; new or changed entries remain protected. */
-async function remaining(filename: string, expected: Entry[]) {
+export async function remaining(
+  filename: string,
+  expected: Entry[],
+  limits = RETAINED_LIMITS
+) {
   const known = entriesMap(expected),
-    actual = await tree(filename);
+    actual = await tree(filename, limits);
   for (const entry of actual) {
     const old = known.get(entry.name);
     if (
@@ -112,7 +118,7 @@ async function remaining(filename: string, expected: Entry[]) {
   const present = new Set(actual.map((entry) => entry.name));
   return expected.filter((entry) => present.has(entry.name));
 }
-function owned(filename: string, entries: Entry[]) {
+export function owned(filename: string, entries: Entry[]) {
   return new Map(
     entries.map((entry) => {
       const [dev, ino, size, mtimeMs, ctimeMs, mode] = numbers(entry);
@@ -134,7 +140,7 @@ function owned(filename: string, entries: Entry[]) {
   );
 }
 /** Check the matching rescue file and its ancestor identities immediately before consuming an owned entry. */
-async function stableCopy(
+export async function stableCopy(
   root: string,
   relative: string,
   snapshot: Map<string, Entry>
@@ -178,15 +184,21 @@ export async function finishRetainedRecovery(
   db: SessionDatabase,
   site: Site,
   operationId: string,
-  checkLock: () => void
+  checkLock: () => void,
+  workspace = false
 ) {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(operationId))
     fail("请刷新副本记录后重新确认清理");
+  const table = workspace
+    ? "retained_recovery_workspace_cleanup"
+    : "retained_recovery_cleanup";
+  const column = workspace ? "operation_id" : "site_id";
+  const key = workspace ? operationId : site.record.id;
   const old = db
     .prepare(
-      "SELECT operation_id,record FROM retained_recovery_cleanup WHERE site_id=?"
+      "SELECT operation_id,record FROM " + table + " WHERE " + column + "=?"
     )
-    .get(site.record.id);
+    .get(key);
   let cleanup: Cleanup | undefined = old
     ? JSON.parse(String(old.record))
     : undefined;
@@ -224,6 +236,10 @@ export async function finishRetainedRecovery(
       path.join(saved.directory, "AIO-Recovery-" + operationId)
   )
     fail("副本尚未完成核对，请先继续另存并核对");
+  if (saved.archive) fail("该副本已归档，请刷新完成记录后核对");
+  if (!!saved.workspaceSource !== workspace)
+    fail("清理请求与现场类型不同，请从原入口继续");
+  const limits = limitsFor(saved);
   for (const bucket of buckets) entriesMap(saved.sources[bucket]);
   const sourcePaths = {
     backup: site.record.directory,
@@ -280,11 +296,11 @@ export async function finishRetainedRecovery(
       backup: await parent(sourcePaths.backup),
       stage: await parent(sourcePaths.stage),
     };
-    await verify(saved.destinationPath, expected);
-    const cache = await verify(bundlePath, expected);
+    await verify(saved.destinationPath, expected, limits);
+    const cache = await verify(bundlePath, expected, limits);
     for (const bucket of buckets)
       if (
-        JSON.stringify(await tree(sourcePaths[bucket])) !==
+        JSON.stringify(await tree(sourcePaths[bucket], limits)) !==
         JSON.stringify(saved.sources[bucket])
       )
         fail("原现场在另存后已有变化，请另存新副本后重新确认清理");
@@ -297,10 +313,14 @@ export async function finishRetainedRecovery(
       cache,
     };
     await guard();
-    db.prepare("INSERT INTO retained_recovery_cleanup VALUES(?,?,?)").run(
-      site.record.id,
-      operationId,
-      JSON.stringify(cleanup)
+    db.prepare(
+      workspace
+        ? "INSERT INTO retained_recovery_workspace_cleanup VALUES(?,?)"
+        : "INSERT INTO retained_recovery_cleanup VALUES(?,?,?)"
+    ).run(
+      ...(workspace
+        ? [operationId, JSON.stringify(cleanup)]
+        : [site.record.id, operationId, JSON.stringify(cleanup)])
     );
   }
   if (
@@ -325,23 +345,24 @@ export async function finishRetainedRecovery(
     fail("工作副本清理记录与可信来源不同，请保留剩余文件和恢复记录并检查");
   const save = () => {
     checkLock();
-    db.prepare(
-      "UPDATE retained_recovery_cleanup SET record=? WHERE site_id=?"
-    ).run(JSON.stringify(cleanup), site.record.id);
+    db.prepare("UPDATE " + table + " SET record=? WHERE " + column + "=?").run(
+      JSON.stringify(cleanup),
+      key
+    );
   };
   if (cleanup.phase === "sources") {
     // Keep a complete private rescue until every original path has been consumed.
     const destinationSnapshot = entriesMap(
-      await verify(saved.destinationPath, expected)
+      await verify(saved.destinationPath, expected, limits)
     );
-    await verify(bundlePath, expected);
-    const cache = await remaining(bundlePath, cleanup.cache);
+    await verify(bundlePath, expected, limits);
+    const cache = await remaining(bundlePath, cleanup.cache, limits);
     if (cache.length !== cleanup.cache.length)
       fail(`应用内救援副本尚未完整，请保留原现场并检查 ${bundlePath}`);
     const cacheSnapshot = entriesMap(cleanup.cache);
     const pending = {
-      backup: await remaining(sourcePaths.backup, saved.sources.backup),
-      stage: await remaining(sourcePaths.stage, saved.sources.stage),
+      backup: await remaining(sourcePaths.backup, saved.sources.backup, limits),
+      stage: await remaining(sourcePaths.stage, saved.sources.stage, limits),
     };
     await guard();
     for (const bucket of buckets) {
@@ -371,17 +392,17 @@ export async function finishRetainedRecovery(
     }
     await guard();
     await absent();
-    await verify(saved.destinationPath, expected);
-    await verify(bundlePath, expected);
+    await verify(saved.destinationPath, expected, limits);
+    await verify(bundlePath, expected, limits);
     cleanup.phase = "cache";
     save();
   }
   await guard();
   await absent();
   const destinationSnapshot = entriesMap(
-    await verify(saved.destinationPath, expected)
+    await verify(saved.destinationPath, expected, limits)
   );
-  const cache = await remaining(bundlePath, cleanup.cache);
+  const cache = await remaining(bundlePath, cleanup.cache, limits);
   const complete = await removeOwnedEntries(
     owned(bundlePath, cache),
     async (paths) => {
@@ -400,7 +421,7 @@ export async function finishRetainedRecovery(
     fail(`工作副本仍有新增或修改内容，请保留剩余文件并检查 ${bundlePath}`);
   await guard();
   await absent();
-  await verify(saved.destinationPath, expected);
+  await verify(saved.destinationPath, expected, limits);
   cleanup.phase = "complete";
   cleanup.completedAt = Date.now();
   save();

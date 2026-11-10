@@ -173,6 +173,45 @@ async function finishSite(site: RetainedRepositoryRecovery) {
     busy.value = false;
   }
 }
+async function tidySite(site: RetainedRepositoryRecovery) {
+  if (busy.value) return;
+  busy.value = true;
+  cleaningSite.value = site.siteId;
+  problem.value = "";
+  problemSite.value = undefined;
+  try {
+    await ElMessageBox.confirm(
+      "将在原保存目录中，逐份另存历史工作副本、传输记录与来源信息。每份核对通过后清理对应工作目录，最后整理应用内恢复记录。已有副本和当前目标继续保留；中断后可继续处理。",
+      site.storage ? "继续整理工作目录" : "整理工作目录",
+      {
+        confirmButtonText: "确认整理",
+        cancelButtonText: "取消",
+        type: "warning",
+        lockScroll: false,
+      }
+    );
+    state.value =
+      await backgroundJsRuntimeBridge.call<RepositoryRecoveryStatus>(
+        "repositories.tidyRecovery",
+        { siteId: site.siteId },
+        120000
+      );
+  } catch (error) {
+    if (error !== "cancel" && error !== "close")
+      await siteFailure(site.siteId, error, "工作目录整理失败");
+  } finally {
+    cleaningSite.value = undefined;
+    busy.value = false;
+  }
+}
+async function openStorage(site: RetainedRepositoryRecovery) {
+  if (!site.storage) return;
+  try {
+    await invoke("open_file_directory", { filePath: site.storage.directory });
+  } catch (error) {
+    errors.error(error, "打开历史副本目录失败");
+  }
+}
 async function openRescue(site: RetainedRepositoryRecovery) {
   if (!site.cleanup?.rescuePath) return;
   try {
@@ -374,8 +413,41 @@ watch(visible, (value) => {
                   <dd>{{ site.cleanup.rescuePath }}</dd></template
                 >
               </template>
+              <template v-if="site.storage">
+                <dt>工作目录整理</dt>
+                <dd>
+                  {{
+                    site.storage.completedAt
+                      ? "完成于 " +
+                        formatDateTime(
+                          new Date(site.storage.completedAt),
+                          "yyyy-MM-dd HH:mm:ss"
+                        )
+                      : "已整理 " +
+                        site.storage.completedWorkspaces +
+                        " / " +
+                        site.storage.totalWorkspaces +
+                        " 份，可继续处理"
+                  }}
+                </dd>
+                <dt>历史工作副本保存目录</dt>
+                <dd>{{ site.storage.directory }}</dd>
+              </template>
             </dl>
             <div class="site-actions">
+              <el-button
+                v-if="site.storage"
+                :disabled="busy"
+                @click="openStorage(site)"
+                >打开历史副本目录</el-button
+              >
+              <el-button
+                v-if="group.completed && !site.storage?.completedAt"
+                :disabled="busy"
+                :loading="busy && cleaningSite === site.siteId"
+                @click="tidySite(site)"
+                >{{ site.storage ? "继续整理" : "整理工作目录" }}</el-button
+              >
               <el-button
                 :disabled="busy"
                 :loading="busy && exportingSite === site.siteId"

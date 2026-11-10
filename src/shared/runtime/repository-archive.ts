@@ -73,7 +73,16 @@ export interface RetainedRecoveryCleanup {
   completedAt?: number;
   rescuePath?: string;
 }
+export interface RetainedRecoveryStorage {
+  phase: "working" | "complete";
+  startedAt: number;
+  completedAt?: number;
+  completedWorkspaces: number;
+  totalWorkspaces: number;
+  directory: string;
+}
 export interface RetainedRepositoryRecovery {
+  storage?: RetainedRecoveryStorage;
   cleanup?: RetainedRecoveryCleanup;
   siteId: string;
   export?: RetainedRecoveryExport;
@@ -102,8 +111,13 @@ export const REPOSITORY_RECOVERY_METHODS = [
   "repositories.preserveRecovery",
   "repositories.exportRecovery",
   "repositories.finishRecovery",
+  "repositories.tidyRecovery",
 ] as const;
 export interface RepositoryArchiveRpc {
+  "repositories.tidyRecovery": {
+    params: { siteId: string };
+    result: RepositoryRecoveryStatus;
+  };
   "repositories.finishRecovery": {
     params: { siteId: string; operationId: string };
     result: RepositoryRecoveryStatus;

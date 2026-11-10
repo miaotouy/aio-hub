@@ -279,6 +279,8 @@ export class FileReplacementJournals {
           CREATE TABLE IF NOT EXISTS retained_replacement_entries(operation_id TEXT NOT NULL REFERENCES retained_replacements(id), bucket TEXT NOT NULL, path TEXT NOT NULL, info TEXT NOT NULL, PRIMARY KEY(operation_id,bucket,path));
           CREATE TABLE IF NOT EXISTS retained_recovery_exports(operation_id TEXT PRIMARY KEY, site_id TEXT NOT NULL REFERENCES retained_replacements(id), record TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS retained_recovery_cleanup(site_id TEXT PRIMARY KEY REFERENCES retained_replacements(id), operation_id TEXT NOT NULL REFERENCES retained_recovery_exports(operation_id), record TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS retained_recovery_workspace_cleanup(operation_id TEXT PRIMARY KEY REFERENCES retained_recovery_exports(operation_id), record TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS retained_recovery_storage(site_id TEXT PRIMARY KEY REFERENCES retained_replacements(id), record TEXT NOT NULL);
           CREATE INDEX IF NOT EXISTS retained_recovery_exports_site ON retained_recovery_exports(site_id);
           CREATE INDEX IF NOT EXISTS retained_replacements_review ON retained_replacements(review);
           CREATE INDEX IF NOT EXISTS retained_replacements_task ON retained_replacements(json_extract(record,'$.taskId'));
@@ -791,14 +793,14 @@ export class FileReplacementJournals {
         ? "json_extract(c.record,'$.phase')='complete'"
         : "(c.site_id IS NULL OR json_extract(c.record,'$.phase')!='complete')";
       const from =
-        "FROM retained_replacements r JOIN retained_recovery_decisions d ON d.review=r.review LEFT JOIN retained_recovery_cleanup c ON c.site_id=r.id WHERE " +
+        "FROM retained_replacements r JOIN retained_recovery_decisions d ON d.review=r.review LEFT JOIN retained_recovery_cleanup c ON c.site_id=r.id LEFT JOIN retained_recovery_storage s ON s.site_id=r.id WHERE " +
         where;
       const count = Number(
         db.prepare("SELECT COUNT(*) AS count " + from).get()!.count
       );
       const sites = db
         .prepare(
-          "SELECT r.id,r.record,d.retained_at,c.record AS cleanup " +
+          "SELECT r.id,r.record,d.retained_at,c.record AS cleanup,s.record AS storage " +
             from +
             " ORDER BY COALESCE(json_extract(c.record,'$.completedAt'),d.retained_at) DESC,r.id LIMIT 64"
         )
@@ -808,8 +810,23 @@ export class FileReplacementJournals {
           const cleanup = row.cleanup
             ? JSON.parse(String(row.cleanup))
             : undefined;
+          const storage = row.storage
+            ? JSON.parse(String(row.storage))
+            : undefined;
           return {
             siteId: record.id,
+            ...(storage
+              ? {
+                  storage: {
+                    phase: storage.phase,
+                    startedAt: storage.startedAt,
+                    completedAt: storage.completedAt,
+                    completedWorkspaces: storage.completedWorkspaces,
+                    totalWorkspaces: storage.plans.length,
+                    directory: storage.directory,
+                  },
+                }
+              : {}),
             ...retainedExportProjection(db, record.id),
             ...(cleanup
               ? {
@@ -902,6 +919,41 @@ export class FileReplacementJournals {
     } else if (operation.record.phase === "committed") {
       throw new Error("文件提交记录与数据库回执不一致，请保留现场");
     }
+  }
+  /** Private workspace owners drain before their closed journal can be transferred. */
+  async assertPrivateIdle() {
+    if (this.repository || this.namespace === FILE_REPLACEMENT_ROOT)
+      throw new Error("此入口仅用于私有传输日志");
+    for (const report of await this.recover()) {
+      if (report.error.code !== "FILE_TRANSFER_RECOVERED") throw report.error;
+      await this.acknowledge(report.id);
+    }
+    const db = await this.database();
+    if (db.prepare("SELECT id FROM replacements LIMIT 1").get())
+      throw new ToolRuntimeError(
+        "FILE_TRANSFER_ACTIVE",
+        "工作目录仍由文件传输持有，请等待原后台结束后重试"
+      );
+    if (
+      db
+        .prepare("SELECT operation_id FROM replacement_entries LIMIT 1")
+        .get() ||
+      db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type IN ('table','trigger','view') AND name NOT IN ('replacements','replacement_entries') LIMIT 1"
+        )
+        .get()
+    )
+      throw new ToolRuntimeError(
+        "FILE_RECOVERY_JOURNAL_INVALID",
+        "私有传输日志包含额外内容，请保留工作目录并检查"
+      );
+  }
+  async tidyRetainedRecovery(siteId: string, guard: () => void) {
+    const { db, site } = await this.retainedSite(siteId);
+    const { tidyRetainedRecovery } =
+      await import("../repository-archive/retained-storage");
+    return tidyRetainedRecovery(this.root, db, site, guard);
   }
   async assertPreparedIdle() {
     if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
@@ -1011,7 +1063,7 @@ export class FileReplacementJournals {
           ).run(this.owner);
         });
     } finally {
-      db?.close();
+      db?.close(true);
       this.db = undefined;
       this.opening = undefined;
     }
@@ -1021,7 +1073,7 @@ export class FileReplacementJournals {
 function retainedExportProjection(db: SessionDatabase, siteId: string) {
   const row = db
     .prepare(
-      "SELECT record FROM retained_recovery_exports WHERE site_id=? ORDER BY (operation_id=(SELECT operation_id FROM retained_recovery_cleanup WHERE site_id=?)) DESC,rowid DESC LIMIT 1"
+      "SELECT record FROM retained_recovery_exports WHERE site_id=? AND json_extract(record,'$.workspaceSource') IS NULL ORDER BY (operation_id=(SELECT operation_id FROM retained_recovery_cleanup WHERE site_id=?)) DESC,rowid DESC LIMIT 1"
     )
     .get(siteId, siteId);
   if (!row) return {};

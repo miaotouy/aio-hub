@@ -241,6 +241,12 @@ export class RepositoryFileTransaction {
       true
     );
   }
+  tidyRecovery(siteId: string) {
+    return this.serial(
+      () => this.journals.tidyRetainedRecovery(siteId, this.checkLock),
+      true
+    );
+  }
   retryRecovery() {
     return this.serial(async () => {
       try {

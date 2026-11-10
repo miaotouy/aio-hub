@@ -1171,6 +1171,7 @@ it("takes over the durable cache checkpoint after a real Bun process exits durin
     script,
     `
     import fs from "node:fs/promises";
+    import path from "node:path";
     import {BackendServices} from ${JSON.stringify(fileURLToPath(new URL("../services.ts", import.meta.url)))};
     const backend = new BackendServices(${JSON.stringify(root)});
     await backend.initialize();
@@ -1227,6 +1228,548 @@ it("takes over the durable cache checkpoint after a real Bun process exits durin
   expect((await finishSite(site.siteId, copy.operationId)).completedCount).toBe(
     1
   );
+  expect(await fs.readFile(site.targetPath, "utf8")).toBe("external edit");
+  expect(
+    await fs.readFile(
+      path.join(copy.destinationPath, "backup/previous"),
+      "utf8"
+    )
+  ).toBe("old");
+});
+
+// Historical storage contracts: preserve every registered generation before removing private workspaces;
+// resume consumed checkpoints, keep later user files and permanent import fences, and reclaim physical metadata.
+function recoveryDatabase<T>(work: (db: DatabaseSync) => T): T {
+  const db = new DatabaseSync(
+    path.join(root, REPOSITORY_RESTORE_ROOT, "journal.sqlite")
+  );
+  try {
+    return work(db);
+  } finally {
+    db.close();
+  }
+}
+function storageLedger(siteId: string) {
+  return recoveryDatabase((db) =>
+    JSON.parse(
+      String(
+        db
+          .prepare(
+            "SELECT record FROM retained_recovery_storage WHERE site_id=?"
+          )
+          .get(siteId)!.record
+      )
+    )
+  );
+}
+async function tidySite(siteId: string) {
+  return (await backend!.call("repositories.tidyRecovery", {
+    siteId,
+  })) as RepositoryRecoveryStatus;
+}
+const exportRoot = (id: string) =>
+  path.join(root, REPOSITORY_RESTORE_ROOT, "exports", id);
+async function completedSite() {
+  const result = await copiedSite();
+  await finishSite(result.site.siteId, result.copy.operationId);
+  return result;
+}
+it("archives old generations and incomplete workspaces, compacts provenance and keeps copy verification and late import fences", async () => {
+  const site = await retainedSite(),
+    directory = await destination();
+  const first = (await exportSite(site.siteId, directory)).retained[0].export!;
+  await fs.writeFile(path.join(site.backupPath, "previous"), "second version");
+  const partialId = crypto.randomUUID();
+  recoveryDatabase((db) =>
+    db.exec(
+      "CREATE TRIGGER lost_export_receipt BEFORE UPDATE ON retained_recovery_exports BEGIN SELECT RAISE(ABORT,'lost export receipt'); END;"
+    )
+  );
+  await expect(exportSite(site.siteId, directory, partialId)).rejects.toThrow(
+    "lost export receipt"
+  );
+  recoveryDatabase((db) => db.exec("DROP TRIGGER lost_export_receipt"));
+  await fs.unlink(path.join(exportRoot(partialId), "bundle/backup/previous"));
+  await fs.writeFile(
+    path.join(exportRoot(partialId), "partial-note"),
+    "unfinished working bytes"
+  );
+  await fs.writeFile(path.join(site.backupPath, "previous"), "third version");
+  const last = (await exportSite(site.siteId, directory)).retained[0].export!;
+  await finishSite(site.siteId, last.operationId);
+  const selectedManifest = await fs.readFile(
+    path.join(last.destinationPath, "recovery.json"),
+    "utf8"
+  );
+  const decision = recoveryDatabase((db) =>
+    String(
+      db.prepare("SELECT inspection FROM retained_recovery_decisions").get()!
+        .inspection
+    )
+  );
+  const status = await tidySite(site.siteId),
+    ledger = storageLedger(site.siteId);
+  expect(status.completed[0]).toMatchObject({
+    export: { operationId: last.operationId },
+    storage: { phase: "complete", completedWorkspaces: 3, totalWorkspaces: 3 },
+  });
+  expect(
+    await fs.readdir(path.join(root, REPOSITORY_RESTORE_ROOT, "exports"))
+  ).toEqual([]);
+  expect(await fs.readFile(site.targetPath, "utf8")).toBe("external edit");
+  expect(
+    await fs.readFile(
+      path.join(last.destinationPath, "backup/previous"),
+      "utf8"
+    )
+  ).toBe("third version");
+  expect(
+    await fs.readFile(path.join(last.destinationPath, "recovery.json"), "utf8")
+  ).toBe(selectedManifest);
+  const firstArchive = ledger.plans.find(
+    (p: { sourceId: string }) => p.sourceId === first.operationId
+  );
+  const archive = path.join(
+    directory,
+    "AIO-Recovery-" + firstArchive.archiveId
+  );
+  expect(
+    await fs.readFile(
+      path.join(archive, "backup/bundle/backup/previous"),
+      "utf8"
+    )
+  ).toBe("old");
+  const provenance = JSON.parse(
+    await fs.readFile(path.join(archive, "recovery.json"), "utf8")
+  );
+  expect(provenance.format).toBe("aio-recovery-workspace");
+  expect(JSON.parse(provenance.entries[0].info).inspection).toBe(decision);
+  const partial = ledger.plans.find(
+    (p: { sourceId: string }) => p.sourceId === partialId
+  );
+  expect(
+    await fs.readFile(
+      path.join(
+        directory,
+        "AIO-Recovery-" + partial.archiveId,
+        "backup/partial-note"
+      ),
+      "utf8"
+    )
+  ).toBe("unfinished working bytes");
+  recoveryDatabase((db) => {
+    expect(
+      db.prepare("SELECT * FROM retained_replacement_entries").all()
+    ).toEqual([]);
+    expect(
+      JSON.parse(
+        String(
+          db
+            .prepare("SELECT inspection FROM retained_recovery_decisions")
+            .get()!.inspection
+        )
+      )
+    ).toEqual({ archived: true });
+  });
+  expect(
+    (await exportSite(site.siteId, directory, first.operationId)).completed[0]
+      .storage?.phase
+  ).toBe("complete");
+  await expect(exportSite(site.siteId, directory, partialId)).rejects.toThrow(
+    "最终确认"
+  );
+  await backend!.shutdown();
+  backend = new BackendServices(root);
+  await backend.initialize();
+  const transfer = crypto.randomUUID();
+  for (const [method, payload] of [
+    [
+      "repositories.importFiles",
+      {
+        operationId: "interrupted",
+        files: `backend/repository-transfer/${transfer}-files.json`,
+        merge: false,
+      },
+    ],
+    [
+      "repositories.import",
+      {
+        operationId: "interrupted",
+        sessions: `llm-chat/session-transfer/${transfer}.sqlite`,
+        merge: false,
+      },
+    ],
+    [
+      "sessions.importRepository",
+      {
+        operationId: "interrupted",
+        relative: `llm-chat/session-transfer/${transfer}.sqlite`,
+        merge: false,
+      },
+    ],
+  ] as const)
+    await expect(backend.call(method, payload)).rejects.toMatchObject({
+      code: "REPOSITORY_RECOVERY_MANUALLY_RESOLVED",
+    });
+});
+it("resumes historical source consumption without reopening accepted journals, protects edits and acknowledges completed tidying without deleting later files", async () => {
+  const site = await retainedSite(),
+    directory = await destination();
+  const old = (await exportSite(site.siteId, directory)).retained[0].export!;
+  const last = (await exportSite(site.siteId, directory)).retained[0].export!;
+  await finishSite(site.siteId, last.operationId);
+  const unlink = fs.unlink.bind(fs);
+  const hook = vi.spyOn(fs, "unlink").mockImplementation(async (filename) => {
+    if (
+      String(filename) ===
+      path.join(exportRoot(old.operationId), "bundle/backup/previous")
+    )
+      throw Error("source removal interrupted");
+    return unlink(filename);
+  });
+  try {
+    await expect(tidySite(site.siteId)).rejects.toThrow();
+  } finally {
+    hook.mockRestore();
+  }
+  const ledger = storageLedger(site.siteId);
+  expect(ledger.completedWorkspaces).toBe(0);
+  const extra = path.join(exportRoot(old.operationId), "new-user-file");
+  await fs.writeFile(extra, "keep added content");
+  await expect(tidySite(site.siteId)).rejects.toThrow("新增、替换或修改");
+  expect(await fs.readFile(extra, "utf8")).toBe("keep added content");
+  await fs.unlink(extra);
+  await backend!.shutdown();
+  backend = new BackendServices(root);
+  await backend.initialize();
+  expect((await tidySite(site.siteId)).completed[0].storage?.phase).toBe(
+    "complete"
+  );
+  for (const id of [old.operationId, ledger.plans[0].archiveId]) {
+    await fs.mkdir(exportRoot(id));
+    await fs.writeFile(
+      path.join(exportRoot(id), "later"),
+      "later user content"
+    );
+  }
+  await fs.rename(directory, directory + "-moved");
+  destinations.push(directory + "-moved");
+  expect((await tidySite(site.siteId)).completed[0].storage?.phase).toBe(
+    "complete"
+  );
+  for (const id of [old.operationId, ledger.plans[0].archiveId])
+    expect(await fs.readFile(path.join(exportRoot(id), "later"), "utf8")).toBe(
+      "later user content"
+    );
+});
+it("keeps unfinalized sites and redirected historical storage untouched", async () => {
+  const { site, copy } = await copiedSite();
+  await expect(tidySite(site.siteId)).rejects.toThrow("先完成");
+  await finishSite(site.siteId, copy.operationId);
+  const outside = await destination(),
+    source = exportRoot(copy.operationId),
+    saved = source + "-original";
+  await fs.writeFile(path.join(outside, "keep"), "outside user content");
+  await fs.rename(source, saved);
+  await fs.symlink(
+    outside,
+    source,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  await expect(tidySite(site.siteId)).rejects.toThrow("重定向链接");
+  expect(await fs.readFile(path.join(outside, "keep"), "utf8")).toBe(
+    "outside user content"
+  );
+  await fs.unlink(source);
+  await fs.rename(saved, source);
+  expect((await tidySite(site.siteId)).completed[0].storage?.phase).toBe(
+    "complete"
+  );
+});
+it("reclaims primary database pages after archival and resumes a failed compaction transaction", async () => {
+  const { site, copy } = await completedSite();
+  const padding = "provenance payload ".repeat(300000);
+  recoveryDatabase((db) => {
+    const row = db
+      .prepare("SELECT review,inspection FROM retained_recovery_decisions")
+      .get()!;
+    const inspection = JSON.parse(String(row.inspection));
+    inspection.largeFixture = padding;
+    db.prepare(
+      "UPDATE retained_recovery_decisions SET inspection=? WHERE review=?"
+    ).run(JSON.stringify(inspection), row.review);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.exec(
+      "CREATE TRIGGER lose_compaction BEFORE DELETE ON retained_replacement_entries BEGIN SELECT RAISE(ABORT,'compaction failed'); END;"
+    );
+  });
+  const sizeBefore = (
+    await fs.stat(path.join(root, REPOSITORY_RESTORE_ROOT, "journal.sqlite"))
+  ).size;
+  await expect(tidySite(site.siteId)).rejects.toThrow("compaction failed");
+  const ledger = storageLedger(site.siteId);
+  expect(ledger.completedWorkspaces).toBe(1);
+  expect(ledger.compactedAt).toBeUndefined();
+  recoveryDatabase((db) => {
+    expect(
+      String(
+        db.prepare("SELECT inspection FROM retained_recovery_decisions").get()!
+          .inspection
+      )
+    ).toContain(padding);
+    db.exec("DROP TRIGGER lose_compaction");
+  });
+  const exec = DatabaseSync.prototype.exec;
+  const vacuum = vi
+    .spyOn(DatabaseSync.prototype, "exec")
+    .mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (sql === "VACUUM") throw Error("page reclaim interrupted");
+      return exec.call(this, sql);
+    });
+  try {
+    await expect(tidySite(site.siteId)).rejects.toThrow(
+      "page reclaim interrupted"
+    );
+  } finally {
+    vacuum.mockRestore();
+  }
+  expect(storageLedger(site.siteId)).toMatchObject({
+    phase: "working",
+    compactedAt: expect.any(Number),
+  });
+  const status = await tidySite(site.siteId);
+  expect(status.completed[0].storage?.phase).toBe("complete");
+  const sizeAfter = (
+    await fs.stat(path.join(root, REPOSITORY_RESTORE_ROOT, "journal.sqlite"))
+  ).size;
+  expect(sizeBefore - sizeAfter).toBeGreaterThan(
+    Buffer.byteLength(padding) * 0.8
+  );
+  expect(
+    await fs.readFile(
+      path.join(copy.destinationPath, "backup/previous"),
+      "utf8"
+    )
+  ).toBe("old");
+});
+it("resumes interrupted scratch cleanup and a lost progress receipt while keeping later recreated private paths", async () => {
+  const { site, copy } = await completedSite();
+  const unlink = fs.unlink.bind(fs);
+  const hook = vi.spyOn(fs, "unlink").mockImplementation(async (filename) => {
+    const name = String(filename);
+    if (
+      name.endsWith(path.join("transfers", "journal.sqlite")) &&
+      path.dirname(path.dirname(path.dirname(name))) ===
+        path.dirname(exportRoot(copy.operationId)) &&
+      !name.startsWith(exportRoot(copy.operationId) + path.sep)
+    )
+      throw Error("scratch cleanup interrupted");
+    return unlink(filename);
+  });
+  try {
+    await expect(tidySite(site.siteId)).rejects.toThrow();
+  } finally {
+    hook.mockRestore();
+  }
+  const ledger = storageLedger(site.siteId),
+    archiveId = ledger.plans[0].archiveId;
+  await expect(fs.lstat(exportRoot(copy.operationId))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  const note = path.join(exportRoot(archiveId), "note");
+  await fs.writeFile(note, "new scratch content");
+  await expect(tidySite(site.siteId)).rejects.toThrow("新增、替换或修改");
+  expect(await fs.readFile(note, "utf8")).toBe("new scratch content");
+  await fs.unlink(note);
+  recoveryDatabase((db) =>
+    db.exec(
+      "CREATE TRIGGER lose_storage_progress BEFORE UPDATE ON retained_recovery_storage WHEN json_extract(NEW.record,'$.completedWorkspaces')=1 BEGIN SELECT RAISE(ABORT,'lost progress'); END;"
+    )
+  );
+  await expect(tidySite(site.siteId)).rejects.toThrow("lost progress");
+  expect(storageLedger(site.siteId).completedWorkspaces).toBe(0);
+  for (const id of [copy.operationId, archiveId]) {
+    await fs.mkdir(exportRoot(id));
+    await fs.writeFile(path.join(exportRoot(id), "later"), "later workspace");
+  }
+  recoveryDatabase((db) => db.exec("DROP TRIGGER lose_storage_progress"));
+  expect((await tidySite(site.siteId)).completed[0].storage?.phase).toBe(
+    "complete"
+  );
+  for (const id of [copy.operationId, archiveId])
+    expect(await fs.readFile(path.join(exportRoot(id), "later"), "utf8")).toBe(
+      "later workspace"
+    );
+});
+it("waits for a live private transfer owner and preserves unknown journal data", async () => {
+  const { FileReplacementJournals } =
+    await import("../file-operator/transfer-journal");
+  const { site, copy } = await completedSite();
+  const owner = new FileReplacementJournals(
+    root,
+    undefined,
+    `${REPOSITORY_RESTORE_ROOT}/exports/${copy.operationId}/transfers`
+  );
+  const info = await fs.lstat(root);
+  await owner.begin({
+    taskId: "live-storage",
+    method: "copy_file",
+    source: path.join(root, "input"),
+    target: path.join(root, "output"),
+    hadTarget: false,
+    parent: {
+      dev: info.dev,
+      ino: info.ino,
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+      ctimeMs: info.ctimeMs,
+      atimeMs: info.atimeMs,
+      mode: info.mode,
+      directory: true,
+    },
+  });
+  try {
+    await expect(tidySite(site.siteId)).rejects.toThrow("仍由文件传输持有");
+    expect((await fs.stat(exportRoot(copy.operationId))).isDirectory()).toBe(
+      true
+    );
+  } finally {
+    await owner.close();
+  }
+  const filename = path.join(
+    exportRoot(copy.operationId),
+    "transfers/journal.sqlite"
+  );
+  const db = new DatabaseSync(filename);
+  try {
+    db.exec(
+      "CREATE TABLE unclaimed(payload TEXT); INSERT INTO unclaimed VALUES('unknown journal bytes');"
+    );
+  } finally {
+    db.close();
+  }
+  await expect(tidySite(site.siteId)).rejects.toThrow("额外内容");
+  const held = new DatabaseSync(filename);
+  try {
+    expect(held.prepare("SELECT payload FROM unclaimed").get()!.payload).toBe(
+      "unknown journal bytes"
+    );
+    held.exec("DROP TABLE unclaimed");
+  } finally {
+    held.close();
+  }
+  expect((await tidySite(site.siteId)).completed[0].storage?.phase).toBe(
+    "complete"
+  );
+});
+it("keeps a shared adoption inspection until every sibling site hands off its provenance", async () => {
+  await interrupted(2);
+  backend = new BackendServices(root);
+  await expect(backend.initialize()).rejects.toThrow();
+  const review = await call("repositories.readRecovery");
+  const retained = (await backend.call("repositories.preserveRecovery", {
+    reviewToken: review.reviewToken,
+  })) as RepositoryRecoveryStatus;
+  expect(retained.retained).toHaveLength(2);
+  const directory = await destination();
+  for (const site of retained.retained) {
+    const copy = (await exportSite(site.siteId, directory)).retained.find(
+      (s) => s.siteId === site.siteId
+    )!.export!;
+    await finishSite(site.siteId, copy.operationId);
+  }
+  const inspection = recoveryDatabase((db) =>
+    String(
+      db.prepare("SELECT inspection FROM retained_recovery_decisions").get()!
+        .inspection
+    )
+  );
+  await tidySite(retained.retained[0].siteId);
+  expect(
+    recoveryDatabase((db) =>
+      String(
+        db.prepare("SELECT inspection FROM retained_recovery_decisions").get()!
+          .inspection
+      )
+    )
+  ).toBe(inspection);
+  await tidySite(retained.retained[1].siteId);
+  expect(
+    recoveryDatabase((db) =>
+      JSON.parse(
+        String(
+          db
+            .prepare("SELECT inspection FROM retained_recovery_decisions")
+            .get()!.inspection
+        )
+      )
+    )
+  ).toEqual({ archived: true });
+  const replay = (await backend.call("repositories.preserveRecovery", {
+    reviewToken: review.reviewToken,
+  })) as RepositoryRecoveryStatus;
+  expect(replay.completedCount).toBe(2);
+});
+it("takes over accepted workspace scratch after a real Bun process is forcibly terminated", async () => {
+  const { site, copy } = await completedSite();
+  await backend!.shutdown();
+  backend = undefined;
+  const script = path.join(root, "crash-storage.mjs");
+  await fs.writeFile(
+    script,
+    `
+    import fs from "node:fs/promises";
+    import path from "node:path";
+    import {BackendServices} from ${JSON.stringify(fileURLToPath(new URL("../services.ts", import.meta.url)))};
+    const backend=new BackendServices(${JSON.stringify(root)});await backend.initialize();
+    const unlink=fs.unlink.bind(fs);
+    fs.unlink=async filename=>{
+      const name=String(filename);
+      if(name.endsWith(${JSON.stringify(path.join("transfers", "journal.sqlite"))})&&path.dirname(path.dirname(path.dirname(name)))===${JSON.stringify(path.dirname(exportRoot(copy.operationId)))}&&!name.startsWith(${JSON.stringify(exportRoot(copy.operationId) + path.sep)})){
+        console.log("AIO_STORAGE_SCRATCH_CHECKPOINT");await new Promise(()=>setInterval(()=>{},1000));
+      }
+      return unlink(filename);
+    };
+    await backend.call("repositories.tidyRecovery",{siteId:${JSON.stringify(site.siteId)}});
+    throw Error("expected forced termination");
+  `
+  );
+  const child = spawn("bun", [script], {
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "",
+    killed = false;
+  child.stdout.on("data", (data) => {
+    output += data;
+    if (!killed && output.includes("AIO_STORAGE_SCRATCH_CHECKPOINT"))
+      killed = child.kill("SIGKILL");
+  });
+  child.stderr.on("data", (data) => {
+    output += data;
+  });
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
+  expect(killed, output).toBe(true);
+  expect(code, output).not.toBe(0);
+  const ledger = storageLedger(site.siteId);
+  expect(ledger.completedWorkspaces).toBe(0);
+  const stale = new Date(Date.now() - 60000);
+  await fs.utimes(
+    path.join(root, REPOSITORY_RESTORE_ROOT + ".lock"),
+    stale,
+    stale
+  );
+  backend = new BackendServices(root);
+  await backend.initialize();
+  expect((await tidySite(site.siteId)).completed[0].storage?.phase).toBe(
+    "complete"
+  );
+  expect(
+    await fs.readdir(path.join(root, REPOSITORY_RESTORE_ROOT, "exports"))
+  ).toEqual([]);
   expect(await fs.readFile(site.targetPath, "utf8")).toBe("external edit");
   expect(
     await fs.readFile(

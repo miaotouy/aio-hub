@@ -786,6 +786,7 @@ pub async fn background_runtime_call(
             | "repositories.preserveRecovery"
             | "repositories.exportRecovery"
             | "repositories.finishRecovery"
+            | "repositories.tidyRecovery"
             | "repositories.finishImport"
             | "repositories.import"
             | "repositories.importFiles"

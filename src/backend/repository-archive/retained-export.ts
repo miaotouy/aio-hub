@@ -23,9 +23,21 @@ import { ToolRuntimeError } from "../tools/types";
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export const ROOT = "backend/repository-restores/exports";
-const MAX_FILE = 256 * 1024 ** 2,
-  MAX_TOTAL = 1024 ** 3,
-  MAX_ENTRIES = 20000;
+export const RETAINED_LIMITS = {
+  maxFile: 256 * 1024 ** 2,
+  maxTotal: 1024 ** 3,
+  maxEntries: 20000,
+  maxManifest: 16 * 1024 ** 2,
+};
+const WORKSPACE_LIMITS = {
+  maxFile: 2 * 1024 ** 3,
+  maxTotal: 4 * 1024 ** 3,
+  maxEntries: 40000,
+  maxManifest: 64 * 1024 ** 2,
+};
+export function limitsFor(record: { workspaceSource?: string }) {
+  return record.workspaceSource ? WORKSPACE_LIMITS : RETAINED_LIMITS;
+}
 export interface Entry {
   name: string;
   directory: boolean;
@@ -34,6 +46,9 @@ export interface Entry {
   sha256?: string;
 }
 export interface ExportRecord {
+  workspaceSource?: string;
+  /** Trusted content-only receipt after physical workspaces have been handed off. */
+  archive?: Entry[];
   operationId: string;
   siteId: string;
   directory: string;
@@ -66,13 +81,16 @@ export async function direct(filename: string) {
     fail("另存路径包含重定向链接，请选择普通目录并重试");
 }
 /** Bounded streaming read with both open-handle and path identity checks. */
-export async function tree(filename: string): Promise<Entry[]> {
+export async function tree(
+  filename: string,
+  limits = RETAINED_LIMITS
+): Promise<Entry[]> {
   const entries: Entry[] = [];
   let total = 0;
   await direct(filename);
   if (!(await stat(filename))) return entries;
   const visit = async (current: string, name: string): Promise<void> => {
-    if (entries.length >= MAX_ENTRIES)
+    if (entries.length >= limits.maxEntries)
       fail("保留现场条目过多，请先人工另存并核对");
     await direct(current);
     const before = await fs.lstat(current);
@@ -94,7 +112,7 @@ export async function tree(filename: string): Promise<Entry[]> {
       }
     } else {
       total += before.size;
-      if (before.size > MAX_FILE || total > MAX_TOTAL)
+      if (before.size > limits.maxFile || total > limits.maxTotal)
         fail("保留现场超过另存容量限制，请先人工另存并核对");
       const handle = await fs.open(current, "r");
       try {
@@ -142,6 +160,7 @@ function content(entries: Entry[]) {
   );
 }
 export function packageEntries(saved: ExportRecord): Entry[] {
+  if (saved.archive) return saved.archive;
   return [
     { name: "", directory: true, version: "" },
     ...(["backup", "stage"] as const).flatMap((bucket) =>
@@ -159,8 +178,12 @@ export function packageEntries(saved: ExportRecord): Entry[] {
     },
   ];
 }
-export async function verify(filename: string, expected: Entry[]) {
-  const actual = await tree(filename);
+export async function verify(
+  filename: string,
+  expected: Entry[],
+  limits = RETAINED_LIMITS
+) {
+  const actual = await tree(filename, limits);
   if (content(actual) !== content(expected))
     fail(`副本内容与已受理记录不同，请保留原现场并检查 ${filename}`);
   return actual;
@@ -173,7 +196,8 @@ export async function exportRetainedRecovery(
   site: Site,
   operationId: string,
   directory: string,
-  checkLock: () => void
+  checkLock: () => void,
+  workspaceSource?: string
 ) {
   if (
     !UUID.test(operationId) ||
@@ -215,13 +239,26 @@ export async function exportRetainedRecovery(
     )
     .get(operationId);
   let saved: ExportRecord;
+  let limits = limitsFor({ workspaceSource });
   const cleanup = db
-    .prepare("SELECT site_id FROM retained_recovery_cleanup WHERE site_id=?")
+    .prepare("SELECT record FROM retained_recovery_cleanup WHERE site_id=?")
     .get(site.record.id);
-  if (cleanup && (!row || !JSON.parse(String(row.record)).verifiedAt))
+  if (
+    workspaceSource &&
+    (!cleanup || JSON.parse(String(cleanup.record)).phase !== "complete")
+  )
+    fail("请先完成原现场移交，再整理历史工作目录");
+  if (
+    cleanup &&
+    !workspaceSource &&
+    (!row || !JSON.parse(String(row.record)).verifiedAt)
+  )
     fail("该现场已进入最终确认，请继续清理或查看已保存的副本");
   if (row) {
     saved = JSON.parse(String(row.record));
+    limits = limitsFor(saved);
+    if (!saved.verifiedAt && saved.workspaceSource !== workspaceSource)
+      fail("该请求属于历史工作目录整理，请从原整理入口继续");
     if (
       saved.operationId !== operationId ||
       saved.siteId !== site.record.id ||
@@ -236,24 +273,26 @@ export async function exportRetainedRecovery(
     const count = Number(
       db
         .prepare(
-          "SELECT COUNT(*) AS count FROM retained_recovery_exports WHERE site_id=?"
+          "SELECT COUNT(*) AS count FROM retained_recovery_exports WHERE site_id=? AND json_extract(record,'$.workspaceSource') IS NULL"
         )
         .get(site.record.id)!.count
     );
-    if (count >= 64)
+    if (!workspaceSource && count >= 64)
       fail("该现场的另存记录已达到上限，请保留现有副本并检查原现场");
     const sources = {
-      backup: await tree(sourcePaths.backup),
-      stage: await tree(sourcePaths.stage),
+      backup: await tree(sourcePaths.backup, limits),
+      stage: await tree(sourcePaths.stage, limits),
     };
     const all = [...sources.backup, ...sources.stage];
     if (
-      all.length > MAX_ENTRIES - 2 ||
-      all.reduce((n, e) => n + (e.size ?? 0), 0) > MAX_TOTAL - 16 * 1024 ** 2
+      all.length > limits.maxEntries - 2 ||
+      all.reduce((n, e) => n + (e.size ?? 0), 0) >
+        limits.maxTotal - limits.maxManifest
     )
       fail("保留现场超过另存容量限制，请先人工另存并核对");
     saved = {
       operationId,
+      ...(workspaceSource ? { workspaceSource } : {}),
       siteId: site.record.id,
       directory,
       destinationPath: path.join(directory, "AIO-Recovery-" + operationId),
@@ -265,7 +304,10 @@ export async function exportRetainedRecovery(
     saved.manifest =
       JSON.stringify(
         {
-          format: "aio-recovery-site",
+          format: workspaceSource
+            ? "aio-recovery-workspace"
+            : "aio-recovery-site",
+          ...(workspaceSource ? { workspaceSource } : {}),
           version: 1,
           operationId,
           siteId: saved.siteId,
@@ -281,7 +323,7 @@ export async function exportRetainedRecovery(
         null,
         2
       ) + "\n";
-    if (Buffer.byteLength(saved.manifest) > 16 * 1024 ** 2)
+    if (Buffer.byteLength(saved.manifest) > limits.maxManifest)
       fail("现场来源记录过大，请保留原记录并人工另存");
     await guardSources();
     checkLock();
@@ -313,7 +355,7 @@ export async function exportRetainedRecovery(
   await guard();
   // A lost response can be replayed without consulting the mutable original files.
   if (saved.verifiedAt) {
-    await verify(saved.destinationPath, expected);
+    await verify(saved.destinationPath, expected, limits);
     await guard();
     saved.verifiedAt = Date.now();
     db.prepare(
@@ -352,7 +394,7 @@ export async function exportRetainedRecovery(
         sandboxMode: "whitelist",
         allowedDirectories: [root, directory],
         blackListRules: [],
-        maxFileSize: MAX_FILE,
+        maxFileSize: limits.maxFile,
       }),
     };
     const context = {
@@ -367,10 +409,10 @@ export async function exportRetainedRecovery(
     for (const bucket of ["backup", "stage"] as const) {
       const destination = path.join(workspace, bucket);
       if (await stat(destination))
-        await verify(destination, saved.sources[bucket]);
+        await verify(destination, saved.sources[bucket], limits);
       else if (saved.sources[bucket].length) {
         if (
-          JSON.stringify(await tree(sourcePaths[bucket])) !==
+          JSON.stringify(await tree(sourcePaths[bucket], limits)) !==
           JSON.stringify(saved.sources[bucket])
         )
           fail("保留现场在另存受理后有变化，请保留原件并重新选择目录另存");
@@ -383,9 +425,9 @@ export async function exportRetainedRecovery(
           context,
           journals
         );
-        await verify(destination, saved.sources[bucket]);
+        await verify(destination, saved.sources[bucket], limits);
         if (
-          JSON.stringify(await tree(sourcePaths[bucket])) !==
+          JSON.stringify(await tree(sourcePaths[bucket], limits)) !==
           JSON.stringify(saved.sources[bucket])
         )
           fail("复制期间原现场已变化，请保留两处内容并重新另存");
@@ -402,7 +444,7 @@ export async function exportRetainedRecovery(
         context,
         journals
       );
-    await verify(workspace, expected);
+    await verify(workspace, expected, limits);
     await guard();
     if (!(await stat(saved.destinationPath)))
       await relocate(
@@ -414,7 +456,7 @@ export async function exportRetainedRecovery(
         context,
         journals
       );
-    await verify(saved.destinationPath, expected);
+    await verify(saved.destinationPath, expected, limits);
     await guard();
     saved.verifiedAt = Date.now();
     db.prepare(

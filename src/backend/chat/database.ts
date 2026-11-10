@@ -10,7 +10,8 @@ export interface SessionDatabase {
     run(...values: Value[]): unknown;
     finalize?(): void;
   };
-  close(): void;
+  /** Force-finalize statements before handing a closed SQLite file to physical storage. */
+  close(finalizeStatements?: boolean): void;
 }
 export async function openSessionDatabase(
   filename: string

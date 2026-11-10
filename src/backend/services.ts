@@ -608,6 +608,7 @@ export class BackendServices {
       const preserve = method === "repositories.preserveRecovery";
       const exportRecovery = method === "repositories.exportRecovery";
       const finishRecovery = method === "repositories.finishRecovery";
+      const tidyRecovery = method === "repositories.tidyRecovery";
       if (preserve) {
         assertArguments(payload);
         if (
@@ -629,6 +630,16 @@ export class BackendServices {
           throw new ToolRuntimeError(
             "INVALID_ARGUMENTS",
             "请选择保留现场及另存目录"
+          );
+      } else if (tidyRecovery) {
+        assertArguments(payload);
+        if (
+          Object.keys(payload).length !== 1 ||
+          typeof payload.siteId !== "string"
+        )
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "请刷新现场记录后继续整理"
           );
       } else if (finishRecovery) {
         assertArguments(payload);
@@ -674,6 +685,10 @@ export class BackendServices {
           await this.repositoryFiles.finishRecovery(
             command.siteId,
             command.operationId
+          );
+        } else if (tidyRecovery) {
+          await this.repositoryFiles.tidyRecovery(
+            (payload as { siteId: string }).siteId
           );
         } else if (retry) await this.repositoryFiles.retryRecovery();
         const { issues, ...details } =

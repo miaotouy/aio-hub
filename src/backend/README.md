@@ -160,6 +160,7 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 - `chat/pipeline-runtime.ts`：预览和实际执行共用的保存态管线作用域，固定 Agent／档案／渠道模型、聊天与处理器设置、宏、Recall 和附件端口；执行调用保留生产语义，作用域按序复用并托管释放。
 - `chat/settings-repository.ts`：共享聊天设置的版本化所有者，沿用 `llm-chat/chat-settings.json`，跨仓储锁与原子发布、最近操作回执、原字节备份及未知字段保留；每次接受保存产生新版本。`chat.readSettings` / `chat.saveSettings` 和 `chat-settings://changed` 无载荷通知供各窗口直接访问，草稿版本由编辑器固定。
 - `chat/context-configuration.ts`：从共享仓储读取聊天设置，处理器设置和世界书沿保存态快照组装，必要资源损坏或缺失会结束本次预览。世界书和 Recall 工作区配置通过各自共享仓储读取。
+- `quick-actions/repository.ts`：快捷操作库的原子文件所有者，组内容、顺序、逐组版本和有界幂等回执在同次发布中保存。旧索引及组文件按原字节备份后迁移，首次创建默认组，已清空库保持为空。`quickActions.read/mutate` 与无载荷 `quick-actions://changed` 供窗口读取投影；编辑草稿保留自身版本和不确定写入回执，切组延迟保存保持原目标。配置快照期间持有队列与跨进程锁，恢复在普通文件事务内校验，新旧配置包按组标识合并，损坏输入沿原事务撤回。
 - `worldbooks/repository.ts`：共享世界书目录、内容、版本与幂等回执的 SQLite 所有者；批量删除及跨书移动在同一事务提交。首次导入新／旧 JSON 目录并保存原字节备份，保留扩展字段及缺失内容的索引；`worldbooks.list/read/write` 与无载荷 `worldbooks://changed` 通知供窗口直接使用，编辑草稿保持固定版本。
 - `recall/workspace.ts`：工作区配置的版本化所有者，保存到 `knowledge/workspace.json`，串行迁入旧聊天缓存字段，保留原字节备份、扩展字段和最近操作回执；已配置值优先，迁移只执行一次。后台统一维护模型资产代次，窗口通过 `recall.readWorkspace/saveWorkspace` 和无载荷 `recall-workspace://changed` 获取保存态；阅读选择与实验室条件保存在窗口偏好。
 - `chat/recall.ts`：作用域内固定保存的 Recall 工作区配置，复用查询预处理、管线准备与占位符格式化；Embedding 通过共享渠道模型服务执行。私有 `context.recall.run` 端口仅开放检索、读取及缓存操作，原生库、索引与缓存由宿主现有 Recall 实例共享持有。

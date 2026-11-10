@@ -32,6 +32,7 @@ import { CHAT_COMPRESSION_METHODS } from "../src/shared/runtime/chat-compression
 import { CHAT_ATTACHMENT_TEXT_METHODS } from "../src/shared/runtime/chat-attachment-text";
 import { CHAT_TOKEN_METHODS } from "../src/shared/runtime/chat-tokens";
 import { CHAT_CONTEXT_METHODS } from "../src/shared/runtime/chat-context";
+import { QUICK_ACTION_METHODS } from "../src/shared/runtime/quick-actions";
 import { USER_PROFILE_REPOSITORY_METHODS } from "../src/shared/runtime/user-profiles";
 import { SESSION_REPOSITORY_METHODS } from "../src/shared/runtime/sessions";
 import { AGENT_REPOSITORY_METHODS } from "../src/shared/runtime/agents";
@@ -82,6 +83,7 @@ interface Host {
   onUserProfilesChanged?(): void;
   onPipelineSettingsChanged?(): void;
   onChatSettingsChanged?(): void;
+  onQuickActionsChanged?(): void;
   onRecallWorkspaceChanged?(): void;
   onCanvasFilesChanged?(): void;
   onCanvasRuntimeChanged?(): void;
@@ -312,6 +314,7 @@ export class BackgroundRuntime {
           message?.type === "distillery-settings-changed" ||
           message?.type === "distillery-recipes-changed" ||
           message?.type === "distillery-cookies-changed" ||
+          message?.type === "quick-actions-changed" ||
           message?.type === "chat-settings-changed" ||
           message?.type === "worldbooks-changed") &&
         instance.ready &&
@@ -332,6 +335,8 @@ export class BackgroundRuntime {
             this.host.onRecallWorkspaceChanged?.();
           else if (message.type === "worldbooks-changed")
             this.host.onWorldbooksChanged?.();
+          else if (message.type === "quick-actions-changed")
+            this.host.onQuickActionsChanged?.();
           else if (message.type === "chat-settings-changed")
             this.host.onChatSettingsChanged?.();
           else this.host.onPipelineSettingsChanged?.();
@@ -680,6 +685,7 @@ export class BackgroundRuntime {
         ...COOKIE_REPOSITORY_METHODS,
         ...AGENT_REPOSITORY_METHODS,
         ...USER_PROFILE_REPOSITORY_METHODS,
+        ...QUICK_ACTION_METHODS,
         ...SESSION_REPOSITORY_METHODS,
         ...CHAT_CONTEXT_METHODS,
         ...CHAT_PIPELINE_SETTINGS_METHODS,

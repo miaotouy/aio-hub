@@ -322,6 +322,7 @@ it.each([
   ["user-profiles-changed", "onUserProfilesChanged"],
   ["chat-pipeline-settings-changed", "onPipelineSettingsChanged"],
   ["chat-settings-changed", "onChatSettingsChanged"],
+  ["quick-actions-changed", "onQuickActionsChanged"],
   ["worldbooks-changed", "onWorldbooksChanged"],
   ["recall-workspace-changed", "onRecallWorkspaceChanged"],
   ["canvas-files-changed", "onCanvasFilesChanged"],

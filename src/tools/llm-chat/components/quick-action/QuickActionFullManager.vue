@@ -68,7 +68,7 @@ const isIndeterminate = computed(() => {
 });
 
 onMounted(async () => {
-  await quickActionStore.loadQuickActions();
+  await quickActionStore.loadQuickActions().catch(() => {});
   if (quickActionStore.quickActionSets.length > 0 && !selectedSetId.value) {
     selectedSetId.value = quickActionStore.quickActionSets[0].id;
   }
@@ -151,7 +151,10 @@ const handleCreate = async () => {
       customMessage.success(`组《${name}》已创建`);
     }
   } catch (error) {
-    // 取消
+    if (error !== "cancel" && error !== "close")
+      customMessage.error(
+        error instanceof Error ? error.message : "快捷操作保存失败"
+      );
   }
 };
 
@@ -161,6 +164,8 @@ const handleRename = async () => {
     (s) => s.id === selectedSetId.value
   );
   if (!set) return;
+  const original = await quickActionStore.getQuickActionSet(set.id);
+  if (!original) return;
 
   try {
     const { value: newName } = await ElMessageBox.prompt(
@@ -176,11 +181,14 @@ const handleRename = async () => {
       }
     );
     if (newName && newName !== set.name) {
-      await quickActionStore.renameQuickActionSet(set.id, newName);
+      await quickActionStore.renameQuickActionSet(set.id, newName, original);
       customMessage.success("已重命名");
     }
   } catch (error) {
-    // 取消
+    if (error !== "cancel" && error !== "close")
+      customMessage.error(
+        error instanceof Error ? error.message : "快捷操作保存失败"
+      );
   }
 };
 
@@ -252,8 +260,14 @@ const handleSelectAll = (val: any) => {
 const handleBatchDelete = async () => {
   if (selectedIds.value.size === 0) return;
   try {
+    const idsToDelete = Array.from(selectedIds.value);
+    const targets = (
+      await Promise.all(
+        idsToDelete.map((id) => quickActionStore.getQuickActionSet(id))
+      )
+    ).filter((set): set is NonNullable<typeof set> => !!set);
     await ElMessageBox.confirm(
-      `确定要删除选中的 ${selectedIds.value.size} 个快捷操作组吗？此操作不可恢复。`,
+      `确定要删除选中的 ${idsToDelete.length} 个快捷操作组吗？此操作不可恢复。`,
       "批量删除",
       {
         confirmButtonText: "删除",
@@ -263,8 +277,7 @@ const handleBatchDelete = async () => {
       }
     );
 
-    const idsToDelete = Array.from(selectedIds.value);
-    await quickActionStore.deleteQuickActionSets(idsToDelete);
+    await quickActionStore.deleteQuickActionSets(idsToDelete, targets);
 
     selectedIds.value.clear();
     customMessage.success("批量删除成功");
@@ -370,6 +383,13 @@ const handleBatchExport = async () => {
       </template>
     </div>
 
+    <el-alert
+      v-if="quickActionStore.error"
+      :title="quickActionStore.error"
+      type="error"
+      :closable="false"
+      show-icon
+    />
     <div class="manager-content">
       <aside v-if="isWide" class="qa-list-sidebar">
         <div class="sidebar-top">

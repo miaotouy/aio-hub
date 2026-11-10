@@ -160,7 +160,8 @@ const initialize = (
     () => write({ type: "canvas-runtime-changed" }),
     () => write({ type: "distillery-settings-changed" }),
     () => write({ type: "distillery-recipes-changed" }),
-    () => write({ type: "distillery-cookies-changed" })
+    () => write({ type: "distillery-cookies-changed" }),
+    () => write({ type: "quick-actions-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
   write({ type: "canvas-runtime-changed" });

@@ -25,6 +25,7 @@ import type {
   BackgroundKeyStateEvent,
   BackgroundChatPipelineSettingsChangedEvent,
   BackgroundChatSettingsChangedEvent,
+  BackgroundQuickActionsChangedEvent,
   BackgroundWorldbooksChangedEvent,
   BackgroundRecallWorkspaceChangedEvent,
   BackgroundCanvasFilesChangedEvent,
@@ -52,6 +53,7 @@ export type BackgroundWorkerMessage =
   | { type: "response"; response: BackgroundJsRuntimeResponse }
   | BackgroundUserProfilesChangedEvent
   | BackgroundChatPipelineSettingsChangedEvent
+  | BackgroundQuickActionsChangedEvent
   | BackgroundChatSettingsChangedEvent
   | BackgroundWorldbooksChangedEvent
   | BackgroundRecallWorkspaceChangedEvent

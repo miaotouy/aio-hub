@@ -161,7 +161,8 @@ export class BackgroundRuntimeServices {
     publishCanvasRuntimeChanged?: () => void,
     publishDistillerySettingsChanged?: () => void,
     publishDistilleryRecipesChanged?: () => void,
-    publishDistilleryCookiesChanged?: () => void
+    publishDistilleryCookiesChanged?: () => void,
+    publishQuickActionsChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -251,7 +252,8 @@ export class BackgroundRuntimeServices {
         context?.browserCapture,
         publishDistillerySettingsChanged,
         publishDistilleryRecipesChanged,
-        publishDistilleryCookiesChanged
+        publishDistilleryCookiesChanged,
+        publishQuickActionsChanged
       );
       this.backend.repositoryArchives.registerDomains(
         this.worldbooks.repositoryDomain()
@@ -1038,6 +1040,7 @@ export class BackgroundRuntimeServices {
         request.method.startsWith("distilleryCookies.") ||
         request.method.startsWith("vcpRuntime.") ||
         request.method.startsWith("vcpEmoticons.") ||
+        request.method.startsWith("quickActions.") ||
         request.method.startsWith("userProfiles.") ||
         request.method.startsWith("sessions."))
     ) {

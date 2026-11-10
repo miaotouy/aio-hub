@@ -36,7 +36,7 @@ const emit = defineEmits<{
 const quickActionStore = useQuickActionStore();
 
 onMounted(async () => {
-  await quickActionStore.loadQuickActions();
+  await quickActionStore.loadQuickActions().catch(() => {});
 });
 </script>
 

@@ -138,7 +138,7 @@ const effectiveProfileId = computed(() => inputStore.temporaryModel?.profileId);
 const { isVcpChannel } = useIsVcpChannel(effectiveProfileId);
 
 onMounted(() => {
-  quickActionStore.loadQuickActions();
+  void quickActionStore.loadQuickActions().catch(() => {});
 });
 
 const activeActionSets = useActiveQuickActionSets();

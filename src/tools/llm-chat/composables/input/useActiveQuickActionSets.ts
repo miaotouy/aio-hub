@@ -26,7 +26,7 @@ export function useActiveQuickActionSets() {
         ...(profile?.quickActionSetIds || []),
       ]),
     ];
-    if (ids.length) quickActionStore.ensureSetsLoaded(ids);
+    if (ids.length) void quickActionStore.ensureSetsLoaded(ids).catch(() => {});
     return ids
       .map((id) => quickActionStore.loadedSets.get(id))
       .filter((set): set is QuickActionSet => Boolean(set));

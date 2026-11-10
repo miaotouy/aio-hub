@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  QuickActionRepository,
+  QUICK_ACTION_FILE,
+} from "../quick-actions/repository";
 import { isRepositoryInputPath } from "../../shared/runtime/repository-archive";
 import fs from "node:fs/promises";
 import { isRecallPrivatePath } from "../../shared/runtime/recall-archive";
@@ -40,6 +44,7 @@ const protectedRoots = [
   "backend/repository-transfer",
   "backend/tool-transfer",
   "llm-chat/session-transfer",
+  "llm-chat/quick-actions.lock",
 ];
 const databases = [
   "llm-chat/session-repository.sqlite",
@@ -383,10 +388,15 @@ export class RepositoryFileTransaction {
             const decoder = new TextDecoder("utf-8", { fatal: true });
             content = Buffer.from(
               JSON.stringify(
-                mergeJson(
-                  JSON.parse(decoder.decode(await fs.readFile(target))),
-                  JSON.parse(decoder.decode(content))
-                ),
+                file.relative === QUICK_ACTION_FILE
+                  ? await new QuickActionRepository(this.root).mergeArchive(
+                      content,
+                      input
+                    )
+                  : mergeJson(
+                      JSON.parse(decoder.decode(await fs.readFile(target))),
+                      JSON.parse(decoder.decode(content))
+                    ),
                 null,
                 2
               )

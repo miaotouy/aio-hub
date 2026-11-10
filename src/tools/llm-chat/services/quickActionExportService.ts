@@ -38,7 +38,13 @@ export async function exportQuickActionSet(id: string): Promise<void> {
     const set = await quickActionStore.getQuickActionSet(id);
     if (!set) throw new Error("找不到快捷操作组内容");
 
-    const jsonString = JSON.stringify(set, null, 2);
+    const jsonString = JSON.stringify(
+      Object.fromEntries(
+        Object.entries(set).filter(([key]) => key !== "repositoryRevision")
+      ),
+      null,
+      2
+    );
 
     const savePath = await save({
       defaultPath: `${set.name}.json`,
@@ -69,7 +75,18 @@ export async function exportQuickActionSetsBatch(ids: string[]): Promise<void> {
       const set = await quickActionStore.getQuickActionSet(id);
       if (set) {
         const safeName = set.name.replace(/[\\/:*?"<>|]/g, "_");
-        zip.file(`${safeName}.json`, JSON.stringify(set, null, 2));
+        zip.file(
+          `${safeName}.json`,
+          JSON.stringify(
+            Object.fromEntries(
+              Object.entries(set).filter(
+                ([key]) => key !== "repositoryRevision"
+              )
+            ),
+            null,
+            2
+          )
+        );
         successCount++;
       }
     }

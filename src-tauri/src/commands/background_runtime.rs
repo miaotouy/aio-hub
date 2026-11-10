@@ -140,6 +140,7 @@ enum WorkerFrame {
     UserProfilesChanged {},
     ChatPipelineSettingsChanged {},
     ChatSettingsChanged {},
+    QuickActionsChanged {},
     WorldbooksChanged {},
     RecallWorkspaceChanged {},
     CanvasFilesChanged {},
@@ -514,6 +515,9 @@ async fn start_locked(
                 Ok(WorkerFrame::WorldbooksChanged {}) => {
                     let _ = reader_app.emit("worldbooks://changed", ());
                 }
+                Ok(WorkerFrame::QuickActionsChanged {}) => {
+                    let _ = reader_app.emit("quick-actions://changed", ());
+                }
                 Ok(WorkerFrame::ChatSettingsChanged {}) => {
                     let _ = reader_app.emit("chat-settings://changed", ());
                 }
@@ -611,6 +615,7 @@ async fn start_locked(
                 | WorkerFrame::StartupChanged {}
                 | WorkerFrame::PluginsChanged {}
                 | WorkerFrame::ChatPipelineSettingsChanged {}
+                | WorkerFrame::QuickActionsChanged {}
                 | WorkerFrame::ChatSettingsChanged {}
                 | WorkerFrame::WorldbooksChanged {}
                 | WorkerFrame::RecallWorkspaceChanged {}
@@ -718,6 +723,8 @@ pub async fn background_runtime_call(
             | "fileOperator.saveSettings"
             | "fileOperator.defaultDirectories"
             | "fileOperator.clearSecurityAudit"
+            | "quickActions.read"
+            | "quickActions.mutate"
             | "userProfiles.list"
             | "userProfiles.get"
             | "userProfiles.resolve"

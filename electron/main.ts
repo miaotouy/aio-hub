@@ -261,6 +261,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),
   onChatSettingsChanged: () => publish('chat-settings://changed', null),
+  onQuickActionsChanged: () => publish('quick-actions://changed', null),
   onWorldbooksChanged: () => publish('worldbooks://changed', null),
   onRecallWorkspaceChanged: () => publish('recall-workspace://changed', null),
   onCanvasFilesChanged: () => publish('canvas-files://changed', null),

@@ -70,6 +70,10 @@ export type BackgroundUserProfilesChangedEvent = {
 
 export type BackgroundWorldbooksChangedEvent = { type: "worldbooks-changed" };
 
+export type BackgroundQuickActionsChangedEvent = {
+  type: "quick-actions-changed";
+};
+
 export type BackgroundChatSettingsChangedEvent = {
   type: "chat-settings-changed";
 };

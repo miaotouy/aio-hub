@@ -65,6 +65,11 @@ import {
 import { createBackendMacroScope } from "./chat/macros";
 import type { ToolAgentReference } from "../shared/runtime/tools";
 import { BackendToolDiscovery } from "./tools/discovery";
+import { QuickActionRepository } from "./quick-actions/repository";
+import {
+  QUICK_ACTION_METHODS,
+  type QuickActionMutation,
+} from "../shared/runtime/quick-actions";
 import { UserProfileRepository } from "./user-profiles/repository";
 import {
   USER_PROFILE_REPOSITORY_METHODS,
@@ -148,6 +153,7 @@ export class BackendServices {
   readonly chatSessions: ChatGenerationSessionRuntime;
   readonly chatTools: ChatToolCycleRuntime;
   readonly userProfiles: UserProfileRepository;
+  readonly quickActions: QuickActionRepository;
   readonly agents: AgentRepository;
   readonly registry: BackendToolRegistry;
   readonly tools: BackendToolRuntime;
@@ -188,7 +194,8 @@ export class BackendServices {
     browserCapture?: import("../background-runtime/host/browser").BrowserCapturePort,
     publishDistillerySettingsChanged?: () => void,
     publishDistilleryRecipesChanged?: () => void,
-    publishDistilleryCookiesChanged?: () => void
+    publishDistilleryCookiesChanged?: () => void,
+    publishQuickActionsChanged?: () => void
   ) {
     this.distilleryCookies = new DistilleryCookieRepository(
       root,
@@ -254,6 +261,10 @@ export class BackendServices {
       async () => (await this.fileSettings.read()).config
     ));
     const sessions = (this.sessions = new SessionRepository(root));
+    this.quickActions = new QuickActionRepository(
+      root,
+      publishQuickActionsChanged
+    );
     this.userProfiles = new UserProfileRepository(
       root,
       publishUserProfilesChanged
@@ -419,6 +430,11 @@ export class BackendServices {
         await this.distilleryRecipes.validateArchive(paths);
         await this.distilleryCookies.validateArchive(paths);
       }
+    );
+    repositoryArchives.registerFileScope(
+      (action, mode) =>
+        this.quickActions.archiveScope(action, mode === "restore"),
+      (paths) => this.quickActions.validateArchive(paths)
     );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     const filePreparation = (this.filePreparation = repositoryFiles
@@ -1129,6 +1145,17 @@ export class BackendServices {
         payload as unknown as FileOperatorSettingsRpc["fileOperator.clearSecurityAudit"]["params"]
       );
     }
+    if ((QUICK_ACTION_METHODS as readonly string[]).includes(method)) {
+      if (method === "quickActions.read") {
+        if (payload !== null)
+          throw new ToolRuntimeError(
+            "QUICK_ACTION_INVALID",
+            "快捷操作查询无需参数"
+          );
+        return this.quickActions.read();
+      }
+      return this.quickActions.mutate(payload as QuickActionMutation);
+    }
     if (
       (USER_PROFILE_REPOSITORY_METHODS as readonly string[]).includes(method)
     ) {
@@ -1467,6 +1494,7 @@ export class BackendServices {
             await this.repositoryInputs.close();
             await this.fileReplacements?.close();
             await this.sessions.close();
+            await this.quickActions.close();
             await this.userProfiles.close();
             await this.fileSettings.close();
             await this.vcpSettings.shutdown();

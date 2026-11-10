@@ -1,4 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
+import { reactive } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentEditData, ChatAgent } from "../../../types/agent";
 
@@ -8,11 +9,25 @@ const mocks = vi.hoisted(() => ({
   warning: vi.fn(),
   error: vi.fn(),
   save: vi.fn(),
+  confirm: vi.fn(),
+  reload: vi.fn(),
+  updates: {} as Record<string, "updated" | "deleted">,
+  generations: {} as Record<string, number>,
+}));
+mocks.agents = reactive(mocks.agents);
+mocks.updates = reactive(mocks.updates);
+mocks.generations = reactive(mocks.generations);
+vi.mock("element-plus", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("element-plus")>()),
+  ElMessageBox: { confirm: mocks.confirm },
 }));
 vi.mock("../../../stores/agentStore", () => ({
   useAgentStore: () => ({
     getAgentById: (id: string) => mocks.agents.get(id),
     loadAgentDetails: async (id: string) => mocks.agents.get(id),
+    repositoryUpdates: mocks.updates,
+    repositoryGenerations: mocks.generations,
+    reloadSavedAgent: mocks.reload,
   }),
 }));
 vi.mock("@/tools/llm-chat/composables/settings/useChatSettings", () => ({
@@ -108,6 +123,10 @@ describe("agent configuration draft persistence", () => {
     mocks.agents.set("agent-a", agent("agent-a", 0.4));
     mocks.agents.set("agent-b", agent("agent-b", 1.2));
     vi.clearAllMocks();
+    Object.keys(mocks.updates).forEach((key) => delete mocks.updates[key]);
+    Object.keys(mocks.generations).forEach(
+      (key) => delete mocks.generations[key]
+    );
     mocks.save.mockResolvedValue(undefined);
   });
 
@@ -241,6 +260,63 @@ describe("agent configuration draft persistence", () => {
       (wrapper.get("[data-field=temperature]").element as HTMLInputElement)
         .value
     ).toBe("1.2");
+    wrapper.unmount();
+  });
+  it("retains an open draft and its original version when another window updates, then reloads only after confirmation", async () => {
+    const wrapper = openDialog();
+    await flushPromises();
+    await wrapper.get("[data-field=name]").setValue("My draft");
+    mocks.agents.set("agent-a", {
+      ...agent("agent-a", 1.8),
+      name: "Remote",
+      repositoryRevision: 4,
+    });
+    await flushPromises();
+    expect(
+      (wrapper.get("[data-field=name]").element as HTMLInputElement).value
+    ).toBe("My draft");
+    expect(wrapper.find("[data-testid=agent-editor-reload]").exists()).toBe(
+      true
+    );
+    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await flushPromises();
+    expect(mocks.save).not.toHaveBeenCalled();
+    mocks.confirm.mockRejectedValueOnce("cancel");
+    await wrapper.get("[data-testid=agent-editor-reload]").trigger("click");
+    await flushPromises();
+    expect(mocks.reload).not.toHaveBeenCalled();
+    mocks.confirm.mockResolvedValueOnce("confirm");
+    mocks.reload.mockResolvedValueOnce(mocks.agents.get("agent-a"));
+    await wrapper.get("[data-testid=agent-editor-reload]").trigger("click");
+    await flushPromises();
+    expect(mocks.confirm).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.any(String),
+      expect.objectContaining({ lockScroll: false })
+    );
+    expect(
+      (wrapper.get("[data-field=name]").element as HTMLInputElement).value
+    ).toBe("Remote");
+    expect(wrapper.find("[data-testid=agent-editor-reload]").exists()).toBe(
+      false
+    );
+    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await flushPromises();
+    expect(mocks.save.mock.calls[0][0].repositoryRevision).toBe(4);
+    wrapper.unmount();
+  });
+  it("detects restored content at the same saved version without replacing the open draft", async () => {
+    const wrapper = openDialog();
+    await flushPromises();
+    mocks.agents.set("agent-a", { ...agent("agent-a", 0.8), name: "Restored" });
+    mocks.generations["agent-a"] = 1;
+    await flushPromises();
+    expect(wrapper.find("[data-testid=agent-editor-reload]").exists()).toBe(
+      true
+    );
+    expect(
+      (wrapper.get("[data-field=name]").element as HTMLInputElement).value
+    ).toBe("agent-a");
     wrapper.unmount();
   });
   it("retries preset-resource failure with the already created identity and saved version", async () => {

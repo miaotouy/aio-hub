@@ -137,6 +137,7 @@ enum WorkerFrame {
     RecallBackupProgress {
         payload: Value,
     },
+    AgentsChanged {},
     UserProfilesChanged {},
     ChatPipelineSettingsChanged {},
     ChatSettingsChanged {},
@@ -477,6 +478,9 @@ async fn start_locked(
                         .last_heartbeat_at
                         .store(at.unwrap_or_else(now_millis), Ordering::SeqCst);
                 }
+                Ok(WorkerFrame::AgentsChanged {}) => {
+                    let _ = reader_app.emit("agents://changed", ());
+                }
                 Ok(WorkerFrame::UserProfilesChanged {}) => {
                     let _ = reader_app.emit("user-profiles://changed", ());
                 }
@@ -616,6 +620,7 @@ async fn start_locked(
                 WorkerFrame::Response { .. }
                 | WorkerFrame::AssetEvent { .. }
                 | WorkerFrame::RecallBackupProgress { .. }
+                | WorkerFrame::AgentsChanged {}
                 | WorkerFrame::UserProfilesChanged {}
                 | WorkerFrame::SkillSettingsChanged {}
                 | WorkerFrame::VcpSettingsChanged {}

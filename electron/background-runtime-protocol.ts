@@ -36,6 +36,7 @@ import type {
   BackgroundDistilleryRecipesChangedEvent,
   BackgroundDistilleryCookiesChangedEvent,
   BackgroundUserProfilesChangedEvent,
+  BackgroundAgentsChangedEvent,
   BackgroundJsRuntimeRequest,
   BackgroundJsRuntimeResponse,
 } from "../src/background-runtime/protocol";
@@ -54,6 +55,7 @@ export type BackgroundWorkerMessage =
   | { type: "heartbeat" }
   | { type: "response"; response: BackgroundJsRuntimeResponse }
   | BackgroundUserProfilesChangedEvent
+  | BackgroundAgentsChangedEvent
   | BackgroundChatPipelineSettingsChangedEvent
   | BackgroundQuickActionsChangedEvent
   | BackgroundChatSettingsChangedEvent

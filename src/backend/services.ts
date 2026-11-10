@@ -231,7 +231,8 @@ export class BackendServices {
       import("./worldbooks/repository").WorldbooksRepository,
       "importMany"
     >,
-    agentPresetRoot?: string
+    agentPresetRoot?: string,
+    publishAgentsChanged?: () => void
   ) {
     this.assetSettings = new AssetManagerSettingsRepository(
       root,
@@ -329,7 +330,7 @@ export class BackendServices {
       root,
       publishUserProfilesChanged
     );
-    const agents = (this.agents = new AgentRepository(root));
+    const agents = (this.agents = new AgentRepository(root, publishAgentsChanged));
     const registry = (this.registry = new BackendToolRegistry(
       createModuleLogger("backend/tools")
     ));
@@ -383,9 +384,18 @@ export class BackendServices {
       await this.repositoryFiles.assertLegacyTransferOpen(command);
       await this.repositoryInputs.verify(command);
     });
-    repositoryArchives.setImportScope((action) =>
-      this.repositoryAccess.restore(action)
-    );
+    repositoryArchives.setImportScope(async (action) => {
+      try {
+        return await this.repositoryAccess.restore(action);
+      } finally {
+        // Notify after restore admission is released, including a replay or repaired rollback.
+        try {
+          publishAgentsChanged?.();
+        } catch {
+          // Committed restoration remains authoritative.
+        }
+      }
+    });
     const repositoryFiles = (this.repositoryFiles =
       new RepositoryFileTransaction(root, (operationId) =>
         repositoryFileCommitted(root, operationId)

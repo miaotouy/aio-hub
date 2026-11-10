@@ -18,6 +18,7 @@
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 
 import { reactive, watch, ref, computed } from "vue";
+import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
 import type {
   ChatAgent,
@@ -162,6 +163,58 @@ const currentEditingAgent = computed(() => {
 // 编辑表单
 const editForm = reactive(JSON.parse(JSON.stringify(defaultFormState)));
 let loadFormRequestId = 0;
+const isReloading = ref(false);
+let openedGeneration = 0;
+const repositoryUpdate = computed(() => {
+  if (props.mode !== "edit" || !props.visible || isSaving.value) return null;
+  const id = localAgentId.value;
+  if (!id || editForm.repositoryRevision == null) return null;
+  const pending = agentStore.repositoryUpdates?.[id];
+  if (pending) return pending;
+  const current = agentStore.getAgentById(id);
+  if (!current) return "deleted";
+  return (agentStore.repositoryGenerations?.[id] ?? 0) !== openedGeneration ||
+    current.repositoryRevision !== editForm.repositoryRevision
+    ? "updated"
+    : null;
+});
+async function reloadSavedConfiguration() {
+  if (isReloading.value || isSaving.value) return;
+  const id = localAgentId.value,
+    request = loadFormRequestId;
+  if (!id) return;
+  isReloading.value = true;
+  try {
+    await ElMessageBox.confirm(
+      "重新加载会替换当前编辑草稿，是否继续？",
+      "重新加载智能体",
+      {
+        confirmButtonText: "重新加载",
+        cancelButtonText: "保留草稿",
+        type: "warning",
+        lockScroll: false,
+      }
+    );
+    if (request !== loadFormRequestId) return;
+    const saved = await agentStore.reloadSavedAgent(id);
+    if (request !== loadFormRequestId) return;
+    if (!saved) {
+      customMessage.warning("智能体已删除");
+      handleClose();
+      return;
+    }
+    await loadFormData();
+  } catch (error) {
+    if (error !== "cancel" && error !== "close")
+      customMessage.error(
+        error instanceof Error
+          ? error.message
+          : "重新加载失败，请保留草稿并重试"
+      );
+  } finally {
+    isReloading.value = false;
+  }
+}
 
 // 加载表单数据
 const loadFormData = async () => {
@@ -192,6 +245,9 @@ const loadFormData = async () => {
       props.agent ||
       {};
   }
+
+  openedGeneration =
+    agentStore.repositoryGenerations?.[editingAgentId || ""] ?? 0;
 
   // 1. 彻底重置为默认值（使用 JSON 深拷贝确保引用断开）
   const defaults = JSON.parse(JSON.stringify(defaultFormState));
@@ -255,6 +311,11 @@ const switchToAgent = async (targetAgent: ChatAgent) => {
   }
 
   // 校验当前表单（复用保存逻辑的校验）
+  if (repositoryUpdate.value) {
+    customMessage.warning("保存内容已变化，请保留草稿并重新加载后合并");
+    return false;
+  }
+
   if (!editForm.name.trim()) {
     customMessage.warning("当前正在编辑的智能体名称不能为空，请先修正后再切换");
     return;
@@ -340,6 +401,11 @@ const handleSave = async (
   if (isSaving.value || (isSwitching.value && !options.overrideAgentId))
     return false;
 
+  if (repositoryUpdate.value) {
+    customMessage.warning("保存内容已变化，请保留草稿并重新加载后合并");
+    return false;
+  }
+
   if (!editForm.name.trim()) {
     customMessage.warning("智能体名称不能为空");
     return;
@@ -404,6 +470,8 @@ const handleSave = async (
     );
 
     if (savingFormRequestId !== loadFormRequestId) return false;
+    openedGeneration =
+      agentStore.repositoryGenerations?.[localAgentId.value || ""] ?? 0;
     editForm.repositoryRevision =
       agentStore.getAgentById(localAgentId.value || "")?.repositoryRevision ??
       editForm.repositoryRevision;
@@ -436,6 +504,20 @@ const handleSave = async (
     width="90%"
     height="90vh"
   >
+    <div v-if="repositoryUpdate" class="repository-update" role="status">
+      <span>{{
+        repositoryUpdate === "deleted"
+          ? "智能体已删除，当前编辑草稿已保留。"
+          : "智能体已有新的保存内容，当前编辑草稿已保留。"
+      }}</span>
+      <el-button
+        :loading="isReloading"
+        :disabled="isSaving"
+        @click="reloadSavedConfiguration"
+        data-testid="agent-editor-reload"
+        >重新加载</el-button
+      >
+    </div>
     <AgentEditor
       :modelValue="editForm"
       @update:modelValue="Object.assign(editForm, $event)"
@@ -502,6 +584,16 @@ const handleSave = async (
 </template>
 
 <style scoped>
+.repository-update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+  border-bottom: 1px solid var(--border-color);
+}
 .dialog-footer {
   display: flex;
   justify-content: space-between;

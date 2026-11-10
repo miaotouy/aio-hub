@@ -23,6 +23,11 @@ import type { ChatMessageNode } from "@/tools/llm-chat/types";
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { defineStore } from "pinia";
+import { toRaw } from "vue";
+import { listen } from "@/platform/native/events";
+import { hasNativeRuntimeMarker } from "@/platform/core/env";
+import { AGENTS_CHANGED_EVENT } from "@/shared/runtime/agents";
+import { AgentProjection, type AgentRepositoryUpdate } from "./agentProjection";
 import { copyAgentInBackground } from "../services/agentCopyClient";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createDefaultAgentTemplate } from "../config/defaultAgentTemplate";
@@ -53,13 +58,34 @@ import type {
 
 const logger = createModuleLogger("llm-chat/agentStore");
 const errorHandler = createModuleErrorHandler("llm-chat/agentStore");
-let loadAgentsPromise: Promise<boolean> | null = null;
-const agentWriteQueue = new Map<string, Promise<void>>();
+interface Loading {
+  promise: Promise<boolean>;
+  again: boolean;
+  disposed: boolean;
+}
+const loading = new WeakMap<object, Loading>();
+const projections = new WeakMap<object, AgentProjection>();
+const observers = new WeakMap<
+  object,
+  { disposed: boolean; unlisten?: () => void }
+>();
+function projection(store: object) {
+  const owner = toRaw(store);
+  let state = projections.get(owner);
+  if (!state) {
+    state = new AgentProjection();
+    projections.set(owner, state);
+  }
+  return state;
+}
+let writeEpoch = 0;
+const agentWriteQueue = new Map<string, Promise<unknown>>();
 
-function enqueueAgentWrite(
+function enqueueAgentWrite<T>(
   agentId: string,
-  write: () => Promise<void>
-): Promise<void> {
+  write: () => Promise<T>
+): Promise<T> {
+  writeEpoch++;
   const pending = (agentWriteQueue.get(agentId) ?? Promise.resolve())
     .catch(() => {})
     .then(write);
@@ -145,11 +171,15 @@ export type {
 interface AgentStoreState {
   /** 所有智能体列表 */
   agents: ChatAgent[];
+  repositoryUpdates: Record<string, AgentRepositoryUpdate>;
+  repositoryGenerations: Record<string, number>;
 }
 
 export const useAgentStore = defineStore("llmChatAgent", {
   state: (): AgentStoreState => ({
     agents: [],
+    repositoryUpdates: {},
+    repositoryGenerations: {},
   }),
 
   getters: {
@@ -190,6 +220,44 @@ export const useAgentStore = defineStore("llmChatAgent", {
     },
   },
   actions: {
+    /** Subscribe before reading so a commit during initial loading is reconciled too. */
+    observeChanges() {
+      const owner = toRaw(this);
+      if (observers.has(owner) || !hasNativeRuntimeMarker()) return;
+      const observation: { disposed: boolean; unlisten?: () => void } = {
+        disposed: false,
+      };
+      observers.set(owner, observation);
+      const dispose = this.$dispose.bind(this);
+      this.$dispose = () => {
+        if (observation.disposed) return;
+        observation.disposed = true;
+        observation.unlisten?.();
+        const pending = loading.get(owner);
+        if (pending) pending.disposed = true;
+        observers.delete(owner);
+        projections.delete(owner);
+        dispose();
+      };
+      void listen(AGENTS_CHANGED_EVENT, () => {
+        if (!observation.disposed) void this.loadAgents(true);
+      })
+        .then((stop) => {
+          if (observation.disposed) stop();
+          else {
+            observation.unlisten = stop;
+            void this.loadAgents(true);
+          }
+        })
+        .catch((error) => {
+          if (observation.disposed) return;
+          observers.delete(owner);
+          errorHandler.handle(error, {
+            userMessage: "智能体同步连接失败，请重新打开窗口",
+            showToUser: true,
+          });
+        });
+    },
     /**
      * 创建新智能体
      * @param name 智能体名称
@@ -331,9 +399,13 @@ export const useAgentStore = defineStore("llmChatAgent", {
       await enqueueAgentWrite(agentId, async () => {
         const current = this.agents.find((agent) => agent.id === agentId);
         if (!current) throw new Error("智能体已删除，请保留草稿并重新加载");
+        if (this.repositoryUpdates[agentId])
+          throw new Error("智能体保存内容已变化，请保留草稿并重新加载后合并");
         const before = copyAgent(current);
         const receipt = await useAgentStorage().persistAgent(snapshot);
         snapshot.repositoryRevision = receipt.revision;
+        projection(this).remember(snapshot);
+        delete this.repositoryUpdates[agentId];
         const latest = this.agents.find((agent) => agent.id === agentId);
         if (latest)
           Object.assign(latest, mergeAgentSnapshot(snapshot, before, latest));
@@ -413,6 +485,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
           );
           const saved = await useAgentStorage().loadAgent(receipt.id);
           if (!saved) throw new Error("智能体已复制，请重新加载后查看");
+          projection(this).remember(saved);
           const index = this.agents.findIndex((agent) => agent.id === saved.id);
           if (index === -1) this.agents.push(saved);
           else this.agents[index] = saved;
@@ -447,6 +520,8 @@ export const useAgentStore = defineStore("llmChatAgent", {
           (item) => item.id === agentId
         );
         if (currentIndex !== -1) this.agents.splice(currentIndex, 1);
+        projection(this).forget(agentId);
+        delete this.repositoryUpdates[agentId];
       });
 
       logger.info("智能体已删除", { agentId, name: agent.name });
@@ -471,6 +546,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
           const index = this.agents.findIndex((a) => a.id === agentId);
           if (index !== -1) {
             this.agents[index] = fullAgent;
+            projection(this).remember(fullAgent);
             logger.info("智能体详情按需加载完成", { agentId });
             return fullAgent;
           }
@@ -496,6 +572,8 @@ export const useAgentStore = defineStore("llmChatAgent", {
         await importPresetAssetsInBackground(agentId, revision);
         const saved = await useAgentStorage().loadAgent(agentId);
         if (!saved) throw new Error("预设资源操作已完成，请重新加载智能体");
+        projection(this).remember(saved);
+        delete this.repositoryUpdates[agentId];
         const current = this.getAgentById(agentId);
         if (current)
           Object.assign(current, mergeAgentSnapshot(saved, before, current));
@@ -563,6 +641,8 @@ export const useAgentStore = defineStore("llmChatAgent", {
         );
         const receipt = await storage.persistAgent(copyAgent(snapshot));
         if (receipt) snapshot.repositoryRevision = receipt.revision;
+        projection(this).remember(snapshot);
+        delete this.repositoryUpdates[agentId];
 
         const current = this.agents.find((item) => item.id === agentId);
         if (!current) return;
@@ -686,12 +766,20 @@ export const useAgentStore = defineStore("llmChatAgent", {
       enqueueAgentWrite(agent.id, async () => {
         const current = this.agents.find((item) => item.id === agent.id);
         if (current) {
+          if (this.repositoryUpdates[agent.id])
+            throw new Error("智能体保存内容已变化，请保留草稿并重新加载后合并");
           reconcilePresetGroupSelection(
             current.presetMessages ?? [],
             current.presetGroups
           );
-          const receipt = await persistAgentToStorage(copyAgent(current));
-          if (receipt) current.repositoryRevision = receipt.revision;
+          const snapshot = copyAgent(current);
+          const receipt = await persistAgentToStorage(copyAgent(snapshot));
+          if (receipt) {
+            current.repositoryRevision = receipt.revision;
+            snapshot.repositoryRevision = receipt.revision;
+            projection(this).remember(snapshot);
+            delete this.repositoryUpdates[agent.id];
+          }
         }
       }).catch((error) =>
         errorHandler.handle(error as Error, {
@@ -711,50 +799,96 @@ export const useAgentStore = defineStore("llmChatAgent", {
     /**
      * 从文件加载智能体（全量加载，杜绝没详情的索引导致数据损坏）
      */
-    async loadAgents(): Promise<boolean> {
-      if (loadAgentsPromise) return loadAgentsPromise;
-
-      loadAgentsPromise = (async () => {
-        try {
-          const { loadAgentsState } = useAgentStorage();
-          const { agents, indexedCount, issues } = await loadAgentsState();
-          if (issues?.length)
-            customMessage.warning(
-              issues
-                .map((issue) => issue.message)
-                .filter((value, index, all) => all.indexOf(value) === index)
-                .join("；")
-            );
-
-          if (agents.length > 0) {
-            this.agents = agents;
-            logger.info("全量加载智能体成功", {
-              agentCount: this.agents.length,
-            });
-            return agents.length === indexedCount;
-          } else if (indexedCount === 0) {
-            this.agents = [];
-            await this.createDefaultAgents();
-            return true;
-          } else {
-            logger.warn("智能体详情暂时不可读，保留磁盘索引", {
-              indexedCount,
-            });
-            return false;
+    async loadAgents(invalidate = false): Promise<boolean> {
+      const owner = toRaw(this);
+      this.observeChanges();
+      const pending = loading.get(owner);
+      if (pending) {
+        if (invalidate) pending.again = true;
+        return pending.promise;
+      }
+      const operation: Loading = {
+        promise: Promise.resolve(false),
+        again: false,
+        disposed: false,
+      };
+      operation.promise = (async () => {
+        let preserve = invalidate || projection(this).initialized,
+          complete = false;
+        do {
+          operation.again = false;
+          try {
+            // Wait accepted local writes; discard a snapshot if a new write started during its read.
+            const epoch = writeEpoch;
+            await Promise.allSettled([...agentWriteQueue.values()]);
+            const snapshot = await useAgentStorage().loadAgentsState();
+            if (operation.disposed) return false;
+            if (epoch !== writeEpoch) {
+              operation.again = true;
+              preserve = true;
+              continue;
+            }
+            const { agents, indexedCount, issues = [] } = snapshot;
+            complete = agents.length === indexedCount && !issues.length;
+            if (issues.length)
+              customMessage.warning(
+                issues
+                  .map((issue) => issue.message)
+                  .filter((value, index, all) => all.indexOf(value) === index)
+                  .join("；")
+              );
+            if (preserve) {
+              const next = projection(this).reconcile(
+                this.agents,
+                { ...snapshot, issues },
+                this.repositoryUpdates
+              );
+              this.agents = next.agents;
+              this.repositoryUpdates = next.updates;
+              for (const id of next.changed)
+                this.repositoryGenerations[id] =
+                  (this.repositoryGenerations[id] ?? 0) + 1;
+            } else if (agents.length || indexedCount === 0) {
+              this.agents = agents;
+              projection(this).reset(agents);
+              this.repositoryUpdates = {};
+              if (indexedCount === 0) await this.createDefaultAgents();
+            }
+          } catch (error) {
+            complete = false;
+            if (!operation.disposed)
+              errorHandler.handle(error as Error, {
+                userMessage: "加载智能体失败",
+                showToUser: invalidate,
+              });
           }
-        } catch (error) {
-          errorHandler.handle(error as Error, {
-            userMessage: "加载智能体失败",
-            showToUser: false,
-          });
-          // 保留当前内存状态，避免读取失败被误判为纯净安装。
-          return false;
-        } finally {
-          loadAgentsPromise = null;
-        }
-      })();
+          preserve = true;
+        } while (operation.again && !operation.disposed);
+        return complete;
+      })().finally(() => {
+        if (loading.get(owner) === operation) loading.delete(owner);
+      });
+      loading.set(owner, operation);
+      return operation.promise;
+    },
 
-      return loadAgentsPromise;
+    /** Explicit user reload accepts saved content; callers confirm discarding their draft first. */
+    async reloadSavedAgent(agentId: string): Promise<ChatAgent | null> {
+      let saved: ChatAgent | null = null;
+      await enqueueAgentWrite(agentId, async () => {
+        saved = await useAgentStorage().loadAgent(agentId);
+        const index = this.agents.findIndex((agent) => agent.id === agentId);
+        if (saved) {
+          projection(this).remember(saved);
+          if (index >= 0) this.agents.splice(index, 1, saved);
+          else this.agents.push(saved);
+        } else {
+          if (index >= 0) this.agents.splice(index, 1);
+          projection(this).forget(agentId);
+        }
+        delete this.repositoryUpdates[agentId];
+      });
+      return saved;
     },
 
     /**
@@ -765,35 +899,39 @@ export const useAgentStore = defineStore("llmChatAgent", {
       removed: boolean;
       missing: boolean;
     }> {
-      const { refreshAgentFromFile } = useAgentStorage();
-      const result = await refreshAgentFromFile(
-        agentId,
-        this.agents.find((agent) => agent.id === agentId)?.repositoryRevision
-      );
-      const index = this.agents.findIndex((agent) => agent.id === agentId);
+      return enqueueAgentWrite(agentId, async () => {
+        const { refreshAgentFromFile } = useAgentStorage();
+        const result = await refreshAgentFromFile(
+          agentId,
+          this.agents.find((agent) => agent.id === agentId)?.repositoryRevision
+        );
+        const index = this.agents.findIndex((agent) => agent.id === agentId);
 
-      if (result.agent) {
-        if (index >= 0) {
-          this.agents.splice(index, 1, result.agent);
-        } else {
-          this.agents.push(result.agent);
+        if (result.agent) {
+          projection(this).remember(result.agent);
+          delete this.repositoryUpdates[agentId];
+          if (index >= 0) {
+            this.agents.splice(index, 1, result.agent);
+          } else {
+            this.agents.push(result.agent);
+          }
+
+          logger.info("智能体内存状态已刷新", { agentId });
+          return result;
         }
 
-        logger.info("智能体内存状态已刷新", { agentId });
+        if (result.missing) {
+          logger.warn("智能体配置文件不存在，内存状态保持不变", { agentId });
+          return result;
+        }
+
+        if (result.removed && index >= 0) {
+          this.agents.splice(index, 1);
+          logger.info("智能体已从内存列表移除", { agentId });
+        }
+
         return result;
-      }
-
-      if (result.missing) {
-        logger.warn("智能体配置文件不存在，内存状态保持不变", { agentId });
-        return result;
-      }
-
-      if (result.removed && index >= 0) {
-        this.agents.splice(index, 1);
-        logger.info("智能体已从内存列表移除", { agentId });
-      }
-
-      return result;
+      });
     },
 
     /**

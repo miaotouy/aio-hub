@@ -108,7 +108,10 @@ export class AgentRepository {
   private readonly logger = createModuleLogger("backend/agents");
   private initialized?: Promise<void>;
   private issues: AgentRepositoryIssue[] = [];
-  constructor(private readonly root: string) {}
+  constructor(
+    private readonly root: string,
+    private readonly changed?: () => void
+  ) {}
   private filename(id: string) {
     identity(id);
     return this.safe(`agent-manager/repository/${id}.json`);
@@ -205,6 +208,11 @@ export class AgentRepository {
       await this.filename(record.id),
       JSON.stringify(record, null, 2)
     );
+    try {
+      this.changed?.();
+    } catch (error) {
+      this.logger.warn("智能体已保存，变更通知待窗口刷新", { error });
+    }
   }
   private snapshot(record: RecordFile): ChatAgent | null {
     return record.document

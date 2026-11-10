@@ -63,3 +63,6 @@ export function createAgentRepositoryClient(
       transport.call("agents.refreshFile", command),
   };
 }
+
+/** Host-authored invalidation; Agent documents stay in direct repository replies. */
+export const AGENTS_CHANGED_EVENT = "agents://changed";

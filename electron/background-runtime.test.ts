@@ -320,6 +320,7 @@ it.each([
   ["startup-changed", "onStartupChanged"],
   ["plugins-changed", "onPluginsChanged"],
   ["user-profiles-changed", "onUserProfilesChanged"],
+  ["agents-changed", "onAgentsChanged"],
   ["chat-pipeline-settings-changed", "onPipelineSettingsChanged"],
   ["chat-settings-changed", "onChatSettingsChanged"],
   ["quick-actions-changed", "onQuickActionsChanged"],

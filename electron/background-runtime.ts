@@ -82,6 +82,7 @@ interface Host {
   onAssetEvent?(event: string, payload: unknown): void;
   spawnWorker(): NativeWorker;
   onUserProfilesChanged?(): void;
+  onAgentsChanged?(): void;
   onPipelineSettingsChanged?(): void;
   onChatSettingsChanged?(): void;
   onQuickActionsChanged?(): void;
@@ -270,6 +271,16 @@ export class BackgroundRuntime {
           this.host.onKeyState?.(message.snapshot);
         } catch {
           /* A detached view cannot invalidate a committed key transaction. */
+        }
+      } else if (
+        message?.type === "agents-changed" &&
+        instance.ready &&
+        !instance.stopping
+      ) {
+        try {
+          this.host.onAgentsChanged?.();
+        } catch {
+          /* A view cannot reject a committed Agent. */
         }
       } else if (
         message?.type === "user-profiles-changed" &&

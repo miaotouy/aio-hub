@@ -170,7 +170,8 @@ export class BackgroundRuntimeServices {
     publishDistilleryCookiesChanged?: () => void,
     publishQuickActionsChanged?: () => void,
     publishTranscriptionSettingsChanged?: () => void,
-    publishAssetSettingsChanged?: () => void
+    publishAssetSettingsChanged?: () => void,
+    publishAgentsChanged?: () => void
   ) {
     if (root) {
       if (context?.ownedAssets) {
@@ -268,7 +269,8 @@ export class BackgroundRuntimeServices {
           this.worldbooks!.readMany(ids, signal, 64 * 1024 * 1024),
         context?.ownedAssets,
         this.worldbooks,
-        context?.agentPresetRoot
+        context?.agentPresetRoot,
+        publishAgentsChanged
       );
       this.backend.repositoryArchives.registerDomains(
         this.worldbooks.repositoryDomain()

@@ -147,3 +147,5 @@ export type BackgroundTranscriptionSettingsChangedEvent = {
 export type BackgroundAssetSettingsChangedEvent = {
   type: "asset-settings-changed";
 };
+
+export type BackgroundAgentsChangedEvent = { type: "agents-changed" };

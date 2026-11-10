@@ -163,10 +163,12 @@ const initialize = (
     () => write({ type: "distillery-cookies-changed" }),
     () => write({ type: "quick-actions-changed" }),
     () => write({ type: "transcription-settings-changed" }),
-    () => write({ type: "asset-settings-changed" })
+    () => write({ type: "asset-settings-changed" }),
+    () => write({ type: "agents-changed" })
   );
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
   write({ type: "canvas-runtime-changed" });
+  write({ type: "agents-changed" });
 };
 const heartbeat = setInterval(
   () => write({ type: "heartbeat", at: Date.now() }),

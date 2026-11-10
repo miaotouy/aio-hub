@@ -253,6 +253,7 @@ const backgroundRuntime = new BackgroundRuntime({
   },
   onRecallBackupProgress: (payload) => publish("recall-backup-progress", payload),
   onAssetEvent: (event, payload) => publish(event, payload),
+  onAgentsChanged: () => publish("agents://changed", null),
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),
   onChatSettingsChanged: () => publish('chat-settings://changed', null),

@@ -301,3 +301,63 @@ describe("Agent authoritative repository", () => {
     }
   });
 });
+
+// Protect invalidation after durable acceptance; observer failures and receipt replay cannot change repository semantics.
+it("publishes only committed Agent mutations, including baseline admission and external-file refresh", async () => {
+  const changed = vi.fn(),
+    repository = new AgentRepository(root, changed),
+    operationId = crypto.randomUUID();
+  const command = { operationId, expectedRevision: null, agent: fixture() };
+  await repository.save(command);
+  expect(changed).toHaveBeenCalledTimes(1);
+  await repository.save(command);
+  await repository.list();
+  await repository.get("agent-1");
+  expect(changed).toHaveBeenCalledTimes(1);
+  await expect(
+    save(repository, { ...fixture(), name: "Stale" }, 5)
+  ).rejects.toMatchObject({ code: "AGENT_REVISION_CONFLICT" });
+  expect(changed).toHaveBeenCalledTimes(1);
+  await put("agent-manager/agents/agent-1/agent.json", {
+    ...fixture(),
+    name: "External",
+  });
+  await repository.refreshFile({
+    id: "agent-1",
+    operationId: crypto.randomUUID(),
+    expectedRevision: 1,
+  });
+  expect(changed).toHaveBeenCalledTimes(2);
+  await repository.delete({
+    id: "agent-1",
+    operationId: crypto.randomUUID(),
+    expectedRevision: 2,
+  });
+  expect(changed).toHaveBeenCalledTimes(3);
+  await repository.materializeMissing(fixture());
+  expect(changed).toHaveBeenCalledTimes(4);
+  await repository.materializeMissing(fixture());
+  expect(changed).toHaveBeenCalledTimes(4);
+});
+it("keeps acceptance durable when a projection observer throws and emits nothing for a rejected disk commit", async () => {
+  const changed = vi.fn(() => {
+      throw Error("detached observer");
+    }),
+    repository = new AgentRepository(root, changed);
+  await expect(save(repository, fixture())).resolves.toMatchObject({
+    revision: 1,
+  });
+  expect(changed).toHaveBeenCalledOnce();
+  const rename = fs.rename.bind(fs);
+  vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    if (String(to).includes(`${path.sep}repository${path.sep}`))
+      throw Error("disk unavailable");
+    return rename(from, to);
+  });
+  await expect(
+    save(repository, { ...fixture(), name: "Lost" }, 1)
+  ).rejects.toThrow("disk unavailable");
+  expect(changed).toHaveBeenCalledOnce();
+  vi.restoreAllMocks();
+  expect((await repository.get("agent-1"))!.name).toBe("Agent");
+});

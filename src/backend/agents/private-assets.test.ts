@@ -12,7 +12,11 @@ import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import {
   AGENT_ASSET_TOOL,
   AGENT_ASSET_MAX_BYTES,
+  AGENT_ASSET_RESTORE_INPUT,
+  type AgentAssetRestoreResult,
 } from "../../shared/runtime/agent-assets";
+import { applyAgentResourceChanges } from "../../shared/agents/resource-references";
+import * as transfer from "../file-operator/transfer";
 import type { ToolArguments } from "../../shared/runtime/tools";
 let home: string,
   root: string,
@@ -439,4 +443,266 @@ it("reattaches retained private publication recovery after restart and supports 
       .fileRecoveryResolvedAt
   ).toEqual(expect.any(Number));
   expect(await fs.readFile(retained, "utf8")).toBe("concurrent user content");
+});
+
+const restoreUpload = async (
+  config: object,
+  files: { path: string; offset: number; size: number }[],
+  bytes = pixel
+) => {
+  const input = await upload(AGENT_ASSET_RESTORE_INPUT, bytes);
+  return {
+    agentId: input.agentId,
+    source: input.source,
+    config: JSON.parse(JSON.stringify(config)),
+    files,
+  };
+};
+// Imported assets protect the resource-only patch contract and leave persisted configuration to its owner.
+it("restores typed nested resources once, preserves prose and old files, and reuses the original receipt", async () => {
+  const old = await put(
+    "agent-manager/agents/one/agent.json",
+    "original config"
+  );
+  const previous = await put(
+    "agent-manager/agents/one/assets/pic.png",
+    "previous image"
+  );
+  const names = [
+    "assets/avatar.png",
+    "assets/pic.png",
+    "assets/thumb.png",
+    "assets/empty.bin",
+  ];
+  const files = names.map((name, index) => ({
+    path: name,
+    offset: index < 3 ? index * pixel.length : 3 * pixel.length,
+    size: index < 3 ? pixel.length : 0,
+  }));
+  const config = {
+    icon: "avatar.png",
+    avatarHistory: ["assets/avatar.png"],
+    assetGroups: [{ icon: "assets/avatar.png" }],
+    assets: [
+      { path: "assets/pic.png", thumbnailPath: "assets/thumb.png" },
+      { path: "assets/empty.bin" },
+    ],
+    description: "assets/pic.png",
+    presetMessages: [{ content: "assets/avatar.png" }],
+    plugin: { icon: "assets/avatar.png" },
+  };
+  const args = await restoreUpload(
+    config,
+    files,
+    Buffer.concat([pixel, pixel, pixel])
+  );
+  const operationId = crypto.randomUUID();
+  const c = client(),
+    receipt = await c.submit({
+      toolId: AGENT_ASSET_TOOL,
+      method: "restore",
+      args,
+      operationId,
+    });
+  // A new observer stands in for a reloaded window, with no task/input state copied.
+  const task = await client().waitForTask(receipt.id);
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  expect(task.requestSummary).toBeNull();
+  const result = task.result as unknown as AgentAssetRestoreResult;
+  expect(result.directory).toMatch(/^assets\/import-/);
+  expect(result.changes).toHaveLength(6);
+  const restored = applyAgentResourceChanges(config, result.changes);
+  expect(restored.icon).toBe(
+    "appdata://agent-manager/agents/one/" +
+      result.directory +
+      "/assets/avatar.png"
+  );
+  expect(restored.assetGroups[0].icon).toBe(restored.icon);
+  expect(restored.avatarHistory[0]).toBe(restored.icon);
+  expect(restored.assets[0]).toEqual({
+    path: result.directory + "/assets/pic.png",
+    thumbnailPath: result.directory + "/assets/thumb.png",
+  });
+  expect(restored.description).toBe(config.description);
+  expect(restored.presetMessages).toEqual(config.presetMessages);
+  expect(restored.plugin).toEqual(config.plugin);
+  expect(config.icon).toBe("avatar.png");
+  for (const [index, name] of names.entries())
+    expect(
+      await fs.readFile(
+        path.join(root, "agent-manager/agents/one", result.directory!, name)
+      )
+    ).toEqual(index < 3 ? pixel : Buffer.alloc(0));
+  expect(await fs.readFile(old, "utf8")).toBe("original config");
+  expect(await fs.readFile(previous, "utf8")).toBe("previous image");
+  expect(
+    (
+      await c.submit({
+        toolId: AGENT_ASSET_TOOL,
+        method: "restore",
+        args,
+        operationId,
+      })
+    ).id
+  ).toBe(receipt.id);
+  expect(
+    await fs.readdir(path.join(root, "agent-manager/agents/one/assets"))
+  ).toHaveLength(2);
+  await expect(query("restore", args)).rejects.toThrow();
+});
+it("returns an empty patch without publishing when the package has no referenced resources", async () => {
+  const args = await restoreUpload({ description: "assets/pic.png" }, [
+    { path: "assets/pic.png", offset: 0, size: pixel.length },
+  ]);
+  expect((await run("restore", args)).result).toEqual({
+    directory: null,
+    changes: [],
+  });
+  await expect(
+    fs.stat(path.join(root, "agent-manager/agents/one"))
+  ).rejects.toThrow();
+});
+it.each([
+  [{ path: "assets/../../outside", offset: 0, size: 1 }],
+  [
+    { path: "assets/A.png", offset: 0, size: 1 },
+    { path: "assets/a.png", offset: 1, size: 1 },
+  ],
+  [
+    { path: "assets/a", offset: 0, size: 1 },
+    { path: "assets/a/b", offset: 1, size: 1 },
+  ],
+  [{ path: "assets/a.png", offset: 1, size: 1 }],
+  [{ path: "assets/a.png", offset: 0, size: AGENT_ASSET_MAX_BYTES + 1 }],
+  [{ path: "assets/a.png", offset: 0, size: 1 }],
+])(
+  "rejects malformed manifests and byte ranges before publication: %j",
+  async (...manifest) => {
+    const args = await restoreUpload(
+      { icon: "assets/a.png" },
+      manifest as { path: string; offset: number; size: number }[]
+    );
+    const task = await run("restore", args);
+    expect(task.error?.code, JSON.stringify(task)).toBe("AGENT_ASSET_INVALID");
+    await expect(
+      fs.stat(path.join(root, "agent-manager/agents/one"))
+    ).rejects.toThrow();
+  }
+);
+it.each(["before", "after"])(
+  "preserves cancellation effects %s directory publication",
+  async (phase) => {
+    const config = await put(
+      "agent-manager/agents/one/agent.json",
+      "current config"
+    );
+    const original = transfer.publishDirectory;
+    vi.spyOn(transfer, "publishDirectory").mockImplementationOnce(
+      async (...args) => {
+        if (phase === "before") await client().cancel(args[3].taskId);
+        const target = await original(...args);
+        if (phase === "after") await client().cancel(args[3].taskId);
+        return target;
+      }
+    );
+    const c = client(),
+      receipt = await c.submit({
+        toolId: AGENT_ASSET_TOOL,
+        method: "restore",
+        operationId: crypto.randomUUID(),
+        args: await restoreUpload({ icon: "assets/pic.png" }, [
+          { path: "assets/pic.png", offset: 0, size: pixel.length },
+        ]),
+      });
+    await c.waitForTask(receipt.id);
+    await c.cancelAndDrain(receipt.id);
+    const task = await c.waitForTask(receipt.id);
+    expect(task.status).toBe("cancelled");
+    expect(await fs.readFile(config, "utf8")).toBe("current config");
+    if (phase === "after") {
+      expect(task.error?.code).toBe("AGENT_ASSET_SAVED");
+      const details = task.result as unknown as AgentAssetRestoreResult;
+      expect(details.changes).toHaveLength(1);
+      expect(
+        await fs.readFile(
+          path.join(
+            root,
+            "agent-manager/agents/one",
+            details.directory!,
+            "assets/pic.png"
+          )
+        )
+      ).toEqual(pixel);
+    } else {
+      expect(
+        await fs.readdir(path.join(root, "agent-manager/agents/one"))
+      ).toEqual(["agent.json"]);
+    }
+  }
+);
+it("retains unexpected batch staging content and reattaches file recovery after restart", async () => {
+  let retained = "";
+  const original = ReplacementOperation.prototype.phase;
+  vi.spyOn(ReplacementOperation.prototype, "phase").mockImplementation(
+    function (this: ReplacementOperation, phase) {
+      original.call(this, phase);
+      if (phase === "publishing" && !retained) {
+        retained = path.join(this.record.stage, "user.txt");
+        writeFileSync(retained, "user content");
+      }
+    }
+  );
+  const task = await run(
+    "restore",
+    await restoreUpload({ icon: "assets/pic.png" }, [
+      { path: "assets/pic.png", offset: 0, size: pixel.length },
+    ])
+  );
+  expect(task.error?.code, JSON.stringify(task)).toBe(
+    "FILE_TRANSFER_RECOVERY_REQUIRED"
+  );
+  expect(task.result).toMatchObject({
+    directory: expect.stringMatching(/^assets\/import-/),
+    changes: [expect.objectContaining({ slot: "icon" })],
+  });
+  vi.restoreAllMocks();
+  await runtime.shutdown();
+  runtime = new BackgroundRuntimeServices(root);
+  await runtime.backend!.initialize();
+  const read = await client().read(task.id);
+  expect(read.fileRecoveryVersion).toBeTruthy();
+  await client().resolveFileRecovery(task.id, read.fileRecoveryVersion!);
+  expect(await fs.readFile(retained, "utf8")).toBe("user content");
+});
+it("keeps unrelated root thumbnails when a restored nested asset is removed", async () => {
+  await put(
+    "agent-manager/agents/one/assets/import-batch/assets/pic.png",
+    pixel
+  );
+  const rootThumb = await put(
+    "agent-manager/agents/one/assets/.thumbnails/pic.jpg",
+    pixel
+  );
+  expect(
+    (
+      await run("remove", {
+        agentId: "one",
+        paths: ["assets/import-batch/assets/pic.png"],
+      })
+    ).status
+  ).toBe("completed");
+  expect(await fs.readFile(rootThumb)).toEqual(pixel);
+});
+
+it("bounds resource references before publishing a highly repeated import configuration", async () => {
+  const task = await run(
+    "restore",
+    await restoreUpload({ avatarHistory: Array(8193).fill("assets/pic.png") }, [
+      { path: "assets/pic.png", offset: 0, size: pixel.length },
+    ])
+  );
+  expect(task.error?.code).toBe("AGENT_ASSET_INVALID");
+  await expect(
+    fs.stat(path.join(root, "agent-manager/agents/one"))
+  ).rejects.toThrow();
 });

@@ -5,6 +5,9 @@ import {
   AGENT_ASSET_TOOL,
   AGENT_ASSET_MAX_BYTES,
   AGENT_ASSET_CHUNK_BYTES,
+  AGENT_ASSET_RESTORE_INPUT,
+  type AgentAssetRestoreResult,
+  type AgentAssetRestoreFile,
   type AgentPrivateAssetInfo,
   type AgentAssetRemoval,
   type AgentAssetUpload,
@@ -56,12 +59,12 @@ export const listAgentPrivateAssets = (agentId: string) =>
 export const removeAgentPrivateAssets = (agentId: string, paths: string[]) =>
   execute<AgentAssetRemoval>("remove", { agentId, paths });
 /** File objects stay window input; bounded chunks feed a process-owned transient upload reservation. */
-export async function importAgentPrivateAsset(
+async function withAssetSource<T>(
   agentId: string,
   fileName: string,
-  input: File | string,
-  customId?: string
-): Promise<AgentPrivateAssetInfo> {
+  input: Blob | string,
+  consume: (source: AgentAssetSource) => Promise<T>
+): Promise<T> {
   let token: string | undefined;
   let handedOff = false;
   try {
@@ -99,16 +102,61 @@ export async function importAgentPrivateAsset(
       source = { kind: "upload", token };
     }
     handedOff = true;
-    return await execute<AgentPrivateAssetInfo>("import", {
-      agentId,
-      fileName,
-      ...(customId ? { customId } : {}),
-      source: { ...source },
-    });
+    return await consume(source);
   } finally {
     if (token && !handedOff)
       await query<JsonValue>("discardUpload", { agentId, token }).catch(
         () => {}
       );
   }
+}
+
+export function importAgentPrivateAsset(
+  agentId: string,
+  fileName: string,
+  input: File | string,
+  customId?: string
+): Promise<AgentPrivateAssetInfo> {
+  return withAssetSource(agentId, fileName, input, (source) =>
+    execute<AgentPrivateAssetInfo>("import", {
+      agentId,
+      fileName,
+      ...(customId ? { customId } : {}),
+      source: { ...source },
+    })
+  );
+}
+/** Only transient byte preparation happens in the window. The backend selects and publishes resource members. */
+export async function restoreAgentPrivateAssets(
+  agentId: string,
+  config: object,
+  assets: Record<string, ArrayBuffer>
+): Promise<AgentAssetRestoreResult> {
+  const snapshot = JSON.parse(JSON.stringify(config)) as JsonValue;
+  const files: AgentAssetRestoreFile[] = [],
+    parts: ArrayBuffer[] = [];
+  let offset = 0;
+  for (const [name, bytes] of Object.entries(assets)) {
+    files.push({
+      path: name.replace(/\\/g, "/"),
+      offset,
+      size: bytes.byteLength,
+    });
+    parts.push(bytes);
+    offset += bytes.byteLength;
+  }
+  if (files.length > 4096 || offset > AGENT_ASSET_MAX_BYTES)
+    throw Error("导入资产需在 4096 个文件、256 MiB 以内");
+  return withAssetSource(
+    agentId,
+    AGENT_ASSET_RESTORE_INPUT,
+    new Blob(parts),
+    (source) =>
+      execute<AgentAssetRestoreResult>("restore", {
+        agentId,
+        config: snapshot,
+        files: files.map((file) => ({ ...file })),
+        source: { ...source },
+      })
+  );
 }

@@ -27,3 +27,14 @@ export interface AgentAssetRemoval {
   removed: string[];
   failed: { path: string; message: string }[];
 }
+
+export const AGENT_ASSET_RESTORE_INPUT = "agent-import.bin";
+export interface AgentAssetRestoreFile {
+  path: string;
+  offset: number;
+  size: number;
+}
+export interface AgentAssetRestoreResult {
+  directory: string | null;
+  changes: import("../agents/resource-references").AgentResourceChange[];
+}

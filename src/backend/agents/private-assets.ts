@@ -20,13 +20,20 @@ import {
   AGENT_ASSET_TOOL,
   AGENT_ASSET_MAX_BYTES,
   AGENT_ASSET_CHUNK_BYTES,
+  AGENT_ASSET_RESTORE_INPUT,
+  type AgentAssetRestoreResult,
   type AgentPrivateAssetInfo,
   type AgentAssetImport,
   type AgentAssetRemoval,
 } from "../../shared/runtime/agent-assets";
+import type { JsonValue } from "../../shared/runtime/tools";
 import { isAgentId } from "../../shared/agents/identity";
 import { agentExportName } from "../../shared/runtime/agent-exports";
-import { publishFile } from "../file-operator/transfer";
+import {
+  validateAgentRestoreInput,
+  prepareAgentAssetRestore,
+} from "./asset-restore";
+import { publishFile, publishDirectory } from "../file-operator/transfer";
 import type { FileReplacementJournals } from "../file-operator/transfer-journal";
 import { FileOperationLanes } from "../file-operator/lanes";
 import {
@@ -416,6 +423,104 @@ export class AgentPrivateAssets {
       await file.close();
     }
   }
+  private claimUpload(id: string, fileName: string, token: string) {
+    const { entry } = this.upload({ agentId: id, token });
+    if (
+      entry.claimed ||
+      entry.fileName !== fileName ||
+      entry.offset !== entry.size
+    )
+      invalid("上传尚未完成或已交由后台保存");
+    entry.claimed = true;
+    entry.expiresAt = Infinity;
+    return token;
+  }
+  private async restore(
+    value: unknown,
+    context: ToolCallContext
+  ): Promise<AgentAssetRestoreResult> {
+    object(value);
+    fields(value, ["agentId", "config", "files", "source"]);
+    const id = agentId(value.agentId);
+    validateAgentRestoreInput(value.config, value.files);
+    const config = value.config as object,
+      files = value.files;
+    object(value.source);
+    fields(value.source, ["kind", "token"]);
+    if (value.source.kind !== "upload") invalid("请先上传导入资产");
+    const token = this.claimUpload(
+      id,
+      AGENT_ASSET_RESTORE_INPUT,
+      text(value.source.token, 64)
+    );
+    try {
+      return await this.lanes.run(
+        [await applicationPath(this.root, "agent-manager/agents")],
+        context.signal,
+        async () => {
+          const bytes = await this.source(
+            {
+              agentId: id,
+              fileName: AGENT_ASSET_RESTORE_INPUT,
+              source: { kind: "upload", token },
+            },
+            context
+          );
+          const directory = "assets/import-" + randomUUID();
+          const { entries, changes } = prepareAgentAssetRestore(
+            config,
+            files,
+            bytes,
+            id,
+            directory
+          );
+          context.signal.throwIfAborted();
+          if (!entries.size) return { directory: null, changes: [] };
+          const target = await this.target(id, directory, true);
+          const access = await this.access(id, context);
+          context.reportProgress("正在恢复导入资产", 0.2);
+          try {
+            await publishDirectory(
+              target,
+              entries,
+              access,
+              context,
+              this.journals
+            );
+          } catch (error) {
+            if (error instanceof ToolRecoveryError)
+              throw new ToolRecoveryError(error.code, error.message, {
+                ...(error.details &&
+                typeof error.details === "object" &&
+                !Array.isArray(error.details)
+                  ? error.details
+                  : {}),
+                directory,
+                changes: changes.map((change) => ({ ...change })),
+              });
+            throw error;
+          }
+          try {
+            await access.guard([target]);
+            context.signal.throwIfAborted();
+          } catch (error) {
+            throw new ToolRecoveryError(
+              "AGENT_ASSET_SAVED",
+              "导入资产已保存，请检查目录后继续处理",
+              {
+                directory,
+                changes: changes.map((change) => ({ ...change })),
+                reason: error instanceof Error ? error.message : String(error),
+              }
+            );
+          }
+          return { directory, changes };
+        }
+      );
+    } finally {
+      this.drop(token);
+    }
+  }
   private async importAsset(
     value: unknown,
     context: ToolCallContext
@@ -438,22 +543,10 @@ export class AgentPrivateAssets {
     const command = value as unknown as AgentAssetImport;
     const relative = this.base(id) + "/assets",
       folder = await applicationPath(this.root, relative);
-    let claimedToken: string | undefined;
-    if (command.source.kind === "upload") {
-      const { token, entry } = this.upload({
-        agentId: id,
-        token: command.source.token,
-      });
-      if (
-        entry.claimed ||
-        entry.fileName !== fileName ||
-        entry.offset !== entry.size
-      )
-        invalid("上传尚未完成或已交由后台保存");
-      entry.claimed = true;
-      entry.expiresAt = Infinity;
-      claimedToken = token;
-    }
+    const claimedToken =
+      command.source.kind === "upload"
+        ? this.claimUpload(id, fileName, command.source.token)
+        : undefined;
     try {
       return await this.lanes.run(
         [await applicationPath(this.root, "agent-manager/agents")],
@@ -663,33 +756,36 @@ export class AgentPrivateAssets {
                 await this.ports!.trashItem(item.target);
               }
               result.removed.push(relative);
-              const thumbnail =
-                "assets/.thumbnails/" +
-                stem(path.posix.basename(relative)) +
-                ".jpg";
-              try {
-                const folder = await applicationPath(
-                  this.root,
-                  this.base(id) + "/assets"
-                );
-                const siblings = await fs.readdir(folder);
-                const shared = siblings.some(
-                  (name) =>
-                    name !== path.posix.basename(relative) &&
-                    stem(name).toLowerCase() ===
-                      stem(path.posix.basename(relative)).toLowerCase()
-                );
-                if (!shared) {
-                  const target = await this.target(id, thumbnail, true),
-                    info = await optionalStat(target);
-                  if (info?.isFile()) await this.ports!.trashItem(target);
+              // Imported batches own their previews; a nested file must not delete a root sibling preview.
+              if (path.posix.dirname(relative) === "assets") {
+                const thumbnail =
+                  "assets/.thumbnails/" +
+                  stem(path.posix.basename(relative)) +
+                  ".jpg";
+                try {
+                  const folder = await applicationPath(
+                    this.root,
+                    this.base(id) + "/assets"
+                  );
+                  const siblings = await fs.readdir(folder);
+                  const shared = siblings.some(
+                    (name) =>
+                      name !== path.posix.basename(relative) &&
+                      stem(name).toLowerCase() ===
+                        stem(path.posix.basename(relative)).toLowerCase()
+                  );
+                  if (!shared) {
+                    const target = await this.target(id, thumbnail, true),
+                      info = await optionalStat(target);
+                    if (info?.isFile()) await this.ports!.trashItem(target);
+                  }
+                } catch (error) {
+                  logger.warn("资产已删除，缩略图等待清理", {
+                    agentId: id,
+                    path: thumbnail,
+                    error,
+                  });
                 }
-              } catch (error) {
-                logger.warn("资产已删除，缩略图等待清理", {
-                  agentId: id,
-                  path: thumbnail,
-                  error,
-                });
               }
             } catch (error) {
               result.failed.push({
@@ -732,6 +828,7 @@ export class AgentPrivateAssets {
       appendUpload: "接收文件分块",
       discardUpload: "释放上传",
       import: "上传资产",
+      restore: "恢复导入资产",
       remove: "删除资产",
     };
     return {
@@ -743,7 +840,7 @@ export class AgentPrivateAssets {
         this.timer.unref?.();
       },
       methods: Object.keys(labels).map((name) => ({
-        ...(name !== "import" && name !== "remove"
+        ...(!["import", "remove", "restore"].includes(name)
           ? { kind: "query" as const }
           : {}),
         timeoutMs: null,
@@ -756,10 +853,17 @@ export class AgentPrivateAssets {
           returnType: "object",
           agentCallable: false,
         },
-        invoke: async (args, context) => {
+        invoke: async (args, context): Promise<JsonValue> => {
           if (this.closing) throw Error("资产服务正在退出");
           if (name === "import")
             return { ...(await this.importAsset(args, context)) };
+          if (name === "restore") {
+            const r = await this.restore(args, context);
+            return {
+              directory: r.directory,
+              changes: r.changes.map((change) => ({ ...change })),
+            };
+          }
           if (name === "remove") {
             const r = await this.remove(args, context);
             return {

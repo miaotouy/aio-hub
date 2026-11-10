@@ -11,7 +11,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/services/backend-tools-client", () => ({
   backendToolsClient: mocks,
 }));
-import { importAgentPrivateAsset } from "./agentPrivateAssetClient";
+import {
+  importAgentPrivateAsset,
+  restoreAgentPrivateAssets,
+} from "./agentPrivateAssetClient";
 const file = () =>
   ({
     size: 3,
@@ -91,4 +94,45 @@ it("refreshes cancelled results after draining so partial effects reach the edit
     details: { savedPath: "assets/a.bin" },
   });
   expect(mocks.cancelAndDrain).toHaveBeenCalledWith("task");
+});
+
+it("streams a restore bundle in bounded chunks and hands its captured manifest to one durable task", async () => {
+  const bytes = new Uint8Array(2 * 1024 * 1024 + 3);
+  bytes[0] = 17;
+  bytes[bytes.length - 1] = 99;
+  const config = { icon: "avatar.png" };
+  mocks.query.mockImplementation(async (_tool, method, args) => {
+    if (method === "beginUpload") {
+      config.icon = "new.png";
+      return { token: "bundle", offset: 0 };
+    }
+    if (method === "appendUpload")
+      return { offset: args.offset + atob(args.data).length };
+    return null;
+  });
+  mocks.waitForTask.mockResolvedValue({
+    status: "completed",
+    result: { directory: "assets/batch", changes: [] },
+  });
+  await restoreAgentPrivateAssets("target", config, {
+    "assets\\avatar.png": bytes.buffer,
+  });
+  const chunks = mocks.query.mock.calls
+    .filter((c) => c[1] === "appendUpload")
+    .map((c) => c[2]);
+  expect(chunks.map((c) => atob(c.data).length)).toEqual([2 * 1024 * 1024, 3]);
+  expect(atob(chunks[0].data).charCodeAt(0)).toBe(17);
+  expect(atob(chunks[1].data).charCodeAt(2)).toBe(99);
+  expect(mocks.submit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      toolId: "agent-assets",
+      method: "restore",
+      args: {
+        agentId: "target",
+        config: { icon: "avatar.png" },
+        files: [{ path: "assets/avatar.png", offset: 0, size: bytes.length }],
+        source: { kind: "upload", token: "bundle" },
+      },
+    })
+  );
 });

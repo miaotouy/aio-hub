@@ -14,6 +14,7 @@
 
 import { reactive } from "vue";
 import { invoke } from "@/platform/native/core";
+import { readAgentPrivateResource } from "@/services/agent-private-resource-reader";
 
 const cache = reactive(
   new Map<
@@ -59,10 +60,10 @@ export async function acquireBlobUrl(src: string): Promise<string | null> {
   if (syncUrl) return syncUrl;
 
   try {
-    let bytes: number[];
+    let bytes: number[] | Uint8Array;
 
     if (src.startsWith("appdata://")) {
-      // 处理 appdata:// 协议，调用专用的资产读取命令
+      // Resolve the appdata resource namespace before selecting its owner.
       let pathPart = src.substring(10);
       // 移除 query string (如果存在)，以便正确读取文件
       const queryIndex = pathPart.indexOf("?");
@@ -70,10 +71,13 @@ export async function acquireBlobUrl(src: string): Promise<string | null> {
         pathPart = pathPart.substring(0, queryIndex);
       }
       const relativePath = pathPart.replace(/\\/g, "/");
-      // 使用新的独立于资产系统的二进制文件读取命令
-      bytes = await invoke<number[]>("read_app_data_file_binary", {
-        relativePath,
-      });
+      // Agent resources use bounded backend reads; other namespaces keep their native adapter.
+      const privateAgent = /^agent-manager\/agents\/([^/]+)\/(.+)$/.exec(
+        relativePath
+      );
+      bytes = privateAgent
+        ? await readAgentPrivateResource(privateAgent[1], privateAgent[2])
+        : await invoke<number[]>("read_app_data_file_binary", { relativePath });
     } else {
       // 处理本地绝对路径（例如 C:\... 或 \\...）
       // 调用通用的二进制文件读取命令

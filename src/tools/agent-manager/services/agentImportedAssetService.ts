@@ -12,64 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { invoke } from "@/platform/native/core";
-import { getAgentStorageSubdirectory } from "../utils/agentAssetUtils";
+import { restoreAgentPrivateAssets } from "./agentPrivateAssetClient";
+import { applyAgentResourceChanges } from "@/shared/agents/resource-references";
 
-/** 将包内引用写入目标智能体目录，并返回路径已还原的配置副本。 */
+/** Apply backend-owned resource publication to the captured import snapshot. */
 export async function restoreImportedAgentAssets<T extends object>(
   source: T,
   assets: Record<string, ArrayBuffer>,
   agentId: string
 ): Promise<T> {
-  const config = JSON.parse(JSON.stringify(source)) as T;
-  const binaries = new Map(
-    Object.entries(assets).map(([path, binary]) => [
-      path.replace(/\\/g, "/"),
-      binary,
-    ])
-  );
-  const written = new Set<string>();
-
-  const visit = async (obj: any, parentKey = ""): Promise<void> => {
-    if (!obj || typeof obj !== "object") return;
-    for (const [key, value] of Object.entries(obj)) {
-      if (typeof value !== "string") {
-        await visit(value, Array.isArray(obj) ? parentKey : key);
-        continue;
-      }
-      const isAvatar = key === "icon" || parentKey === "avatarHistory";
-      const normalized = value.replace(/\\/g, "/");
-      const archivePath = normalized.startsWith("assets/")
-        ? normalized
-        : isAvatar
-          ? `assets/${normalized}`
-          : "";
-      const binary = binaries.get(archivePath);
-      if (!binary) continue;
-
-      const relativePath = isAvatar
-        ? archivePath.replace(/^assets\//, "")
-        : archivePath;
-      const parts = relativePath.split("/");
-      if (
-        parts.some(
-          (part) => !part || part === "." || part === ".." || part.includes(":")
-        )
-      ) {
-        throw new Error(`资产路径无效：${archivePath}`);
-      }
-      if (!written.has(relativePath)) {
-        const filename = parts.pop()!;
-        await invoke("save_uploaded_file", {
-          fileData: new Uint8Array(binary),
-          subdirectory: getAgentStorageSubdirectory(agentId, parts.join("/")),
-          filename,
-        });
-        written.add(relativePath);
-      }
-      obj[key] = relativePath;
-    }
-  };
-  await visit(config);
-  return config;
+  const snapshot = JSON.parse(JSON.stringify(source)) as T;
+  const result = await restoreAgentPrivateAssets(agentId, snapshot, assets);
+  return applyAgentResourceChanges(snapshot, result.changes);
 }

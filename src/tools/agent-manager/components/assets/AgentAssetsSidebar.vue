@@ -25,6 +25,7 @@ import {
   Collection,
   MoreFilled,
 } from "@element-plus/icons-vue";
+import Avatar from "@/components/common/Avatar.vue";
 import type { AssetGroup } from "../../types/agent";
 
 interface Props {
@@ -101,7 +102,16 @@ const selectGroup = (group: string) => {
         @dragover.prevent
         @drop="emit('drop-on-group', group.id)"
       >
-        <span v-if="group.icon" class="group-icon-emoji">{{ group.icon }}</span>
+        <Avatar
+          v-if="group.icon"
+          :src="group.icon"
+          :alt="group.displayName"
+          :size="24"
+          :radius="3"
+          :border="false"
+          background-color="transparent"
+          class="group-icon"
+        />
         <el-icon v-else><Folder /></el-icon>
         <span class="name" :title="group.description">{{
           group.displayName
@@ -200,6 +210,11 @@ const selectGroup = (group: string) => {
 .group-item .el-icon {
   margin-right: 8px;
   font-size: 16px;
+}
+
+.group-icon {
+  flex-shrink: 0;
+  margin-right: 8px;
 }
 
 .group-item .name {

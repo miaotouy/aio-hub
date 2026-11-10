@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   updateAgent: vi.fn(),
   loadAgentDetails: vi.fn(),
   invoke: vi.fn(),
+  restoreAssets: vi.fn(),
   open: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
@@ -23,6 +24,9 @@ vi.mock("@/tools/st-worldbook-manager/stores/worldbookStore", () => ({
   useWorldbookStore: () => ({ worldbooks: [] }),
 }));
 vi.mock("@/platform/native/core", () => ({ invoke: mocks.invoke }));
+vi.mock("../../../services/agentImportedAssetService", () => ({
+  restoreImportedAgentAssets: mocks.restoreAssets,
+}));
 vi.mock("@/platform/native/dialog", () => ({ open: mocks.open }));
 vi.mock("@/platform/native/fs", () => ({
   readFile: async () => new Uint8Array([1]),
@@ -76,6 +80,16 @@ const current = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.invoke.mockResolvedValue(undefined);
+  mocks.restoreAssets.mockImplementation(async (source: any) => {
+    const copy = JSON.parse(JSON.stringify(source));
+    if (copy.icon)
+      copy.icon =
+        "appdata://agent-manager/agents/target/assets/import-fixture/assets/avatar.png";
+    for (const asset of copy.assets ?? [])
+      for (const key of ["path", "thumbnailPath"])
+        if (asset[key]) asset[key] = "assets/import-fixture/" + asset[key];
+    return copy;
+  });
   mocks.open.mockResolvedValue("C:/package.zip");
   mocks.loadAgentDetails.mockResolvedValue(current);
   mocks.preflight.mockResolvedValue({
@@ -130,24 +144,21 @@ describe("agent package upgrades", () => {
         const update = mocks.updateAgent.mock.lastCall!;
         expect(update[0]).toBe("target");
         expect(update[1].assets[0]).toMatchObject({
-          path: "assets/images/picture.png",
-          thumbnailPath: "assets/thumbs/picture.png",
+          path: "assets/import-fixture/assets/images/picture.png",
+          thumbnailPath: "assets/import-fixture/assets/thumbs/picture.png",
         });
-        expect(mocks.invoke).toHaveBeenCalledWith(
-          "save_uploaded_file",
+        expect(mocks.restoreAssets).toHaveBeenCalledWith(
+          expect.objectContaining({ assets: expect.any(Array) }),
           expect.objectContaining({
-            subdirectory: "agent-manager/agents/target/assets/images",
-            filename: "picture.png",
-          })
+            "assets/images/picture.png": expect.any(ArrayBuffer),
+            "assets/thumbs/picture.png": expect.any(ArrayBuffer),
+          }),
+          "target"
         );
-        expect(mocks.invoke).toHaveBeenCalledWith(
-          "save_uploaded_file",
-          expect.objectContaining({
-            subdirectory: "agent-manager/agents/target/assets/thumbs",
-            filename: "picture.png",
-          })
-        );
-        if (strategy === "overwrite") expect(update[1].icon).toBe("avatar.png");
+        if (strategy === "overwrite")
+          expect(update[1].icon).toBe(
+            "appdata://agent-manager/agents/target/assets/import-fixture/assets/avatar.png"
+          );
         else expect(update[1].icon).toBeUndefined();
         expect(wrapper.emitted("upgraded")).toHaveLength(1);
       } finally {
@@ -159,7 +170,7 @@ describe("agent package upgrades", () => {
   it("keeps the dialog open and leaves configuration intact if asset saving fails", async () => {
     const wrapper = await openPackage();
     try {
-      mocks.invoke.mockRejectedValue(new Error("disk full"));
+      mocks.restoreAssets.mockRejectedValue(new Error("disk full"));
       await wrapper.find("footer button:last-child").trigger("click");
       await flushPromises();
       expect(mocks.updateAgent).not.toHaveBeenCalled();

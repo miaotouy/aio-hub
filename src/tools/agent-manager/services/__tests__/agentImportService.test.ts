@@ -24,10 +24,23 @@ const mocks = vi.hoisted(() => ({
   loadAgentDetails: vi.fn(),
   createAgent: vi.fn(),
   invoke: vi.fn(),
+  restoreAssets: vi.fn(),
   updateAgent: vi.fn(),
 }));
 
 vi.mock("@/platform/native/core", () => ({ invoke: mocks.invoke }));
+vi.mock("../agentImportedAssetService", () => ({
+  restoreImportedAgentAssets: mocks.restoreAssets,
+}));
+const restoreFixture = async (source: any, _assets: unknown, id: string) => {
+  const copy = JSON.parse(JSON.stringify(source));
+  if (copy.icon)
+    copy.icon = `appdata://agent-manager/agents/${id}/assets/import-fixture/assets/avatar.png`;
+  for (const asset of copy.assets ?? [])
+    for (const key of ["path", "thumbnailPath"])
+      if (asset[key]) asset[key] = "assets/import-fixture/" + asset[key];
+  return copy;
+};
 
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({
@@ -86,6 +99,7 @@ describe("agent import assets", () => {
       (_name, _profile, _model, options) => options.customId
     );
     mocks.invoke.mockResolvedValue(undefined);
+    mocks.restoreAssets.mockImplementation(restoreFixture);
   });
 
   it("restores a root avatar and keeps regular assets in assets/", async () => {
@@ -138,22 +152,22 @@ describe("agent import assets", () => {
 
     const importedAgent = mocks.createAgent.mock.lastCall![3];
     const agentId = importedAgent.customId;
-    expect(mocks.invoke).toHaveBeenCalledWith("save_uploaded_file", {
-      fileData: new Uint8Array([1, 2, 3]),
-      filename: "avatar.png",
-      subdirectory: `agent-manager/agents/${agentId}`,
-    });
-    expect(mocks.invoke).toHaveBeenCalledWith("save_uploaded_file", {
-      fileData: new Uint8Array([4, 5, 6]),
-      filename: "sticker.png",
-      subdirectory: `agent-manager/agents/${agentId}/assets`,
-    });
-    expect(importedAgent.icon).toBe("avatar.png");
+    expect(mocks.restoreAssets).toHaveBeenCalledWith(
+      expect.objectContaining({ icon: "avatar.png" }),
+      expect.objectContaining({
+        "assets/avatar.png": expect.any(ArrayBuffer),
+        "assets/sticker.png": expect.any(ArrayBuffer),
+      }),
+      agentId
+    );
+    expect(importedAgent.icon).toBe(
+      `appdata://agent-manager/agents/${agentId}/assets/import-fixture/assets/avatar.png`
+    );
     expect(importedAgent.assets).toEqual([
       {
         id: "sticker",
         filename: "sticker.png",
-        path: "assets/sticker.png",
+        path: "assets/import-fixture/assets/sticker.png",
         type: "image",
       },
     ]);
@@ -167,6 +181,7 @@ describe("agent import persistence", () => {
     mocks.agents.splice(0);
     mocks.loadAgentDetails.mockResolvedValue({ id: "existing-agent" });
     mocks.invoke.mockResolvedValue(undefined);
+    mocks.restoreAssets.mockImplementation(restoreFixture);
   });
 
   const imported = () =>
@@ -203,18 +218,21 @@ describe("agent import persistence", () => {
     expect(mocks.loadAgentDetails).toHaveBeenCalledWith("existing-agent");
     const update = mocks.updateAgent.mock.lastCall![1];
     expect(update).toMatchObject({
-      icon: "avatar.png",
+      icon: "appdata://agent-manager/agents/existing-agent/assets/import-fixture/assets/avatar.png",
       profileId: "profile-1",
       modelId: "model-1",
       presetMessages: [],
     });
-    expect(update.assets[0].thumbnailPath).toBe("assets/thumbs/image.png");
-    expect(mocks.invoke).toHaveBeenCalledWith(
-      "save_uploaded_file",
+    expect(update.assets[0].thumbnailPath).toBe(
+      "assets/import-fixture/assets/thumbs/image.png"
+    );
+    expect(mocks.restoreAssets).toHaveBeenCalledWith(
       expect.objectContaining({
-        subdirectory: "agent-manager/agents/existing-agent/assets/pictures",
-        filename: "image.png",
-      })
+        presetMessages: [],
+        parameters: { maxTokens: 65536 },
+      }),
+      binaries()["source-agent"],
+      "existing-agent"
     );
     expect(source.icon).toBe("assets/avatar.png");
   });
@@ -224,7 +242,7 @@ describe("agent import persistence", () => {
     async (overwriteExisting) => {
       if (overwriteExisting)
         mocks.agents.push({ id: "existing-agent", name: "Imported" });
-      mocks.invoke.mockRejectedValue(new Error("disk full"));
+      mocks.restoreAssets.mockRejectedValue(new Error("disk full"));
       await expect(
         commitImportAgents({
           resolvedAgents: [{ ...imported(), overwriteExisting }],
@@ -278,6 +296,7 @@ describe("agent import preset text", () => {
       (_name, _profile, _model, options) => options.customId
     );
     mocks.invoke.mockResolvedValue(undefined);
+    mocks.restoreAssets.mockImplementation(restoreFixture);
   });
 
   async function importJson(value: unknown) {

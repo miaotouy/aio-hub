@@ -19,8 +19,7 @@ import { ref, computed, watch, defineAsyncComponent } from "vue";
 import { ElMessageBox } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { createAssetDescriber } from "../../services/agentAssetDescriptionService";
-import { assetDescriptionSettingsManager } from "../../services/agentAssetDescriptionSettings";
+import { generateAssetDescriptions } from "../../services/agentAssetDescriptionService";
 import { useAssetDescriptionGeneration } from "./useAssetDescriptionGeneration";
 import AgentAssetDescriptionSettingsDialog from "./AgentAssetDescriptionSettingsDialog.vue";
 import { invoke } from "@/platform/native/core";
@@ -82,17 +81,22 @@ const generation = useAssetDescriptionGeneration({
   apply: manager.applyGeneratedDescription,
 });
 
-const generateDescription = async (asset: AgentAsset, signal: AbortSignal) => {
-  const agentId = props.agentId;
-  const { prompt } = await assetDescriptionSettingsManager.load();
-  signal.throwIfAborted();
-  const describe = await createAssetDescriber(agentId, prompt);
-  signal.throwIfAborted();
-  return describe(
-    asset,
-    manager.assetGroups.value.find((group) => group.id === asset.group),
+const generateDescription = (asset: AgentAsset, signal: AbortSignal) => {
+  const operation = generateAssetDescriptions(
+    props.agentId,
+    [asset],
+    manager.assetGroups.value,
     signal
   );
+  return {
+    cancel: operation.cancel,
+    result: operation.result.then(({ jobs }) => {
+      const job = jobs[0];
+      if (job?.status !== "succeeded" || !job.description)
+        throw Error(job?.error ?? "资产描述生成失败");
+      return job.description;
+    }),
+  };
 };
 
 const runDescriptionBatch = async (overwrite = false, retry = false) => {
@@ -124,15 +128,20 @@ const runDescriptionBatch = async (overwrite = false, retry = false) => {
       }
     );
     if (agentId !== props.agentId || !props.active) return;
-    const { prompt } = await assetDescriptionSettingsManager.load();
-    if (agentId !== props.agentId || !props.active) return;
-    await generation.run(target, prompt, overwrite || retry);
+    await generation.run(target, overwrite || retry);
   } catch (error) {
     if (error === "cancel" || error === "close") return;
     errorHandler.error(error, "启动描述生成失败");
   }
 };
 
+const cancelDescriptionBatch = async () => {
+  try {
+    await generation.cancel();
+  } catch (error) {
+    errorHandler.error(error, "取消资产描述失败");
+  }
+};
 const openTranscriptionSettings = () => {
   descriptionSettingsVisible.value = false;
   transcriptionSettingsVisible.value = true;
@@ -384,7 +393,7 @@ const dropZoneHint = computed(() => {
             <el-button
               v-if="generation.running.value"
               size="small"
-              @click="generation.cancel"
+              @click="cancelDescriptionBatch"
               >取消生成</el-button
             >
             <template v-else>
@@ -440,6 +449,9 @@ const dropZoneHint = computed(() => {
             ><span>{{ job.error }}</span>
           </div>
         </details>
+        <p v-if="generation.running.value" class="description-progress-note">
+          关闭资产管理后任务继续在后台执行，可在工具任务中查看结果。
+        </p>
       </section>
 
       <!-- 主体区域 -->

@@ -15,7 +15,7 @@ import {
   type PdfTextResult,
 } from "../../shared/pdf/text";
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024 + 1024 * 1024;
-type PdfMode = "render" | "text";
+type PdfMode = "render" | "text" | "sample-text";
 /** CPU-heavy PDF work stays out of the business event loop and dies with its owner. */
 export class NodeContextPdf {
   private lifetime = new AbortController();
@@ -65,7 +65,7 @@ export class NodeContextPdf {
   }
   async extractText(
     data: Uint8Array | ArrayBuffer,
-    options: { maxPages?: number; signal?: AbortSignal } = {}
+    options: { maxPages?: number; sample?: boolean; signal?: AbortSignal } = {}
   ): Promise<PdfTextResult> {
     const maxPages = options.maxPages ?? PDF_TEXT_MAX_PAGES;
     if (
@@ -75,19 +75,26 @@ export class NodeContextPdf {
     )
       throw Error("PDF 文本提取页数限制无效");
     return this.schedule(data, options.signal, (signal) =>
-      this.execute(data, "text", 1, maxPages, signal, (result) => {
-        if (
-          typeof result.text !== "string" ||
-          Buffer.byteLength(result.text) > PDF_TEXT_MAX_BYTES ||
-          !Number.isInteger(result.pageCount) ||
-          (result.pageCount as number) < 1 ||
-          (result.pageCount as number) > maxPages
-        )
-          throw new ContextDependencyError(
-            "PDF 文本提取结果无效，请检查应用文件后重试"
-          );
-        return { text: result.text, pageCount: result.pageCount as number };
-      })
+      this.execute(
+        data,
+        options.sample ? "sample-text" : "text",
+        1,
+        maxPages,
+        signal,
+        (result) => {
+          if (
+            typeof result.text !== "string" ||
+            Buffer.byteLength(result.text) > PDF_TEXT_MAX_BYTES ||
+            !Number.isInteger(result.pageCount) ||
+            (result.pageCount as number) < 1 ||
+            (!options.sample && (result.pageCount as number) > maxPages)
+          )
+            throw new ContextDependencyError(
+              "PDF 文本提取结果无效，请检查应用文件后重试"
+            );
+          return { text: result.text, pageCount: result.pageCount as number };
+        }
+      )
     );
   }
   private schedule<T>(
@@ -135,7 +142,7 @@ export class NodeContextPdf {
     signal: AbortSignal,
     decode: (value: Record<string, unknown>) => T
   ): Promise<T> {
-    const label = mode === "text" ? "文本提取" : "转图片";
+    const label = mode !== "render" ? "文本提取" : "转图片";
     return new Promise((resolve, reject) => {
       const child = spawn(
         process.execPath,
@@ -206,7 +213,7 @@ export class NodeContextPdf {
           if (value.ok === false) {
             if (value.code === "PDF_INPUT_INVALID")
               throw new Error(
-                mode === "text"
+                mode !== "render"
                   ? "PDF 文本提取失败，请检查文件是否完整或受密码保护"
                   : "PDF 无法转换为图片，请检查文件是否完整或受密码保护"
               );

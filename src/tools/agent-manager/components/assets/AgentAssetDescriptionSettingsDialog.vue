@@ -15,64 +15,96 @@
 -->
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { ref, watch, onScopeDispose } from "vue";
+import { ElMessageBox } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import {
-  assetDescriptionSettingsManager,
+  createAssetDescriptionSettingsEditor,
   DEFAULT_ASSET_DESCRIPTION_PROMPT,
 } from "../../services/agentAssetDescriptionSettings";
 import {
   getAssetDescriptionBindings,
   type AssetDescriptionBinding,
 } from "../../services/agentAssetDescriptionService";
-
 const props = defineProps<{ modelValue: boolean }>();
 const emit = defineEmits<{
   (e: "update:modelValue", value: boolean): void;
   (e: "open-transcription-settings"): void;
 }>();
 const errorHandler = createModuleErrorHandler("AssetDescriptionSettings");
-const prompt = ref(DEFAULT_ASSET_DESCRIPTION_PROMPT);
-const bindings = ref<AssetDescriptionBinding[]>([]);
-const loading = ref(false);
-const saving = ref(false);
+const editor = createAssetDescriptionSettingsEditor();
+const { config, loading, saving, error, dirty, hasPendingSave, ready } = editor;
+onScopeDispose(editor.stop);
+const bindings = ref<AssetDescriptionBinding[]>([]),
+  bindingError = ref("");
 let loadVersion = 0;
-watch(
-  () => props.modelValue,
-  async (visible) => {
-    const version = ++loadVersion;
-    if (!visible) return;
-    loading.value = true;
-    bindings.value = [];
-    try {
-      const [settings, models] = await Promise.all([
-        assetDescriptionSettingsManager.load(),
-        getAssetDescriptionBindings(),
-      ]);
-      if (version !== loadVersion) return;
-      prompt.value = settings.prompt;
-      bindings.value = models;
-    } catch (error) {
-      if (version === loadVersion)
-        errorHandler.error(error, "加载描述生成设置失败");
-    } finally {
-      if (version === loadVersion) loading.value = false;
+const loadBindings = async () => {
+  const version = ++loadVersion;
+  bindingError.value = "";
+  try {
+    const models = await getAssetDescriptionBindings();
+    if (version === loadVersion) bindings.value = models;
+  } catch (error) {
+    if (version === loadVersion) {
+      bindingError.value =
+        error instanceof Error ? error.message : "模型配置加载失败";
+      errorHandler.handle(error, { showToUser: false });
     }
   }
+};
+watch(
+  () => props.modelValue,
+  (visible) => {
+    if (visible) {
+      void editor.refresh();
+      void loadBindings();
+    } else loadVersion++;
+  },
+  { immediate: true }
 );
-const save = async () => {
-  if (!prompt.value.trim() || saving.value) return;
-  saving.value = true;
+const confirmDiscard = async () => {
+  if (saving.value) return false;
+  if (!dirty.value && !hasPendingSave.value) return true;
   try {
-    await assetDescriptionSettingsManager.save({ prompt: prompt.value.trim() });
+    await ElMessageBox.confirm(
+      "放弃当前编辑并读取已保存的描述生成设置？",
+      "重新加载设置",
+      {
+        confirmButtonText: "重新加载",
+        cancelButtonText: "保留编辑",
+        lockScroll: false,
+      }
+    );
+    return true;
+  } catch (error) {
+    if (error !== "cancel" && error !== "close")
+      errorHandler.handle(error, { showToUser: false });
+    return false;
+  }
+};
+const reload = async () => {
+  if (await confirmDiscard()) {
+    await editor.refresh(true);
+    void loadBindings();
+  }
+};
+const beforeClose = async () => {
+  if (!(await confirmDiscard())) return false;
+  if (dirty.value || hasPendingSave.value) return editor.refresh(true);
+  return true;
+};
+const close = async () => {
+  if (await beforeClose()) emit("update:modelValue", false);
+};
+const openTranscription = async () => {
+  if (await beforeClose()) emit("open-transcription-settings");
+};
+const save = async () => {
+  if ((await editor.save()) && (!dirty.value || (await editor.flush()))) {
     customMessage.success("描述提示词已保存");
     emit("update:modelValue", false);
-  } catch (error) {
-    errorHandler.error(error, "保存描述提示词失败");
-  } finally {
-    saving.value = false;
   }
 };
 </script>
@@ -82,15 +114,37 @@ const save = async () => {
     :model-value="modelValue"
     title="描述生成设置"
     width="560px"
-    :loading="loading"
+    :before-close="beforeClose"
     @update:model-value="emit('update:modelValue', $event)"
   >
+    <div v-if="loading" role="status">正在加载描述生成设置…</div>
+    <el-alert
+      v-if="error"
+      :title="error"
+      type="error"
+      :closable="false"
+      show-icon
+    >
+      <el-button :disabled="loading || saving" @click="reload"
+        >重新加载</el-button
+      >
+      <el-button
+        v-if="hasPendingSave"
+        :disabled="loading || saving"
+        @click="save"
+        >重试保存</el-button
+      >
+    </el-alert>
+    <el-alert
+      v-if="bindingError"
+      :title="bindingError"
+      type="warning"
+      :closable="false"
+      ><el-button @click="loadBindings">重试读取模型</el-button></el-alert
+    >
     <div class="binding-header">
       <span>模型跟随转写配置</span>
-      <el-button
-        link
-        type="primary"
-        @click="emit('open-transcription-settings')"
+      <el-button link type="primary" @click="openTranscription"
         >打开转写设置</el-button
       >
     </div>
@@ -112,7 +166,8 @@ const save = async () => {
     <el-form label-position="top" @submit.prevent="save">
       <el-form-item label="描述提示词">
         <el-input
-          v-model="prompt"
+          v-model="config.prompt"
+          :disabled="!ready || loading || saving || hasPendingSave"
           type="textarea"
           :rows="8"
           :maxlength="4000"
@@ -127,17 +182,17 @@ const save = async () => {
     </div>
     <template #footer>
       <el-button
-        :disabled="loading || saving"
-        @click="prompt = DEFAULT_ASSET_DESCRIPTION_PROMPT"
+        :disabled="!ready || loading || saving || hasPendingSave"
+        @click="config.prompt = DEFAULT_ASSET_DESCRIPTION_PROMPT"
         >恢复默认</el-button
       >
-      <el-button @click="emit('update:modelValue', false)">取消</el-button>
+      <el-button @click="close">取消</el-button>
       <el-button
         type="primary"
         :loading="saving"
-        :disabled="loading || !prompt.trim()"
+        :disabled="!ready || loading || !config.prompt.trim()"
         @click="save"
-        >保存</el-button
+        >{{ hasPendingSave ? "重试保存" : "保存" }}</el-button
       >
     </template>
   </BaseDialog>

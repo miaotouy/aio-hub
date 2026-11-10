@@ -21,6 +21,7 @@ import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import type { AgentAsset, AssetGroup } from "../../types/agent";
+import type { AssetDescriptionOperation } from "../../services/agentAssetDescriptionService";
 
 interface Props {
   modelValue: boolean;
@@ -29,7 +30,7 @@ interface Props {
   generateDescription: (
     asset: AgentAsset,
     signal: AbortSignal
-  ) => Promise<string>;
+  ) => AssetDescriptionOperation<string>;
   generationDisabled?: boolean;
 }
 
@@ -45,7 +46,9 @@ const form = ref({ id: "", description: "", group: "default" });
 const errorHandler = createModuleErrorHandler("AgentAssetDescriptionEdit");
 const generating = ref(false);
 let controller: AbortController | undefined;
-const cancelGeneration = () => {
+let operation: AssetDescriptionOperation<string> | undefined;
+const detachGeneration = () => {
+  operation = undefined;
   controller?.abort();
   controller = undefined;
   generating.value = false;
@@ -53,7 +56,7 @@ const cancelGeneration = () => {
 watch(
   () => [props.modelValue, props.asset] as const,
   ([visible, asset]) => {
-    cancelGeneration();
+    detachGeneration();
     if (visible && asset) {
       form.value = {
         id: asset.id,
@@ -64,7 +67,17 @@ watch(
   },
   { immediate: true }
 );
-onBeforeUnmount(cancelGeneration);
+onBeforeUnmount(detachGeneration);
+const cancelGeneration = async () => {
+  const current = controller,
+    task = operation;
+  try {
+    await task?.cancel();
+    if (controller === current) detachGeneration();
+  } catch (error) {
+    if (controller === current) errorHandler.error(error, "取消资产描述失败");
+  }
+};
 
 const generate = async () => {
   if (!props.asset || generating.value || props.generationDisabled) return;
@@ -74,7 +87,8 @@ const generate = async () => {
   controller = current;
   generating.value = true;
   try {
-    const description = await props.generateDescription(asset, current.signal);
+    operation = props.generateDescription(asset, current.signal);
+    const description = await operation.result;
     if (current.signal.aborted || controller !== current || !props.modelValue)
       return;
     if (form.value.description !== originalDescription) {
@@ -88,6 +102,7 @@ const generate = async () => {
   } finally {
     if (controller === current) {
       controller = undefined;
+      operation = undefined;
       generating.value = false;
     }
   }

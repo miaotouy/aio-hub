@@ -151,6 +151,17 @@ it("extracts full ordered text past the image preview limit and rejects page tru
     expect(document.text.split(PDF_PAGE_SEPARATOR)).toEqual(
       Array.from({ length: 52 }, (_, index) => "Page " + (index + 1))
     );
+    const sampled = await parser.extractText(pdfFixture(52), {
+      maxPages: 12,
+      sample: true,
+    });
+    expect(sampled.pageCount).toBe(52);
+    expect(sampled.text.split(PDF_PAGE_SEPARATOR)).toEqual(
+      Array.from({ length: 12 }, (_, index) => {
+        const n = 1 + Math.floor((index * 51) / 11);
+        return "第 " + n + " 页：\nPage " + n;
+      })
+    );
     await expect(
       parser.extractText(pdfFixture(3), { maxPages: 2 })
     ).rejects.toThrow("页数");

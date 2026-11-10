@@ -1,3 +1,5 @@
+import { AgentAssetDescriptions } from "./agents/asset-descriptions";
+import { AssetDescriptionSettingsRepository } from "./agents/asset-description-settings";
 import { AssetManagerSettingsRepository } from "./assets/settings";
 import { ApprovalSettingsRepository } from "./tools/approval-settings";
 import { JsonDocumentError } from "./storage/json-document";
@@ -145,6 +147,8 @@ export class BackendServices {
   readonly distilleryCloud: BackendDistilleryCloud;
   readonly distilleryExecution: BackendDistilleryExecution;
   readonly distillerySettings: DistillerySettingsRepository;
+  readonly assetDescriptionSettings: AssetDescriptionSettingsRepository;
+  readonly assetDescriptions: AgentAssetDescriptions;
   readonly assetSettings: AssetManagerSettingsRepository;
   readonly approvalSettings: ApprovalSettingsRepository;
   readonly transcriptionSettings: TranscriptionSettingsRepository;
@@ -217,10 +221,22 @@ export class BackendServices {
       root,
       publishToolSettingsChanged
     );
+    this.assetDescriptionSettings = new AssetDescriptionSettingsRepository(
+      root,
+      publishToolSettingsChanged
+    );
     this.transcriptionSettings = new TranscriptionSettingsRepository(
       root,
       publishTranscriptionSettingsChanged
     );
+    const assetDescriptions = (this.assetDescriptions =
+      new AgentAssetDescriptions(
+        root,
+        nativeRuntimeRoot ?? root,
+        models ?? (() => undefined),
+        this.assetDescriptionSettings,
+        this.transcriptionSettings
+      ));
     this.distilleryCookies = new DistilleryCookieRepository(
       root,
       publishDistilleryCookiesChanged,
@@ -479,6 +495,11 @@ export class BackendServices {
         this.assetSettings.archiveScope(action, mode === "restore"),
       (paths) => this.assetSettings.validateArchive(paths)
     );
+    repositoryArchives.registerFileScope(
+      (action, mode) =>
+        this.assetDescriptionSettings.archiveScope(action, mode === "restore"),
+      (paths) => this.assetDescriptionSettings.validateArchive(paths)
+    );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     const filePreparation = (this.filePreparation = repositoryFiles
       .initialize()
@@ -539,6 +560,7 @@ export class BackendServices {
         canvasRuntime.archiveScope(() => canvasFiles.archiveScope(action))
       );
       await registry.register(
+        assetDescriptions.tool(),
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root, replacementJournals),
         createDistilleryTool(distilleryExecution),
@@ -1099,6 +1121,28 @@ export class BackendServices {
       }
     }
     if (
+      method === "assetDescriptionSettings.read" ||
+      method === "assetDescriptionSettings.save"
+    ) {
+      try {
+        if (method === "assetDescriptionSettings.read") {
+          if (payload !== null)
+            throw new ToolRuntimeError(
+              "ASSET_DESCRIPTION_SETTINGS_INVALID",
+              "描述设置查询无需参数"
+            );
+          return await this.assetDescriptionSettings.read();
+        }
+        return await this.assetDescriptionSettings.save(payload);
+      } catch (error) {
+        if (error instanceof ToolRuntimeError) throw error;
+        throw new ToolRuntimeError(
+          "ASSET_DESCRIPTION_SETTINGS_FAILED",
+          "描述生成设置无法读取或保存，请检查磁盘空间和目录权限后重试"
+        );
+      }
+    }
+    if (
       method === "approvalSettings.read" ||
       method === "approvalSettings.save"
     ) {
@@ -1619,6 +1663,7 @@ export class BackendServices {
             await this.userProfiles.close();
             await this.fileSettings.close();
             await this.vcpSettings.shutdown();
+            await this.assetDescriptionSettings.shutdown();
             await this.assetSettings.shutdown();
             await this.approvalSettings.shutdown();
             await this.transcriptionSettings.shutdown();

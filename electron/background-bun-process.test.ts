@@ -207,6 +207,19 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     await vi.waitFor(() =>
       expect(toolSettingsChanged).toHaveBeenCalledTimes(1)
     );
+    const description = await call<{
+      config: { prompt: string };
+      revision: string;
+    }>("assetDescriptionSettings.read", null);
+    const descriptionCommand = {
+      operationId: crypto.randomUUID(),
+      expectedRevision: description.revision,
+      config: { prompt: "saved description prompt" },
+    };
+    const descriptionReceipt = await call(
+      "assetDescriptionSettings.save",
+      descriptionCommand
+    );
     const assetView = await call<AssetSettingsSnapshot<AssetManagerViewConfig>>(
       "assetSettings.readView",
       null
@@ -537,6 +550,12 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
         llmInstructions: "saved review rule",
       },
     });
+    expect(await call("assetDescriptionSettings.read", null)).toMatchObject({
+      config: { prompt: "saved description prompt" },
+    });
+    expect(
+      await call("assetDescriptionSettings.save", descriptionCommand)
+    ).toEqual(descriptionReceipt);
     expect(await call("approvalSettings.save", approvalCommand)).toEqual(
       approvalReceipt
     );

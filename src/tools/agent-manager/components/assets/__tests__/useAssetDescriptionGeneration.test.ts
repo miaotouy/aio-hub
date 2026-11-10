@@ -1,38 +1,29 @@
-// Copyright 2025-2026 miaotouy(Github@miaotouy)
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { effectScope, nextTick, ref, type EffectScope } from "vue";
 import type { AgentAsset } from "../../../types/agent";
-const mocks = vi.hoisted(() => ({ create: vi.fn(), describe: vi.fn() }));
+import type {
+  AssetDescriptionBatchResult,
+  AssetDescriptionResult,
+} from "@/shared/runtime/agent-asset-descriptions";
+const mocks = vi.hoisted(() => ({ generate: vi.fn(), cancel: vi.fn() }));
 vi.mock("../../../services/agentAssetDescriptionService", () => ({
-  createAssetDescriber: mocks.create,
+  generateAssetDescriptions: mocks.generate,
 }));
 import { useAssetDescriptionGeneration } from "../useAssetDescriptionGeneration";
-
 let scope: EffectScope;
 const asset = (id: string, description?: string): AgentAsset => ({
   id,
-  path: `assets/${id}.png`,
-  filename: `${id}.png`,
+  path: "assets/" + id + ".png",
+  filename: id + ".png",
   type: "image",
   description,
 });
 function setup() {
-  const agentId = ref("first-agent");
-  const active = ref(true);
-  const apply = vi.fn((_snapshot: AgentAsset, _description: string) => true);
+  const agentId = ref("first-agent"),
+    active = ref(true),
+    apply = vi.fn((_snapshot: AgentAsset, _description: string) => true);
   scope = effectScope();
   const state = scope.run(() =>
     useAssetDescriptionGeneration({
@@ -45,83 +36,136 @@ function setup() {
   return { state, agentId, active, apply };
 }
 function deferred() {
-  let resolve!: (value: string) => void;
-  const promise = new Promise<string>((done) => {
+  let resolve!: (value: AssetDescriptionBatchResult) => void;
+  const promise = new Promise<AssetDescriptionBatchResult>((done) => {
     resolve = done;
   });
   return { promise, resolve };
 }
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.create.mockResolvedValue(mocks.describe);
-  mocks.describe.mockResolvedValue("生成描述");
+  mocks.cancel.mockResolvedValue(undefined);
 });
 afterEach(() => scope?.stop());
-
-describe("asset description batches", () => {
-  it("preserves existing descriptions by default and isolates a failed asset", async () => {
-    mocks.describe.mockImplementation(async (item: AgentAsset) => {
-      if (item.id === "bad") throw new Error("读取失败");
-      return "生成描述";
-    });
-    const { state, apply } = setup();
-    await state.run(
-      [asset("existing", "人工描述"), asset("good"), asset("bad")],
-      "短描述"
-    );
-    expect(
-      apply.mock.calls.map(([item]) => (item as unknown as AgentAsset).id)
-    ).toEqual(["good"]);
-    expect(state.skipped.value).toBe(1);
-    expect(state.failed.value.map((job) => [job.asset.id, job.error])).toEqual([
-      ["bad", "读取失败"],
-    ]);
-    expect(state.running.value).toBe(false);
-  });
-
-  it("passes the original metadata snapshot to the write guard", async () => {
-    const pending = deferred();
-    mocks.describe.mockReturnValue(pending.promise);
-    const { state, apply } = setup();
-    const original = asset("changed");
-    const task = state.run([original], "短描述");
-    await nextTick();
-    original.description = "处理中手动修改";
-    apply.mockImplementation(
-      (snapshot: unknown) =>
-        (snapshot as AgentAsset).description === original.description
-    );
-    pending.resolve("生成描述");
-    await task;
-    expect(apply).toHaveBeenCalledWith(
-      expect.objectContaining({ description: undefined }),
-      "生成描述"
-    );
-    expect(state.skipped.value).toBe(1);
-    expect(state.succeeded.value).toBe(0);
-  });
-
-  it.each(["cancel", "switch", "close"] as const)(
-    "prevents writes and further dispatch after %s",
-    async (action) => {
-      const pending = deferred();
-      mocks.describe.mockReturnValue(pending.promise);
-      const { state, agentId, active, apply } = setup();
-      const task = state.run(
-        [asset("one"), asset("two"), asset("three")],
-        "短描述"
-      );
-      await nextTick();
-      expect(mocks.describe).toHaveBeenCalledTimes(2);
-      if (action === "cancel") state.cancel();
-      if (action === "switch") agentId.value = "another-agent";
-      if (action === "close") active.value = false;
-      await nextTick();
-      pending.resolve("迟到的描述");
-      await task;
-      expect(apply).not.toHaveBeenCalled();
-      expect(mocks.describe).toHaveBeenCalledTimes(2);
-      expect(state.running.value).toBe(false);
+it("skips saved descriptions and applies each backend success once despite repeated progress", async () => {
+  const good: AssetDescriptionResult = {
+      index: 0,
+      status: "succeeded",
+      description: "生成描述",
+    },
+    bad: AssetDescriptionResult = {
+      index: 1,
+      status: "failed",
+      error: "读取失败",
+    };
+  mocks.generate.mockImplementation(
+    (_id, _assets, _groups, _signal, progress) => {
+      progress([good, bad]);
+      progress([good, bad]);
+      return {
+        cancel: mocks.cancel,
+        result: Promise.resolve({ jobs: [good, bad] }),
+      };
     }
   );
+  const { state, apply } = setup();
+  await state.run([asset("existing", "人工描述"), asset("good"), asset("bad")]);
+  expect(mocks.generate.mock.calls[0][1].map((v: AgentAsset) => v.id)).toEqual([
+    "good",
+    "bad",
+  ]);
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(state.skipped.value).toBe(1);
+  expect(state.failed.value[0].error).toBe("读取失败");
+  expect(state.running.value).toBe(false);
+});
+it("passes original metadata to the draft write guard and never reapplies rejected results", async () => {
+  const pending = deferred();
+  mocks.generate.mockReturnValue({
+    result: pending.promise,
+    cancel: mocks.cancel,
+  });
+  const { state, apply } = setup(),
+    original = asset("changed");
+  const task = state.run([original]);
+  original.description = "人工修改";
+  apply.mockImplementation(
+    (snapshot) => snapshot.description === original.description
+  );
+  pending.resolve({
+    jobs: [{ index: 0, status: "succeeded", description: "生成描述" }],
+  });
+  await task;
+  expect(apply).toHaveBeenCalledWith(
+    expect.objectContaining({ description: undefined }),
+    "生成描述"
+  );
+  expect(state.skipped.value).toBe(1);
+});
+it.each(["switch", "close", "dispose"] as const)(
+  "detaches on %s without cancelling accepted backend work or applying late results",
+  async (action) => {
+    const pending = deferred();
+    mocks.generate.mockReturnValue({
+      result: pending.promise,
+      cancel: mocks.cancel,
+    });
+    const { state, agentId, active, apply } = setup();
+    const task = state.run([asset("one")]);
+    if (action === "switch") agentId.value = "next";
+    if (action === "close") active.value = false;
+    if (action === "dispose") scope.stop();
+    await nextTick();
+    expect(mocks.generate.mock.calls[0][3].aborted).toBe(true);
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    pending.resolve({
+      jobs: [{ index: 0, status: "succeeded", description: "迟到" }],
+    });
+    await task;
+    expect(apply).not.toHaveBeenCalled();
+    expect(state.running.value).toBe(false);
+  }
+);
+it("sends explicit cancellation and suppresses late result writes", async () => {
+  const pending = deferred();
+  mocks.generate.mockReturnValue({
+    result: pending.promise,
+    cancel: mocks.cancel,
+  });
+  const { state, apply } = setup();
+  const task = state.run([asset("one")]);
+  await state.cancel();
+  pending.resolve({
+    jobs: [{ index: 0, status: "succeeded", description: "迟到" }],
+  });
+  await task;
+  expect(mocks.cancel).toHaveBeenCalledTimes(1);
+  expect(apply).not.toHaveBeenCalled();
+  expect(state.jobs.value[0].status).toBe("cancelled");
+});
+it("retains a completed result when an uncertain cancellation later fails", async () => {
+  const pending = deferred();
+  let rejectCancel!: (error: Error) => void;
+  mocks.cancel.mockReturnValue(
+    new Promise((_resolve, reject) => {
+      rejectCancel = reject;
+    })
+  );
+  mocks.generate.mockReturnValue({
+    result: pending.promise,
+    cancel: mocks.cancel,
+  });
+  const { state, apply } = setup();
+  const task = state.run([asset("one")]);
+  const cancel = state.cancel().catch((error) => error);
+  expect(mocks.generate.mock.calls[0][3].aborted).toBe(false);
+  pending.resolve({
+    jobs: [{ index: 0, status: "succeeded", description: "完成" }],
+  });
+  await task;
+  rejectCancel(Error("取消回执丢失"));
+  expect(await cancel).toMatchObject({ message: "取消回执丢失" });
+  expect(state.succeeded.value).toBe(1);
+  expect(state.cancelled.value).toBe(false);
+  expect(apply).toHaveBeenCalledTimes(1);
 });

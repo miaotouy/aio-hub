@@ -17,7 +17,8 @@ const MAX_PDF_OUTPUT_BYTES = 64 * 1024 * 1024;
 console.log = (...args: unknown[]) => console.error(...args);
 async function processPdf() {
   const mode = process.argv[5] ?? "render";
-  if (mode !== "render" && mode !== "text") throw Error("PDF 处理模式无效");
+  if (mode !== "render" && mode !== "text" && mode !== "sample-text")
+    throw Error("PDF 处理模式无效");
   const scale = Number(process.argv[2] ?? 1.5),
     maxPages = Number(process.argv[3] ?? 50);
   if (
@@ -25,7 +26,7 @@ async function processPdf() {
     scale <= 0 ||
     !Number.isInteger(maxPages) ||
     maxPages <= 0 ||
-    maxPages > (mode === "text" ? PDF_TEXT_MAX_PAGES : 50)
+    maxPages > (mode !== "render" ? PDF_TEXT_MAX_PAGES : 50)
   )
     throw Error("PDF 渲染选项无效");
   const expected = Number(process.argv[4]);
@@ -77,19 +78,25 @@ async function processPdf() {
   });
   try {
     const document = await task.promise;
-    if (mode === "text") {
-      if (document.numPages > maxPages)
+    if (mode !== "render") {
+      if (mode === "text" && document.numPages > maxPages)
         throw Object.assign(Error("PDF 页数超限"), { code: "PDF_PAGE_LIMIT" });
       const texts: string[] = [];
       let bytes = 0;
-      for (let n = 1; n <= document.numPages; n++) {
+      const count = Math.min(document.numPages, maxPages);
+      for (let index = 0; index < count; index++) {
+        const n =
+          mode === "sample-text" && count > 1
+            ? 1 + Math.floor((index * (document.numPages - 1)) / (count - 1))
+            : index + 1;
         const page = await document.getPage(n);
         try {
           const content = await page.getTextContent();
-          const text = content.items
+          const body = content.items
             .filter((item) => "str" in item)
             .map((item) => (item as { str: string }).str)
             .join(" ");
+          const text = mode === "sample-text" ? `第 ${n} 页：\n${body}` : body;
           bytes +=
             Buffer.byteLength(text) +
             (n > 1 ? Buffer.byteLength(PDF_PAGE_SEPARATOR) : 0);

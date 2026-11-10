@@ -686,6 +686,8 @@ export class BackgroundRuntime {
         "vcpSettings.read",
         "vcpSettings.save",
         ...TRANSCRIPTION_METHODS,
+        "assetDescriptionSettings.read",
+        "assetDescriptionSettings.save",
         "assetSettings.read",
         "assetSettings.save",
         "assetSettings.readView",

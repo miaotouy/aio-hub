@@ -483,3 +483,7 @@ interface ToolCallingProtocol {
 - `tools.cancel` 显式取消后台任务；停用服务和退出宿主结束执行租约。工具响应 `context.signal` 后释放自身资源。受管进程使用 Job Object／进程组回收。
 - 工具测试界面的“后台任务”页读取同一任务清单，可查看结果、批准、拒绝和取消；刷新页面后仍可处理原任务。完整任务归档与旧任务中心继续迁移。
 - VCP 分布式节点与外置插件的后台装配继续按整体计划交接，其旧取消协议见 [VCP 架构](../vcp-connector/ARCHITECTURE.md)。
+
+### Agent 资产描述任务
+
+`agent-asset-descriptions.generate` 接入持久任务，后台独占文件读取、多模态准备、模型快照、双并发调度和资源收尾；`bindings` 提供保存态模型来源查询。两方法仅供用户操作，Agent 调用保持关闭。进度与结果按输入序号返回状态，输出沿窗口草稿写入保护应用，Agent 保存仍由编辑器显式提交。关闭窗口只结束观察，取消使用 `tools.cancel`，需等待物理收尾时使用 `tools.cancelAndDrain`。提示词通过版本化 `assetDescriptionSettings.read/save` 管理，设置失效复用 `tool-settings://changed`。

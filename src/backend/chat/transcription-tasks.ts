@@ -43,6 +43,8 @@ const snapshot = (job: TranscriptionJob): TranscriptionJobSnapshot => {
     config: _config,
     overrideConfig: _override,
     fallbackModelIdentifier: _fallback,
+    asset: _asset,
+    legacyResultText: _legacyText,
     ...value
   } = job;
   return structuredClone(value);
@@ -220,14 +222,14 @@ export class ChatTranscriptionTasks {
     if (
       !Number.isInteger(effective.maxRetries) ||
       effective.maxRetries < 0 ||
-      effective.maxRetries > 10 ||
+      effective.maxRetries > 100 ||
       !Number.isFinite(effective.timeout) ||
       effective.timeout <= 0 ||
-      effective.timeout > 3600 ||
+      effective.timeout > 86400 ||
       ![
         effective.image.ocrBatchSize ?? 3,
         effective.document.ocrBatchSize ?? 3,
-      ].every((size) => Number.isInteger(size) && size >= 1 && size <= 64)
+      ].every((size) => Number.isInteger(size) && size >= 1 && size <= 100)
     )
       throw Error("转写重试、超时或 OCR 分批设置无效，请重新保存");
     const asset = await this.host.getAssetById?.(request.assetId);
@@ -254,6 +256,13 @@ export class ChatTranscriptionTasks {
         operationId: request.operationId,
         assetId: request.assetId,
         fingerprint,
+        asset: {
+          assetType:
+            asset.type as import("../../shared/transcription/runtime").TranscriptionAssetInfo["assetType"],
+          path: asset.path,
+          filename: asset.name,
+          mimeType: asset.mimeType,
+        },
         config,
         ...(request.overrideConfig
           ? { overrideConfig: request.overrideConfig }
@@ -279,6 +288,14 @@ export class ChatTranscriptionTasks {
   async list() {
     await this.ready();
     return (await this.journal.list()).map(snapshot);
+  }
+  async hide(ids: readonly string[]) {
+    await this.ready();
+    await this.serial(async () => {
+      this.assertRunning();
+      await this.journal.hide(ids);
+      this.notify();
+    });
   }
   async wait(
     id: string,
@@ -400,7 +417,7 @@ export class ChatTranscriptionTasks {
               startedAt: now,
               retryAt: undefined,
             });
-        if (job.status === "processing") this.lastStart = now;
+        if (job.status === "processing") this.lastStart = Date.now();
         const controller = new AbortController();
         const work = Promise.resolve().then(() =>
           job.status.startsWith("publishing")
@@ -480,9 +497,12 @@ export class ChatTranscriptionTasks {
           ? "转写请求超时，请稍后重试"
           : errorText(error) || "转写失败，请检查服务设置后重试";
         const repetition =
-          job.config.enableRepetitionDetection && text.includes("复读");
+          (job.overrideConfig?.enableRepetitionDetection ??
+            job.config.enableRepetitionDetection) &&
+          text.includes("复读");
         if (
-          job.attempts <= job.config.maxRetries &&
+          job.attempts <=
+            (job.overrideConfig?.maxRetries ?? job.config.maxRetries) &&
           (!repetition || job.attempts < 2)
         ) {
           await this.save({

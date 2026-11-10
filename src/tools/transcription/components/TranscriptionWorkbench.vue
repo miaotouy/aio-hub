@@ -220,20 +220,6 @@ const tryLoadExistingResult = async (asset: Asset) => {
     resultText.value = metadataText;
     resultWarning.value = metadataWarning;
     showResult.value = true;
-    // 同步到 Store，避免下次还要读取磁盘
-    store.addTask({
-      id: crypto.randomUUID(),
-      assetId: asset.id,
-      assetType: asset.type as any,
-      path: asset.path,
-      status: "completed",
-      resultText: metadataText,
-      warning: metadataWarning || undefined,
-      createdAt: Date.now(),
-      mimeType: asset.mimeType,
-      filename: asset.name,
-      retryCount: 0,
-    });
     return true;
   }
 
@@ -498,9 +484,15 @@ const startTranscription = async () => {
     overrideConfig.additionalPrompt = quickAdditionalPrompt.value.trim();
   }
 
-  // 提交任务到 Store，由 Registry 执行
-  store.submitTask(currentAsset.value, overrideConfig);
-  showResult.value = true;
+  // 提交不可变命令，后台持有执行生命周期
+  try {
+    await store.submitTask(currentAsset.value, overrideConfig);
+    showResult.value = true;
+  } catch (error) {
+    customMessage.error(
+      error instanceof Error ? error.message : "转写提交失败，请重试"
+    );
+  }
 };
 
 // 监听当前资产的任务状态变化
@@ -535,7 +527,7 @@ watch(
           logger.error("读取转写结果失败", e);
         }
       }
-    } else if (task.status === "error") {
+    } else if (task.status === "error" || task.status === "interrupted") {
       showResult.value = true;
       // 失败时清空旧的警告，避免与错误信息叠加造成误导
       resultWarning.value = "";

@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { TranscriptionRuntime } from "../backend/transcription/runtime";
+import {
+  TRANSCRIPTION_METHODS,
+  type TranscriptionRpc,
+} from "../shared/transcription/runtime";
 import { createPluginOcrClient } from "../shared/runtime/plugin-ocr-client";
 import { createBackendToolsClient } from "../shared/runtime/tool-client";
 import type { ToolRuntimeRpc } from "../shared/runtime/tools";
@@ -132,6 +137,7 @@ export class BackgroundRuntimeServices {
   readonly subAgents?: SubAgentRuntime;
   readonly chatTranscriptions?: ChatTranscriptionRuntime;
   readonly chatTranscriptionTasks?: ChatTranscriptionTasks;
+  readonly transcriptions?: TranscriptionRuntime;
   readonly chatTranscriptionPreparation?: ChatTranscriptionPreparation;
   readonly configuration?: LlmConfiguration;
   readonly keys?: LlmKeyState;
@@ -407,6 +413,10 @@ export class BackgroundRuntimeServices {
           this.chatTranscriptions,
           context
         );
+        this.transcriptions = new TranscriptionRuntime(
+          this.chatTranscriptionTasks,
+          context
+        );
         this.backend.repositoryArchives.registerDomains(
           this.chatTranscriptionTasks.repositoryDomain()
         );
@@ -550,6 +560,38 @@ export class BackgroundRuntimeServices {
     request: BackgroundJsRuntimeRequest,
     runtimeInfo: object
   ): Promise<BackgroundJsRuntimeResponse> {
+    if (
+      request.protocolVersion === BACKGROUND_RUNTIME_PROTOCOL_VERSION &&
+      (TRANSCRIPTION_METHODS as readonly string[]).includes(request.method)
+    ) {
+      if (!this.transcriptions)
+        return this.failure(
+          request,
+          "TRANSCRIPTION_UNAVAILABLE",
+          "后台转写服务尚未连接，请重新启动应用"
+        );
+      try {
+        return {
+          protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
+          id: request.id,
+          ok: true,
+          result: await this.transcriptions.call(
+            request.method as keyof TranscriptionRpc,
+            request.payload
+          ),
+        };
+      } catch (error) {
+        return this.failure(
+          request,
+          error instanceof ToolRuntimeError
+            ? error.code
+            : "TRANSCRIPTION_FAILED",
+          error instanceof ToolRuntimeError
+            ? error.message
+            : "转写任务暂时无法读取或保存，请重试"
+        );
+      }
+    }
     if (request.method === RECALL_BACKUP_HOST_METHOD) {
       if (
         request.protocolVersion !== BACKGROUND_RUNTIME_PROTOCOL_VERSION ||

@@ -41,7 +41,7 @@ onMounted(async () => {
       asset.sourceModule === "transcription" &&
       store.config.autoStartOnImport
     ) {
-      store.submitTask(asset);
+      void store.submitTask(asset).catch(() => {});
     }
   });
 });
@@ -55,6 +55,22 @@ onUnmounted(() => {
 
 <template>
   <div class="transcription-tool-container">
+    <div
+      v-if="store.taskError || store.pendingSubmissions"
+      class="task-notice"
+      role="status"
+      aria-live="polite"
+    >
+      <span>{{ store.taskError || "转写提交等待确认，请重试读取回执" }}</span>
+      <el-button
+        v-if="store.pendingSubmissions"
+        @click="store.recoverSubmissions()"
+        >重试提交</el-button
+      >
+      <el-button :loading="store.loadingTasks" @click="store.refreshTasks()"
+        >刷新任务</el-button
+      >
+    </div>
     <el-tabs v-model="activeTab" class="main-tabs">
       <!-- 工作台标签页 -->
       <el-tab-pane name="workbench">
@@ -100,6 +116,21 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.task-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  color: var(--el-color-danger);
+  background: var(--card-bg);
+  border-bottom: var(--border-width) solid var(--border-color);
+}
+.task-notice span {
+  flex: 1;
+  min-width: 180px;
+  overflow-wrap: anywhere;
+}
 .transcription-tool-container {
   height: 100%;
   display: flex;

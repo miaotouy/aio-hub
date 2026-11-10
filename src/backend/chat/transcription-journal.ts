@@ -7,35 +7,18 @@ import path from "node:path";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { openSessionDatabase, type SessionDatabase } from "./database";
 import type { TranscriptionConfig } from "../../tools/transcription/types";
-export type TranscriptionJobStatus =
-  | "queued"
-  | "processing"
-  | "retrying"
-  | "publishingFailure"
-  | "publishingSuccess"
-  | "completed"
-  | "error"
-  | "cancelled"
-  | "interrupted";
-export interface TranscriptionJobSnapshot {
-  id: string;
-  operationId: string;
-  assetId: string;
-  status: TranscriptionJobStatus;
-  revision: number;
-  createdAt: number;
-  startedAt?: number;
-  completedAt?: number;
-  attempts: number;
-  retryAt?: number;
-  cancelRequested?: boolean;
-  error?: string;
-  publicationError?: string;
-  failureUpdatedAt?: string;
-  resultPath?: string;
-  warning?: string;
-}
+import type {
+  TranscriptionJobSnapshot,
+  TranscriptionAssetInfo,
+} from "../../shared/transcription/runtime";
+export type {
+  TranscriptionJobStatus,
+  TranscriptionJobSnapshot,
+} from "../../shared/transcription/runtime";
+import { migrateLegacyTranscriptionTasks } from "../transcription/legacy";
 export interface TranscriptionJob extends TranscriptionJobSnapshot {
+  asset?: TranscriptionAssetInfo;
+  legacyResultText?: string;
   resultReference?: import("../../background-runtime/host/transcription-result").TranscriptionResultReference;
   fingerprint: string;
   config: TranscriptionConfig;
@@ -72,6 +55,7 @@ export class TranscriptionJournal {
       this.db
         .exec(`CREATE TABLE IF NOT EXISTS transcription_tasks (id TEXT PRIMARY KEY, operation_id TEXT UNIQUE NOT NULL, asset_id TEXT NOT NULL, status TEXT NOT NULL, body_json TEXT NOT NULL);
         CREATE UNIQUE INDEX IF NOT EXISTS transcription_active_asset ON transcription_tasks(asset_id) WHERE status IN ('queued','processing','retrying','publishingFailure','publishingSuccess');`);
+      await migrateLegacyTranscriptionTasks(this.root, this.db);
     })());
     for (const suffix of ["", "-wal", "-shm", "-journal"])
       await applicationPath(this.root, FILE + suffix);
@@ -154,7 +138,7 @@ export class TranscriptionJournal {
         const text = JSON.stringify(job);
         const usage = db
           .prepare(
-            "SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(CAST(body_json AS BLOB))),0) AS bytes FROM transcription_tasks"
+            "SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(CAST(body_json AS BLOB))),0) AS bytes FROM transcription_tasks WHERE json_extract(body_json,'$.hiddenAt') IS NULL"
           )
           .get()!;
         if (
@@ -191,6 +175,39 @@ export class TranscriptionJournal {
         "UPDATE transcription_tasks SET status=?,body_json=? WHERE id=?"
       ).run(next.status, text, next.id);
       return structuredClone(next);
+    });
+  }
+  hide(ids: readonly string[]) {
+    return this.run((db) => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const jobs = ids.map((id) => {
+          const job = this.decode(
+            db
+              .prepare("SELECT body_json FROM transcription_tasks WHERE id=?")
+              .get(id)
+          );
+          if (!job) throw Error("转写任务不存在");
+          if (!transcriptionJobTerminal(job))
+            throw Error("请先等待任务结束，再清理记录");
+          return job;
+        });
+        for (const job of jobs) {
+          if (job.hiddenAt) continue;
+          const next = {
+            ...job,
+            hiddenAt: Date.now(),
+            revision: job.revision + 1,
+          };
+          db.prepare(
+            "UPDATE transcription_tasks SET body_json=? WHERE id=?"
+          ).run(JSON.stringify(next), job.id);
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     });
   }
   async close() {

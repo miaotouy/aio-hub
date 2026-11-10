@@ -44,15 +44,15 @@ export default class TranscriptionRegistry implements ToolRegistry {
     asset: Asset,
     overrideConfig?: Partial<TranscriptionConfig>,
     options?: { activateWorkbench?: boolean }
-  ): TranscriptionTask | null {
-    return errorHandler.wrapSync(
-      () => {
+  ): Promise<TranscriptionTask | null> {
+    return errorHandler.wrapAsync(
+      async () => {
         logger.info("添加转写任务", {
           assetId: asset.id,
           assetName: asset.name,
           activateWorkbench: options?.activateWorkbench,
         });
-        const task = this.manager.addTask(asset, overrideConfig);
+        const task = await this.manager.addTask(asset, overrideConfig);
 
         // 如果请求激活工作台，设置 pending 标记
         if (options?.activateWorkbench) {
@@ -93,11 +93,11 @@ export default class TranscriptionRegistry implements ToolRegistry {
   public retryTask(
     asset: Asset,
     overrideConfig?: Partial<TranscriptionConfig>
-  ): void {
-    errorHandler.wrapSync(
-      () => {
+  ): Promise<unknown> {
+    return errorHandler.wrapAsync(
+      async () => {
         logger.info("重试转写任务", { assetId: asset.id });
-        this.manager.retryTask(asset, overrideConfig);
+        return await this.manager.retryTask(asset, overrideConfig);
       },
       {
         userMessage: "重试转写任务失败",
@@ -110,11 +110,11 @@ export default class TranscriptionRegistry implements ToolRegistry {
    * 取消转写任务
    * @param assetId 资产 ID
    */
-  public cancelTask(assetId: string): void {
-    errorHandler.wrapSync(
-      () => {
+  public cancelTask(assetId: string): Promise<unknown> {
+    return errorHandler.wrapAsync(
+      async () => {
         logger.info("取消转写任务", { assetId });
-        this.manager.cancelTask(assetId);
+        return await this.manager.cancelTask(assetId);
       },
       {
         userMessage: "取消转写任务失败",

@@ -15,7 +15,6 @@
 -->
 
 <script setup lang="ts">
-import { invokeAsset } from "@/services/backend-assets-client";
 import { computed, ref, onMounted, onUnmounted } from "vue";
 import { useTranscriptionStore } from "../stores/transcriptionStore";
 import { useTranscriptionManager } from "../composables/useTranscriptionManager";
@@ -78,6 +77,7 @@ const getStatusIcon = (status: string) => {
       return CheckCircle2;
     case "processing":
       return Loader2;
+    case "interrupted":
     case "error":
       return AlertCircle;
     case "cancelled":
@@ -93,6 +93,7 @@ const getStatusType = (status: string) => {
       return "success";
     case "processing":
       return "primary";
+    case "interrupted":
     case "error":
       return "danger";
     case "cancelled":
@@ -111,6 +112,8 @@ const getStatusLabel = (status: string) => {
       return "已完成";
     case "processing":
       return "处理中";
+    case "interrupted":
+      return "已中断";
     case "error":
       return "失败";
     case "cancelled":
@@ -122,7 +125,8 @@ const getStatusLabel = (status: string) => {
   }
 };
 
-const { cancelTask, getTranscriptionText, addTask } = useTranscriptionManager();
+const { cancelTask, getTranscriptionText, addTask, deleteTranscription } =
+  useTranscriptionManager();
 const transcriptionViewer = useTranscriptionViewer();
 const imageViewer = useImageViewer();
 const videoViewer = useVideoViewer();
@@ -210,10 +214,17 @@ const handleConfirmRetry = async () => {
     overrideConfig.enableRefusalDetection = retryEnableRefusalDetection.value;
 
     // 调用 addTask 并传入覆盖配置
-    addTask(
-      asset,
-      Object.keys(overrideConfig).length > 0 ? overrideConfig : undefined
-    );
+    try {
+      await addTask(
+        asset,
+        Object.keys(overrideConfig).length > 0 ? overrideConfig : undefined
+      );
+    } catch (error) {
+      customMessage.error(
+        error instanceof Error ? error.message : "重试转写失败，请重试"
+      );
+      return;
+    }
   }
 
   // 关闭弹窗并重置状态
@@ -230,8 +241,12 @@ const handleCancelRetryConfirm = () => {
   retryPrompt.value = "";
 };
 
-const handleCancel = (assetId: string) => {
-  cancelTask(assetId);
+const handleCancel = async (assetId: string) => {
+  try {
+    await cancelTask(assetId);
+  } catch {
+    /* The shared projection exposes the cancellation error. */
+  }
 };
 
 const handlePreviewAsset = async (assetId: string) => {
@@ -288,19 +303,16 @@ const handleViewResult = async (task: TranscriptionTask) => {
           enableRepetitionDetection,
           enableRefusalDetection,
         };
-        addTask(asset, finalConfig);
-        transcriptionViewer.close();
+        void addTask(asset, finalConfig)
+          .then(() => transcriptionViewer.close())
+          .catch((error) =>
+            customMessage.error(
+              error instanceof Error ? error.message : "转写提交失败，请重试"
+            )
+          );
       },
       onDelete: async () => {
-        await invokeAsset("remove_asset_derived_data", {
-          assetId: asset.id,
-          key: "transcription",
-        });
-        // 从本地 store 移除任务
-        const t = store.tasks.find((it) => it.assetId === asset.id);
-        if (t) {
-          store.removeTask(t.id);
-        }
+        await deleteTranscription(asset.id);
         customMessage.success("转写内容已删除");
         transcriptionViewer.close();
       },
@@ -308,14 +320,12 @@ const handleViewResult = async (task: TranscriptionTask) => {
   }
 };
 
-const clearFinishedTasks = () => {
-  const finished = store.tasks.filter(
-    (t) =>
-      t.status === "completed" ||
-      t.status === "cancelled" ||
-      t.status === "error"
-  );
-  finished.forEach((t) => store.removeTask(t.id));
+const clearFinishedTasks = async () => {
+  try {
+    await store.clearFinishedTasks();
+  } catch {
+    /* Keep current records and the actionable error. */
+  }
 };
 
 const stats = computed(() => {
@@ -324,7 +334,9 @@ const stats = computed(() => {
     processing: store.processingCount,
     pending: store.tasks.filter((t) => t.status === "pending").length,
     completed: store.tasks.filter((t) => t.status === "completed").length,
-    error: store.tasks.filter((t) => t.status === "error").length,
+    error: store.tasks.filter((t) =>
+      ["error", "interrupted"].includes(t.status)
+    ).length,
     warning: store.tasks.filter((t) => t.status === "completed" && !!t.warning)
       .length,
   };
@@ -349,6 +361,7 @@ const getTaskDuration = (task: TranscriptionTask) => {
   if (
     task.status === "completed" ||
     task.status === "error" ||
+    task.status === "interrupted" ||
     task.status === "cancelled"
   ) {
     if (task.completedAt) {
@@ -426,7 +439,6 @@ const getTaskDuration = (task: TranscriptionTask) => {
                 <span class="filename" :title="row.filename">{{
                   row.filename
                 }}</span>
-                <span class="asset-id">{{ row.assetId }}</span>
               </div>
             </div>
           </template>
@@ -436,7 +448,8 @@ const getTaskDuration = (task: TranscriptionTask) => {
           <template #default="{ row }">
             <el-tooltip
               :disabled="
-                !(row.status === 'error' && row.error) && !hasWarning(row)
+                !(['error', 'interrupted'].includes(row.status) && row.error) &&
+                !hasWarning(row)
               "
               :content="
                 hasWarning(row) && row.warning
@@ -468,7 +481,10 @@ const getTaskDuration = (task: TranscriptionTask) => {
                       ? `${Math.round(row.progress)}%`
                       : hasWarning(row)
                         ? "完成 (警告)"
-                        : getStatusLabel(row.status)
+                        : row.cancelRequested &&
+                            ["processing", "pending"].includes(row.status)
+                          ? "正在取消"
+                          : getStatusLabel(row.status)
                   }}
                 </span>
               </el-tag>
@@ -507,7 +523,9 @@ const getTaskDuration = (task: TranscriptionTask) => {
                 />
               </el-tooltip>
               <el-tooltip
-                v-if="row.status === 'error' && row.error"
+                v-if="
+                  ['error', 'interrupted'].includes(row.status) && row.error
+                "
                 content="查看错误"
                 placement="top"
               >
@@ -521,7 +539,11 @@ const getTaskDuration = (task: TranscriptionTask) => {
                 />
               </el-tooltip>
               <el-tooltip
-                v-if="row.status === 'error' || row.status === 'cancelled'"
+                v-if="
+                  row.status === 'error' ||
+                  row.status === 'cancelled' ||
+                  row.status === 'interrupted'
+                "
                 content="重试任务"
                 placement="top"
               >
@@ -543,6 +565,7 @@ const getTaskDuration = (task: TranscriptionTask) => {
                   size="small"
                   type="danger"
                   plain
+                  :disabled="row.cancelRequested"
                   @click="handleCancel(row.assetId)"
                 />
               </el-tooltip>

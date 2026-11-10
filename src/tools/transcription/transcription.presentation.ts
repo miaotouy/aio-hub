@@ -8,7 +8,7 @@ import type { ToolPresentation } from "@/presentation/tools";
 import { FileText } from "lucide-vue-next";
 import { join } from "@/platform/native/path";
 import { writeTextFile } from "@/platform/native/fs";
-import { useTranscriptionStore } from "./stores/transcriptionStore";
+import { useTranscriptionManager } from "./composables/useTranscriptionManager";
 import { useTranscriptionViewer } from "@/composables/useTranscriptionViewer";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { smartDecode } from "@/utils/encoding";
@@ -64,16 +64,7 @@ export async function openTranscriptionViewer(asset: Asset): Promise<void> {
         transcriptionViewer.close();
       },
       onDelete: async () => {
-        await invokeAsset("remove_asset_derived_data", {
-          assetId: asset.id,
-          key: "transcription",
-        });
-        // 从本地 store 移除任务，防止 completed 状态的任务残留导致 UI 误判
-        const store = useTranscriptionStore();
-        const task = store.tasks.find((t) => t.assetId === asset.id);
-        if (task) {
-          store.removeTask(task.id);
-        }
+        await useTranscriptionManager().deleteTranscription(asset.id);
         // 同步更新本地 asset 元数据，使右键菜单的 isVisible 条件重新计算
         if (asset.metadata?.derived) {
           delete asset.metadata.derived.transcription;

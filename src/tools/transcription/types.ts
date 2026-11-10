@@ -18,7 +18,12 @@ import type { Asset } from "@/types/asset-management";
  * 转写任务状态
  */
 export type TranscriptionTaskStatus =
-  "pending" | "processing" | "completed" | "error" | "cancelled";
+  | "pending"
+  | "processing"
+  | "completed"
+  | "error"
+  | "cancelled"
+  | "interrupted";
 
 /**
  * 转写任务接口
@@ -43,8 +48,8 @@ export interface TranscriptionTask {
   tempFilePath?: string;
   // 覆盖配置
   overrideConfig?: Partial<TranscriptionConfig>;
-  // 中断控制
-  abortController?: AbortController;
+  /** Background cancellation has been accepted and is draining resources. */
+  cancelRequested?: boolean;
 }
 
 /**

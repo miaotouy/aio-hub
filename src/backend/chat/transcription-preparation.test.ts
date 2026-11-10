@@ -259,7 +259,9 @@ it("returns the published failure and avoids new recognition when history is pre
   execute.mockImplementation(async () => {
     throw Error("recognition unavailable");
   });
-  const first = await preparation.ensure(options(["one"]));
+  const input = options(["one"]);
+  input.settings.transcription.maxRetries = 0;
+  const first = await preparation.ensure(input);
   expect(first.get("one")?.metadata?.derived?.transcription?.error).toBe(
     "recognition unavailable"
   );

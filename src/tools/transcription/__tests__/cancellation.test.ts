@@ -1,91 +1,56 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(),
-  removeTask: vi.fn(),
-  warn: vi.fn(),
-  store: { tasks: [] as any[] },
+  cancel: vi.fn(),
+  remove: vi.fn(),
+  hide: vi.fn(),
+  events: [] as string[],
+  store: { tasks: [{ id: "task", assetId: "asset" }] },
 }));
-vi.mock("@/platform/native/core", () => ({ invoke: mocks.invoke }));
-vi.mock("@/platform/native/fs", () => ({ remove: vi.fn() }));
 vi.mock("@/composables/useAssetManager", () => ({ assetManagerEngine: {} }));
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({
-    info: vi.fn(),
-    error: vi.fn(),
-    warn: mocks.warn,
-  }),
+vi.mock("@/services/backend-assets-client", () => ({
+  invokeAsset: mocks.remove,
 }));
-vi.mock("@/utils/errorHandler", () => ({
-  createModuleErrorHandler: () => ({ handle: vi.fn() }),
-}));
-vi.mock("@/utils/modelIdUtils", () => ({ getPureModelId: vi.fn() }));
-vi.mock("@/utils/encoding", () => ({ smartDecode: vi.fn() }));
 vi.mock("../stores/transcriptionStore", () => ({
   useTranscriptionStore: () => ({
     ...mocks.store,
-    removeTask: mocks.removeTask,
+    cancelTask: mocks.cancel,
+    removeTask: mocks.hide,
   }),
 }));
-vi.mock("../engines/base", () => ({
-  saveTranscriptionResult: vi.fn(),
-  updateDerivedStatus: vi.fn(),
-}));
-vi.mock("../engines/audio.engine", () => ({
-  AudioTranscriptionEngine: class {},
-}));
-vi.mock("../engines/video.engine", () => ({
-  VideoTranscriptionEngine: class {},
-}));
-vi.mock("../engines/image.engine", () => ({
-  ImageTranscriptionEngine: class {},
-}));
-vi.mock("../engines/docx.engine", () => ({
-  DocxTranscriptionEngine: class {},
-}));
-vi.mock("../engines/pdf.engine", () => ({ PdfTranscriptionEngine: class {} }));
+vi.mock("@/utils/encoding", () => ({ smartDecode: vi.fn() }));
 import { useTranscriptionManager } from "../composables/useTranscriptionManager";
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.store.tasks = [];
-  mocks.invoke.mockResolvedValue({ found: true });
-});
-describe("transcription cancellation", () => {
-  it.each(["audio", "video"])(
-    "stops the model request and matching %s preprocessing task",
-    async (assetType) => {
-      const abortController = new AbortController();
-      const task = {
-        id: "preprocess-task",
-        assetId: "asset",
-        assetType,
-        status: "processing",
-        abortController,
-      };
-      mocks.store.tasks = [task];
-      useTranscriptionManager().cancelTask("asset");
-      await Promise.resolve();
-      expect(task.status).toBe("cancelled");
-      expect(abortController.signal.aborted).toBe(true);
-      expect(mocks.invoke).toHaveBeenCalledWith("kill_ffmpeg_process", {
-        taskId: "preprocess-task",
-      });
-    }
-  );
-  it("removes a queued task without issuing a cancellation for another running asset", () => {
-    const running = {
-      id: "other",
-      assetId: "other",
-      assetType: "audio",
-      status: "processing",
-      abortController: new AbortController(),
-    };
-    mocks.store.tasks = [
-      { id: "queued", assetId: "queued", status: "pending" },
-      running,
-    ];
-    useTranscriptionManager().cancelTask("queued");
-    expect(mocks.removeTask).toHaveBeenCalledWith("queued");
-    expect(running.abortController.signal.aborted).toBe(false);
-    expect(mocks.invoke).not.toHaveBeenCalled();
+  mocks.events = [];
+  mocks.cancel.mockImplementation(async () => {
+    mocks.events.push("drained");
   });
+  mocks.remove.mockImplementation(async () => {
+    mocks.events.push("removed");
+  });
+  mocks.hide.mockImplementation(async () => {
+    mocks.events.push("hidden");
+  });
+});
+it("forwards explicit cancellation to the background owner", async () => {
+  await useTranscriptionManager().cancelTask("asset");
+  expect(mocks.cancel).toHaveBeenCalledWith("asset");
+  expect(mocks.remove).not.toHaveBeenCalled();
+});
+it("waits for cancellation drain before removing derived data and history", async () => {
+  await useTranscriptionManager().deleteTranscription("asset");
+  expect(mocks.events).toEqual(["drained", "removed", "hidden"]);
+  expect(mocks.remove).toHaveBeenCalledWith("remove_asset_derived_data", {
+    assetId: "asset",
+    key: "transcription",
+  });
+  expect(mocks.hide).toHaveBeenCalledWith("task");
+});
+it("leaves derived data intact if cancellation is unconfirmed", async () => {
+  mocks.cancel.mockRejectedValueOnce(Error("disconnected"));
+  await expect(
+    useTranscriptionManager().deleteTranscription("asset")
+  ).rejects.toThrow("disconnected");
+  expect(mocks.remove).not.toHaveBeenCalled();
+  expect(mocks.hide).not.toHaveBeenCalled();
 });

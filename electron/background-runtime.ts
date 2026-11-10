@@ -15,6 +15,7 @@ import { SUB_AGENT_METHODS } from "../src/shared/runtime/sub-agents";
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { TRANSCRIPTION_METHODS } from "../src/shared/transcription/runtime";
 import { PLUGIN_MANAGEMENT_METHODS } from "../src/shared/runtime/plugins";
 import { STARTUP_METHODS } from "../src/shared/runtime/startup";
 import { VCP_EMOTICON_METHODS } from "../src/shared/vcp/emoticons";
@@ -680,6 +681,7 @@ export class BackgroundRuntime {
         ...VCP_EMOTICON_METHODS,
         "vcpSettings.read",
         "vcpSettings.save",
+        ...TRANSCRIPTION_METHODS,
         "transcriptionSettings.read",
         "transcriptionSettings.save",
         "distillerySettings.read",

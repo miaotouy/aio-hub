@@ -127,6 +127,9 @@ export interface RepositoryOrphanWorkspace {
   reviewToken?: string;
   problem?: string;
 }
+export interface RepositoryOrphanInput extends RepositoryOrphanWorkspace {
+  registrationPending?: boolean;
+}
 export interface RetainedRepositoryRecovery {
   kind?: "orphan-workspace" | "import-input";
   storage?: RetainedRecoveryStorage;
@@ -139,6 +142,9 @@ export interface RetainedRepositoryRecovery {
   retainedAt: number;
 }
 export interface RepositoryRecoveryStatus {
+  inputOrphanCount?: number;
+  inputOrphans?: RepositoryOrphanInput[];
+  inputOrphanProblem?: string;
   inputCount?: number;
   inputs?: RepositoryInputStatus[];
   inputProblem?: string;

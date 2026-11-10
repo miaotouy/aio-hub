@@ -628,7 +628,8 @@ export class BackendServices {
         return this.withRepositoryAccess(async () => {
           return this.repositoryInputs.begin(
             payload.operationId as string,
-            payload.pid as number
+            payload.pid as number,
+            await this.repositoryFiles.retainedInputs()
           );
         });
       }
@@ -766,7 +767,8 @@ export class BackendServices {
           await this.repositoryInputs.retain(
             command.operationId,
             command.reviewToken,
-            (record) => this.repositoryFiles.retainInput(record)
+            (record) => this.repositoryFiles.retainInput(record),
+            await this.repositoryFiles.retainedInputs()
           );
         } else if (retainWorkspace) {
           const command = payload as { name: string; reviewToken: string };
@@ -783,9 +785,13 @@ export class BackendServices {
           await this.repositoryFiles.readRecovery();
         return {
           ...details,
-          ...(await this.repositoryInputs.status().catch(() => ({
-            inputProblem: "导入暂存记录暂时无法检查，请保留应用数据目录后重试",
-          }))),
+          ...(await this.repositoryFiles
+            .retainedInputs()
+            .then((retained) => this.repositoryInputs.status(retained))
+            .catch(() => ({
+              inputProblem:
+                "导入暂存记录暂时无法检查，请保留应用数据目录后重试",
+            }))),
           preserveAllowed: this.fileStartupFailed && !!details.reviewToken,
           issues: issues.slice(0, 64),
           pendingCount: issues.length,

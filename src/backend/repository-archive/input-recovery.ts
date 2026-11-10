@@ -12,6 +12,7 @@ export interface RetainedInputRecord extends Omit<
   "kind"
 > {
   kind: "import-input";
+  origin?: "unregistered";
 }
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 function invalid(): never {
@@ -29,6 +30,7 @@ export function parseRetainedInput(
   const parent = path.join(root, ...REPOSITORY_INPUT_ROOT.split("/"));
   if (
     record.kind !== "import-input" ||
+    (record.origin !== undefined && record.origin !== "unregistered") ||
     !UUID.test(record.id) ||
     !UUID.test(record.sourceName) ||
     record.directory !== path.join(parent, record.sourceName) ||

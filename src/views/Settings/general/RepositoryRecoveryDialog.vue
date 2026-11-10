@@ -55,6 +55,8 @@ const summary = computed(() => {
     state.value.inputs?.some((input) => input.problem)
   )
     return `有 ${state.value.inputCount} 处导入暂存需要检查，请按显示路径保存要保留的文件。`;
+  if (state.value.inputOrphanCount)
+    return `发现 ${state.value.inputOrphanCount} 处遗留导入目录，请确认原实例已退出，再登记保留并另存。`;
   if (state.value.orphanCount)
     return `发现 ${state.value.orphanCount} 处遗留工作目录，可登记保留后另存与整理。`;
   if (state.value.retained.some((site) => site.cleanup))
@@ -149,14 +151,22 @@ async function siteFailure(siteId: string, error: unknown, message: string) {
     /* Preserve the original actionable failure. */
   }
 }
-async function retainInput(input: RepositoryInputStatus) {
+async function retainInput(
+  input: Pick<
+    RepositoryInputStatus,
+    "operationId" | "directory" | "reviewToken"
+  >,
+  unregistered = false
+) {
   if (busy.value || !input.reviewToken) return;
   busy.value = true;
   problem.value = "";
   problemSite.value = input.directory;
   try {
     await ElMessageBox.confirm(
-      "将把此导入暂存登记为保留现场，现有文件保持原样。登记后可另存并核对副本，再确认清理原目录。",
+      unregistered
+        ? "此目录缺少原输入登记。请先确认相关原应用实例已经退出，再登记为保留现场；现有文件保持原样，随后可另存核对并确认清理。"
+        : "将把此导入暂存登记为保留现场，现有文件保持原样。登记后可另存并核对副本，再确认清理原目录。",
       "保留导入暂存",
       {
         confirmButtonText: "确认登记",
@@ -467,6 +477,65 @@ watch(visible, (value) => {
         </ol>
         <p class="recovery-hint">
           正在进行的导入由宿主持有；可登记的暂存会转入保留现场，再另存副本并确认清理。
+        </p>
+      </details>
+      <p v-if="state?.inputOrphanProblem" class="recovery-error" role="alert">
+        {{ state.inputOrphanProblem }}
+      </p>
+      <details v-if="state?.inputOrphanCount" class="retained-sites" open>
+        <summary>遗留导入目录（{{ state.inputOrphanCount }} 处）</summary>
+        <p class="recovery-hint">
+          请先确认相关原应用实例已退出。登记保留后，可另存副本并核对，再确认清理。
+        </p>
+        <ol class="recovery-issues">
+          <li v-for="input in state.inputOrphans" :key="input.directory">
+            <dl>
+              <dt>输入目录</dt>
+              <dd>{{ input.directory }}</dd>
+              <template v-if="!input.registrationPending && input.reviewToken">
+                <dt>文件数量</dt>
+                <dd>{{ input.fileCount }}</dd>
+                <dt>文件大小</dt>
+                <dd>{{ (input.totalBytes / 1024 / 1024).toFixed(1) }} MB</dd>
+              </template>
+            </dl>
+            <p v-if="input.registrationPending" class="recovery-hint">
+              登记已受理，可沿原记录继续。
+            </p>
+            <p v-if="input.problem" class="recovery-error">
+              {{ input.problem }}
+            </p>
+            <div class="site-actions">
+              <el-button
+                :disabled="busy || !input.reviewToken"
+                @click="
+                  retainInput(
+                    {
+                      operationId: input.name,
+                      directory: input.directory,
+                      reviewToken: input.reviewToken,
+                    },
+                    true
+                  )
+                "
+                >登记保留</el-button
+              >
+            </div>
+            <p
+              v-if="problemSite === input.directory && problem"
+              class="recovery-error"
+              role="alert"
+            >
+              {{ problem }}
+            </p>
+          </li>
+        </ol>
+        <p
+          v-if="state.inputOrphanCount > (state.inputOrphans?.length ?? 0)"
+          class="recovery-hint"
+        >
+          当前显示前
+          {{ state.inputOrphans?.length ?? 0 }} 处；处理后刷新可继续查看。
         </p>
       </details>
       <p v-if="state?.orphanProblem" class="recovery-error" role="alert">

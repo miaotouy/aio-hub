@@ -800,6 +800,17 @@ export class FileReplacementJournals {
       ? parseOrphanWorkspace(this.root, record)
       : parse(text);
   }
+  async retainedInputs() {
+    const db = await this.database();
+    return db
+      .prepare(
+        "SELECT record FROM retained_replacements WHERE json_extract(record,'$.kind')='import-input'"
+      )
+      .all()
+      .map((row) =>
+        parseRetainedInput(this.root, JSON.parse(String(row.record)))
+      );
+  }
   async retainInput(record: RetainedInputRecord, guard: () => void) {
     return registerRetainedInput(
       this.root,

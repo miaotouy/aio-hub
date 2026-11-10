@@ -245,6 +245,9 @@ export class RepositoryFileTransaction {
       true
     );
   }
+  retainedInputs() {
+    return this.serial(() => this.journals.retainedInputs(), true);
+  }
   retainInput(record: import("./input-recovery").RetainedInputRecord) {
     return this.serial(
       () => this.journals.retainInput(record, this.checkLock),

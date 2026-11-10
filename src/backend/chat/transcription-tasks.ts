@@ -28,6 +28,7 @@ import type {
   TranscriptionResultSnapshot,
   TranscriptionResultsPort,
 } from "../../shared/transcription/results";
+import type { AssetRemovalWork } from "../../background-runtime/assets/removal";
 import { deletionFingerprint } from "../transcription/deletion-records";
 const logger = createModuleLogger("backend/chat/transcription-tasks");
 export interface TranscriptionAdmission {
@@ -83,6 +84,8 @@ export class ChatTranscriptionTasks {
   private restoring = false;
   private results?: TranscriptionResultsPort;
   private deleting = new Map<string, TranscriptionResultDeletion>();
+  private removing = new Set<string>();
+  private removalWork = new Set<Promise<unknown>>();
   private deletionWork = new Map<
     string,
     Promise<TranscriptionResultSnapshot>
@@ -127,6 +130,7 @@ export class ChatTranscriptionTasks {
       const jobs = await this.journal.list();
       if (
         this.deleting.size ||
+        this.removing.size ||
         this.active.size ||
         jobs.some((job) => !transcriptionJobTerminal(job))
       )
@@ -260,23 +264,27 @@ export class ChatTranscriptionTasks {
       ].every((size) => Number.isInteger(size) && size >= 1 && size <= 100)
     )
       throw Error("转写重试、超时或 OCR 分批设置无效，请重新保存");
-    const asset = await this.host.getAssetById?.(request.assetId);
-    if (!asset) throw Error("转写资产已删除");
-    if (
-      !["image", "audio", "video"].includes(asset.type) &&
-      asset.mimeType !== "application/pdf" &&
-      !isDocxAssetLike(asset)
-    )
-      throw Error("该资产格式暂不支持转写");
     return this.serial(async () => {
       this.assertRunning();
+      const replay = await this.journal.operation(request.operationId);
+      if (replay) {
+        if (replay.fingerprint !== fingerprint)
+          throw Error("转写操作标识已用于其他请求");
+        return snapshot(replay);
+      }
       this.assertNotDeleting(request.assetId);
+      const asset = await this.host.getAssetById?.(request.assetId);
+      if (!asset) throw Error("转写资产已删除");
+      if (
+        !["image", "audio", "video"].includes(asset.type) &&
+        asset.mimeType !== "application/pdf" &&
+        !isDocxAssetLike(asset)
+      )
+        throw Error("该资产格式暂不支持转写");
       if (observe) {
         const active = await this.journal.activeAsset(request.assetId);
         if (active) return snapshot(active);
-        const current = await this.host.getAssetById?.(request.assetId);
-        if (!current) throw Error("转写资产已删除");
-        const derived = current.metadata?.derived?.transcription;
+        const derived = asset.metadata?.derived?.transcription;
         if (derived?.path || derived?.error || derived?.warning)
           return undefined;
       }
@@ -335,6 +343,54 @@ export class ChatTranscriptionTasks {
       return action();
     });
   }
+  /** Asset deletion pauses admission while cancellation drains outside the owner queue. */
+  withAssetRemoval<T>(
+    assetId: string,
+    prepare: () => Promise<AssetRemovalWork<T>>
+  ): Promise<T> {
+    const work = (async () => {
+      await this.ready();
+      let owned = false;
+      try {
+        const plan = await this.serial(async () => {
+          this.assertRunning();
+          this.assertNotDeleting(assetId);
+          const plan = await prepare();
+          if (plan.kind === "remove") {
+            this.removing.add(assetId);
+            owned = true;
+            this.notify();
+          }
+          return plan;
+        });
+        if (plan.kind === "retained") return plan.value;
+        const active = await this.journal.activeAsset(assetId);
+        if (active) {
+          const stopped = await this.cancel(active.id);
+          if (!transcriptionJobTerminal(stopped)) await this.wait(stopped.id);
+        }
+        return await this.serial(async () => {
+          const result = await plan.commit();
+          if (result.removed) await this.journal.hideAsset(assetId);
+          this.notify();
+          return result.value;
+        });
+      } finally {
+        if (owned)
+          await this.serial(async () => {
+            this.removing.delete(assetId);
+            this.notify();
+            this.kick();
+          });
+      }
+    })();
+    this.removalWork.add(work);
+    void work.then(
+      () => this.removalWork.delete(work),
+      () => this.removalWork.delete(work)
+    );
+    return work;
+  }
   connectResults(results: TranscriptionResultsPort) {
     this.results = results;
     if (this.opening)
@@ -344,6 +400,11 @@ export class ChatTranscriptionTasks {
       );
   }
   private assertNotDeleting(assetId: string) {
+    if (this.removing.has(assetId))
+      throw new ToolRuntimeError(
+        "ASSET_REMOVAL_PENDING",
+        "该资产正在删除，请等待删除完成后重试"
+      );
     if (this.deleting.has(assetId))
       throw new ToolRuntimeError(
         "TRANSCRIPTION_RESULT_DELETE_PENDING",
@@ -546,7 +607,9 @@ export class ChatTranscriptionTasks {
               "publishingSuccess",
             ].includes(job.status) &&
             !this.active.has(job.id) &&
-            (!this.deleting.has(job.assetId) ||
+            (!(
+              this.deleting.has(job.assetId) || this.removing.has(job.assetId)
+            ) ||
               job.status.startsWith("publishing"))
         );
         if (!queued.length) return false;
@@ -754,6 +817,7 @@ export class ChatTranscriptionTasks {
         [...this.active.values()].map((active) => active.work)
       );
       await Promise.allSettled(this.deletionWork.values());
+      await Promise.allSettled(this.removalWork);
       await this.tail;
       await this.journal.close();
     })());

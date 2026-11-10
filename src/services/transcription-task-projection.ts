@@ -165,7 +165,7 @@ export class TranscriptionTaskProjection {
       const code = (error as { code?: string })?.code;
       if (
         code &&
-        /^(TRANSCRIPTION_(INVALID_REQUEST|NOT_FOUND|ACTIVE_TASK|ASSET_MISSING|UNSUPPORTED))$/.test(
+        /^(TRANSCRIPTION_(INVALID_REQUEST|NOT_FOUND|ACTIVE_TASK|ASSET_MISSING|UNSUPPORTED)|ASSET_REMOVAL_PENDING)$/.test(
           code
         )
       ) {

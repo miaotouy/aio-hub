@@ -220,6 +220,17 @@ export class TranscriptionJournal {
       return structuredClone(next);
     });
   }
+  async hideAsset(assetId: string) {
+    const ids = await this.run((db) =>
+      db
+        .prepare(
+          "SELECT id FROM transcription_tasks WHERE asset_id=? AND json_extract(body_json,'$.hiddenAt') IS NULL"
+        )
+        .all(assetId)
+        .map((row) => String(row.id))
+    );
+    await this.hide(ids);
+  }
   hide(ids: readonly string[]) {
     return this.run((db) => {
       db.exec("BEGIN IMMEDIATE");

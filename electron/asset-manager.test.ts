@@ -24,6 +24,12 @@ import type {
   PaginatedAssetsResponse,
 } from "../src/types/asset-management";
 let directory: string, root: string, service: AssetManager, host: AssetHost;
+const managers: AssetManager[] = [];
+function createManager() {
+  const manager = new AssetManager(host);
+  managers.push(manager);
+  return manager;
+}
 const emit = vi.fn(),
   trashItem = vi.fn();
 const content = Buffer.from("资产正文 UTF-8");
@@ -55,9 +61,10 @@ beforeEach(async () => {
     trashItem,
     inspectMedia: async () => ({ metadata: {} }),
   };
-  service = new AssetManager(host);
+  service = createManager();
 });
 afterEach(async () => {
+  await Promise.all(managers.splice(0).map((manager) => manager.shutdown()));
   await fs.rm(directory, { recursive: true, force: true });
 });
 describe("Electron asset workflows", () => {
@@ -81,7 +88,7 @@ describe("Electron asset workflows", () => {
     expect(
       await run("read_text_file", { relativePath: imported[0].path })
     ).toBe(content.toString());
-    service = new AssetManager(host);
+    service = createManager();
     const restored = await run<Asset>("get_asset_by_id", {
       assetId: imported[0].id,
     });
@@ -125,7 +132,7 @@ describe("Electron asset workflows", () => {
     entry.sourceModule = "legacy";
     entry.originType = "network";
     await fs.writeFile(catalog, JSON.stringify(entry) + "\n");
-    service = new AssetManager(host);
+    service = createManager();
     expect((await all())[0].origins).toEqual([
       { type: "network", source: "", sourceModule: "legacy" },
     ]);
@@ -162,7 +169,7 @@ describe("Electron asset workflows", () => {
       entry = JSON.parse((await fs.readFile(catalog, "utf8")).trim());
     entry.path = oldRelative;
     await fs.writeFile(catalog, JSON.stringify(entry) + "\n");
-    service = new AssetManager(host);
+    service = createManager();
     expect(
       await run("find_asset_by_hash", { hash: result.asset.metadata!.sha256 })
     ).toBeNull();
@@ -239,7 +246,7 @@ describe("Electron asset workflows", () => {
       assetId: audio.id,
       base64Data: "data:image/jpeg;base64," + content.toString("base64"),
     });
-    service = new AssetManager(host);
+    service = createManager();
     const restored = await run<Asset>("get_asset_by_id", { assetId: audio.id });
     expect(restored.metadata?.audioWaveform).toEqual([0, 128, 255]);
     expect(restored.metadata?.derived?.transcription.warning).toBe("empty");
@@ -374,7 +381,7 @@ describe("Electron asset workflows", () => {
       catalog = path.join(storage, ".catalog/assets.jsonl");
     const raw = (await fs.readFile(catalog, "utf8")) + "{broken\n";
     await fs.writeFile(catalog, raw);
-    service = new AssetManager(host);
+    service = createManager();
     await expect(all()).rejects.toThrow("资产索引第 2 行无效");
     expect(await fs.readFile(catalog, "utf8")).toBe(raw);
     await run("rebuild_catalog_index");
@@ -391,7 +398,7 @@ it("restores exact backup originals across months without reusing conversion ali
   const alias=entries.find((entry)=>entry.id===converted.id);alias.originalSha256=createHash("sha256").update(raw).digest("hex");
   const entry=entries.find((entry)=>entry.id===original.id);const oldPath=entry.path;entry.path=entry.path.replace(/\d{4}-\d{2}/,"2000-01");await fs.mkdir(path.dirname(path.join(assetRoot,entry.path)),{recursive:true});await fs.rename(path.join(assetRoot,oldPath),path.join(assetRoot,entry.path));
   await fs.writeFile(catalog,entries.map((item)=>JSON.stringify(item)).join("\n")+"\n");
-  service=new AssetManager(host);const source=path.join(directory,"restore.doc");await fs.writeFile(source,raw);
+  service=createManager();const source=path.join(directory,"restore.doc");await fs.writeFile(source,raw);
   const reused=await service.withBackupAssets((access)=>access.restore({path:source,name:"restored.doc",mimeType:"application/msword"},"backup.aio-recall"));expect(reused.id).toBe(original.id);
   await fs.writeFile(path.join(assetRoot,entry.path),"externally modified original");
   const restored=await service.withBackupAssets((access)=>access.restore({path:source,name:"restored.doc",mimeType:"application/msword"},"backup.aio-recall"));expect(restored.id).not.toBe(original.id);expect(restored.id).not.toBe(converted.id);expect(await fs.readFile(path.join(assetRoot,restored.path))).toEqual(raw);

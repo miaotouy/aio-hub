@@ -125,3 +125,18 @@ it("never deletes if its command cannot be persisted and preserves a corrupt out
   await expect(fresh.recover("asset")).rejects.toThrow("记录损坏");
   expect(f.client.deleteResult).not.toHaveBeenCalled();
 });
+
+it.each(["ASSET_REMOVAL_PENDING", "TRANSCRIPTION_ASSET_MISSING"])(
+  "clears an unaccepted %s deletion without retrying it on reopen",
+  async (code) => {
+    const f = fixture();
+    f.client.deleteResult.mockRejectedValueOnce(
+      Object.assign(Error("asset removed"), { code })
+    );
+    await expect(f.queue.remove(f.snapshot())).rejects.toMatchObject({ code });
+    expect(await f.storage.load()).toEqual([]);
+    await new TranscriptionResultDeletes(f.client, f.storage).recover("asset");
+    expect(f.client.deleteResult).toHaveBeenCalledTimes(1);
+    expect(f.snapshot().text).toBe("original");
+  }
+);

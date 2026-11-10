@@ -22,6 +22,12 @@ import {
   removeResult,
   cleanupResultDelete,
 } from "./transcription-results";
+import {
+  removeOwnedFiles,
+  type AssetRemovalPreparation,
+  type AssetRemovalTarget,
+  type AssetRemovalResult,
+} from "./removal";
 import { TranscriptionBodyRetention } from "./transcription-retention";
 import { createModuleLogger } from "../../backend/logging";
 import fs from "node:fs/promises";
@@ -300,7 +306,15 @@ export class AssetManager {
                 { force: true }
               );
               await this.syncMonth(path.dirname(full));
-              this.host.emit("asset-deleted", { assetId: entry.id });
+              try {
+                try {
+                  this.host.emit("asset-deleted", { assetId: entry.id });
+                } catch {
+                  /* Catalog removal remains committed if notification fails. */
+                }
+              } catch {
+                /* The catalog deletion is committed. */
+              }
             } catch (cleanup) {
               failures.push(cleanup);
             }
@@ -691,18 +705,19 @@ export class AssetManager {
   }
   private async remove(entry: CatalogEntry): Promise<void> {
     const full = await assetPath(this.store.root, entry.path);
-    const thumbnail = await assetPath(
-      this.store.root,
-      ".thumbnails/" + assetId(entry.id) + ".jpg"
+    // Keep the entry for explicit retry until all unshared owned files are recycled.
+    await removeOwnedFiles(this.store, entry, (filename) =>
+      this.host.trashItem(filename)
     );
-    // Keep the catalog entry available for retry when the OS recycle operation fails.
-    if (await exists(full)) await this.host.trashItem(full);
-    if (await exists(thumbnail)) await this.host.trashItem(thumbnail);
     const entries = new Map(this.store.entries);
     entries.delete(entry.id);
     await this.store.save(entries);
     await this.syncMonth(path.dirname(full));
-    this.host.emit("asset-deleted", { assetId: entry.id });
+    try {
+      this.host.emit("asset-deleted", { assetId: entry.id });
+    } catch {
+      /* Catalog removal remains committed if notification fails. */
+    }
   }
   private async paginate(value: unknown) {
     const input = record(value) as unknown as ListAssetsPaginatedPayload;
@@ -788,6 +803,63 @@ export class AssetManager {
     args: Record<string, unknown>
   ): Promise<unknown> {
     switch (name) {
+      case "_prepare_asset_removal": {
+        const id = assetId(args.assetId),
+          entry = this.store.entries.get(id);
+        if (entry && args.sourceModule !== undefined) {
+          const source = text(args.sourceModule),
+            next = structuredClone(entry);
+          next.origins = next.origins.filter(
+            (origin) => origin.sourceModule !== source
+          );
+          if (next.origins.length)
+            return {
+              kind: "retained",
+              asset: await this.update(next),
+            } satisfies AssetRemovalPreparation;
+        }
+        if (
+          entry &&
+          args.relativePath !== undefined &&
+          (await assetPath(this.store.root, args.relativePath)) !==
+            (await assetPath(this.store.root, entry.path))
+        )
+          throw Error("资产路径与 ID 不匹配");
+        return {
+          kind: "remove",
+          target: {
+            root: this.store.root,
+            assetId: id,
+            ...(entry ? { path: entry.path } : {}),
+            ...(args.sourceModule !== undefined
+              ? { sourceModule: text(args.sourceModule) }
+              : {}),
+          },
+        } satisfies AssetRemovalPreparation;
+      }
+      case "_finish_asset_removal": {
+        const target = args as unknown as AssetRemovalTarget;
+        if (target.root !== this.store.root)
+          throw Error("资产目录已切换，请切回原目录后重试删除");
+        const entry = this.store.entries.get(target.assetId);
+        if (!entry)
+          return { removed: true, asset: null } satisfies AssetRemovalResult;
+        if (target.path !== entry.path)
+          throw Error("资产路径已更新，请重新确认删除");
+        if (target.sourceModule !== undefined) {
+          const next = structuredClone(entry);
+          next.origins = next.origins.filter(
+            (origin) => origin.sourceModule !== target.sourceModule
+          );
+          if (next.origins.length)
+            return {
+              removed: false,
+              asset: await this.update(next),
+            } satisfies AssetRemovalResult;
+        }
+        await this.remove(entry);
+        return { removed: true, asset: null } satisfies AssetRemovalResult;
+      }
       case "_prepare_transcription_delete":
         return prepareResultDelete(this.store, resultDelete(args));
       case "_delete_transcription_result": {

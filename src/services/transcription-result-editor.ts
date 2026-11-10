@@ -17,7 +17,7 @@ interface Client {
 }
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const definitive = (error: unknown) =>
-  /^(TRANSCRIPTION_RESULT_(INVALID|CONFLICT|OPERATION_CONFLICT)|TRANSCRIPTION_ACTIVE_TASK|TRANSCRIPTION_RESULT_DELETE_PENDING)$/.test(
+  /^(TRANSCRIPTION_RESULT_(INVALID|CONFLICT|OPERATION_CONFLICT)|TRANSCRIPTION_ACTIVE_TASK|TRANSCRIPTION_RESULT_DELETE_PENDING|ASSET_REMOVAL_PENDING|TRANSCRIPTION_ASSET_MISSING)$/.test(
     (error as { code?: string })?.code ?? ""
   );
 /** A single commanding window serializes its immutable save outbox across editor instances. */

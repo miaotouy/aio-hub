@@ -139,3 +139,18 @@ it("preserves a corrupt outbox and never sends its commands", async () => {
   expect(f.storage.save).not.toHaveBeenCalled();
   expect(f.client.saveResult).not.toHaveBeenCalled();
 });
+
+it.each(["ASSET_REMOVAL_PENDING", "TRANSCRIPTION_ASSET_MISSING"])(
+  "clears a rejected %s edit without losing the open draft",
+  async (code) => {
+    const f = fixture(),
+      draft = await f.queue.open("asset");
+    f.client.saveResult.mockRejectedValueOnce(
+      Object.assign(Error("asset removed"), { code })
+    );
+    await expect(draft.save("local draft")).rejects.toMatchObject({ code });
+    expect(await f.storage.load()).toEqual([]);
+    expect(draft.snapshot.text).toBe("original");
+    expect(f.current().text).toBe("original");
+  }
+);

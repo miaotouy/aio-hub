@@ -130,22 +130,25 @@ it("discards stale lists that race acceptance or history cleanup", async () => {
   await pending;
   expect(f.projection.listTasks()).toEqual([]);
 });
-it("removes definitive rejections but preserves uncertain commands and corrupt source", async () => {
-  const f = fixture();
-  f.client.submit.mockRejectedValueOnce(
-    Object.assign(Error("missing"), { code: "TRANSCRIPTION_ASSET_MISSING" })
-  );
-  await expect(f.projection.submit("asset")).rejects.toThrow("missing");
-  expect(f.projection.pendingCount).toBe(0);
-  expect(await f.storage.load()).toEqual([]);
-  const fresh = new TranscriptionTaskProjection(f.client, {
-    load: async () => [{ operationId: "bad", assetId: "" }],
-    save: f.storage.save,
-  });
-  await expect(fresh.recover()).rejects.toThrow("记录损坏");
-  expect(f.client.submit).toHaveBeenCalledTimes(1);
-  expect(f.storage.save).toHaveBeenCalledTimes(2);
-});
+it.each(["TRANSCRIPTION_ASSET_MISSING", "ASSET_REMOVAL_PENDING"])(
+  "clears definitive %s rejection and preserves corrupt source",
+  async (code) => {
+    const f = fixture();
+    f.client.submit.mockRejectedValueOnce(
+      Object.assign(Error("missing"), { code })
+    );
+    await expect(f.projection.submit("asset")).rejects.toThrow("missing");
+    expect(f.projection.pendingCount).toBe(0);
+    expect(await f.storage.load()).toEqual([]);
+    const fresh = new TranscriptionTaskProjection(f.client, {
+      load: async () => [{ operationId: "bad", assetId: "" }],
+      save: f.storage.save,
+    });
+    await expect(fresh.recover()).rejects.toThrow("记录损坏");
+    expect(f.client.submit).toHaveBeenCalledTimes(1);
+    expect(f.storage.save).toHaveBeenCalledTimes(2);
+  }
+);
 it("updates cancellation only after the backend acknowledgement", async () => {
   const f = fixture(),
     task = await f.projection.submit("asset"),

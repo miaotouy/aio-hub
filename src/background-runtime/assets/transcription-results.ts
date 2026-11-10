@@ -135,11 +135,20 @@ async function body(store: AssetStore, entry: CatalogEntry) {
     await file.close();
   }
 }
+function resultEntry(store: AssetStore, assetId: string): CatalogEntry {
+  const entry = store.entries.get(assetId);
+  if (!entry)
+    throw new ToolRuntimeError(
+      "TRANSCRIPTION_ASSET_MISSING",
+      "资产已移除，请重新选择资产"
+    );
+  return entry;
+}
 export async function readResult(
   store: AssetStore,
   assetId: string
 ): Promise<TranscriptionResultSnapshot> {
-  const entry = store.get(assetId),
+  const entry = resultEntry(store, assetId),
     { info, bytes } = await body(store, entry);
   return {
     assetId,
@@ -158,7 +167,7 @@ export function replayResult(
   store: AssetStore,
   command: TranscriptionResultSave
 ): TranscriptionResultSnapshot | undefined {
-  const prior = state(store.get(command.assetId))?.operations.find(
+  const prior = state(resultEntry(store, command.assetId))?.operations.find(
     (op) => op.id === command.operationId
   );
   if (!prior) return;
@@ -182,7 +191,7 @@ export async function saveResult(
       "TRANSCRIPTION_RESULT_CONFLICT",
       "转写内容已在其他窗口更新，请保留当前编辑并重新加载"
     );
-  const entry = structuredClone(store.get(command.assetId)),
+  const entry = structuredClone(resultEntry(store, command.assetId)),
     previous = state(entry),
     generation = randomUUID();
   const relative =
@@ -249,7 +258,7 @@ export async function prepareResultDelete(
   store: AssetStore,
   command: TranscriptionResultDelete
 ): Promise<TranscriptionResultDeleteTarget> {
-  const prior = state(store.get(command.assetId))?.operations.find(
+  const prior = state(resultEntry(store, command.assetId))?.operations.find(
     (op) => op.id === command.operationId
   );
   if (prior)
@@ -266,7 +275,7 @@ export async function prepareResultDelete(
   return {
     root: store.root,
     directory: path.posix.dirname(
-      transcriptionResultPath(store.get(command.assetId))
+      transcriptionResultPath(resultEntry(store, command.assetId))
     ),
   };
 }

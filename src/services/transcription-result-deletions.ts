@@ -15,7 +15,7 @@ interface Storage {
 }
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const definitive = (error: unknown) =>
-  /^(TRANSCRIPTION_RESULT_(INVALID|CONFLICT|OPERATION_CONFLICT|DELETE_PENDING|DELETE_INTERRUPTED))$/.test(
+  /^(TRANSCRIPTION_RESULT_(INVALID|CONFLICT|OPERATION_CONFLICT|DELETE_PENDING|DELETE_INTERRUPTED)|ASSET_REMOVAL_PENDING|TRANSCRIPTION_ASSET_MISSING)$/.test(
     (error as { code?: string })?.code ?? ""
   );
 /** A retry confirms the original destructive command, even after a newer transcription exists. */

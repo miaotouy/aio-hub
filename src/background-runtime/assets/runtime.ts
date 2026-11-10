@@ -1,5 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { assetId, text } from "./asset-store";
+import type {
+  AssetRemovalScope,
+  AssetRemovalPreparation,
+  AssetRemovalResult,
+  AssetRemovalWork,
+} from "./removal";
 import { AssetManager } from "./asset-manager";
 import type { TranscriptionResultsPort } from "../../shared/transcription/results";
 import type { AssetStoragePorts } from "./types";
@@ -29,8 +36,49 @@ export class AssetRuntime {
   readonly manager: AssetManager;
   private closing = false;
   private stopping?: Promise<void>;
+  private removalScope?: AssetRemovalScope;
   constructor(root: string, ports: AssetStoragePorts) {
     this.manager = new AssetManager({ root, ...ports });
+  }
+  connectRemovalScope(scope: AssetRemovalScope) {
+    this.removalScope = scope;
+  }
+  private async remove(command: string, args: Record<string, unknown>) {
+    const id = assetId(args.assetId);
+    const prepare = async (): Promise<AssetRemovalWork<unknown>> => {
+      const plan = (await this.manager.run("_prepare_asset_removal", {
+        assetId: id,
+        ...(command === "remove_asset_source"
+          ? { sourceModule: text(args.sourceModule) }
+          : {}),
+        ...(command === "delete_asset"
+          ? { relativePath: text(args.relativePath) }
+          : {}),
+      })) as AssetRemovalPreparation;
+      if (plan.kind === "retained")
+        return {
+          kind: "retained",
+          value: { deleted: false, asset: plan.asset },
+        };
+      return {
+        kind: "remove",
+        commit: async () => {
+          const result = (await this.manager.run("_finish_asset_removal", {
+            ...plan.target,
+          })) as AssetRemovalResult;
+          return {
+            removed: result.removed,
+            value:
+              command === "remove_asset_source"
+                ? { deleted: result.removed, asset: result.asset }
+                : undefined,
+          };
+        },
+      };
+    };
+    if (this.removalScope) return this.removalScope(id, prepare);
+    const plan = await prepare();
+    return plan.kind === "retained" ? plan.value : (await plan.commit()).value;
   }
   transcriptionResults(): TranscriptionResultsPort {
     const run = (name: string, args: object) => {
@@ -75,6 +123,29 @@ export class AssetRuntime {
       args.key === "transcription"
     )
       return Promise.reject(Error("请通过转写结果入口保存或删除识别内容"));
+    if (
+      [
+        "delete_asset",
+        "remove_asset_completely",
+        "remove_asset_source",
+      ].includes(command)
+    )
+      return this.remove(command, args);
+    if (command === "remove_assets_completely") {
+      if (!Array.isArray(args.assetIds))
+        return Promise.reject(Error("资产 ID 列表无效"));
+      const ids = [...new Set(args.assetIds.map(assetId))];
+      return (async () => {
+        const failed: string[] = [];
+        for (const id of ids)
+          try {
+            await this.remove("remove_asset_completely", { assetId: id });
+          } catch {
+            failed.push(id);
+          }
+        return failed;
+      })();
+    }
     if (!commands.has(command))
       return Promise.reject(new Error("资产管理命令无效"));
     return this.manager.run(command, args);

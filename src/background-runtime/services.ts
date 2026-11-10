@@ -418,6 +418,9 @@ export class BackgroundRuntimeServices {
           context,
           this.assets?.transcriptionResults()
         );
+        this.assets?.connectRemovalScope((assetId, prepare) =>
+          this.chatTranscriptionTasks!.withAssetRemoval(assetId, prepare)
+        );
         this.backend.repositoryArchives.registerDomains(
           this.chatTranscriptionTasks.repositoryDomain()
         );

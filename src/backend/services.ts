@@ -1,6 +1,7 @@
 import { AgentPrivateAssets } from "./agents/private-assets";
 import { AgentImports } from "./agents/imports";
 import { AgentCopies } from "./agents/copies";
+import { AgentPresetAssets } from "./agents/preset-assets";
 import { AgentExports } from "./agents/exports";
 import { AgentAssetDescriptions } from "./agents/asset-descriptions";
 import { AssetDescriptionSettingsRepository } from "./agents/asset-description-settings";
@@ -229,7 +230,8 @@ export class BackendServices {
     importWorldbooks?: Pick<
       import("./worldbooks/repository").WorldbooksRepository,
       "importMany"
-    >
+    >,
+    agentPresetRoot?: string
   ) {
     this.assetSettings = new AssetManagerSettingsRepository(
       root,
@@ -587,6 +589,7 @@ export class BackendServices {
         privateAssets.tool(),
         new AgentImports(agents, privateAssets, importWorldbooks).tool(),
         new AgentCopies(root, agents, privateAssets).tool(),
+        new AgentPresetAssets(root, agents, privateAssets, agentPresetRoot).tool(),
         new AgentExports(
           root,
           agents,

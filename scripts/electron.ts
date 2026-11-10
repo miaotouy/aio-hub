@@ -106,6 +106,13 @@ async function buildHost() {
     throw new Error("内置技能输出目录无效");
   await rm(skillsOutput, { recursive: true, force: true });
   await cp(path.join(root, "public/skills"), skillsOutput, { recursive: true });
+  const presetsOutput = path.join(output, "agent-presets");
+  if (path.dirname(presetsOutput) !== output)
+    throw new Error("Invalid Agent preset resource output");
+  await rm(presetsOutput, { recursive: true, force: true });
+  await cp(path.join(root, "public/agent-presets"), presetsOutput, {
+    recursive: true,
+  });
   const canvasesOutput = path.join(output, "canvases");
   if (path.dirname(canvasesOutput) !== output)
     throw new Error("Invalid canvas resource output");

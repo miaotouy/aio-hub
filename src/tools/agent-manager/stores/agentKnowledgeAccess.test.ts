@@ -24,7 +24,7 @@ vi.mock("../services/agentImportService", () => ({
   commitImportAgents: vi.fn(),
 }));
 vi.mock("../services/agentAssetService", () => ({
-  ensurePresetAssetsImported: vi.fn(),
+  importPresetAssetsInBackground: vi.fn(),
 }));
 
 describe("Agent Knowledge access lifecycle", () => {

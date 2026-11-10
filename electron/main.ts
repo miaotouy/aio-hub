@@ -232,6 +232,7 @@ const backgroundRuntime = new BackgroundRuntime({
       knowledgeArchiveEnabled: true,
       recallArchiveEnabled: true,
       appVersion: app.getVersion(),
+      agentPresetRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "agent-presets"),
       canvasTemplateRoot: path.join(app.isPackaged ? process.resourcesPath : hostRoot, "canvases/templates/builtin"),
       pluginDevelopmentRoot: app.isPackaged ? undefined : process.env.AIO_PLUGIN_DEVELOPMENT_ROOT,
       root: app.getPath("userData"), runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked") : hostRoot,

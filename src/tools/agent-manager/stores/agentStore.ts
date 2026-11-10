@@ -45,7 +45,7 @@ import {
   preflightParsedAgentImportBundle,
   commitImportAgents,
 } from "../services/agentImportService";
-import { ensurePresetAssetsImported as ensurePresetAssetsImportedService } from "../services/agentAssetService";
+import { importPresetAssetsInBackground } from "../services/agentAssetService";
 import type {
   ConfirmImportParams,
   ParsedAgentImportBundle,
@@ -482,20 +482,25 @@ export const useAgentStore = defineStore("llmChatAgent", {
       return agent;
     },
 
-    /**
-    /**
-     * 确保来自内置预设的资产已被正确导入到用户的 Agent 目录
-     */
+    /** Wait for saved preset resources and rebase unrelated window edits onto the accepted version. */
     async ensurePresetAssetsImported(agentId: string): Promise<void> {
-      const agent = this.getAgentById(agentId);
-      if (!agent) return;
-
-      const hasChanges = await ensurePresetAssetsImportedService(agent);
-
-      if (hasChanges) {
-        this.persistAgent(agent);
+      await enqueueAgentWrite(agentId, async () => {
+        const source = this.getAgentById(agentId);
+        if (!source) return;
+        if (!source.repositoryRevision)
+          throw new Error("请先保存智能体再导入预设资源");
+        const revision = source.repositoryRevision;
+        const before = await useAgentStorage().loadAgent(agentId);
+        if (!before || before.repositoryRevision !== revision)
+          throw new Error("智能体已更新，请重新加载后导入预设资源");
+        await importPresetAssetsInBackground(agentId, revision);
+        const saved = await useAgentStorage().loadAgent(agentId);
+        if (!saved) throw new Error("预设资源操作已完成，请重新加载智能体");
+        const current = this.getAgentById(agentId);
+        if (current)
+          Object.assign(current, mergeAgentSnapshot(saved, before, current));
         logger.info("Agent 预设资产导入完成", { agentId });
-      }
+      });
     },
 
     /**

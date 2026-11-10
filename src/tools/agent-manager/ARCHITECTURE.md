@@ -72,7 +72,7 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 `loadAgentsState` 从 Bun 获取完整 Agent 快照、实体计数和问题列表。存在暂不可读的历史实体时保留其计数，避免误建默认 Agent；读取异常保留当前内存状态。Tauri 和 Electron 搜索在仓储建立后读取已接受的配置，识别删除标记；仓储建立前沿用历史文件读取。
 
-当前 Pinia 持有编辑投影、文件解析预检和用户选择，普通导入／升级与导出提交后台任务。跨窗口旧草稿通过版本冲突提示用户合并；工具调用权限由 Bun 从已保存 Agent 解析，接收时冻结绑定、审批、预设和知识库范围；聊天按后台当前已保存权限准入，显式固定版本的调用识别旧投影。普通私有资产上传、读取、删除及导入包资产恢复已由 Bun 独占；实时变更广播、预设资产本地化及其余窗口编排继续按整体后台重构计划推进。
+当前 Pinia 持有编辑投影、文件解析预检和用户选择，普通导入／升级与导出提交后台任务。跨窗口旧草稿通过版本冲突提示用户合并；工具调用权限由 Bun 从已保存 Agent 解析，接收时冻结绑定、审批、预设和知识库范围；聊天按后台当前已保存权限准入，显式固定版本的调用识别旧投影。普通私有资产上传、读取、删除及导入包资产恢复已由 Bun 独占；预设资产本地化接入后台保存态任务，实时变更广播及其余窗口编排继续按整体后台重构计划推进。
 
 ## 4. 导入导出
 
@@ -129,7 +129,11 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 ### 5.2 内置预设资产导入
 
-`agentAssetService.ensurePresetAssetsImported()` 扫描 `icon` 与 `assets` 中以 `/agent-presets/`（兼容旧 `/agent-icons/`）开头的内置路径，fetch 二进制后经 `save_uploaded_file` 落盘到智能体私有目录，并把配置改写为相对路径。该入口由 `agentStore.ensurePresetAssetsImported` 暴露，是 `sub-agent` 内置基线子智能体释出流程（`SubAgentBaselineService`）的资产落地环节。
+后台用户专用持久任务 `agent-preset-assets.import` 从保存态 Agent 扫描头像、头像历史、分组图标、资产及缩略图的显式资源槽位。Electron／Tauri 由宿主提供可信随包根目录，开发、预览及打包均部署 `agent-presets`；窗口只提交 Agent 身份与预期版本。当前 `/agent-presets/` 和旧 `/agent-icons/` 图标／资产路径沿各自规则转换，百分号编码解码后统一校验相对路径。
+
+后台按读取句柄和路径身份校验二进制，拒绝越界、链接、特殊文件及读取中变化；最多 4096 个资源、总量 256 MiB，同时最多 2 批。复用私有资产恢复发布器的新批次目录、原值引用补丁与文件恢复日志，保留嵌套路径及旧私有文件，随后等待 Agent 仓储 CAS 保存。后续保存冲突或取消在任务中保留目录及已保存结果；提示词、描述、外部资源和原有相对路径保持原值。
+
+`agentStore.ensurePresetAssetsImported` 等待既有保存队列与持久任务，读取权威结果，并以操作前保存态为基线保留窗口草稿。大厅／聊天侧栏创建均等待资源及配置保存后提示成功；创建配置已受理而资源失败时，编辑器保留相同身份与版本供重试。Sub-Agent 内置基线由后台 `SubAgentBaseline` 释出，当前基线使用 Emoji 图标。
 
 ### 5.3 迁移链
 
@@ -163,7 +167,7 @@ Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/age
 
 后台 `AgentCopies` 串行受理同一所有者的复制任务，按保存态生成显示名称并剥离遗留配置。资源复制复用 `AgentPrivateAssets` 的修改车道与共享目录事务：源树身份／文件版本检查、链接拒绝、独占新目录发布、取消排空及崩溃恢复保持同一契约。采用逐文件复制，单文件最多 256 MiB；普通文件、未绑定资源、嵌套用户文件和空目录一并保留。根 `agent.json` 是仓储投影，由新实体保存生成，Windows 大小写别名沿同一规则识别。
 
-仅显式资源槽位中的自身私有 URI／绝对路径重绑定到新 Agent；相对路径保持，外部引用、提示词、描述和扩展正文继续保留。目录发布后再次检查源版本，再等待新实体保存；源发生更新、取消或保存失败时保留已发布目录及可行动结果，文件现场进入共享恢复确认。双宿主旧 `copy_directory_in_app_data` 命令与窗口复制编排已撤下。内置预设资源本地化和其余窗口业务继续按整体后台重构计划迁移。
+仅显式资源槽位中的自身私有 URI／绝对路径重绑定到新 Agent；相对路径保持，外部引用、提示词、描述和扩展正文继续保留。目录发布后再次检查源版本，再等待新实体保存；源发生更新、取消或保存失败时保留已发布目录及可行动结果，文件现场进入共享恢复确认。双宿主旧 `copy_directory_in_app_data` 命令与窗口复制编排已撤下。其余窗口业务继续按整体后台重构计划迁移。
 
 ## 6. 模型与上下文配置
 
@@ -207,7 +211,7 @@ Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/age
 - [模型参数适配规则草案](./docs/Plan/agent-model-parameter-rules-draft.md)：未实施的按模型家族参数规则构想
 - [预设消息合并组草案](./docs/Plan/preset-message-composition-draft.md)：公共正文复用、局部单选与两端上下文接入调研
 - [模型参数系统](../llm-chat/docs/architecture/model-parameter-system.md)：llm-chat 侧参数体系与请求前过滤
-- [Sub-Agent 架构](../sub-agent/ARCHITECTURE.md)：`subAgentConfig` 的消费方与内置基线释出（复用本模块的 `ensurePresetAssetsImported`）
+- [Sub-Agent 架构](../sub-agent/ARCHITECTURE.md)：`subAgentConfig` 的消费方与后台内置基线释出
 
 组合消息卡片复用 `PresetMessageCard`；内部片段以正文预览识别，正文编辑进入既有消息弹窗。普通正文与片段正文复用 `PresetBodyToolbar`，提供宏、Agent 变量、检索占位符及剪贴板操作；片段工具栏绑定当前片段或备选的 Monaco 实例，剪贴板使用 Tauri 平台接口。
 

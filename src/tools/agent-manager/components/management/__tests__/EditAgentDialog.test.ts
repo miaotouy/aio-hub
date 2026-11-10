@@ -243,6 +243,33 @@ describe("agent configuration draft persistence", () => {
     ).toBe("1.2");
     wrapper.unmount();
   });
+  it("retries preset-resource failure with the already created identity and saved version", async () => {
+    mocks.save
+      .mockImplementationOnce(async (_data, options) => {
+        mocks.agents.set(options.agentId, {
+          ...agent(options.agentId, 0.4),
+          repositoryRevision: 1,
+        });
+        throw Error("预设资源暂时无法读取");
+      })
+      .mockResolvedValueOnce(undefined);
+    const wrapper = openDialog({
+      mode: "create",
+      agent: null,
+      initialData: agent("template", 0.4),
+    });
+    await flushPromises();
+    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("update:visible")).toBeUndefined();
+    const id = mocks.save.mock.calls[0][1].agentId;
+    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await flushPromises();
+    expect(mocks.save.mock.calls[1][0].repositoryRevision).toBe(1);
+    expect(mocks.save.mock.calls[1][1].agentId).toBe(id);
+    expect(wrapper.emitted("update:visible")).toEqual([[false]]);
+    wrapper.unmount();
+  });
   it("does not close a reopened editor when the previous Agent save finishes", async () => {
     let accept!: () => void;
     mocks.save.mockImplementationOnce(

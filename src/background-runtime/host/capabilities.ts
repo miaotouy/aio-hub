@@ -12,6 +12,7 @@ export interface BackgroundContextHostCapabilities {
   runtimeRoot: string;
   browserCapture?: import("./browser").BrowserCapturePort;
   canvasTemplateRoot?: string;
+  agentPresetRoot?: string;
   pluginDevelopmentRoot?: string;
   recallBackup?: {
     port: import("./recall-backup").NativeRecallBackupPort;

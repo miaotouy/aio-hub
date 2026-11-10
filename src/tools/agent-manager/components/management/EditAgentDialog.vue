@@ -410,6 +410,12 @@ const handleSave = async (
     if (!options.silent) handleClose();
     return true;
   } catch (error) {
+    // A new Agent can be accepted before its preset resources finish. Keep that identity/version for retry.
+    if (props.mode === "create" && savingFormRequestId === loadFormRequestId) {
+      editForm.repositoryRevision =
+        agentStore.getAgentById(localAgentId.value || "")?.repositoryRevision ??
+        editForm.repositoryRevision;
+    }
     customMessage.error(
       error instanceof Error
         ? error.message

@@ -57,7 +57,8 @@
     "resources": {
       "../.tmp/tauri-js-runtime/": "background-runtime/",
       "../public/canvases": "canvases",
-      "../public/skills": "skills"
+      "../public/skills": "skills",
+      "../public/agent-presets": "agent-presets"
     },
     "icon": [
       "icons/32x32.png",

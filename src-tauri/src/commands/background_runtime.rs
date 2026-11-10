@@ -340,6 +340,11 @@ async fn start_locked(
         "browserCaptureEnabled": browser::supported(),
         "knowledgeArchiveEnabled": true, "recallArchiveEnabled": true,
         "assetStorageEnabled": true, "appVersion": app.package_info().version.to_string(),
+        "agentPresetRoot": if cfg!(debug_assertions) {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("public/agent-presets")
+        } else {
+            app.path().resource_dir().map_err(|error| error.to_string())?.join("agent-presets")
+        },
         "canvasTemplateRoot": if cfg!(debug_assertions) {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("public/canvases/templates/builtin")
         } else {

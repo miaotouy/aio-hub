@@ -31,5 +31,6 @@ export const isRecoverableFileTask = (task: ToolTaskSnapshot) =>
   (task.toolId === "agent-exports" && task.method === "export") ||
   (task.toolId === "agent-imports" && task.method === "import") ||
   (task.toolId === "agent-copies" && task.method === "copy") ||
+  (task.toolId === "agent-preset-assets" && task.method === "import") ||
   (task.toolId === "agent-assets" &&
     ["import", "restore"].includes(task.method));

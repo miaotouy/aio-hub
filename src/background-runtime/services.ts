@@ -267,7 +267,8 @@ export class BackgroundRuntimeServices {
         (ids, signal) =>
           this.worldbooks!.readMany(ids, signal, 64 * 1024 * 1024),
         context?.ownedAssets,
-        this.worldbooks
+        this.worldbooks,
+        context?.agentPresetRoot
       );
       this.backend.repositoryArchives.registerDomains(
         this.worldbooks.repositoryDomain()

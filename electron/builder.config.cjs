@@ -55,6 +55,7 @@ module.exports = {
     { from: "dist-electron/background-runtime", to: "background-runtime" },
     { from: "public/canvases", to: "canvases" },
     { from: "public/skills", to: "skills" },
+    { from: "public/agent-presets", to: "agent-presets" },
   ],
   artifactName: "AIO-Hub-Electron-${version}-${os}-${arch}.${ext}",
   publish: null,

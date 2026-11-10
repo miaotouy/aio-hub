@@ -132,7 +132,7 @@ const handleSaveAgent = async (
     options.agentId || `agent-${crypto.randomUUID()}`,
     true
   );
-  void agentStore.ensurePresetAssetsImported(agentId);
+  await agentStore.ensurePresetAssetsImported(agentId);
   customMessage.success(`智能体 "${data.name}" 创建成功`);
 };
 

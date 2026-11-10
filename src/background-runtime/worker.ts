@@ -252,6 +252,7 @@ function receive(message: unknown) {
           frame.browserCaptureEnabled === true
             ? createBrowserCapturePort(host)
             : undefined,
+        agentPresetRoot: typeof frame.agentPresetRoot === "string" ? frame.agentPresetRoot : undefined,
         canvasTemplateRoot:
           typeof frame.canvasTemplateRoot === "string"
             ? frame.canvasTemplateRoot
@@ -378,6 +379,7 @@ if (electronHost) {
             environment.browserCaptureEnabled === true
               ? createBrowserCapturePort(host)
               : undefined,
+          agentPresetRoot: environment.agentPresetRoot,
           canvasTemplateRoot: environment.canvasTemplateRoot,
           pluginDevelopmentRoot: environment.pluginDevelopmentRoot,
           ...assetOwnership(environment),

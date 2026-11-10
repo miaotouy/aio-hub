@@ -17,6 +17,7 @@ export interface BackgroundHostServices {
       root: string;
       runtimeRoot: string;
       canvasTemplateRoot?: string;
+      agentPresetRoot?: string;
       pluginDevelopmentRoot?: string;
       assetStorageEnabled?: true;
       browserCaptureEnabled?: true;

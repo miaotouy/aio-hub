@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { resultSave } from "../../background-runtime/assets/transcription-results";
+import type { TranscriptionResultsPort } from "../../shared/transcription/results";
 import { createHash, randomUUID } from "node:crypto";
 import { ChatTranscriptionTasks } from "../chat/transcription-tasks";
 import {
@@ -67,7 +69,8 @@ export class TranscriptionRuntime {
   private generation = randomUUID();
   constructor(
     private owner: ChatTranscriptionTasks,
-    private host: Pick<BackgroundContextHostCapabilities, "getAssetById">
+    private host: Pick<BackgroundContextHostCapabilities, "getAssetById">,
+    private results?: TranscriptionResultsPort
   ) {}
   private async view(
     job: TranscriptionJob,
@@ -133,6 +136,28 @@ export class TranscriptionRuntime {
     }
   }
   private async dispatch(method: keyof TranscriptionRpc, payload: unknown) {
+    if (
+      method === "transcription.result.read" ||
+      method === "transcription.result.save"
+    ) {
+      if (!this.results)
+        throw new ToolRuntimeError(
+          "TRANSCRIPTION_UNAVAILABLE",
+          "转写结果服务尚未连接，请重新启动应用"
+        );
+      if (method === "transcription.result.read") {
+        fields(payload, ["assetId"]);
+        if (!id(payload.assetId)) invalid();
+        return this.results.read(payload.assetId as string);
+      }
+      fields(payload, ["assetId", "operationId", "expectedRevision", "text"]);
+      const command = resultSave(payload);
+      return this.owner.withResultEdit(
+        command.assetId,
+        () => this.results!.save(command),
+        () => this.results!.replay(command)
+      );
+    }
     if (method === "transcription.submit") {
       fields(payload, ["assetId", "operationId", "overrideConfig"]);
       if (!id(payload.assetId) || !id(payload.operationId)) invalid();

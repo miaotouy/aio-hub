@@ -21,6 +21,7 @@ export interface TranscriptionViewerState {
   showRegenerate?: boolean;
   previousConfig?: any; // 保存上次转写的配置，用于回填
   onSave?: (content: string) => void | Promise<void>;
+  onReload?: () => Promise<string>;
   onRegenerate?: (payload: {
     modelId: string;
     prompt: string;
@@ -49,6 +50,7 @@ export function useTranscriptionViewer() {
     showRegenerate?: boolean;
     previousConfig?: any;
     onSave?: (content: string) => void | Promise<void>;
+    onReload?: () => Promise<string>;
     onRegenerate?: (payload: {
       modelId: string;
       prompt: string;
@@ -65,6 +67,7 @@ export function useTranscriptionViewer() {
       showRegenerate: options.showRegenerate ?? true,
       previousConfig: options.previousConfig,
       onSave: options.onSave,
+      onReload: options.onReload,
       onRegenerate: options.onRegenerate,
       onDelete: options.onDelete,
     };
@@ -79,6 +82,7 @@ export function useTranscriptionViewer() {
         globalState.value.initialContent = "";
         globalState.value.previousConfig = undefined;
         globalState.value.onSave = undefined;
+        globalState.value.onReload = undefined;
         globalState.value.onRegenerate = undefined;
         globalState.value.onDelete = undefined;
       }

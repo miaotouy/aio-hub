@@ -125,7 +125,7 @@ const getStatusLabel = (status: string) => {
   }
 };
 
-const { cancelTask, getTranscriptionText, addTask, deleteTranscription } =
+const { cancelTask, openTranscriptionResult, addTask, deleteTranscription } =
   useTranscriptionManager();
 const transcriptionViewer = useTranscriptionViewer();
 const imageViewer = useImageViewer();
@@ -275,17 +275,19 @@ const handlePreviewAsset = async (assetId: string) => {
 const handleViewResult = async (task: TranscriptionTask) => {
   const asset = await assetManagerEngine.getAssetById(task.assetId);
   if (asset) {
-    const text = await getTranscriptionText(asset);
+    let draft = await openTranscriptionResult(asset.id);
+    const text = draft.snapshot.text;
     transcriptionViewer.show({
       asset,
       initialContent: text || "",
       previousConfig: task.overrideConfig,
-      onSave: (content) => {
-        // 更新本地 store 中的 task 缓存
-        const t = store.tasks.find((it) => it.assetId === asset.id);
-        if (t) {
-          t.resultText = content;
-        }
+      onReload: async () => {
+        draft = await openTranscriptionResult(asset.id);
+        return draft.snapshot.text ?? "";
+      },
+      onSave: async (content) => {
+        await draft.save(content);
+        customMessage.success("转写内容已保存");
         transcriptionViewer.close();
       },
       onRegenerate: ({

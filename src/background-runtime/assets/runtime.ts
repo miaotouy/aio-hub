@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { AssetManager } from "./asset-manager";
+import type { TranscriptionResultsPort } from "../../shared/transcription/results";
 import type { AssetStoragePorts } from "./types";
 import {
   ASSET_QUERY_COMMANDS,
@@ -30,6 +31,26 @@ export class AssetRuntime {
   private stopping?: Promise<void>;
   constructor(root: string, ports: AssetStoragePorts) {
     this.manager = new AssetManager({ root, ...ports });
+  }
+  transcriptionResults(): TranscriptionResultsPort {
+    const run = (name: string, args: object) => {
+      if (this.closing) return Promise.reject(Error("资产服务正在退出"));
+      return this.manager.run(name, { ...args });
+    };
+    return {
+      read: (assetId) =>
+        run("_read_transcription_result", { assetId }) as ReturnType<
+          TranscriptionResultsPort["read"]
+        >,
+      replay: (command) =>
+        run("_replay_transcription_result", command) as ReturnType<
+          TranscriptionResultsPort["replay"]
+        >,
+      save: (command) =>
+        run("_save_transcription_result", command) as ReturnType<
+          TranscriptionResultsPort["save"]
+        >,
+    };
   }
   run(command: string, args: Record<string, unknown> = {}) {
     if (this.closing) return Promise.reject(new Error("资产服务正在退出"));

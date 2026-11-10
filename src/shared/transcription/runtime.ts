@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type {
+  TranscriptionResultSave,
+  TranscriptionResultSnapshot,
+} from "./results";
+import type {
   TranscriptionConfig,
   TranscriptionTask,
 } from "../../tools/transcription/types";
@@ -50,6 +54,8 @@ export interface TranscriptionSubmit {
   overrideConfig?: Partial<TranscriptionConfig>;
 }
 export const TRANSCRIPTION_METHODS = [
+  "transcription.result.read",
+  "transcription.result.save",
   "transcription.submit",
   "transcription.list",
   "transcription.get",
@@ -57,6 +63,14 @@ export const TRANSCRIPTION_METHODS = [
   "transcription.hide",
 ] as const;
 export interface TranscriptionRpc {
+  "transcription.result.read": {
+    params: { assetId: string };
+    result: TranscriptionResultSnapshot;
+  };
+  "transcription.result.save": {
+    params: TranscriptionResultSave;
+    result: TranscriptionResultSnapshot;
+  };
   "transcription.submit": {
     params: TranscriptionSubmit;
     result: TranscriptionTaskRecord;

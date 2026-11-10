@@ -102,11 +102,10 @@ const { saveAssetThumbnail } = useAssetManager();
 const {
   tasks,
   getTranscriptionStatus,
-  getTranscriptionText,
   retryTranscription,
   cancelTranscription,
   deleteTranscription,
-  updateTranscriptionContent,
+  openTranscriptionResult,
   addTask,
 } = useTranscriptionManager();
 
@@ -329,25 +328,31 @@ const handleTranscriptionClick = async (e: Event) => {
     transcriptionStatus.value === "warning" ||
     transcriptionStatus.value === "error"
   ) {
-    const text = await getTranscriptionText(internalAsset.value);
+    const asset = internalAsset.value;
+    let draft = await openTranscriptionResult(asset.id);
+    const text = draft.snapshot.text;
 
     // 如果是错误状态且没有旧内容，则直接重试
     if (transcriptionStatus.value === "error" && !text) {
-      retryTranscription(internalAsset.value);
+      retryTranscription(asset);
       return;
     }
 
     // 否则打开查看器（如果有内容，即使是 error 也可以看旧的）
     transcriptionViewer.show({
-      asset: internalAsset.value,
+      asset,
       initialContent: text || "",
+      onReload: async () => {
+        draft = await openTranscriptionResult(asset.id);
+        return draft.snapshot.text ?? "";
+      },
       onSave: async (content) => {
-        await updateTranscriptionContent(internalAsset.value, content);
+        await draft.save(content);
         customMessage.success("转写内容已更新");
         transcriptionViewer.close();
       },
       onRegenerate: (payload) => {
-        retryTranscription(internalAsset.value, {
+        retryTranscription(asset, {
           modelId: payload.modelId,
           additionalPrompt: payload.prompt,
           enableRepetitionDetection: payload.enableRepetitionDetection,
@@ -355,10 +360,10 @@ const handleTranscriptionClick = async (e: Event) => {
         transcriptionViewer.close();
       },
       onDelete: async () => {
-        await deleteTranscription(internalAsset.value.id);
+        await deleteTranscription(asset.id);
         // 关键：手动移除本地响应式对象的转写元数据，让 UI 状态立刻变回"未转写"
-        if (internalAsset.value.metadata?.derived) {
-          delete internalAsset.value.metadata.derived.transcription;
+        if (asset.metadata?.derived) {
+          delete asset.metadata.derived.transcription;
         }
         customMessage.success("转写内容已删除");
         transcriptionViewer.close();

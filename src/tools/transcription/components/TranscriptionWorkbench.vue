@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { getBrowserClipboard } from "@/platform/browser";
 
-import { ref, watch, computed, onMounted } from "vue";
+import { ref, shallowRef, watch, computed, onMounted } from "vue";
 import { convertFileSrc } from "@/platform/native/core";
 import { open } from "@/platform/native/dialog";
 import { useTranscriptionStore } from "../stores/transcriptionStore";
@@ -32,7 +32,8 @@ import { isTextFile, getExtension } from "@/utils/fileTypeDetector";
 import { smartDecode } from "@/utils/encoding";
 import { getLanguageDefinition } from "@/utils/codeLanguages";
 import type { Asset } from "@/types/asset-management";
-import { writeFile } from "@/platform/native/fs";
+import type { TranscriptionResultDraft } from "@/services/transcription-result-editor";
+import { ElMessageBox } from "element-plus";
 import VideoPlayer from "@/components/common/VideoPlayer.vue";
 import AudioPlayer from "@/components/common/AudioPlayer.vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
@@ -73,7 +74,15 @@ const editorLanguage = ref("markdown");
 const isProcessing = ref(false);
 const isSaving = ref(false);
 const resultText = ref("");
+let resultBaseline = "";
+const displayResult = (text: string) => {
+  resultText.value = text;
+  resultBaseline = text;
+};
 const resultWarning = ref<string>("");
+const resultDraft = shallowRef<TranscriptionResultDraft>();
+const saveError = ref("");
+let resultRead = 0;
 const basePath = ref<string>("");
 
 const showResult = ref(false);
@@ -181,52 +190,47 @@ const { isDraggingOver } = useFileInteraction({
   },
 });
 
-/**
- * 尝试加载已有的转写结果
- * 优先级：Store 任务缓存 > 资产元数据记录
- */
+/** Load a revision-bound draft. A previous selection cannot overwrite the current editor. */
 const tryLoadExistingResult = async (asset: Asset) => {
-  // 1. 先看 Store 里有没有已完成的任务
-  const existingTask = store.getTaskByAssetId(asset.id);
-  if (existingTask?.status === "completed") {
-    if (existingTask.resultText) {
-      resultText.value = existingTask.resultText;
-      resultWarning.value = existingTask.warning || "";
+  const read = ++resultRead;
+  const displayed = resultText.value;
+  try {
+    const draft = await manager.openTranscriptionResult(asset.id);
+    if (read !== resultRead || currentAsset.value?.id !== asset.id)
+      return false;
+    if (resultText.value !== displayed) {
+      saveError.value = "已有新转写结果，请保留当前编辑并重新加载";
+      return true;
+    }
+    resultDraft.value = draft;
+    saveError.value = "";
+    const text = draft.snapshot.text;
+    if (text !== null) {
+      displayResult(text);
+      resultWarning.value = draft.snapshot.info?.warning ?? "";
       showResult.value = true;
       return true;
     }
-    if (existingTask.resultPath) {
-      try {
-        const uint8Array = await assetManagerEngine.getAssetBinary(
-          existingTask.resultPath
-        );
-        const text = smartDecode(uint8Array);
-        resultText.value = text;
-        existingTask.resultText = text; // 存入缓存
-        resultWarning.value = existingTask.warning || "";
-        showResult.value = true;
-        return true;
-      } catch (e) {
-        logger.warn("读取任务路径结果失败", e);
-      }
+    const legacy = await manager.getTranscriptionText(asset);
+    if (read !== resultRead || currentAsset.value?.id !== asset.id)
+      return false;
+    if (resultText.value !== displayed) return true;
+    if (legacy !== null) {
+      displayResult(legacy);
+      showResult.value = true;
+      return true;
     }
-  }
-
-  // 2. 再看资产元数据里有没有记录（秒传命中的情况）
-  const metadataText = await manager.getTranscriptionText(asset);
-  if (metadataText) {
-    const metadataWarning =
-      asset.metadata?.derived?.transcription?.warning || "";
-    resultText.value = metadataText;
-    resultWarning.value = metadataWarning;
+    return false;
+  } catch (error) {
+    if (read !== resultRead || currentAsset.value?.id !== asset.id)
+      return false;
+    saveError.value =
+      error instanceof Error ? error.message : "读取转写结果失败，请重试";
     showResult.value = true;
     return true;
   }
-
-  return false;
 };
 
-// 处理资产选择
 // 处理资产选择
 const handleAssetSelect = async (asset: Asset) => {
   logger.info("处理资产选择", {
@@ -235,6 +239,11 @@ const handleAssetSelect = async (asset: Asset) => {
     status: asset.importStatus,
   });
   currentAsset.value = asset;
+  displayResult("");
+  showResult.value = false;
+  ++resultRead;
+  resultDraft.value = undefined;
+  saveError.value = "";
   // 切换资产时重置上一条结果的警告，避免旧警告残留到新内容上
   resultWarning.value = "";
 
@@ -269,11 +278,14 @@ const handleAssetSelect = async (asset: Asset) => {
     if (canReadDirectly) {
       try {
         logger.info("尝试读取纯文本资产内容", { path: asset.path });
-        const buffer = await assetManagerEngine.getAssetBinary(asset.path);
-        const text = smartDecode(buffer);
-        logger.debug("读取到纯文本内容长度", { length: text.length });
-        resultText.value = text;
-        showResult.value = true;
+        const loaded = await tryLoadExistingResult(asset);
+        if (currentAsset.value?.id !== asset.id) return;
+        if (!loaded) {
+          const buffer = await assetManagerEngine.getAssetBinary(asset.path);
+          if (currentAsset.value?.id !== asset.id) return;
+          displayResult(smartDecode(buffer));
+          showResult.value = true;
+        }
         isProcessing.value = false;
 
         if (!basePath.value) {
@@ -290,7 +302,7 @@ const handleAssetSelect = async (asset: Asset) => {
     } else {
       // 还在导入中，先清空结果
       logger.debug("纯文本资产正在导入中，等待完成");
-      resultText.value = "";
+      displayResult("");
       showResult.value = false;
     }
   }
@@ -313,7 +325,7 @@ const handleAssetSelect = async (asset: Asset) => {
       assetId: asset.id,
       originalPath,
     });
-    resultText.value = "";
+    displayResult("");
     showResult.value = false;
   } else {
     // 已导入状态：使用正常的资产 URL
@@ -337,6 +349,7 @@ const handleAssetSelect = async (asset: Asset) => {
 
     // 尝试加载已有结果
     const hasResult = await tryLoadExistingResult(asset);
+    if (currentAsset.value?.id !== asset.id) return;
 
     // 如果不是纯文本且有结果，或者是转写任务，结果通常是 markdown
     if (hasResult && !isText) {
@@ -344,7 +357,7 @@ const handleAssetSelect = async (asset: Asset) => {
     }
 
     if (!hasResult) {
-      resultText.value = "";
+      displayResult("");
       showResult.value = false;
 
       // 如果开启了自动转写，且没有正在进行的任务，则自动开始
@@ -426,13 +439,15 @@ watch(
           logger.info("导入完成，读取纯文本内容", {
             path: currentAsset.value.path,
           });
-          const buffer = await assetManagerEngine.getAssetBinary(
-            currentAsset.value.path
-          );
-          const text = smartDecode(buffer);
-          logger.debug("读取到文本内容长度", { length: text.length });
-          resultText.value = text;
-          showResult.value = true;
+          const asset = currentAsset.value;
+          const loaded = await tryLoadExistingResult(asset);
+          if (currentAsset.value?.id !== asset.id) return;
+          if (!loaded) {
+            const buffer = await assetManagerEngine.getAssetBinary(asset.path);
+            if (currentAsset.value?.id !== asset.id) return;
+            displayResult(smartDecode(buffer));
+            showResult.value = true;
+          }
           return;
         } catch (e) {
           logger.warn("读取纯文本内容失败", e);
@@ -507,31 +522,27 @@ watch(
     isProcessing.value =
       task.status === "processing" || task.status === "pending";
 
+    if (isSaving.value) return;
     if (task.status === "completed") {
       showResult.value = true;
       // 转写结果通常是 markdown
       editorLanguage.value = "markdown";
-      resultWarning.value = task.warning || "";
-
-      if (task.resultText) {
-        resultText.value = task.resultText;
-      } else if (task.resultPath) {
+      if (resultText.value !== resultBaseline) {
+        saveError.value = "已有新转写结果，请保留当前编辑并重新加载";
+      } else if (currentAsset.value) {
         try {
-          const uint8Array = await assetManagerEngine.getAssetBinary(
-            task.resultPath
-          );
-          resultText.value = smartDecode(uint8Array);
-          // 回填到任务对象中，下次直接用
-          task.resultText = resultText.value;
-        } catch (e) {
-          logger.error("读取转写结果失败", e);
+          await tryLoadExistingResult(currentAsset.value);
+        } catch (error) {
+          saveError.value =
+            error instanceof Error ? error.message : "读取转写结果失败，请重试";
         }
       }
     } else if (task.status === "error" || task.status === "interrupted") {
       showResult.value = true;
       // 失败时清空旧的警告，避免与错误信息叠加造成误导
       resultWarning.value = "";
-      resultText.value = `## 转写失败\n\n${task.error || "未知错误"}`;
+      if (resultText.value === resultBaseline)
+        displayResult(`## 转写失败\n\n${task.error || "未知错误"}`);
     }
   },
   { deep: true }
@@ -549,24 +560,49 @@ const copyResult = async () => {
 
 // 保存结果
 const saveResult = async () => {
-  if (!currentAsset.value || !resultText.value) return;
-  const task = store.getTaskByAssetId(currentAsset.value.id);
-  if (!task || !task.resultPath) return;
-
+  const asset = currentAsset.value;
+  if (!asset || isSaving.value) return;
+  const content = resultText.value;
+  const selection = resultRead;
+  isSaving.value = true;
+  saveError.value = "";
+  try {
+    const draft = resultDraft.value;
+    if (!draft) throw Error("请先重新加载转写结果，再保存编辑");
+    const result = await draft.save(content);
+    if (currentAsset.value?.id === asset.id && selection === resultRead) {
+      resultBaseline = content;
+      saveError.value = "";
+      resultDraft.value = draft;
+      resultWarning.value = result.info?.warning ?? "";
+    }
+    customMessage.success("保存成功");
+  } catch (error) {
+    if (currentAsset.value?.id === asset.id && selection === resultRead)
+      saveError.value =
+        error instanceof Error ? error.message : "保存失败，请重试";
+  } finally {
+    isSaving.value = false;
+  }
+};
+const reloadResult = async () => {
+  if (!currentAsset.value || isSaving.value) return;
+  const asset = currentAsset.value;
   isSaving.value = true;
   try {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(resultText.value);
-    const assetBasePath = await assetManagerEngine.getAssetBasePath();
-    await writeFile(
-      `${assetBasePath}/${task.resultPath}`.replace(/\\/g, "/"),
-      data
+    await ElMessageBox.confirm(
+      "重新加载会替换当前编辑内容，是否继续？",
+      "重新加载",
+      {
+        lockScroll: false,
+        confirmButtonText: "重新加载",
+        cancelButtonText: "保留编辑",
+      }
     );
-    task.resultText = resultText.value;
-    customMessage.success("保存成功");
-  } catch (e) {
-    customMessage.error("保存失败");
-    console.error(e);
+    if (currentAsset.value?.id === asset.id) await tryLoadExistingResult(asset);
+  } catch (error) {
+    if (currentAsset.value?.id === asset.id && error instanceof Error)
+      saveError.value = error.message;
   } finally {
     isSaving.value = false;
   }
@@ -639,9 +675,12 @@ const selectFile = async () => {
 // 清空预览
 const clearPreview = () => {
   currentAsset.value = null;
+  ++resultRead;
+  resultDraft.value = undefined;
+  saveError.value = "";
   previewUrl.value = "";
   previewType.value = null;
-  resultText.value = "";
+  displayResult("");
   resultWarning.value = "";
   showResult.value = false;
 };
@@ -692,7 +731,7 @@ const toggleQuickConfig = () => {
       </div>
 
       <div class="toolbar-right">
-        <template v-if="showResult && resultText">
+        <template v-if="showResult">
           <el-button :icon="Copy" link @click="copyResult">复制结果</el-button>
           <el-button :icon="MessageSquare" link @click="sendResultToChat"
             >发送到聊天</el-button
@@ -872,11 +911,8 @@ const toggleQuickConfig = () => {
       </div>
 
       <!-- 右侧：结果区 -->
-      <div
-        class="result-section"
-        :class="{ empty: !showResult || !resultText }"
-      >
-        <div v-if="showResult && resultText" class="result-container">
+      <div class="result-section" :class="{ empty: !showResult }">
+        <div v-if="showResult" class="result-container">
           <div class="result-header">
             <span class="title">转写结果</span>
             <div class="actions">
@@ -896,6 +932,12 @@ const toggleQuickConfig = () => {
               />
             </div>
           </div>
+          <div v-if="saveError" class="result-save-error" role="alert">
+            <span>{{ saveError }}</span>
+            <el-button :disabled="isSaving" @click="reloadResult"
+              >重新加载</el-button
+            >
+          </div>
           <div v-if="resultWarning" class="result-warning-banner">
             <AlertTriangle :size="16" class="warning-icon" />
             <div class="warning-text">
@@ -906,6 +948,7 @@ const toggleQuickConfig = () => {
           <div class="result-editor">
             <RichCodeEditor
               v-model="resultText"
+              :read-only="isSaving"
               :language="editorLanguage"
               :line-numbers="true"
               editor-type="codemirror"
@@ -923,6 +966,18 @@ const toggleQuickConfig = () => {
 </template>
 
 <style scoped>
+.result-save-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  color: var(--el-color-danger);
+  background: var(--card-bg);
+}
+.result-save-error span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
 .transcription-workbench {
   height: 100%;
   display: flex;
@@ -940,13 +995,16 @@ const toggleQuickConfig = () => {
   align-items: center;
   background-color: var(--sidebar-bg);
   min-height: 50px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
 }
 
 .toolbar-left {
   display: flex;
   align-items: center;
   gap: 12px;
-  flex: 1;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
 }
 
 .toolbar-left .title {
@@ -965,6 +1023,8 @@ const toggleQuickConfig = () => {
 
 .auto-start-control {
   display: flex;
+  flex-shrink: 0;
+  white-space: nowrap;
   align-items: center;
   gap: 8px;
   background-color: var(--input-bg);
@@ -981,7 +1041,8 @@ const toggleQuickConfig = () => {
 
 .toolbar-right {
   display: flex;
-  flex: 1;
+  flex: 0 0 auto;
+  margin-left: auto;
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
@@ -1066,6 +1127,7 @@ const toggleQuickConfig = () => {
 
 .preview-section {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -1225,6 +1287,7 @@ const toggleQuickConfig = () => {
 }
 
 .result-header .title {
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 600;
 }

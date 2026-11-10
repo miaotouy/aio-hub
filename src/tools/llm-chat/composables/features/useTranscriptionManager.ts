@@ -17,7 +17,6 @@ import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiS
 import { watch, computed } from "vue";
 import { listen, type UnlistenFn } from "@/platform/native/events";
 import { createModuleLogger } from "@/utils/logger";
-import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -25,7 +24,7 @@ import { useChatInputManager } from "../input/useChatInputManager";
 import { useChatSettings } from "../settings/useChatSettings";
 import { transcriptionRegistry } from "@/tools/transcription/transcription.registry";
 import { useTranscriptionStore } from "@/tools/transcription/stores/transcriptionStore";
-import { saveTranscriptionResult } from "@/tools/transcription/engines/base";
+import { openTranscriptionResult } from "@/tools/transcription/result-state";
 import { parseModelCombo } from "@/utils/modelIdUtils";
 import {
   supportsTranscription,
@@ -38,7 +37,6 @@ import type { Asset } from "@/types/asset-management";
 import { shouldAutoCreateTranscriptionTask } from "../../utils/transcriptionRetryPolicy";
 
 const logger = createModuleLogger("useTranscriptionManager");
-const errorHandler = createModuleErrorHandler("useTranscriptionManager");
 
 // 使用全局状态来追踪已处理的资产，防止在组件生命周期内重复触发
 const processedAssetIds = new Set<string>();
@@ -309,7 +307,8 @@ export function useTranscriptionManager() {
     // 1. 优先检查正在运行的任务（内存状态最实时）
     const task = transcriptionStore.getTaskByAssetId(asset.id);
     if (task) {
-      if (task.status === "error") return "error";
+      if (task.status === "error" || task.status === "interrupted")
+        return "error";
       if (task.status === "pending") return "pending";
       if (task.status === "cancelled") return "none";
       if (task.status === "completed" && task.resultPath) {
@@ -353,20 +352,6 @@ export function useTranscriptionManager() {
       transcriptionStore.removeTask(task.id);
     }
     cancelTranscription(assetId);
-  };
-
-  /**
-   * 手动更新
-   */
-  const updateTranscriptionContent = async (asset: Asset, text: string) => {
-    try {
-      const derived = asset.metadata?.derived?.transcription;
-      const provider = derived?.provider || "manual";
-      await saveTranscriptionResult(asset.id, asset.path, text, provider);
-    } catch (error) {
-      errorHandler.handle(error, { userMessage: "更新转写内容失败" });
-      throw error;
-    }
   };
 
   /**
@@ -545,7 +530,7 @@ export function useTranscriptionManager() {
     retryTranscription,
     cancelTranscription,
     deleteTranscription,
-    updateTranscriptionContent,
+    openTranscriptionResult,
     getTranscriptionStatus,
     getTranscriptionText,
     checkTranscriptionNecessity,

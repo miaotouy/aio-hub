@@ -122,9 +122,10 @@ onMounted(() => {
     :show-regenerate="transcriptionViewer.state.value.showRegenerate"
     :previous-config="transcriptionViewer.state.value.previousConfig"
     @update:model-value="transcriptionViewer.close()"
-    @save="transcriptionViewer.state.value.onSave"
+    :save-content="transcriptionViewer.state.value.onSave"
+    :reload-content="transcriptionViewer.state.value.onReload"
     @regenerate="transcriptionViewer.state.value.onRegenerate"
-    @delete="transcriptionViewer.state.value.onDelete"
+    :delete-content="transcriptionViewer.state.value.onDelete"
   />
 
   <!-- 全局媒体生成参数查看器 -->

@@ -1,17 +1,13 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { invokeAsset } from "@/services/backend-assets-client";
 import { markRaw } from "vue";
 import { TranscriptionIcon } from "@aiohub/tool-icons";
 import type { ToolConfig } from "@/presentation/tools";
 import type { ToolPresentation } from "@/presentation/tools";
 import { FileText } from "lucide-vue-next";
-import { join } from "@/platform/native/path";
-import { writeTextFile } from "@/platform/native/fs";
 import { useTranscriptionManager } from "./composables/useTranscriptionManager";
 import { useTranscriptionViewer } from "@/composables/useTranscriptionViewer";
-import { assetManagerEngine } from "@/composables/useAssetManager";
-import { smartDecode } from "@/utils/encoding";
+import { openTranscriptionResult } from "./result-state";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -33,33 +29,20 @@ export async function openTranscriptionViewer(asset: Asset): Promise<void> {
       assetId: asset.id,
       path: derived.path,
     });
-    const buffer = await assetManagerEngine.getAssetBinary(derived.path);
-    const text = smartDecode(buffer);
+    let draft = await openTranscriptionResult(asset.id);
+    const text = draft.snapshot.text ?? "";
 
     const transcriptionViewer = useTranscriptionViewer();
     transcriptionViewer.show({
       asset,
       initialContent: text,
       showRegenerate: false,
+      onReload: async () => {
+        draft = await openTranscriptionResult(asset.id);
+        return draft.snapshot.text ?? "";
+      },
       onSave: async (content) => {
-        const d = asset.metadata?.derived?.transcription;
-        if (!d || !d.path) return;
-
-        const basePath = await assetManagerEngine.getAssetBasePath();
-        const fullPath = await join(basePath, d.path);
-
-        await writeTextFile(fullPath, content);
-
-        // 更新元数据中的更新时间
-        await invokeAsset("update_asset_derived_data", {
-          assetId: asset.id,
-          key: "transcription",
-          data: {
-            ...d,
-            updatedAt: new Date().toISOString(),
-          },
-        });
-
+        await draft.save(content);
         customMessage.success("转写内容已保存");
         transcriptionViewer.close();
       },

@@ -289,6 +289,22 @@ export class ChatTranscriptionTasks {
     await this.ready();
     return (await this.journal.list()).map(snapshot);
   }
+  /** An edit holds admission and scheduling until its catalog commit has settled. */
+  async withResultEdit<T>(
+    assetId: string,
+    action: () => Promise<T>,
+    replay?: () => Promise<T | undefined>
+  ): Promise<T> {
+    await this.ready();
+    return this.serial(async () => {
+      this.assertRunning();
+      const accepted = await replay?.();
+      if (accepted !== undefined) return accepted;
+      if (await this.journal.activeAsset(assetId))
+        throw Error("该资产已有转写任务，请等待或取消当前任务");
+      return action();
+    });
+  }
   async hide(ids: readonly string[]) {
     await this.ready();
     await this.serial(async () => {

@@ -23,7 +23,7 @@
 
 import { invoke } from "@/platform/native/core";
 import { join } from "@/platform/native/path";
-import { writeTextFile } from "@/platform/native/fs";
+import { writeTextFile, rename, remove } from "@/platform/native/fs";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";
 import { getAppConfigDir } from "./appPath";
 import * as yaml from "js-yaml";
@@ -59,6 +59,8 @@ export interface ConfigManagerOptions<T> {
   fileName?: string;
   /** 文件类型 */
   fileType?: FileType;
+  /** Replace a window-owned command file only after the complete temporary file is written. */
+  atomicSave?: boolean;
   /** 配置版本号 */
   version?: string;
   /** 创建默认配置的函数 */
@@ -77,6 +79,7 @@ export class ConfigManager<T extends Record<string, any>> {
   private fileName: string;
   private fileType: FileType;
   private version: string;
+  private atomicSave: boolean;
   private createDefault: () => T;
   private mergeConfig?: (defaultConfig: T, loadedConfig: Partial<T>) => T;
 
@@ -96,6 +99,7 @@ export class ConfigManager<T extends Record<string, any>> {
     this.fileType = options.fileType || "json";
     this.fileName = options.fileName || `config.${this.fileType}`;
     this.version = options.version || "1.0.0";
+    this.atomicSave = options.atomicSave ?? false;
     this.createDefault = options.createDefault;
     this.mergeConfig = options.mergeConfig;
 
@@ -359,7 +363,15 @@ export class ConfigManager<T extends Record<string, any>> {
 
       // 使用 plugin-fs.writeTextFile 直传字符串，避免 Uint8Array→IPC JSON 数字数组的膨胀开销
       const invokeStart = performance.now();
-      await writeTextFile(configPath, content);
+      if (this.atomicSave) {
+        const temporary = configPath + "." + crypto.randomUUID() + ".tmp";
+        try {
+          await writeTextFile(temporary, content);
+          await rename(temporary, configPath);
+        } finally {
+          await remove(temporary).catch(() => {});
+        }
+      } else await writeTextFile(configPath, content);
       const invokeEnd = performance.now();
       if (invokeEnd - invokeStart > 300) {
         logger.warn(

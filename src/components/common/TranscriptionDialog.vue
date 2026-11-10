@@ -20,7 +20,7 @@
     :title="`编辑转写内容 - ${asset.name}`"
     width="90vw"
     height="85vh"
-    :show-close-button="true"
+    :show-close-button="!isSaving && !isDeleting"
     :close-on-backdrop-click="false"
     @update:model-value="$emit('update:modelValue', $event)"
     @close="handleClose"
@@ -86,6 +86,17 @@
               </button>
             </div>
           </div>
+          <div v-if="saveError" class="save-error" role="alert">
+            <span>{{ saveError }}</span>
+            <button
+              v-if="reloadContent"
+              class="btn btn-secondary"
+              :disabled="isSaving || isDeleting"
+              @click="handleReload"
+            >
+              重新加载
+            </button>
+          </div>
           <div v-if="derivedWarning" class="warning-banner">
             <AlertTriangle :size="14" class="warning-icon" />
             <span class="warning-text">{{ derivedWarning }}</span>
@@ -93,6 +104,7 @@
           <div class="editor-wrapper">
             <RichCodeEditor
               v-model="currentContent"
+              :read-only="isSaving || isDeleting"
               language="markdown"
               :line-numbers="true"
               editor-type="codemirror"
@@ -109,6 +121,7 @@
             v-if="hasDerivedTranscription"
             class="btn btn-secondary btn-delete-hover"
             @click.stop="handleDelete"
+            :disabled="isSaving || isDeleting"
           >
             <Trash2 :size="16" class="btn-icon" />
             删除转写
@@ -117,6 +130,7 @@
             v-if="showRegenerate"
             class="btn btn-secondary btn-danger-hover"
             @click.stop="openRegenerateConfirm"
+            :disabled="isSaving || isDeleting"
           >
             <RefreshCw :size="16" class="btn-icon" />
             重新生成
@@ -127,7 +141,7 @@
           <button
             class="btn btn-primary"
             @click="handleSave"
-            :disabled="isSaving"
+            :disabled="isSaving || isDeleting"
           >
             <span v-if="isSaving" class="spinner-mini"></span>
             <span v-else>保存修改</span>
@@ -235,6 +249,9 @@ const props = withDefaults(
     initialContent: string;
     showRegenerate?: boolean;
     previousConfig?: any;
+    saveContent?: (content: string) => void | Promise<void>;
+    reloadContent?: () => Promise<string>;
+    deleteContent?: () => void | Promise<void>;
   }>(),
   {
     showRegenerate: true,
@@ -243,7 +260,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "update:modelValue", value: boolean): void;
-  (e: "save", content: string): void;
   (
     e: "regenerate",
     payload: {
@@ -254,7 +270,6 @@ const emit = defineEmits<{
       overrideConfig?: any;
     }
   ): void;
-  (e: "delete"): void;
 }>();
 
 const { show: showImage } = useImageViewer();
@@ -264,6 +279,8 @@ const previewUrl = ref("");
 const posterUrl = ref("");
 const isLoadingUrl = ref(false);
 const isSaving = ref(false);
+const isDeleting = ref(false);
+const saveError = ref("");
 const showRegenerateConfirm = ref(false);
 const selectedModelId = ref("");
 const tempPrompt = ref("");
@@ -385,21 +402,26 @@ const openRegenerateConfirm = () => {
 };
 
 const handleClose = () => {
-  emit("update:modelValue", false);
+  if (!isSaving.value && !isDeleting.value) emit("update:modelValue", false);
 };
 
 const handleSave = async () => {
+  if (isSaving.value || isDeleting.value) return;
   isSaving.value = true;
   try {
-    emit("save", currentContent.value);
+    saveError.value = "";
+    if (!props.saveContent) throw Error("保存入口尚未就绪，请重新打开后重试");
+    await props.saveContent(currentContent.value);
   } catch (error) {
-    logger.error("保存失败", error);
+    saveError.value =
+      error instanceof Error ? error.message : "保存失败，请重试";
   } finally {
     isSaving.value = false;
   }
 };
 
 const handleDelete = async () => {
+  if (isSaving.value || isDeleting.value) return;
   try {
     await ElMessageBox.confirm(
       "确定要删除该资产的转写内容吗？此操作不可撤销，且会物理删除转写文件。",
@@ -411,12 +433,38 @@ const handleDelete = async () => {
         lockScroll: false,
       }
     );
-    emit("delete");
-  } catch {
-    // 用户取消删除，静默处理
+    isDeleting.value = true;
+    saveError.value = "";
+    if (!props.deleteContent) throw Error("删除入口尚未就绪，请重新打开后重试");
+    await props.deleteContent();
+  } catch (error) {
+    if (error instanceof Error) saveError.value = error.message;
+  } finally {
+    isDeleting.value = false;
   }
 };
 
+const handleReload = async () => {
+  if (!props.reloadContent || isSaving.value || isDeleting.value) return;
+  isSaving.value = true;
+  try {
+    await ElMessageBox.confirm(
+      "重新加载会替换当前编辑内容，是否继续？",
+      "重新加载",
+      {
+        lockScroll: false,
+        confirmButtonText: "重新加载",
+        cancelButtonText: "保留编辑",
+      }
+    );
+    currentContent.value = await props.reloadContent();
+    saveError.value = "";
+  } catch (error) {
+    if (error instanceof Error) saveError.value = error.message;
+  } finally {
+    isSaving.value = false;
+  }
+};
 const handleConfirmRegenerate = () => {
   // 构建新的覆盖配置，保留原有的 customPrompt
   const newConfig = {
@@ -458,6 +506,18 @@ const handleImagePreview = () => {
 </script>
 
 <style scoped>
+.save-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  color: var(--el-color-danger);
+  background: var(--card-bg);
+}
+.save-error span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
 .transcription-dialog-content {
   display: flex;
   height: 100%;

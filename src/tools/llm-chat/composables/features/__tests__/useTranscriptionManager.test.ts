@@ -56,8 +56,8 @@ vi.mock("@/tools/transcription/stores/transcriptionStore", () => ({
   useTranscriptionStore: () => ({ getTaskByAssetId: mocks.getTaskByAssetId }),
 }));
 
-vi.mock("@/tools/transcription/engines/base", () => ({
-  saveTranscriptionResult: vi.fn(),
+vi.mock("@/tools/transcription/result-state", () => ({
+  openTranscriptionResult: vi.fn(),
 }));
 
 vi.mock("@/utils/docxParser", () => ({

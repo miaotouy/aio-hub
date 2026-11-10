@@ -23,6 +23,7 @@ const logger = createModuleLogger("transcription/store");
 export const useTranscriptionStore = defineStore("transcription", () => {
   const storage = createConfigManager<{ entries: TranscriptionSubmit[] }>({
     moduleName: "transcription",
+    atomicSave: true,
     fileName:
       "submissions-" + encodeURIComponent(getCurrentWindow().label) + ".json",
     createDefault: () => ({ entries: [] }),

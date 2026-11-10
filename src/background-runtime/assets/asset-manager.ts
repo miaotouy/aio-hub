@@ -12,6 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  readResult,
+  replayResult,
+  saveResult,
+  resultSave,
+} from "./transcription-results";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -727,6 +733,22 @@ export class AssetManager {
     args: Record<string, unknown>
   ): Promise<unknown> {
     switch (name) {
+      case "_read_transcription_result":
+        return readResult(this.store, assetId(args.assetId));
+      case "_replay_transcription_result":
+        return replayResult(this.store, resultSave(args));
+      case "_save_transcription_result": {
+        const result = await saveResult(this.store, resultSave(args));
+        try {
+          this.host.emit(
+            "asset-updated",
+            await this.store.asset(this.store.get(result.assetId))
+          );
+        } catch {
+          /* A committed edit remains accepted if notification fails. */
+        }
+        return result;
+      }
       case "_publish_transcription": {
         const input = transcriptionPublication(args);
         const current = await this.store.asset(this.store.get(input.assetId));

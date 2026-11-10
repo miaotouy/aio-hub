@@ -15,6 +15,11 @@ const call = <M extends keyof TranscriptionRpc>(
     120000
   );
 export const backendTranscriptionClient = {
+  readResult: (assetId: string) =>
+    call("transcription.result.read", { assetId }),
+  saveResult: (
+    command: import("../shared/transcription/results").TranscriptionResultSave
+  ) => call("transcription.result.save", command),
   submit: (command: TranscriptionSubmit) =>
     call("transcription.submit", command),
   list: (version?: string) => call("transcription.list", { version }),

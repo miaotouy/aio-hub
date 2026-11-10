@@ -415,7 +415,8 @@ export class BackgroundRuntimeServices {
         );
         this.transcriptions = new TranscriptionRuntime(
           this.chatTranscriptionTasks,
-          context
+          context,
+          this.assets?.transcriptionResults()
         );
         this.backend.repositoryArchives.registerDomains(
           this.chatTranscriptionTasks.repositoryDomain()

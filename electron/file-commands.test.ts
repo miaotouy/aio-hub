@@ -85,7 +85,7 @@ describe("shared Electron file commands", () => {
       call("append_file_force", { path: file, content: [256] })
     ).rejects.toThrow("字节数组");
   });
-  it("saves and copies avatar resources and duplicates independent app directories", async () => {
+  it("saves uploaded metadata and copies avatar resources into app directories", async () => {
     const source = path.join(outside, "avatar.png");
     await fs.writeFile(source, new Uint8Array([0, 128, 255]));
     expect(
@@ -102,23 +102,12 @@ describe("shared Electron file commands", () => {
         fileData: Array.from(Buffer.from('{"name":"one"}')),
       })
     ).toBe(path.join("agents", "one", "info.json"));
-    await call("copy_directory_in_app_data", {
-      sourceRelativePath: "agents/one",
-      targetRelativePath: "agents/two",
-    });
-    await fs.writeFile(path.join(root, "agents/one/info.json"), "changed");
-    expect(await fs.readFile(path.join(root, "agents/two/avatar.png"))).toEqual(
+    expect(await fs.readFile(path.join(root, "agents/one/avatar.png"))).toEqual(
       Buffer.from([0, 128, 255])
     );
     expect(
-      await fs.readFile(path.join(root, "agents/two/info.json"), "utf8")
+      await fs.readFile(path.join(root, "agents/one/info.json"), "utf8")
     ).toBe('{"name":"one"}');
-    await expect(
-      call("copy_directory_in_app_data", {
-        sourceRelativePath: "agents/one",
-        targetRelativePath: "agents/one/child",
-      })
-    ).rejects.toThrow("相互独立");
   });
   it("rejects traversal, app-root deletion and junction escapes before producing changes", async () => {
     await fs.symlink(

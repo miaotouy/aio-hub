@@ -140,7 +140,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         read_file_as_base64,
         save_uploaded_file,
         copy_file_to_app_data,
-        copy_directory_in_app_data,
         delete_file_to_trash,
         delete_directory_in_app_data,
         write_file_force,

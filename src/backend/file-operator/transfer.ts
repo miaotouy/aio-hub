@@ -215,7 +215,8 @@ async function copyTree(
   context: ToolCallContext,
   original: Snapshot,
   staged: Snapshot,
-  operation?: ReplacementOperation
+  operation?: ReplacementOperation,
+  excluded?: ReadonlySet<string>
 ) {
   await access.guard([source, destination]);
   const info = await fs.lstat(source);
@@ -231,6 +232,14 @@ async function copyTree(
     operation?.remember("staged", destination, savedInfo(created));
     for (const name of (await fs.readdir(source)).sort()) {
       context.signal.throwIfAborted();
+      if (
+        excluded?.has(
+          process.platform === "win32"
+            ? path.join(source, name).toLowerCase()
+            : path.join(source, name)
+        )
+      )
+        continue;
       await copyTree(
         path.join(source, name),
         path.join(destination, name),
@@ -238,7 +247,8 @@ async function copyTree(
         context,
         original,
         staged,
-        operation
+        operation,
+        excluded
       );
     }
   } else if (info.isFile()) {
@@ -894,6 +904,40 @@ export async function relocate(
     journals
   );
 }
+/** Copies a stable private tree while omitting explicitly named derived files. */
+export async function copyDirectory(
+  source: string,
+  destination: string,
+  excludedPaths: readonly string[],
+  access: TransferAccess,
+  context: ToolCallContext,
+  journals: FileReplacementJournals
+) {
+  if (excludedPaths.length > 32)
+    throw new ToolRuntimeError("INVALID_DIRECTORY", "目录排除项过多");
+  await access.guard([source, destination]);
+  const from = await canonicalPath(source);
+  if (!(await fs.lstat(from)).isDirectory())
+    throw new ToolRuntimeError("INVALID_DIRECTORY", "请选择普通目录");
+  const excluded = new Set(
+    excludedPaths.map((name) =>
+      process.platform === "win32"
+        ? path.join(from, relativeApplicationPath(name)).toLowerCase()
+        : path.join(from, relativeApplicationPath(name))
+    )
+  );
+  return runTransfer(
+    "copy_file",
+    source,
+    destination,
+    false,
+    access,
+    context,
+    journals,
+    undefined,
+    excluded
+  );
+}
 async function runTransfer(
   method: string,
   source: string,
@@ -902,7 +946,8 @@ async function runTransfer(
   access: TransferAccess,
   context: ToolCallContext,
   journals: FileReplacementJournals,
-  write?: FileWrite
+  write?: FileWrite,
+  excluded?: ReadonlySet<string>
 ) {
   if (
     path.dirname(source) === source ||
@@ -1007,7 +1052,16 @@ async function runTransfer(
         operation
       );
     else
-      await copyTree(from, stage, access, context, original, staged, operation);
+      await copyTree(
+        from,
+        stage,
+        access,
+        context,
+        original,
+        staged,
+        operation,
+        excluded
+      );
     await verify(original, access);
     await verify(staged, access, true);
     await access.guard([source, destination, stage]);

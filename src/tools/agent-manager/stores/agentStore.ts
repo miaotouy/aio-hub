@@ -23,7 +23,7 @@ import type { ChatMessageNode } from "@/tools/llm-chat/types";
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { defineStore } from "pinia";
-import { invoke } from "@/platform/native/core";
+import { copyAgentInBackground } from "../services/agentCopyClient";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createDefaultAgentTemplate } from "../config/defaultAgentTemplate";
 import { useAgentStorage } from "../composables/storage/useAgentStorage";
@@ -401,110 +401,28 @@ export const useAgentStore = defineStore("llmChatAgent", {
      * @returns 新智能体的 ID
      */
     async duplicateAgent(agentId: string): Promise<string | null> {
-      const originalAgent = this.getAgentById(agentId);
-      if (!originalAgent) {
-        logger.warn("复制智能体失败：原始智能体不存在", { agentId });
+      try {
+        let copiedId: string | null = null;
+        await enqueueAgentWrite(agentId, async () => {
+          const source = this.getAgentById(agentId);
+          if (!source?.repositoryRevision)
+            throw new Error("请先保存并重新加载智能体后再复制");
+          const receipt = await copyAgentInBackground(
+            agentId,
+            source.repositoryRevision
+          );
+          const saved = await useAgentStorage().loadAgent(receipt.id);
+          if (!saved) throw new Error("智能体已复制，请重新加载后查看");
+          const index = this.agents.findIndex((agent) => agent.id === saved.id);
+          if (index === -1) this.agents.push(saved);
+          else this.agents[index] = saved;
+          copiedId = saved.id;
+        });
+        return copiedId;
+      } catch (error) {
+        errorHandler.error(error, "复制智能体失败");
         return null;
       }
-
-      // 深度复制智能体的数据
-      const newAgentData = JSON.parse(JSON.stringify(originalAgent));
-      delete newAgentData.repositoryRevision;
-      delete newAgentData.knowledgeBaseConfig;
-      delete newAgentData.knowledgeConfig;
-      delete newAgentData.knowledgeSettings;
-
-      // 创建新的唯一 ID
-      const newAgentId = `agent-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
-
-      // 保持 name 不变，因为这可能被宏引用（如 {{char}}）使用
-      const newName = originalAgent.name;
-
-      // 生成唯一的显示名称
-      // 逻辑：优先使用 displayName，没有则使用 name，然后加上“副本”后缀并自动编号
-      const baseDisplayName = originalAgent.displayName || originalAgent.name;
-
-      // 获取所有现有的“显示名称”（用于冲突检查）
-      // 如果 agent 有 displayName 则取之，否则取 name
-      const existingVisibleNames = this.agents.map(
-        (a) => a.displayName || a.name
-      );
-
-      const generateUniqueDisplayName = (base: string, existing: string[]) => {
-        let name = `${base} 副本`;
-        let counter = 1;
-        while (existing.includes(name)) {
-          name = `${base} 副本 (${counter})`;
-          counter++;
-        }
-        return name;
-      };
-
-      const newDisplayName = generateUniqueDisplayName(
-        baseDisplayName,
-        existingVisibleNames
-      );
-
-      // 物理复制整个智能体目录（包含头像、资产附件等所有文件）
-      const sourceDir = `agent-manager/agents/${originalAgent.id}`;
-      const targetDir = `agent-manager/agents/${newAgentId}`;
-
-      try {
-        const { getAgentDirPath } = useAgentStorage();
-        const sourceFullDir = await getAgentDirPath(originalAgent.id);
-        const sourceExists = await invoke<boolean>("path_exists", {
-          path: sourceFullDir,
-        });
-
-        if (sourceExists) {
-          logger.debug("检测到源智能体目录，开始物理复制", {
-            sourceDir,
-            targetDir,
-          });
-          await invoke("copy_directory_in_app_data", {
-            sourceRelativePath: sourceDir,
-            targetRelativePath: targetDir,
-          });
-          logger.info("成功物理复制智能体目录", { sourceDir, targetDir });
-        } else {
-          logger.debug("源智能体目录不存在，跳过物理复制", {
-            agentId: originalAgent.id,
-          });
-        }
-      } catch (error) {
-        // 只有在源目录确实存在但复制失败时，才中断流程
-        logger.error("物理复制智能体目录失败", error as Error, {
-          agentId: originalAgent.id,
-          sourceDir,
-          targetDir,
-        });
-        errorHandler.error(error, "复制智能体资产失败");
-        return null; // 中断流程，防止产生“半成品”
-      }
-
-      // 准备新的智能体对象
-      const newAgent: ChatAgent = {
-        ...newAgentData,
-        knowledgeAccess: normalizeAgentKnowledgeAccess(
-          newAgentData.knowledgeAccess
-        ),
-        id: newAgentId,
-        name: newName,
-        displayName: newDisplayName,
-        createdAt: getLocalISOString(),
-        lastUsedAt: undefined, // 复制出的智能体不应继承使用时间
-      };
-
-      this.agents.push(newAgent);
-      this.persistAgent(newAgent);
-
-      logger.info("智能体已复制", {
-        originalAgentId: agentId,
-        newAgentId,
-        newName,
-      });
-
-      return newAgentId;
     },
 
     /**

@@ -45,7 +45,7 @@ export async function executeAgentTask<T>(
   }
   if (task.status !== "completed" || task.resultClearedAt !== undefined)
     throw Object.assign(
-      Error(task.error?.message ?? "资产操作已结束，请在后台任务查看详情"),
+      Error(task.error?.message ?? "后台操作已结束，请在后台任务查看详情"),
       { code: task.error?.code, details: task.result }
     );
   return task.result as T;

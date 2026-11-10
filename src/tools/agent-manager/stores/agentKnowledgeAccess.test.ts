@@ -52,31 +52,6 @@ describe("Agent Knowledge access lifecycle", () => {
     expect(agent).not.toHaveProperty("knowledgeSettings");
   });
 
-  it("copies stable access IDs without introducing retrieval settings", async () => {
-    const store = useAgentStore();
-    store.persistAgent = vi.fn();
-    const id = store.createAgent("agent", "profile", "model", {
-      knowledgeAccess: {
-        enabled: true,
-        allowedLibraryIds: ["library-a"],
-        allowSearchAll: true,
-        allowDocumentRead: true,
-        allowResearch: false,
-      },
-    });
-
-    const copyId = await store.duplicateAgent(id);
-    const copy = store.getAgentById(copyId!)!;
-    expect(copy.knowledgeAccess).toEqual(
-      store.getAgentById(id)!.knowledgeAccess
-    );
-    expect(copy.knowledgeAccess).not.toBe(
-      store.getAgentById(id)!.knowledgeAccess
-    );
-    expect(copy).not.toHaveProperty("knowledgeConfig");
-    expect(copy).not.toHaveProperty("knowledgeSettings");
-  });
-
   it("normalizes access and removes legacy fields on updates", () => {
     const store = useAgentStore();
     store.persistAgent = vi.fn();

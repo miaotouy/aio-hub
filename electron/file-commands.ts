@@ -50,34 +50,6 @@ function filename(value: unknown): string {
     throw new Error("文件名需为单个名称");
   return name;
 }
-async function rejectLink(filename: string) {
-  const entry = await fs
-    .lstat(filename)
-    .catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-      return undefined;
-    });
-  if (entry?.isSymbolicLink())
-    throw new Error("目标包含符号链接，请单独处理该链接");
-}
-async function validateCopyTree(root: string, source: string, target: string) {
-  const stack = [{ source, target }];
-  while (stack.length) {
-    const entry = stack.pop()!;
-    await appPath(root, path.relative(root, entry.source));
-    await appPath(root, path.relative(root, entry.target));
-    await rejectLink(entry.target);
-    const info = await fs.lstat(entry.source);
-    if (info.isSymbolicLink())
-      throw new Error("目录复制包含符号链接，请单独处理该链接");
-    if (info.isDirectory())
-      for (const name of await fs.readdir(entry.source))
-        stack.push({
-          source: path.join(entry.source, name),
-          target: path.join(entry.target, name),
-        });
-  }
-}
 export interface FileCommandHost {
   root: string;
   trashItem: (filename: string) => Promise<void>;
@@ -231,27 +203,6 @@ export async function fileCommand(
       await scope?.ensureDeletion(file);
       await host.trashItem(file);
       return "文件已移入回收站: " + file;
-    }
-    case "copy_directory_in_app_data": {
-      const source = await appPath(host.root, args.sourceRelativePath);
-      const destination = await appPath(host.root, args.targetRelativePath);
-      const realSource = await canonicalPath(source),
-        realDestination = await canonicalPath(destination);
-      if (
-        withinPath(realDestination, realSource) ||
-        withinPath(realSource, realDestination)
-      )
-        throw new Error("源目录与目标目录需相互独立");
-      if (!(await fs.stat(source)).isDirectory())
-        throw new Error("源路径需为目录");
-      await validateCopyTree(host.root, source, destination);
-      await fs.cp(source, destination, { recursive: true, force: true });
-      return (
-        "目录已复制: " +
-        string(args.sourceRelativePath) +
-        " -> " +
-        string(args.targetRelativePath)
-      );
     }
     default:
       throw new Error("未知文件命令: " + name);

@@ -1,5 +1,6 @@
 import { AgentPrivateAssets } from "./agents/private-assets";
 import { AgentImports } from "./agents/imports";
+import { AgentCopies } from "./agents/copies";
 import { AgentExports } from "./agents/exports";
 import { AgentAssetDescriptions } from "./agents/asset-descriptions";
 import { AssetDescriptionSettingsRepository } from "./agents/asset-description-settings";
@@ -585,6 +586,7 @@ export class BackendServices {
         assetDescriptions.tool(),
         privateAssets.tool(),
         new AgentImports(agents, privateAssets, importWorldbooks).tool(),
+        new AgentCopies(root, agents, privateAssets).tool(),
         new AgentExports(
           root,
           agents,

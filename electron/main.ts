@@ -1463,7 +1463,6 @@ async function command(
     case "save_uploaded_file":
     case "delete_directory_in_app_data":
     case "delete_file_to_trash":
-    case "copy_directory_in_app_data":
       return fileCommand(name, args, {
         root: app.getPath("userData"),
         trashItem: (value) => shell.trashItem(value),

@@ -18,10 +18,8 @@ import {
   assertCanvasId,
   normalizeCanvasRelativePath,
 } from "../../shared/canvas/paths";
-import type {
-  CanvasMetadata,
-  CanvasListItem,
-} from "../../tools/web-canvas/types";
+import type { CanvasMetadata } from "../../shared/canvas/metadata";
+import type { CanvasListItem } from "../../shared/canvas/types";
 import type {
   CanvasProjectCatalog,
   CanvasProjectSnapshot,

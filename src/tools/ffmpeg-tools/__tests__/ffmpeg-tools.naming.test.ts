@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { describe, expect, it } from "vitest";
-import type { FFmpegParams } from "../types";
+import type { FFmpegParams } from "../../../shared/ffmpeg/types";
 import {
   splitFileName,
   buildAutoOutputName,

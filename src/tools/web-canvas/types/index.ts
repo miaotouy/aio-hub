@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { CanvasMetadata } from "./canvas-metadata";
-
+import type { CanvasMetadata } from "@/shared/canvas/metadata";
 /**
  * 画布状态定义
  */
@@ -29,29 +28,8 @@ export interface CanvasState {
   hasPendingChanges: boolean;
 }
 
-export type CanvasProjectHealth =
-  "healthy" | "missing" | "unindexed" | "corrupted";
-
-// 画布列表项（用于管理界面展示）
-export interface CanvasListItem {
-  metadata: CanvasMetadata;
-  status: "idle" | "open" | "dirty" | "syncing";
-  dirtyFileCount: number; // 有多少未提交的更改
-  health?: CanvasProjectHealth;
-}
-
-// 文件树节点
-export interface CanvasFileNode {
-  name: string;
-  path: string; // 相对于画布根目录的路径
-  isDirectory: boolean;
-  children?: CanvasFileNode[];
-  size?: number;
-  status: "clean" | "modified" | "new" | "deleted";
-}
-
 // 画布模板
-/** @deprecated 请使用 CanvasTemplateDef (来自 ./template.ts) */
+/** @deprecated 请使用 CanvasTemplateDef (来自 @/shared/canvas/template.ts) */
 export interface CanvasTemplate {
   id: string;
   name: string;
@@ -95,5 +73,3 @@ export interface PreviewConfig {
   // 预览模式：'browser' | 'iframe' | 'detached'
   mode: "browser" | "iframe" | "detached";
 }
-
-export * from "./canvas-metadata";

@@ -25,11 +25,8 @@ export {
   TOOL_DEFINITION_START,
   TOOL_DEFINITION_END,
 } from "./vcp-definitions";
-import type {
-  ParsedToolRequest,
-  ToolExecutionResult,
-} from "../../tools/tool-calling/types";
-import type { ToolCallingProtocol } from "../../tools/tool-calling/core/protocols/base";
+import type { ParsedToolRequest, ToolExecutionResult } from "./types";
+import type { ToolCallingProtocol } from "./protocol";
 
 const TOOL_REQUEST_START = "<<<[TOOL_REQUEST]>>>";
 const TOOL_REQUEST_END = "<<<[END_TOOL_REQUEST]>>>";

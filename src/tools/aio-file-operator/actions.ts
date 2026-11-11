@@ -40,7 +40,7 @@ import type {
   FileOperationResult,
   OperationLogEntry,
   AioFileOperatorConfig,
-} from "./types";
+} from "../../shared/file-operator/types";
 
 const errorHandler = createModuleErrorHandler("AioFileOperator/Actions");
 

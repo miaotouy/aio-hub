@@ -33,7 +33,7 @@ import { AioFileOperatorRegistry } from "../aio-file-operator.registry";
 import * as actions from "../actions";
 import { toolRegistryManager } from "@/services/registry";
 import { executeToolRequests } from "../../tool-calling/core/executor";
-import type { ParsedToolRequest } from "../../tool-calling/types";
+import type { ParsedToolRequest } from "../../../shared/tool-calling/types";
 
 // ==================== Mock Tauri invoke ====================
 // 使用 vi.hoisted 确保 mock 在 vi.mock 工厂之前初始化

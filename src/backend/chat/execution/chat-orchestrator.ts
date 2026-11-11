@@ -15,14 +15,14 @@
 import type { ChatSessionDetail } from "../../../shared/chat/session";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type { ChatAgent } from "../../../shared/agents/types";
+import type { ToolCallConfig } from "../../../shared/agents/types";
 import type {
-  ToolCallConfig,
   ParsedToolRequest,
   ToolApprovalResult,
   ToolApprovalSecurityContext,
   ToolCallStatus,
   ToolCallCycleResult,
-} from "../../../tools/tool-calling/types";
+} from "../../../shared/tool-calling/types";
 import type { ToolContext } from "@/services/types";
 import type {
   OrchestrateParams,

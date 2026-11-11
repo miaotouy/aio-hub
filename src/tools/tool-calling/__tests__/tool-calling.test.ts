@@ -35,7 +35,8 @@ import {
   formatResultsForContext,
 } from "../core/engine";
 import { toolCatalog } from "@/services/tool-catalog";
-import type { ToolCallConfig, ParsedToolRequest } from "../types";
+import type { ToolCallConfig } from "../../../shared/agents/types";
+import type { ParsedToolRequest } from "../../../shared/tool-calling/types";
 import { stableJson } from "@/shared/runtime/json";
 import type { JsonValue } from "@/shared/runtime/tools";
 import { createCallingFixture } from "./mock-tools";

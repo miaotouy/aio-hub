@@ -28,7 +28,7 @@ import {
 } from "lucide-vue-next";
 import { formatDistanceToNow } from "date-fns";
 import { zhCN } from "date-fns/locale";
-import type { CanvasListItem } from "../../types";
+import type { CanvasListItem } from "../../../../shared/canvas/types";
 
 const props = defineProps<{
   canvas: CanvasListItem;

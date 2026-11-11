@@ -34,7 +34,7 @@ import {
   History,
 } from "lucide-vue-next";
 import { useCanvasStore } from "../../stores/canvasStore";
-import type { CanvasFileNode } from "../../types";
+import type { CanvasFileNode } from "../../../../shared/canvas/types";
 import CanvasFileTree from "../sidebar/CanvasFileTree.vue";
 import PendingChangesBar from "../shared/PendingChangesBar.vue";
 import CanvasMonacoEditor from "../editor/CanvasMonacoEditor.vue";

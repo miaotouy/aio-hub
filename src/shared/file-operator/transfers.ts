@@ -4,7 +4,7 @@ import type { ToolTaskSnapshot } from "../runtime/tools";
 import type {
   ExternalFileTransferSource,
   ExternalFileTransferResult,
-} from "../../tools/aio-file-operator/types";
+} from "./types";
 export interface FileTransferCommand {
   operationId: string;
   path: string;

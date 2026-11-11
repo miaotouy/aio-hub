@@ -23,7 +23,10 @@ import type {
   FileOperatorAuditSnapshot,
   FileOperatorSettingsSnapshot,
 } from "@/shared/file-operator/settings";
-import type { AioFileOperatorConfig, OperationLogEntry } from "../types";
+import type {
+  AioFileOperatorConfig,
+  OperationLogEntry,
+} from "../../../shared/file-operator/types";
 
 const errorHandler = createModuleErrorHandler("AioFileOperator/UI");
 

@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import type { ToolResultWithLocalMedia } from "@/services/types";
-import type { ToolCallConfig as AgentToolCallConfig } from "@/shared/agents/types";
 
 export interface ParsedToolRequest {
   /** Client-owned submission identity, independent of model-provided request IDs. */
@@ -56,7 +55,7 @@ export type ToolApprovalResult = "approved" | "rejected";
 /** 从安全策略检查到审批入口透传的实际执行上下文。 */
 export interface ToolApprovalSecurityContext {
   backendPolicyOwned?: boolean;
-  backendAudit?: import("../../../services/decision-arbiter/types").ArbiterAuditInfo;
+  backendAudit?: import("../../services/decision-arbiter/types").ArbiterAuditInfo;
   forceApproval: boolean;
   /** Aborted when this approval is resolved elsewhere or the observer leaves. */
   signal?: AbortSignal;
@@ -66,8 +65,6 @@ export interface ToolApprovalSecurityContext {
 
 export type ToolCallStatus =
   "executing" | "awaiting_approval" | "completed" | "error";
-
-export type ToolCallConfig = AgentToolCallConfig;
 
 export interface ToolSecurityPolicyResult {
   status: "allow" | "approve" | "block";

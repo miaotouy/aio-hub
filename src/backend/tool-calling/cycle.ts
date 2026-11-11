@@ -12,16 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolCallingProtocol } from "../../tools/tool-calling/core/protocols/base";
+import type { ToolCallingProtocol } from "../../shared/tool-calling/protocol";
+import type { ToolCallConfig } from "../../shared/agents/types";
 import type {
-  ToolCallConfig,
   ToolCallCycleResult,
   ParsedToolRequest,
   ToolExecutionResult,
   ToolApprovalResult,
   ToolApprovalSecurityContext,
   ToolCallStatus,
-} from "../../tools/tool-calling/types";
+} from "../../shared/tool-calling/types";
 import type { ToolContext } from "@/services/types";
 
 export interface ToolCallEngineOptions {

@@ -15,13 +15,13 @@
 import { computed } from "vue";
 import type {
   ParsedToolRequest,
-  ToolCallConfig,
   ToolCallCycleResult,
   ToolApprovalResult,
   ToolApprovalSecurityContext,
   ToolCallStatus,
-} from "../types";
-import type { ToolCallingProtocol } from "../core/protocols/base";
+} from "../../../shared/tool-calling/types";
+import type { ToolCallConfig } from "../../../shared/agents/types";
+import type { ToolCallingProtocol } from "../../../shared/tool-calling/protocol";
 import { VcpToolCallingProtocol } from "../core/protocols/vcp-protocol";
 import { createToolDiscoveryService } from "../core/discovery";
 import { formatResultsForContext, processToolCallCycle } from "../core/engine";

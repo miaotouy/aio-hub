@@ -2,7 +2,7 @@
 
 > 2026-11-07 施工更新：桌面目录、Agent 工具定义与运行上下文由 Bun 提供，执行入口提交后台持久任务；Agent 仓储已迁入后台，展示通过 `.presentation.ts` 注册。主聊天循环、动态插件和完整任务中心继续交接。当前断点见[整体重构记录](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
-> 最后更新：2026-11-07
+> 最后更新：2026-11-12
 
 本文档描述 `tool-calling` 模块的内部架构、设计理念与数据流，为后续开发和维护提供清晰指引。
 
@@ -75,15 +75,14 @@ VCP 分布式请求通过私有 `vcpTools.submit` 复用后台任务。后台解
 | `parallelExecution`  | `boolean`                 | 同一轮次多个请求是否并行执行                         |
 | `protocol`           | `"vcp"`                   | 使用的通信协议                                       |
 
+请求、执行结果、审批安全上下文与协议接口归 `src/shared/tool-calling/{types,protocol}.ts`，Agent 的 `ToolCallConfig` 直接引用 `src/shared/agents/types.ts`，异步任务契约直接引用 `src/shared/runtime/async-task.ts`。工作台持有 Vue 适配、目录展示与人工操作。
+
 ## 3. 架构总览
 
 ```
 tool-calling/
-├── types/
-│   └── index.ts                    # 核心类型定义
 ├── core/
 │   ├── protocols/
-│   │   ├── base.ts                 # 协议抽象接口
 │   │   └── vcp-protocol.ts         # VCP 协议实现
 │   ├── discovery.ts                # 工具发现服务
 │   ├── parser.ts                   # 解析器（协议委托 + 错误处理）
@@ -136,9 +135,9 @@ tool-calling/
 
 ## 4. 核心层详解
 
-### 4.1. 协议抽象 (`core/protocols/base.ts`)
+### 4.1. 协议抽象 (`src/shared/tool-calling/protocol.ts`)
 
-[`ToolCallingProtocol`](core/protocols/base.ts:10) 接口定义了协议必须实现的三个能力：
+[`ToolCallingProtocol`](../../shared/tool-calling/protocol.ts) 接口定义了协议必须实现的三个能力：
 
 ```typescript
 interface ToolCallingProtocol {
@@ -150,7 +149,7 @@ interface ToolCallingProtocol {
 }
 ```
 
-[`ToolDefinitionInput`](core/protocols/base.ts:4) 携带工具 ID、显示名称和方法元数据列表，由发现服务提供。
+[`ToolDefinitionInput`](../../shared/tool-calling/protocol.ts) 携带工具 ID、显示名称和方法元数据列表，由发现服务提供。
 
 ### 4.2. VCP 协议 (`core/protocols/vcp-protocol.ts`)
 
@@ -457,7 +456,7 @@ interface ToolCallingProtocol {
 
 ### 9.1. 添加新协议
 
-1. 在 `core/protocols/` 下创建新文件，实现 [`ToolCallingProtocol`](core/protocols/base.ts:10) 接口
+1. 在 `core/protocols/` 下创建新文件，实现 [`ToolCallingProtocol`](../../shared/tool-calling/protocol.ts) 接口
 2. 在 [`discovery.ts`](core/discovery.ts:22) 的 `SUPPORTED_PROTOCOLS` 中注册
 3. 在 [`useToolCalling.ts`](composables/useToolCalling.ts:12) 的 `resolveProtocol()` 中添加路由
 4. 扩展 `ToolCallConfig.protocol` 类型定义

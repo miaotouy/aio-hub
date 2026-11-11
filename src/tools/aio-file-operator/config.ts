@@ -17,7 +17,7 @@
  */
 import { DEFAULT_MAX_FILE_SIZE } from "../../shared/file-operator/security-defaults";
 import { getAppWorkDir } from "@/utils/appPath";
-import type { AioFileOperatorConfig } from "./types";
+import type { AioFileOperatorConfig } from "../../shared/file-operator/types";
 import { desktopDir, documentDir, downloadDir } from "@/platform/native/path";
 
 /** 默认允许的沙箱目录（用户可配置） */

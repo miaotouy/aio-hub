@@ -5,7 +5,7 @@ import type {
   ToolArguments,
   ToolTaskSnapshot,
 } from "../../shared/runtime/tools";
-import type { OperationLogEntry } from "../../tools/aio-file-operator/types";
+import type { OperationLogEntry } from "../../shared/file-operator/types";
 import { transferSourceLabel } from "../../shared/file-operator/transfers";
 import { fileOperatorMethods } from "../../shared/tools/file-operator-methods";
 

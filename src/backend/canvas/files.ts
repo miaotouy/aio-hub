@@ -27,10 +27,8 @@ import type {
   CanvasFileReceipt,
   CanvasFileState,
 } from "../../shared/canvas/files";
-import type {
-  CanvasFileNode,
-  CanvasMetadata,
-} from "../../tools/web-canvas/types";
+import type { CanvasFileNode } from "../../shared/canvas/types";
+import type { CanvasMetadata } from "../../shared/canvas/metadata";
 import { ToolRuntimeError, ToolRecoveryError } from "../tools/types";
 import { createModuleLogger } from "../logging";
 const logger = createModuleLogger("backend/canvas/files");

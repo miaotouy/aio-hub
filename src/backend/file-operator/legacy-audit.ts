@@ -6,7 +6,7 @@ import { JSONParser, TokenType } from "@streamparser/json";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { fileOperatorMethods } from "../../shared/tools/file-operator-methods";
 import { transferSourceLabel } from "../../shared/file-operator/transfers";
-import type { OperationLogEntry } from "../../tools/aio-file-operator/types";
+import type { OperationLogEntry } from "../../shared/file-operator/types";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import { ToolRuntimeError } from "../tools/types";
 import { summarizeFileRequest } from "./audit";

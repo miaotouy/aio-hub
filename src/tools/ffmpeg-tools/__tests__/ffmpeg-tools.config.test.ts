@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PRESETS } from "../config";
-import type { FFmpegParams } from "../types";
+import type { FFmpegParams } from "../../../shared/ffmpeg/types";
 import { applyPresetParams } from "../utils/preset";
 
 describe("FFmpeg 内置预设", () => {

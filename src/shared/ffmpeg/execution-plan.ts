@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { FFmpegParams, ProcessingMode } from "../../tools/ffmpeg-tools/types";
+import type { FFmpegParams, ProcessingMode } from "./types";
 import { quotePosixArg, quotePowerShellArg } from "./args";
 import {
   getImageSequenceRange,

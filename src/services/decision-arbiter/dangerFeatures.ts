@@ -21,7 +21,7 @@
  * 因此允许一定误报，宁可多转人工。
  */
 
-import type { ParsedToolRequest } from "@/tools/tool-calling/types";
+import type { ParsedToolRequest } from "@/shared/tool-calling/types";
 
 export interface DangerFeature {
   id: string;

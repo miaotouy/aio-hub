@@ -1,6 +1,6 @@
 # Aio File Operator: 架构与开发者指南
 
-> 更新日期：2026-11-08；共享后台文件执行、配置保存与安全变更审计已接线，文件任务审计投影已接线，兼容操作／外传入口继续迁移。
+> 更新日期：2026-11-12；共享后台文件执行、配置保存与安全变更审计已接线，文件任务审计投影已接线，兼容操作／外传入口继续迁移。
 
 本文档描述 `aio-file-operator` 的模块定位、调用链、安全边界和维护要点。该工具面向 Agent 暴露受控的本地文件读写能力，同时提供可视化配置与审计日志。
 
@@ -12,7 +12,7 @@
 - `src/background-runtime/host/`：保存态策略、真实路径检查与私有回收站请求
 - `src/background-runtime/documents/`：共享 Office 转换器、受管进程与快照正文提取
 - `src/shared/tools/`：公共方法描述与 Search/Replace Diff 算法
-- `src/shared/file-operator/`：配置命令契约与安全变更摘要
+- `src/shared/file-operator/`：文件参数／结果、配置与审计类型、配置命令契约及安全变更摘要
 - `src/services/file-operator-settings-client.ts`：窗口配置命令客户端
 - 工具目录：配置界面、结果呈现、换行工具，以及仍待交接的兼容动作
 
@@ -26,7 +26,6 @@ src/tools/aio-file-operator/
 ├── aio-file-operator.registry.ts        # 工具注册、settings schema、Agent 方法暴露
 ├── actions.ts                           # 非响应式业务动作层：配置、日志、文件操作
 ├── config.ts                            # 默认配置与默认允许目录
-├── types.ts                             # 参数、结果、配置和日志类型
 ├── ARCHITECTURE.md                      # 本文档
 ├── components/
 │   ├── SecurityConfigPanel.vue          # 路径规则、文件大小、覆盖策略等配置 UI

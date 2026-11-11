@@ -10,7 +10,7 @@ import {
   buildExecutionPlan,
   formatPowerShellCommand,
 } from "../../../shared/ffmpeg/execution-plan";
-import type { FFmpegParams } from "../types";
+import type { FFmpegParams } from "../../../shared/ffmpeg/types";
 
 const params: FFmpegParams = {
   mode: "video",

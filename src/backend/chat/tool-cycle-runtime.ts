@@ -13,7 +13,7 @@ import type { ChatOrchestrationPorts } from "./execution/chat-orchestrator";
 import type {
   ToolCallCycleResult,
   ParsedToolRequest,
-} from "../../tools/tool-calling/types";
+} from "../../shared/tool-calling/types";
 import {
   createToolCallCycle,
   formatResultsForContext,

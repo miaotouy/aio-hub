@@ -15,11 +15,11 @@ import type {
 import type {
   ParsedToolRequest,
   ToolExecutionResult,
-  ToolCallConfig,
   ToolApprovalResult,
   ToolApprovalSecurityContext,
   ToolCallStatus,
-} from "../../tools/tool-calling/types";
+} from "../../shared/tool-calling/types";
+import type { ToolCallConfig } from "../../shared/agents/types";
 import { stringifyToolResult } from "../../utils/toolResult";
 
 export interface ExecutorOptions {

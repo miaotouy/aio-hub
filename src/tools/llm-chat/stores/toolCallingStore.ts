@@ -17,7 +17,7 @@ import { ref, watch } from "vue";
 import type {
   ParsedToolRequest,
   ToolApprovalResult,
-} from "@/tools/tool-calling/types";
+} from "@/shared/tool-calling/types";
 import type {
   ArbiterAuditInfo,
   ArbiterDecision,

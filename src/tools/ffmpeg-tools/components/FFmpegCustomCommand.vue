@@ -250,7 +250,7 @@ import {
   Save,
   Trash2,
 } from "lucide-vue-next";
-import type { FFmpegParams } from "../types";
+import type { FFmpegParams } from "../../../shared/ffmpeg/types";
 import { parseCommandLine, serializeCommandLine } from "../../../shared/ffmpeg/args";
 import {
   blocksToArgs,

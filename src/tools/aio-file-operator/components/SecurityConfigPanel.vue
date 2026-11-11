@@ -277,7 +277,7 @@ import {
   Warning,
 } from "@element-plus/icons-vue";
 import DropZone from "@components/common/DropZone.vue";
-import type { AioFileOperatorConfig } from "../types";
+import type { AioFileOperatorConfig } from "../../../shared/file-operator/types";
 
 const props = defineProps<{
   config: AioFileOperatorConfig;

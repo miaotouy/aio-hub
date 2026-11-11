@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { CanvasListItem } from "../../types";
+import type { CanvasListItem } from "../../../../shared/canvas/types";
 import CanvasProjectCard from "./CanvasProjectCard.vue";
 
 const props = defineProps<{

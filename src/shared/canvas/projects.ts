@@ -1,13 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type {
-  CanvasMetadata,
-  CanvasListItem,
-} from "../../tools/web-canvas/types";
-import type {
-  CanvasTemplateDef,
-  TemplateSource,
-} from "../../tools/web-canvas/types/template";
+import type { CanvasMetadata } from "./metadata";
+import type { CanvasListItem } from "./types";
+import type { CanvasTemplateDef, TemplateSource } from "./template";
 export interface CanvasTemplateOption extends CanvasTemplateDef {
   key: string;
   source: TemplateSource;

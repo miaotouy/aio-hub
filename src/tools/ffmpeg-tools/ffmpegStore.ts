@@ -14,12 +14,8 @@
 
 import { defineStore } from "pinia";
 import { ref, watch, computed } from "vue";
-import type {
-  FFmpegTask,
-  FFmpegConfig,
-  FFmpegPreset,
-  FFmpegParams,
-} from "./types";
+import type { FFmpegTask, FFmpegConfig, FFmpegPreset } from "./types";
+import type { FFmpegParams } from "../../shared/ffmpeg/types";
 import { DEFAULT_FFMPEG_CONFIG, BUILTIN_PRESETS } from "./config";
 import {
   ffmpegConfigManager,

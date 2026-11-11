@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { MethodMetadata } from "@/services/types";
-import type { ParsedToolRequest, ToolExecutionResult } from "../../types";
+import type { ParsedToolRequest, ToolExecutionResult } from "./types";
 
 export interface ToolDefinitionInput {
   toolId: string;

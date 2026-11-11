@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ToolCallingProtocol } from "./protocols/base";
-import type { ParsedToolRequest } from "../types";
+import type { ToolCallingProtocol } from "../../../shared/tool-calling/protocol";
+import type { ParsedToolRequest } from "../../../shared/tool-calling/types";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { toolCatalog } from "@/services/tool-catalog";

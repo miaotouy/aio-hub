@@ -4,7 +4,7 @@ import type {
   AioFileOperatorConfig,
   OperationLogEntry,
   SecurityRule,
-} from "../../tools/aio-file-operator/types";
+} from "./types";
 type SecurityChange = Pick<OperationLogEntry, "method" | "params">;
 
 export function getSecurityChanges(

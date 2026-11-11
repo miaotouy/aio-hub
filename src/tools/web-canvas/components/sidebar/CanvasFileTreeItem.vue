@@ -23,7 +23,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-vue-next";
-import type { CanvasFileNode } from "../../types";
+import type { CanvasFileNode } from "../../../../shared/canvas/types";
 import FileIcon from "@/components/common/FileIcon.vue";
 
 const props = defineProps<{

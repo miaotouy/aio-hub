@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { MethodMetadata, MethodParameter } from "../../services/types";
-import type { ToolDefinitionInput } from "../../tools/tool-calling/core/protocols/base";
+import type { ToolDefinitionInput } from "./protocol";
 
 const TOOL_REQUEST_START = "<<<[TOOL_REQUEST]>>>";
 const TOOL_REQUEST_END = "<<<[END_TOOL_REQUEST]>>>";

@@ -3,7 +3,7 @@
 import { effectScope } from "vue";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { FileOperatorSettingsSnapshot } from "@/shared/file-operator/settings";
-import type { AioFileOperatorConfig } from "../types";
+import type { AioFileOperatorConfig } from "../../../shared/file-operator/types";
 const state = vi.hoisted(() => ({
   read: vi.fn(),
   save: vi.fn(),

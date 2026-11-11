@@ -5,7 +5,7 @@ import { ContextFilePolicyReader } from "../../background-runtime/host/context-f
 import type {
   AioFileOperatorConfig,
   OperationLogEntry,
-} from "../../tools/aio-file-operator/types";
+} from "../../shared/file-operator/types";
 import type {
   FileOperatorSettingsSave,
   FileOperatorSettingsSnapshot,

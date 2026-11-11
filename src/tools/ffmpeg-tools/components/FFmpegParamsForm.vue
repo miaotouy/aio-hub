@@ -365,7 +365,10 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import type { FFmpegParams, ProcessingMode } from "../types";
+import type {
+  FFmpegParams,
+  ProcessingMode,
+} from "../../../shared/ffmpeg/types";
 import { buildQuickCommandArgs } from "../utils/command";
 import { parseCommandLine } from "../../../shared/ffmpeg/args";
 import {

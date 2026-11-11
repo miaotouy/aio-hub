@@ -19,7 +19,7 @@
  * 全部类型保持零依赖（不依赖 Pinia / Tauri），便于纯逻辑单测。
  */
 
-import type { ParsedToolRequest } from "@/tools/tool-calling/types";
+import type { ParsedToolRequest } from "@/shared/tool-calling/types";
 
 /** 审批请求来源，用于外部来源隔离（红线 5）。 */
 export type ArbitrationSource =

@@ -16,7 +16,10 @@ import { defineStore } from "pinia";
 import { listen } from "@/platform/native/events";
 import { ref, computed } from "vue";
 import { useLocalStorage } from "@vueuse/core";
-import type { CanvasListItem, CanvasFileNode } from "../types";
+import type {
+  CanvasListItem,
+  CanvasFileNode,
+} from "../../../shared/canvas/types";
 import { DEFAULT_CANVAS_CONFIG } from "../config";
 import type { CanvasConfig } from "../types/config";
 import { createModuleLogger } from "@/utils/logger";

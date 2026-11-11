@@ -27,7 +27,7 @@ import type { ChatAgent } from "../src/shared/agents/types";
 import type {
   ParsedToolRequest,
   ToolExecutionResult,
-} from "../src/tools/tool-calling/types";
+} from "../src/shared/tool-calling/types";
 
 const request: ParsedToolRequest = {
   requestId: "req-1",

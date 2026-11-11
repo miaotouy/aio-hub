@@ -17,6 +17,8 @@
 
 旧窗口 Agent、项目、模板与 Git 文件系统所有者已退出。预览错误与文件能力共用后台工具目录，归档与保留策略按[整体实施方案](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)继续收口。
 
+项目元数据、列表／目录树与模板定义分别位于 `src/shared/canvas/{metadata,types,template}.ts`。工作台 `types/index.ts` 保留编辑状态、撤销记录、待处理快照和预览配置，后台与共享服务直接使用共享定义。
+
 ## 2. 存储与版本
 
 应用数据根由宿主解析，窗口通过 `getAppConfigDir()` 获取同一位置：

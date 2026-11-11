@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { FFmpegParams } from "../types";
+import type { FFmpegParams } from "../../../shared/ffmpeg/types";
 import { resolveVideoQuality } from "../../../shared/ffmpeg/execution-plan";
 import { hasTrimRange, trimNameTag } from "../../../shared/ffmpeg/trim";
 

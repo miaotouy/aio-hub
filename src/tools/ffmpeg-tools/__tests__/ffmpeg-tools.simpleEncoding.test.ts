@@ -17,7 +17,7 @@ import { reactive } from "vue";
 import { describe, expect, it } from "vitest";
 import FFmpegParamsForm from "../components/FFmpegParamsForm.vue";
 import { buildQuickCommandArgs } from "../utils/command";
-import type { FFmpegParams } from "../types";
+import type { FFmpegParams } from "../../../shared/ffmpeg/types";
 
 // Protect device/codec selection all the way through to the generated argv.
 const stubs = {

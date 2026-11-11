@@ -84,7 +84,7 @@ import { useToolCallingStore } from "../../stores/toolCallingStore";
 import { describeArbitration } from "@/services/decision-arbiter";
 import BackgroundTaskDispatchLink from "@/tools/sub-agent/components/BackgroundTaskDispatchLink.vue";
 import { extractTaskId } from "@/shared/tool-calling/task-id-extractor";
-import type { AsyncTaskMetadata } from "@/tools/tool-calling/core/async-task/types";
+import type { AsyncTaskMetadata } from "@/shared/runtime/async-task";
 
 interface Props {
   hideStatistics?: boolean;

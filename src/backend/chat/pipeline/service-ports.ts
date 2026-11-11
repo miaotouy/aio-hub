@@ -17,7 +17,7 @@ import type {
   RecallRetrievalRequest,
   RecallRetrievalResponse,
 } from "../../../shared/recall/types/retrieval";
-import type { AsyncTaskMetadata } from "../../../tools/tool-calling/core/async-task/types";
+import type { AsyncTaskMetadata } from "../../../shared/runtime/async-task";
 import type { createMacroProcessorClass } from "../macro-engine/runtime/processor";
 import type { createMacroProcessingFunctions } from "../macro-engine/runtime/processing";
 export interface AsyncTaskProcessorPorts {

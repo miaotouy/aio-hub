@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detectDangerFeatures } from "../dangerFeatures";
-import type { ParsedToolRequest } from "@/tools/tool-calling/types";
+import type { ParsedToolRequest } from "@/shared/tool-calling/types";
 
 function req(
   args: Record<string, unknown>,

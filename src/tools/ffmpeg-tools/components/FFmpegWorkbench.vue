@@ -505,7 +505,8 @@ import { convertFileSrc, invoke } from "@/platform/native/core";
 import { basename, dirname, join } from "@/platform/native/path";
 import { open } from "@/platform/native/dialog";
 import { writeText } from "@/platform/native/clipboard";
-import type { MediaMetadata, FFmpegParams } from "../types";
+import type { MediaMetadata } from "../types";
+import type { FFmpegParams } from "../../../shared/ffmpeg/types";
 import { buildExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
 import type { FFmpegExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
 import {
@@ -1150,7 +1151,7 @@ const triggerSaveAsPreset = () => {
  * 保存当前参数为预设
  */
 const handleSaveAsPreset = (name: string, description: string) => {
-  const snapshot: Partial<import("../types").FFmpegParams> = {
+  const snapshot: Partial<import("../../../shared/ffmpeg/types").FFmpegParams> = {
     mode: params.mode,
     hwaccel: params.hwaccel,
     videoEncoder: params.videoEncoder,

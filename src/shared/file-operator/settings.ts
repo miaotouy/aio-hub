@@ -1,9 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type {
-  AioFileOperatorConfig,
-  OperationLogEntry,
-} from "../../tools/aio-file-operator/types";
+import type { AioFileOperatorConfig, OperationLogEntry } from "./types";
 export interface FileOperatorSettingsSnapshot {
   config: AioFileOperatorConfig;
   revision: string;

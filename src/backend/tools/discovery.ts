@@ -9,7 +9,7 @@ import type {
   ToolRuntimeRpc,
 } from "../../shared/runtime/tools";
 import type { ChatAgent } from "../../shared/agents/types";
-import type { ToolDefinitionInput } from "../../tools/tool-calling/core/protocols/base";
+import type { ToolDefinitionInput } from "../../shared/tool-calling/protocol";
 import {
   generateVcpToolDefinitions,
   generateVcpUsageInstructions,

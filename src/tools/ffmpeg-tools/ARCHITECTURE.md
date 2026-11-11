@@ -6,6 +6,8 @@ FFmpeg 多媒体工作台是 AIO Hub 中的核心音视频处理模块。它通�
 
 简单模式可选择 CPU 软件编码、NVIDIA NVENC 或 Intel QSV，并与 H.264 / H.265 格式联动；画质参数沿用 `executionPlan` 的 CRF / CQ / global_quality 映射。硬件解码开关独立控制输入侧加速。
 
+处理模式与执行参数归 `src/shared/ffmpeg/types.ts`，供共享执行计划与工作台直接引用；预设、进度、任务、页面配置与探测投影保留在工作台 `types.ts`。
+
 ## 2. 目录结构
 
 ```text
@@ -33,7 +35,7 @@ src/tools/ffmpeg-tools/
 │   ├── lifecycle.ts            # 终态/取消/进度与输出路径预留纯逻辑
 │   └── persistence.ts          # 持久化逻辑（配置/任务/预设的存储）
 ├── ffmpegStore.ts              # Pinia 状态中心：管理任务队列、配置和预设
-├── types.ts                    # TypeScript 类型定义
+├── types.ts                    # 工作台预设、进度、任务与探测投影
 ├── FFmpegTool.vue              # 插件入口组件（Tab 导航容器）
 └── ffmpegTools.registry.ts     # 工具注册定义
 

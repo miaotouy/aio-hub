@@ -26,7 +26,8 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { isCancellationError } from "../utils/lifecycle";
 import { buildExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
 import type { ToolContext } from "@/services/types";
-import type { FFmpegParams, FFmpegProgress } from "../types";
+import type { FFmpegParams } from "../../../shared/ffmpeg/types";
+import type { FFmpegProgress } from "../types";
 
 const logger = createModuleLogger("ffmpeg-tools/actions/executeCommand");
 const errorHandler = createModuleErrorHandler(

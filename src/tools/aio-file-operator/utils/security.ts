@@ -18,7 +18,7 @@
  */
 import { invoke } from "@/platform/native/core";
 import { createModuleLogger } from "@/utils/logger";
-import type { AioFileOperatorConfig } from "../types";
+import type { AioFileOperatorConfig } from "../../../shared/file-operator/types";
 
 const logger = createModuleLogger("AioFileOperator/Security");
 

@@ -1,9 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type {
-  CanvasFileNode,
-  CanvasMetadata,
-} from "../../tools/web-canvas/types";
+import type { CanvasFileNode } from "./types";
+import type { CanvasMetadata } from "./metadata";
 export interface CanvasFileSnapshot {
   canvasId: string;
   path: string;

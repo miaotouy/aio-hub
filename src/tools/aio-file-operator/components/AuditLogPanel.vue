@@ -117,7 +117,7 @@
 
 <script setup lang="ts">
 import { Delete, Memo, Fold, Expand } from "@element-plus/icons-vue";
-import type { OperationLogEntry } from "../types";
+import type { OperationLogEntry } from "../../../shared/file-operator/types";
 
 const props = defineProps<{
   logs: OperationLogEntry[];

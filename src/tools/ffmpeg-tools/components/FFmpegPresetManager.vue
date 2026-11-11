@@ -249,7 +249,8 @@ import {
 } from "lucide-vue-next";
 import { useFFmpegStore } from "../ffmpegStore";
 import { BUILTIN_PRESETS } from "../config";
-import type { FFmpegPreset, FFmpegParams } from "../types";
+import type { FFmpegPreset } from "../types";
+import type { FFmpegParams } from "../../../shared/ffmpeg/types";
 import { customMessage } from "@/utils/customMessage";
 
 defineProps<{

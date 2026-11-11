@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import type { CanvasFileNode } from "../../types";
+import type { CanvasFileNode } from "../../../../shared/canvas/types";
 import CanvasFileTreeItem from "./CanvasFileTreeItem.vue";
 
 defineProps<{

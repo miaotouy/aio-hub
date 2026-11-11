@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import type { FFmpegParams } from "../types";
+import type { FFmpegParams } from "../../../shared/ffmpeg/types";
 import {
   buildExecutionPlan,
   buildQuickCommandArgs,

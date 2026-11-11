@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { ToolDescriptor } from "../runtime/tools";
-import type { ParsedToolRequest } from "../../tools/tool-calling/types";
+import type { ParsedToolRequest } from "./types";
 
 /** A projection hint for the UI; Bun repeats admission and method validation. */
 export function validateToolRequest(

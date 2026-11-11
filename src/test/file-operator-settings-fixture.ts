@@ -6,7 +6,7 @@ import {
   getDefaultAllowedDirectories,
 } from "../tools/aio-file-operator/config";
 import type { FileOperatorSettingsSnapshot } from "../shared/file-operator/settings";
-import type { AioFileOperatorConfig } from "../tools/aio-file-operator/types";
+import type { AioFileOperatorConfig } from "../shared/file-operator/types";
 let snapshot: FileOperatorSettingsSnapshot | undefined;
 let revision = 0;
 async function read() {

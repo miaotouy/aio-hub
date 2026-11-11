@@ -4,6 +4,7 @@ import {
 } from "./repository-archive/recovery-directories";
 import { BranchExports, type BranchExportPorts } from "./chat/branch-exports";
 import { SessionExports } from "./chat/exports";
+import { ChatOutputFiles } from "./chat/output-files";
 import { SessionTransfers } from "./chat/transfers";
 import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
 import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-transfers";
@@ -682,6 +683,8 @@ export class BackendServices {
         replacementJournals
       );
       await privateAssets.initializeInputs();
+      const chatOutputs = new ChatOutputFiles(root, sessions);
+      await chatOutputs.initializeInputs();
       await registry.register(
         new BranchExports(root, sessions, {
           getAgent: (id) => this.agents.get(id),
@@ -705,6 +708,7 @@ export class BackendServices {
           },
         }).tool(),
         new SessionExports(root, sessions, readExportProfiles).tool(),
+        chatOutputs.tool(),
         new SessionTransfers(
           root,
           sessions,

@@ -7,7 +7,8 @@ export async function executeBackendTask<T>(
   toolId: string,
   method: string,
   args: ToolArguments,
-  onAccepted?: () => void
+  onAccepted?: () => void,
+  onUnaccepted?: () => Promise<void>
 ): Promise<T> {
   const operationId = crypto.randomUUID();
   let receipt;
@@ -19,8 +20,16 @@ export async function executeBackendTask<T>(
       args,
     });
   } catch (error) {
-    receipt = await backendToolsClient.findTask(operationId).catch(() => null);
-    if (!receipt) throw error;
+    try {
+      receipt = await backendToolsClient.findTask(operationId);
+    } catch {
+      // Unknown acceptance keeps private input available to a possibly running task.
+      throw error;
+    }
+    if (!receipt) {
+      await onUnaccepted?.();
+      throw error;
+    }
   }
   onAccepted?.();
   let task = await backendToolsClient.waitForTask(receipt.id);

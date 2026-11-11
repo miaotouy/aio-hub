@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { describe, expect, it, vi } from "vitest";
-import { effectScope } from "vue";
 import type { Asset } from "@/types/asset-management";
 import type {
   ChatAttachmentTextCommand,
@@ -37,6 +36,25 @@ import type {
 import { renderSessionMarkdownTree } from "@/shared/chat/session-reading";
 import { formatDateTime } from "@/utils/time";
 import { useExportManager } from "../useExportManager";
+import { createBranchReader } from "@/shared/chat/branch-reading";
+const branchReader = () =>
+  createBranchReader({
+    now: () => new Date("2026-11-11T00:00:00Z"),
+    formatDateTime,
+    getProfileById: () => undefined,
+    getUserById: () => undefined,
+    getAgentById: () => undefined,
+    readAttachmentText: async (assets, modelId, profileId) =>
+      (
+        await attachmentClient.read({
+          requestId: crypto.randomUUID(),
+          assetIds: [...new Set(assets.map((a) => a.id))],
+          purpose: "export",
+          modelId: modelId || undefined,
+          profileId: profileId || undefined,
+        })
+      ).texts,
+  });
 import { filterSessionExportRoles } from "../../../utils/exportRoles";
 
 vi.mock("@/composables/useLlmProfiles", () => ({
@@ -117,7 +135,7 @@ describe("导出消息角色筛选", () => {
   it.each(["markdown", "json", "raw"] as const)(
     "%s 在原消息范围内筛选角色",
     async (format) => {
-      const manager = useExportManager();
+      const manager = branchReader();
       const options = {
         roles: ["system", "tool"] as MessageRole[],
         range: [2, 4] as [number, number],
@@ -165,7 +183,7 @@ describe("导出消息角色筛选", () => {
   it.each([true, false])(
     "预设消息沿用相同角色筛选（合并：%s）",
     async (mergePresetIntoMessages) => {
-      const manager = useExportManager();
+      const manager = branchReader();
       const presets = roleNodes
         .slice(0, 2)
         .map((node) => ({ ...node, content: "preset-" + node.role }));
@@ -198,7 +216,7 @@ describe("导出消息角色筛选", () => {
   );
 
   it("管道结果筛选到空集后，保留空结果并避免回退到会话消息", async () => {
-    const manager = useExportManager();
+    const manager = branchReader();
     const options = {
       roles: ["tool"] as MessageRole[],
       useContextPipeline: true,
@@ -228,7 +246,7 @@ describe("导出消息角色筛选", () => {
   });
 
   it("管道消息按角色保留原内容", async () => {
-    const manager = useExportManager();
+    const manager = branchReader();
     const options = {
       roles: ["tool"] as MessageRole[],
       useContextPipeline: true,
@@ -324,10 +342,12 @@ describe("后台附件文本导出", () => {
           { assetId: "extra", content: "Unclaimed material" },
         ],
       });
-      const manager = useExportManager();
+      const manager = branchReader();
       const content =
         format === "session"
-          ? await manager.exportSessionAsMarkdown(index, saved, [attached])
+          ? await useExportManager().exportSessionAsMarkdown(index, saved, [
+              attached,
+            ])
           : await manager.exportBranchAsMarkdown(
               index,
               saved,
@@ -366,10 +386,10 @@ describe("后台附件文本导出", () => {
     async (format) => {
       const failure = new Error("附件已删除，请在资产库检查文件");
       attachmentClient.read.mockRejectedValue(failure);
-      const manager = useExportManager();
+      const manager = branchReader();
       const pending =
         format === "session"
-          ? manager.exportSessionAsMarkdown(index, saved, [attached])
+          ? useExportManager().exportSessionAsMarkdown(index, saved, [attached])
           : manager.exportBranchAsMarkdown(
               index,
               saved,
@@ -381,7 +401,7 @@ describe("后台附件文本导出", () => {
       await expect(pending).rejects.toBe(failure);
     }
   );
-  it("cancels superseded export material and rejects its stale result instead of falling back to incomplete content", async () => {
+  it("rejects late attachment results after the preview signal is canceled", async () => {
     attachmentClient.read.mockReset();
     attachmentClient.cancel.mockClear();
     let release!: (value: ChatAttachmentTextResult) => void;
@@ -391,9 +411,8 @@ describe("后台附件文本导出", () => {
           release = resolve;
         })
     );
-    const scope = effectScope(),
-      abort = new AbortController();
-    const manager = scope.run(() => useExportManager())!;
+    const abort = new AbortController();
+    const manager = branchReader();
     const result = manager.exportBranchAsMarkdown(
       index,
       saved,
@@ -409,14 +428,10 @@ describe("后台附件文本导出", () => {
       expect(attachmentClient.read).toHaveBeenCalledOnce()
     );
     abort.abort();
-    expect(attachmentClient.cancel).toHaveBeenCalledWith(
-      attachmentClient.read.mock.calls[0][0].requestId
-    );
     release({
       characterCount: 11,
       texts: [{ assetId: "material", content: "Late result" }],
     });
     await rejected;
-    scope.stop();
   });
 });

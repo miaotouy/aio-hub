@@ -90,7 +90,10 @@ export class ChatAttachmentTextRuntime {
   ) {
     this.configuration = new ChatContextConfiguration(root);
   }
-  read(value: unknown): Promise<ChatAttachmentTextResult> {
+  read(
+    value: unknown,
+    ownerSignal?: AbortSignal
+  ): Promise<ChatAttachmentTextResult> {
     const command = validate(value);
     if (this.stopping)
       throw new ChatContextError("RUNTIME_STOPPED", "附件读取服务已退出");
@@ -105,6 +108,9 @@ export class ChatAttachmentTextRuntime {
         "附件读取较多，请稍后重试"
       );
     const abort = new AbortController();
+    const cancelOwner = () => abort.abort(ownerSignal?.reason);
+    if (ownerSignal?.aborted) cancelOwner();
+    else ownerSignal?.addEventListener("abort", cancelOwner, { once: true });
     const timer = setTimeout(
       () =>
         abort.abort(
@@ -123,10 +129,13 @@ export class ChatAttachmentTextRuntime {
       })
       .finally(() => {
         clearTimeout(timer);
+        ownerSignal?.removeEventListener("abort", cancelOwner);
         this.active.delete(command.requestId);
       });
     this.active.set(command.requestId, { abort, owner });
-    return waitForOwnerOperation(() => owner, abort.signal);
+    return ownerSignal
+      ? owner
+      : waitForOwnerOperation(() => owner, abort.signal);
   }
   cancel(value: unknown): boolean {
     if (

@@ -1,5 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import {
+  BRANCH_EXPORT_TOOL,
+  type BranchPreviewCommand,
+  type BranchPreviewResult,
+} from "../../shared/runtime/branch-exports";
+import type { ToolArguments } from "../../shared/runtime/tools";
 import { WorldbooksRepository } from "../worldbooks/repository";
 import {
   beforeAll,
@@ -1405,4 +1412,198 @@ it("hydrates a cold migrated tool result through the production preview pipeline
   expect((await runtime.backend!.tools.history({})).tasks).toContainEqual(
     expect.objectContaining({ id: "task_saved", status: "completed" })
   );
+});
+
+const exportClient = () =>
+  createBackendToolsClient({
+    call: async (method, payload) => {
+      const response = await call(method, payload);
+      if (!response.ok)
+        throw Object.assign(Error(response.error?.message), response.error);
+      return response.result as never;
+    },
+  });
+const exportCommand = async (
+  options: BranchPreviewCommand["options"]
+): Promise<BranchPreviewCommand> => ({
+  requestId: crypto.randomUUID(),
+  session: {
+    id: "session",
+    expectedRevision: (await runtime.backend!.sessions.get("session"))!.index
+      .repositoryRevision!,
+  },
+  nodeId: "user",
+  format: "json",
+  options,
+  exportedAt: "2026-11-11T00:00:00Z",
+  timezone: "Asia/Shanghai",
+  presetAgent: {
+    id: "agent",
+    expectedRevision: (await runtime.backend!.agents.get("agent"))!
+      .repositoryRevision!,
+  },
+  contextAgent: {
+    id: "agent",
+    expectedRevision: (await runtime.backend!.agents.get("agent"))!
+      .repositoryRevision!,
+  },
+});
+const exportPreview = (input: BranchPreviewCommand) =>
+  exportClient().query<BranchPreviewResult>(
+    BRANCH_EXPORT_TOOL,
+    "preview",
+    input as unknown as ToolArguments
+  );
+// Protects production context/attachment ownership and frozen dynamic payloads, using saved repositories and real context services.
+it("freezes real branch Payload at preview, reads saved presets, and saves byte-identical output without rerunning dynamic context", async () => {
+  const input = await exportCommand({
+      includePreset: true,
+      useContextPipeline: true,
+    }),
+    shown = await exportPreview(input);
+  expect(JSON.parse(shown.content)).toMatchObject({
+    exportType: "real_payload",
+    messages: [
+      { content: "Saved Agent greets Saved persona" },
+      { content: "Saved history" },
+    ],
+  });
+  const direct = await exportPreview({
+    ...input,
+    requestId: crypto.randomUUID(),
+    options: { includePreset: true },
+  });
+  expect(JSON.parse(direct.content).messages[0].content).toBe(
+    "{{char}} greets {{user}}"
+  );
+  const contextSpy = vi
+    .spyOn(runtime.chatContexts!, "preview")
+    .mockRejectedValue(new Error("Context must remain frozen during save"));
+  const destination = path.join(
+    path.dirname(root),
+    path.basename(root) + "-branch.json"
+  );
+  try {
+    const task = await exportClient().submit({
+      operationId: crypto.randomUUID(),
+      toolId: BRANCH_EXPORT_TOOL,
+      method: "save",
+      args: {
+        previewId: shown.previewId,
+        expectedDigest: shown.digest,
+        handoffId: crypto.randomUUID(),
+        destination,
+      },
+    });
+    expect((await exportClient().waitForTask(task.id)).status).toBe(
+      "completed"
+    );
+    expect(await fs.readFile(destination, "utf8")).toBe(shown.content);
+    expect(contextSpy).not.toHaveBeenCalled();
+    expect(shown.content).not.toContain("fixture-secret-never-return");
+    const agent = await runtime.backend!.agents.get("agent");
+    await runtime.backend!.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent!.repositoryRevision!,
+      agent: { ...agent!, name: "Updated Agent" },
+    });
+    const stale = await exportClient().submit({
+      operationId: crypto.randomUUID(),
+      toolId: BRANCH_EXPORT_TOOL,
+      method: "save",
+      args: {
+        previewId: direct.previewId,
+        expectedDigest: direct.digest,
+        handoffId: crypto.randomUUID(),
+        destination,
+      },
+    });
+    expect((await exportClient().waitForTask(stale.id)).error?.code).toBe(
+      "AGENT_VERSION_CONFLICT"
+    );
+    expect(await fs.readFile(destination, "utf8")).toBe(shown.content);
+  } finally {
+    contextSpy.mockRestore();
+    await fs.rm(destination, { force: true });
+  }
+});
+it("reads branch attachments from saved assets, releases canceled previews only after physical reads finish, and reports missing material", async () => {
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "assets/material.txt"),
+    "Saved attachment body"
+  );
+  lookup = async (id) =>
+    id === "material"
+      ? {
+          id,
+          name: "material.txt",
+          path: "material.txt",
+          type: "document",
+          mimeType: "text/plain",
+          size: 21,
+          createdAt: "",
+          sourceModule: "test",
+          origins: [],
+        }
+      : null;
+  const saved = (await runtime.backend!.sessions.get("session"))!;
+  const doc = session();
+  doc.nodes.user.content = "Body【file::material】";
+  doc.nodes.user.attachments = [
+    {
+      id: "material",
+      name: "public-name.txt",
+      path: "../../private.txt",
+      type: "document",
+      mimeType: "text/plain",
+    } as Asset,
+  ];
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: saved.index.repositoryRevision!,
+    session: doc,
+  });
+  const input = {
+    ...(await exportCommand({ includeAttachments: true })),
+    format: "markdown" as const,
+  };
+  const shown = await exportPreview(input);
+  expect(shown.content).toContain("Saved attachment body");
+  expect(shown.content).not.toContain("【file::material】");
+  expect(shown.content).toContain("public-name.txt");
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r)),
+    entered = vi.fn();
+  const read = lookup;
+  lookup = async (id) => {
+    entered();
+    await gate;
+    return read(id);
+  };
+  const canceledInput = { ...input, requestId: crypto.randomUUID() };
+  const pending = exportPreview(canceledInput);
+  const rejected = expect(pending).rejects.toMatchObject({
+    code: "BRANCH_EXPORT_CANCELED",
+  });
+  let settled = false;
+  void pending.then(
+    () => (settled = true),
+    () => (settled = true)
+  );
+  try {
+    await vi.waitFor(() => expect(entered).toHaveBeenCalledOnce());
+    await exportClient().query(BRANCH_EXPORT_TOOL, "release", {
+      requestId: canceledInput.requestId,
+    });
+    await new Promise<void>((r) => setImmediate(r));
+    expect(settled).toBe(false);
+  } finally {
+    release();
+  }
+  await rejected;
+  lookup = async () => null;
+  await expect(
+    exportPreview({ ...input, requestId: crypto.randomUUID() })
+  ).rejects.toMatchObject({ code: "ASSET_NOT_FOUND" });
 });

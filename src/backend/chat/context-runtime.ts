@@ -29,7 +29,10 @@ export class ChatContextRuntime {
     private backend: BackendServices,
     private pipelines: ChatPipelineRuntime
   ) {}
-  preview(value: unknown): Promise<ContextPreviewData | null> {
+  preview(
+    value: unknown,
+    ownerSignal?: AbortSignal
+  ): Promise<ContextPreviewData | null> {
     if (this.stopping)
       throw new ChatContextError(
         "RUNTIME_STOPPED",
@@ -47,6 +50,9 @@ export class ChatContextRuntime {
         "正在处理的预览较多，请稍后重试"
       );
     const abort = new AbortController();
+    const cancelOwner = () => abort.abort(ownerSignal?.reason);
+    if (ownerSignal?.aborted) cancelOwner();
+    else ownerSignal?.addEventListener("abort", cancelOwner, { once: true });
     const timer = setTimeout(
       () =>
         abort.abort(
@@ -58,13 +64,14 @@ export class ChatContextRuntime {
       90_000
     );
     timer.unref();
-    const result = this.assemble(command, abort.signal)
+    const result = this.assemble(command, abort.signal, !!ownerSignal)
       .catch((error) => {
         if (abort.signal.aborted) throw abort.signal.reason;
         throw error;
       })
       .finally(() => {
         clearTimeout(timer);
+        ownerSignal?.removeEventListener("abort", cancelOwner);
         this.active.delete(command.requestId);
       });
     this.active.set(command.requestId, { abort, result });
@@ -88,10 +95,17 @@ export class ChatContextRuntime {
   }
   private async assemble(
     command: ChatContextPreviewCommand,
-    signal: AbortSignal
+    signal: AbortSignal,
+    owned: boolean
   ): Promise<ContextPreviewData | null> {
-    const run = <T>(operation: () => T | Promise<T>) =>
-      waitForOwnerOperation(operation, signal);
+    const run = async <T>(operation: () => T | Promise<T>) => {
+      signal.throwIfAborted();
+      const result = owned
+        ? await operation()
+        : await waitForOwnerOperation(operation, signal);
+      signal.throwIfAborted();
+      return result;
+    };
     const session = await run(() =>
       this.backend.sessions.get(command.sessionId)
     );

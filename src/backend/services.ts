@@ -1,3 +1,4 @@
+import { BranchExports, type BranchExportPorts } from "./chat/branch-exports";
 import { SessionExports } from "./chat/exports";
 import { SessionTransfers } from "./chat/transfers";
 import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
@@ -244,7 +245,8 @@ export class BackendServices {
     publishSessionsImported?: () => void,
     readExportProfiles: () => Promise<
       import("../shared/chat/session-reading").ExportProfile[]
-    > = async () => []
+    > = async () => [],
+    branchExportPorts?: Pick<BranchExportPorts, "preview" | "readAttachments">
   ) {
     this.requestSnapshotSettings = new RequestSnapshotSettingsRepository(
       root,
@@ -619,6 +621,27 @@ export class BackendServices {
         replacementJournals
       );
       await registry.register(
+        new BranchExports(root, sessions, replacementJournals, {
+          getAgent: (id) => this.agents.get(id),
+          getUser: (id) => this.userProfiles.get(id),
+          profiles: readExportProfiles,
+          preview: (command, signal) => {
+            if (!branchExportPorts)
+              throw new ToolRuntimeError(
+                "RUNTIME_UNAVAILABLE",
+                "上下文服务尚未就绪，请稍后重试"
+              );
+            return branchExportPorts.preview(command, signal);
+          },
+          readAttachments: (command, signal) => {
+            if (!branchExportPorts)
+              throw new ToolRuntimeError(
+                "RUNTIME_UNAVAILABLE",
+                "附件服务尚未就绪，请稍后重试"
+              );
+            return branchExportPorts.readAttachments(command, signal);
+          },
+        }).tool(),
         new SessionExports(
           root,
           sessions,

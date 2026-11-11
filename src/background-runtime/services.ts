@@ -294,7 +294,19 @@ export class BackgroundRuntimeServices {
               id: model.id,
               name: model.name,
             })),
-          }))
+          })),
+        {
+          preview: (command, signal) => {
+            if (!this.chatContexts)
+              throw new Error("上下文服务尚未就绪，请稍后重试");
+            return this.chatContexts.preview(command, signal);
+          },
+          readAttachments: (command, signal) => {
+            if (!this.chatAttachmentText)
+              throw new Error("附件服务尚未就绪，请稍后重试");
+            return this.chatAttachmentText.read(command, signal);
+          },
+        }
       );
       this.chatSearch = new ChatSearchRuntime(
         this.backend,

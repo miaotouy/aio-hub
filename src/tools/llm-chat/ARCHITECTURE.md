@@ -315,8 +315,9 @@ graph TD
 - **多格式支持**: 支持将会话、智能体、世界书、快捷操作导出为 JSON、Markdown 或 Zip 压缩包。
 - **单会话完整备份 JSON**: 会话导出提供 `backup` 格式（`exportSessionAsBackupJson`，信封 `format: "aiohub-chat-session"` / `version` / `session.index` + `session.detail`），与阅读型 JSON 区分；完整打包节点树、关联附件引用、上下文参数快照及分支记忆；导入时严格校验信封版本与 `nodes` / `rootNodeId` / `activeLeafId` 的数据结构完整性，支持无损还原单会话。详见 [`composables-reference.md`](./docs/architecture/composables-reference.md) 第 9 节。
 - **完整单会话导出**: `ExportSessionDialog` 的四格式预览由 `session-exports/preview` 按会话保存版本生成，最终保存交 `session-exports/save` 持久任务。窗口只保留格式选择、固定时区／时间、阅读位置和预览投影；保存重新生成并校验预览摘要，过期会话或模型显示信息变化时保留旧目标并提示重试。复用原子文件发布及恢复日志，正文上限 64 MiB；完整备份始终保留整树和撤销历史，阅读型角色筛选重接保留节点。
+- **分支导出**: `ExportBranchDialog` 只提交会话版本、目标消息、所选已保存 Agent 与导出选项，`branch-exports/preview` 生成 Markdown、JSON 或 Raw。共享排版位于 `shared/chat/branch-reading.ts`，保留压缩隐藏、范围后角色筛选、预设合并／独立、消息来源及附件文字替换。真实 Payload 在后台执行上下文管道，按角色筛选后的空结果保持为空。后台冻结预览正文，`branch-exports/save` 持久任务接管该正文；保存校验会话及所选 Agent 版本，复用原子发布与恢复日志。关闭预览取消旧请求，已接受保存保留内容；进程重启后通过任务回执读取结果，尚待导出的预览需刷新。
 - **会话批量备份任务**: `BatchManagerDialog` 只选择文件／路径、提交保存态会话引用与冲突策略并刷新投影，`session-transfers` 私有持久任务负责路径读取、解析、压缩和文件发布。导出固定全部所选会话的预期版本；导入整批校验后同事务保存，覆盖要求与窗口观察版本一致，保留／跳过策略由仓储处理。原生失效通知刷新其他窗口，已加载会话通过基线读取器保留本地编辑稿；接受后的工作跨窗口刷新继续，可在工具任务查看进度与取消。
-- **共享备份编解码**: `shared/chat/session-backup.ts` 支持完整单会话信封、旧平铺 JSON 及带元数据 ZIP，保留未知字段、附件引用和撤销／重做历史。输入、输出与 ZIP 展开总量上限 64 MiB，最多 4096 个会话；ZIP 成员名按大小写不敏感规则避让。`sessionImportExportService` 保留共享编解码入口；完整单会话预览和保存已交后台，分支排版与活动路径导出的其余入口继续迁移。
+- **共享备份编解码**: `shared/chat/session-backup.ts` 支持完整单会话信封、旧平铺 JSON 及带元数据 ZIP，保留未知字段、附件引用和撤销／重做历史。输入、输出与 ZIP 展开总量上限 64 MiB，最多 4096 个会话；ZIP 成员名按大小写不敏感规则避让。`sessionImportExportService` 保留共享编解码入口；完整单会话及分支预览和保存已交后台，活动路径导出的其余入口继续迁移。
 - **智能迁移**: `agent-manager/services/agentMigrationService` 负责处理不同版本间的配置结构差异，确保旧版 Agent 能够平滑升级到新架构。
 - **资产打包**: 导出智能体时，会自动扫描并包含其引用的所有私有资产。
 
@@ -577,7 +578,7 @@ graph TD
 - **会话、工具与同步**: `useSessionManager` / `useLlmChatSync` / `useTopicNamer` / `useModelSelectDialog` / `useAnchorRegistry`。
 - **宏处理引擎**: `MacroProcessor` / `MacroRegistry` / `initializeMacroEngine` / `createMacroContext` / `extractContextFromSession`（**注意：宏引擎以纯类形式提供，不存在 `useMacroProcessor` composable**）。
 - **历史记录**: `useSessionNodeHistory`（只读投影与命令门面），后台仓储接受 Undo/Redo 并使用 `shared/chat/history.ts` 回放。
-- **导出与翻译**: `useExportManager` 保留阅读型排版，附件材料通过后台命令获取；预览打开后读取，切换选项和关闭时取消旧观察，等待／失败时禁用导出，失败可重试。翻译入口为 `useTranslation`。
+- **导出与翻译**: 完整会话及分支排版由后台生成，窗口展示可重试的预览并提交持久保存任务；`useExportManager` 仅保留当前活动路径的 Markdown 排版，附件材料通过后台命令获取。翻译入口为 `useTranslation`。
 - **渲染引擎集成**: `RichTextRenderer`（外部模块，详见 [`rich-text-renderer/ARCHITECTURE.md`](../rich-text-renderer/ARCHITECTURE.md)）。
 - **树图逻辑**: `useFlowTreeGraph` / `useGraphD3Simulation` / `useGraphConnectionPreview` / `useGraphSubtreeDrag` / `graphContentUtils`。
 

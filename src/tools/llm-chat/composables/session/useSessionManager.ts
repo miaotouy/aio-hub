@@ -434,11 +434,7 @@ export function useSessionManager() {
 
   // 使用 useExportManager 提供导出功能
   const exportManager = useExportManager();
-  const {
-    exportSessionAsMarkdown,
-    exportBranchAsMarkdown,
-    exportBranchAsJson,
-  } = exportManager;
+  const { exportSessionAsMarkdown } = exportManager;
 
   /**
    * 更新当前会话 ID（轻量级持久化）
@@ -478,8 +474,7 @@ export function useSessionManager() {
     updateMessageCount,
     updateSessionDisplayAgent,
     exportSessionAsMarkdown: exportSessionAsMarkdown as any,
-    exportBranchAsMarkdown,
-    exportBranchAsJson,
+
     clearAllSessions,
   };
 }

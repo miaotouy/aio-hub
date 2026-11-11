@@ -259,9 +259,10 @@ it("bounds concurrent reads, cancels queued and running observers promptly, and 
   });
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(stopped).toBe(false);
+  // Observe cancellation before releasing physical reads; shutdown reaches owners asynchronously.
+  expect((await Promise.all(pending)).every((result) => !result.ok)).toBe(true);
   releases.forEach((release) => release());
   await stopping;
-  expect((await Promise.all(pending)).every((result) => !result.ok)).toBe(true);
   expect(stopped).toBe(true);
 });
 

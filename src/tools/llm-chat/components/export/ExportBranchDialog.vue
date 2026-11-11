@@ -88,11 +88,7 @@
           :max-range="branchMessageCount"
         />
 
-        <div
-          v-loading="isPipelineLoading"
-          element-loading-text="正在执行上下文管道..."
-          class="preview-wrapper"
-        >
+        <div class="preview-wrapper">
           <ExportPreviewSection
             :content="previewContent"
             :loading="previewLoading"
@@ -128,6 +124,17 @@
 <script setup lang="ts">
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { ref, computed, watch } from "vue";
+import { getAppTimezone } from "@/utils/time";
+import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
+import {
+  previewBranchExport,
+  saveBranchExport,
+  releaseBranchExport,
+} from "../../services/branchExportClient";
+import type {
+  BranchPreviewCommand,
+  BranchPreviewResult,
+} from "@/shared/runtime/branch-exports";
 import { EXPORT_MESSAGE_ROLES } from "../../utils/exportRoles";
 import { ElButton, ElIcon } from "element-plus";
 import { Camera } from "lucide-vue-next";
@@ -137,17 +144,10 @@ import ExportPreviewSection from "./ExportPreviewSection.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
 import type { ChatMessageNode } from "../../types/message";
-import type { ContextPreviewData } from "../../types/context";
-import {
-  useExportManager,
-  type ExportOptions,
-} from "../../composables/features/useExportManager";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { createChatContextPreview } from "../../services/contextPreview";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
 import { save } from "@/platform/native/dialog";
-import { writeTextFile } from "@/platform/native/fs";
 import { customMessage } from "@/utils/customMessage";
 import { formatDateTime } from "@/utils/time";
 import { sanitizeFilename } from "@/utils/fileUtils";
@@ -159,7 +159,6 @@ interface Props {
   session: ChatSessionDetail | null;
   sessionIndex?: ChatSessionIndex | null;
   messageId: string;
-  presetMessages?: ChatMessageNode[];
 }
 
 interface Emits {
@@ -170,7 +169,6 @@ interface Emits {
 
 const props = withDefaults(defineProps<Props>(), {
   presetCount: 0,
-  presetMessages: () => [],
 });
 
 const emit = defineEmits<Emits>();
@@ -208,14 +206,10 @@ const useContextPipeline = ref(false);
 const exportRange = ref<[number, number]>([1, 1]);
 
 const exporting = ref(false);
-const isPipelineLoading = ref(false);
-const pipelineResult = ref<ContextPreviewData | null>(null);
 
 const logger = createModuleLogger("ExportBranchDialog");
 const agentStore = useAgentStore();
-const getContextForPreview = createChatContextPreview();
-const { exportBranchAsMarkdown, exportBranchAsJson, exportBranchAsRaw } =
-  useExportManager();
+const storage = useChatStorageSeparated();
 
 // 计算路径中的所有参与节点
 const pathNodes = computed(() => {
@@ -320,39 +314,11 @@ watch(
   { immediate: true }
 );
 
-// 处理管道预览
-const refreshPipelinePreview = async () => {
-  if (
-    !localVisible.value ||
-    !useContextPipeline.value ||
-    !props.session ||
-    !props.messageId
-  ) {
-    pipelineResult.value = null;
-    return;
-  }
-
-  isPipelineLoading.value = true;
-  try {
-    // 管道预览总是基于当前选中的节点（作为路径终点）
-    const result = await getContextForPreview(props.session, props.messageId);
-    pipelineResult.value = result;
-  } catch (error) {
-    logger.error("获取管道预览失败", error);
-  } finally {
-    isPipelineLoading.value = false;
-  }
-};
-
-// 监听影响管道的因素
-watch([localVisible, useContextPipeline, () => props.messageId], () => {
-  refreshPipelinePreview();
-});
-
 const previewContent = ref("");
 const previewLoading = ref(false);
 const previewError = ref("");
 const previewRetry = ref(0);
+const preparedExport = ref<BranchPreviewResult | null>(null);
 
 // 异步更新预览内容
 watch(
@@ -374,16 +340,20 @@ watch(
     includeErrors,
     exportRange,
     useContextPipeline,
-    pipelineResult,
+    () =>
+      agentStore.getAgentById(currentAgentId.value || "")?.repositoryRevision,
+    currentAgentId,
   ],
   async (_value, _previous, onCleanup) => {
-    const abort = new AbortController();
+    const requestId = crypto.randomUUID();
+    preparedExport.value = null;
+    previewContent.value = "";
     previewError.value = "";
     previewLoading.value = true;
     let current = true;
     onCleanup(() => {
       current = false;
-      abort.abort();
+      void releaseBranchExport(requestId).catch(() => {});
     });
     if (!localVisible.value) {
       previewLoading.value = false;
@@ -396,60 +366,65 @@ watch(
       return;
     }
 
-    const options: ExportOptions = {
-      signal: abort.signal,
-      format: exportFormat.value,
-      includePreset: includePreset.value,
-      mergePresetIntoMessages: mergePresetIntoMessages.value,
-      roles: exportRoles.value,
-      includeUserProfile: includeUserProfile.value,
-      includeAgentInfo: includeAgentInfo.value,
-      includeModelInfo: includeModelInfo.value,
-      includeTokenUsage: includeTokenUsage.value,
-      includeAttachments: includeAttachments.value,
-      includeErrors: includeErrors.value,
-      range: [...exportRange.value] as [number, number],
-      useContextPipeline: useContextPipeline.value,
-      processedMessages: pipelineResult.value?.finalMessages || [],
-    };
-
-    let nextContent = "";
     try {
-      if (exportFormat.value === "raw") {
-        nextContent = exportBranchAsRaw(
-          props.sessionIndex,
-          props.session,
-          props.messageId,
-          options
-        );
-      } else if (exportFormat.value === "json") {
-        const jsonData = await exportBranchAsJson(
-          props.sessionIndex,
-          props.session,
-          props.messageId,
-          includePreset.value,
-          props.presetMessages,
-          options
-        );
-        nextContent = JSON.stringify(jsonData, null, 2);
-      } else {
-        nextContent = await exportBranchAsMarkdown(
-          props.sessionIndex,
-          props.session,
-          props.messageId,
-          includePreset.value,
-          props.presetMessages,
-          options
-        );
+      await storage.flushSession(props.sessionIndex.id);
+      if (!current) return;
+      const savedReference = (id: string | undefined) => {
+        const agent = id ? agentStore.getAgentById(id) : undefined;
+        return id
+          ? { id, expectedRevision: agent?.repositoryRevision ?? 0 }
+          : undefined;
+      };
+      const command: BranchPreviewCommand = {
+        requestId,
+        session: {
+          id: props.sessionIndex.id,
+          expectedRevision:
+            props.session.repositoryRevision ??
+            props.sessionIndex.repositoryRevision ??
+            0,
+        },
+        nodeId: props.messageId,
+        ...(includePreset.value && currentAgentId.value
+          ? { presetAgent: savedReference(currentAgentId.value) }
+          : {}),
+        ...(useContextPipeline.value && exportFormat.value !== "raw"
+          ? {
+              contextAgent: savedReference(
+                props.session.nodes[props.messageId]?.metadata?.agentId ||
+                  currentAgentId.value ||
+                  undefined
+              ),
+            }
+          : {}),
+        format: exportFormat.value,
+        exportedAt: new Date().toISOString(),
+        timezone: getAppTimezone(),
+        options: {
+          roles: [...exportRoles.value],
+          includePreset: includePreset.value,
+          mergePresetIntoMessages: mergePresetIntoMessages.value,
+          includeUserProfile: includeUserProfile.value,
+          includeAgentInfo: includeAgentInfo.value,
+          includeModelInfo: includeModelInfo.value,
+          includeTokenUsage: includeTokenUsage.value,
+          includeAttachments: includeAttachments.value,
+          includeErrors: includeErrors.value,
+          range: [...exportRange.value],
+          useContextPipeline: useContextPipeline.value,
+        },
+      };
+      const result = await previewBranchExport(command);
+      if (current) {
+        previewContent.value = result.content;
+        preparedExport.value = result;
       }
-      if (current) previewContent.value = nextContent;
     } catch (err) {
       if (!current) return;
-      logger.error("生成预览内容失败", err);
       previewContent.value = "";
       previewError.value =
         err instanceof Error
-          ? `${err.message}。请重试，或关闭附件信息后再导出`
+          ? `${err.message}。请重新加载会话或刷新预览后重试`
           : "预览生成失败，请重试";
     } finally {
       if (current) previewLoading.value = false;
@@ -482,7 +457,8 @@ const handleExport = async () => {
 
   exporting.value = true;
   try {
-    const content = previewContent.value;
+    const prepared = preparedExport.value;
+    if (!prepared) throw new Error("请等待预览生成后重试");
     const fileExtension = exportFormat.value === "markdown" ? "md" : "json";
     const filterName = exportFormat.value === "markdown" ? "Markdown" : "JSON";
 
@@ -506,7 +482,17 @@ const handleExport = async () => {
     });
 
     if (filePath) {
-      await writeTextFile(filePath, content);
+      await saveBranchExport(
+        {
+          previewId: prepared.previewId,
+          expectedDigest: prepared.digest,
+          handoffId: crypto.randomUUID(),
+          destination: filePath,
+        },
+        () => {
+          localVisible.value = false;
+        }
+      );
       customMessage.success("分支导出成功");
       emit("exported");
       localVisible.value = false;

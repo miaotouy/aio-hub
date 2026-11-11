@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  BRANCH_EXPORT_TOOL,
+  type BranchPreviewCommand,
+  type BranchPreviewResult,
+} from "../../shared/runtime/branch-exports";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import fs from "node:fs/promises";
 import { writeFileSync } from "node:fs";
@@ -380,4 +385,205 @@ it("bounds generated tree output before accumulation and preserves deep tree ord
     { ...ports, maxBytes: 64 * 1024 * 1024 }
   );
   expect(result.indexOf("line-0")).toBeLessThan(result.indexOf("line-1999"));
+});
+
+const branchOptions = async (
+  format: BranchPreviewCommand["format"] = "markdown"
+): Promise<BranchPreviewCommand> => ({
+  ...(await options()),
+  format,
+  requestId: crypto.randomUUID(),
+  nodeId: "assistant",
+  options: { includeAttachments: false },
+});
+const branchPreview = (input: BranchPreviewCommand) =>
+  client().query<BranchPreviewResult>(
+    BRANCH_EXPORT_TOOL,
+    "preview",
+    input as unknown as ToolArguments
+  );
+const branchSubmit = (args: object, operationId = crypto.randomUUID()) =>
+  client().submit({
+    operationId,
+    toolId: BRANCH_EXPORT_TOOL,
+    method: "save",
+    args: args as ToolArguments,
+  });
+const branchArgs = (preview: BranchPreviewResult) => ({
+  previewId: preview.previewId,
+  expectedDigest: preview.digest,
+  handoffId: crypto.randomUUID(),
+  destination: path.join(external, "branch.md"),
+});
+// Protects the public preview/save handoff: exact bytes, accepted lifetime, saved versions and durable receipt replay.
+it("exports saved branches in all formats, pins accepted previews across release, and replays the original receipt after restart", async () => {
+  const before = await runtime.backend!.sessions.get("session");
+  for (const format of ["markdown", "json", "raw"] as const) {
+    const input = await branchOptions(format),
+      shown = await branchPreview(input);
+    expect(shown.content).toContain("真实助手正文");
+    expect(shown.content).toContain("真实用户正文");
+    const args = branchArgs(shown),
+      operationId = crypto.randomUUID();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const original = runtime.backend!.sessions.exportSessions.bind(
+      runtime.backend!.sessions
+    );
+    const spy = vi
+      .spyOn(runtime.backend!.sessions, "exportSessions")
+      .mockImplementationOnce(async (refs) => {
+        await gate;
+        return original(refs);
+      });
+    const accepted = await branchSubmit(args, operationId);
+    try {
+      await client().query(BRANCH_EXPORT_TOOL, "release", {
+        requestId: input.requestId,
+      });
+      release();
+      const task = await client().waitForTask(accepted.id);
+      expect(task).toMatchObject({
+        status: "completed",
+        requestSummary: null,
+        result: {
+          path: args.destination,
+          bytes: Buffer.byteLength(shown.content),
+        },
+      });
+      expect(JSON.stringify(task)).not.toContain("真实用户正文");
+      expect(await fs.readFile(args.destination, "utf8")).toBe(shown.content);
+      await runtime.shutdown();
+      runtime = new BackgroundRuntimeServices(root);
+      await runtime.backend!.initialize();
+      expect((await branchSubmit(args, operationId)).id).toBe(accepted.id);
+      expect((await client().read(accepted.id)).snapshot.status).toBe(
+        "completed"
+      );
+    } finally {
+      release();
+      spy.mockRestore();
+    }
+  }
+  expect(await runtime.backend!.sessions.get("session")).toEqual(before);
+});
+it("rejects stale or released branch previews and preserves an external destination change during source verification", async () => {
+  const input = await branchOptions(),
+    shown = await branchPreview(input),
+    args = branchArgs(shown);
+  await fs.writeFile(args.destination, "original");
+  await saveDocument({ ...document(), name: "changed" });
+  expect(
+    (await client().waitForTask((await branchSubmit(args)).id)).error?.code
+  ).toBe("SESSION_REVISION_CONFLICT");
+  expect(await fs.readFile(args.destination, "utf8")).toBe("original");
+  const next = await branchOptions(),
+    nextShown = await branchPreview(next),
+    nextArgs = branchArgs(nextShown);
+  const original = runtime.backend!.sessions.exportSessions.bind(
+    runtime.backend!.sessions
+  );
+  vi.spyOn(runtime.backend!.sessions, "exportSessions").mockImplementationOnce(
+    async (refs) => {
+      await fs.writeFile(nextArgs.destination, "external");
+      return original(refs);
+    }
+  );
+  expect(
+    (await client().waitForTask((await branchSubmit(nextArgs)).id)).status
+  ).toBe("failed");
+  expect(await fs.readFile(nextArgs.destination, "utf8")).toBe("external");
+  await client().query(BRANCH_EXPORT_TOOL, "release", {
+    requestId: next.requestId,
+  });
+  await expect(branchSubmit(nextArgs)).rejects.toMatchObject({
+    code: "BRANCH_EXPORT_PREVIEW_EXPIRED",
+  });
+  await expect(
+    branchPreview({
+      ...next,
+      options: { ...next.options, processedMessages: [] } as never,
+    })
+  ).rejects.toMatchObject({ code: "BRANCH_EXPORT_INVALID" });
+  await expect(
+    branchPreview({ ...next, nodeId: "removed" })
+  ).rejects.toMatchObject({ code: "SESSION_NODE_NOT_FOUND" });
+});
+it("keeps a canceled branch save physically owned until source verification drains", async () => {
+  const shown = await branchPreview(await branchOptions()),
+    args = branchArgs(shown);
+  await fs.writeFile(args.destination, "original");
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>((r) => (release = r)),
+    ready = new Promise<void>((r) => (entered = r));
+  const original = runtime.backend!.sessions.exportSessions.bind(
+    runtime.backend!.sessions
+  );
+  vi.spyOn(runtime.backend!.sessions, "exportSessions").mockImplementationOnce(
+    async (refs) => {
+      entered();
+      await gate;
+      return original(refs);
+    }
+  );
+  const accepted = await branchSubmit(args);
+  await ready;
+  const draining = client().cancelAndDrain(accepted.id);
+  let done = false;
+  void draining.then(() => (done = true));
+  try {
+    await new Promise((r) => setTimeout(r, 25));
+    expect(done).toBe(false);
+  } finally {
+    release();
+  }
+  await draining;
+  expect((await client().read(accepted.id)).snapshot.status).toBe("cancelled");
+  expect(await fs.readFile(args.destination, "utf8")).toBe("original");
+});
+// Protects branch-specific cache expiry and recovery routing; shared publication mechanics are covered by the file owner suites.
+it("expires unaccepted previews and retains branch publication recovery across restart", async () => {
+  const expired = await branchPreview(await branchOptions());
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.now() + 11 * 60 * 1000);
+  try {
+    await expect(branchSubmit(branchArgs(expired))).rejects.toMatchObject({
+      code: "BRANCH_EXPORT_PREVIEW_EXPIRED",
+    });
+  } finally {
+    clock.mockRestore();
+  }
+  const shown = await branchPreview(await branchOptions()),
+    args = branchArgs(shown);
+  const privateTask = await branchSubmit({
+    ...args,
+    destination: path.join(root, "private.md"),
+  });
+  expect((await client().waitForTask(privateTask.id)).error?.code).toBe(
+    "EXPORT_PATH_INVALID"
+  );
+  await fs.writeFile(args.destination, "original");
+  let retained = "";
+  const original = ReplacementOperation.prototype.phase;
+  const spy = vi
+    .spyOn(ReplacementOperation.prototype, "phase")
+    .mockImplementation(function (this: ReplacementOperation, value) {
+      original.call(this, value);
+      if (value === "publishing" && !retained) {
+        retained = this.record.stage;
+        writeFileSync(retained, "external staged change");
+      }
+    });
+  const accepted = await branchSubmit(args),
+    task = await client().waitForTask(accepted.id);
+  expect(task.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+  spy.mockRestore();
+  await runtime.shutdown();
+  runtime = new BackgroundRuntimeServices(root);
+  await runtime.backend!.initialize();
+  const recovered = await client().read(task.id);
+  expect(recovered.fileRecoveryVersion).toBeTruthy();
+  await client().resolveFileRecovery(task.id, recovered.fileRecoveryVersion!);
+  expect(await fs.readFile(retained, "utf8")).toBe("external staged change");
 });

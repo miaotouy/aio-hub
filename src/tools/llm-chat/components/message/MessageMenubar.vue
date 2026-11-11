@@ -743,7 +743,6 @@ const invoke = (action: ToolbarAction) => {
       :session="scopedSessionDetail"
       :session-index="scopedSessionIndex"
       :message-id="props.message.id"
-      :preset-messages="currentPresetMessages"
       @screenshot="emit('screenshot')"
     />
 

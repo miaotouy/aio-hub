@@ -417,7 +417,6 @@ const handleSelectModelAndRegenerate = async () => {
       :session="store.currentSessionDetail"
       :session-index="store.currentSession"
       :message-id="props.messageId"
-      :preset-messages="currentPresetMessages"
       @screenshot="emit('screenshot')"
     />
 

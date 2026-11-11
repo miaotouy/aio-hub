@@ -277,9 +277,8 @@ export class FileReplacementJournals {
   private database() {
     return (this.opening ??= (async () => {
       const relative = this.directory + "/journal.sqlite";
-      const filename = await applicationPath(this.root, relative);
-      for (const suffix of ["-wal", "-shm", "-journal"])
-        await applicationPath(this.root, relative + suffix);
+      const filename = applicationPath(this.root, relative);
+
       await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
       const db = await openSessionDatabase(filename);
       try {
@@ -378,7 +377,7 @@ export class FileReplacementJournals {
     previous: Iterable<[string, ReplacementInfo]> = []
   ) {
     await this.recover();
-    const managed = await applicationPath(this.root, this.directory);
+    const managed = applicationPath(this.root, this.directory);
     if (
       [
         input.source,
@@ -676,13 +675,6 @@ export class FileReplacementJournals {
       return;
     const targets = [];
     for (const record of records) {
-      for (const filename of [record.target, record.stage, record.directory]) {
-        const relative = path
-          .relative(this.root, filename)
-          .split(path.sep)
-          .join("/");
-        await applicationPath(this.root, relative);
-      }
       const info = await fs
         .lstat(record.target)
         .catch((error: NodeJS.ErrnoException) => {
@@ -1020,7 +1012,7 @@ export class FileReplacementJournals {
           info.mode,
         ]);
       for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-        const filename = await applicationPath(this.root, relative + suffix);
+        const filename = applicationPath(this.root, relative + suffix);
         const info = await fs
           .lstat(filename)
           .catch((error: NodeJS.ErrnoException) => {
@@ -1050,7 +1042,7 @@ export class FileReplacementJournals {
         readonly: true,
       });
       for (const snapshot of snapshots) {
-        const filename = await applicationPath(this.root, snapshot.relative);
+        const filename = applicationPath(this.root, snapshot.relative);
         const info = await fs
           .lstat(filename)
           .catch((error: NodeJS.ErrnoException) => {

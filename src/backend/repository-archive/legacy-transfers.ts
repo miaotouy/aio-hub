@@ -85,7 +85,6 @@ export async function inspectLegacyTransfers(
       if (known.has(name as LegacyTransferSource)) continue;
       const filename = path.join(root, ...relative.split("/"));
       try {
-        await applicationPath(root, relative);
         if (!(await stat(filename))) continue;
         pending.push({
           ...(await inspectPrivateWorkspace(root, relative)),
@@ -134,7 +133,7 @@ export async function retainLegacyTransfer(
   }
   const sourceName = name as LegacyTransferSource,
     relative = LEGACY_TRANSFER_ROOTS[sourceName];
-  const directory = await applicationPath(root, relative);
+  const directory = applicationPath(root, relative);
   await direct(directory);
   const source = await fs.lstat(directory),
     parent = await fs.lstat(path.dirname(directory));

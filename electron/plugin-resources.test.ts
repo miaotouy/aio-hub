@@ -75,7 +75,7 @@ it("rejects arbitrary local modules, traversal and redirected installed resource
   );
   await expect(
     resources.url("window-token", plugin, path.join(plugin, "linked/secret.js"))
-  ).rejects.toThrow("重定向");
+  ).rejects.toThrow("超出所属数据目录");
   const url = await resources.url(
     "window-token",
     plugin,

@@ -197,7 +197,7 @@ export async function importLegacyFileAudit(
     backup: fs.FileHandle | undefined,
     temp: string | undefined;
   try {
-    const filename = await applicationPath(root, FILE);
+    const filename = applicationPath(root, FILE);
     try {
       source = await fs.open(filename, "r");
     } catch (error) {
@@ -206,9 +206,9 @@ export async function importLegacyFileAudit(
     }
     const before = await source.stat();
     if (!before.isFile()) throw Error("invalid file");
-    const directory = await applicationPath(root, "aio-file-operator/backups");
+    const directory = applicationPath(root, "aio-file-operator/backups");
     await fs.mkdir(directory, { recursive: true });
-    temp = await applicationPath(
+    temp = applicationPath(
       root,
       `aio-file-operator/backups/audit-${randomUUID()}.tmp`
     );
@@ -227,8 +227,7 @@ export async function importLegacyFileAudit(
     if (!parser.isEnded) parser.end();
     if (
       version(before) !== version(await source.stat()) ||
-      version(before) !==
-        version(await fs.stat(await applicationPath(root, FILE)))
+      version(before) !== version(await fs.stat(applicationPath(root, FILE)))
     )
       throw Error("file changed");
     await backup.sync();
@@ -236,7 +235,7 @@ export async function importLegacyFileAudit(
     backup = undefined;
     const digest = hash.digest("hex");
     const relative = `aio-file-operator/backups/audit-${digest}.json`;
-    const target = await applicationPath(root, relative);
+    const target = applicationPath(root, relative);
     await verifyLock();
     const existing = await fs
       .lstat(target)
@@ -249,7 +248,7 @@ export async function importLegacyFileAudit(
       if (!existing.isFile() || (await digestFile(target)) !== digest)
         throw Error("backup conflict");
     } else await fs.rename(temp, target);
-    await applicationPath(root, relative);
+
     return { version: 1, digest, entries };
   } catch {
     throw new ToolRuntimeError(

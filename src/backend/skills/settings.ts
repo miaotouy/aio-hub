@@ -44,7 +44,7 @@ export class SkillSettingsRepository {
     signal?.throwIfAborted();
     let raw: string | null = null;
     try {
-      const filename = await applicationPath(this.root, FILE);
+      const filename = applicationPath(this.root, FILE);
       const handle = await fs.open(filename, "r");
       try {
         const stat = await handle.stat();
@@ -71,7 +71,6 @@ export class SkillSettingsRepository {
       } finally {
         await handle.close();
       }
-      await applicationPath(this.root, FILE);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -153,10 +152,10 @@ export class SkillSettingsRepository {
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
-        await fs.mkdir(await applicationPath(this.root, "skill-manager"), {
+        await fs.mkdir(applicationPath(this.root, "skill-manager"), {
           recursive: true,
         });
-        const lockfilePath = await applicationPath(
+        const lockfilePath = applicationPath(
           this.root,
           "skill-manager/settings.lock"
         );
@@ -177,8 +176,6 @@ export class SkillSettingsRepository {
               "SKILL_SETTINGS_LOCK_LOST",
               "技能配置保存锁已失效，请重新加载后重试"
             );
-          await applicationPath(this.root, FILE);
-          await applicationPath(this.root, "skill-manager/settings.lock");
         };
         try {
           await check();
@@ -215,7 +212,7 @@ export class SkillSettingsRepository {
       );
     if (raw !== null && value[META] === undefined)
       await writeAtomic(
-        await applicationPath(
+        applicationPath(
           this.root,
           "skill-manager/backups/config-" + hash(raw) + ".json"
         ),
@@ -276,7 +273,7 @@ export class SkillSettingsRepository {
       state.operations = state.operations.slice(-128);
       const prepared = await this.prepare(raw, value, next, check);
       await writeAtomic(
-        await applicationPath(this.root, prepared.relative),
+        applicationPath(this.root, prepared.relative),
         prepared.content
       );
       this.notify();

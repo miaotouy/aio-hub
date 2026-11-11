@@ -57,7 +57,7 @@ export class AgentCopies {
     const sourceId = value.id,
       expectedRevision = value.expectedRevision;
     return this.lanes.run(
-      [await applicationPath(this.root, "agent-manager/agents")],
+      [applicationPath(this.root, "agent-manager/agents")],
       context.signal,
       async () => {
         const id = "agent-" + randomUUID();
@@ -99,7 +99,7 @@ export class AgentCopies {
           agent.displayName = base + " 副本";
           for (let index = 1; names.has(agent.displayName); index++)
             agent.displayName = base + " 副本 (" + index + ")";
-          const sourceRoot = await applicationPath(
+          const sourceRoot = applicationPath(
             this.root,
             "agent-manager/agents/" + sourceId
           );

@@ -82,10 +82,7 @@ export class RepositoryImportStaging {
     const work = this.pending
       .catch(() => {})
       .then(async () => {
-        const directory = await applicationPath(
-          this.root,
-          REPOSITORY_INPUT_ROOT
-        );
+        const directory = applicationPath(this.root, REPOSITORY_INPUT_ROOT);
         await fs.mkdir(directory, { recursive: true, mode: 0o700 });
         let compromised: unknown;
         const release = await lock(directory, {
@@ -102,15 +99,11 @@ export class RepositoryImportStaging {
         };
         let db: SessionDatabase | undefined;
         try {
-          const filename = await applicationPath(
+          const filename = applicationPath(
             this.root,
             REPOSITORY_INPUT_ROOT + "/journal.sqlite"
           );
-          for (const suffix of ["-wal", "-shm", "-journal"])
-            await applicationPath(
-              this.root,
-              REPOSITORY_INPUT_ROOT + "/journal.sqlite" + suffix
-            );
+
           db = await openSessionDatabase(filename);
           db.exec(
             "CREATE TABLE IF NOT EXISTS inputs(operation_id TEXT PRIMARY KEY, record TEXT NOT NULL)"
@@ -217,7 +210,7 @@ export class RepositoryImportStaging {
     );
   }
   private async guardPath(record: Record) {
-    const filename = await applicationPath(this.root, record.directory);
+    const filename = applicationPath(this.root, record.directory);
     const parent = await fs.lstat(path.dirname(filename));
     if (identity(parent) !== record.parentIdentity)
       fail("导入暂存父目录已变化，请保留剩余文件并检查");
@@ -271,7 +264,7 @@ export class RepositoryImportStaging {
         };
       }
       const directory = REPOSITORY_INPUT_ROOT + "/" + operationId,
-        filename = await applicationPath(this.root, directory);
+        filename = applicationPath(this.root, directory);
       if (await stat(filename))
         fail("导入暂存路径已有内容，请保留该路径并重新发起导入");
       const record: Record = {

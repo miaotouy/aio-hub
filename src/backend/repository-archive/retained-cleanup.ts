@@ -245,7 +245,7 @@ export async function finishRetainedRecovery(
     backup: site.record.directory,
     stage: site.record.stage,
   };
-  const bundlePath = await applicationPath(
+  const bundlePath = applicationPath(
     root,
     ROOT + "/" + operationId + "/bundle"
   );
@@ -255,12 +255,8 @@ export async function finishRetainedRecovery(
     for (const filename of Object.values(sourcePaths)) {
       if (!withinPath(filename, root) || filename === root)
         fail("原现场路径已变化，请保留记录并检查");
-      await applicationPath(
-        root,
-        path.relative(root, filename).split(path.sep).join("/")
-      );
     }
-    await applicationPath(root, ROOT + "/" + operationId + "/bundle");
+
     await direct(saved.directory);
     await direct(saved.destinationPath);
     const outputParent = await fs.lstat(saved.directory);

@@ -11,7 +11,7 @@ export async function withPluginRepositoryLock<T>(
   namespace: "settings" | "packages",
   action: () => Promise<T>
 ): Promise<T> {
-  const target = await applicationPath(
+  const target = applicationPath(
     root,
     "backend/plugins/" + namespace + "-owner.lock"
   );

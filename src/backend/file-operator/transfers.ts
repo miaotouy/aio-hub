@@ -113,7 +113,7 @@ export class FileTransferRuntime {
   }
   private async enabled() {
     const relative = "vcp-connector/distributed-config.json";
-    const target = await applicationPath(this.root, relative);
+    const target = applicationPath(this.root, relative);
     let file;
     try {
       file = await fs.open(target, "r");
@@ -165,7 +165,6 @@ export class FileTransferRuntime {
         );
       if (config.externalFileTransferEnabled === false)
         fail("FILE_TRANSFER_DISABLED", "当前节点已关闭 VCP 外部文件传输能力");
-      await applicationPath(this.root, relative);
     } finally {
       await file.close();
     }

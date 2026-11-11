@@ -113,7 +113,6 @@ export async function inspectPrivateWorkspace(
     totalBytes: 0,
   };
   try {
-    await applicationPath(root, relativePath);
     await direct(filename);
     const parent = await fs.lstat(path.dirname(filename)),
       source = await fs.lstat(filename);
@@ -125,10 +124,7 @@ export async function inspectPrivateWorkspace(
     let entries = 0;
     const visit = async (current: string, relative: string): Promise<void> => {
       if (++entries > 40000) fail("目录条目超过检查上限，请人工另存并检查");
-      await applicationPath(
-        root,
-        relativePath + (relative ? "/" + relative : "")
-      );
+
       const before = await fs.lstat(current);
       if (
         before.isSymbolicLink() ||
@@ -197,7 +193,7 @@ export async function inspectOrphanWorkspaces(
     orphanProblem?: string;
   } = {};
   try {
-    const directory = await applicationPath(root, ROOT);
+    const directory = applicationPath(root, ROOT);
     if (!(await stat(directory))) return result;
     await direct(directory);
     const known = ownership(root, db),
@@ -269,7 +265,7 @@ export async function retainOrphanWorkspace(
   const confirmed = await inspect(root, name);
   if (confirmed.reviewToken !== token)
     fail(confirmed.problem ?? "工作目录已变化，请刷新后重新确认");
-  await applicationPath(root, ROOT + "/" + name);
+
   await direct(source);
   if (
     identity(await fs.lstat(source)) !== sourceIdentity ||

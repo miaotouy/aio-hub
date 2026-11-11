@@ -222,7 +222,7 @@ describe("LLM persistence public file and revision contract", () => {
       "删除标记损坏"
     );
   });
-  it("rejects redirected project directories and backup paths while preserving the external files", async () => {
+  it("writes and deletes through a mounted session directory and preserves a directory occupying a backup file path", async () => {
     const outside = path.join(directory, "outside");
     await fs.mkdir(outside);
     await fs.mkdir(path.join(root, "llm-chat"));
@@ -231,10 +231,17 @@ describe("LLM persistence public file and revision contract", () => {
       path.join(root, "llm-chat/sessions"),
       process.platform === "win32" ? "junction" : "dir"
     );
-    await expect(store.write(request())).rejects.toThrow("重定向");
-    await expect(
-      store.deleteSession({ sessionId: "session-1" })
-    ).rejects.toThrow("重定向");
+    expect(await store.write(request())).toMatchObject({
+      outcome: "committed",
+    });
+    expect(
+      JSON.parse(
+        await fs.readFile(path.join(outside, "session-1.json"), "utf8")
+      )
+    ).toMatchObject({ _persistence: { revision: 1 } });
+    expect(await store.deleteSession({ sessionId: "session-1" })).toMatchObject(
+      { movedToTrash: true }
+    );
     expect(await fs.readdir(outside)).toEqual([]);
     await store.write(request("index", 1));
     const protectedFile = path.join(outside, "saved.json");
@@ -245,7 +252,7 @@ describe("LLM persistence public file and revision contract", () => {
       path.join(root, "llm-chat/sessions-index.json.bak"),
       process.platform === "win32" ? "junction" : "dir"
     );
-    await expect(store.write(request("index", 2))).rejects.toThrow("重定向");
+    await expect(store.write(request("index", 2))).rejects.toThrow();
     expect(await fs.readFile(protectedFile, "utf8")).toBe("protected");
     expect((await read("sessions-index.json"))._persistence.revision).toBe(1);
   });

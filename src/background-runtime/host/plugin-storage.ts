@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { PluginStorageAPI } from "../../services/plugin-types";
 import {
+  containedApplicationPath,
   applicationPath,
   relativeApplicationPath,
   writeAtomic,
@@ -78,19 +79,15 @@ export class PluginStorage {
     return task;
   }
   private async dataDirectory() {
-    const target = await applicationPath(this.root, `plugins-data/${this.id}`);
+    const target = applicationPath(this.root, `plugins-data/${this.id}`);
     await fs.mkdir(target, { recursive: true });
     return target;
   }
   private async target(filename: string) {
-    const directory = `plugins-data/${this.id}`;
-    await this.dataDirectory();
-    return applicationPath(
-      this.root,
-      filename === "" || filename === "."
-        ? directory
-        : directory + "/" + relativeApplicationPath(filename)
-    );
+    const directory = await this.dataDirectory();
+    return filename === "" || filename === "."
+      ? directory
+      : containedApplicationPath(directory, relativeApplicationPath(filename));
   }
   private async write(filename: string, data: string | Uint8Array) {
     const target = await this.target(filename);

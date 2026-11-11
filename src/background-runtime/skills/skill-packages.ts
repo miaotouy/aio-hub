@@ -21,6 +21,7 @@ import { pipeline } from "node:stream/promises";
 import JSZip from "jszip";
 import { load, JSON_SCHEMA } from "js-yaml";
 import {
+  containedApplicationPath,
   applicationPath,
   relativeApplicationPath,
 } from "../host/application-files";
@@ -65,7 +66,10 @@ export class SkillPackages {
           description: manifest.description,
           conflict: !!(await fs
             .lstat(
-              await applicationPath(this.host.root, "skills/" + manifest.name)
+              await containedApplicationPath(
+                applicationPath(this.host.root, "skills"),
+                manifest.name
+              )
             )
             .catch(() => undefined)),
         });
@@ -121,7 +125,10 @@ export class SkillPackages {
               description: single.description,
               conflict: !!(await fs
                 .lstat(
-                  await applicationPath(this.host.root, "skills/" + single.name)
+                  await containedApplicationPath(
+                    applicationPath(this.host.root, "skills"),
+                    single.name
+                  )
                 )
                 .catch(() => undefined)),
             },
@@ -292,7 +299,7 @@ export class SkillPackages {
     if (!["zip_file", "url", "git"].includes(inputType))
       throw new Error("不支持的技能包输入类型");
     const relative = "work/skill-packages/" + randomUUID();
-    const workspace = await applicationPath(this.host.root, relative);
+    const workspace = applicationPath(this.host.root, relative);
     await fs.mkdir(workspace, { recursive: true });
     try {
       let source: string;
@@ -342,7 +349,7 @@ export class SkillPackages {
       this.owned.add(workspace);
       return detected;
     } catch (error) {
-      await fs.rm(await applicationPath(this.host.root, relative), {
+      await fs.rm(applicationPath(this.host.root, relative), {
         recursive: true,
         force: true,
       });
@@ -360,7 +367,7 @@ export class SkillPackages {
           .relative(this.host.root, workspace)
           .split(path.sep)
           .join("/");
-        await fs.rm(await applicationPath(this.host.root, relative), {
+        await fs.rm(applicationPath(this.host.root, relative), {
           recursive: true,
           force: true,
         });

@@ -48,7 +48,7 @@ export class ChatContextConfiguration {
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       try {
-        const filename = await applicationPath(this.root, relative);
+        const filename = applicationPath(this.root, relative);
         let handle;
         try {
           handle = await fs.open(filename, "r");
@@ -80,7 +80,7 @@ export class ChatContextConfiguration {
               .replace(/^\uFEFF/, "")
           );
           if (!object(value)) throw new Error("上下文配置需为 JSON 对象");
-          await applicationPath(this.root, relative);
+
           signal?.throwIfAborted();
           return value;
         } finally {

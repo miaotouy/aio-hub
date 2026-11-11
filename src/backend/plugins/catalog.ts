@@ -5,8 +5,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import {
-  relativeApplicationPath,
+  applicationDomainPath,
   applicationPath,
+  containedApplicationPath,
+  relativeApplicationPath,
 } from "../../background-runtime/host/application-files";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import { assertArguments, assertJson, ToolRuntimeError } from "../tools/types";
@@ -52,7 +54,7 @@ export async function readBytes(
 ): Promise<Buffer | undefined> {
   let file;
   try {
-    file = await fs.open(await applicationPath(root, relative), "r");
+    file = await fs.open(await applicationDomainPath(root, relative), "r");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
@@ -233,7 +235,7 @@ export class PluginCatalog {
         : []),
     ]) {
       const directory = origin.folder
-        ? await applicationPath(origin.root, origin.folder)
+        ? applicationPath(origin.root, origin.folder)
         : origin.root;
       let children;
       try {
@@ -264,7 +266,10 @@ export class PluginCatalog {
           if (!origin.dev && child.name !== data.id)
             pluginError("PLUGIN_MANIFEST_INVALID", "插件目录与清单标识不一致");
           const source = path.dirname(
-            await applicationPath(origin.root, relative)
+            await containedApplicationPath(
+              directory,
+              child.name + "/manifest.json"
+            )
           );
           const directoryIdentity = origin.dev
             ? undefined

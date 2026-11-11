@@ -15,7 +15,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
-import { applicationPath } from "./application-path";
+import { applicationPath, containedApplicationPath } from "./application-path";
 
 type JsonObject = Record<string, unknown>;
 interface MatchDetail {
@@ -113,7 +113,7 @@ export async function searchMediaGeneratorData(
   const text = args.query.trim();
   if (!text || !limit) return [];
   const query = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
-  const directory = await applicationPath(root, "media-generator/sessions");
+  const directory = applicationPath(root, "media-generator/sessions");
   let files;
   try {
     files = await fs.readdir(directory, { withFileTypes: true });
@@ -127,7 +127,7 @@ export async function searchMediaGeneratorData(
     const relative = "media-generator/sessions/" + entry.name;
     let filename: string;
     try {
-      filename = await applicationPath(root, relative);
+      filename = await containedApplicationPath(directory, entry.name);
     } catch (error) {
       // An atomic replacement may remove a listed file before canonicalization.
       const exists = await fs

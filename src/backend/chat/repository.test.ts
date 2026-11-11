@@ -789,3 +789,23 @@ it("clears only quarantined files through the current owner while retaining diag
     await fs.readFile(path.join(root, "llm-chat/sessions/broken.json"), "utf8")
   ).toBe("{broken");
 });
+
+it("reads and writes its live SQLite repository through a mounted session data directory", async () => {
+  const app = path.join(root, "app"),
+    volume = path.join(root, "session-volume");
+  await Promise.all([fs.mkdir(app), fs.mkdir(volume)]);
+  await fs.symlink(
+    volume,
+    path.join(app, "llm-chat"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const owner = new SessionRepository(app);
+  owners.push(owner);
+  const receipt = await save(owner, sessionFixture("mounted-session"));
+  expect((await owner.get("mounted-session"))?.index.repositoryRevision).toBe(
+    receipt.revision
+  );
+  expect(
+    (await fs.stat(path.join(volume, "session-repository.sqlite"))).isFile()
+  ).toBe(true);
+});

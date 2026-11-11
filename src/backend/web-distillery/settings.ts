@@ -47,7 +47,7 @@ export class DistillerySettingsRepository {
     signal?.throwIfAborted();
     let file;
     try {
-      file = await fs.open(await applicationPath(this.root, FILE), "r");
+      file = await fs.open(applicationPath(this.root, FILE), "r");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT")
         return { raw: null, value: {} };
@@ -91,7 +91,7 @@ export class DistillerySettingsRepository {
           "网页偏好设置需要 JSON 对象，请检查原文件"
         );
       this.config(value);
-      await applicationPath(this.root, FILE);
+
       signal?.throwIfAborted();
       return { raw, value };
     } finally {
@@ -191,10 +191,10 @@ export class DistillerySettingsRepository {
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
-        await fs.mkdir(await applicationPath(this.root, "web-distillery"), {
+        await fs.mkdir(applicationPath(this.root, "web-distillery"), {
           recursive: true,
         });
-        const lockfilePath = await applicationPath(
+        const lockfilePath = applicationPath(
           this.root,
           "web-distillery/settings.lock"
         );
@@ -215,8 +215,6 @@ export class DistillerySettingsRepository {
               "DISTILLERY_SETTINGS_LOCK_LOST",
               "网页偏好设置保存锁已失效，请重新加载后重试"
             );
-          await applicationPath(this.root, "web-distillery");
-          await applicationPath(this.root, "web-distillery/settings.lock");
         };
         try {
           await check();
@@ -253,7 +251,7 @@ export class DistillerySettingsRepository {
       );
     if (raw !== null && value[META] === undefined)
       await writeAtomic(
-        await applicationPath(
+        applicationPath(
           this.root,
           "web-distillery/backups/settings-" + hash(raw) + ".json"
         ),
@@ -332,7 +330,7 @@ export class DistillerySettingsRepository {
       state.operations = state.operations.slice(-128);
       const prepared = await this.prepare(raw, value, next, check);
       await writeAtomic(
-        await applicationPath(this.root, prepared.relative),
+        applicationPath(this.root, prepared.relative),
         prepared.content,
         0o600
       );

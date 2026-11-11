@@ -34,9 +34,9 @@ export class NodeChannelFileStorage<
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
-        const dir = await applicationPath(this.root, "llm-service");
+        const dir = applicationPath(this.root, "llm-service");
         await fs.mkdir(dir, { recursive: true });
-        const lockfilePath = await applicationPath(
+        const lockfilePath = applicationPath(
           this.root,
           "llm-service/" + this.lockName
         );
@@ -57,8 +57,6 @@ export class NodeChannelFileStorage<
             throw Object.assign(new Error("渠道配置保存锁已失效，请重试"), {
               cause: compromised,
             });
-          for (const name of [...this.files, this.lockName])
-            await applicationPath(this.root, "llm-service/" + name);
         };
         try {
           await check();
@@ -78,7 +76,7 @@ export class NodeChannelFileStorage<
   }
   async readOptional(name: Name): Promise<string | undefined> {
     this.assertFile(name);
-    const target = await applicationPath(this.root, "llm-service/" + name);
+    const target = applicationPath(this.root, "llm-service/" + name);
     try {
       return await fs.readFile(target, "utf8");
     } catch (error) {
@@ -89,7 +87,7 @@ export class NodeChannelFileStorage<
   async writeAtomic(name: Name, content: string): Promise<void> {
     this.assertFile(name);
     await writeAtomic(
-      await applicationPath(this.root, "llm-service/" + name),
+      applicationPath(this.root, "llm-service/" + name),
       content
     );
   }

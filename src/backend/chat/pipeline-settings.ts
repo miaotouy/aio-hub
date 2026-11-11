@@ -70,7 +70,7 @@ export class ChatPipelineSettingsRepository {
     signal?.throwIfAborted();
     let raw: string | null = null;
     try {
-      const filename = await applicationPath(this.root, FILE);
+      const filename = applicationPath(this.root, FILE);
       const handle = await fs.open(filename, "r");
       try {
         const stat = await handle.stat();
@@ -100,7 +100,6 @@ export class ChatPipelineSettingsRepository {
       } finally {
         await handle.close();
       }
-      await applicationPath(this.root, FILE);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -243,10 +242,10 @@ export class ChatPipelineSettingsRepository {
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
-        await fs.mkdir(await applicationPath(this.root, "llm-chat"), {
+        await fs.mkdir(applicationPath(this.root, "llm-chat"), {
           recursive: true,
         });
-        const lockfilePath = await applicationPath(
+        const lockfilePath = applicationPath(
           this.root,
           "llm-chat/pipeline-settings.lock"
         );
@@ -267,8 +266,6 @@ export class ChatPipelineSettingsRepository {
               "PIPELINE_SETTINGS_LOCK_LOST",
               "上下文配置保存锁已失效，请重新加载后重试"
             );
-          await applicationPath(this.root, FILE);
-          await applicationPath(this.root, "llm-chat/pipeline-settings.lock");
         };
         try {
           await check();
@@ -350,7 +347,7 @@ export class ChatPipelineSettingsRepository {
             );
           if (raw !== null && value[META] === undefined)
             await writeAtomic(
-              await applicationPath(
+              applicationPath(
                 this.root,
                 `llm-chat/backups/pipeline-settings-${hash(raw)}.json`
               ),
@@ -362,8 +359,8 @@ export class ChatPipelineSettingsRepository {
               "PIPELINE_SETTINGS_CONFLICT",
               "处理器目录已变化，请重新加载后保存"
             );
-          await writeAtomic(await applicationPath(this.root, FILE), text);
-          await applicationPath(this.root, FILE);
+          await writeAtomic(applicationPath(this.root, FILE), text);
+
           try {
             this.changed?.();
           } catch {

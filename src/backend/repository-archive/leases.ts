@@ -157,7 +157,7 @@ export class RepositorySnapshotLeases {
     return value as unknown as Document;
   }
   private async read() {
-    const target = await applicationPath(this.root, FILE);
+    const target = applicationPath(this.root, FILE);
     try {
       const info = await fs.lstat(target);
       if (!info.isFile() || info.isSymbolicLink() || info.size > 2 * 1024 ** 2)
@@ -179,7 +179,7 @@ export class RepositorySnapshotLeases {
       return;
     }
     try {
-      const directory = await applicationPath(
+      const directory = applicationPath(
         this.root,
         `${REPOSITORY_SNAPSHOT_ROOT}/${id}`
       );
@@ -224,14 +224,10 @@ export class RepositorySnapshotLeases {
             "REPOSITORY_SNAPSHOT_CHANGED",
             "备份临时目录包含未知文件，请保留现场并检查应用数据目录"
           );
-        await applicationPath(
-          this.root,
-          `${REPOSITORY_SNAPSHOT_ROOT}/${id}/${entry.name}`
-        );
       }
       for (const entry of entries)
         await fs.unlink(
-          await applicationPath(
+          applicationPath(
             this.root,
             `${REPOSITORY_SNAPSHOT_ROOT}/${id}/${entry.name}`
           )
@@ -255,13 +251,10 @@ export class RepositorySnapshotLeases {
     const next = this.pending
       .catch(() => {})
       .then(async () => {
-        const directory = await applicationPath(
-          this.root,
-          REPOSITORY_SNAPSHOT_ROOT
-        );
+        const directory = applicationPath(this.root, REPOSITORY_SNAPSHOT_ROOT);
         await fs.mkdir(directory, { recursive: true, mode: 0o700 });
         let compromised: Error | undefined;
-        const lockfilePath = await applicationPath(
+        const lockfilePath = applicationPath(
           this.root,
           REPOSITORY_SNAPSHOT_ROOT + "/owner.lock"
         );
@@ -291,7 +284,7 @@ export class RepositorySnapshotLeases {
             for (let attempt = 0; ; attempt++) {
               try {
                 await writeAtomic(
-                  await applicationPath(this.root, FILE),
+                  applicationPath(this.root, FILE),
                   JSON.stringify(doc),
                   0o600
                 );
@@ -331,10 +324,7 @@ export class RepositorySnapshotLeases {
               ) {
                 try {
                   await fs.lstat(
-                    await applicationPath(
-                      this.root,
-                      this.relative(id, "sessions")
-                    )
+                    applicationPath(this.root, this.relative(id, "sessions"))
                   );
                 } catch (failure) {
                   if ((failure as NodeJS.ErrnoException).code !== "ENOENT")
@@ -357,7 +347,7 @@ export class RepositorySnapshotLeases {
               /^leases\.json\.[a-f0-9-]{36}\.tmp$/i.test(entry.name)
             )
               await fs.unlink(
-                await applicationPath(
+                applicationPath(
                   this.root,
                   `${REPOSITORY_SNAPSHOT_ROOT}/${entry.name}`
                 )
@@ -425,7 +415,7 @@ export class RepositorySnapshotLeases {
       };
       doc.leases[id] = lease;
       await save();
-      const directory = await applicationPath(
+      const directory = applicationPath(
         this.root,
         `${REPOSITORY_SNAPSHOT_ROOT}/${id}`
       );

@@ -4,10 +4,7 @@ import fs from "node:fs/promises";
 import type { Stats } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import {
-  applicationPath,
-  relativeApplicationPath,
-} from "../../background-runtime/host/application-files";
+import { relativeApplicationPath } from "../../background-runtime/host/application-files";
 import {
   canonicalPath,
   FileSecurity,
@@ -247,10 +244,6 @@ export async function exportRetainedRecovery(
     for (const filename of Object.values(sourcePaths)) {
       if (!withinPath(filename, root) || filename === root)
         fail("保留现场路径已变化，请保留记录并检查");
-      await applicationPath(
-        root,
-        path.relative(root, filename).split(path.sep).join("/")
-      );
     }
     if ("kind" in site.record && !workspaceSource) {
       if (
@@ -410,7 +403,6 @@ export async function exportRetainedRecovery(
     checkLock();
     if (!saved.verifiedAt) {
       await guardSources();
-      await applicationPath(root, ROOT + "/" + operationId + "/bundle");
     }
     await direct(directory);
     await direct(saved.destinationPath);

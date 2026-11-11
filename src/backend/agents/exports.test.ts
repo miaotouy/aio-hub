@@ -517,3 +517,25 @@ it("reattaches retained export publication recovery after backend restart and su
   expect(reviewed.fileRecoveryResolvedAt).toEqual(expect.any(Number));
   expect(await fs.readFile(unexpected, "utf8")).toBe("user content");
 });
+
+it("publishes Agent exports through a user-selected directory junction", async () => {
+  const agent = await save(fixture());
+  const volume = path.join(home, "mounted-exports");
+  await fs.rename(external, volume);
+  await fs.symlink(
+    volume,
+    external,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const task = await run(command([agent], { includeAssets: false }));
+  expect(task.status).toBe("completed");
+  expect(
+    Object.keys(
+      (
+        await JSZip.loadAsync(
+          await fs.readFile(path.join(volume, "result.zip"))
+        )
+      ).files
+    ).length
+  ).toBeGreaterThan(0);
+});

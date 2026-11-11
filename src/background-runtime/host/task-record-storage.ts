@@ -12,7 +12,7 @@ const MAX_BYTES = 4 * 1024 * 1024;
 export class NodeTaskRecordStorage implements ChannelTaskRecordStorage {
   constructor(private root: string) {}
   async read(): Promise<unknown> {
-    const target = await applicationPath(this.root, FILE);
+    const target = applicationPath(this.root, FILE);
     let file;
     try {
       file = await fs.open(target, "r");
@@ -37,7 +37,7 @@ export class NodeTaskRecordStorage implements ChannelTaskRecordStorage {
         size += bytesRead;
       }
       if (size > MAX_BYTES) throw new Error("请求记录文件过大");
-      await applicationPath(this.root, FILE);
+
       return JSON.parse(
         new TextDecoder("utf-8", { fatal: true }).decode(
           buffer.subarray(0, size)
@@ -51,8 +51,7 @@ export class NodeTaskRecordStorage implements ChannelTaskRecordStorage {
     const text = JSON.stringify(value);
     if (Buffer.byteLength(text) > MAX_BYTES)
       throw new Error("请求记录文件过大");
-    const target = await applicationPath(this.root, FILE);
+    const target = applicationPath(this.root, FILE);
     await writeAtomic(target, text);
-    await applicationPath(this.root, FILE);
   }
 }

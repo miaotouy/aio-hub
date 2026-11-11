@@ -28,8 +28,8 @@ export async function readDatabaseStorage(
   relative: string,
   db: SessionDatabase
 ): Promise<DatabaseStorageUsage> {
-  const filename = await applicationPath(root, relative);
-  const wal = await applicationPath(root, relative + "-wal");
+  const filename = applicationPath(root, relative);
+  const wal = applicationPath(root, relative + "-wal");
   const pageSize = pragma(db, "page_size");
   const allocatedBytes = pragma(db, "page_count") * pageSize;
   const reusableBytes = pragma(db, "freelist_count") * pageSize;
@@ -46,7 +46,7 @@ export async function compactDatabase(
     const before = await readDatabaseStorage(root, relative, db);
     if (!before.reusableBytes && !before.walBytes)
       return { before, after: before };
-    const filename = await applicationPath(root, relative);
+    const filename = applicationPath(root, relative);
     if (before.reusableBytes) {
       // SQLite's VACUUM may use both the data volume and the system temporary volume.
       for (const location of [path.dirname(filename), os.tmpdir()]) {
@@ -61,8 +61,7 @@ export async function compactDatabase(
           );
       }
     }
-    for (const suffix of ["", "-wal", "-shm", "-journal"])
-      await applicationPath(root, relative + suffix);
+
     const identity = await fs.lstat(filename);
     await compactOnWorker(filename, identity, before.reusableBytes > 0);
     return { before, after: await readDatabaseStorage(root, relative, db) };

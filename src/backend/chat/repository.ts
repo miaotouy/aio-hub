@@ -110,7 +110,7 @@ export class SessionRepository {
   constructor(private readonly root: string) {
     this.snapshots = new RequestSnapshotJournal({
       accepted: (command, kind, action) => this.accepted(command, kind, action),
-      ready: () => this.ready(),
+      ready: () => this.ensureInitialized(),
       database: () => this.database,
       atomic: (action) => this.atomic(action),
       track: (action) => this.track(action),
@@ -118,7 +118,7 @@ export class SessionRepository {
       read: (id) => this.readSnapshots(id),
     });
     const ports: import("./generation-journal").GenerationJournalPorts = {
-      ready: () => this.ready(),
+      ready: () => this.ensureInitialized(),
       database: () => this.database,
       atomic: (action) => this.atomic(action),
       accepted: (command, kind, action) => this.accepted(command, kind, action),
@@ -178,20 +178,9 @@ export class SessionRepository {
       throw error;
     }
   }
-  private async ready() {
+  private ensureInitialized(): Promise<void> {
     if (this.closing) fail("SESSION_REPOSITORY_STOPPED", "会话后台正在退出");
-    if (!this.initialized) this.initialized = this.initialize();
-    await this.initialized;
-    // Recheck link confinement for the database and its SQLite companion files.
-    await Promise.all(
-      [
-        DATABASE,
-        DATABASE + "-wal",
-        DATABASE + "-shm",
-        DATABASE + "-journal",
-      ].map((name) => this.safe(name))
-    );
-    void this.database;
+    return (this.initialized ??= this.initialize());
   }
   private async initialize() {
     const filename = await this.safe(DATABASE);
@@ -199,11 +188,6 @@ export class SessionRepository {
     await fs.mkdir(await this.safe("llm-chat/sessions-corrupt"), {
       recursive: true,
     });
-    await Promise.all(
-      [DATABASE + "-wal", DATABASE + "-shm", DATABASE + "-journal"].map(
-        (name) => this.safe(name)
-      )
-    );
     this.db = await openSessionDatabase(filename);
     const version = Number(
       this.database.prepare("PRAGMA user_version").get()?.user_version ?? 0
@@ -623,7 +607,7 @@ export class SessionRepository {
     return row;
   }
   async list(): Promise<SessionCatalog> {
-    await this.ready();
+    await this.ensureInitialized();
     return this.atomic(() => {
       const folders = this.meta("folders")!;
       return {
@@ -642,7 +626,7 @@ export class SessionRepository {
   }
   async get(id: string): Promise<SessionSnapshot | null> {
     identity(id);
-    await this.ready();
+    await this.ensureInitialized();
     const row = this.row(id);
     if (!row || row.document_json === null) return null;
     return this.snapshot(row);
@@ -678,7 +662,7 @@ export class SessionRepository {
   /** Backend-owned append, committed against the latest tree and replayable after a lost receipt. */
   appendMessage(command: SubAgentAppendCommand) {
     return this.track(async () => {
-      await this.ready();
+      await this.ensureInitialized();
       return this.accepted(command, "backendAppend", () =>
         this.appendNode(command)
       );
@@ -721,7 +705,7 @@ export class SessionRepository {
     assertArguments(command);
     assertArguments(command.mutation);
     const input = structuredClone(command);
-    await this.ready();
+    await this.ensureInitialized();
     const receipt = this.accepted(input, "tree", () => {
       const row = this.expected(input.id, input.expectedRevision)!;
       const document = JSON.parse(String(row.document_json)) as SessionDocument;
@@ -768,7 +752,7 @@ export class SessionRepository {
   ) {
     assertArguments(command);
     const input = structuredClone(command);
-    await this.ready();
+    await this.ensureInitialized();
     const receipt = this.accepted(input, "tokenMetadata", () => {
       signal.throwIfAborted();
       const row = this.expected(input.id, input.expectedRevision)!;
@@ -810,7 +794,7 @@ export class SessionRepository {
   /** One SQLite turn fixes both selected content and all saved versions for a portable export. */
   exportSessions(selected: SessionReference[]) {
     return this.track(async () => {
-      await this.ready();
+      await this.ensureInitialized();
       return this.atomic(() =>
         selected.map((reference) => {
           const row = this.expected(reference.id, reference.expectedRevision)!;
@@ -830,7 +814,7 @@ export class SessionRepository {
       seen.add(document.id);
     }
     return this.track(async () => {
-      await this.ready();
+      await this.ensureInitialized();
       return this.accepted(input, "import-batch", () => {
         const baseline = new Map(
           input.existing.map((item) => [item.id, item.expectedRevision])
@@ -908,7 +892,7 @@ export class SessionRepository {
     assertArguments(command.session);
     const input = structuredClone(command);
     let document = normalizeDocument(input.session);
-    await this.ready();
+    await this.ensureInitialized();
     return this.accepted(input, importing ? "importSession" : "save", () => {
       const previous = this.expected(
         document.id,
@@ -949,7 +933,7 @@ export class SessionRepository {
     assertArguments(command);
     assertArguments(command.index);
     const input = structuredClone(command);
-    await this.ready();
+    await this.ensureInitialized();
     return this.accepted(input, "index", () => {
       const previous = this.expected(input.id, input.expectedRevision)!;
       if (input.index.id !== input.id)
@@ -979,7 +963,7 @@ export class SessionRepository {
   async delete(command: SessionCommand) {
     assertArguments(command);
     const input = structuredClone(command);
-    await this.ready();
+    await this.ensureInitialized();
     return this.accepted(input, "delete", () => {
       const previous = this.expected(input.id, input.expectedRevision)!;
       const revision = Number(previous.revision) + 1;
@@ -1016,7 +1000,7 @@ export class SessionRepository {
     assertArguments(command);
     const input = structuredClone(command);
     const folders = this.validFolders(input.folders);
-    await this.ready();
+    await this.ensureInitialized();
     return this.accepted(input, "folders", () => {
       const current = this.meta("folders")!;
       if (
@@ -1073,7 +1057,7 @@ export class SessionRepository {
     assertArguments(command);
     const input = structuredClone(command);
     identity(input.id);
-    await this.ready();
+    await this.ensureInitialized();
     // Read accepted receipt first: deleted/edited entities do not change a retry.
     const prior = this.database
       .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
@@ -1134,7 +1118,7 @@ export class SessionRepository {
   readSnapshots(id: string): Promise<SessionRequestSnapshotFile | null> {
     identity(id);
     return this.track(async () => {
-      await this.ready();
+      await this.ensureInitialized();
       if (!this.row(id)?.document_json) return null;
       let row = this.database
         .prepare("SELECT revision,body_json FROM request_snapshots WHERE id=?")
@@ -1173,7 +1157,7 @@ export class SessionRepository {
   }
   storageUsage(compact = false) {
     return this.track(async () => {
-      await this.ready();
+      await this.ensureInitialized();
       const { readDatabaseStorage, compactDatabase } =
         await import("../repository-archive/storage");
       const relative = "llm-chat/session-repository.sqlite";
@@ -1186,7 +1170,7 @@ export class SessionRepository {
   }
   prepareSnapshot(relative?: string) {
     return this.track(async () => {
-      await this.ready();
+      await this.ensureInitialized();
       return prepareRepositorySnapshot(
         this.root,
         relative ?? `llm-chat/session-transfer/${crypto.randomUUID()}.sqlite`,
@@ -1209,7 +1193,7 @@ export class SessionRepository {
   async fileImportReceipt(
     command: RepositoryFileRestoreCommand
   ): Promise<RepositoryFileRestoreReceipt | undefined> {
-    await this.ready();
+    await this.ensureInitialized();
     const prior = this.database
       .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
       .get(command.operationId);
@@ -1225,7 +1209,7 @@ export class SessionRepository {
     const input = structuredClone(command),
       receipt = structuredClone(counts);
     return this.track(async () => {
-      await this.ready();
+      await this.ensureInitialized();
       return this.accepted(input, "import-files", () => ({
         sessionCount: 0,
         taskCount: 0,
@@ -1248,7 +1232,7 @@ export class SessionRepository {
       }
     | undefined
   > {
-    await this.ready();
+    await this.ensureInitialized();
     const prior = this.database
       .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
       .get(command.operationId);
@@ -1278,7 +1262,7 @@ export class SessionRepository {
       ...(files ? { files } : {}),
     };
     return this.track(async () => {
-      await this.ready();
+      await this.ensureInitialized();
       const prior = this.database
         .prepare("SELECT fingerprint,receipt_json FROM operations WHERE id=?")
         .get(input.operationId);
@@ -1300,8 +1284,6 @@ export class SessionRepository {
       )
         fail("INVALID_SESSION_ARCHIVE", "会话备份路径无效");
       const filename = await this.safe(input.relative);
-      for (const suffix of ["-wal", "-shm", "-journal"])
-        await this.safe(input.relative + suffix);
       const info = await fs.lstat(filename);
       if (!info.isFile() || info.isSymbolicLink() || !info.size)
         fail("INVALID_SESSION_ARCHIVE", "会话备份文件无效");
@@ -1508,14 +1490,14 @@ export class SessionRepository {
       .all() as unknown as SessionRepositoryIssue[];
   }
   async diagnostics() {
-    await this.ready();
+    await this.ensureInitialized();
     return this.diagnosticsNow();
   }
   reconcile(): Promise<SessionCatalog> {
     return this.track(() => this.reconcileNow());
   }
   private async reconcileNow() {
-    await this.ready();
+    await this.ensureInitialized();
     const sources = await this.readSources();
     for (const source of sources)
       if (!this.row(source.id)) await this.backup(source);
@@ -1528,7 +1510,7 @@ export class SessionRepository {
     return this.track(() => this.clearQuarantineNow());
   }
   private async clearQuarantineNow() {
-    await this.ready();
+    await this.ensureInitialized();
     const dir = await this.safe("llm-chat/sessions-corrupt");
     const entries = await fs
       .readdir(dir, { withFileTypes: true })

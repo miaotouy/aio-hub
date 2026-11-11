@@ -3,6 +3,7 @@
 
 import fs from "node:fs/promises";
 import {
+  containedApplicationPath,
   applicationPath,
   relativeApplicationPath,
 } from "../host/application-files";
@@ -58,9 +59,9 @@ export class NodeContextAttachments {
     } else if (source.kind === "agent-private") {
       const id = relativeApplicationPath(source.agentId);
       if (id.includes("/")) throw new Error("智能体标识无效");
-      file = await applicationPath(
-        this.host.root,
-        `agent-manager/agents/${id}/${relativeApplicationPath(source.relativePath.replace(/\\/g, "/"))}`
+      file = await containedApplicationPath(
+        applicationPath(this.host.root, "agent-manager/agents/" + id),
+        relativeApplicationPath(source.relativePath.replace(/\\/g, "/"))
       );
     }
     this.check();

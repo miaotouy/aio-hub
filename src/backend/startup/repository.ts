@@ -53,7 +53,7 @@ export class StartupRepository {
   private async bytes(relative: string): Promise<Buffer | undefined> {
     let file;
     try {
-      file = await fs.open(await applicationPath(this.root, relative), "r");
+      file = await fs.open(applicationPath(this.root, relative), "r");
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
       throw e;
@@ -239,7 +239,7 @@ export class StartupRepository {
     const text = JSON.stringify(doc, null, 2);
     if (Buffer.byteLength(text) > LIMIT)
       startupError("STARTUP_SETTINGS_FULL", "启动项记录已满，请先整理保存文件");
-    await writeAtomic(await applicationPath(this.root, FILE), text, 0o600);
+    await writeAtomic(applicationPath(this.root, FILE), text, 0o600);
     try {
       this.changed?.();
     } catch {
@@ -249,15 +249,12 @@ export class StartupRepository {
   private async ensureOwner() {
     if (this.compromised)
       startupError("STARTUP_OWNER_LOST", "启动项保存锁已失效，请重启后台");
-    const target = await applicationPath(this.root, "backend/startup");
+    const target = applicationPath(this.root, "backend/startup");
     await fs.mkdir(target, { recursive: true });
     try {
       this.release ??= await lock(target, {
         realpath: false,
-        lockfilePath: await applicationPath(
-          this.root,
-          "backend/startup/owner.lock"
-        ),
+        lockfilePath: applicationPath(this.root, "backend/startup/owner.lock"),
         stale: 30000,
         update: 5000,
         retries: 0,
@@ -302,7 +299,7 @@ export class StartupRepository {
               }
               const hash = fingerprint(legacy);
               await writeAtomic(
-                await applicationPath(
+                applicationPath(
                   this.root,
                   "backend/startup/legacy-app-settings-" +
                     hash.slice(0, 16) +

@@ -100,11 +100,11 @@ export class CanvasRuntime {
     while (!this.ready && this.archiveBarrier) await this.archiveBarrier;
     if (this.closing) fail("预览记录服务正在退出，请稍后重试");
     await (this.ready ??= (async () => {
-      await fs.mkdir(await applicationPath(this.root, "backend"), {
+      await fs.mkdir(applicationPath(this.root, "backend"), {
         recursive: true,
       });
       this.db = await openSessionDatabase(
-        await applicationPath(this.root, "backend/canvas-runtime.sqlite")
+        applicationPath(this.root, "backend/canvas-runtime.sqlite")
       );
       this.db.exec(RUNTIME_SCHEMA);
       this.db.exec("UPDATE canvas_preview_sessions SET active=0");

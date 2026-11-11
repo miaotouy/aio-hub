@@ -218,7 +218,7 @@ export function createProcessTool(
       );
     let cwd: string;
     if (args.cwd === undefined) {
-      cwd = await applicationPath(root, "workspace");
+      cwd = applicationPath(root, "workspace");
     } else cwd = text(args.cwd, "工作目录");
     cwd = await canonicalPath(cwd);
     const directory = await fs
@@ -262,7 +262,7 @@ export function createProcessTool(
     const guardWorkspace = async () => {
       context.signal.throwIfAborted();
       if (
-        (await applicationPath(root, "workspace")) !== cwd ||
+        applicationPath(root, "workspace") !== cwd ||
         (await canonicalPath(executable)) !== executable ||
         identity(await fs.stat(executable)) !== programId
       )

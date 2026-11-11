@@ -24,7 +24,7 @@ export class NodeModelPreferences {
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       try {
-        const filename = await applicationPath(this.root, relative);
+        const filename = applicationPath(this.root, relative);
         let file;
         try {
           file = await fs.open(filename, "r");

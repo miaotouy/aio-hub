@@ -335,7 +335,7 @@ export class DocumentConverter {
     throw new Error("未检测到可用的文档转换依赖");
   }
   private async workDirectory(prefix: string): Promise<string> {
-    const directory = await applicationPath(
+    const directory = applicationPath(
       this.host.root,
       "work/conversions/" + prefix + "-" + randomUUID()
     );

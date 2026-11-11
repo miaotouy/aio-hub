@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import { version } from "../../../package.json";
 import {
+  containedApplicationPath,
   applicationPath,
   relativeApplicationPath,
 } from "../../background-runtime/host/application-files";
@@ -177,8 +178,10 @@ export class AgentAssetDescriptions {
     }
   }
   private async bytes(agentId: string, relative: string, signal: AbortSignal) {
-    const name = "agent-manager/agents/" + agentId + "/" + relative,
-      filename = await applicationPath(this.root, name);
+    const filename = await containedApplicationPath(
+      applicationPath(this.root, "agent-manager/agents/" + agentId),
+      relative
+    );
     const file = await fs.open(filename, "r");
     try {
       const before = await file.stat();
@@ -200,7 +203,12 @@ export class AgentAssetDescriptions {
         size += result.bytesRead;
       }
       const after = await file.stat(),
-        current = await fs.stat(await applicationPath(this.root, name));
+        current = await fs.stat(
+          await containedApplicationPath(
+            applicationPath(this.root, "agent-manager/agents/" + agentId),
+            relative
+          )
+        );
       if (
         size !== before.size ||
         after.size !== before.size ||

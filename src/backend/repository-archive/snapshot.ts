@@ -17,7 +17,7 @@ export async function prepareRepositorySnapshot(
   relative: string,
   database: () => SessionDatabase
 ): Promise<PreparedRepositorySnapshot> {
-  const target = await applicationPath(root, relative);
+  const target = applicationPath(root, relative);
   await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   // VACUUM INTO accepts an empty file. Reserving it first keeps sensitive content private from creation.
   const file = await fs.open(target, "wx", 0o600);

@@ -379,7 +379,7 @@
 - 核实 `AgentRepository`、`UserProfileRepository`、`WorldbooksRepository` 存在无淘汰上限的每次保存全文备份或 `operations` 回执累积（§3.16）。
 - 核实 `RepositoryImportStaging` 逐次开关 SQLite（§3.17）、同机私有资产 Base64 分块续传（§3.18）、`repository-archive` + `RepositoryRecoveryDialog.vue` 过度取证化流程（§3.19），以及 `BackendServices` 36 参数构造函数与 `shutdown()` 嵌套结构缺陷（§3.20）。
 
-### 6.4 清创实施首批回归转正（2026-11-11）
+### 6.5 清创实施首批回归转正（2026-11-11）
 
 首批运行 6 个相关后台测试文件、55 项通过；原生独占锁 2 项主测试通过（子进程入口单独标记忽略并由主测试启动）。
 
@@ -389,3 +389,9 @@
 - 宿主数据目录所有权：`src-tauri/src/data_directory_lock.rs` 覆盖进程间排他、进程终止后释放及独立数据目录并行。
 
 其余受理占用、冻结导出、路径联接和恢复流程的临时诊断仍待随对应实现转正；调查目录在全部转正后统一删除。当前后台构造接口已将实有的 39 个位置参数全部迁移为具名配置，关闭流程改为平铺异常隔离。
+
+### 6.6 路径联接回归转正（2026-11-11）
+
+路径层已拆分同步词法拼接与外部名称的域内包含检查，固定私有读写和 SQLite 伴生路径的递归重检退出。正式覆盖分布于 `storage/application-paths.test.ts`、`chat/repository.test.ts`、`agents/private-assets.test.ts`、`canvas/files.test.ts`、`repository-archive/files.test.ts` 和两类导出测试；插件与表情测试同步改用域内放行、域外拦截的契约。相关集成 7 个文件、91 项通过，插件／表情重跑 3 个文件、28 项通过；Electron 宿主相关 8 个文件、60 项通过。
+
+挂载域与文件授权使用同一物理路径，导出目录联接在身份复核后允许发布。其余导出受理、冻结正文与恢复流程的临时诊断继续随实现转正。

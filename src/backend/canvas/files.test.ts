@@ -333,3 +333,31 @@ it("routes desktop RPC and invalidation through the registered shared owner", as
     await services.shutdown();
   }
 });
+
+it("edits a mounted canvas project and rejects a file routed outside that project", async () => {
+  const project = path.dirname(target),
+    volume = path.join(root, "canvas-volume");
+  await fs.rename(project, volume);
+  await fs.symlink(
+    volume,
+    project,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const files = owner(),
+    candidate = await prepare(files, "mounted edit");
+  await files.apply(candidate.id, signal());
+  expect(await fs.readFile(path.join(volume, "index.html"), "utf8")).toBe(
+    "mounted edit"
+  );
+  const outside = path.join(root, "outside");
+  await fs.mkdir(outside);
+  await fs.writeFile(path.join(outside, "private.txt"), "private");
+  await fs.symlink(
+    outside,
+    path.join(volume, "escape"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  await expect(files.read(id, "escape/private.txt")).rejects.toThrow(
+    "超出所属数据目录"
+  );
+});

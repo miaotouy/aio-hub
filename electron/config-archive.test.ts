@@ -321,25 +321,42 @@ describe("Electron configuration backups", () => {
       await fs.readFile(path.join(root, "module/config.json"), "utf8")
     ).toBe("recovered");
   });
-  it("rejects linked destinations and linked backup sources, including links within the application root", async () => {
+  it("round-trips mounted data directories and rejects links escaping a mounted domain", async () => {
     const outside = path.join(directory, "outside");
+    const escape = path.join(directory, "escape");
     await fs.mkdir(outside);
-    await fs.writeFile(path.join(outside, "config.json"), "protected");
+    await fs.mkdir(escape);
+    await fs.writeFile(path.join(outside, "config.json"), "original");
+    await fs.writeFile(path.join(escape, "config.json"), "protected");
     const linked = path.join(root, "linked");
-    await fs.symlink(outside, linked, "junction");
+    await fs.symlink(
+      outside,
+      linked,
+      process.platform === "win32" ? "junction" : "dir"
+    );
+    const exported = await run<Uint8Array>("export_all_configs_to_zip");
+    const zip = await JSZip.loadAsync(exported);
+    expect(await zip.file("linked/config.json")!.async("string")).toBe(
+      "original"
+    );
+    await fs.symlink(
+      escape,
+      path.join(outside, "escape"),
+      process.platform === "win32" ? "junction" : "dir"
+    );
+    await expect(run("export_all_configs_to_zip")).rejects.toThrow(
+      "超出所属数据目录"
+    );
     await expect(
-      importZip(await archive({ "linked/config.json": "changed" }))
-    ).rejects.toThrow("链接");
-    await expect(run("export_all_configs_to_zip")).rejects.toThrow("链接");
+      importZip(await archive({ "linked/escape/config.json": "overwrite" }))
+    ).rejects.toThrow("超出所属数据目录");
+    await importZip(await archive({ "linked/config.json": "changed" }));
     expect(await fs.readFile(path.join(outside, "config.json"), "utf8")).toBe(
+      "changed"
+    );
+    expect(await fs.readFile(path.join(escape, "config.json"), "utf8")).toBe(
       "protected"
     );
-    await fs.unlink(linked);
-    await write("other/config.json", "protected");
-    await fs.symlink(path.join(root, "other"), linked, "junction");
-    await expect(
-      importZip(await archive({ "linked/config.json": "changed" }))
-    ).rejects.toThrow("链接");
   });
 });
 

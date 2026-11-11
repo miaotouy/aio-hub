@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { satisfies } from "compare-versions";
 import { version as appVersion } from "../../../package.json";
 import {
+  containedApplicationPath,
   applicationPath,
   relativeApplicationPath,
 } from "../../background-runtime/host/application-files";
@@ -445,7 +446,7 @@ export class BackendPluginRuntime {
       const worker = await fs.stat(workerPath);
       if (!worker.isFile() || !worker.size)
         pluginError("PLUGIN_HOST_INVALID", "插件运行组件缺失，请修复应用安装");
-      const dataDirectory = await applicationPath(
+      const dataDirectory = applicationPath(
         this.root,
         `plugins-data/${entry.id}`
       );
@@ -467,7 +468,7 @@ export class BackendPluginRuntime {
         "PLUGIN_PLATFORM_UNSUPPORTED",
         "插件缺少当前系统的运行文件，请安装对应平台版本"
       );
-    const executable = await applicationPath(
+    const executable = await containedApplicationPath(
       directory,
       relativeApplicationPath(binary.replace(/\\/g, "/"))
     );
@@ -488,7 +489,7 @@ export class BackendPluginRuntime {
         "PLUGIN_MANIFEST_INVALID",
         "插件启动参数无效，请修复清单后刷新"
       );
-    const dataDirectory = await applicationPath(
+    const dataDirectory = applicationPath(
       this.root,
       `plugins-data/${entry.id}`
     );
@@ -515,7 +516,7 @@ export class BackendPluginRuntime {
     const relative = relativeApplicationPath(
       main.replace(/\\/g, "/").replace(/^\.\//, "")
     );
-    let filename = await applicationPath(source.directory, relative);
+    let filename = await containedApplicationPath(source.directory, relative);
     // Legacy package builds can retain a TS manifest while shipping the compiled JS peer.
     if (
       relative.endsWith(".ts") &&
@@ -524,7 +525,7 @@ export class BackendPluginRuntime {
         throw error;
       }))
     )
-      filename = await applicationPath(
+      filename = await containedApplicationPath(
         source.directory,
         relative.slice(0, -3) + ".js"
       );
@@ -550,7 +551,7 @@ export class BackendPluginRuntime {
         "PLUGIN_PLATFORM_UNSUPPORTED",
         "插件缺少当前系统的原生库，请安装对应平台版本"
       );
-    const filename = await applicationPath(
+    const filename = await containedApplicationPath(
       source.directory,
       relativeApplicationPath(relative.replace(/\\/g, "/"))
     );
@@ -792,21 +793,21 @@ export class BackendPluginRuntime {
   private prepareChatTransfers() {
     return (this.chatTransfersReady ??= (async () => {
       const relative = "runtime/plugin-chat";
-      await fs.mkdir(await applicationPath(this.root, relative), {
+      await fs.mkdir(applicationPath(this.root, relative), {
         recursive: true,
         mode: 0o700,
       });
       // The desktop host grants one backend ownership of this application root.
       // Reclaim only our generated calls left by a previous backend crash.
       for (const entry of await fs.readdir(
-        await applicationPath(this.root, relative),
+        applicationPath(this.root, relative),
         { withFileTypes: true }
       )) {
         if (entry.isDirectory() && /^call-[a-zA-Z0-9]{6}$/.test(entry.name))
-          await fs.rm(
-            await applicationPath(this.root, relative + "/" + entry.name),
-            { recursive: true, force: true }
-          );
+          await fs.rm(applicationPath(this.root, relative + "/" + entry.name), {
+            recursive: true,
+            force: true,
+          });
       }
     })().catch((error) => {
       this.chatTransfersReady = undefined;
@@ -949,12 +950,12 @@ export class BackendPluginRuntime {
         async (active) => {
           check();
           const exchange = "runtime/plugin-chat";
-          await fs.mkdir(await applicationPath(this.root, exchange), {
+          await fs.mkdir(applicationPath(this.root, exchange), {
             recursive: true,
             mode: 0o700,
           });
           const directory = await fs.mkdtemp(
-            path.join(await applicationPath(this.root, exchange), "call-")
+            path.join(applicationPath(this.root, exchange), "call-")
           );
           const relative = relativeApplicationPath(
             path.relative(this.root, directory).split(path.sep).join("/")
@@ -986,7 +987,7 @@ export class BackendPluginRuntime {
               )
             );
             const result = await readPluginChatTransfer(
-              await applicationPath(this.root, relative + "/output.json")
+              applicationPath(this.root, relative + "/output.json")
             );
             active.throwIfAborted();
             check();
@@ -997,7 +998,7 @@ export class BackendPluginRuntime {
             );
           } finally {
             await owner?.idle();
-            await fs.rm(await applicationPath(this.root, relative), {
+            await fs.rm(applicationPath(this.root, relative), {
               recursive: true,
               force: true,
             });

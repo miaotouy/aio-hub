@@ -38,7 +38,7 @@ export class JsonDocumentFile {
   }> {
     let handle;
     try {
-      handle = await fs.open(await applicationPath(this.root, this.file), "r");
+      handle = await fs.open(applicationPath(this.root, this.file), "r");
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT")
         return { raw: null, value: {} };
@@ -71,7 +71,7 @@ export class JsonDocumentFile {
       }
       if (!dataObject(value))
         this.fail("INVALID", this.label + "需要 JSON 对象，请检查原文件");
-      await applicationPath(this.root, this.file);
+
       return { raw, value };
     } finally {
       await handle.close();
@@ -104,7 +104,7 @@ export class JsonDocumentFile {
         const hash = createHash("sha256").update(before.raw).digest("hex");
         const name = path.posix.basename(this.file, ".json");
         await writeAtomic(
-          await applicationPath(
+          applicationPath(
             this.root,
             path.posix.dirname(this.file) +
               "/backups/" +
@@ -118,11 +118,7 @@ export class JsonDocumentFile {
         );
       }
       await check();
-      await writeAtomic(
-        await applicationPath(this.root, this.file),
-        content,
-        0o600
-      );
+      await writeAtomic(applicationPath(this.root, this.file), content, 0o600);
       try {
         committed?.();
       } catch {
@@ -168,13 +164,13 @@ export class JsonDocumentFile {
       .catch(() => {})
       .then(async () => {
         await fs.mkdir(
-          await applicationPath(this.root, path.posix.dirname(this.file)),
+          applicationPath(this.root, path.posix.dirname(this.file)),
           {
             recursive: true,
           }
         );
         const lockName = this.file + ".lock";
-        const lockPath = await applicationPath(this.root, lockName);
+        const lockPath = applicationPath(this.root, lockName);
         let compromised: Error | undefined;
         const release = await lock(lockPath, {
           realpath: false,
@@ -189,8 +185,6 @@ export class JsonDocumentFile {
         const check = async () => {
           if (compromised)
             this.fail("LOCK_LOST", this.label + "保存锁失效，请重新加载后重试");
-          await applicationPath(this.root, lockName);
-          await applicationPath(this.root, this.file);
         };
         try {
           await check();

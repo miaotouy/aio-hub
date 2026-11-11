@@ -9,6 +9,7 @@ import { requiredPresetFeatures } from "@aiohub/agent-preset-core";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { stripDefaultContextCompressionPromptsFromParameters } from "../../tools/llm-chat/types/llm";
 import {
+  containedApplicationPath,
   applicationPath,
   relativeApplicationPath,
   absoluteFilePath,
@@ -170,8 +171,10 @@ export class AgentExports {
     signal: AbortSignal
   ): Promise<Buffer> {
     relativeApplicationPath(relative);
-    const name = "agent-manager/agents/" + agentId + "/" + relative;
-    const filename = await applicationPath(this.root, name),
+    const filename = await containedApplicationPath(
+        applicationPath(this.root, "agent-manager/agents/" + agentId),
+        relative
+      ),
       file = await fs.open(filename, "r");
     try {
       const before = await file.stat();
@@ -191,7 +194,12 @@ export class AgentExports {
         size += result.bytesRead;
       }
       const after = await file.stat(),
-        current = await fs.lstat(await applicationPath(this.root, name));
+        current = await fs.lstat(
+          await containedApplicationPath(
+            applicationPath(this.root, "agent-manager/agents/" + agentId),
+            relative
+          )
+        );
       if (
         size !== before.size ||
         version(before) !== version(after) ||
@@ -212,26 +220,30 @@ export class AgentExports {
       format = command.format ?? "json";
     const multiFile = type === "file" && command.agents.length > 1;
     const destination = absoluteFilePath(command.destination);
-    const directory = multiFile ? destination : path.dirname(destination);
+    const directory = multiFile ? destination : path.dirname(destination),
+      realDirectory = await canonicalPath(directory),
+      realRoot = await canonicalPath(this.root);
     const direct = async (name: string) => {
-      if (path.relative(name, await canonicalPath(name)))
-        fail("导出路径包含重定向链接，请重新选择路径");
-      const realRoot = await canonicalPath(this.root);
-      if (withinPath(name, realRoot)) fail("请选择应用数据目录以外的导出路径");
+      const resolved = await canonicalPath(name);
+      if (!withinPath(resolved, realDirectory)) fail("导出路径超出选择目录");
+      if (withinPath(resolved, realRoot) || withinPath(name, this.root))
+        fail("请选择应用数据目录以外的导出路径");
     };
     await direct(directory);
     await direct(destination);
-    const parent = await fs.lstat(directory);
-    if (!parent.isDirectory() || parent.isSymbolicLink())
-      fail("请选择已有的导出目录");
+    const parent = await fs.stat(directory);
+    if (!parent.isDirectory()) fail("请选择已有的导出目录");
     const guard = async (paths: string[] = []) => {
       context.signal.throwIfAborted();
       await direct(directory);
-      const now = await fs.lstat(directory);
+      if ((await canonicalPath(directory)) !== realDirectory)
+        fail("导出目录已变化，请重新选择目录");
+      const now = await fs.stat(directory);
       if (!now.isDirectory() || identity(now) !== identity(parent))
         fail("导出目录已变化，请重新选择目录");
       for (const name of paths) {
-        if (!withinPath(name, directory)) fail("导出路径超出选择目录");
+        if (!withinPath(await canonicalPath(name), realDirectory))
+          fail("导出路径超出选择目录");
         await direct(name);
       }
     };

@@ -3,6 +3,7 @@
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import {
+  containedApplicationPath,
   applicationPath,
   relativeApplicationPath,
 } from "../../background-runtime/host/application-files";
@@ -63,7 +64,7 @@ async function readResource(
   remaining: number,
   signal: AbortSignal
 ) {
-  const target = await applicationPath(root, relative);
+  const target = await containedApplicationPath(root, relative);
   const stamp = (s: import("node:fs").BigIntStats) =>
     [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs, s.mode].join(":");
   const entry = await fs.lstat(target, { bigint: true });
@@ -90,7 +91,7 @@ async function readResource(
       offset += read.bytesRead;
     }
     const extra = await handle.read(Buffer.alloc(1), 0, 1, offset);
-    await applicationPath(root, relative);
+    await containedApplicationPath(root, relative);
     const current = await fs.lstat(target, { bigint: true });
     if (
       extra.bytesRead ||
@@ -129,7 +130,7 @@ export class AgentPresetAssets {
       invalid("请选择当前保存版本的智能体");
     const id = value.id;
     return this.lanes.run(
-      [await applicationPath(this.root, "agent-manager/agents/" + id)],
+      [applicationPath(this.root, "agent-manager/agents/" + id)],
       context.signal,
       async () => {
         if (this.active >= 2)

@@ -1,10 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { withinPath } from "../../background-runtime/host/file-security";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { lock } from "proper-lockfile";
 import {
+  containedApplicationPath,
   applicationPath,
   canonicalPath,
   relativeApplicationPath,
@@ -239,14 +241,11 @@ export class VcpEmoticonIndex {
   }
   async validateArchive(paths?: readonly string[]) {
     if (paths && !paths.some((path) => path.toLowerCase() === FILE)) return;
-    parseIndex(await read(await applicationPath(this.root, FILE)));
+    parseIndex(await read(applicationPath(this.root, FILE)));
   }
   private async ensureOwner() {
     if (this.compromised) fail("表情包索引写锁失效，请重新启动应用");
-    const target = await applicationPath(
-      this.root,
-      "vcp-connector/emoticons.lock"
-    );
+    const target = applicationPath(this.root, "vcp-connector/emoticons.lock");
     await fs.mkdir(path.dirname(target), { recursive: true });
     try {
       this.release ??= await lock(target, {
@@ -271,7 +270,7 @@ export class VcpEmoticonIndex {
     if (this.loaded) return;
     await this.ensureOwner();
     try {
-      this.raw = await read(await applicationPath(this.root, FILE));
+      this.raw = await read(applicationPath(this.root, FILE));
       this.document = parseIndex(this.raw);
       this.loaded = true;
     } catch (e) {
@@ -337,14 +336,14 @@ export class VcpEmoticonIndex {
     this.publish();
   }
   private async walk(source: string, signal: AbortSignal) {
-    const image = path.join(source, "image");
+    const image = await canonicalPath(path.join(source, "image"));
     const verify = async (p: string) => {
       signal.throwIfAborted();
-      if (path.relative(path.resolve(p), await canonicalPath(p)))
-        fail("表情包目录包含重定向链接，请处理后刷新");
-      const st = await fs.lstat(p);
-      if (!st.isDirectory() || st.isSymbolicLink())
-        fail("表情包路径需要为真实目录，请处理后刷新");
+      const resolved = await canonicalPath(p);
+      if (!withinPath(resolved, image))
+        fail("表情包路径超出图片目录，请检查目录中的链接");
+      const st = await fs.stat(p);
+      if (!st.isDirectory()) fail("表情包路径需要为真实目录，请处理后刷新");
     };
     await verify(image);
     const items: VcpEmoticonEntry[] = [];
@@ -360,20 +359,21 @@ export class VcpEmoticonIndex {
       if (!item.name.endsWith("表情包")) continue;
       if (!segment(item.name))
         fail("表情包分类名称无法安全解析，请重命名后刷新");
-      if (item.isSymbolicLink()) fail("表情包目录包含重定向链接，请处理后刷新");
-      if (item.isDirectory()) categories.push(item.name);
+      const candidate = await containedApplicationPath(image, item.name);
+      if ((await fs.stat(candidate)).isDirectory()) categories.push(item.name);
     }
     categories.sort();
     for (const category of categories) {
-      const folder = path.join(image, category);
+      const folder = await containedApplicationPath(image, category);
       await verify(folder);
       for await (const file of await fs.opendir(folder)) {
         check();
-        if (
-          !file.isFile() ||
-          !/\.(jpg|jpeg|png|webp|bmp|gif|avif)$/i.test(file.name)
-        )
-          continue;
+        if (!/\.(jpg|jpeg|png|webp|bmp|gif|avif)$/i.test(file.name)) continue;
+        const candidate = await containedApplicationPath(
+          image,
+          category + "/" + file.name
+        );
+        if (!(await fs.stat(candidate)).isFile()) continue;
         if (!segment(file.name))
           fail("表情包文件名称无法安全解析，请重命名后刷新");
         items.push({
@@ -404,7 +404,7 @@ export class VcpEmoticonIndex {
     signal: AbortSignal
   ) {
     if (this.compromised) fail("表情包索引写锁失效，请重新启动应用");
-    const filename = await applicationPath(this.root, FILE);
+    const filename = applicationPath(this.root, FILE);
     if ((await read(filename)) !== this.raw)
       fail("表情包索引已有外部修改，请保留文件并重新启动应用");
     const document = {
@@ -417,7 +417,7 @@ export class VcpEmoticonIndex {
       fail("表情包索引超过大小限制，请整理后刷新");
     if (this.raw !== null && this.document[META] === undefined) {
       await writeAtomic(
-        await applicationPath(
+        applicationPath(
           this.root,
           `vcp-connector/emoticon_library.before-backend-${hash(this.raw)}.json`
         ),

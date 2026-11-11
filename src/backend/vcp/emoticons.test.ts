@@ -209,7 +209,7 @@ it("rejects redirected category traversal and a competing cache owner", async ()
   );
   const prior = await fs.readFile(cache(), "utf8");
   await index.refresh();
-  expect(index.snapshot().error).toContain("重定向");
+  expect(index.snapshot().status).toBe("error");
   expect(await fs.readFile(cache(), "utf8")).toBe(prior);
 });
 it("freezes refresh writes for a held archive and reloads imported metadata before subsequent scanning", async () => {

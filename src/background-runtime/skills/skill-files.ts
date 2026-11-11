@@ -18,7 +18,7 @@ import { load, dump, JSON_SCHEMA } from "js-yaml";
 import ignore, { type Ignore } from "ignore";
 import { lookup } from "mime-types";
 import {
-  applicationPath,
+  containedApplicationPath,
   relativeApplicationPath,
 } from "../host/application-files";
 import { canonicalPath } from "../host/file-security";
@@ -79,7 +79,7 @@ export async function skillPath(
   relative: unknown
 ): Promise<string> {
   // Explicitly selected roots can themselves be links; children may never redirect elsewhere.
-  return applicationPath(await fs.realpath(base), relative);
+  return containedApplicationPath(base, relative);
 }
 export async function readSkillText(
   filename: string,
@@ -310,7 +310,9 @@ export async function copySkillTree(
   const visit = async (relative: string, depth: number): Promise<void> => {
     if (depth > 32) throw new Error("技能目录层级过深");
     const from = relative ? await skillPath(sourceRoot, relative) : sourceRoot;
-    const to = relative ? path.join(target, ...relative.split("/")) : target;
+    const to = relative
+      ? await containedApplicationPath(target, relative)
+      : target;
     await fs.mkdir(to, { recursive: true });
     for (const entry of await fs.readdir(from, { withFileTypes: true })) {
       if (ignoredSkillDirectories.has(entry.name)) continue;
@@ -326,7 +328,10 @@ export async function copySkillTree(
         total += size;
         if (size > skillLimits.file || total > skillLimits.expanded)
           throw new Error("技能数据超出安装大小上限");
-        await fs.copyFile(filename, path.join(target, ...rel.split("/")));
+        await fs.copyFile(
+          filename,
+          await containedApplicationPath(target, rel)
+        );
       } else throw new Error("技能包含特殊文件: " + rel);
     }
   };

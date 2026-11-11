@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { applicationPath } from "../host/application-files";
+import {
+  containedApplicationPath,
+  applicationPath,
+} from "../host/application-files";
 import { fileTypeFromBuffer } from "file-type";
 import { FileSecurity } from "../host/file-security";
 import { DocumentConverter } from "./document-converter";
@@ -52,7 +55,7 @@ export class LegacyDocumentText {
       await waitForOwnerOperation(() => Promise.all(previous), combined);
       combined.throwIfAborted();
       relative = "work/conversions/read-" + crypto.randomUUID();
-      const directory = await applicationPath(this.root, relative);
+      const directory = applicationPath(this.root, relative);
       await fs.mkdir(directory, { recursive: true });
       const source = path.join(directory, "input." + extension);
       await fs.writeFile(source, bytes, { flag: "wx" });
@@ -80,9 +83,9 @@ export class LegacyDocumentText {
         .relative(directory, prepared.path)
         .split(path.sep)
         .join("/");
-      const output = await applicationPath(
-        this.root,
-        relative + "/" + outputRelative
+      const output = await containedApplicationPath(
+        applicationPath(this.root, relative),
+        outputRelative
       );
       const security = new FileSecurity({
         sandboxMode: "whitelist",
@@ -91,7 +94,10 @@ export class LegacyDocumentText {
         maxFileSize: limit,
       });
       const content = await security.readBytes(output);
-      await applicationPath(this.root, relative + "/" + outputRelative);
+      await containedApplicationPath(
+        applicationPath(this.root, relative),
+        outputRelative
+      );
       combined.throwIfAborted();
       if ((await fileTypeFromBuffer(content))?.ext !== format.target)
         throw new Error("转换结果格式发生变化，请重新读取文档");
@@ -103,7 +109,7 @@ export class LegacyDocumentText {
     } finally {
       try {
         if (relative) {
-          const directory = await applicationPath(this.root, relative);
+          const directory = applicationPath(this.root, relative);
           await fs.rm(directory, { recursive: true, force: true });
         }
       } finally {

@@ -300,7 +300,7 @@ describe("Node production token services", () => {
     ).toMatchObject({ isEstimated: true });
   });
 
-  it("refuses registry redirects and asset paths outside tokenizer-assets, retaining the documented estimator fallback for unavailable assets", async () => {
+  it("allows a mounted registry and retains the estimator fallback for assets outside tokenizer-assets", async () => {
     const outside = path.join(root, "unrelated.json");
     await fs.writeFile(outside, "private fixture");
     await save([localProfile("user.outside", outside)]);
@@ -321,7 +321,11 @@ describe("Node production token services", () => {
     const moved = path.join(root, "registry-target");
     await fs.rename(redirected, moved);
     await fs.symlink(moved, redirected, "junction");
-    await expect(service.createScope([model])).rejects.toThrow("重定向");
+    expect(
+      await (
+        await service.createScope([model])
+      ).calculateTokens("hello world", model.id)
+    ).toMatchObject({ isEstimated: true });
   });
 
   it("releases a cancelled caller while a shared cold asset load can still serve another scope", async () => {

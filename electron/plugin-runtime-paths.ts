@@ -14,7 +14,11 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { applicationPath, relativeApplicationPath } from "./application-path";
+import {
+  containedApplicationPath,
+  applicationPath,
+  relativeApplicationPath,
+} from "./application-path";
 import { filePath } from "./filesystem";
 import { pluginId } from "./plugin-packages";
 
@@ -54,7 +58,7 @@ async function resolveRuntime(
         );
   const installed = path.join(host.root, "plugins", id);
   if (!path.relative(installed, directory))
-    directory = await applicationPath(host.root, "plugins/" + id);
+    directory = applicationPath(host.root, "plugins/" + id);
   else {
     if (!host.workspaceRoot) throw new Error("插件路径超出安装目录");
     const folder = pluginId(
@@ -62,9 +66,12 @@ async function resolveRuntime(
         .relative(path.join(host.workspaceRoot, "plugins"), directory)
         .replaceAll(path.sep, "/")
     );
-    directory = await applicationPath(host.workspaceRoot, "plugins/" + folder);
+    directory = applicationPath(host.workspaceRoot, "plugins/" + folder);
   }
-  const manifestFile = await applicationPath(directory, "manifest.json");
+  const manifestFile = await containedApplicationPath(
+    directory,
+    "manifest.json"
+  );
   if ((await fs.stat(manifestFile)).size > 1024 ** 2)
     throw new Error("插件清单过大");
   const manifest = object(JSON.parse(await fs.readFile(manifestFile, "utf8")));
@@ -107,7 +114,7 @@ export async function resolveSidecar(
   const declared = relativeApplicationPath(
     (binaries[platform] as string).replaceAll("\\", "/")
   );
-  const executable = await applicationPath(directory, declared);
+  const executable = await containedApplicationPath(directory, declared);
   const info = await fs.stat(executable);
   if (!info.isFile() || !info.size)
     throw new Error("插件当前平台产物无效: " + declared);
@@ -121,7 +128,7 @@ export async function resolveSidecar(
     JSON.stringify(args.args ?? []) !== JSON.stringify(commandArgs)
   )
     throw new Error("Sidecar 参数与 manifest 声明不匹配");
-  const dataDirectory = await applicationPath(host.root, "plugins-data/" + id);
+  const dataDirectory = applicationPath(host.root, "plugins-data/" + id);
   await fs.mkdir(dataDirectory, { recursive: true });
   return { id, directory, executable, args: commandArgs, dataDirectory };
 }
@@ -149,7 +156,7 @@ export async function resolveNative(
   const declared = relativeApplicationPath(
     (libraries[platform] as string).replaceAll("\\", "/")
   );
-  const library = await applicationPath(directory, declared);
+  const library = await containedApplicationPath(directory, declared);
   const stat = await fs.stat(library);
   if (!stat.isFile() || !stat.size)
     throw new Error("插件当前平台产物无效: " + declared);

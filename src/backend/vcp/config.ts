@@ -89,7 +89,7 @@ export async function readVcpDocument(
   const relative = VCP_SETTINGS_FILES[scope];
   let file;
   try {
-    file = await fs.open(await applicationPath(root, relative), "r");
+    file = await fs.open(applicationPath(root, relative), "r");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
       return { raw: null, value: {} };
@@ -118,7 +118,7 @@ export async function readVcpDocument(
     }
     if (!object(value)) fail();
     readVcpConfig(scope, value);
-    await applicationPath(root, relative);
+
     signal?.throwIfAborted();
     return { raw, value };
   } finally {

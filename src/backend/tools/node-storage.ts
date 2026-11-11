@@ -55,9 +55,8 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
 
   private database(): Promise<SessionDatabase> {
     return (this.opening ??= (async () => {
-      const target = await applicationPath(this.root, DATABASE);
-      for (const suffix of ["-wal", "-shm", "-journal"])
-        await applicationPath(this.root, DATABASE + suffix);
+      const target = applicationPath(this.root, DATABASE);
+
       await fs.mkdir(path.dirname(target), { recursive: true });
       const db = await openSessionDatabase(target);
       try {
@@ -73,7 +72,7 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
   private async readSource(
     relative: string
   ): Promise<{ value: unknown; bytes: Buffer } | undefined> {
-    const target = await applicationPath(this.root, relative);
+    const target = applicationPath(this.root, relative);
     let file;
     try {
       file = await fs.open(target, "r");
@@ -96,7 +95,7 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
       }
       if (size > info.size || size > MAX_LEGACY_BYTES)
         throw new Error("工具运行记录在读取时发生变化");
-      await applicationPath(this.root, relative);
+
       const text = new TextDecoder("utf-8", { fatal: true }).decode(
         buffer.subarray(0, size)
       );
@@ -192,7 +191,7 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
     const db = await this.database();
     // Runtime validates the legacy document before its first commit. Preserve the exact source first.
     if (this.legacy !== undefined) {
-      const backup = await applicationPath(this.root, BACKUP);
+      const backup = applicationPath(this.root, BACKUP);
       try {
         await fs.writeFile(backup, this.legacy, { flag: "wx", mode: 0o600 });
       } catch (error) {
@@ -202,7 +201,7 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
       }
     }
     if (this.asyncLegacy) {
-      const backup = await applicationPath(
+      const backup = applicationPath(
         this.root,
         LEGACY_ASYNC_BACKUP +
           createHash("sha256").update(this.asyncLegacy.bytes).digest("hex") +
@@ -519,13 +518,12 @@ export class NodeToolRuntimeStorage implements ToolRuntimeStorage {
       !isRepositoryInputPath(relative, "tools")
     )
       throw new Error("工具任务备份路径无效");
-    const source = await applicationPath(this.root, relative);
-    for (const suffix of ["-wal", "-shm", "-journal"])
-      await applicationPath(this.root, relative + suffix);
+    const source = applicationPath(this.root, relative);
+
     const info = await fs.lstat(source);
     if (!info.isFile() || info.isSymbolicLink() || !info.size)
       throw new Error("工具任务备份文件无效");
-    const target = await applicationPath(this.root, DATABASE);
+    const target = applicationPath(this.root, DATABASE);
     // Switch through the owning connection before Bun soft-closes its prepared statements.
     const db = await this.database();
     db.exec("PRAGMA journal_mode=DELETE");

@@ -5,6 +5,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
 import {
+  containedApplicationPath,
   applicationPath,
   relativeApplicationPath,
   absoluteFilePath,
@@ -118,7 +119,10 @@ export class AgentPrivateAssets {
         !/^.+\.(?:png|jpe?g|webp|gif|avif|bmp|svg|ico)$/i.test(safe))
     )
       invalid("请选择智能体私有资源文件");
-    return applicationPath(this.root, this.base(id) + "/" + safe);
+    return await containedApplicationPath(
+      applicationPath(this.root, this.base(id)),
+      safe
+    );
   }
   private sweep() {
     for (const [token, entry] of this.uploads)
@@ -247,10 +251,7 @@ export class AgentPrivateAssets {
     return target;
   }
   private async list(id: unknown, signal: AbortSignal) {
-    const directory = await applicationPath(
-      this.root,
-      this.base(id) + "/assets"
-    );
+    const directory = applicationPath(this.root, this.base(id) + "/assets");
     const files = await fs
       .readdir(directory, { withFileTypes: true })
       .catch((e: NodeJS.ErrnoException) => {
@@ -341,15 +342,18 @@ export class AgentPrivateAssets {
   }
   private async access(id: string, context: ToolCallContext) {
     const relative = this.base(id),
-      base = await applicationPath(this.root, relative);
+      directory = applicationPath(this.root, relative),
+      base = await canonicalPath(directory);
     context.signal.throwIfAborted();
     await fs.mkdir(base, { recursive: true });
-    await applicationPath(this.root, relative);
+
     const baseInfo = await fs.lstat(base);
     const guard = async (paths: string[] = []) => {
       context.signal.throwIfAborted();
-      await applicationPath(this.root, relative);
-      const current = await fs.lstat(base);
+
+      if ((await canonicalPath(directory)) !== base)
+        invalid("智能体目录已变化，请重新加载");
+      const current = await fs.stat(base);
       if (
         !current.isDirectory() ||
         current.dev !== baseInfo.dev ||
@@ -357,13 +361,11 @@ export class AgentPrivateAssets {
       )
         invalid("智能体目录已变化，请重新加载");
       for (const name of paths) {
-        if (!withinPath(name, base)) invalid("资源路径超出智能体目录");
-        const child = path.relative(base, name);
+        const resolved = await canonicalPath(name);
+        if (!withinPath(resolved, base)) invalid("资源路径超出智能体目录");
+        const child = path.relative(base, resolved);
         if (child)
-          await applicationPath(
-            this.root,
-            relative + "/" + child.split(path.sep).join("/")
-          );
+          await containedApplicationPath(base, child.split(path.sep).join("/"));
       }
     };
     return {
@@ -459,7 +461,7 @@ export class AgentPrivateAssets {
     );
     try {
       return await this.lanes.run(
-        [await applicationPath(this.root, "agent-manager/agents")],
+        [applicationPath(this.root, "agent-manager/agents")],
         context.signal,
         async () => {
           const bytes = await this.source(
@@ -501,7 +503,7 @@ export class AgentPrivateAssets {
   ): Promise<AgentAssetRestoreResult> {
     validateAgentRestoreInput(config, files);
     return this.lanes.run(
-      [await applicationPath(this.root, "agent-manager/agents")],
+      [applicationPath(this.root, "agent-manager/agents")],
       context.signal,
       () =>
         this.publishRestoredBytes(agentId(id), config, files, bytes, context)
@@ -568,15 +570,18 @@ export class AgentPrivateAssets {
     agentId(targetId);
     if (sourceId === targetId) invalid("请选择不同的复制目标");
     const relative = "agent-manager/agents",
-      base = await applicationPath(this.root, relative);
+      directory = applicationPath(this.root, relative),
+      base = await canonicalPath(directory);
     return this.lanes.run([base], context.signal, async () => {
-      const source = await applicationPath(this.root, this.base(sourceId)),
-        target = await applicationPath(this.root, this.base(targetId));
+      const source = applicationPath(this.root, this.base(sourceId)),
+        target = applicationPath(this.root, this.base(targetId));
       const before = await fs.lstat(base);
       const guard = async (paths: string[] = []) => {
         context.signal.throwIfAborted();
-        await applicationPath(this.root, relative);
-        const current = await fs.lstat(base);
+
+        if ((await canonicalPath(directory)) !== base)
+          invalid("智能体目录已变化，请重新加载");
+        const current = await fs.stat(base);
         if (
           !current.isDirectory() ||
           current.dev !== before.dev ||
@@ -584,12 +589,13 @@ export class AgentPrivateAssets {
         )
           invalid("智能体目录已变化，请重新加载");
         for (const filename of paths) {
-          if (!withinPath(filename, base)) invalid("复制路径超出智能体目录");
-          const child = path.relative(base, filename);
+          const resolved = await canonicalPath(filename);
+          if (!withinPath(resolved, base)) invalid("复制路径超出智能体目录");
+          const child = path.relative(base, resolved);
           if (child)
-            await applicationPath(
-              this.root,
-              relative + "/" + child.split(path.sep).join("/")
+            await containedApplicationPath(
+              base,
+              child.split(path.sep).join("/")
             );
         }
       };
@@ -633,14 +639,14 @@ export class AgentPrivateAssets {
     if (value.customId !== undefined) text(value.customId, 512);
     const command = value as unknown as AgentAssetImport;
     const relative = this.base(id) + "/assets",
-      folder = await applicationPath(this.root, relative);
+      folder = applicationPath(this.root, relative);
     const claimedToken =
       command.source.kind === "upload"
         ? this.claimUpload(id, fileName, command.source.token)
         : undefined;
     try {
       return await this.lanes.run(
-        [await applicationPath(this.root, "agent-manager/agents")],
+        [applicationPath(this.root, "agent-manager/agents")],
         context.signal,
         async () => {
           const bytes = await this.source(command, context);
@@ -813,7 +819,7 @@ export class AgentPrivateAssets {
         "系统回收站服务暂未就绪，请稍后重试"
       );
     return this.lanes.run(
-      [await applicationPath(this.root, "agent-manager/agents")],
+      [applicationPath(this.root, "agent-manager/agents")],
       context.signal,
       async () => {
         const frozen = new Map<
@@ -854,7 +860,7 @@ export class AgentPrivateAssets {
                   stem(path.posix.basename(relative)) +
                   ".jpg";
                 try {
-                  const folder = await applicationPath(
+                  const folder = applicationPath(
                     this.root,
                     this.base(id) + "/assets"
                   );

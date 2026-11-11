@@ -68,7 +68,7 @@ export class ContextFilePolicyReader {
         type: rule.type as "block" | "approve",
       };
     });
-    const workspace = await applicationPath(this.root, "workspace");
+    const workspace = applicationPath(this.root, "workspace");
     const key = (value: string) =>
       process.platform === "win32"
         ? path.resolve(value).toLowerCase()
@@ -107,7 +107,7 @@ export async function readFileOperatorDocument(
   root: string
 ): Promise<{ loaded: Record<string, unknown>; raw: string | null }> {
   const relative = "aio-file-operator/config.json";
-  const target = await applicationPath(root, relative);
+  const target = applicationPath(root, relative);
   let loaded: Record<string, unknown> = {};
   let raw: string | null = null;
   let file;
@@ -142,7 +142,6 @@ export async function readFileOperatorDocument(
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
         throw new Error("文件安全配置格式无效");
       loaded = parsed as Record<string, unknown>;
-      await applicationPath(root, relative);
     } finally {
       await file.close();
     }

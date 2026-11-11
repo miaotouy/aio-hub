@@ -102,11 +102,11 @@ async function clearScratch(
   if (cleanup.phase !== "complete") fail("工作目录仍在清理，请继续整理");
   if (cleanup.scratchCompletedAt) return;
   const saved = readExport(db, archiveId);
-  const filename = await applicationPath(root, ROOT + "/" + archiveId);
+  const filename = applicationPath(root, ROOT + "/" + archiveId);
   const parent = path.dirname(filename);
   const check = async () => {
     guard();
-    await applicationPath(root, ROOT + "/" + archiveId);
+
     await direct(parent);
     const info = await fs.lstat(parent);
     if (
@@ -343,8 +343,8 @@ export async function tidyRetainedRecovery(
       index++
     ) {
       const { sourceId, archiveId } = storage.plans[index];
-      const source = await applicationPath(root, ROOT + "/" + sourceId);
-      const stage = await applicationPath(
+      const source = applicationPath(root, ROOT + "/" + sourceId);
+      const stage = applicationPath(
         root,
         ROOT + "/.workspace-stage-" + archiveId
       );

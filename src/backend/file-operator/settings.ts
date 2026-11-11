@@ -97,9 +97,9 @@ export class FileOperatorSettingsRepository {
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
-        const directory = await applicationPath(this.root, "aio-file-operator");
+        const directory = applicationPath(this.root, "aio-file-operator");
         await fs.mkdir(directory, { recursive: true });
-        const target = await applicationPath(
+        const target = applicationPath(
           this.root,
           "aio-file-operator/settings.lock"
         );
@@ -120,8 +120,6 @@ export class FileOperatorSettingsRepository {
               "FILE_SETTINGS_LOCK_LOST",
               "文件配置保存锁已失效，请重新加载后重试"
             );
-          await applicationPath(this.root, FILE);
-          await applicationPath(this.root, "aio-file-operator/settings.lock");
         };
         this.verifyLock = check;
         try {
@@ -272,7 +270,7 @@ export class FileOperatorSettingsRepository {
     return {
       config,
       revision: hash(config),
-      workspace: await applicationPath(this.root, "workspace"),
+      workspace: applicationPath(this.root, "workspace"),
       securityAudit: structuredClone(state.securityAudit),
       auditRevision: hash([
         state.securityAuditGeneration ?? null,
@@ -313,15 +311,14 @@ export class FileOperatorSettingsRepository {
         "文件安全配置已有外部更新，请保留当前编辑并重新加载"
       );
     if (raw !== null && loaded[META] === undefined) {
-      const backup = await applicationPath(
+      const backup = applicationPath(
         this.root,
         "aio-file-operator/backups/config-" + hash(raw) + ".json"
       );
       await writeAtomic(backup, raw);
     }
     await this.verifyLock();
-    await writeAtomic(await applicationPath(this.root, FILE), text);
-    await applicationPath(this.root, FILE);
+    await writeAtomic(applicationPath(this.root, FILE), text);
   }
   save(command: FileOperatorSettingsSave) {
     assertJson(command);

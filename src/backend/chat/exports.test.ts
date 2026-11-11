@@ -629,3 +629,19 @@ it.each(["restart", "rollback"] as const)(
     );
   }
 );
+
+it("exports through a user-selected directory junction", async () => {
+  const volume = path.join(home, "export-volume");
+  await fs.rename(external, volume);
+  await fs.symlink(
+    volume,
+    external,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const args = await saveArgs();
+  const done = await run(args);
+  expect(done.status).toBe("completed");
+  expect(await fs.readFile(path.join(volume, "export.md"), "utf8")).toBe(
+    (await preview(await options())).content
+  );
+});

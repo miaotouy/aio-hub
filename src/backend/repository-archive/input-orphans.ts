@@ -81,7 +81,7 @@ export async function inspectUnregisteredInputs(
     inputOrphanProblem?: string;
   } = {};
   try {
-    const directory = await applicationPath(root, REPOSITORY_INPUT_ROOT);
+    const directory = applicationPath(root, REPOSITORY_INPUT_ROOT);
     await direct(directory);
     const known = ownership(root, db, retained);
     const pendingCount = Number(
@@ -158,7 +158,7 @@ export async function reviewInputDirectory(
   if (!UUID.test(name) || !/^[a-f0-9]{64}$/.test(token))
     fail("请刷新遗留导入目录后重新确认");
   const relative = REPOSITORY_INPUT_ROOT + "/" + name;
-  const directory = await applicationPath(root, relative);
+  const directory = applicationPath(root, relative);
   await direct(directory);
   const before = await stat(directory);
   if (!before?.isDirectory() || before.isSymbolicLink())

@@ -147,7 +147,7 @@ export function createFileOperatorTool(
   ): Promise<JsonValue> {
     const filename =
       method === "get_working_directory"
-        ? await applicationPath(root, "workspace")
+        ? applicationPath(root, "workspace")
         : targetPath(
             text(args.path ?? args.directoryPath ?? args.sourcePath, "路径")
           );
@@ -550,7 +550,7 @@ export function createFileOperatorTool(
       invoke: (args, context) => invoke(metadata.name, args, context),
     })),
     async getExtraPromptContext(_settings, signal) {
-      const workspace = await applicationPath(root, "workspace");
+      const workspace = applicationPath(root, "workspace");
       const policy = await load();
       signal.throwIfAborted();
       const security = new FileSecurity(policy);

@@ -139,14 +139,13 @@ export class LlmChatPersistence {
     relative: string,
     operation: (check: () => Promise<void>) => Promise<T>
   ): Promise<T> {
-    const target = await applicationPath(this.root, relative);
+    const target = applicationPath(this.root, relative);
     const key = process.platform === "win32" ? target.toLowerCase() : target;
     const task = (pathQueues.get(key) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
-        await applicationPath(this.root, relative);
         await fs.mkdir(path.dirname(target), { recursive: true });
-        const lockfilePath = await applicationPath(
+        const lockfilePath = applicationPath(
           this.root,
           relative + ".electron-lock"
         );
@@ -164,8 +163,6 @@ export class LlmChatPersistence {
         const check = async () => {
           if (compromised)
             throw new Error("会话保存锁已失效，请重试", { cause: compromised });
-          await applicationPath(this.root, relative);
-          await applicationPath(this.root, relative + ".electron-lock");
         };
         try {
           await check();
@@ -185,10 +182,7 @@ export class LlmChatPersistence {
   }
   private async read(relative: string): Promise<string | undefined> {
     try {
-      return await fs.readFile(
-        await applicationPath(this.root, relative),
-        "utf8"
-      );
+      return await fs.readFile(applicationPath(this.root, relative), "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
       throw error;
@@ -216,13 +210,13 @@ export class LlmChatPersistence {
     content: string,
     check: () => Promise<void>
   ) {
-    const target = await applicationPath(this.root, relative);
+    const target = applicationPath(this.root, relative);
     await fs.mkdir(path.dirname(target), { recursive: true });
     const tempRelative = path.posix.join(
       path.posix.dirname(relative),
       "." + path.posix.basename(relative) + "." + randomUUID() + ".tmp"
     );
-    const temp = await applicationPath(this.root, tempRelative);
+    const temp = applicationPath(this.root, tempRelative);
     const handle = await fs.open(temp, "wx");
     let writeMs = 0,
       syncMs = 0;
@@ -238,7 +232,7 @@ export class LlmChatPersistence {
         await handle.close();
       }
       await check();
-      await applicationPath(this.root, tempRelative);
+
       const start = performance.now();
       await fs.rename(temp, target);
       return { writeMs, syncMs, replaceMs: performance.now() - start };
@@ -323,12 +317,12 @@ export class LlmChatPersistence {
         await this.withLock(snapshots, async (snapshotCheck) => {
           await snapshotCheck();
           await check();
-          await fs.rm(await applicationPath(this.root, snapshots), {
+          await fs.rm(applicationPath(this.root, snapshots), {
             force: true,
           });
         });
         await check();
-        const target = await applicationPath(this.root, relative);
+        const target = applicationPath(this.root, relative);
         try {
           await fs.lstat(target);
         } catch (error) {
@@ -336,7 +330,7 @@ export class LlmChatPersistence {
             return { movedToTrash: false };
           throw error;
         }
-        const trash = await applicationPath(
+        const trash = applicationPath(
           this.root,
           "llm-chat/sessions-trash/" + id + "." + randomUUID() + ".json"
         );

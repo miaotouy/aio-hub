@@ -353,7 +353,7 @@ it("applies plugin policy and persisted tool availability before code starts, an
     { id: "resident", status: "disabled" },
   ]);
 });
-it("rejects changed or redirected code sources and reports unrelated corrupt plugins without blocking healthy tools", async () => {
+it("rejects changed sources and out-of-domain links while allowing in-domain aliases and healthy plugins", async () => {
   const folder = await fixture("guard");
   await fixture("healthy");
   await fs.mkdir(path.join(root, "plugins/broken"), { recursive: true });
@@ -375,6 +375,15 @@ it("rejects changed or redirected code sources and reports unrelated corrupt plu
   await fs.rename(bin, bin + "-real");
   await fs.symlink(
     bin + "-real",
+    bin,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  expect((await call("guard")).status).toBe("completed");
+  await fs.unlink(bin);
+  const external = path.join(root, "external-bin");
+  await fs.rename(bin + "-real", external);
+  await fs.symlink(
+    external,
     bin,
     process.platform === "win32" ? "junction" : "dir"
   );

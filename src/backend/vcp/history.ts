@@ -130,12 +130,9 @@ export class VcpHistory {
         "VCP_HISTORY_LOCK_LOST",
         "VCP 历史记录写锁失效，请重新启动应用"
       );
-    const dir = await applicationPath(this.root, "vcp-connector");
+    const dir = applicationPath(this.root, "vcp-connector");
     await fs.mkdir(dir, { recursive: true });
-    const target = await applicationPath(
-      this.root,
-      "vcp-connector/runtime.lock"
-    );
+    const target = applicationPath(this.root, "vcp-connector/runtime.lock");
     try {
       this.release ??= await lock(target, {
         realpath: false,
@@ -165,12 +162,12 @@ export class VcpHistory {
     this.loading = (async () => {
       await this.ensureOwner();
       try {
-        this.raw = await readHistory(await applicationPath(this.root, FILE));
+        this.raw = await readHistory(applicationPath(this.root, FILE));
         if (this.raw !== null) {
           this.value = parseHistory(this.raw);
         }
         this.legacy = this.raw !== null && this.value[META] === undefined;
-        await applicationPath(this.root, FILE);
+
         this.loaded = true;
         this.error = "";
       } catch (e) {
@@ -229,7 +226,7 @@ export class VcpHistory {
   }
   async validateArchive(paths?: readonly string[]) {
     if (paths && !paths.some((path) => path.toLowerCase() === FILE)) return;
-    parseHistory(await readHistory(await applicationPath(this.root, FILE)));
+    parseHistory(await readHistory(applicationPath(this.root, FILE)));
   }
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     if (this.closing)
@@ -251,7 +248,7 @@ export class VcpHistory {
         "VCP_HISTORY_LOCK_LOST",
         "VCP 历史记录写锁失效，请重新启动应用"
       );
-    const filename = await applicationPath(this.root, FILE);
+    const filename = applicationPath(this.root, FILE);
     const original = await readHistory(filename);
     if (original !== this.raw)
       throw new ToolRuntimeError(
@@ -263,7 +260,7 @@ export class VcpHistory {
     if (this.raw !== null && this.legacy) {
       const digest = createHash("sha256").update(this.raw).digest("hex");
       await writeAtomic(
-        await applicationPath(
+        applicationPath(
           this.root,
           "vcp-connector/backups/messages-" + digest + ".json"
         ),
@@ -271,7 +268,7 @@ export class VcpHistory {
         0o600
       );
     }
-    await writeAtomic(await applicationPath(this.root, FILE), content, 0o600);
+    await writeAtomic(applicationPath(this.root, FILE), content, 0o600);
     this.raw = content;
     this.legacy = false;
   }

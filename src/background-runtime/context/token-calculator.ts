@@ -72,7 +72,7 @@ async function readText(
   maxBytes: number,
   optional = false
 ): Promise<string | undefined> {
-  const target = await applicationPath(root, relative);
+  const target = applicationPath(root, relative);
   let file;
   try {
     file = await fs.open(target, "r");
@@ -176,7 +176,7 @@ export class NodeTokenCalculator {
       )
         throw new Error("未知内置 Tokenizer");
       const read = async (name: string) => {
-        const target = await applicationPath(
+        const target = applicationPath(
           this.options.bundledAssetsDir,
           `${profile.id}/${name}.gz`
         );

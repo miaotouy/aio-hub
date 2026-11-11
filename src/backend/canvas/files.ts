@@ -11,6 +11,7 @@ import { watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import {
+  containedApplicationPath,
   applicationPath,
   writeAtomic,
 } from "../../background-runtime/host/application-files";
@@ -66,11 +67,11 @@ export class CanvasFiles {
     while (!this.ready && this.archiveBarrier) await this.archiveBarrier;
     if (this.closing) fail("CANVAS_STOPPED", "画布服务正在退出");
     await (this.ready ??= (async () => {
-      await fs.mkdir(await applicationPath(this.root, "backend"), {
+      await fs.mkdir(applicationPath(this.root, "backend"), {
         recursive: true,
       });
       this.db = await openSessionDatabase(
-        await applicationPath(this.root, "backend/canvas-files.sqlite")
+        applicationPath(this.root, "backend/canvas-files.sqlite")
       );
       this.db.exec(FILES_SCHEMA);
       await this.recoverPrepared();
@@ -79,7 +80,7 @@ export class CanvasFiles {
           "UPDATE canvas_candidates SET status='interrupted',error=? WHERE status='pending'"
         )
         .run("写入审批已中断，候选内容已保留，请重新确认后恢复");
-      const projects = await applicationPath(this.root, "canvases/projects");
+      const projects = applicationPath(this.root, "canvases/projects");
       await fs.mkdir(projects, { recursive: true });
       try {
         this.watcher = watch(
@@ -197,7 +198,10 @@ export class CanvasFiles {
         "文件路径越出画布或使用了保留名称，请重新选择文件"
       );
     }
-    return applicationPath(this.root, `canvases/projects/${id}/${relative}`);
+    return containedApplicationPath(
+      applicationPath(this.root, `canvases/projects/${id}`),
+      relative
+    );
   }
   private async boundedRead(filename: string, max = MAX_FILE) {
     const handle = await fs.open(filename, "r");
@@ -251,7 +255,7 @@ export class CanvasFiles {
   }
   private async metadata(id: string): Promise<CanvasMetadata> {
     await this.projectPath(id);
-    const target = await applicationPath(
+    const target = applicationPath(
       this.root,
       `canvases/projects/${id}/.canvas.json`
     );

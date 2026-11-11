@@ -622,3 +622,39 @@ it("keeps a later failed restore frozen when an earlier preservation request is 
   });
   expect(await read("module/a")).toBe("external-second");
 });
+
+it("restores a selected module through its mounted data directory and confines imported filenames", async () => {
+  const volume = path.join(root, "module-volume"),
+    outside = path.join(root, "external-volume");
+  await Promise.all([fs.mkdir(volume), fs.mkdir(outside)]);
+  await fs.symlink(
+    volume,
+    path.join(root, "module"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  await fs.writeFile(path.join(volume, "settings.json"), "old");
+  await transaction.run(
+    "mounted-restore",
+    [file("module/settings.json", "new")],
+    false,
+    async () => {
+      db.prepare("INSERT INTO receipts VALUES(?)").run("mounted-restore");
+    }
+  );
+  expect(await fs.readFile(path.join(volume, "settings.json"), "utf8")).toBe(
+    "new"
+  );
+  await fs.symlink(
+    outside,
+    path.join(volume, "escape"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  await expect(
+    transaction.run(
+      "escaped-restore",
+      [file("module/escape/private.json", "blocked")],
+      false,
+      async () => {}
+    )
+  ).rejects.toThrow("超出所属数据目录");
+});

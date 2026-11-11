@@ -21,7 +21,7 @@ import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { skillInstruction } from "./skill-agent";
 import {
-  applicationPath,
+  applicationDomainPath,
   relativeApplicationPath,
 } from "../host/application-files";
 import { absoluteFilePath as filePath } from "../host/application-files";
@@ -177,7 +177,7 @@ export class SkillManager {
     return task;
   }
   private target(relative: string) {
-    return applicationPath(this.host.root, relative);
+    return applicationDomainPath(this.host.root, relative);
   }
   private async bundles(): Promise<BundleMetadata[]> {
     const directory = await this.target("skills/_bundles");

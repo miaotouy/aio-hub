@@ -13,10 +13,16 @@ import { isDeepStrictEqual } from "node:util";
 import { openSessionDatabase } from "../chat/database";
 import { lock } from "proper-lockfile";
 import {
+  containedApplicationPath,
+  canonicalPath,
+  applicationDomainPath,
   applicationPath,
   relativeApplicationPath,
 } from "../../background-runtime/host/application-files";
-import { FileSecurity } from "../../background-runtime/host/file-security";
+import {
+  FileSecurity,
+  withinPath,
+} from "../../background-runtime/host/file-security";
 import { REPOSITORY_DOMAIN_PATHS } from "../../shared/runtime/repository-archive";
 import {
   FileReplacementJournals,
@@ -143,10 +149,7 @@ export class RepositoryFileTransaction {
       .catch(() => {})
       .then(async () => {
         if (this.uncertain && !recoveryControl) throw this.uncertain;
-        const directory = await applicationPath(
-          this.root,
-          REPOSITORY_RESTORE_ROOT
-        );
+        const directory = applicationPath(this.root, REPOSITORY_RESTORE_ROOT);
         await fs.mkdir(directory, { recursive: true, mode: 0o700 });
         let compromised: unknown;
         let release: () => Promise<void>;
@@ -377,7 +380,7 @@ export class RepositoryFileTransaction {
         total = 0;
       for (const file of input) {
         this.checkLock();
-        const target = await applicationPath(this.root, file.relative),
+        const target = await applicationDomainPath(this.root, file.relative),
           before = await stat(target);
         if (before && (!before.isFile() || before.isSymbolicLink()))
           invalid("配置恢复目标包含链接或特殊文件，请先检查目标路径");
@@ -421,14 +424,29 @@ export class RepositoryFileTransaction {
         if (content.byteLength > MAX_FILE || total > MAX_TOTAL)
           invalid("合并后的配置内容超过恢复限量");
         plan.push({
-          target,
+          target: await canonicalPath(target),
           content,
           expected: before ? version(before) : null,
         });
       }
+      const domainRoots = await Promise.all(
+        [
+          ...new Set(
+            input.map((file) => {
+              const first = file.relative.indexOf("/");
+              return first < 0
+                ? this.root
+                : applicationPath(this.root, file.relative.slice(0, first));
+            })
+          ),
+        ].map(async (declared) => ({
+          declared,
+          real: await canonicalPath(declared),
+        }))
+      );
       const security = new FileSecurity({
         sandboxMode: "whitelist",
-        allowedDirectories: [this.root],
+        allowedDirectories: domainRoots.map((domain) => domain.real),
         blackListRules: [],
         maxFileSize: MAX_FILE,
       });
@@ -437,12 +455,19 @@ export class RepositoryFileTransaction {
         guard: async (paths: string[] = []) => {
           this.checkLock();
           for (const filename of paths) {
-            const relative = path.relative(this.root, filename);
-            if (!relative) {
-              if ((await fs.lstat(this.root)).isSymbolicLink()) invalid();
-            } else
-              await applicationPath(
-                this.root,
+            const real = await canonicalPath(filename);
+            const domain = domainRoots.find((value) =>
+              withinPath(real, value.real)
+            );
+            if (
+              !domain ||
+              (await canonicalPath(domain.declared)) !== domain.real
+            )
+              invalid("配置恢复目录已变化，请检查目标目录后重试");
+            const relative = path.relative(domain.real, real);
+            if (relative)
+              await containedApplicationPath(
+                domain.real,
                 relative.split(path.sep).join("/")
               );
           }
@@ -501,10 +526,7 @@ export async function repositoryFileCommitted(
   root: string,
   operationId: string
 ): Promise<boolean> {
-  const filename = await applicationPath(
-    root,
-    "llm-chat/session-repository.sqlite"
-  );
+  const filename = applicationPath(root, "llm-chat/session-repository.sqlite");
   const info = await stat(filename);
   if (!info) return false;
   if (!info.isFile() || info.isSymbolicLink())
@@ -543,7 +565,7 @@ export async function readRepositoryFiles(
   )
     invalid();
   const read = async (relative: string, maximum: number) => {
-    const filename = await applicationPath(root, relative),
+    const filename = applicationPath(root, relative),
       before = await fs.lstat(filename);
     if (!before.isFile() || before.isSymbolicLink() || before.size > maximum)
       invalid();
@@ -568,7 +590,7 @@ export async function readRepositoryFiles(
         version(before) !== version(await fs.lstat(filename))
       )
         invalid("配置暂存文件已变化");
-      await applicationPath(root, relative);
+
       return data;
     } finally {
       await handle.close();

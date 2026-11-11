@@ -16,9 +16,9 @@ export function archivedCanvasDomain(
   prepare: Parameters<typeof repositoryDomain>[4]
 ) {
   const open = async () => {
-    await fs.mkdir(await applicationPath(root, "backend"), { recursive: true });
+    await fs.mkdir(applicationPath(root, "backend"), { recursive: true });
     const db = await openSessionDatabase(
-      await applicationPath(root, REPOSITORY_DOMAIN_PATHS[key])
+      applicationPath(root, REPOSITORY_DOMAIN_PATHS[key])
     );
     try {
       db.exec(schema);

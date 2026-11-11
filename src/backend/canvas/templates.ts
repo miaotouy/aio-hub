@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { applicationPath } from "../../background-runtime/host/application-files";
+import {
+  containedApplicationPath,
+  applicationPath,
+} from "../../background-runtime/host/application-files";
 import { normalizeCanvasRelativePath } from "../../shared/canvas/paths";
 import type { CanvasTemplateOption } from "../../shared/canvas/projects";
 import {
@@ -34,7 +37,7 @@ export class CanvasTemplates {
   private async roots() {
     return {
       builtin: this.builtinRoot,
-      user: await applicationPath(this.root, "canvases/templates/user"),
+      user: applicationPath(this.root, "canvases/templates/user"),
     };
   }
   async read(key: string) {
@@ -48,9 +51,9 @@ export class CanvasTemplates {
         "CANVAS_TEMPLATE_MISSING",
         "内置模板资源尚未就绪，请重新启动应用"
       );
-    const bundle = await applicationPath(root, id);
+    const bundle = await containedApplicationPath(root, id);
     const manifest = await readCanvasBytes(
-      await applicationPath(bundle, "template.json")
+      await containedApplicationPath(bundle, "template.json")
     );
     if (!manifest.bytes)
       canvasFailure("CANVAS_TEMPLATE_MISSING", "模板已移除，请刷新模板列表");
@@ -73,7 +76,7 @@ export class CanvasTemplates {
         "模板清单损坏，请检查 template.json"
       );
     const entryFile = normalizeCanvasRelativePath(value.entryFile);
-    const filesRoot = await applicationPath(bundle, "files"),
+    const filesRoot = await containedApplicationPath(bundle, "files"),
       tree = await canvasTree(filesRoot);
     for (const relative of tree.files) normalizeCanvasRelativePath(relative);
     if (!tree.files.includes(entryFile))
@@ -138,8 +141,8 @@ export class CanvasTemplates {
       canvasFailure("CANVAS_TEMPLATE_CONFLICT", "模板已更新，请刷新后重新选择");
     for (const relative of template.files) {
       signal.throwIfAborted();
-      const from = await applicationPath(template.filesRoot, relative),
-        to = await applicationPath(destination, relative);
+      const from = await containedApplicationPath(template.filesRoot, relative),
+        to = await containedApplicationPath(destination, relative);
       const value = await readCanvasBytes(from, 64 * 1024 * 1024);
       if (!value.bytes)
         canvasFailure(

@@ -107,13 +107,12 @@ export function repositoryDomain(
         !isRepositoryInputPath(relative, "domain")
       )
         throw Error("数据库备份暂存路径无效");
-      const source = await applicationPath(root, relative);
-      for (const suffix of ["-wal", "-shm", "-journal"])
-        await applicationPath(root, relative + suffix);
+      const source = applicationPath(root, relative);
+
       const info = await fs.lstat(source);
       if (!info.isFile() || info.isSymbolicLink() || !info.size)
         throw Error("数据库备份文件无效");
-      const target = await applicationPath(root, REPOSITORY_DOMAIN_PATHS[key]);
+      const target = applicationPath(root, REPOSITORY_DOMAIN_PATHS[key]);
       return scope(async (db) => {
         // Keep the owning connection open and idle. Bun's soft-close can retain statement locks.
         db.exec("PRAGMA journal_mode=DELETE");

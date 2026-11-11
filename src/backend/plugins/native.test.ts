@@ -250,7 +250,7 @@ it("rejects null, invalid UTF-8 and oversized native output while freeing return
     expect((await call(method)).status).toBe("failed");
   expect((await call("identity")).result).toMatchObject({ freed: 2 });
 });
-it("drains active native work before disable and refuses redirected libraries on reload", async () => {
+it("drains active native work before disable, permits in-domain aliases and rejects external library links", async () => {
   const folder = await fixture();
   await runtime.refresh();
   const work = await submit("block");
@@ -269,6 +269,17 @@ it("drains active native work before disable and refuses redirected libraries on
   const filename = path.join(folder, path.basename(binary));
   await fs.rename(filename, filename + ".old");
   await fs.symlink(filename + ".old", filename, "file");
+  await policy(true);
+  expect(runtime.snapshot().entries[0].status).toBe("running");
+  expect((await call("echo")).status).toBe("completed");
+  await policy(false);
+  await fs.unlink(filename);
+  const external = path.join(
+    root,
+    "external-native-library" + path.extname(binary)
+  );
+  await fs.copyFile(filename + ".old", external);
+  await fs.symlink(external, filename, "file");
   await policy(true);
   expect(runtime.snapshot().entries[0].status).toBe("failed");
 });

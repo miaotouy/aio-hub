@@ -223,11 +223,11 @@ export class CanvasProjects {
   }
   async initialize() {
     await (this.ready ??= (async () => {
-      await fs.mkdir(await applicationPath(this.root, "backend"), {
+      await fs.mkdir(applicationPath(this.root, "backend"), {
         recursive: true,
       });
       this.db = await openSessionDatabase(
-        await applicationPath(this.root, "backend/canvas-projects.sqlite")
+        applicationPath(this.root, "backend/canvas-projects.sqlite")
       );
       this.db.exec(PROJECTS_SCHEMA);
       if (
@@ -238,12 +238,12 @@ export class CanvasProjects {
           .get()
       ) {
         const original = await readCanvasBytes(
-          await applicationPath(this.root, "canvases/projects.json")
+          applicationPath(this.root, "canvases/projects.json")
         );
         // Content-addressed backup is safe to repeat if the process stopped before the migration marker.
         if (original.bytes) {
           const filename = "index-legacy-" + hash(original.bytes) + ".json";
-          const target = await applicationPath(
+          const target = applicationPath(
             this.root,
             "canvases/backups/" + filename
           );
@@ -266,7 +266,7 @@ export class CanvasProjects {
       }
       try {
         this.watcher = watch(
-          await applicationPath(this.root, "canvases"),
+          applicationPath(this.root, "canvases"),
           { recursive: true },
           (_event, filename) => {
             const name = String(filename ?? "").replace(/\\/g, "/");
@@ -309,7 +309,7 @@ export class CanvasProjects {
   }
   private async index(): Promise<IndexState> {
     const raw = await readCanvasBytes(
-      await applicationPath(this.root, "canvases/projects.json")
+      applicationPath(this.root, "canvases/projects.json")
     );
     if (!raw.bytes) return { ...raw, value: emptyIndex() };
     try {
@@ -358,9 +358,7 @@ export class CanvasProjects {
     let treeRevision = hash("missing");
     if (exists) {
       treeRevision = (await canvasTree(base)).revision;
-      const raw = await readCanvasBytes(
-        await applicationPath(base, ".canvas.json")
-      );
+      const raw = await readCanvasBytes(applicationPath(base, ".canvas.json"));
       try {
         const value = raw.bytes ? parseCanvasJson(raw.bytes) : null;
         if (!validMetadata(value, id)) throw new Error();
@@ -383,7 +381,7 @@ export class CanvasProjects {
     const index = await this.index(),
       ids = new Set(index.value.projects.map((item) => item.id)),
       issues = index.error ? [index.error] : [];
-    const root = await applicationPath(this.root, "canvases/projects");
+    const root = applicationPath(this.root, "canvases/projects");
     await fs.mkdir(root, { recursive: true });
     for (const entry of await fs.readdir(root, { withFileTypes: true })) {
       try {
@@ -499,9 +497,9 @@ export class CanvasProjects {
   private async swapState(plan: Plan) {
     if (!plan.swap) return true;
     const swap = plan.swap,
-      project = await applicationPath(this.root, swap.project),
-      backup = await applicationPath(this.root, swap.backup),
-      stage = await applicationPath(this.root, swap.stage);
+      project = applicationPath(this.root, swap.project),
+      backup = applicationPath(this.root, swap.backup),
+      stage = applicationPath(this.root, swap.stage);
     return (
       !(await present(stage)) &&
       (await present(project)) &&
@@ -512,8 +510,8 @@ export class CanvasProjects {
   }
   private async moveState(plan: Plan) {
     if (!plan.move) return true;
-    const from = await applicationPath(this.root, plan.move.from),
-      to = await applicationPath(this.root, plan.move.to);
+    const from = applicationPath(this.root, plan.move.from),
+      to = applicationPath(this.root, plan.move.to);
     return (
       !(await present(from)) &&
       (await present(to)) &&
@@ -531,7 +529,7 @@ export class CanvasProjects {
       return false;
     if (plan.metadata) {
       const raw = await readCanvasBytes(
-        await applicationPath(this.root, plan.metadata.path)
+        applicationPath(this.root, plan.metadata.path)
       );
       if (!raw.bytes || hash(raw.bytes) !== hash(plan.metadata.after))
         return false;
@@ -575,8 +573,8 @@ export class CanvasProjects {
     if ((await this.index()).revision !== plan.indexBefore)
       fail("CANVAS_INDEX_CONFLICT", "项目索引已变化，请刷新后重试");
     if (plan.move) {
-      const from = await applicationPath(this.root, plan.move.from),
-        to = await applicationPath(this.root, plan.move.to);
+      const from = applicationPath(this.root, plan.move.from),
+        to = applicationPath(this.root, plan.move.to);
       if (
         (await present(to)) ||
         !(await present(from)) ||
@@ -594,9 +592,9 @@ export class CanvasProjects {
     }
     if (plan.swap) {
       const swap = plan.swap,
-        project = await applicationPath(this.root, swap.project),
-        backup = await applicationPath(this.root, swap.backup),
-        stage = await applicationPath(this.root, swap.stage);
+        project = applicationPath(this.root, swap.project),
+        backup = applicationPath(this.root, swap.backup),
+        stage = applicationPath(this.root, swap.stage);
       if (
         (await present(backup)) ||
         !(await present(project)) ||
@@ -625,7 +623,7 @@ export class CanvasProjects {
         );
     }
     if (plan.metadata) {
-      const target = await applicationPath(this.root, plan.metadata.path);
+      const target = applicationPath(this.root, plan.metadata.path);
       if ((await readCanvasBytes(target)).revision !== plan.metadata.before)
         fail("CANVAS_PROJECT_CONFLICT", "项目元数据已变化，请刷新后重试");
       await writeAtomic(target, plan.metadata.after);
@@ -637,7 +635,7 @@ export class CanvasProjects {
         "项目索引已变化，项目现场已保留，请检查后修复索引"
       );
     await writeAtomic(
-      await applicationPath(this.root, "canvases/projects.json"),
+      applicationPath(this.root, "canvases/projects.json"),
       plan.indexAfter
     );
     if (!(await this.published(plan)))
@@ -696,7 +694,7 @@ export class CanvasProjects {
       this.begin(id, fingerprint, canvasId, input.name);
       return this.settle(id, async () => {
         const stageRelative = "canvases/staging/" + hash(id),
-          stage = await applicationPath(this.root, stageRelative);
+          stage = applicationPath(this.root, stageRelative);
         await fs.mkdir(path.dirname(stage), { recursive: true });
         await fs.mkdir(stage, { recursive: false });
         const template = await this.templates.copy(
@@ -727,7 +725,7 @@ export class CanvasProjects {
           ).length,
         };
         await writeAtomic(
-          await applicationPath(stage, ".canvas.json"),
+          applicationPath(stage, ".canvas.json"),
           JSON.stringify(metadata, null, 2)
         );
         const current = await this.index();
@@ -822,7 +820,7 @@ export class CanvasProjects {
             fail("CANVAS_ENTRY_MISSING", "入口文件不存在，请选择项目内的文件");
           metadata = { ...snapshot.metadata, entryFile };
           const raw = await readCanvasBytes(
-            await applicationPath(base, ".canvas.json")
+            applicationPath(base, ".canvas.json")
           );
           await backupCanvasBytes(
             this.root,
@@ -897,7 +895,7 @@ export class CanvasProjects {
         });
       return this.settle(id, async () => {
         const stageRelative = "canvases/staging/" + hash(id),
-          stage = await applicationPath(this.root, stageRelative);
+          stage = applicationPath(this.root, stageRelative);
         await fs.mkdir(path.dirname(stage), { recursive: true });
         await fs.mkdir(stage, { recursive: false });
         await copyCanvasTree(base, stage, signal);
@@ -915,7 +913,7 @@ export class CanvasProjects {
           ...(input.action === "commit" ? { updatedAt: Date.now() } : {}),
         };
         await writeAtomic(
-          await applicationPath(stage, ".canvas.json"),
+          applicationPath(stage, ".canvas.json"),
           JSON.stringify(metadata, null, 2)
         );
         const current = await this.index();
@@ -965,7 +963,7 @@ export class CanvasProjects {
     ];
     for (const relative of candidates) {
       if (!relative) continue;
-      const filename = await applicationPath(this.root, relative);
+      const filename = applicationPath(this.root, relative);
       if (await present(filename)) return filename;
     }
     return null;
@@ -994,7 +992,7 @@ export class CanvasProjects {
             )[plan.kind] + "的完整项目已保留，恢复时也会保留当前项目";
         if (plan.swap) {
           try {
-            const backup = await applicationPath(this.root, plan.swap.backup),
+            const backup = applicationPath(this.root, plan.swap.backup),
               project = await this.project(plan.canvasId),
               index = await this.index();
             if (
@@ -1028,11 +1026,8 @@ export class CanvasProjects {
               const index = await this.index();
               if (!index.error) {
                 revision = hash(
-                  (
-                    await canvasTree(
-                      await applicationPath(this.root, plan.move.to)
-                    )
-                  ).revision +
+                  (await canvasTree(applicationPath(this.root, plan.move.to)))
+                    .revision +
                     stableJson(
                       indexJson(
                         index.value.projects.find(
@@ -1089,7 +1084,7 @@ export class CanvasProjects {
       if (!original.swap && (await present(target)))
         fail("CANVAS_PROJECT_PRESENT", "同名项目目录已存在，请先处理后重试");
       const raw = await readCanvasBytes(
-        await applicationPath(this.root, sourceRelative + "/.canvas.json")
+        applicationPath(this.root, sourceRelative + "/.canvas.json")
       );
       let metadata: CanvasMetadata | undefined;
       try {
@@ -1130,7 +1125,7 @@ export class CanvasProjects {
           (item) => item.id === original.canvasId
         ),
       };
-      const source = await applicationPath(this.root, sourceRelative),
+      const source = applicationPath(this.root, sourceRelative),
         revision = (await canvasTree(source)).revision;
       if (original.swap && (await present(target)))
         plan.swap = {

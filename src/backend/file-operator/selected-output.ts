@@ -27,28 +27,32 @@ export async function prepareSelectedFile(
 ) {
   const destination = absoluteFilePath(target),
     directory = path.dirname(destination),
-    appRoot = await canonicalPath(root);
+    appRoot = await canonicalPath(root),
+    realDirectory = await canonicalPath(directory);
   const invalid = (message: string): never => {
     throw new ToolRuntimeError("EXPORT_PATH_INVALID", message);
   };
   const direct = async (name: string) => {
-    if (path.relative(name, await canonicalPath(name)))
-      invalid("导出路径包含重定向链接，请重新选择路径");
-    if (withinPath(name, appRoot)) invalid("请选择应用数据目录以外的导出路径");
+    const resolved = await canonicalPath(name);
+    if (!withinPath(resolved, realDirectory)) invalid("导出路径超出选择目录");
+    if (withinPath(resolved, appRoot) || withinPath(name, root))
+      invalid("请选择应用数据目录以外的导出路径");
   };
   await direct(directory);
   await direct(destination);
-  const parent = await fs.lstat(directory);
-  if (!parent.isDirectory() || parent.isSymbolicLink())
-    invalid("请选择已有的导出目录");
+  const parent = await fs.stat(directory);
+  if (!parent.isDirectory()) invalid("请选择已有的导出目录");
   const guard = async (paths: string[] = []) => {
     context.signal.throwIfAborted();
     await direct(directory);
-    const current = await fs.lstat(directory);
+    if ((await canonicalPath(directory)) !== realDirectory)
+      invalid("导出目录已变化，请重新选择目录");
+    const current = await fs.stat(directory);
     if (!current.isDirectory() || identity(current) !== identity(parent))
       invalid("导出目录已变化，请重新选择目录");
     for (const name of paths) {
-      if (!withinPath(name, directory)) invalid("导出路径超出选择目录");
+      if (!withinPath(await canonicalPath(name), realDirectory))
+        invalid("导出路径超出选择目录");
       await direct(name);
     }
   };

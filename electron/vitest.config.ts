@@ -12,7 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import path from "node:path";
 import { defineConfig } from "vitest/config";
 export default defineConfig({
-  test: { include: ["electron/**/*.test.ts"], environment: "node" },
+  test: {
+    include: ["electron/**/*.test.ts"],
+    environment: "node",
+    globalSetup: ["src/backend/file-metadata-test-setup.ts"],
+    env: {
+      AIO_FILE_METADATA_RUNTIME_ROOT: path.resolve(
+        ".tmp/electron-file-metadata",
+        String(process.pid)
+      ),
+    },
+  },
 });

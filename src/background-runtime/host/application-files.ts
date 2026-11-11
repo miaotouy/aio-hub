@@ -70,20 +70,43 @@ export function relativeApplicationPath(value: unknown): string {
   }
   return parts.join("/");
 }
-export async function applicationPath(
+/** Fixed private names need lexical validation only; trusted data subdirectories may be mounted. */
+export function applicationPath(root: string, relative: unknown): string {
+  const safe = relativeApplicationPath(relative);
+  return path.join(absoluteFilePath(root), ...safe.split("/"));
+}
+
+/** External names stay inside their domain, including through links beneath its mounted root. */
+export async function containedApplicationPath(
+  domainRoot: string,
+  relative: unknown
+): Promise<string> {
+  const target = applicationPath(domainRoot, relative);
+  const [realRoot, realTarget] = await Promise.all([
+    canonicalPath(domainRoot),
+    canonicalPath(target),
+  ]);
+  const inside = path.relative(realRoot, realTarget);
+  if (
+    inside === ".." ||
+    inside.startsWith(".." + path.sep) ||
+    path.isAbsolute(inside)
+  )
+    throw new Error("资源路径超出所属数据目录，请检查目录中的链接");
+  return target;
+}
+
+/** Imported app-relative names use their top-level data directory as the mounted domain. */
+export function applicationDomainPath(
   root: string,
   relative: unknown
 ): Promise<string> {
   const safe = relativeApplicationPath(relative);
-  const target = path.join(root, ...safe.split("/"));
-  const realRoot = await canonicalPath(root);
-  // Comparing against the expected real-root path also rejects links into another module.
-  if (
-    path.relative(
-      path.join(realRoot, ...safe.split("/")),
-      await canonicalPath(target)
-    )
-  )
-    throw new Error("应用路径包含重定向链接，请先处理该链接");
-  return target;
+  const separator = safe.indexOf("/");
+  return separator < 0
+    ? containedApplicationPath(root, safe)
+    : containedApplicationPath(
+        applicationPath(root, safe.slice(0, separator)),
+        safe.slice(separator + 1)
+      );
 }

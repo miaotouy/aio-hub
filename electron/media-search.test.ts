@@ -119,7 +119,7 @@ describe("persisted media history search", () => {
       searchMediaGeneratorData(root, { query: "aurora", limit: -1 })
     ).rejects.toThrow("上限");
   });
-  it("rejects a redirected history directory rather than searching another module", async () => {
+  it("searches a mounted history directory", async () => {
     await fs.mkdir(path.join(root, "media-generator"));
     const outside = path.join(root, "other-module");
     await fs.mkdir(outside);
@@ -132,8 +132,7 @@ describe("persisted media history search", () => {
       path.join(root, "media-generator/sessions"),
       process.platform === "win32" ? "junction" : "dir"
     );
-    await expect(
-      searchMediaGeneratorData(root, { query: "aurora" })
-    ).rejects.toThrow("重定向");
+    const result = await searchMediaGeneratorData(root, { query: "aurora" });
+    expect(result.map((item) => item.id)).toContain("secret");
   });
 });

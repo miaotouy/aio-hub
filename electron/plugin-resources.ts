@@ -14,7 +14,11 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { applicationPath, relativeApplicationPath } from "./application-path";
+import {
+  containedApplicationPath,
+  applicationPath,
+  relativeApplicationPath,
+} from "./application-path";
 import { filePath } from "./filesystem";
 import { pluginId } from "./plugin-packages";
 
@@ -25,11 +29,8 @@ export class PluginResources {
     private validToken: (token: string) => boolean
   ) {}
   private async installation(id: string) {
-    const directory = await applicationPath(
-      this.root,
-      "plugins/" + pluginId(id)
-    );
-    const manifest = await applicationPath(
+    const directory = applicationPath(this.root, "plugins/" + pluginId(id));
+    const manifest = applicationPath(
       this.root,
       "plugins/" + id + "/manifest.json"
     );
@@ -81,9 +82,9 @@ export class PluginResources {
     if (installed.generation !== generation)
       throw new Error("插件已更新，请重新加载");
     const relative = relativeApplicationPath(parts.join("/"));
-    const file = await applicationPath(
-      this.root,
-      "plugins/" + id + "/" + relative
+    const file = await containedApplicationPath(
+      applicationPath(this.root, "plugins/" + id),
+      relative
     );
     if (!(await fs.stat(file)).isFile()) throw new Error("插件资源不是文件");
     return file;

@@ -185,7 +185,7 @@ export class PluginManagement {
     }
   }
   private async configurationPaths() {
-    const directory = await applicationPath(this.root, "plugins-config");
+    const directory = applicationPath(this.root, "plugins-config");
     const children = await fs
       .readdir(directory, { withFileTypes: true })
       .catch((error) => {
@@ -274,9 +274,9 @@ export class PluginManagement {
       const task = previous
         .catch(() => {})
         .then(async () => {
-          const directory = await applicationPath(this.root, "backend/plugins");
+          const directory = applicationPath(this.root, "backend/plugins");
           await fs.mkdir(directory, { recursive: true });
-          const lockPath = await applicationPath(
+          const lockPath = applicationPath(
             this.root,
             `backend/plugins/${hash(relative)}.lock`
           );
@@ -302,11 +302,6 @@ export class PluginManagement {
                 "PLUGIN_LOCK_LOST",
                 "插件配置保存锁已失效，请重新加载后重试"
               );
-            await applicationPath(this.root, relative);
-            await applicationPath(
-              this.root,
-              `backend/plugins/${hash(relative)}.lock`
-            );
           };
           try {
             await check();
@@ -348,7 +343,7 @@ export class PluginManagement {
               );
             if (raw && !meta)
               await writeAtomic(
-                await applicationPath(
+                applicationPath(
                   this.root,
                   `backend/plugins/backups/${hash(relative)}-${hash(raw.toString("base64"))}.json`
                 ),
@@ -366,7 +361,7 @@ export class PluginManagement {
                 "插件文件已有外部更新，请重新加载后保存"
               );
             await writeAtomic(
-              await applicationPath(this.root, relative),
+              applicationPath(this.root, relative),
               content,
               0o600
             );

@@ -19,7 +19,11 @@ import { createHash } from "node:crypto";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import JSZip from "jszip";
-import { applicationPath, relativeApplicationPath } from "./application-files";
+import {
+  containedApplicationPath,
+  applicationPath,
+  relativeApplicationPath,
+} from "./application-files";
 import { absoluteFilePath as filePath } from "./application-files";
 import { validateZipEnvelope, type ZipEntryInfo } from "./zip-envelope";
 // Keep the host-side manifest independent of renderer services and runtime imports.
@@ -161,10 +165,7 @@ export class PluginPackages {
             return this.install(args.zipPath, args);
           case "uninstall_plugin": {
             const id = pluginId(args.pluginId);
-            const target = await applicationPath(
-              this.host.root,
-              "plugins/" + id
-            );
+            const target = applicationPath(this.host.root, "plugins/" + id);
             const info = await fs.lstat(target);
             if (!info.isDirectory() || info.isSymbolicLink())
               throw new Error("插件安装目录无效，请先处理该路径");
@@ -334,15 +335,21 @@ export class PluginPackages {
       this.signal.throwIfAborted();
       if (entry.directory) {
         if (target)
-          await fs.mkdir(path.join(target, entry.relative), {
-            recursive: true,
-          });
+          await fs.mkdir(
+            await containedApplicationPath(target, entry.relative),
+            {
+              recursive: true,
+            }
+          );
         continue;
       }
       let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
       try {
         if (target) {
-          const destination = path.join(target, entry.relative);
+          const destination = await containedApplicationPath(
+            target,
+            entry.relative
+          );
           await fs.mkdir(path.dirname(destination), { recursive: true });
           const executable =
             archive.executable === entry.relative ||
@@ -380,7 +387,7 @@ export class PluginPackages {
   ): Promise<PluginInstallResult> {
     const archive = await this.prepare(value);
     const id = archive.manifest.id;
-    const target = await applicationPath(this.host.root, "plugins/" + id);
+    const target = applicationPath(this.host.root, "plugins/" + id);
     if (
       !this.host.commitInstall &&
       (await fs.lstat(target).then(
@@ -392,10 +399,7 @@ export class PluginPackages {
       ))
     )
       throw new Error(`插件 ${id} 已安装，请先卸载`);
-    const stagingRoot = await applicationPath(
-      this.host.root,
-      ".plugin-install"
-    );
+    const stagingRoot = applicationPath(this.host.root, ".plugin-install");
     await fs.mkdir(stagingRoot, { recursive: true });
     const staging = await fs.mkdtemp(path.join(stagingRoot, "package-"));
     const relativeStaging = path
@@ -405,11 +409,11 @@ export class PluginPackages {
     try {
       await this.consume(archive, staging);
       this.signal.throwIfAborted();
-      await applicationPath(this.host.root, relativeStaging);
-      await fs.mkdir(await applicationPath(this.host.root, "plugins"), {
+
+      await fs.mkdir(applicationPath(this.host.root, "plugins"), {
         recursive: true,
       });
-      await applicationPath(this.host.root, "plugins/" + id);
+
       if (this.host.commitInstall)
         await this.host.commitInstall(
           staging,
@@ -423,7 +427,7 @@ export class PluginPackages {
     } finally {
       if (this.host.cleanupStage) await this.host.cleanupStage(staging);
       else
-        await fs.rm(await applicationPath(this.host.root, relativeStaging), {
+        await fs.rm(applicationPath(this.host.root, relativeStaging), {
           recursive: true,
           force: true,
         });

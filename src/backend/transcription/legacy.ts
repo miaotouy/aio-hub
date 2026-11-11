@@ -30,7 +30,7 @@ export async function migrateLegacyTranscriptionTasks(
   )
     return;
   let bytes: Buffer;
-  const filename = await applicationPath(root, "transcription/tasks.json");
+  const filename = applicationPath(root, "transcription/tasks.json");
   let handle;
   try {
     handle = await fs.open(filename, "r");
@@ -57,7 +57,6 @@ export async function migrateLegacyTranscriptionTasks(
     )
       throw Error("旧转写任务在读取期间变化，请重新启动后重试");
     bytes = buffer.subarray(0, size);
-    await applicationPath(root, "transcription/tasks.json");
   } finally {
     await handle.close();
   }
@@ -154,7 +153,7 @@ export async function migrateLegacyTranscriptionTasks(
     };
   });
   await writeAtomic(
-    await applicationPath(
+    applicationPath(
       root,
       "transcription/backups/tasks-" + hash(bytes.toString("base64")) + ".json"
     ),

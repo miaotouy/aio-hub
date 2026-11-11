@@ -706,3 +706,43 @@ it("bounds resource references before publishing a highly repeated import config
     fs.stat(path.join(root, "agent-manager/agents/one"))
   ).rejects.toThrow();
 });
+
+it("imports and reads private assets through a mounted Agent directory while rejecting nested escape links", async () => {
+  const directory = path.join(root, "agent-manager"),
+    volume = path.join(home, "agent-volume");
+  try {
+    await fs.rename(directory, volume);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    await fs.mkdir(volume);
+  }
+  await fs.symlink(
+    volume,
+    directory,
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const task = await run("import", {
+    agentId: "one",
+    fileName: "mounted.png",
+    source: { kind: "path", path: external },
+  });
+  expect(task.status).toBe("completed");
+  const result = task.result as { path: string };
+  expect(
+    await fs.readFile(path.join(volume, "agents/one", result.path))
+  ).toEqual(pixel);
+  expect(
+    await query("path", { agentId: "one", path: result.path })
+  ).toBeTruthy();
+  const outside = path.join(home, "escape-target");
+  await fs.mkdir(outside);
+  await fs.writeFile(path.join(outside, "private.png"), pixel);
+  await fs.symlink(
+    outside,
+    path.join(volume, "agents/one/assets/escape"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  await expect(
+    query("path", { agentId: "one", path: "assets/escape/private.png" })
+  ).rejects.toThrow("超出所属数据目录");
+});

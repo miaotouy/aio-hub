@@ -56,10 +56,9 @@ export class TranscriptionJournal {
   private async ready() {
     if (this.closing) throw Error("转写任务仓储正在退出");
     await (this.opening ??= (async () => {
-      const filename = await applicationPath(this.root, FILE);
+      const filename = applicationPath(this.root, FILE);
       await fs.mkdir(path.dirname(filename), { recursive: true });
-      for (const suffix of ["-wal", "-shm", "-journal"])
-        await applicationPath(this.root, FILE + suffix);
+
       this.db = await openSessionDatabase(filename);
       this.db
         .exec(`CREATE TABLE IF NOT EXISTS transcription_tasks (id TEXT PRIMARY KEY, operation_id TEXT UNIQUE NOT NULL, asset_id TEXT NOT NULL, status TEXT NOT NULL, body_json TEXT NOT NULL);
@@ -94,8 +93,7 @@ export class TranscriptionJournal {
         }
       }
     })());
-    for (const suffix of ["", "-wal", "-shm", "-journal"])
-      await applicationPath(this.root, FILE + suffix);
+
     return this.db!;
   }
   private run<T>(action: (db: SessionDatabase) => T): Promise<T> {

@@ -22,7 +22,11 @@ import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import JSZip from "jszip";
 import { validateZipEnvelope, type ZipLimits as Limits } from "./zip-envelope";
-import { applicationPath, relativeApplicationPath } from "./application-path";
+import {
+  applicationDomainPath,
+  applicationPath,
+  relativeApplicationPath,
+} from "./application-path";
 import { filePath, writeAtomic } from "./filesystem";
 import {
   REPOSITORY_DOMAIN_PATHS,
@@ -208,8 +212,12 @@ export class ConfigArchive {
   private async list() {
     const result: Record<string, string[]> = Object.create(null);
     for (const entry of await fs.readdir(this.root, { withFileTypes: true })) {
-      if (!entry.isDirectory() || excluded(entry.name)) continue;
-      const directory = await applicationPath(this.root, entry.name);
+      if (excluded(entry.name)) continue;
+      const directory = applicationPath(this.root, entry.name);
+      const entryInfo = entry.isSymbolicLink()
+        ? await fs.stat(directory)
+        : entry;
+      if (!entryInfo.isDirectory()) continue;
       const names: string[] = [];
       for (const file of await fs.readdir(directory, { withFileTypes: true })) {
         if (
@@ -218,7 +226,7 @@ export class ConfigArchive {
           excluded(entry.name + "/" + file.name)
         )
           continue;
-        await applicationPath(this.root, entry.name + "/" + file.name);
+        await applicationDomainPath(this.root, entry.name + "/" + file.name);
         names.push(file.name);
       }
       if (names.length) result[entry.name] = names.sort();
@@ -229,20 +237,25 @@ export class ConfigArchive {
     const zip = new JSZip();
     let count = 0,
       total = 0;
-    const visit = async (directory = "") => {
+    const visit = async (directory = "", ancestors: string[] = []) => {
+      const realDirectory = await fs.realpath(path.join(this.root, directory));
+      if (ancestors.includes(realDirectory))
+        throw new Error("配置目录包含循环链接，请先处理: " + directory);
+      const lineage = [...ancestors, realDirectory];
       for (const entry of await fs.readdir(path.join(this.root, directory), {
         withFileTypes: true,
       })) {
         const relative = directory ? directory + "/" + entry.name : entry.name;
         if (excluded(relative)) continue;
-        await applicationPath(this.root, relative);
-        if (entry.isSymbolicLink())
-          throw new Error("配置备份包含链接，请先处理: " + relative);
-        if (entry.isDirectory()) {
-          await visit(relative);
+        const absolute = applicationPath(this.root, relative);
+        const info = entry.isSymbolicLink() ? await fs.stat(absolute) : entry;
+        if (directory || !info.isDirectory())
+          await applicationDomainPath(this.root, relative);
+        if (info.isDirectory()) {
+          await visit(relative, lineage);
           continue;
         }
-        if (!entry.isFile()) continue;
+        if (!info.isFile()) continue;
         const domain = Object.entries(REPOSITORY_DOMAIN_PATHS).find(
           ([, file]) => file === relative
         );
@@ -264,7 +277,7 @@ export class ConfigArchive {
                   : relative === "backend/tool-runtime.sqlite" && snapshot
                     ? snapshot.tools
                     : (domainSource ??
-                      (await applicationPath(service.root, relative)))
+                      (await applicationDomainPath(service.root, relative)))
               );
               let size = 0;
               try {
@@ -305,7 +318,7 @@ export class ConfigArchive {
           "llm-chat/session-repository.sqlite",
           "backend/tool-runtime.sqlite",
         ].map(async (relative) => {
-          const filename = await applicationPath(this.root, relative);
+          const filename = await applicationDomainPath(this.root, relative);
           return fs.stat(filename).then(
             () => true,
             (error: NodeJS.ErrnoException) => {
@@ -371,7 +384,7 @@ export class ConfigArchive {
     try {
       const settings = JSON.parse(
         await fs.readFile(
-          await applicationPath(this.root, "app-settings/settings.json"),
+          applicationPath(this.root, "app-settings/settings.json"),
           "utf8"
         )
       );
@@ -463,7 +476,7 @@ export class ConfigArchive {
       if (relative === "manifest.json") continue;
       if (excluded(relative))
         throw new Error("ZIP 中含运行缓存或保留路径: " + relative);
-      await applicationPath(this.root, relative);
+      await applicationDomainPath(this.root, relative);
       files.push({ entry, relative });
     }
     for (const file of files) {
@@ -523,7 +536,8 @@ export class ConfigArchive {
       // CRC validation is deferred until bounded extraction has checked every expanded size.
       await JSZip.loadAsync(data, { checkCRC32: true });
       // Recheck all live destinations before the first write.
-      for (const file of files) await applicationPath(this.root, file.relative);
+      for (const file of files)
+        await applicationDomainPath(this.root, file.relative);
       let imported = 0,
         merged = 0;
       const sessionIndex = files.findIndex(
@@ -576,7 +590,7 @@ export class ConfigArchive {
             ),
           ] as const) {
             if (index < 0 || !relative) continue;
-            const target = await applicationPath(this.root, relative);
+            const target = await applicationDomainPath(this.root, relative);
             await writeAtomic(
               target,
               await fs.readFile(path.join(staging, String(index)))
@@ -594,14 +608,14 @@ export class ConfigArchive {
           const entries: { relative: string; staged: string }[] = [];
           for (const [index, entry] of ordinary.entries()) {
             const staged = `${inputDirectory}/${index}.bin`;
-            const target = await applicationPath(this.root, staged);
+            const target = applicationPath(this.root, staged);
             await writeAtomic(
               target,
               await fs.readFile(path.join(staging, String(entry.index)))
             );
             entries.push({ relative: entry.file.relative, staged });
           }
-          const manifestTarget = await applicationPath(this.root, fileManifest);
+          const manifestTarget = applicationPath(this.root, fileManifest);
           await writeAtomic(
             manifestTarget,
             Buffer.from(JSON.stringify(entries))

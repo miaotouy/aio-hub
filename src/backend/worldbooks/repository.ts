@@ -5,7 +5,10 @@ import { prepareWorldbookRestore } from "./archive";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { applicationPath } from "../../background-runtime/host/application-files";
+import {
+  applicationDomainPath,
+  applicationPath,
+} from "../../background-runtime/host/application-files";
 import { openSessionDatabase, type SessionDatabase } from "../chat/database";
 import { assertJson } from "../tools/types";
 import { isEntityId } from "../../shared/runtime/entity-id";
@@ -150,7 +153,7 @@ export class WorldbooksRepository {
   ) {}
   private async raw(relative: string): Promise<Buffer | null> {
     try {
-      const target = await applicationPath(this.root, relative);
+      const target = await applicationDomainPath(this.root, relative);
       const file = await fs.open(target, "r");
       try {
         const info = await file.stat();
@@ -170,7 +173,7 @@ export class WorldbooksRepository {
         }
         if (size > info.size)
           fail("WORLDBOOK_CONFLICT", "世界书在迁移期间发生变化，请重试");
-        await applicationPath(this.root, relative);
+        await applicationDomainPath(this.root, relative);
         return bytes.subarray(0, size);
       } finally {
         await file.close();
@@ -196,7 +199,7 @@ export class WorldbooksRepository {
     );
   }
   private async files(module: string) {
-    const target = await applicationPath(this.root, `${module}/worldbooks`);
+    const target = applicationPath(this.root, `${module}/worldbooks`);
     try {
       return (await fs.readdir(target))
         .filter((name) => name.endsWith(".json"))
@@ -265,7 +268,7 @@ export class WorldbooksRepository {
         if (!items.has(id)) items.set(id, { id });
       }
     for (const [relative, bytes] of source) {
-      const target = await applicationPath(
+      const target = applicationPath(
         this.root,
         "backend/worldbooks-legacy/" + relative
       );
@@ -378,9 +381,8 @@ export class WorldbooksRepository {
       );
     if (this.opening) return this.opening;
     this.opening = (async () => {
-      const target = await applicationPath(this.root, DATABASE);
-      for (const suffix of ["-wal", "-shm", "-journal"])
-        await applicationPath(this.root, DATABASE + suffix);
+      const target = applicationPath(this.root, DATABASE);
+
       await fs.mkdir(path.dirname(target), { recursive: true });
       const db = await openSessionDatabase(target);
       try {

@@ -259,32 +259,42 @@ describe("Electron plugin packages", () => {
     await expectNoInstallation();
   });
 
-  it("refuses redirected plugin and staging roots, preserving outside data", async () => {
+  it("installs through mounted plugin and staging roots while rejecting a linked uninstall target", async () => {
     const outside = path.join(directory, "outside");
+    const staging = path.join(directory, "staging");
     await fs.mkdir(outside);
+    await fs.mkdir(staging);
     await fs.writeFile(path.join(outside, "keep.txt"), "keep");
-    const file = await archive();
-    for (const name of ["plugins", ".plugin-install"]) {
-      const link = path.join(root, name);
+    for (const [name, source] of [
+      ["plugins", outside],
+      [".plugin-install", staging],
+    ])
       await fs.symlink(
-        outside,
-        link,
+        source,
+        path.join(root, name),
         process.platform === "win32" ? "junction" : "dir"
       );
-      await expect(install(file)).rejects.toThrow("重定向");
-      await fs.unlink(link);
-    }
-    await fs.mkdir(path.join(root, "plugins"));
+    await install(await archive());
+    expect(
+      await fs.readFile(
+        path.join(outside, "example-plugin/manifest.json"),
+        "utf8"
+      )
+    ).toContain("example-plugin");
+    expect(await fs.readdir(staging)).toEqual([]);
+    await fs.rename(target(), path.join(outside, "original-plugin"));
     await fs.symlink(
-      outside,
+      staging,
       target(),
       process.platform === "win32" ? "junction" : "dir"
     );
     await expect(
       run("uninstall_plugin", { pluginId: "example-plugin" })
-    ).rejects.toThrow("重定向");
+    ).rejects.toThrow("插件安装目录无效");
     expect(trashItem).not.toHaveBeenCalled();
-    expect(await fs.readdir(outside)).toEqual(["keep.txt"]);
+    expect(await fs.readFile(path.join(outside, "keep.txt"), "utf8")).toBe(
+      "keep"
+    );
   });
 
   it("recycles only the requested plugin and preserves it when recycling fails", async () => {

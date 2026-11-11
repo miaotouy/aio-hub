@@ -46,7 +46,7 @@ export async function prepareCanvasCheckpoint(
       if (head === 0) {
         await git.remove({ fs: nodeFs, dir, filepath: file });
         await fs
-          .unlink(await applicationPath(dir, file))
+          .unlink(applicationPath(dir, file))
           .catch((error: NodeJS.ErrnoException) => {
             if (error.code !== "ENOENT") throw error;
           });

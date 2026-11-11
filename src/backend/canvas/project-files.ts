@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import {
+  containedApplicationPath,
   applicationPath,
   canonicalPath,
   writeAtomic,
@@ -98,12 +99,7 @@ export function parseCanvasJson(bytes: Uint8Array) {
 }
 /** Includes Git and metadata; root identity survives the owner's same-volume directory rename. */
 export async function canvasTree(base: string) {
-  const realBase = await canonicalPath(base);
-  if (path.relative(base, realBase))
-    canvasFailure(
-      "CANVAS_PATH_INVALID",
-      "项目目录包含重定向链接，请先处理该链接"
-    );
+  base = await canonicalPath(base);
   const rows: unknown[] = [];
   let count = 0,
     total = 0;
@@ -126,7 +122,7 @@ export async function canvasTree(base: string) {
       (a, b) => a.name.localeCompare(b.name, "en")
     )) {
       const relative = prefix + entry.name,
-        target = await applicationPath(base, relative);
+        target = await containedApplicationPath(base, relative);
       if (++count > 10000)
         canvasFailure(
           "CANVAS_TREE_TOO_LARGE",
@@ -148,7 +144,7 @@ export async function canvasTree(base: string) {
             "项目数据超过 256 MiB，请拆分项目后重试"
           );
         const value = await readCanvasBytes(target, 64 * 1024 * 1024);
-        await applicationPath(base, relative);
+        await containedApplicationPath(base, relative);
         if (!value.bytes)
           canvasFailure(
             "CANVAS_PROJECT_CONFLICT",
@@ -171,7 +167,7 @@ export async function canvasTree(base: string) {
       );
   };
   await walk(base, "", 0);
-  await applicationPath(path.dirname(base), path.basename(base));
+
   return { revision: canvasHash(JSON.stringify(rows)), files };
 }
 export async function backupCanvasBytes(
@@ -180,7 +176,7 @@ export async function backupCanvasBytes(
   bytes: Uint8Array | null
 ) {
   if (!bytes) return;
-  const target = await applicationPath(root, "canvases/backups/" + name);
+  const target = applicationPath(root, "canvases/backups/" + name);
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target, bytes, { flag: "wx", mode: 0o600 });
 }
@@ -198,7 +194,9 @@ export async function copyCanvasTree(
     signal.throwIfAborted();
     if (depth > 40)
       canvasFailure("CANVAS_TREE_TOO_DEEP", "项目目录层级过深，请缩小目录结构");
-    const from = relative ? await applicationPath(source, relative) : source;
+    const from = relative
+      ? await containedApplicationPath(source, relative)
+      : source;
     for (const entry of await fs.readdir(from, { withFileTypes: true })) {
       signal.throwIfAborted();
       if (++count > 10000)
@@ -207,8 +205,8 @@ export async function copyCanvasTree(
           "项目文件过多，请拆分项目后重试"
         );
       const name = relative ? relative + "/" + entry.name : entry.name,
-        src = await applicationPath(source, name),
-        dst = await applicationPath(destination, name),
+        src = await containedApplicationPath(source, name),
+        dst = await containedApplicationPath(destination, name),
         stat = await fs.lstat(src);
       if (stat.isDirectory() && !stat.isSymbolicLink()) {
         await fs.mkdir(dst, { recursive: false });

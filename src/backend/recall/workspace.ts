@@ -110,10 +110,7 @@ export class RecallWorkspaceRepository {
     signal?.throwIfAborted();
     let raw: Buffer | null = null;
     try {
-      const file = await fs.open(
-        await applicationPath(this.root, relative),
-        "r"
-      );
+      const file = await fs.open(applicationPath(this.root, relative), "r");
       try {
         const stat = await file.stat();
         if (!stat.isFile() || stat.size > MAX_BYTES)
@@ -135,7 +132,6 @@ export class RecallWorkspaceRepository {
       } finally {
         await file.close();
       }
-      await applicationPath(this.root, relative);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -213,10 +209,10 @@ export class RecallWorkspaceRepository {
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
-        await fs.mkdir(await applicationPath(this.root, "knowledge"), {
+        await fs.mkdir(applicationPath(this.root, "knowledge"), {
           recursive: true,
         });
-        const lockfilePath = await applicationPath(this.root, LOCK);
+        const lockfilePath = applicationPath(this.root, LOCK);
         let compromised: Error | undefined;
         const release = await lock(lockfilePath, {
           realpath: false,
@@ -234,8 +230,6 @@ export class RecallWorkspaceRepository {
               "RECALL_WORKSPACE_LOCK_LOST",
               "思绪集设置保存锁已失效，请重新加载后重试"
             );
-          await applicationPath(this.root, FILE);
-          await applicationPath(this.root, LOCK);
         };
         try {
           await check();
@@ -258,7 +252,7 @@ export class RecallWorkspaceRepository {
   }
   private async backup(name: string, raw: Buffer) {
     await writeAtomic(
-      await applicationPath(
+      applicationPath(
         this.root,
         "knowledge/backups/" +
           name +
@@ -290,7 +284,7 @@ export class RecallWorkspaceRepository {
     if (before.raw !== null && before.value[META] === undefined)
       await this.backup("workspace", before.raw);
     await check();
-    await writeAtomic(await applicationPath(this.root, FILE), text, 0o600);
+    await writeAtomic(applicationPath(this.root, FILE), text, 0o600);
     try {
       this.changed?.();
     } catch {

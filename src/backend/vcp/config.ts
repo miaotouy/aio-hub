@@ -1,7 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import fs from "node:fs/promises";
-import { applicationPath } from "../../background-runtime/host/application-files";
+import { JsonDocumentFile } from "../storage/json-document";
 import { ToolRuntimeError } from "../tools/types";
 import {
   defaultVcpConfig,
@@ -79,55 +78,18 @@ export function readVcpConfig<S extends VcpSettingsScope>(
   }
   return value as unknown as VcpSettingsConfig[S];
 }
-/** Bounded, strict read shared by settings and execution-time policy checks. */
-export async function readVcpDocument(
-  root: string,
-  scope: VcpSettingsScope,
-  signal?: AbortSignal
-): Promise<{ raw: string | null; value: Record<string, unknown> }> {
-  signal?.throwIfAborted();
-  const relative = VCP_SETTINGS_FILES[scope];
-  let file;
-  try {
-    file = await fs.open(applicationPath(root, relative), "r");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { raw: null, value: {} };
-    throw error;
-  }
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size > 1024 * 1024) fail();
-    const bytes = Buffer.alloc(1024 * 1024 + 1);
-    let size = 0;
-    while (size < bytes.length) {
-      signal?.throwIfAborted();
-      const read = await file.read(bytes, size, bytes.length - size, null);
-      if (!read.bytesRead) break;
-      size += read.bytesRead;
-    }
-    if (size > 1024 * 1024) fail();
-    let raw: string, value: unknown;
-    try {
-      raw = new TextDecoder("utf-8", { fatal: true }).decode(
-        bytes.subarray(0, size)
-      );
-      value = JSON.parse(raw.replace(/^\uFEFF/, ""));
-    } catch {
-      fail();
-    }
-    if (!object(value)) fail();
-    readVcpConfig(scope, value);
-
-    signal?.throwIfAborted();
-    return { raw, value };
-  } finally {
-    await file.close();
-  }
-}
+/** Execution permissions use the same bounded file queue as settings and restoration. */
 export async function readVcpDistributedConfig(root: string) {
-  return readVcpConfig(
-    "distributed",
-    (await readVcpDocument(root, "distributed")).value
-  );
+  const file = new JsonDocumentFile({
+    root,
+    file: VCP_SETTINGS_FILES.distributed,
+    code: "VCP_CONFIG",
+    label: "VCP 权限配置",
+    limit: 1024 ** 2,
+  });
+  try {
+    return readVcpConfig("distributed", (await file.read()).value);
+  } finally {
+    await file.shutdown();
+  }
 }

@@ -524,12 +524,14 @@ export class BackendServices {
       (action, mode) =>
         this.startup.archiveScope(
           () =>
-            this.vcpSettings.archiveScope(() =>
-              this.vcpRuntime.archiveScope(
-                () =>
-                  this.vcpEmoticons.archiveScope(action, mode === "restore"),
-                mode === "restore"
-              )
+            this.vcpSettings.archiveScope(
+              () =>
+                this.vcpRuntime.archiveScope(
+                  () =>
+                    this.vcpEmoticons.archiveScope(action, mode === "restore"),
+                  mode === "restore"
+                ),
+              mode === "restore"
             ),
           mode === "restore"
         ),

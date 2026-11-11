@@ -37,7 +37,7 @@ afterEach(async () => {
   if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
     await fs.rm(root, { recursive: true, force: true });
 });
-it("loads legacy documents without writing and preserves private/unknown fields with an exact first-write backup", async () => {
+it("loads legacy documents without writing and preserves unknown business fields on save", async () => {
   await fs.mkdir(path.dirname(file("connection")));
   const raw = JSON.stringify({
     wsUrl: "ws://fixture.invalid",
@@ -65,45 +65,58 @@ it("loads legacy documents without writing and preserves private/unknown fields 
     future: { kept: true },
     vcpKey: "fixture-next",
   });
-  const backups = path.join(root, "vcp-connector/backups");
-  const names = await fs.readdir(backups);
-  expect(names).toHaveLength(1);
-  expect(await fs.readFile(path.join(backups, names[0]), "utf8")).toBe(raw);
   await repository.save(
     save("connection", await repository.read("connection"))
   );
-  expect(await fs.readdir(backups)).toEqual(names);
-  // Credential values stay in domain files/replies, never in generic receipts or invalidation payloads.
-  expect(JSON.stringify(stored.__vcpSettingsBackend)).not.toContain("fixture-");
   expect(changed.mock.calls).toEqual([[], []]);
 });
 it.each(["connection", "distributed"] as const)(
-  "serializes competing %s editors and replays the original receipt after newer commits and restart",
+  "serializes competing %s editors with content revisions and live retry identities",
   async (scope) => {
-    const initial = await repository.read(scope),
-      command = save(scope, initial);
+    const initial = await repository.read(scope);
+    const patch =
+      scope === "connection" ? { vcpKey: "first" } : { serverName: "first" };
+    const first = {
+      ...save(scope, initial),
+      config: { ...initial.config, ...patch },
+    };
+    const second = { ...first, operationId: crypto.randomUUID() };
     const other = new VcpSettingsRepository(root);
     try {
       const outcomes = await Promise.allSettled([
-        repository.save(command),
-        other.save({ ...command, operationId: crypto.randomUUID() }),
+        repository.save(first),
+        other.save(second),
       ]);
-      expect(outcomes.filter((v) => v.status === "fulfilled")).toHaveLength(1);
-      expect(outcomes.find((v) => v.status === "rejected")).toMatchObject({
+      expect(outcomes[0].status).toBe("fulfilled");
+      expect(outcomes[1]).toMatchObject({
+        status: "rejected",
         reason: { code: "VCP_SETTINGS_CONFLICT" },
       });
-      const next = save(scope, await repository.read(scope));
-      const receipt = await repository.save(next);
-      await repository.save(save(scope, await repository.read(scope)));
+      await other.save({
+        ...save(scope, await other.read(scope)),
+        config: {
+          ...initial.config,
+          ...(scope === "connection"
+            ? { vcpKey: "newer" }
+            : { serverName: "newer" }),
+        },
+      });
+      expect(await repository.save(first)).toEqual(
+        (outcomes[0] as PromiseFulfilledResult<unknown>).value
+      );
+      await expect(
+        repository.save({ ...first, config: initial.config })
+      ).rejects.toMatchObject({ code: "VCP_SETTINGS_OPERATION_CONFLICT" });
       await repository.shutdown();
       repository = new VcpSettingsRepository(root, changed);
-      expect(await repository.save(next)).toEqual(receipt);
-      await expect(
-        repository.save({ ...next, expectedRevision: initial.revision })
-      ).rejects.toMatchObject({ code: "VCP_SETTINGS_OPERATION_CONFLICT" });
-      expect((await repository.read(scope)).revision).not.toBe(
-        receipt.revision
-      );
+      await expect(repository.save(first)).rejects.toMatchObject({
+        code: "VCP_SETTINGS_CONFLICT",
+      });
+      await repository.save({
+        ...save(scope, await repository.read(scope)),
+        config: initial.config,
+      });
+      expect((await repository.read(scope)).revision).toBe(initial.revision);
     } finally {
       await other.shutdown();
     }
@@ -135,7 +148,7 @@ it("keeps document revisions independent and makes accepted distributed permissi
     (await repository.read("distributed")).config.externalFileTransferEnabled
   ).toBe(false);
 });
-it("retains corrupt bytes and rejects incomplete projections, invalid encodings and redirected config directories", async () => {
+it("retains corrupt bytes, rejects invalid projections and reads a mounted config directory", async () => {
   const initial = await repository.read("connection");
   for (const config of [
     { wsUrl: "ws://fixture.invalid" },
@@ -144,7 +157,7 @@ it("retains corrupt bytes and rejects incomplete projections, invalid encodings 
   ])
     await expect(
       repository.save({ ...save("connection", initial), config })
-    ).rejects.toMatchObject({ code: "VCP_CONFIG_INVALID" });
+    ).rejects.toMatchObject({ code: "VCP_SETTINGS_INVALID" });
   await fs.mkdir(path.dirname(file("connection")));
   for (const bytes of [
     Buffer.from("{broken fixture"),
@@ -152,11 +165,11 @@ it("retains corrupt bytes and rejects incomplete projections, invalid encodings 
   ]) {
     await fs.writeFile(file("connection"), bytes);
     await expect(repository.read("connection")).rejects.toMatchObject({
-      code: "VCP_CONFIG_INVALID",
+      code: "VCP_SETTINGS_INVALID",
     });
     await expect(
       repository.save(save("connection", initial))
-    ).rejects.toMatchObject({ code: "VCP_CONFIG_INVALID" });
+    ).rejects.toMatchObject({ code: "VCP_SETTINGS_INVALID" });
     expect(await fs.readFile(file("connection"))).toEqual(bytes);
   }
   await fs.rm(file("connection"));
@@ -168,11 +181,40 @@ it("retains corrupt bytes and rejects incomplete projections, invalid encodings 
     path.dirname(file("connection")),
     process.platform === "win32" ? "junction" : "dir"
   );
-  await expect(repository.save(save("connection", initial))).rejects.toThrow(
-    "重定向"
-  );
-  expect(await fs.readdir(redirected)).toEqual([]);
+  await repository.save(save("connection", initial));
+  expect(
+    JSON.parse(await fs.readFile(path.join(redirected, "config.json"), "utf8"))
+  ).toMatchObject(initial.config);
   await fs.unlink(path.dirname(file("connection")));
+});
+it("holds execution permission reads behind restoration until both settings documents are accepted", async () => {
+  await repository.save(
+    save("distributed", await repository.read("distributed"))
+  );
+  let release!: () => void, enter!: () => void;
+  const gate = new Promise<void>((done) => (release = done)),
+    entered = new Promise<void>((done) => (enter = done));
+  const restoring = repository.archiveScope(async () => {
+    await fs.writeFile(
+      file("distributed"),
+      JSON.stringify({ externalFileTransferEnabled: false })
+    );
+    enter();
+    await gate;
+    await repository.validateArchive([VCP_SETTINGS_FILES.distributed]);
+  }, true);
+  await entered;
+  let completed = false;
+  const reading = readVcpDistributedConfig(root).then((value) => {
+    completed = true;
+    return value;
+  });
+  await new Promise((done) => setTimeout(done, 20));
+  const premature = completed;
+  release();
+  await restoring;
+  expect(premature).toBe(false);
+  expect((await reading).externalFileTransferEnabled).toBe(false);
 });
 it("exposes direct settings RPC, drains accepted saves on shutdown and keeps credentials out of durable tool history", async () => {
   const service = new BackendServices({

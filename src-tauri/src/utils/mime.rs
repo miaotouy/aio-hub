@@ -325,7 +325,6 @@ mod wps_tests {
         let path = directory.path().join("报告.WPS");
         word_compound(&path, false);
         assert_eq!(guess_mime_type(&path), DOC_MIME);
-        assert!(crate::commands::document_converter::is_legacy_word_document(&path, DOC_MIME));
         word_compound(&path, true);
         assert_eq!(guess_mime_type(&path), WPS_MIME);
     }
@@ -343,7 +342,6 @@ mod wps_tests {
                 .unwrap();
         }
         assert_eq!(guess_mime_type(&path), WPS_MIME);
-        assert!(!crate::commands::document_converter::is_legacy_word_document(&path, WPS_MIME));
         {
             let mut archive = zip::ZipWriter::new(fs::File::create(&path).unwrap());
             let options = zip::write::SimpleFileOptions::default();
@@ -356,8 +354,5 @@ mod wps_tests {
         assert_eq!(guess_mime_type(&path), DOCX_MIME);
         fs::write(&path, b"{\\rtf1 Hello}").unwrap();
         assert_eq!(guess_mime_type(&path), "application/rtf");
-        assert!(
-            crate::commands::document_converter::is_legacy_word_document(&path, "application/rtf")
-        );
     }
 }

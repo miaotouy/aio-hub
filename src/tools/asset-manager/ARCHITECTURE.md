@@ -113,7 +113,7 @@ sequenceDiagram
 - 查询覆盖登记资产及其来源，list_all_assets 可发现标准存储目录中的缺失条目；重建保留已登记的自定义子目录和元数据。
 - 路径检查覆盖相对穿越与真实祖先链接。移入回收站失败时保留条目用于重试；衍生数据清理保护原始资产和内部索引。
 - 两端名称排序统一按共享实现的 asc/desc 字段语义执行。
-- 文档转换由 `src/background-runtime/documents/document-converter.ts` 承接检测、配置读取、路径导入预处理与旧文档预览；支持 LibreOffice、Microsoft Office COM、AbiWord 和 macOS textutil。DOC/PPT/XLS 分别转为 DOCX/PPTX/XLSX，PPT/XLS 由 LibreOffice 或 Microsoft Office 处理。
+- 文档转换由 `src/background-runtime/documents/document-converter.ts` 承接检测、配置读取、路径导入预处理与旧文档预览。Tauri 转发命令与 Electron 客户端共用 Bun 素材队列，检测期间的进程和临时目录由该所有者排空；支持 LibreOffice、Microsoft Office COM、AbiWord 和 macOS textutil。DOC/PPT/XLS 分别转为 DOCX/PPTX/XLSX，PPT/XLS 由 LibreOffice 或 Microsoft Office 处理。
 - WPS 按容器识别 OOXML、未加密 Word CFB 或 RTF；转换副本使用真实格式扩展名，源文件保持原样。其他或加密结构按原格式保存并提示另存为 DOCX；现代 WPS 预览直接复制为 DOCX。CFB 判别复用 `cfb` 库。
 - 转换前用原始 SHA-256 去重，转换后分别保存 `sha256` 与 `originalSha256`，进度事件携带转换后文件名。原格式资产在启用转换器后再次导入会补做转换，同时保留原资产；之后优先复用已完成转换的条目，避免反复启动转换器。此处补齐旧 Rust 原格式去重可能阻断重新转换的恢复路径。
 - 导入、旧文档读取和预览从同一后台仓储读取已保存转换配置，单次转换固定该快照；后续保存供下一次转换使用。缺少历史转换配置段时保留原格式，打开设置并保存后启用默认配置。损坏配置保留原文件并报告错误。

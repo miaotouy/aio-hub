@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AssetRuntime } from "../../background-runtime/assets/runtime";
+import { DocumentConverter } from "../../background-runtime/documents/document-converter";
 import { CONVERSION_WORKSPACE_GRACE_MS } from "../../background-runtime/documents/conversion-workspaces";
 import type { Asset } from "../../types/asset-management";
 let root: string, assets: AssetRuntime;
@@ -217,4 +218,72 @@ it("closes an in-progress scan before restored settings switch the asset root", 
   expect(await assets.run("get_asset_base_path")).toBe(custom);
   expect((await fs.stat(former)).isDirectory()).toBe(true);
   await expect(fs.stat(current)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Protect native compatibility discovery and the physical catalog-owner shutdown boundary.
+it("routes native converter discovery through the catalog queue and drains an admitted check on shutdown", async () => {
+  const check = {
+    available: true,
+    version: "fixture converter",
+    message: null,
+  };
+  const candidates = [
+    {
+      ...check,
+      provider: "libreOffice",
+      path: "fixture",
+      requiresPath: true,
+      label: "LibreOffice",
+    },
+  ];
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const call = vi
+    .spyOn(DocumentConverter.prototype, "command")
+    .mockImplementation(async (name) => {
+      if (name === "detect_libreoffice_path") return "fixture";
+      if (name === "detect_asset_manager_document_converters")
+        return candidates;
+      entered();
+      await gate;
+      return check;
+    });
+  const request = (command: string, args: Record<string, unknown> = {}) =>
+    assets.callPrivate("assets.hostRun", { command, args });
+  expect(await request("detect_libreoffice_path")).toBe("fixture");
+  expect(await request("detect_asset_manager_document_converters")).toEqual(
+    candidates
+  );
+  const pending = request("check_asset_manager_document_converter", {
+    provider: "libreOffice",
+    path: "fixture",
+  });
+  await started;
+  let stopped = false;
+  const stop = assets.shutdown().then(() => {
+    stopped = true;
+  });
+  try {
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    expect(call).toHaveBeenLastCalledWith(
+      "check_asset_manager_document_converter",
+      { provider: "libreOffice", path: "fixture" }
+    );
+    release();
+    expect(await pending).toEqual(check);
+    await stop;
+    await expect(request("detect_libreoffice_path")).rejects.toThrow(
+      "资产服务正在退出"
+    );
+  } finally {
+    release();
+    await pending;
+    await stop;
+  }
 });

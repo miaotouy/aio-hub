@@ -965,6 +965,10 @@ export class AssetManager {
           data,
         });
       }
+      case "detect_libreoffice_path":
+      case "detect_asset_manager_document_converters":
+      case "check_asset_manager_document_converter":
+        return this.documents.command(name, args);
       case "convert_legacy_document":
         return this.documents.preview(args.path, this.store.root);
       case "get_asset_base_path":

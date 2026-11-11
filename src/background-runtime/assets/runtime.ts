@@ -30,6 +30,9 @@ const commands: ReadonlySet<string> = new Set([
   "read_text_file",
   "delete_asset",
   "convert_legacy_document",
+  "detect_libreoffice_path",
+  "detect_asset_manager_document_converters",
+  "check_asset_manager_document_converter",
 ]);
 /** One file/catalog owner shared by management, generation and in-process backup orchestration. */
 export class AssetRuntime {

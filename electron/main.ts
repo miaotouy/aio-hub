@@ -84,7 +84,6 @@ import { BackgroundRuntime } from "./background-runtime";
 import { spawnBackgroundBun } from "./background-bun-process";
 import { acquireDataDirectoryLock, type DataDirectoryLock } from "./data-directory-lock";
 import { AssetRuntimeClient } from "./asset-runtime-client";
-import { DocumentConverter } from "./document-converter";
 import { WindowResizes } from "./window-resize";
 import { applyWindowEffect } from "./window-effects";
 import { DesktopControls, readDesktopSettings } from "./desktop-controls";
@@ -188,10 +187,6 @@ const sidecars = new Sidecars({
 });
 const knowledge = new Knowledge(app.getPath("userData"), hostRoot);
 const recall = new Recall(app.getPath("userData"), hostRoot, undefined, (event, payload) => publish(event, payload), action => knowledge.withAccess(action));
-const documentConverter = new DocumentConverter({
-  root: app.getPath("userData"),
-  emit: (event, payload) => publish(event, payload),
-});
 const assetManager = new AssetRuntimeClient((method, payload) => backgroundRuntime.callPrivate(method, payload));
 const recallBackup = new RecallBackupClient((method, payload) =>
   backgroundRuntime.callPrivate(method, payload)
@@ -1410,7 +1405,7 @@ async function command(
     case "detect_libreoffice_path":
     case "detect_asset_manager_document_converters":
     case "check_asset_manager_document_converter":
-      return documentConverter.command(name, args);
+      return assetManager.run(name, args);
     case "list_config_files":
     case "export_all_configs_to_zip":
     case "import_all_configs_from_zip":

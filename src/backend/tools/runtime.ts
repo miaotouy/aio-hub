@@ -582,6 +582,7 @@ export class BackendToolRuntime {
         )
       )
       .digest("hex");
+    let releaseRequest: (() => void) | undefined;
     const receipt = await this.transaction(async () => {
       if (this.closing)
         throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
@@ -692,12 +693,24 @@ export class BackendToolRuntime {
         snapshot,
         ...(admission ? { admission } : {}),
       });
-      await this.commit(next, [snapshot.id]);
+      releaseRequest = await this.registry.reserveRequest(
+        input.toolId,
+        input.method,
+        requestArgs,
+        snapshot.id
+      );
+      try {
+        await this.commit(next, [snapshot.id]);
+      } catch (error) {
+        releaseRequest?.();
+        throw error;
+      }
       this.publish(snapshot, "accepted");
       return { snapshot: structuredClone(snapshot), fresh: true };
     });
     if (receipt.fresh) {
-      if (this.closing)
+      if (this.closing) {
+        releaseRequest?.();
         await this.update(receipt.snapshot.id, {
           status: "interrupted",
           error: {
@@ -705,14 +718,15 @@ export class BackendToolRuntime {
             message: "应用正在退出，请确认结果后重新发起",
           },
         });
-      else
+      } else
         this.launch(
           receipt.snapshot.id,
           input,
           executionSettings,
           caller,
           admission,
-          boundary
+          boundary,
+          releaseRequest
         );
     }
     return receipt.snapshot;
@@ -723,7 +737,8 @@ export class BackendToolRuntime {
     settings: ToolArguments,
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
-    boundary?: DistributedTaskBoundary
+    boundary?: DistributedTaskBoundary,
+    releaseRequest?: () => void
   ) {
     const controller = new AbortController();
     const active: ActiveTask = { controller, done: Promise.resolve() };
@@ -752,6 +767,7 @@ export class BackendToolRuntime {
     ).finally(async () => {
       clearTimeout(timer);
       await this.registry.drainTask(id);
+      releaseRequest?.();
       this.running.delete(id);
       await this.archiveTerminalTasks();
     });

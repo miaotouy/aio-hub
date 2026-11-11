@@ -23,7 +23,6 @@ export interface BranchPreviewResult {
 }
 export interface BranchSaveCommand {
   previewId: string;
-  handoffId: string;
   expectedDigest: string;
   destination: string;
 }

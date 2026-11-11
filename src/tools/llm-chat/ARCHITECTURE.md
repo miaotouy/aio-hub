@@ -578,7 +578,7 @@ graph TD
 - **会话、工具与同步**: `useSessionManager` / `useLlmChatSync` / `useTopicNamer` / `useModelSelectDialog` / `useAnchorRegistry`。
 - **宏处理引擎**: `MacroProcessor` / `MacroRegistry` / `initializeMacroEngine` / `createMacroContext` / `extractContextFromSession`（**注意：宏引擎以纯类形式提供，不存在 `useMacroProcessor` composable**）。
 - **历史记录**: `useSessionNodeHistory`（只读投影与命令门面），后台仓储接受 Undo/Redo 并使用 `shared/chat/history.ts` 回放。
-- **导出与翻译**: 完整会话及分支排版由后台生成，窗口展示可重试的预览并提交持久保存任务；`useExportManager` 仅保留当前活动路径的 Markdown 排版，附件材料通过后台命令获取。翻译入口为 `useTranslation`。
+- **导出与翻译**: 完整会话及分支排版由后台生成，窗口展示可重试的预览并提交持久保存任务；预览冻结后由持久任务直接发布，旧窗口排版转发链已退出，附件材料通过后台命令获取。翻译入口为 `useTranslation`。
 - **渲染引擎集成**: `RichTextRenderer`（外部模块，详见 [`rich-text-renderer/ARCHITECTURE.md`](../rich-text-renderer/ARCHITECTURE.md)）。
 - **树图逻辑**: `useFlowTreeGraph` / `useGraphD3Simulation` / `useGraphConnectionPreview` / `useGraphSubtreeDrag` / `graphContentUtils`。
 

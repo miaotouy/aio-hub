@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
-import { writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import JSZip from "jszip";
@@ -15,7 +14,6 @@ import {
 } from "../../shared/runtime/quick-action-transfers";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import type { QuickActionSet } from "../../shared/quick-actions/types";
-import { ReplacementOperation } from "../file-operator/transfer-journal";
 let home: string,
   root: string,
   external: string,
@@ -296,36 +294,6 @@ it("drains cancellation during packing before publication and retains an existin
   release();
   await client().cancelAndDrain(accepted.id);
   expect((await client().waitForTask(accepted.id)).status).toBe("cancelled");
-  expect(await fs.readFile(destination, "utf8")).toBe("before");
-});
-it("reattaches a retained export journal after restart and allows explicit recovery review", async () => {
-  const set = await save(fixture()),
-    destination = path.join(external, "one.json");
-  await fs.writeFile(destination, "before");
-  let retained = "";
-  const phase = ReplacementOperation.prototype.phase;
-  const spy = vi
-    .spyOn(ReplacementOperation.prototype, "phase")
-    .mockImplementation(function (this: ReplacementOperation, value) {
-      phase.call(this, value);
-      if (value === "publishing" && !retained) {
-        retained = this.record.stage;
-        writeFileSync(retained, "external staged edit");
-      }
-    });
-  const task = await run("export", selection([set], "json", destination));
-  expect(task.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
-  expect(
-    (await runtime.backend!.tools.read(task.id)).fileRecoveryVersion
-  ).toBeTruthy();
-  spy.mockRestore();
-  await runtime.shutdown();
-  runtime = new BackgroundRuntimeServices(root);
-  await runtime.backend!.initialize();
-  const recovered = await client().read(task.id);
-  expect(recovered.fileRecoveryVersion).toBeTruthy();
-  await client().resolveFileRecovery(task.id, recovered.fileRecoveryVersion!);
-  expect(await fs.readFile(retained, "utf8")).toBe("external staged edit");
   expect(await fs.readFile(destination, "utf8")).toBe("before");
 });
 

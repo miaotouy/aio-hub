@@ -16,7 +16,6 @@ import { isEntityId } from "../../shared/runtime/entity-id";
 import type { SessionRepository } from "./repository";
 import type { FileByteReader } from "../file-operator/file-access";
 import { prepareSelectedFile } from "../file-operator/selected-output";
-import type { FileReplacementJournals } from "../file-operator/transfer-journal";
 import {
   assertArguments,
   ToolRuntimeError,
@@ -59,7 +58,6 @@ export class SessionTransfers {
   constructor(
     private root: string,
     private repository: SessionRepository,
-    private journals: FileReplacementJournals,
     private reader: FileByteReader,
     private afterImport: (ids: string[]) => Promise<void>
   ) {}
@@ -131,8 +129,7 @@ export class SessionTransfers {
       this.root,
       value.destination,
       SESSION_BACKUP_MAX_BYTES,
-      context,
-      this.journals
+      context
     );
     context.reportProgress("正在读取已保存会话", 0.1);
     const saved = await this.repository.exportSessions(selected);

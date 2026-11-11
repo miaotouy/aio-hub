@@ -486,7 +486,6 @@ const handleExport = async () => {
         {
           previewId: prepared.previewId,
           expectedDigest: prepared.digest,
-          handoffId: crypto.randomUUID(),
           destination: filePath,
         },
         () => {

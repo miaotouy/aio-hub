@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import fs from "node:fs/promises";
-import { writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import JSZip from "jszip";
@@ -15,7 +14,6 @@ import {
   exportSessionAsBackupJson,
   parseImportFile,
 } from "../../shared/chat/session-backup";
-import { ReplacementOperation } from "../file-operator/transfer-journal";
 let home: string,
   root: string,
   external: string,
@@ -329,33 +327,7 @@ it("drains cancellation while packing and retains an already committed import ou
   });
   expect(await runtime.backend!.sessions.get("saved")).toBeTruthy();
 });
-it("reconnects retained export publication journals after restart and preserves edited recovery members", async () => {
-  await save(fixture());
-  const args = await selection(["one"]);
-  await fs.writeFile(args.destination, "old");
-  let retained = "";
-  const phase = ReplacementOperation.prototype.phase;
-  const spy = vi
-    .spyOn(ReplacementOperation.prototype, "phase")
-    .mockImplementation(function (this: ReplacementOperation, value) {
-      phase.call(this, value);
-      if (value === "publishing" && !retained) {
-        retained = this.record.stage;
-        writeFileSync(retained, "external staged edit");
-      }
-    });
-  const done = await run("export", args);
-  expect(done.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
-  spy.mockRestore();
-  await runtime.shutdown();
-  runtime = new BackgroundRuntimeServices(root);
-  await runtime.backend!.initialize();
-  const recovered = await client().read(done.id);
-  expect(recovered.fileRecoveryVersion).toBeTruthy();
-  await client().resolveFileRecovery(done.id, recovered.fileRecoveryVersion!);
-  expect(await fs.readFile(retained, "utf8")).toBe("external staged edit");
-  expect(await fs.readFile(args.destination, "utf8")).toBe("old");
-});
+
 it("preflights selected output paths and applies complete JSON history through the ordinary session importer", async () => {
   await save(fixture());
   expect(

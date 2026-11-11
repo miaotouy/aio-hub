@@ -476,7 +476,6 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     batchMoveSessionsToFolder,
     reorderFavoriteFolders,
     generateSessionTopic,
-    exportSessionAsMarkdown,
     clearAllSessions,
     ensureSessionDetail,
   } = sessionLifecycle;
@@ -964,7 +963,6 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     batchMoveSessionsToFolder,
     reorderFavoriteFolders,
     generateSessionTopic,
-    exportSessionAsMarkdown,
     clearAllSessions,
 
     // Token 操作

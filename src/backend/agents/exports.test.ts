@@ -1,8 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
-import { writeFileSync } from "node:fs";
-import { ReplacementOperation } from "../file-operator/transfer-journal";
 import os from "node:os";
 import path from "node:path";
 import JSZip from "jszip";
@@ -456,14 +454,14 @@ it("preserves earlier config outputs and the old second target when a later batc
     b = await save(fixture("second", "Second"));
   const target = path.join(external, "Second.agent.json");
   await fs.writeFile(target, "old second target");
-  const link = fs.link.bind(fs);
+  const rename = fs.rename.bind(fs);
   let failed = false;
-  vi.spyOn(fs, "link").mockImplementation(async (source, destination) => {
+  vi.spyOn(fs, "rename").mockImplementation(async (source, destination) => {
     if (String(destination) === target && !failed) {
       failed = true;
       throw Object.assign(Error("Disk full"), { code: "ENOSPC" });
     }
-    return link(source, destination);
+    return rename(source, destination);
   });
   const task = await run(
     command([a, b], { destination: external, exportType: "file" })
@@ -479,43 +477,6 @@ it("preserves earlier config outputs and the old second target when a later batc
     ).agents[0].name
   ).toBe("First");
   expect(await fs.readFile(target, "utf8")).toBe("old second target");
-});
-it("reattaches retained export publication recovery after backend restart and supports explicit review", async () => {
-  const a = await save(fixture());
-  let unexpected = "";
-  const phase = ReplacementOperation.prototype.phase;
-  const spy = vi
-    .spyOn(ReplacementOperation.prototype, "phase")
-    .mockImplementation(function (this: ReplacementOperation, value) {
-      phase.call(this, value);
-      if (value === "publishing" && !unexpected) {
-        unexpected = path.join(this.record.stage, "user.txt");
-        writeFileSync(unexpected, "user content");
-      }
-    });
-  const task = await run(
-    command([a], {
-      destination: path.join(external, "folder"),
-      exportType: "folder",
-    })
-  );
-  expect(task.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
-  expect(
-    (await runtime.backend!.tools.read(task.id)).fileRecoveryVersion
-  ).toBeTruthy();
-  spy.mockRestore();
-  await runtime.shutdown();
-  runtime = new BackgroundRuntimeServices(root);
-  await runtime.backend!.initialize();
-  const recovered = await runtime.backend!.tools.read(task.id);
-  expect(recovered.snapshot.status).toBe("failed");
-  expect(recovered.fileRecoveryVersion).toBeTruthy();
-  const reviewed = await client().resolveFileRecovery(
-    task.id,
-    recovered.fileRecoveryVersion!
-  );
-  expect(reviewed.fileRecoveryResolvedAt).toEqual(expect.any(Number));
-  expect(await fs.readFile(unexpected, "utf8")).toBe("user content");
 });
 
 it("publishes Agent exports through a user-selected directory junction", async () => {

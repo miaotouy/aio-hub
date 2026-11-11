@@ -12,25 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type {
   ChatMessageNode,
   ChatSessionDetail,
   ChatSessionIndex,
-} from "../../../types";
+} from "../../tools/llm-chat/types";
 import { renderSessionMarkdownTree } from "@/shared/chat/session-reading";
 import { formatDateTime } from "@/utils/time";
-import { useExportManager } from "../useExportManager";
-
-vi.mock("@/composables/useLlmProfiles", () => ({
-  useLlmProfiles: () => ({ getProfileById: () => null }),
-}));
-vi.mock("@/tools/llm-chat/stores/userProfileStore", () => ({
-  useUserProfileStore: () => ({ getProfileById: () => null }),
-}));
-vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
-  useAgentStore: () => ({ getAgentById: () => null }),
-}));
 
 const timestamp = "2026-09-01T08:00:00.000Z";
 const root = {
@@ -101,12 +90,6 @@ const detail = {
 
 describe("阅读型会话导出的消息来源", () => {
   it("保留委派 Agent 与用户介入的身份，不把两条 user role 混为同一发送者", async () => {
-    const { exportSessionAsMarkdown } = useExportManager();
-    const active = await exportSessionAsMarkdown(index, detail, [
-      root,
-      delegation,
-      intervention,
-    ]);
     const tree = await renderSessionMarkdownTree(
       index,
       detail,
@@ -116,8 +99,6 @@ describe("阅读型会话导出的消息来源", () => {
       { formatDateTime, getProfileById: () => undefined, now: () => new Date() }
     );
 
-    expect(active).toContain("## 调度者");
-    expect(active).toContain("## 主人");
     expect(tree).toContain("**调度者**");
     expect(tree).toContain("**主人**");
   });

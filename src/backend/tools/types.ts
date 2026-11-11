@@ -59,6 +59,11 @@ export interface ToolMethod {
   summarizeRequest?(
     args: Readonly<ToolArguments>
   ): ToolArguments | null | Promise<ToolArguments | null>;
+  /** Reserve ephemeral inputs for acceptance through invocation settlement; release also covers failed admission and pre-invoke cancellation. */
+  reserveRequest?(
+    args: Readonly<ToolArguments>,
+    taskId: string
+  ): (() => void) | Promise<() => void>;
   invoke(
     args: ToolArguments,
     context: ToolCallContext

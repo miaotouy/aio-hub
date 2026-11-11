@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ChatContextError } from "./context-command";
 import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { FrozenExports } from "./frozen-exports";
 import { formatInTimeZone } from "date-fns-tz";
 import { createBranchReader } from "../../shared/chat/branch-reading";
 import type { ExportProfile } from "../../shared/chat/session-reading";
@@ -23,11 +24,10 @@ import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 import type { UserProfile } from "../../shared/user-profiles/types";
 import { EXPORT_MESSAGE_ROLES } from "../../tools/llm-chat/utils/exportRoles";
 import { isEntityId } from "../../shared/runtime/entity-id";
-import type { JsonValue } from "../../shared/runtime/tools";
+import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
 import { SessionRepositoryError } from "./document";
 import type { SessionRepository } from "./repository";
 import { prepareSelectedFile } from "../file-operator/selected-output";
-import type { FileReplacementJournals } from "../file-operator/transfer-journal";
 import {
   ToolRuntimeError,
   assertArguments,
@@ -49,8 +49,6 @@ export interface BranchExportPorts {
   ): Promise<ChatAttachmentTextResult>;
 }
 const MAX_BYTES = 64 * 1024 * 1024;
-const CACHE_BYTES = 128 * 1024 * 1024;
-const TTL = 10 * 60 * 1000;
 function invalid(): never {
   throw new ToolRuntimeError(
     "BRANCH_EXPORT_INVALID",
@@ -152,8 +150,7 @@ function saveCommand(value: unknown): BranchSaveCommand {
   assertArguments(value);
   if (
     Object.keys(value).some(
-      (k) =>
-        !["previewId", "handoffId", "expectedDigest", "destination"].includes(k)
+      (k) => !["previewId", "expectedDigest", "destination"].includes(k)
     ) ||
     typeof value.expectedDigest !== "string" ||
     !/^[a-f0-9]{64}$/.test(value.expectedDigest) ||
@@ -163,17 +160,7 @@ function saveCommand(value: unknown): BranchSaveCommand {
   )
     invalid();
   identity(value.previewId);
-  identity(value.handoffId);
   return value as unknown as BranchSaveCommand;
-}
-interface FrozenPreview {
-  command: BranchPreviewCommand;
-  content: string;
-  digest: string;
-  bytes: number;
-  expires: number;
-  released: boolean;
-  reservation?: { id: string; expires: number; running: boolean };
 }
 /** Frozen backend previews bridge dynamic context work to persistent save tasks. */
 export class BranchExports {
@@ -181,51 +168,12 @@ export class BranchExports {
     string,
     { abort: AbortController; owner: Promise<JsonValue> }
   >();
-  private cache = new Map<string, FrozenPreview>();
-  private janitor?: ReturnType<typeof setInterval>;
+  private frozen = new FrozenExports("BRANCH_EXPORT");
   constructor(
     private root: string,
     private sessions: SessionRepository,
-    private journals: FileReplacementJournals,
     private ports: BranchExportPorts
   ) {}
-  private prune() {
-    const now = Date.now();
-    for (const [id, entry] of this.cache) {
-      if (
-        entry.reservation &&
-        !entry.reservation.running &&
-        entry.reservation.expires <= now
-      )
-        entry.reservation = undefined;
-      if (!entry.reservation && (entry.released || entry.expires <= now))
-        this.cache.delete(id);
-    }
-  }
-  private frozen(input: BranchSaveCommand) {
-    this.prune();
-    const entry = this.cache.get(input.previewId);
-    if (!entry || entry.digest !== input.expectedDigest)
-      throw new ToolRuntimeError(
-        "BRANCH_EXPORT_PREVIEW_EXPIRED",
-        "导出预览已失效，请刷新预览后重试"
-      );
-    return entry;
-  }
-  private reserve(input: BranchSaveCommand) {
-    const entry = this.frozen(input);
-    if (entry.reservation && entry.reservation.id !== input.handoffId)
-      throw new ToolRuntimeError(
-        "BRANCH_EXPORT_BUSY",
-        "此预览正在保存，请等待导出结果"
-      );
-    entry.reservation ??= {
-      id: input.handoffId,
-      expires: Date.now() + TTL,
-      running: false,
-    };
-    return entry;
-  }
   private async savedAgent(ref?: SessionReference) {
     if (!ref) return null;
     const saved = await this.ports.getAgent(ref.id);
@@ -236,17 +184,13 @@ export class BranchExports {
       );
     return saved;
   }
-  private async checkSources(command: BranchPreviewCommand) {
-    const [saved] = await this.sessions.exportSessions([command.session]);
-    const preset = await this.savedAgent(command.presetAgent);
-    await this.savedAgent(command.contextAgent);
-    return { saved, preset };
-  }
   private async render(
     input: BranchPreviewCommand,
     signal: AbortSignal
   ): Promise<JsonValue> {
-    const { saved, preset } = await this.checkSources(input);
+    const [saved] = await this.sessions.exportSessions([input.session]);
+    const preset = await this.savedAgent(input.presetAgent);
+    await this.savedAgent(input.contextAgent);
     signal.throwIfAborted();
     const path = [],
       seen = new Set<string>();
@@ -419,33 +363,8 @@ export class BranchExports {
         "BRANCH_EXPORT_TOO_LARGE",
         "分支导出超过 64 MiB，请缩小范围"
       );
-    await this.checkSources(input);
     signal.throwIfAborted();
-    this.prune();
-    let total = [...this.cache.values()].reduce((n, e) => n + e.bytes, 0);
-    for (const [id, entry] of this.cache) {
-      if (this.cache.size < 8 && total + bytes <= CACHE_BYTES) break;
-      if (!entry.reservation) {
-        this.cache.delete(id);
-        total -= entry.bytes;
-      }
-    }
-    if (this.cache.size >= 8 || total + bytes > CACHE_BYTES)
-      throw new ToolRuntimeError(
-        "BRANCH_EXPORT_BUSY",
-        "正在保存的导出较多，请稍后刷新预览"
-      );
-    const previewId = randomUUID(),
-      digest = createHash("sha256").update(content).digest("hex");
-    this.cache.set(previewId, {
-      command: input,
-      content,
-      digest,
-      bytes,
-      expires: Date.now() + TTL,
-      released: false,
-    });
-    return { previewId, content, digest };
+    return { ...this.frozen.capture(content, input.requestId) };
   }
   private async preview(
     input: BranchPreviewCommand,
@@ -473,20 +392,13 @@ export class BranchExports {
       ?.abort.abort(
         new ToolRuntimeError("BRANCH_EXPORT_CANCELED", "导出预览已取消")
       );
-    for (const entry of this.cache.values())
-      if (entry.command.requestId === requestId) entry.released = true;
-    this.prune();
+    this.frozen.releaseOwner(requestId);
   }
   tool(): ToolService {
     return {
       id: BRANCH_EXPORT_TOOL,
       name: "分支导出",
-      initialize: () => {
-        this.janitor = setInterval(() => this.prune(), 30000);
-        this.janitor.unref();
-      },
       dispose: async () => {
-        clearInterval(this.janitor);
         for (const job of this.active.values())
           job.abort.abort(
             new ToolRuntimeError("RUNTIME_STOPPED", "导出服务正在退出")
@@ -494,18 +406,29 @@ export class BranchExports {
         await Promise.allSettled(
           [...this.active.values()].map((job) => job.owner)
         );
-        this.cache.clear();
+        this.frozen.clear();
       },
       methods: (["preview", "save", "release"] as const).map<ToolMethod>(
         (method) => ({
           ...(method !== "save" ? { kind: "query" as const } : {}),
           completionBound: true,
           timeoutMs: 120000,
-          // Reserve before the accepted receipt is committed. Closing the dialog can then only release unaccepted previews.
-          summarizeRequest: (args) => {
-            if (method === "save") this.reserve(saveCommand(args));
-            return null;
-          },
+          summarizeRequest: () => null,
+          ...(method === "save"
+            ? {
+                reserveRequest: (
+                  args: Readonly<ToolArguments>,
+                  taskId: string
+                ) => {
+                  const input = saveCommand(args);
+                  return this.frozen.reserve(
+                    input.previewId,
+                    input.expectedDigest,
+                    taskId
+                  );
+                },
+              }
+            : {}),
           metadata: {
             name: method,
             displayName:
@@ -528,33 +451,23 @@ export class BranchExports {
                 this.release(identity(args.requestId));
                 return null;
               }
-              const input = saveCommand(args),
-                entry = this.reserve(input);
-              if (entry.reservation!.running)
-                throw new ToolRuntimeError(
-                  "BRANCH_EXPORT_BUSY",
-                  "此预览正在保存，请等待导出结果"
-                );
-              entry.reservation!.running = true;
-              try {
-                const output = await prepareSelectedFile(
-                  this.root,
-                  input.destination,
-                  MAX_BYTES,
-                  context,
-                  this.journals
-                );
-                context.signal.throwIfAborted();
-                await this.checkSources(entry.command);
-                context.signal.throwIfAborted();
-                context.reportProgress("正在保存分支导出", 0.8);
-                await output.publish(Buffer.from(entry.content, "utf8"));
-                context.reportProgress("分支导出完成", 1);
-                return { path: output.destination, bytes: entry.bytes };
-              } finally {
-                entry.reservation = undefined;
-                this.prune();
-              }
+              const input = saveCommand(args);
+              const entry = this.frozen.reserved(
+                input.previewId,
+                input.expectedDigest,
+                context.taskId
+              );
+              const output = await prepareSelectedFile(
+                this.root,
+                input.destination,
+                MAX_BYTES,
+                context
+              );
+              context.signal.throwIfAborted();
+              context.reportProgress("正在保存分支导出", 0.8);
+              await output.publish(Buffer.from(entry.content, "utf8"));
+              context.reportProgress("分支导出完成", 1);
+              return { path: output.destination, bytes: entry.bytes };
             } catch (error) {
               if (
                 error instanceof SessionRepositoryError ||

@@ -15,10 +15,7 @@ import {
   absoluteFilePath,
   canonicalPath,
 } from "../../background-runtime/host/application-files";
-import {
-  FileSecurity,
-  withinPath,
-} from "../../background-runtime/host/file-security";
+import { withinPath } from "../../background-runtime/host/file-security";
 import { NodeContextImages } from "../../background-runtime/context/images";
 import {
   AGENT_EXPORT_TOOL,
@@ -30,8 +27,10 @@ import { isAgentId } from "../../shared/agents/identity";
 import type { ChatAgent } from "../../shared/agents/types";
 import type { STWorldbook } from "../../tools/st-worldbook-manager/types/worldbook";
 import type { AgentRepository } from "./repository";
-import { publishFile, publishDirectory } from "../file-operator/transfer";
-import type { FileReplacementJournals } from "../file-operator/transfer-journal";
+import {
+  publishGeneratedFile,
+  publishGeneratedDirectory,
+} from "../storage/generated-output";
 import {
   ToolRuntimeError,
   ToolRecoveryError,
@@ -159,7 +158,6 @@ export class AgentExports {
       ids: string[],
       signal: AbortSignal
     ) => Promise<STWorldbook[]>,
-    private journals: FileReplacementJournals,
     private runtimeRoot: string,
     private suppliedImages?: Pick<NodeContextImages, "encodeImage" | "shutdown">
   ) {
@@ -449,36 +447,24 @@ export class AgentExports {
         (++index / snapshots.length) * 0.6
       );
     }
-    const access = {
-      guard,
-      security: new FileSecurity({
-        sandboxMode: "whitelist",
-        allowedDirectories: [directory],
-        blackListRules: [],
-        maxFileSize: 128 * 1024 * 1024,
-      }),
-    };
     if (type === "folder") {
-      await publishDirectory(
+      await publishGeneratedDirectory(
         destination,
         entries,
-        access,
-        context,
-        this.journals
+        guard,
+        context.signal
       );
       outputs.push(destination);
     } else if (multiFile) {
       try {
         for (const [relative, content] of entries) {
           const target = path.join(directory, ...relative.split("/"));
-          await publishFile(
-            "write_file",
+          await publishGeneratedFile(
             target,
             content,
             expected.get(target)!,
-            access,
-            context,
-            this.journals
+            guard,
+            context.signal
           );
           outputs.push(target);
           context.reportProgress(
@@ -563,14 +549,12 @@ export class AgentExports {
         }
       }
       await guard([destination]);
-      await publishFile(
-        "write_file",
+      await publishGeneratedFile(
         destination,
         bytes,
         initialTarget ? version(initialTarget) : null,
-        access,
-        context,
-        this.journals
+        guard,
+        context.signal
       );
       outputs.push(destination);
     }

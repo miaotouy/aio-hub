@@ -79,9 +79,8 @@
 
 ## 9. 导出管理
 
-- **`useExportManager`**: 当前活动路径的 Markdown 排版入口 `exportSessionAsMarkdown`。附件以 ID 提交后台读取；完整会话与分支导出使用各自的后台客户端。
-- **`branchExportClient`**：分支导出的预览、释放与持久保存客户端。预览只提交保存态会话／Agent 引用及选项，后台取得预设与上下文处理结果，并读取附件；窗口切换选项或关闭时释放旧预览。`shared/chat/branch-reading.ts` 保存三格式排版、范围与角色筛选契约。后台预览缓存最多 8 项／128 MiB，单项上限 64 MiB，保留 10 分钟；任务接受前预留缓存，执行期间固定正文，发布结果只含路径与字节数。预览过期时重新生成，已接受任务跨窗口刷新继续。
-- **`sessionExportClient`**：完整会话导出窗口的后台客户端。四格式预览读取保存态版本，固定时区、时间与阅读位置；最终保存提交预览摘要和原选项，经持久任务重新生成并核对正文，再原子发布文件。预览正文由窗口展示，后台任务结果只保存路径与字节数。完整树排版位于 `shared/chat/session-reading.ts`，旧窗口完整树适配器已撤下。
+- **`branchExportClient`**：分支导出的预览、释放与持久保存客户端。预览只提交保存态会话／Agent 引用及选项，后台取得预设与上下文处理结果，并读取附件；窗口切换选项或关闭时释放旧预览。`shared/chat/branch-reading.ts` 保存三格式排版、范围与角色筛选契约。后台预览缓存最多 8 项／128 MiB，单项上限 64 MiB，保留 10 分钟；正式受理时按任务身份持有缓存，受理失败、调用前取消及执行排空均释放占用，发布结果只含路径与字节数。预览过期时重新生成，已接受任务跨窗口刷新继续。
+- **`sessionExportClient`**：完整会话导出窗口的后台客户端。四格式预览读取保存态版本，固定时区、时间与阅读位置；最终保存提交预览身份、摘要和目标路径，经持久任务直接原子发布冻结正文；来源内容及渠道／模型显示名变化保持已有预览有效。预览正文由窗口展示，后台任务结果只保存路径与字节数。完整树排版位于 `shared/chat/session-reading.ts`，旧窗口完整树适配器已撤下。
 - **`sessionTransferClient`**：批量备份窗口的持久任务客户端。提交路径、冲突策略或保存态会话引用，复用后台任务接受回执恢复、观察与取消排空；后台负责有界解析、事务导入、ZIP 压缩和原子文件发布。原生导入失效通知通过会话基线读取器刷新各窗口，保留本地编辑稿。
 - **`sessionImportExportService`** ([`services/sessionImportExportService.ts`](../../services/sessionImportExportService.ts)): 共享编解码器 `shared/chat/session-backup.ts` 的兼容导出入口，供后台备份任务及相邻调用复用。
   - `exportSessionAsBackupJson`: 生成单会话备份 JSON（`format: "aiohub-chat-session"`、`version`、`exportedAt` 与完整的 `session.index` + `session.detail`），与只含当前路径的阅读型 JSON 区分。

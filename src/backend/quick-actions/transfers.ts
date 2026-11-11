@@ -13,7 +13,6 @@ import {
 import type { QuickActionSet } from "../../shared/quick-actions/types";
 import { quickActionExportName } from "../../shared/runtime/quick-action-transfers";
 import { prepareSelectedFile } from "../file-operator/selected-output";
-import type { FileReplacementJournals } from "../file-operator/transfer-journal";
 import {
   ToolRuntimeError,
   ToolRecoveryError,
@@ -115,13 +114,12 @@ function exportCommand(value: unknown): QuickActionExportCommand {
   absoluteFilePath(value.destination);
   return value as unknown as QuickActionExportCommand;
 }
-/** Accepted transfers outlive their observing window and share the ordinary repository and file journals. */
+/** Accepted transfers outlive their observing window and use the shared repository and generated-output publisher. */
 export class QuickActionTransfers {
   private active = 0;
   constructor(
     private root: string,
     private repository: QuickActionRepository,
-    private journals: FileReplacementJournals,
     private importReader: FileByteReader
   ) {}
   private async import(value: unknown, context: ToolCallContext) {
@@ -178,8 +176,7 @@ export class QuickActionTransfers {
       this.root,
       command.destination,
       MAX_EXPORT,
-      context,
-      this.journals
+      context
     );
     const saved = await this.repository.read();
     const byId = new Map(saved.sets.map((set) => [set.id, set]));

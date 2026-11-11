@@ -100,6 +100,7 @@
 <script setup lang="ts">
 import {
   previewSessionExport,
+  releaseSessionExport,
   saveSessionExport,
 } from "../../services/sessionExportClient";
 import type {
@@ -217,8 +218,10 @@ watch(
     previewError.value = "";
     previewLoading.value = true;
     let current = true;
+    let previewId: string | undefined;
     onCleanup(() => {
       current = false;
+      if (previewId) void releaseSessionExport(previewId).catch(() => {});
     });
     if (!localVisible.value) {
       previewLoading.value = false;
@@ -259,6 +262,11 @@ watch(
         timezone: getAppTimezone(),
       };
       const result = await previewSessionExport(command);
+      previewId = result.previewId;
+      if (!current) {
+        void releaseSessionExport(previewId).catch(() => {});
+        return;
+      }
       if (current) {
         previewContent.value = result.content;
         preparedExport.value = { command, result };
@@ -345,7 +353,7 @@ const handleExport = async () => {
 
     await saveSessionExport(
       {
-        ...prepared.command,
+        previewId: prepared.result.previewId,
         expectedDigest: prepared.result.digest,
         destination: filePath,
       },

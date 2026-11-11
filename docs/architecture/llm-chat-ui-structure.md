@@ -584,7 +584,6 @@ flowchart TB
         useTranslation["useTranslation"]
         useTranscriptionManager["useTranscriptionManager<br/>(附件转写)"]
         useLlmSearch["useLlmSearch"]
-        useExportManager["useExportManager"]
     end
 
     subgraph External["外部 Composables (composables/)"]
@@ -741,7 +740,6 @@ composables/
 │ ├── useAttachmentManager.ts # 附件管理逻辑
 │ ├── useChatContextStats.ts
 │ ├── useContextCompressor.ts
-│ ├── useExportManager.ts # 导入导出逻辑
 │ └── useTranscriptionManager.ts
 ├── input/
 │ ├── useChatInputManager.ts

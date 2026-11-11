@@ -188,7 +188,7 @@ interface ChatInputDraft {
 | `core/context-processors/transcription-processor.ts` | 从转写和资产更新分支中分流文本附件 |
 | `composables/chat/`、`composables/visualization/useGraphActions.ts` | 创建消息、复制分支、发送参数和跨窗口请求传递全文 |
 | `utils/chatTokenUtils.ts`、`composables/input/useChatInputTokenPreview.ts` | 全文统计、缓存更新、上下文预览一致性 |
-| `composables/features/useExportManager.ts` 与会话导入入口 | JSON 保留结构、阅读格式展开全文 |
+| `shared/chat/session-reading.ts`、`shared/chat/branch-reading.ts` 与会话导入入口 | JSON 保留结构、阅读格式展开全文 |
 
 正式实施前继续核对消息导入、节点复制、撤销历史与跨窗口调用的直接入口，沿已有通道补齐字段，避免只接通主输入框。
 

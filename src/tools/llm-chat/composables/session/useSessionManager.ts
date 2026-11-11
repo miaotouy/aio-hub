@@ -32,7 +32,6 @@ import { insertLiveGreetings } from "../../services/greetingService";
 import { getEffectiveMessageCount } from "../../utils/sessionMessageCount";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { useExportManager } from "../features/useExportManager";
 import { getLocalISOString, formatDateTime } from "@/utils/time";
 
 import { saveNewSessionDraft } from "../storage/useNewSessionDraftStorage";
@@ -432,10 +431,6 @@ export function useSessionManager() {
       .catch((error) => reportPersistenceError("$batch", error));
   };
 
-  // 使用 useExportManager 提供导出功能
-  const exportManager = useExportManager();
-  const { exportSessionAsMarkdown } = exportManager;
-
   /**
    * 更新当前会话 ID（轻量级持久化）
    */
@@ -473,7 +468,6 @@ export function useSessionManager() {
     updateCurrentSessionId,
     updateMessageCount,
     updateSessionDisplayAgent,
-    exportSessionAsMarkdown: exportSessionAsMarkdown as any,
 
     clearAllSessions,
   };

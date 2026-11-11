@@ -7,7 +7,6 @@ import {
 } from "../../shared/runtime/branch-exports";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import fs from "node:fs/promises";
-import { writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { BackgroundRuntimeServices } from "../../background-runtime/services";
@@ -23,7 +22,6 @@ import { filterSessionExportRoles } from "../../tools/llm-chat/utils/exportRoles
 import { renderSessionMarkdownTree } from "../../shared/chat/session-reading";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import type { SessionDocument } from "../../shared/runtime/sessions";
-import { ReplacementOperation } from "../file-operator/transfer-journal";
 let home: string,
   root: string,
   external: string,
@@ -143,10 +141,11 @@ const saveArgs = async (
   input = undefined as SessionPreviewCommand | undefined
 ) => {
   const command = input ?? (await options());
+  const shown = await preview(command);
   return {
-    ...command,
+    previewId: shown.previewId,
     destination: path.join(external, "export.md"),
-    expectedDigest: (await preview(command)).digest,
+    expectedDigest: shown.digest,
   };
 };
 beforeEach(async () => {
@@ -240,7 +239,7 @@ it("publishes byte-identical preview content and reuses the accepted operation a
   const input = await options(),
     shown = await preview(input),
     args = {
-      ...input,
+      previewId: shown.previewId,
       expectedDigest: shown.digest,
       destination: path.join(external, "saved.md"),
     },
@@ -259,62 +258,28 @@ it("publishes byte-identical preview content and reuses the accepted operation a
   expect((await client().waitForTask(accepted.id)).result).toEqual(done.result);
   expect(await fs.readFile(args.destination, "utf8")).toBe("external change");
 });
-it("rejects stale selections, changed preview digests and changed model display information while preserving old output", async () => {
-  const args = await saveArgs();
+it("saves frozen bytes after session and model display names change, and rejects mismatched preview identity", async () => {
+  const input = await options(),
+    shown = await preview(input);
+  const args = {
+    previewId: shown.previewId,
+    expectedDigest: shown.digest,
+    destination: path.join(external, "export.md"),
+  };
   await fs.writeFile(args.destination, "old");
-  expect(
-    (await run({ ...args, expectedDigest: "0".repeat(64) })).error?.code
-  ).toBe("SESSION_EXPORT_PREVIEW_CHANGED");
-  const loaded = await runtime.configuration!.load();
-  vi.spyOn(runtime.configuration!, "load").mockResolvedValue({
-    ...loaded,
-    profiles: [
-      {
-        id: "profile",
-        name: "新渠道",
-        models: [{ id: "model", name: "新模型" }],
-      } as never,
-    ],
-  });
-  expect((await run(args)).error?.code).toBe("SESSION_EXPORT_PREVIEW_CHANGED");
-  vi.restoreAllMocks();
+  await expect(
+    submit({ ...args, expectedDigest: "0".repeat(64) })
+  ).rejects.toMatchObject({ code: "SESSION_EXPORT_PREVIEW_EXPIRED" });
   await saveDocument({ ...document(), name: "updated" });
-  expect((await run(args)).error?.code).toBe("SESSION_REVISION_CONFLICT");
-  expect(await fs.readFile(args.destination, "utf8")).toBe("old");
+  vi.spyOn(runtime.configuration!, "load").mockRejectedValue(
+    Error("display lookup must stay out of save")
+  );
+  const snapshots = vi.spyOn(runtime.backend!.sessions, "exportSessions");
+  expect((await run(args)).status).toBe("completed");
+  expect(snapshots).not.toHaveBeenCalled();
+  expect(await fs.readFile(args.destination, "utf8")).toBe(shown.content);
 });
-it("protects concurrently changed targets and drains a cancelled accepted render before completing cancellation", async () => {
-  const args = await saveArgs();
-  await fs.writeFile(args.destination, "old");
-  const loaded = await runtime.configuration!.load();
-  vi.spyOn(runtime.configuration!, "load").mockImplementationOnce(async () => {
-    await fs.writeFile(args.destination, "external change");
-    return loaded;
-  });
-  expect((await run(args)).status).toBe("failed");
-  expect(await fs.readFile(args.destination, "utf8")).toBe("external change");
-  let entered!: () => void, release!: () => void;
-  const ready = new Promise<void>((r) => (entered = r)),
-    gate = new Promise<void>((r) => (release = r));
-  vi.spyOn(runtime.configuration!, "load").mockImplementationOnce(async () => {
-    entered();
-    await gate;
-    return loaded;
-  });
-  const accepted = await submit(args);
-  await ready;
-  await client().cancel(accepted.id);
-  let drained = false;
-  const draining = client()
-    .cancelAndDrain(accepted.id)
-    .then(() => (drained = true));
-  await new Promise((r) => setTimeout(r, 25));
-  expect(drained).toBe(false);
-  release();
-  await draining;
-  expect((await client().waitForTask(accepted.id)).status).toBe("cancelled");
-  expect(await fs.readFile(args.destination, "utf8")).toBe("external change");
-});
-it("rejects invalid options and application-private output, and reconnects retained publication recovery after restart", async () => {
+it("rejects invalid options and application-private output, retaining old bytes and cleaning staging after publication failure", async () => {
   const input = await options();
   await expect(
     preview({ ...input, timezone: "invalid/timezone" })
@@ -328,27 +293,15 @@ it("rejects invalid options and application-private output, and reconnects retai
       ?.code
   ).toBe("EXPORT_PATH_INVALID");
   await fs.writeFile(args.destination, "old");
-  let retained = "";
-  const phase = ReplacementOperation.prototype.phase;
-  const spy = vi
-    .spyOn(ReplacementOperation.prototype, "phase")
-    .mockImplementation(function (this: ReplacementOperation, value) {
-      phase.call(this, value);
-      if (value === "publishing" && !retained) {
-        retained = this.record.stage;
-        writeFileSync(retained, "external staged change");
-      }
-    });
-  const done = await run(args);
-  expect(done.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
-  spy.mockRestore();
-  await runtime.shutdown();
-  runtime = new BackgroundRuntimeServices(root);
-  await runtime.backend!.initialize();
-  const recovered = await client().read(done.id);
-  expect(recovered.fileRecoveryVersion).toBeTruthy();
-  await client().resolveFileRecovery(done.id, recovered.fileRecoveryVersion!);
-  expect(await fs.readFile(retained, "utf8")).toBe("external staged change");
+  const rename = fs.rename.bind(fs);
+  vi.spyOn(fs, "rename").mockImplementation(async (source, target) => {
+    if (String(target) === args.destination)
+      throw Object.assign(Error("sharing violation"), { code: "EBUSY" });
+    return rename(source, target);
+  });
+  expect((await run(args)).status).toBe("failed");
+  expect(await fs.readFile(args.destination, "utf8")).toBe("old");
+  expect(await fs.readdir(external)).toEqual(["export.md"]);
 });
 it("bounds generated tree output before accumulation and preserves deep tree ordering without recursive traversal", async () => {
   const doc = document();
@@ -412,7 +365,6 @@ const branchSubmit = (args: object, operationId = crypto.randomUUID()) =>
 const branchArgs = (preview: BranchPreviewResult) => ({
   previewId: preview.previewId,
   expectedDigest: preview.digest,
-  handoffId: crypto.randomUUID(),
   destination: path.join(external, "branch.md"),
 });
 // Protects the public preview/save handoff: exact bytes, accepted lifetime, saved versions and durable receipt replay.
@@ -427,15 +379,12 @@ it("exports saved branches in all formats, pins accepted previews across release
       operationId = crypto.randomUUID();
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const original = runtime.backend!.sessions.exportSessions.bind(
-      runtime.backend!.sessions
-    );
-    const spy = vi
-      .spyOn(runtime.backend!.sessions, "exportSessions")
-      .mockImplementationOnce(async (refs) => {
+    const open = fs.open.bind(fs);
+    const spy = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      if (path.basename(String(args[0])).startsWith(".aiohub-export-"))
         await gate;
-        return original(refs);
-      });
+      return open(...args);
+    });
     const accepted = await branchSubmit(args, operationId);
     try {
       await client().query(BRANCH_EXPORT_TOOL, "release", {
@@ -467,38 +416,24 @@ it("exports saved branches in all formats, pins accepted previews across release
   }
   expect(await runtime.backend!.sessions.get("session")).toEqual(before);
 });
-it("rejects stale or released branch previews and preserves an external destination change during source verification", async () => {
+it("saves frozen branches after source edits and rejects released previews", async () => {
   const input = await branchOptions(),
     shown = await branchPreview(input),
     args = branchArgs(shown);
-  await fs.writeFile(args.destination, "original");
   await saveDocument({ ...document(), name: "changed" });
+  const snapshot = vi.spyOn(runtime.backend!.sessions, "exportSessions");
   expect(
-    (await client().waitForTask((await branchSubmit(args)).id)).error?.code
-  ).toBe("SESSION_REVISION_CONFLICT");
-  expect(await fs.readFile(args.destination, "utf8")).toBe("original");
-  const next = await branchOptions(),
-    nextShown = await branchPreview(next),
-    nextArgs = branchArgs(nextShown);
-  const original = runtime.backend!.sessions.exportSessions.bind(
-    runtime.backend!.sessions
-  );
-  vi.spyOn(runtime.backend!.sessions, "exportSessions").mockImplementationOnce(
-    async (refs) => {
-      await fs.writeFile(nextArgs.destination, "external");
-      return original(refs);
-    }
-  );
-  expect(
-    (await client().waitForTask((await branchSubmit(nextArgs)).id)).status
-  ).toBe("failed");
-  expect(await fs.readFile(nextArgs.destination, "utf8")).toBe("external");
+    (await client().waitForTask((await branchSubmit(args)).id)).status
+  ).toBe("completed");
+  expect(snapshot).not.toHaveBeenCalled();
+  expect(await fs.readFile(args.destination, "utf8")).toBe(shown.content);
   await client().query(BRANCH_EXPORT_TOOL, "release", {
-    requestId: next.requestId,
+    requestId: input.requestId,
   });
-  await expect(branchSubmit(nextArgs)).rejects.toMatchObject({
+  await expect(branchSubmit(args)).rejects.toMatchObject({
     code: "BRANCH_EXPORT_PREVIEW_EXPIRED",
   });
+  const next = await branchOptions();
   await expect(
     branchPreview({
       ...next,
@@ -509,40 +444,44 @@ it("rejects stale or released branch previews and preserves an external destinat
     branchPreview({ ...next, nodeId: "removed" })
   ).rejects.toMatchObject({ code: "SESSION_NODE_NOT_FOUND" });
 });
-it("keeps a canceled branch save physically owned until source verification drains", async () => {
+it("drains canceled branch staging and makes the same preview reusable with a new operation identity", async () => {
   const shown = await branchPreview(await branchOptions()),
     args = branchArgs(shown);
   await fs.writeFile(args.destination, "original");
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>((r) => (release = r)),
     ready = new Promise<void>((r) => (entered = r));
-  const original = runtime.backend!.sessions.exportSessions.bind(
-    runtime.backend!.sessions
-  );
-  vi.spyOn(runtime.backend!.sessions, "exportSessions").mockImplementationOnce(
-    async (refs) => {
+  const open = fs.open.bind(fs);
+  let held = false;
+  const spy = vi.spyOn(fs, "open").mockImplementation(async (...input) => {
+    if (
+      !held &&
+      path.basename(String(input[0])).startsWith(".aiohub-export-")
+    ) {
+      held = true;
       entered();
       await gate;
-      return original(refs);
     }
-  );
+    return open(...input);
+  });
   const accepted = await branchSubmit(args);
   await ready;
   const draining = client().cancelAndDrain(accepted.id);
-  let done = false;
-  void draining.then(() => (done = true));
   try {
-    await new Promise((r) => setTimeout(r, 25));
-    expect(done).toBe(false);
+    await client().cancel(accepted.id);
   } finally {
     release();
   }
   await draining;
   expect((await client().read(accepted.id)).snapshot.status).toBe("cancelled");
   expect(await fs.readFile(args.destination, "utf8")).toBe("original");
+  spy.mockRestore();
+  expect(
+    (await client().waitForTask((await branchSubmit(args)).id)).status
+  ).toBe("completed");
+  expect(await fs.readFile(args.destination, "utf8")).toBe(shown.content);
 });
-// Protects branch-specific cache expiry and recovery routing; shared publication mechanics are covered by the file owner suites.
-it("expires unaccepted previews and retains branch publication recovery across restart", async () => {
+it("expires unaccepted previews and releases a failed admission for a fresh operation identity", async () => {
   const expired = await branchPreview(await branchOptions());
   const clock = vi
     .spyOn(Date, "now")
@@ -556,36 +495,60 @@ it("expires unaccepted previews and retains branch publication recovery across r
   }
   const shown = await branchPreview(await branchOptions()),
     args = branchArgs(shown);
-  const privateTask = await branchSubmit({
-    ...args,
-    destination: path.join(root, "private.md"),
-  });
-  expect((await client().waitForTask(privateTask.id)).error?.code).toBe(
-    "EXPORT_PATH_INVALID"
+  const storage = (
+    runtime.backend!.tools as unknown as {
+      storage: { write: (...args: unknown[]) => Promise<unknown> };
+    }
+  ).storage;
+  vi.spyOn(storage, "write").mockRejectedValueOnce(
+    Error("disk full before acceptance")
   );
-  await fs.writeFile(args.destination, "original");
-  let retained = "";
-  const original = ReplacementOperation.prototype.phase;
+  await expect(branchSubmit(args)).rejects.toThrow(
+    "disk full before acceptance"
+  );
+  vi.restoreAllMocks();
+  expect(
+    (await client().waitForTask((await branchSubmit(args)).id)).status
+  ).toBe("completed");
+  expect(await fs.readFile(args.destination, "utf8")).toBe(shown.content);
+});
+
+it("releases the preview when cancellation happens before invocation and allows a new save identity", async () => {
+  const shown = await branchPreview(await branchOptions()),
+    args = branchArgs(shown);
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reached = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const registry = runtime.backend!.registry;
+  const execute = registry.execute.bind(registry);
   const spy = vi
-    .spyOn(ReplacementOperation.prototype, "phase")
-    .mockImplementation(function (this: ReplacementOperation, value) {
-      original.call(this, value);
-      if (value === "publishing" && !retained) {
-        retained = this.record.stage;
-        writeFileSync(retained, "external staged change");
-      }
+    .spyOn(registry, "execute")
+    .mockImplementationOnce(async (...input) => {
+      entered();
+      await gate;
+      return execute(...input);
     });
-  const accepted = await branchSubmit(args),
-    task = await client().waitForTask(accepted.id);
-  expect(task.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
+  const accepted = await branchSubmit(args);
+  await reached;
+  try {
+    await client().cancel(accepted.id);
+  } finally {
+    release();
+  }
+  await client().cancelAndDrain(accepted.id);
+  expect((await client().read(accepted.id)).snapshot.status).toBe("cancelled");
+  await expect(fs.stat(args.destination)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   spy.mockRestore();
-  await runtime.shutdown();
-  runtime = new BackgroundRuntimeServices(root);
-  await runtime.backend!.initialize();
-  const recovered = await client().read(task.id);
-  expect(recovered.fileRecoveryVersion).toBeTruthy();
-  await client().resolveFileRecovery(task.id, recovered.fileRecoveryVersion!);
-  expect(await fs.readFile(retained, "utf8")).toBe("external staged change");
+  expect(
+    (await client().waitForTask((await branchSubmit(args)).id)).status
+  ).toBe("completed");
+  expect(await fs.readFile(args.destination, "utf8")).toBe(shown.content);
 });
 
 it.each(["restart", "rollback"] as const)(

@@ -680,7 +680,7 @@ export class BackendServices {
         replacementJournals
       );
       await registry.register(
-        new BranchExports(root, sessions, replacementJournals, {
+        new BranchExports(root, sessions, {
           getAgent: (id) => this.agents.get(id),
           getUser: (id) => this.userProfiles.get(id),
           profiles: readExportProfiles,
@@ -701,16 +701,10 @@ export class BackendServices {
             return branchExportPorts.readAttachments(command, signal);
           },
         }).tool(),
-        new SessionExports(
-          root,
-          sessions,
-          replacementJournals,
-          readExportProfiles
-        ).tool(),
+        new SessionExports(root, sessions, readExportProfiles).tool(),
         new SessionTransfers(
           root,
           sessions,
-          replacementJournals,
           createFileReader(root, async () => {
             const policy = loadPolicy
               ? await loadPolicy()
@@ -736,7 +730,6 @@ export class BackendServices {
         new QuickActionTransfers(
           root,
           quickActions,
-          replacementJournals,
           createFileReader(root, async () => {
             const policy = loadPolicy
               ? await loadPolicy()
@@ -767,7 +760,6 @@ export class BackendServices {
             (async () => {
               throw Error("世界书服务暂未就绪，请稍后重试");
             }),
-          replacementJournals,
           nativeRuntimeRoot ?? root
         ).tool(),
         ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),

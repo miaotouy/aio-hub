@@ -26,3 +26,6 @@ export const saveSessionExport = (
     command as unknown as ToolArguments,
     onAccepted
   );
+
+export const releaseSessionExport = (previewId: string) =>
+  backendToolsClient.query(SESSION_EXPORT_TOOL, "release", { previewId });

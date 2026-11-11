@@ -1281,16 +1281,6 @@ export function createSessionLifecycleManager(
     }
   }
 
-  function exportSessionAsMarkdown(sessionId?: string): string {
-    const id = sessionId || state.currentSessionId.value;
-    if (!id) return "";
-
-    const detail = state.sessionDetailMap.value.get(id);
-    const activePath = managers.getActivePath(id);
-    const sessionManager = getSessionManager();
-    return sessionManager.exportSessionAsMarkdown(detail || null, activePath);
-  }
-
   async function clearAllSessions(): Promise<void> {
     return managers.executeOrProxy("clear-all-sessions", {}, async () => {
       const storage = await getStorage();
@@ -1352,7 +1342,6 @@ export function createSessionLifecycleManager(
     batchMoveSessionsToFolder,
     reorderFavoriteFolders,
     generateSessionTopic,
-    exportSessionAsMarkdown,
     clearAllSessions,
     ensureSessionDetail,
   };

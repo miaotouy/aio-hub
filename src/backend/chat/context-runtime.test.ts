@@ -1491,7 +1491,6 @@ it("freezes real branch Payload at preview, reads saved presets, and saves byte-
       args: {
         previewId: shown.previewId,
         expectedDigest: shown.digest,
-        handoffId: crypto.randomUUID(),
         destination,
       },
     });
@@ -1514,14 +1513,13 @@ it("freezes real branch Payload at preview, reads saved presets, and saves byte-
       args: {
         previewId: direct.previewId,
         expectedDigest: direct.digest,
-        handoffId: crypto.randomUUID(),
         destination,
       },
     });
-    expect((await exportClient().waitForTask(stale.id)).error?.code).toBe(
-      "AGENT_VERSION_CONFLICT"
+    expect((await exportClient().waitForTask(stale.id)).status).toBe(
+      "completed"
     );
-    expect(await fs.readFile(destination, "utf8")).toBe(shown.content);
+    expect(await fs.readFile(destination, "utf8")).toBe(direct.content);
   } finally {
     contextSpy.mockRestore();
     await fs.rm(destination, { force: true });

@@ -453,6 +453,18 @@ export class BackendToolRegistry {
     );
     return { metadata: structuredClone(method.metadata), args: effective };
   }
+  async reserveRequest(
+    id: string,
+    name: string,
+    args: ToolArguments,
+    taskId: string
+  ) {
+    const entry = this.entry(id);
+    const method = (entry.methods ?? entry.service.methods).find(
+      (method) => method.metadata.name === name
+    );
+    return method?.reserveRequest?.(structuredClone(args), taskId);
+  }
   async summarizeRequest(
     id: string,
     name: string,

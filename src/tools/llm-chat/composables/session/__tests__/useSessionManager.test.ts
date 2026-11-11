@@ -17,9 +17,6 @@ vi.mock("../../storage/useChatStorageSeparated", () => ({
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({}));
 vi.mock("../../../stores/userProfileStore", () => ({}));
 vi.mock("../../../services/greetingService", () => ({}));
-vi.mock("../../features/useExportManager", () => ({
-  useExportManager: () => ({}),
-}));
 vi.mock("../../storage/useNewSessionDraftStorage", () => ({}));
 
 function message(

@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { JsonValue } from "../../shared/runtime/tools";
-import { createHash } from "node:crypto";
+import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
+import { FrozenExports } from "./frozen-exports";
 import { formatInTimeZone } from "date-fns-tz";
 import {
   renderSessionMarkdownTree,
@@ -20,12 +20,11 @@ import { getEffectiveMessageCount } from "../../tools/llm-chat/utils/sessionMess
 import {
   SESSION_EXPORT_TOOL,
   type SessionPreviewCommand,
-  type SessionPreviewResult,
+  type SessionSaveCommand,
 } from "../../shared/runtime/session-exports";
 import { SessionRepositoryError } from "./document";
 import type { SessionRepository } from "./repository";
 import { prepareSelectedFile } from "../file-operator/selected-output";
-import type { FileReplacementJournals } from "../file-operator/transfer-journal";
 import {
   ToolRuntimeError,
   assertArguments,
@@ -39,7 +38,7 @@ function invalid(): never {
     "导出选项无效，请重新打开会话导出"
   );
 }
-function command(value: unknown, save: boolean): SessionPreviewCommand {
+function command(value: unknown): SessionPreviewCommand {
   assertArguments(value);
   const keys = [
     "session",
@@ -48,7 +47,6 @@ function command(value: unknown, save: boolean): SessionPreviewCommand {
     "options",
     "exportedAt",
     "timezone",
-    ...(save ? ["destination", "expectedDigest"] : []),
   ];
   if (
     Object.keys(value).some((k) => !keys.includes(k)) ||
@@ -102,30 +100,39 @@ function command(value: unknown, save: boolean): SessionPreviewCommand {
         new Set(options.roles).size !== options.roles.length))
   )
     invalid();
-  if (
-    save &&
-    (typeof value.destination !== "string" ||
-      !value.destination ||
-      value.destination.length > 4096 ||
-      typeof value.expectedDigest !== "string" ||
-      !/^[a-f0-9]{64}$/.test(value.expectedDigest))
-  )
-    invalid();
   return structuredClone(value) as unknown as SessionPreviewCommand;
 }
-/** Rendering reads saved data. Saving rerenders the same presentation and checks the displayed digest before publication. */
+function saveCommand(value: unknown): SessionSaveCommand {
+  assertArguments(value);
+  if (
+    Object.keys(value).some(
+      (key) => !["previewId", "destination", "expectedDigest"].includes(key)
+    ) ||
+    typeof value.previewId !== "string" ||
+    !value.previewId ||
+    value.previewId.length > 128 ||
+    typeof value.destination !== "string" ||
+    !value.destination ||
+    value.destination.length > 4096 ||
+    typeof value.expectedDigest !== "string" ||
+    !/^[a-f0-9]{64}$/.test(value.expectedDigest)
+  )
+    invalid();
+  return value as unknown as SessionSaveCommand;
+}
+/** Previews freeze saved data and presentation; accepted saves publish those exact bytes. */
 export class SessionExports {
   private active = 0;
+  private frozen = new FrozenExports("SESSION_EXPORT");
   constructor(
     private root: string,
     private repository: SessionRepository,
-    private journals: FileReplacementJournals,
     private profiles: () => Promise<ExportProfile[]>
   ) {}
   private async render(
     input: SessionPreviewCommand,
     context: ToolCallContext
-  ): Promise<SessionPreviewResult> {
+  ): Promise<string> {
     const [saved] = await this.repository.exportSessions([input.session]);
     context.signal.throwIfAborted();
     if (input.activeLeafId !== undefined) {
@@ -204,68 +211,98 @@ export class SessionExports {
         "SESSION_EXPORT_TOO_LARGE",
         "导出内容超过 64 MiB，请使用分支导出"
       );
-    return {
-      content,
-      digest: createHash("sha256").update(content).digest("hex"),
-    };
+    return content;
   }
   tool(): ToolService {
     return {
       id: SESSION_EXPORT_TOOL,
       name: "会话导出",
-      methods: (["preview", "save"] as const).map<ToolMethod>((method) => ({
-        ...(method === "preview" ? { kind: "query" as const } : {}),
-        completionBound: true,
-        timeoutMs: 30000,
-        summarizeRequest: () => null,
-        metadata: {
-          name: method,
-          displayName: method === "preview" ? "预览会话导出" : "导出会话",
-          parameters: [],
-          returnType: "object",
-          agentCallable: false,
-        },
-        invoke: async (args, context): Promise<JsonValue> => {
-          if (this.active >= 2)
-            throw new ToolRuntimeError(
-              "SESSION_EXPORT_BUSY",
-              "正在生成的导出较多，请稍后重试"
-            );
-          this.active++;
-          try {
-            const input = command(args, method === "save");
-            const output =
-              method === "save"
-                ? await prepareSelectedFile(
-                    this.root,
-                    args.destination as string,
-                    SESSION_BACKUP_MAX_BYTES,
-                    context,
-                    this.journals
-                  )
-                : undefined;
-            context.reportProgress("正在生成会话导出", 0.1);
-            const rendered = await this.render(input, context);
-            if (!output) return { ...rendered };
-            if (rendered.digest !== args.expectedDigest)
+      dispose: () => this.frozen.clear(),
+      methods: (["preview", "save", "release"] as const).map<ToolMethod>(
+        (method) => ({
+          ...(method !== "save" ? { kind: "query" as const } : {}),
+          completionBound: true,
+          timeoutMs: 30000,
+          summarizeRequest: () => null,
+          ...(method === "save"
+            ? {
+                reserveRequest: (
+                  args: Readonly<ToolArguments>,
+                  taskId: string
+                ) => {
+                  const input = saveCommand(args);
+                  return this.frozen.reserve(
+                    input.previewId,
+                    input.expectedDigest,
+                    taskId
+                  );
+                },
+              }
+            : {}),
+          metadata: {
+            name: method,
+            displayName:
+              method === "preview"
+                ? "预览会话导出"
+                : method === "save"
+                  ? "导出会话"
+                  : "关闭导出预览",
+            parameters: [],
+            returnType: "object",
+            agentCallable: false,
+          },
+          invoke: async (args, context): Promise<JsonValue> => {
+            if (method === "release") {
+              assertArguments(args);
+              if (
+                Object.keys(args).length !== 1 ||
+                typeof args.previewId !== "string"
+              )
+                invalid();
+              this.frozen.release(args.previewId);
+              return null;
+            }
+            if (method === "preview" && this.active >= 2)
               throw new ToolRuntimeError(
-                "SESSION_EXPORT_PREVIEW_CHANGED",
-                "会话或关联信息已变化，请刷新预览后导出"
+                "SESSION_EXPORT_BUSY",
+                "正在生成的导出较多，请稍后重试"
               );
-            context.reportProgress("正在保存会话导出", 0.8);
-            const bytes = Buffer.from(rendered.content, "utf8");
-            await output.publish(bytes);
-            context.reportProgress("会话导出完成", 1);
-            return { path: output.destination, bytes: bytes.length };
-          } catch (error) {
-            if (error instanceof SessionRepositoryError)
-              throw new ToolRuntimeError(error.code, error.message);
-            throw error;
-          } finally {
-            this.active--;
-          }
-        },
-      })),
+            this.active++;
+            try {
+              if (method === "preview") {
+                context.reportProgress("正在生成会话导出", 0.1);
+                return {
+                  ...this.frozen.capture(
+                    await this.render(command(args), context)
+                  ),
+                };
+              }
+              const input = saveCommand(args);
+              const entry = this.frozen.reserved(
+                input.previewId,
+                input.expectedDigest,
+                context.taskId
+              );
+              const output = await prepareSelectedFile(
+                this.root,
+                input.destination,
+                SESSION_BACKUP_MAX_BYTES,
+                context
+              );
+              context.reportProgress("正在保存会话导出", 0.8);
+              await output.publish(Buffer.from(entry.content, "utf8"));
+              context.reportProgress("会话导出完成", 1);
+              return { path: output.destination, bytes: entry.bytes };
+            } catch (error) {
+              if (error instanceof SessionRepositoryError)
+                throw new ToolRuntimeError(error.code, error.message);
+              throw error;
+            } finally {
+              this.active--;
+            }
+          },
+        })
+      ),
     };
   }
 }

@@ -15,10 +15,12 @@ export interface SessionPreviewCommand {
   timezone: string;
 }
 export interface SessionPreviewResult {
+  previewId: string;
   content: string;
   digest: string;
 }
-export interface SessionSaveCommand extends SessionPreviewCommand {
+export interface SessionSaveCommand {
+  previewId: string;
   destination: string;
   expectedDigest: string;
 }

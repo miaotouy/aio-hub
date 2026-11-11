@@ -40,7 +40,7 @@ beforeEach(async () => {
     await fs.mkdtemp(path.join(os.tmpdir(), "aio-repository-admission-"))
   );
   stopped = undefined;
-  services = new BackendServices(path.join(root, "target"));
+  services = new BackendServices({ root: path.join(root, "target") });
   await services.initialize();
   const source = new SessionRepository(path.join(root, "source"));
   try {
@@ -447,7 +447,7 @@ it.each([
           JSON.stringify(fileOnly ? "commitFileImport" : "importRepository") +
           ";const original=SessionRepository.prototype[method];",
         'SessionRepository.prototype[method]=async function(...args){if(committed)await original.apply(this,args);writeFileSync(root+"/crash-point",String(committed));process.kill(process.pid,"SIGKILL");};',
-        "const backend=new BackendServices(root);await backend.initialize();await backend.call(" +
+        "const backend=new BackendServices({ root });await backend.initialize();await backend.call(" +
           JSON.stringify(
             fileOnly ? "repositories.importFiles" : "repositories.import"
           ) +
@@ -493,7 +493,7 @@ it.each([
       "web-distillery/cookie-profiles.json.lock",
     ])
       await fs.utimes(path.join(root, "target", relative), old, old);
-    services = new BackendServices(path.join(root, "target"));
+    services = new BackendServices({ root: path.join(root, "target") });
     stopped = undefined;
     // Public calls themselves wait for physical startup compensation.
     const restored = (await services.call("sessions.get", {
@@ -545,7 +545,7 @@ it("restores files with both live databases under Bun without retaining a witnes
       'import {writeFileSync} from "node:fs";',
       "const root=" +
         JSON.stringify(path.join(root, "target")) +
-        ";const backend=new BackendServices(root);",
+        ";const backend=new BackendServices({ root });",
       'try{await backend.initialize();const receipt=await backend.call("repositories.import",' +
         JSON.stringify({ ...command, tools, files: staged.files }) +
         ');writeFileSync(root+"/receipt.json",JSON.stringify(receipt));}finally{await backend.shutdown();}',
@@ -648,7 +648,7 @@ it("preserves sessions and tool tasks while merging files, with durable replay a
   ).rejects.toMatchObject({ code: "SESSION_OPERATION_CONFLICT" });
   stopped = services.shutdown();
   await stopped;
-  services = new BackendServices(path.join(root, "target"));
+  services = new BackendServices({ root: path.join(root, "target") });
   stopped = undefined;
   await expect(
     services.call("repositories.importFiles", input)

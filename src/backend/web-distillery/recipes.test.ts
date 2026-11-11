@@ -261,7 +261,7 @@ it("enforces application path boundaries and exposes direct RPC without creating
   await expect(repository.mutate(save())).rejects.toThrow("重定向链接");
   expect(await fs.readdir(outside)).toEqual([]);
   await fs.unlink(path.join(root, "web-distillery"));
-  const backend = new BackendServices(root);
+  const backend = new BackendServices({ root });
   try {
     const result = await backend.call("distilleryRecipes.mutate", save());
     expect(result).toMatchObject({ id: "recipe-a", deleted: false });

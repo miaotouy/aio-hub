@@ -138,6 +138,7 @@ import {
   type FileOperatorSettingsRpc,
 } from "../shared/file-operator/settings";
 import { createFileOperatorTool } from "./file-operator/runtime";
+import { createFileReader } from "./file-operator/file-access";
 import { FileReplacementJournals } from "./file-operator/transfer-journal";
 import {
   FileTransferRuntime,
@@ -153,6 +154,60 @@ import { createBuiltinTools } from "./tools/builtins";
 import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
+export interface BackendServicesOptions {
+  root: string;
+  loadPolicy?: () => Promise<ContextFilePolicy>;
+  publishUserProfilesChanged?: () => void;
+  listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"];
+  knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">;
+  models?: () => ChannelModelServices | undefined;
+  subAgents?: () => SubAgentRuntime;
+  recycleFile?: import("./file-operator/runtime").FileOperatorPorts["recycle"];
+  extractPdfText?: import("./file-operator/runtime").FileOperatorPorts["extractPdfText"];
+  defaultFileDirectories?: () => Promise<string[]>;
+  skills?: SkillManagementPorts;
+  assets?: AssetManagementPort;
+  publishVcpSettingsChanged?: () => void;
+  publishVcpRuntimeChanged?: () => void;
+  publishVcpEmoticonsChanged?: () => void;
+  publishToolSettingsChanged?: () => void;
+  publishStartupChanged?: () => void;
+  publishPluginsChanged?: () => void;
+  pluginDevelopmentRoot?: string;
+  publishCanvasChanged?: () => void;
+  canvasTemplateRoot?: string;
+  publishCanvasRuntimeChanged?: () => void;
+  nativeRuntimeRoot?: string;
+  browserCapture?: import("../background-runtime/host/browser").BrowserCapturePort;
+  publishDistillerySettingsChanged?: () => void;
+  publishDistilleryRecipesChanged?: () => void;
+  publishDistilleryCookiesChanged?: () => void;
+  publishQuickActionsChanged?: () => void;
+  publishTranscriptionSettingsChanged?: () => void;
+  publishAssetSettingsChanged?: () => void;
+  readExportWorldbooks?: (
+    ids: string[],
+    signal: AbortSignal
+  ) => Promise<
+    import("../tools/st-worldbook-manager/types/worldbook").STWorldbook[]
+  >;
+  agentAssetPorts?: Pick<
+    import("../background-runtime/assets/types").AssetStoragePorts,
+    "trashItem" | "inspectMedia"
+  >;
+  importWorldbooks?: Pick<
+    import("./worldbooks/repository").WorldbooksRepository,
+    "importMany"
+  >;
+  agentPresetRoot?: string;
+  publishAgentsChanged?: () => void;
+  publishRequestSnapshotSettingsChanged?: () => void;
+  publishSessionsImported?: () => void;
+  readExportProfiles?: () => Promise<
+    import("../shared/chat/session-reading").ExportProfile[]
+  >;
+  branchExportPorts?: Pick<BranchExportPorts, "preview" | "readAttachments">;
+}
 export class BackendServices {
   private fileReplacements?: FileReplacementJournals;
   readonly distillery?: BackendDistilleryLocal;
@@ -171,7 +226,7 @@ export class BackendServices {
   readonly plugins: PluginManagement;
   readonly pluginRuntime: BackendPluginRuntime;
   readonly fileSettings: FileOperatorSettingsRepository;
-  readonly fileTransfers: FileTransferRuntime;
+  fileTransfers: FileTransferRuntime;
   readonly vcpEmoticons: VcpEmoticonIndex;
   readonly vcpRuntime: VcpRuntime;
   readonly vcpSettings: VcpSettingsRepository;
@@ -194,60 +249,54 @@ export class BackendServices {
   private readonly repositoryAccess = new RepositoryAccessScope();
   private readonly repositoryFiles: RepositoryFileTransaction;
   private contextLifetime = new AbortController();
-  constructor(
-    root: string,
-    loadPolicy?: () => Promise<ContextFilePolicy>,
-    publishUserProfilesChanged?: () => void,
-    private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"],
-    private knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">,
-    models?: () => ChannelModelServices | undefined,
-    private subAgents?: () => SubAgentRuntime,
-    recycleFile?: import("./file-operator/runtime").FileOperatorPorts["recycle"],
-    extractPdfText?: import("./file-operator/runtime").FileOperatorPorts["extractPdfText"],
-    defaultFileDirectories?: () => Promise<string[]>,
-    skills?: SkillManagementPorts,
-    assets?: AssetManagementPort,
-    publishVcpSettingsChanged?: () => void,
-    publishVcpRuntimeChanged?: () => void,
-    publishVcpEmoticonsChanged?: () => void,
-    publishToolSettingsChanged?: () => void,
-    publishStartupChanged?: () => void,
-    publishPluginsChanged?: () => void,
-    pluginDevelopmentRoot?: string,
-    publishCanvasChanged?: () => void,
-    canvasTemplateRoot?: string,
-    publishCanvasRuntimeChanged?: () => void,
-    nativeRuntimeRoot?: string,
-    browserCapture?: import("../background-runtime/host/browser").BrowserCapturePort,
-    publishDistillerySettingsChanged?: () => void,
-    publishDistilleryRecipesChanged?: () => void,
-    publishDistilleryCookiesChanged?: () => void,
-    publishQuickActionsChanged?: () => void,
-    publishTranscriptionSettingsChanged?: () => void,
-    publishAssetSettingsChanged?: () => void,
-    readExportWorldbooks?: (
-      ids: string[],
-      signal: AbortSignal
-    ) => Promise<
-      import("../tools/st-worldbook-manager/types/worldbook").STWorldbook[]
-    >,
-    agentAssetPorts?: Pick<
-      import("../background-runtime/assets/types").AssetStoragePorts,
-      "trashItem" | "inspectMedia"
-    >,
-    importWorldbooks?: Pick<
-      import("./worldbooks/repository").WorldbooksRepository,
-      "importMany"
-    >,
-    agentPresetRoot?: string,
-    publishAgentsChanged?: () => void,
-    publishRequestSnapshotSettingsChanged?: () => void,
-    publishSessionsImported?: () => void,
-    readExportProfiles: () => Promise<
-      import("../shared/chat/session-reading").ExportProfile[]
-    > = async () => [],
-    branchExportPorts?: Pick<BranchExportPorts, "preview" | "readAttachments">
-  ) {
+  private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"];
+  private knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">;
+  private subAgents?: () => SubAgentRuntime;
+  constructor(options: BackendServicesOptions) {
+    const {
+      root,
+      loadPolicy,
+      publishUserProfilesChanged,
+      listKnowledgeLibraries,
+      knowledge,
+      models,
+      subAgents,
+      recycleFile,
+      extractPdfText,
+      defaultFileDirectories,
+      skills,
+      assets,
+      publishVcpSettingsChanged,
+      publishVcpRuntimeChanged,
+      publishVcpEmoticonsChanged,
+      publishToolSettingsChanged,
+      publishStartupChanged,
+      publishPluginsChanged,
+      pluginDevelopmentRoot,
+      publishCanvasChanged,
+      canvasTemplateRoot,
+      publishCanvasRuntimeChanged,
+      nativeRuntimeRoot,
+      browserCapture,
+      publishDistillerySettingsChanged,
+      publishDistilleryRecipesChanged,
+      publishDistilleryCookiesChanged,
+      publishQuickActionsChanged,
+      publishTranscriptionSettingsChanged,
+      publishAssetSettingsChanged,
+      readExportWorldbooks,
+      agentAssetPorts,
+      importWorldbooks,
+      agentPresetRoot,
+      publishAgentsChanged,
+      publishRequestSnapshotSettingsChanged,
+      publishSessionsImported,
+      readExportProfiles = async () => [],
+      branchExportPorts,
+    } = options;
+    this.listKnowledgeLibraries = listKnowledgeLibraries;
+    this.knowledge = knowledge;
+    this.subAgents = subAgents;
     this.requestSnapshotSettings = new RequestSnapshotSettingsRepository(
       root,
       publishRequestSnapshotSettingsChanged
@@ -582,11 +631,21 @@ export class BackendServices {
       });
       fileTool.methods.push({
         ...fileTransfers.method,
+        invoke: (args, context) =>
+          this.fileTransfers.method.invoke(args, context),
         summarizeRequest: async (args) =>
           (await this.fileSettings.read()).config.enableAuditLog
             ? summarizeFileRequest(args)
             : null,
       });
+      const initializeFiles = fileTool.initialize;
+      fileTool.initialize = async (scope) => {
+        this.fileTransfers = new FileTransferRuntime(
+          root,
+          async () => (await this.fileSettings.read()).config
+        );
+        await initializeFiles?.(scope);
+      };
       const disposeFiles = fileTool.dispose;
       fileTool.dispose = async () => {
         try {
@@ -652,20 +711,17 @@ export class BackendServices {
           root,
           sessions,
           replacementJournals,
-          createFileOperatorTool(root, {
-            replacementJournals,
-            loadPolicy: async () => {
-              const policy = loadPolicy
-                ? await loadPolicy()
-                : (await this.fileSettings.read()).config;
-              return {
-                ...policy,
-                maxFileSize: Math.min(
-                  policy.maxFileSize ?? SESSION_BACKUP_MAX_BYTES,
-                  SESSION_BACKUP_MAX_BYTES
-                ),
-              };
-            },
+          createFileReader(root, async () => {
+            const policy = loadPolicy
+              ? await loadPolicy()
+              : (await this.fileSettings.read()).config;
+            return {
+              ...policy,
+              maxFileSize: Math.min(
+                policy.maxFileSize ?? SESSION_BACKUP_MAX_BYTES,
+                SESSION_BACKUP_MAX_BYTES
+              ),
+            };
           }),
           async (ids) => {
             try {
@@ -681,20 +737,17 @@ export class BackendServices {
           root,
           quickActions,
           replacementJournals,
-          createFileOperatorTool(root, {
-            replacementJournals,
-            loadPolicy: async () => {
-              const policy = loadPolicy
-                ? await loadPolicy()
-                : (await this.fileSettings.read()).config;
-              return {
-                ...policy,
-                maxFileSize: Math.min(
-                  policy.maxFileSize ?? QUICK_ACTION_IMPORT_MAX_BYTES,
-                  QUICK_ACTION_IMPORT_MAX_BYTES
-                ),
-              };
-            },
+          createFileReader(root, async () => {
+            const policy = loadPolicy
+              ? await loadPolicy()
+              : (await this.fileSettings.read()).config;
+            return {
+              ...policy,
+              maxFileSize: Math.min(
+                policy.maxFileSize ?? QUICK_ACTION_IMPORT_MAX_BYTES,
+                QUICK_ACTION_IMPORT_MAX_BYTES
+              ),
+            };
           })
         ).tool(),
         assetDescriptions.tool(),
@@ -1789,70 +1842,46 @@ export class BackendServices {
   async shutdown() {
     this.contextLifetime.abort();
     this.repositoryAccess.stop();
-    try {
+    const failures: unknown[] = [];
+    // Preserve dependency order and drain every owner, even if an earlier close fails.
+    for (const close of [
+      () => this.repositoryArchives.shutdown(),
+      () => this.ready.catch(() => {}),
+      () => this.pluginRuntime.shutdown(),
+      () => this.startup.shutdown(),
+      () => this.vcpRuntime.shutdown(),
+      () => this.vcpEmoticons.shutdown(),
+      () => this.chatSessions.shutdown(),
+      () => this.tools.shutdown(),
+      () => this.distilleryExecution.shutdown(),
+      () => this.distilleryCloud.shutdown(),
+      () => this.distillery?.shutdown(),
+      () => this.registry.shutdown(),
+      () => this.repositoryAccess.drain(),
+      () => this.repositoryFiles.close(),
+      () => this.repositoryInputs.close(),
+      () => this.fileReplacements?.close(),
+      () => this.sessions.close(),
+      () => this.quickActions.close(),
+      () => this.userProfiles.close(),
+      () => this.fileSettings.close(),
+      () => this.vcpSettings.shutdown(),
+      () => this.assetDescriptionSettings.shutdown(),
+      () => this.assetSettings.shutdown(),
+      () => this.requestSnapshotSettings.shutdown(),
+      () => this.approvalSettings.shutdown(),
+      () => this.transcriptionSettings.shutdown(),
+      () => this.distillerySettings.shutdown(),
+      () => this.distilleryRecipes.shutdown(),
+      () => this.distilleryCookies.shutdown(),
+      () => this.plugins.shutdown(),
+    ]) {
       try {
-        await this.repositoryArchives.shutdown();
-        // Initialization failure is already observable through public calls; it must not prevent a recovery restart.
-        await this.ready.catch(() => {});
-      } finally {
-        await this.pluginRuntime.shutdown();
-      }
-    } finally {
-      try {
-        try {
-          try {
-            await this.startup.shutdown();
-          } finally {
-            await this.vcpRuntime.shutdown();
-          }
-        } finally {
-          await this.vcpEmoticons.shutdown();
-        }
-      } finally {
-        try {
-          try {
-            await this.chatSessions.shutdown();
-          } finally {
-            try {
-              await this.tools.shutdown();
-            } finally {
-              try {
-                try {
-                  await this.distilleryExecution.shutdown();
-                } finally {
-                  await this.distilleryCloud.shutdown();
-                }
-              } finally {
-                await this.distillery?.shutdown();
-              }
-            }
-          }
-        } finally {
-          try {
-            await this.registry.shutdown();
-          } finally {
-            // Cancel long-lived work first, then drain accepted domain calls before closing repositories.
-            await this.repositoryAccess.drain();
-            await this.repositoryFiles.close();
-            await this.repositoryInputs.close();
-            await this.fileReplacements?.close();
-            await this.sessions.close();
-            await this.quickActions.close();
-            await this.userProfiles.close();
-            await this.fileSettings.close();
-            await this.vcpSettings.shutdown();
-            await this.assetDescriptionSettings.shutdown();
-            await this.assetSettings.shutdown();
-            await this.requestSnapshotSettings.shutdown();
-            await this.approvalSettings.shutdown();
-            await this.transcriptionSettings.shutdown();
-            await this.distillerySettings.shutdown();
-            await this.distilleryRecipes.shutdown();
-            await this.distilleryCookies.shutdown();
-            await this.plugins.shutdown();
-          }
-        }
+        await close();
+      } catch (error) {
+        failures.push(error);
       }
     }
+    if (failures.length) throw failures[0];
   }
 }

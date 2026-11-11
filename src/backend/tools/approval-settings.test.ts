@@ -189,7 +189,7 @@ it("blocks reads during archive restore, validates restored settings and announc
   expect((await repository.read()).config.engine).toBe("jev");
 });
 it("serves validated settings through backend RPC and drains its owner on shutdown", async () => {
-  const backend = new BackendServices(root);
+  const backend = new BackendServices({ root });
   try {
     const base = (await backend.call(
       "approvalSettings.read",

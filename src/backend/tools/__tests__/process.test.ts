@@ -17,7 +17,7 @@ let root: string, services: BackendServices;
 let client: ReturnType<typeof createBackendToolsClient>;
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-process-"));
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   client = createBackendToolsClient({
     call<M extends keyof ToolRuntimeRpc>(
       method: M,

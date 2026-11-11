@@ -14,7 +14,7 @@ import {
 } from "../../shared/runtime/session-transfers";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import type { SessionRepository } from "./repository";
-import type { createFileOperatorTool } from "../file-operator/runtime";
+import type { FileByteReader } from "../file-operator/file-access";
 import { prepareSelectedFile } from "../file-operator/selected-output";
 import type { FileReplacementJournals } from "../file-operator/transfer-journal";
 import {
@@ -56,12 +56,11 @@ function references(value: unknown, empty = false): SessionReference[] {
 }
 export class SessionTransfers {
   private active = 0;
-  private closing = false;
   constructor(
     private root: string,
     private repository: SessionRepository,
     private journals: FileReplacementJournals,
-    private reader: ReturnType<typeof createFileOperatorTool>,
+    private reader: FileByteReader,
     private afterImport: (ids: string[]) => Promise<void>
   ) {}
   private async import(
@@ -151,13 +150,6 @@ export class SessionTransfers {
     return {
       id: SESSION_TRANSFER_TOOL,
       name: "会话导入导出",
-      initialize: () => {
-        this.closing = false;
-      },
-      dispose: async () => {
-        this.closing = true;
-        await this.reader.dispose?.();
-      },
       methods: (["import", "export"] as const).map<ToolMethod>((method) => ({
         timeoutMs: null,
         completionBound: true,
@@ -170,7 +162,7 @@ export class SessionTransfers {
           agentCallable: false,
         },
         invoke: async (value, context) => {
-          if (this.closing || this.active >= 2)
+          if (this.active >= 2)
             throw new ToolRuntimeError(
               "SESSION_TRANSFER_BUSY",
               "正在处理的会话文件较多，请稍后重试"

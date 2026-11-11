@@ -221,22 +221,24 @@ export class BackgroundRuntimeServices {
             .map(({ execute: _execute, ...descriptor }) => descriptor) ?? []
       );
       if (context) this.contexts = new BackgroundContextServices(root, context);
-      this.backend = new BackendServices(
+      this.backend = new BackendServices({
         root,
-        context ? context.getLocalSecurity.bind(context) : undefined,
+        loadPolicy: context
+          ? context.getLocalSecurity.bind(context)
+          : undefined,
         publishUserProfilesChanged,
-        context?.listKnowledgeLibraries,
-        context?.knowledge
+        listKnowledgeLibraries: context?.listKnowledgeLibraries,
+        knowledge: context?.knowledge
           ? { invoke: context.knowledge, models: () => this.models }
           : undefined,
-        () => this.models,
-        context && network ? () => this.subAgents! : undefined,
-        context?.recycleFile,
-        this.contexts
+        models: () => this.models,
+        subAgents: context && network ? () => this.subAgents! : undefined,
+        recycleFile: context?.recycleFile,
+        extractPdfText: this.contexts
           ? (bytes, signal) => this.contexts!.extractPdfText(bytes, signal)
           : undefined,
-        context?.getDefaultFileDirectories,
-        context?.getBuiltinSkillRoot
+        defaultFileDirectories: context?.getDefaultFileDirectories,
+        skills: context?.getBuiltinSkillRoot
           ? {
               builtinRoot: context.getBuiltinSkillRoot.bind(context),
               settingsChanged: publishSkillSettingsChanged,
@@ -256,37 +258,39 @@ export class BackgroundRuntimeServices {
                 : undefined,
             }
           : undefined,
-        context?.manageAssets,
+        assets: context?.manageAssets,
         publishVcpSettingsChanged,
         publishVcpRuntimeChanged,
         publishVcpEmoticonsChanged,
         publishToolSettingsChanged,
         publishStartupChanged,
-        () => {
+        publishPluginsChanged: () => {
           publishPluginsChanged?.();
           publishPipelineSettingsChanged?.();
         },
-        context?.pluginDevelopmentRoot,
-        publishCanvasFilesChanged,
-        context?.canvasTemplateRoot,
+        pluginDevelopmentRoot: context?.pluginDevelopmentRoot,
+        publishCanvasChanged: publishCanvasFilesChanged,
+        canvasTemplateRoot: context?.canvasTemplateRoot,
         publishCanvasRuntimeChanged,
-        context?.runtimeRoot,
-        context?.browserCapture,
+        nativeRuntimeRoot: context?.runtimeRoot,
+        browserCapture: context?.browserCapture,
         publishDistillerySettingsChanged,
         publishDistilleryRecipesChanged,
         publishDistilleryCookiesChanged,
         publishQuickActionsChanged,
-        publishTranscriptionSettingsChanged,
+        publishTranscriptionSettingsChanged:
+          publishTranscriptionSettingsChanged,
         publishAssetSettingsChanged,
-        (ids, signal) =>
+        readExportWorldbooks: (ids, signal) =>
           this.worldbooks!.readMany(ids, signal, 64 * 1024 * 1024),
-        context?.ownedAssets,
-        this.worldbooks,
-        context?.agentPresetRoot,
+        agentAssetPorts: context?.ownedAssets,
+        importWorldbooks: this.worldbooks,
+        agentPresetRoot: context?.agentPresetRoot,
         publishAgentsChanged,
-        publishRequestSnapshotSettingsChanged,
+        publishRequestSnapshotSettingsChanged:
+          publishRequestSnapshotSettingsChanged,
         publishSessionsImported,
-        async () =>
+        readExportProfiles: async () =>
           (await this.configuration!.load()).profiles.map((profile) => ({
             id: profile.id,
             name: profile.name,
@@ -295,7 +299,7 @@ export class BackgroundRuntimeServices {
               name: model.name,
             })),
           })),
-        {
+        branchExportPorts: {
           preview: (command, signal) => {
             if (!this.chatContexts)
               throw new Error("上下文服务尚未就绪，请稍后重试");
@@ -306,8 +310,8 @@ export class BackgroundRuntimeServices {
               throw new Error("附件服务尚未就绪，请稍后重试");
             return this.chatAttachmentText.read(command, signal);
           },
-        }
-      );
+        },
+      });
       this.chatSearch = new ChatSearchRuntime(
         this.backend,
         publishChatSearchEvent

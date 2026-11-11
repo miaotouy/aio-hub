@@ -347,12 +347,10 @@ it("waits for an accepted publication on shutdown and rejects new work while it 
 });
 it("routes public writes through archive admission, publishes changes and rejects reads after close", async () => {
   const changed = vi.fn();
-  const args = Array(28).fill(undefined) as ConstructorParameters<
-    typeof BackendServices
-  >;
-  args[0] = root;
-  args[27] = changed;
-  const backend = new BackendServices(...args);
+  const backend = new BackendServices({
+    root,
+    publishQuickActionsChanged: changed,
+  });
   try {
     await backend.call("quickActions.read", null);
     const receipt = await backend.call("quickActions.mutate", {

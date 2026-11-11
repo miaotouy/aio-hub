@@ -18,7 +18,7 @@ beforeEach(async () => {
   root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "aio-input-orphans-"))
   );
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
 });
 afterEach(async () => {
@@ -59,7 +59,7 @@ async function destination() {
 }
 async function restart() {
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
 }
 // Public discovery and handoff protect unknown opaque inputs while preserving authoritative claims across loss of the producer ledger.
@@ -122,7 +122,7 @@ it("discovers an unregistered input, exports opaque provenance, and keeps recove
     await fs.rm(path.join(inputRoot(), "journal.sqlite" + suffix), {
       force: true,
     });
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   await expect(
     backend.call("repositories.beginInput", {
@@ -286,7 +286,7 @@ it("keeps discovery and explicit orphan handoff available while startup file rec
   } finally {
     await files.close();
   }
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });

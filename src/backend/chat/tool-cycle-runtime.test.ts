@@ -123,7 +123,7 @@ const run = (
   );
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-tool-cycle-"));
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.call("tools.list", null);
   await backend.sessions.save({
     session: session(),
@@ -417,7 +417,7 @@ it("retains owned receipts after Agent deletion and restart, rejecting changed p
     backend.tools.submitAgent({ ...command, owner: parent } as typeof command)
   ).toThrow();
   await backend.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   expect(await backend.tools.submitOwnedAgent(command, parent)).toMatchObject({
     id: receipt.id,
     owner: parent,

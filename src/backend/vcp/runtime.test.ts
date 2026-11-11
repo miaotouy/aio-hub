@@ -116,7 +116,7 @@ beforeEach(async () => {
   FixtureSocket.sockets = [];
   FixtureSocket.autoOpen = true;
   vi.stubGlobal("WebSocket", FixtureSocket);
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   await services.vcpRuntime.start();
   await saved("connection", {
@@ -355,7 +355,7 @@ it("uses managed startup policy for boot and rechecks it before queued retries",
   }
   await enabled(true);
   await services.shutdown();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   await services.vcpRuntime.start();
   await until(state, (s) => s.endpoints.distributed === "connected");
@@ -389,7 +389,7 @@ it("keeps manual connections alive when they supersede a pending startup attempt
   });
   await services.shutdown();
   FixtureSocket.autoOpen = false;
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   await until(
     () => FixtureSocket.sockets.length,
@@ -555,7 +555,7 @@ it("blocks restore during accepted startup connection, then permits it after man
   });
   await services.shutdown();
   FixtureSocket.autoOpen = false;
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   await until(
     () => services.startup.read(),
@@ -607,7 +607,7 @@ it("reloads restored VCP history and validates all resident files before the dat
     10
   );
   await services.shutdown();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   expect((await state()).messages).toMatchObject([
     { data: { content: "restored" } },
@@ -633,7 +633,7 @@ it("repairs corrupt resident files using a validated archive while keeping old r
     "vcp-connector/emoticon_library.json",
   ])
     await fs.writeFile(path.join(root, relative), "corrupt resident fixture");
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   await expect(services.call("startup.read", null)).rejects.toMatchObject({
     code: "STARTUP_SETTINGS_INVALID",

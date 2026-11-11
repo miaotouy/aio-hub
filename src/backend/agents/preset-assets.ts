@@ -108,7 +108,6 @@ async function readResource(
 /** Saved configuration and bundled bytes are resolved here; a page cannot supply a resource root or save a partial result. */
 export class AgentPresetAssets {
   private lanes = new FileOperationLanes();
-  private closing = false;
   private active = 0;
   constructor(
     private root: string,
@@ -128,11 +127,6 @@ export class AgentPresetAssets {
       (value.expectedRevision as number) < 1
     )
       invalid("请选择当前保存版本的智能体");
-    if (this.closing)
-      throw new ToolRuntimeError(
-        "AGENT_PRESET_ASSET_UNAVAILABLE",
-        "预设资源服务正在退出"
-      );
     const id = value.id;
     return this.lanes.run(
       [await applicationPath(this.root, "agent-manager/agents/" + id)],
@@ -262,12 +256,6 @@ export class AgentPresetAssets {
     return {
       id: AGENT_PRESET_ASSET_TOOL,
       name: "预设资源本地化",
-      initialize: () => {
-        this.closing = false;
-      },
-      dispose: () => {
-        this.closing = true;
-      },
       methods: [
         {
           timeoutMs: null,

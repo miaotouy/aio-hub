@@ -5,13 +5,9 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import {
   FileSecurity,
-  canonicalPath,
   type AgentFileSecurity,
 } from "../../background-runtime/host/file-security";
-import {
-  applicationPath,
-  absoluteFilePath,
-} from "../../background-runtime/host/application-files";
+import { applicationPath } from "../../background-runtime/host/application-files";
 import {
   ContextFilePolicyReader,
   type ContextFilePolicy,
@@ -26,6 +22,12 @@ import { extractOfficeText } from "../../background-runtime/documents/office-tex
 import { LegacyDocumentText } from "../../background-runtime/documents/legacy-text";
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
 import { FileOperationLanes } from "./lanes";
+import {
+  createFileAccess,
+  fileVersion as version,
+  targetPath,
+  type FileAccess,
+} from "./file-access";
 import { relocate, publishFile } from "./transfer";
 import { createDirectory } from "./directory";
 import { FileReplacementJournals } from "./transfer-journal";
@@ -89,8 +91,6 @@ const metadata = (info: Awaited<ReturnType<typeof fs.stat>>) => ({
   modified: Math.floor(Number(info.mtimeMs) / 1000),
   created: Math.floor(Number(info.birthtimeMs) / 1000),
 });
-const version = (info: Awaited<ReturnType<typeof fs.stat>>) =>
-  JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]);
 const result = (message: string, data: Record<string, JsonValue> = {}) =>
   presentFileOperationResult({ success: true, message, data }) as {
     success: boolean;
@@ -98,181 +98,22 @@ const result = (message: string, data: Record<string, JsonValue> = {}) =>
     data: Record<string, JsonValue>;
     content: { type: string; text: string }[];
   };
-function targetPath(value: unknown) {
-  const filename = absoluteFilePath(value);
-  if (filename.length > 4096 || /[\x00-\x1f]/.test(filename))
-    fail("INVALID_FILE_PATH", "文件路径无效或过长");
-  if (process.platform === "win32") {
-    if (/^\\\\[?.]\\/.test(filename))
-      fail("INVALID_FILE_PATH", "请使用普通文件路径");
-    const parts = path
-      .relative(path.parse(filename).root, filename)
-      .split(path.sep)
-      .filter(Boolean);
-    if (
-      parts.some(
-        (part) =>
-          /[<>:"|?*]/.test(part) ||
-          /[. ]$/.test(part) ||
-          /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
-      )
-    )
-      fail("INVALID_FILE_PATH", "文件路径包含无效名称");
-  }
-  return filename;
-}
-interface Access {
-  overwritePolicy: "follow" | "always" | "never";
-  security: FileSecurity;
-  policy: AgentFileSecurity;
-  paths: Map<string, string>;
-  guard(paths?: string[]): Promise<void>;
-}
-
 /** File algorithms and permissions belong to the shared business process, including windowless calls. */
 export function createFileOperatorTool(
   root: string,
   ports: FileOperatorPorts = {}
-): ToolService & {
-  readFileBytes(
-    filename: string,
-    context: ToolCallContext
-  ): Promise<Uint8Array>;
-} {
+): ToolService {
   const load =
     ports.loadPolicy ??
     (() => new ContextFilePolicyReader(root, async () => []).load());
   const lanes = new FileOperationLanes();
-  const replacementJournals =
+  let replacementJournals =
     ports.replacementJournals ?? new FileReplacementJournals(root);
-  const legacyDocuments = new LegacyDocumentText(root);
-  async function authorize(
-    method: string,
-    paths: string[],
-    context: ToolCallContext
-  ): Promise<Access> {
-    const policy = await load(),
-      stamp = JSON.stringify(policy),
-      security = new FileSecurity(policy);
-    const resolved = new Map<string, string>();
-    let approval = false;
-    for (const filename of paths) {
-      context.signal.throwIfAborted();
-      const target = await canonicalPath(filename);
-      resolved.set(filename, target);
-      approval = (await security.needsApproval(filename)) || approval;
-    }
-    if (["delete_file", "copy_file", "move_file"].includes(method)) {
-      const source = paths[0],
-        destination = paths[1];
-      if (
-        await fs.lstat(source).then(
-          () => true,
-          (error) => {
-            if (missing(error)) return false;
-            throw error;
-          }
-        )
-      )
-        approval =
-          (await security.inspectTree(
-            source,
-            destination,
-            method !== "delete_file",
-            method !== "delete_file",
-            context.signal
-          )) || approval;
-      if (
-        destination &&
-        (await fs.lstat(destination).then(
-          () => true,
-          (error) => {
-            if (missing(error)) return false;
-            throw error;
-          }
-        ))
-      )
-        approval =
-          (await security.inspectTree(
-            destination,
-            undefined,
-            true,
-            true,
-            context.signal
-          )) || approval;
-    }
-    if (approval)
-      await context.requestApproval(
-        {
-          kind: "permission",
-          title: "文件路径需要授权",
-          details: { method, paths },
-        },
-        context.signal
-      );
-    context.signal.throwIfAborted();
-    const granted = { ...policy, approvalGranted: approval },
-      access = new FileSecurity(granted);
-    const guard = async (check = paths) => {
-      context.signal.throwIfAborted();
-      if (JSON.stringify(await load()) !== stamp)
-        fail("FILE_POLICY_CHANGED", "文件安全规则已变更，请重新发起操作");
-      for (const filename of check) {
-        await access.ensurePath(filename);
-        const target = await canonicalPath(filename);
-        if (resolved.has(filename) && target !== resolved.get(filename))
-          fail("FILE_PATH_CHANGED", "文件路径已变化，请重新发起操作");
-      }
-      context.signal.throwIfAborted();
-    };
-    await guard();
-    return {
-      security: access,
-      policy: granted,
-      paths: resolved,
-      guard,
-      overwritePolicy: policy.overwritePolicy ?? "follow",
-    };
-  }
-  async function readBytes(
-    filename: string,
-    access: Access,
-    signal: AbortSignal
-  ) {
-    await access.guard([filename]);
-    const target = await canonicalPath(filename),
-      handle = await fs.open(target, "r");
-    try {
-      const before = await handle.stat();
-      if (!before.isFile()) fail("INVALID_FILE", "请选择普通文件");
-      access.security.ensureSize(before.size);
-      const bytes = Buffer.alloc(before.size + 1);
-      let size = 0;
-      while (size < bytes.length) {
-        signal.throwIfAborted();
-        const read = await handle.read(bytes, size, bytes.length - size, null);
-        if (!read.bytesRead) break;
-        size += read.bytesRead;
-      }
-      access.security.ensureSize(size);
-      const after = await handle.stat();
-      if (version(before) !== version(after) || size !== before.size)
-        fail("FILE_CHANGED", "文件在读取期间发生变化，请重试");
-      await access.guard([filename]);
-      if (version(await fs.stat(target)) !== version(before))
-        fail("FILE_CHANGED", "文件在读取期间被替换，请重试");
-      return {
-        bytes: bytes.subarray(0, size),
-        info: before,
-        version: version(before),
-      };
-    } finally {
-      await handle.close();
-    }
-  }
+  let legacyDocuments = new LegacyDocumentText(root);
+  const { authorize, readBytes } = createFileAccess(load);
   async function entries(
     directory: string,
-    access: Access,
+    access: FileAccess,
     context: ToolCallContext
   ) {
     await access.guard([directory]);
@@ -649,16 +490,14 @@ export function createFileOperatorTool(
     });
   }
   return {
-    readFileBytes(filename, context) {
-      const target = targetPath(filename);
-      return lanes.run([target], context.signal, async () => {
-        const access = await authorize("read_file", [target], context);
-        return (await readBytes(target, access, context.signal)).bytes;
-      });
-    },
     id: "aio-file-operator",
     name: "本地文件操作器",
     description: "本地文件读写、目录管理、搜索与安全差异修改",
+    initialize() {
+      legacyDocuments = new LegacyDocumentText(root);
+      if (!ports.replacementJournals)
+        replacementJournals = new FileReplacementJournals(root);
+    },
     async dispose() {
       try {
         await legacyDocuments.shutdown();

@@ -275,7 +275,7 @@ describe("Agent authoritative repository", () => {
     });
   });
   it("validates completeness and confines RPC identities to the host-owned root", async () => {
-    const services = new BackendServices(root);
+    const services = new BackendServices({ root });
     try {
       await expect(
         services.call("agents.save", {

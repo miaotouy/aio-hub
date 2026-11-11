@@ -13,19 +13,10 @@ import type { ToolArguments, ToolRuntimeRpc } from "../../shared/runtime/tools";
 import type { SkillManifest } from "../../tools/skill-manager/types";
 let directory: string, root: string, source: string, backend: BackendServices;
 function start(extra: Partial<SkillManagementPorts> = {}) {
-  return new BackendServices(
+  return new BackendServices({
     root,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { builtinRoot: path.join(directory, "builtin"), ...extra }
-  );
+    skills: { builtinRoot: path.join(directory, "builtin"), ...extra },
+  });
 }
 function connect() {
   return createBackendToolsClient({

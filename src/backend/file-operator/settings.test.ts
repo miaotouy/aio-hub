@@ -197,18 +197,10 @@ it("guards security audit clearing against new events and preserves task-indepen
   expect(after.revision).toBe(current.revision);
 });
 it("routes saved settings and system defaults through the production backend without exposing them as Agent methods", async () => {
-  const services = new BackendServices(
+  const services = new BackendServices({
     root,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    async () => [path.join(root, "system-documents")]
-  );
+    defaultFileDirectories: async () => [path.join(root, "system-documents")],
+  });
   try {
     const snapshot = await services.fileSettings.read();
     expect(

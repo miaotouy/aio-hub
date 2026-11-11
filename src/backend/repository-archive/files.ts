@@ -30,6 +30,7 @@ const MAX_FILE = 256 * 1024 ** 2,
   MAX_TOTAL = 1024 ** 3,
   MAX_ENTRIES = 20000;
 const protectedRoots = [
+  ".aiohub-data.lock",
   REPOSITORY_RESTORE_ROOT,
   REPOSITORY_RESTORE_ROOT + ".lock",
   "backend/repository-inputs",

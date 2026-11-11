@@ -387,7 +387,7 @@ it("preserves damaged and oversized documents and rejects redirected application
   expect(await fs.readdir(outside)).toEqual([]);
 });
 it("serves direct identity RPCs without durable tool records and closes admission on shutdown", async () => {
-  const backend = new BackendServices(root);
+  const backend = new BackendServices({ root });
   try {
     await backend.call(
       "distilleryCookies.mutate",

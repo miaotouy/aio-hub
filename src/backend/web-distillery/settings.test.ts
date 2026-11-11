@@ -155,7 +155,7 @@ it("keeps the settings owner inside its application directory and closes admissi
   });
 });
 it("exposes saved snapshots through private settings RPC without creating tool tasks or accepting query payloads", async () => {
-  const backend = new BackendServices(root);
+  const backend = new BackendServices({ root });
   try {
     const initial = (await backend.call(
       "distillerySettings.read",

@@ -70,7 +70,7 @@ async function call(
 // Recovery RPCs stay reachable after failed initialization; ordinary APIs resume only in a fresh owner.
 it("exposes a failed startup, retains an external edit, retries rollback and resumes after restart", async () => {
   await interrupted();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
@@ -109,7 +109,7 @@ it("exposes a failed startup, retains an external edit, retries rollback and res
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
   await backend.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   await expect(backend.call("sessions.list", null)).resolves.toBeDefined();
   expect(await call("repositories.readRecovery")).toEqual({
@@ -141,7 +141,7 @@ it("keeps legacy reports for review and allows explicit preservation of their ev
   } finally {
     journal.close();
   }
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
@@ -174,7 +174,7 @@ it("keeps legacy reports for review and allows explicit preservation of their ev
   ).toBe("old");
 });
 it("requires a restart before retrying in an initialized backend and validates control arguments", async () => {
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   await expect(
     backend.call("repositories.retryRecovery", null)
@@ -188,7 +188,7 @@ it("requires a restart before retrying in an initialized backend and validates c
 // Explicit manual resolution adopts a complete reviewed group while keeping physical before-images and provenance.
 it("preserves the complete group and its identities across restart, including a lost-response replay", async () => {
   await interrupted(2);
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
@@ -245,7 +245,7 @@ it("preserves the complete group and its identities across restart, including a 
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
   await backend.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   await expect(backend.call("sessions.list", null)).resolves.toBeDefined();
   const transfer = crypto.randomUUID();
@@ -294,7 +294,7 @@ it("preserves the complete group and its identities across restart, including a 
 });
 it("requires a fresh review after the current target changes", async () => {
   await interrupted();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
@@ -319,7 +319,7 @@ it("requires a fresh review after the current target changes", async () => {
 });
 it("rolls back a failed provenance transfer and keeps the original recovery usable after restart", async () => {
   await interrupted();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
@@ -352,7 +352,7 @@ it("rolls back a failed provenance transfer and keeps the original recovery usab
     journal.close();
   }
   await backend.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
@@ -366,7 +366,7 @@ it("rolls back a failed provenance transfer and keeps the original recovery usab
 });
 it("leaves redirected paths for manual repair and keeps diagnostics reachable", async () => {
   await interrupted();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
@@ -399,7 +399,7 @@ it("leaves redirected paths for manual repair and keeps diagnostics reachable", 
 
 async function retainedSite() {
   await interrupted();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
@@ -478,7 +478,7 @@ it("copies retained bytes and provenance, verifies them and keeps current files 
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   expect((await call("repositories.readRecovery")).retained[0].export).toEqual(
     copy
@@ -544,7 +544,7 @@ it("replays a lost export receipt after restart using the exact published copy e
     "later source edit"
   );
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   const status = await exportSite(site.siteId, directory, operationId);
   expect(status.retained[0].export!.verifiedAt).toBeDefined();
@@ -639,7 +639,7 @@ it("retains an accepted export after preparation fails and refuses changed sourc
     "changed after acceptance"
   );
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   await expect(exportSite(site.siteId, directory, operationId)).rejects.toThrow(
     "受理后有变化"
@@ -722,7 +722,7 @@ it("drains an admitted physical export before shutdown and preserves its receipt
     hook.mockRestore();
   }
   expect(copied!.retained[0].export!.verifiedAt).toBeDefined();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   expect((await call("repositories.readRecovery")).retained[0].export).toEqual(
     copied!.retained[0].export
@@ -811,7 +811,7 @@ it("explicitly transfers a verified site, clears only original and working bytes
     await fs.readFile(path.join(copy.destinationPath, "recovery.json"), "utf8")
   ).toBe(manifest);
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   expect((await call("repositories.readRecovery")).completed).toEqual(
     status.completed
@@ -994,7 +994,7 @@ it("resumes partly consumed original content after restart and protects the comp
   );
   await expect(exportSite(site.siteId, directory)).rejects.toThrow("最终确认");
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   expect((await finishSite(site.siteId, copy.operationId)).completedCount).toBe(
     1
@@ -1031,7 +1031,7 @@ it("resumes partly consumed working bytes, retaining external edits to the remai
   ).rejects.toMatchObject({ code: "ENOENT" });
   await fs.writeFile(previous, "externally changed rescue");
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   await expect(finishSite(site.siteId, copy.operationId)).rejects.toThrow(
     "新增、替换或修改"
@@ -1081,7 +1081,7 @@ it.each(["cache", "complete"])(
       code: "ENOENT",
     });
     await backend!.shutdown();
-    backend = new BackendServices(root);
+    backend = new BackendServices({ root });
     await backend.initialize();
     expect(
       (await finishSite(site.siteId, copy.operationId)).completedCount
@@ -1173,7 +1173,7 @@ it("takes over the durable cache checkpoint after a real Bun process exits durin
     import fs from "node:fs/promises";
     import path from "node:path";
     import {BackendServices} from ${JSON.stringify(fileURLToPath(new URL("../services.ts", import.meta.url)))};
-    const backend = new BackendServices(${JSON.stringify(root)});
+    const backend = new BackendServices({ root: ${JSON.stringify(root)} });
     await backend.initialize();
     const original = fs.unlink.bind(fs);
     fs.unlink = async filename => {
@@ -1220,7 +1220,7 @@ it("takes over the durable cache checkpoint after a real Bun process exits durin
     stale,
     stale
   );
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   expect(
     (await call("repositories.readRecovery")).retained[0].cleanup
@@ -1379,7 +1379,7 @@ it("archives old generations and incomplete workspaces, compacts provenance and 
     "最终确认"
   );
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   const transfer = crypto.randomUUID();
   for (const [method, payload] of [
@@ -1440,7 +1440,7 @@ it("resumes historical source consumption without reopening accepted journals, p
   expect(await fs.readFile(extra, "utf8")).toBe("keep added content");
   await fs.unlink(extra);
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   expect((await tidySite(site.siteId)).completed[0].storage?.phase).toBe(
     "complete"
@@ -1664,7 +1664,7 @@ it("waits for a live private transfer owner and preserves unknown journal data",
 });
 it("keeps a shared adoption inspection until every sibling site hands off its provenance", async () => {
   await interrupted(2);
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toThrow();
   const review = await call("repositories.readRecovery");
   const retained = (await backend.call("repositories.preserveRecovery", {
@@ -1721,7 +1721,7 @@ it("takes over accepted workspace scratch after a real Bun process is forcibly t
     import fs from "node:fs/promises";
     import path from "node:path";
     import {BackendServices} from ${JSON.stringify(fileURLToPath(new URL("../services.ts", import.meta.url)))};
-    const backend=new BackendServices(${JSON.stringify(root)});await backend.initialize();
+    const backend=new BackendServices({ root: ${JSON.stringify(root)} });await backend.initialize();
     const unlink=fs.unlink.bind(fs);
     fs.unlink=async filename=>{
       const name=String(filename);
@@ -1762,7 +1762,7 @@ it("takes over accepted workspace scratch after a real Bun process is forcibly t
     stale,
     stale
   );
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   expect((await tidySite(site.siteId)).completed[0].storage?.phase).toBe(
     "complete"

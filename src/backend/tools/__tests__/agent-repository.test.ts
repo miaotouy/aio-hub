@@ -39,7 +39,7 @@ const draft = (): ChatAgent => ({
   },
 });
 async function setup() {
-  const owner = new BackendServices(root);
+  const owner = new BackendServices({ root });
   owners.push(owner);
   await owner.call("tools.list", null);
   await owner.registry.register({

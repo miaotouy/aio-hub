@@ -18,7 +18,7 @@ beforeEach(async () => {
   root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "aio-file-audit-"))
   );
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
 });
 afterEach(async () => {
@@ -121,7 +121,7 @@ it("projects accepted file outcomes and bounded descriptive parameters without r
     (await services.tools.read(read.task.id)).snapshot.result
   ).toMatchObject({ data: { content: secret } });
   await services.shutdown();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   expect(await audit()).toEqual(before);
   expect((await services.tools.submitUser(written.command)).id).toBe(
@@ -175,7 +175,7 @@ it("clears the observed audit atomically, retains in-flight approvals and later 
     (await services.tools.read(finished.id)).snapshot.result
   ).toMatchObject({ data: { content: "approved\n" } });
   await services.shutdown();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   expect(await audit()).toEqual(later);
 });
@@ -209,7 +209,7 @@ it("projects bounded historical task results and keeps older rows hidden after c
     tasks,
   });
   await journal.close();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   const history = await audit();
   expect(history.entries).toHaveLength(100);
@@ -226,7 +226,7 @@ it("projects bounded historical task results and keeps older rows hidden after c
   const created = await submit("path_exists", { path: filename() });
   expect(created.task.status).toBe("completed");
   await services.shutdown();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   expect((await audit()).entries).toHaveLength(1);
   expect((await audit()).entries[0].method).toBe("检查路径是否存在");
@@ -263,7 +263,7 @@ it("rejects an old clear when the latest hundred summaries look identical but be
     tasks,
   });
   await journal.close();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   const old = await audit();
   vi.spyOn(Date, "now").mockReturnValue(now);
@@ -357,7 +357,7 @@ it("retains actionable recovery paths after cancellation, audit clearing and bac
     },
   ]);
   await services.shutdown();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   expect(await audit()).toEqual(history);
   expect((await services.tools.read(task.id)).snapshot.result).toEqual(
@@ -423,7 +423,7 @@ it("preserves a legacy cross-tool clear boundary after cold archival and later f
     settings: { revision: 0, tools: {} },
     tasks: tasks.map((snapshot) => ({ snapshot, fingerprint: "a".repeat(64) })),
   });
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   const legacySource = async (
     position?: Parameters<typeof projectFileTaskAudit>[1]
@@ -449,7 +449,7 @@ it("preserves a legacy cross-tool clear boundary after cold archival and later f
   await journal.close();
   await submit("path_exists", { path: filename() });
   await services.shutdown();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   expect((await audit()).entries).toHaveLength(1);
   expect((await audit()).entries[0].method).toBe("检查路径是否存在");

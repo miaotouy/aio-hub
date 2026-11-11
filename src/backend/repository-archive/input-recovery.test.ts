@@ -17,7 +17,7 @@ beforeEach(async () => {
   root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "aio-input-recovery-"))
   );
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
 });
 afterEach(async () => {
@@ -78,7 +78,7 @@ it("hands an unsealed input to retained recovery, archives opaque bytes and pres
   });
   expect(await retain(input)).toEqual(accepted);
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   const directory = await destination(),
     operationId = crypto.randomUUID();
@@ -205,7 +205,7 @@ it.each(["before registration", "after registration"])(
     });
     await expect(retain(input)).rejects.toThrow("response loss");
     await backend!.shutdown();
-    backend = new BackendServices(root);
+    backend = new BackendServices({ root });
     await backend.initialize();
     expect(
       await fs.readFile(
@@ -301,7 +301,7 @@ it("keeps explicit input handoff and export reachable while unrelated file start
   } finally {
     await transaction.close();
   }
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });

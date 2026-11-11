@@ -587,3 +587,45 @@ it("expires unaccepted previews and retains branch publication recovery across r
   await client().resolveFileRecovery(task.id, recovered.fileRecoveryVersion!);
   expect(await fs.readFile(retained, "utf8")).toBe("external staged change");
 });
+
+it.each(["restart", "rollback"] as const)(
+  "keeps branch previews usable after %s",
+  async (mode) => {
+    const backend = runtime.backend!;
+    const setEnabled = async (enabled: boolean) => {
+      const current = await backend.tools.getSettings();
+      return backend.tools.saveSettings({
+        ...current,
+        tools: {
+          ...current.tools,
+          [BRANCH_EXPORT_TOOL]: { enabled, settings: {} },
+        },
+      });
+    };
+    const before = await branchPreview(await branchOptions());
+    expect(before.content).toContain("真实用户正文");
+    if (mode === "restart") {
+      await setEnabled(false);
+      await setEnabled(true);
+    } else {
+      const original = await backend.tools.getSettings();
+      const storage = (
+        backend.tools as unknown as {
+          storage: { write: (...args: unknown[]) => Promise<unknown> };
+        }
+      ).storage;
+      const write = vi
+        .spyOn(storage, "write")
+        .mockRejectedValueOnce(Error("disk unavailable"));
+      await expect(setEnabled(false)).rejects.toThrow("disk unavailable");
+      write.mockRestore();
+      expect(await backend.tools.getSettings()).toEqual(original);
+    }
+    const shown = await branchPreview(await branchOptions());
+    const accepted = await branchSubmit(branchArgs(shown));
+    expect((await client().waitForTask(accepted.id)).status).toBe("completed");
+    expect(await fs.readFile(path.join(external, "branch.md"), "utf8")).toBe(
+      shown.content
+    );
+  }
+);

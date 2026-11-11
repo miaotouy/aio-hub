@@ -12,7 +12,7 @@ import {
 
 it("binds each assembly to its accepted Agent/profile and cancels it on backend shutdown", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-macro-owner-"));
-  const owner = new BackendServices(root);
+  const owner = new BackendServices({ root });
   try {
     const profile = {
       id: "persona",

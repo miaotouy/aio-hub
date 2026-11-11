@@ -182,7 +182,6 @@ export class BranchExports {
     { abort: AbortController; owner: Promise<JsonValue> }
   >();
   private cache = new Map<string, FrozenPreview>();
-  private stopping = false;
   private janitor?: ReturnType<typeof setInterval>;
   constructor(
     private root: string,
@@ -215,11 +214,6 @@ export class BranchExports {
   }
   private reserve(input: BranchSaveCommand) {
     const entry = this.frozen(input);
-    if (entry.released && !entry.reservation)
-      throw new ToolRuntimeError(
-        "BRANCH_EXPORT_PREVIEW_EXPIRED",
-        "导出预览已关闭，请重新预览"
-      );
     if (entry.reservation && entry.reservation.id !== input.handoffId)
       throw new ToolRuntimeError(
         "BRANCH_EXPORT_BUSY",
@@ -457,8 +451,6 @@ export class BranchExports {
     input: BranchPreviewCommand,
     context: ToolCallContext
   ): Promise<JsonValue> {
-    if (this.stopping)
-      throw new ToolRuntimeError("RUNTIME_STOPPED", "导出服务正在退出");
     if (this.active.has(input.requestId) || this.active.size >= 2)
       throw new ToolRuntimeError(
         "BRANCH_EXPORT_BUSY",
@@ -494,7 +486,6 @@ export class BranchExports {
         this.janitor.unref();
       },
       dispose: async () => {
-        this.stopping = true;
         clearInterval(this.janitor);
         for (const job of this.active.values())
           job.abort.abort(

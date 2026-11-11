@@ -81,6 +81,7 @@ fn is_repository_transfer_path(relative: &str) -> bool {
     let value = relative.replace('\\', "/").to_ascii_lowercase();
     is_native_database_journal_path(&value)
         || [
+            ".aiohub-data.lock",
             "recall/backup-staging",
             "llm-chat/session-transfer",
             "backend/tool-transfer",

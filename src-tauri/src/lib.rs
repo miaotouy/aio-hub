@@ -14,6 +14,7 @@
 
 // 模块声明
 mod backend_logging;
+mod data_directory_lock;
 mod commands;
 mod content_deduplicator;
 mod dir_search;
@@ -288,6 +289,13 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
 
             // 动态扩展文件系统权限 (Scope)，确保便携模式下前端插件也能访问数据目录
             let app_data_dir = get_app_data_dir(app.config());
+            let data_lock = data_directory_lock::DataDirectoryLock::acquire(&app_data_dir)
+                .map_err(|message| {
+                    use tauri_plugin_dialog::DialogExt;
+                    app.dialog().message(&message).title("无法打开数据目录").blocking_show();
+                    std::io::Error::other(message)
+                })?;
+            app.manage(data_lock);
             commands::agent_control::setup(app);
             #[cfg(desktop)]
             {

@@ -318,7 +318,10 @@ describe("User profile backend ownership", () => {
   });
   it("routes the public RPC without any renderer and drains accepted work on shutdown", async () => {
     const changed = vi.fn();
-    const services = new BackendServices(root, undefined, changed);
+    const services = new BackendServices({
+      root,
+      publishUserProfilesChanged: changed,
+    });
     try {
       const accepted = services.call("userProfiles.save", {
         profile: fixture(),

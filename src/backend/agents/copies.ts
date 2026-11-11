@@ -34,7 +34,6 @@ const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 /** Saved Agent identity, private tree and final repository acceptance are owned by this durable task. */
 export class AgentCopies {
   private lanes = new FileOperationLanes();
-  private closing = false;
   constructor(
     private root: string,
     private agents: AgentRepository,
@@ -54,11 +53,6 @@ export class AgentCopies {
       throw new ToolRuntimeError(
         "AGENT_COPY_INVALID",
         "请选择当前保存版本的智能体后再复制"
-      );
-    if (this.closing)
-      throw new ToolRuntimeError(
-        "AGENT_COPY_UNAVAILABLE",
-        "智能体服务正在退出"
       );
     const sourceId = value.id,
       expectedRevision = value.expectedRevision;
@@ -202,12 +196,6 @@ export class AgentCopies {
     return {
       id: AGENT_COPY_TOOL,
       name: "智能体复制",
-      initialize: () => {
-        this.closing = false;
-      },
-      dispose: () => {
-        this.closing = true;
-      },
       methods: [
         {
           timeoutMs: null,

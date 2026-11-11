@@ -82,6 +82,7 @@ import { WindowAutomation } from "./window-automation";
 import { CodeFormatter } from "./code-formatter";
 import { BackgroundRuntime } from "./background-runtime";
 import { spawnBackgroundBun } from "./background-bun-process";
+import { acquireDataDirectoryLock, type DataDirectoryLock } from "./data-directory-lock";
 import { AssetRuntimeClient } from "./asset-runtime-client";
 import { DocumentConverter } from "./document-converter";
 import { WindowResizes } from "./window-resize";
@@ -161,6 +162,7 @@ const devOrigin = process.env.AIO_ELECTRON_RENDERER_URL
   ? localRendererUrl(process.env.AIO_ELECTRON_RENDERER_URL)
   : undefined;
 const hostRoot = app.getAppPath();
+let dataDirectoryLock: DataDirectoryLock | undefined;
 const rendererRoot = path.join(hostRoot, "renderer");
 const windows = new Map<string, BrowserWindow>();
 const transparentWindows = new WeakSet<BrowserWindow>();
@@ -1034,6 +1036,7 @@ const hostShutdown = new HostShutdown({
   },
   report: (error) => console.error("应用退出收尾失败", error),
   exit: (code) => {
+    dataDirectoryLock?.release();
     hostDrained = true;
     if (code === 0) app.quit();
     else app.exit(code);
@@ -1832,6 +1835,12 @@ void app
   .whenReady()
   .then(async () => {
     await fs.mkdir(app.getPath("userData"), { recursive: true });
+    try {
+      dataDirectoryLock = acquireDataDirectoryLock(app.getPath("userData"), hostRoot);
+    } catch (error) {
+      dialog.showErrorBox("无法打开数据目录", error instanceof Error ? error.message : String(error));
+      throw error;
+    }
     const fontPermission = (
       contents: Electron.WebContents | null,
       permission: string,

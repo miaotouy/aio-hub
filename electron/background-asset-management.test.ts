@@ -18,20 +18,7 @@ let root: string, backend: BackendServices, assets: AssetManager;
 function start(
   run: AssetManagementPort = ({ command, args }) => assets.run(command, args)
 ) {
-  return new BackendServices(
-    root,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    run
-  );
+  return new BackendServices({ root, assets: run });
 }
 function connect() {
   return createBackendToolsClient({

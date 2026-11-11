@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { FileByteReader } from "../file-operator/file-access";
 import { randomUUID } from "node:crypto";
 import JSZip from "jszip";
 import { absoluteFilePath } from "../../background-runtime/host/application-files";
@@ -117,29 +118,23 @@ function exportCommand(value: unknown): QuickActionExportCommand {
 /** Accepted transfers outlive their observing window and share the ordinary repository and file journals. */
 export class QuickActionTransfers {
   private active = 0;
-  private closing = false;
   constructor(
     private root: string,
     private repository: QuickActionRepository,
     private journals: FileReplacementJournals,
-    private importReader: ToolService
+    private importReader: FileByteReader
   ) {}
   private async import(value: unknown, context: ToolCallContext) {
     assertArguments(value);
     let text: string, filename: string;
     if (typeof value.path === "string" && Object.keys(value).length === 1) {
       absoluteFilePath(value.path);
-      const reader = this.importReader.methods.find(
-        (m) => m.metadata.name === "read_file"
-      )!;
-      const response = await reader.invoke({ path: value.path }, context);
-      if (
-        !record(response) ||
-        !record(response.data) ||
-        typeof response.data.content !== "string"
-      )
-        invalid("请选择快捷操作 JSON 文本文件");
-      text = response.data.content;
+      const bytes = await this.importReader.readFileBytes(value.path, context);
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        invalid("请选择 UTF-8 编码的快捷操作 JSON 文件");
+      }
       filename = value.path;
     } else {
       if (
@@ -244,13 +239,6 @@ export class QuickActionTransfers {
     return {
       id: QUICK_ACTION_TRANSFER_TOOL,
       name: "快捷操作导入导出",
-      initialize: () => {
-        this.closing = false;
-      },
-      dispose: async () => {
-        this.closing = true;
-        await this.importReader.dispose?.();
-      },
       methods: (["import", "export"] as const).map<ToolMethod>((method) => ({
         timeoutMs: null,
         completionBound: true,
@@ -264,7 +252,7 @@ export class QuickActionTransfers {
           agentCallable: false,
         },
         invoke: async (value, context) => {
-          if (this.closing || this.active >= 2)
+          if (this.active >= 2)
             throw new ToolRuntimeError(
               "QUICK_ACTION_TRANSFER_BUSY",
               "正在处理的快捷操作文件较多，请稍后重试"

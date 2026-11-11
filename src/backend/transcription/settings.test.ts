@@ -167,7 +167,7 @@ it("preserves corrupt documents and rejects invalid public values without overwr
   }
 });
 it("shares accepted settings with execution reads through direct RPC and keeps detached editor mutations local", async () => {
-  const backend = new BackendServices(root);
+  const backend = new BackendServices({ root });
   try {
     const initial = (await backend.call(
       "transcriptionSettings.read",

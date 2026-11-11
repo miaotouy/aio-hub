@@ -378,3 +378,14 @@
 - 核实 `applicationPath()` 与 `SessionRepository.ready()` 热路径递归 `realpath` 开销及对 Windows Junction／符号链接的误伤（§3.14）。
 - 核实 `AgentRepository`、`UserProfileRepository`、`WorldbooksRepository` 存在无淘汰上限的每次保存全文备份或 `operations` 回执累积（§3.16）。
 - 核实 `RepositoryImportStaging` 逐次开关 SQLite（§3.17）、同机私有资产 Base64 分块续传（§3.18）、`repository-archive` + `RepositoryRecoveryDialog.vue` 过度取证化流程（§3.19），以及 `BackendServices` 36 参数构造函数与 `shutdown()` 嵌套结构缺陷（§3.20）。
+
+### 6.4 清创实施首批回归转正（2026-11-11）
+
+首批运行 6 个相关后台测试文件、55 项通过；原生独占锁 2 项主测试通过（子进程入口单独标记忽略并由主测试启动）。
+
+- 分支导出停用再启用、停用设置落盘失败回滚：正式覆盖位于 `src/backend/chat/exports.test.ts`，验证重新生成预览并按预览正文保存。
+- 文件工具相同两条路径：正式覆盖位于 `src/backend/file-operator/transfers.test.ts`，复用真实注册器、持久任务和文档读取器，仅替换外部转换器，验证旧格式正文及文件外传继续可用。
+- 关闭失败隔离：`src/backend/services.test.ts` 验证前置服务关闭抛错后，后续仓储和运行时仍完成关闭，最后报告首个异常。
+- 宿主数据目录所有权：`src-tauri/src/data_directory_lock.rs` 覆盖进程间排他、进程终止后释放及独立数据目录并行。
+
+其余受理占用、冻结导出、路径联接和恢复流程的临时诊断仍待随对应实现转正；调查目录在全部转正后统一删除。当前后台构造接口已将实有的 39 个位置参数全部迁移为具名配置，关闭流程改为平铺异常隔离。

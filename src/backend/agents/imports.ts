@@ -150,7 +150,6 @@ interface Plan {
 /** Owns accepted batch execution through resource publication, worldbook resolution and durable Agent saves. */
 export class AgentImports {
   private active = 0;
-  private closing = false;
   constructor(
     private agents: AgentRepository,
     private assets: AgentPrivateAssets,
@@ -242,7 +241,7 @@ export class AgentImports {
     context: ToolCallContext
   ): Promise<JsonValue> {
     const command = validate(value);
-    if (this.closing || this.active >= 2)
+    if (this.active >= 2)
       throw new ToolRuntimeError(
         "AGENT_IMPORT_BUSY",
         "已有导入任务正在处理，请稍后重试"
@@ -405,12 +404,6 @@ export class AgentImports {
     return {
       id: AGENT_IMPORT_TOOL,
       name: "智能体导入",
-      initialize: () => {
-        this.closing = false;
-      },
-      dispose: () => {
-        this.closing = true;
-      },
       methods: [
         {
           timeoutMs: null,

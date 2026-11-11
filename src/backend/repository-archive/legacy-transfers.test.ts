@@ -19,7 +19,7 @@ beforeEach(async () => {
   root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "aio-legacy-transfers-"))
   );
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
 });
 afterEach(async () => {
@@ -62,7 +62,7 @@ async function destination() {
 }
 async function restart() {
   await backend!.shutdown();
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
 }
 // Whole-namespace provenance avoids guessing old producers; persisted admission fences and terminal receipts keep late content safe.
@@ -360,7 +360,7 @@ it("supports legacy source registration during failed startup without changing t
   } finally {
     await files.close();
   }
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });

@@ -28,7 +28,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 async function start() {
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
 }
 async function read() {

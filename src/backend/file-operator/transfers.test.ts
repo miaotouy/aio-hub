@@ -3,7 +3,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import JSZip from "jszip";
+import { DocumentConverter } from "../../background-runtime/documents/document-converter";
 import { FileTransferRuntime } from "./transfers";
 import { BackendServices } from "../services";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
@@ -50,12 +52,13 @@ beforeEach(async () => {
   root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "aio-file-transfer-"))
   );
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   await fs.mkdir(path.dirname(file()), { recursive: true });
   await fs.writeFile(file(), Buffer.from("private binary fixture"));
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await services.shutdown();
   await fs.rm(root, { recursive: true, force: true });
 });
@@ -231,7 +234,7 @@ it("shares per-server concurrency across observers, releases cancelled approvals
   const open = await accepted(command);
   expect((await chunk(open.id, 0)).eof).toBe(false);
   await services.shutdown();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   expect(await accepted(command)).toMatchObject({
     id: open.id,
@@ -284,3 +287,85 @@ it("expires an unread descriptor in its backend-owned deadline and closes it ind
     await runtime.close();
   }
 });
+
+// Guards the public file capabilities across registry restart and persistence rollback.
+it.each(["restart", "rollback"] as const)(
+  "keeps legacy document reads and file delivery usable after %s",
+  async (mode) => {
+    await fs.writeFile(
+      path.join(root, "workspace", "legacy.doc"),
+      "authorized old document bytes"
+    );
+    vi.spyOn(DocumentConverter.prototype, "prepare").mockImplementation(
+      async (_source, directory) => {
+        const zip = new JSZip();
+        zip.file(
+          "[Content_Types].xml",
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+        );
+        zip.file(
+          "_rels/.rels",
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+        );
+        zip.file(
+          "word/document.xml",
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>converted document text</w:t></w:r></w:p></w:body></w:document>'
+        );
+        const output = path.join(directory, "output.docx");
+        await fs.writeFile(
+          output,
+          await zip.generateAsync({ type: "nodebuffer" })
+        );
+        return { path: output, warnings: [], cleanup: async () => {} };
+      }
+    );
+    const readLegacy = async () => {
+      const accepted = await tools().submit({
+        operationId: crypto.randomUUID(),
+        toolId: "aio-file-operator",
+        method: "read_file",
+        args: { path: path.join(root, "workspace", "legacy.doc") },
+      });
+      const result = await tools().waitForTask(accepted.id);
+      expect(result.status).toBe("completed");
+      expect(result.result).toMatchObject({
+        data: { content: "converted document text" },
+      });
+    };
+    const checkCapabilities = async () => {
+      await readLegacy();
+      expect((await client().read(transfer())).fileData).toBe(
+        Buffer.from("private binary fixture").toString("base64")
+      );
+    };
+    const setEnabled = async (enabled: boolean) => {
+      const current = await services.tools.getSettings();
+      return services.tools.saveSettings({
+        ...current,
+        tools: {
+          ...current.tools,
+          "aio-file-operator": { enabled, settings: {} },
+        },
+      });
+    };
+    await checkCapabilities();
+    if (mode === "restart") {
+      await setEnabled(false);
+      await setEnabled(true);
+    } else {
+      const current = await services.tools.getSettings();
+      const storage = (
+        services.tools as unknown as {
+          storage: { write: (...args: unknown[]) => Promise<unknown> };
+        }
+      ).storage;
+      const write = vi
+        .spyOn(storage, "write")
+        .mockRejectedValueOnce(Error("disk unavailable"));
+      await expect(setEnabled(false)).rejects.toThrow("disk unavailable");
+      write.mockRestore();
+      expect(await services.tools.getSettings()).toEqual(current);
+    }
+    await checkCapabilities();
+  }
+);

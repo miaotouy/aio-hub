@@ -32,7 +32,7 @@ function fileService(
     call: async (method, payload) => {
       owner ??= (async () => {
         const { BackendServices } = await import("../src/backend/services");
-        const backend = new BackendServices(target);
+        const backend = new BackendServices({ root: target });
         owners.push(backend);
         await backend.initialize();
         return backend;

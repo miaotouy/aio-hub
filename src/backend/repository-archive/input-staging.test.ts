@@ -199,7 +199,7 @@ it("retries an interrupted completion receipt and protects a recreated directory
   );
 });
 it("waits for an in-flight public import before releasing its source files", async () => {
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await backend.initialize();
   const lease = (await backend.call("repositories.beginInput", {
     operationId: crypto.randomUUID(),
@@ -382,7 +382,7 @@ it("keeps input release reachable after file recovery freezes startup while refu
   } finally {
     await files.close();
   }
-  backend = new BackendServices(root);
+  backend = new BackendServices({ root });
   await expect(backend.initialize()).rejects.toMatchObject({
     code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
   });

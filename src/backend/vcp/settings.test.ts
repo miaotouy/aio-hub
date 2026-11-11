@@ -175,21 +175,10 @@ it("retains corrupt bytes and rejects incomplete projections, invalid encodings 
   await fs.unlink(path.dirname(file("connection")));
 });
 it("exposes direct settings RPC, drains accepted saves on shutdown and keeps credentials out of durable tool history", async () => {
-  const service = new BackendServices(
+  const service = new BackendServices({
     root,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    changed
-  );
+    publishVcpSettingsChanged: changed,
+  });
   await service.call("tools.list", {});
   const initial = (await service.call("vcpSettings.read", {
     scope: "connection",

@@ -108,6 +108,7 @@ function excluded(relative: string): boolean {
   const parts = relative.toLowerCase().split("/");
   const name = parts.at(-1)!;
   return (
+    parts[0] === ".aiohub-data.lock" ||
     runtimeRoots.has(parts[0]) ||
     parts.slice(0, 2).join("/") === "runtime/plugin-chat" ||
     parts.slice(0, 2).join("/") === "backend/tool-transfer" ||

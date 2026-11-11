@@ -75,7 +75,7 @@ beforeEach(async () => {
   root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "aio-vcp-tools-"))
   );
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   await fs.mkdir(path.dirname(filename()), { recursive: true });
   await fs.writeFile(filename(), "initial\n");
@@ -116,7 +116,7 @@ it("executes backend file methods without a renderer registry and replays a serv
     "private=hidden"
   );
   await services.shutdown();
-  services = new BackendServices(root);
+  services = new BackendServices({ root });
   await services.initialize();
   expect(await accepted(input)).toMatchObject({
     id: task.id,

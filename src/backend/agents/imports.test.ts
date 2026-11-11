@@ -12,10 +12,7 @@ import {
   type AgentImportEntry,
   type AgentImportResult,
 } from "../../shared/runtime/agent-imports";
-import {
-  AGENT_ASSET_TOOL,
-  AGENT_ASSET_RESTORE_INPUT,
-} from "../../shared/runtime/agent-assets";
+import { AGENT_ASSET_INPUT_DIRECTORY } from "../../shared/runtime/agent-assets";
 import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
 import * as transfer from "../file-operator/transfer";
 let root: string, runtime: BackgroundRuntimeServices;
@@ -71,20 +68,16 @@ const book = (text = "fact") => ({
   metadata: { name: "Shared" },
 });
 async function input(entries: AgentImportEntry[], bytes = Buffer.alloc(0)) {
-  const owner = "import-" + crypto.randomUUID();
-  const { token } = await client().query<{ token: string }>(
-    AGENT_ASSET_TOOL,
-    "beginUpload",
-    { agentId: owner, fileName: AGENT_ASSET_RESTORE_INPUT, size: bytes.length }
+  const source = path.join(
+    root,
+    AGENT_ASSET_INPUT_DIRECTORY,
+    crypto.randomUUID() + ".bin"
   );
-  if (bytes.length)
-    await client().query(AGENT_ASSET_TOOL, "appendUpload", {
-      agentId: owner,
-      token,
-      offset: 0,
-      data: bytes.toString("base64"),
-    });
-  return JSON.parse(JSON.stringify({ owner, token, entries })) as ToolArguments;
+  await fs.mkdir(path.dirname(source), { recursive: true });
+  await fs.writeFile(source, bytes);
+  return JSON.parse(
+    JSON.stringify({ source: { kind: "path", path: source }, entries })
+  ) as ToolArguments;
 }
 const run = async (args: ToolArguments, operationId = crypto.randomUUID()) => {
   const task = await client().submit({

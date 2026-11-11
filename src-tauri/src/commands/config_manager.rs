@@ -82,6 +82,7 @@ fn is_repository_transfer_path(relative: &str) -> bool {
     is_native_database_journal_path(&value)
         || [
             ".aiohub-data.lock",
+            "tmp/agent-asset-inputs",
             "recall/backup-staging",
             "llm-chat/session-transfer",
             "backend/tool-transfer",

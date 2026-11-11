@@ -4,7 +4,7 @@ import { backendToolsClient } from "./backend-tools-client";
 import {
   AGENT_ASSET_TOOL,
   AGENT_ASSET_MAX_BYTES,
-  AGENT_ASSET_CHUNK_BYTES,
+  AGENT_ASSET_READ_BYTES,
 } from "../shared/runtime/agent-assets";
 /** The Agent owner validates the path and stable file version across bounded bridge reads. */
 export async function readAgentPrivateResource(
@@ -24,7 +24,7 @@ export async function readAgentPrivateResource(
       agentId,
       path,
       offset,
-      length: AGENT_ASSET_CHUNK_BYTES,
+      length: AGENT_ASSET_READ_BYTES,
     });
     if (
       !Number.isSafeInteger(part.size) ||
@@ -36,7 +36,7 @@ export async function readAgentPrivateResource(
       throw Error("头像资源在读取时变化，请重新加载");
     const binary = atob(part.data);
     if (
-      binary.length > AGENT_ASSET_CHUNK_BYTES ||
+      binary.length > AGENT_ASSET_READ_BYTES ||
       part.offset !== offset + binary.length ||
       part.offset > part.size ||
       (!binary.length && offset < part.size)

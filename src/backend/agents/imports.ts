@@ -25,7 +25,10 @@ import {
   type AgentImportEntry,
   type AgentImportResult,
 } from "../../shared/runtime/agent-imports";
-import { AGENT_ASSET_MAX_BYTES } from "../../shared/runtime/agent-assets";
+import {
+  AGENT_ASSET_MAX_BYTES,
+  type AgentAssetSource,
+} from "../../shared/runtime/agent-assets";
 import { isAgentId } from "../../shared/agents/identity";
 import type { ChatAgent } from "../../shared/agents/types";
 import { applyAgentResourceChanges } from "../../shared/agents/resource-references";
@@ -44,19 +47,19 @@ const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).slice(0, 2048);
 const json = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 function validate(value: unknown): {
-  owner: string;
-  token: string;
+  source: AgentAssetSource;
   entries: AgentImportEntry[];
   size: number;
 } {
   assertArguments(value);
   if (
-    Object.keys(value).some(
-      (k) => !["owner", "token", "entries"].includes(k)
-    ) ||
-    !isAgentId(value.owner) ||
-    typeof value.token !== "string" ||
-    !value.token ||
+    Object.keys(value).some((k) => !["source", "entries"].includes(k)) ||
+    !value.source ||
+    typeof value.source !== "object" ||
+    Array.isArray(value.source) ||
+    value.source.kind !== "path" ||
+    typeof value.source.path !== "string" ||
+    Object.keys(value.source).some((key) => !["kind", "path"].includes(key)) ||
     !Array.isArray(value.entries) ||
     !value.entries.length ||
     value.entries.length > 128
@@ -132,8 +135,7 @@ function validate(value: unknown): {
     if (size > AGENT_ASSET_MAX_BYTES) invalid("导入资源总量需在 256 MiB 以内");
   }
   return {
-    owner: value.owner,
-    token: value.token,
+    source: value.source as unknown as AgentAssetSource,
     entries: value.entries as unknown as AgentImportEntry[],
     size,
   };
@@ -248,9 +250,8 @@ export class AgentImports {
       );
     this.active++;
     try {
-      const bytes = this.assets.takeRestoreInput(command.owner, command.token);
-      if (bytes.length !== command.size)
-        invalid("上传的资源内容与清单长度不一致");
+      const bytes = await this.assets.readSource(command.source, context);
+      if (bytes.length !== command.size) invalid("资源内容与清单长度不一致");
       const plans = await this.plan(command.entries, context.signal);
       const result: AgentImportResult = {
         saved: [],
@@ -409,6 +410,8 @@ export class AgentImports {
           timeoutMs: null,
           completionBound: true,
           summarizeRequest: () => null,
+          reserveRequest: (args, taskId) =>
+            this.assets.reserveSource(args.source, taskId),
           metadata: {
             name: "import",
             displayName: "导入智能体",

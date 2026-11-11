@@ -151,6 +151,10 @@ it("preflights every target and rejects duplicate, overlapping and reserved path
     [file("module/a", "new"), file("MODULE/A", "dup")],
     [file("module/a", "new"), file("module/a/child", "overlap")],
     [file("module/a", "new"), file("backend/tool-runtime.sqlite", "bad")],
+    [
+      file("module/a", "new"),
+      file("tmp/agent-asset-inputs/pending.bin", "bad"),
+    ],
     [file("module/a", "new"), file("recall/recall.db-wal", "journal")],
     [
       file("module/a", "new"),

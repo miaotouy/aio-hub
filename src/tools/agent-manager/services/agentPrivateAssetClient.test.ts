@@ -2,35 +2,33 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, it, expect, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
+  list: vi.fn(),
   query: vi.fn(),
   submit: vi.fn(),
   findTask: vi.fn(),
   waitForTask: vi.fn(),
   cancelAndDrain: vi.fn(),
 }));
+const files = vi.hoisted(() => ({ mkdir: vi.fn(), writeFile: vi.fn() }));
 vi.mock("@/services/backend-tools-client", () => ({
   backendToolsClient: mocks,
 }));
+vi.mock("@/platform/native/fs", () => files);
+vi.mock("@/platform/native/path", () => ({
+  join: async (...parts: string[]) => parts.join("/"),
+}));
+vi.mock("@/utils/appPath", () => ({ getAppConfigDir: async () => "C:/data" }));
+
 import {
   importAgentPrivateAsset,
   restoreAgentPrivateAssets,
 } from "./agentPrivateAssetClient";
-const file = () =>
-  ({
-    size: 3,
-    slice: () => ({
-      arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
-    }),
-  }) as File;
+const file = () => new File([new Uint8Array([1, 2, 3])], "a.bin");
 beforeEach(() => {
-  for (const f of Object.values(mocks)) f.mockReset();
-  mocks.query.mockImplementation(async (_t, m) =>
-    m === "beginUpload"
-      ? { token: "token", offset: 0 }
-      : m === "appendUpload"
-        ? { offset: 3 }
-        : null
-  );
+  for (const f of [...Object.values(mocks), ...Object.values(files)])
+    f.mockReset();
+  files.mkdir.mockResolvedValue(undefined);
+  files.writeFile.mockResolvedValue(undefined);
   mocks.submit.mockResolvedValue({ id: "task" });
   mocks.waitForTask.mockResolvedValue({
     id: "task",
@@ -38,43 +36,36 @@ beforeEach(() => {
     result: { path: "assets/a.bin" },
   });
 });
-it("reuses an accepted receipt after a lost response without resubmitting the upload", async () => {
+it("writes memory input once and recovers an accepted receipt after a lost response", async () => {
   mocks.submit.mockRejectedValue(Error("lost response"));
   mocks.findTask.mockResolvedValue({ id: "task" });
   await expect(
     importAgentPrivateAsset("one", "a.bin", file())
   ).resolves.toMatchObject({ path: "assets/a.bin" });
+  expect(files.writeFile).toHaveBeenCalledOnce();
+  expect(mocks.list.mock.invocationCallOrder[0]).toBeLessThan(
+    files.writeFile.mock.invocationCallOrder[0]
+  );
+  const [source, bytes] = files.writeFile.mock.calls[0];
+  expect(source).toMatch(/^C:\/data\/tmp\/agent-asset-inputs\/.*\.bin$/);
+  expect(Array.from(bytes)).toEqual([1, 2, 3]);
+  expect(mocks.submit.mock.calls[0][0].args.source).toEqual({
+    kind: "path",
+    path: source,
+  });
   expect(mocks.findTask).toHaveBeenCalledWith(
     mocks.submit.mock.calls[0][0].operationId
   );
-  expect(mocks.submit).toHaveBeenCalledTimes(1);
-  expect(mocks.query.mock.calls.map((c) => c[1])).toEqual([
-    "beginUpload",
-    "appendUpload",
-  ]);
+  expect(mocks.submit).toHaveBeenCalledOnce();
 });
-it("keeps possibly accepted input on uncertain acceptance and releases pre-submit failures", async () => {
-  mocks.submit.mockRejectedValue(Error("offline"));
-  mocks.findTask.mockRejectedValue(Error("offline"));
+it("stops before submission when the platform write fails", async () => {
+  files.writeFile.mockRejectedValue(Error("disk full"));
   await expect(importAgentPrivateAsset("one", "a.bin", file())).rejects.toThrow(
-    "offline"
+    "disk full"
   );
-  expect(mocks.query.mock.calls.some((c) => c[1] === "discardUpload")).toBe(
-    false
-  );
-  mocks.query.mockClear();
-  mocks.query.mockImplementation(async (_t, m) => {
-    if (m === "beginUpload") return { token: "token" };
-    if (m === "appendUpload") throw Error("transfer failed");
-    return null;
-  });
-  await expect(importAgentPrivateAsset("one", "a.bin", file())).rejects.toThrow(
-    "transfer failed"
-  );
-  expect(mocks.query.mock.calls.slice(-1)[0]?.[1]).toBe("discardUpload");
+  expect(mocks.submit).not.toHaveBeenCalled();
 });
-
-it("refreshes cancelled results after draining so partial effects reach the editor", async () => {
+it("passes an external path directly and refreshes cancelled partial results after draining", async () => {
   mocks.waitForTask
     .mockResolvedValueOnce({
       id: "task",
@@ -94,21 +85,19 @@ it("refreshes cancelled results after draining so partial effects reach the edit
     details: { savedPath: "assets/a.bin" },
   });
   expect(mocks.cancelAndDrain).toHaveBeenCalledWith("task");
+  expect(files.writeFile).not.toHaveBeenCalled();
+  expect(mocks.submit.mock.calls[0][0].args.source).toEqual({
+    kind: "path",
+    path: "C:/source.bin",
+  });
 });
-
-it("streams a restore bundle in bounded chunks and hands its captured manifest to one durable task", async () => {
+it("writes a captured restore bundle once with its original manifest and configuration", async () => {
   const bytes = new Uint8Array(2 * 1024 * 1024 + 3);
   bytes[0] = 17;
   bytes[bytes.length - 1] = 99;
   const config = { icon: "avatar.png" };
-  mocks.query.mockImplementation(async (_tool, method, args) => {
-    if (method === "beginUpload") {
-      config.icon = "new.png";
-      return { token: "bundle", offset: 0 };
-    }
-    if (method === "appendUpload")
-      return { offset: args.offset + atob(args.data).length };
-    return null;
+  files.mkdir.mockImplementation(async () => {
+    config.icon = "new.png";
   });
   mocks.waitForTask.mockResolvedValue({
     status: "completed",
@@ -117,12 +106,13 @@ it("streams a restore bundle in bounded chunks and hands its captured manifest t
   await restoreAgentPrivateAssets("target", config, {
     "assets\\avatar.png": bytes.buffer,
   });
-  const chunks = mocks.query.mock.calls
-    .filter((c) => c[1] === "appendUpload")
-    .map((c) => c[2]);
-  expect(chunks.map((c) => atob(c.data).length)).toEqual([2 * 1024 * 1024, 3]);
-  expect(atob(chunks[0].data).charCodeAt(0)).toBe(17);
-  expect(atob(chunks[1].data).charCodeAt(2)).toBe(99);
+  expect(files.writeFile).toHaveBeenCalledOnce();
+  expect(mocks.list.mock.invocationCallOrder[0]).toBeLessThan(
+    files.writeFile.mock.invocationCallOrder[0]
+  );
+  const written = files.writeFile.mock.calls[0][1] as Uint8Array;
+  expect(written.byteLength).toBe(bytes.byteLength);
+  expect(written.every((byte, index) => byte === bytes[index])).toBe(true);
   expect(mocks.submit).toHaveBeenCalledWith(
     expect.objectContaining({
       toolId: "agent-assets",
@@ -131,7 +121,7 @@ it("streams a restore bundle in bounded chunks and hands its captured manifest t
         agentId: "target",
         config: { icon: "avatar.png" },
         files: [{ path: "assets/avatar.png", offset: 0, size: bytes.length }],
-        source: { kind: "upload", token: "bundle" },
+        source: { kind: "path", path: files.writeFile.mock.calls[0][0] },
       },
     })
   );

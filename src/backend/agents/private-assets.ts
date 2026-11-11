@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
 import {
   containedApplicationPath,
@@ -20,11 +20,10 @@ import { detectAssetMime } from "../../background-runtime/assets/asset-mime";
 import {
   AGENT_ASSET_TOOL,
   AGENT_ASSET_MAX_BYTES,
-  AGENT_ASSET_CHUNK_BYTES,
-  AGENT_ASSET_RESTORE_INPUT,
+  AGENT_ASSET_INPUT_DIRECTORY,
+  AGENT_ASSET_READ_BYTES,
   type AgentAssetRestoreResult,
   type AgentPrivateAssetInfo,
-  type AgentAssetImport,
   type AgentAssetRemoval,
 } from "../../shared/runtime/agent-assets";
 import type { JsonValue } from "../../shared/runtime/tools";
@@ -82,23 +81,11 @@ function agentId(value: unknown): string {
   relativeApplicationPath(value);
   return value;
 }
-interface Upload {
-  agentId: string;
-  fileName: string;
-  size: number;
-  offset: number;
-  chunks: Buffer[];
-  last?: { offset: number; hash: string };
-  expiresAt: number;
-  claimed?: boolean;
-}
 /** One owner for private Agent resource files, native media preparation and accepted mutations. */
 export class AgentPrivateAssets {
   private lanes = new FileOperationLanes();
-  private uploads = new Map<string, Upload>();
-  private reserved = 0;
+  private inputs = new Map<string, string>();
   private closing = false;
-  private timer?: ReturnType<typeof setInterval>;
   constructor(
     private root: string,
     private ports:
@@ -124,29 +111,53 @@ export class AgentPrivateAssets {
       safe
     );
   }
-  private sweep() {
-    for (const [token, entry] of this.uploads)
-      if (entry.expiresAt < Date.now()) this.drop(token);
-  }
-  private drop(token: string) {
-    const value = this.uploads.get(token);
-    if (value) {
-      this.reserved -= value.size;
-      this.uploads.delete(token);
+  /** Runs once for this backend lifetime, before clients can hand over new input paths. */
+  async initializeInputs(): Promise<void> {
+    const directory = await containedApplicationPath(
+      this.root,
+      AGENT_ASSET_INPUT_DIRECTORY
+    );
+    await fs.mkdir(directory, { recursive: true });
+    for (const name of await fs.readdir(directory)) {
+      const target = await containedApplicationPath(directory, name);
+      // Both lexical and physical containment were verified above before recursive removal.
+      await fs.rm(target, { recursive: true, force: true });
     }
   }
-  private upload(value: Record<string, unknown>) {
-    const token = text(value.token, 64),
-      entry = this.uploads.get(token);
-    if (
-      !entry ||
-      entry.agentId !== agentId(value.agentId) ||
-      entry.expiresAt < Date.now()
-    ) {
-      if (entry && entry.expiresAt < Date.now()) this.drop(token);
-      invalid("上传已过期，请重新选择文件");
-    }
-    return { token, entry };
+  private sourcePath(value: unknown): string {
+    object(value);
+    fields(value, ["kind", "path"]);
+    if (value.kind !== "path") invalid("请选择本机资源文件");
+    return absoluteFilePath(value.path);
+  }
+  /** Acceptance owns private input cleanup, including failure and cancellation before invocation. */
+  async reserveSource(
+    value: unknown,
+    taskId: string
+  ): Promise<() => Promise<void>> {
+    const source = this.sourcePath(value);
+    const directory = applicationPath(this.root, AGENT_ASSET_INPUT_DIRECTORY);
+    if (path.relative(directory, path.dirname(source))) return async () => {};
+    await containedApplicationPath(
+      this.root,
+      AGENT_ASSET_INPUT_DIRECTORY + "/" + path.basename(source)
+    );
+    const key = process.platform === "win32" ? source.toLowerCase() : source;
+    if (this.inputs.has(key)) invalid("资源已交由后台处理，请等待任务完成");
+    this.inputs.set(key, taskId);
+    return async () => {
+      try {
+        await containedApplicationPath(
+          this.root,
+          AGENT_ASSET_INPUT_DIRECTORY + "/" + path.basename(source)
+        );
+        await fs.rm(source, { force: true });
+      } catch (error) {
+        logger.warn("清理资产暂存文件失败，将在下次启动时重试", error);
+      } finally {
+        if (this.inputs.get(key) === taskId) this.inputs.delete(key);
+      }
+    };
   }
   private query(
     name: string,
@@ -156,79 +167,6 @@ export class AgentPrivateAssets {
     object(value);
     context.signal.throwIfAborted();
     if (this.closing) throw Error("资产服务正在退出");
-    if (name === "beginUpload") {
-      fields(value, ["agentId", "fileName", "size"]);
-      const id = agentId(value.agentId),
-        fileName = relativeApplicationPath(value.fileName);
-      if (fileName.includes("/")) invalid("上传文件名需为单个名称");
-      const size = value.size;
-      if (
-        !Number.isSafeInteger(size) ||
-        (size as number) < 0 ||
-        (size as number) > AGENT_ASSET_MAX_BYTES
-      )
-        invalid("资产需在 256 MiB 以内");
-      this.sweep();
-      if (
-        this.uploads.size >= 4 ||
-        this.reserved + (size as number) > 2 * AGENT_ASSET_MAX_BYTES
-      )
-        throw new ToolRuntimeError(
-          "AGENT_ASSET_BUSY",
-          "等待上传的文件较多，请稍后重试"
-        );
-      const token = randomUUID();
-      this.uploads.set(token, {
-        agentId: id,
-        fileName,
-        size: size as number,
-        offset: 0,
-        chunks: [],
-        expiresAt: Date.now() + 120000,
-      });
-      this.reserved += size as number;
-      return { token, offset: 0 };
-    }
-    if (name === "appendUpload") {
-      fields(value, ["agentId", "token", "offset", "data"]);
-      const { entry } = this.upload(value);
-      if (entry.claimed) invalid("上传已交由后台保存");
-      const offset = value.offset,
-        data = text(value.data, Math.ceil(AGENT_ASSET_CHUNK_BYTES / 3) * 4);
-      if (
-        !Number.isSafeInteger(offset) ||
-        (offset as number) < 0 ||
-        data.length % 4 ||
-        !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
-      )
-        invalid("上传分块无效");
-      const bytes = Buffer.from(data, "base64");
-      if (
-        !bytes.length ||
-        bytes.length > AGENT_ASSET_CHUNK_BYTES ||
-        bytes.toString("base64") !== data
-      )
-        invalid("上传分块无效");
-      const hash = createHash("sha256").update(bytes).digest("hex");
-      if (entry.last?.offset === offset && entry.last?.hash === hash) {
-        entry.expiresAt = Date.now() + 120000;
-        return { offset: entry.offset };
-      }
-      if (offset !== entry.offset || entry.offset + bytes.length > entry.size)
-        invalid("上传进度已变化，请重新选择文件");
-      entry.chunks.push(bytes);
-      entry.offset += bytes.length;
-      entry.last = { offset: offset as number, hash };
-      entry.expiresAt = Date.now() + 120000;
-      return { offset: entry.offset };
-    }
-    if (name === "discardUpload") {
-      fields(value, ["agentId", "token"]);
-      const { token, entry } = this.upload(value);
-      if (entry.claimed) invalid("上传已交由后台保存");
-      this.drop(token);
-      return null;
-    }
     if (name === "path") {
       fields(value, ["agentId", "path"]);
       return this.filePath(value.agentId, value.path, context.signal);
@@ -271,13 +209,13 @@ export class AgentPrivateAssets {
   }
   private async read(value: Record<string, unknown>, signal: AbortSignal) {
     const offset = value.offset ?? 0,
-      length = value.length ?? AGENT_ASSET_CHUNK_BYTES;
+      length = value.length ?? AGENT_ASSET_READ_BYTES;
     if (
       !Number.isSafeInteger(offset) ||
       (offset as number) < 0 ||
       !Number.isSafeInteger(length) ||
       (length as number) < 1 ||
-      (length as number) > AGENT_ASSET_CHUNK_BYTES
+      (length as number) > AGENT_ASSET_READ_BYTES
     )
       invalid();
     const target = await this.filePath(value.agentId, value.path, signal),
@@ -378,27 +316,21 @@ export class AgentPrivateAssets {
       }),
     };
   }
-  private async source(
-    command: AgentAssetImport,
-    context: ToolCallContext
-  ): Promise<Buffer> {
-    if (command.source.kind === "upload") {
-      const { token, entry } = this.upload({
-        agentId: command.agentId,
-        token: command.source.token,
-      });
-      if (entry.fileName !== command.fileName || entry.offset !== entry.size)
-        invalid("上传尚未完成或文件名已变化，请重新上传");
-      const bytes = Buffer.concat(entry.chunks, entry.size);
-      this.drop(token);
-      return bytes;
-    }
-    const source = absoluteFilePath(command.source.path),
+  async readSource(value: unknown, context: ToolCallContext): Promise<Buffer> {
+    const source = this.sourcePath(value),
       real = await canonicalPath(source);
     if (path.relative(source, real))
-      invalid("上传来源包含重定向链接，请重新选择文件");
+      invalid("资源来源包含重定向链接，请重新选择文件");
     const realRoot = await canonicalPath(this.root);
-    if (withinPath(real, realRoot)) invalid("请选择应用数据目录外的原始文件");
+    const staging = applicationPath(this.root, AGENT_ASSET_INPUT_DIRECTORY);
+    const isStaged = !path.relative(staging, path.dirname(source));
+    if (isStaged)
+      await containedApplicationPath(
+        this.root,
+        AGENT_ASSET_INPUT_DIRECTORY + "/" + path.basename(source)
+      );
+    else if (withinPath(real, realRoot))
+      invalid("请选择应用数据目录外的原始文件");
     const file = await fs.open(real, "r");
     try {
       const before = await file.stat();
@@ -429,18 +361,6 @@ export class AgentPrivateAssets {
       await file.close();
     }
   }
-  private claimUpload(id: string, fileName: string, token: string) {
-    const { entry } = this.upload({ agentId: id, token });
-    if (
-      entry.claimed ||
-      entry.fileName !== fileName ||
-      entry.offset !== entry.size
-    )
-      invalid("上传尚未完成或已交由后台保存");
-    entry.claimed = true;
-    entry.expiresAt = Infinity;
-    return token;
-  }
   private async restore(
     value: unknown,
     context: ToolCallContext
@@ -449,51 +369,23 @@ export class AgentPrivateAssets {
     fields(value, ["agentId", "config", "files", "source"]);
     const id = agentId(value.agentId);
     validateAgentRestoreInput(value.config, value.files);
-    const config = value.config as object,
-      files = value.files;
-    object(value.source);
-    fields(value.source, ["kind", "token"]);
-    if (value.source.kind !== "upload") invalid("请先上传导入资产");
-    const token = this.claimUpload(
-      id,
-      AGENT_ASSET_RESTORE_INPUT,
-      text(value.source.token, 64)
+    const files = value.files;
+    return this.lanes.run(
+      [applicationPath(this.root, "agent-manager/agents")],
+      context.signal,
+      async () => {
+        const bytes = await this.readSource(value.source, context);
+        return this.publishRestoredBytes(
+          id,
+          value.config as object,
+          files,
+          bytes,
+          context
+        );
+      }
     );
-    try {
-      return await this.lanes.run(
-        [applicationPath(this.root, "agent-manager/agents")],
-        context.signal,
-        async () => {
-          const bytes = await this.source(
-            {
-              agentId: id,
-              fileName: AGENT_ASSET_RESTORE_INPUT,
-              source: { kind: "upload", token },
-            },
-            context
-          );
-          return this.publishRestoredBytes(id, config, files, bytes, context);
-        }
-      );
-    } finally {
-      this.drop(token);
-    }
   }
 
-  /** Process-owned intake for a batch; caller holds its own execution/cancellation lease. */
-  takeRestoreInput(owner: string, uploadToken: string): Buffer {
-    const token = this.claimUpload(
-      agentId(owner),
-      AGENT_ASSET_RESTORE_INPUT,
-      uploadToken
-    );
-    try {
-      const { entry } = this.upload({ agentId: owner, token });
-      return Buffer.concat(entry.chunks, entry.size);
-    } finally {
-      this.drop(token);
-    }
-  }
   async restoreBytes(
     id: string,
     config: object,
@@ -627,170 +519,149 @@ export class AgentPrivateAssets {
     const id = agentId(value.agentId),
       fileName = relativeApplicationPath(value.fileName);
     if (fileName.includes("/")) invalid();
-    object(value.source);
-    const source = value.source;
-    if (source.kind === "path") {
-      fields(source, ["kind", "path"]);
-      absoluteFilePath(source.path);
-    } else if (source.kind === "upload") {
-      fields(source, ["kind", "token"]);
-      text(source.token, 64);
-    } else invalid();
+    this.sourcePath(value.source);
     if (value.customId !== undefined) text(value.customId, 512);
-    const command = value as unknown as AgentAssetImport;
     const relative = this.base(id) + "/assets",
       folder = applicationPath(this.root, relative);
-    const claimedToken =
-      command.source.kind === "upload"
-        ? this.claimUpload(id, fileName, command.source.token)
-        : undefined;
-    try {
-      return await this.lanes.run(
-        [applicationPath(this.root, "agent-manager/agents")],
-        context.signal,
-        async () => {
-          const bytes = await this.source(command, context);
-          context.signal.throwIfAborted();
-          const access = await this.access(id, context);
-          const entries = await fs
-            .readdir(folder)
-            .catch((e: NodeJS.ErrnoException) => {
-              if (e.code !== "ENOENT") throw e;
-              return [];
-            });
-          if (entries.length >= 4096) invalid("资产文件较多，请先整理目录");
-          const used = new Set(
-            entries.map((name) => stem(name).normalize("NFC").toLowerCase())
-          );
-          const base =
-            agentExportName(
-              value.customId ? String(value.customId) : stem(fileName)
-            ).replace(/^\.+/, "") || "asset";
-          const extension = path.extname(fileName).slice(1),
-            suffix = /^[a-z0-9]{1,10}$/i.test(extension) ? extension : "bin";
-          let name = "",
-            target = "";
-          for (let index = 0; index <= 4096; index++) {
-            name = base + (index ? "-" + index : "") + "." + suffix;
-            if (used.has(stem(name).normalize("NFC").toLowerCase())) continue;
-            target = await this.target(id, "assets/" + name, true);
-            if (!(await optionalStat(target))) break;
-            used.add(stem(name).normalize("NFC").toLowerCase());
-            target = "";
-          }
-          if (!target) invalid("文件重名较多，请更换资产名称");
-          context.reportProgress("正在保存资产", 0.2);
-          await publishFile(
-            "write_file",
-            target,
-            bytes,
-            null,
-            access,
-            context,
-            this.journals
-          );
-          const saved = await fs.lstat(target).catch((error) => {
-            throw new ToolRecoveryError(
-              "AGENT_ASSET_SAVED",
-              "资产文件已保存，请检查资产目录",
-              {
-                savedPath: "assets/" + name,
-                reason: error instanceof Error ? error.message : String(error),
-              }
-            );
+    return await this.lanes.run(
+      [applicationPath(this.root, "agent-manager/agents")],
+      context.signal,
+      async () => {
+        const bytes = await this.readSource(value.source, context);
+        context.signal.throwIfAborted();
+        const access = await this.access(id, context);
+        const entries = await fs
+          .readdir(folder)
+          .catch((e: NodeJS.ErrnoException) => {
+            if (e.code !== "ENOENT") throw e;
+            return [];
           });
-          let warning: string | undefined;
-          try {
-            const mime = await detectAssetMime(target, name),
-              type = mime.startsWith("image/")
-                ? "image"
-                : mime.startsWith("audio/")
-                  ? "audio"
-                  : undefined;
-            if (type && this.ports) {
-              context.reportProgress("正在准备资产预览", 0.7);
-              const inspected = await this.ports.inspectMedia(
-                target,
-                type,
-                true
-              );
-              context.signal.throwIfAborted();
-              if (
-                version(saved) !==
-                version(await fs.lstat(await this.target(id, "assets/" + name)))
-              )
-                invalid("资产在预览准备期间变化，请检查文件");
-              if (
-                inspected.thumbnail &&
-                (type === "audio" ||
-                  Number(inspected.metadata.width) > 400 ||
-                  Number(inspected.metadata.height) > 400)
-              ) {
-                if (inspected.thumbnail.byteLength > 8 * 1024 * 1024)
-                  invalid("生成的预览图过大");
-                const thumbnail = await this.target(
-                  id,
-                  "assets/.thumbnails/" + stem(name) + ".jpg"
-                );
-                await publishFile(
-                  "write_file",
-                  thumbnail,
-                  inspected.thumbnail,
-                  null,
-                  access,
-                  context,
-                  this.journals
-                );
-              }
+        if (entries.length >= 4096) invalid("资产文件较多，请先整理目录");
+        const used = new Set(
+          entries.map((name) => stem(name).normalize("NFC").toLowerCase())
+        );
+        const base =
+          agentExportName(
+            value.customId ? String(value.customId) : stem(fileName)
+          ).replace(/^\.+/, "") || "asset";
+        const extension = path.extname(fileName).slice(1),
+          suffix = /^[a-z0-9]{1,10}$/i.test(extension) ? extension : "bin";
+        let name = "",
+          target = "";
+        for (let index = 0; index <= 4096; index++) {
+          name = base + (index ? "-" + index : "") + "." + suffix;
+          if (used.has(stem(name).normalize("NFC").toLowerCase())) continue;
+          target = await this.target(id, "assets/" + name, true);
+          if (!(await optionalStat(target))) break;
+          used.add(stem(name).normalize("NFC").toLowerCase());
+          target = "";
+        }
+        if (!target) invalid("文件重名较多，请更换资产名称");
+        context.reportProgress("正在保存资产", 0.2);
+        await publishFile(
+          "write_file",
+          target,
+          bytes,
+          null,
+          access,
+          context,
+          this.journals
+        );
+        const saved = await fs.lstat(target).catch((error) => {
+          throw new ToolRecoveryError(
+            "AGENT_ASSET_SAVED",
+            "资产文件已保存，请检查资产目录",
+            {
+              savedPath: "assets/" + name,
+              reason: error instanceof Error ? error.message : String(error),
             }
-          } catch (error) {
-            if (error instanceof ToolRecoveryError)
-              throw new ToolRecoveryError(error.code, error.message, {
-                savedPath: "assets/" + name,
-                ...(error.details &&
-                typeof error.details === "object" &&
-                !Array.isArray(error.details)
-                  ? error.details
-                  : {}),
-              });
-            if (context.signal.aborted)
-              throw new ToolRecoveryError(
-                "AGENT_ASSET_SAVED",
-                "资产文件已保存，操作随后取消，请在资产目录查看该文件",
-                { savedPath: "assets/" + name }
-              );
-            warning =
-              "文件已保存，预览生成失败；可在资产目录查看原文件或重新上传";
-            logger.warn(warning, {
-              agentId: id,
-              path: "assets/" + name,
-              error,
-            });
-          }
-          try {
-            const info = await this.info(id, name, context.signal);
+          );
+        });
+        let warning: string | undefined;
+        try {
+          const mime = await detectAssetMime(target, name),
+            type = mime.startsWith("image/")
+              ? "image"
+              : mime.startsWith("audio/")
+                ? "audio"
+                : undefined;
+          if (type && this.ports) {
+            context.reportProgress("正在准备资产预览", 0.7);
+            const inspected = await this.ports.inspectMedia(target, type, true);
+            context.signal.throwIfAborted();
             if (
               version(saved) !==
               version(await fs.lstat(await this.target(id, "assets/" + name)))
             )
-              invalid("资产在保存后变化，请检查文件");
-            context.signal.throwIfAborted();
-            return { ...info, ...(warning ? { warning } : {}) };
-          } catch (error) {
+              invalid("资产在预览准备期间变化，请检查文件");
+            if (
+              inspected.thumbnail &&
+              (type === "audio" ||
+                Number(inspected.metadata.width) > 400 ||
+                Number(inspected.metadata.height) > 400)
+            ) {
+              if (inspected.thumbnail.byteLength > 8 * 1024 * 1024)
+                invalid("生成的预览图过大");
+              const thumbnail = await this.target(
+                id,
+                "assets/.thumbnails/" + stem(name) + ".jpg"
+              );
+              await publishFile(
+                "write_file",
+                thumbnail,
+                inspected.thumbnail,
+                null,
+                access,
+                context,
+                this.journals
+              );
+            }
+          }
+        } catch (error) {
+          if (error instanceof ToolRecoveryError)
+            throw new ToolRecoveryError(error.code, error.message, {
+              savedPath: "assets/" + name,
+              ...(error.details &&
+              typeof error.details === "object" &&
+              !Array.isArray(error.details)
+                ? error.details
+                : {}),
+            });
+          if (context.signal.aborted)
             throw new ToolRecoveryError(
               "AGENT_ASSET_SAVED",
-              "资产文件已保存，请在资产目录检查该文件后继续处理",
-              {
-                savedPath: "assets/" + name,
-                reason: error instanceof Error ? error.message : String(error),
-              }
+              "资产文件已保存，操作随后取消，请在资产目录查看该文件",
+              { savedPath: "assets/" + name }
             );
-          }
+          warning =
+            "文件已保存，预览生成失败；可在资产目录查看原文件或重新上传";
+          logger.warn(warning, {
+            agentId: id,
+            path: "assets/" + name,
+            error,
+          });
         }
-      );
-    } finally {
-      if (claimedToken) this.drop(claimedToken);
-    }
+        try {
+          const info = await this.info(id, name, context.signal);
+          if (
+            version(saved) !==
+            version(await fs.lstat(await this.target(id, "assets/" + name)))
+          )
+            invalid("资产在保存后变化，请检查文件");
+          context.signal.throwIfAborted();
+          return { ...info, ...(warning ? { warning } : {}) };
+        } catch (error) {
+          throw new ToolRecoveryError(
+            "AGENT_ASSET_SAVED",
+            "资产文件已保存，请在资产目录检查该文件后继续处理",
+            {
+              savedPath: "assets/" + name,
+              reason: error instanceof Error ? error.message : String(error),
+            }
+          );
+        }
+      }
+    );
   }
   private async remove(
     value: unknown,
@@ -921,9 +792,6 @@ export class AgentPrivateAssets {
       path: "读取资产路径",
       list: "读取资产列表",
       read: "读取资产内容",
-      beginUpload: "准备上传",
-      appendUpload: "接收文件分块",
-      discardUpload: "释放上传",
       import: "上传资产",
       restore: "恢复导入资产",
       remove: "删除资产",
@@ -933,8 +801,6 @@ export class AgentPrivateAssets {
       name: "智能体私有资产",
       initialize: () => {
         this.closing = false;
-        this.timer = setInterval(() => this.sweep(), 30000);
-        this.timer.unref?.();
       },
       methods: Object.keys(labels).map((name) => ({
         ...(!["import", "remove", "restore"].includes(name)
@@ -943,6 +809,16 @@ export class AgentPrivateAssets {
         timeoutMs: null,
         completionBound: true,
         summarizeRequest: () => null,
+        ...(["import", "restore"].includes(name)
+          ? {
+              reserveRequest: (
+                args: Readonly<
+                  import("../../shared/runtime/tools").ToolArguments
+                >,
+                taskId: string
+              ) => this.reserveSource(args.source, taskId),
+            }
+          : {}),
         metadata: {
           name,
           displayName: labels[name],
@@ -977,9 +853,6 @@ export class AgentPrivateAssets {
       })),
       dispose: () => {
         this.closing = true;
-        clearInterval(this.timer);
-        this.uploads.clear();
-        this.reserved = 0;
       },
     };
   }

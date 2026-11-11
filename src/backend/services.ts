@@ -679,6 +679,7 @@ export class BackendServices {
         agentAssetPorts,
         replacementJournals
       );
+      await privateAssets.initializeInputs();
       await registry.register(
         new BranchExports(root, sessions, {
           getAgent: (id) => this.agents.get(id),

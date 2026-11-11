@@ -63,7 +63,7 @@ export interface ToolMethod {
   reserveRequest?(
     args: Readonly<ToolArguments>,
     taskId: string
-  ): (() => void) | Promise<() => void>;
+  ): (() => void | Promise<void>) | Promise<() => void | Promise<void>>;
   invoke(
     args: ToolArguments,
     context: ToolCallContext

@@ -12,7 +12,7 @@ import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import {
   AGENT_ASSET_TOOL,
   AGENT_ASSET_MAX_BYTES,
-  AGENT_ASSET_RESTORE_INPUT,
+  AGENT_ASSET_INPUT_DIRECTORY,
   type AgentAssetRestoreResult,
 } from "../../shared/runtime/agent-assets";
 import { applyAgentResourceChanges } from "../../shared/agents/resource-references";
@@ -55,20 +55,16 @@ const run = async (
     r = await c.submit({ toolId: AGENT_ASSET_TOOL, method, args, operationId });
   return c.waitForTask(r.id);
 };
-const upload = async (name = "picture.png", bytes: Buffer = pixel) => {
-  const { token } = await query<{ token: string }>("beginUpload", {
+const stagedInput = async (name = "picture.png", bytes: Buffer = pixel) => {
+  const source = await put(
+    AGENT_ASSET_INPUT_DIRECTORY + "/" + crypto.randomUUID() + ".bin",
+    bytes
+  );
+  return {
     agentId: "one",
     fileName: name,
-    size: bytes.length,
-  });
-  if (bytes.length)
-    await query("appendUpload", {
-      agentId: "one",
-      token,
-      offset: 0,
-      data: bytes.toString("base64"),
-    });
-  return { agentId: "one", fileName: name, source: { kind: "upload", token } };
+    source: { kind: "path", path: source },
+  };
 };
 const put = async (relative: string, bytes: string | Buffer) => {
   const target = path.join(root, relative);
@@ -108,29 +104,9 @@ afterEach(async () => {
     throw Error("Unsafe cleanup");
   await fs.rm(home, { recursive: true, force: true });
 });
-// Public task/query contracts: duplicate upload delivery, stable publication and explicit partial effects.
-it("accepts one chunk retry, rejects out-of-order/mismatched ownership and consumes uploads once", async () => {
-  const args = await upload();
-  const source = args.source;
-  expect(
-    await query("appendUpload", {
-      agentId: "one",
-      token: source.token,
-      offset: 0,
-      data: pixel.toString("base64"),
-    })
-  ).toEqual({ offset: pixel.length });
-  await expect(
-    query("appendUpload", {
-      agentId: "one",
-      token: source.token,
-      offset: 1,
-      data: "YQ==",
-    })
-  ).rejects.toThrow();
-  await expect(
-    query("discardUpload", { agentId: "other", token: source.token })
-  ).rejects.toThrow();
+// Public contracts: one-time private input, stable publication, original source safety and partial effects.
+it("consumes private staged input once and exposes the saved media", async () => {
+  const args = await stagedInput();
   const task = await run("import", args);
   expect(task.status, JSON.stringify(task)).toBe("completed");
   expect(task.result).toMatchObject({
@@ -138,6 +114,8 @@ it("accepts one chunk retry, rejects out-of-order/mismatched ownership and consu
     mimeType: "image/png",
     thumbnailPath: "assets/.thumbnails/picture.jpg",
   });
+  await client().cancelAndDrain(task.id);
+  await expect(fs.stat(args.source.path)).rejects.toThrow();
   expect((await run("import", args)).status).toBe("failed");
   const read = await query<{ data: string; size: number; offset: number }>(
     "read",
@@ -150,7 +128,7 @@ it("accepts one chunk retry, rejects out-of-order/mismatched ownership and consu
   expect(await query("path", { agentId: "one", path: "avatar.png" })).toBe(
     avatar
   );
-  const hidden = await run("import", await upload(".private.png"));
+  const hidden = await run("import", await stagedInput(".private.png"));
   expect(hidden.result).toMatchObject({ path: "assets/private.png" });
   expect(
     (await run("remove", { agentId: "one", paths: ["assets/private.png"] }))
@@ -162,14 +140,14 @@ it("publishes unique stems across extensions and operation receipt retries witho
     "agent-manager/agents/one/agent.json",
     "draft remains explicit"
   );
-  const args = await upload();
+  const args = await stagedInput();
   const op = crypto.randomUUID();
   const [a, b] = await Promise.all([
     run("import", args, op),
     run("import", args, op),
   ]);
   expect(a.id).toBe(b.id);
-  const next = await upload("picture.jpg");
+  const next = await stagedInput("picture.jpg");
   const others = await Promise.all([
     run("import", {
       agentId: "one",
@@ -196,54 +174,83 @@ it("publishes unique stems across extensions and operation receipt retries witho
     status: "completed",
   });
 });
-it("bounds reservations, canonical chunks and expiry without allocating declared input", async () => {
-  await expect(
-    query("beginUpload", {
-      agentId: "one",
-      fileName: "huge",
-      size: AGENT_ASSET_MAX_BYTES + 1,
-    })
-  ).rejects.toThrow();
-  const first = await query<{ token: string }>("beginUpload", {
+it("cleans private sources on failed consumption while preserving external originals", async () => {
+  const args = await stagedInput();
+  args.agentId = "../invalid";
+  const failed = await run("import", args);
+  expect(failed.status).toBe("failed");
+  await client().cancelAndDrain(failed.id);
+  await expect(fs.stat(args.source.path)).rejects.toThrow();
+  const saved = await run("import", {
     agentId: "one",
-    fileName: "a",
-    size: AGENT_ASSET_MAX_BYTES,
+    fileName: "external.png",
+    source: { kind: "path", path: external },
   });
-  await query("beginUpload", {
-    agentId: "one",
-    fileName: "b",
-    size: AGENT_ASSET_MAX_BYTES,
+  expect(saved.status).toBe("completed");
+  await client().cancelAndDrain(saved.id);
+  expect(await fs.readFile(external)).toEqual(pixel);
+});
+it("awaits private input cleanup when acceptance cannot be persisted", async () => {
+  const args = await stagedInput();
+  const storage = (
+    runtime.backend!.tools as unknown as {
+      storage: { write: (...args: unknown[]) => Promise<unknown> };
+    }
+  ).storage;
+  vi.spyOn(storage, "write").mockRejectedValueOnce(
+    Error("disk full before acceptance")
+  );
+  await expect(
+    client().submit({
+      operationId: crypto.randomUUID(),
+      toolId: AGENT_ASSET_TOOL,
+      method: "import",
+      args,
+    })
+  ).rejects.toThrow("disk full before acceptance");
+  await expect(fs.stat(args.source.path)).rejects.toThrow();
+});
+it("holds staged input through pre-invoke cancellation and removes it after physical drain", async () => {
+  const args = await stagedInput();
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
   });
-  await expect(
-    query("beginUpload", { agentId: "one", fileName: "c", size: 1 })
-  ).rejects.toThrow();
-  await expect(
-    query("appendUpload", {
-      agentId: "one",
-      token: first.token,
-      offset: 0,
-      data: "YR==",
-    })
-  ).rejects.toThrow();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120001);
-  await expect(
-    query("appendUpload", {
-      agentId: "one",
-      token: first.token,
-      offset: 0,
-      data: "YQ==",
-    })
-  ).rejects.toThrow();
-  clock.mockRestore();
-  expect(
-    (
-      await query<{ token: string }>("beginUpload", {
-        agentId: "one",
-        fileName: "c",
-        size: 1,
-      })
-    ).token
-  ).toBeTruthy();
+  const reached = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const registry = runtime.backend!.registry;
+  const execute = registry.execute.bind(registry);
+  vi.spyOn(registry, "execute").mockImplementationOnce(async (...input) => {
+    entered();
+    await gate;
+    return execute(...input);
+  });
+  const accepted = await client().submit({
+    operationId: crypto.randomUUID(),
+    toolId: AGENT_ASSET_TOOL,
+    method: "import",
+    args,
+  });
+  await reached;
+  try {
+    expect(await fs.readFile(args.source.path)).toEqual(pixel);
+    await client().cancel(accepted.id);
+  } finally {
+    release();
+  }
+  await client().cancelAndDrain(accepted.id);
+  expect((await client().read(accepted.id)).snapshot.status).toBe("cancelled");
+  await expect(fs.stat(args.source.path)).rejects.toThrow();
+  expect(await query("list", { agentId: "one" })).toEqual([]);
+});
+it("clears abandoned private staging on backend startup", async () => {
+  await runtime.shutdown();
+  const orphan = await put(AGENT_ASSET_INPUT_DIRECTORY + "/orphan.bin", pixel);
+  runtime = new BackgroundRuntimeServices(root);
+  await runtime.backend!.initialize();
+  await expect(fs.stat(orphan)).rejects.toThrow();
+  expect(await fs.readFile(external)).toEqual(pixel);
 });
 it("rejects app-owned sources, traversal and redirected resource directories before publishing", async () => {
   const inside = await put("private.png", pixel);
@@ -291,7 +298,7 @@ it("rejects app-owned sources, traversal and redirected resource directories bef
 });
 it("retains original with preview warning, and records saved path on cancel after native work drains", async () => {
   inspect.mockRejectedValueOnce(Error("thumbnail decoder failed"));
-  const result = await run("import", await upload());
+  const result = await run("import", await stagedInput());
   expect(result.status, JSON.stringify(result)).toBe("completed");
   expect(result.result).toMatchObject({
     path: "assets/picture.png",
@@ -310,7 +317,7 @@ it("retains original with preview warning, and records saved path on cancel afte
       operationId: crypto.randomUUID(),
       toolId: AGENT_ASSET_TOOL,
       method: "import",
-      args: await upload("second.png"),
+      args: await stagedInput("second.png"),
     });
   await started;
   await c.cancel(receipt.id);
@@ -330,7 +337,7 @@ it("reports external replacement after preview rather than claiming successful u
     await fs.writeFile(p, "external change");
     return { metadata: {} };
   });
-  const result = await run("import", await upload());
+  const result = await run("import", await stagedInput());
   expect(result.error?.code, JSON.stringify(result)).toBe("AGENT_ASSET_SAVED");
   expect(result.result).toMatchObject({ savedPath: "assets/picture.png" });
 });
@@ -427,7 +434,7 @@ it("reattaches retained private publication recovery after restart and supports 
         writeFileSync(retained, "concurrent user content");
       }
     });
-  const task = await run("import", await upload());
+  const task = await run("import", await stagedInput());
   expect(task.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
   expect(
     (await runtime.backend!.tools.read(task.id)).fileRecoveryVersion
@@ -450,7 +457,7 @@ const restoreUpload = async (
   files: { path: string; offset: number; size: number }[],
   bytes = pixel
 ) => {
-  const input = await upload(AGENT_ASSET_RESTORE_INPUT, bytes);
+  const input = await stagedInput("bundle.bin", bytes);
   return {
     agentId: input.agentId,
     source: input.source,

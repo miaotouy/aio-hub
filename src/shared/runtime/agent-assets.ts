@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 export const AGENT_ASSET_TOOL = "agent-assets";
 export const AGENT_ASSET_MAX_BYTES = 256 * 1024 * 1024;
-export const AGENT_ASSET_CHUNK_BYTES = 2 * 1024 * 1024;
+export const AGENT_ASSET_READ_BYTES = 2 * 1024 * 1024;
+export const AGENT_ASSET_INPUT_DIRECTORY = "tmp/agent-asset-inputs";
 export interface AgentPrivateAssetInfo {
   filename: string;
   path: string;
@@ -11,12 +12,10 @@ export interface AgentPrivateAssetInfo {
   thumbnailPath?: string;
   warning?: string;
 }
-export interface AgentAssetUpload {
-  token: string;
-  offset: number;
+export interface AgentAssetSource {
+  kind: "path";
+  path: string;
 }
-export type AgentAssetSource =
-  { kind: "path"; path: string } | { kind: "upload"; token: string };
 export interface AgentAssetImport {
   agentId: string;
   fileName: string;
@@ -28,7 +27,6 @@ export interface AgentAssetRemoval {
   failed: { path: string; message: string }[];
 }
 
-export const AGENT_ASSET_RESTORE_INPUT = "agent-import.bin";
 export interface AgentAssetRestoreFile {
   path: string;
   offset: number;

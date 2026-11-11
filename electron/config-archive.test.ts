@@ -111,6 +111,7 @@ describe("Electron configuration backups", () => {
       "Cache/data",
       "runtime/plugin-chat/call-abcdef/input.json",
       "backend/tool-transfer/owned-snapshot.sqlite",
+      "tmp/agent-asset-inputs/pending.bin",
       "backend/repository-archives/leases.json",
       "backend/file-replacements/journal.sqlite",
       "knowledge/knowledge_meta.db-wal",

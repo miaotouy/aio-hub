@@ -582,7 +582,7 @@ export class BackendToolRuntime {
         )
       )
       .digest("hex");
-    let releaseRequest: (() => void) | undefined;
+    let releaseRequest: (() => void | Promise<void>) | undefined;
     const receipt = await this.transaction(async () => {
       if (this.closing)
         throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
@@ -702,7 +702,7 @@ export class BackendToolRuntime {
       try {
         await this.commit(next, [snapshot.id]);
       } catch (error) {
-        releaseRequest?.();
+        await releaseRequest?.();
         throw error;
       }
       this.publish(snapshot, "accepted");
@@ -710,7 +710,7 @@ export class BackendToolRuntime {
     });
     if (receipt.fresh) {
       if (this.closing) {
-        releaseRequest?.();
+        await releaseRequest?.();
         await this.update(receipt.snapshot.id, {
           status: "interrupted",
           error: {
@@ -738,7 +738,7 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
     boundary?: DistributedTaskBoundary,
-    releaseRequest?: () => void
+    releaseRequest?: () => void | Promise<void>
   ) {
     const controller = new AbortController();
     const active: ActiveTask = { controller, done: Promise.resolve() };
@@ -767,9 +767,12 @@ export class BackendToolRuntime {
     ).finally(async () => {
       clearTimeout(timer);
       await this.registry.drainTask(id);
-      releaseRequest?.();
-      this.running.delete(id);
-      await this.archiveTerminalTasks();
+      try {
+        await releaseRequest?.();
+      } finally {
+        this.running.delete(id);
+        await this.archiveTerminalTasks();
+      }
     });
     // Pending outcomes stay observable while persistence retries, and shutdown drains them.
     void active.done.catch(() => {});

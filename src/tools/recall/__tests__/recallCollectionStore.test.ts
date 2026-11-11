@@ -37,7 +37,7 @@ vi.mock("@/utils/logger", () => ({
 }));
 
 import { recallTimestampMs } from "../utils/recallTime";
-import { DEFAULT_WORKSPACE_CONFIG } from "../config";
+import { DEFAULT_WORKSPACE_CONFIG } from "../../../shared/recall/defaults";
 import { useRecallCollectionStore } from "../stores/recallCollectionStore";
 
 describe("recallCollectionStore", () => {

@@ -130,7 +130,8 @@ export class JsonDocumentFile {
   }
   transact<T>(
     action: (
-      value: Record<string, unknown>
+      value: Record<string, unknown>,
+      raw: Buffer | null
     ) =>
       | Promise<{ result: T; next?: Record<string, unknown> }>
       | { result: T; next?: Record<string, unknown> },
@@ -148,7 +149,7 @@ export class JsonDocumentFile {
         return structuredClone(prior.result) as T;
       }
       const before = await this.document();
-      const { result, next } = await action(before.value);
+      const { result, next } = await action(before.value, before.raw);
       if (next !== undefined || options.publish) {
         const content =
           next === undefined
@@ -205,7 +206,7 @@ export class JsonDocumentFile {
       !paths.some((p) => p.toLowerCase() === this.options.file.toLowerCase())
     )
       return;
-    validate((await this.document()).value);
+    await validate((await this.document()).value);
   }
   archiveScope<T>(
     action: () => Promise<T>,

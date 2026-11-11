@@ -145,18 +145,8 @@ it("preserves legacy bytes, unknown/private fields and typed empty values while 
   expect(saved.values.private).toBe("saved-secret");
   expect(saved.values.offline).toBe(7);
   expect(changed).toHaveBeenCalledTimes(1);
-  const backups = await fs.readdir(path.join(root, "backend/plugins/backups"));
-  expect(backups).toHaveLength(1);
-  expect(
-    await fs.readFile(path.join(root, "backend/plugins/backups", backups[0]))
-  ).toEqual(raw);
-  if (process.platform !== "win32") {
+  if (process.platform !== "win32")
     expect((await fs.stat(config())).mode & 0o777).toBe(0o600);
-    expect(
-      (await fs.stat(path.join(root, "backend/plugins/backups", backups[0])))
-        .mode & 0o777
-    ).toBe(0o600);
-  }
   const updated = manifest().settingsSchema;
   updated.version = "2";
   updated.properties.name.default = "new default";
@@ -167,28 +157,27 @@ it("preserves legacy bytes, unknown/private fields and typed empty values while 
     private: "saved-secret",
   });
 });
-it("replays accepted saves across restart without overwriting later settings and rejects stale, rebound and old-schema edits", async () => {
+it("keeps retries in the owner lifetime and rejects stale, rebound and old-schema edits", async () => {
   let p = owner();
   const original = await command(p, { name: "first", flag: false }),
     first = await p.saveSettings(original);
+  expect(await p.saveSettings(original)).toEqual(first);
+  await expect(
+    p.saveSettings({ ...original, values: { name: "other" } })
+  ).rejects.toMatchObject({ code: "PLUGIN_DOCUMENT_OPERATION_CONFLICT" });
   await p.shutdown();
   p = owner();
   const later = await p.saveSettings(await command(p, { name: "later" }));
-  expect(
-    (
-      await p.saveSettings({
-        ...original,
-        values: { flag: false, name: "first" },
-      })
-    ).values.name
-  ).toBe("later");
+  await expect(
+    p.saveSettings({ ...original, values: { flag: false, name: "first" } })
+  ).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
   expect((await p.readSettings("fixture")).revision).toBe(later.revision);
   await expect(
     p.saveSettings({ ...original, operationId: crypto.randomUUID() })
   ).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
   await expect(
     p.saveSettings({ ...original, values: { name: "other" } })
-  ).rejects.toMatchObject({ code: "OPERATION_CONFLICT" });
+  ).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
   const stale = await command(p, { name: "old editor" });
   const schema = manifest().settingsSchema;
   schema.version = "2";
@@ -196,7 +185,10 @@ it("replays accepted saves across restart without overwriting later settings and
   await expect(p.saveSettings(stale)).rejects.toMatchObject({
     code: "SCHEMA_CHANGED",
   });
-  expect((await p.readSettings("fixture")).values.name).toBe("later");
+  const reloaded = await p.readSettings("fixture");
+  expect(reloaded.values.name).toBe("later");
+  expect(reloaded.revision).toBe(later.revision);
+  expect(reloaded.schemaRevision).not.toBe(stale.schemaRevision);
   expect(first.revision).not.toBe(later.revision);
 });
 it("keeps malformed settings intact, recovers repaired files and validates config types and safe identities", async () => {
@@ -250,9 +242,9 @@ it("saves offline plugin policies atomically and preserves unrelated policy fiel
     expectedRevision: saved.revision,
     states: { fixture: null },
   });
-  expect((await owner().saveStates(c)).enabledStates).toEqual({
-    offline: false,
-    "fixture-dev": true,
+  expect((await p.saveStates(c)).enabledStates).toEqual(saved.enabledStates);
+  await expect(owner().saveStates(c)).rejects.toMatchObject({
+    code: "VERSION_CONFLICT",
   });
   await expect(
     p.saveStates({ ...c, operationId: crypto.randomUUID() })
@@ -260,10 +252,6 @@ it("saves offline plugin policies atomically and preserves unrelated policy fiel
   expect(JSON.parse(await fs.readFile(file, "utf8")).future).toEqual({
     keep: true,
   });
-  const backups = await fs.readdir(path.join(root, "backend/plugins/backups"));
-  expect(
-    await fs.readFile(path.join(root, "backend/plugins/backups", backups[0]))
-  ).toEqual(raw);
 });
 it("serializes competing editors and drains an accepted filesystem commit before shutdown", async () => {
   const p = owner(),
@@ -336,7 +324,7 @@ it("freezes settings and installed packages together across owners, then release
   const capture = p.archiveScope(async () => {
     entered();
     await finish;
-  });
+  }, false);
   await ready;
   let saved = false,
     toggled = false,
@@ -403,10 +391,8 @@ it("drains an accepted settings save before capturing its exact persisted revisi
     captured = true;
     const raw = JSON.parse(await fs.readFile(config(), "utf8"));
     expect(raw.count).toBe(7);
-    expect(raw.__pluginBackend.operations).toContainEqual(
-      expect.objectContaining({ id: input.operationId })
-    );
-  });
+    expect(raw).toMatchObject({ count: 7 });
+  }, false);
   try {
     await new Promise((done) => setTimeout(done, 30));
     expect(captured).toBe(false);

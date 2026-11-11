@@ -54,7 +54,7 @@ afterEach(async () => {
     throw new Error("Unexpected cleanup target");
   await fs.rm(resolved, { recursive: true, force: true });
 });
-it("migrates ordered and unindexed legacy groups once, preserving exact input bytes", async () => {
+it("projects ordered legacy groups with pure reads and preserves exact migration bytes on save", async () => {
   const index = '{"version":"1.0.0","quickActionSets":[{"id":"two"}]}\n',
     one = JSON.stringify(set()),
     two = JSON.stringify(set("two"));
@@ -64,6 +64,10 @@ it("migrates ordered and unindexed legacy groups once, preserving exact input by
   const result = await repository.read();
   expect(result.sets.map((s) => s.id)).toEqual(["two", "one"]);
   expect(result.sets.every((s) => s.repositoryRevision)).toBe(true);
+  expect(await fs.readFile(path.join(root, QUICK_ACTION_FILE), "utf8")).toBe(
+    index
+  );
+  await save(repository, result.sets[0]);
   const backups = await fs.readdir(
     path.join(root, "llm-chat/backups/quick-actions")
   );
@@ -86,6 +90,7 @@ it("migrates ordered and unindexed legacy groups once, preserving exact input by
 it("seeds only a new library and keeps an explicitly emptied library empty after restart", async () => {
   const snapshot = await repository.read();
   expect(snapshot.sets.length).toBeGreaterThan(0);
+  expect(await fs.readdir(root)).toEqual([]);
   const command = {
     operationId: randomUUID(),
     upserts: [],
@@ -120,9 +125,12 @@ it("serializes separate owners, accepts independent edits and rejects stale draf
       deletes: [],
     };
     const receipt = await repository.mutate(command);
-    expect(await other.mutate(command)).toEqual(receipt);
+    expect(await repository.mutate(command)).toEqual(receipt);
+    await expect(other.mutate(command)).rejects.toMatchObject({
+      code: "QUICK_ACTION_CONFLICT",
+    });
     await expect(
-      other.mutate({
+      repository.mutate({
         ...command,
         upserts: [{ ...command.upserts[0], set: { ...one, name: "reused" } }],
       })
@@ -172,6 +180,7 @@ it("keeps corrupt and incomplete legacy inputs byte intact and retries after rep
   expect((await repository.read()).sets[0].id).toBe("missing");
 });
 it("rejects invalid identities and duplicate actions before changing a saved library", async () => {
+  await save(repository, set("existing"));
   const snapshot = await repository.read(),
     before = await fs.readFile(path.join(root, QUICK_ACTION_FILE));
   for (const draft of [
@@ -190,7 +199,7 @@ it("rejects invalid identities and duplicate actions before changing a saved lib
   expect(await repository.read()).toEqual(snapshot);
 });
 it("retries the same command after atomic publication fails without reporting a false receipt", async () => {
-  await repository.read();
+  await save(repository, set("existing"));
   const before = await fs.readFile(path.join(root, QUICK_ACTION_FILE));
   const rename = fs.rename.bind(fs);
   vi.spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
@@ -207,7 +216,7 @@ it("retries the same command after atomic publication fails without reporting a 
   expect(await save(repository, document, "retry-write")).toEqual(receipt);
 });
 it("validates ordinary-file restores without migrating outside the restore transaction and preserves rollback", async () => {
-  await repository.read();
+  await save(repository, set("existing"));
   const before = await fs.readFile(path.join(root, QUICK_ACTION_FILE));
   let committed = false;
   const files = new RepositoryFileTransaction(root, async () => committed);
@@ -386,4 +395,32 @@ it("routes public writes through archive admission, publishes changes and reject
   } finally {
     await backend.shutdown();
   }
+});
+
+it("derives revisions from group content while ignoring legacy receipt metadata and timestamp-only changes", async () => {
+  const originalSet = set("old-record");
+  const raw = JSON.stringify({
+    version: "2.0.0",
+    repository: {
+      schema: 1,
+      generation: "obsolete",
+      operations: "damaged",
+      records: [{ revision: "obsolete", document: originalSet }],
+    },
+  });
+  await write(QUICK_ACTION_FILE, raw);
+  const snapshot = await repository.read();
+  expect(await fs.readFile(path.join(root, QUICK_ACTION_FILE), "utf8")).toBe(
+    raw
+  );
+  const changed = { ...snapshot.sets[0], updatedAt: "2026-11-11T00:00:00Z" };
+  const receipt = await save(repository, changed);
+  expect(receipt.revision).toBe(snapshot.revision);
+  expect(receipt.sets[0].revision).toBe(snapshot.sets[0].repositoryRevision);
+  expect(
+    JSON.parse(await fs.readFile(path.join(root, QUICK_ACTION_FILE), "utf8"))
+  ).toEqual({
+    version: "3.0.0",
+    sets: [{ ...originalSet, updatedAt: changed.updatedAt }],
+  });
 });

@@ -600,6 +600,11 @@ export class BackendServices {
         this.requestSnapshotSettings.archiveScope(action, mode === "restore"),
       (paths) => this.requestSnapshotSettings.validateArchive(paths)
     );
+    repositoryArchives.registerFileScope(
+      (action, mode) =>
+        this.fileSettings.archiveScope(action, mode === "restore"),
+      (paths) => this.fileSettings.validateArchive(paths)
+    );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
     const filePreparation = (this.filePreparation = repositoryFiles
       .initialize()

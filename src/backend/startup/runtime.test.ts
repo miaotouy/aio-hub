@@ -67,6 +67,8 @@ it("imports old startup policy once, preserving source bytes and offline fields 
     enabled: true,
     consecutiveFailures: 1,
   });
+  await expect(fs.stat(file())).rejects.toMatchObject({ code: "ENOENT" });
+  await r.start();
   const stored = JSON.parse(await fs.readFile(file(), "utf8"));
   expect(stored.tasks.fixture.future).toEqual({ retain: true });
   expect(stored.tasks.offline.consecutiveFailures).toBe(2);
@@ -121,6 +123,10 @@ it("runs each startup once per backend and persists three failures, manual recov
     enabled: true,
   };
   await r.setEnabled(command);
+  await r.setEnabled(command);
+  await expect(
+    r.setEnabled({ ...command, enabled: false })
+  ).rejects.toMatchObject({ code: "STARTUP_SETTINGS_OPERATION_CONFLICT" });
   expect((await state(r)).state).toMatchObject({
     enabled: true,
     autoDisabled: false,
@@ -130,11 +136,10 @@ it("runs each startup once per backend and persists three failures, manual recov
   r = make(run);
   await r.start();
   expect((await state(r)).state.consecutiveFailures).toBe(1);
-  await r.setEnabled(command);
+  await expect(r.setEnabled(command)).rejects.toMatchObject({
+    code: "VERSION_CONFLICT",
+  });
   expect((await state(r)).state.consecutiveFailures).toBe(1);
-  await expect(
-    r.setEnabled({ ...command, enabled: false })
-  ).rejects.toMatchObject({ code: "OPERATION_CONFLICT" });
   await expect(
     r.setEnabled({ ...command, operationId: crypto.randomUUID() })
   ).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
@@ -203,7 +208,7 @@ it("keeps a manual reset authoritative when an earlier startup fails, and preser
 });
 it("settles interrupted startup attempts before applying the persisted failure threshold", async () => {
   const r = make();
-  await r.read();
+  await r.start();
   await r.shutdown();
   const doc = JSON.parse(await fs.readFile(file(), "utf8"));
   doc.tasks.fixture = {
@@ -231,21 +236,35 @@ it("settles interrupted startup attempts before applying the persisted failure t
   });
   expect((await state(next)).execution?.status).toBe("interrupted");
 });
-it("rejects a second backend owner and releases the configuration lease on exit", async () => {
-  const r = make();
-  await r.read();
-  const second = make();
-  await expect(second.read()).rejects.toMatchObject({
-    code: "STARTUP_OWNER_BUSY",
-  });
-  await expect(
-    second.withRepositoryRestore(() =>
-      second.archiveScope(async () => {}, true)
-    )
-  ).rejects.toMatchObject({ code: "STARTUP_OWNER_BUSY" });
-  await r.shutdown();
-  expect((await second.read()).tasks).toHaveLength(1);
+it("keeps startup queries pure and serializes editors through the shared file queue", async () => {
+  const first = make(),
+    second = make();
+  const one = await state(first),
+    two = await state(second);
+  expect(one).toEqual(two);
+  expect(await fs.readdir(root)).toEqual([]);
+  const results = await Promise.allSettled([
+    first.setEnabled({
+      id: "fixture",
+      operationId: "first",
+      expectedRevision: one.revision,
+      enabled: true,
+    }),
+    second.setEnabled({
+      id: "fixture",
+      operationId: "second",
+      expectedRevision: two.revision,
+      enabled: true,
+    }),
+  ]);
+  expect(results.filter((value) => value.status === "fulfilled")).toHaveLength(
+    1
+  );
+  expect(results.filter((value) => value.status === "rejected")).toMatchObject([
+    { reason: { code: "VERSION_CONFLICT" } },
+  ]);
 });
+
 it("keeps restore excluded after startup timeout until the accepted physical action settles", async () => {
   const held = deferred();
   const runtime = make(
@@ -322,10 +341,11 @@ it("accepts the first revision-checked edit after restoring compact startup byte
       await runtime.validateArchive(["backend/startup/tasks.json"]);
     }, true)
   );
+  const restored = await state(runtime);
   const result = await runtime.setEnabled({
     id: "fixture",
     operationId: crypto.randomUUID(),
-    expectedRevision: doc.tasks.fixture.revision,
+    expectedRevision: restored.revision,
     enabled: true,
   });
   expect(result.tasks[0].state.enabled).toBe(true);

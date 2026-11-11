@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { withPluginRepositoryLock } from "./repository-lock";
+import { withPluginRepositoryQueue } from "./repository-queue";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -65,7 +65,7 @@ export class PluginPackageStore {
   private serial<T>(action: () => Promise<T>): Promise<T> {
     const task = this.queue
       .catch(() => {})
-      .then(() => withPluginRepositoryLock(this.root, "packages", action));
+      .then(() => withPluginRepositoryQueue(this.root, "packages", action));
     this.queue = task;
     return task;
   }

@@ -145,7 +145,7 @@ export class BackendPluginRuntime {
               await this.remove(current);
             this.loaded.clear();
           }
-          return await this.management.archiveScope(action);
+          return await this.management.archiveScope(action, restoring);
         } finally {
           if (restoring) this.reloadRequired = true;
           this.fileFrozen = false;

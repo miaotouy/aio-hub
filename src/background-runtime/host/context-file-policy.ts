@@ -1,13 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import fs from "node:fs/promises";
 import path from "node:path";
 import { applicationPath } from "./application-files";
 import type { AgentFileSecurity } from "./file-security";
-import { DEFAULT_MAX_FILE_SIZE } from "../../tools/aio-file-operator/security-defaults";
+import { DEFAULT_MAX_FILE_SIZE } from "../../shared/file-operator/security-defaults";
+import { JsonDocumentFile } from "../../backend/storage/json-document";
 
-const MAX_POLICY_BYTES = 1024 * 1024;
 export type ContextFilePolicy = Omit<AgentFileSecurity, "approvalGranted"> & {
   overwritePolicy?: "follow" | "always" | "never";
 };
@@ -18,8 +17,18 @@ export class ContextFilePolicyReader {
     readonly getDefaultDirectories: () => Promise<string[]>
   ) {}
   async load(): Promise<ContextFilePolicy> {
-    const { loaded } = await readFileOperatorDocument(this.root);
-    return this.normalize(loaded);
+    const file = new JsonDocumentFile({
+      root: this.root,
+      file: "aio-file-operator/config.json",
+      code: "FILE_SETTINGS",
+      label: "文件安全配置",
+      limit: 1024 ** 2,
+    });
+    try {
+      return await this.normalize((await file.read()).value);
+    } finally {
+      await file.shutdown();
+    }
   }
   async normalize(loaded: Record<string, unknown>): Promise<ContextFilePolicy> {
     const mode =
@@ -101,50 +110,4 @@ export class ContextFilePolicyReader {
       maxFileSize: size,
     };
   }
-}
-
-export async function readFileOperatorDocument(
-  root: string
-): Promise<{ loaded: Record<string, unknown>; raw: string | null }> {
-  const relative = "aio-file-operator/config.json";
-  const target = applicationPath(root, relative);
-  let loaded: Record<string, unknown> = {};
-  let raw: string | null = null;
-  let file;
-  try {
-    file = await fs.open(target, "r");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  if (file) {
-    try {
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size > MAX_POLICY_BYTES)
-        throw new Error("文件安全配置需为 1 MiB 内的普通文件");
-      // Bound reads as well as stat: a concurrent writer may grow the opened file.
-      const buffer = Buffer.alloc(MAX_POLICY_BYTES + 1);
-      let bytes = 0;
-      while (bytes < buffer.length) {
-        const read = await file.read(
-          buffer,
-          bytes,
-          buffer.length - bytes,
-          null
-        );
-        if (!read.bytesRead) break;
-        bytes += read.bytesRead;
-      }
-      if (bytes > MAX_POLICY_BYTES) throw new Error("文件安全配置超过大小限制");
-      raw = new TextDecoder("utf-8", { fatal: true }).decode(
-        buffer.subarray(0, bytes)
-      );
-      const parsed: unknown = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-        throw new Error("文件安全配置格式无效");
-      loaded = parsed as Record<string, unknown>;
-    } finally {
-      await file.close();
-    }
-  }
-  return { loaded, raw };
 }

@@ -5,7 +5,7 @@
 import type {
   EmbeddingAssetGeneration,
   WorkspaceConfig,
-} from "../types/recall-collection";
+} from "../../tools/recall/types/recall-collection";
 
 export const EMBEDDING_ASSET_GENERATION_SCHEMA_VERSION = 1 as const;
 

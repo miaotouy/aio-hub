@@ -3,7 +3,7 @@
 import { expect, it, vi } from "vitest";
 import type { RecallWorkspaceSnapshot } from "@/shared/runtime/recall-workspace";
 import { createRecallWorkspaceDraft } from "../composables/workspaceDraft";
-import { DEFAULT_WORKSPACE_CONFIG } from "../defaults";
+import { DEFAULT_WORKSPACE_CONFIG } from "../../../shared/recall/defaults";
 it("keeps a failed editor's content and displayed version across remote updates and retries", async () => {
   const save = vi
     .fn()

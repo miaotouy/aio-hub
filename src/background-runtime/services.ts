@@ -32,10 +32,7 @@ import {
   WorldbooksError,
 } from "../backend/worldbooks/repository";
 import { WORLDBOOK_METHODS } from "../shared/runtime/worldbooks";
-import {
-  RecallWorkspaceRepository,
-  RecallWorkspaceError,
-} from "../backend/recall/workspace";
+import { RecallWorkspaceRepository } from "../backend/recall/workspace";
 import { RECALL_WORKSPACE_METHODS } from "../shared/runtime/recall-workspace";
 import { CHAT_SETTINGS_METHODS } from "../shared/runtime/chat-settings";
 import { CHAT_PIPELINE_SETTINGS_METHODS } from "../shared/runtime/chat-pipeline-settings";
@@ -1012,7 +1009,7 @@ export class BackgroundRuntimeServices {
           request.method === "recall.readWorkspace" &&
           request.payload !== null
         )
-          throw new RecallWorkspaceError(
+          throw new JsonDocumentError(
             "RECALL_WORKSPACE_INVALID",
             "读取思绪集设置时请勿附带执行参数"
           );
@@ -1029,10 +1026,10 @@ export class BackgroundRuntimeServices {
       } catch (error) {
         return this.failure(
           request,
-          error instanceof RecallWorkspaceError
+          error instanceof JsonDocumentError
             ? error.code
             : "RECALL_WORKSPACE_FAILED",
-          error instanceof RecallWorkspaceError
+          error instanceof JsonDocumentError
             ? error.message
             : "思绪集设置无法读取或保存，请检查磁盘空间和目录权限后重试"
         );

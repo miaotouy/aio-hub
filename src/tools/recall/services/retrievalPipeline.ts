@@ -5,7 +5,7 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createModuleLogger } from "@/utils/logger";
 import { useRecallCollectionStore } from "../stores/recallCollectionStore";
 import { vectorCacheManager } from "../utils/vectorCache";
-import { resolveEmbeddingAssetGeneration } from "../core/embeddingAssetGeneration";
+import { resolveEmbeddingAssetGeneration } from "../../../shared/recall/embedding-asset-generation";
 import {
   createRecallPipeline,
   RetrievalPipelineBlockingError,

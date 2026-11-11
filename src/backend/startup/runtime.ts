@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import { randomUUID } from "node:crypto";
+import { documentHash } from "../storage/json-document";
 import { isToolId } from "../../shared/runtime/tool-id";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import type {
@@ -12,7 +13,7 @@ import type {
 import { assertArguments, ToolRuntimeError } from "../tools/types";
 import {
   StartupRepository,
-  fingerprint,
+  startupRevision,
   startupError,
   type StartupDocument,
 } from "./repository";
@@ -49,6 +50,8 @@ export class BackendStartupRuntime {
   }
   private work = new Set<Promise<void>>();
   private controllers = new Set<AbortController>();
+  private overriddenExecutions = new Set<string>();
+  private activeExecutions = new Set<string>();
   constructor(
     root: string,
     private definitions: StartupTaskDefinition[],
@@ -68,12 +71,7 @@ export class BackendStartupRuntime {
         throw Error("Invalid startup definition");
       ids.add(d.id);
     }
-    this.repository = new StartupRepository(root, definitions, changed, () => {
-      for (const c of this.controllers)
-        c.abort(
-          new ToolRuntimeError("STARTUP_OWNER_LOST", "启动项保存锁已失效")
-        );
-    });
+    this.repository = new StartupRepository(root, definitions, changed);
   }
   private snapshot(doc: StartupDocument): StartupSnapshot {
     return {
@@ -118,33 +116,38 @@ export class BackendStartupRuntime {
     )
       startupError("INVALID_ARGUMENTS", "请选择启动项和启用状态");
     const command = structuredClone(input);
-    return this.repository.mutate((doc) => {
-      const signature = fingerprint(
-        JSON.stringify([command.id, command.expectedRevision, command.enabled])
-      );
-      const op = doc.operations.find((o) => o.id === command.operationId);
-      if (op) {
-        if (op.fingerprint !== signature)
-          startupError(
-            "OPERATION_CONFLICT",
-            "保存操作已用于其他启动配置，请重新加载"
-          );
+    const result = await this.repository.mutate(
+      (doc) => {
+        const state = doc.tasks[command.id];
+        if (state.revision !== command.expectedRevision)
+          startupError("VERSION_CONFLICT", "此启动项已更新，请重新加载后保存");
+        state.enabled = command.enabled;
+        if (command.enabled) {
+          state.autoDisabled = false;
+          state.consecutiveFailures = 0;
+          delete state.lastError;
+        }
+        state.revision = startupRevision(state);
         return this.snapshot(doc);
+      },
+      {
+        id: command.operationId,
+        fingerprint: documentHash([
+          command.id,
+          command.expectedRevision,
+          command.enabled,
+        ]),
       }
-      const state = doc.tasks[command.id];
-      if (state.revision !== command.expectedRevision)
-        startupError("VERSION_CONFLICT", "此启动项已更新，请重新加载后保存");
-      state.enabled = command.enabled;
-      if (command.enabled) {
-        state.autoDisabled = false;
-        state.consecutiveFailures = 0;
-        delete state.lastError;
-      }
-      state.revision = randomUUID();
-      doc.operations.push({ id: command.operationId, fingerprint: signature });
-      doc.operations = doc.operations.slice(-128);
-      return this.snapshot(doc);
-    });
+    );
+    const execution = result.tasks.find(
+      (task) => task.id === command.id
+    )?.execution;
+    if (
+      execution?.status === "running" &&
+      this.activeExecutions.has(execution.id)
+    )
+      this.overriddenExecutions.add(execution.id);
+    return result;
   }
   start(): Promise<void> {
     if (this.started) return this.started;
@@ -202,6 +205,7 @@ export class BackendStartupRuntime {
         };
       });
       if (accepted) {
+        this.activeExecutions.add(accepted.execution.id);
         this.controllers.add(c);
         if (this.closing)
           c.abort(new ToolRuntimeError("STARTUP_STOPPED", "应用正在退出"));
@@ -262,7 +266,11 @@ export class BackendStartupRuntime {
             duration: Math.max(0, Date.now() - accepted.execution.startedAt),
             ...(status === "failed" ? { error: message } : {}),
           };
-          if (state.revision === accepted.revision && !cancelled) {
+          if (
+            state.revision === accepted.revision &&
+            !cancelled &&
+            !this.overriddenExecutions.has(accepted.execution.id)
+          ) {
             if (failed) {
               state.consecutiveFailures++;
               state.lastError = message;
@@ -274,10 +282,12 @@ export class BackendStartupRuntime {
               state.consecutiveFailures = 0;
               delete state.lastError;
             }
-            state.revision = randomUUID();
+            state.revision = startupRevision(state);
           }
         });
       } finally {
+        this.activeExecutions.delete(accepted.execution.id);
+        this.overriddenExecutions.delete(accepted.execution.id);
         await action.catch(() => {});
       }
     })();

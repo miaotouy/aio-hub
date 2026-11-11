@@ -23,8 +23,7 @@ import { cloneDeep } from "lodash-es";
 /**
  * 默认思绪集工作区配置
  */
-export { DEFAULT_WORKSPACE_CONFIG } from "./defaults";
-import { DEFAULT_WORKSPACE_CONFIG } from "./defaults";
+import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/recall/defaults";
 
 /**
  * 思绪集设置界面配置

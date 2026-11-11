@@ -4,7 +4,7 @@ import {
   createEmbeddingAssetGeneration,
   resolveEmbeddingAssetGeneration,
   withCurrentEmbeddingAssetGeneration,
-} from "../embeddingAssetGeneration";
+} from "../../../../shared/recall/embedding-asset-generation";
 
 function config(modelIdentity: string): WorkspaceConfig {
   return { defaultEmbeddingModel: modelIdentity } as WorkspaceConfig;

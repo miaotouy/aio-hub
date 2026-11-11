@@ -32,7 +32,7 @@ async function command(
     config: { ...state.config, ...update },
   };
 }
-it("backs up legacy bytes once, preserves unknown fields and atomically publishes settings, receipt and security audit for native readers", async () => {
+it("preserves business fields and atomically publishes policy and security audit for native readers", async () => {
   const original =
     '{"sandboxMode":"whitelist","allowedDirectories":[],"blackListRules":[],"customData":{"retained":true}}';
   await fs.mkdir(path.dirname(filename()), { recursive: true });
@@ -64,7 +64,10 @@ it("backs up legacy bytes once, preserves unknown fields and atomically publishe
         }),
       ])
     );
-    expect(await restored.save(save)).toEqual(receipt);
+    await expect(restored.save(save)).rejects.toMatchObject({
+      code: "FILE_SETTINGS_CONFLICT",
+    });
+    expect(await repository.save(save)).toEqual(receipt);
   } finally {
     await restored.close();
   }
@@ -76,16 +79,6 @@ it("backs up legacy bytes once, preserves unknown fields and atomically publishe
   expect(JSON.parse(await fs.readFile(filename(), "utf8")).customData).toEqual({
     retained: true,
   });
-  const backups = await fs.readdir(
-    path.join(root, "aio-file-operator/backups")
-  );
-  expect(backups).toHaveLength(1);
-  expect(
-    await fs.readFile(
-      path.join(root, "aio-file-operator/backups", backups[0]),
-      "utf8"
-    )
-  ).toBe(original);
 });
 it("serializes competing windows, rejects stale revisions and rejects reusing an operation identity with different contents", async () => {
   const first = await command({ maxFileSize: 1000 });
@@ -138,7 +131,7 @@ it("preserves accepted settings on write failure and accepts an exact retry once
     )
   ).toHaveLength(1);
 });
-it("rejects malformed or redirected storage and invalid/incomplete save commands while preserving original files", async () => {
+it("preserves malformed storage and accepts mounted configuration directories while validating complete commands", async () => {
   await repository.save(await command());
   const before = await fs.readFile(filename(), "utf8");
   for (const update of [
@@ -169,7 +162,9 @@ it("rejects malformed or redirected storage and invalid/incomplete save commands
     path.dirname(filename()),
     process.platform === "win32" ? "junction" : "dir"
   );
-  await expect(repository.read()).rejects.toThrow("重定向");
+  expect((await repository.read()).config.maxFileSize).toBe(
+    JSON.parse(before).maxFileSize
+  );
   expect(await fs.readFile(path.join(outside, "config.json"), "utf8")).toBe(
     before
   );
@@ -224,4 +219,54 @@ it("routes saved settings and system defaults through the production backend wit
   } finally {
     await services.shutdown();
   }
+});
+
+it("keeps policy reads pure, ignores obsolete metadata and synchronizes restored permissions with configuration reads", async () => {
+  const initial = await repository.read();
+  expect(await fs.readdir(root)).toEqual([]);
+  await fs.mkdir(path.dirname(filename()), { recursive: true });
+  const original = JSON.stringify({
+    ...initial.config,
+    customData: { keep: true },
+    __fileOperatorBackend: { version: "obsolete", operations: "invalid" },
+  });
+  await fs.writeFile(filename(), original);
+  expect((await repository.read()).revision).toBe(initial.revision);
+  expect(await fs.readFile(filename(), "utf8")).toBe(original);
+  const save = await command({ maxFileSize: 456 });
+  await repository.save(save);
+  expect(JSON.parse(await fs.readFile(filename(), "utf8"))).toEqual({
+    ...save.config,
+    customData: { keep: true },
+    audit: expect.objectContaining({ securityAudit: expect.any(Array) }),
+  });
+  let entered!: () => void, release!: () => void;
+  const ready = new Promise<void>((resolve) => (entered = resolve));
+  const blocked = new Promise<void>((resolve) => (release = resolve));
+  const restore = repository.archiveScope(async () => {
+    entered();
+    await blocked;
+    await fs.writeFile(
+      filename(),
+      JSON.stringify({ ...save.config, maxFileSize: 789 })
+    );
+  }, true);
+  await ready;
+  let settled = false;
+  const reader = new ContextFilePolicyReader(root, async () => []);
+  const policy = reader.load().finally(() => (settled = true));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(settled).toBe(false);
+  release();
+  await restore;
+  expect((await policy).maxFileSize).toBe(789);
+  await expect(
+    repository.archiveScope(async () => {
+      await fs.writeFile(
+        filename(),
+        JSON.stringify({ sandboxMode: "invalid" })
+      );
+      await repository.validateArchive();
+    }, true)
+  ).rejects.toThrow("文件沙箱模式无效");
 });

@@ -15,7 +15,7 @@
 /**
  * aio-file-operator 默认配置
  */
-import { DEFAULT_MAX_FILE_SIZE } from "./security-defaults";
+import { DEFAULT_MAX_FILE_SIZE } from "../../shared/file-operator/security-defaults";
 import { getAppWorkDir } from "@/utils/appPath";
 import type { AioFileOperatorConfig } from "./types";
 import { desktopDir, documentDir, downloadDir } from "@/platform/native/path";
@@ -41,8 +41,6 @@ export async function getDefaultAllowedDirectories(): Promise<string[]> {
     ),
   ];
 }
-
-export { DEFAULT_MAX_FILE_SIZE } from "./security-defaults";
 
 /** 默认配置 */
 export const DEFAULT_CONFIG: AioFileOperatorConfig = {

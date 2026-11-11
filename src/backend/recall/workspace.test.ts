@@ -33,7 +33,7 @@ async function put(relative: string, value: unknown) {
   await fs.writeFile(target, bytes);
   return bytes;
 }
-it("imports missing legacy capacities once, preserves explicit values and backs up exact original bytes", async () => {
+it("projects missing legacy capacities without writes and persists them with explicit values on save", async () => {
   const legacy = await put(
     "llm-chat/chat-settings.json",
     Buffer.from(
@@ -64,22 +64,13 @@ it("imports missing legacy capacities once, preserves explicit values and backs 
     dimension: 4,
     future: 9,
   });
-  expect(first.config.embeddingAssetGeneration?.modelIdentity).toBe(
-    "profile:model"
-  );
-  const backups = await Promise.all(
-    (await fs.readdir(path.join(root, "knowledge/backups"))).map((name) =>
-      fs.readFile(path.join(root, "knowledge/backups", name))
-    )
-  );
-  expect(backups.some((bytes) => bytes.equals(original))).toBe(true);
-  expect(backups.some((bytes) => bytes.equals(legacy))).toBe(true);
+  expect(
+    await fs.readFile(path.join(root, "knowledge/workspace.json"))
+  ).toEqual(original);
   expect(
     await fs.readFile(path.join(root, "llm-chat/chat-settings.json"))
   ).toEqual(legacy);
-  await put("llm-chat/chat-settings.json", {
-    knowledgeBase: { retrievalCacheMaxItems: 999 },
-  });
+  expect(changed).not.toHaveBeenCalled();
   const next = {
     ...first.config,
     cache: { ...first.config.cache, retrievalCacheMaxItems: 42 },
@@ -89,10 +80,13 @@ it("imports missing legacy capacities once, preserves explicit values and backs 
     expectedRevision: first.revision,
     config: next,
   });
+  await put("llm-chat/chat-settings.json", {
+    knowledgeBase: { retrievalCacheMaxItems: 999 },
+  });
   const after = await repository().read();
   expect(after.config.cache.retrievalCacheMaxItems).toBe(42);
-  expect(after.config.embeddingAssetGeneration).toEqual(
-    first.config.embeddingAssetGeneration
+  expect(after.config.embeddingAssetGeneration?.modelIdentity).toBe(
+    "profile:model"
   );
   expect(
     JSON.parse(
@@ -104,13 +98,14 @@ it("imports missing legacy capacities once, preserves explicit values and backs 
     bases: [{ id: "legacy-index" }],
     lastActiveBaseId: "base",
   });
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenCalledTimes(1);
 });
-it("serializes first import and independent editors, rejects stale same-value saves and replays stable receipts after restart", async () => {
+it("serializes independent editors with content revisions and limits operation receipts to the running owner", async () => {
   const a = repository(),
     b = repository();
   const [one, two] = await Promise.all([a.read(), b.read()]);
   expect(one).toEqual(two);
+  expect(await fs.readdir(root)).toEqual([]);
   const command = {
     operationId: "save",
     expectedRevision: one.revision,
@@ -118,16 +113,19 @@ it("serializes first import and independent editors, rejects stale same-value sa
   };
   const receipts = await Promise.all([a.save(command), b.save(command)]);
   expect(receipts[0]).toEqual(receipts[1]);
-  await expect(
-    b.save({ ...command, operationId: "stale" })
-  ).rejects.toMatchObject({ code: "RECALL_WORKSPACE_CONFLICT" });
+  expect(await b.save({ ...command, operationId: "same-content" })).toEqual(
+    receipts[0]
+  );
   const current = await b.read();
   await b.save({
     operationId: "newer",
     expectedRevision: current.revision,
     config: { ...current.config, defaultEmbeddingModel: "profile:new" },
   });
-  await expect(repository().save(command)).resolves.toEqual(receipts[0]);
+  await expect(repository().save(command)).rejects.toMatchObject({
+    code: "RECALL_WORKSPACE_CONFLICT",
+  });
+  expect(await a.save(command)).toEqual(receipts[0]);
   await expect(
     a.save({
       ...command,

@@ -484,14 +484,7 @@ it.each([
       output
     ).toBe(String(databaseCommitted));
     const old = new Date(Date.now() - 60000);
-    for (const relative of [
-      "backend/repository-restores.lock",
-      "backend/plugins/settings-owner.lock",
-      "backend/plugins/packages-owner.lock",
-      "web-distillery/settings.lock",
-      "web-distillery/recipes.json.lock",
-      "web-distillery/cookie-profiles.json.lock",
-    ])
+    for (const relative of ["backend/repository-restores.lock"])
       await fs.utimes(path.join(root, "target", relative), old, old);
     services = new BackendServices({ root: path.join(root, "target") });
     stopped = undefined;
@@ -898,10 +891,7 @@ it.each([
     "plugins-config/archive-fixture/config.json",
     JSON.stringify({ count: "private-invalid-number" }),
   ],
-  [
-    "plugins-config/offline/config.json",
-    JSON.stringify({ __pluginBackend: { version: 2 } }),
-  ],
+  ["plugins-config/offline/config.json", "{broken"],
   [
     "plugins/archive-fixture/manifest.json",
     JSON.stringify({ id: "archive-fixture", type: "unsupported" }),
@@ -1136,10 +1126,6 @@ it.each([
   [
     "web-distillery/cookie-profiles.json",
     '{"profiles":[{"id":"archive-identity","name":"Invalid","domain":"example.test","cookies":[{"name":"session","value":42}]}]}',
-  ],
-  [
-    "web-distillery/settings.json",
-    '{"__distillerySettingsBackend":{"version":1,"operations":[{"id":"bad","fingerprint":"bad"}]}}',
   ],
 ])(
   "compensates the whole repository file group before a receipt when a webpage document is invalid: %s",

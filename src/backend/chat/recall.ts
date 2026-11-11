@@ -6,11 +6,11 @@ import type { ChannelModelServices } from "../../llm-apis/execution/modelService
 import type { ContextRecallPort } from "../../background-runtime/host/context-recall";
 import type { RecallRetrievalRequest } from "../../tools/recall/types/retrieval";
 import type { WorkspaceConfig } from "../../tools/recall/types/recall-collection";
-import { DEFAULT_WORKSPACE_CONFIG } from "../../tools/recall/defaults";
+import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/recall/defaults";
 import { createRecallPipeline } from "../../tools/recall/core/pipeline-runtime";
 import { createRecallApi } from "../../tools/recall/core/api-runtime";
 import { createPlaceholderRetrieval } from "../../tools/recall/core/placeholder-runtime";
-import { resolveEmbeddingAssetGeneration } from "../../tools/recall/core/embeddingAssetGeneration";
+import { resolveEmbeddingAssetGeneration } from "../../shared/recall/embedding-asset-generation";
 import { getPureModelId } from "../../utils/modelIdUtils";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";

@@ -1,8 +1,5 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import fs from "node:fs/promises";
-import { createHash, randomUUID } from "node:crypto";
-import { lock } from "proper-lockfile";
 import {
   applicationPath,
   writeAtomic,
@@ -14,10 +11,8 @@ import type {
   StartupExecution,
 } from "../../shared/runtime/startup";
 import { assertArguments, ToolRuntimeError } from "../tools/types";
-const FILE = "backend/startup/tasks.json",
-  LIMIT = 2 * 1024 * 1024;
-export const fingerprint = (v: string | Uint8Array) =>
-  createHash("sha256").update(v).digest("hex");
+import { JsonDocumentFile, documentHash } from "../storage/json-document";
+const FILE = "backend/startup/tasks.json";
 export function startupError(code: string, message: string): never {
   throw new ToolRuntimeError(code, message);
 }
@@ -28,75 +23,53 @@ export interface StartupRecord extends StartupTaskState {
 export interface StartupDocument {
   version: 1;
   tasks: Record<string, StartupRecord>;
-  operations: Array<{ id: string; fingerprint: string }>;
   [key: string]: unknown;
 }
-/** Exclusive backend owner; the old settings file is only a one-time migration source. */
+/** Execution identities remain business records; editor revisions describe policy content only. */
+export function startupRevision(
+  value: Record<string, unknown> | StartupRecord
+) {
+  return documentHash({
+    enabled: value.enabled,
+    consecutiveFailures: value.consecutiveFailures ?? 0,
+    autoDisabled: value.autoDisabled ?? false,
+    lastError: value.lastError ?? "",
+  });
+}
+
+function content(doc: StartupDocument) {
+  return {
+    ...doc,
+    tasks: Object.fromEntries(
+      Object.entries(doc.tasks).map(
+        ([id, { revision: _revision, ...state }]) => [id, state]
+      )
+    ),
+  };
+}
 export class StartupRepository {
+  private file: JsonDocumentFile;
+  private legacy: JsonDocumentFile;
   private initialized?: Promise<void>;
-  private queue: Promise<unknown> = Promise.resolve();
-  private release?: () => Promise<void>;
-  private compromised = false;
-  private closing = false;
-  private reloadExecution = false;
   constructor(
     private root: string,
     private defaults: Array<{ id: string; defaultEnabled?: boolean }>,
-    private changed?: () => void,
-    private ownerLost?: () => void
-  ) {}
-  private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const task = this.queue.catch(() => {}).then(fn);
-    this.queue = task;
-    return task;
-  }
-  private async bytes(relative: string): Promise<Buffer | undefined> {
-    let file;
-    try {
-      file = await fs.open(applicationPath(this.root, relative), "r");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw e;
-    }
-    try {
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size > LIMIT)
-        startupError(
-          "STARTUP_SETTINGS_INVALID",
-          "启动项文件过大或格式无效，原文件已保留"
-        );
-      const bytes = Buffer.alloc(Math.min(stat.size + 1, LIMIT + 1));
-      let size = 0;
-      while (size < bytes.length) {
-        const n = await file.read(bytes, size, bytes.length - size, null);
-        if (!n.bytesRead) break;
-        size += n.bytesRead;
-      }
-      if (size > LIMIT)
-        startupError(
-          "STARTUP_SETTINGS_INVALID",
-          "启动项文件过大，原文件已保留"
-        );
-      return bytes.subarray(0, size);
-    } finally {
-      await file.close();
-    }
-  }
-  private json(bytes: Buffer): Record<string, unknown> {
-    try {
-      const v: unknown = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true })
-          .decode(bytes)
-          .replace(/^\uFEFF/, "")
-      );
-      assertArguments(v);
-      return v;
-    } catch {
-      startupError(
-        "STARTUP_SETTINGS_INVALID",
-        "启动项文件损坏，原文件已保留，请修复后重新加载"
-      );
-    }
+    private changed?: () => void
+  ) {
+    this.file = new JsonDocumentFile({
+      root,
+      file: FILE,
+      code: "STARTUP_SETTINGS",
+      label: "启动项",
+      limit: 2 * 1024 ** 2,
+    });
+    this.legacy = new JsonDocumentFile({
+      root,
+      file: "app-settings/settings.json",
+      code: "STARTUP_SETTINGS",
+      label: "旧应用设置",
+      limit: 2 * 1024 ** 2,
+    });
   }
   private validateState(value: unknown, legacy = false): StartupRecord {
     assertArguments(value);
@@ -110,9 +83,7 @@ export class StartupRepository {
       (value.lastError !== undefined &&
         (typeof value.lastError !== "string" ||
           value.lastError.length > 4096)) ||
-      (!legacy &&
-        (!isEntityId(value.revision) ||
-          (value.autoDisabled === true && value.enabled !== false)))
+      (!legacy && value.autoDisabled === true && value.enabled !== false)
     )
       startupError(
         "STARTUP_SETTINGS_INVALID",
@@ -147,37 +118,67 @@ export class StartupRepository {
       ...value,
       enabled: value.autoDisabled === true ? false : value.enabled,
       consecutiveFailures: failures,
-      revision: legacy ? randomUUID() : value.revision,
+      revision: startupRevision({
+        ...value,
+        enabled: value.autoDisabled === true ? false : value.enabled,
+        consecutiveFailures: failures,
+      }),
     } as unknown as StartupRecord;
   }
-  private parse(bytes: Buffer): StartupDocument {
-    const value = this.json(bytes);
+  private parse(value: Record<string, unknown>): StartupDocument {
     assertArguments(value.tasks);
-    if (
-      value.version !== 1 ||
-      Object.keys(value.tasks).length > 512 ||
-      !Array.isArray(value.operations) ||
-      value.operations.length > 128
-    )
+    if (value.version !== 1 || Object.keys(value.tasks).length > 512)
       startupError(
         "STARTUP_SETTINGS_INVALID",
         "启动项保存记录无效，原文件已保留"
       );
+    const tasks: Record<string, StartupRecord> = {};
     for (const [id, state] of Object.entries(value.tasks)) {
       if (!isToolId(id))
         startupError("STARTUP_SETTINGS_INVALID", "启动项标识无效");
-      this.validateState(state);
+      tasks[id] = this.validateState(state);
     }
-    for (const op of value.operations) {
-      assertArguments(op);
-      if (
-        !isEntityId(op.id) ||
-        typeof op.fingerprint !== "string" ||
-        !/^[a-f0-9]{64}$/.test(op.fingerprint)
-      )
-        startupError("STARTUP_SETTINGS_INVALID", "启动项保存回执无效");
+    const { operations: _operations, ...document } = value;
+    return { ...document, version: 1, tasks };
+  }
+  private async project(value: Record<string, unknown>) {
+    let doc: StartupDocument,
+      migration: { relative: string; raw: Buffer } | undefined;
+    if (Object.keys(value).length) doc = this.parse(value);
+    else {
+      doc = { version: 1, tasks: {} };
+      const legacy = await this.legacy.read();
+      if (legacy.value.startupTasks !== undefined) {
+        assertArguments(legacy.value.startupTasks);
+        if (Object.keys(legacy.value.startupTasks).length > 512)
+          startupError("STARTUP_SETTINGS_INVALID", "旧启动项数量过多");
+        for (const [id, state] of Object.entries(legacy.value.startupTasks)) {
+          if (!isToolId(id))
+            startupError("STARTUP_SETTINGS_INVALID", "旧启动项标识无效");
+          doc.tasks[id] = this.validateState(state, true);
+        }
+        if (legacy.raw) {
+          const fingerprint = documentHash(legacy.value);
+          migration = {
+            relative:
+              "backend/startup/legacy-app-settings-" +
+              fingerprint.slice(0, 16) +
+              ".json",
+            raw: legacy.raw,
+          };
+          doc.migration = { source: "app-settings/settings.json", fingerprint };
+        }
+      }
     }
-    return value as unknown as StartupDocument;
+    for (const d of this.defaults)
+      if (!Object.prototype.hasOwnProperty.call(doc.tasks, d.id)) {
+        const state = {
+          enabled: d.defaultEnabled ?? false,
+          consecutiveFailures: 0,
+        };
+        doc.tasks[d.id] = { ...state, revision: startupRevision(state) };
+      }
+    return { doc, migration };
   }
   private recoverExecutions(doc: StartupDocument) {
     for (const state of Object.values(doc.tasks))
@@ -194,144 +195,34 @@ export class StartupRepository {
           state.autoDisabled = true;
           state.enabled = false;
         }
-        state.revision = randomUUID();
+        state.revision = startupRevision(state);
       }
   }
-  private async load(recover = true) {
-    const raw = await this.bytes(FILE);
-    if (!raw)
-      startupError(
-        "STARTUP_SETTINGS_MISSING",
-        "启动项保存文件已移走，请恢复文件或重启后台"
-      );
-    const doc = this.parse(raw);
-    for (const d of this.defaults)
-      if (!Object.prototype.hasOwnProperty.call(doc.tasks, d.id))
-        startupError(
-          "STARTUP_SETTINGS_INVALID",
-          "启动项记录缺失，请恢复配置后重新加载"
-        );
-    if (recover && this.reloadExecution) {
-      const before = JSON.stringify(doc);
-      this.recoverExecutions(doc);
-      const changed = before !== JSON.stringify(doc);
-      if (changed) await this.commit(doc, raw);
-      this.reloadExecution = false;
-      return {
-        raw: changed ? Buffer.from(JSON.stringify(doc, null, 2)) : raw,
-        doc,
-      };
-    }
-    return { raw, doc };
-  }
-  private async commit(doc: StartupDocument, before?: Buffer) {
-    if (this.compromised)
-      startupError("STARTUP_OWNER_LOST", "启动项保存锁已失效，请重启后台");
-    const current = await this.bytes(FILE);
-    if (
-      (current === undefined) !== (before === undefined) ||
-      (current && before && !current.equals(before))
-    )
-      startupError(
-        "STARTUP_SETTINGS_CHANGED",
-        "启动项文件已更新，请重新加载后重试"
-      );
-    const text = JSON.stringify(doc, null, 2);
-    if (Buffer.byteLength(text) > LIMIT)
-      startupError("STARTUP_SETTINGS_FULL", "启动项记录已满，请先整理保存文件");
-    await writeAtomic(applicationPath(this.root, FILE), text, 0o600);
-    try {
-      this.changed?.();
-    } catch {
-      /* durable state remains readable */
-    }
-  }
-  private async ensureOwner() {
-    if (this.compromised)
-      startupError("STARTUP_OWNER_LOST", "启动项保存锁已失效，请重启后台");
-    const target = applicationPath(this.root, "backend/startup");
-    await fs.mkdir(target, { recursive: true });
-    try {
-      this.release ??= await lock(target, {
-        realpath: false,
-        lockfilePath: applicationPath(this.root, "backend/startup/owner.lock"),
-        stale: 30000,
-        update: 5000,
-        retries: 0,
-        onCompromised: () => {
-          this.compromised = true;
-          this.ownerLost?.();
-        },
-      });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ELOCKED")
-        startupError(
-          "STARTUP_OWNER_BUSY",
-          "启动项已由另一个后台持有，请关闭重复实例后重试"
-        );
-      throw error;
-    }
+  private reconcile() {
+    return this.file.transact(
+      async (value) => {
+        const { doc, migration } = await this.project(value);
+        this.recoverExecutions(doc);
+        if (migration)
+          await writeAtomic(
+            applicationPath(this.root, migration.relative),
+            migration.raw,
+            0o600
+          );
+        const next = content(doc);
+        return {
+          result: undefined,
+          ...(JSON.stringify(next) === JSON.stringify(value) ? {} : { next }),
+        };
+      },
+      { committed: this.changed }
+    );
   }
   initialize(): Promise<void> {
-    if (this.closing)
-      return Promise.reject(
-        new ToolRuntimeError("STARTUP_STOPPED", "启动项服务正在退出")
-      );
-    return (this.initialized ??= this.serial(async () => {
-      await this.ensureOwner();
-      try {
-        const before = await this.bytes(FILE);
-        let doc: StartupDocument;
-        if (before) doc = this.parse(before);
-        else {
-          const legacy = await this.bytes("app-settings/settings.json");
-          doc = { version: 1, tasks: {}, operations: [] };
-          if (legacy) {
-            const source = this.json(legacy);
-            if (source.startupTasks !== undefined) {
-              assertArguments(source.startupTasks);
-              if (Object.keys(source.startupTasks).length > 512)
-                startupError("STARTUP_SETTINGS_INVALID", "旧启动项数量过多");
-              for (const [id, state] of Object.entries(source.startupTasks)) {
-                if (!isToolId(id))
-                  startupError("STARTUP_SETTINGS_INVALID", "旧启动项标识无效");
-                doc.tasks[id] = this.validateState(state, true);
-              }
-              const hash = fingerprint(legacy);
-              await writeAtomic(
-                applicationPath(
-                  this.root,
-                  "backend/startup/legacy-app-settings-" +
-                    hash.slice(0, 16) +
-                    ".json"
-                ),
-                legacy,
-                0o600
-              );
-              doc.migration = {
-                source: "app-settings/settings.json",
-                fingerprint: hash,
-              };
-            }
-          }
-        }
-        this.recoverExecutions(doc);
-        for (const d of this.defaults)
-          if (!Object.prototype.hasOwnProperty.call(doc.tasks, d.id))
-            doc.tasks[d.id] = {
-              enabled: d.defaultEnabled ?? false,
-              consecutiveFailures: 0,
-              revision: randomUUID(),
-            };
-        await this.commit(doc, before);
-      } catch (e) {
-        await this.release?.().catch(() => {});
-        this.release = undefined;
-        throw e;
-      }
-    }).catch((e) => {
+    this.file.assertOpen();
+    return (this.initialized ??= this.reconcile().catch((error) => {
       this.initialized = undefined;
-      throw e;
+      throw error;
     }));
   }
   async archiveScope<T>(
@@ -339,40 +230,38 @@ export class StartupRepository {
     restoring: boolean
   ): Promise<T> {
     if (restoring) await this.initialized?.catch(() => {});
-    else await this.initialize();
-    return this.serial(async () => {
-      await this.ensureOwner();
-      try {
-        return await action();
-      } finally {
-        if (restoring) this.reloadExecution = true;
-      }
-    });
+    try {
+      return await this.file.archiveScope(action, restoring);
+    } finally {
+      if (restoring) await this.reconcile();
+    }
   }
-  async validateArchive(paths?: readonly string[]) {
-    if (paths && !paths.some((path) => path.toLowerCase() === FILE)) return;
-    await this.load(false);
+  validateArchive(paths?: readonly string[]) {
+    return this.file.validateArchive(paths, (value) => this.parse(value));
   }
-  async read() {
+  read() {
+    return this.file.transact(async (value) => ({
+      result: (await this.project(value)).doc,
+    }));
+  }
+  async mutate<T>(
+    fn: (doc: StartupDocument) => T,
+    operation?: { id: string; fingerprint: string }
+  ) {
     await this.initialize();
-    return this.serial(async () => (await this.load()).doc);
-  }
-  async mutate<T>(fn: (doc: StartupDocument) => T) {
-    await this.initialize();
-    return this.serial(async () => {
-      if (this.closing) startupError("STARTUP_STOPPED", "启动项服务正在退出");
-      const { raw, doc } = await this.load();
-      const before = JSON.stringify(doc);
-      const value = fn(doc);
-      if (JSON.stringify(doc) !== before) await this.commit(doc, raw);
-      return value;
-    });
+    return this.file.transact(
+      async (value) => {
+        const doc = this.parse(value),
+          before = JSON.stringify(content(doc));
+        const result = fn(doc),
+          next = content(doc);
+        return { result, ...(JSON.stringify(next) === before ? {} : { next }) };
+      },
+      { operation, committed: this.changed }
+    );
   }
   async shutdown() {
-    this.closing = true;
-    await this.initialized?.catch(() => {});
-    await this.queue.catch(() => {});
-    await this.release?.().catch(() => {});
-    this.release = undefined;
+    await this.file.shutdown();
+    await this.legacy.shutdown();
   }
 }

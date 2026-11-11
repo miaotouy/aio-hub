@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { preprocessQuery } from "./query-preprocessor";
 import { profileDefaults } from "./retrievalPolicy";
-import { resolveEmbeddingAssetGeneration } from "./embeddingAssetGeneration";
+import { resolveEmbeddingAssetGeneration } from "../../../shared/recall/embedding-asset-generation";
 import { createPlaceholderRetrieval } from "./placeholder-runtime";
 import type { RecallProfile, RecallResult } from "../types/search";
 import type { RecallEntry } from "../types/recall-entry";

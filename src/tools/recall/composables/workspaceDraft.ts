@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { ref } from "vue";
-import { DEFAULT_WORKSPACE_CONFIG } from "../defaults";
+import { DEFAULT_WORKSPACE_CONFIG } from "../../../shared/recall/defaults";
 import type { WorkspaceConfig } from "../types/recall-collection";
 import type { RecallWorkspaceSnapshot } from "@/shared/runtime/recall-workspace";
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));

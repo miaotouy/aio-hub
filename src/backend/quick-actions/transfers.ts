@@ -107,7 +107,7 @@ function exportCommand(value: unknown): QuickActionExportCommand {
       !isEntityId(set.id) ||
       ids.has(set.id) ||
       typeof set.expectedRevision !== "string" ||
-      !/^[a-f0-9-]{36}$/.test(set.expectedRevision)
+      !/^[a-f0-9]{64}$/.test(set.expectedRevision)
     )
       invalid("快捷操作组版本无效，请重新加载后导出");
     ids.add(set.id);

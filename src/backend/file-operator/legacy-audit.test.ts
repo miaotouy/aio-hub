@@ -173,7 +173,10 @@ it("commits import once across repository instances and keeps clearing durable e
       expectedAuditRevision: first.revision,
     };
     await repository.clearAudit(command, empty);
-    await other.clearAudit(command, empty);
+    await repository.clearAudit(command, empty);
+    await expect(other.clearAudit(command, empty)).rejects.toMatchObject({
+      code: "FILE_AUDIT_CONFLICT",
+    });
     expect((await other.readAudit(empty)).entries).toEqual([]);
     expect(await fs.readFile(backupFile(raw), "utf8")).toBe(raw);
     const restarted = new FileOperatorSettingsRepository(root);
@@ -246,7 +249,7 @@ it.each(['{"logs":[', '{"logs":[],"logs":[]}', '{"logs":{}}'])(
   }
 );
 
-it("preserves a conflicting existing backup and rejects redirected backup directories", async () => {
+it("preserves conflicting backups and accepts mounted backup directories", async () => {
   const raw = JSON.stringify({ logs: [entry()] });
   await legacy(raw);
   await fs.mkdir(path.dirname(backupFile(raw)), { recursive: true });
@@ -266,10 +269,8 @@ it("preserves a conflicting existing backup and rejects redirected backup direct
       path.dirname(backupFile(raw)),
       process.platform === "win32" ? "junction" : "dir"
     );
-    await expect(repository.readAudit(empty)).rejects.toMatchObject({
-      code: "FILE_AUDIT_MIGRATION_FAILED",
-    });
-    expect(await fs.readdir(outside)).toEqual([]);
+    expect((await repository.readAudit(empty)).entries).toHaveLength(1);
+    expect(await fs.readFile(backupFile(raw), "utf8")).toBe(raw);
     expect(await fs.readFile(sourceFile(), "utf8")).toBe(raw);
     await fs.unlink(path.dirname(backupFile(raw)));
   } finally {

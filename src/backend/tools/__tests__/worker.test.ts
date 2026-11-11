@@ -222,6 +222,16 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       },
     });
     expect((await client.list()).map((tool) => tool.id)).toEqual([
+      "branch-exports",
+      "session-exports",
+      "session-transfers",
+      "quick-action-transfers",
+      "agent-asset-descriptions",
+      "agent-assets",
+      "agent-imports",
+      "agent-copies",
+      "agent-preset-assets",
+      "agent-exports",
       "json-formatter",
       "data-filter",
       "text-diff",
@@ -324,8 +334,11 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     });
     await running.stop();
     running = await worker(bundle, data);
+    await expect(
+      running.call("plugins.saveSettings", pluginCommand)
+    ).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
     expect(
-      await running.call("plugins.saveSettings", pluginCommand)
+      await running.call("plugins.readSettings", { id: pluginCommand.id })
     ).toMatchObject({
       values: { flag: false, privateState: { retained: true } },
     });

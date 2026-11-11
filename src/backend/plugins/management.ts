@@ -1,14 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { PluginPackageStore, type PluginRecyclePort } from "./package-store";
-import { withPluginRepositoryLock } from "./repository-lock";
+import { withPluginRepositoryQueue } from "./repository-queue";
+import { JsonDocumentFile } from "../storage/json-document";
 import fs from "node:fs/promises";
-import path from "node:path";
-import { randomUUID } from "node:crypto";
-import { lock } from "proper-lockfile";
 import {
   applicationPath,
-  writeAtomic,
+  applicationDomainPath,
 } from "../../background-runtime/host/application-files";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import type {
@@ -18,58 +16,16 @@ import type {
   PluginStatesSnapshot,
 } from "../../shared/runtime/plugins";
 import { assertArguments, assertJson } from "../tools/types";
-import {
-  PluginCatalog,
-  pluginId,
-  pluginError,
-  hash,
-  readBytes,
-  parseDocument,
-} from "./catalog";
+import { PluginCatalog, pluginId, pluginError, hash } from "./catalog";
 import type { SettingsSchema } from "../../services/plugin-types";
-const META = "__pluginBackend",
-  STATES = "plugin-manager/plugin-states.json";
-const queues = new Map<string, Promise<unknown>>();
-interface Metadata {
-  version: 1;
-  generation: string;
-  operations: Array<{ id: string; fingerprint: string }>;
-}
-function metadata(doc: Record<string, unknown>): Metadata | undefined {
-  if (doc[META] === undefined) return;
-  const m = doc[META];
-  assertArguments(m);
-  if (
-    m.version !== 1 ||
-    !isEntityId(m.generation) ||
-    !Array.isArray(m.operations) ||
-    m.operations.length > 128
-  )
-    pluginError(
-      "PLUGIN_DOCUMENT_INVALID",
-      "插件保存记录无效，请修复后重新加载"
-    );
-  for (const op of m.operations) {
-    assertArguments(op);
-    if (
-      !isEntityId(op.id) ||
-      typeof op.fingerprint !== "string" ||
-      !/^[a-f0-9]{64}$/.test(op.fingerprint)
-    )
-      pluginError(
-        "PLUGIN_DOCUMENT_INVALID",
-        "插件保存回执无效，请修复后重新加载"
-      );
-  }
-  return m as unknown as Metadata;
-}
+const STATES = "plugin-manager/plugin-states.json";
 function configValues(doc: Record<string, unknown>, schema?: SettingsSchema) {
   const defaults: Record<string, unknown> = {};
   for (const [key, p] of Object.entries(schema?.properties ?? {})) {
     if ("defaultValue" in p) defaults[key] = structuredClone(p.defaultValue);
     else if ("default" in p) defaults[key] = structuredClone(p.default);
   }
-  const { version: _, [META]: __, ...saved } = doc;
+  const { version: _, ...saved } = doc;
   return { ...defaults, ...saved };
 }
 function validateValues(
@@ -79,7 +35,8 @@ function validateValues(
   for (const [key, v] of Object.entries(values)) {
     if (
       !key ||
-      ["version", META, "__proto__", "constructor", "prototype"].includes(key)
+      ["version", "__proto__", "constructor", "prototype"].includes(key) ||
+      /^__.*Backend$/.test(key)
     )
       pluginError("INVALID_ARGUMENTS", "配置键无效，请重新加载后保存");
     const p = schema?.properties[key] as unknown as
@@ -112,9 +69,8 @@ export class PluginManagement {
   readonly catalog: PluginCatalog;
   readonly packageStore: PluginPackageStore;
   private closing = false;
-  private archiveBarrier?: Promise<void>;
   private pending = new Set<Promise<unknown>>();
-  private operations: Promise<unknown> = Promise.resolve();
+  private files = new Map<string, JsonDocumentFile>();
   constructor(
     private root: string,
     developmentRoot?: string,
@@ -127,34 +83,21 @@ export class PluginManagement {
   private track<T>(action: () => Promise<T>): Promise<T> {
     if (this.closing)
       pluginError("PLUGIN_MANAGEMENT_STOPPED", "插件管理正在退出");
-    const barrier = this.archiveBarrier;
-    const task = this.operations
-      .catch(() => {})
-      .then(() => barrier)
-      .then(() => withPluginRepositoryLock(this.root, "settings", action));
-    this.operations = task;
+    const task = withPluginRepositoryQueue(this.root, "settings", action);
     this.pending.add(task);
     void task.finally(() => this.pending.delete(task)).catch(() => {});
     return task;
   }
-  async archiveScope<T>(action: () => Promise<T>): Promise<T> {
-    const accepted = [...this.pending],
-      previous = this.archiveBarrier;
-    let release!: () => void;
-    const barrier = new Promise<void>((done) => {
-      release = done;
+  archiveScope<T>(action: () => Promise<T>, restoring: boolean): Promise<T> {
+    return this.track(async () => {
+      try {
+        return await this.packageStore.archiveScope(action);
+      } finally {
+        if (restoring)
+          for (const file of this.files.values())
+            await file.archiveScope(async () => {}, true);
+      }
     });
-    this.archiveBarrier = barrier;
-    try {
-      await previous;
-      await Promise.allSettled(accepted);
-      return await withPluginRepositoryLock(this.root, "settings", () =>
-        this.packageStore.archiveScope(action)
-      );
-    } finally {
-      if (this.archiveBarrier === barrier) this.archiveBarrier = undefined;
-      release();
-    }
   }
   /** Called only while both settings and package publication are frozen. */
   async validateArchive(paths?: readonly string[]) {
@@ -201,11 +144,23 @@ export class PluginManagement {
   readCatalog() {
     return this.track(() => this.catalog.read());
   }
+  private async documentFile(relative: string) {
+    if (relative !== STATES) await applicationDomainPath(this.root, relative);
+    let file = this.files.get(relative);
+    if (!file) {
+      file = new JsonDocumentFile({
+        root: this.root,
+        file: relative,
+        code: "PLUGIN_DOCUMENT",
+        label: "插件配置",
+        limit: 1024 ** 2,
+      });
+      this.files.set(relative, file);
+    }
+    return file;
+  }
   private async load(relative: string) {
-    const raw = await readBytes(this.root, relative);
-    const doc = raw ? parseDocument(raw) : {};
-    metadata(doc);
-    return { raw, doc };
+    return { doc: (await (await this.documentFile(relative)).read()).value };
   }
   private settingsSnapshot(
     id: string,
@@ -227,11 +182,7 @@ export class PluginManagement {
     const schemaRevision = hash(schema ?? null);
     return {
       id,
-      revision: hash([
-        values,
-        schemaRevision,
-        metadata(doc)?.generation ?? null,
-      ]),
+      revision: hash(values),
       schemaRevision,
       ...(schema ? { schema: structuredClone(schema) } : {}),
       values,
@@ -250,7 +201,7 @@ export class PluginManagement {
     const enabledStates = states(doc);
     return {
       enabledStates: structuredClone(enabledStates),
-      revision: hash([enabledStates, metadata(doc)?.generation ?? null]),
+      revision: hash(enabledStates),
     };
   }
   readStates() {
@@ -263,127 +214,35 @@ export class PluginManagement {
     command: { operationId: string; expectedRevision: string },
     fingerprint: string,
     apply: (
-      doc: Record<string, unknown>,
-      replay: boolean
+      doc: Record<string, unknown>
     ) => Promise<{ revision: string; result: T }>,
     committed?: (value: T) => void
   ) {
     return this.track(async () => {
-      const key = path.resolve(this.root, relative);
-      const previous = queues.get(key) ?? Promise.resolve();
-      const task = previous
-        .catch(() => {})
-        .then(async () => {
-          const directory = applicationPath(this.root, "backend/plugins");
-          await fs.mkdir(directory, { recursive: true });
-          const lockPath = applicationPath(
-            this.root,
-            `backend/plugins/${hash(relative)}.lock`
-          );
-          let compromised = false;
-          const release = await lock(lockPath, {
-            realpath: false,
-            lockfilePath: lockPath,
-            stale: 30000,
-            update: 5000,
-            retries: {
-              retries: 100,
-              factor: 1,
-              minTimeout: 25,
-              maxTimeout: 25,
-            },
-            onCompromised: () => {
-              compromised = true;
-            },
-          });
-          const check = async () => {
-            if (compromised)
-              pluginError(
-                "PLUGIN_LOCK_LOST",
-                "插件配置保存锁已失效，请重新加载后重试"
-              );
-          };
-          try {
-            await check();
-            const { raw, doc } = await this.load(relative);
-            const meta = metadata(doc),
-              op = meta?.operations.find((o) => o.id === command.operationId);
-            if (op && op.fingerprint !== fingerprint)
-              pluginError(
-                "OPERATION_CONFLICT",
-                "此保存操作已用于其他插件配置，请重新加载"
-              );
-            const { revision, result } = await apply(doc, !!op);
-            if (op) return result;
-            if (revision !== command.expectedRevision)
-              pluginError(
-                "VERSION_CONFLICT",
-                "插件配置已更新，请保留编辑并重新加载后保存"
-              );
-            doc[META] = {
-              version: 1,
-              generation: randomUUID(),
-              operations: [
-                ...(meta?.operations ?? []),
-                { id: command.operationId, fingerprint },
-              ].slice(-128),
-            } satisfies Metadata;
-            const next = await apply(doc, true);
-            const content = JSON.stringify(doc, null, 2);
-            if (Buffer.byteLength(content) > 1024 * 1024)
-              pluginError("PLUGIN_DOCUMENT_FULL", "插件配置过大，请精简后重试");
-            const current = await readBytes(this.root, relative);
-            if (
-              (current === undefined) !== (raw === undefined) ||
-              (current && raw && !current.equals(raw))
-            )
-              pluginError(
-                "VERSION_CONFLICT",
-                "插件文件已有外部更新，请重新加载后保存"
-              );
-            if (raw && !meta)
-              await writeAtomic(
-                applicationPath(
-                  this.root,
-                  `backend/plugins/backups/${hash(relative)}-${hash(raw.toString("base64"))}.json`
-                ),
-                raw,
-                0o600
-              );
-            await check();
-            const latest = await readBytes(this.root, relative);
-            if (
-              (latest === undefined) !== (raw === undefined) ||
-              (latest && raw && !latest.equals(raw))
-            )
-              pluginError(
-                "VERSION_CONFLICT",
-                "插件文件已有外部更新，请重新加载后保存"
-              );
-            await writeAtomic(
-              applicationPath(this.root, relative),
-              content,
-              0o600
+      const file = await this.documentFile(relative);
+      let accepted!: T;
+      return file.transact(
+        async (doc) => {
+          const { revision, result } = await apply(doc);
+          if (revision !== command.expectedRevision)
+            pluginError(
+              "VERSION_CONFLICT",
+              "插件配置已更新，请保留编辑并重新加载后保存"
             );
-            committed?.(next.result);
+          accepted = result;
+          return { result, next: doc };
+        },
+        {
+          operation: { id: command.operationId, fingerprint },
+          committed: () => {
             try {
+              committed?.(accepted);
+            } finally {
               this.changed?.(!committed);
-            } catch {
-              /* accepted state remains readable */
             }
-            return next.result;
-          } finally {
-            await release().catch((error) => {
-              if (!compromised) throw error;
-            });
-          }
-        });
-      queues.set(key, task);
-      try {
-        return await task;
-      } finally {
-        if (queues.get(key) === task) queues.delete(key);
-      }
+          },
+        }
+      );
     });
   }
   saveSettings(
@@ -417,26 +276,23 @@ export class PluginManagement {
       c.schemaRevision,
       c.values,
     ]);
-    let manifestRevision: string | undefined;
     return this.edit(
       `plugins-config/${c.id}/config.json`,
       c,
       fingerprint,
-      async (doc, replay) => {
+      async (doc) => {
         const entry = await this.catalog.get(c.id),
           schema = entry.manifest.settingsSchema;
-        if (manifestRevision && manifestRevision !== entry.revision)
-          pluginError("SCHEMA_CHANGED", "插件清单已更新，请重新加载后保存");
         const before = this.settingsSnapshot(c.id, doc, schema);
-        if (replay) return { revision: before.revision, result: before };
         if (before.schemaRevision !== c.schemaRevision)
           pluginError("SCHEMA_CHANGED", "插件配置项已更新，请重新加载后保存");
         validateValues(c.values, schema);
-        manifestRevision = entry.revision;
         Object.assign(doc, c.values);
         doc.version =
           schema?.version ??
           (typeof doc.version === "string" ? doc.version : "1.0.0");
+        if ((await this.catalog.get(c.id)).revision !== entry.revision)
+          pluginError("SCHEMA_CHANGED", "插件清单已更新，请重新加载后保存");
         return {
           revision: before.revision,
           result: this.settingsSnapshot(c.id, doc, schema),
@@ -467,16 +323,14 @@ export class PluginManagement {
       STATES,
       c,
       hash([c.expectedRevision, c.states]),
-      async (doc, replay) => {
+      async (doc) => {
         const before = this.statesSnapshot(doc);
-        if (!replay) {
-          const enabledStates = states(doc);
-          for (const [id, v] of Object.entries(c.states))
-            if (v === null) delete enabledStates[id];
-            else enabledStates[id] = v;
-          doc.enabledStates = enabledStates;
-          doc.version = typeof doc.version === "string" ? doc.version : "1.0.0";
-        }
+        const enabledStates = states(doc);
+        for (const [id, v] of Object.entries(c.states))
+          if (v === null) delete enabledStates[id];
+          else enabledStates[id] = v;
+        doc.enabledStates = enabledStates;
+        doc.version = typeof doc.version === "string" ? doc.version : "1.0.0";
         return { revision: before.revision, result: this.statesSnapshot(doc) };
       }
     );
@@ -484,6 +338,7 @@ export class PluginManagement {
   async shutdown() {
     this.closing = true;
     await Promise.allSettled(this.pending);
+    for (const file of this.files.values()) await file.shutdown();
     await this.packageStore.close();
   }
 }

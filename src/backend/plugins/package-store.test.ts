@@ -84,13 +84,6 @@ async function interrupted(boundary: string) {
   } finally {
     child.kill("SIGKILL");
     await closed;
-    // Advance the dead owner's lease after confirmed physical exit, without a 30s test sleep.
-    const old = new Date(Date.now() - 60000);
-    await fs.utimes(
-      path.join(root, "backend/plugins/packages-owner.lock"),
-      old,
-      old
-    );
   }
 }
 beforeEach(async () => {

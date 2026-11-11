@@ -119,13 +119,8 @@ export function settingsSchema(
   for (const [key, field] of Object.entries(value.properties)) {
     if (
       !key ||
-      [
-        "version",
-        "__pluginBackend",
-        "__proto__",
-        "constructor",
-        "prototype",
-      ].includes(key)
+      ["version", "__proto__", "constructor", "prototype"].includes(key) ||
+      /^__.*Backend$/.test(key)
     )
       pluginError("PLUGIN_MANIFEST_INVALID", "插件配置键无效");
     assertArguments(field);

@@ -28,7 +28,7 @@ import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type { WorkspaceConfig } from "../types";
 import { createRecallWorkspaceDraft } from "../composables/workspaceDraft";
-import { DEFAULT_WORKSPACE_CONFIG } from "../defaults";
+import { DEFAULT_WORKSPACE_CONFIG } from "../../../shared/recall/defaults";
 
 interface RecallMigrationReport {
   sourcePath: string;

@@ -188,10 +188,9 @@ async function digestFile(filename: string) {
   return hash.digest("hex");
 }
 
-/** Called under the settings repository lock; completion is committed with the audit state. */
+/** Called inside the shared configuration transaction; completion publishes with the audit. */
 export async function importLegacyFileAudit(
-  root: string,
-  verifyLock: () => Promise<void>
+  root: string
 ): Promise<LegacyFileAudit | undefined> {
   let source: fs.FileHandle | undefined,
     backup: fs.FileHandle | undefined,
@@ -236,14 +235,13 @@ export async function importLegacyFileAudit(
     const digest = hash.digest("hex");
     const relative = `aio-file-operator/backups/audit-${digest}.json`;
     const target = applicationPath(root, relative);
-    await verifyLock();
     const existing = await fs
       .lstat(target)
       .catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error;
         return undefined;
       });
-    // Settings owners share the same lock. Rename works on portable volumes too.
+    // Settings owners share the same file queue. Rename works on portable volumes too.
     if (existing) {
       if (!existing.isFile() || (await digestFile(target)) !== digest)
         throw Error("backup conflict");

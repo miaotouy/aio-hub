@@ -26,7 +26,8 @@ import type {
   RecallMonitorMessage,
   RecallMessageType,
 } from "../types";
-import { DEFAULT_WORKSPACE_CONFIG, getRecallSettingsConfig } from "../config";
+import { getRecallSettingsConfig } from "../config";
+import { DEFAULT_WORKSPACE_CONFIG } from "../../../shared/recall/defaults";
 import { recallStorage, type WorkspaceData } from "../utils/recallStorage";
 import { getPureModelId } from "@/utils/modelIdUtils";
 import { recallTimestampMs } from "../utils/recallTime";

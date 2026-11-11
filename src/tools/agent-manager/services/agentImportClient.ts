@@ -37,10 +37,15 @@ export async function importAgentsInBackground(
   }
   if (!entries.length || entries.length > 128 || total > AGENT_ASSET_MAX_BYTES)
     throw Error("每批支持 1 至 128 个智能体，资源总量需在 256 MiB 以内");
-  return withAssetSource(new Blob(parts), (source) => {
-    return executeAgentTask<AgentImportResult>(AGENT_IMPORT_TOOL, "import", {
-      source: { ...source },
-      entries: entries as unknown as JsonValue,
-    });
+  return withAssetSource(new Blob(parts), (source, discardUnaccepted) => {
+    return executeAgentTask<AgentImportResult>(
+      AGENT_IMPORT_TOOL,
+      "import",
+      {
+        source: { ...source },
+        entries: entries as unknown as JsonValue,
+      },
+      discardUnaccepted
+    );
   });
 }

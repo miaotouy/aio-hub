@@ -16,15 +16,18 @@ import type {
   ToolArguments,
   ToolTaskSnapshot,
 } from "@/shared/runtime/tools";
-import { mkdir, writeFile } from "@/platform/native/fs";
+import { mkdir, writeFile, remove } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
 import { getAppConfigDir } from "@/utils/appPath";
+import { createModuleLogger } from "@/utils/logger";
+const logger = createModuleLogger("agent-manager/asset-inputs");
 const query = <T>(method: string, args: ToolArguments) =>
   backendToolsClient.query<T>(AGENT_ASSET_TOOL, method, args);
 export async function executeAgentTask<T>(
   toolId: string,
   method: string,
-  args: ToolArguments
+  args: ToolArguments,
+  onUnaccepted?: () => Promise<void>
 ): Promise<T> {
   const operationId = crypto.randomUUID();
   let receipt: ToolTaskSnapshot | null;
@@ -36,8 +39,16 @@ export async function executeAgentTask<T>(
       args,
     });
   } catch (error) {
-    receipt = await backendToolsClient.findTask(operationId).catch(() => null);
-    if (!receipt) throw error;
+    try {
+      receipt = await backendToolsClient.findTask(operationId);
+    } catch {
+      // Acceptance is uncertain; the backend may still be consuming the input.
+      throw error;
+    }
+    if (!receipt) {
+      await onUnaccepted?.();
+      throw error;
+    }
   }
   let task = await backendToolsClient.waitForTask(receipt.id);
   if (task.status === "cancelled") {
@@ -63,9 +74,13 @@ export const removeAgentPrivateAssets = (agentId: string, paths: string[]) =>
 /** Native paths pass through; memory input is written once for backend-owned consumption. */
 export async function withAssetSource<T>(
   input: Blob | string,
-  consume: (source: AgentAssetSource) => Promise<T>
+  consume: (
+    source: AgentAssetSource,
+    discardUnaccepted: () => Promise<void>
+  ) => Promise<T>
 ): Promise<T> {
-  if (typeof input === "string") return consume({ kind: "path", path: input });
+  if (typeof input === "string")
+    return consume({ kind: "path", path: input }, async () => {});
   if (input.size > AGENT_ASSET_MAX_BYTES) throw Error("资产需在 256 MiB 以内");
   // Wait for startup sweeping before placing this window's first private input.
   await backendToolsClient.list();
@@ -78,7 +93,13 @@ export async function withAssetSource<T>(
   await writeFile(source, new Uint8Array(await input.arrayBuffer()), {
     createNew: true,
   });
-  return consume({ kind: "path", path: source });
+  return consume({ kind: "path", path: source }, async () => {
+    try {
+      await remove(source);
+    } catch (error) {
+      logger.warn("清理未受理资产暂存失败，将在下次启动时重试", error);
+    }
+  });
 }
 
 export function importAgentPrivateAsset(
@@ -87,13 +108,18 @@ export function importAgentPrivateAsset(
   input: File | string,
   customId?: string
 ): Promise<AgentPrivateAssetInfo> {
-  return withAssetSource(input, (source) =>
-    executeAgentTask<AgentPrivateAssetInfo>(AGENT_ASSET_TOOL, "import", {
-      agentId,
-      fileName,
-      ...(customId ? { customId } : {}),
-      source: { ...source },
-    })
+  return withAssetSource(input, (source, discardUnaccepted) =>
+    executeAgentTask<AgentPrivateAssetInfo>(
+      AGENT_ASSET_TOOL,
+      "import",
+      {
+        agentId,
+        fileName,
+        ...(customId ? { customId } : {}),
+        source: { ...source },
+      },
+      discardUnaccepted
+    )
   );
 }
 /** Only transient byte preparation happens in the window. The backend selects and publishes resource members. */
@@ -117,12 +143,17 @@ export async function restoreAgentPrivateAssets(
   }
   if (files.length > 4096 || offset > AGENT_ASSET_MAX_BYTES)
     throw Error("导入资产需在 4096 个文件、256 MiB 以内");
-  return withAssetSource(new Blob(parts), (source) =>
-    executeAgentTask<AgentAssetRestoreResult>(AGENT_ASSET_TOOL, "restore", {
-      agentId,
-      config: snapshot,
-      files: files.map((file) => ({ ...file })),
-      source: { ...source },
-    })
+  return withAssetSource(new Blob(parts), (source, discardUnaccepted) =>
+    executeAgentTask<AgentAssetRestoreResult>(
+      AGENT_ASSET_TOOL,
+      "restore",
+      {
+        agentId,
+        config: snapshot,
+        files: files.map((file) => ({ ...file })),
+        source: { ...source },
+      },
+      discardUnaccepted
+    )
   );
 }

@@ -919,3 +919,47 @@ it.each([
     }
   }
 );
+
+// Receipt recovery must wait for an in-flight durable acceptance before declaring a submission absent.
+it("finds a submission whose input reservation was still pending when receipt recovery started", async () => {
+  const registry = new BackendToolRegistry(logger),
+    entered = deferred(),
+    release = deferred();
+  await registry.register(
+    service("tool", {
+      methods: [
+        {
+          metadata: { name: "echo", parameters: [], returnType: "object" },
+          reserveRequest: async () => {
+            entered.resolve();
+            await release.promise;
+            return () => {};
+          },
+          invoke: (args) => args,
+        },
+      ],
+    })
+  );
+  const runtime = new BackendToolRuntime(registry, new MemoryStorage());
+  const submit = runtime.submit({
+    operationId: "pending-acceptance",
+    toolId: "tool",
+    method: "echo",
+    args: {},
+  });
+  await entered.promise;
+  try {
+    const lookup = runtime.findTask("pending-acceptance");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    release.resolve();
+    const accepted = await submit;
+    expect(await lookup).toMatchObject({
+      id: accepted.id,
+      operationId: "pending-acceptance",
+    });
+  } finally {
+    release.resolve();
+    await submit;
+    await runtime.shutdown();
+  }
+});

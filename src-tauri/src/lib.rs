@@ -273,21 +273,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
     let app = builder
         // 设置应用
         .setup(move |app| {
-            // 在 Windows 上注册 Deep Link 协议关联
-            #[cfg(windows)]
-            {
-                let _ = app.deep_link().register("aiohub");
-            }
-
-            // 监听 Deep Link 打开事件 (主要针对 macOS/iOS/Android)
-            let handle = app.app_handle().clone();
-            app.deep_link().on_open_url(move |event| {
-                let urls = event.urls();
-                log::info!("[DeepLink] on_open_url 捕获: {:?}", urls);
-                let _ = handle.emit("deep-link://opened", urls);
-            });
-
-            // 动态扩展文件系统权限 (Scope)，确保便携模式下前端插件也能访问数据目录
+            // 先取得数据目录所有权，再注册系统协议及装配后台。
             let app_data_dir = get_app_data_dir(app.config());
             let data_lock = match data_directory_lock::DataDirectoryLock::acquire(&app_data_dir) {
                 Ok(lock) => lock,
@@ -303,6 +289,21 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
                 }
             };
             app.manage(data_lock);
+
+            // 在 Windows 上注册 Deep Link 协议关联
+            #[cfg(windows)]
+            {
+                let _ = app.deep_link().register("aiohub");
+            }
+
+            // 监听 Deep Link 打开事件 (主要针对 macOS/iOS/Android)
+            let handle = app.app_handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                let urls = event.urls();
+                log::info!("[DeepLink] on_open_url 捕获: {:?}", urls);
+                let _ = handle.emit("deep-link://opened", urls);
+            });
+
             commands::agent_control::setup(app);
             #[cfg(desktop)]
             {

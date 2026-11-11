@@ -125,7 +125,7 @@ export class AgentRepository {
   }
   private async optional(relative: string) {
     try {
-      return await fs.readFile(await this.safe(relative), "utf8");
+      return await fs.readFile(this.safe(relative), "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
@@ -195,7 +195,7 @@ export class AgentRepository {
       : null;
   }
   private async backup(id: string, raw: string) {
-    const target = await this.safe(
+    const target = this.safe(
       `agent-manager/repository-backups/${id}/${hash(raw)}.json`
     );
     await writeAtomic(target, raw);
@@ -236,10 +236,8 @@ export class AgentRepository {
       source = `${sourceBase}/${icon.replace(/\\/g, "/")}`;
       destination = icon.replace(/\\/g, "/");
     }
-    const from = await this.safe(source);
-    const to = await this.safe(
-      `agent-manager/agents/${agent.id}/${destination}`
-    );
+    const from = this.safe(source);
+    const to = this.safe(`agent-manager/agents/${agent.id}/${destination}`);
     if (from === to) return;
     let stat;
     try {
@@ -296,7 +294,7 @@ export class AgentRepository {
   }
   private async entries(relative: string) {
     try {
-      return await fs.readdir(await this.safe(relative), {
+      return await fs.readdir(this.safe(relative), {
         withFileTypes: true,
       });
     } catch (error) {
@@ -311,8 +309,8 @@ export class AgentRepository {
         entry.name === ".migration_in_progress"
       )
         continue;
-      const from = await this.safe(`${source}/${entry.name}`);
-      const to = await this.safe(`${destination}/${entry.name}`);
+      const from = this.safe(`${source}/${entry.name}`);
+      const to = this.safe(`${destination}/${entry.name}`);
       if (entry.isSymbolicLink())
         fail("AGENT_ASSET_LINK", "历史智能体资产包含链接，请检查后重新迁移");
       if (entry.isDirectory())

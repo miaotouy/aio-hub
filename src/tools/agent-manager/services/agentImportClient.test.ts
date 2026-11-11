@@ -9,7 +9,13 @@ const mocks = vi.hoisted(() => ({
   waitForTask: vi.fn(),
   cancelAndDrain: vi.fn(),
 }));
-const files = vi.hoisted(() => ({ mkdir: vi.fn(), writeFile: vi.fn() }));
+const files = vi.hoisted(() => ({
+  mkdir: vi.fn(),
+  writeFile: vi.fn(),
+  remove: vi.fn(),
+}));
+const log = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock("@/utils/logger", () => ({ createModuleLogger: () => log }));
 vi.mock("@/services/backend-tools-client", () => ({
   backendToolsClient: mocks,
 }));
@@ -29,8 +35,10 @@ const input = () => ({
   assets: { "assets/a.bin": new Uint8Array([1, 2]).buffer },
 });
 beforeEach(() => {
+  log.warn.mockReset();
   for (const f of [...Object.values(mocks), ...Object.values(files)])
     f.mockReset();
+  files.remove.mockResolvedValue(undefined);
   mocks.submit.mockResolvedValue({ id: "task" });
   mocks.waitForTask.mockResolvedValue({
     status: "completed",
@@ -69,5 +77,16 @@ it("recovers a lost accepted batch response using the original operation identit
     mocks.submit.mock.calls[0][0].operationId
   );
   expect(mocks.submit).toHaveBeenCalledOnce();
+  expect(files.remove).not.toHaveBeenCalled();
   expect(files.writeFile).toHaveBeenCalledOnce();
+});
+
+it("cleans the bundled input when the Agent batch is rejected before acceptance", async () => {
+  const rejection = Error("tool disabled");
+  mocks.submit.mockRejectedValue(rejection);
+  mocks.findTask.mockResolvedValue(null);
+  await expect(importAgentsInBackground([input()])).rejects.toBe(rejection);
+  expect(files.remove).toHaveBeenCalledExactlyOnceWith(
+    files.writeFile.mock.calls[0][0]
+  );
 });

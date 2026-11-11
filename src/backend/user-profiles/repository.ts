@@ -132,7 +132,7 @@ export class UserProfileRepository {
   }
   private async optional(relative: string): Promise<string | null> {
     try {
-      return await fs.readFile(await this.safe(relative), "utf8");
+      return await fs.readFile(this.safe(relative), "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
@@ -140,7 +140,7 @@ export class UserProfileRepository {
   }
   private async entries(relative: string) {
     try {
-      return await fs.readdir(await this.safe(relative), {
+      return await fs.readdir(this.safe(relative), {
         withFileTypes: true,
       });
     } catch (error) {
@@ -218,10 +218,7 @@ export class UserProfileRepository {
   }
   private async commit(state: State) {
     state.operations = boundedOperationReceipts(state.operations);
-    await writeAtomic(
-      await this.safe(filename),
-      JSON.stringify(state, null, 2)
-    );
+    await writeAtomic(this.safe(filename), JSON.stringify(state, null, 2));
   }
   private projection(id: string) {
     identity(id);
@@ -234,7 +231,7 @@ export class UserProfileRepository {
   }
   private async backup(id: string, raw: string) {
     await writeAtomic(
-      await this.safe(`${base}/repository-backups/${id}/${hash(raw)}.json`),
+      this.safe(`${base}/repository-backups/${id}/${hash(raw)}.json`),
       raw
     );
   }
@@ -250,7 +247,7 @@ export class UserProfileRepository {
         "档案文件有外部改动，请保留草稿并刷新配置后合并"
       );
     await writeAtomic(
-      await this.safe(relative),
+      this.safe(relative),
       JSON.stringify(record.document, null, 2)
     );
   }
@@ -258,8 +255,8 @@ export class UserProfileRepository {
     for (const entry of await this.entries(source)) {
       if (["profile.json", ".migration_in_progress"].includes(entry.name))
         continue;
-      const from = await this.safe(`${source}/${entry.name}`),
-        to = await this.safe(`${destination}/${entry.name}`);
+      const from = this.safe(`${source}/${entry.name}`),
+        to = this.safe(`${destination}/${entry.name}`);
       if (from === to) continue;
       if (entry.isSymbolicLink())
         fail(
@@ -310,8 +307,8 @@ export class UserProfileRepository {
         !asset.startsWith(`${base}/user-profiles/${id}/`)
       ) {
         const name = `avatar-${hash(asset).slice(0, 16)}${path.extname(asset)}`;
-        const from = await this.safe(asset),
-          to = await this.safe(`${base}/user-profiles/${id}/${name}`);
+        const from = this.safe(asset),
+          to = this.safe(`${base}/user-profiles/${id}/${name}`);
         try {
           const info = await fs.stat(from);
           if (info.isFile()) {

@@ -1439,6 +1439,8 @@ export class BackendToolRuntime {
     )
       throw new ToolRuntimeError("INVALID_COMMAND", "工具操作标识无效");
     await this.initialize();
+    // A recovery lookup must observe submissions already waiting for durable acceptance.
+    await this.writes.catch(() => {});
     if (!this.closing) await this.flushResults().catch(() => {});
     const hot = this.state.tasks.find(
       (record) => record.snapshot.operationId === operationId

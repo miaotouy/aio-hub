@@ -85,7 +85,6 @@ function agentId(value: unknown): string {
 export class AgentPrivateAssets {
   private lanes = new FileOperationLanes();
   private inputs = new Map<string, string>();
-  private closing = false;
   constructor(
     private root: string,
     private ports:
@@ -166,7 +165,6 @@ export class AgentPrivateAssets {
   ): Promise<unknown> | unknown {
     object(value);
     context.signal.throwIfAborted();
-    if (this.closing) throw Error("资产服务正在退出");
     if (name === "path") {
       fields(value, ["agentId", "path"]);
       return this.filePath(value.agentId, value.path, context.signal);
@@ -799,9 +797,6 @@ export class AgentPrivateAssets {
     return {
       id: AGENT_ASSET_TOOL,
       name: "智能体私有资产",
-      initialize: () => {
-        this.closing = false;
-      },
       methods: Object.keys(labels).map((name) => ({
         ...(!["import", "remove", "restore"].includes(name)
           ? { kind: "query" as const }
@@ -827,7 +822,6 @@ export class AgentPrivateAssets {
           agentCallable: false,
         },
         invoke: async (args, context): Promise<JsonValue> => {
-          if (this.closing) throw Error("资产服务正在退出");
           if (name === "import")
             return { ...(await this.importAsset(args, context)) };
           if (name === "restore") {
@@ -851,9 +845,6 @@ export class AgentPrivateAssets {
           )) as import("../../shared/runtime/tools").JsonValue;
         },
       })),
-      dispose: () => {
-        this.closing = true;
-      },
     };
   }
 }

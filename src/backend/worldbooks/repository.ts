@@ -785,6 +785,9 @@ export class WorldbooksRepository {
             fingerprint,
             JSON.stringify(receipt)
           );
+          db.exec(
+            "DELETE FROM worldbook_imports WHERE rowid NOT IN (SELECT rowid FROM worldbook_imports ORDER BY rowid DESC LIMIT 64)"
+          );
           if (changed)
             db.prepare("UPDATE worldbook_state SET revision=? WHERE id=1").run(
               randomUUID()

@@ -424,3 +424,35 @@ it("prunes accumulated edit receipts with the next accepted write and keeps that
     db.close();
   }
 });
+
+it("bounds accumulated import receipts on the next accepted import and replays recent imports after restart", async () => {
+  const owner = create();
+  const input = [{ name: "Shared", content: content() }];
+  const initial = await owner.importMany("initial-import", input);
+  const baseline = await owner.list();
+  const db = await openSessionDatabase(
+    path.join(root, "backend/worldbooks.sqlite")
+  );
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const insert = db.prepare("INSERT INTO worldbook_imports VALUES(?,?,?)");
+    for (let index = 0; index < 200; index++)
+      insert.run("legacy-" + index, "old", "{}");
+    db.exec("COMMIT");
+    const receipt = await owner.importMany("bounded-import", input);
+    expect(receipt).toEqual({ ids: initial.ids, created: [] });
+    expect(await owner.list()).toEqual(baseline);
+    expect(
+      db.prepare("SELECT count(*) AS total FROM worldbook_imports").get()?.total
+    ).toBe(64);
+    await owner.shutdown();
+    expect(await create().importMany("bounded-import", input)).toEqual(receipt);
+    await expect(
+      create().importMany("bounded-import", [
+        { name: "changed", content: content() },
+      ])
+    ).rejects.toMatchObject({ code: "WORLDBOOK_OPERATION_CONFLICT" });
+  } finally {
+    db.close();
+  }
+});

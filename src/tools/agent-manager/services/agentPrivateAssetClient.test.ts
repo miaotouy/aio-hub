@@ -9,7 +9,13 @@ const mocks = vi.hoisted(() => ({
   waitForTask: vi.fn(),
   cancelAndDrain: vi.fn(),
 }));
-const files = vi.hoisted(() => ({ mkdir: vi.fn(), writeFile: vi.fn() }));
+const files = vi.hoisted(() => ({
+  mkdir: vi.fn(),
+  writeFile: vi.fn(),
+  remove: vi.fn(),
+}));
+const log = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock("@/utils/logger", () => ({ createModuleLogger: () => log }));
 vi.mock("@/services/backend-tools-client", () => ({
   backendToolsClient: mocks,
 }));
@@ -25,8 +31,10 @@ import {
 } from "./agentPrivateAssetClient";
 const file = () => new File([new Uint8Array([1, 2, 3])], "a.bin");
 beforeEach(() => {
+  log.warn.mockReset();
   for (const f of [...Object.values(mocks), ...Object.values(files)])
     f.mockReset();
+  files.remove.mockResolvedValue(undefined);
   files.mkdir.mockResolvedValue(undefined);
   files.writeFile.mockResolvedValue(undefined);
   mocks.submit.mockResolvedValue({ id: "task" });
@@ -57,6 +65,7 @@ it("writes memory input once and recovers an accepted receipt after a lost respo
     mocks.submit.mock.calls[0][0].operationId
   );
   expect(mocks.submit).toHaveBeenCalledOnce();
+  expect(files.remove).not.toHaveBeenCalled();
 });
 it("stops before submission when the platform write fails", async () => {
   files.writeFile.mockRejectedValue(Error("disk full"));
@@ -125,4 +134,61 @@ it("writes a captured restore bundle once with its original manifest and configu
       },
     })
   );
+});
+
+// Protect staging ownership: a rejected call releases only its own input, accepted or uncertain calls retain it.
+it.each(["asset", "restore"])(
+  "removes its memory input when %s submission is rejected before acceptance",
+  async (kind) => {
+    const rejection = Error("tool disabled");
+    mocks.submit.mockRejectedValue(rejection);
+    mocks.findTask.mockResolvedValue(null);
+    const task =
+      kind === "asset"
+        ? importAgentPrivateAsset("one", "a.bin", file())
+        : restoreAgentPrivateAssets(
+            "one",
+            {},
+            { "assets/a.bin": new Uint8Array([1]).buffer }
+          );
+    await expect(task).rejects.toBe(rejection);
+    expect(files.remove).toHaveBeenCalledExactlyOnceWith(
+      files.writeFile.mock.calls[0][0]
+    );
+  }
+);
+it.each(["lookup", "observation"])(
+  "retains accepted or uncertain input when %s fails",
+  async (phase) => {
+    const disconnected = Error("disconnected");
+    if (phase === "lookup") {
+      mocks.submit.mockRejectedValue(disconnected);
+      mocks.findTask.mockRejectedValue(Error("lookup disconnected"));
+    } else {
+      mocks.waitForTask.mockRejectedValue(disconnected);
+    }
+    await expect(importAgentPrivateAsset("one", "a.bin", file())).rejects.toBe(
+      disconnected
+    );
+    expect(files.writeFile).toHaveBeenCalledOnce();
+    expect(files.remove).not.toHaveBeenCalled();
+  }
+);
+it("preserves external originals and the original rejection if staging cleanup fails", async () => {
+  const rejection = Error("invalid request");
+  mocks.submit.mockRejectedValue(rejection);
+  mocks.findTask.mockResolvedValue(null);
+  await expect(
+    importAgentPrivateAsset("one", "a.bin", "C:/external/a.bin")
+  ).rejects.toBe(rejection);
+  expect(files.remove).not.toHaveBeenCalled();
+  const cleanupError = Error("access denied");
+  files.remove.mockRejectedValue(cleanupError);
+  await expect(importAgentPrivateAsset("one", "a.bin", file())).rejects.toBe(
+    rejection
+  );
+  expect(files.remove).toHaveBeenCalledExactlyOnceWith(
+    files.writeFile.mock.calls[0][0]
+  );
+  expect(log.warn).toHaveBeenCalledWith(expect.any(String), cleanupError);
 });

@@ -17,6 +17,7 @@ import { useAgentAssetsManager } from "../useAgentAssetsManager";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  open: vi.fn(),
   importAsset: vi.fn(),
   removeAssets: vi.fn(),
   confirm: vi.fn(),
@@ -35,6 +36,8 @@ vi.mock("@/platform/native/core", () => ({
   invoke: mocks.invoke,
   convertFileSrc: vi.fn(),
 }));
+
+vi.mock("@/platform/modules/dialog", () => ({ showOpenDialog: mocks.open }));
 
 vi.mock("@vueuse/core", () => ({
   useClipboard: () => ({ copy: vi.fn() }),
@@ -67,6 +70,7 @@ vi.mock("@/utils/customMessage", () => ({
 describe("useAgentAssetsManager", () => {
   beforeEach(() => {
     mocks.invoke.mockReset();
+    mocks.open.mockReset().mockResolvedValue(null);
     mocks.error.mockReset();
     mocks.success.mockReset();
     mocks.warning.mockReset();
@@ -79,6 +83,83 @@ describe("useAgentAssetsManager", () => {
       mimeType: "image/png",
       size: 3,
     });
+  });
+
+  it("imports native picker results as local paths and leaves cancellation unchanged", async () => {
+    const manager = useAgentAssetsManager(
+      { modelValue: [], agentId: "agent-1" },
+      vi.fn()
+    );
+    mocks.open.mockResolvedValueOnce(["C:/fixtures/听歌.png"]);
+    await manager.selectAssetFiles();
+    expect(mocks.open).toHaveBeenCalledWith({
+      multiple: true,
+      directory: false,
+    });
+    expect(mocks.importAsset).toHaveBeenCalledWith(
+      "agent-1",
+      "听歌.png",
+      "C:/fixtures/听歌.png",
+      "听歌"
+    );
+    await manager.selectAssetFiles();
+    expect(mocks.importAsset).toHaveBeenCalledOnce();
+    expect(manager.assets.value).toHaveLength(1);
+  });
+
+  it.each(["switch", "close"])(
+    "discards a native selection after the editor %s",
+    async (change) => {
+      const props = { modelValue: [], agentId: "agent-1", active: true };
+      const manager = useAgentAssetsManager(props, vi.fn());
+      let finish!: (value: string[]) => void;
+      mocks.open.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const pending = manager.selectAssetFiles();
+      if (change === "switch") props.agentId = "agent-2";
+      else props.active = false;
+      finish(["C:/fixtures/听歌.png"]);
+      await pending;
+      expect(mocks.importAsset).not.toHaveBeenCalled();
+      expect(manager.assets.value).toEqual([]);
+    }
+  );
+
+  it("imports clipboard files while preserving text paste and inactive editors", async () => {
+    const props = { modelValue: [], agentId: "agent-1", active: true };
+    const manager = useAgentAssetsManager(props, vi.fn());
+    const image = new File([new Uint8Array([1, 2, 3])], "听歌.png", {
+      type: "image/png",
+    });
+    const preventDefault = vi.fn(),
+      stopPropagation = vi.fn();
+    const event = (items: unknown[]) =>
+      ({
+        clipboardData: { items },
+        preventDefault,
+        stopPropagation,
+      }) as unknown as ClipboardEvent;
+    const imageItem = { kind: "file", getAsFile: () => image };
+    await manager.handlePaste(event([{ kind: "string" }]));
+    expect(preventDefault).not.toHaveBeenCalled();
+    props.active = false;
+    await manager.handlePaste(event([imageItem]));
+    expect(mocks.importAsset).not.toHaveBeenCalled();
+    props.active = true;
+    await manager.handlePaste(event([imageItem]));
+    expect(mocks.importAsset).toHaveBeenCalledWith(
+      "agent-1",
+      "听歌.png",
+      image,
+      "听歌"
+    );
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(stopPropagation).toHaveBeenCalledOnce();
+    expect(manager.assets.value).toHaveLength(1);
   });
 
   it("同时收到同名路径和 File 导入时只保存一次", async () => {

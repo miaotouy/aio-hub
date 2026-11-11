@@ -86,7 +86,7 @@ const emit = defineEmits<{
       </div>
       <span v-if="!isSelectionMode" class="drag-upload-tip">
         <el-icon><FolderAdd /></el-icon>
-        <span>可拖拽文件上传</span>
+        <span>拖拽或粘贴文件</span>
       </span>
     </div>
 

@@ -15,6 +15,7 @@
 import { ref, watch, computed } from "vue";
 import { ElMessageBox } from "element-plus";
 import { invoke } from "@/platform/native/core";
+import { showOpenDialog } from "@/platform/modules/dialog";
 import {
   importAgentPrivateAsset,
   removeAgentPrivateAssets,
@@ -38,6 +39,7 @@ interface Props {
   assetGroups?: AssetGroup[];
   agentId: string;
   disabled?: boolean;
+  active?: boolean;
 }
 
 export function useAgentAssetsManager(props: Props, emit: any) {
@@ -561,7 +563,7 @@ export function useAgentAssetsManager(props: Props, emit: any) {
   }
 
   const queueAssetUploads = async (uploads: AssetUpload[]) => {
-    if (props.disabled || !props.agentId) return;
+    if (props.disabled || props.active === false || !props.agentId) return;
 
     const queuedUploads: AssetUpload[] = [];
     let existingAssetCount = 0;
@@ -627,7 +629,34 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     );
   };
 
-  // 处理 File 对象上传（H5 文件选择/拖放）
+  const selectAssetFiles = async () => {
+    if (props.disabled || props.active === false || !props.agentId) return;
+    const agentId = props.agentId;
+    try {
+      const selected = await showOpenDialog({
+        multiple: true,
+        directory: false,
+      });
+      if (!selected || props.agentId !== agentId) return;
+      await handleFileUpload(Array.isArray(selected) ? selected : [selected]);
+    } catch (error) {
+      errorHandler.error(error, "选择资产文件失败");
+    }
+  };
+
+  const handlePaste = async (event: ClipboardEvent) => {
+    if (props.disabled || props.active === false || !props.agentId) return;
+    const files = Array.from(event.clipboardData?.items ?? [])
+      .filter((item) => item.kind === "file")
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (!files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    await handleFileObjectsUpload(files);
+  };
+
+  // 处理剪贴板与 H5 拖放的内存文件
   const handleFileObjectsUpload = async (files: File[]) => {
     await queueAssetUploads(
       files.map((file) => ({
@@ -738,6 +767,8 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     getAssetUrl,
     handleFileUpload,
     handleFileObjectsUpload,
+    selectAssetFiles,
+    handlePaste,
     handleDeleteAsset,
     saveEdit,
     applyGeneratedDescription,

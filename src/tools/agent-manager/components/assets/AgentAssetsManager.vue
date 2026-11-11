@@ -164,8 +164,6 @@ const updateTranscriptionSettingsVisible = async (visible: boolean) => {
     errorHandler.error(error, "保存转写配置失败");
   }
 };
-// 文件输入引用
-const fileInput = ref<HTMLInputElement | null>(null);
 
 // 弹窗状态
 const editDialogVisible = ref(false);
@@ -305,22 +303,9 @@ const handleBatchMoveConfirm = (targetGroup: string) => {
   batchMoveDialogVisible.value = false;
 };
 
-// 处理文件上传
-const handleUploadClick = () => {
-  fileInput.value?.click();
-};
-
-const handleFileInputChange = (e: Event) => {
-  const input = e.target as HTMLInputElement;
-  const files = Array.from(input.files || []);
-  manager.handleFileObjectsUpload(files);
-  // 重置 input 防止重复选择同一文件不触发 change
-  input.value = "";
-};
-
 // DropZone hint 计算
 const dropZoneHint = computed(() => {
-  const base = "支持图片、音频、视频等多种格式";
+  const base = "支持图片、音频、视频等多种格式，可粘贴剪贴板文件";
   if (
     manager.selectedGroup.value !== "all" &&
     manager.selectedGroup.value !== "default"
@@ -332,7 +317,11 @@ const dropZoneHint = computed(() => {
 </script>
 
 <template>
-  <div class="agent-assets-manager" :class="{ 'is-disabled': disabled }">
+  <div
+    class="agent-assets-manager"
+    :class="{ 'is-disabled': disabled }"
+    @paste="manager.handlePaste"
+  >
     <!-- 侧边栏：分组 -->
     <AgentAssetsSidebar
       :selected-group="manager.selectedGroup.value"
@@ -367,7 +356,7 @@ const dropZoneHint = computed(() => {
         @batch-move="openBatchMoveDialog"
         @batch-delete="manager.handleBatchDelete"
         @open-assets-dir="manager.handleOpenAssetsDir"
-        @upload-click="handleUploadClick"
+        @upload-click="manager.selectAssetFiles"
       />
 
       <section
@@ -503,15 +492,6 @@ const dropZoneHint = computed(() => {
           @files-dropped="manager.handleFileObjectsUpload"
         />
       </div>
-
-      <!-- 隐藏的文件输入 -->
-      <input
-        ref="fileInput"
-        type="file"
-        multiple
-        style="display: none"
-        @change="handleFileInputChange"
-      />
     </div>
 
     <AgentAssetDescriptionSettingsDialog

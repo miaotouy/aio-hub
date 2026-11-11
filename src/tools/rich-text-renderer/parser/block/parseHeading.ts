@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { Token, ParserContext } from "../types";
-import { HeadingNode } from "../../types";
+import { HeadingNode } from "../../../../shared/rich-text/types";
 
 /**
  * 解析标题

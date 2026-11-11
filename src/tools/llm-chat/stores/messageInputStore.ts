@@ -19,7 +19,7 @@ import {
   textCharacterCount,
   LARGE_TEXT_ATTACHMENT_BYTES,
   MAX_TEXT_ATTACHMENT_BYTES,
-} from "../utils/virtualAttachments";
+} from "../../../shared/chat/virtual-attachments";
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { useChatInputManager } from "../composables/input/useChatInputManager";

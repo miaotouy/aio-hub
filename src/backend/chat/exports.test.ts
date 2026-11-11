@@ -18,7 +18,7 @@ import {
   type SessionPreviewResult,
 } from "../../shared/runtime/session-exports";
 import { parseImportFile } from "../../shared/chat/session-backup";
-import { filterSessionExportRoles } from "../../tools/llm-chat/utils/exportRoles";
+import { filterSessionExportRoles } from "../../shared/chat/export-roles";
 import { renderSessionMarkdownTree } from "../../shared/chat/session-reading";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import type { SessionDocument } from "../../shared/runtime/sessions";

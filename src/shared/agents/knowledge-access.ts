@@ -1,4 +1,4 @@
-import type { AgentKnowledgeAccess } from "../../tools/knowledge-base/types";
+import type { AgentKnowledgeAccess } from "../knowledge/types";
 
 export const DEFAULT_AGENT_KNOWLEDGE_ACCESS: AgentKnowledgeAccess = {
   enabled: false,

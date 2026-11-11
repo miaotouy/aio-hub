@@ -17,7 +17,7 @@ import {
   vectorizeKnowledgeLibrary,
 } from "./service";
 import { knowledgeRuntimeConfigManager } from "../config";
-import type { KnowledgeImportFailure, KnowledgeIngestTask } from "../types";
+import type { KnowledgeImportFailure, KnowledgeIngestTask } from "../../../shared/knowledge/types";
 
 export interface KnowledgeQueueImportResult {
   imported: number;

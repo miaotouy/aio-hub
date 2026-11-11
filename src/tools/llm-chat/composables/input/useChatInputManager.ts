@@ -16,7 +16,7 @@ import type { VirtualTextAttachment } from "../../types/virtual-attachment";
 import {
   cloneVirtualAttachments,
   normalizeVirtualAttachments,
-} from "../../utils/virtualAttachments";
+} from "../../../../shared/chat/virtual-attachments";
 import {
   loadChatInputDrafts,
   saveChatInputDrafts,
@@ -64,7 +64,7 @@ import type {
   JsonPatchOperation,
 } from "@/types/window-sync";
 import type { ModelIdentifier } from "../../types";
-import type { KnowledgeReference } from "@/tools/knowledge-base/types";
+import type { KnowledgeReference } from "@/shared/knowledge/types";
 import { normalizeKnowledgeReference } from "@/tools/knowledge-base/services/reference";
 import {
   generateAssetPlaceholder,

@@ -2,12 +2,12 @@ import type {
   createKnowledgeApplication,
   KnowledgeApplicationContext,
 } from "./application";
-import { KnowledgeAccessError } from "./access";
+import { KnowledgeAccessError } from "../../../shared/knowledge/access";
 import type {
   KnowledgeToolHit,
   KnowledgeToolReadResponse,
   KnowledgeToolSearchResponse,
-} from "../types";
+} from "../../../shared/knowledge/types";
 
 export type KnowledgeResearchOutput = "brief" | "report" | "comparison";
 export type KnowledgeResearchStatus =

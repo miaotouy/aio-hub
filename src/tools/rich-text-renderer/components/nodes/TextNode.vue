@@ -16,7 +16,7 @@
 
 <script lang="ts">
 import { defineComponent, h, inject, type VNode } from "vue";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../types";
+import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
 import { unescapeVcpMarkers } from "../../utils/vcp-utils";
 
 export default defineComponent({

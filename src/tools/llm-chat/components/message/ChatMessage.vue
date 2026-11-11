@@ -50,8 +50,8 @@ interface Props {
   isSending: boolean;
   siblings: ChatMessageNode[];
   currentSiblingIndex: number;
-  llmThinkRules?: import("@/tools/rich-text-renderer/types").LlmThinkRule[];
-  richTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
+  llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
+  richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   buttonVisibility?: ButtonVisibility;
   messageDepth?: number;
   isCompressed?: boolean; // 是否因为上下文压缩而视作禁用

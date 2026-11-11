@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { Token, ParserContext } from "../types";
-import type { AstNode, VcpRoleNode, VcpToolNode } from "../../types";
+import type { AstNode, VcpRoleNode, VcpToolNode } from "../../../../shared/rich-text/types";
 import { Tokenizer } from "../Tokenizer";
 
 import {

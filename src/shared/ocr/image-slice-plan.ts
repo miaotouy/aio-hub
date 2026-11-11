@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import type { CutLine, SlicerConfig } from "../types";
+import type { CutLine, SlicerConfig } from "../../tools/smart-ocr/types";
 
 export const calculateRowVariance = (imageData: {
   data: Uint8Array | Uint8ClampedArray;

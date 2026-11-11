@@ -34,7 +34,7 @@ import { createDefaultAgentTemplate } from "../config/defaultAgentTemplate";
 import { useAgentStorage } from "../composables/storage/useAgentStorage";
 import type { ChatAgent } from "../types/agent";
 import { reconcilePresetGroupSelection } from "../utils/presetGroupSelection";
-import type { LlmParameters } from "@/tools/llm-chat/types/llm";
+import type { LlmParameters } from "@/shared/chat/llm";
 import { normalizeAgentKnowledgeAccess } from "@/tools/knowledge-base/services/access";
 import {
   DEFAULT_AGENT_EXTENSION_CONFIG,

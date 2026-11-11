@@ -1,7 +1,7 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AstNode } from "../types";
+import type { AstNode } from "../../../shared/rich-text/types";
 
 import {
   computed,

@@ -54,7 +54,7 @@ import type {
   StrikethroughNode,
   KatexInlineNode,
   KatexBlockNode,
-} from "../types";
+} from "../../../shared/rich-text/types";
 
 /**
  * Markdown 语义边界检测器

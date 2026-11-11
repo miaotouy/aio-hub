@@ -2,13 +2,13 @@ import type {
   AgentKnowledgeAccess,
   KnowledgeLibrary,
   KnowledgeLibrarySummary,
-} from "../types";
+} from "./types";
 
 export {
   DEFAULT_AGENT_KNOWLEDGE_ACCESS,
   normalizeAgentKnowledgeAccess,
-} from "../../../shared/agents/knowledge-access";
-import { normalizeAgentKnowledgeAccess } from "../../../shared/agents/knowledge-access";
+} from "../agents/knowledge-access";
+import { normalizeAgentKnowledgeAccess } from "../agents/knowledge-access";
 
 export type KnowledgeAccessErrorCode =
   | "KNOWLEDGE_DISABLED"

@@ -1,8 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { formatBytes } from "../../../utils/fileUtils";
-import { formatDateTime } from "../../../utils/time";
-import type { FileEntry, FileOperationResult, FileSearchHit } from "../types";
+import { formatBytes } from "../../utils/fileUtils";
+import { formatDateTime } from "../../utils/time";
+import type { FileEntry, FileOperationResult, FileSearchHit } from "../../tools/aio-file-operator/types";
 
 const cell = (value: string) =>
   value.replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, " ↵ ");

@@ -18,7 +18,7 @@ import {
   AstNode,
   GenericHtmlNode,
   SessionVariableNode,
-} from "../../types";
+} from "../../../../shared/rich-text/types";
 
 /**
  * 从 AST 节点数组中提取纯文本内容

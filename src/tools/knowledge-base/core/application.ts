@@ -3,7 +3,7 @@ import {
   assertKnowledgeLibraryAvailable,
   listAuthorizedKnowledgeLibraries as listAuthorized,
   resolveAuthorizedLibraryIds,
-} from "./access";
+} from "../../../shared/knowledge/access";
 import type {
   AgentKnowledgeAccess,
   KnowledgeChunk,
@@ -16,21 +16,21 @@ import type {
   KnowledgeToolReadResponse,
   KnowledgeToolSearchRequest,
   KnowledgeToolSearchResponse,
-} from "../types";
+} from "../../../shared/knowledge/types";
 
 export interface KnowledgeApplicationContext {
   agentId: string;
   access: AgentKnowledgeAccess;
 }
 export interface KnowledgeApplicationPorts {
-  listLibraries(): Promise<import("../types").KnowledgeLibrary[]>;
+  listLibraries(): Promise<import("../../../shared/knowledge/types").KnowledgeLibrary[]>;
   listKnowledgeChunks(
     libraryId: string,
     documentId?: string
   ): Promise<KnowledgeChunk[]>;
   searchKnowledgeDetailed(
-    request: import("../types").KnowledgeSearchRequest
-  ): Promise<import("../types").KnowledgeSearchExecution>;
+    request: import("../../../shared/knowledge/types").KnowledgeSearchRequest
+  ): Promise<import("../../../shared/knowledge/types").KnowledgeSearchExecution>;
 }
 export function createKnowledgeApplication(ports: KnowledgeApplicationPorts) {
   const { listKnowledgeChunks, searchKnowledgeDetailed } = ports;

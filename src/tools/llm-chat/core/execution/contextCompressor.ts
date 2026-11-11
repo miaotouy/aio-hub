@@ -6,14 +6,14 @@ import {
   CONTINUE_CONTEXT_COMPRESSION_PROMPT,
   resolveContextCompressionPromptTemplate,
   type ContextCompressionConfig,
-} from "../../types/llm";
+} from "../../../../shared/chat/llm";
 import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
 import type { ChatMessageNode } from "../../types/message";
 import type { MessageRole } from "../../types/common";
 import { groupCompressionMessages } from "../../utils/contextCompressionCounting";
-import { formatVirtualAttachments } from "../../utils/virtualAttachments";
+import { formatVirtualAttachments } from "../../../../shared/chat/virtual-attachments";
 import type { CompressionResult } from "../../types/contextCompression";
-import { awaitWithSignal } from "../../utils/awaitWithSignal";
+import { awaitWithSignal } from "../../../../shared/async/await-with-signal";
 import type {
   LlmRequestOptions,
   LlmResponse,

@@ -6,19 +6,19 @@ import { KnowledgeAccessError, resolveAuthorizedLibraryIds } from "./access";
 import type {
   createKnowledgeApplication,
   KnowledgeApplicationContext,
-} from "./application";
+} from "../../tools/knowledge-base/core/application";
 import {
   KNOWLEDGE_REFERENCE_SCHEMA_VERSION,
   type KnowledgeLibrarySummary,
   type KnowledgeReference,
   type KnowledgeToolSearchResponse,
-} from "../types";
+} from "./types";
 import type {
   createKnowledgeResearch,
   KnowledgeResearchRequest,
   KnowledgeResearchProgress,
   KnowledgeResearchResult,
-} from "./research";
+} from "../../tools/knowledge-base/core/research";
 
 function uniqueIds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];

@@ -27,7 +27,7 @@ export interface BackgroundContextHostCapabilities {
   knowledge?: import("./context-knowledge").ContextKnowledgePort;
   listKnowledgeLibraries?(
     signal?: AbortSignal
-  ): Promise<import("../../tools/knowledge-base/types").KnowledgeLibrary[]>;
+  ): Promise<import("../../shared/knowledge/types").KnowledgeLibrary[]>;
   recall?: import("./context-recall").ContextRecallPort;
   importGeneratedAsset?(
     request: import("./generated-assets").GeneratedAssetRequest

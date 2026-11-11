@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PipelineAttachment } from "../../../types/pipeline-attachment";
+import type { PipelineAttachment } from "../../../../../shared/chat/pipeline-attachment";
 import { getAttachmentBuffer } from "../attachment-binary";
 
 const mocks = vi.hoisted(() => ({

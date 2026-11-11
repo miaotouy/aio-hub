@@ -17,7 +17,7 @@ import {
   applyCharLimit,
   formatResults,
 } from "./retrievalPolicy";
-import { ContextDependencyError } from "../../llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../../shared/chat/context-errors";
 import type { ContextLogger } from "../../llm-chat/core/pipeline/ports";
 export function createPlaceholderRetrieval(ports: {
   logger: ContextLogger;

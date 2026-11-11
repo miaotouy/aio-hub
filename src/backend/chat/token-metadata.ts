@@ -15,10 +15,10 @@ import { prepareTokenInput } from "../../tools/llm-chat/core/context-utils/token
 import {
   fromAsset,
   fromLocalMedia,
-} from "../../tools/llm-chat/types/pipeline-attachment";
-import { resolveEffectiveImageMaxDimension } from "../../tools/llm-chat/core/pipeline/image-dimensions";
+} from "../../shared/chat/pipeline-attachment";
+import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createModuleLogger } from "../logging";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 const logger = createModuleLogger("backend/chat/token-metadata");

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { Token, ParserContext } from "../types";
-import { AstNode, GenericHtmlNode, LlmThinkNode } from "../../types";
+import { AstNode, GenericHtmlNode, LlmThinkNode } from "../../../../shared/rich-text/types";
 import { decodeHtmlEntities, isFuzzyMatchCloseTag } from "../utils/text-utils";
 import { BLOCK_LEVEL_TAGS, hasBlockLevelStructure } from "../utils/block-utils";
 import { parseInlineHtmlTag } from "../inline/parseHtmlInline";

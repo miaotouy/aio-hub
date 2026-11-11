@@ -24,7 +24,7 @@ import type { SettingsSection } from "@/types/settings-renderer";
 import type { OcrExtension } from "@/tools/smart-ocr/platform";
 import { useOcrExtensions } from "@/tools/smart-ocr/platform";
 
-import { DEFAULT_TRANSCRIPTION_CONFIG } from "./defaults";
+import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../shared/transcription/defaults";
 import type { TranscriptionConfig } from "./types";
 
 const TRANSCRIPTION_MAX_OUTPUT_TOKENS = 65_536;
@@ -53,7 +53,7 @@ const getSelectedDocumentOcrExtension = (
 /**
  * 默认转写配置
  */
-export { DEFAULT_TRANSCRIPTION_CONFIG } from "./defaults";
+export { DEFAULT_TRANSCRIPTION_CONFIG } from "../../shared/transcription/defaults";
 
 export const transcriptionSettingsConfig: SettingsSection<TranscriptionConfig>[] =
   [

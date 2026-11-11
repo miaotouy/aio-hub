@@ -219,7 +219,7 @@ import { openUrl } from "@/platform/native/opener";
 import { useClipboard } from "@vueuse/core";
 import { customMessage } from "@/utils/customMessage";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
-import { RendererVersion } from "@/tools/rich-text-renderer/types";
+import { RendererVersion } from "@/shared/rich-text/types";
 import type { SkillManifest } from "../types";
 const props = defineProps<{
   manifest: SkillManifest;

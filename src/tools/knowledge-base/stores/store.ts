@@ -27,7 +27,7 @@ import type {
   KnowledgeResult,
   KnowledgeSearchTrace,
   KnowledgeSearchStrategy,
-} from "../types";
+} from "../../../shared/knowledge/types";
 
 const errorHandler = createModuleErrorHandler("knowledge-base/store");
 

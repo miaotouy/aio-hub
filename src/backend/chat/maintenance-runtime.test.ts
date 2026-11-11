@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { ChatMaintenanceRuntime } from "./maintenance-runtime";
 import { SessionRepository } from "./repository";
-import { DEFAULT_SETTINGS } from "../../tools/llm-chat/config/defaultSettings";
+import { DEFAULT_SETTINGS } from "../../shared/chat/default-settings";
 import type { ChatPipelineScope } from "./pipeline-runtime";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { LlmRequestOptions, LlmResponse } from "../../llm-apis/common";

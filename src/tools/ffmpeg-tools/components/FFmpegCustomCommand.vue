@@ -251,7 +251,7 @@ import {
   Trash2,
 } from "lucide-vue-next";
 import type { FFmpegParams } from "../types";
-import { parseCommandLine, serializeCommandLine } from "../utils/args";
+import { parseCommandLine, serializeCommandLine } from "../../../shared/ffmpeg/args";
 import {
   blocksToArgs,
   createParamBlock,

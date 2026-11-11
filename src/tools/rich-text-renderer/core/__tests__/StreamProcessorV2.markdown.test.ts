@@ -18,7 +18,7 @@ import type { TokenizerOptions } from "../../parser/types";
 import { StreamProcessorV2 } from "../StreamProcessorV2";
 import { CustomParser } from "../CustomParser";
 import { useMarkdownAst } from "../../composables/useMarkdownAst";
-import type { AstNode, VcpRoleNode } from "../../types";
+import type { AstNode, VcpRoleNode } from "../../../../shared/rich-text/types";
 
 function normalizeAst(nodes: AstNode[]): unknown {
   return nodes.map((node) => ({

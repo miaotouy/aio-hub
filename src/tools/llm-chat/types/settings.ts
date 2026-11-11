@@ -15,9 +15,9 @@
 import {
   RendererVersion,
   type RichTextRendererStyleOptions,
-} from "@/tools/rich-text-renderer/types";
+} from "@/shared/rich-text/types";
 import type { TranscriptionConfig as BaseTranscriptionConfig } from "@/tools/transcription/types";
-import type { ChatRegexConfig } from "./chatRegex";
+import type { ChatRegexConfig } from "../../../shared/chat/chat-regex";
 
 /**
  * 聊天场景下的转写配置

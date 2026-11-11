@@ -5,11 +5,11 @@ import {
   discoverImageSequences,
   getImageSequenceRange,
   joinSequencePath,
-} from "../utils/imageSequence";
+} from "../../../shared/ffmpeg/image-sequence";
 import {
   buildExecutionPlan,
   formatPowerShellCommand,
-} from "../utils/executionPlan";
+} from "../../../shared/ffmpeg/execution-plan";
 import type { FFmpegParams } from "../types";
 
 const params: FFmpegParams = {

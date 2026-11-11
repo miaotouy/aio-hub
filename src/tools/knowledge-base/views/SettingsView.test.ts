@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, reactive } from "vue";
 import SettingsView from "./SettingsView.vue";
 import * as configModule from "../config";
-import type { KnowledgeLibrary } from "../types";
+import type { KnowledgeLibrary } from "../../../shared/knowledge/types";
 
 const mocks = vi.hoisted(() => ({
   store: null as any,

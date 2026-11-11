@@ -135,7 +135,7 @@ import type {
   BranchPreviewCommand,
   BranchPreviewResult,
 } from "@/shared/runtime/branch-exports";
-import { EXPORT_MESSAGE_ROLES } from "../../utils/exportRoles";
+import { EXPORT_MESSAGE_ROLES } from "../../../../shared/chat/export-roles";
 import { ElButton, ElIcon } from "element-plus";
 import { Camera } from "lucide-vue-next";
 import BaseDialog from "@/components/common/BaseDialog.vue";

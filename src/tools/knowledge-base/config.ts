@@ -7,7 +7,7 @@ import {
   KNOWLEDGE_LIBRARY_CONFIG_SCHEMA_VERSION,
   type KnowledgeLibraryIndexConfig,
   type KnowledgeRuntimeConfig,
-} from "./types";
+} from "../../shared/knowledge/types";
 
 export function createDefaultKnowledgeLibraryConfig(): KnowledgeLibraryIndexConfig {
   return {

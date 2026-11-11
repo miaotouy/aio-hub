@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
-import { DEFAULT_SLICER_CONFIG } from "../utils/imageSlicePlan";
+import { DEFAULT_SLICER_CONFIG } from "../../../shared/ocr/image-slice-plan";
 import type { SmartOcrConfig, OcrEngineConfig } from "../types";
 // 默认配置
 export const defaultSmartOcrConfig: SmartOcrConfig = {

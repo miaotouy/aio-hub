@@ -67,7 +67,7 @@ import {
   readPluginChatTransfer,
   writePluginChatTransfer,
 } from "../../background-runtime/host/plugin-chat-transfer";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 
 import {
   normalizePluginChatSettings,

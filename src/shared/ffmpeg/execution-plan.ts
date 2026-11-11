@@ -12,13 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { FFmpegParams, ProcessingMode } from "../types";
+import type { FFmpegParams, ProcessingMode } from "../../tools/ffmpeg-tools/types";
 import { quotePosixArg, quotePowerShellArg } from "./args";
 import {
   getImageSequenceRange,
   joinSequencePath,
   type ImageSequenceInput,
-} from "./imageSequence";
+} from "./image-sequence";
 import { formatTrimTime, hasTrimRange } from "./trim";
 
 export interface FFmpegExecutionPlan {

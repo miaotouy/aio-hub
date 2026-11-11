@@ -23,9 +23,9 @@ import {
   cleanLlmOutput,
   detectRepetition,
   detectModelRefusal,
-} from "../utils/text";
+} from "../../../shared/transcription/text";
 import type { TranscriptionMediaPorts } from "./ports";
-import { buildExecutionPlan } from "../../ffmpeg-tools/utils/executionPlan";
+import { buildExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
 
 export class VideoTranscriptionEngineCore implements ITranscriptionEngine {
   constructor(private readonly ports: TranscriptionMediaPorts) {}

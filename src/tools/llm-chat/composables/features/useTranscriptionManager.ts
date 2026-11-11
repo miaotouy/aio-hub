@@ -33,7 +33,7 @@ import {
   willUseTranscription,
   persistedTranscriptionStatus,
   transcriptionModelIdentifier,
-} from "../../core/transcription-policy";
+} from "../../../../shared/chat/transcription-policy";
 import type { Asset } from "@/types/asset-management";
 import { shouldAutoCreateTranscriptionTask } from "../../utils/transcriptionRetryPolicy";
 

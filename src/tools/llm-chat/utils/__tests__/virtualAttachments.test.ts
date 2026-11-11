@@ -4,8 +4,8 @@ import {
   formatVirtualTextAttachment,
   normalizeVirtualAttachments,
   textCharacterCount,
-} from "../virtualAttachments";
-import { fromVirtualTextAttachment } from "../../types/pipeline-attachment";
+} from "../../../../shared/chat/virtual-attachments";
+import { fromVirtualTextAttachment } from "../../../../shared/chat/pipeline-attachment";
 import type { PipelineContext } from "../../types/pipeline";
 
 vi.mock("../../core/context-utils/attachment-resolver", () => ({

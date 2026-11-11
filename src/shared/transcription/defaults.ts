@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
-import type { TranscriptionConfig } from "./types";
+import type { TranscriptionConfig } from "../../tools/transcription/types";
 
 export const DEFAULT_TRANSCRIPTION_CONFIG: TranscriptionConfig = {
   autoStartOnImport: true,

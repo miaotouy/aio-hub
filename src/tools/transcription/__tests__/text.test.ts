@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanLlmOutput } from "../utils/text";
+import { cleanLlmOutput } from "../../../shared/transcription/text";
 
 describe("cleanLlmOutput", () => {
   it.each([

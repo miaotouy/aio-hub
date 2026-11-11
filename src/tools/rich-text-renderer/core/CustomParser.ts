@@ -24,7 +24,7 @@
  * 4. 两级解析：块级 → 内联
  */
 
-import type { AstNode, LlmThinkRule } from "../types";
+import type { AstNode, LlmThinkRule } from "../../../shared/rich-text/types";
 import { tokenEquals } from "../parser/tokenEquality";
 import { Tokenizer } from "../parser/Tokenizer";
 import { tokenizerService } from "../parser/tokenizerService";

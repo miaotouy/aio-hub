@@ -150,7 +150,7 @@ import {
   resolveAuthorizedKnowledgeLibraries,
 } from "@/tools/knowledge-base/services/access";
 import { useKnowledgeStore } from "@/tools/knowledge-base/stores/store";
-import type { KnowledgeLibrary } from "@/tools/knowledge-base/types";
+import type { KnowledgeLibrary } from "@/shared/knowledge/types";
 
 const editForm = inject<any>("agent-edit-form");
 const store = useKnowledgeStore();

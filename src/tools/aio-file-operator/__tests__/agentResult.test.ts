@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
-import { presentFileOperationResult } from "../utils/agentResult";
+import { presentFileOperationResult } from "../../../shared/file-operator/agent-result";
 
 // Protect the Agent result contract: readable values, literal file content and media retention.
 describe("file operation Agent output", () => {

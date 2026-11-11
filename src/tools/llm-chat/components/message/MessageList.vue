@@ -61,9 +61,9 @@ interface Props {
   sessionDetail: ChatSessionDetail | null;
   messages: ChatMessageNode[];
   isSending: boolean;
-  llmThinkRules?: import("@/tools/rich-text-renderer/types").LlmThinkRule[];
-  richTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
-  userRichTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
+  llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
+  richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
+  userRichTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   /** 是否处于截图模式(隐藏交互元素、传递到子组件) */
   screenshotMode?: boolean;
   /** 显式绑定的会话作用域；为空时回退当前选中会话 */

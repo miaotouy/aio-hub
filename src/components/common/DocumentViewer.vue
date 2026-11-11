@@ -21,7 +21,7 @@ import { createModuleLogger } from "@/utils/logger";
 import RichCodeEditor from "./RichCodeEditor.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import HtmlInteractiveViewer from "@/tools/rich-text-renderer/components/HtmlInteractiveViewer.vue";
-import { RendererVersion } from "@/tools/rich-text-renderer/types";
+import { RendererVersion } from "@/shared/rich-text/types";
 import {
   ElSkeleton,
   ElAlert,

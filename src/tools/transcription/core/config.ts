@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { merge } from "lodash-es";
 import type { EngineContext } from "../types";
-import { resolveTranscriptionModelIdentifier } from "../utils/modelBinding";
+import { resolveTranscriptionModelIdentifier } from "../../../shared/transcription/model-binding";
 
 /**
  * 获取任务最终使用的配置（合并覆盖配置）

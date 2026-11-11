@@ -15,7 +15,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, nextTick, ref } from "vue";
 import type { Asset } from "@/types/asset-management";
-import type { KnowledgeReference } from "@/tools/knowledge-base/types";
+import type { KnowledgeReference } from "@/shared/knowledge/types";
 
 const draftDisk = vi.hoisted(() => ({
   value: null as unknown,

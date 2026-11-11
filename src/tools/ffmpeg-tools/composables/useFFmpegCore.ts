@@ -18,7 +18,7 @@ import { computed } from "vue";
 import { useFFmpegStore } from "../ffmpegStore";
 import { useFFmpeg } from "@/composables/useFFmpeg";
 import type { MediaMetadata, FFmpegProgress } from "../types";
-import type { FFmpegExecutionPlan } from "../utils/executionPlan";
+import type { FFmpegExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
 import { isCancellationError, isTerminalStatus } from "../utils/lifecycle";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";

@@ -25,7 +25,7 @@ import {
   cleanLlmOutput,
   detectRepetition,
   detectModelRefusal,
-} from "../utils/text";
+} from "../../../shared/transcription/text";
 import type { PdfTranscriptionPorts } from "./ports";
 import type { OcrResult } from "../../smart-ocr/types";
 

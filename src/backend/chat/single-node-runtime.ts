@@ -20,14 +20,14 @@ import {
   executeSingleNode,
   type SingleNodeExecutionPorts,
 } from "../../tools/llm-chat/core/execution/singleNodeExecutor";
-import { buildEffectiveParameters } from "../../tools/llm-chat/config/parameter-config";
+import { buildEffectiveParameters } from "../../shared/chat/parameter-config";
 import { createPortableSnapshotRecorder } from "../../tools/llm-chat/core/execution/requestSnapshotRecorder";
 import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
 import { isAbortError } from "../../llm-apis/errors";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { executionNodes } from "./execution-nodes";
 import { prepareTokenInput } from "../../tools/llm-chat/core/context-utils/token-input-runtime";
-import { resolveEffectiveImageMaxDimension } from "../../tools/llm-chat/core/pipeline/image-dimensions";
+import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
 import { fail, sessionIndex } from "./document";
 import { createModuleLogger } from "../logging";
 const logger = createModuleLogger("backend/chat/single-node");

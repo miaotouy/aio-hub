@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolAgentReference } from "./tools";
-import type { LlmParameters } from "../../tools/llm-chat/types/llm";
+import type { LlmParameters } from "../chat/llm";
 import type {
   PendingInputData,
   ContextPreviewData,

@@ -41,7 +41,7 @@ vi.mock("@/utils/logger", () => ({
 vi.mock("@/utils/modelIdUtils", () => ({
   parseModelCombo: () => ["p", "asr"],
 }));
-import { DEFAULT_TRANSCRIPTION_CONFIG } from "../defaults";
+import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../../shared/transcription/defaults";
 import { AudioTranscriptionEngine } from "../engines/audio.engine";
 // Long audio must remain a native file upload even when the saved channel selects native networking.
 it("submits desktop STT assets by file reference without base64 expansion in the renderer", async () => {

@@ -22,7 +22,7 @@ import type { Asset } from "@/types/asset-management";
 import type { MessageRole, MessageStatus, MessageType } from "./common";
 import type { SessionVariableSnapshot } from "./sessionVariable";
 import type { LlmReasoningArtifact } from "@/llm-apis/common";
-import type { KnowledgeReference } from "@/tools/knowledge-base/types";
+import type { KnowledgeReference } from "@/shared/knowledge/types";
 import type { MessageOrigin } from "@/services/background-tasks";
 
 /**

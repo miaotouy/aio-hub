@@ -29,7 +29,7 @@ import { useChatStorageSeparated as useChatStorage } from "../storage/useChatSto
 import type { FavoriteFolder } from "../storage/useChatStorageSeparated";
 import type { RecoveryState } from "../../types/persistence";
 import { insertLiveGreetings } from "../../services/greetingService";
-import { getEffectiveMessageCount } from "../../utils/sessionMessageCount";
+import { getEffectiveMessageCount } from "../../../../shared/chat/session-message-count";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { getLocalISOString, formatDateTime } from "@/utils/time";

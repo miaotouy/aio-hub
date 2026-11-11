@@ -28,7 +28,7 @@ import {
 } from "lucide-vue-next";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
-import { RendererVersion } from "@/tools/rich-text-renderer/types";
+import { RendererVersion } from "@/shared/rich-text/types";
 import { extractTaskId } from "../../core/utils/task-id-extractor";
 import { useAsyncTaskStore } from "../../stores/asyncTaskStore";
 

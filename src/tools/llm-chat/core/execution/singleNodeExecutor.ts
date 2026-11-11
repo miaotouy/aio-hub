@@ -39,12 +39,12 @@ import { resolveMessageDisplayStatus } from "../../utils/messageStatus";
 import {
   DEFAULT_RETRY_STATUS_CODES,
   isRetryableStatusCodeFromConfig,
-} from "../../utils/retryStatusCodes";
+} from "../../../../shared/chat/retry-status-codes";
 import {
   freezeSnapshotSources,
   createSnapshotPipelineTrace,
 } from "../../services/requestSnapshotProjection";
-import { ContextDependencyError } from "../pipeline/errors";
+import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import { waitForExecutionDelay } from "./waitForExecutionDelay";
 
 /** Host services for the production single-request execution path. */

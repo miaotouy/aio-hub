@@ -1,6 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { RenderPreset } from "../types";
+import type { RenderPreset } from "../../../shared/rich-text/types";
 
 export const stardustShowcasePreset: RenderPreset = {
   id: "stardust-showcase",

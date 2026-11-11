@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { Token } from "../types";
-import { AstNode } from "../../types";
+import { AstNode } from "../../../../shared/rich-text/types";
 
 /**
  * 计算两个字符串的编辑距离 (Levenshtein Distance)

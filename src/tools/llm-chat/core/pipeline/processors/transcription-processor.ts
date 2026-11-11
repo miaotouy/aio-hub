@@ -17,8 +17,8 @@ import {
   generateUploadingPlaceholder,
 } from "../../../utils/assetPlaceholders";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
-import { formatVirtualTextAttachment } from "../../../utils/virtualAttachments";
-import { ContextDependencyError } from "../errors";
+import { formatVirtualTextAttachment } from "../../../../../shared/chat/virtual-attachments";
+import { ContextDependencyError } from "../../../../../shared/chat/context-errors";
 import type {
   ContextProcessor,
   PipelineContext,
@@ -29,7 +29,7 @@ import type { ChatTranscriptionConfig } from "../../../types/settings";
 import {
   fromAsset,
   type PipelineAttachment,
-} from "../../../types/pipeline-attachment";
+} from "../../../../../shared/chat/pipeline-attachment";
 
 import { runContextOperation } from "../runContextOperation";
 import type { TranscriptionProcessorPorts } from "../service-ports";

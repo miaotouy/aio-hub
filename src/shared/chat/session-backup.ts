@@ -13,15 +13,15 @@
 // limitations under the License.
 import { portableSessionPart } from "./content";
 
-import { normalizeVirtualAttachments } from "../../tools/llm-chat/utils/virtualAttachments";
-import { restoreVcpToolRoles } from "../../tools/llm-chat/utils/vcpMessageRole";
+import { normalizeVirtualAttachments } from "./virtual-attachments";
+import { restoreVcpToolRoles } from "./vcp-message-role";
 /**
  * LLM Chat 会话批量导入导出服务
  */
 
 import JSZip from "jszip";
 import type { ChatSessionDetail, ChatSessionIndex } from "./session";
-import { getEffectiveMessageCount } from "../../tools/llm-chat/utils/sessionMessageCount";
+import { getEffectiveMessageCount } from "./session-message-count";
 import { isEntityId } from "../runtime/entity-id";
 
 export type SessionImportConflictStrategy = "keep" | "overwrite" | "skip";

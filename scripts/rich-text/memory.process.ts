@@ -17,7 +17,7 @@ import { heapStats, memoryUsage } from "bun:jsc";
 import { join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { astValue, signature } from "./bench-shared";
-import type { AstNode } from "../../src/tools/rich-text-renderer/types";
+import type { AstNode } from "../../src/shared/rich-text/types";
 import type {
   MemorySample,
   MemoryCheckpoint,

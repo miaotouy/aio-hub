@@ -1,4 +1,4 @@
-import type { ChatRegexConfig } from "@/tools/llm-chat/types/chatRegex";
+import type { ChatRegexConfig } from "@/shared/chat/chat-regex";
 
 export interface RegexTestSuite {
   id: string;

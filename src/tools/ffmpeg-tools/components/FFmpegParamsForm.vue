@@ -367,12 +367,12 @@
 import { computed, ref, watch } from "vue";
 import type { FFmpegParams, ProcessingMode } from "../types";
 import { buildQuickCommandArgs } from "../utils/command";
-import { parseCommandLine } from "../utils/args";
+import { parseCommandLine } from "../../../shared/ffmpeg/args";
 import {
   resolveEncoderPreset,
   resolveVideoQuality,
   toX264Preset,
-} from "../utils/executionPlan";
+} from "../../../shared/ffmpeg/execution-plan";
 import FFmpegCustomCommand from "./FFmpegCustomCommand.vue";
 
 const props = defineProps<{

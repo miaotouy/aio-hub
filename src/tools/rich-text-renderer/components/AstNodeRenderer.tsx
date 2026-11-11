@@ -20,7 +20,7 @@ import {
   RICH_TEXT_CONTEXT_KEY,
   type AstNode,
   type RichTextContext,
-} from "../types";
+} from "../../../shared/rich-text/types";
 
 import { rendererBlockMountingKey } from "../composables/useRendererBlockMounting";
 

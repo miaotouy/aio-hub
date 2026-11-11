@@ -20,7 +20,7 @@ import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import {
   isSameHost,
   resolveChannelToolHandling,
-} from "@/tools/llm-chat/core/tool-calling/channel-tool-handling";
+} from "@/shared/chat/channel-tool-handling";
 
 export { isSameHost };
 

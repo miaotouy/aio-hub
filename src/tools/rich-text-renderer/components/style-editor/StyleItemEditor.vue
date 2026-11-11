@@ -310,7 +310,7 @@
 <script setup lang="ts">
 import { watch, reactive, ref, computed, nextTick } from "vue";
 import { useElementSize } from "@vueuse/core";
-import type { MarkdownStyleOption } from "../../types";
+import type { MarkdownStyleOption } from "../../../../shared/rich-text/types";
 
 // 属性 & 事件
 

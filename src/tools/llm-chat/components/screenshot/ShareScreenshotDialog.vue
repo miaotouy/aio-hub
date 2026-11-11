@@ -108,9 +108,9 @@ interface Props {
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   initialFocusMessageId?: string;
-  llmThinkRules?: import("@/tools/rich-text-renderer/types").LlmThinkRule[];
-  richTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
-  userRichTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
+  llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
+  richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
+  userRichTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   isSending?: boolean;
   defaultFileName?: string;
   /** 实时获取消息区当前宽度 (CSS px), 用于 auto 模式快照。空时回退到 RENDER_WIDTH_DEFAULT。 */

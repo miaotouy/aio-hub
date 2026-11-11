@@ -19,7 +19,7 @@ import {
   type SemanticDifference,
   type SemanticNode,
 } from "./semantics";
-import type { AstNode } from "../../src/tools/rich-text-renderer/types";
+import type { AstNode } from "../../src/shared/rich-text/types";
 
 export interface SpecExample {
   example: number;

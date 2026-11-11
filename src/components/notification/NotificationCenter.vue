@@ -37,7 +37,7 @@ import NotificationItem from "./NotificationItem.vue";
 import { ElMessageBox } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
-import { RendererVersion } from "@/tools/rich-text-renderer/types";
+import { RendererVersion } from "@/shared/rich-text/types";
 import type { Notification } from "@/types/notification";
 import { format } from "date-fns";
 import { openReleaseNotes, resumePendingUpgrade } from "@/flows/upgrade";

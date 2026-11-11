@@ -213,7 +213,7 @@ import { localizeCdnLinks } from "../utils/cdnLocalizer";
 import { createModuleErrorHandler, ErrorLevel } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
 import { customMessage } from "@/utils/customMessage";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../types";
+import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../shared/rich-text/types";
 import { useIframeTheme } from "@/composables/useIframeTheme";
 
 const errorHandler = createModuleErrorHandler("HtmlInteractiveViewer");

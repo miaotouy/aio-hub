@@ -9,7 +9,7 @@ import { useChatInputManager } from "../../composables/input/useChatInputManager
 import { normalizeAgentKnowledgeAccess } from "@/tools/knowledge-base/services/access";
 import { listKnowledgeForAgent } from "@/tools/knowledge-base/services/application";
 import { createKnowledgeReference } from "@/tools/knowledge-base/services/reference";
-import type { KnowledgeLibrarySummary } from "@/tools/knowledge-base/types";
+import type { KnowledgeLibrarySummary } from "@/shared/knowledge/types";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const props = defineProps<{ disabled?: boolean }>();

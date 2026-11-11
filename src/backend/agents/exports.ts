@@ -7,7 +7,7 @@ import JSZip from "jszip";
 import yaml from "js-yaml";
 import { requiredPresetFeatures } from "@aiohub/agent-preset-core";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
-import { stripDefaultContextCompressionPromptsFromParameters } from "../../tools/llm-chat/types/llm";
+import { stripDefaultContextCompressionPromptsFromParameters } from "../../shared/chat/llm";
 import {
   containedApplicationPath,
   applicationPath,

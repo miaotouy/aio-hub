@@ -7,7 +7,7 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type { WebSearchItem } from "@/llm-apis/adapters/deepseek/tool-protocol";
 import type { FetchResult } from "../../types";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
-import { RendererVersion } from "@/tools/rich-text-renderer/types";
+import { RendererVersion } from "@/shared/rich-text/types";
 import { useWebDistilleryStore } from "../../stores/store";
 import { useDistilleryTask } from "../../composables/useDistilleryTask";
 import DeepSeekChannelConfig from "../settings/DeepSeekChannelConfig.vue";

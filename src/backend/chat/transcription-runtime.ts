@@ -29,7 +29,7 @@ import { AudioTranscriptionEngineCore } from "../../tools/transcription/core/aud
 import { VideoTranscriptionEngineCore } from "../../tools/transcription/core/video";
 import { DocxTranscriptionEngineCore } from "../../tools/transcription/core/docx";
 import { getModelParams } from "../../tools/transcription/core/config";
-import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../tools/transcription/defaults";
+import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../shared/transcription/defaults";
 import { createDocxParser } from "../../utils/docx-core";
 import { isDocxAssetLike } from "../../utils/document-types";
 import { createModuleLogger } from "../logging";

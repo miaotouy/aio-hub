@@ -13,9 +13,9 @@
 // limitations under the License.
 import type { ChatSessionIndex, ChatSessionDetail } from "./session";
 import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
-import { formatVirtualAttachments } from "../../tools/llm-chat/utils/virtualAttachments";
-import { getEffectiveMessageCount } from "../../tools/llm-chat/utils/sessionMessageCount";
-import { filterExportMessages } from "../../tools/llm-chat/utils/exportRoles";
+import { formatVirtualAttachments } from "./virtual-attachments";
+import { getEffectiveMessageCount } from "./session-message-count";
+import { filterExportMessages } from "./export-roles";
 export interface SessionReadingOptions {
   roles?: ChatMessageNode["role"][];
   includeUserProfile?: boolean;

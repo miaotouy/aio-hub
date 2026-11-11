@@ -43,7 +43,7 @@ import { useChatContextStats } from "../composables/features/useChatContextStats
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { getActivePathWithPresets } from "../utils/chatPathUtils";
-import { getEffectiveMessageCount } from "../utils/sessionMessageCount";
+import { getEffectiveMessageCount } from "../../../shared/chat/session-message-count";
 import type { ModelMatchContext } from "../utils/modelMatchUtils";
 import {
   recalculateNodeTokens as recalculateNodeTokensService,
@@ -62,7 +62,7 @@ import type { RecoveryState } from "../types/persistence";
 import type { PendingInputData } from "../types/context";
 import type { LlmMessageContent } from "@/llm-apis/common";
 import type { Asset } from "@/types/asset-management";
-import type { KnowledgeReference } from "@/tools/knowledge-base/types";
+import type { KnowledgeReference } from "@/shared/knowledge/types";
 import { createModuleLogger } from "@utils/logger";
 import { createSessionAccessManager } from "./session/sessionAccessManager";
 import { createBackendCompressionManager } from "./session/backendCompressionManager";

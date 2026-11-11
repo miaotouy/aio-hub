@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { AstNode } from "../../src/tools/rich-text-renderer/types";
+import type { AstNode } from "../../src/shared/rich-text/types";
 
 /** Parser-level semantics, independent of Vue wrappers and runtime metadata. */
 export interface SemanticNode {

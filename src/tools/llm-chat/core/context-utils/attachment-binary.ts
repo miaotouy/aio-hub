@@ -16,7 +16,7 @@ import { assetManagerEngine } from "@/composables/useAssetManager";
 import { appConfigDir, join } from "@/platform/native/path";
 import { readFile } from "@/platform/native/fs";
 import { getAgentStorageSubdirectory } from "@/tools/agent-manager/utils/agentAssetUtils";
-import type { PipelineAttachment } from "../../types/pipeline-attachment";
+import type { PipelineAttachment } from "../../../../shared/chat/pipeline-attachment";
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
   const binaryStr = atob(base64);

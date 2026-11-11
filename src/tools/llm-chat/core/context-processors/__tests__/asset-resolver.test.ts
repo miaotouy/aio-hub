@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LlmMessageContent } from "@/llm-apis/common";
 import type { PipelineContext } from "../../../types/pipeline";
 import type { ProcessableMessage } from "../../../types/context";
-import type { PipelineAttachment } from "../../../types/pipeline-attachment";
-import { DEFAULT_SETTINGS } from "../../../config/defaultSettings";
+import type { PipelineAttachment } from "../../../../../shared/chat/pipeline-attachment";
+import { DEFAULT_SETTINGS } from "../../../../../shared/chat/default-settings";
 import { assetResolver } from "../asset-resolver";
 import {
   getImageDimensions,

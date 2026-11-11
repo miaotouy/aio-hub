@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { ChatMessageNode } from "@/tools/llm-chat/types/message";
-import type { LlmParameters } from "@/tools/llm-chat/types/llm";
+import type { LlmParameters } from "@/shared/chat/llm";
 import type {
   AgentCategory,
   AgentAsset,
@@ -24,8 +24,8 @@ import type {
 import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
-} from "@/tools/rich-text-renderer/types";
-import type { AgentKnowledgeAccess } from "@/tools/knowledge-base/types";
+} from "@/shared/rich-text/types";
+import type { AgentKnowledgeAccess } from "@/shared/knowledge/types";
 
 /**
  * 随包导出的世界书定义
@@ -66,7 +66,7 @@ export interface ExportableAgent {
   };
   tags?: string[];
   category?: AgentCategory;
-  regexConfig?: import("@/tools/llm-chat/types/chatRegex").ChatRegexConfig;
+  regexConfig?: import("@/shared/chat/chat-regex").ChatRegexConfig;
   assetGroups?: AssetGroup[];
   assets?: AgentAsset[];
   worldbookIds?: string[];

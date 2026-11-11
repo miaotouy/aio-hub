@@ -8,7 +8,7 @@ import { version as applicationVersion } from "../../../package.json";
 import type { BackendToolDiscovery } from "../tools/discovery";
 import type { UserProfile } from "../../shared/user-profiles/types";
 import type { ContextServicePorts } from "../../tools/llm-chat/core/pipeline/ports";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createMacroRegistryRuntime } from "../../tools/llm-chat/macro-engine/runtime/registry";
 import { createMacroProcessorClass } from "../../tools/llm-chat/macro-engine/runtime/processor";
 import {
@@ -68,7 +68,7 @@ export function createBackendMacroScope(
     system?: SystemMacroPorts;
     listKnowledgeLibraries?(
       signal?: AbortSignal
-    ): Promise<import("../../tools/knowledge-base/types").KnowledgeLibrary[]>;
+    ): Promise<import("../../shared/knowledge/types").KnowledgeLibrary[]>;
   }
 ) {
   const { logger, errorHandler, discovery } = options;

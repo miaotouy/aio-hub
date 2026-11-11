@@ -35,7 +35,7 @@ import { useLlmChatStore } from "../../../../stores/llmChatStore";
 import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
-} from "@/tools/rich-text-renderer/types";
+} from "@/shared/rich-text/types";
 
 interface Props {
   sessionIndex: ChatSessionIndex | null;

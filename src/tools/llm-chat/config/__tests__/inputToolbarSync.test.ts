@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest";
 import { createChatSettingsState } from "../../composables/settings/chat-settings-state";
-import { createCompactToolbarLayout } from "../inputToolbar";
-import { DEFAULT_SETTINGS } from "../defaultSettings";
+import { createCompactToolbarLayout } from "../../../../shared/chat/input-toolbar";
+import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";
 import type { ChatSettingsSave } from "../../../../shared/runtime/chat-settings";
 function fixture() {
   let settings = structuredClone(DEFAULT_SETTINGS),

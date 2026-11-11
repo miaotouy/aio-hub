@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { ContextDependencyError } from "./errors";
+import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import { PresetConfigurationError } from "@aiohub/agent-preset-core";
 import type { ContextProcessor, PipelineContext } from "../../types/pipeline";
 import type { ContextLogger } from "./ports";

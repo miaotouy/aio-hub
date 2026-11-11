@@ -208,7 +208,7 @@ import { useRendererLayoutTask } from "../../composables/useRendererLayoutState"
 import { renderMermaid } from "../../utils/mermaidRuntime";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import MermaidInteractiveViewer from "../MermaidInteractiveViewer.vue";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../types";
+import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
 
 const errorHandler = createModuleErrorHandler("MermaidNode");
 

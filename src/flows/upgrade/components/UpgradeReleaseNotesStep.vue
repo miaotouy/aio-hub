@@ -7,7 +7,7 @@
 import { computed, ref } from "vue";
 import { CalendarDays, Search } from "lucide-vue-next";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
-import { RendererVersion } from "@/tools/rich-text-renderer/types";
+import { RendererVersion } from "@/shared/rich-text/types";
 import { useReleaseNotesViewerStore } from "../releaseNotesViewerStore";
 import { releaseNotesRegistry } from "../releaseNotesRegistry";
 

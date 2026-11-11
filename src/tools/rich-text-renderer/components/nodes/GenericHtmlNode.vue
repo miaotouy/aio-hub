@@ -107,7 +107,7 @@ import {
   watch,
   type ComponentPublicInstance,
 } from "vue";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../types";
+import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
 import { Play, Pause, Square, Volume2 } from "lucide-vue-next";
 import { resolveLocalPath } from "../../utils/path-utils";
 import { createMissingImagePlaceholder } from "@/tools/agent-manager/utils/agentAssetUtils";

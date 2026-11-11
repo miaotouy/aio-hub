@@ -6,7 +6,7 @@ import type {
   ChatSessionDetail,
   ChatSessionIndex,
 } from "../../../types";
-import { DEFAULT_SETTINGS } from "../../../config/defaultSettings";
+import { DEFAULT_SETTINGS } from "../../../../../shared/chat/default-settings";
 import { useTopicNamer } from "../useTopicNamer";
 
 const mocks = vi.hoisted(() => ({

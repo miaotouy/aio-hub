@@ -17,7 +17,7 @@ import {
   DEFAULT_RETRY_STATUS_CODES,
   isRetryableStatusCodeFromConfig,
   parseRetryStatusCodes,
-} from "../retryStatusCodes";
+} from "../../../../shared/chat/retry-status-codes";
 
 describe("parseRetryStatusCodes", () => {
   it("parses default ranges", () => {

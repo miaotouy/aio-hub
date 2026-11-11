@@ -191,7 +191,7 @@ import {
 import { Atom } from "lucide-vue-next";
 import { storeToRefs } from "pinia";
 import { useRichTextRendererStore } from "../../stores/store";
-import type { StreamSource } from "../../types";
+import type { StreamSource } from "../../../../shared/rich-text/types";
 
 defineProps<{
   isRendering: boolean;

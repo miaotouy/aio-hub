@@ -52,9 +52,9 @@ interface Props {
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   isSending?: boolean;
-  llmThinkRules?: import("@/tools/rich-text-renderer/types").LlmThinkRule[];
-  richTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
-  userRichTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
+  llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
+  richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
+  userRichTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   /** 折叠策略, 默认 preserve (维持当前状态, 由主列表提供) */
   collapseStrategy?: CollapseStrategy;
   /** 渲染宽度 (CSS px), 默认 720 */

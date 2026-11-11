@@ -14,7 +14,7 @@
 
 import { createGlobalState, useStorage } from "@vueuse/core";
 import type { InputPanelRepeatClickAction } from "@/composables/useInputPanel";
-import { DEFAULT_TEXT_ATTACHMENT_THRESHOLD } from "../../utils/virtualAttachments";
+import { DEFAULT_TEXT_ATTACHMENT_THRESHOLD } from "../../../../shared/chat/virtual-attachments";
 
 export interface InputToolbarSettings {
   enableMacroParsing: boolean;

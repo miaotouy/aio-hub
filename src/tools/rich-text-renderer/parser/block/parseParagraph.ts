@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { Token, ParserContext } from "../types";
-import { ParagraphNode } from "../../types";
+import { ParagraphNode } from "../../../../shared/rich-text/types";
 import { isBlockStart } from "../utils/block-utils";
 
 /**

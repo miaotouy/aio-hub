@@ -36,7 +36,7 @@ import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import { createModuleLogger } from "@/utils/logger";
 import PostProcessingPanel from "@/tools/agent-manager/components/parameters/PostProcessingPanel.vue";
 import MediaGenParamsEditor from "@/views/Settings/model-metadata/components/MediaGenParamsEditor.vue";
-import type { ContextPostProcessRule } from "@/tools/llm-chat/types/llm";
+import type { ContextPostProcessRule } from "@/shared/chat/llm";
 import type { MediaGenParamRules } from "@/types/model-metadata";
 
 const logger = createModuleLogger("ModelEditDialog");

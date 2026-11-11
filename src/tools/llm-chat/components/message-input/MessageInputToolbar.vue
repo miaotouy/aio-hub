@@ -46,7 +46,7 @@ import {
   normalizeInputToolbarLayout,
   partitionToolbarActions,
   visibleToolbarActionCount,
-} from "../../config/inputToolbar";
+} from "../../../../shared/chat/input-toolbar";
 import { useActiveQuickActionSets } from "../../composables/input/useActiveQuickActionSets";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useCanvasStore } from "@/tools/web-canvas/stores/canvasStore";

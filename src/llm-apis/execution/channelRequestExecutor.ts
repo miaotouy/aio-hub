@@ -7,7 +7,7 @@ import {
   type LlmOperation,
 } from "@aiohub/llm-core";
 import { validateVirtualChatTools } from "../../utils/llm-virtual-profile";
-import { resolveChannelToolHandling } from "../../tools/llm-chat/core/tool-calling/channel-tool-handling";
+import { resolveChannelToolHandling } from "../../shared/chat/channel-tool-handling";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type {
   LlmRequestOptions,

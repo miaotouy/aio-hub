@@ -28,7 +28,7 @@ import {
   type MaybeRefOrGetter,
   type ShallowRef,
 } from "vue";
-import type { AstNode, Patch, NodeMap } from "../types";
+import type { AstNode, Patch, NodeMap } from "../../../shared/rich-text/types";
 
 const MAX_QUEUE_SIZE = 1000;
 const BATCH_TIMEOUT_MS = 32;

@@ -404,7 +404,7 @@ import type {
   KnowledgeLibraryIndexConfig,
   KnowledgeRuntimeConfig,
   KnowledgeSource,
-} from "../types";
+} from "../../../shared/knowledge/types";
 
 const store = useKnowledgeStore();
 const errorHandler = createModuleErrorHandler("knowledge-base/settings");

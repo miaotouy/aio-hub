@@ -21,12 +21,12 @@ import type {
 } from "../../../types/pipeline";
 import type { ProcessableMessage } from "../../../types/context";
 import type { ChatMessageNode, ChatSessionDetail } from "../../../types";
-import type { LlmThinkRule } from "../../../../rich-text-renderer/types";
+import type { LlmThinkRule } from "../../../../../shared/rich-text/types";
 import {
   fromAsset,
   fromLocalMedia,
   fromVirtualTextAttachment,
-} from "../../../types/pipeline-attachment";
+} from "../../../../../shared/chat/pipeline-attachment";
 
 import type { ContextLogger } from "../ports";
 

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { Token, ParserContext } from "../types";
-import { VcpDailyNoteNode } from "../../types";
+import { VcpDailyNoteNode } from "../../../../shared/rich-text/types";
 import { Tokenizer } from "../Tokenizer";
 
 /**

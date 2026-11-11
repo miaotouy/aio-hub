@@ -28,7 +28,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { AstNode } from "../../types";
+import type { AstNode } from "../../../../shared/rich-text/types";
 import { scopeCss, generateSimpleId } from "../../utils/cssUtils";
 
 const props = defineProps<{

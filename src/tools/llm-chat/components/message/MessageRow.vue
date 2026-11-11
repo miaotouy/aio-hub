@@ -31,8 +31,8 @@ const props = defineProps<{
   isSending: boolean;
   screenshotMode?: boolean;
   readonly?: boolean;
-  llmThinkRules?: import("@/tools/rich-text-renderer/types").LlmThinkRule[];
-  richTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
+  llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
+  richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   bubbleLayout: BubbleLayoutConfig;
   layout: MessageLayoutInfo;
   siblingInfo: MessageSiblingInfo;

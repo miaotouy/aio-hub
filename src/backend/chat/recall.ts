@@ -13,7 +13,7 @@ import { createPlaceholderRetrieval } from "../../tools/recall/core/placeholder-
 import { resolveEmbeddingAssetGeneration } from "../../shared/recall/embedding-asset-generation";
 import { getPureModelId } from "../../utils/modelIdUtils";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createModuleLogger } from "../logging";
 import {
   ChatContextConfiguration,

@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
 import { ChatTranscriptionTasks } from "./transcription-tasks";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 import {
   needsTranscription,
   supportsTranscription,
   persistedTranscriptionStatus,
   transcriptionModelIdentifier,
-} from "../../tools/llm-chat/core/transcription-policy";
+} from "../../shared/chat/transcription-policy";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import type { Asset } from "../../types/asset-management";
 import type { LlmProfile } from "../../types/llm-profiles";

@@ -3,13 +3,13 @@ import { MacroPhase, MacroType } from "../runtime/definitions";
 import {
   formatKnowledgeLibraryDirectory,
   listAuthorizedKnowledgeLibraries,
-} from "../../../knowledge-base/core/access";
+} from "../../../../shared/knowledge/access";
 
 export function registerKnowledgeMacros(
   registry: MacroRegistry,
   ports: {
     loadLibraries(): Promise<
-      import("../../../knowledge-base/types").KnowledgeLibrary[]
+      import("../../../../shared/knowledge/types").KnowledgeLibrary[]
     >;
   }
 ): void {

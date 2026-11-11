@@ -24,7 +24,7 @@ import { customMessage } from "@/utils/customMessage";
 import iconUrl from "@/assets/aio-icon-color.svg";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
-import { RendererVersion } from "@/tools/rich-text-renderer/types";
+import { RendererVersion } from "@/shared/rich-text/types";
 import { useAppUpdater } from "@/composables/useAppUpdater";
 import {
   getUpgradeCenterStatus,

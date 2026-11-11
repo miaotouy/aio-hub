@@ -17,7 +17,7 @@ import {
   isChannelToolHandling,
   isSameHost,
   resolveChannelToolHandling,
-} from "../channel-tool-handling";
+} from "../../../../../shared/chat/channel-tool-handling";
 
 describe("channel tool handling", () => {
   it("normalizes loopback hostnames when matching VCP endpoints", () => {

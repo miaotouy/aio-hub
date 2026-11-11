@@ -3,7 +3,7 @@
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 import {
   PDF_MAX_DIMENSION,
   PDF_MAX_TOTAL_PIXELS,

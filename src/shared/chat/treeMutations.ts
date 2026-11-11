@@ -7,7 +7,7 @@ import type { Asset } from "../../types/asset-management";
 import {
   cloneVirtualAttachments,
   normalizeVirtualAttachments,
-} from "../../tools/llm-chat/utils/virtualAttachments";
+} from "./virtual-attachments";
 import {
   jumpTreeHistory,
   recordTreeHistory,

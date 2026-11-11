@@ -26,7 +26,7 @@ import {
   cleanLlmOutput,
   detectRepetition,
   detectModelRefusal,
-} from "../utils/text";
+} from "../../../shared/transcription/text";
 import type { ImageTranscriptionPorts } from "./ports";
 import type { OcrEngineConfig } from "../../smart-ocr/types";
 

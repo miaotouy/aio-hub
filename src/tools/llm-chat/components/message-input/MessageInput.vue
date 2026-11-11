@@ -41,7 +41,7 @@ import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSe
 import { useMessageInputStore } from "../../stores/messageInputStore";
 import type { Asset } from "@/types/asset-management";
 import type { ModelIdentifier } from "@/tools/llm-chat/types";
-import type { KnowledgeReference } from "@/tools/knowledge-base/types";
+import type { KnowledgeReference } from "@/shared/knowledge/types";
 import { customMessage } from "@/utils/customMessage";
 import { useTranscriptionManager } from "@/tools/llm-chat/composables/features/useTranscriptionManager";
 import { createModuleLogger } from "@utils/logger";

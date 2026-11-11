@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { StreamSource } from "@/tools/rich-text-renderer/types";
+import type { StreamSource } from "@/shared/rich-text/types";
 
 type StreamCallback = (chunk: string) => void;
 type CompleteCallback = () => void;

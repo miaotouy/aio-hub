@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { tokenCalculatorService } from "@/tools/token-calculator/token-calculator.registry";
-import type { AttachmentLike } from "../../types/pipeline-attachment";
+import type { AttachmentLike } from "../../../../shared/chat/pipeline-attachment";
 import type { PipelineContext } from "../../types/pipeline";
 
 import {

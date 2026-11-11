@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { ContextDependencyError } from "../pipeline/errors";
-import { resolveEffectiveImageMaxDimension } from "../pipeline/image-dimensions";
-import type { AttachmentLike } from "../../types/pipeline-attachment";
+import { ContextDependencyError } from "../../../../shared/chat/context-errors";
+import { resolveEffectiveImageMaxDimension } from "../../../../shared/chat/image-dimensions";
+import type { AttachmentLike } from "../../../../shared/chat/pipeline-attachment";
 import type { PipelineContext } from "../../types/pipeline";
 import type {
   ContextPreviewData,

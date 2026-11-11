@@ -12,7 +12,7 @@ import type {
   LlmResponse,
 } from "../../../../llm-apis/common";
 import type { ContextLogger } from "../pipeline/ports";
-import { awaitWithSignal } from "../../utils/awaitWithSignal";
+import { awaitWithSignal } from "../../../../shared/async/await-with-signal";
 import {
   TOPIC_NAMING_SYSTEM_PROMPT,
   buildTopicNamingRequestOptions,

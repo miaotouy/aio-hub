@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { MessageRole } from "./common";
+import type { MessageRole } from "../../tools/llm-chat/types/common";
 
 /**
  * Chat 正则管道类型定义
@@ -22,7 +22,7 @@ import type { MessageRole } from "./common";
  */
 
 // 重导出 MessageRole 类型 (避免类型冲突)
-export type { MessageRole } from "./common";
+export type { MessageRole } from "../../tools/llm-chat/types/common";
 
 // === 宏替换模式 ===
 export type SubstitutionMode = "NONE" | "RAW" | "ESCAPED";

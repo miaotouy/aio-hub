@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 import { CustomParser } from "../CustomParser";
-import type { AstNode } from "../../types";
+import type { AstNode } from "../../../../shared/rich-text/types";
 import { actionButtonTestPreset } from "../../presets/action-button-test";
 
 function flatten(nodes: AstNode[]): AstNode[] {

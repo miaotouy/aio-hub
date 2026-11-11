@@ -15,7 +15,7 @@
 import { describe, expect, it } from "vitest";
 import { CustomParser } from "../../../core/CustomParser";
 import { VcpToolCallingProtocol } from "@/tools/tool-calling/core/protocols/vcp-protocol";
-import type { AstNode, VcpRoleNode, VcpToolNode } from "../../../types";
+import type { AstNode, VcpRoleNode, VcpToolNode } from "../../../../../shared/rich-text/types";
 
 function parse(content: string, vcpFuzzyModeEnabled = true): AstNode[] {
   return new CustomParser(

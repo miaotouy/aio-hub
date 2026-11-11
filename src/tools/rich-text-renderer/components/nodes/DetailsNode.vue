@@ -83,7 +83,7 @@ import {
   watch,
 } from "vue";
 import { ChevronRight, Copy, Check } from "lucide-vue-next";
-import type { AstNode } from "../../types";
+import type { AstNode } from "../../../../shared/rich-text/types";
 import AstNodeRenderer from "../AstNodeRenderer";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";

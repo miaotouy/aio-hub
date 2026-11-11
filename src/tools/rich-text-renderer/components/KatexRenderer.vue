@@ -41,7 +41,7 @@ import {
   RICH_TEXT_CONTEXT_KEY,
   type NodeMeta,
   type RichTextContext,
-} from "../types";
+} from "../../../shared/rich-text/types";
 
 const errorHandler = createModuleErrorHandler(
   "rich-text-renderer/KatexRenderer"

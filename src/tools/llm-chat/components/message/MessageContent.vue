@@ -26,7 +26,7 @@ import type { VirtualTextAttachment } from "../../types/virtual-attachment";
 import {
   cloneVirtualAttachments,
   textCharacterCount,
-} from "../../utils/virtualAttachments";
+} from "../../../../shared/chat/virtual-attachments";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import {
   ref,
@@ -82,7 +82,7 @@ import {
 } from "../../utils/chatRegexUtils";
 import { getOrCreateStreamingMessageSource } from "../../composables/chat/useStreamingMessageSources";
 import { createMacroContext } from "../../macro-engine/MacroContext";
-import type { ChatRegexRule } from "../../types/chatRegex";
+import type { ChatRegexRule } from "../../../../shared/chat/chat-regex";
 import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
 import { fixVcpEmoticonUrl } from "@/tools/vcp-connector/utils/emoticonFixer";
 import { isEqual } from "lodash-es";
@@ -129,8 +129,8 @@ interface Props {
   isEditing?: boolean;
   isTranslating?: boolean;
   translationContent?: string;
-  llmThinkRules?: import("@/tools/rich-text-renderer/types").LlmThinkRule[];
-  richTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
+  llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
+  richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   messageDepth?: number;
   /** 截图模式: 隐藏编辑入口、流式指示器、渐进预览图等 */
   screenshotMode?: boolean;

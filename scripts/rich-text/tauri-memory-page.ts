@@ -6,7 +6,7 @@ import type {
   AstNode,
   LlmThinkRule,
   StreamSource,
-} from "../../src/tools/rich-text-renderer/types";
+} from "../../src/shared/rich-text/types";
 
 export interface RendererActivity {
   components: Record<

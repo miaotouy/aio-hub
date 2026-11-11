@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   createDefaultMessageToolbarLayout,
   normalizeMessageToolbarLayout,
-} from "../messageToolbar";
-import { partitionToolbarActions } from "../inputToolbar";
+} from "../../../../shared/chat/message-toolbar";
+import { partitionToolbarActions } from "../../../../shared/chat/input-toolbar";
 import {
   resolveMessageToolbarActions,
   type MessageToolbarState,

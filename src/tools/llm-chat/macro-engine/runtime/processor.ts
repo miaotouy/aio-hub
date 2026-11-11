@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { ContextDependencyError } from "../../core/pipeline/errors";
+import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import type { MacroContext } from "../MacroContext";
 import { MacroPhase, type MacroDefinition } from "./definitions";
 import type { createMacroRegistryRuntime } from "./registry";

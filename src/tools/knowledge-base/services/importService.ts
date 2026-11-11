@@ -12,7 +12,7 @@ import {
   KNOWLEDGE_FILE_DIALOG_FILTERS,
   getKnowledgeFileName,
 } from "../core/formats";
-import type { KnowledgeImportFailure } from "../types";
+import type { KnowledgeImportFailure } from "../../../shared/knowledge/types";
 
 export interface KnowledgeImportProgress {
   phase: "parse" | "ingest";

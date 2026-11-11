@@ -7,7 +7,7 @@ import { AudioTranscriptionEngineCore } from "../../tools/transcription/core/aud
 import { VideoTranscriptionEngineCore } from "../../tools/transcription/core/video";
 import { PdfTranscriptionEngineCore } from "../../tools/transcription/core/pdf";
 import { DocxTranscriptionEngineCore } from "../../tools/transcription/core/docx";
-import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../tools/transcription/defaults";
+import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../shared/transcription/defaults";
 import { createDocxParser } from "../../utils/docx-core";
 import type {
   EngineContext,

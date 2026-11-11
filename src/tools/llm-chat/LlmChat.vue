@@ -261,7 +261,7 @@ const handleSendMessage = async (payload: {
   virtualAttachments?: import("./types/virtual-attachment").VirtualTextAttachment[];
   temporaryModel?: ModelIdentifier | null;
   knowledgeReference?:
-    import("@/tools/knowledge-base/types").KnowledgeReference | null;
+    import("@/shared/knowledge/types").KnowledgeReference | null;
   disableMacroParsing?: boolean;
 }) => {
   if (isPreparingSend.value) return;

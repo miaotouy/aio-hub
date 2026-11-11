@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { ChatContextError } from "./context-command";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { randomUUID } from "node:crypto";
 import { FrozenExports } from "./frozen-exports";
 import { formatInTimeZone } from "date-fns-tz";
@@ -22,7 +22,7 @@ import type { ContextPreviewData } from "../../tools/llm-chat/types/context";
 import type { ChatAgent } from "../../shared/agents/types";
 import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 import type { UserProfile } from "../../shared/user-profiles/types";
-import { EXPORT_MESSAGE_ROLES } from "../../tools/llm-chat/utils/exportRoles";
+import { EXPORT_MESSAGE_ROLES } from "../../shared/chat/export-roles";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
 import { SessionRepositoryError } from "./document";

@@ -7,14 +7,14 @@ import {
   planImageSlices,
   type ImageSlicePlan,
 } from "@/tools/smart-ocr/utils/imageSlicing";
-import { effectiveImageSlicingConfig as effectiveConfig } from "../../../smart-ocr/utils/imageSlicePlan";
+import { effectiveImageSlicingConfig as effectiveConfig } from "../../../../shared/ocr/image-slice-plan";
 import type { PipelineContext } from "../../types/pipeline";
 import type { ChatSettings } from "../../types/settings";
 import {
   toPipelineAttachment,
   type AttachmentLike,
   type PipelineAttachment,
-} from "../../types/pipeline-attachment";
+} from "../../../../shared/chat/pipeline-attachment";
 import { getAttachmentBuffer } from "./attachment-binary";
 import type { tokenCalculatorService } from "@/tools/token-calculator/token-calculator.registry";
 

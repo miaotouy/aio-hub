@@ -8,7 +8,7 @@ export interface ChatMessageInput {
   attachmentIds?: string[];
   virtualAttachments?: VirtualTextAttachment[];
   enableMacroParsing?: boolean;
-  knowledgeReference?: import("../../tools/knowledge-base/types").KnowledgeReference;
+  knowledgeReference?: import("../knowledge/types").KnowledgeReference;
 }
 /** Public input identity; the backend resolves execution snapshots before accepting it. */
 export interface ChatGenerationCommand {

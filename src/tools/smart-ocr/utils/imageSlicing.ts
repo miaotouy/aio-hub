@@ -17,13 +17,13 @@ import type { SlicerConfig } from "../types";
 import {
   calculateRowVariance,
   planImageSlicesFromVariances,
-} from "./imageSlicePlan";
-import type { ImageSlicePlan } from "./imageSlicePlan";
+} from "../../../shared/ocr/image-slice-plan";
+import type { ImageSlicePlan } from "../../../shared/ocr/image-slice-plan";
 export {
   DEFAULT_SLICER_CONFIG,
   planImageSlicesFromVariances,
-} from "./imageSlicePlan";
-export type { ImageSlicePlan } from "./imageSlicePlan";
+} from "../../../shared/ocr/image-slice-plan";
+export type { ImageSlicePlan } from "../../../shared/ocr/image-slice-plan";
 
 /** Analyze strips at original resolution, keeping the temporary canvas small. */
 export function planImageSlices(

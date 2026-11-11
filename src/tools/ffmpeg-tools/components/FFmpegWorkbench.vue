@@ -506,8 +506,8 @@ import { basename, dirname, join } from "@/platform/native/path";
 import { open } from "@/platform/native/dialog";
 import { writeText } from "@/platform/native/clipboard";
 import type { MediaMetadata, FFmpegParams } from "../types";
-import { buildExecutionPlan } from "../utils/executionPlan";
-import type { FFmpegExecutionPlan } from "../utils/executionPlan";
+import { buildExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
+import type { FFmpegExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
 import {
   splitFileName,
   buildAutoOutputName,
@@ -524,7 +524,7 @@ import {
   parseTrimTime,
   snapToKeyframe,
   validateTrimRange,
-} from "../utils/trim";
+} from "../../../shared/ffmpeg/trim";
 import { useTrimKeyframes } from "../composables/useTrimKeyframes";
 import {
   isCancellationError,

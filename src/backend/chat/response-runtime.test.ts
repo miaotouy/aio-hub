@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatResponseRuntime } from "./response-runtime";
-import { DEFAULT_SETTINGS } from "../../tools/llm-chat/config/defaultSettings";
+import { DEFAULT_SETTINGS } from "../../shared/chat/default-settings";
 import type { ChatSessionDetail } from "../../tools/llm-chat/types";
 import type { Asset } from "../../types/asset-management";
 import type { ChatStreamDelta } from "../../tools/llm-chat/core/execution/responseHandler";

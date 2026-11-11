@@ -14,7 +14,7 @@ import type {
   ChatGenerationCursor,
 } from "../../shared/runtime/chat-generation";
 import { cleanMetadataForClone } from "../../shared/chat/treeMutations";
-import { resolveChannelToolHandling } from "../../tools/llm-chat/core/tool-calling/channel-tool-handling";
+import { resolveChannelToolHandling } from "../../shared/chat/channel-tool-handling";
 import { executionNodes } from "./execution-nodes";
 import { prepareMessageInput } from "./message-input";
 import {

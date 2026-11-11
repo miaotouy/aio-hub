@@ -795,7 +795,7 @@ import type {
   KnowledgeSearchTrace,
   KnowledgeSearchStrategy,
   KnowledgeSignalType,
-} from "../types";
+} from "../../../shared/knowledge/types";
 
 type WorkspaceMode = "documents" | "search";
 type SearchRunMode = "single" | "compare";

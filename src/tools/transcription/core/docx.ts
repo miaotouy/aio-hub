@@ -24,7 +24,7 @@ import {
   cleanLlmOutput,
   detectRepetition,
   detectModelRefusal,
-} from "../utils/text";
+} from "../../../shared/transcription/text";
 import type { DocxTranscriptionPorts } from "./ports";
 import { isDocxAssetLike } from "../../../utils/document-types";
 import type { DocxImage } from "../../../utils/docx-core";

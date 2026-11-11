@@ -16,7 +16,7 @@ import { describe, it, expect } from "vitest";
 import {
   filterParametersForModel,
   buildEffectiveParameters,
-} from "../parameter-config";
+} from "../../../../shared/chat/parameter-config";
 import type { LlmParameters } from "../../types";
 import type {
   LlmParameterSupport,

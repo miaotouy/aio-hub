@@ -7,7 +7,7 @@ import {
   resolveAuthorizedKnowledgeLibraries,
   resolveAuthorizedLibraryIds,
 } from "../access";
-import type { AgentKnowledgeAccess, KnowledgeLibrary } from "../../types";
+import type { AgentKnowledgeAccess, KnowledgeLibrary } from "../../../../shared/knowledge/types";
 
 const access: AgentKnowledgeAccess = {
   enabled: true,

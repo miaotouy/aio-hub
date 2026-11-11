@@ -1,9 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { isDocxAssetLike } from "../../../utils/document-types";
-import type { Asset } from "../../../types/asset-management";
-import type { LlmModelInfo } from "../../../types/llm-profiles";
-import type { ChatSettings, ChatTranscriptionConfig } from "../types/settings";
+import { isDocxAssetLike } from "../../utils/document-types";
+import type { Asset } from "../../types/asset-management";
+import type { LlmModelInfo } from "../../types/llm-profiles";
+import type { ChatSettings, ChatTranscriptionConfig } from "../../tools/llm-chat/types/settings";
 export function supportsTranscription(asset: Asset): boolean {
   return (
     ["image", "audio", "video"].includes(asset.type) ||

@@ -16,7 +16,7 @@ import type {
   OcrExtension,
 } from "../../smart-ocr/platform/types";
 import type { DocxParseResult } from "../../../utils/docx-core";
-import type { FFmpegExecutionPlan } from "../../ffmpeg-tools/utils/executionPlan";
+import type { FFmpegExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
 import type { PdfPageImage } from "../../../shared/pdf/rendering";
 
 export interface TranscriptionAssets {

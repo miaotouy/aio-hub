@@ -20,8 +20,8 @@ import {
   buildQuickCommandArgs,
   formatPowerShellCommand,
   formatShellCommand,
-} from "../utils/executionPlan";
-import { parseCommandLine, serializeCommandLine } from "../utils/args";
+} from "../../../shared/ffmpeg/execution-plan";
+import { parseCommandLine, serializeCommandLine } from "../../../shared/ffmpeg/args";
 
 function baseParams(overrides: Partial<FFmpegParams> = {}): FFmpegParams {
   return {

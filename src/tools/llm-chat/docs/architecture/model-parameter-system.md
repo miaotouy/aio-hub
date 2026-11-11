@@ -1,6 +1,6 @@
 # 模型参数配置系统 (Model Parameter System)
 
-为了应对日益复杂的模型能力差异，系统构建了一套分层、动态且高度可扩展的参数配置引擎（核心类型定义见 [`types/llm.ts`](../../types/llm.ts) 中的 `LlmParameters`），实现了从基础采样、结构化输出、原生工具调用到多模态输出与上下文后处理的全方位控制。
+为了应对日益复杂的模型能力差异，系统构建了一套分层、动态且高度可扩展的参数配置引擎（核心类型定义见 [`types/llm.ts`](../../../../shared/chat/llm.ts) 中的 `LlmParameters`），实现了从基础采样、结构化输出、原生工具调用到多模态输出与上下文后处理的全方位控制。
 
 ## 1. 分层配置架构
 
@@ -77,7 +77,7 @@
 
 ## 3. 动态能力适配 (`ModelParametersEditor`)
 
-共享编辑器位于 [`ModelParametersEditor.vue`](../../../agent-manager/components/parameters/ModelParametersEditor.vue)，由 [`parameterConfigs`](../../config/parameter-config.ts) 驱动单条参数控件，分组、搜索元数据和模型可见性规则集中在 [`parameterEditorConfig.ts`](../../../agent-manager/components/parameters/parameterEditorConfig.ts)。
+共享编辑器位于 [`ModelParametersEditor.vue`](../../../agent-manager/components/parameters/ModelParametersEditor.vue)，由 [`parameterConfigs`](../../../../shared/chat/parameter-config.ts) 驱动单条参数控件，分组、搜索元数据和模型可见性规则集中在 [`parameterEditorConfig.ts`](../../../agent-manager/components/parameters/parameterEditorConfig.ts)。
 
 智能体完整设置页提供「模型参数」「上下文」两页：前者承载模型选择、基础参数、高级参数、安全设置、特殊功能与自定义参数，后者承载上下文管理、压缩、后处理与图片压缩。聊天侧边栏保留全部原有分组和操作入口。两个入口通过 [`useAgentModelContext`](../../../agent-manager/composables/useAgentModelContext.ts) 解析目标智能体的模型、渠道和 Token 上限，并复用同一套参数控件与预算联动。
 

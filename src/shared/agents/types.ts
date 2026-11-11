@@ -14,12 +14,12 @@
 import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
-} from "@/tools/rich-text-renderer/types";
+} from "@/shared/rich-text/types";
 import type { VariableConfig } from "@/tools/llm-chat/types/sessionVariable";
-import type { AgentKnowledgeAccess } from "@/tools/knowledge-base/types";
+import type { AgentKnowledgeAccess } from "@/shared/knowledge/types";
 import type { ChatMessageNode } from "@/tools/llm-chat/types/message";
 import type { MessageRole } from "@/tools/llm-chat/types/common";
-import type { LlmParameters } from "@/tools/llm-chat/types/llm";
+import type { LlmParameters } from "@/shared/chat/llm";
 import type { Asset } from "@/types/asset-management";
 
 /**
@@ -465,7 +465,7 @@ export interface AgentBaseConfig {
    * 正则管道配置
    * 用于对消息内容进行动态清洗、格式转换等
    */
-  regexConfig?: import("@/tools/llm-chat/types/chatRegex").ChatRegexConfig;
+  regexConfig?: import("@/shared/chat/chat-regex").ChatRegexConfig;
 
   /**
    * 交互行为配置

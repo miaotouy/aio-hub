@@ -10,7 +10,7 @@ import {
 import { assetPath } from "../host/asset-path";
 import { FileSecurity, type AgentFileSecurity } from "../host/file-security";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
-import type { PipelineAttachment } from "../../tools/llm-chat/types/pipeline-attachment";
+import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 
 const MAX_BYTES = 64 * 1024 * 1024;
 export interface ContextAttachmentHost {

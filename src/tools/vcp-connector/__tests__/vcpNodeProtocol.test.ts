@@ -1,4 +1,4 @@
-import { presentFileOperationResult } from "@/tools/aio-file-operator/utils/agentResult";
+import { presentFileOperationResult } from "@/shared/file-operator/agent-result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VcpNodeProtocol as Protocol } from "@/shared/vcp/node-protocol";
 const readTransfer = vi.fn(),

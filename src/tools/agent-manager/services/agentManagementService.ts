@@ -33,7 +33,7 @@ import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useAgentStore } from "../stores/agentStore";
 import { getLocalISOString } from "@/utils/time";
-import { stripDefaultContextCompressionPromptsFromParameters } from "@/tools/llm-chat/types/llm";
+import { stripDefaultContextCompressionPromptsFromParameters } from "@/shared/chat/llm";
 import type { ChatMessageNode } from "@/tools/llm-chat/types/message";
 import type { ChatAgent } from "../types/agent";
 import type { ToolContext } from "@/services/types";

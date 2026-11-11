@@ -17,7 +17,7 @@ import type {
   ContextProcessor,
   PipelineContext,
 } from "../../../types/pipeline";
-import { resolveEffectiveImageMaxDimension } from "../image-dimensions";
+import { resolveEffectiveImageMaxDimension } from "../../../../../shared/chat/image-dimensions";
 
 import type { ContextTokenPorts } from "../ports";
 

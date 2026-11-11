@@ -3,7 +3,7 @@ import type {
   InputToolbarActionId,
   InputToolbarLayout,
   InputToolbarStatusId,
-} from "../types/input-toolbar";
+} from "../../tools/llm-chat/types/input-toolbar";
 
 export const INPUT_TOOLBAR_ACTION_IDS: InputToolbarActionId[] = [
   "attachment",

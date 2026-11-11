@@ -6,7 +6,7 @@ import {
   getKnowledgeFileName,
 } from "../../core/formats";
 import { importPaths, selectImportPaths } from "../importService";
-import type { KnowledgeImportFailure } from "../../types";
+import type { KnowledgeImportFailure } from "../../../../shared/knowledge/types";
 
 vi.mock("@/platform/native/dialog", () => ({ open: vi.fn() }));
 

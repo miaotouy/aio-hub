@@ -1,8 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ChatGenerationCommand } from "../../shared/runtime/chat-generation";
-import { normalizeKnowledgeReference } from "../../tools/knowledge-base/core/reference";
-import { normalizeVirtualAttachments } from "../../tools/llm-chat/utils/virtualAttachments";
+import { normalizeKnowledgeReference } from "../../shared/knowledge/reference";
+import { normalizeVirtualAttachments } from "../../shared/chat/virtual-attachments";
 import { assertArguments } from "../tools/types";
 import { fail, identity } from "./document";
 export function generationCommand(value: unknown): ChatGenerationCommand {

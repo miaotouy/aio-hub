@@ -15,7 +15,7 @@
 import type {
   ChannelToolHandling,
   LlmProfile,
-} from "../../../../types/llm-profiles";
+} from "../../types/llm-profiles";
 
 export type ChannelToolHandlingSource =
   "explicit" | "same-host-heuristic" | "default";

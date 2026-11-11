@@ -75,11 +75,11 @@ import type {
   MarkdownStyleOption,
   AstNode,
   RichTextContext,
-} from "./types";
-import { RendererVersion, RICH_TEXT_CONTEXT_KEY } from "./types";
+} from "../../shared/rich-text/types";
+import { RendererVersion, RICH_TEXT_CONTEXT_KEY } from "../../shared/rich-text/types";
 import { transformVcpTextOutsideBatches } from "@/utils/vcpToolBatch";
 import { applyRegexRules } from "@/tools/llm-chat/utils/chatRegexUtils";
-import type { ChatRegexRule } from "@/tools/llm-chat/types/chatRegex";
+import type { ChatRegexRule } from "@/shared/chat/chat-regex";
 
 /**
  * 防御性处理：检测裸 HTML 页面并自动包裹在代码块中

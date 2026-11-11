@@ -176,7 +176,7 @@ import {
   AlertCircle,
 } from "lucide-vue-next";
 import { customMessage } from "@/utils/customMessage";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../types";
+import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
 import { calculatorProxy } from "@/tools/token-calculator/worker/calculator.proxy";
 
 const props = defineProps<{

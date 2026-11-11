@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type {
   KnowledgeReference,
   KnowledgeToolSearchResponse,
-} from "@/tools/knowledge-base/types";
+} from "@/shared/knowledge/types";
 import type { ChatMessageNode, ChatSessionDetail } from "../types";
 import {
   completeExplicitKnowledgeToolEvent,

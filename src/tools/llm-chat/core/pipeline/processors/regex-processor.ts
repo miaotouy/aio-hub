@@ -21,7 +21,7 @@ import type {
   ChatRegexConfig,
   ChatRegexRule,
   MessageRole,
-} from "../../../types/chatRegex";
+} from "../../../../../shared/chat/chat-regex";
 import { parseRegexString } from "../regex";
 
 import type { ContextLogger } from "../ports";

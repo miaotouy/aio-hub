@@ -27,13 +27,13 @@ import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
   CopyOptions,
-} from "../types";
+} from "../../../shared/rich-text/types";
 import type {
   ChatRegexConfig,
   ChatRegexRule,
-} from "@/tools/llm-chat/types/chatRegex";
-import { createDefaultChatRegexConfig } from "@/tools/llm-chat/types/chatRegex";
-import { RendererVersion } from "../types";
+} from "@/shared/chat/chat-regex";
+import { createDefaultChatRegexConfig } from "@/shared/chat/chat-regex";
+import { RendererVersion } from "../../../shared/rich-text/types";
 import { createConfigManager } from "@/utils/configManager";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";

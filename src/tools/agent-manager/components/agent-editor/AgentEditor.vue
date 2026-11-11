@@ -33,7 +33,7 @@ import PersonalitySection from "./sections/PersonalitySection.vue";
 import ModelConfigSection from "./sections/ModelConfigSection.vue";
 import { useAgentModelContext } from "../../composables/useAgentModelContext";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
-import { parameterConfigs } from "@/tools/llm-chat/config/parameter-config";
+import { parameterConfigs } from "@/shared/chat/parameter-config";
 import {
   isEditorParameterVisible,
   isSafetySettingsVisible,

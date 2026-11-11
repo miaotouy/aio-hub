@@ -20,7 +20,7 @@ import {
   snapToKeyframe,
   trimNameTag,
   validateTrimRange,
-} from "../utils/trim";
+} from "../../../shared/ffmpeg/trim";
 
 describe("parseTrimTime", () => {
   it("解析 HH:MM:SS.mmm", () => {

@@ -8,7 +8,7 @@ import type {
   ChatTokenEstimate,
 } from "../../shared/runtime/chat-tokens";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
-import { resolveEffectiveImageMaxDimension } from "../../tools/llm-chat/core/pipeline/image-dimensions";
+import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createContextAttachments } from "./context-attachments";
 import { createBackendMacroScope } from "./macros";
@@ -16,7 +16,7 @@ import { prepareTokenInput } from "../../tools/llm-chat/core/context-utils/token
 import { updateSessionTokenMetadata } from "./token-metadata";
 import { validateTokenMetadata, validateInputTokens } from "./token-command";
 import { ChatContextError, contextRequestId } from "./context-command";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createModuleLogger } from "../logging";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 const logger = createModuleLogger("backend/chat/tokens");

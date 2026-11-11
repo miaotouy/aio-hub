@@ -7,7 +7,7 @@ import {
 import type {
   AgentKnowledgeAccess,
   KnowledgeLibrarySummary,
-} from "../../types";
+} from "../../../../shared/knowledge/types";
 
 const { listKnowledgeForAgent } = vi.hoisted(() => ({
   listKnowledgeForAgent: vi.fn(),

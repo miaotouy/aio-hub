@@ -32,9 +32,9 @@ import agentTypes from "@/tools/agent-manager/types/agent.ts?raw";
 // @ts-ignore
 import messageTypes from "@/tools/llm-chat/types/message.ts?raw";
 // @ts-ignore
-import llmTypes from "@/tools/llm-chat/types/llm.ts?raw";
+import llmTypes from "@/shared/chat/llm.ts?raw";
 // @ts-ignore
-import chatRegexTypes from "@/tools/llm-chat/types/chatRegex.ts?raw";
+import chatRegexTypes from "@/shared/chat/chat-regex.ts?raw";
 // @ts-ignore
 import sessionVariableTypes from "@/tools/llm-chat/types/sessionVariable.ts?raw";
 // @ts-ignore

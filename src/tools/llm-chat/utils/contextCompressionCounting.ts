@@ -18,7 +18,7 @@ import {
   type ContextCompressionConfig,
   type ContextCompressionCounts,
   type ContextCompressionCountUnit,
-} from "../types/llm";
+} from "../../../shared/chat/llm";
 
 /** 输入为当前分支中可见的普通消息，保留原生与 VCP 工具链的顺序。 */
 export function groupCompressionMessages(

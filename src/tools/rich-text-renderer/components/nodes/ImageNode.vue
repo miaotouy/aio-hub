@@ -91,7 +91,7 @@ import {
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { ZoomIn, Copy, Download, Check } from "lucide-vue-next";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../types";
+import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
 import { customMessage } from "@/utils/customMessage";
 import {
   MISSING_IMAGE_PLACEHOLDER_BACKGROUND,

@@ -75,7 +75,7 @@ export interface ServiceMetadata {
 }
 
 import type { LocalMediaReference } from "@/types/local-media";
-import type { AgentKnowledgeAccess } from "@/tools/knowledge-base/types";
+import type { AgentKnowledgeAccess } from "@/shared/knowledge/types";
 
 export interface StartupConfig {
   /** 启动项的显示名称 */

@@ -25,8 +25,8 @@ import type {
 } from "../types/agentImportExport";
 import type { LlmProfile } from "@/types/llm-profiles";
 import type { ChatMessageNode } from "@/tools/llm-chat/types/message";
-import type { ChatRegexRule } from "@/tools/llm-chat/types/chatRegex";
-import type { LlmParameters } from "@/tools/llm-chat/types/llm";
+import type { ChatRegexRule } from "@/shared/chat/chat-regex";
+import type { LlmParameters } from "@/shared/chat/llm";
 import { AgentCategory, DEFAULT_TOOL_CALL_CONFIG } from "../types/agent";
 import { isSameHost } from "@/tools/llm-chat/composables/useIsVcpChannel";
 

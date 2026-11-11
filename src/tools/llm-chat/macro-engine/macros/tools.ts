@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { ContextDependencyError } from "../../core/pipeline/errors";
+import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import type { ToolAgentReference } from "../../../../shared/runtime/tools";
 import type { MacroRegistry } from "../MacroRegistry";
 import { MacroPhase, MacroType } from "../runtime/definitions";

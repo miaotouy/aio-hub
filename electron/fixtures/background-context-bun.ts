@@ -16,7 +16,7 @@ import {
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../src/background-runtime/protocol";
 import type { ContextPreviewData } from "../../src/tools/llm-chat/types/context";
 import { createPreviewBuilder } from "../../src/tools/llm-chat/core/context-utils/preview-runtime";
-import { DEFAULT_SETTINGS } from "../../src/tools/llm-chat/config/defaultSettings";
+import { DEFAULT_SETTINGS } from "../../src/shared/chat/default-settings";
 import { CONTEXT_ANCHORS } from "../../src/shared/chat/anchors";
 import { TokenCalculatorEngine } from "../../src/tools/token-calculator/core/tokenCalculatorEngine";
 import type { PipelineContext } from "../../src/tools/llm-chat/types/pipeline";
@@ -26,7 +26,7 @@ import { createInterface } from "node:readline";
 import { BackgroundHostClient } from "../../src/background-runtime/host/client";
 import { BackgroundRuntimeServices } from "../../src/background-runtime/services";
 import type { HostServiceResponse } from "../../src/background-runtime/host/protocol";
-import type { PipelineAttachment } from "../../src/tools/llm-chat/types/pipeline-attachment";
+import type { PipelineAttachment } from "../../src/shared/chat/pipeline-attachment";
 import { longImageFixture } from "./raster-image";
 
 async function main() {

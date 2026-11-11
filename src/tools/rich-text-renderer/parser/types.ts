@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { AstNode, LlmThinkRule } from "../types";
+import type { AstNode, LlmThinkRule } from "../../../shared/rich-text/types";
 
 // ============ 令牌定义 ============
 

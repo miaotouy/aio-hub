@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createChatSettingsState } from "../chat-settings-state";
 import { normalizeChatSettings } from "../../../../../shared/chat/settings";
-import { DEFAULT_SETTINGS } from "../../../config/defaultSettings";
+import { DEFAULT_SETTINGS } from "../../../../../shared/chat/default-settings";
 import { DEFAULT_CONTINUATION_SETTINGS } from "../../../../../llm-apis/continuation";
 describe("chat continuation preferences", () => {
   it("starts with the shared policy and merges a partial legacy saved policy", () => {

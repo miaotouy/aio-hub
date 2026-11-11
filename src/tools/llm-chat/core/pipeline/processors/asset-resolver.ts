@@ -13,14 +13,14 @@
 // limitations under the License.
 
 import { BUILTIN_CONTEXT_PROCESSORS } from "../processor-catalogue";
-import { ContextDependencyError } from "../errors";
+import { ContextDependencyError } from "../../../../../shared/chat/context-errors";
 import type {
   ContextProcessor,
   PipelineContext,
 } from "../../../types/pipeline";
 import type { LlmMessageContent } from "../../../../../llm-apis/common";
 import type { ContextResizeOptions as ResizeOptions } from "../service-ports";
-import type { PipelineAttachment } from "../../../types/pipeline-attachment";
+import type { PipelineAttachment } from "../../../../../shared/chat/pipeline-attachment";
 
 import { runContextOperation } from "../runContextOperation";
 import type { AssetResolverPorts } from "../service-ports";

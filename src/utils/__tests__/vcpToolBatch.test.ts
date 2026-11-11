@@ -6,7 +6,7 @@ import {
 } from "../vcpToolBatch";
 import { CustomParser } from "@/tools/rich-text-renderer/core/CustomParser";
 import { VcpToolCallingProtocol } from "@/tools/tool-calling/core/protocols/vcp-protocol";
-import type { AstNode, VcpRoleNode } from "@/tools/rich-text-renderer/types";
+import type { AstNode, VcpRoleNode } from "@/shared/rich-text/types";
 
 const stamp = "2026-10-30T11:16:59.391+08:00";
 const start = (time = stamp) => `<<<[VCP_TOOL_BATCH_START:${time}]>>>`;

@@ -18,13 +18,13 @@ import type {
   LlmMessageContent,
   LlmReasoningArtifact,
 } from "@/llm-apis/common";
-import type { LlmParameters } from "./llm";
-import type { ModelIdentifier } from "./llm";
+import type { LlmParameters } from "../../../shared/chat/llm";
+import type { ModelIdentifier } from "../../../shared/chat/llm";
 import type { Asset, AssetMetadata } from "@/types/asset-management";
 import type { ChatMessageNode, InjectionStrategy } from "./message";
 import type { ChatSessionIndex, ChatSessionDetail } from "./session";
 import type { STWorldbookPosition } from "@/tools/st-worldbook-manager/types/worldbook";
-import type { PipelineAttachment } from "./pipeline-attachment";
+import type { PipelineAttachment } from "../../../shared/chat/pipeline-attachment";
 
 /**
  * 虚拟节点 ID 前缀

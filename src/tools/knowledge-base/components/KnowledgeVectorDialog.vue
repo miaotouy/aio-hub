@@ -135,7 +135,7 @@ import {
   switchKnowledgeEmbeddingRoute,
   vectorizeKnowledgeLibrary,
 } from "../services/service";
-import type { KnowledgeIndexStatus, KnowledgeLibrary } from "../types";
+import type { KnowledgeIndexStatus, KnowledgeLibrary } from "../../../shared/knowledge/types";
 import { normalizeKnowledgeLibraryConfig } from "../config";
 
 const props = defineProps<{

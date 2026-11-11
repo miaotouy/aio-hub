@@ -24,7 +24,7 @@ import {
 } from "./fixtures/raster-image";
 import { installBundledTokenizerFixture } from "./fixtures/tokenizer-assets";
 import type { LlmModelInfo } from "../src/types/llm-profiles";
-import type { PipelineAttachment } from "../src/tools/llm-chat/types/pipeline-attachment";
+import type { PipelineAttachment } from "../src/shared/chat/pipeline-attachment";
 
 let root: string, app: string;
 let runtime: BackgroundContextServices | undefined;

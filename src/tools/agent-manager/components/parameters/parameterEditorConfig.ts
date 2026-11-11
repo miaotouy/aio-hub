@@ -20,7 +20,7 @@ import type {
   ProviderType,
 } from "@/types/llm-profiles";
 import { getModelFamily } from "@/llm-apis/request-builder";
-import { parameterConfigs } from "@/tools/llm-chat/config/parameter-config";
+import { parameterConfigs } from "@/shared/chat/parameter-config";
 
 export const MODEL_PARAMETER_GROUPS = [
   "basic",

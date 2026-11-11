@@ -13,8 +13,8 @@
 // limitations under the License.
 
 import type { FFmpegParams } from "../types";
-import { resolveVideoQuality } from "./executionPlan";
-import { hasTrimRange, trimNameTag } from "./trim";
+import { resolveVideoQuality } from "../../../shared/ffmpeg/execution-plan";
+import { hasTrimRange, trimNameTag } from "../../../shared/ffmpeg/trim";
 
 export interface NamingContext {
   inputFileName: string;

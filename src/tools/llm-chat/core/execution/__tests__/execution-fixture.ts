@@ -14,7 +14,7 @@ import {
   type ChatResponsePorts,
 } from "../responseHandler";
 import { executionNodes } from "@/backend/chat/execution-nodes";
-import { DEFAULT_SETTINGS } from "../../../config/defaultSettings";
+import { DEFAULT_SETTINGS } from "../../../../../shared/chat/default-settings";
 import { isAbortError, isTimeoutError } from "@/llm-apis/errors";
 import {
   appendStreamingMessageChunk,

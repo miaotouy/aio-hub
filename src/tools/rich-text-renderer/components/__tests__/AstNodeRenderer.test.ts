@@ -5,7 +5,7 @@ import { mount } from "@vue/test-utils";
 import { defineComponent, h, nextTick, ref } from "vue";
 import { describe, expect, it } from "vitest";
 import AstNodeRenderer from "../AstNodeRenderer";
-import { RICH_TEXT_CONTEXT_KEY, type AstNode } from "../../types";
+import { RICH_TEXT_CONTEXT_KEY, type AstNode } from "../../../../shared/rich-text/types";
 
 function text(id: string, content: string): AstNode {
   return {

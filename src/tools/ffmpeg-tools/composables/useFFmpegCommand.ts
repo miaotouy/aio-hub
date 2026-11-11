@@ -16,7 +16,7 @@ import { platform } from "@/platform/native/os";
 import {
   formatShellCommand,
   type FFmpegExecutionPlan,
-} from "../utils/executionPlan";
+} from "../../../shared/ffmpeg/execution-plan";
 
 /** 原生平台在进程生命周期内固定；浏览器预览使用 POSIX 引用。 */
 export function useFFmpegCommand() {

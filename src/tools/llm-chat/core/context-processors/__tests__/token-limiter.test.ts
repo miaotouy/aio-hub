@@ -7,7 +7,7 @@ import type { ProcessableMessage } from "../../../types/context";
 import { getAttachmentBuffer } from "../../context-utils/attachment-binary";
 import { loadImageFromBuffer } from "@/utils/imageProcessor";
 import { planImageSlices } from "@/tools/smart-ocr/utils/imageSlicing";
-import type { PipelineAttachment } from "../../../types/pipeline-attachment";
+import type { PipelineAttachment } from "../../../../../shared/chat/pipeline-attachment";
 import type { LlmReasoningArtifact } from "@/llm-apis/common";
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({ debug() {}, info() {}, warn() {} }),

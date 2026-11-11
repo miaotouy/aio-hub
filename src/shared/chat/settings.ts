@@ -1,10 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { DEFAULT_SETTINGS } from "../../tools/llm-chat/config/defaultSettings";
+import { DEFAULT_SETTINGS } from "./default-settings";
 import { normalizeContinuationSettings } from "../../llm-apis/continuation";
-import { normalizeInputToolbarLayout } from "../../tools/llm-chat/config/inputToolbar";
-import { normalizeMessageToolbarLayout } from "../../tools/llm-chat/config/messageToolbar";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { normalizeInputToolbarLayout } from "./input-toolbar";
+import { normalizeMessageToolbarLayout } from "./message-toolbar";
+import { ContextDependencyError } from "./context-errors";
 import type { ChatSettings } from "../../tools/llm-chat/types/settings";
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);

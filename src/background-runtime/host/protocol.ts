@@ -36,7 +36,7 @@ export interface BackgroundHostServices {
   };
   "context.knowledge.listLibraries": {
     params: undefined;
-    result: import("../../tools/knowledge-base/types").KnowledgeLibrary[];
+    result: import("../../shared/knowledge/types").KnowledgeLibrary[];
   };
   "context.recall.archive": {
     params: import("../../shared/runtime/native-database-archive").NativeDatabaseArchiveRequest;

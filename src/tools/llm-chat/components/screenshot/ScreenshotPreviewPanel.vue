@@ -300,9 +300,9 @@ interface Props {
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   isSending?: boolean;
-  llmThinkRules?: import("@/tools/rich-text-renderer/types").LlmThinkRule[];
-  richTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
-  userRichTextStyleOptions?: import("@/tools/rich-text-renderer/types").RichTextRendererStyleOptions;
+  llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
+  richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
+  userRichTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   collapseStrategy: CollapseStrategy;
   /** 截图容器宽度 (CSS px), 默认 720 */
   width: number;

@@ -12,12 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { LocalMediaReference } from "../../../types/local-media";
+import type { LocalMediaReference } from "../../types/local-media";
 import type {
   Asset,
   AssetMetadata,
   AssetType,
-} from "../../../types/asset-management";
+} from "../../types/asset-management";
 
 /**
  * 发送管道内部的轻量附件表示。
@@ -51,7 +51,7 @@ export function isPipelineAttachment(
 }
 
 export function fromVirtualTextAttachment(
-  attachment: import("./virtual-attachment").VirtualTextAttachment
+  attachment: import("../../tools/llm-chat/types/virtual-attachment").VirtualTextAttachment
 ): PipelineAttachment {
   return {
     id: attachment.id,

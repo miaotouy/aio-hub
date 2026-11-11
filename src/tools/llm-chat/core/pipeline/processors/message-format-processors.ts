@@ -32,7 +32,7 @@ import type {
 import type { ProcessableMessage } from "../../../types/context";
 import type { LlmMessageContent } from "../../../../../llm-apis/common";
 import type { LlmModelInfo } from "../../../../../types/llm-profiles";
-import type { ContextPostProcessRule } from "../../../types/llm";
+import type { ContextPostProcessRule } from "../../../../../shared/chat/llm";
 
 import type { ContextTokenPorts } from "../ports";
 

@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createChatSettingsState } from "../chat-settings-state";
-import { DEFAULT_SETTINGS } from "../../../config/defaultSettings";
-import { createDefaultMessageToolbarLayout } from "../../../config/messageToolbar";
+import { DEFAULT_SETTINGS } from "../../../../../shared/chat/default-settings";
+import { createDefaultMessageToolbarLayout } from "../../../../../shared/chat/message-toolbar";
 import {
   createCompactToolbarLayout,
   createLegacyToolbarLayout,
-} from "../../../config/inputToolbar";
+} from "../../../../../shared/chat/input-toolbar";
 const save = vi.fn();
 let saved = structuredClone(DEFAULT_SETTINGS);
 let chat: ReturnType<typeof createChatSettingsState>;

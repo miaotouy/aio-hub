@@ -393,12 +393,12 @@ import type {
   ChatRegexConfig,
   ChatRegexPreset,
   ChatRegexRule,
-} from "../../types/chatRegex";
+} from "../../../../shared/chat/chat-regex";
 import {
   createDefaultChatRegexConfig,
   createChatRegexPreset,
   createChatRegexRule,
-} from "../../types/chatRegex";
+} from "../../../../shared/chat/chat-regex";
 import {
   convertFromSillyTavern,
   convertSillyTavernArrayToPreset,

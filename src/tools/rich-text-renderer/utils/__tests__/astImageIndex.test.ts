@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, it } from "vitest";
-import type { AstNode } from "../../types";
+import type { AstNode } from "../../../../shared/rich-text/types";
 import { createAstImageIndex } from "../astImageIndex";
 
 const image = (src: string): AstNode => ({

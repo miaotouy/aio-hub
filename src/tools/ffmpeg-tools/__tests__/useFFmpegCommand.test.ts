@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { buildExecutionPlan, formatShellCommand } from "../utils/executionPlan";
+import { buildExecutionPlan, formatShellCommand } from "../../../shared/ffmpeg/execution-plan";
 import { useFFmpegCommand } from "../composables/useFFmpegCommand";
 const { platform } = vi.hoisted(() => ({ platform: vi.fn() }));
 vi.mock("@/platform/native/os", () => ({ platform }));

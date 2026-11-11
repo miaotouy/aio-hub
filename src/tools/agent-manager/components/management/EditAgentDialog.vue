@@ -36,7 +36,7 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useAgentStore } from "../../stores/agentStore";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { createDefaultChatRegexConfig } from "@/tools/llm-chat/types/chatRegex";
+import { createDefaultChatRegexConfig } from "@/shared/chat/chat-regex";
 import {
   DEFAULT_TOOL_CALL_CONFIG,
   DEFAULT_SUB_AGENT_CONFIG,
@@ -50,7 +50,7 @@ import MiniAgentList from "./MiniAgentList.vue";
 import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
-} from "@/tools/rich-text-renderer/types";
+} from "@/shared/rich-text/types";
 
 interface Props {
   saveAgent: (

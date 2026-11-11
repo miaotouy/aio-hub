@@ -9,12 +9,12 @@ import {
   planImageSlicesFromVariances,
   type ImageSlicePlan,
   type LongImageSlicingConfig,
-} from "../../tools/smart-ocr/utils/imageSlicePlan";
+} from "../../shared/ocr/image-slice-plan";
 import {
   toPipelineAttachment,
   type AttachmentLike,
   type PipelineAttachment,
-} from "../../tools/llm-chat/types/pipeline-attachment";
+} from "../../shared/chat/pipeline-attachment";
 import type { TokenCalculationScope } from "../../tools/token-calculator/core/messageTokenCalculator";
 import type { SlicerConfig } from "../../tools/smart-ocr/types";
 import type { NodeContextAttachments } from "./attachments";

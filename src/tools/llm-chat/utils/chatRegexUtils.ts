@@ -24,7 +24,7 @@ import type {
   ChatRegexPreset,
   ChatRegexRule,
   MessageRole,
-} from "../types/chatRegex";
+} from "../../../shared/chat/chat-regex";
 import { parseRegexString } from "../core/pipeline/regex";
 import type { MacroContext } from "../macro-engine/MacroContext";
 import { MacroProcessor } from "../macro-engine/MacroProcessor";

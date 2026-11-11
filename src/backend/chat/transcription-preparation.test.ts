@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { ChatTranscriptionTasks } from "./transcription-tasks";
 import { ChatTranscriptionPreparation } from "./transcription-preparation";
-import { DEFAULT_SETTINGS } from "../../tools/llm-chat/config/defaultSettings";
+import { DEFAULT_SETTINGS } from "../../shared/chat/default-settings";
 import type {
   ExecuteOptions,
   ChatTranscriptionRuntime,

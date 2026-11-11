@@ -277,7 +277,7 @@ import { customMessage } from "@/utils/customMessage";
 import type {
   RichTextRendererStyleOptions,
   MarkdownStyleOption,
-} from "../../types";
+} from "../../../../shared/rich-text/types";
 import StyleItemEditor from "./StyleItemEditor.vue";
 
 const props = defineProps<{

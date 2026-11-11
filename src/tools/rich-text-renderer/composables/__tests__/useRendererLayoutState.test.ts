@@ -12,7 +12,7 @@ import {
   useRendererDisplay,
   rendererReadingScopeKey,
 } from "../useRendererDisplay";
-import type { AstNode } from "../../types";
+import type { AstNode } from "../../../../shared/rich-text/types";
 
 // Protect ownership across superseded async responses and display-tree removal.
 it("ignores obsolete settlement and releases pending layout when its owner is removed", () => {

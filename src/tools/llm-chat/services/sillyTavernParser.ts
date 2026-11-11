@@ -27,9 +27,9 @@ import type {
 } from "@/tools/agent-manager/types/agent";
 import type { ChatMessageNode, InjectionStrategy } from "../types/message";
 import type { MessageRole } from "../types/common";
-import type { LlmParameters } from "../types/llm";
+import type { LlmParameters } from "../../../shared/chat/llm";
 import { pick } from "lodash-es";
-import type { ChatRegexConfig } from "../types/chatRegex";
+import type { ChatRegexConfig } from "../../../shared/chat/chat-regex";
 import {
   convertSillyTavernArrayToPreset,
   type SillyTavernRegexScript,

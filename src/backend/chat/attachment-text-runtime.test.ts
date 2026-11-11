@@ -9,7 +9,7 @@ import { BackgroundRuntimeServices } from "../../background-runtime/services";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../background-runtime/protocol";
 import type { Asset } from "../../types/asset-management";
 import type { ChatAttachmentTextResult } from "../../shared/runtime/chat-attachment-text";
-import { textCharacterCount } from "../../tools/llm-chat/utils/virtualAttachments";
+import { textCharacterCount } from "../../shared/chat/virtual-attachments";
 let root: string,
   runtime: BackgroundRuntimeServices,
   assets: Map<string, Asset>;

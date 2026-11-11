@@ -16,8 +16,8 @@ import { MESSAGE_TOOLBAR_ACTIONS } from "./messageToolbarActions";
 import {
   createDefaultMessageToolbarLayout,
   normalizeMessageToolbarLayout,
-} from "../../config/messageToolbar";
-import { reorderToolbarIds } from "../../config/inputToolbar";
+} from "../../../../shared/chat/message-toolbar";
+import { reorderToolbarIds } from "../../../../shared/chat/input-toolbar";
 import type { MessageToolbarLayout } from "../../types/message-toolbar";
 
 const props = defineProps<{

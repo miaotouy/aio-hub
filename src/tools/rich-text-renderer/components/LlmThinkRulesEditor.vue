@@ -141,7 +141,7 @@
 import { ref, watch } from "vue";
 import { Plus, Edit, Delete, ArrowDown } from "@element-plus/icons-vue";
 import { ElMessageBox } from "element-plus";
-import type { LlmThinkRule } from "../types";
+import type { LlmThinkRule } from "../../../shared/rich-text/types";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import customMessage from "@/utils/customMessage";
 

@@ -108,7 +108,7 @@ import type {
   SessionPreviewResult,
 } from "@/shared/runtime/session-exports";
 import { ref, computed, watch } from "vue";
-import { EXPORT_MESSAGE_ROLES } from "../../utils/exportRoles";
+import { EXPORT_MESSAGE_ROLES } from "../../../../shared/chat/export-roles";
 import { ElButton } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import ExportOptionsPanel from "./ExportOptionsPanel.vue";
@@ -120,7 +120,7 @@ import { sanitizeFilename } from "@/utils/fileUtils";
 import { save } from "@/platform/native/dialog";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { getEffectiveMessageCount } from "../../utils/sessionMessageCount";
+import { getEffectiveMessageCount } from "../../../../shared/chat/session-message-count";
 import { formatDateTime, getAppTimezone } from "@/utils/time";
 
 interface Props {

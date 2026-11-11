@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { ContextDependencyError } from "../pipeline/errors";
+import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import type { ContextServicePorts } from "../pipeline/ports";
 import type { DocxParseResult } from "../../../../utils/docx-core";
 import { isDocxAssetLike } from "../../../../utils/document-types";
@@ -26,7 +26,7 @@ import {
   toPipelineAttachment,
   type AttachmentLike,
   type PipelineAttachment,
-} from "../../types/pipeline-attachment";
+} from "../../../../shared/chat/pipeline-attachment";
 export interface ZipDocumentSplitResult {
   /** 含图片占位符的纯文本 */
   text: string;

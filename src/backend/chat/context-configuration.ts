@@ -13,7 +13,7 @@ import { RecallWorkspaceRepository } from "../recall/workspace";
 import { ChatSettingsRepository } from "./settings-repository";
 import { setTimeout as delay } from "node:timers/promises";
 import { applicationPath } from "../../background-runtime/host/application-files";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 import {
   WorldbooksRepository,
   WorldbooksError,

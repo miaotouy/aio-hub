@@ -1,7 +1,7 @@
-import { createKnowledgeReferenceService } from "../core/reference";
+import { createKnowledgeReferenceService } from "../../../shared/knowledge/reference";
 import { listKnowledgeForAgent, searchKnowledgeForAgent } from "./application";
 import { runKnowledgeResearch } from "./research";
-export * from "../core/reference";
+export * from "../../../shared/knowledge/reference";
 export const {
   validateKnowledgeReferenceForAgent,
   executeKnowledgeReferenceSearch,

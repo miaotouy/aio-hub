@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 
-import type { VirtualTextAttachment } from "../types/virtual-attachment";
+import type { VirtualTextAttachment } from "../../tools/llm-chat/types/virtual-attachment";
 
 export const DEFAULT_TEXT_ATTACHMENT_THRESHOLD = 3000;
 export const LARGE_TEXT_ATTACHMENT_BYTES = 1024 * 1024;

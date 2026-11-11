@@ -17,7 +17,7 @@
  * 负责创建宏上下文和处理宏的纯函数
  */
 
-import { ContextDependencyError } from "../../core/pipeline/errors";
+import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,

@@ -5,7 +5,7 @@ import type { PipelineContext } from "../../types/pipeline";
 import type {
   AttachmentLike,
   PipelineAttachment,
-} from "../../types/pipeline-attachment";
+} from "../../../../shared/chat/pipeline-attachment";
 import type {
   TranscriptionReadPorts,
   createAttachmentResolution,

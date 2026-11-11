@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 import { CustomParser } from "../../src/tools/rich-text-renderer/core/CustomParser";
-import type { AstNode } from "../../src/tools/rich-text-renderer/types";
+import type { AstNode } from "../../src/shared/rich-text/types";
 import fixture from "./fixtures/commonmark-0.31.2/spec.json";
 import { firstDifference, normalizeAst, normalizeHtml } from "./semantics";
 import { createReference } from "./reference";

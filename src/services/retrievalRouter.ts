@@ -7,7 +7,7 @@ import { searchKnowledge } from "@/tools/knowledge-base/services/service";
 import type {
   KnowledgeResult,
   KnowledgeSearchRequest,
-} from "@/tools/knowledge-base/types";
+} from "@/shared/knowledge/types";
 
 export type RetrievalMode = "recall" | "knowledge" | "mixed";
 

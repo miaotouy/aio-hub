@@ -20,11 +20,11 @@ import {
   type AssetDescriptionResult,
 } from "../../shared/runtime/agent-asset-descriptions";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
-import { resolveTranscriptionModelIdentifier } from "../../tools/transcription/utils/modelBinding";
+import { resolveTranscriptionModelIdentifier } from "../../shared/transcription/model-binding";
 import {
   cleanLlmOutput,
   detectModelRefusal,
-} from "../../tools/transcription/utils/text";
+} from "../../shared/transcription/text";
 import { AssetDescriptionSettingsRepository } from "./asset-description-settings";
 import type { TranscriptionSettingsRepository } from "../transcription/settings";
 import {

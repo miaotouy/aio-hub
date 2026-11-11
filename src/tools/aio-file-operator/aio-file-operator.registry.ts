@@ -8,7 +8,7 @@ import type {
 import * as actions from "./actions";
 import { fileOperatorMethods } from "@/shared/tools/file-operator-methods";
 import { parseAgentBoolean } from "@/utils/agentArgs";
-import { presentFileOperationResult } from "./utils/agentResult";
+import { presentFileOperationResult } from "../../shared/file-operator/agent-result";
 
 export class AioFileOperatorRegistry implements ToolRegistry {
   public readonly id = "aio-file-operator";

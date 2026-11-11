@@ -19,7 +19,7 @@ import {
   GenericHtmlNode,
   VideoNode,
   AudioNode,
-} from "../../types";
+} from "../../../../shared/rich-text/types";
 import {
   createTextNode,
   computeFingerprint,

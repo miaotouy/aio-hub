@@ -11,10 +11,10 @@ import {
   contextRequestId,
   validateContextPreview,
 } from "./context-command";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createPreviewBuilder } from "../../tools/llm-chat/core/context-utils/preview-runtime";
-import { resolveEffectiveImageMaxDimension } from "../../tools/llm-chat/core/pipeline/image-dimensions";
-import { resolveChannelToolHandling } from "../../tools/llm-chat/core/tool-calling/channel-tool-handling";
+import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
+import { resolveChannelToolHandling } from "../../shared/chat/channel-tool-handling";
 import { TokenCalculatorEngine } from "../../tools/token-calculator/core/tokenCalculatorEngine";
 import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";

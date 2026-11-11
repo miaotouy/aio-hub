@@ -15,12 +15,12 @@ import { portableSessionPart } from "./content";
 import {
   cloneVirtualAttachments,
   formatVirtualAttachments,
-} from "../../tools/llm-chat/utils/virtualAttachments";
+} from "./virtual-attachments";
 import { materializePresetMessage } from "@aiohub/agent-preset-core";
 import {
   filterExportMessages,
   filterSessionExportRoles,
-} from "../../tools/llm-chat/utils/exportRoles";
+} from "./export-roles";
 import type { ChatSessionDetail, ChatSessionIndex } from "./session";
 import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 import type { Asset } from "../../types/asset-management";

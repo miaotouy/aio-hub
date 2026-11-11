@@ -5,7 +5,7 @@
 import type {
   KnowledgeReference,
   KnowledgeToolSearchResponse,
-} from "@/tools/knowledge-base/types";
+} from "@/shared/knowledge/types";
 import type { KnowledgeResearchResult } from "@/tools/knowledge-base/core/research";
 import type { ChatMessageNode } from "../types/message";
 import type { ChatSessionDetail } from "../types/session";

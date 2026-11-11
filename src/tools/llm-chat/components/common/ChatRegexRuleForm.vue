@@ -250,7 +250,7 @@
 <script setup lang="ts">
 import { computed, ref, reactive } from "vue";
 import { ChevronRight } from "lucide-vue-next";
-import type { ChatRegexRule } from "../../types/chatRegex";
+import type { ChatRegexRule } from "../../../../shared/chat/chat-regex";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import {
   executeReplacementScript,

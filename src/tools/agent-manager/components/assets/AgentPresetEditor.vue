@@ -428,7 +428,7 @@ import {
 import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
-} from "@/tools/rich-text-renderer/types";
+} from "@/shared/rich-text/types";
 interface Props {
   modelValue?: ChatMessageNode[];
   height?: string;

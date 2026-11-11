@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { RenderPreset } from "../types";
+import type { RenderPreset } from "../../../shared/rich-text/types";
 
 const labels = [
   "胶囊容器末尾文字",

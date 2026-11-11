@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { createHash } from "node:crypto";
-import type { AstNode } from "../../src/tools/rich-text-renderer/types";
+import type { AstNode } from "../../src/shared/rich-text/types";
 import type { BenchCase } from "./bench-corpus";
 
 export interface Distribution {

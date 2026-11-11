@@ -14,7 +14,7 @@ import type {
   KnowledgeLibrary,
   KnowledgeLibraryIndexConfig,
   KnowledgeResult,
-} from "../../types";
+} from "../../../../shared/knowledge/types";
 
 const listKnowledgeLibraries = vi.hoisted(() => vi.fn());
 const searchKnowledgeDetailed = vi.hoisted(() => vi.fn());

@@ -1,13 +1,13 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { ref, shallowRef } from "vue";
-import { DEFAULT_SETTINGS } from "../../config/defaultSettings";
+import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";
 import {
   mergeContextDefaults,
   normalizeChatSettings,
 } from "../../../../shared/chat/settings";
-import { normalizeInputToolbarLayout } from "../../config/inputToolbar";
-import { normalizeMessageToolbarLayout } from "../../config/messageToolbar";
+import { normalizeInputToolbarLayout } from "../../../../shared/chat/input-toolbar";
+import { normalizeMessageToolbarLayout } from "../../../../shared/chat/message-toolbar";
 import type { ChatSettings } from "../../types/settings";
 import type { InputToolbarLayout } from "../../types/input-toolbar";
 import type { MessageToolbarLayout } from "../../types/message-toolbar";

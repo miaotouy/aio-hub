@@ -25,7 +25,7 @@ import {
   textCharacterCount,
   MAX_TEXT_ATTACHMENT_BYTES,
   MAX_TEXT_ATTACHMENTS,
-} from "../utils/virtualAttachments";
+} from "../../../shared/chat/virtual-attachments";
 import { customMessage } from "@/utils/customMessage";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useLlmChatStore } from "../stores/llmChatStore";

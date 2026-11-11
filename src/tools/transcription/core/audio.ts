@@ -24,9 +24,9 @@ import {
   cleanLlmOutput,
   detectRepetition,
   detectModelRefusal,
-} from "../utils/text";
+} from "../../../shared/transcription/text";
 import type { TranscriptionMediaPorts } from "./ports";
-import { buildExecutionPlan } from "../../ffmpeg-tools/utils/executionPlan";
+import { buildExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
 import type { TranscriptionAudioSource } from "../../../llm-apis/transcription-types";
 
 // 文件大小阈值：超过此值使用 Rust 代理，避免 IPC 阻塞（10MB）

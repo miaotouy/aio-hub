@@ -16,7 +16,7 @@ import {
   type DiffResult,
   type DiffOptions,
   DiffFuzzyMatchError,
-} from "../../tools/web-canvas/types/diff";
+} from "../canvas/diff";
 
 /**
  * Bigram Dice Coefficient 实现（纯函数，零依赖）

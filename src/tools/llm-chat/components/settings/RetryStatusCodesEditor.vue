@@ -19,7 +19,7 @@ import { computed } from "vue";
 import {
   parseRetryStatusCodes,
   DEFAULT_RETRY_STATUS_CODES,
-} from "../../utils/retryStatusCodes";
+} from "../../../../shared/chat/retry-status-codes";
 
 const props = defineProps<{
   modelValue?: string;

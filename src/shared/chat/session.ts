@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { HistoryEntry } from "../../tools/llm-chat/types/history";
-import type { LlmParameters } from "../../tools/llm-chat/types/llm";
+import type { LlmParameters } from "./llm";
 import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 
 /**

@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../tools/transcription/defaults";
+import { DEFAULT_TRANSCRIPTION_CONFIG } from "./defaults";
 import type { TranscriptionConfig } from "../../tools/transcription/types";
 export type { TranscriptionConfig };
 export const createDefaultTranscriptionConfig = (): TranscriptionConfig =>

@@ -26,7 +26,7 @@ import type {
   KnowledgeSearchRequest,
   KnowledgeSource,
   KnowledgeVectorRecord,
-} from "../types";
+} from "../../../shared/knowledge/types";
 import {
   createDefaultKnowledgeLibraryConfig,
   normalizeKnowledgeLibraryConfig,

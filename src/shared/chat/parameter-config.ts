@@ -17,13 +17,13 @@ import {
   OUTPUT_TOKEN_INPUT_MAX,
   isSamplingParameterUnsupported,
 } from "@aiohub/llm-core";
-import type { LlmParameters } from "../types";
+import type { LlmParameters } from "../../tools/llm-chat/types";
 import type {
   LlmParameterSupport,
   LlmModelInfo,
   ModelCapabilities,
 } from "@/types/llm-profiles";
-import { getModelFamily } from "../../../llm-apis/request-builder";
+import { getModelFamily } from "../../llm-apis/request-builder";
 
 /**
  * 所有支持发送给 LLM 的参数键列表（白名单）

@@ -39,7 +39,7 @@ import type {
   KnowledgeLibrary,
   KnowledgeChunk,
   KnowledgeResult,
-} from "../../tools/knowledge-base/types";
+} from "../../shared/knowledge/types";
 let knowledgeInvoke: ContextKnowledgePort;
 let frames: (options: TransportOptions) => AsyncIterable<string>;
 let requests: WireRequest[];
@@ -122,7 +122,7 @@ const send: LlmTransport["send"] = async (request, options) => {
 let runtimeRoot: string, root: string, runtime: BackgroundRuntimeServices;
 let recall: import("../../background-runtime/host/context-recall").ContextRecallPort;
 let listLibraries: () => Promise<
-  import("../../tools/knowledge-base/types").KnowledgeLibrary[]
+  import("../../shared/knowledge/types").KnowledgeLibrary[]
 >;
 let lookup: (id: string) => Promise<Asset | null>;
 let publish: (reference: TranscriptionPublication) => Promise<Asset>;

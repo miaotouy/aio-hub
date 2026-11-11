@@ -7,10 +7,10 @@ import {
   type AttachmentResolutionPorts,
 } from "../src/tools/llm-chat/core/context-utils/attachment-resolution";
 import { createPreviewBuilder } from "../src/tools/llm-chat/core/context-utils/preview-runtime";
-import { ContextDependencyError } from "../src/tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../src/shared/chat/context-errors";
 import { createTextDecoder } from "../src/utils/encoding-core";
 import type { PipelineContext } from "../src/tools/llm-chat/types/pipeline";
-import type { PipelineAttachment } from "../src/tools/llm-chat/types/pipeline-attachment";
+import type { PipelineAttachment } from "../src/shared/chat/pipeline-attachment";
 import type { Asset } from "../src/types/asset-management";
 const logger = { debug() {}, info() {}, warn() {}, error() {} };
 const image: Asset = {

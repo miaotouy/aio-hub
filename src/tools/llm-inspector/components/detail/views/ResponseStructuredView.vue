@@ -284,7 +284,7 @@ import {
 import { ElAlert } from "element-plus";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import LlmThinkNode from "@/tools/rich-text-renderer/components/nodes/LlmThinkNode.vue";
-import { RendererVersion } from "@/tools/rich-text-renderer/types";
+import { RendererVersion } from "@/shared/rich-text/types";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import { parseResponseMessages } from "../../../core/messageParser";
 import { copyToClipboard, formatSize, isJson } from "../../../core/utils";

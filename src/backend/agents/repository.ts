@@ -19,7 +19,7 @@ import {
   AgentCategoryLabels,
   type ChatAgent,
 } from "../../shared/agents/types";
-import { stripDefaultContextCompressionPromptsFromParameters } from "../../tools/llm-chat/types/llm";
+import { stripDefaultContextCompressionPromptsFromParameters } from "../../shared/chat/llm";
 import type {
   AgentIdentityCommand,
   AgentRepositoryIssue,

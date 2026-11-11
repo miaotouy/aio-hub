@@ -284,7 +284,7 @@ import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
-} from "@/tools/rich-text-renderer/types";
+} from "@/shared/rich-text/types";
 import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSettings";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";

@@ -15,7 +15,7 @@ import {
   type Ref,
   type VNode,
 } from "vue";
-import type { AstNode } from "../types";
+import type { AstNode } from "../../../shared/rich-text/types";
 import type { RendererLayoutState } from "./useRendererLayoutState";
 import {
   rendererLayoutRevisionKey,

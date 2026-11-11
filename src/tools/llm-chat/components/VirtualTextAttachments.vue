@@ -28,7 +28,7 @@ import {
   createVirtualTextAttachment,
   normalizeVirtualAttachments,
   textCharacterCount,
-} from "../utils/virtualAttachments";
+} from "../../../shared/chat/virtual-attachments";
 
 const props = withDefaults(
   defineProps<{

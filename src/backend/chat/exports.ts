@@ -15,8 +15,8 @@ import {
 import {
   filterSessionExportRoles,
   EXPORT_MESSAGE_ROLES,
-} from "../../tools/llm-chat/utils/exportRoles";
-import { getEffectiveMessageCount } from "../../tools/llm-chat/utils/sessionMessageCount";
+} from "../../shared/chat/export-roles";
+import { getEffectiveMessageCount } from "../../shared/chat/session-message-count";
 import {
   SESSION_EXPORT_TOOL,
   type SessionPreviewCommand,

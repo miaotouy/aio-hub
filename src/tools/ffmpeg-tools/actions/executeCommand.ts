@@ -24,7 +24,7 @@ import { useFFmpeg } from "@/composables/useFFmpeg";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { isCancellationError } from "../utils/lifecycle";
-import { buildExecutionPlan } from "../utils/executionPlan";
+import { buildExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
 import type { ToolContext } from "@/services/types";
 import type { FFmpegParams, FFmpegProgress } from "../types";
 

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 export * from "./common";
-export * from "./llm";
+export * from "../../../shared/chat/llm";
 export * from "./message";
 export * from "./history";
 export * from "./session";
@@ -22,8 +22,8 @@ export * from "@/tools/agent-manager/types/agent";
 export * from "./ui";
 export * from "@/tools/agent-manager/types/agentImportExport";
 export * from "./sync";
-export * from "./chatRegex";
+export * from "../../../shared/chat/chat-regex";
 export * from "./settings";
-export * from "./pipeline-attachment";
+export * from "../../../shared/chat/pipeline-attachment";
 
 export * from "./virtual-attachment";

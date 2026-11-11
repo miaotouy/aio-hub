@@ -19,7 +19,7 @@ import {
   rendererViewportKey,
   useRendererNodeState,
 } from "../useRendererViewState";
-import type { AstNode } from "../../types";
+import type { AstNode } from "../../../../shared/rich-text/types";
 
 // These tests protect visible state, selection and native input ownership across disposal.
 // Geometry precision and keyboard tab traversal are checked separately in native WebView2.

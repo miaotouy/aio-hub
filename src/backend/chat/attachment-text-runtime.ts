@@ -14,7 +14,7 @@ import { ChatContextConfiguration } from "./context-configuration";
 import { createContextAttachments } from "./context-attachments";
 import { createModuleLogger } from "../logging";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
-import { textCharacterCount } from "../../tools/llm-chat/utils/virtualAttachments";
+import { textCharacterCount } from "../../shared/chat/virtual-attachments";
 const logger = createModuleLogger("backend/chat/attachment-text");
 function invalid(): never {
   throw new ChatContextError(

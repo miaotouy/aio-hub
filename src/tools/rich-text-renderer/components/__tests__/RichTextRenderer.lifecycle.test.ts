@@ -20,14 +20,14 @@ import {
 } from "../../composables/useRendererDisplay";
 import CodeBlockNode from "../nodes/CodeBlockNode.vue";
 import VcpToolNode from "../nodes/VcpToolNode.vue";
-import { RICH_TEXT_CONTEXT_KEY } from "../../types";
+import { RICH_TEXT_CONTEXT_KEY } from "../../../../shared/rich-text/types";
 import LlmThinkNode from "../nodes/LlmThinkNode.vue";
 import { provideRendererViewState } from "../../composables/useRendererViewState";
 import RichTextRenderer from "../../RichTextRenderer.vue";
 import { rendererHostActiveKey } from "../../composables/useRendererViewState";
-import { RendererVersion } from "../../types";
+import { RendererVersion } from "../../../../shared/rich-text/types";
 import { Tokenizer } from "../../parser/Tokenizer";
-import type { ChatRegexRule } from "@/tools/llm-chat/types/chatRegex";
+import type { ChatRegexRule } from "@/shared/chat/chat-regex";
 import type { TokenizerOptions } from "../../parser/types";
 
 // Use the production tokenizer in process; jsdom has no Worker transport.

@@ -44,7 +44,7 @@ import type {
   PipelineContext,
   ContextProcessor,
 } from "../src/tools/llm-chat/types/pipeline";
-import type { PipelineAttachment } from "../src/tools/llm-chat/types/pipeline-attachment";
+import type { PipelineAttachment } from "../src/shared/chat/pipeline-attachment";
 import type { ChatMessageNode } from "../src/tools/llm-chat/types/message";
 
 const logger = { debug() {}, info() {}, warn() {}, error() {} };

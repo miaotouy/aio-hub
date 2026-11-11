@@ -4,14 +4,14 @@ import os from "node:os";
 import { version } from "../../../package.json";
 import { createKnowledgeApplication } from "../../tools/knowledge-base/core/application";
 import { createKnowledgeResearch } from "../../tools/knowledge-base/core/research";
-import { createKnowledgeReferenceService } from "../../tools/knowledge-base/core/reference";
+import { createKnowledgeReferenceService } from "../../shared/knowledge/reference";
 import { createKnowledgeSearch } from "../../tools/knowledge-base/core/search";
-import { KnowledgeAccessError } from "../../tools/knowledge-base/core/access";
+import { KnowledgeAccessError } from "../../shared/knowledge/access";
 import { knowledgeToolMethods } from "../../tools/knowledge-base/core/tool-methods";
 import type {
   KnowledgeLibrary,
   KnowledgeChunk,
-} from "../../tools/knowledge-base/types";
+} from "../../shared/knowledge/types";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { ContextKnowledgePort } from "../../background-runtime/host/context-knowledge";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";

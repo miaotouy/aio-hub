@@ -63,7 +63,7 @@ import { customMessage } from "@/utils/customMessage";
 import {
   MAX_TEXT_ATTACHMENT_BYTES,
   MAX_TEXT_ATTACHMENTS,
-} from "../../utils/virtualAttachments";
+} from "../../../../shared/chat/virtual-attachments";
 
 // 验证实际发送目标，保护新会话消息不会追加到历史记录。
 describe("LlmChatService 会话选择", () => {

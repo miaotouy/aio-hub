@@ -7,7 +7,7 @@ import type {
   KnowledgeResult,
   KnowledgeSearchRequest,
   KnowledgeSearchExecution,
-} from "../types";
+} from "../../../shared/knowledge/types";
 export interface KnowledgeSearchPorts {
   listKnowledgeLibraries(): Promise<KnowledgeLibrary[]>;
   search(request: KnowledgeSearchRequest): Promise<KnowledgeResult[]>;

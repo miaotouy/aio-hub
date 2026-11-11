@@ -51,7 +51,7 @@ const branchReader = () =>
         })
       ).texts,
   });
-import { filterSessionExportRoles } from "../../tools/llm-chat/utils/exportRoles";
+import { filterSessionExportRoles } from "./export-roles";
 
 const timestamp = "2026-09-01T08:00:00.000Z";
 const root = {

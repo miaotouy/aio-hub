@@ -1,7 +1,7 @@
 import { listKnowledgeLibraries } from "./service";
-import { listAuthorizedKnowledgeLibraries as listAuthorized } from "../core/access";
-import type { AgentKnowledgeAccess, KnowledgeLibrary } from "../types";
-export * from "../core/access";
+import { listAuthorizedKnowledgeLibraries as listAuthorized } from "../../../shared/knowledge/access";
+import type { AgentKnowledgeAccess, KnowledgeLibrary } from "../../../shared/knowledge/types";
+export * from "../../../shared/knowledge/access";
 export function listAuthorizedKnowledgeLibraries(
   access: AgentKnowledgeAccess | undefined,
   loadLibraries: () => Promise<KnowledgeLibrary[]> = listKnowledgeLibraries

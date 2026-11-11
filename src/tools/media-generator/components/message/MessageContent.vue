@@ -47,7 +47,7 @@ import { customMessage } from "@/utils/customMessage";
 interface Props {
   message: MediaMessage;
   isEditing?: boolean;
-  llmThinkRules?: import("@/tools/rich-text-renderer/types").LlmThinkRule[];
+  llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
 }
 
 const props = withDefaults(defineProps<Props>(), {

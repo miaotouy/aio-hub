@@ -1,8 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AttachmentLike } from "../../../types/pipeline-attachment";
-import type { PipelineAttachment } from "../../../types/pipeline-attachment";
+import type { AttachmentLike } from "../../../../../shared/chat/pipeline-attachment";
+import type { PipelineAttachment } from "../../../../../shared/chat/pipeline-attachment";
 import type { PipelineContext } from "../../../types/pipeline";
 import {
   calculateTokensWithImageSlicing,

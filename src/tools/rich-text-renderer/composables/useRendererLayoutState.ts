@@ -10,7 +10,7 @@ import {
   type InjectionKey,
   type Ref,
 } from "vue";
-import type { AstNode } from "../types";
+import type { AstNode } from "../../../shared/rich-text/types";
 
 export interface RendererLayoutState {
   pending: Readonly<Ref<boolean>>;

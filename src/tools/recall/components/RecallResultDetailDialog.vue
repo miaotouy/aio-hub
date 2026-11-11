@@ -8,7 +8,7 @@
 import { computed, ref } from "vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
-import { RendererVersion } from "@/tools/rich-text-renderer/types";
+import { RendererVersion } from "@/shared/rich-text/types";
 import type { RetrievalPipelineRunSnapshot } from "../composables/useRetrievalPipelineRun";
 import type { RecallSignalType, RecallResult } from "../types/search";
 

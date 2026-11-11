@@ -62,11 +62,11 @@ import {
   processRulesWithMacros,
 } from "../../utils/chatRegexUtils";
 import { createMacroContext } from "../../macro-engine/MacroContext";
-import type { ChatRegexRule } from "../../types/chatRegex";
+import type { ChatRegexRule } from "../../../../shared/chat/chat-regex";
 import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
-} from "@/tools/rich-text-renderer/types";
+} from "@/shared/rich-text/types";
 import { buildRichTextRendererSettings } from "../../utils/richTextRendererSettings";
 import { useToolResultDisplay } from "../../composables/ui/useToolResultDisplay";
 import { previewToolResult } from "../../utils/toolResultContent";

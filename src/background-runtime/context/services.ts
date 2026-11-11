@@ -11,7 +11,7 @@ import { NodeContextImages } from "./images";
 import { NodeTokenCalculator } from "./token-calculator";
 import type { BackgroundContextHostCapabilities } from "../host/capabilities";
 import type { LlmModelInfo } from "../../types/llm-profiles";
-import type { LongImageSlicingConfig } from "../../tools/smart-ocr/utils/imageSlicePlan";
+import type { LongImageSlicingConfig } from "../../shared/ocr/image-slice-plan";
 
 type ScopeOptions = {
   models: readonly Pick<

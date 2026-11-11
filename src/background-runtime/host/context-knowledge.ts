@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { KnowledgeSearchRequest } from "../../tools/knowledge-base/types";
+import type { KnowledgeSearchRequest } from "../../shared/knowledge/types";
 export type ContextKnowledgeRequest =
   | {
       command: "knowledge_list_chunks";

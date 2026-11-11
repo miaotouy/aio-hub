@@ -33,7 +33,7 @@ import type { Asset } from "../../types/asset-management";
 let runtimeRoot: string, root: string, runtime: BackgroundRuntimeServices;
 let recall: import("../../background-runtime/host/context-recall").ContextRecallPort;
 let listLibraries: () => Promise<
-  import("../../tools/knowledge-base/types").KnowledgeLibrary[]
+  import("../../shared/knowledge/types").KnowledgeLibrary[]
 >;
 let lookup: (id: string) => Promise<Asset | null>;
 const cleanup = async (directory: string) => {
@@ -626,7 +626,7 @@ it("uses accepted Knowledge authorization and current native directory metadata,
         activeEmbeddingSpaceId: "",
       },
       { id: "private", name: "Unrelated private library", documentCount: 9 },
-    ] as import("../../tools/knowledge-base/types").KnowledgeLibrary[];
+    ] as import("../../shared/knowledge/types").KnowledgeLibrary[];
   const before = await owner.sessions.get("session");
   const first = JSON.stringify((await preview()).finalMessages);
   expect(first).toContain("Current native library");

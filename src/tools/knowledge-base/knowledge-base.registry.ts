@@ -24,7 +24,7 @@ import type {
   KnowledgeLibrarySummary,
   KnowledgeToolReadResponse,
   KnowledgeToolSearchResponse,
-} from "./types";
+} from "../../shared/knowledge/types";
 
 const knowledgeRegistry: ToolRegistry = {
   id: "knowledge",

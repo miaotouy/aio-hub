@@ -35,7 +35,7 @@
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import VideoPlayer from "@/components/common/VideoPlayer.vue";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../types";
+import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
 import { resolveLocalPath } from "../../utils/path-utils";
 
 const props = defineProps<{

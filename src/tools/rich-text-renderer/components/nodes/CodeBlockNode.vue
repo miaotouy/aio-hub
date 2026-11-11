@@ -124,7 +124,7 @@ import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import HtmlInteractiveViewer from "../HtmlInteractiveViewer.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../types";
+import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
 import { calculatorProxy } from "@/tools/token-calculator/worker/calculator.proxy";
 
 // 导入拆分出的组件

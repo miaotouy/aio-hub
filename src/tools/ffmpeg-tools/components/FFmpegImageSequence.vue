@@ -284,14 +284,14 @@ import { useFFmpegCore } from "../composables/useFFmpegCore";
 import {
   buildExecutionPlan,
   resolveVideoQuality,
-} from "../utils/executionPlan";
+} from "../../../shared/ffmpeg/execution-plan";
 import {
   discoverImageSequences,
   getImageSequenceRange,
   joinSequencePath,
   SEQUENCE_IMAGE_EXTENSIONS,
   type ImageSequence,
-} from "../utils/imageSequence";
+} from "../../../shared/ffmpeg/image-sequence";
 import {
   isCancellationError,
   isProgressIndeterminate,

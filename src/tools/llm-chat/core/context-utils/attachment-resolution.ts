@@ -1,16 +1,16 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatVirtualTextAttachment } from "../../utils/virtualAttachments";
+import { formatVirtualTextAttachment } from "../../../../shared/chat/virtual-attachments";
 import { shouldUseFailedTranscriptionFallback } from "../../utils/transcriptionRetryPolicy";
 import {
   isPipelineAttachment,
   toPipelineAttachment,
   type AttachmentLike,
-} from "../../types/pipeline-attachment";
+} from "../../../../shared/chat/pipeline-attachment";
 import type { Asset } from "../../../../types/asset-management";
 import type { ContextLogger } from "../pipeline/ports";
-import { ContextDependencyError } from "../pipeline/errors";
+import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 export interface ResolvedAttachment<TAttachment extends AttachmentLike> {
   type: "text" | "media";
   /** 格式化后的文本内容 (包含 [文件: xxx] 或 [转写: xxx] 包装) */

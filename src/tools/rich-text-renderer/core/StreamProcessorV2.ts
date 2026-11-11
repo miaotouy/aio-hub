@@ -30,7 +30,7 @@ import type {
   Patch,
   StreamProcessorOptions,
   LlmThinkRule,
-} from "../types";
+} from "../../../shared/rich-text/types";
 import { CustomParser } from "./CustomParser";
 import { isFuzzyMatchCloseTag } from "../parser/utils/text-utils";
 import {

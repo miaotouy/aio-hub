@@ -3,7 +3,7 @@
 import { expect, it, vi } from "vitest";
 import { orchestrationFixture } from "./execution-fixture";
 import { executionNodes as nodes } from "@/backend/chat/execution-nodes";
-import { awaitWithSignal } from "../../../utils/awaitWithSignal";
+import { awaitWithSignal } from "../../../../../shared/async/await-with-signal";
 import type { ChatAgent, ChatSessionDetail } from "../../../types";
 function fixture() {
   const root = {

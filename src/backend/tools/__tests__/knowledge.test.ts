@@ -9,7 +9,7 @@ import type {
   KnowledgeChunk,
   KnowledgeLibrary,
   KnowledgeResult,
-} from "../../../tools/knowledge-base/types";
+} from "../../../shared/knowledge/types";
 import type {
   ToolArguments,
   ToolTaskCommand,

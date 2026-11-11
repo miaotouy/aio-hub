@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatTranscriptionMediaRuntime } from "./transcription-media-runtime";
-import { buildExecutionPlan } from "../../tools/ffmpeg-tools/utils/executionPlan";
+import { buildExecutionPlan } from "../../shared/ffmpeg/execution-plan";
 import type { CapturedProcess } from "../../background-runtime/host/process-runner";
 import type { TranscriptionTask } from "../../tools/transcription/types";
 let root: string, assets: string, runtime: ChatTranscriptionMediaRuntime;

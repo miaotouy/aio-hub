@@ -32,7 +32,7 @@ import {
   sanitizeParamsForError,
   clampErrorMessage,
 } from "./utils/security";
-import { createLineEndingHelper } from "./utils/lineEnding";
+import { createLineEndingHelper } from "../../shared/file-operator/line-ending";
 import { withFileOperationLocks } from "./utils/fileOperationQueue";
 import { DEFAULT_CONFIG } from "./config";
 import type {

@@ -19,7 +19,7 @@ import { createContextCompressor } from "../../tools/llm-chat/core/execution/con
 import { createTopicNamer } from "../../tools/llm-chat/core/execution/topicNamer";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createModuleLogger } from "../logging";
-import { awaitWithSignal } from "../../tools/llm-chat/utils/awaitWithSignal";
+import { awaitWithSignal } from "../../shared/async/await-with-signal";
 import { fail } from "./document";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 const logger = createModuleLogger("backend/chat/maintenance");

@@ -30,7 +30,7 @@ import { useElementSize } from "@vueuse/core";
 import { invoke } from "@/platform/native/core";
 import type { ChatMessageNode } from "../types";
 import type { Asset } from "@/types/asset-management";
-import type { KnowledgeReference } from "@/tools/knowledge-base/types";
+import type { KnowledgeReference } from "@/shared/knowledge/types";
 import { useDetachable } from "@/composables/useDetachable";
 import { useDetachedManager } from "@/composables/useDetachedManager";
 import { useWindowResize } from "@/composables/useWindowResize";

@@ -8,8 +8,8 @@ import {
   ChatContextConfiguration,
   mergeContextDefaults,
 } from "./context-configuration";
-import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../tools/transcription/defaults";
-import { sanitizeErrorMessage } from "../../tools/transcription/utils/text";
+import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../shared/transcription/defaults";
+import { sanitizeErrorMessage } from "../../shared/transcription/text";
 import { isDocxAssetLike } from "../../utils/document-types";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { transcriptionPublication } from "../../background-runtime/host/transcription-result";

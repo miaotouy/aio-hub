@@ -33,8 +33,8 @@ import ContextCompressionConfigPanel from "./ContextCompressionConfigPanel.vue";
 import {
   ParameterConfig,
   parameterConfigs,
-} from "@/tools/llm-chat/config/parameter-config";
-import { DEFAULT_CONTEXT_COMPRESSION_CONFIG } from "@/tools/llm-chat/types/llm";
+} from "@/shared/chat/parameter-config";
+import { DEFAULT_CONTEXT_COMPRESSION_CONFIG } from "@/shared/chat/llm";
 
 import {
   getParameterSettingGroup,

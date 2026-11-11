@@ -17,7 +17,7 @@ import { ToolRuntimeError } from "../tools/types";
 import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
 import { fileOperatorMethods } from "../../shared/tools/file-operator-methods";
 import { applySearchReplaceDiff } from "../../shared/tools/search-replace-diff";
-import { createLineEndingHelper } from "../../tools/aio-file-operator/utils/lineEnding";
+import { createLineEndingHelper } from "../../shared/file-operator/line-ending";
 import { extractOfficeText } from "../../background-runtime/documents/office-text";
 import { LegacyDocumentText } from "../../background-runtime/documents/legacy-text";
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
@@ -31,7 +31,7 @@ import {
 import { relocate, publishFile } from "./transfer";
 import { createDirectory } from "./directory";
 import { FileReplacementJournals } from "./transfer-journal";
-import { presentFileOperationResult } from "../../tools/aio-file-operator/utils/agentResult";
+import { presentFileOperationResult } from "../../shared/file-operator/agent-result";
 
 export interface FileOperatorPorts {
   replacementJournals?: FileReplacementJournals;

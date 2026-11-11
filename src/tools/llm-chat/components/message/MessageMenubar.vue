@@ -63,8 +63,8 @@ import {
   resolveMessageToolbarActions,
   type MessageToolbarAction as ToolbarAction,
 } from "./messageToolbarActions";
-import { normalizeMessageToolbarLayout } from "../../config/messageToolbar";
-import { partitionToolbarActions } from "../../config/inputToolbar";
+import { normalizeMessageToolbarLayout } from "../../../../shared/chat/message-toolbar";
+import { partitionToolbarActions } from "../../../../shared/chat/input-toolbar";
 import type {
   MessageToolbarLayout,
   MessageToolbarActionId,

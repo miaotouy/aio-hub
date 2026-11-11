@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { RichTextRendererStyleOptions } from "@/tools/rich-text-renderer/types";
+import type { RichTextRendererStyleOptions } from "@/shared/rich-text/types";
 
 /**
  * 用户档案 (User Profile)
@@ -85,7 +85,7 @@ export interface UserProfile {
    * 正则管道配置
    * 用于对消息内容进行动态清洗、格式转换等
    */
-  regexConfig?: import("@/tools/llm-chat/types/chatRegex").ChatRegexConfig;
+  regexConfig?: import("@/shared/chat/chat-regex").ChatRegexConfig;
 
   /**
    * 关联的世界书 ID 列表

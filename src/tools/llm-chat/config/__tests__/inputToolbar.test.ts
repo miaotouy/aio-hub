@@ -8,7 +8,7 @@ import {
   partitionToolbarActions,
   visibleToolbarActionCount,
   reorderToolbarIds,
-} from "../inputToolbar";
+} from "../../../../shared/chat/input-toolbar";
 import {
   resolveInputToolbarActions,
   type ToolbarActionState,

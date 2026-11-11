@@ -1,7 +1,7 @@
 <!-- Copyright 2025-2026 miaotouy(Github@miaotouy) -->
 <script setup lang="ts">
 import { BookOpenCheck } from "lucide-vue-next";
-import type { KnowledgeReference } from "@/tools/knowledge-base/types";
+import type { KnowledgeReference } from "@/shared/knowledge/types";
 
 defineProps<{ reference: KnowledgeReference }>();
 </script>

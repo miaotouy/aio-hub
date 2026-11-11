@@ -4,7 +4,7 @@ import {
   createAttachmentResolution,
   type TranscriptionReadPorts,
 } from "../../tools/llm-chat/core/context-utils/attachment-resolution";
-import { ContextDependencyError } from "../../tools/llm-chat/core/pipeline/errors";
+import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createDocxParser } from "../../utils/docx-core";
 import { createZipDocumentSplitter } from "../../tools/llm-chat/core/context-utils/zip-document-split-runtime";
 import { createTextDecoder } from "../../utils/encoding-core";
@@ -13,14 +13,14 @@ import { isDocxAssetLike } from "../../utils/document-types";
 import {
   persistedTranscriptionStatus,
   willUseTranscription,
-} from "../../tools/llm-chat/core/transcription-policy";
+} from "../../shared/chat/transcription-policy";
 import {
   isPptxAssetLike,
   isXlsxAssetLike,
   parsePptx,
   parseXlsx,
 } from "../../utils/zipDocumentParser";
-import { toPipelineAttachment } from "../../tools/llm-chat/types/pipeline-attachment";
+import { toPipelineAttachment } from "../../shared/chat/pipeline-attachment";
 import type { BackgroundContextServices } from "../../background-runtime/context/services";
 import type { ChatSettings } from "../../tools/llm-chat/types/settings";
 import type { LlmProfile } from "../../types/llm-profiles";

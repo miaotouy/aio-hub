@@ -13,14 +13,14 @@
 // limitations under the License.
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
-import { RendererVersion } from "../../rich-text-renderer/types";
-import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../transcription/defaults";
-import { createDefaultChatRegexConfig } from "../types/chatRegex";
-import { DEFAULT_RETRY_STATUS_CODES } from "../utils/retryStatusCodes";
-import { createCompactToolbarLayout } from "./inputToolbar";
-import { createDefaultMessageToolbarLayout } from "./messageToolbar";
-import type { ChatSettings } from "../types/settings";
-import { DEFAULT_CONTINUATION_SETTINGS } from "../../../llm-apis/continuation";
+import { RendererVersion } from "../rich-text/types";
+import { DEFAULT_TRANSCRIPTION_CONFIG } from "../transcription/defaults";
+import { createDefaultChatRegexConfig } from "./chat-regex";
+import { DEFAULT_RETRY_STATUS_CODES } from "./retry-status-codes";
+import { createCompactToolbarLayout } from "./input-toolbar";
+import { createDefaultMessageToolbarLayout } from "./message-toolbar";
+import type { ChatSettings } from "../../tools/llm-chat/types/settings";
+import { DEFAULT_CONTINUATION_SETTINGS } from "../../llm-apis/continuation";
 
 /**
  * 默认设置

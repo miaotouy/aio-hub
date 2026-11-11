@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { TranscriptionConfig } from "../types";
+import type { TranscriptionConfig } from "../../tools/transcription/types";
 
 export type TranscriptionMediaType = "image" | "audio" | "video" | "document";
 

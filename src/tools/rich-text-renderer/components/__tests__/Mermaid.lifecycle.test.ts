@@ -7,7 +7,7 @@ import {
   provideRendererViewState,
   rendererViewportKey,
 } from "../../composables/useRendererViewState";
-import { RICH_TEXT_CONTEXT_KEY } from "../../types";
+import { RICH_TEXT_CONTEXT_KEY } from "../../../../shared/rich-text/types";
 import MermaidNode from "../nodes/MermaidNode.vue";
 import MermaidInteractiveViewer from "../MermaidInteractiveViewer.vue";
 

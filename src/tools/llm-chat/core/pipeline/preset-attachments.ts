@@ -15,7 +15,7 @@
 import type { PresetAttachmentRef } from "../../types/message";
 import type { AgentAsset } from "../../../agent-manager/types/agent";
 import type { AssetType } from "../../../../types/asset-management";
-import type { PipelineAttachment } from "../../types/pipeline-attachment";
+import type { PipelineAttachment } from "../../../../shared/chat/pipeline-attachment";
 
 import type { ContextLogger } from "./ports";
 

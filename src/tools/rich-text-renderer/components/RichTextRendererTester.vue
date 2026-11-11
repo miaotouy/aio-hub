@@ -477,7 +477,7 @@ import { useElementSize } from "@vueuse/core";
 import { ShieldAlert, Camera } from "lucide-vue-next";
 import { CopyDocument, Download } from "@element-plus/icons-vue";
 import RichTextRenderer from "../RichTextRenderer.vue";
-import type { StreamSource } from "../types";
+import type { StreamSource } from "../../../shared/rich-text/types";
 import { presets } from "../config/presets";
 import { useRichTextRendererStore } from "../stores/store";
 import { storeToRefs } from "pinia";
@@ -496,7 +496,7 @@ import { tokenCalculatorEngine } from "@/tools/token-calculator/composables/useT
 import TesterConfigSidebar from "./tester/TesterConfigSidebar.vue";
 import TesterToolbar from "./tester/TesterToolbar.vue";
 import ChatRegexEditor from "@/tools/llm-chat/components/common/ChatRegexEditor.vue";
-import type { ChatRegexConfig } from "@/tools/llm-chat/types/chatRegex";
+import type { ChatRegexConfig } from "@/shared/chat/chat-regex";
 import { regexTestSuites } from "../config/regexTestSuites";
 import { createScreenshotLayoutFix } from "@/utils/screenshotLayout";
 import { domToPng } from "modern-screenshot";

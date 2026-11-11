@@ -14,7 +14,7 @@ import type {
   KnowledgeChunk,
   KnowledgeLibrary,
   KnowledgeResult,
-} from "../../types";
+} from "../../../../shared/knowledge/types";
 import type { LlmProfile } from "@/types/llm-profiles";
 import {
   createDefaultKnowledgeLibraryConfig,

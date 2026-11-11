@@ -21,7 +21,7 @@ import {
   createFullToolbarLayout,
   normalizeInputToolbarLayout,
   reorderToolbarIds,
-} from "../../../config/inputToolbar";
+} from "../../../../../shared/chat/input-toolbar";
 import type { InputToolbarLayout } from "../../../types/input-toolbar";
 
 defineProps<{ isDetached?: boolean }>();

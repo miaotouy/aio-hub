@@ -3,7 +3,7 @@
 import { listen } from "@/platform/native/events";
 import { backendChatSettingsClient } from "@/services/backend-chat-settings-client";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { mergeInputToolbarLayout } from "../../config/inputToolbar";
+import { mergeInputToolbarLayout } from "../../../../shared/chat/input-toolbar";
 import { createChatSettingsState } from "./chat-settings-state";
 const errors = createModuleErrorHandler("useChatSettings");
 const report = (error: unknown) => errors.handle(error, { showToUser: false });

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { Token, ParserContext } from "../types";
-import { AstNode } from "../../types";
+import { AstNode } from "../../../../shared/rich-text/types";
 import { isBlockStart } from "../utils/block-utils";
 
 export interface ListItemSnapshot {

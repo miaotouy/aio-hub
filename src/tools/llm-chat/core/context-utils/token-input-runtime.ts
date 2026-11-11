@@ -4,9 +4,9 @@ import type { Asset } from "../../../../types/asset-management";
 import {
   fromAsset,
   type PipelineAttachment,
-} from "../../types/pipeline-attachment";
+} from "../../../../shared/chat/pipeline-attachment";
 import type { VirtualTextAttachment } from "../../types/virtual-attachment";
-import { formatVirtualAttachments } from "../../utils/virtualAttachments";
+import { formatVirtualAttachments } from "../../../../shared/chat/virtual-attachments";
 import { isDocxAssetLike } from "../../../../utils/document-types";
 import {
   isPptxAssetLike,

@@ -109,12 +109,3 @@ export function generatePatch(
     };
   }
 }
-/**
- * 格式化补丁生成结果为文本（Agent 专用）
- */
-export function formatPatchResult(result: PatchResult): string {
-  if (!result.success) {
-    return `❌ Diff 生成失败：${result.error || "未知错误"}`;
-  }
-  return result.patch;
-}

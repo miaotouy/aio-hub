@@ -12,81 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import JsonFormatterRegistry from "../json-formatter.registry";
+import { describe, it, expect } from "vitest";
 import {
   customJsonStringify,
-  formatForAgent,
   formatJson,
-  formatJsonAgent,
   parseJson,
 } from "../logic/jsonFormatter.logic";
 
-const { mockReadTextFile } = vi.hoisted(() => ({
-  mockReadTextFile: vi.fn(),
-}));
-
-vi.mock("@/platform/native/fs", () => ({
-  readTextFile: mockReadTextFile,
-}));
-
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}));
-
-vi.mock("@/utils/errorHandler", () => ({
-  createModuleErrorHandler: () => ({
-    error: vi.fn(),
-    handle: vi.fn(),
-    wrapAsync: async <T>(fn: () => Promise<T>) => {
-      try {
-        return await fn();
-      } catch {
-        return null;
-      }
-    },
-  }),
-}));
-
-vi.mock("@/services/backend-tools-client", async () => {
-  const { createBuiltinTools } = await import("@/backend/tools/builtins");
-  return {
-    backendToolsClient: {
-      execute: async (
-        toolId: string,
-        method: string,
-        args: Record<string, any>
-      ) => {
-        const tools = createBuiltinTools({
-          readText: async (filename: string) => mockReadTextFile(filename),
-        });
-        const definition = tools
-          .find((tool) => tool.id === toolId)!
-          .methods.find((entry) => entry.metadata.name === method)!;
-        return definition.invoke(args, {
-          taskId: "test",
-          signal: new AbortController().signal,
-          settings: {},
-          reportProgress() {},
-          async requestApproval() {
-            throw new Error("Approval requires a task");
-          },
-        });
-      },
-    },
-  };
-});
-
 describe("json-formatter logic", () => {
-  beforeEach(() => {
-    mockReadTextFile.mockReset();
-  });
-
   describe("parseJson", () => {
     it("应解析标准 JSON 字符串", () => {
       const result = parseJson('{"name":"aio","items":[1,2]}');
@@ -151,66 +84,6 @@ describe("json-formatter logic", () => {
       expect(customJsonStringify(undefined, 3)).toBe("undefined");
       expect(customJsonStringify([], 3)).toBe("[]");
       expect(customJsonStringify({}, 3)).toBe("{}");
-    });
-  });
-
-  describe("formatJsonAgent", () => {
-    it("缺少 text 和 filePath 时应返回参数错误", async () => {
-      const result = await formatJsonAgent({});
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe("必须提供 text 或 filePath 参数");
-    });
-
-    it("提供 filePath 时应优先读取文件内容", async () => {
-      mockReadTextFile.mockResolvedValue('{"source":"file"}');
-
-      const result = await formatJsonAgent({
-        text: '{"source":"text"}',
-        filePath: "C:/tmp/data.json",
-      });
-
-      expect(mockReadTextFile).toHaveBeenCalledWith("C:/tmp/data.json");
-      expect(result.success).toBe(true);
-      expect(result.parsed).toEqual({ source: "file" });
-    });
-
-    it("读取文件失败时应返回无法读取文件", async () => {
-      mockReadTextFile.mockRejectedValue(new Error("permission denied"));
-
-      const result = await formatJsonAgent({
-        filePath: "C:/tmp/blocked.json",
-      });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe("无法读取文件: C:/tmp/blocked.json");
-    });
-  });
-
-  describe("formatForAgent / registry", () => {
-    it("formatForAgent 应把失败结果转为 Agent 文本", () => {
-      expect(
-        formatForAgent({
-          formatted: "",
-          parsed: null,
-          success: false,
-          error: "bad input",
-        })
-      ).toBe("❌ JSON 格式化失败：bad input");
-    });
-
-    it("registry 应暴露 agentCallable 的 formatJson 方法", async () => {
-      const registry = new JsonFormatterRegistry();
-      const metadata = registry.getMetadata();
-      const result = await registry.formatJson({
-        text: '{"ok":true}',
-        indentSize: "2",
-      });
-
-      expect(metadata.methods).toHaveLength(1);
-      expect(metadata.methods[0].name).toBe("formatJson");
-      expect(metadata.methods[0].agentCallable).toBe(true);
-      expect(result).toContain('"ok": true');
     });
   });
 });

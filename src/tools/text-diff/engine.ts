@@ -2,11 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { inferLanguage } from "../../shared/tools/text-diff";
-export {
-  inferLanguage,
-  generatePatch,
-  formatPatchResult,
-} from "../../shared/tools/text-diff";
+export { inferLanguage, generatePatch } from "../../shared/tools/text-diff";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");

@@ -232,9 +232,6 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       "agent-copies",
       "agent-preset-assets",
       "agent-exports",
-      "json-formatter",
-      "data-filter",
-      "text-diff",
       "process",
       "web-distillery",
       "aio-plugin-manager",
@@ -245,11 +242,14 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     ]);
     expect(await client.listTasks()).toEqual([]);
     expect(await client.getSettings()).toEqual({ revision: 0, tools: {} });
+    const probe = path.join(data, "workspace", "worker-probe.txt");
+    await fs.mkdir(path.dirname(probe), { recursive: true });
+    await fs.writeFile(probe, "hello backend");
     const command = {
       operationId: crypto.randomUUID(),
-      toolId: "json-formatter",
-      method: "formatJson",
-      args: { text: '{"hello":"backend"}' },
+      toolId: "aio-file-operator",
+      method: "read_file",
+      args: { path: probe },
     };
     const receipt = await running.call<ToolTaskSnapshot>(
       "tools.submit",
@@ -266,7 +266,7 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     }
     expect(result?.snapshot).toMatchObject({
       status: "completed",
-      result: '{\n  "hello": "backend"\n}',
+      result: { success: true, data: { content: "hello backend" } },
     });
     await client.cancelAndDrain(receipt.id);
     const clearedResult = await client.clearTaskResult(receipt.id);
@@ -310,7 +310,9 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       "fileOperator.readAudit",
       null
     );
-    expect(fileAudit.entries).toEqual([
+    expect(
+      fileAudit.entries.filter((entry) => entry.params?.路径 !== probe)
+    ).toEqual([
       {
         timestamp: 1,
         method: "读取文件",
@@ -641,28 +643,31 @@ it("persists versioned Agent RPC writes and retries across a packaged Bun restar
     const description = await toolClient.describeAgent({
       agent: { id: command.agent.id, expectedRevision: receipt.revision },
       kind: "definitions",
-      includeToolIds: ["json-formatter"],
+      includeToolIds: ["aio-file-operator"],
     });
     expect(description.agent).toEqual({
       id: command.agent.id,
       revision: receipt.revision,
     });
-    expect(description.text).toContain("command:「始」formatJson「末」");
+    expect(description.text).toContain("command:「始」read_file「末」");
     await expect(
       toolClient.describeAgent({
         agent: { id: command.agent.id, expectedRevision: receipt.revision + 1 },
         kind: "context",
       })
     ).rejects.toMatchObject({ code: "AGENT_VERSION_CONFLICT" });
+    const workspace = path.join(data, "workspace");
+    await fs.mkdir(workspace, { recursive: true });
     const invocation = {
       operationId: "saved-agent-worker-tool",
-      toolId: "json-formatter",
-      method: "formatJson",
-      args: { text: '{"from":"saved-agent"}' },
+      toolId: "aio-file-operator",
+      method: "list_directory",
+      args: { path: workspace },
       agent: { id: command.agent.id, expectedRevision: receipt.revision },
     };
     const acceptedTask = await toolClient.submitAgent(invocation);
-    expect(await toolClient.waitForTask(acceptedTask.id)).toMatchObject({
+    const taskOutcome = await toolClient.waitForTask(acceptedTask.id);
+    expect(taskOutcome, JSON.stringify(taskOutcome)).toMatchObject({
       status: "completed",
       agent: { id: command.agent.id, revision: receipt.revision },
     });

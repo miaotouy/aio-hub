@@ -5,7 +5,6 @@ import { BackendToolRegistry } from "../registry";
 import { BackendToolRuntime } from "../runtime";
 import type { ToolRuntimeState } from "../storage";
 import type { ToolCallContext, ToolLogger, ToolService } from "../types";
-import { createBuiltinTools } from "../builtins";
 const logger: ToolLogger = { debug() {}, info() {}, warn() {}, error() {} };
 const context = (): ToolCallContext => ({
   signal: new AbortController().signal,
@@ -375,105 +374,34 @@ describe("backend task ownership", () => {
     const registry = new BackendToolRegistry(logger),
       storage = new MemoryStorage();
     await registry.register(
-      ...createBuiltinTools({
-        async readText() {
-          return '{"ok":true}';
-        },
+      service("query-probe", {
+        methods: [
+          {
+            kind: "query",
+            metadata: { name: "read", parameters: [], returnType: "object" },
+            invoke: (args) => args,
+          },
+        ],
       })
     );
     await registry.configureAvailability({});
     const runtime = new BackendToolRuntime(registry, storage);
     expect(
-      await runtime.query("json-formatter", "format", { text: '{"a":1}' })
-    ).toMatchObject({ success: true, parsed: { a: 1 } });
+      await runtime.query("query-probe", "read", { text: '{"a":1}' })
+    ).toEqual({ text: '{"a":1}' });
     expect(await runtime.list()).toEqual([]);
     const settings = await runtime.getSettings();
     await runtime.saveSettings({
       ...settings,
-      tools: { "json-formatter": { enabled: false, settings: {} } },
+      tools: { "query-probe": { enabled: false, settings: {} } },
     });
     await expect(runtime.saveSettings(settings)).rejects.toMatchObject({
       code: "VERSION_CONFLICT",
     });
     await expect(
-      runtime.query("json-formatter", "format", { text: "{}" })
+      runtime.query("query-probe", "read", { text: "{}" })
     ).rejects.toMatchObject({ code: "TOOL_DISABLED" });
     await runtime.shutdown();
-  });
-});
-
-describe("builtin services", () => {
-  it("shares formatting and filtering behavior between UI queries and declared Agent methods", async () => {
-    const registry = new BackendToolRegistry(logger),
-      readText = vi.fn(
-        async () => '{"items":[{"active":true},{"active":false}]}'
-      );
-    await registry.register(...createBuiltinTools({ readText }));
-    await registry.configureAvailability({});
-    const user = await registry.query(
-      "json-formatter",
-      "format",
-      { text: '{"a":1}' },
-      context()
-    );
-    const agent = await registry.execute(
-      "json-formatter",
-      "formatJson",
-      { text: '{"a":1}' },
-      context(),
-      "agent"
-    );
-    expect(agent).toBe((user as { formatted: string }).formatted);
-    const result = await registry.execute(
-      "data-filter",
-      "applyFilter",
-      {
-        path: "data.json",
-        dataPath: "items",
-        conditions: '[{"key":"active","operator":"eq","value":true}]',
-      },
-      context(),
-      "agent"
-    );
-    expect(readText).toHaveBeenCalledTimes(1);
-    expect(result).toContain('"active": true');
-    const patch = await registry.execute(
-      "text-diff",
-      "generatePatch",
-      { oldText: "a\nb\n", newText: "a\nc\n", context: "0" },
-      context(),
-      "agent"
-    );
-    expect(patch).toContain("-b");
-    expect(patch).toContain("+c");
-    await registry.shutdown();
-  });
-  it("blocks renderer-era custom expressions from acquiring backend process privileges", async () => {
-    const registry = new BackendToolRegistry(logger);
-    await registry.register(
-      ...createBuiltinTools({
-        async readText() {
-          return "";
-        },
-      })
-    );
-    await registry.configureAvailability({});
-    await expect(
-      registry.query(
-        "data-filter",
-        "filter",
-        {
-          data: [1],
-          options: {
-            conditions: [
-              { key: "x", operator: "custom", customScript: "process.exit()" },
-            ],
-          },
-        },
-        context()
-      )
-    ).rejects.toMatchObject({ code: "SCRIPT_RUNTIME_PENDING" });
-    await registry.shutdown();
   });
 });
 

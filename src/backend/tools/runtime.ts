@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { unavailableTool } from "./unavailable";
 import { validateLegacyAsyncMetadata } from "./legacy-async";
 import {
   hasFileRecoveryError,
@@ -624,11 +625,7 @@ export class BackendToolRuntime {
       const descriptor = (await this.registry.describe(input.toolId)).find(
         (tool) => tool.id === input.toolId
       );
-      if (!descriptor)
-        throw new ToolRuntimeError(
-          "TOOL_NOT_FOUND",
-          "工具尚未接入后台：" + input.toolId
-        );
+      if (!descriptor) throw unavailableTool(input.toolId);
       if (!descriptor.enabled)
         throw new ToolRuntimeError("TOOL_DISABLED", "工具已停用");
       const method = descriptor.methods.find(

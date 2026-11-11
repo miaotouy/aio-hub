@@ -15,7 +15,7 @@
 import { ref } from "vue";
 import { createConfigManager } from "@/utils/configManager";
 import { createModuleLogger } from "@/utils/logger";
-import type { FilterOptions } from "../logic/dataFilter.logic";
+import type { FilterOptions } from "@/shared/tools/data-filter";
 
 export type DataFilterMode = "structured" | "plain-text";
 

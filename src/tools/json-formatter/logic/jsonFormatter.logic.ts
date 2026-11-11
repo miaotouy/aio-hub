@@ -1,14 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatJson } from "../../../shared/tools/json-formatter";
 export {
   parseJson,
   customJsonStringify,
   formatJson,
-  formatForAgent,
 } from "../../../shared/tools/json-formatter";
-import type { FormatResult } from "../../../shared/tools/json-formatter";
 export type {
   FormatOptions,
   FormatResult,
@@ -29,7 +26,6 @@ export type {
 // limitations under the License.
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { readTextFile } from "@/platform/native/fs";
 const logger = createModuleLogger("tools/json-formatter/logic");
 const errorHandler = createModuleErrorHandler("tools/json-formatter/logic");
 /**
@@ -102,47 +98,4 @@ export async function readFile(file: File): Promise<FileReadResult> {
     };
     reader.readAsText(file);
   });
-}
-/**
- * Agent 专用：从文件或文本格式化 JSON
- *
- * 支持通过 text 直接传入 JSON 文本，或通过 filePath 指定文件路径自动读取。
- * 两者至少提供一个，优先使用 filePath。
- *
- * @param args 扁平化参数对象
- * @returns 格式化结果
- */
-export async function formatJsonAgent(
-  args: Record<string, string>
-): Promise<FormatResult> {
-  const { text, filePath } = args;
-  const expandDepth = args.expandDepth ? Number(args.expandDepth) : 3;
-  const indentSize = args.indentSize ? Number(args.indentSize) : 2;
-  let jsonText = text;
-  // 如果提供了文件路径，优先从文件读取
-  if (filePath) {
-    logger.info("从文件路径读取 JSON", { filePath });
-    const content = await errorHandler.wrapAsync(() => readTextFile(filePath), {
-      userMessage: `读取文件失败: ${filePath}`,
-      showToUser: false,
-    });
-    if (content === null) {
-      return {
-        formatted: "",
-        parsed: null,
-        success: false,
-        error: `无法读取文件: ${filePath}`,
-      };
-    }
-    jsonText = content;
-  }
-  if (!jsonText) {
-    return {
-      formatted: "",
-      parsed: null,
-      success: false,
-      error: "必须提供 text 或 filePath 参数",
-    };
-  }
-  return formatJson(jsonText, { expandDepth, indentSize });
 }

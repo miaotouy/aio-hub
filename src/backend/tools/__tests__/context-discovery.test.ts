@@ -119,6 +119,32 @@ describe("accepted Agent context discovery", () => {
       owner.client.describeAgent({ ...input, agent: { id: agent.id } })
     ).rejects.toMatchObject({ code: "AGENT_NOT_FOUND" });
   });
+  it("gives saved retired bindings an actionable error for context and execution", async () => {
+    const owner = await setup(tool());
+    for (const id of ["json-formatter", "data-filter", "text-diff"]) {
+      const agent = owner.saveAgent({
+        toolCallConfig: { ...config(), toolToggles: { [id]: true } },
+      });
+      await expect(
+        owner.client.describeAgent({
+          agent: { id: agent.id },
+          kind: "definitions",
+        })
+      ).rejects.toMatchObject({
+        code: "TOOL_RETIRED",
+        message: expect.stringContaining("智能体设置"),
+      });
+      await expect(
+        owner.client.submitAgent({
+          operationId: crypto.randomUUID(),
+          toolId: id,
+          method: "old",
+          args: {},
+          agent: { id: agent.id },
+        })
+      ).rejects.toMatchObject({ code: "TOOL_RETIRED" });
+    }
+  });
   it("takes a fresh registry snapshot and explicit inclusion exposes definitions without enabling execution", async () => {
     const owner = await setup(tool());
     const agent = owner.saveAgent({

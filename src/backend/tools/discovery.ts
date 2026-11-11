@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { unavailableTool } from "./unavailable";
 import { isToolId } from "../../shared/runtime/tool-id";
 import type {
   ToolAgentReference,
@@ -78,10 +79,7 @@ export class BackendToolDiscovery {
       ];
       for (const [id, selected] of bindings) {
         if (selected === true && !catalog.some((tool) => tool.id === id))
-          throw new ToolRuntimeError(
-            "TOOL_NOT_FOUND",
-            "已配置的工具或扩展尚未接入后台：" + id
-          );
+          throw unavailableTool(id);
       }
     };
     const assertProtocol = () => {
@@ -96,11 +94,7 @@ export class BackendToolDiscovery {
       signal?.throwIfAborted();
       for (const id of options.includeToolIds ?? []) {
         const tool = catalog.find((tool) => tool.id === id);
-        if (!tool)
-          throw new ToolRuntimeError(
-            "TOOL_NOT_FOUND",
-            "工具尚未接入后台：" + id
-          );
+        if (!tool) throw unavailableTool(id);
         if (!tool.enabled)
           throw new ToolRuntimeError(
             "TOOL_DISABLED",

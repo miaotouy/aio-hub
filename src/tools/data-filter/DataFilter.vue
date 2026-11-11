@@ -490,9 +490,7 @@ import { customMessage } from "@/utils/customMessage";
 import { readText, writeText } from "@/platform/native/clipboard";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useSendToChat } from "@/composables/useSendToChat";
-import { backendToolsClient } from "@/services/backend-tools-client";
-import type { ToolArguments, JsonValue } from "@/shared/runtime/tools";
-import type * as logic from "./logic/dataFilter.logic";
+import * as logic from "@/shared/tools/data-filter";
 import yaml from "js-yaml";
 import {
   useDataFilterConfig,
@@ -797,16 +795,7 @@ async function doExecuteFilter() {
 
   try {
     if (mode.value === "plain-text") {
-      const res = await backendToolsClient.query<logic.PlainTextFilterResult>(
-        "data-filter",
-        "filterText",
-        {
-          text: inputText.value,
-          options: JSON.parse(
-            JSON.stringify(plainTextOptions)
-          ) as ToolArguments,
-        }
-      );
+      const res = logic.applyPlainTextFilter(inputText.value, plainTextOptions);
       if (version !== filterVersion) return;
       result.value = res;
       resultText.value = res.error ? "" : res.text;
@@ -834,14 +823,7 @@ async function doExecuteFilter() {
       }),
     };
 
-    const res = await backendToolsClient.query<logic.FilterResult>(
-      "data-filter",
-      "filter",
-      {
-        data: parsedData as JsonValue,
-        options: JSON.parse(JSON.stringify(processedOptions)) as ToolArguments,
-      }
-    );
+    const res = logic.applyFilter(parsedData, processedOptions);
     if (version !== filterVersion) return;
     result.value = res;
 

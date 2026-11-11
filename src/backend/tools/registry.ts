@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { unavailableTool } from "./unavailable";
 import {
   validateSettingsFields,
   validateToolSettings,
@@ -48,8 +49,7 @@ export class BackendToolRegistry {
   }
   private entry(id: string): Entry {
     const entry = this.entries.get(id);
-    if (!entry)
-      throw new ToolRuntimeError("TOOL_NOT_FOUND", "工具尚未接入后台：" + id);
+    if (!entry) throw unavailableTool(id);
     return entry;
   }
   private validateMethods(id: string, values: ToolMethod[]) {

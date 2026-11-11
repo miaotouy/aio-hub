@@ -173,7 +173,7 @@ import { invoke } from "@/platform/native/core";
 import { listen, type UnlistenFn } from "@/platform/native/events";
 import { ElNotification } from "element-plus";
 import RichCodeEditor from "@components/common/RichCodeEditor.vue";
-import { backendToolsClient } from "@/services/backend-tools-client";
+import { formatJson } from "@/shared/tools/json-formatter";
 import type { FormatResult } from "@/shared/tools/json-formatter";
 import * as jsonLogic from "./logic/jsonFormatter.logic";
 import { useSendToChat } from "@/composables/useSendToChat";
@@ -321,14 +321,7 @@ const formatJsonInternal = async () => {
 
   let result: FormatResult;
   try {
-    result = await backendToolsClient.query<FormatResult>(
-      "json-formatter",
-      "format",
-      {
-        text: source,
-        options: { expandDepth: depth },
-      }
-    );
+    result = formatJson(source, { expandDepth: depth });
   } catch (error) {
     if (
       version !== formatVersion ||

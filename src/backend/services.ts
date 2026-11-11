@@ -142,8 +142,6 @@ import {
   type FileTransferRpc,
 } from "../shared/file-operator/transfers";
 import { summarizeFileRequest } from "./file-operator/audit";
-import { NodeToolFileAccess } from "./tools/files";
-import { createBuiltinTools } from "./tools/builtins";
 import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
@@ -763,7 +761,6 @@ export class BackendServices {
             }),
           nativeRuntimeRoot ?? root
         ).tool(),
-        ...createBuiltinTools(new NodeToolFileAccess(root, loadPolicy)),
         createProcessTool(root, replacementJournals),
         createDistilleryTool(distilleryExecution),
         createPluginPackageTool(root, plugins, pluginRuntime, recycleFile),

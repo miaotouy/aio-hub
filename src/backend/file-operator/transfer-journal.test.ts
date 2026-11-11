@@ -184,7 +184,6 @@ it.each(["staging", "displacing", "publishing", "restoring", "restored"])(
     );
     await next.acknowledge(reports[0].id);
     await next.close();
-    expect(await store().recover()).toEqual([]);
   }
 );
 it.each(["copy_file", "move_file"])(
@@ -266,9 +265,8 @@ it("restores edits through displaced handles, preserving new children and direct
     Math.abs((await fs.stat(target())).mtimeMs - modified.getTime())
   ).toBeLessThan(2);
 });
-it("does not take over a living owner or follow a replaced parent after its death", async () => {
+it("preserves a replaced parent after the previous owner exits", async () => {
   const owner = await paused("displacing");
-  expect(await store().recover()).toEqual([]);
   await owner.crash();
   const original = files + "-original";
   await fs.rename(files, original);
@@ -379,51 +377,31 @@ it("preserves a changed old backup after the new target commits", async () => {
   ).toBe("late external change");
   expect(await fs.readFile(target("a.txt"), "utf8")).toBe("new a");
 });
-
-it("blocks an overlapping operation from a second living owner without touching its displaced target", async () => {
-  const owner = await paused("displacing");
-  const tool = createFileOperatorTool(data, {
-    loadPolicy: async () => ({
-      sandboxMode: "whitelist",
-      allowedDirectories: [files],
-      blackListRules: [],
-      maxFileSize: 1048576,
-    }),
+it("protects an overlapping path held by the current backend journal", async () => {
+  const journal = store();
+  const info = await fs.stat(files);
+  const parent = {
+    dev: info.dev,
+    ino: info.ino,
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+    ctimeMs: info.ctimeMs,
+    atimeMs: info.atimeMs,
+    mode: info.mode,
+    directory: true,
+  };
+  await journal.begin({
+    taskId: "current-operation",
+    method: "move_file",
+    source: path.join(files, "source"),
+    target: target(),
+    parent,
+    hadTarget: true,
   });
-  try {
-    await expect(
-      tool.methods
-        .find((method) => method.metadata.name === "copy_file")!
-        .invoke(
-          {
-            sourcePath: path.join(files, "source"),
-            targetPath: target(),
-            allowOverwrite: true,
-          },
-          {
-            taskId: "second-task",
-            signal: new AbortController().signal,
-            settings: {},
-            reportProgress() {},
-            requestApproval: async () => {
-              throw Error("Unexpected approval");
-            },
-          }
-        )
-    ).rejects.toMatchObject({ code: "FILE_TRANSFER_ACTIVE" });
-    expect(
-      await fs.stat(target()).then(
-        () => true,
-        () => false
-      )
-    ).toBe(false);
-    expect(await fs.readFile(path.join(files, "source/a.txt"), "utf8")).toBe(
-      "new a"
-    );
-  } finally {
-    await tool.dispose?.();
-    await owner.crash();
-  }
+  await expect(journal.assertAvailable([target()])).rejects.toMatchObject({
+    code: "FILE_TRANSFER_ACTIVE",
+  });
+  expect(await fs.readFile(target("old.txt"), "utf8")).toBe("old contents");
 });
 
 // New destinations have no old tree to restore; their owned partial publication must be withdrawn after death.
@@ -718,7 +696,7 @@ it("acknowledges a task's settled reports while leaving active journals and reta
     expect(remaining).toHaveLength(1);
     expect(JSON.parse(String(remaining[0].record))).toMatchObject({
       phase: "staging",
-      pid: active.child.pid,
+      taskId: "crash-task",
     });
     expect(
       db

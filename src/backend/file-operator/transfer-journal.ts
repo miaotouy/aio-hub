@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import os from "node:os";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { withinPath } from "../../background-runtime/host/file-security";
 import { openSessionDatabase, type SessionDatabase } from "../chat/database";
@@ -15,19 +14,6 @@ import {
 import type { JsonValue } from "../../shared/runtime/tools";
 import { recoverReplacement, verifyPreparedReplacement } from "./transfer";
 import { recoverDirectoryCreation } from "./directory";
-import { parseOrphanWorkspace } from "../repository-archive/retained-orphans";
-import {
-  parseRetainedInput,
-  registerRetainedInput,
-  type RetainedInputRecord,
-} from "../repository-archive/input-recovery";
-
-import {
-  parseLegacyTransfer,
-  inspectLegacyTransfers,
-  retainLegacyTransfer,
-  assertLegacyTransferOpen,
-} from "../repository-archive/legacy-transfers";
 
 export const FILE_REPLACEMENT_ROOT = "backend/file-replacements";
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -61,7 +47,6 @@ export interface ReplacementRecord {
   id: string;
   taskId: string;
   owner: string;
-  pid: number;
   method: string;
   hadTarget: boolean;
   source: string;
@@ -119,8 +104,6 @@ function parse(text: string): ReplacementRecord {
     !UUID.test(value.id) ||
     typeof value.owner !== "string" ||
     !UUID.test(value.owner) ||
-    !Number.isSafeInteger(value.pid) ||
-    Number(value.pid) < 1 ||
     typeof value.taskId !== "string" ||
     !value.taskId ||
     value.taskId.length > 128 ||
@@ -173,6 +156,7 @@ function parse(text: string): ReplacementRecord {
     invalid();
   if (value.released !== undefined && typeof value.released !== "boolean")
     invalid();
+  delete value.pid;
   const record = value as unknown as ReplacementRecord;
   const directoryCreation = isDirectoryCreationMethod(record.method);
   if (
@@ -234,18 +218,6 @@ function parse(text: string): ReplacementRecord {
     invalid();
   return record;
 }
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-}
-
-function ownerAlive(record: ReplacementRecord) {
-  return !record.released && alive(record.pid);
-}
 
 export interface RepositoryReplacementOptions {
   /** Private journal namespace; separate from user tool task recovery. */
@@ -285,19 +257,6 @@ export class FileReplacementJournals {
         await fs.chmod(filename, 0o600);
         db.exec(`CREATE TABLE IF NOT EXISTS replacements(id TEXT PRIMARY KEY, record TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS replacement_entries(operation_id TEXT NOT NULL REFERENCES replacements(id) ON DELETE CASCADE, bucket TEXT NOT NULL, path TEXT NOT NULL, info TEXT NOT NULL, PRIMARY KEY(operation_id,bucket,path));`);
-        if (this.repository)
-          db.exec(`
-          CREATE TABLE IF NOT EXISTS retained_recovery_decisions(review TEXT PRIMARY KEY, retained_at INTEGER NOT NULL, inspection TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS retained_replacements(id TEXT PRIMARY KEY, review TEXT NOT NULL REFERENCES retained_recovery_decisions(review), record TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS retained_replacement_entries(operation_id TEXT NOT NULL REFERENCES retained_replacements(id), bucket TEXT NOT NULL, path TEXT NOT NULL, info TEXT NOT NULL, PRIMARY KEY(operation_id,bucket,path));
-          CREATE TABLE IF NOT EXISTS retained_recovery_exports(operation_id TEXT PRIMARY KEY, site_id TEXT NOT NULL REFERENCES retained_replacements(id), record TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS retained_recovery_cleanup(site_id TEXT PRIMARY KEY REFERENCES retained_replacements(id), operation_id TEXT NOT NULL REFERENCES retained_recovery_exports(operation_id), record TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS retained_recovery_workspace_cleanup(operation_id TEXT PRIMARY KEY REFERENCES retained_recovery_exports(operation_id), record TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS retained_recovery_storage(site_id TEXT PRIMARY KEY REFERENCES retained_replacements(id), record TEXT NOT NULL);
-          CREATE INDEX IF NOT EXISTS retained_recovery_exports_site ON retained_recovery_exports(site_id);
-          CREATE INDEX IF NOT EXISTS retained_replacements_review ON retained_replacements(review);
-          CREATE INDEX IF NOT EXISTS retained_replacements_task ON retained_replacements(json_extract(record,'$.taskId'));
-        `);
         return (this.db = db);
       } catch (error) {
         db.close();
@@ -399,7 +358,6 @@ export class FileReplacementJournals {
       ...input,
       id,
       owner: this.owner,
-      pid: process.pid,
       phase: input.parentCreation ? "preparing" : "staging",
       stage: path.join(path.dirname(input.target), base + ".tmp"),
       directory: path.join(path.dirname(input.target), base + ".previous"),
@@ -519,22 +477,13 @@ export class FileReplacementJournals {
           if (!current) return;
           const record = parse(String(current.record));
           if (record.id !== row.id) invalid();
-          if (
-            this.repository &&
-            !retryPrepared &&
-            record.phase === "settled" &&
-            record.owner !== this.owner &&
-            ownerAlive(record)
-          )
-            return record;
           const retry =
             retryPrepared && record.report?.code !== "FILE_TRANSFER_RECOVERED";
-          if (retry && record.owner !== this.owner && ownerAlive(record))
-            return;
           if (
             record.phase !== "settled" &&
-            ownerAlive(record) &&
-            !(retry && record.owner === this.owner)
+            record.owner === this.owner &&
+            !record.released &&
+            !retry
           )
             return;
           // Old settled records have no trustworthy physical checkpoint. Keep their evidence for manual review.
@@ -544,7 +493,6 @@ export class FileReplacementJournals {
             record.phase = record.recoveryPhase;
           }
           record.owner = this.owner;
-          record.pid = process.pid;
           delete record.released;
           db.prepare("UPDATE replacements SET record=? WHERE id=?").run(
             JSON.stringify(record),
@@ -612,7 +560,7 @@ export class FileReplacementJournals {
       return reports;
     })());
   }
-  /** Refresh recovery after acquiring the repository-wide restore lock. */
+  /** Refresh recovery inside the repository restore queue. */
   refreshPreparedRecovery(retry = false): Promise<ReplacementRecoveryReport[]> {
     if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
     this.recovering = undefined;
@@ -641,345 +589,28 @@ export class FileReplacementJournals {
             : undefined,
         retryable:
           (record.phase !== "settled" || !!record.recoveryPhase) &&
-          (record.owner === this.owner || !ownerAlive(record)),
+          (record.owner !== this.owner ||
+            !!record.released ||
+            record.phase === "settled"),
       };
     });
   }
-  private recoveryRows(db: SessionDatabase) {
-    const records = db
-      .prepare("SELECT id,record FROM replacements ORDER BY id")
-      .all();
-    if (records.length > this.maximum) invalid();
-    const entries = db
-      .prepare(
-        "SELECT operation_id,bucket,path,info FROM replacement_entries ORDER BY operation_id,bucket,path"
-      )
-      .all();
-    return { records, entries };
-  }
-  /** Review only current ordinary targets. Before-images and staging remain at their original paths. */
-  private async preservationReview(db: SessionDatabase) {
-    const rows = this.recoveryRows(db);
-    if (!rows.records.length) return;
-    const records = rows.records.map((row) => {
-      const record = parse(String(row.record));
-      if (record.id !== row.id) invalid();
-      this.entries(db, record);
-      return record;
-    });
-    if (
-      records.some(
-        (record) => record.owner !== this.owner && ownerAlive(record)
-      )
-    )
-      return;
-    const targets = [];
-    for (const record of records) {
-      const info = await fs
-        .lstat(record.target)
-        .catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-          return undefined;
-        });
-      if (info && (!info.isFile() || info.isSymbolicLink()))
-        throw new ToolRuntimeError(
-          "REPOSITORY_RECOVERY_TARGET_INVALID",
-          "请先检查目标文件中的目录、链接或特殊文件，再刷新恢复检查"
-        );
-      const parent = await fs
-        .lstat(path.dirname(record.target))
-        .catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-          return undefined;
-        });
-      targets.push([
-        record.target,
-        info
-          ? [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]
-          : null,
-        parent ? [parent.dev, parent.ino] : null,
-      ]);
-    }
-    const witnesses = [];
-    for (const taskId of [
-      ...new Set(records.map((record) => record.taskId)),
-    ].sort())
-      witnesses.push([taskId, await this.repository!.committed(taskId)]);
-    const journal = JSON.stringify(rows);
-    const inspection = JSON.stringify({ journal, targets, witnesses });
-    return {
-      journal,
-      inspection,
-      token: createHash("sha256").update(inspection).digest("hex"),
-    };
-  }
-  async reviewPreparedRecovery() {
+  /** Old rescue ledgers are opaque legacy data. Explicit cleanup drops their bookkeeping only. */
+  async clearLegacyRecovery() {
     if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
-    try {
-      return {
-        reviewToken: (await this.preservationReview(await this.database()))
-          ?.token,
-      };
-    } catch (error) {
-      return {
-        reviewProblem:
-          error instanceof ToolRuntimeError
-            ? error.message
-            : "当前文件或提交记录暂时无法核对，请检查目标路径与数据目录后刷新",
-      };
-    }
-  }
-  /** Atomically transfer all records and entry provenance to retained ownership; no retained file is removed. */
-  async preservePreparedRecovery(token: string, allowNew = true) {
-    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
-    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token))
-      throw new ToolRuntimeError(
-        "INVALID_ARGUMENTS",
-        "请刷新恢复检查后重新确认"
-      );
     const db = await this.database();
-    if (
-      db
-        .prepare(
-          "SELECT review FROM retained_recovery_decisions WHERE review=?"
-        )
-        .get(token)
-    )
-      return;
-    if (!allowNew)
-      throw new ToolRuntimeError(
-        "REPOSITORY_RECOVERY_RESTART_REQUIRED",
-        "请先重启应用，再处理配置恢复现场"
-      );
-    const review = await this.preservationReview(db);
-    if (!review || review.token !== token)
-      throw new ToolRuntimeError(
-        "REPOSITORY_RECOVERY_REVIEW_CHANGED",
-        "恢复现场已变化或仍由其他后台持有，请刷新检查后重新确认"
-      );
     this.transaction(db, () => {
-      if (JSON.stringify(this.recoveryRows(db)) !== review.journal)
-        throw new ToolRuntimeError(
-          "REPOSITORY_RECOVERY_REVIEW_CHANGED",
-          "恢复记录已变化，请刷新检查后重新确认"
-        );
-      db.prepare("INSERT INTO retained_recovery_decisions VALUES(?,?,?)").run(
-        token,
-        Date.now(),
-        review.inspection
-      );
-      db.prepare(
-        "INSERT INTO retained_replacements SELECT id,?,record FROM replacements"
-      ).run(token);
-      db.exec(
-        "INSERT INTO retained_replacement_entries SELECT * FROM replacement_entries; DELETE FROM replacements;"
-      );
+      for (const name of [
+        "retained_recovery_workspace_cleanup",
+        "retained_recovery_storage",
+        "retained_recovery_cleanup",
+        "retained_recovery_exports",
+        "retained_replacement_entries",
+        "retained_replacements",
+        "retained_recovery_decisions",
+      ])
+        db.exec("DROP TABLE IF EXISTS " + name);
     });
-    this.recovering = undefined;
-  }
-  async assertPreparedTaskOpen(taskId: string) {
-    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
-    if (
-      (await this.database())
-        .prepare(
-          "SELECT id FROM retained_replacements WHERE json_extract(record,'$.taskId')=? LIMIT 1"
-        )
-        .get(taskId)
-    )
-      throw new ToolRuntimeError(
-        "REPOSITORY_RECOVERY_MANUALLY_RESOLVED",
-        "该次导入已由人工采纳当前文件，请重新选择配置包开始新的导入"
-      );
-  }
-  private retainedRecord(text: string) {
-    const record = JSON.parse(text);
-    if (record?.kind === "legacy-transfer")
-      return parseLegacyTransfer(this.root, record);
-    if (record?.kind === "import-input")
-      return parseRetainedInput(this.root, record);
-    return record?.kind === "orphan-workspace"
-      ? parseOrphanWorkspace(this.root, record)
-      : parse(text);
-  }
-  async legacyTransfers() {
-    return inspectLegacyTransfers(this.root, await this.database());
-  }
-  async retainLegacyTransfer(name: string, token: string, guard: () => void) {
-    return retainLegacyTransfer(
-      this.root,
-      await this.database(),
-      name,
-      token,
-      guard
-    );
-  }
-  async assertLegacyTransferOpen(
-    command:
-      | import("../../shared/runtime/repository-archive").RepositoryRestoreCommand
-      | import("../../shared/runtime/repository-archive").RepositoryFileRestoreCommand
-  ) {
-    return assertLegacyTransferOpen(this.root, await this.database(), command);
-  }
-  async retainedInputs() {
-    const db = await this.database();
-    return db
-      .prepare(
-        "SELECT record FROM retained_replacements WHERE json_extract(record,'$.kind')='import-input'"
-      )
-      .all()
-      .map((row) =>
-        parseRetainedInput(this.root, JSON.parse(String(row.record)))
-      );
-  }
-  async retainInput(record: RetainedInputRecord, guard: () => void) {
-    return registerRetainedInput(
-      this.root,
-      await this.database(),
-      record,
-      guard
-    );
-  }
-  async inspectOrphanWorkspaces() {
-    const { inspectOrphanWorkspaces } =
-      await import("../repository-archive/retained-orphans");
-    return inspectOrphanWorkspaces(this.root, await this.database());
-  }
-  async retainOrphanWorkspace(name: string, token: string, guard: () => void) {
-    const { retainOrphanWorkspace } =
-      await import("../repository-archive/retained-orphans");
-    return retainOrphanWorkspace(
-      this.root,
-      await this.database(),
-      name,
-      token,
-      guard
-    );
-  }
-  async inspectRetainedRecovery() {
-    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
-    const db = await this.database();
-    const projection = (complete: boolean) => {
-      const where = complete
-        ? "json_extract(c.record,'$.phase')='complete'"
-        : "(c.site_id IS NULL OR json_extract(c.record,'$.phase')!='complete')";
-      const from =
-        "FROM retained_replacements r JOIN retained_recovery_decisions d ON d.review=r.review LEFT JOIN retained_recovery_cleanup c ON c.site_id=r.id LEFT JOIN retained_recovery_storage s ON s.site_id=r.id WHERE " +
-        where;
-      const count = Number(
-        db.prepare("SELECT COUNT(*) AS count " + from).get()!.count
-      );
-      const sites = db
-        .prepare(
-          "SELECT r.id,r.record,d.retained_at,c.record AS cleanup,s.record AS storage " +
-            from +
-            " ORDER BY COALESCE(json_extract(c.record,'$.completedAt'),d.retained_at) DESC,r.id LIMIT 64"
-        )
-        .all()
-        .map((row) => {
-          const record = this.retainedRecord(String(row.record));
-          const cleanup = row.cleanup
-            ? JSON.parse(String(row.cleanup))
-            : undefined;
-          const storage = row.storage
-            ? JSON.parse(String(row.storage))
-            : undefined;
-          return {
-            siteId: record.id,
-            ...("kind" in record ? { kind: record.kind } : {}),
-            ...(storage
-              ? {
-                  storage: {
-                    phase: storage.phase,
-                    startedAt: storage.startedAt,
-                    completedAt: storage.completedAt,
-                    completedWorkspaces: storage.completedWorkspaces,
-                    totalWorkspaces: storage.plans.length,
-                    directory: storage.directory,
-                  },
-                }
-              : {}),
-            ...retainedExportProjection(db, record.id),
-            ...(cleanup
-              ? {
-                  cleanup: {
-                    operationId: cleanup.operationId,
-                    phase: cleanup.phase,
-                    startedAt: cleanup.startedAt,
-                    ...(cleanup.completedAt
-                      ? { completedAt: cleanup.completedAt }
-                      : { rescuePath: cleanup.bundlePath }),
-                  },
-                }
-              : {}),
-            targetPath: record.target,
-            stagePath: record.stage,
-            backupPath: record.directory,
-            retainedAt: Number(row.retained_at),
-          };
-        });
-      return { count, sites };
-    };
-    const active = projection(false),
-      completed = projection(true);
-    return {
-      retainedCount: active.count,
-      retained: active.sites,
-      completedCount: completed.count,
-      completed: completed.sites,
-    };
-  }
-  private async retainedSite(siteId: string) {
-    if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
-    const db = await this.database();
-    const row = db
-      .prepare(
-        "SELECT record,retained_at FROM retained_replacements r JOIN retained_recovery_decisions d ON d.review=r.review WHERE r.id=?"
-      )
-      .get(siteId);
-    if (!row)
-      throw new ToolRuntimeError(
-        "REPOSITORY_RECOVERY_NOT_FOUND",
-        "保留现场已变化，请刷新后重试"
-      );
-    const record = this.retainedRecord(String(row.record));
-    if (record.id !== siteId) invalid();
-    const entries = db
-      .prepare(
-        "SELECT bucket,path,info FROM retained_replacement_entries WHERE operation_id=? ORDER BY bucket,path"
-      )
-      .all(siteId);
-    return {
-      db,
-      site: { record, entries, retainedAt: Number(row.retained_at) },
-    };
-  }
-  async exportRetainedRecovery(
-    siteId: string,
-    operationId: string,
-    directory: string,
-    guard: () => void
-  ) {
-    const { db, site } = await this.retainedSite(siteId);
-    const { exportRetainedRecovery } =
-      await import("../repository-archive/retained-export");
-    return exportRetainedRecovery(
-      this.root,
-      db,
-      site,
-      operationId,
-      directory,
-      guard
-    );
-  }
-  async finishRetainedRecovery(
-    siteId: string,
-    operationId: string,
-    guard: () => void
-  ) {
-    const { db, site } = await this.retainedSite(siteId);
-    const { finishRetainedRecovery } =
-      await import("../repository-archive/retained-cleanup");
-    return finishRetainedRecovery(this.root, db, site, operationId, guard);
   }
   private async decide(operation: ReplacementOperation) {
     const committed = await this.repository!.committed(operation.record.taskId);
@@ -990,146 +621,6 @@ export class FileReplacementJournals {
     } else if (operation.record.phase === "committed") {
       throw new Error("文件提交记录与数据库回执不一致，请保留现场");
     }
-  }
-  /** An unclaimed workspace has no authority to replay side effects on its former external targets. */
-  async assertPrivateQuiescent() {
-    if (this.repository || this.namespace === FILE_REPLACEMENT_ROOT)
-      throw new Error("此入口仅用于私有传输日志");
-    const relative = this.namespace + "/journal.sqlite";
-    const temporary = await fs.mkdtemp(
-      path.join(os.tmpdir(), "aio-orphan-journal-")
-    );
-    let db: SessionDatabase | undefined;
-    try {
-      const snapshots: { relative: string; version: string | null }[] = [];
-      const stamp = (info: Awaited<ReturnType<typeof fs.lstat>>) =>
-        JSON.stringify([
-          info.dev,
-          info.ino,
-          info.size,
-          info.mtimeMs,
-          info.ctimeMs,
-          info.mode,
-        ]);
-      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-        const filename = applicationPath(this.root, relative + suffix);
-        const info = await fs
-          .lstat(filename)
-          .catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== "ENOENT") throw error;
-            return undefined;
-          });
-        snapshots.push({
-          relative: relative + suffix,
-          version: info ? stamp(info) : null,
-        });
-        if (info) {
-          if (
-            !info.isFile() ||
-            info.isSymbolicLink() ||
-            info.size > 2 * 1024 ** 3
-          )
-            invalid();
-          // Rebuild the WAL index in the disposable copy. Opening the original can create sidecars even in read-only mode.
-          if (suffix !== "-shm")
-            await fs.copyFile(
-              filename,
-              path.join(temporary, "journal.sqlite" + suffix)
-            );
-        }
-      }
-      db = await openSessionDatabase(path.join(temporary, "journal.sqlite"), {
-        readonly: true,
-      });
-      for (const snapshot of snapshots) {
-        const filename = applicationPath(this.root, snapshot.relative);
-        const info = await fs
-          .lstat(filename)
-          .catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== "ENOENT") throw error;
-            return undefined;
-          });
-        if ((info ? stamp(info) : null) !== snapshot.version)
-          throw new ToolRuntimeError(
-            "FILE_CHANGED",
-            "私有传输日志在检查期间发生变化，请刷新后重试"
-          );
-      }
-      if (
-        db
-          .prepare(
-            "SELECT name FROM sqlite_master WHERE type IN ('table','trigger','view') AND name NOT IN ('replacements','replacement_entries') LIMIT 1"
-          )
-          .get()
-      )
-        throw new ToolRuntimeError(
-          "FILE_RECOVERY_JOURNAL_INVALID",
-          "私有传输日志包含额外内容，请保留工作目录并检查"
-        );
-      const records = db.prepare("SELECT id,record FROM replacements").all();
-      const ids = new Set<string>();
-      for (const row of records) {
-        const record = parse(String(row.record));
-        if (record.id !== row.id) invalid();
-        ids.add(record.id);
-        if (ownerAlive(record))
-          throw new ToolRuntimeError(
-            "FILE_TRANSFER_ACTIVE",
-            "工作目录仍由文件传输持有，请等待原后台结束后重试"
-          );
-      }
-      if (
-        db
-          .prepare("SELECT operation_id FROM replacement_entries")
-          .all()
-          .some((row) => !ids.has(String(row.operation_id)))
-      )
-        throw new ToolRuntimeError(
-          "FILE_RECOVERY_JOURNAL_INVALID",
-          "私有传输日志包含无归属条目，请保留工作目录并检查"
-        );
-    } finally {
-      try {
-        db?.close(true);
-      } finally {
-        await fs.rm(temporary, { recursive: true, force: true });
-      }
-    }
-  }
-  /** Private workspace owners drain before their closed journal can be transferred. */
-  async assertPrivateIdle() {
-    if (this.repository || this.namespace === FILE_REPLACEMENT_ROOT)
-      throw new Error("此入口仅用于私有传输日志");
-    for (const report of await this.recover()) {
-      if (report.error.code !== "FILE_TRANSFER_RECOVERED") throw report.error;
-      await this.acknowledge(report.id);
-    }
-    const db = await this.database();
-    if (db.prepare("SELECT id FROM replacements LIMIT 1").get())
-      throw new ToolRuntimeError(
-        "FILE_TRANSFER_ACTIVE",
-        "工作目录仍由文件传输持有，请等待原后台结束后重试"
-      );
-    if (
-      db
-        .prepare("SELECT operation_id FROM replacement_entries LIMIT 1")
-        .get() ||
-      db
-        .prepare(
-          "SELECT name FROM sqlite_master WHERE type IN ('table','trigger','view') AND name NOT IN ('replacements','replacement_entries') LIMIT 1"
-        )
-        .get()
-    )
-      throw new ToolRuntimeError(
-        "FILE_RECOVERY_JOURNAL_INVALID",
-        "私有传输日志包含额外内容，请保留工作目录并检查"
-      );
-  }
-  async tidyRetainedRecovery(siteId: string, guard: () => void) {
-    const { db, site } = await this.retainedSite(siteId);
-    const { tidyRetainedRecovery } =
-      await import("../repository-archive/retained-storage");
-    return tidyRetainedRecovery(this.root, db, site, guard);
   }
   async assertPreparedIdle() {
     if (!this.repository) throw new Error("此文件日志未配置数据库提交见证");
@@ -1244,25 +735,6 @@ export class FileReplacementJournals {
       this.opening = undefined;
     }
   }
-}
-
-function retainedExportProjection(db: SessionDatabase, siteId: string) {
-  const row = db
-    .prepare(
-      "SELECT record FROM retained_recovery_exports WHERE site_id=? AND json_extract(record,'$.workspaceSource') IS NULL ORDER BY (operation_id=(SELECT operation_id FROM retained_recovery_cleanup WHERE site_id=?)) DESC,rowid DESC LIMIT 1"
-    )
-    .get(siteId, siteId);
-  if (!row) return {};
-  const saved = JSON.parse(String(row.record));
-  return {
-    export: {
-      operationId: saved.operationId,
-      directory: saved.directory,
-      destinationPath: saved.destinationPath,
-      acceptedAt: saved.acceptedAt,
-      ...(saved.verifiedAt ? { verifiedAt: saved.verifiedAt } : {}),
-    },
-  };
 }
 
 export class ReplacementOperation {

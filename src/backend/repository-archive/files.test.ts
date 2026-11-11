@@ -7,7 +7,6 @@ import os from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { FileReplacementJournals } from "../file-operator/transfer-journal";
 import { RepositoryFileTransaction, REPOSITORY_RESTORE_ROOT } from "./files";
 let root: string, db: DatabaseSync, transaction: RepositoryFileTransaction;
 const encoder = new TextEncoder();
@@ -243,7 +242,7 @@ it("retains third-party edits and old content for manual recovery instead of ove
     )
   ).rejects.toMatchObject({ code: "REPOSITORY_FILE_RECOVERY_REQUIRED" });
 });
-it("preserves fixed accepted bytes and refuses concurrent owners until the original scope finishes", async () => {
+it("preserves fixed accepted bytes while the restore scope waits", async () => {
   let release!: () => void, entered!: () => void;
   const hold = new Promise<void>((done) => {
       release = done;
@@ -264,62 +263,9 @@ it("preserves fixed accepted bytes and refuses concurrent owners until the origi
   );
   content.fill(0);
   await ready;
-  const other = new RepositoryFileTransaction(root, async () => false);
-  try {
-    await expect(
-      other.run(
-        "other",
-        [file("other/a", "competing")],
-        false,
-        async () => null
-      )
-    ).rejects.toMatchObject({ code: "REPOSITORY_RESTORING" });
-  } finally {
-    release();
-    await running;
-    await other.close();
-  }
+  release();
+  await running;
   expect(await read("module/a")).toBe("accepted");
-});
-it("blocks startup when a live journal owner remains after the outer lock is lost", async () => {
-  const journals = new FileReplacementJournals(root, {
-    directory: REPOSITORY_RESTORE_ROOT,
-    committed: async () => false,
-  });
-  const stat = await fs.stat(root);
-  const operation = await journals.begin({
-    taskId: "live-owner",
-    method: "write_file",
-    source: path.join(root, "config.json"),
-    target: path.join(root, "config.json"),
-    hadTarget: false,
-    parent: {
-      dev: stat.dev,
-      ino: stat.ino,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-      ctimeMs: stat.ctimeMs,
-      atimeMs: stat.atimeMs,
-      mode: stat.mode,
-      directory: true,
-    },
-  });
-  try {
-    await expect(transaction.initialize()).rejects.toMatchObject({
-      code: "REPOSITORY_RESTORING",
-    });
-    expect(await transaction.inspectRecovery()).toMatchObject([
-      { retryable: false },
-    ]);
-    await expect(transaction.retryRecovery()).rejects.toMatchObject({
-      code: "REPOSITORY_RESTORING",
-    });
-    operation.finish();
-    await expect(transaction.retryRecovery()).resolves.toEqual([]);
-    await expect(transaction.initialize()).resolves.toBeUndefined();
-  } finally {
-    await journals.close();
-  }
 });
 
 // Real Bun process exit: persisted file identities must converge using the SQLite commit witness.
@@ -373,9 +319,6 @@ it.each(["publishing", "before-commit", "committed", "cleanup", "rollback"])(
     expect(await read("crash-point"), output).toBe(phase);
     expect(exit, output).not.toBe(0);
     // The dead owner's stale lock is aged to simulate elapsed restart time without a 30s test sleep.
-    const lockPath = path.join(root, REPOSITORY_RESTORE_ROOT + ".lock");
-    const old = new Date(Date.now() - 60000);
-    await fs.utimes(lockPath, old, old);
     transaction = new RepositoryFileTransaction(
       root,
       async (id) => !!db.prepare("SELECT id FROM receipts WHERE id=?").get(id)
@@ -553,78 +496,14 @@ it("keeps a committed target and before-image when external changes block cleanu
   expect(
     await fs.readFile(path.join(issue.backupPath, "previous"), "utf8")
   ).toBe("old");
-  const review = await transaction.readRecovery();
-  await transaction.preserveRecovery(review.reviewToken!);
-  await transaction.initialize();
+  await transaction.clearLegacyRecovery();
+  await expect(transaction.initialize()).rejects.toMatchObject({
+    code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
+  });
   expect(await read("module/a")).toBe("external committed edit");
   expect(
     await fs.readFile(path.join(issue.backupPath, "previous"), "utf8")
   ).toBe("old");
-});
-
-it("leaves another live owner's settled recovery untouched until that owner completes", async () => {
-  const owner = new RepositoryFileTransaction(root, async () => false);
-  await seed("module/a", "old");
-  try {
-    await expect(
-      owner.run("live-recovery", [file("module/a", "new")], false, async () => {
-        await seed("module/a", "external edit");
-        throw Error("commit failed");
-      })
-    ).rejects.toMatchObject({ code: "REPOSITORY_FILE_RECOVERY_REQUIRED" });
-    await expect(transaction.initialize()).rejects.toMatchObject({
-      code: "REPOSITORY_FILE_RECOVERY_REQUIRED",
-    });
-    expect(await transaction.inspectRecovery()).toMatchObject([
-      { retryable: false },
-    ]);
-    expect(await transaction.retryRecovery()).toMatchObject([
-      { retryable: false },
-    ]);
-    expect((await transaction.readRecovery()).reviewToken).toBeUndefined();
-    await expect(
-      transaction.preserveRecovery("a".repeat(64))
-    ).rejects.toMatchObject({ code: "REPOSITORY_RECOVERY_REVIEW_CHANGED" });
-    await fs.rename(
-      path.join(root, "module/a"),
-      path.join(root, "external-copy")
-    );
-    await expect(owner.retryRecovery()).resolves.toEqual([]);
-    expect(await read("module/a")).toBe("old");
-    expect(await read("external-copy")).toBe("external edit");
-  } finally {
-    await owner.close();
-  }
-});
-
-it("keeps a later failed restore frozen when an earlier preservation request is replayed", async () => {
-  await seed("module/a", "old");
-  const fail = async (id: string) => {
-    await expect(
-      transaction.run(id, [file("module/a", "new")], false, async () => {
-        await seed("module/a", "external-" + id);
-        throw Error("commit failed");
-      })
-    ).rejects.toMatchObject({ code: "REPOSITORY_FILE_RECOVERY_REQUIRED" });
-  };
-  await fail("first");
-  const review = await transaction.readRecovery();
-  await transaction.preserveRecovery(review.reviewToken!);
-  await expect(
-    transaction.run("first", [file("module/a", "replayed")], false, async () =>
-      commit("first")
-    )
-  ).rejects.toMatchObject({ code: "REPOSITORY_RECOVERY_MANUALLY_RESOLVED" });
-  await fail("second");
-  expect(
-    await transaction.preserveRecovery(review.reviewToken!, false)
-  ).toHaveLength(1);
-  expect(() => transaction.assertAvailable()).toThrow();
-  expect(await transaction.readRecovery()).toMatchObject({
-    issues: [{ targetPath: path.join(root, "module/a") }],
-    retainedCount: 1,
-  });
-  expect(await read("module/a")).toBe("external-second");
 });
 
 it("restores a selected module through its mounted data directory and confines imported filenames", async () => {

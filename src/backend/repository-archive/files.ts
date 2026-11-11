@@ -11,7 +11,6 @@ import { isKnowledgeJournalPath } from "../../shared/runtime/knowledge-archive";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { openSessionDatabase } from "../chat/database";
-import { lock } from "proper-lockfile";
 import {
   containedApplicationPath,
   canonicalPath,
@@ -152,45 +151,15 @@ export class RepositoryFileTransaction {
         if (this.uncertain && !recoveryControl) throw this.uncertain;
         const directory = applicationPath(this.root, REPOSITORY_RESTORE_ROOT);
         await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-        let compromised: unknown;
-        let release: () => Promise<void>;
-        try {
-          release = await lock(directory, {
-            realpath: false,
-            stale: 30000,
-            update: 5000,
-            retries: 0,
-            onCompromised(error) {
-              compromised = error;
-            },
-          });
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ELOCKED")
-            throw new ToolRuntimeError(
-              "REPOSITORY_RESTORING",
-              "其他后台正在恢复配置，请等待完成后重试"
-            );
-          throw error;
+        if (!recoveryControl) {
+          await this.reports(await this.journals.refreshPreparedRecovery());
+          await this.journals.assertPreparedIdle();
         }
-        this.checkLock = () => {
-          if (compromised) throw compromised;
-        };
-        try {
-          if (!recoveryControl) {
-            await this.reports(await this.journals.refreshPreparedRecovery());
-            await this.journals.assertPreparedIdle();
-          }
-          this.checkLock();
-          return await action();
-        } finally {
-          this.checkLock = () => {};
-          await release();
-        }
+        return action();
       });
     this.pending = result;
     return result;
   }
-  private checkLock: () => void = () => {};
   assertAvailable() {
     if (this.uncertain) throw this.uncertain;
     if (this.stopped)
@@ -202,103 +171,14 @@ export class RepositoryFileTransaction {
   inspectRecovery() {
     return this.serial(() => this.journals.inspectPreparedRecovery(), true);
   }
-  assertOperationOpen(operationId: string) {
-    return this.serial(
-      () => this.journals.assertPreparedTaskOpen(operationId),
-      true
-    );
-  }
-  readRecovery() {
-    return this.serial(
-      async () => ({
-        issues: await this.journals.inspectPreparedRecovery(),
-        ...(await this.journals.reviewPreparedRecovery()),
-        ...(await this.journals.inspectRetainedRecovery()),
-        ...(await this.journals.inspectOrphanWorkspaces()),
-        ...(await this.journals.legacyTransfers()),
-      }),
-      true
-    );
-  }
-  preserveRecovery(token: string, allowNew = true) {
-    return this.serial(async () => {
-      this.checkLock();
-      await this.journals.preservePreparedRecovery(token, allowNew);
-      this.checkLock();
-      const issues = await this.journals.inspectPreparedRecovery();
-      if (!issues.length) {
-        await this.journals.assertPreparedIdle();
-        this.uncertain = undefined;
-      }
-      return issues;
-    }, true);
-  }
-  exportRecovery(siteId: string, operationId: string, directory: string) {
-    return this.serial(
-      () =>
-        this.journals.exportRetainedRecovery(
-          siteId,
-          operationId,
-          directory,
-          this.checkLock
-        ),
-      true
-    );
-  }
-  finishRecovery(siteId: string, operationId: string) {
-    return this.serial(
-      () =>
-        this.journals.finishRetainedRecovery(
-          siteId,
-          operationId,
-          this.checkLock
-        ),
-      true
-    );
-  }
-  retainLegacyTransfer(name: string, token: string) {
-    return this.serial(
-      () => this.journals.retainLegacyTransfer(name, token, this.checkLock),
-      true
-    );
-  }
-  assertLegacyTransferOpen(
-    command:
-      | import("../../shared/runtime/repository-archive").RepositoryRestoreCommand
-      | import("../../shared/runtime/repository-archive").RepositoryFileRestoreCommand
-  ) {
-    return this.serial(
-      () => this.journals.assertLegacyTransferOpen(command),
-      true
-    );
-  }
-  retainedInputs() {
-    return this.serial(() => this.journals.retainedInputs(), true);
-  }
-  retainInput(record: import("./input-recovery").RetainedInputRecord) {
-    return this.serial(
-      () => this.journals.retainInput(record, this.checkLock),
-      true
-    );
-  }
-  retainWorkspace(name: string, token: string) {
-    return this.serial(
-      () => this.journals.retainOrphanWorkspace(name, token, this.checkLock),
-      true
-    );
-  }
-  tidyRecovery(siteId: string) {
-    return this.serial(
-      () => this.journals.tidyRetainedRecovery(siteId, this.checkLock),
-      true
-    );
+  clearLegacyRecovery() {
+    return this.serial(() => this.journals.clearLegacyRecovery(), true);
   }
   retryRecovery() {
     return this.serial(async () => {
       try {
         await this.reports(await this.journals.refreshPreparedRecovery(true));
         await this.journals.assertPreparedIdle();
-        this.checkLock();
         this.uncertain = undefined;
       } catch (error) {
         this.uncertain = error;
@@ -369,7 +249,6 @@ export class RepositoryFileTransaction {
           invalid("配置包文件与目录路径相互重叠");
     }
     return this.serial(async () => {
-      await this.journals.assertPreparedTaskOpen(operationId);
       if (await this.committed(operationId))
         invalid("配置恢复已有数据库回执，请通过原导入命令重试");
       const plan: {
@@ -380,7 +259,6 @@ export class RepositoryFileTransaction {
       let mergedCount = 0,
         total = 0;
       for (const file of input) {
-        this.checkLock();
         const target = await applicationDomainPath(this.root, file.relative),
           before = await stat(target);
         if (before && (!before.isFile() || before.isSymbolicLink()))
@@ -454,7 +332,6 @@ export class RepositoryFileTransaction {
       const access = {
         security,
         guard: async (paths: string[] = []) => {
-          this.checkLock();
           for (const filename of paths) {
             const real = await canonicalPath(filename);
             const domain = domainRoots.find((value) =>
@@ -495,7 +372,6 @@ export class RepositoryFileTransaction {
             this.journals
           );
         await this.journals.verifyPrepared(operationId);
-        this.checkLock();
         value = await commit({ fileCount: plan.length, mergedCount });
         if (!(await this.committed(operationId)))
           throw new ToolRuntimeError(

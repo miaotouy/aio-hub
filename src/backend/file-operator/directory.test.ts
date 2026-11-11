@@ -157,24 +157,6 @@ it("uses live ownership to withdraw an empty directory if its creation checkpoin
   await expect(call()).rejects.toThrow("Checkpoint failed");
   expect(await fs.readdir(files)).toEqual([]);
 });
-it("reserves an unfinished creation chain across independent owners", async () => {
-  const first = tool(),
-    second = tool(),
-    mkdir = fs.mkdir.bind(fs);
-  let checked = false;
-  vi.spyOn(fs, "mkdir").mockImplementation(async (...args) => {
-    if (!checked && String(args[0]) === path.join(files, "new")) {
-      checked = true;
-      await expect(
-        call(second, path.join(files, "new/other"))
-      ).rejects.toMatchObject({ code: "FILE_TRANSFER_ACTIVE" });
-    }
-    return mkdir(...args);
-  });
-  await call(first);
-  expect(checked).toBe(true);
-  expect(await fs.readdir(path.join(files, "new"))).toEqual(["deep"]);
-});
 it("reads policy and Agent context without creating a workspace, then explicitly creates and retains it", async () => {
   const reader = new ContextFilePolicyReader(data, async () => []),
     workspace = path.join(data, "workspace");

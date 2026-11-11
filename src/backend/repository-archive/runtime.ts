@@ -61,6 +61,13 @@ export class RepositoryArchives {
   ): Promise<T> => action();
   private importScope = async <T>(action: () => Promise<T>): Promise<T> =>
     action();
+  private inputScope: <T>(
+    command: RepositoryRestoreCommand | RepositoryFileRestoreCommand,
+    action: () => Promise<T>
+  ) => Promise<T> = async (_command, action) => action();
+  setInputScope(scope: RepositoryArchives["inputScope"]) {
+    this.inputScope = scope;
+  }
   private validateInput: (
     command: RepositoryRestoreCommand | RepositoryFileRestoreCommand
   ) => Promise<void> = async () => {};
@@ -482,29 +489,31 @@ export class RepositoryArchives {
           "请等待配置备份完成后再导入"
         )
       );
-    const done = this.importScope(async () => {
-      await this.beforeCapture(input.operationId);
-      const prior = await this.sessions.fileImportReceipt(input);
-      if (prior) {
-        await this.afterRestore();
-        return prior;
-      }
-      await this.validateInput(input);
-      // Preserve current sessions/tasks while freezing the same active owners as a full restore.
-      const receipt = await this.restoreScope(() =>
-        this.tools.withRepositoryRestore(undefined, input.merge, () =>
-          this.captureScope(
-            () =>
-              this.restoreFiles(input, (counts) =>
-                this.sessions.commitFileImport(input, counts)
-              ),
-            "restore"
+    const done = this.inputScope(input, () =>
+      this.importScope(async () => {
+        await this.beforeCapture(input.operationId);
+        const prior = await this.sessions.fileImportReceipt(input);
+        if (prior) {
+          await this.afterRestore();
+          return prior;
+        }
+        await this.validateInput(input);
+        // Preserve current sessions/tasks while freezing the same active owners as a full restore.
+        const receipt = await this.restoreScope(() =>
+          this.tools.withRepositoryRestore(undefined, input.merge, () =>
+            this.captureScope(
+              () =>
+                this.restoreFiles(input, (counts) =>
+                  this.sessions.commitFileImport(input, counts)
+                ),
+              "restore"
+            )
           )
-        )
-      );
-      await this.afterRestore();
-      return receipt as RepositoryFileRestoreReceipt;
-    });
+        );
+        await this.afterRestore();
+        return receipt as RepositoryFileRestoreReceipt;
+      })
+    );
     const ready = deferred<RepositoryFileRestoreReceipt>();
     this.retainImport(input.operationId, key, ready.promise, done, () => {});
     void done.then(ready.resolve, ready.reject);
@@ -564,113 +573,116 @@ export class RepositoryArchives {
       await gate.promise;
       if (expired) throw this.expired();
     };
-    const done = this.importScope(async () => {
-      try {
-        await this.beforeCapture(input.operationId);
-        const sessionCommand = {
-          operationId: input.operationId,
-          relative: input.sessions,
-          merge: input.merge,
-        };
-        const receiptCommand = {
-          ...sessionCommand,
-          ...(input.tools ? { tools: input.tools } : {}),
-          ...(input.domains ? { domains: input.domains } : {}),
-          ...(input.files ? { files: input.files } : {}),
-        };
-        const prior =
-          await this.sessions.repositoryImportReceipt(receiptCommand);
-        if (prior) {
-          const receipt = { ...prior, taskCount: prior.taskCount ?? 0 };
-          await holdForHost(receipt);
-          await this.afterRestore();
-          return receipt;
-        }
-        await this.validateInput(input);
-        let fileCounts: { fileCount: number; mergedCount: number } | undefined;
-        await this.restoreScope(() =>
-          this.tools.withRepositoryRestore(
-            input.tools,
-            input.merge,
-            async (companion) =>
-              this.captureScope(async () => {
-                const participants: RepositoryDomainRestore[] = [];
-                const entries = Object.entries(input.domains ?? {});
-                const enter = async (
-                  index: number
-                ): Promise<RepositoryRestoreReceipt> => {
-                  const entry = entries[index];
-                  if (entry) {
-                    const domain = this.domains.get(entry[0]);
-                    if (!domain)
-                      throw new ToolRuntimeError(
-                        "REPOSITORY_UNAVAILABLE",
-                        "配置包中的数据服务尚未连接，请重启应用后重试"
+    const done = this.inputScope(input, () =>
+      this.importScope(async () => {
+        try {
+          await this.beforeCapture(input.operationId);
+          const sessionCommand = {
+            operationId: input.operationId,
+            relative: input.sessions,
+            merge: input.merge,
+          };
+          const receiptCommand = {
+            ...sessionCommand,
+            ...(input.tools ? { tools: input.tools } : {}),
+            ...(input.domains ? { domains: input.domains } : {}),
+            ...(input.files ? { files: input.files } : {}),
+          };
+          const prior =
+            await this.sessions.repositoryImportReceipt(receiptCommand);
+          if (prior) {
+            const receipt = { ...prior, taskCount: prior.taskCount ?? 0 };
+            await holdForHost(receipt);
+            await this.afterRestore();
+            return receipt;
+          }
+          await this.validateInput(input);
+          let fileCounts:
+            { fileCount: number; mergedCount: number } | undefined;
+          await this.restoreScope(() =>
+            this.tools.withRepositoryRestore(
+              input.tools,
+              input.merge,
+              async (companion) =>
+                this.captureScope(async () => {
+                  const participants: RepositoryDomainRestore[] = [];
+                  const entries = Object.entries(input.domains ?? {});
+                  const enter = async (
+                    index: number
+                  ): Promise<RepositoryRestoreReceipt> => {
+                    const entry = entries[index];
+                    if (entry) {
+                      const domain = this.domains.get(entry[0]);
+                      if (!domain)
+                        throw new ToolRuntimeError(
+                          "REPOSITORY_UNAVAILABLE",
+                          "配置包中的数据服务尚未连接，请重启应用后重试"
+                        );
+                      return domain.withRestore(
+                        entry[1]!,
+                        input.merge,
+                        async (participant) => {
+                          participants.push(participant);
+                          return enter(index + 1);
+                        }
                       );
-                    return domain.withRestore(
-                      entry[1]!,
-                      input.merge,
-                      async (participant) => {
-                        participants.push(participant);
-                        return enter(index + 1);
-                      }
-                    );
-                  }
-                  const commit = (counts?: {
-                    fileCount: number;
-                    mergedCount: number;
-                  }) =>
-                    this.sessions.importRepository(
-                      sessionCommand,
-                      companion
-                        ? { ...companion, domains: participants }
-                        : undefined,
-                      input.domains,
-                      input.files,
-                      counts
-                    );
-                  const result = input.files
-                    ? await this.restoreFiles(
-                        {
-                          operationId: input.operationId,
-                          files: input.files,
-                          merge: input.merge,
-                        },
-                        commit
-                      )
-                    : await commit();
-                  if (
-                    typeof result.fileCount === "number" &&
-                    typeof result.mergedCount === "number"
-                  )
-                    fileCounts = {
-                      fileCount: result.fileCount,
-                      mergedCount: result.mergedCount,
+                    }
+                    const commit = (counts?: {
+                      fileCount: number;
+                      mergedCount: number;
+                    }) =>
+                      this.sessions.importRepository(
+                        sessionCommand,
+                        companion
+                          ? { ...companion, domains: participants }
+                          : undefined,
+                        input.domains,
+                        input.files,
+                        counts
+                      );
+                    const result = input.files
+                      ? await this.restoreFiles(
+                          {
+                            operationId: input.operationId,
+                            files: input.files,
+                            merge: input.merge,
+                          },
+                          commit
+                        )
+                      : await commit();
+                    if (
+                      typeof result.fileCount === "number" &&
+                      typeof result.mergedCount === "number"
+                    )
+                      fileCounts = {
+                        fileCount: result.fileCount,
+                        mergedCount: result.mergedCount,
+                      };
+                    const receipt = {
+                      ...result,
+                      taskCount: result.taskCount ?? 0,
                     };
-                  const receipt = {
-                    ...result,
-                    taskCount: result.taskCount ?? 0,
+                    await holdForHost(receipt);
+                    return receipt;
                   };
-                  await holdForHost(receipt);
-                  return receipt;
-                };
-                return enter(0);
-              }, "restore")
-          )
-        );
-        await this.afterRestore();
-        // Publish completion after the import scope releases all owners and admission.
-        const restored =
-          await this.sessions.repositoryImportReceipt(receiptCommand);
-        return {
-          ...restored!,
-          taskCount: restored!.taskCount ?? 0,
-          ...fileCounts,
-        };
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-    });
+                  return enter(0);
+                }, "restore")
+            )
+          );
+          await this.afterRestore();
+          // Publish completion after the import scope releases all owners and admission.
+          const restored =
+            await this.sessions.repositoryImportReceipt(receiptCommand);
+          return {
+            ...restored!,
+            taskCount: restored!.taskCount ?? 0,
+            ...fileCounts,
+          };
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      })
+    );
     this.retainImport(input.operationId, key, ready.promise, done, () =>
       gate.resolve()
     );

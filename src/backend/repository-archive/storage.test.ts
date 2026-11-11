@@ -6,7 +6,6 @@ import path from "node:path";
 import os from "node:os";
 import { openSessionDatabase, type SessionDatabase } from "../chat/database";
 import { readDatabaseStorage, compactDatabase } from "./storage";
-import * as storageWorker from "./storage-worker";
 let root: string, db: SessionDatabase;
 const relative = "test.sqlite";
 beforeEach(async () => {
@@ -83,18 +82,12 @@ it("reports an external reader that pins WAL and remains usable after the reader
   const reader = await openSessionDatabase(path.join(root, relative));
   reader.exec("BEGIN");
   reader.prepare("SELECT * FROM receipts").all();
-  let heartbeats = 0;
-  const timer = setInterval(() => {
-    heartbeats++;
-  }, 10);
   try {
     await expect(compactDatabase(root, relative, db)).rejects.toMatchObject({
       code: "REPOSITORY_STORAGE_BUSY",
     });
     expect(saved()).toEqual(original);
-    expect(heartbeats).toBeGreaterThan(0);
   } finally {
-    clearInterval(timer);
     reader.exec("ROLLBACK");
     reader.close(true);
   }
@@ -105,9 +98,11 @@ it("reports an external reader that pins WAL and remains usable after the reader
 
 it("retains records after a failed VACUUM and retries using the same connection", async () => {
   const original = saved();
-  const failure = vi
-    .spyOn(storageWorker, "compactOnWorker")
-    .mockRejectedValueOnce(Error("maintenance worker exited"));
+  const exec = db.exec;
+  const failure = vi.spyOn(db, "exec").mockImplementation((sql) => {
+    if (sql === "VACUUM main") throw Error("disk write rejected");
+    return exec.call(db, sql);
+  });
   await expect(compactDatabase(root, relative, db)).rejects.toMatchObject({
     code: "REPOSITORY_STORAGE_FAILED",
   });

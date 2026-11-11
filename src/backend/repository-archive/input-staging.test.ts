@@ -81,7 +81,7 @@ it("reserves one private directory, verifies inputs and replays completion witho
     "later bytes"
   );
   expect(await fs.readFile(legacy, "utf8")).toBe("legacy user bytes");
-  expect(await staging.status()).toEqual({});
+  expect(await staging.status()).toEqual([]);
   await expect(staging.begin(lease.operationId, process.pid)).rejects.toThrow(
     "已经受理"
   );
@@ -133,7 +133,7 @@ it("preserves unsealed and unknown content while reporting the interrupted produ
   );
   await expect(staging.seal(lease)).rejects.toThrow("未知内容");
   await staging.release(lease);
-  expect((await staging.status()).inputs![0]).toMatchObject({
+  expect((await staging.status())[0]).toMatchObject({
     operationId: lease.operationId,
     phase: "interrupted",
     problem: expect.any(String),
@@ -270,8 +270,8 @@ it("waits for an in-flight public import before releasing its source files", asy
         "repositories.readRecovery",
         null
       )) as RepositoryRecoveryStatus
-    ).inputCount
-  ).toBeUndefined();
+    ).directories.filter((entry) => entry.kind === "input").length
+  ).toBe(0);
 });
 async function crash(sealed: boolean) {
   const script = path.join(root, "crash-input.mjs");
@@ -327,7 +327,7 @@ it("reclaims sealed inputs after actual producer/backend death while retaining u
   expect(await fs.readFile(path.join(absolute(writing), "0.bin"), "utf8")).toBe(
     "crash bytes"
   );
-  expect((await staging.status()).inputs).toMatchObject([
+  expect(await staging.status()).toMatchObject([
     { operationId: writing.operationId, phase: "interrupted" },
   ]);
   await staging.release(sealed);
@@ -405,61 +405,81 @@ it("keeps input release reachable after file recovery freezes startup while refu
         "repositories.readRecovery",
         null
       )) as RepositoryRecoveryStatus
-    ).pendingCount
+    ).issues.length
   ).toBe(1);
 });
-it("fences a still-live previous backend and durably transfers consumer ownership only after that backend exits", async () => {
+it("ignores a saved backend PID and strips it on the next input write", async () => {
   const lease = await prepared();
-  const child = spawn("bun", ["-e", "setInterval(()=>{},1000)"], {
-    windowsHide: true,
-    stdio: "ignore",
-  });
-  await new Promise<void>((resolve, reject) => {
-    child.once("spawn", resolve);
-    child.once("error", reject);
-  });
-  const closed = new Promise((resolve) => child.once("close", resolve));
   ledger((db) => {
-    const record = JSON.parse(
-      String(
-        db
-          .prepare("SELECT record FROM inputs WHERE operation_id=?")
-          .get(lease.operationId)!.record
-      )
-    );
-    record.backendPid = child.pid;
+    const row = db
+      .prepare("SELECT record FROM inputs WHERE operation_id=?")
+      .get(lease.operationId)!;
     db.prepare("UPDATE inputs SET record=? WHERE operation_id=?").run(
-      JSON.stringify(record),
+      JSON.stringify({
+        ...JSON.parse(String(row.record)),
+        backendPid: process.pid,
+      }),
       lease.operationId
     );
   });
+  await staging.verify({
+    operationId: lease.operationId,
+    files: lease.directory + "/files.json",
+    merge: false,
+  });
+  expect(
+    ledger((db) =>
+      JSON.parse(
+        String(
+          db
+            .prepare("SELECT record FROM inputs WHERE operation_id=?")
+            .get(lease.operationId)!.record
+        )
+      )
+    ).backendPid
+  ).toBeUndefined();
+  await staging.release(lease);
+});
+
+it("holds active backend consumers after native producer exit and drains failed duplicate reservations independently", async () => {
+  const lease = await crash(true);
   const command = {
     operationId: lease.operationId,
     files: lease.directory + "/files.json",
     merge: false,
   };
+  let release!: () => void, entered!: () => void;
+  const hold = new Promise<void>((done) => {
+      release = done;
+    }),
+    ready = new Promise<void>((done) => {
+      entered = done;
+    });
+  const running = staging.use(command, async () => {
+    await staging.verify(command);
+    entered();
+    await hold;
+  });
+  await ready;
   try {
-    await expect(staging.verify(command)).rejects.toThrow("原后台仍在处理");
-    await expect(staging.release(lease)).rejects.toThrow("原后台仍在处理");
+    await expect(
+      staging.use(command, async () => {
+        throw Error("duplicate rejected");
+      })
+    ).rejects.toThrow("duplicate rejected");
+    await staging.cleanup();
     expect(await fs.readFile(path.join(absolute(lease), "0.bin"), "utf8")).toBe(
-      "accepted input"
+      "crash bytes"
     );
+    expect(await staging.status()).toMatchObject([
+      { operationId: lease.operationId, active: true },
+    ]);
   } finally {
-    child.kill("SIGKILL");
-    await closed;
+    release();
+    await running;
   }
-  await staging.verify(command);
-  expect(
-    ledger(
-      (db) =>
-        JSON.parse(
-          String(
-            db
-              .prepare("SELECT record FROM inputs WHERE operation_id=?")
-              .get(lease.operationId)!.record
-          )
-        ).backendPid
-    )
-  ).toBe(process.pid);
-  await staging.release(lease);
+  await staging.cleanup();
+  await expect(fs.stat(absolute(lease))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });

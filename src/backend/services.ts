@@ -1,3 +1,7 @@
+import {
+  readRecoveryDirectories,
+  cleanupLegacyRecoveryFiles,
+} from "./repository-archive/recovery-directories";
 import { BranchExports, type BranchExportPorts } from "./chat/branch-exports";
 import { SessionExports } from "./chat/exports";
 import { SessionTransfers } from "./chat/transfers";
@@ -179,9 +183,7 @@ export interface BackendServicesOptions {
   readExportWorldbooks?: (
     ids: string[],
     signal: AbortSignal
-  ) => Promise<
-    import("../shared/worldbook/types").STWorldbook[]
-  >;
+  ) => Promise<import("../shared/worldbook/types").STWorldbook[]>;
   agentAssetPorts?: Pick<
     import("../background-runtime/assets/types").AssetStoragePorts,
     "trashItem" | "inspectMedia"
@@ -200,6 +202,7 @@ export interface BackendServicesOptions {
   branchExportPorts?: Pick<BranchExportPorts, "preview" | "readAttachments">;
 }
 export class BackendServices {
+  private readonly root: string;
   private fileReplacements?: FileReplacementJournals;
   readonly distillery?: BackendDistilleryLocal;
   readonly distilleryCloud: BackendDistilleryCloud;
@@ -244,6 +247,7 @@ export class BackendServices {
   private knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">;
   private subAgents?: () => SubAgentRuntime;
   constructor(options: BackendServicesOptions) {
+    this.root = options.root;
     const {
       root,
       loadPolicy,
@@ -421,10 +425,8 @@ export class BackendServices {
       new RepositoryArchives(
         sessions,
         tools,
-        async (restoreOperationId) => {
+        async () => {
           await this.ready;
-          if (restoreOperationId)
-            await this.repositoryFiles.assertOperationOpen(restoreOperationId);
           await this.pluginPreparation;
           await this.subAgents?.().checkpoint();
         },
@@ -441,8 +443,10 @@ export class BackendServices {
         ? this.subAgents().withStorageMaintenance(action)
         : action()
     );
+    repositoryArchives.setInputScope((command, action) =>
+      repositoryInputs.use(command, action)
+    );
     repositoryArchives.setInputValidation(async (command) => {
-      await this.repositoryFiles.assertLegacyTransferOpen(command);
       await this.repositoryInputs.verify(command);
     });
     repositoryArchives.setImportScope(async (action) => {
@@ -937,8 +941,7 @@ export class BackendServices {
         return this.withRepositoryAccess(async () => {
           return this.repositoryInputs.begin(
             payload.operationId as string,
-            payload.pid as number,
-            await this.repositoryFiles.retainedInputs()
+            payload.pid as number
           );
         });
       }
@@ -963,160 +966,48 @@ export class BackendServices {
       });
     }
     if ((REPOSITORY_RECOVERY_METHODS as readonly string[]).includes(method)) {
-      const preserve = method === "repositories.preserveRecovery";
-      const exportRecovery = method === "repositories.exportRecovery";
-      const finishRecovery = method === "repositories.finishRecovery";
-      const tidyRecovery = method === "repositories.tidyRecovery";
-      const retainWorkspace = method === "repositories.retainWorkspace";
-      const retainInput = method === "repositories.retainInput";
-      const retainLegacyTransfer =
-        method === "repositories.retainLegacyTransfer";
-      if (preserve) {
-        assertArguments(payload);
-        if (
-          Object.keys(payload).length !== 1 ||
-          typeof payload.reviewToken !== "string"
-        )
-          throw new ToolRuntimeError(
-            "INVALID_ARGUMENTS",
-            "请刷新恢复检查后重新确认"
-          );
-      } else if (exportRecovery) {
-        assertArguments(payload);
-        if (
-          Object.keys(payload).length !== 3 ||
-          !["siteId", "operationId", "directory"].every(
-            (key) => typeof payload[key] === "string"
-          )
-        )
-          throw new ToolRuntimeError(
-            "INVALID_ARGUMENTS",
-            "请选择保留现场及另存目录"
-          );
-      } else if (retainInput) {
-        assertArguments(payload);
-        if (
-          Object.keys(payload).length !== 2 ||
-          typeof payload.operationId !== "string" ||
-          typeof payload.reviewToken !== "string"
-        )
-          throw new ToolRuntimeError(
-            "INVALID_ARGUMENTS",
-            "请刷新导入暂存后重新确认"
-          );
-      } else if (retainWorkspace || retainLegacyTransfer) {
-        assertArguments(payload);
-        if (
-          Object.keys(payload).length !== 2 ||
-          typeof payload.name !== "string" ||
-          typeof payload.reviewToken !== "string"
-        )
-          throw new ToolRuntimeError(
-            "INVALID_ARGUMENTS",
-            "请刷新遗留工作目录后重新确认"
-          );
-      } else if (tidyRecovery) {
-        assertArguments(payload);
-        if (
-          Object.keys(payload).length !== 1 ||
-          typeof payload.siteId !== "string"
-        )
-          throw new ToolRuntimeError(
-            "INVALID_ARGUMENTS",
-            "请刷新现场记录后继续整理"
-          );
-      } else if (finishRecovery) {
-        assertArguments(payload);
-        if (
-          Object.keys(payload).length !== 2 ||
-          !["siteId", "operationId"].every(
-            (key) => typeof payload[key] === "string"
-          )
-        )
-          throw new ToolRuntimeError(
-            "INVALID_ARGUMENTS",
-            "请刷新现场记录后重新确认清理"
-          );
-      } else if (payload !== null)
+      if (payload !== null)
         throw new ToolRuntimeError("INVALID_ARGUMENTS", "配置恢复检查无需参数");
-      // Recovery must remain reachable when the first startup step rejects. Keep all initialized owners closed.
       await this.filePreparation.catch(() => {});
       return this.repositoryAccess.restore(async () => {
-        const retry = method === "repositories.retryRecovery";
-        if (retry && !this.fileStartupFailed)
-          throw new ToolRuntimeError(
-            "REPOSITORY_RECOVERY_RESTART_REQUIRED",
-            "请先重启应用，再处理配置恢复现场"
-          );
-        if (preserve)
-          await this.repositoryFiles.preserveRecovery(
-            (payload as { reviewToken: string }).reviewToken,
-            this.fileStartupFailed
-          );
-        else if (exportRecovery) {
-          const command = payload as {
-            siteId: string;
-            operationId: string;
-            directory: string;
-          };
-          await this.repositoryFiles.exportRecovery(
-            command.siteId,
-            command.operationId,
-            command.directory
-          );
-        } else if (finishRecovery) {
-          const command = payload as { siteId: string; operationId: string };
-          await this.repositoryFiles.finishRecovery(
-            command.siteId,
-            command.operationId
-          );
-        } else if (retainInput) {
-          const command = payload as {
-            operationId: string;
-            reviewToken: string;
-          };
-          await this.repositoryInputs.retain(
-            command.operationId,
-            command.reviewToken,
-            (record) => this.repositoryFiles.retainInput(record),
-            await this.repositoryFiles.retainedInputs()
-          );
-        } else if (retainLegacyTransfer) {
-          const command = payload as { name: string; reviewToken: string };
-          await this.repositoryFiles.retainLegacyTransfer(
-            command.name,
-            command.reviewToken
-          );
-        } else if (retainWorkspace) {
-          const command = payload as { name: string; reviewToken: string };
-          await this.repositoryFiles.retainWorkspace(
-            command.name,
-            command.reviewToken
-          );
-        } else if (tidyRecovery) {
-          await this.repositoryFiles.tidyRecovery(
-            (payload as { siteId: string }).siteId
-          );
-        } else if (retry) await this.repositoryFiles.retryRecovery();
-        const { issues, ...details } =
-          await this.repositoryFiles.readRecovery();
+        if (method === "repositories.retryRecovery") {
+          if (!this.fileStartupFailed)
+            throw new ToolRuntimeError(
+              "REPOSITORY_RECOVERY_RESTART_REQUIRED",
+              "请先重启应用，再处理配置恢复现场"
+            );
+          await this.repositoryFiles.retryRecovery();
+        }
+        let problem: string | undefined;
+        if (method === "repositories.cleanupRecovery") {
+          try {
+            await this.repositoryInputs.cleanup();
+            await this.repositoryFiles.clearLegacyRecovery();
+            await cleanupLegacyRecoveryFiles(this.root);
+          } catch (error) {
+            problem =
+              error instanceof Error
+                ? error.message
+                : "清理未完成，请打开文件夹检查后重试";
+          }
+        }
+        const issues = await this.repositoryFiles.inspectRecovery();
+        let inputs: import("../shared/runtime/repository-archive").RepositoryInputStatus[] =
+          [];
+        try {
+          inputs = await this.repositoryInputs.status();
+        } catch {
+          problem = "导入暂存记录暂时无法检查，请打开配置目录查看后重试";
+        }
         return {
-          ...details,
-          ...(await this.repositoryFiles
-            .retainedInputs()
-            .then((retained) => this.repositoryInputs.status(retained))
-            .catch(() => ({
-              inputProblem:
-                "导入暂存记录暂时无法检查，请保留应用数据目录后重试",
-            }))),
-          preserveAllowed: this.fileStartupFailed && !!details.reviewToken,
+          directories: await readRecoveryDirectories(this.root, inputs),
           issues: issues.slice(0, 64),
-          pendingCount: issues.length,
           retryAllowed:
             this.fileStartupFailed && issues.some((issue) => issue.retryable),
           restartRequired: this.fileStartupFailed
             ? issues.length === 0
             : issues.length > 0,
+          ...(problem ? { problem } : {}),
         } satisfies RepositoryRecoveryStatus;
       });
     }

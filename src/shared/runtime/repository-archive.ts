@@ -35,13 +35,11 @@ export interface RepositoryInputLease {
   directory: string;
 }
 export interface RepositoryInputStatus {
-  reviewToken?: string;
-  reviewProblem?: string;
   operationId: string;
   directory: string;
-  phase:
-    "writing" | "sealed" | "released" | "interrupted" | "retained" | "complete";
+  phase: "writing" | "sealed" | "released" | "interrupted";
   startedAt: number;
+  active: boolean;
   problem?: string;
 }
 export const REPOSITORY_INPUT_METHODS = [
@@ -96,98 +94,24 @@ export interface RepositoryRecoveryIssue {
   reason?: string;
   retryable: boolean;
 }
-export interface RetainedRecoveryExport {
-  operationId: string;
-  directory: string;
-  destinationPath: string;
-  acceptedAt: number;
-  /** Last successful byte-for-byte verification; later external edits remain possible. */
-  verifiedAt?: number;
-}
-export interface RetainedRecoveryCleanup {
-  operationId: string;
-  phase: "sources" | "cache" | "complete";
-  startedAt: number;
-  completedAt?: number;
-  rescuePath?: string;
-}
-export interface RetainedRecoveryStorage {
-  phase: "working" | "complete";
-  startedAt: number;
-  completedAt?: number;
-  completedWorkspaces: number;
-  totalWorkspaces: number;
-  directory: string;
-}
-export interface RepositoryOrphanWorkspace {
-  name: string;
-  directory: string;
-  fileCount: number;
-  totalBytes: number;
-  reviewToken?: string;
+export interface RepositoryRecoveryDirectory {
+  path: string;
+  bytes: number;
+  kind: "input" | "legacy" | "backup";
+  active?: boolean;
   problem?: string;
 }
-export const LEGACY_TRANSFER_ROOTS = {
-  sessions: "llm-chat/session-transfer",
-  tools: "backend/tool-transfer",
-  domains: "backend/repository-transfer",
-} as const;
-export interface RepositoryLegacyTransfer extends Omit<
-  RepositoryOrphanWorkspace,
-  "name"
-> {
-  name: keyof typeof LEGACY_TRANSFER_ROOTS;
-}
-export interface RepositoryOrphanInput extends RepositoryOrphanWorkspace {
-  registrationPending?: boolean;
-}
-export interface RetainedRepositoryRecovery {
-  kind?: "orphan-workspace" | "import-input" | "legacy-transfer";
-  storage?: RetainedRecoveryStorage;
-  cleanup?: RetainedRecoveryCleanup;
-  siteId: string;
-  export?: RetainedRecoveryExport;
-  targetPath: string;
-  stagePath: string;
-  backupPath: string;
-  retainedAt: number;
-}
 export interface RepositoryRecoveryStatus {
-  legacyTransferCount?: number;
-  legacyTransfers?: RepositoryLegacyTransfer[];
-  legacyTransferProblem?: string;
-  inputOrphanCount?: number;
-  inputOrphans?: RepositoryOrphanInput[];
-  inputOrphanProblem?: string;
-  inputCount?: number;
-  inputs?: RepositoryInputStatus[];
-  inputProblem?: string;
-  orphanCount?: number;
-  orphans?: RepositoryOrphanWorkspace[];
-  orphanProblem?: string;
-  /** Opaque review of the current complete file group; refreshed when files or records change. */
-  reviewToken?: string;
-  reviewProblem?: string;
-  preserveAllowed: boolean;
-  completedCount: number;
-  completed: RetainedRepositoryRecovery[];
-  retainedCount: number;
-  retained: RetainedRepositoryRecovery[];
-  pendingCount: number;
+  directories: RepositoryRecoveryDirectory[];
   issues: RepositoryRecoveryIssue[];
   retryAllowed: boolean;
   restartRequired: boolean;
+  problem?: string;
 }
 export const REPOSITORY_RECOVERY_METHODS = [
   "repositories.readRecovery",
   "repositories.retryRecovery",
-  "repositories.preserveRecovery",
-  "repositories.exportRecovery",
-  "repositories.finishRecovery",
-  "repositories.tidyRecovery",
-  "repositories.retainWorkspace",
-  "repositories.retainInput",
-  "repositories.retainLegacyTransfer",
+  "repositories.cleanupRecovery",
 ] as const;
 export interface RepositoryArchiveRpc {
   "repositories.readStorage": {
@@ -204,32 +128,8 @@ export interface RepositoryArchiveRpc {
   };
   "repositories.sealInput": { params: RepositoryInputLease; result: null };
   "repositories.releaseInput": { params: RepositoryInputLease; result: null };
-  "repositories.retainLegacyTransfer": {
-    params: { name: keyof typeof LEGACY_TRANSFER_ROOTS; reviewToken: string };
-    result: RepositoryRecoveryStatus;
-  };
-  "repositories.retainInput": {
-    params: { operationId: string; reviewToken: string };
-    result: RepositoryRecoveryStatus;
-  };
-  "repositories.retainWorkspace": {
-    params: { name: string; reviewToken: string };
-    result: RepositoryRecoveryStatus;
-  };
-  "repositories.tidyRecovery": {
-    params: { siteId: string };
-    result: RepositoryRecoveryStatus;
-  };
-  "repositories.finishRecovery": {
-    params: { siteId: string; operationId: string };
-    result: RepositoryRecoveryStatus;
-  };
-  "repositories.exportRecovery": {
-    params: { siteId: string; operationId: string; directory: string };
-    result: RepositoryRecoveryStatus;
-  };
-  "repositories.preserveRecovery": {
-    params: { reviewToken: string };
+  "repositories.cleanupRecovery": {
+    params: null;
     result: RepositoryRecoveryStatus;
   };
   "repositories.readRecovery": {

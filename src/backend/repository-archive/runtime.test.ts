@@ -352,6 +352,15 @@ it("releases request admission after a held restore lease expires and retains th
     undefined,
     50
   );
+  let inputHeld = false;
+  archives.setInputScope(async (_command, action) => {
+    inputHeld = true;
+    try {
+      return await action();
+    } finally {
+      inputHeld = false;
+    }
+  });
   archives.setImportScope((action) => scope.restore(action));
   const relative = path
     .relative(root, await sessions.exportRepository())
@@ -364,12 +373,17 @@ it("releases request admission after a held restore lease expires and retains th
     merge: false,
     hold: true,
   });
+  expect(inputHeld).toBe(true);
   await expect(scope.run(() => null)).rejects.toMatchObject({
     code: "REPOSITORY_RESTORING",
   });
   await until(
     () => scope.run(() => true).catch(() => false),
     (available) => available
+  );
+  await until(
+    () => inputHeld,
+    (value) => !value
   );
   await expect(archives.finishImport(operationId)).rejects.toMatchObject({
     code: "REPOSITORY_LEASE_EXPIRED",

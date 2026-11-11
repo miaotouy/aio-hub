@@ -1,7 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
-import { compactOnWorker } from "./storage-worker";
 import path from "node:path";
 import os from "node:os";
 import { applicationPath } from "../../background-runtime/host/application-files";
@@ -36,7 +35,7 @@ export async function readDatabaseStorage(
   const [fileBytes, walBytes] = await Promise.all([size(filename), size(wal)]);
   return { fileBytes, walBytes, allocatedBytes, reusableBytes };
 }
-/** Keeps the owner idle and leased while a short-lived SQLite worker performs physical maintenance. */
+/** Maintenance runs on the idle owner connection under the repository admission barrier. */
 export async function compactDatabase(
   root: string,
   relative: string,
@@ -62,8 +61,18 @@ export async function compactDatabase(
       }
     }
 
-    const identity = await fs.lstat(filename);
-    await compactOnWorker(filename, identity, before.reusableBytes > 0);
+    const checkpoint = () => {
+      if (
+        Number(db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy) !== 0
+      )
+        throw new ToolRuntimeError(
+          "REPOSITORY_STORAGE_BUSY",
+          "数据库仍被其他连接使用，请关闭占用后重试"
+        );
+    };
+    checkpoint();
+    if (before.reusableBytes) db.exec("VACUUM main");
+    checkpoint();
     return { before, after: await readDatabaseStorage(root, relative, db) };
   } catch (cause) {
     if (cause instanceof ToolRuntimeError) throw cause;

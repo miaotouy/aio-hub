@@ -483,9 +483,6 @@ it.each([
       await fs.readFile(path.join(root, "target/crash-point"), "utf8"),
       output
     ).toBe(String(databaseCommitted));
-    const old = new Date(Date.now() - 60000);
-    for (const relative of ["backend/repository-restores.lock"])
-      await fs.utimes(path.join(root, "target", relative), old, old);
     services = new BackendServices({ root: path.join(root, "target") });
     stopped = undefined;
     // Public calls themselves wait for physical startup compensation.

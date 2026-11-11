@@ -3,15 +3,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { inspectPrivateWorkspace } from "./retained-orphans";
-import {
-  createInputOrphanTable,
-  inspectUnregisteredInputs,
-  retainUnregisteredInput,
-  reviewInputDirectory,
-} from "./input-orphans";
-import { parseRetainedInput, type RetainedInputRecord } from "./input-recovery";
-import { lock } from "proper-lockfile";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import {
   REPOSITORY_INPUT_ROOT,
@@ -26,18 +17,22 @@ import { ToolRuntimeError } from "../tools/types";
 import { createModuleLogger } from "../logging";
 const logger = createModuleLogger("backend/repository-archive/input-staging");
 import { removeOwnedEntries } from "../file-operator/transfer";
-import { owned, remaining, entriesMap } from "./retained-cleanup";
-import { identity, stat, tree, limitsFor, type Entry } from "./retained-export";
 
+import {
+  INPUT_LIMITS,
+  identity,
+  stat,
+  tree,
+  entriesMap,
+  remaining,
+  owned,
+  type Entry,
+} from "./input-files";
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-const LIMITS = limitsFor({ workspaceSource: "input" });
+const LIMITS = INPUT_LIMITS;
 interface Record extends RepositoryInputLease {
   pid: number;
-  backendPid: number;
-  phase:
-    "writing" | "sealed" | "released" | "interrupted" | "retained" | "complete";
-  handoff?: RetainedInputRecord;
-  handedOff?: boolean;
+  phase: "writing" | "sealed" | "released" | "interrupted" | "complete";
   startedAt: number;
   completedAt?: number;
   parentIdentity: string;
@@ -72,116 +67,6 @@ export class RepositoryImportStaging {
   private timer?: ReturnType<typeof setInterval>;
   private started?: Promise<void>;
   constructor(private root: string) {}
-  private serial<T>(
-    action: (db: SessionDatabase, guard: () => void) => Promise<T>
-  ): Promise<T> {
-    if (this.stopped)
-      return Promise.reject(
-        new ToolRuntimeError("RUNTIME_STOPPED", "导入暂存服务正在退出")
-      );
-    const work = this.pending
-      .catch(() => {})
-      .then(async () => {
-        const directory = applicationPath(this.root, REPOSITORY_INPUT_ROOT);
-        await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-        let compromised: unknown;
-        const release = await lock(directory, {
-          realpath: false,
-          stale: 30000,
-          update: 5000,
-          retries: 0,
-          onCompromised(error) {
-            compromised = error;
-          },
-        });
-        const guard = () => {
-          if (compromised) throw compromised;
-        };
-        let db: SessionDatabase | undefined;
-        try {
-          const filename = applicationPath(
-            this.root,
-            REPOSITORY_INPUT_ROOT + "/journal.sqlite"
-          );
-
-          db = await openSessionDatabase(filename);
-          db.exec(
-            "CREATE TABLE IF NOT EXISTS inputs(operation_id TEXT PRIMARY KEY, record TEXT NOT NULL)"
-          );
-          createInputOrphanTable(db);
-          guard();
-          return await action(db, guard);
-        } finally {
-          try {
-            db?.close(true);
-          } finally {
-            await release();
-          }
-        }
-      });
-    this.pending = work;
-    return work;
-  }
-  private parse(value: unknown): Record {
-    let record: Record;
-    try {
-      record = JSON.parse(String(value));
-    } catch {
-      fail("导入暂存记录已损坏，请保留应用数据目录并检查");
-    }
-    if (
-      !record ||
-      !UUID.test(record.operationId) ||
-      !UUID.test(record.owner) ||
-      record.directory !== REPOSITORY_INPUT_ROOT + "/" + record.operationId ||
-      ![record.pid, record.backendPid].every(
-        (pid) => Number.isSafeInteger(pid) && pid > 0
-      ) ||
-      ![
-        "writing",
-        "sealed",
-        "released",
-        "interrupted",
-        "retained",
-        "complete",
-      ].includes(record.phase) ||
-      !Number.isSafeInteger(record.startedAt) ||
-      record.startedAt < 0 ||
-      (record.completedAt !== undefined &&
-        (!Number.isSafeInteger(record.completedAt) ||
-          record.completedAt < 0)) ||
-      typeof record.parentIdentity !== "string" ||
-      !/^\[\d+,\d+\]$/.test(record.parentIdentity) ||
-      (record.identity !== undefined && !/^\[\d+,\d+\]$/.test(record.identity))
-    )
-      fail("导入暂存记录已损坏，请保留应用数据目录并检查");
-    if (record.handoff) {
-      parseRetainedInput(this.root, record.handoff);
-      if (
-        record.phase !== "retained" ||
-        record.handoff.sourceName !== record.operationId ||
-        record.handoff.sourceIdentity !== record.identity ||
-        record.handoff.parentIdentity !== record.parentIdentity
-      )
-        fail("导入暂存移交身份不一致，请保留现场并检查");
-    }
-    if (
-      (record.phase === "retained" && !record.handoff) ||
-      (record.handedOff !== undefined &&
-        (typeof record.handedOff !== "boolean" || !record.handoff))
-    )
-      fail("导入暂存移交记录已损坏，请保留现场并检查");
-    if (record.entries) {
-      entriesMap(record.entries);
-      if (
-        record.entries.some((entry) =>
-          entry.name ? !slot(entry.name) || entry.directory : !entry.directory
-        )
-      )
-        fail("导入暂存清单已损坏，请保留现场并检查");
-    }
-    return record;
-  }
   private read(db: SessionDatabase, id: string) {
     if (typeof id !== "string" || !UUID.test(id))
       fail("导入暂存身份无效，请重新选择配置包");
@@ -196,18 +81,6 @@ export class RepositoryImportStaging {
   private credential(record: Record, lease: RepositoryInputLease) {
     if (record.owner !== lease.owner || record.directory !== lease.directory)
       fail("导入暂存凭据不匹配，请保留现场并检查");
-  }
-  private takeBackend(record: Record) {
-    if (record.backendPid !== process.pid && alive(record.backendPid))
-      fail("原后台仍在处理此导入暂存，请等待结束后重试");
-    record.backendPid = process.pid;
-  }
-  private save(db: SessionDatabase, record: Record, guard: () => void) {
-    guard();
-    db.prepare("UPDATE inputs SET record=? WHERE operation_id=?").run(
-      JSON.stringify(record),
-      record.operationId
-    );
   }
   private async guardPath(record: Record) {
     const filename = applicationPath(this.root, record.directory);
@@ -225,11 +98,155 @@ export class RepositoryImportStaging {
       fail("导入暂存目录已被替换，请保留该路径并检查");
     return filename;
   }
-  async begin(
-    operationId: string,
-    pid: number,
-    retained: RetainedInputRecord[] = []
-  ): Promise<RepositoryInputLease> {
+  private db?: SessionDatabase;
+  private opening?: Promise<SessionDatabase>;
+  private active = new Map<string, number>();
+  private database() {
+    return (this.opening ??= (async () => {
+      const directory = applicationPath(this.root, REPOSITORY_INPUT_ROOT);
+      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+      const db = await openSessionDatabase(
+        applicationPath(this.root, REPOSITORY_INPUT_ROOT + "/journal.sqlite")
+      );
+      try {
+        db.exec(
+          "CREATE TABLE IF NOT EXISTS inputs(operation_id TEXT PRIMARY KEY, record TEXT NOT NULL)"
+        );
+        return (this.db = db);
+      } catch (error) {
+        db.close(true);
+        throw error;
+      }
+    })());
+  }
+  private serial<T>(action: (db: SessionDatabase) => Promise<T>): Promise<T> {
+    if (this.stopped)
+      return Promise.reject(
+        new ToolRuntimeError("RUNTIME_STOPPED", "导入暂存服务正在退出")
+      );
+    const work = this.pending
+      .catch(() => {})
+      .then(async () => action(await this.database()));
+    this.pending = work;
+    return work;
+  }
+  private parse(value: unknown): Record {
+    let raw: Record;
+    try {
+      raw = JSON.parse(String(value));
+    } catch {
+      fail("导入暂存记录已损坏，请打开文件夹检查");
+    }
+    if (
+      !raw ||
+      !UUID.test(raw.operationId) ||
+      !UUID.test(raw.owner) ||
+      raw.directory !== REPOSITORY_INPUT_ROOT + "/" + raw.operationId ||
+      !Number.isSafeInteger(raw.pid) ||
+      raw.pid < 1 ||
+      !["writing", "sealed", "released", "interrupted", "complete"].includes(
+        raw.phase
+      ) ||
+      !Number.isSafeInteger(raw.startedAt) ||
+      raw.startedAt < 0 ||
+      typeof raw.parentIdentity !== "string" ||
+      !/^\[\d+,\d+\]$/.test(raw.parentIdentity) ||
+      (raw.identity !== undefined && !/^\[\d+,\d+\]$/.test(raw.identity))
+    )
+      fail("导入暂存记录已损坏，请打开文件夹检查");
+    if (raw.entries) {
+      entriesMap(raw.entries);
+      if (
+        raw.entries.some((e) =>
+          e.name ? !slot(e.name) || e.directory : !e.directory
+        )
+      )
+        fail("导入暂存清单已损坏，请打开文件夹检查");
+    }
+    return {
+      operationId: raw.operationId,
+      owner: raw.owner,
+      directory: raw.directory,
+      pid: raw.pid,
+      phase: raw.phase,
+      startedAt: raw.startedAt,
+      parentIdentity: raw.parentIdentity,
+      ...(raw.identity ? { identity: raw.identity } : {}),
+      ...(raw.entries ? { entries: raw.entries } : {}),
+      ...(raw.completedAt !== undefined
+        ? { completedAt: raw.completedAt }
+        : {}),
+      ...(raw.problem ? { problem: raw.problem } : {}),
+    };
+  }
+  private save(db: SessionDatabase, record: Record) {
+    db.prepare("UPDATE inputs SET record=? WHERE operation_id=?").run(
+      JSON.stringify(record),
+      record.operationId
+    );
+  }
+  /** The consumer reservation survives producer exit until the physical import promise drains. */
+  async use<T>(
+    command: RepositoryRestoreCommand | RepositoryFileRestoreCommand,
+    action: () => Promise<T>
+  ): Promise<T> {
+    const paths = [
+      command.files,
+      ...("sessions" in command
+        ? [
+            command.sessions,
+            command.tools,
+            ...Object.values(command.domains ?? {}),
+          ]
+        : []),
+    ];
+    if (!paths.some((value) => value?.startsWith(REPOSITORY_INPUT_ROOT + "/")))
+      return action();
+    await this.serial(async () => {
+      this.active.set(
+        command.operationId,
+        (this.active.get(command.operationId) ?? 0) + 1
+      );
+    });
+    try {
+      return await action();
+    } finally {
+      const count = this.active.get(command.operationId)! - 1;
+      if (count) this.active.set(command.operationId, count);
+      else this.active.delete(command.operationId);
+    }
+  }
+  status(): Promise<RepositoryInputStatus[]> {
+    return this.serial(async (db) => {
+      const inputs: RepositoryInputStatus[] = [];
+      for (const row of db
+        .prepare(
+          "SELECT record FROM inputs WHERE json_extract(record,'$.phase') IN ('writing','sealed','released','interrupted') ORDER BY rowid DESC"
+        )
+        .all()) {
+        const record = this.parse(row.record);
+        inputs.push({
+          operationId: record.operationId,
+          directory: applicationPath(this.root, record.directory),
+          phase: record.phase as RepositoryInputStatus["phase"],
+          startedAt: record.startedAt,
+          active:
+            this.active.has(record.operationId) ||
+            ((record.phase === "writing" || record.phase === "sealed") &&
+              alive(record.pid)),
+          problem: record.problem,
+        });
+      }
+      return inputs;
+    });
+  }
+  async cleanup() {
+    await this.sweep();
+    return this.serial(async (db) => {
+      db.exec("DROP TABLE IF EXISTS input_orphan_handoffs");
+    });
+  }
+  async begin(operationId: string, pid: number): Promise<RepositoryInputLease> {
     if (
       !UUID.test(operationId) ||
       !Number.isSafeInteger(pid) ||
@@ -237,15 +254,7 @@ export class RepositoryImportStaging {
       !alive(pid)
     )
       fail("导入暂存所有者无效，请重新发起导入");
-    return this.serial(async (db, guard) => {
-      if (retained.some((record) => record.sourceName === operationId))
-        fail("该导入目录已有保留记录，请重新发起导入");
-      if (
-        db
-          .prepare("SELECT name FROM input_orphan_handoffs WHERE name=?")
-          .get(operationId)
-      )
-        fail("该导入目录已有保留记录，请重新发起导入");
+    return this.serial(async (db) => {
       const previous = db
         .prepare("SELECT record FROM inputs WHERE operation_id=?")
         .get(operationId);
@@ -253,10 +262,9 @@ export class RepositoryImportStaging {
         const record = this.parse(previous.record);
         if (record.pid !== pid || record.phase !== "writing")
           fail("该导入暂存已经受理，请沿原记录继续");
-        this.takeBackend(record);
         if (!record.identity || !(await stat(await this.guardPath(record))))
           fail("原导入暂存路径已变化，请保留记录并重新发起导入");
-        this.save(db, record, guard);
+        this.save(db, record);
         return {
           operationId,
           owner: record.owner,
@@ -272,27 +280,24 @@ export class RepositoryImportStaging {
         directory,
         owner: randomUUID(),
         pid,
-        backendPid: process.pid,
         phase: "writing",
         startedAt: Date.now(),
         parentIdentity: identity(await fs.lstat(path.dirname(filename))),
       };
-      guard();
       db.prepare("INSERT INTO inputs VALUES(?,?)").run(
         operationId,
         JSON.stringify(record)
       );
       await fs.mkdir(filename, { mode: 0o700 });
       record.identity = identity(await fs.lstat(filename));
-      this.save(db, record, guard);
+      this.save(db, record);
       return { operationId, directory, owner: record.owner };
     });
   }
   async seal(lease: RepositoryInputLease): Promise<null> {
-    return this.serial(async (db, guard) => {
+    return this.serial(async (db) => {
       const record = this.read(db, lease.operationId);
       this.credential(record, lease);
-      this.takeBackend(record);
       if (record.phase !== "writing" && record.phase !== "sealed")
         fail("该导入暂存已结束，请重新发起导入");
       const filename = await this.guardPath(record),
@@ -312,7 +317,7 @@ export class RepositoryImportStaging {
         fail("已受理的导入暂存有变化，请保留现场并重新导入");
       record.entries = entries;
       record.phase = "sealed";
-      this.save(db, record, guard);
+      this.save(db, record);
       return null;
     });
   }
@@ -331,9 +336,8 @@ export class RepositoryImportStaging {
     ].filter((value): value is string => value !== undefined);
     if (!paths.some((value) => value.startsWith(REPOSITORY_INPUT_ROOT + "/")))
       return;
-    return this.serial(async (db, guard) => {
+    return this.serial(async (db) => {
       const record = this.read(db, command.operationId);
-      this.takeBackend(record);
       if (
         record.phase !== "sealed" ||
         !record.entries ||
@@ -359,16 +363,15 @@ export class RepositoryImportStaging {
       const actual = await tree(filename, LIMITS);
       if (JSON.stringify(actual) !== JSON.stringify(record.entries))
         fail("导入暂存受理后已有变化，请保留现场并重新导入");
-      this.save(db, record, guard);
+      this.save(db, record);
     });
   }
-  private async clean(db: SessionDatabase, record: Record, guard: () => void) {
+  private async clean(db: SessionDatabase, record: Record) {
     if (record.phase === "complete") return;
     if (!record.entries) {
       record.phase = "interrupted";
-      record.problem =
-        "导入尚未完成暂存核对，已保留工作文件，请先另存并检查该目录";
-      this.save(db, record, guard);
+      record.problem = "导入暂存尚未核对，已保留工作文件，请打开文件夹检查";
+      this.save(db, record);
       return;
     }
     const filename = await this.guardPath(record);
@@ -376,7 +379,6 @@ export class RepositoryImportStaging {
     const removed = await removeOwnedEntries(
       owned(filename, pending),
       async () => {
-        guard();
         await this.guardPath(record);
       }
     );
@@ -386,180 +388,59 @@ export class RepositoryImportStaging {
     record.completedAt = Date.now();
     record.entries = [];
     delete record.problem;
-    this.save(db, record, guard);
+    this.save(db, record);
   }
   release(lease: RepositoryInputLease): Promise<null> {
-    return this.serial(async (db, guard) => {
+    return this.serial(async (db) => {
       const record = this.read(db, lease.operationId);
       this.credential(record, lease);
-      if (record.phase === "complete" || record.phase === "retained")
-        return null;
-      this.takeBackend(record);
+      if (this.active.has(record.operationId))
+        fail("导入仍在处理此暂存，请等待完成后重试");
+      if (record.phase === "complete") return null;
       if (record.phase !== "interrupted") record.phase = "released";
-      this.save(db, record, guard);
+      this.save(db, record);
       try {
-        await this.clean(db, record, guard);
+        await this.clean(db, record);
       } catch (error) {
         record.problem =
           error instanceof Error
             ? error.message
             : "导入暂存整理未完成，请检查该目录";
-        this.save(db, record, guard);
+        this.save(db, record);
         throw error;
       }
       return null;
     });
   }
-  private canRetain(record: Record) {
-    if (record.phase === "complete" || record.phase === "retained")
-      return false;
-    if (record.backendPid !== process.pid && alive(record.backendPid))
-      return false;
-    return (
-      record.phase === "released" ||
-      record.phase === "interrupted" ||
-      (!alive(record.pid) && !alive(record.backendPid))
-    );
-  }
-  /** Durable two-ledger handoff: a failed registration always keeps the source out of automatic cleanup. */
-  retain(
-    operationId: string,
-    token: string,
-    register: (record: RetainedInputRecord) => Promise<void>,
-    retained: RetainedInputRecord[] = []
-  ) {
-    return this.serial(async (db, guard) => {
-      if (typeof operationId !== "string" || !UUID.test(operationId))
-        fail("导入暂存身份无效，请刷新后重新确认");
-      if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token))
-        fail("请刷新导入暂存后重新确认");
-      if (
-        !db
-          .prepare("SELECT operation_id FROM inputs WHERE operation_id=?")
-          .get(operationId)
-      )
-        return retainUnregisteredInput(
-          this.root,
-          db,
-          operationId,
-          token,
-          retained,
-          register,
-          guard
-        );
-      const record = this.read(db, operationId);
-      if (!record.handoff) {
-        if (!this.canRetain(record))
-          fail("导入仍由宿主或后台持有，请等待收尾后刷新");
-        await this.guardPath(record);
-        const handoff = await reviewInputDirectory(
-          this.root,
-          record.operationId,
-          token
-        );
-        await this.guardPath(record);
-        record.handoff = handoff;
-        record.phase = "retained";
-        this.save(db, record, guard);
-      }
-      if (record.handoff.reviewToken !== token)
-        fail("该导入已有移交记录，请刷新后继续原记录");
-      await register(record.handoff);
-      record.handedOff = true;
-      record.entries = [];
-      delete record.problem;
-      this.save(db, record, guard);
-    });
-  }
   sweep() {
-    return this.serial(async (db, guard) => {
+    return this.serial(async (db) => {
       for (const row of db
         .prepare(
-          "SELECT record FROM inputs WHERE json_extract(record,'$.phase') NOT IN ('complete','retained')"
+          "SELECT record FROM inputs WHERE json_extract(record,'$.phase') IN ('writing','sealed','released','interrupted')"
         )
         .all()) {
         const record = this.parse(row.record);
         if (
-          record.phase !== "released" &&
-          (alive(record.pid) || alive(record.backendPid))
+          this.active.has(record.operationId) ||
+          (record.phase !== "released" &&
+            record.phase !== "interrupted" &&
+            alive(record.pid))
         )
           continue;
         if (record.phase === "sealed") {
           record.phase = "released";
-          this.save(db, record, guard);
+          this.save(db, record);
         }
         try {
-          await this.clean(db, record, guard);
+          await this.clean(db, record);
         } catch (error) {
           record.problem =
             error instanceof Error
               ? error.message
               : "导入暂存整理未完成，请检查该目录";
-          this.save(db, record, guard);
+          this.save(db, record);
         }
       }
-    });
-  }
-  status(retained: RetainedInputRecord[] = []): Promise<{
-    inputOrphanCount?: number;
-    inputOrphans?: import("../../shared/runtime/repository-archive").RepositoryOrphanInput[];
-    inputOrphanProblem?: string;
-    inputCount?: number;
-    inputs?: RepositoryInputStatus[];
-    inputProblem?: string;
-  }> {
-    return this.serial(async (db) => {
-      const count = Number(
-        db
-          .prepare(
-            "SELECT COUNT(*) AS n FROM inputs WHERE json_extract(record,'$.phase')!='complete' AND COALESCE(json_extract(record,'$.handedOff'),0)!=1"
-          )
-          .get()!.n
-      );
-      const records = db
-        .prepare(
-          "SELECT record FROM inputs WHERE json_extract(record,'$.phase')!='complete' AND COALESCE(json_extract(record,'$.handedOff'),0)!=1 ORDER BY rowid DESC LIMIT 64"
-        )
-        .all();
-      const inputs: RepositoryInputStatus[] = [];
-      for (const row of records) {
-        const record = this.parse(row.record);
-        let review: { reviewToken?: string; reviewProblem?: string } = {};
-        if (record.handoff)
-          review = { reviewToken: record.handoff.reviewToken };
-        else if (this.canRetain(record)) {
-          try {
-            await this.guardPath(record);
-            const inspected = await inspectPrivateWorkspace(
-              this.root,
-              record.directory
-            );
-            review = {
-              reviewToken: inspected.reviewToken,
-              reviewProblem: inspected.problem,
-            };
-          } catch (error) {
-            review = {
-              reviewProblem:
-                error instanceof Error
-                  ? error.message
-                  : "导入暂存暂时无法核对，请刷新后重试",
-            };
-          }
-        }
-        inputs.push({
-          ...review,
-          operationId: record.operationId,
-          directory: path.join(this.root, ...record.directory.split("/")),
-          phase: record.phase,
-          startedAt: record.startedAt,
-          problem: record.problem,
-        });
-      }
-      return {
-        ...(count ? { inputCount: count, inputs } : {}),
-        ...(await inspectUnregisteredInputs(this.root, db, retained)),
-      };
     });
   }
   initialize(): Promise<void> {
@@ -579,5 +460,7 @@ export class RepositoryImportStaging {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     await this.pending.catch(() => {});
+    this.db?.close(true);
+    this.db = undefined;
   }
 }

@@ -22,7 +22,7 @@ vi.mock("@lenml/tokenizers", () => ({
   TokenizerLoader: { fromPreTrained: fromPreTrainedMock },
 }));
 import { TokenCalculatorEngine } from "../../../../shared/tokenizers/token-calculator-engine";
-import type { TokenizerProfile } from "../../types/tokenizer-profile";
+import type { TokenizerProfile } from "../../../../shared/tokenizers/tokenizer-profile";
 
 function createProfile(
   overrides: Partial<TokenizerProfile> = {}

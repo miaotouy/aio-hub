@@ -21,7 +21,7 @@
 import type {
   TokenizerProfile,
   TokenizerRule,
-} from "../types/tokenizer-profile";
+} from "../../../shared/tokenizers/tokenizer-profile";
 
 // =================================================================
 // 主线程 → Worker 的消息

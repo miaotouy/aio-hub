@@ -21,7 +21,7 @@
  * 详见 docs/Plan/分词器资产注册表方案.md §14
  */
 
-import type { BuiltinTokenizerEntry } from "../../tools/token-calculator/types/tokenizer-profile";
+import type { BuiltinTokenizerEntry } from "./tokenizer-profile";
 import { BUILTIN_TOKENIZER_ASSET_SOURCES } from "./builtin-tokenizer-assets-manifest";
 
 /**

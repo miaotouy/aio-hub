@@ -49,7 +49,7 @@ import TokenizerLibraryTab from "./components/workspace/TokenizerLibraryTab.vue"
 import TokenizerRuleTab from "./components/workspace/TokenizerRuleTab.vue";
 import TokenizerCalibrationTab from "./components/workspace/TokenizerCalibrationTab.vue";
 import { useTokenizerRegistryStore } from "./stores/tokenizerRegistryStore";
-import type { TokenizerProfile } from "./types/tokenizer-profile";
+import type { TokenizerProfile } from "../../shared/tokenizers/tokenizer-profile";
 
 const activeTab = ref<string>("calculator");
 const state = useTokenCalculator();

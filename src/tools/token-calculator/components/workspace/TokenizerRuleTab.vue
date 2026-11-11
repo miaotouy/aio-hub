@@ -385,7 +385,7 @@ import type {
   TokenizerProfile,
   TokenizerRule,
   TokenizerConfidence,
-} from "../../types/tokenizer-profile";
+} from "../../../../shared/tokenizers/tokenizer-profile";
 
 const registryStore = useTokenizerRegistryStore();
 const { userRules, builtinProfiles, userProfiles } = storeToRefs(registryStore);

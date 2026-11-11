@@ -30,7 +30,7 @@ import type {
   TokenizerRule,
   TokenizerCalibration,
   TokenizerConfidence,
-} from "../../tools/token-calculator/types/tokenizer-profile";
+} from "./tokenizer-profile";
 
 // 使用 any 类型暂时绕过类型导出问题
 type PreTrainedTokenizer = any;

@@ -214,7 +214,7 @@ import type {
   TokenizerProfile,
   TokenizerConfidence,
   TokenizerSource,
-} from "../../types/tokenizer-profile";
+} from "../../../../shared/tokenizers/tokenizer-profile";
 
 const registryStore = useTokenizerRegistryStore();
 const { allProfiles } = storeToRefs(registryStore);

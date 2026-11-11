@@ -21,7 +21,7 @@ import type {
   TokenizerAssetFormat,
   TokenizerConfidence,
   TokenizerImportScanResult,
-} from "../types/tokenizer-profile";
+} from "../../../shared/tokenizers/tokenizer-profile";
 
 const errorHandler = createModuleErrorHandler("token-calculator/asset-scanner");
 

@@ -25,7 +25,7 @@ import type {
   TokenizerConfidence,
   TokenizerImportScanResult,
   TokenizerProfile,
-} from "../types/tokenizer-profile";
+} from "../../../shared/tokenizers/tokenizer-profile";
 
 const logger = createModuleLogger("token-calculator/asset-service");
 const errorHandler = createModuleErrorHandler("token-calculator/asset-service");

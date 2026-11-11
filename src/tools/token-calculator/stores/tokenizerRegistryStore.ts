@@ -37,7 +37,7 @@ import type {
   TokenizerRule,
   TokenizerCalibration,
   BuiltinProfileOverride,
-} from "../types/tokenizer-profile";
+} from "../../../shared/tokenizers/tokenizer-profile";
 
 const logger = createModuleLogger("token-calculator/registry");
 const errorHandler = createModuleErrorHandler("token-calculator/registry");

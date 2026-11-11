@@ -21,7 +21,7 @@ import type {
   TokenizerProfile,
   TokenizerRule,
   BuiltinProfileOverride,
-} from "../../tools/token-calculator/types/tokenizer-profile";
+} from "../../shared/tokenizers/tokenizer-profile";
 
 const gunzipAsync = promisify(gunzip);
 const MAX_REGISTRY_BYTES = 8 * 1024 * 1024;

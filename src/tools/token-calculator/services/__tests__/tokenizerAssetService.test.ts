@@ -14,7 +14,7 @@
 
 import { gzipSync, strToU8 } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TokenizerProfile } from "../../types/tokenizer-profile";
+import type { TokenizerProfile } from "../../../../shared/tokenizers/tokenizer-profile";
 
 vi.mock("virtual:aiohub-builtin-tokenizer-assets", () => ({
   default: {

@@ -178,7 +178,7 @@ import {
 import type {
   TokenizerConfidence,
   TokenizerImportScanResult,
-} from "../../types/tokenizer-profile";
+} from "../../../../shared/tokenizers/tokenizer-profile";
 
 const SAMPLE_VALIDATION_TEXT = "Hello 中文 🙂\n<|endoftext|>";
 

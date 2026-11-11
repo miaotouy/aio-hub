@@ -4,7 +4,7 @@
 import type {
   TokenizerProfile,
   BuiltinProfileOverride,
-} from "../../tools/token-calculator/types/tokenizer-profile";
+} from "./tokenizer-profile";
 
 /** Builtin overrides have the same replacement semantics in every execution owner. */
 export function applyBuiltinTokenizerOverrides(

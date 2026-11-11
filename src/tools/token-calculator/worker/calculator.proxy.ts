@@ -29,7 +29,7 @@ import type { TokenCalculationResult } from "../../../shared/tokenizers/token-ca
 import type {
   TokenizerProfile,
   TokenizerRule,
-} from "../types/tokenizer-profile";
+} from "../../../shared/tokenizers/tokenizer-profile";
 import type { WorkerInbound, WorkerOutbound } from "./workerProtocol";
 import CalculatorWorker from "./calculator.worker?worker";
 

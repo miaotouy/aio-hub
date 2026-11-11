@@ -29,7 +29,7 @@ import type { WorkerInbound, WorkerOutbound } from "./workerProtocol";
 import type {
   TokenizerProfile,
   TokenizerRule,
-} from "../types/tokenizer-profile";
+} from "../../../shared/tokenizers/tokenizer-profile";
 
 const postOut = (msg: WorkerOutbound) => self.postMessage(msg);
 

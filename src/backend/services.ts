@@ -15,10 +15,7 @@ import { AssetDescriptionSettingsRepository } from "./agents/asset-description-s
 import { AssetManagerSettingsRepository } from "./assets/settings";
 import { ApprovalSettingsRepository } from "./tools/approval-settings";
 import { JsonDocumentError } from "./storage/json-document";
-import {
-  TranscriptionSettingsRepository,
-  TranscriptionSettingsError,
-} from "./transcription/settings";
+import { TranscriptionSettingsRepository } from "./transcription/settings";
 import { RepositoryImportStaging } from "./repository-archive/input-staging";
 import {
   REPOSITORY_INPUT_METHODS,
@@ -32,12 +29,8 @@ import { DistilleryCookieRepository } from "./web-distillery/cookie-profiles";
 import { DistilleryCookieCrypto } from "./web-distillery/cookie-crypto";
 import { COOKIE_REPOSITORY_METHODS } from "../shared/web-distillery/cookie-profiles";
 import { DistilleryRecipeRepository } from "./web-distillery/recipes";
-import { DistilleryDataError } from "./web-distillery/document-file";
 import { HtmlExtractionError } from "../shared/web-distillery/extraction";
-import {
-  DistillerySettingsRepository,
-  DistillerySettingsError,
-} from "./web-distillery/settings";
+import { DistillerySettingsRepository } from "./web-distillery/settings";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { BackendDistilleryExecution } from "./web-distillery/execution";
@@ -1251,7 +1244,7 @@ export class BackendServices {
       try {
         if (method === "distilleryRecipes.list") {
           if (payload !== null)
-            throw new DistilleryDataError(
+            throw new JsonDocumentError(
               "DISTILLERY_RECIPES_INVALID",
               "配方列表查询无需参数"
             );
@@ -1263,7 +1256,7 @@ export class BackendServices {
             Object.keys(payload).some((k) => k !== "id") ||
             typeof payload.id !== "string"
           )
-            throw new DistilleryDataError(
+            throw new JsonDocumentError(
               "DISTILLERY_RECIPES_INVALID",
               "请选择有效的站点配方"
             );
@@ -1277,7 +1270,7 @@ export class BackendServices {
             (payload.content !== undefined &&
               typeof payload.content !== "string")
           )
-            throw new DistilleryDataError(
+            throw new JsonDocumentError(
               "DISTILLERY_RECIPES_INVALID",
               "请输入有效的配方匹配地址和正文"
             );
@@ -1289,7 +1282,7 @@ export class BackendServices {
         return await this.distilleryRecipes.mutate(payload);
       } catch (error) {
         if (
-          error instanceof DistilleryDataError ||
+          error instanceof JsonDocumentError ||
           error instanceof HtmlExtractionError
         )
           throw error;
@@ -1406,7 +1399,7 @@ export class BackendServices {
       try {
         if (method === "transcriptionSettings.read") {
           if (payload !== null)
-            throw new TranscriptionSettingsError(
+            throw new JsonDocumentError(
               "TRANSCRIPTION_SETTINGS_INVALID",
               "转写设置查询无需参数"
             );
@@ -1414,7 +1407,7 @@ export class BackendServices {
         }
         return await this.transcriptionSettings.save(payload);
       } catch (error) {
-        if (error instanceof TranscriptionSettingsError) throw error;
+        if (error instanceof JsonDocumentError) throw error;
         throw new ToolRuntimeError(
           "TRANSCRIPTION_SETTINGS_FAILED",
           "转写设置无法读取或保存，请检查磁盘空间和目录权限后重试"
@@ -1428,7 +1421,7 @@ export class BackendServices {
       try {
         if (method === "distillerySettings.read") {
           if (payload !== null)
-            throw new DistillerySettingsError(
+            throw new JsonDocumentError(
               "DISTILLERY_SETTINGS_INVALID",
               "网页偏好设置查询无需参数"
             );
@@ -1436,7 +1429,7 @@ export class BackendServices {
         }
         return await this.distillerySettings.save(payload);
       } catch (error) {
-        if (error instanceof DistillerySettingsError) throw error;
+        if (error instanceof JsonDocumentError) throw error;
         throw new ToolRuntimeError(
           "DISTILLERY_SETTINGS_FAILED",
           "网页偏好设置无法读取或保存，请检查磁盘空间和目录权限后重试"

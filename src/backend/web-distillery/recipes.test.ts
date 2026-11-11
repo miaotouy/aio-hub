@@ -43,7 +43,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 // Protect legacy preservation and stable identities, independently of repository implementation.
-it("reads legacy recipes without writes, assigns missing IDs and backs up exact bytes before preserving future fields", async () => {
+it("reads legacy recipes without writes, assigns missing IDs and preserves future fields", async () => {
   await fs.mkdir(path.dirname(file()));
   const raw =
     "\uFEFF" +
@@ -77,19 +77,12 @@ it("reads legacy recipes without writes, assigns missing IDs and backs up exact 
   expect(
     (await repository.get(stored.recipes[0].id))?.recipe.actions?.[0]
   ).toMatchObject({ description: "展开" });
-  const names = await fs.readdir(path.join(root, "web-distillery/backups"));
-  expect(
-    await fs.readFile(
-      path.join(root, "web-distillery/backups", names[0]),
-      "utf8"
-    )
-  ).toBe(raw);
   expect(receipt).toMatchObject({ id: "recipe-b", deleted: false });
   expect(changed.mock.calls).toEqual([[]]);
   if (process.platform !== "win32")
     expect((await fs.stat(file())).mode & 0o777).toBe(0o600);
 });
-it("allows unrelated saves, rejects stale editors and replays accepted save/delete receipts after recreation and restart", async () => {
+it("allows unrelated saves and live retries while reopened owners reject stale content revisions", async () => {
   const created = await repository.mutate(save());
   const before = (await repository.get(created.id))!;
   const first = save({ ...before.recipe, name: "First" }, before.revision);
@@ -120,20 +113,28 @@ it("allows unrelated saves, rejects stale editors and replays accepted save/dele
     };
     const deleted = await repository.mutate(remove);
     expect(await repository.get(created.id)).toBeNull();
-    const recreated = await repository.mutate(save());
+    const acceptedOwner =
+      results[0].status === "fulfilled" ? repository : other;
+    expect(await acceptedOwner.mutate(accepted)).toEqual(receipt);
+    expect(await repository.mutate(remove)).toEqual(deleted);
+    await expect(
+      acceptedOwner.mutate({ ...accepted, expectedRevision: "a".repeat(64) })
+    ).rejects.toMatchObject({ code: "DISTILLERY_RECIPES_OPERATION_CONFLICT" });
+    const recreated = await repository.mutate(
+      save({ ...draft(), name: "Recreated" })
+    );
     expect(recreated.revision).not.toBe(created.revision);
     const reopened = new DistilleryRecipeRepository(root, undefined, matcher());
     try {
-      expect(await reopened.mutate(accepted)).toEqual(receipt);
-      expect(await reopened.mutate(remove)).toEqual(deleted);
+      await expect(reopened.mutate(accepted)).rejects.toMatchObject({
+        code: "DISTILLERY_RECIPES_CONFLICT",
+      });
+      await expect(reopened.mutate(remove)).rejects.toMatchObject({
+        code: "DISTILLERY_RECIPES_CONFLICT",
+      });
       expect((await reopened.get(created.id))?.revision).toBe(
         recreated.revision
       );
-      await expect(
-        reopened.mutate({ ...accepted, expectedRevision: recreated.revision })
-      ).rejects.toMatchObject({
-        code: "DISTILLERY_RECIPES_OPERATION_CONFLICT",
-      });
     } finally {
       await reopened.shutdown();
     }
@@ -249,7 +250,7 @@ it("preserves damaged or oversized files, rejects executable recipes and closes 
     code: "DISTILLERY_RECIPES_STOPPED",
   });
 });
-it("enforces application path boundaries and exposes direct RPC without creating tool tasks", async () => {
+it("supports mounted data directories and exposes direct RPC without creating tool tasks", async () => {
   const outside = path.join(root, "outside");
   await fs.mkdir(outside);
   await fs.symlink(
@@ -257,9 +258,12 @@ it("enforces application path boundaries and exposes direct RPC without creating
     path.join(root, "web-distillery"),
     process.platform === "win32" ? "junction" : "dir"
   );
-  await expect(repository.list()).rejects.toThrow("重定向链接");
-  await expect(repository.mutate(save())).rejects.toThrow("重定向链接");
-  expect(await fs.readdir(outside)).toEqual([]);
+  expect((await repository.list()).items.length).toBeGreaterThan(0);
+  await repository.mutate(save());
+  expect(
+    JSON.parse(await fs.readFile(path.join(outside, "recipes.json"), "utf8"))
+      .recipes[0].id
+  ).toBe("recipe-a");
   await fs.unlink(path.join(root, "web-distillery"));
   const backend = new BackendServices({ root });
   try {

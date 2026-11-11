@@ -24,7 +24,7 @@ afterEach(async () => {
   await repository.shutdown();
   await fs.rm(root, { recursive: true, force: true });
 });
-it("loads legacy preferences without writing, backs up exact bytes and retains future fields on a private save", async () => {
+it("loads legacy preferences without writing and retains future fields on save", async () => {
   await fs.mkdir(path.dirname(file()));
   const raw =
     "\uFEFF" +
@@ -50,22 +50,21 @@ it("loads legacy preferences without writing, backs up exact bytes and retains f
     future: { value: 1 },
     jina: { apiKey: "fixture-next", future: "retain" },
   });
-  const backups = path.join(root, "web-distillery/backups");
-  const names = await fs.readdir(backups);
-  expect(names).toHaveLength(1);
-  expect(await fs.readFile(path.join(backups, names[0]), "utf8")).toBe(raw);
   expect(changed.mock.calls).toEqual([[]]);
   expect(JSON.stringify(receipt)).not.toContain("fixture");
-  expect(JSON.stringify(stored.__distillerySettingsBackend)).not.toContain(
-    "fixture"
-  );
   if (process.platform !== "win32")
     expect((await fs.stat(file())).mode & 0o777).toBe(0o600);
 });
-it("serializes competing editors and replays an accepted operation after newer commits and restart", async () => {
+it("serializes competing edits and deduplicates retries only in the live owner", async () => {
   const initial = await repository.read();
-  const first = command(initial),
-    second = { ...first, operationId: crypto.randomUUID() };
+  const first = {
+      ...command(initial),
+      config: { ...initial.config, lastUrl: "https://first.test" },
+    },
+    second = {
+      ...command(initial),
+      config: { ...initial.config, lastUrl: "https://second.test" },
+    };
   const other = new DistillerySettingsRepository(root);
   try {
     const results = await Promise.allSettled([
@@ -77,25 +76,28 @@ it("serializes competing editors and replays an accepted operation after newer c
       reason: { code: "DISTILLERY_SETTINGS_CONFLICT" },
     });
     const accepted = results[0].status === "fulfilled" ? first : second;
-    const original = results.find(
+
+    const acceptedOwner =
+      results[0].status === "fulfilled" ? repository : other;
+    const originalReceipt = results.find(
       (row) => row.status === "fulfilled"
-    )! as PromiseFulfilledResult<{ revision: string }>;
+    ) as PromiseFulfilledResult<{ revision: string }>;
     const update = command(await repository.read());
-    update.config.defaultCleanMode = true;
+    update.config.lastUrl = "https://newer.test";
     await repository.save(update);
-    await repository.shutdown();
-    repository = new DistillerySettingsRepository(root, changed);
-    expect(await repository.save(accepted)).toEqual(original.value);
-    expect((await repository.read()).config.defaultCleanMode).toBe(true);
+    expect(await acceptedOwner.save(accepted)).toEqual(originalReceipt.value);
     await expect(
-      repository.save({
+      acceptedOwner.save({
         ...accepted,
-        config: { ...accepted.config, lastUrl: "https://example.test" },
+        config: { ...accepted.config, lastUrl: "https://collision.test" },
       })
     ).rejects.toMatchObject({ code: "DISTILLERY_SETTINGS_OPERATION_CONFLICT" });
-    await expect(
-      repository.save({ ...first, operationId: crypto.randomUUID() })
-    ).rejects.toMatchObject({ code: "DISTILLERY_SETTINGS_CONFLICT" });
+    await repository.shutdown();
+    repository = new DistillerySettingsRepository(root, changed);
+    await expect(repository.save(accepted)).rejects.toMatchObject({
+      code: "DISTILLERY_SETTINGS_CONFLICT",
+    });
+    expect((await repository.read()).config.lastUrl).toBe("https://newer.test");
   } finally {
     await other.shutdown();
   }
@@ -105,7 +107,6 @@ it("rejects malformed and oversized documents without replacing the original or 
   for (const raw of [
     '{"jina":{"apiKey":123}}',
     '{"defaultMode":"missing"}',
-    '{"__distillerySettingsBackend":{"version":2}}',
     '{"defaultFormat":"csv"}',
     "{broken",
     '"' + "x".repeat(1024 * 1024) + '"',
@@ -129,7 +130,7 @@ it("rejects malformed and oversized documents without replacing the original or 
   ).rejects.toMatchObject({ code: "DISTILLERY_SETTINGS_INVALID" });
   await expect(fs.stat(file())).rejects.toMatchObject({ code: "ENOENT" });
 });
-it("keeps the settings owner inside its application directory and closes admission after shutdown", async () => {
+it("reads and saves a mounted data directory and closes admission after shutdown", async () => {
   const outside = path.join(root, "outside");
   await fs.mkdir(outside);
   await fs.symlink(
@@ -137,18 +138,15 @@ it("keeps the settings owner inside its application directory and closes admissi
     path.join(root, "web-distillery"),
     process.platform === "win32" ? "junction" : "dir"
   );
-  await expect(repository.read()).rejects.toThrow("重定向链接");
-  await expect(
-    repository.save(
-      command({
-        config: (
-          await import("../../shared/web-distillery/settings")
-        ).createDefaultWebDistilleryConfig(),
-        revision: "0".repeat(64),
-      })
-    )
-  ).rejects.toThrow("重定向链接");
-  expect(await fs.readdir(outside)).toEqual([]);
+  const base = await repository.read();
+  await repository.save({
+    ...command(base),
+    config: { ...base.config, lastUrl: "https://mounted.test" },
+  });
+  expect(
+    JSON.parse(await fs.readFile(path.join(outside, "settings.json"), "utf8"))
+      .lastUrl
+  ).toBe("https://mounted.test");
   await repository.shutdown();
   await expect(repository.read()).rejects.toMatchObject({
     code: "DISTILLERY_SETTINGS_STOPPED",

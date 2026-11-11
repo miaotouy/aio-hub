@@ -36,7 +36,7 @@ afterEach(async () => {
     throw Error("Unsafe cleanup");
   await fs.rm(root, { recursive: true, force: true });
 });
-it("retains unknown fields and exact legacy bytes while versioning only accepted saves", async () => {
+it("retains unknown legacy fields while versioning only accepted saves", async () => {
   await fs.mkdir(path.dirname(file()), { recursive: true });
   const raw = '\uFEFF{ "prompt":"旧提示", "future":{"keep":true} }\r\n';
   await fs.writeFile(file(), raw);
@@ -46,18 +46,10 @@ it("retains unknown fields and exact legacy bytes while versioning only accepted
     prompt: "新提示",
     future: { keep: true },
   });
-  const backups = await fs.readdir(path.join(root, "agent-manager/backups"));
-  expect(backups).toHaveLength(1);
-  expect(
-    await fs.readFile(
-      path.join(root, "agent-manager/backups", backups[0]),
-      "utf8"
-    )
-  ).toBe(raw);
   expect(changed).toHaveBeenCalledTimes(1);
   expect(base.config.prompt).toBe("旧提示");
 });
-it("rejects stale drafts and replays original saves after restart without overwriting newer settings", async () => {
+it("rejects stale drafts and deduplicates live retries while reopened owners compare saved content", async () => {
   const base = await repository.read(),
     first = {
       operationId: crypto.randomUUID(),
@@ -73,23 +65,22 @@ it("rejects stale drafts and replays original saves after restart without overwr
     })
   ).rejects.toMatchObject({ code: "ASSET_DESCRIPTION_SETTINGS_CONFLICT" });
   await save("newer");
-  await repository.shutdown();
-  repository = new AssetDescriptionSettingsRepository(root);
   expect(await repository.save(first)).toEqual(receipt);
-  expect((await repository.read()).config.prompt).toBe("newer");
   await expect(
     repository.save({ ...first, config: { prompt: "collision" } })
   ).rejects.toMatchObject({
     code: "ASSET_DESCRIPTION_SETTINGS_OPERATION_CONFLICT",
   });
+  await repository.shutdown();
+  repository = new AssetDescriptionSettingsRepository(root);
+  await expect(repository.save(first)).rejects.toMatchObject({
+    code: "ASSET_DESCRIPTION_SETTINGS_CONFLICT",
+  });
+  expect((await repository.read()).config.prompt).toBe("newer");
 });
 it("preserves corrupt source and rejects incomplete or invalid prompt saves", async () => {
   await fs.mkdir(path.dirname(file()), { recursive: true });
-  for (const raw of [
-    "{bad",
-    '{"prompt":false}',
-    '{"__assetDescriptionSettingsBackend":{"version":2}}',
-  ]) {
+  for (const raw of ["{bad", '{"prompt":false}']) {
     await fs.writeFile(file(), raw);
     await expect(repository.read()).rejects.toMatchObject({
       code: "ASSET_DESCRIPTION_SETTINGS_INVALID",

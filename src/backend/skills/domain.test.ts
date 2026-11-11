@@ -92,7 +92,7 @@ it("owns builtin installation, modification/reset records and rename/uninstall c
     builtinInstallRecords: {},
   });
 });
-it("rolls back the file tree and saved configuration together when their final config replacement fails, keeping configuration readable during commit", async () => {
+it("rolls back the file tree and saved configuration together when their final config replacement fails", async () => {
   await manager.run("install_skill_from_dir", {
     sourceDir: await source("demo"),
   });
@@ -107,7 +107,7 @@ it("rolls back the file tree and saved configuration together when their final c
   vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
     if (to === configFile() && !failed) {
       failed = true;
-      expect(await manager.settings.read()).toEqual(before);
+      expect(await fs.readFile(configFile(), "utf8")).toBe(raw);
       throw new Error("fixture config disk failure");
     }
     return rename(from, to);
@@ -116,6 +116,7 @@ it("rolls back the file tree and saved configuration together when their final c
     manager.run("rename_skill", { skillId: "demo", newName: "renamed" })
   ).rejects.toThrow("fixture config disk failure");
   expect(await fs.readFile(configFile(), "utf8")).toBe(raw);
+  expect(await manager.settings.read()).toEqual(before);
   expect(await fs.readFile(installed("demo"), "utf8")).toContain("name: demo");
   await expect(fs.stat(installed("renamed"))).rejects.toMatchObject({
     code: "ENOENT",

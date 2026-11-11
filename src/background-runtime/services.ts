@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { JsonDocumentError } from "../backend/storage/json-document";
 import { TranscriptionRuntime } from "../backend/transcription/runtime";
 import {
   TRANSCRIPTION_METHODS,
@@ -24,14 +25,8 @@ import {
   type AssetHostMethod,
 } from "./assets/private-protocol";
 import { llmHttpFetch } from "./host/network/node-fetch";
-import {
-  ChatPipelineSettingsRepository,
-  ChatPipelineSettingsError,
-} from "../backend/chat/pipeline-settings";
-import {
-  ChatSettingsRepository,
-  ChatSettingsError,
-} from "../backend/chat/settings-repository";
+import { ChatPipelineSettingsRepository } from "../backend/chat/pipeline-settings";
+import { ChatSettingsRepository } from "../backend/chat/settings-repository";
 import {
   WorldbooksRepository,
   WorldbooksError,
@@ -1055,7 +1050,7 @@ export class BackgroundRuntimeServices {
         );
       try {
         if (request.method === "chat.readSettings" && request.payload !== null)
-          throw new ChatSettingsError(
+          throw new JsonDocumentError(
             "CHAT_SETTINGS_INVALID",
             "读取聊天设置时请勿附带执行参数"
           );
@@ -1072,10 +1067,10 @@ export class BackgroundRuntimeServices {
       } catch (error) {
         return this.failure(
           request,
-          error instanceof ChatSettingsError
+          error instanceof JsonDocumentError
             ? error.code
             : "CHAT_SETTINGS_FAILED",
-          error instanceof ChatSettingsError
+          error instanceof JsonDocumentError
             ? error.message
             : "聊天设置无法读取或保存，请检查磁盘空间和目录权限后重试"
         );
@@ -1098,7 +1093,7 @@ export class BackgroundRuntimeServices {
           request.method === "chat.readPipelineSettings" &&
           request.payload !== null
         )
-          throw new ChatPipelineSettingsError(
+          throw new JsonDocumentError(
             "PIPELINE_SETTINGS_INVALID",
             "读取上下文管道配置时请勿附带执行参数"
           );
@@ -1115,10 +1110,10 @@ export class BackgroundRuntimeServices {
       } catch (error) {
         return this.failure(
           request,
-          error instanceof ChatPipelineSettingsError
+          error instanceof JsonDocumentError
             ? error.code
             : "PIPELINE_SETTINGS_FAILED",
-          error instanceof ChatPipelineSettingsError
+          error instanceof JsonDocumentError
             ? error.message
             : "上下文管道配置无法读取或保存，请检查配置文件和目录权限后重试"
         );

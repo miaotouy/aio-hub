@@ -1,6 +1,5 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { randomUUID } from "node:crypto";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import {
   activeCookieProfile,
@@ -21,37 +20,30 @@ import type { CookieProfile } from "../../shared/web-distillery/types";
 import { assertJson } from "../tools/types";
 import { DistilleryCookieCrypto, type CookieCryptoPort } from "./cookie-crypto";
 import {
-  DistilleryDocumentFile,
+  JsonDocumentFile,
   dataObject,
   dataRevision,
   documentHash,
-} from "./document-file";
-const META = "__distilleryCookiesBackend";
-interface State {
-  version: 1;
-  entities: Array<{ id: string; generation: string }>;
-  operations: Array<{ id: string; fingerprint: string; result: CookieReceipt }>;
-}
+} from "../storage/json-document";
 interface Row {
   raw: Record<string, unknown>;
   profile: CookieProfile;
 }
 /** Saved identity authority. Receipts contain revisions only; secret values stay in the direct domain path. */
 export class DistilleryCookieRepository {
-  private file: DistilleryDocumentFile;
+  private file: JsonDocumentFile;
   private closing?: Promise<void>;
   constructor(
     root: string,
     private changed?: () => void,
     private crypto: CookieCryptoPort = new DistilleryCookieCrypto()
   ) {
-    this.file = new DistilleryDocumentFile(
+    this.file = new JsonDocumentFile({
       root,
-      "web-distillery/cookie-profiles.json",
-      META,
-      "DISTILLERY_COOKIES",
-      "Cookie 身份"
-    );
+      file: "web-distillery/cookie-profiles.json",
+      code: "DISTILLERY_COOKIES",
+      label: "Cookie 身份",
+    });
   }
   withRepositoryRestore<T>(action: () => Promise<T>): Promise<T> {
     return this.crypto.withRepositoryRestore
@@ -59,7 +51,7 @@ export class DistilleryCookieRepository {
       : action();
   }
   archiveScope<T>(action: () => Promise<T>, restoring: boolean) {
-    return this.file.archiveScope(action, restoring ? this.changed : undefined);
+    return this.file.archiveScope(action, restoring, this.changed);
   }
   validateArchive(paths?: readonly string[]) {
     return this.file.validateArchive(paths, (value) => this.views(value));
@@ -134,67 +126,26 @@ export class DistilleryCookieRepository {
     );
     if (new Set(rows.map((row) => row.profile.id)).size !== rows.length)
       this.invalid();
-    const v = document[META];
-    let state: State;
-    if (v === undefined) state = { version: 1, entities: [], operations: [] };
-    else {
-      if (
-        !dataObject(v) ||
-        v.version !== 1 ||
-        !Array.isArray(v.entities) ||
-        v.entities.length > MAX_COOKIE_PROFILES ||
-        !Array.isArray(v.operations) ||
-        v.operations.length > 128 ||
-        v.entities.some(
-          (e) =>
-            !dataObject(e) || !isEntityId(e.id) || !isEntityId(e.generation)
-        ) ||
-        v.operations.some(
-          (op) =>
-            !dataObject(op) ||
-            !isEntityId(op.id) ||
-            !dataRevision(op.fingerprint) ||
-            !dataObject(op.result) ||
-            !dataRevision(op.result.revision) ||
-            !Array.isArray(op.result.entities) ||
-            op.result.entities.length > MAX_COOKIE_PROFILES ||
-            op.result.entities.some(
-              (e) =>
-                !dataObject(e) ||
-                !isEntityId(e.id) ||
-                !(e.revision === null || dataRevision(e.revision))
-            )
-        )
-      )
-        return this.invalid();
-      state = structuredClone(v) as unknown as State;
-      if (
-        state.entities.some(
-          (entity) => !rows.some((row) => row.profile.id === entity.id)
-        )
-      )
-        return this.invalid();
-      if (
-        new Set(state.entities.map((e) => e.id)).size !==
-          state.entities.length ||
-        new Set(state.operations.map((e) => e.id)).size !==
-          state.operations.length
-      )
-        this.invalid();
-    }
-    return { rows, state, encrypted: document.encrypted === true };
+    return { rows, encrypted: document.encrypted === true };
   }
-  private revision(row: Row, state: State, encrypted: boolean): string {
-    const { lastUsedAt: _usage, ...stable } = row.raw;
-    return documentHash([
-      { ...stable, id: row.profile.id },
-      encrypted,
-      state.entities.find((e) => e.id === row.profile.id)?.generation ?? null,
-    ]);
+  private async loaded(document: Record<string, unknown>) {
+    const view = this.views(document);
+    const decoded = await this.decoded(view.rows, view.encrypted);
+    view.rows.forEach((row, index) => (row.profile = decoded[index]));
+    return view;
   }
-  private catalogRevision(rows: Row[], state: State, encrypted: boolean) {
+  private revision(row: Row): string {
+    const {
+      lastUsedAt: _usage,
+      createdAt: _created,
+      updatedAt: _updated,
+      ...stable
+    } = normalizeCookieProfile(row.profile);
+    return documentHash(stable);
+  }
+  private catalogRevision(rows: Row[]) {
     return documentHash(
-      rows.map((row) => [row.profile.id, this.revision(row, state, encrypted)])
+      rows.map((row) => [row.profile.id, this.revision(row)])
     );
   }
   private async decoded(
@@ -224,30 +175,30 @@ export class DistilleryCookieRepository {
     return profiles;
   }
   async list() {
-    const { rows, state, encrypted } = this.views(
+    const { rows, encrypted } = await this.loaded(
       (await this.file.read()).value
     );
-    const profiles = await this.decoded(rows, encrypted);
+    const profiles = rows.map((row) => structuredClone(row.profile));
     return {
       items: profiles.map((profile, index): CookieProfileSnapshot => ({
         profile,
-        revision: this.revision(rows[index], state, encrypted),
+        revision: this.revision(rows[index]),
       })),
-      revision: this.catalogRevision(rows, state, encrypted),
+      revision: this.catalogRevision(rows),
       encrypted,
     };
   }
   async get(id: string) {
     if (!isEntityId(id)) this.file.fail("INVALID", "请选择有效的 Cookie 身份");
-    const { rows, state, encrypted } = this.views(
+    const { rows, encrypted } = await this.loaded(
         (await this.file.read()).value
       ),
       row = rows.find((row) => row.profile.id === id);
     if (!row) return null;
     return {
-      profile: (await this.decoded([row], encrypted))[0],
-      revision: this.revision(row, state, encrypted),
-      catalogRevision: this.catalogRevision(rows, state, encrypted),
+      profile: structuredClone(row.profile),
+      revision: this.revision(row),
+      catalogRevision: this.catalogRevision(rows),
       encrypted,
     };
   }
@@ -273,7 +224,7 @@ export class DistilleryCookieRepository {
     url = this.url(url);
     if (id !== undefined && !isEntityId(id))
       this.file.fail("INVALID", "请选择有效的 Cookie 身份");
-    const { rows, state, encrypted } = this.views(
+    const { rows, encrypted } = await this.loaded(
       (await this.file.read()).value
     );
     const profiles = rows.map((row) => row.profile);
@@ -283,15 +234,15 @@ export class DistilleryCookieRepository {
     if (!selected) return null;
     const row = rows.find((row) => row.profile.id === selected.id)!;
     return {
-      profile: (await this.decoded([row], encrypted))[0],
-      revision: this.revision(row, state, encrypted),
-      catalogRevision: this.catalogRevision(rows, state, encrypted),
+      profile: structuredClone(row.profile),
+      revision: this.revision(row),
+      catalogRevision: this.catalogRevision(rows),
       encrypted,
     };
   }
   async matching(url: string) {
     url = this.url(url);
-    const { rows, state, encrypted } = this.views(
+    const { rows, encrypted } = await this.loaded(
       (await this.file.read()).value
     );
     const matching = matchingCookieProfiles(
@@ -301,13 +252,13 @@ export class DistilleryCookieRepository {
     const selected = rows.filter((row) =>
       matching.some((profile) => profile.id === row.profile.id)
     );
-    const profiles = await this.decoded(selected, encrypted);
+    const profiles = selected.map((row) => structuredClone(row.profile));
     return {
       items: profiles.map((profile, index) => ({
         profile,
-        revision: this.revision(selected[index], state, encrypted),
+        revision: this.revision(selected[index]),
       })),
-      revision: this.catalogRevision(rows, state, encrypted),
+      revision: this.catalogRevision(rows),
       encrypted,
     };
   }
@@ -414,179 +365,168 @@ export class DistilleryCookieRepository {
             ? [command.id, command.active]
             : command.id,
     ]);
-    return this.file.transact(async (document) => {
-      const { rows, state, encrypted } = this.views(document);
-      const prior = state.operations.find(
-        (operation) => operation.id === command.operationId
-      );
-      if (prior) {
-        if (prior.fingerprint !== fingerprint)
-          this.file.fail(
-            "OPERATION_CONFLICT",
-            "此身份操作已用于其他内容，请重新加载后重试"
+    return this.file.transact(
+      async (document) => {
+        const { rows, encrypted } = await this.loaded(document);
+        const existingKey =
+          encrypted &&
+          rows.some((row) =>
+            (row.raw.cookies as Record<string, unknown>[]).some(
+              (cookie) =>
+                typeof cookie.value === "string" &&
+                cookie.value.startsWith("enc:")
+            )
           );
-        return { result: prior.result };
-      }
-      const existingKey =
-        encrypted &&
-        rows.some((row) =>
-          row.profile.cookies.some((cookie) => cookie.value.startsWith("enc:"))
-        );
-      const catalog = this.catalogRevision(rows, state, encrypted);
-      const id =
-        command.type === "save"
-          ? command.profile.id
-          : command.type !== "import"
-            ? command.id
-            : null;
-      const index = rows.findIndex((row) => row.profile.id === id),
-        before = rows[index];
-      const expected =
-        command.type === "activate" || command.type === "import"
-          ? catalog
-          : before
-            ? this.revision(before, state, encrypted)
-            : null;
-      if (expected !== command.expectedRevision)
-        this.file.fail(
-          "CONFLICT",
-          "Cookie 身份已更新，请保留当前草稿并重新加载"
-        );
-      if ((command.type === "delete" || command.type === "activate") && !before)
-        this.file.fail("MISSING", "Cookie 身份已删除，请重新加载列表");
-      if (encrypted && (command.type === "save" || command.type === "import"))
-        await this.decoded(rows, true);
-      const changed = new Set<string>(),
-        removed = new Set<string>();
-      const upsert = (profile: CookieProfileInput) => {
-        const index = rows.findIndex((row) => row.profile.id === profile.id),
-          row = this.savedRow(profile, rows[index]);
-        if (index >= 0) rows[index] = row;
-        else rows.push(row);
-        changed.add(profile.id);
-      };
-      if (command.type === "save") upsert(command.profile);
-      else if (command.type === "import") command.profiles.forEach(upsert);
-      else if (command.type === "delete") {
-        rows.splice(index, 1);
-        removed.add(command.id);
-      } else {
+        const catalog = this.catalogRevision(rows);
+        const id =
+          command.type === "save"
+            ? command.profile.id
+            : command.type !== "import"
+              ? command.id
+              : null;
+        const index = rows.findIndex((row) => row.profile.id === id),
+          before = rows[index];
+        const expected =
+          command.type === "activate" || command.type === "import"
+            ? catalog
+            : before
+              ? this.revision(before)
+              : null;
+        if (expected !== command.expectedRevision)
+          this.file.fail(
+            "CONFLICT",
+            "Cookie 身份已更新，请保留当前草稿并重新加载"
+          );
+        if (
+          (command.type === "delete" || command.type === "activate") &&
+          !before
+        )
+          this.file.fail("MISSING", "Cookie 身份已删除，请重新加载列表");
+        const changed = new Set<string>(),
+          removed = new Set<string>();
+        const upsert = (profile: CookieProfileInput) => {
+          const index = rows.findIndex((row) => row.profile.id === profile.id),
+            row = this.savedRow(profile, rows[index]);
+          if (index >= 0) rows[index] = row;
+          else rows.push(row);
+          changed.add(profile.id);
+        };
+        if (command.type === "save") upsert(command.profile);
+        else if (command.type === "import") command.profiles.forEach(upsert);
+        else if (command.type === "delete") {
+          rows.splice(index, 1);
+          removed.add(command.id);
+        } else {
+          for (const row of rows)
+            if (row.profile.domain === before.profile.domain) {
+              const active =
+                row.profile.id === command.id ? command.active : false;
+              if (row.profile.isActive !== active) {
+                row.profile.isActive = active;
+                row.raw = {
+                  ...row.raw,
+                  isActive: active,
+                  updatedAt: new Date().toISOString(),
+                };
+                if (active) row.raw.lastUsedAt = row.raw.updatedAt;
+                changed.add(row.profile.id);
+              }
+            }
+        }
+        if (rows.length > MAX_COOKIE_PROFILES)
+          this.file.fail("LIMIT", "身份卡片数量已达上限，请整理后重试");
+        // Legacy imports could retain several active rows; preserve the original first-match execution choice.
+        const activeDomains = new Set<string>();
         for (const row of rows)
-          if (row.profile.domain === before.profile.domain) {
-            const active =
-              row.profile.id === command.id ? command.active : false;
-            if (row.profile.isActive !== active) {
-              row.profile.isActive = active;
+          if (row.profile.isActive) {
+            if (activeDomains.has(row.profile.domain)) {
+              row.profile.isActive = false;
               row.raw = {
                 ...row.raw,
-                isActive: active,
+                isActive: false,
                 updatedAt: new Date().toISOString(),
               };
-              if (active) row.raw.lastUsedAt = row.raw.updatedAt;
               changed.add(row.profile.id);
-            }
+            } else activeDomains.add(row.profile.domain);
           }
-      }
-      if (rows.length > MAX_COOKIE_PROFILES)
-        this.file.fail("LIMIT", "身份卡片数量已达上限，请整理后重试");
-      // Legacy imports could retain several active rows; preserve the original first-match execution choice.
-      const activeDomains = new Set<string>();
-      for (const row of rows)
-        if (row.profile.isActive) {
-          if (activeDomains.has(row.profile.domain)) {
-            row.profile.isActive = false;
+        let storedEncrypted = encrypted;
+        if (command.type === "save" || command.type === "import") {
+          const selected = rows.filter(
+            (row) => !encrypted || changed.has(row.profile.id)
+          );
+          const values = selected.flatMap((row) =>
+            row.profile.cookies.map((cookie) => cookie.value)
+          );
+          const encoded = values.length
+            ? await this.crypto.encrypt(values, undefined, existingKey)
+            : [];
+          if (
+            encoded.length !== values.length ||
+            encoded.some(
+              (value) =>
+                typeof value !== "string" ||
+                !/^enc:[A-Za-z0-9+/]+={0,2}$/.test(value)
+            )
+          )
+            this.file.fail(
+              "ENCRYPT_FAILED",
+              "Cookie 身份加密失败，原文件已保留，请检查系统凭证服务后重试"
+            );
+          let index = 0;
+          for (const row of selected)
             row.raw = {
               ...row.raw,
-              isActive: false,
-              updatedAt: new Date().toISOString(),
+              cookies: (row.raw.cookies as Record<string, unknown>[]).map(
+                (cookie) => ({ ...cookie, value: encoded[index++] })
+              ),
             };
-            changed.add(row.profile.id);
-          } else activeDomains.add(row.profile.domain);
+          storedEncrypted = true;
         }
-      let storedEncrypted = encrypted;
-      if (command.type === "save" || command.type === "import") {
-        const selected = rows.filter(
-          (row) => !encrypted || changed.has(row.profile.id)
-        );
-        const values = selected.flatMap((row) =>
-          row.profile.cookies.map((cookie) => cookie.value)
-        );
-        const encoded = values.length
-          ? await this.crypto.encrypt(values, undefined, existingKey)
-          : [];
-        if (
-          encoded.length !== values.length ||
-          encoded.some(
-            (value) =>
-              typeof value !== "string" ||
-              !/^enc:[A-Za-z0-9+/]+={0,2}$/.test(value)
-          )
-        )
-          this.file.fail(
-            "ENCRYPT_FAILED",
-            "Cookie 身份加密失败，原文件已保留，请检查系统凭证服务后重试"
-          );
-        let index = 0;
-        for (const row of selected)
-          row.raw = {
-            ...row.raw,
-            cookies: (row.raw.cookies as Record<string, unknown>[]).map(
-              (cookie) => ({ ...cookie, value: encoded[index++] })
-            ),
-          };
-        storedEncrypted = true;
+        const result: CookieReceipt = {
+          revision: this.catalogRevision(rows),
+          entities: [
+            ...new Set([...changed, ...removed, ...(id ? [id] : [])]),
+          ].map((id) => {
+            const row = rows.find((row) => row.profile.id === id);
+            return {
+              id,
+              revision: row ? this.revision(row) : null,
+            };
+          }),
+        };
+        return {
+          result,
+          next: {
+            ...document,
+            encrypted: storedEncrypted,
+            profiles: rows.map((row) => ({ ...row.raw, id: row.profile.id })),
+          },
+        };
+      },
+      {
+        committed: this.changed,
+        operation: { id: command.operationId, fingerprint },
       }
-      for (const id of [...changed, ...removed]) {
-        state.entities = state.entities.filter((entity) => entity.id !== id);
-        if (!removed.has(id))
-          state.entities.push({ id, generation: randomUUID() });
-      }
-      const result: CookieReceipt = {
-        revision: this.catalogRevision(rows, state, storedEncrypted),
-        entities: [
-          ...new Set([...changed, ...removed, ...(id ? [id] : [])]),
-        ].map((id) => {
-          const row = rows.find((row) => row.profile.id === id);
-          return {
-            id,
-            revision: row ? this.revision(row, state, storedEncrypted) : null,
-          };
-        }),
-      };
-      state.operations.push({ id: command.operationId, fingerprint, result });
-      state.operations = state.operations.slice(-128);
-      while (
-        state.operations.length > 1 &&
-        Buffer.byteLength(JSON.stringify(state.operations)) > 512 * 1024
-      )
-        state.operations.shift();
-      return {
-        result,
-        next: {
-          ...document,
-          encrypted: storedEncrypted,
-          profiles: rows.map((row) => ({ ...row.raw, id: row.profile.id })),
-          [META]: state,
-        },
-      };
-    }, this.changed);
+    );
   }
   async touch(id: string): Promise<null> {
     if (!isEntityId(id)) this.file.fail("INVALID", "请选择有效的 Cookie 身份");
-    return this.file.transact((document) => {
-      const { rows, state } = this.views(document),
-        row = rows.find((row) => row.profile.id === id);
-      if (!row) return { result: null };
-      row.raw = { ...row.raw, lastUsedAt: new Date().toISOString() };
-      return {
-        result: null,
-        next: {
-          ...document,
-          profiles: rows.map((row) => ({ ...row.raw, id: row.profile.id })),
-          [META]: state,
-        },
-      };
-    }, this.changed);
+    return this.file.transact(
+      (document) => {
+        const { rows } = this.views(document),
+          row = rows.find((row) => row.profile.id === id);
+        if (!row) return { result: null };
+        row.raw = { ...row.raw, lastUsedAt: new Date().toISOString() };
+        return {
+          result: null,
+          next: {
+            ...document,
+            profiles: rows.map((row) => ({ ...row.raw, id: row.profile.id })),
+          },
+        };
+      },
+      { committed: this.changed }
+    );
   }
   shutdown(): Promise<void> {
     return (this.closing ??= (async () => {

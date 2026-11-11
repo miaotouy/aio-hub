@@ -92,7 +92,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 // Legacy bytes and unknown fields survive migration; saving one encrypted record must not rewrite another.
-it("backs up exact legacy bytes, encrypts saved values and preserves future fields and untouched encrypted rows", async () => {
+it("encrypts saved values and preserves legacy future fields and untouched encrypted rows", async () => {
   const first = {
     ...draft(),
     isActive: true,
@@ -134,13 +134,6 @@ it("backs up exact legacy bytes, encrypts saved values and preserves future fiel
       .map((item) => item.profile.id)
   ).toEqual(["identity-a"]);
   expect(document.profiles[1].id).toBe(initial.items[1].profile.id);
-  const backups = await fs.readdir(path.join(root, "web-distillery/backups"));
-  expect(
-    await fs.readFile(
-      path.join(root, "web-distillery/backups", backups[0]),
-      "utf8"
-    )
-  ).toBe(raw);
   expect((await repository.get("identity-a"))?.profile.cookies[0].value).toBe(
     "fixture-secret"
   );
@@ -156,9 +149,6 @@ it("backs up exact legacy bytes, encrypts saved values and preserves future fiel
     cryptoPort.encrypt.mock.calls[cryptoPort.encrypt.mock.calls.length - 1]?.[2]
   ).toBe(true);
   expect(changed.mock.calls).toEqual([[], []]);
-  expect(
-    JSON.stringify((await stored()).__distilleryCookiesBackend)
-  ).not.toContain("fixture-secret");
   if (process.platform !== "win32")
     expect((await fs.stat(file())).mode & 0o777).toBe(0o600);
 });
@@ -228,8 +218,17 @@ it("preserves ciphertext on failed reads and saves, including an existing key be
     "plain:literal"
   );
 });
-// Versioned editing and durable operation identities remain stable across unrelated usage and process restarts.
-it("rejects competing saves and replays original receipts after later edits, deletion, recreation and restart", async () => {
+// Content revisions protect edits; bounded retry identities belong to the live owner.
+it("keeps content revisions stable when identical cookies are re-encrypted", async () => {
+  await repository.mutate(save());
+  const before = (await repository.get("identity-a"))!;
+  const oldCipher = (await stored()).profiles[0].cookies[0].value;
+  const result = await repository.mutate(save(draft(), before.revision));
+  expect((await stored()).profiles[0].cookies[0].value).not.toBe(oldCipher);
+  expect(result.entities[0].revision).toBe(before.revision);
+  expect((await repository.get("identity-a"))?.revision).toBe(before.revision);
+});
+it("rejects competing saves and deduplicates live retries while reopened owners reject stale edits", async () => {
   const create = save();
   const first = await repository.mutate(create);
   await repository.mutate(save(draft("identity-b")));
@@ -255,15 +254,19 @@ it("rejects competing saves and replays original receipts after later edits, del
   const deleted = await repository.mutate(deleting);
   expect(deleted.entities).toEqual([{ id: "identity-a", revision: null }]);
   await repository.mutate(save({ ...draft(), name: "Recreated" }));
-  await repository.shutdown();
-  repository = make();
   expect(await repository.mutate(create)).toEqual(first);
   expect(await repository.mutate(edit)).toEqual(accepted);
   expect(await repository.mutate(deleting)).toEqual(deleted);
-  expect((await repository.get("identity-a"))?.profile.name).toBe("Recreated");
   await expect(
     repository.mutate({ ...create, profile: { ...draft(), name: "Different" } })
   ).rejects.toMatchObject({ code: "DISTILLERY_COOKIES_OPERATION_CONFLICT" });
+  await repository.shutdown();
+  repository = make();
+  for (const input of [create, edit, deleting])
+    await expect(repository.mutate(input)).rejects.toMatchObject({
+      code: "DISTILLERY_COOKIES_CONFLICT",
+    });
+  expect((await repository.get("identity-a"))?.profile.name).toBe("Recreated");
 });
 it("serializes explicit activation choices, keeps usage outside edit revisions and resolves saved bindings and domain precedence", async () => {
   for (const input of [
@@ -358,7 +361,7 @@ it("imports atomically at catalog revision and allows updating existing identiti
     entities: expect.any(Array),
   });
 });
-it("preserves damaged and oversized documents and rejects redirected application directories", async () => {
+it("preserves damaged and oversized documents and supports a mounted data directory", async () => {
   await fs.mkdir(path.dirname(file()));
   for (const content of [
     "{damaged",
@@ -382,9 +385,13 @@ it("preserves damaged and oversized documents and rejects redirected application
     path.join(root, "web-distillery"),
     process.platform === "win32" ? "junction" : "dir"
   );
-  await expect(repository.list()).rejects.toThrow("重定向链接");
-  await expect(repository.mutate(save())).rejects.toThrow("重定向链接");
-  expect(await fs.readdir(outside)).toEqual([]);
+  expect((await repository.list()).items).toEqual([]);
+  await repository.mutate(save());
+  expect(
+    JSON.parse(
+      await fs.readFile(path.join(outside, "cookie-profiles.json"), "utf8")
+    ).profiles[0].id
+  ).toBe("identity-a");
 });
 it("serves direct identity RPCs without durable tool records and closes admission on shutdown", async () => {
   const backend = new BackendServices({ root });

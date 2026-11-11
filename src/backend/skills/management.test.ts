@@ -236,7 +236,7 @@ it("recreates its resource owner after a management-service disable/enable cycle
   ).toBe("available");
 });
 
-it("saves versioned settings through durable management receipts without copying environment values into task storage", async () => {
+it("saves versioned settings without copying environment values into task storage and compares fresh state after restart", async () => {
   await fs.writeFile(
     path.join(source, ".env.example"),
     "FIXTURE_PRIVATE=placeholder\n"
@@ -267,6 +267,9 @@ it("saves versioned settings through durable management receipts without copying
     revision: accepted.revision,
     config: { enabled: false, skillEnvVars: args.config.skillEnvVars },
   });
+  expect(await client.execute(id, "save_skill_settings", payload)).toEqual(
+    accepted
+  );
   expect(await savedJournal()).not.toContain("fixture-config-private-value");
   expect(
     await client.execute(id, "migrate_skill_environment", { skillId: "demo" })
@@ -289,9 +292,9 @@ it("saves versioned settings through durable management receipts without copying
   expect(await savedJournal()).not.toContain("fixture-config-private-value");
   await backend.shutdown();
   backend = start();
-  expect(await client.execute(id, "save_skill_settings", payload)).toEqual(
-    accepted
-  );
+  await expect(
+    client.execute(id, "save_skill_settings", payload)
+  ).rejects.toMatchObject({ code: "SKILL_SETTINGS_CONFLICT" });
   await expect(
     client.query(id, "save_skill_settings", payload)
   ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });

@@ -36,6 +36,7 @@ it("reads defaults without a settings write and preserves exact legacy bytes and
   expect((await repository.read()).config).toEqual(config());
   await expect(fs.stat(file())).rejects.toMatchObject({ code: "ENOENT" });
   const raw = '\uFEFF{ "enabled":false, "future":{"keep":true} }\r\n';
+  await fs.mkdir(path.dirname(file()), { recursive: true });
   await fs.writeFile(file(), raw);
   expect((await repository.read()).config).toEqual(config(false));
   await repository.save(await command(config(true, true)));
@@ -43,14 +44,9 @@ it("reads defaults without a settings write and preserves exact legacy bytes and
     ...config(true, true),
     future: { keep: true },
   });
-  const backups = await fs.readdir(path.join(root, "llm-chat/backups"));
-  expect(backups).toHaveLength(1);
-  expect(
-    await fs.readFile(path.join(root, "llm-chat/backups", backups[0]), "utf8")
-  ).toBe(raw);
   expect(changed).toHaveBeenCalledOnce();
 });
-it("serializes concurrent editors, detects stale saves and preserves idempotent receipts across restarts", async () => {
+it("serializes concurrent editors and deduplicates live retries before reopening from saved content", async () => {
   const input = await command(config(false));
   const other = new RequestSnapshotSettingsRepository(root);
   try {
@@ -69,27 +65,25 @@ it("serializes concurrent editors, detects stale saves and preserves idempotent 
     });
     const receipt = await repository.save(input);
     await repository.save(await command(config(true, true)));
-    await repository.shutdown();
-    repository = new RequestSnapshotSettingsRepository(root);
     expect(await repository.save(input)).toEqual(receipt);
-    expect((await repository.read()).config).toEqual(config(true, true));
     await expect(
       repository.save({ ...input, config: config() })
     ).rejects.toMatchObject({
       code: "REQUEST_SNAPSHOT_SETTINGS_OPERATION_CONFLICT",
     });
+    await repository.shutdown();
+    repository = new RequestSnapshotSettingsRepository(root);
+    await expect(repository.save(input)).rejects.toMatchObject({
+      code: "REQUEST_SNAPSHOT_SETTINGS_CONFLICT",
+    });
+    expect((await repository.read()).config).toEqual(config(true, true));
   } finally {
     await other.shutdown();
   }
 });
 it("rejects incomplete or malformed writes and leaves damaged originals untouched", async () => {
   await fs.mkdir(path.dirname(file()), { recursive: true });
-  for (const raw of [
-    "{bad",
-    '{"enabled":"yes"}',
-    '{"saveTextPreview":null}',
-    '{"__requestSnapshotSettingsBackend":{"version":2}}',
-  ]) {
+  for (const raw of ["{bad", '{"enabled":"yes"}', '{"saveTextPreview":null}']) {
     await fs.writeFile(file(), raw);
     await expect(repository.read()).rejects.toMatchObject({
       code: "REQUEST_SNAPSHOT_SETTINGS_INVALID",

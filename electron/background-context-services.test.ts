@@ -162,7 +162,7 @@ describe("current application file policy", () => {
     expect(custom.sandboxMode).toBe("blacklist");
     expect(custom).not.toHaveProperty("approvalGranted");
   });
-  it("preserves and rejects corrupt, malformed, oversized or redirected storage instead of broadening access", async () => {
+  it("preserves and rejects malformed or oversized policy documents and reads mounted storage", async () => {
     await savePolicy({});
     const target = path.join(root, "aio-file-operator/config.json");
     const reader = new ContextFilePolicyReader(root, async () => [root]);
@@ -182,7 +182,10 @@ describe("current application file policy", () => {
     await fs.writeFile(outside, "{}");
     await fs.unlink(target);
     await fs.symlink(outside, target, "file");
-    await expect(reader.load()).rejects.toThrow("重定向");
+    expect(await reader.load()).toMatchObject({
+      sandboxMode: "whitelist",
+      allowedDirectories: [root, path.join(root, "workspace")],
+    });
   });
 });
 

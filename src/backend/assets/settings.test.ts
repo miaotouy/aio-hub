@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   AssetManagerSettingsRepository,
   readDocumentConversionSettings,
@@ -37,7 +37,7 @@ afterEach(async () => {
   await Promise.all(owners.splice(0).map((r) => r.shutdown()));
   await fs.rm(root, { recursive: true, force: true });
 });
-it("preserves exact legacy bytes and unknown fields while view and conversion saves merge independently", async () => {
+it("preserves unknown legacy fields while view and conversion saves merge independently", async () => {
   await fs.mkdir(path.dirname(file()), { recursive: true });
   const bytes = Buffer.from(
     "\ufeff" +
@@ -71,13 +71,6 @@ it("preserves exact legacy bytes and unknown fields while view and conversion sa
   expect(persisted.documentConversion.unknownProvider).toEqual({
     future: true,
   });
-  const backup = path.join(
-    root,
-    "asset-manager/backups/config-" +
-      createHash("sha256").update(bytes).digest("hex") +
-      ".json"
-  );
-  expect(await fs.readFile(backup)).toEqual(bytes);
   expect((await repository.read("conversion")).config).not.toHaveProperty(
     "unknownProvider"
   );
@@ -97,7 +90,7 @@ it("keeps conversion opt-in independent from automatically saved view preference
     (await readDocumentConversionSettings(root))?.autoConvertLegacyDoc
   ).toBe(true);
 });
-it("rejects stale same-domain edits, retains original retry receipts after restart and advances generations on an ABA change", async () => {
+it("rejects stale domain edits, deduplicates live retries and uses the same revision after values return", async () => {
   const other = owner(),
     base = await repository.read("conversion"),
     first = command(base, { timeoutSeconds: 300 });
@@ -109,18 +102,9 @@ it("rejects stale same-domain edits, retains original retry receipts after resta
   expect((outcomes[1] as PromiseRejectedResult).reason).toMatchObject({
     code: "ASSET_SETTINGS_CONFLICT",
   });
-  await other.save(
-    "conversion",
-    command(await other.read("conversion"), base.config)
-  );
-  await repository.shutdown();
-  repository = owner();
   expect(await repository.save("conversion", first)).toEqual(
     (outcomes[0] as PromiseFulfilledResult<unknown>).value
   );
-  await expect(
-    repository.save("conversion", command(base))
-  ).rejects.toMatchObject({ code: "ASSET_SETTINGS_CONFLICT" });
   await expect(
     repository.save("conversion", {
       ...first,
@@ -131,6 +115,16 @@ it("rejects stale same-domain edits, retains original retry receipts after resta
   view.operationId = first.operationId;
   await expect(repository.save("view", view)).rejects.toMatchObject({
     code: "ASSET_SETTINGS_OPERATION_CONFLICT",
+  });
+  await other.save(
+    "conversion",
+    command(await other.read("conversion"), base.config)
+  );
+  expect((await repository.read("conversion")).revision).toBe(base.revision);
+  await repository.shutdown();
+  repository = owner();
+  expect(await repository.save("conversion", command(base))).toEqual({
+    revision: base.revision,
   });
   expect((await repository.read("conversion")).config.timeoutSeconds).toBe(
     base.config.timeoutSeconds
@@ -165,7 +159,6 @@ it("preserves corrupt input and rejects undeclared or invalid saved settings bef
     Buffer.from('{"documentConversion":null}'),
     Buffer.from('{"viewMode":"invalid"}'),
     Buffer.from('{"documentConversion":{"autoConvertLegacyDoc":"yes"}}'),
-    Buffer.from('{"__assetManagerSettingsBackend":{"version":2}}'),
   ]) {
     await fs.writeFile(file(), bytes);
     await expect(repository.validateArchive()).rejects.toMatchObject({

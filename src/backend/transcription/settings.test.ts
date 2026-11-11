@@ -36,7 +36,7 @@ afterEach(async () => {
     throw Error("Unexpected fixture path");
   await fs.rm(root, { recursive: true, force: true });
 });
-it("projects legacy fields without rewriting and backs up original bytes while retaining unknown nested fields", async () => {
+it("projects legacy fields without rewriting and retains unknown nested fields on save", async () => {
   await fs.mkdir(path.dirname(file()));
   const raw =
     "\uFEFF" +
@@ -66,10 +66,6 @@ it("projects legacy fields without rewriting and backs up original bytes while r
     future: { flag: true },
     image: { future: "keep", modelIdentifier: "fixture-model" },
   });
-  const backup = path.join(root, "transcription/backups");
-  const names = await fs.readdir(backup);
-  expect(names).toHaveLength(1);
-  expect(await fs.readFile(path.join(backup, names[0]), "utf8")).toBe(raw);
   expect(changed.mock.calls).toEqual([[]]);
   const reset = command(await repository.read());
   reset.config = createDefaultTranscriptionConfig();
@@ -82,9 +78,12 @@ it("projects legacy fields without rewriting and backs up original bytes while r
   if (process.platform !== "win32")
     expect((await fs.stat(file())).mode & 0o777).toBe(0o600);
 });
-it("serializes editors, rejects stale saves and replays the original receipt after newer saves and restart", async () => {
+it("serializes competing edits and deduplicates retries only in the live owner", async () => {
   const initial = await repository.read();
-  const first = command(initial),
+  const first = {
+      ...command(initial),
+      config: { ...initial.config, timeout: 180 },
+    },
     second = {
       ...command(initial),
       config: { ...initial.config, timeout: 240 },
@@ -102,29 +101,30 @@ it("serializes editors, rejects stale saves and replays the original receipt aft
       reason: { code: "TRANSCRIPTION_SETTINGS_CONFLICT" },
     });
     const accepted = results[0].status === "fulfilled" ? first : second;
-    const receipt = (
-      results.find(
-        (item) => item.status === "fulfilled"
-      ) as PromiseFulfilledResult<{ revision: string }>
-    ).value;
+
+    const acceptedOwner =
+      results[0].status === "fulfilled" ? repository : other;
+    const originalReceipt = results.find(
+      (row) => row.status === "fulfilled"
+    ) as PromiseFulfilledResult<{ revision: string }>;
     const update = command(await repository.read());
     update.config.timeout = 300;
     await repository.save(update);
-    await repository.shutdown();
-    repository = new TranscriptionSettingsRepository(root, changed);
-    expect(await repository.save(accepted)).toEqual(receipt);
-    expect((await repository.read()).config.timeout).toBe(300);
+    expect(await acceptedOwner.save(accepted)).toEqual(originalReceipt.value);
     await expect(
-      repository.save({
+      acceptedOwner.save({
         ...accepted,
         config: { ...accepted.config, timeout: 360 },
       })
     ).rejects.toMatchObject({
       code: "TRANSCRIPTION_SETTINGS_OPERATION_CONFLICT",
     });
-    await expect(
-      repository.save({ ...first, operationId: crypto.randomUUID() })
-    ).rejects.toMatchObject({ code: "TRANSCRIPTION_SETTINGS_CONFLICT" });
+    await repository.shutdown();
+    repository = new TranscriptionSettingsRepository(root, changed);
+    await expect(repository.save(accepted)).rejects.toMatchObject({
+      code: "TRANSCRIPTION_SETTINGS_CONFLICT",
+    });
+    expect((await repository.read()).config.timeout).toBe(300);
   } finally {
     await other.shutdown();
   }
@@ -134,7 +134,6 @@ it("preserves corrupt documents and rejects invalid public values without overwr
   for (const raw of [
     '{"image":{"mode":"invalid"}}',
     '{"timeout":"120"}',
-    '{"__transcriptionSettingsBackend":{"version":2}}',
     "{broken",
   ]) {
     await fs.writeFile(file(), raw);
@@ -228,7 +227,7 @@ it("holds competing reads during archive restore and notifies editors after the 
     await other.shutdown();
   }
 });
-it("rejects redirected configuration paths and closes admission on shutdown", async () => {
+it("reads and saves a mounted configuration directory and closes admission on shutdown", async () => {
   const outside = path.join(root, "outside");
   await fs.mkdir(outside);
   await fs.symlink(
@@ -236,8 +235,14 @@ it("rejects redirected configuration paths and closes admission on shutdown", as
     path.join(root, "transcription"),
     process.platform === "win32" ? "junction" : "dir"
   );
-  await expect(repository.read()).rejects.toThrow("重定向链接");
-  expect(await fs.readdir(outside)).toEqual([]);
+  const before = await repository.read();
+  const input = command(before);
+  input.config.timeout = 240;
+  await repository.save(input);
+  expect(
+    JSON.parse(await fs.readFile(path.join(outside, "config.json"), "utf8"))
+      .timeout
+  ).toBe(240);
   await repository.shutdown();
   await expect(repository.read()).rejects.toMatchObject({
     code: "TRANSCRIPTION_SETTINGS_STOPPED",

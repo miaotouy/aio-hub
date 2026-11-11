@@ -33,7 +33,7 @@ const command = (
   expectedRevision: snapshot.revision,
   settings,
 });
-it("backs up the legacy document, preserves unavailable plugin bindings, and replays accepted settings after newer edits and restart", async () => {
+it("preserves unavailable plugin bindings and live retry receipts while reopened owners compare saved content", async () => {
   await fs.mkdir(path.dirname(file()), { recursive: true });
   const raw = JSON.stringify({
     version: "1.0.0",
@@ -57,11 +57,6 @@ it("backs up the legacy document, preserves unavailable plugin bindings, and rep
   expect(persisted).toMatchObject({ custom: { kept: true } });
   expect(persisted.enabledProcessorIds).toContain("plugin:future");
   expect(persisted.orderedProcessorIds).toContain("plugin:future");
-  const backups = await fs.readdir(path.join(root, "llm-chat/backups"));
-  expect(backups).toHaveLength(1);
-  expect(
-    await fs.readFile(path.join(root, "llm-chat/backups", backups[0]), "utf8")
-  ).toBe(raw);
   await repository.save(
     command(saved, {
       ...saved.settings,
@@ -69,8 +64,6 @@ it("backs up the legacy document, preserves unavailable plugin bindings, and rep
     })
   );
   const latest = await fs.readFile(file(), "utf8");
-  await repository.shutdown();
-  repository = new ChatPipelineSettingsRepository(root, changed);
   expect(
     await repository.save({
       ...first,
@@ -80,7 +73,6 @@ it("backs up the legacy document, preserves unavailable plugin bindings, and rep
       },
     })
   ).toEqual(receipt);
-  expect(await fs.readFile(file(), "utf8")).toBe(latest);
   await expect(
     repository.save({
       ...first,
@@ -90,6 +82,12 @@ it("backs up the legacy document, preserves unavailable plugin bindings, and rep
       },
     })
   ).rejects.toMatchObject({ code: "PIPELINE_SETTINGS_OPERATION_CONFLICT" });
+  await repository.shutdown();
+  repository = new ChatPipelineSettingsRepository(root, changed);
+  await expect(repository.save(first)).rejects.toMatchObject({
+    code: "PIPELINE_SETTINGS_CONFLICT",
+  });
+  expect(await fs.readFile(file(), "utf8")).toBe(latest);
   await expect(repository.save(command(initial))).rejects.toMatchObject({
     code: "PIPELINE_SETTINGS_CONFLICT",
   });
@@ -126,7 +124,7 @@ it("serializes independent writers and rejects the stale editor without overwrit
   expect(changed).toHaveBeenCalledOnce();
   await other.shutdown();
 });
-it("migrates legacy empty defaults and then preserves an explicit core-only selection while validating the registered catalogue", async () => {
+it("honors explicit empty selections as core-only and validates the registered catalogue", async () => {
   await fs.mkdir(path.dirname(file()), { recursive: true });
   await fs.writeFile(
     file(),
@@ -134,8 +132,11 @@ it("migrates legacy empty defaults and then preserves an explicit core-only sele
     "utf8"
   );
   const snapshot = await repository.read();
-  expect(snapshot.settings).toEqual(snapshot.defaults);
   const core = snapshot.processors.filter((p) => p.isCore).map((p) => p.id);
+  expect(snapshot.settings.enabledProcessorIds).toEqual(core);
+  expect(snapshot.settings.orderedProcessorIds).toEqual(
+    snapshot.defaults.orderedProcessorIds
+  );
   await repository.save(
     command(snapshot, { ...snapshot.settings, enabledProcessorIds: core })
   );
@@ -223,6 +224,9 @@ it("shares plugin default order, rejects edits against changed catalogues, and p
   const restored = await repository.read();
   expect(restored.settings.enabledProcessorIds).toContain("plugin:test");
   extensions = [{ ...extensions[0], name: "Changed" }];
+  expect((await repository.read()).revision).toBe(restored.revision);
+  await repository.save(command(restored));
+  extensions.push({ ...extensions[0], id: "plugin:new" });
   await expect(repository.save(command(restored))).rejects.toMatchObject({
     code: "PIPELINE_SETTINGS_CONFLICT",
   });

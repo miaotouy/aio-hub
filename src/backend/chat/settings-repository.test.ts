@@ -23,7 +23,7 @@ function store(changed?: () => void) {
   stores.push(result);
   return result;
 }
-it("backs up legacy bytes and preserves saved execution settings, layouts, plugin data and unknown records", async () => {
+it("preserves saved execution settings, layouts, plugin data and unknown legacy records", async () => {
   const original = Buffer.from(
     "\ufeff" +
       JSON.stringify({
@@ -72,13 +72,6 @@ it("backs up legacy bytes and preserves saved execution settings, layouts, plugi
     future: { keep: true },
     knowledgeBase: { embeddingCacheMaxItems: 123 },
   });
-  const backups = await fs.readdir(path.join(root, "llm-chat/backups"));
-  expect(backups).toHaveLength(1);
-  expect(
-    (await fs.readFile(path.join(root, "llm-chat/backups", backups[0]))).equals(
-      original
-    )
-  ).toBe(true);
   expect(await repository.save(command)).toEqual(receipt);
   expect(changed).toHaveBeenCalledTimes(1);
 });
@@ -123,7 +116,7 @@ it("serializes independent editors, rejects the stale version and replays the or
     first.save({ ...a, settings: baseline.settings })
   ).rejects.toMatchObject({ code: "CHAT_SETTINGS_OPERATION_CONFLICT" });
 });
-it("rejects an old editor even when saved values have returned to their prior content", async () => {
+it("keeps the same normalized revision when saving the same business content", async () => {
   const repository = store();
   const baseline = await repository.read();
   const first = await repository.save({
@@ -136,14 +129,14 @@ it("rejects an old editor even when saved values have returned to their prior co
     expectedRevision: first.revision,
     settings: baseline.settings,
   });
-  expect(second.revision).not.toBe(first.revision);
-  await expect(
-    repository.save({
+  expect(second.revision).toBe(first.revision);
+  expect(
+    await repository.save({
       operationId: "stale",
       expectedRevision: first.revision,
       settings: baseline.settings,
     })
-  ).rejects.toMatchObject({ code: "CHAT_SETTINGS_CONFLICT" });
+  ).toEqual({ revision: first.revision });
 });
 it("retains the prior configuration after a failed atomic publish and retries the same operation", async () => {
   const repository = store();

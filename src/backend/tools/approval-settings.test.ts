@@ -37,7 +37,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 // Protect accepted snapshots, conflict handling and exact legacy preservation across implementations.
-it("backs up exact legacy bytes and preserves unknown fields while returning detached public snapshots", async () => {
+it("preserves unknown legacy fields while returning detached public snapshots", async () => {
   await fs.mkdir(path.dirname(file()), { recursive: true });
   const raw =
     '\uFEFF{ "engine":"llm", "model":"old", "future": {"keep":true} }\r\n';
@@ -56,17 +56,9 @@ it("backs up exact legacy bytes and preserves unknown fields while returning det
     future: { keep: true },
     llmInstructions: "先检查工作目录",
   });
-  const backups = await fs.readdir(path.join(root, "decision-arbiter/backups"));
-  expect(backups).toHaveLength(1);
-  expect(
-    await fs.readFile(
-      path.join(root, "decision-arbiter/backups", backups[0]),
-      "utf8"
-    )
-  ).toBe(raw);
   expect(changed).toHaveBeenCalledTimes(1);
 });
-it("serializes competing owners, rejects stale edits and replays a saved identity after a newer update and restart", async () => {
+it("serializes competing owners, deduplicates live retries and restores a content revision when values return", async () => {
   const base = await repository.read(),
     first = command(base, { model: "first" }),
     second = command(base, { model: "second" }),
@@ -82,8 +74,6 @@ it("serializes competing owners, rejects stale edits and replays a saved identit
     });
     const next = command(await other.read(), { model: "newer" });
     await other.save(next);
-    await repository.shutdown();
-    repository = new ApprovalSettingsRepository(root);
     expect(await repository.save(first)).toEqual(
       (results[0] as PromiseFulfilledResult<unknown>).value
     );
@@ -94,10 +84,15 @@ it("serializes competing owners, rejects stale edits and replays a saved identit
         config: { ...first.config, model: "collision" },
       })
     ).rejects.toMatchObject({ code: "APPROVAL_SETTINGS_OPERATION_CONFLICT" });
-    // Returning to the same visible configuration still advances its edit generation.
-    await repository.save(command(await repository.read(), base.config));
-    await expect(repository.save(command(base))).rejects.toMatchObject({
+    await repository.shutdown();
+    repository = new ApprovalSettingsRepository(root);
+    await expect(repository.save(first)).rejects.toMatchObject({
       code: "APPROVAL_SETTINGS_CONFLICT",
+    });
+    await repository.save(command(await repository.read(), base.config));
+    expect((await repository.read()).revision).toBe(base.revision);
+    expect(await repository.save(command(base))).toEqual({
+      revision: base.revision,
     });
   } finally {
     await other.shutdown();
@@ -128,7 +123,6 @@ it("preserves corrupt source and invalid commands without silently replacing the
     Buffer.from("{bad"),
     Buffer.from([0xff]),
     Buffer.from('{"timeoutMs":false}'),
-    Buffer.from('{"__approvalSettingsBackend":{"version":2}}'),
   ]) {
     await fs.writeFile(file(), source);
     await expect(repository.read()).rejects.toMatchObject({

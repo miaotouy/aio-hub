@@ -11,8 +11,7 @@ import { DistilleryError } from "../../shared/web-distillery/errors";
 import { BrowserCaptureError } from "../../background-runtime/host/browser";
 import { HtmlExtractionError } from "../../shared/web-distillery/extraction";
 import { DeepSeekToolsError } from "../../llm-apis/adapters/deepseek/tool-protocol";
-import { DistilleryDataError } from "./document-file";
-import { DistillerySettingsError } from "./settings";
+import { JsonDocumentError } from "../storage/json-document";
 import {
   ToolRuntimeError,
   type ToolCallContext,
@@ -43,8 +42,7 @@ async function mapped<T>(
       cause instanceof BrowserCaptureError ||
       cause instanceof HtmlExtractionError ||
       cause instanceof DeepSeekToolsError ||
-      cause instanceof DistilleryDataError ||
-      cause instanceof DistillerySettingsError
+      cause instanceof JsonDocumentError
     )
       throw new ToolRuntimeError(cause.code, cause.message);
     throw new ToolRuntimeError(

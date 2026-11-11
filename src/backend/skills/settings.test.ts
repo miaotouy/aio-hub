@@ -29,7 +29,7 @@ afterEach(async () => {
   if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
     await fs.rm(root, { force: true, recursive: true });
 });
-it("reads legacy defaults without rewriting, backs up once on save, and preserves environment and unavailable domain fields", async () => {
+it("reads legacy defaults without rewriting and preserves environment and unavailable domain fields", async () => {
   await fs.mkdir(path.dirname(file()));
   const raw = JSON.stringify({
     enabled: false,
@@ -66,14 +66,8 @@ it("reads legacy defaults without rewriting, backs up once on save, and preserve
   expect(JSON.parse(await fs.readFile(file(), "utf8"))).toMatchObject({
     future: { kept: true },
   });
-  const backups = path.join(root, "skill-manager/backups");
-  const entries = await fs.readdir(backups);
-  expect(entries).toHaveLength(1);
-  expect(await fs.readFile(path.join(backups, entries[0]), "utf8")).toBe(raw);
-  await repository.save(save(await repository.read()));
-  expect(await fs.readdir(backups)).toEqual(entries);
 });
-it("rejects stale edits across owners and replays only the same accepted operation after newer edits and restart", async () => {
+it("rejects stale edits across owners and uses content revisions after values return", async () => {
   const initial = await repository.read(),
     command = save(initial);
   const other = new SkillSettingsRepository(root);
@@ -97,7 +91,9 @@ it("rejects stale edits across owners and replays only the same accepted operati
       ...save(await repository.read()),
       config: before.config,
     });
-    expect(restored.revision).not.toBe(before.revision);
+    expect(restored.revision).toBe(before.revision);
+    expect(await repository.save(next)).toEqual(receipt);
+    expect((await repository.read()).revision).toBe(before.revision);
     await repository.shutdown();
     repository = new SkillSettingsRepository(root);
     expect(await repository.save(next)).toEqual(receipt);
@@ -107,14 +103,12 @@ it("rejects stale edits across owners and replays only the same accepted operati
         config: { ...next.config, autoActivate: !next.config.autoActivate },
       })
     ).rejects.toMatchObject({ code: "SKILL_SETTINGS_OPERATION_CONFLICT" });
-    expect(await repository.read()).not.toMatchObject({
-      revision: receipt.revision,
-    });
+    expect((await repository.read()).revision).toBe(receipt.revision);
   } finally {
     await other.shutdown();
   }
 });
-it("preserves corrupt source bytes, rejects invalid full projections, and never follows a redirected configuration directory", async () => {
+it("preserves corrupt source bytes, rejects invalid projections and supports a mounted configuration directory", async () => {
   await fs.mkdir(path.dirname(file()));
   await fs.writeFile(file(), "{invalid fixture");
   await expect(repository.read()).rejects.toMatchObject({
@@ -141,10 +135,14 @@ it("preserves corrupt source bytes, rejects invalid full projections, and never 
       path.dirname(file()),
       process.platform === "win32" ? "junction" : "dir"
     );
-    await expect(repository.save(save(initial))).rejects.toThrow("重定向");
-    expect(await fs.readdir(sibling)).toEqual([]);
+    await repository.save(save(initial));
+    expect(
+      JSON.parse(await fs.readFile(path.join(sibling, "config.json"), "utf8"))
+        .enabled
+    ).toBe(!initial.config.enabled);
   } finally {
     await fs.unlink(path.dirname(file())).catch(() => {});
+    await fs.rm(path.join(sibling, "config.json"), { force: true });
     await fs.rmdir(sibling);
   }
 });

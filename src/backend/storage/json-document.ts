@@ -3,12 +3,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { lock } from "proper-lockfile";
 import {
   applicationPath,
   writeAtomic,
 } from "../../background-runtime/host/application-files";
-import { ToolRuntimeError } from "../tools/types";
+import { isEntityId } from "../../shared/runtime/entity-id";
+import { assertJson, ToolRuntimeError } from "../tools/types";
 export const dataObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 export const documentHash = (v: unknown) =>
@@ -16,66 +16,114 @@ export const documentHash = (v: unknown) =>
 export const dataRevision = (v: unknown): v is string =>
   typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
 export class JsonDocumentError extends ToolRuntimeError {}
+interface JsonDocumentOptions {
+  root: string;
+  file: string;
+  code: string;
+  label: string;
+  limit?: number;
+}
+interface JsonTransactionOptions {
+  verify?: () => void;
+  publish?: (prepared?: { relative: string; content: string }) => Promise<void>;
+  committed?: () => void;
+  operation?: { id: string; fingerprint: string };
+}
 const queues = new Map<string, Promise<unknown>>();
-/** Shared domain document IO. Transactions preserve exact legacy bytes before their first write. */
+/** Old private metadata is ignored on read and stripped by the next ordinary write. */
+function businessDocument(value: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.entries(value).filter(([key]) => !/^__.*Backend$/.test(key))
+  );
+}
+/** One in-process file queue, exact-byte conflict detection and atomic publication. */
 export class JsonDocumentFile {
   private closing = false;
   private pending = new Set<Promise<unknown>>();
-  constructor(
-    private root: string,
-    private file: string,
-    private meta: string,
-    private code: string,
-    private label: string,
-    private limit = 4 * 1024 ** 2
-  ) {}
-  fail(suffix: string, message: string): never {
-    throw new JsonDocumentError(this.code + "_" + suffix, message);
+  private receipts = new Map<
+    string,
+    { fingerprint: string; result: unknown }
+  >();
+  private target: string;
+  private limit: number;
+  constructor(private options: JsonDocumentOptions) {
+    this.target = applicationPath(options.root, options.file);
+    this.limit = options.limit ?? 4 * 1024 ** 2;
   }
-  private async document(): Promise<{
-    raw: string | null;
-    value: Record<string, unknown>;
-  }> {
+  fail(suffix: string, message: string): never {
+    throw new JsonDocumentError(this.options.code + "_" + suffix, message);
+  }
+  private async bytes(): Promise<Buffer | null> {
     let handle;
     try {
-      handle = await fs.open(applicationPath(this.root, this.file), "r");
+      handle = await fs.open(this.target, "r");
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT")
-        return { raw: null, value: {} };
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw e;
     }
     try {
       const stat = await handle.stat();
       if (!stat.isFile() || stat.size > this.limit)
-        this.fail("INVALID", this.label + "文件过大，请检查原文件");
-      const bytes = Buffer.alloc(this.limit + 1);
+        this.fail(
+          "INVALID",
+          this.options.label + "文件过大或格式无效，请检查原文件"
+        );
+      const bytes = Buffer.alloc(stat.size);
       let size = 0;
       while (size < bytes.length) {
-        const n = await handle.read(bytes, size, bytes.length - size, null);
-        if (!n.bytesRead) break;
-        size += n.bytesRead;
-      }
-      if (size > this.limit)
-        this.fail("INVALID", this.label + "文件过大，请检查原文件");
-      let raw: string, value: unknown;
-      try {
-        raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-          bytes.subarray(0, size)
+        const { bytesRead } = await handle.read(
+          bytes,
+          size,
+          bytes.length - size,
+          null
         );
-        value = JSON.parse(raw.replace(/^\uFEFF/, ""));
-      } catch {
-        return this.fail(
-          "INVALID",
-          this.label + "文件损坏，原文件已保留，请修复后重新加载"
-        );
+        if (!bytesRead) break;
+        size += bytesRead;
       }
-      if (!dataObject(value))
-        this.fail("INVALID", this.label + "需要 JSON 对象，请检查原文件");
+      const extra = await handle.read(Buffer.alloc(1), 0, 1, null);
+      const after = await handle.stat();
+      if (
+        size !== stat.size ||
+        extra.bytesRead ||
+        after.size !== stat.size ||
+        after.mtimeMs !== stat.mtimeMs ||
+        after.ctimeMs !== stat.ctimeMs
+      )
+        this.fail(
+          "CONFLICT",
+          this.options.label + "已有外部更新，请保留草稿并重新加载"
+        );
 
-      return { raw, value };
+      return bytes;
     } finally {
       await handle.close();
     }
+  }
+  private async document(): Promise<{
+    raw: Buffer | null;
+    value: Record<string, unknown>;
+  }> {
+    const raw = await this.bytes();
+    if (raw === null) return { raw: null, value: {} };
+    let value: unknown;
+    try {
+      value = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true })
+          .decode(raw)
+          .replace(/^\uFEFF/, "")
+      );
+    } catch {
+      return this.fail(
+        "INVALID",
+        this.options.label + "文件损坏，原文件已保留，请修复后重新加载"
+      );
+    }
+    if (!dataObject(value))
+      this.fail("INVALID", this.options.label + "需要 JSON 对象，请检查原文件");
+    return { raw, value: businessDocument(value) };
+  }
+  assertOpen() {
+    if (this.closing) this.fail("STOPPED", this.options.label + "服务正在退出");
   }
   read() {
     return this.serial(() => this.document());
@@ -86,115 +134,115 @@ export class JsonDocumentFile {
     ) =>
       | Promise<{ result: T; next?: Record<string, unknown> }>
       | { result: T; next?: Record<string, unknown> },
-    committed?: () => void
+    options: JsonTransactionOptions = {}
   ): Promise<T> {
-    return this.serial(async (check) => {
+    return this.serial(async () => {
+      const operation = options.operation;
+      const prior = operation && this.receipts.get(operation.id);
+      if (prior) {
+        if (prior.fingerprint !== operation!.fingerprint)
+          this.fail(
+            "OPERATION_CONFLICT",
+            "该操作已用于其他内容，请重新加载后重试"
+          );
+        return structuredClone(prior.result) as T;
+      }
       const before = await this.document();
       const { result, next } = await action(before.value);
-      if (next === undefined) return result;
-      const content = JSON.stringify(next, null, 2);
-      if (Buffer.byteLength(content) > this.limit)
-        this.fail("INVALID", this.label + "过大，请精简后重试");
-      if ((await this.document()).raw !== before.raw)
-        this.fail(
-          "CONFLICT",
-          this.label + "已有外部更新，请保留草稿并重新加载"
-        );
-      if (before.raw !== null && before.value[this.meta] === undefined) {
-        const hash = createHash("sha256").update(before.raw).digest("hex");
-        const name = path.posix.basename(this.file, ".json");
-        await writeAtomic(
-          applicationPath(
-            this.root,
-            path.posix.dirname(this.file) +
-              "/backups/" +
-              name +
-              "-" +
-              hash +
-              ".json"
-          ),
-          before.raw,
-          0o600
-        );
+      if (next !== undefined || options.publish) {
+        const content =
+          next === undefined
+            ? undefined
+            : JSON.stringify(businessDocument(next), null, 2);
+        if (content !== undefined && Buffer.byteLength(content) > this.limit)
+          this.fail("INVALID", this.options.label + "过大，请精简后重试");
+        const current = await this.bytes().catch((error) => {
+          if (
+            error instanceof JsonDocumentError &&
+            error.code === this.options.code + "_INVALID"
+          )
+            this.fail(
+              "CONFLICT",
+              this.options.label + "已有外部更新，请保留草稿并重新加载"
+            );
+          throw error;
+        });
+        if (
+          before.raw === null ? current !== null : !current?.equals(before.raw)
+        )
+          this.fail(
+            "CONFLICT",
+            this.options.label + "已有外部更新，请保留草稿并重新加载"
+          );
+        options.verify?.();
+        if (options.publish)
+          await options.publish(
+            content === undefined
+              ? undefined
+              : { relative: this.options.file, content }
+          );
+        else await writeAtomic(this.target, content!, 0o600);
       }
-      await check();
-      await writeAtomic(applicationPath(this.root, this.file), content, 0o600);
-      try {
-        committed?.();
-      } catch {
-        /* Publishing never revokes an accepted write. */
+      if (operation) {
+        this.receipts.set(operation.id, {
+          fingerprint: operation.fingerprint,
+          result: structuredClone(result),
+        });
+        if (this.receipts.size > 64)
+          this.receipts.delete(this.receipts.keys().next().value!);
       }
+      if (next !== undefined) this.publish(options.committed);
       return result;
     });
   }
-  /** The caller holds this file queue; validation must stay read-only and unqueued. */
+  /** The archive already owns this file queue; validation is read-only and unqueued. */
   async validateArchive(
     paths: readonly string[] | undefined,
     validate: (value: Record<string, unknown>) => unknown
   ) {
-    if (paths && !paths.some((p) => p.toLowerCase() === this.file)) return;
+    if (
+      paths &&
+      !paths.some((p) => p.toLowerCase() === this.options.file.toLowerCase())
+    )
+      return;
     validate((await this.document()).value);
   }
-  archiveScope<T>(action: () => Promise<T>, changed?: () => void) {
+  archiveScope<T>(
+    action: () => Promise<T>,
+    restoring: boolean,
+    changed?: () => void
+  ) {
     return this.serial(async () => {
       try {
         return await action();
       } finally {
-        try {
-          changed?.();
-        } catch {
-          /* Preserve the physical outcome. */
+        if (restoring) {
+          this.receipts.clear();
+          this.publish(changed);
         }
       }
     });
   }
-  private serial<T>(
-    action: (check: () => Promise<void>) => Promise<T>
-  ): Promise<T> {
+  private publish(changed?: () => void) {
+    try {
+      changed?.();
+    } catch {
+      /* Publishing never revokes an accepted write. */
+    }
+  }
+  private serial<T>(action: () => Promise<T>): Promise<T> {
     if (this.closing)
       return Promise.reject(
         new JsonDocumentError(
-          this.code + "_STOPPED",
-          this.label + "服务正在退出"
+          this.options.code + "_STOPPED",
+          this.options.label + "服务正在退出"
         )
       );
-    const target = path.resolve(this.root, this.file);
+    const target = path.resolve(this.target);
     const key = process.platform === "win32" ? target.toLowerCase() : target;
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
-      .then(async () => {
-        await fs.mkdir(
-          applicationPath(this.root, path.posix.dirname(this.file)),
-          {
-            recursive: true,
-          }
-        );
-        const lockName = this.file + ".lock";
-        const lockPath = applicationPath(this.root, lockName);
-        let compromised: Error | undefined;
-        const release = await lock(lockPath, {
-          realpath: false,
-          lockfilePath: lockPath,
-          stale: 30000,
-          update: 5000,
-          retries: { retries: 100, factor: 1, minTimeout: 25, maxTimeout: 25 },
-          onCompromised: (e) => {
-            compromised = e;
-          },
-        });
-        const check = async () => {
-          if (compromised)
-            this.fail("LOCK_LOST", this.label + "保存锁失效，请重新加载后重试");
-        };
-        try {
-          await check();
-          return await action(check);
-        } finally {
-          await release().catch((e) => {
-            if (!compromised) throw e;
-          });
-        }
-      });
+      .then(action);
     queues.set(key, task);
     this.pending.add(task);
     void task
@@ -208,5 +256,88 @@ export class JsonDocumentFile {
   async shutdown() {
     this.closing = true;
     await Promise.allSettled(this.pending);
+    this.receipts.clear();
+  }
+}
+/** Domain repositories supply normalization; file IO, CAS and bounded retry receipts are shared. */
+export class JsonSettingsRepository<Config extends object> {
+  protected file: JsonDocumentFile;
+  constructor(
+    private settings: JsonDocumentOptions & {
+      normalize: (value: unknown, full?: boolean) => Config;
+      merge?: (
+        value: Record<string, unknown>,
+        config: Config
+      ) => Record<string, unknown>;
+      changed?: () => void;
+    }
+  ) {
+    this.file = new JsonDocumentFile(settings);
+  }
+  private config(value: unknown, full = false) {
+    try {
+      return this.settings.normalize(value, full);
+    } catch {
+      return this.file.fail(
+        "INVALID",
+        this.settings.label + "字段无效，请检查后重试"
+      );
+    }
+  }
+  private snapshot(value: Record<string, unknown>) {
+    const config = this.config(value);
+    return { config, revision: documentHash(config) };
+  }
+  async read(signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const { value } = await this.file.read();
+    signal?.throwIfAborted();
+    return this.snapshot(value);
+  }
+  async save(input: unknown) {
+    this.file.assertOpen();
+    assertJson(input);
+    if (
+      !dataObject(input) ||
+      Object.keys(input).some(
+        (k) => !["operationId", "expectedRevision", "config"].includes(k)
+      ) ||
+      !isEntityId(input.operationId) ||
+      !dataRevision(input.expectedRevision)
+    )
+      this.file.fail("INVALID", "请完整加载" + this.settings.label + "后保存");
+    const config = this.config(input.config, true);
+    const expectedRevision = input.expectedRevision;
+    return this.file.transact(
+      (value) => {
+        if (this.snapshot(value).revision !== expectedRevision)
+          this.file.fail(
+            "CONFLICT",
+            this.settings.label + "已在其他窗口更新，请保留当前编辑并重新加载"
+          );
+        const next = this.settings.merge?.(value, config) ?? {
+          ...value,
+          ...config,
+          version: value.version ?? "1.0.0",
+        };
+        return { result: { revision: this.snapshot(next).revision }, next };
+      },
+      {
+        committed: this.settings.changed,
+        operation: {
+          id: input.operationId,
+          fingerprint: documentHash([expectedRevision, config]),
+        },
+      }
+    );
+  }
+  archiveScope<T>(action: () => Promise<T>, restoring: boolean) {
+    return this.file.archiveScope(action, restoring, this.settings.changed);
+  }
+  validateArchive(paths?: readonly string[]) {
+    return this.file.validateArchive(paths, (value) => this.snapshot(value));
+  }
+  shutdown() {
+    return this.file.shutdown();
   }
 }

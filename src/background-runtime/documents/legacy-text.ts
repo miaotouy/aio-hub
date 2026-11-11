@@ -8,7 +8,8 @@ import {
 } from "../host/application-files";
 import { fileTypeFromBuffer } from "file-type";
 import { FileSecurity } from "../host/file-security";
-import { DocumentConverter } from "./document-converter";
+import { DocumentConverter, type PreparedDocument } from "./document-converter";
+import { holdConversionWorkspace } from "./conversion-workspaces";
 import type { DocumentProcess } from "./document-process";
 import { extractOfficeText } from "./office-text";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
@@ -51,12 +52,15 @@ export class LegacyDocumentText {
     });
     this.pending.add(done);
     let relative: string | undefined;
+    let prepared: PreparedDocument | undefined;
+    let releaseWorkspace: (() => void) | undefined;
     try {
       await waitForOwnerOperation(() => Promise.all(previous), combined);
       combined.throwIfAborted();
       relative = "work/conversions/read-" + crypto.randomUUID();
       const directory = applicationPath(this.root, relative);
       await fs.mkdir(directory, { recursive: true });
+      releaseWorkspace = await holdConversionWorkspace(directory);
       const source = path.join(directory, "input." + extension);
       await fs.writeFile(source, bytes, { flag: "wx" });
       combined.throwIfAborted();
@@ -66,7 +70,7 @@ export class LegacyDocumentText {
         run: this.run,
         detectMime: async () => format.mime,
       });
-      const prepared = await converter.prepare(
+      prepared = await converter.prepare(
         source,
         directory,
         name,
@@ -108,11 +112,16 @@ export class LegacyDocumentText {
       return text;
     } finally {
       try {
-        if (relative) {
-          const directory = applicationPath(this.root, relative);
-          await fs.rm(directory, { recursive: true, force: true });
+        try {
+          await prepared?.cleanup();
+        } finally {
+          if (relative) {
+            const directory = applicationPath(this.root, relative);
+            await fs.rm(directory, { recursive: true, force: true });
+          }
         }
       } finally {
+        releaseWorkspace?.();
         this.pending.delete(done);
         release();
       }

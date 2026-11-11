@@ -29,6 +29,10 @@ import {
   type AssetRemovalResult,
 } from "./removal";
 import { TranscriptionBodyRetention } from "./transcription-retention";
+import {
+  ConversionWorkspaceRetention,
+  holdConversionWorkspace,
+} from "../documents/conversion-workspaces";
 import { createModuleLogger } from "../../backend/logging";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -105,9 +109,7 @@ export interface BackupAssetAccess {
   ): Promise<Asset>;
 }
 
-const retentionLogger = createModuleLogger(
-  "backend/assets/transcription-retention"
-);
+const retentionLogger = createModuleLogger("backend/assets/retention");
 /** One durable catalog owner across renderer windows; operations serialize through a single queue. */
 export class AssetManager {
   private store: AssetStore;
@@ -115,9 +117,12 @@ export class AssetManager {
   private queue = Promise.resolve<unknown>(undefined);
   private closing = false;
   private retention = new TranscriptionBodyRetention();
+  private temporaryRetention: ConversionWorkspaceRetention;
+  private retentionPhase: "transcription" | "conversion" = "transcription";
   private retentionTimer?: ReturnType<typeof setTimeout>;
   constructor(private host: AssetHost) {
     this.store = new AssetStore(host.root);
+    this.temporaryRetention = new ConversionWorkspaceRetention(host.root);
     this.documents =
       host.documents ??
       new DocumentConverter({ ...host, detectMime: detectAssetMime });
@@ -128,18 +133,18 @@ export class AssetManager {
     if (this.retentionTimer) clearTimeout(this.retentionTimer);
     this.retentionTimer = setTimeout(() => {
       this.retentionTimer = undefined;
-      void this.pruneTranscriptionBodies().then(
+      void this.pruneRetainedFiles().then(
         (result) => {
           if (result.failed)
             retentionLogger.warn(
-              "部分旧转写正文暂时无法清理，将在后续扫描重试",
+              "部分旧正文或转换暂存暂时无法清理，将在后续扫描重试",
               { count: result.failed }
             );
           this.scheduleRetention(result.pending ? 250 : 60 * 60 * 1000);
         },
         (error) => {
           retentionLogger.warn(
-            "旧转写正文清理暂时无法进行，将在后续扫描重试",
+            "旧正文与转换暂存清理暂时无法进行，将在后续扫描重试",
             error
           );
           this.scheduleRetention(60 * 60 * 1000);
@@ -147,6 +152,29 @@ export class AssetManager {
       );
     }, delay);
     this.retentionTimer.unref?.();
+  }
+  private async pruneRetainedFiles() {
+    const transcription = this.retentionPhase === "transcription";
+    const result = await (transcription
+      ? this.pruneTranscriptionBodies()
+      : this.pruneTemporaryWorkspaces());
+    if (!result.pending) {
+      this.retentionPhase = transcription ? "conversion" : "transcription";
+      if (transcription) return { ...result, pending: true };
+    }
+    return result;
+  }
+  /** Queued maintenance shares the physical catalog owner with imports and restore. */
+  pruneTemporaryWorkspaces(now = Date.now()) {
+    if (this.closing) return Promise.reject(Error("资产目录正在退出"));
+    const work = this.queue
+      .catch(() => {})
+      .then(async () => {
+        await this.store.selectRoot();
+        return this.temporaryRetention.step(this.store, now);
+      });
+    this.queue = work;
+    return work;
   }
   /** Maintenance uses the catalog queue; callers cannot select files or a different root. */
   pruneTranscriptionBodies() {
@@ -184,6 +212,8 @@ export class AssetManager {
       .catch(() => {})
       .then(async () => {
         await this.retention.reset();
+        await this.temporaryRetention.reset();
+        this.retentionPhase = "transcription";
         return action();
       })
       .finally(() => {
@@ -216,6 +246,8 @@ export class AssetManager {
       .catch(() => {})
       .then(async () => {
         await this.retention.reset();
+        await this.temporaryRetention.reset();
+        this.retentionPhase = "transcription";
         await this.store.selectRoot();
         const snapshot = this.store.entries;
         const existing = async (id: string) => {
@@ -335,7 +367,11 @@ export class AssetManager {
     this.closing = true;
     if (this.retentionTimer) clearTimeout(this.retentionTimer);
     await this.queue.catch(() => {});
-    await this.retention.reset();
+    try {
+      await this.retention.reset();
+    } finally {
+      await this.temporaryRetention.reset();
+    }
   }
 
   private async findBackupDuplicate(
@@ -459,6 +495,7 @@ export class AssetManager {
     let target: string | undefined,
       prepared: PreparedDocument | undefined,
       saved = false;
+    let releaseTemporary: (() => void) | undefined;
     const warnings: AssetImportWarning[] = [];
     const duplicate = async (
       hash: string | undefined,
@@ -490,6 +527,7 @@ export class AssetManager {
     this.progress(originalPath, "preparing");
     try {
       await fs.mkdir(path.dirname(temporary), { recursive: true });
+      releaseTemporary = await holdConversionWorkspace(path.dirname(temporary));
       if (fromBytes) await fs.writeFile(temporary, binary(args.bytes));
       else {
         if (!(await fs.stat(originalPath)).isFile())
@@ -521,7 +559,7 @@ export class AssetManager {
       if (!fromBytes && !backupRaw) {
         prepared = await this.documents.prepare(
           temporary,
-          this.store.root,
+          path.dirname(temporary),
           originalPath
         );
         warnings.push(...prepared.warnings);
@@ -599,8 +637,18 @@ export class AssetManager {
       this.host.emit("asset-imported", asset);
       return fromBytes || backupRaw ? asset : { asset, warnings };
     } finally {
-      await prepared?.cleanup();
-      await fs.rm(path.dirname(temporary), { recursive: true, force: true });
+      try {
+        try {
+          await prepared?.cleanup();
+        } finally {
+          await fs.rm(path.dirname(temporary), {
+            recursive: true,
+            force: true,
+          });
+        }
+      } finally {
+        releaseTemporary?.();
+      }
       if (!saved && target) {
         await fs.rm(target, { force: true });
         await fs.rm(
@@ -893,6 +941,7 @@ export class AssetManager {
       case "_save_transcription_result": {
         const result = await saveResult(this.store, resultSave(args));
         this.retention.request(result.assetId);
+        this.retentionPhase = "transcription";
         this.scheduleRetention(1000);
         try {
           this.host.emit(

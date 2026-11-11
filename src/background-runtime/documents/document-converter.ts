@@ -22,6 +22,7 @@ import { applicationPath, absoluteFilePath } from "../host/application-files";
 import { assetPath } from "../host/asset-path";
 import { runDocumentProcess, type DocumentProcess } from "./document-process";
 import { runMicrosoftOffice } from "./document-office";
+import { holdConversionWorkspace } from "./conversion-workspaces";
 import type { AssetImportWarning } from "../../types/asset-management";
 
 type Provider =
@@ -185,6 +186,7 @@ export class DocumentConverter {
         if (this.platform !== "win32")
           throw new Error("Microsoft Office COM 转换仅支持 Windows");
         const directory = await this.workDirectory("office-check");
+        const release = await holdConversionWorkspace(directory);
         try {
           version = await runMicrosoftOffice(
             this.run,
@@ -196,7 +198,11 @@ export class DocumentConverter {
             signal
           );
         } finally {
-          await fs.rm(directory, { recursive: true, force: true });
+          try {
+            await fs.rm(directory, { recursive: true, force: true });
+          } finally {
+            release();
+          }
         }
       } else if (id === "textutil") {
         if (this.platform !== "darwin")
@@ -453,7 +459,14 @@ export class DocumentConverter {
     const parent = await assetPath(base, ".conversion-cache");
     await fs.mkdir(parent, { recursive: true });
     const directory = await fs.mkdtemp(path.join(parent, "document-"));
-    const cleanup = () => fs.rm(directory, { recursive: true, force: true });
+    const release = await holdConversionWorkspace(directory);
+    const cleanup = async () => {
+      try {
+        await fs.rm(directory, { recursive: true, force: true });
+      } finally {
+        release();
+      }
+    };
     try {
       this.host.emit("asset-import-progress", {
         originalPath: original,
@@ -563,11 +576,12 @@ export class DocumentConverter {
       );
     if (!legacyFormat(source, mime) && !modernWps) return null;
     const output = await this.workDirectory("preview");
+    const release = await holdConversionWorkspace(output);
     let prepared: PreparedDocument | undefined;
     try {
       prepared = modernWps
         ? { path: source, warnings: [], cleanup: async () => {} }
-        : await this.prepare(source, base, input);
+        : await this.prepare(source, output, input);
       if (!modernWps && prepared.path === source)
         throw new Error(
           prepared.warnings[0]?.message || "请先配置文档转换程序"
@@ -582,7 +596,11 @@ export class DocumentConverter {
       await fs.rm(output, { recursive: true, force: true });
       throw error;
     } finally {
-      await prepared?.cleanup();
+      try {
+        await prepared?.cleanup();
+      } finally {
+        release();
+      }
     }
   }
 }

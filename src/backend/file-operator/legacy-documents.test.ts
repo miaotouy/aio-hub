@@ -7,6 +7,11 @@ import JSZip from "jszip";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { LegacyDocumentText } from "../../background-runtime/documents/legacy-text";
 import { DocumentConverter } from "../../background-runtime/documents/document-converter";
+import {
+  ConversionWorkspaceRetention,
+  CONVERSION_WORKSPACE_GRACE_MS,
+} from "../../background-runtime/documents/conversion-workspaces";
+import { AssetStore } from "../../background-runtime/assets/asset-store";
 import type { DocumentProcess } from "../../background-runtime/documents/document-process";
 
 let root: string;
@@ -230,4 +235,117 @@ it("preserves cancellation during COM detection and still cleans only its record
   ).rejects.toThrow("conversion cancelled");
   expect(cleaned).toBe(true);
   expect(await workspaces()).toEqual([]);
+});
+
+it("keeps physical conversion scratch pinned through cancellation and shutdown until the converter drains", async () => {
+  await configure();
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const owner = reader(async () => {
+    entered();
+    await gate;
+    return { stdout: "LibreOffice fixture", stderr: "" };
+  });
+  const store = new AssetStore(root);
+  await store.selectRoot();
+  const retention = new ConversionWorkspaceRetention(root);
+  const controller = new AbortController();
+  const pending = owner.read(
+    "input.doc",
+    Buffer.from("authorized snapshot"),
+    1024 ** 2,
+    controller.signal
+  );
+  const outcome = pending.catch((error: unknown) => error);
+  const now = Date.now() + 2 * CONVERSION_WORKSPACE_GRACE_MS;
+  const sweep = async () => {
+    let removed = 0;
+    for (let i = 0; i < 20; i++) {
+      const result = await retention.step(store, now);
+      removed += result.removed;
+      if (!result.pending) return removed;
+    }
+    throw Error("Conversion scratch fixture did not finish");
+  };
+  try {
+    await started;
+    const active = (await workspaces())[0];
+    const orphan = path.join(
+      root,
+      "work/conversions/read-" + crypto.randomUUID()
+    );
+    await fs.mkdir(orphan);
+    await fs.writeFile(path.join(orphan, "input.doc"), "orphan bytes");
+    expect(await sweep()).toBe(1);
+    expect(
+      await fs.readFile(
+        path.join(root, "work/conversions", active, "input.doc"),
+        "utf8"
+      )
+    ).toBe("authorized snapshot");
+    controller.abort();
+    let stopped = false;
+    const stop = owner.shutdown().then(() => {
+      stopped = true;
+    });
+    expect(await sweep()).toBe(0);
+    expect(stopped).toBe(false);
+    release();
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+    await stop;
+    expect(await workspaces()).toEqual([]);
+    const abandoned = path.join(root, "work/conversions", active);
+    await fs.mkdir(abandoned);
+    await fs.writeFile(path.join(abandoned, "input.doc"), "later scratch");
+    expect(await sweep()).toBe(1);
+    expect(await workspaces()).toEqual([]);
+  } finally {
+    release();
+    await outcome;
+    await retention.reset();
+  }
+});
+
+it("releases completed nested conversion ownership so later orphan bytes at the same workspace can be reclaimed", async () => {
+  await configure();
+  let workspace = "";
+  const owner = reader(async (executable, args, options) => {
+    if (args.includes("--convert-to"))
+      workspace = path.dirname(args[args.length - 1]);
+    return conversion(executable, args, options);
+  });
+  expect(
+    await owner.read(
+      "input.doc",
+      Buffer.from("authorized snapshot"),
+      1024 ** 2,
+      signal()
+    )
+  ).toContain("Converted document");
+  expect(await workspaces()).toEqual([]);
+  await fs.mkdir(workspace, { recursive: true });
+  await fs.writeFile(path.join(workspace, "input.doc"), "later orphan");
+  const store = new AssetStore(root);
+  await store.selectRoot();
+  const retention = new ConversionWorkspaceRetention(root);
+  try {
+    let removed = 0;
+    for (let i = 0; i < 20; i++) {
+      const result = await retention.step(
+        store,
+        Date.now() + 2 * CONVERSION_WORKSPACE_GRACE_MS
+      );
+      removed += result.removed;
+      if (!result.pending) break;
+    }
+    expect(removed).toBe(1);
+    expect(await workspaces()).toEqual([]);
+  } finally {
+    await retention.reset();
+  }
 });

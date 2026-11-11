@@ -273,7 +273,7 @@ describe("Electron document conversion contracts", () => {
       run.mock.calls.filter(([, args]) => args.includes("--convert-to"))
     ).toHaveLength(conversions);
     expect(await fs.readFile(originalPath, "utf8")).toBe("legacy input");
-    expect(await fs.readdir(path.join(base, ".conversion-cache"))).toEqual([]);
+    expect(await fs.readdir(path.join(base, ".incoming"))).toEqual([]);
     expect(
       emit.mock.calls.some(
         ([event, value]) =>
@@ -383,9 +383,6 @@ describe("Electron document conversion contracts", () => {
         assets.run("import_asset_from_path", { originalPath })
       ).rejects.toThrow();
       expect(await assets.run("list_all_assets")).toEqual([]);
-      expect(await fs.readdir(path.join(base, ".conversion-cache"))).toEqual(
-        []
-      );
       expect(await fs.readdir(path.join(base, ".incoming"))).toEqual([]);
       expect(await fs.readFile(originalPath, "utf8")).toBe("legacy input");
     }

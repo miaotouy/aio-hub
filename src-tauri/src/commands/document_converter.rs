@@ -718,69 +718,15 @@ pub async fn convert_legacy_document(
     app: AppHandle,
     path: String,
 ) -> Result<Option<String>, String> {
-    let requested_path = PathBuf::from(&path);
-    let source_path = if requested_path.is_absolute() {
-        requested_path
-    } else {
-        let base = PathBuf::from(super::asset_manager::get_asset_base_path(app.clone()).await?);
-        let base = base
-            .canonicalize()
-            .map_err(|e| format!("读取资产目录失败: {}", e))?;
-        let source = base
-            .join(requested_path)
-            .canonicalize()
-            .map_err(|e| format!("读取文档路径失败: {}", e))?;
-        if !source.starts_with(&base) {
-            return Err("文档路径超出资产目录。".to_string());
-        }
-        source
-    };
-    if !source_path.is_file() {
-        return Err("文档文件不存在。".to_string());
-    }
-    let original_path = source_path.as_path();
-    let mime_type = crate::utils::mime::guess_mime_type(original_path);
-    let is_wps = crate::utils::mime::is_wps_document(original_path);
-    let modern_wps = is_wps && mime_type == crate::utils::mime::DOCX_MIME;
-    let is_doc = is_legacy_word_document(original_path, &mime_type);
-    let is_ppt = is_legacy_ppt_document(original_path, &mime_type);
-    let is_xls = is_legacy_excel_document(original_path, &mime_type);
-
-    if is_wps && !modern_wps && !is_doc {
-        return Err(
-            "此 WPS 文件使用其他格式或加密结构，请用 WPS 将文件另存为 DOCX 后打开。".to_string(),
-        );
-    }
-    if !is_doc && !is_ppt && !is_xls && !modern_wps {
-        return Ok(None);
-    }
-
-    let base_dir = crate::utils::ensure_app_work_dir(app.config())?.join("conversions");
-    fs::create_dir_all(&base_dir).map_err(|e| format!("创建临时目录失败: {}", e))?;
-
-    // 每次输出使用独立目录，避免同名文档相互覆盖或覆盖正在读取的源文件。
-    let output = tempfile::Builder::new()
-        .prefix("document-")
-        .tempdir_in(&base_dir)
-        .map_err(|e| format!("创建文档预览目录失败: {}", e))?;
-    let target_path = if modern_wps {
-        let mut name = PathBuf::from(original_path.file_name().unwrap_or_default());
-        name.set_extension("docx");
-        let target = output.path().join(name);
-        fs::copy(original_path, &target).map_err(|e| format!("准备 DOCX 文档失败: {}", e))?;
-        target
-    } else {
-        let prepared = prepare_import_source(&app, original_path, &path, &base_dir).await?;
-        let converted = ensure_document_converted(original_path, &prepared)?;
-        let name = converted
-            .file_name()
-            .ok_or_else(|| "无法获取转换后的文件名".to_string())?;
-        let target = output.path().join(name);
-        fs::copy(converted, &target).map_err(|e| format!("复制转换后的文件失败: {}", e))?;
-        target
-    };
-    let _ = output.keep();
-    Ok(Some(target_path.to_string_lossy().to_string()))
+    serde_json::from_value(
+        super::asset_manager::call(
+            &app,
+            "convert_legacy_document",
+            serde_json::json!({ "path": path }),
+        )
+        .await?,
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

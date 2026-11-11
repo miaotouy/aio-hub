@@ -50,10 +50,13 @@ async function main() {
         (await host.call(
           "context.knowledge.run",
           contextKnowledgeRequest(request),
-          signal
+          signal,
+          { waitForCompletion: true }
         )) as T,
       listKnowledgeLibraries: (signal) =>
-        host.call("context.knowledge.listLibraries", undefined, signal),
+        host.call("context.knowledge.listLibraries", undefined, signal, {
+          waitForCompletion: true,
+        }),
       recall: async <T>(
         command: string,
         args?: Record<string, unknown>,
@@ -62,14 +65,21 @@ async function main() {
         (await host.call(
           "context.recall.run",
           contextRecallRequest({ command, args: args ?? {} }),
-          signal
+          signal,
+          { waitForCompletion: true }
         )) as T,
       getAssetById: (id, signal) =>
-        host.call("context.assets.get", { id }, signal),
+        host.call("context.assets.get", { id }, signal, {
+          waitForCompletion: true,
+        }),
       getAssetRoot: (signal) =>
-        host.call("context.assets.root", undefined, signal),
+        host.call("context.assets.root", undefined, signal, {
+          waitForCompletion: true,
+        }),
       getLocalSecurity: (signal) =>
-        host.call("context.files.policy", undefined, signal),
+        host.call("context.files.policy", undefined, signal, {
+          waitForCompletion: true,
+        }),
     });
     const contexts = services.contexts!;
     const models = [
@@ -560,6 +570,7 @@ async function main() {
     );
     const pending = contexts.createScope({ models, logger });
     const canceled = assert.rejects(pending);
+    await contexts.shutdown();
     await services.shutdown();
     await canceled;
     await assert.rejects(

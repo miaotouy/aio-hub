@@ -88,6 +88,7 @@ beforeEach(async () => {
   service = new NodeTokenCalculator({ root, bundledAssetsDir: assets });
 });
 afterEach(async () => {
+  await service.shutdown();
   vi.restoreAllMocks();
   if (
     path.dirname(root) !== os.tmpdir() ||
@@ -364,4 +365,88 @@ describe("Node production token services", () => {
       first.calculateTokens("hello", model.id)
     ).rejects.toMatchObject({ name: "AbortError" });
   });
+});
+
+// A canceled context observes a shared cold load; the service retains its physical read.
+it("drains shared tokenizer asset IO after observers cancel and keeps a second scope usable", async () => {
+  await installBundledTokenizerFixture(assets);
+  const abort = new AbortController();
+  const first = await service.createScope([model], abort.signal);
+  const second = await service.createScope([model]);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const original = fs.readFile;
+  vi.spyOn(fs, "readFile").mockImplementation(
+    async (...args: Parameters<typeof fs.readFile>) => {
+      if (String(args[0]) === path.join(assets, "gpt4o/tokenizer.json.gz")) {
+        entered();
+        await gate;
+      }
+      return original(...args);
+    }
+  );
+  try {
+    const pending = first.calculateTokens("hello world", model.id);
+    const canceled = expect(pending).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await started;
+    abort.abort();
+    await canceled;
+    const independent = second.calculateTokens("hello world", model.id);
+    release();
+    expect(await independent).toMatchObject({ count: 2, isEstimated: false });
+  } finally {
+    release();
+  }
+});
+
+it("keeps shutdown attached to a canceled tokenizer cold load until its file read settles", async () => {
+  await installBundledTokenizerFixture(assets);
+  const abort = new AbortController();
+  const scope = await service.createScope([model], abort.signal);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const original = fs.readFile;
+  vi.spyOn(fs, "readFile").mockImplementation(
+    async (...args: Parameters<typeof fs.readFile>) => {
+      if (String(args[0]) === path.join(assets, "gpt4o/tokenizer.json.gz")) {
+        entered();
+        await gate;
+      }
+      return original(...args);
+    }
+  );
+  try {
+    const pending = scope.calculateTokens("hello world", model.id);
+    const canceled = expect(pending).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await started;
+    abort.abort();
+    await canceled;
+    let closed = false;
+    const closing = service.shutdown().then(() => {
+      closed = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed).toBe(false);
+    release();
+    await closing;
+    await expect(service.createScope([model])).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  } finally {
+    release();
+  }
 });

@@ -20,6 +20,7 @@ import { createModuleLogger } from "../logging";
 import { toPipelineAttachment } from "../../shared/chat/pipeline-attachment";
 import { projectAsyncTask } from "../../shared/runtime/async-task-projection";
 import { ToolRuntimeError } from "../tools/types";
+import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 const logger = createModuleLogger("backend/chat/pipeline");
 export interface ChatPipelineScopeOptions {
@@ -57,6 +58,7 @@ export class ChatPipelineRuntime {
       : lifetime.signal;
     const run = <T>(operation: () => T | Promise<T>) =>
       waitForOwnerOperation(operation, signal);
+    const preparation = new AsyncOperationOwner(signal);
     const opening = (async () => {
       let macros:
         | Awaited<ReturnType<BackendServices["createAgentMacroScope"]>>
@@ -76,19 +78,23 @@ export class ChatPipelineRuntime {
         const extensions = this.backend.pluginRuntime.contextProcessors();
         const pluginSettings =
           this.backend.pluginRuntime.chatSettingsCatalogue();
-        macros = await run(() =>
+        macros = await preparation.run(() =>
           this.backend.createAgentMacroScope(options.agent, signal)
         );
         const [{ settings, pipeline }, saved, vcp] = await Promise.all([
-          this.configuration.load(
-            signal,
-            extensions.map(
-              ({ execute: _execute, ...descriptor }) => descriptor
-            ),
-            pluginSettings
+          preparation.run(() =>
+            this.configuration.load(
+              signal,
+              extensions.map(
+                ({ execute: _execute, ...descriptor }) => descriptor
+              ),
+              pluginSettings
+            )
           ),
           run(() => this.llm.load()),
-          this.configuration.read("vcp-connector/config.json", signal),
+          preparation.run(() =>
+            this.configuration.read("vcp-connector/config.json", signal)
+          ),
         ]);
         const profiles = stripLlmSecrets(saved.profiles);
         const profileId = options.profileId || macros.agent.profileId;
@@ -195,14 +201,15 @@ export class ChatPipelineRuntime {
         const dispose = (): Promise<void> => {
           if (draining) return draining;
           lifetime.abort(new DOMException("上下文作用域已释放", "AbortError"));
-          scope!.dispose();
-          macros!.dispose();
-          draining = Promise.allSettled([...operations, recall.dispose()]).then(
-            () => {
-              this.scopes.delete(dispose);
-              this.lifetimes.delete(lifetime);
-            }
-          );
+          draining = Promise.allSettled([
+            ...operations,
+            scope!.dispose(),
+            macros!.dispose(),
+            recall.dispose(),
+          ]).then(() => {
+            this.scopes.delete(dispose);
+            this.lifetimes.delete(lifetime);
+          });
           return draining;
         };
         this.scopes.add(dispose);
@@ -273,9 +280,12 @@ export class ChatPipelineRuntime {
         };
       } catch (error) {
         lifetime.abort();
-        scope?.dispose();
-        macros?.dispose();
-        await recall.dispose();
+        await preparation.dispose();
+        await Promise.allSettled([
+          scope?.dispose(),
+          macros?.dispose(),
+          recall.dispose(),
+        ]);
         this.lifetimes.delete(lifetime);
         throw error;
       }

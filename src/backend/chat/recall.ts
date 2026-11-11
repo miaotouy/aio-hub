@@ -12,7 +12,7 @@ import { createRecallApi } from "../recall/api-runtime";
 import { createPlaceholderRetrieval } from "../recall/placeholder-runtime";
 import { resolveEmbeddingAssetGeneration } from "../../shared/recall/embedding-asset-generation";
 import { getPureModelId } from "../../utils/modelIdUtils";
-import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createModuleLogger } from "../logging";
 import {
@@ -27,12 +27,12 @@ export function createBackendRecallScope(options: {
   models(): Pick<ChannelModelServices, "createScope"> | undefined;
   signal: AbortSignal;
 }) {
-  const lifetime = new AbortController();
-  const signal = AbortSignal.any([options.signal, lifetime.signal]);
+  const owner = new AsyncOperationOwner(options.signal);
+  const signal = owner.signal;
   let modelScope: ReturnType<ChannelModelServices["createScope"]> | undefined;
   const required = async <T>(operation: () => T | Promise<T>): Promise<T> => {
     try {
-      return await waitForOwnerOperation(operation, signal);
+      return await owner.observe(operation);
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof ContextDependencyError) throw error;
@@ -181,7 +181,7 @@ export function createBackendRecallScope(options: {
       });
     },
     async dispose() {
-      lifetime.abort(new DOMException("召回作用域已释放", "AbortError"));
+      await owner.dispose();
       await preparation?.catch(() => {});
       await modelScope?.then(
         (scope) => scope.dispose(),

@@ -4,6 +4,7 @@
 import path from "node:path";
 import { createRequire } from "node:module";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import {
   effectiveImageSlicingConfig,
   planImageSlicesFromVariances,
@@ -267,10 +268,9 @@ export class NodeContextImages {
       ...options,
       slicing: options.slicing ? { ...options.slicing } : undefined,
     };
-    const lifetime = new AbortController();
-    const signal = options.signal
-      ? AbortSignal.any([options.signal, lifetime.signal])
-      : lifetime.signal;
+    const owner = new AsyncOperationOwner(options.signal);
+    const signal = owner.signal;
+    let disposal: Promise<void> | undefined;
     const plans = new Map<string, Promise<ImageSlicePlan | undefined>>();
     const check = () => signal.throwIfAborted();
     const planFor = async (
@@ -307,11 +307,11 @@ export class NodeContextImages {
     };
     return {
       getAttachmentBuffer: async (asset: PipelineAttachment) =>
-        waitForOwnerOperation(() => attachments.read(asset), signal),
+        owner.observe(() => attachments.read(asset)),
       getImageDimensions: (buffer: ArrayBuffer) =>
-        this.getImageDimensions(buffer, signal),
+        owner.observe(() => this.getImageDimensions(buffer, signal)),
       resizeImage: (buffer: ArrayBuffer, resize: ResizeOptions) =>
-        this.resizeImage(buffer, resize, signal),
+        owner.observe(() => this.resizeImage(buffer, resize, signal)),
       convertArrayBufferToBase64: async (data: ArrayBuffer | Uint8Array) => {
         check();
         return Buffer.from(
@@ -378,47 +378,56 @@ export class NodeContextImages {
         buffer: ArrayBuffer,
         context: ImageContext,
         process: (part: ArrayBuffer) => Promise<T[]>
-      ): Promise<T[]> => {
-        check();
-        context.signal?.throwIfAborted();
-        const config =
-          options.slicing ??
-          context.settings?.requestSettings?.longImageSlicing;
-        if (!config?.enabled) return process(buffer);
-        const plan = await planFor(asset, config, buffer);
-        check();
-        context.signal?.throwIfAborted();
-        if (!plan || plan.regions.length < 2) return process(buffer);
-        try {
-          return await this.slices(
-            buffer,
-            plan,
-            context.signal ? AbortSignal.any([signal, context.signal]) : signal,
-            process
-          );
-        } catch (error) {
+      ): Promise<T[]> =>
+        owner.observe(async () => {
           check();
           context.signal?.throwIfAborted();
-          options.logger.warn("长图切分失败，整组回退到原图", {
-            assetId: asset.id,
-            error,
-          });
-          plans.set(
-            JSON.stringify([asset.source, effectiveImageSlicingConfig(config)]),
-            Promise.resolve({
-              ...plan,
-              regions: [{ startY: 0, endY: plan.height }],
-              lines: [],
-            })
-          );
-          return process(buffer);
-        }
-      },
-      dispose: () => {
-        lifetime.abort();
-        plans.clear();
-        attachments.dispose();
-      },
+          const config =
+            options.slicing ??
+            context.settings?.requestSettings?.longImageSlicing;
+          if (!config?.enabled) return process(buffer);
+          const plan = await planFor(asset, config, buffer);
+          check();
+          context.signal?.throwIfAborted();
+          if (!plan || plan.regions.length < 2) return process(buffer);
+          try {
+            return await this.slices(
+              buffer,
+              plan,
+              context.signal
+                ? AbortSignal.any([signal, context.signal])
+                : signal,
+              process
+            );
+          } catch (error) {
+            check();
+            context.signal?.throwIfAborted();
+            options.logger.warn("长图切分失败，整组回退到原图", {
+              assetId: asset.id,
+              error,
+            });
+            plans.set(
+              JSON.stringify([
+                asset.source,
+                effectiveImageSlicingConfig(config),
+              ]),
+              Promise.resolve({
+                ...plan,
+                regions: [{ startY: 0, endY: plan.height }],
+                lines: [],
+              })
+            );
+            return process(buffer);
+          }
+        }),
+      dispose: () =>
+        (disposal ??= Promise.allSettled([
+          owner.dispose(),
+          attachments.dispose(),
+          ...plans.values(),
+        ]).then(() => {
+          plans.clear();
+        })),
     };
   }
   async shutdown() {

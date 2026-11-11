@@ -284,30 +284,46 @@ it("uses saved model scope and space dimensions, disposes it, and only auto stra
 });
 it("cancels one pending native read without falling back or blocking a separate task", async () => {
   const started = deferred();
-  const native = vi.fn(async (request: ContextKnowledgeRequest) => {
-    if (
-      request.command === "knowledge_search" &&
-      request.args.request.query === "slow"
-    ) {
-      started.resolve();
-      return new Promise(() => {});
-    }
-    return [];
-  });
-  const owner = fixture({ invoke: native as BackendKnowledgePorts["invoke"] });
-  const receipt = await owner.client.submitAgent(
-    owner.command("search", { query: "slow", strategy: "keyword" })
-  );
-  await started.promise;
-  await owner.client.cancel(receipt.id);
-  expect(
-    await until(
-      async () => (await owner.client.read(receipt.id)).snapshot,
-      (t) => t.status === "cancelled"
-    )
-  ).toMatchObject({ status: "cancelled" });
-  expect(
-    await owner.execute("search", { query: "fast", strategy: "keyword" })
-  ).toMatchObject({ status: "completed" });
-  expect(native).toHaveBeenCalledTimes(2);
+  const held = deferred();
+  try {
+    const native = vi.fn(async (request: ContextKnowledgeRequest) => {
+      if (
+        request.command === "knowledge_search" &&
+        request.args.request.query === "slow"
+      ) {
+        started.resolve();
+        await held.promise;
+        return [];
+      }
+      return [];
+    });
+    const owner = fixture({
+      invoke: native as BackendKnowledgePorts["invoke"],
+    });
+    const receipt = await owner.client.submitAgent(
+      owner.command("search", { query: "slow", strategy: "keyword" })
+    );
+    await started.promise;
+    await owner.client.cancel(receipt.id);
+    expect(
+      await until(
+        async () => (await owner.client.read(receipt.id)).snapshot,
+        (t) => t.status === "cancelled"
+      )
+    ).toMatchObject({ status: "cancelled" });
+    expect(
+      await owner.execute("search", { query: "fast", strategy: "keyword" })
+    ).toMatchObject({ status: "completed" });
+    expect(native).toHaveBeenCalledTimes(2);
+    let closed = false;
+    const closing = owner.runtime.shutdown().then(() => {
+      closed = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed).toBe(false);
+    held.resolve();
+    await closing;
+  } finally {
+    held.resolve();
+  }
 });

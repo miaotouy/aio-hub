@@ -20,7 +20,7 @@ import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimen
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createModuleLogger } from "../logging";
-import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 const logger = createModuleLogger("backend/chat/token-metadata");
 /** Historical content already passed through the send pipeline; keep its text verbatim. */
 export async function updateSessionTokenMetadata(
@@ -31,8 +31,30 @@ export async function updateSessionTokenMetadata(
   configuration: ChatContextConfiguration,
   signal: AbortSignal
 ): Promise<ChatTokenMetadataResult> {
-  const run = <T>(operation: () => T | Promise<T>) =>
-    waitForOwnerOperation(operation, signal);
+  const owner = new AsyncOperationOwner(signal);
+  try {
+    return await updateOwnedSessionTokenMetadata(
+      command,
+      backend,
+      resources,
+      llm,
+      configuration,
+      owner
+    );
+  } finally {
+    await owner.dispose();
+  }
+}
+async function updateOwnedSessionTokenMetadata(
+  command: ChatTokenMetadataCommand,
+  backend: BackendServices,
+  resources: BackgroundContextServices,
+  llm: Pick<LlmConfiguration, "load">,
+  configuration: ChatContextConfiguration,
+  owner: AsyncOperationOwner
+): Promise<ChatTokenMetadataResult> {
+  const signal = owner.signal;
+  const run = <T>(operation: () => T | Promise<T>) => owner.observe(operation);
   const session = await run(() => backend.sessions.get(command.sessionId));
   if (!session)
     throw new ChatContextError(
@@ -68,13 +90,19 @@ export async function updateSessionTokenMetadata(
     : Object.values(detail.nodes).filter(
         (node) => node.metadata?.contentTokens === undefined
       );
-  const [{ settings }, saved, agent] = await Promise.all([
+  const reads = [
     configuration.load(signal),
     run(() => llm.load()),
     index.displayAgentId
       ? run(() => backend.agents.get(index.displayAgentId!))
       : undefined,
-  ]);
+  ] as const;
+  const [{ settings }, saved, agent] = await Promise.all(reads).catch(
+    async (error) => {
+      await Promise.allSettled(reads);
+      throw error;
+    }
+  );
   const profiles = stripLlmSecrets(saved.profiles);
   const scopes: Awaited<
     ReturnType<BackgroundContextServices["createScope"]>
@@ -226,6 +254,6 @@ export async function updateSessionTokenMetadata(
     );
     return { updatedNodeIds, snapshot };
   } finally {
-    for (const scope of scopes) scope.dispose();
+    await Promise.allSettled(scopes.map((scope) => scope.dispose()));
   }
 }

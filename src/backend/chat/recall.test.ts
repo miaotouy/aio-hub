@@ -264,6 +264,12 @@ it("cancels a waiting native read without affecting another assembly or acceptin
   await vi.waitFor(() => expect(release).toBeTypeOf("function"));
   abort.abort();
   await failure;
+  let disposed = false;
+  const disposal = blocked.scope.dispose().then(() => {
+    disposed = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(disposed).toBe(false);
   const other = setup();
   expect(
     (
@@ -273,4 +279,6 @@ it("cancels a waiting native read without affecting another assembly or acceptin
     ).resultCount
   ).toBe(1);
   release([entry()]);
+  await disposal;
+  expect(disposed).toBe(true);
 });

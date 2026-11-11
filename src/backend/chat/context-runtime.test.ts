@@ -345,43 +345,24 @@ it("loads saved worldbooks and processor selection on each preview", async () =>
   ]);
 });
 
-it("cancels blocked asset metadata without waiting for the host, while independent previews and shutdown settle", async () => {
+it("cancels blocked asset metadata without waiting for the host, while retaining its request until host work drains", async () => {
   let started!: () => void;
   const waiting = new Promise<void>((resolve) => {
     started = resolve;
   });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   lookup = async () => {
     started();
-    return new Promise(() => {});
+    await gate;
+    return null;
   };
-  const request = command({
-    pendingInput: {
-      text: "Attachment",
-      attachments: [
-        {
-          id: "blocked",
-          name: "file.txt",
-          type: "document",
-          mimeType: "text/plain",
-          path: "file.txt",
-        },
-      ],
-    },
-  });
-  const blocked = call("chat.previewContext", request);
-  await waiting;
-  expect(
-    await call("chat.cancelContextPreview", { requestId: request.requestId })
-  ).toMatchObject({ ok: true, result: true });
-  expect(await blocked).toMatchObject({
-    ok: false,
-    error: { code: "CONTEXT_PREVIEW_CANCELED" },
-  });
-  expect((await preview()).statistics.totalTokenCount).toBeGreaterThan(0);
-  const pending = call(
-    "chat.previewContext",
-    command({
+  try {
+    const request = command({
       pendingInput: {
+        text: "Attachment",
         attachments: [
           {
             id: "blocked",
@@ -392,10 +373,49 @@ it("cancels blocked asset metadata without waiting for the host, while independe
           },
         ],
       },
-    })
-  );
-  await runtime.shutdown();
-  expect(await pending).toMatchObject({ ok: false });
+    });
+    const blocked = call("chat.previewContext", request);
+    await waiting;
+    expect(
+      await call("chat.cancelContextPreview", { requestId: request.requestId })
+    ).toMatchObject({ ok: true, result: true });
+    expect(await blocked).toMatchObject({
+      ok: false,
+      error: { code: "CONTEXT_PREVIEW_CANCELED" },
+    });
+    expect(await call("chat.previewContext", request)).toMatchObject({
+      ok: false,
+      error: { code: "CONTEXT_PREVIEW_CONFLICT" },
+    });
+    expect((await preview()).statistics.totalTokenCount).toBeGreaterThan(0);
+    const pending = call(
+      "chat.previewContext",
+      command({
+        pendingInput: {
+          attachments: [
+            {
+              id: "blocked",
+              name: "file.txt",
+              type: "document",
+              mimeType: "text/plain",
+              path: "file.txt",
+            },
+          ],
+        },
+      })
+    );
+    let closed = false;
+    const closing = runtime.shutdown().then(() => {
+      closed = true;
+    });
+    expect(await pending).toMatchObject({ ok: false });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed).toBe(false);
+    release();
+    await closing;
+  } finally {
+    release();
+  }
 });
 
 it("decodes text and DOCX in the backend, and rejects unreadable required attachment content", async () => {
@@ -720,43 +740,59 @@ it("cancels a blocked execution scope on disposal and keeps independent producti
   const waiting = new Promise<void>((resolve) => {
     started = resolve;
   });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   lookup = async () => {
     started();
-    return new Promise(() => {});
+    await gate;
+    return null;
   };
-  const scope = await runtime.chatPipelines!.createScope({
-    agent: { id: "agent" },
-  });
-  const context = await executionContext(scope);
-  context.detail.nodes.user.attachments = [
-    {
-      sourceModule: "llm-chat",
-      size: 25,
-      createdAt: "2026-11-07",
-      origins: [],
-      id: "blocked",
-      name: "blocked.txt",
-      type: "document",
-      path: "blocked.txt",
-      mimeType: "text/plain",
-    },
-  ];
-  const executing = scope.execute(context);
-  const observed = expect(executing).rejects.toMatchObject({
-    name: "AbortError",
-  });
-  await waiting;
-  await scope.dispose();
-  await observed;
-  const independent = await runtime.chatPipelines!.createScope({
-    agent: { id: "agent" },
-  });
   try {
-    const next = await executionContext(independent);
-    await independent.execute(next);
-    expect(JSON.stringify(next.messages)).toContain("Saved history");
+    const scope = await runtime.chatPipelines!.createScope({
+      agent: { id: "agent" },
+    });
+    const context = await executionContext(scope);
+    context.detail.nodes.user.attachments = [
+      {
+        sourceModule: "llm-chat",
+        size: 25,
+        createdAt: "2026-11-07",
+        origins: [],
+        id: "blocked",
+        name: "blocked.txt",
+        type: "document",
+        path: "blocked.txt",
+        mimeType: "text/plain",
+      },
+    ];
+    const executing = scope.execute(context);
+    const observed = expect(executing).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await waiting;
+    let disposed = false;
+    const disposal = scope.dispose().then(() => {
+      disposed = true;
+    });
+    await observed;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(disposed).toBe(false);
+    const independent = await runtime.chatPipelines!.createScope({
+      agent: { id: "agent" },
+    });
+    try {
+      const next = await executionContext(independent);
+      await independent.execute(next);
+      expect(JSON.stringify(next.messages)).toContain("Saved history");
+    } finally {
+      await independent.dispose();
+    }
+    release();
+    await disposal;
   } finally {
-    await independent.dispose();
+    release();
   }
 });
 
@@ -937,40 +973,62 @@ it("cancels blocked input asset lookup promptly, rejects duplicate identities, a
   const waiting = new Promise<void>((resolve) => {
     started = resolve;
   });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   lookup = async () => {
     started();
-    return new Promise(() => {});
+    await gate;
+    return null;
   };
-  const command = {
-    requestId: "blocked-input",
-    agent: { id: "agent" },
-    text: "Draft",
-    assetIds: ["blocked"],
-  };
-  const pending = call("chat.measureInputTokens", command);
-  await waiting;
-  expect(await call("chat.measureInputTokens", command)).toMatchObject({
-    ok: false,
-    error: { code: "TOKEN_MEASUREMENT_CONFLICT" },
-  });
-  expect(
-    await call("chat.cancelTokenMeasurement", { requestId: command.requestId })
-  ).toMatchObject({ ok: true, result: true });
-  expect(await pending).toMatchObject({
-    ok: false,
-    error: { code: "TOKEN_MEASUREMENT_CANCELLED" },
-  });
-  expect((await measureDraft()).count).toBeGreaterThan(0);
-  const shutdownPending = call("chat.measureInputTokens", {
-    ...command,
-    requestId: "shutdown-input",
-  });
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  await runtime.shutdown();
-  expect(await shutdownPending).toMatchObject({
-    ok: false,
-    error: { code: "RUNTIME_STOPPED" },
-  });
+  try {
+    const command = {
+      requestId: "blocked-input",
+      agent: { id: "agent" },
+      text: "Draft",
+      assetIds: ["blocked"],
+    };
+    const pending = call("chat.measureInputTokens", command);
+    await waiting;
+    expect(await call("chat.measureInputTokens", command)).toMatchObject({
+      ok: false,
+      error: { code: "TOKEN_MEASUREMENT_CONFLICT" },
+    });
+    expect(
+      await call("chat.cancelTokenMeasurement", {
+        requestId: command.requestId,
+      })
+    ).toMatchObject({ ok: true, result: true });
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: { code: "TOKEN_MEASUREMENT_CANCELLED" },
+    });
+    expect(await call("chat.measureInputTokens", command)).toMatchObject({
+      ok: false,
+      error: { code: "TOKEN_MEASUREMENT_CONFLICT" },
+    });
+    expect((await measureDraft()).count).toBeGreaterThan(0);
+    const shutdownPending = call("chat.measureInputTokens", {
+      ...command,
+      requestId: "shutdown-input",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let closed = false;
+    const closing = runtime.shutdown().then(() => {
+      closed = true;
+    });
+    expect(await shutdownPending).toMatchObject({
+      ok: false,
+      error: { code: "RUNTIME_STOPPED" },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed).toBe(false);
+    release();
+    await closing;
+  } finally {
+    release();
+  }
 });
 it("rejects client-supplied local paths and approval flags before measuring, and reports saved model changes", async () => {
   expect(
@@ -1178,38 +1236,51 @@ it("cancels blocked metadata work without committing and accepts only saved iden
   const started = new Promise<void>((resolve) => {
     entered = resolve;
   });
-  lookup = () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  lookup = async () => {
     entered();
-    return new Promise(() => {});
+    await gate;
+    return null;
   };
-  const pending = updateTokens(before.index.repositoryRevision!, {
-    requestId: "cancel-metadata",
-    nodeId: "user",
-  });
-  await started;
-  expect(
-    await call("chat.cancelTokenMeasurement", { requestId: "cancel-metadata" })
-  ).toMatchObject({ ok: true, result: true });
-  expect(await pending).toMatchObject({
-    ok: false,
-    error: { code: "TOKEN_MEASUREMENT_CANCELLED" },
-  });
-  expect(await runtime.backend!.sessions.get("session")).toEqual(before);
-  expect(
-    await updateTokens(before.index.repositoryRevision!, { nodeId: "missing" })
-  ).toMatchObject({ ok: false, error: { code: "NODE_NOT_FOUND" } });
-  expect(
-    await updateTokens(before.index.repositoryRevision!, {
-      nodeId: "constructor",
-    })
-  ).toMatchObject({ ok: false, error: { code: "NODE_NOT_FOUND" } });
-  expect(
-    await updateTokens(before.index.repositoryRevision!, {
+  try {
+    const pending = updateTokens(before.index.repositoryRevision!, {
+      requestId: "cancel-metadata",
       nodeId: "user",
-      counts: { user: 1 },
-      approvalGranted: true,
-    })
-  ).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENTS" } });
+    });
+    await started;
+    expect(
+      await call("chat.cancelTokenMeasurement", {
+        requestId: "cancel-metadata",
+      })
+    ).toMatchObject({ ok: true, result: true });
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: { code: "TOKEN_MEASUREMENT_CANCELLED" },
+    });
+    expect(await runtime.backend!.sessions.get("session")).toEqual(before);
+    expect(
+      await updateTokens(before.index.repositoryRevision!, {
+        nodeId: "missing",
+      })
+    ).toMatchObject({ ok: false, error: { code: "NODE_NOT_FOUND" } });
+    expect(
+      await updateTokens(before.index.repositoryRevision!, {
+        nodeId: "constructor",
+      })
+    ).toMatchObject({ ok: false, error: { code: "NODE_NOT_FOUND" } });
+    expect(
+      await updateTokens(before.index.repositoryRevision!, {
+        nodeId: "user",
+        counts: { user: 1 },
+        approvalGranted: true,
+      })
+    ).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENTS" } });
+  } finally {
+    release();
+  }
 });
 it("applies public pipeline settings to subsequent previews, including saved order and explicit optional-processor selection", async () => {
   const read = await call("chat.readPipelineSettings", null);

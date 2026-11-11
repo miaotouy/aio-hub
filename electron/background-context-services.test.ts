@@ -355,9 +355,16 @@ describe("assembled Worker context resources", () => {
         name: "AbortError",
       });
       await entered;
-      first.dispose();
+      let disposed = false;
+      const disposal = first.dispose().then(() => {
+        disposed = true;
+      });
       await canceled;
       expect(await second.getAssetById("missing")).toBeNull();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(disposed).toBe(false);
+      release();
+      await disposal;
     } finally {
       release();
     }
@@ -374,4 +381,137 @@ describe("assembled Worker context resources", () => {
     await runtime.shutdown();
     await check;
   });
+});
+
+// Scope disposal must retain open byte reads before releasing restore/shutdown ownership.
+it("retains a full context's attachment read through cancellation and application shutdown", async () => {
+  const filename = path.join(root, "assets", "held.txt");
+  await fs.mkdir(path.dirname(filename), { recursive: true });
+  await fs.writeFile(filename, "held attachment");
+  runtime = new BackgroundContextServices(root, {
+    runtimeRoot: app,
+    getAssetRoot: async () => path.join(root, "assets"),
+    getLocalSecurity: async () => ({
+      allowedDirectories: [],
+      blackListRules: [],
+      sandboxMode: "whitelist",
+    }),
+  });
+  const scope = await runtime.createScope({ models, logger });
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const original = fs.open;
+  const opened = vi
+    .spyOn(fs, "open")
+    .mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      const handle = await original(...args);
+      if (String(args[0]) === filename) {
+        const read = handle.readFile.bind(handle);
+        vi.spyOn(handle, "readFile").mockImplementation(
+          async (...options: Parameters<typeof handle.readFile>) => {
+            entered();
+            await gate;
+            return read(...options);
+          }
+        );
+      }
+      return handle;
+    });
+  try {
+    const reading = scope.getAttachmentBuffer({
+      ...local("held"),
+      type: "document",
+      mimeType: "text/plain",
+      source: { kind: "asset-library", path: "held.txt" },
+    });
+    const canceled = expect(reading).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await started;
+    let disposed = false,
+      closed = false;
+    const disposal = scope.dispose().then(() => {
+      disposed = true;
+    });
+    await canceled;
+    const closing = runtime.shutdown().then(() => {
+      closed = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(disposed).toBe(false);
+    expect(closed).toBe(false);
+    release();
+    await Promise.all([disposal, closing]);
+    expect(await fs.readFile(filename, "utf8")).toBe("held attachment");
+  } finally {
+    release();
+    opened.mockRestore();
+  }
+});
+
+// A canceled context can release its private scope while the shared tokenizer still owns IO.
+it("blocks repository restore until a canceled context's shared tokenizer load drains", async () => {
+  runtime = new BackgroundContextServices(root, {
+    runtimeRoot: app,
+    getAssetRoot: async () => path.join(root, "assets"),
+    getLocalSecurity: async () => ({
+      allowedDirectories: [],
+      blackListRules: [],
+      sandboxMode: "whitelist",
+    }),
+  });
+  const abort = new AbortController();
+  const scope = await runtime.createScope({
+    models,
+    logger,
+    signal: abort.signal,
+  });
+  const other = await runtime.createScope({ models, logger });
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const original = fs.readFile;
+  const read = vi
+    .spyOn(fs, "readFile")
+    .mockImplementation(async (...args: Parameters<typeof fs.readFile>) => {
+      if (
+        String(args[0]) ===
+        path.join(app, "renderer/tokenizers/gpt4o/tokenizer.json.gz")
+      ) {
+        entered();
+        await gate;
+      }
+      return original(...args);
+    });
+  try {
+    const pending = scope.tokens.calculateTokens("hello world", models[0].id);
+    const canceled = expect(pending).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await started;
+    abort.abort();
+    await canceled;
+    await scope.dispose();
+    await other.dispose();
+    const restore = vi.fn(async () => "restored");
+    await expect(runtime.withRepositoryRestore(restore)).rejects.toMatchObject({
+      code: "REPOSITORY_CONTEXT_ACTIVE",
+    });
+    expect(restore).not.toHaveBeenCalled();
+    const closing = runtime.shutdown();
+    release();
+    await closing;
+  } finally {
+    release();
+    read.mockRestore();
+  }
 });

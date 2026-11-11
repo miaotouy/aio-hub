@@ -14,6 +14,7 @@ import { applyBuiltinTokenizerOverrides } from "../../shared/tokenizers/registry
 import { getSerializableBuiltinProfiles } from "../../shared/tokenizers/builtin-tokenizer-index";
 import { BUILTIN_TOKENIZER_ASSET_SOURCES } from "../../shared/tokenizers/builtin-tokenizer-assets-manifest";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import type { TokenCalculationScope } from "../../shared/tokenizers/message-token-calculator";
 import type { LlmModelInfo } from "../../types/llm-profiles";
 import type {
@@ -96,21 +97,38 @@ async function readText(
 /** Node production adapter. Configuration/model snapshots are pinned per context build. */
 export class NodeTokenCalculator {
   private engines = new Map<string, TokenCalculatorEngine>();
+  private owner = new AsyncOperationOwner();
+  private stopping?: Promise<void>;
+
+  get isActive(): boolean {
+    return this.owner.isActive;
+  }
+
+  shutdown(): Promise<void> {
+    return (this.stopping ??= this.owner.dispose().then(() => {
+      for (const engine of this.engines.values()) engine.clearCache();
+      this.engines.clear();
+    }));
+  }
   constructor(private options: { root: string; bundledAssetsDir: string }) {}
 
   private async registry() {
     const [profilesText, rulesText] = await Promise.all([
-      readText(
-        this.options.root,
-        "tokenizer-registry/profiles.json",
-        MAX_REGISTRY_BYTES,
-        true
+      this.owner.run(() =>
+        readText(
+          this.options.root,
+          "tokenizer-registry/profiles.json",
+          MAX_REGISTRY_BYTES,
+          true
+        )
       ),
-      readText(
-        this.options.root,
-        "tokenizer-registry/rules.json",
-        MAX_REGISTRY_BYTES,
-        true
+      this.owner.run(() =>
+        readText(
+          this.options.root,
+          "tokenizer-registry/rules.json",
+          MAX_REGISTRY_BYTES,
+          true
+        )
       ),
     ]);
     const saved =
@@ -190,8 +208,8 @@ export class NodeTokenCalculator {
         return bytes.toString("utf8");
       };
       const [tokenizerJSON, tokenizerConfigJSON] = await Promise.all([
-        read("tokenizer.json"),
-        read("tokenizer_config.json"),
+        this.owner.run(() => read("tokenizer.json")),
+        this.owner.run(() => read("tokenizer_config.json")),
       ]);
       return { tokenizerJSON, tokenizerConfigJSON };
     }
@@ -224,8 +242,8 @@ export class NodeTokenCalculator {
       ))!;
     };
     const [tokenizerJSON, tokenizerConfigJSON] = await Promise.all([
-      read(tokenizerPath),
-      configPath ? read(configPath) : undefined,
+      this.owner.run(() => read(tokenizerPath)),
+      configPath ? this.owner.run(() => read(configPath)) : undefined,
     ]);
     return { tokenizerJSON, tokenizerConfigJSON };
   }
@@ -238,9 +256,15 @@ export class NodeTokenCalculator {
     signal?: AbortSignal
   ): Promise<TokenCalculationScope> {
     signal?.throwIfAborted();
+    this.owner.signal.throwIfAborted();
     // Owner receives resolved model snapshots; this service never reloads credentials or mutable metadata rules.
     const modelSnapshot = structuredClone(models);
-    const registry = await waitForOwnerOperation(() => this.registry(), signal);
+    const registry = await waitForOwnerOperation(
+      () => this.owner.run(() => this.registry()),
+      signal
+    );
+    signal?.throwIfAborted();
+    this.owner.signal.throwIfAborted();
     const signature = createHash("sha256")
       .update(JSON.stringify(registry))
       .digest("hex");
@@ -252,7 +276,7 @@ export class NodeTokenCalculator {
       engine.setProfileDataFetcher(async (id) => {
         const profile = profiles.get(id);
         if (!profile) throw new Error("Tokenizer Profile 已移除");
-        return this.readProfile(profile);
+        return this.owner.run(() => this.readProfile(profile));
       });
     }
     this.engines.delete(signature);
@@ -266,7 +290,10 @@ export class NodeTokenCalculator {
     const calculateText = createTextTokenScope(
       (text, modelId, tokenizerProfileId) =>
         waitForOwnerOperation(
-          () => ownerEngine.calculateTokens(text, modelId, tokenizerProfileId),
+          () =>
+            this.owner.run(() =>
+              ownerEngine.calculateTokens(text, modelId, tokenizerProfileId)
+            ),
           signal
         ),
       (modelId) => ({
@@ -278,11 +305,16 @@ export class NodeTokenCalculator {
       { getModel, media: ownerEngine },
       calculateText
     );
+    const observe = async <T>(operation: () => Promise<T>) => {
+      this.owner.signal.throwIfAborted();
+      const result = await waitForOwnerOperation(operation, signal);
+      this.owner.signal.throwIfAborted();
+      return result;
+    };
     return {
-      calculateTokens: async (text, id) =>
-        waitForOwnerOperation(() => calculateText(text, id), signal),
-      calculateMessageTokens: async (...args) =>
-        waitForOwnerOperation(() => messageTokens(...args), signal),
+      calculateTokens: (text, id) => observe(() => calculateText(text, id)),
+      calculateMessageTokens: (...args) =>
+        observe(() => messageTokens(...args)),
     };
   }
 }

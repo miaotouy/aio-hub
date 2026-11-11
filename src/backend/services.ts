@@ -81,6 +81,7 @@ import {
   createBackendKnowledgeScope,
   type BackendKnowledgePorts,
 } from "./tools/knowledge";
+import { AsyncOperationOwner } from "../utils/asyncOperationOwner";
 import { createBackendMacroScope } from "./chat/macros";
 import type { ToolAgentReference } from "../shared/runtime/tools";
 import { BackendToolDiscovery } from "./tools/discovery";
@@ -244,6 +245,8 @@ export class BackendServices {
   private readonly repositoryAccess = new RepositoryAccessScope();
   private readonly repositoryFiles: RepositoryFileTransaction;
   private contextLifetime = new AbortController();
+  private macroOwner = new AsyncOperationOwner(this.contextLifetime.signal);
+  private contextScopes = new Set<() => Promise<void>>();
   private listKnowledgeLibraries?: import("../background-runtime/host/capabilities").BackgroundContextHostCapabilities["listKnowledgeLibraries"];
   private knowledge?: Pick<BackendKnowledgePorts, "invoke" | "models">;
   private subAgents?: () => SubAgentRuntime;
@@ -839,50 +842,58 @@ export class BackendServices {
         "KNOWLEDGE_UNAVAILABLE",
         "知识库服务尚未连接，请重启应用后重试"
       );
-    return createBackendKnowledgeScope(
+    const scope = createBackendKnowledgeScope(
       { ...this.knowledge, listLibraries: this.listKnowledgeLibraries },
       combined
     );
-  }
-  async createAgentMacroScope(
-    reference: ToolAgentReference,
-    signal?: AbortSignal
-  ) {
-    const lifetime = new AbortController();
-    const combined = AbortSignal.any([
-      this.contextLifetime.signal,
-      lifetime.signal,
-      ...(signal ? [signal] : []),
-    ]);
-    combined.throwIfAborted();
-    await this.ready;
-    const discovery = await this.discovery.createScope(reference, combined);
-    const userProfile = await this.userProfiles.resolve(
-      discovery.agent.userProfileId
-    );
-    combined.throwIfAborted();
-    const logger = createModuleLogger("backend/chat/macros");
-    const scope = createBackendMacroScope({
-      discovery,
-      listKnowledgeLibraries: this.listKnowledgeLibraries,
-      userProfile,
-      signal: combined,
-      logger,
-      errorHandler: {
-        handle(error) {
-          logger.error("宏处理失败", error);
-        },
-      },
-    });
-    return {
-      ...scope,
-      agent: structuredClone(discovery.agent),
-      userProfile: userProfile ? structuredClone(userProfile) : undefined,
-      dispose() {
-        lifetime.abort();
-        scope.dispose();
-      },
+    const dispose = async () => {
+      await scope.dispose();
+      this.contextScopes.delete(dispose);
     };
+    this.contextScopes.add(dispose);
+    return { ...scope, dispose };
+  }
+  createAgentMacroScope(reference: ToolAgentReference, signal?: AbortSignal) {
+    return this.macroOwner.run(async () => {
+      const lifetime = new AbortController();
+      const combined = AbortSignal.any([
+        this.contextLifetime.signal,
+        lifetime.signal,
+        ...(signal ? [signal] : []),
+      ]);
+      combined.throwIfAborted();
+      await this.ready;
+      const discovery = await this.discovery.createScope(reference, combined);
+      const userProfile = await this.userProfiles.resolve(
+        discovery.agent.userProfileId
+      );
+      combined.throwIfAborted();
+      const logger = createModuleLogger("backend/chat/macros");
+      const scope = createBackendMacroScope({
+        discovery,
+        listKnowledgeLibraries: this.listKnowledgeLibraries,
+        userProfile,
+        signal: combined,
+        logger,
+        errorHandler: {
+          handle(error) {
+            logger.error("宏处理失败", error);
+          },
+        },
+      });
+      const dispose = async () => {
+        lifetime.abort();
+        await scope.dispose();
+        this.contextScopes.delete(dispose);
+      };
+      this.contextScopes.add(dispose);
+      return {
+        ...scope,
+        agent: structuredClone(discovery.agent),
+        userProfile: userProfile ? structuredClone(userProfile) : undefined,
+        dispose,
+      };
+    });
   }
   private async afterSessionCommit<T>(
     operation: Promise<T>,
@@ -1731,6 +1742,9 @@ export class BackendServices {
     // Preserve dependency order and drain every owner, even if an earlier close fails.
     for (const close of [
       () => this.ready.catch(() => {}),
+      () => this.macroOwner.dispose(),
+      () =>
+        Promise.allSettled([...this.contextScopes].map((dispose) => dispose())),
       () => this.repositoryArchives.shutdown(),
       () => this.pluginRuntime.shutdown(),
       () => this.startup.shutdown(),

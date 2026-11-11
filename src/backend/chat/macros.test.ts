@@ -12,7 +12,21 @@ import {
 
 it("binds each assembly to its accepted Agent/profile and cancels it on backend shutdown", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-macro-owner-"));
-  const owner = new BackendServices({ root });
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const owner = new BackendServices({
+    root,
+    listKnowledgeLibraries: async () => {
+      entered();
+      await gate;
+      return [];
+    },
+  });
   try {
     const profile = {
       id: "persona",
@@ -40,6 +54,13 @@ it("binds each assembly to its accepted Agent/profile and cancels it on backend 
       modelId: "model",
       createdAt: "2026-11-07",
       parameters: {},
+      knowledgeAccess: {
+        enabled: true,
+        allowedLibraryIds: ["library"],
+        allowSearchAll: true,
+        allowResearch: false,
+        allowDocumentRead: false,
+      },
       presetMessages: [],
       greetings: [],
       toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
@@ -75,8 +96,21 @@ it("binds each assembly to its accepted Agent/profile and cancels it on backend 
     expect(await current.processText("{{user}} / {{char}}")).toBe(
       "Updated persona / Updated Agent"
     );
-    current.dispose();
-    await owner.shutdown();
+    await current.dispose();
+    const reading = old.processText("{{knowledge_list}}");
+    const canceled = expect(reading).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await started;
+    let closed = false;
+    const closing = owner.shutdown().then(() => {
+      closed = true;
+    });
+    await canceled;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed).toBe(false);
+    release();
+    await closing;
     await expect(old.processText("{{char}}")).rejects.toMatchObject({
       name: "AbortError",
     });
@@ -84,6 +118,7 @@ it("binds each assembly to its accepted Agent/profile and cancels it on backend 
       owner.createAgentMacroScope({ id: agent.id })
     ).rejects.toMatchObject({ name: "AbortError" });
   } finally {
+    release();
     await owner.shutdown();
     const absolute = path.resolve(root);
     const relative = path.relative(path.resolve(os.tmpdir()), absolute);

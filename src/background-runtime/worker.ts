@@ -54,7 +54,8 @@ const callRecall: ContextRecallPort = async <T>(
   (await host.call(
     "context.recall.run",
     contextRecallRequest({ command, args: args ?? {} }),
-    signal
+    signal,
+    { waitForCompletion: true }
   )) as T;
 
 const callKnowledge: ContextKnowledgePort = async <T>(
@@ -64,7 +65,8 @@ const callKnowledge: ContextKnowledgePort = async <T>(
   (await host.call(
     "context.knowledge.run",
     contextKnowledgeRequest(request),
-    signal
+    signal,
+    { waitForCompletion: true }
   )) as T;
 const assetOwnership = (environment: {
   assetStorageEnabled?: unknown;
@@ -285,22 +287,32 @@ function receive(message: unknown) {
         recallArchive:
           frame.recallArchiveEnabled === true ? recallArchive : undefined,
         listKnowledgeLibraries: (signal) =>
-          host.call("context.knowledge.listLibraries", undefined, signal),
+          host.call("context.knowledge.listLibraries", undefined, signal, {
+            waitForCompletion: true,
+          }),
         getAssetRoot: (signal) =>
-          host.call("context.assets.root", undefined, signal),
+          host.call("context.assets.root", undefined, signal, {
+            waitForCompletion: true,
+          }),
         importGeneratedAsset: (request) =>
           host.call("context.assets.importGenerated", request),
         publishTranscriptionResult: (request) =>
           host.call("context.assets.publishTranscription", request),
         getAssetById: (id, signal) =>
-          host.call("context.assets.get", { id }, signal),
+          host.call("context.assets.get", { id }, signal, {
+            waitForCompletion: true,
+          }),
         recycleFile: (request, signal) =>
           host.call("context.files.recycle", request, signal),
         getDefaultFileDirectories: (signal) =>
-          host.call("context.files.directories", undefined, signal),
+          host.call("context.files.directories", undefined, signal, {
+            waitForCompletion: true,
+          }),
         getLocalSecurity: (signal) =>
           new ContextFilePolicyReader(root!, () =>
-            host.call("context.files.directories", undefined, signal)
+            host.call("context.files.directories", undefined, signal, {
+              waitForCompletion: true,
+            })
           ).load(),
       }
     );
@@ -410,21 +422,31 @@ if (electronHost) {
               ? knowledgeArchive
               : undefined,
           listKnowledgeLibraries: (signal) =>
-            host.call("context.knowledge.listLibraries", undefined, signal),
+            host.call("context.knowledge.listLibraries", undefined, signal, {
+              waitForCompletion: true,
+            }),
           importGeneratedAsset: (request) =>
             host.call("context.assets.importGenerated", request),
           publishTranscriptionResult: (request) =>
             host.call("context.assets.publishTranscription", request),
           getAssetById: (id, signal) =>
-            host.call("context.assets.get", { id }, signal),
+            host.call("context.assets.get", { id }, signal, {
+              waitForCompletion: true,
+            }),
           getAssetRoot: (signal) =>
-            host.call("context.assets.root", undefined, signal),
+            host.call("context.assets.root", undefined, signal, {
+              waitForCompletion: true,
+            }),
           recycleFile: (request, signal) =>
             host.call("context.files.recycle", request, signal),
           getDefaultFileDirectories: (signal) =>
-            host.call("context.files.directories", undefined, signal),
+            host.call("context.files.directories", undefined, signal, {
+              waitForCompletion: true,
+            }),
           getLocalSecurity: (signal) =>
-            host.call("context.files.policy", undefined, signal),
+            host.call("context.files.policy", undefined, signal, {
+              waitForCompletion: true,
+            }),
         }
       );
     })

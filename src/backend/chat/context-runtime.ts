@@ -75,7 +75,9 @@ export class ChatContextRuntime {
         this.active.delete(command.requestId);
       });
     this.active.set(command.requestId, { abort, result });
-    return result;
+    return ownerSignal
+      ? result
+      : waitForOwnerOperation(() => result, abort.signal);
   }
   cancel(value: unknown): boolean {
     if (

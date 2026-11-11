@@ -119,7 +119,7 @@ export class ChatContextConfiguration {
       sections: PluginChatSettingsSection[];
     }> = []
   ) {
-    const [settings, pipeline] = await Promise.all([
+    const reads = [
       this.loadSettings(signal),
       new ChatPipelineSettingsRepository(this.root, undefined, () => catalogue)
         .read(signal)
@@ -132,7 +132,13 @@ export class ChatContextConfiguration {
             { cause: error }
           );
         }),
-    ]);
+    ] as const;
+    const [settings, pipeline] = await Promise.all(reads).catch(
+      async (error) => {
+        await Promise.allSettled(reads);
+        throw error;
+      }
+    );
     try {
       return {
         settings: applyPluginChatDefaults(settings, pluginSettings),

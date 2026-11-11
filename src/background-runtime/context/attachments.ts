@@ -9,7 +9,7 @@ import {
 } from "../host/application-files";
 import { assetPath } from "../host/asset-path";
 import { FileSecurity, type AgentFileSecurity } from "../host/file-security";
-import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -24,38 +24,41 @@ export class NodeContextAttachments {
   private snapshots = new Map<string, Promise<ArrayBuffer>>();
   private bytes = 0;
   private closed = false;
+  private owner: AsyncOperationOwner;
+  private signal: AbortSignal;
+  private disposal?: Promise<void>;
   constructor(
     private host: ContextAttachmentHost,
-    private signal?: AbortSignal
-  ) {}
+    signal?: AbortSignal
+  ) {
+    this.owner = new AsyncOperationOwner(signal);
+    this.signal = this.owner.signal;
+  }
   private check() {
     this.signal?.throwIfAborted();
     if (this.closed) throw new Error("上下文附件已释放");
   }
-  async read(attachment: PipelineAttachment): Promise<ArrayBuffer> {
+  read(attachment: PipelineAttachment): Promise<ArrayBuffer> {
+    return this.owner.observe(() => this.readSnapshot(attachment));
+  }
+  private async readSnapshot(
+    attachment: PipelineAttachment
+  ): Promise<ArrayBuffer> {
     this.check();
     const source = attachment.source;
     let file: string | undefined, security: FileSecurity | undefined;
     if (source.kind === "local-file") {
-      const config = await waitForOwnerOperation(
-        () => this.host.getLocalSecurity(),
-        this.signal
-      );
+      const config = await this.host.getLocalSecurity();
+      this.check();
       security = new FileSecurity({
         ...config,
         maxFileSize: Math.min(config.maxFileSize ?? MAX_BYTES, MAX_BYTES),
         approvalGranted: source.approvalGranted === true,
       });
       file = source.path;
-      await waitForOwnerOperation(
-        () => security!.ensurePath(file!),
-        this.signal
-      );
+      await security.ensurePath(file);
     } else if (source.kind === "asset-library") {
-      file = await waitForOwnerOperation(
-        async () => assetPath(await this.host.getAssetRoot(), source.path),
-        this.signal
-      );
+      file = await assetPath(await this.host.getAssetRoot(), source.path);
     } else if (source.kind === "agent-private") {
       const id = relativeApplicationPath(source.agentId);
       if (id.includes("/")) throw new Error("智能体标识无效");
@@ -111,7 +114,7 @@ export class NodeContextAttachments {
         if (this.snapshots.get(key) === pending) this.snapshots.delete(key);
       });
     }
-    const snapshot = await waitForOwnerOperation(() => pending!, this.signal);
+    const snapshot = await pending;
     this.check();
     // Cached bytes are immutable, but the current policy may have tightened since the first read.
     security?.ensureSize(snapshot.byteLength);
@@ -136,7 +139,9 @@ export class NodeContextAttachments {
   }
   dispose() {
     this.closed = true;
-    this.snapshots.clear();
-    this.bytes = 0;
+    return (this.disposal ??= this.owner.dispose().then(() => {
+      this.snapshots.clear();
+      this.bytes = 0;
+    }));
   }
 }

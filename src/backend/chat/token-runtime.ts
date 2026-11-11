@@ -18,6 +18,7 @@ import { validateTokenMetadata, validateInputTokens } from "./token-command";
 import { ChatContextError, contextRequestId } from "./context-command";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createModuleLogger } from "../logging";
+import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 const logger = createModuleLogger("backend/chat/tokens");
 /** Measurements own snapshots/cancellation; explicit metadata commands persist accepted counts. */
@@ -94,7 +95,7 @@ export class ChatTokenRuntime {
         this.active.delete(requestId);
       });
     this.active.set(requestId, { abort, result });
-    return result;
+    return waitForOwnerOperation(() => result, abort.signal);
   }
   cancel(value: unknown) {
     if (
@@ -119,8 +120,19 @@ export class ChatTokenRuntime {
     command: ChatInputTokensCommand,
     signal: AbortSignal
   ): Promise<ChatTokenEstimate> {
-    const run = <T>(operation: () => T | Promise<T>) =>
-      waitForOwnerOperation(operation, signal);
+    const work = new AsyncOperationOwner(signal);
+    try {
+      return await this.measureOwned(command, work);
+    } finally {
+      await work.dispose();
+    }
+  }
+  private async measureOwned(
+    command: ChatInputTokensCommand,
+    work: AsyncOperationOwner
+  ): Promise<ChatTokenEstimate> {
+    const signal = work.signal;
+    const run = <T>(operation: () => T | Promise<T>) => work.observe(operation);
     const session = command.sessionId
       ? await run(() => this.backend.sessions.get(command.sessionId!))
       : null;
@@ -135,7 +147,7 @@ export class ChatTokenRuntime {
         ? { id: session.index.displayAgentId }
         : undefined);
     const agentMacros = agent
-      ? await run(() => this.backend.createAgentMacroScope(agent, signal))
+      ? await this.backend.createAgentMacroScope(agent, signal)
       : undefined;
     const macros =
       agentMacros ??
@@ -153,10 +165,16 @@ export class ChatTokenRuntime {
     let scope:
       Awaited<ReturnType<BackgroundContextServices["createScope"]>> | undefined;
     try {
-      const [{ settings }, saved] = await Promise.all([
+      const reads = [
         this.configuration.load(signal),
         run(() => this.llm.load()),
-      ]);
+      ] as const;
+      const [{ settings }, saved] = await Promise.all(reads).catch(
+        async (error) => {
+          await Promise.allSettled(reads);
+          throw error;
+        }
+      );
       const profiles = stripLlmSecrets(saved.profiles);
       const savedAgent = agentMacros?.agent;
       const modelId = command.modelId || savedAgent?.modelId;
@@ -233,12 +251,15 @@ export class ChatTokenRuntime {
           maxImageDimension === undefined ? undefined : { maxImageDimension }
         )
       );
-      return { count: result.count, isEstimated: result.isEstimated ?? false };
+      return {
+        count: result.count,
+        isEstimated: result.isEstimated ?? false,
+      };
     } finally {
-      scope?.dispose();
-      macros.dispose();
+      await Promise.allSettled([scope?.dispose(), macros.dispose()]);
     }
   }
+
   shutdown() {
     if (this.stopping) return this.stopping;
     for (const active of this.active.values())

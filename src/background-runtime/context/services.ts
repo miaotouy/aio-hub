@@ -5,7 +5,7 @@ import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
 import type { SlicerConfig, ImageBlock } from "../../tools/smart-ocr/types";
 import { NodeContextPdf } from "./pdf";
 import path from "node:path";
-import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import { NodeContextAttachments } from "./attachments";
 import { NodeContextImages } from "./images";
 import { NodeTokenCalculator } from "./token-calculator";
@@ -28,7 +28,7 @@ export class BackgroundContextServices {
   private images: NodeContextImages;
   private tokens: NodeTokenCalculator;
   private pdf: NodeContextPdf;
-  private scopes = new Set<() => void>();
+  private scopes = new Set<() => Promise<void>>();
   private attachmentScopes = new Set<() => Promise<void>>();
   private rasterScopes = new Set<() => Promise<void>>();
   private preparing = new Set<Promise<unknown>>();
@@ -36,6 +36,7 @@ export class BackgroundContextServices {
   private stopping?: Promise<void>;
   private archive = new RepositoryOwnerScope(
     () =>
+      this.tokens.isActive ||
       this.scopes.size > 0 ||
       this.preparing.size > 0 ||
       this.attachmentScopes.size > 0 ||
@@ -84,10 +85,8 @@ export class BackgroundContextServices {
       models: structuredClone(options.models),
       slicing: options.slicing ? { ...options.slicing } : undefined,
     };
-    const lifetime = new AbortController();
-    const signal = options.signal
-      ? AbortSignal.any([options.signal, lifetime.signal])
-      : lifetime.signal;
+    const owner = new AsyncOperationOwner(options.signal);
+    const signal = owner.signal;
     const attachments = new NodeContextAttachments(
       {
         root: this.root,
@@ -97,12 +96,15 @@ export class BackgroundContextServices {
       signal
     );
     let imageScope: ReturnType<NodeContextImages["createScope"]> | undefined;
-    const dispose = () => {
-      lifetime.abort();
-      imageScope?.dispose();
-      attachments.dispose();
-      this.scopes.delete(dispose);
-    };
+    let disposal: Promise<void> | undefined;
+    const dispose = () =>
+      (disposal ??= Promise.allSettled([
+        owner.dispose(),
+        imageScope?.dispose(),
+        attachments.dispose(),
+      ]).then(() => {
+        this.scopes.delete(dispose);
+      }));
     this.scopes.add(dispose);
     const operation = (async () => {
       try {
@@ -122,19 +124,19 @@ export class BackgroundContextServices {
             data: ArrayBuffer | Uint8Array,
             scale?: number,
             maxPages?: number
-          ) => this.pdf.convert(data, { scale, maxPages, signal }),
+          ) =>
+            owner.observe(() =>
+              this.pdf.convert(data, { scale, maxPages, signal })
+            ),
           dispose,
           getAssetById: (id: string) => {
             if (!this.host.getAssetById)
               return Promise.reject(new Error("后台资产元数据服务尚未连接"));
-            return waitForOwnerOperation(
-              () => this.host.getAssetById!(id, signal),
-              signal
-            );
+            return owner.observe(() => this.host.getAssetById!(id, signal));
           },
         };
       } catch (error) {
-        dispose();
+        await dispose();
         throw error;
       }
     })();
@@ -183,8 +185,8 @@ export class BackgroundContextServices {
     const dispose = () => {
       if (disposal) return disposal;
       lifetime.abort();
-      return (disposal = Promise.allSettled(pending).then(() => {
-        attachments.dispose();
+      return (disposal = Promise.allSettled(pending).then(async () => {
+        await attachments.dispose();
         this.attachmentScopes.delete(dispose);
       }));
     };
@@ -287,14 +289,20 @@ export class BackgroundContextServices {
   shutdown(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.closing = true;
-    for (const dispose of [...this.scopes]) dispose();
-    this.stopping = Promise.allSettled([
-      ...this.preparing,
+    const draining = [
+      ...[...this.scopes].map((dispose) => dispose()),
       ...[...this.attachmentScopes].map((dispose) => dispose()),
       ...[...this.rasterScopes].map((dispose) => dispose()),
-      this.images.shutdown(),
-      this.pdf.shutdown(),
-    ]).then(() => {});
+      ...this.preparing,
+    ];
+    this.stopping = (async () => {
+      await Promise.allSettled(draining);
+      await Promise.allSettled([
+        this.images.shutdown(),
+        this.pdf.shutdown(),
+        this.tokens.shutdown(),
+      ]);
+    })();
     return this.stopping;
   }
 }

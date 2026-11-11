@@ -14,7 +14,7 @@ import type {
 } from "../../shared/knowledge/types";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { ContextKnowledgePort } from "../../background-runtime/host/context-knowledge";
-import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import { createModuleLogger } from "../logging";
 import { ToolRuntimeError, type ToolService } from "./types";
 import type { JsonValue } from "../../shared/runtime/tools";
@@ -29,11 +29,10 @@ export function createBackendKnowledgeScope(
   ports: BackendKnowledgePorts,
   ownerSignal: AbortSignal
 ) {
-  const lifetime = new AbortController();
-  const signal = AbortSignal.any([ownerSignal, lifetime.signal]);
+  const owner = new AsyncOperationOwner(ownerSignal);
+  const signal = owner.signal;
   let modelScope: ReturnType<ChannelModelServices["createScope"]> | undefined;
-  const run = <T>(operation: () => T | Promise<T>) =>
-    waitForOwnerOperation(operation, signal);
+  const run = <T>(operation: () => T | Promise<T>) => owner.observe(operation);
   const getModelScope = () => {
     if (!modelScope) {
       const models = ports.models();
@@ -98,10 +97,11 @@ export function createBackendKnowledgeScope(
     }),
     dispose() {
       if (disposal) return disposal;
-      lifetime.abort(new DOMException("知识库操作已释放", "AbortError"));
-      return (disposal = Promise.resolve(modelScope).then(
-        (scope) => scope?.dispose(),
-        () => {}
+      return (disposal = owner.dispose().then(() =>
+        Promise.resolve(modelScope).then(
+          (scope) => scope?.dispose(),
+          () => {}
+        )
       ));
     },
   };

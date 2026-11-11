@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
+import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import { registerKnowledgeMacros } from "./macro-engine/macros/knowledge-runtime";
 import os from "node:os";
 import { version as applicationVersion } from "../../../package.json";
@@ -15,10 +15,7 @@ import {
   createMacroProcessingFunctions,
   type MacroContextData,
 } from "./macro-engine/runtime/processing";
-import {
-  MacroPhase,
-  MacroType,
-} from "../../shared/chat/macros/definitions";
+import { MacroPhase, MacroType } from "../../shared/chat/macros/definitions";
 import { registerRecallMacros } from "./macro-engine/macros/recall";
 import { registerCoreMacros } from "./macro-engine/macros/core";
 import { registerDateTimeMacros } from "./macro-engine/macros/datetime";
@@ -72,10 +69,8 @@ export function createBackendMacroScope(
   }
 ) {
   const { logger, errorHandler, discovery } = options;
-  const lifetime = new AbortController();
-  const signal = options.signal
-    ? AbortSignal.any([options.signal, lifetime.signal])
-    : lifetime.signal;
+  const owner = new AsyncOperationOwner(options.signal);
+  const signal = owner.signal;
   signal.throwIfAborted();
   const { getMacroRegistry } = createMacroRegistryRuntime({
     logger,
@@ -90,13 +85,13 @@ export function createBackendMacroScope(
   registerRecallMacros(registry);
   registerKnowledgeMacros(registry, {
     loadLibraries: () =>
-      waitForOwnerOperation(() => {
+      owner.observe(() => {
         if (!options.listKnowledgeLibraries)
           throw new ContextDependencyError(
             "知识库目录服务尚未连接，请重启应用后重试"
           );
         return options.listKnowledgeLibraries(signal);
-      }, signal),
+      }),
   });
   registerSystemMacros(
     registry,
@@ -132,7 +127,9 @@ export function createBackendMacroScope(
       return requireDiscovery().getInstructions();
     },
     getAgentContexts: (input) =>
-      requireDiscovery().getAgentContexts(selection(input), signal),
+      owner.observe(() =>
+        requireDiscovery().getAgentContexts(selection(input), signal)
+      ),
   });
   // These services retain their Renderer owners until their respective domain
   // batches land. Register explicit failures so configured context stays visible.
@@ -186,6 +183,6 @@ export function createBackendMacroScope(
         buildMacroContext(data)
       );
     },
-    dispose: () => lifetime.abort(),
+    dispose: () => owner.dispose(),
   };
 }

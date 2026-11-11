@@ -206,11 +206,13 @@ export class ChatSearchRuntime {
           const catalog = await this.backend.sessions.list();
           for (const index of catalog.sessions) {
             signal.throwIfAborted();
-            const saved = await this.backend.sessions.get(index.id);
+            const saved = await this.backend.sessions.getSearchDocument(
+              index.id
+            );
             if (!saved) continue;
             if (
               !(await visit(
-                { ...saved.index, ...saved.detail },
+                saved,
                 "session",
                 "llm-chat/sessions/" + index.id + ".json"
               ))

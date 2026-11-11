@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { ChatSearchRuntime } from "./search-runtime";
 import { SessionRepository } from "./repository";
+import { openSessionDatabase } from "./database";
 import { AgentRepository } from "../agents/repository";
 import { RepositoryAccessScope } from "../repository-archive/access";
 import {
@@ -228,6 +229,134 @@ it("reads authoritative records instead of external projections and honors repos
   });
   expect((await search()).results).toEqual([]);
 });
+// Protect saved-field semantics when the derived index is warm, invalidated or rebuilt.
+it("refreshes saved search fields after edits and reuses them after restart without searching undo snapshots", async () => {
+  const value = session("indexed", "旧正文😀");
+  const historical = structuredClone(value.nodes);
+  historical.root.content = "仅撤销历史";
+  value.history = [
+    {
+      isSnapshot: true,
+      actionTag: "INITIAL_STATE",
+      timestamp: 1,
+      context: {},
+      snapshot: historical,
+    },
+  ];
+  value.historyIndex = 0;
+  const first = await saveSession(value);
+  expect((await search({ query: "仅撤销历史" })).results).toEqual([]);
+  expect((await search({ query: "旧正文😀" })).results).toHaveLength(1);
+  value.name = "新名称";
+  value.nodes.root.content = '前缀😀 "新正文"\n中文';
+  value.nodes.assistant.metadata = { reasoningContent: "新推理😀" };
+  await sessions.save({
+    session: value,
+    expectedRevision: first.revision,
+    operationId: crypto.randomUUID(),
+  });
+  expect((await search({ query: "旧正文😀" })).results).toEqual([]);
+  const expected = await search({ query: "新正文" });
+  expect(expected.results[0]).toMatchObject({
+    title: "新名称",
+    matches: [{ field: "content", role: "user" }],
+  });
+  const match = expected.results[0].matches[0];
+  expect(
+    match.match_offsets.map(([a, b]) => match.context.slice(a, b))
+  ).toEqual(["新正文"]);
+  expect(
+    (await search({ query: "新推理😀" })).results[0].matches[0].field
+  ).toBe("reasoningContent");
+  await service.shutdown();
+  await sessions.close();
+  sessions = new SessionRepository(root);
+  service = new ChatSearchRuntime({
+    agents,
+    sessions,
+    withRepositoryAccess: (action) => access.run(action),
+  });
+  expect((await search({ query: "新正文" })).results).toEqual(expected.results);
+});
+
+it("rebuilds search fields through archive merge and replacement while discarding removed sessions", async () => {
+  const value = session("archived", "备份正文😀");
+  const first = await saveSession(value);
+  expect((await search({ query: "备份正文😀" })).results).toHaveLength(1);
+  const filename = await sessions.exportRepository();
+  const relative = "llm-chat/session-transfer/search-restore.sqlite";
+  await fs.copyFile(filename, path.join(root, relative));
+  value.nodes.root.content = "当前正文😀";
+  await sessions.save({
+    session: value,
+    expectedRevision: first.revision,
+    operationId: crypto.randomUUID(),
+  });
+  await saveSession(session("local", "本地独有"));
+  expect((await search({ query: "当前正文😀" })).results).toHaveLength(1);
+  expect((await search({ query: "本地独有" })).results).toHaveLength(1);
+  await sessions.importRepository({
+    relative,
+    merge: true,
+    operationId: "search-merge",
+  });
+  expect((await search({ query: "备份正文😀" })).results).toEqual([]);
+  expect((await search({ query: "当前正文😀" })).results).toHaveLength(1);
+  await sessions.importRepository({
+    relative,
+    merge: false,
+    operationId: "search-replace",
+  });
+  expect((await search({ query: "备份正文😀" })).results).toHaveLength(1);
+  expect((await search({ query: "当前正文😀" })).results).toEqual([]);
+  expect((await search({ query: "本地独有" })).results).toEqual([]);
+});
+
+it("keeps search available when an optional projection cannot be saved and rebuilds damaged rows", async () => {
+  const first = await saveSession(session());
+  const db = await openSessionDatabase(
+    path.join(root, "llm-chat/session-repository.sqlite")
+  );
+  try {
+    db.exec(
+      "CREATE TRIGGER refuse_search_projection BEFORE INSERT ON session_search_documents BEGIN SELECT RAISE(ABORT, 'search projection unavailable'); END;"
+    );
+    const original = await sessions.get(first.id);
+    expect((await search()).results).toHaveLength(1);
+    expect(await sessions.get(first.id)).toEqual(original);
+    db.exec("DROP TRIGGER refuse_search_projection;");
+    const value = session();
+    value.nodes.root.content = "更新正文";
+    value.nodes.assistant.metadata = { reasoningContent: "更新推理" };
+    await sessions.save({
+      session: value,
+      expectedRevision: first.revision,
+      operationId: crypto.randomUUID(),
+    });
+    expect((await search()).results).toEqual([]);
+    expect((await search({ query: "更新正文" })).results).toHaveLength(1);
+    await service.shutdown();
+    await sessions.close();
+    sessions = new SessionRepository(root);
+    service = new ChatSearchRuntime({
+      agents,
+      sessions,
+      withRepositoryAccess: (action) => access.run(action),
+    });
+    const expected = await search({ query: "更新正文" });
+    for (const damaged of ["{invalid", "null", "{}"]) {
+      db.prepare(
+        "UPDATE session_search_documents SET body_json=? WHERE id=?"
+      ).run(damaged, first.id);
+      expect((await search({ query: "更新正文" })).results).toEqual(
+        expected.results
+      );
+    }
+  } finally {
+    db.close();
+  }
+});
+
 it("indexes materialized preset choices and retains the selected composition", async () => {
   const value = agent();
   value.presetMessages = [
@@ -295,8 +424,8 @@ it("cancels only the requested search and acknowledges after its repository read
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>((r) => (release = r)),
     started = new Promise<void>((r) => (entered = r)),
-    get = sessions.get.bind(sessions);
-  vi.spyOn(sessions, "get").mockImplementationOnce(async (id) => {
+    get = sessions.getSearchDocument.bind(sessions);
+  vi.spyOn(sessions, "getSearchDocument").mockImplementationOnce(async (id) => {
     entered();
     await gate;
     return get(id);

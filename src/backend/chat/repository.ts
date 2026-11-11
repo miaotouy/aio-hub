@@ -28,6 +28,7 @@ import {
   COMPRESSION_SCHEMA,
 } from "./compression-journal";
 import { RequestSnapshotJournal } from "./request-snapshot-journal";
+import { SessionSearchIndex, SESSION_SEARCH_SCHEMA } from "./search-index";
 import { ChatGenerationJournal, GENERATION_SCHEMA } from "./generation-journal";
 import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
 import { applyTreeMutation } from "../../shared/chat/treeMutations";
@@ -104,6 +105,7 @@ export class SessionRepository {
     void promise.finally(() => this.inFlight.delete(promise)).catch(() => {});
     return promise;
   }
+  private readonly searchIndex = new SessionSearchIndex(() => this.database);
   readonly snapshots: RequestSnapshotJournal;
   readonly generations: ChatGenerationJournal;
   readonly compressions: ChatCompressionJournal;
@@ -213,6 +215,7 @@ export class SessionRepository {
       CREATE TABLE IF NOT EXISTS issues(source TEXT PRIMARY KEY, id TEXT NOT NULL, message TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS request_snapshots(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body_json TEXT);
       CREATE TABLE IF NOT EXISTS exports(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, content_hash TEXT NOT NULL);
+      ${SESSION_SEARCH_SCHEMA}
       ${GENERATION_SCHEMA}
       ${COMPRESSION_SCHEMA}
       ${SUB_AGENT_SCHEMA}
@@ -539,6 +542,7 @@ export class SessionRepository {
     document: SessionDocument,
     revision: number
   ): SessionWriteReceipt {
+    this.searchIndex.invalidate(document.id);
     const hash = fingerprint(document),
       index = sessionIndex(document, revision);
     this.database
@@ -636,6 +640,14 @@ export class SessionRepository {
     const row = this.row(id);
     if (!row || row.document_json === null) return null;
     return this.snapshot(row);
+  }
+  /** Search reads only its versioned fields; reading a full editing snapshot stays independent. */
+  getSearchDocument(id: string) {
+    identity(id);
+    return this.track(async () => {
+      await this.ensureInitialized();
+      return this.searchIndex.read(id);
+    });
   }
   private snapshot(
     row: Record<string, string | number | null>
@@ -982,6 +994,7 @@ export class SessionRepository {
         input.id,
         "会话已删除，本次压缩已中断"
       );
+      this.searchIndex.invalidate(input.id);
       this.database
         .prepare(
           "UPDATE sessions SET revision=?, document_json=NULL WHERE id=?"
@@ -1382,6 +1395,7 @@ export class SessionRepository {
           const taskCount = applyTools?.();
           if (!input.merge) {
             this.snapshots.invalidateAllNow();
+            this.searchIndex.invalidate();
             // Retain tombstones and receipts; restore advances each local entity
             // so an editor opened before restoration cannot overwrite it.
             db.exec(
@@ -1403,10 +1417,12 @@ export class SessionRepository {
               revision,
             });
             if (value.document) this.put(value.document, revision);
-            else
+            else {
+              this.searchIndex.invalidate(value.id);
               db.prepare(
                 "INSERT INTO sessions(id,revision,index_json,document_json,content_hash) VALUES(?,?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,document_json=NULL"
               ).run(value.id, revision, JSON.stringify({ id: value.id }), "");
+            }
           }
           for (const row of snapshotRows) {
             if (!importedIds.has(String(row.id))) continue;

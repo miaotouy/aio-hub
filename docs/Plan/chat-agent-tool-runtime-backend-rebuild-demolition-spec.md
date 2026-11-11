@@ -1,0 +1,136 @@
+# 聊天、Agent 与工具运行时后端技术债拆迁目标书
+
+> 关联背景：[重构审查报告](./chat-agent-tool-runtime-backend-rebuild-review.md)（问题定位与行号证据参考）｜[主重构方案](./chat-agent-tool-runtime-backend-rebuild.md)
+> 文档性质：**终态契约与拆除清单（全部范围与契约取舍已拍板定案）**
+
+---
+
+## ⚠️ 顶置执行准则（重塑式减法重构）
+
+1. **禁止阶段性兼容与过渡胶水**：本次属于架构级减法清创，**改造过程中出现跨模块类型报错与测试断裂属于正常中间态**。严禁为了维持局部可编译或分步验收而保留旧函数签名、兼容重载、双轨分支、废弃字段或重导出马甲；所有调用方与测试断言直接一步对齐终态契约，以最终全量收口为唯一完成标准。
+2. **禁止为旧防御契约保留僵尸代码**：凡原本用于验证“只读建锁”、“模型改名使导出作废”、“保存时二次重算全文”、“持久化 128 条幂等回执”、“孤立目录多步办证接管”等已废除机制的旧测试断言，随实现一并修改或删除。禁止新增临时验证 UI 或面向人类的装配探针。
+3. **证据参考与全仓收口**：审查报告中的文件路径与行号供快速定位使用；拆除任一机制时须全仓检索同构残留与死引用，连同孤儿辅助文件、无用依赖一并清理。本文列出的文件清单是已核实的下限，检索到的同构项同样纳入。
+4. **用户磁盘上的存量数据不属于“兼容胶水”**：准则 1 约束的是代码接口。已写入用户数据目录的旧格式内容按 §1.4 的规则一次性读取、剥离或原位保留，不得因为“禁止兼容”而读取失败或静默删除。
+
+---
+
+## 一、 单机存储、路径与历史留存终态
+
+宿主进程采用唯一 `BackgroundRuntimeServices` / `BackendServices` 单后台实例模型（多窗口共享同一后台），以此物理边界收敛全部私有存储与路径操作。
+
+### 1.0 数据根目录独占（单后台实例的唯一跨进程保证）
+
+单实例插件只在安装版 release 构建注册（`src-tauri/src/lib.rs`）；便携模式、`--data-dir`、`AIO_DATA_DIR` 与 debug 构建均跳过它，两个宿主可以指向同一数据目录。撤除分散的磁盘锁之前，先建立这一条保证：
+
+- **宿主在拉起后台前对数据根目录取得操作系统级独占文件锁**（句柄级，进程退出或崩溃时由系统自动释放，无心跳、无过期判定），持有至后台退出。所有宿主形态与全部数据目录来源走同一逻辑。
+- **取锁失败即拒绝启动后台**，并向用户给出“该数据目录已被另一个实例使用”的可行动提示；不提供降级只读模式。
+- 这是后台私有存储上保留的**唯一**跨进程互斥；§1.2、§3.1 的拆除均以它为前提，实施顺序上先于二者落地。
+
+### 1.1 应用私有路径拼接与外部挂载兼容
+
+- **词法级路径校验**：`src/background-runtime/host/application-files.ts` 中的 `applicationPath(root, relative)` 收敛为纯词法越界拦截与非法文件名／Windows 保留设备名校验（复用 `relativeApplicationPath()`），删除逐次调用的双重递归 `canonicalPath()`（`realpath` + `lstat`）。函数改为**同步**，全部调用点去掉 `await`；`root` 如需解析仅在启动阶段执行一次。
+- **按相对路径来源分两类调用点**（全仓约 385 处、81 个文件，逐一归类）：
+  - **固定路径**——相对路径由代码常量与后台生成的标识（UUID、哈希、已校验的实体 ID）拼成：使用词法 `applicationPath()`。
+  - **外部内容决定的路径**——相对路径片段来自 Agent 工具参数、插件、压缩包条目、导入文件内的文件名或用户输入的名称（已知集中在 `canvas/`、`agents/private-assets.ts`、`plugins/`、`skills/skill-packages.ts`、`vcp/emoticons.ts`，以检索结果为准）：除词法校验外保留**域内包含检查**，即目标的真实路径必须落在所属数据子目录的真实路径之内。子目录本身是联接时照常放行，子目录内部指向域外的链接被拦截。该检查作为独立函数提供，不回流到固定路径调用点。
+- **放行合法目录联接与符号链接**：允许用户通过 Windows Junction（`mklink /J`）或符号链接挂载 `AppData` 下的数据子目录（如 `assets`、`agent-manager`）及手动选择的外部导出目标目录（含 `src/backend/agents/exports.ts` 的 `direct()`）。
+- **移除已打开数据库句柄上的重复路径重检**：删除 `SessionRepository.ready()`（`src/backend/chat/repository.ts`）及其他仓储在已持有 SQLite 连接或常规私有读写前后的 `.sqlite` / `-wal` / `-shm` / `-journal` 路径重检。
+
+### 1.2 统一轻量 JSON 持久化底座（收编全仓 17 处克隆）
+
+- **唯一 JSON 读写原语**：基于“进程内 Promise 串行队列 + `stat.size <= limit` 精确校验后按实际大小读取 + 乐观 `expectedRevision` 比对 + 同目录临时文件 `writeAtomic`”提供单一轻量公共底座；各业务领域仅保留自身的 `normalize` 校验逻辑。
+- **修订号来源**：设置类文档的修订号取**规范化后业务内容的摘要**（现有 `documentHash` 口径），不落盘、不依赖文件内私有字段，`generation` UUID 随之删除；内容回到相同值时修订号相同，视为无冲突。Agent、用户档案等实体沿用各自记录文件中的整数修订。
+- **保留写入前的外部改动检查**：提交前比对读取时的原始字节，用户在应用外手改文件时返回冲突而非覆盖。
+- **全面撤除跨进程文件锁**：移除后台全部 `proper-lockfile` 使用（消除只读查询创建 `.lock` 目录及 5s `utimes` 心跳副作用），互斥改由 §1.0 与进程内队列承担。范围为下列 21 个文件，清零后从 `package.json` 移除该依赖：
+  - 下文“统一收编范围”中的 11 处手写样板与 `storage/json-document.ts`；
+  - `agents/repository.ts`、`user-profiles/repository.ts`、`vcp/history.ts`、`vcp/emoticons.ts`、`plugins/repository-lock.ts`；
+  - `repository-archive/files.ts`、`leases.ts`、`input-staging.ts`；
+  - `src/background-runtime/host/configuration-storage.ts`（LLM 渠道配置与密钥状态）。已核实后台是真实宿主内的唯一写入方：聊天参数侧栏、VCP 连接器快捷配置、外部唤醒添加渠道、设置页、媒体生成与网页工具等全部入口统一经 `useLlmProfiles().saveProfile()` 提交后台 `configuration.save`（携带 `expectedRevision`），密钥状态经 `keys.call`；宿主原生端不写这些文件。窗口直接写文件的分支只在无宿主的纯浏览器回退下执行，不与后台共存。因此该锁可直接移除，保留现有修订比对。
+- **撤除固定上限 Buffer 预分配**：移除 `Buffer.alloc(limit + 1)` 式的固定 1–4 MiB 零填充分配，改为按 `stat.size` 读取。已核实位置：`storage/json-document.ts`、`web-distillery/settings.ts`、`vcp/config.ts`、`file-operator/transfers.ts`，以及同构的 `host/task-record-storage.ts`、`host/context-file-policy.ts`、`skills/skill-files.ts`。
+- **统一收编范围**：合并 11 处独立手写持久化样板（`transcription/settings.ts`、`web-distillery/settings.ts`、`vcp/settings.ts`、`file-operator/settings.ts`、`skills/settings.ts`、`chat/settings-repository.ts`、`chat/pipeline-settings.ts`、`recall/workspace.ts`、`startup/repository.ts`、`quick-actions/repository.ts`、`plugins/management.ts`）与 6 处重复状态包装（`tools/approval-settings.ts`、`agents/asset-description-settings.ts`、`chat/request-snapshot-settings.ts`、`assets/settings.ts`、`web-distillery/recipes.ts`、`web-distillery/cookie-profiles.ts`），删除纯重导出包装 `web-distillery/document-file.ts`。
+
+### 1.3 清除无界备份碎片与持久化操作回执表
+
+- **净化用户配置文件**：移除写入各 JSON 配置文件的 `__xxxBackend` 私有元数据块与 128 项 SHA-256 `operations` 回执数组；短期防重需求仅允许在后台内存维护有界轻量结构。
+- **停止常规编辑永久全文备份**：移除 `AgentRepository`（`src/backend/agents/repository.ts`）与 `UserProfileRepository`（`src/backend/user-profiles/repository.ts`）在每次 `save()` / `refreshFile()` 时向 `repository-backups/<id>/<hash>.json` 永久追加全文备份的逻辑。一次性旧格式迁移备份保留；设置类仓储“首次接管旧文件时备份一次”的行为随 `__xxxBackend` 标记删除而一并取消（标记不存在后无法判定“首次”，不得退化为每次写入都备份）。
+- **根治实体回执无界膨胀**：`AgentRepository`（`record.operations`）、`UserProfileRepository`（`state.operations`，含高频触发的 `markUsed()`）与 `WorldbooksRepository`（`src/backend/worldbooks/repository.ts` 的 `worldbook_operations` 表）中的操作回执改为后台内存有界结构，或在持久层严格有界裁剪；`markUsed()` 不再产生持久回执。
+
+### 1.4 存量磁盘数据的处理规则
+
+- **配置文件中的 `__xxxBackend` 块**：读取时忽略，下一次写入时自然剥离；不单独触发全量重写，不因该块存在而报错。
+- **实体记录中已累积的 `operations`**：下一次写入时按新上限裁剪或清空。
+- **已存在的 `repository-backups/` 与各 `backups/` 目录**：属于用户数据，停止追加后**不自动删除**；在 §3.1 的恢复弹窗中作为“遗留备份目录”列出路径与占用大小，由用户决定清理。
+- **进行中的旧恢复记录与 `{ archived: true }` 墓碑**：状态机删除后不再解释这些记录。对应目录按“遗留目录”展示；旧日志库文件计入已知私有临时文件，可由一键清理移除。活跃私有输入的所有权保护继续生效。
+
+---
+
+## 二、 服务停启所有权、导出契约与同机传输终态
+
+### 2.1 工具停启状态唯一化与资源代际恢复
+
+- **注册器独占停启状态**：经 `ToolRegistry` 统一调度的服务由注册器独占维护 `running / stopping` 状态、取消传播与调用租约排空。移除 `src/backend/chat/branch-exports.ts` 自行维护的 `stopping` 标志，移除 `AgentCopies`（`agents/copies.ts`）、`AgentImports`（`agents/imports.ts`）、`AgentPresetAssets`（`agents/preset-assets.ts`）中重复镜像的 `closing` 标志及仅维护该标志的空壳生命周期钩子。
+- **文件工具资源可重入启停与回滚**：重构 `src/backend/file-operator/runtime.ts`、`src/background-runtime/documents/legacy-text.ts`、`src/backend/file-operator/transfers.ts` 及 `src/backend/services.ts` 中的资源持有方式，确保文件工具在“停用后再启用”以及“停用后设置落盘失败触发可用性回滚”两条路径下，均持有全新或有效可用的旧格式文档读取能力与文件外传能力（消除已 abort `AbortController` 复用与 `FILE_TRANSFER_STOPPED` 假活故障）。
+- **解耦轻量有界文件读取**：抽出带路径授权与大小上限的文件字节读取能力供文件工具、会话导入、快捷操作导入共同复用，消除会话导入与快捷操作导入各自实例化完整文件工具服务的嵌套构造。
+
+### 2.2 会话／分支导出契约统一与死链移除
+
+- **统一“预览冻结、直接落盘”契约**：
+  - **完整会话导出**（`src/backend/chat/exports.ts`）：预览阶段生成并固定导出正文，保存阶段直接写出该冻结产物；移除保存时的二次全文重算、全文 SHA-256 比对及因渠道／模型显示名变更使已生成预览失效的限制。
+  - **分支导出**（`src/backend/chat/branch-exports.ts`）：保留预览冻结正文直接落盘；移除保存阶段的 `checkSources()` 来源版本新鲜度阻断，消除预览与保存链路中额外两次丢弃正文的 `SessionRepository.exportSessions()` 整会话快照物化（预览阶段如需核对仅查轻量标识／修订），删除 `reserve()` 中紧随 `frozen()` 之后的不可达条件分支。
+- **预览产物接管与任务受理同生命周期**：将分支导出冻结产物的占用从描述性的 `summarizeRequest()` 钩子中剥离，并入正式任务受理生命周期（优先复用操作身份），确保受理回执写入失败、调用前取消及 `cancelAndDrain()` 等所有未进入 `invoke()` 的路径均立即释放占用，消除 `BRANCH_EXPORT_BUSY` 泄漏与前端重试身份错位。
+- **导出发布脱离重型替换日志**：会话导出、分支导出、快捷操作导出、Agent 导出统一采用“同目录临时文件写入 + `rename` 原子发布”，脱离 `FileReplacementJournals`（`file-operator/transfer.ts`、`transfer-journal.ts`）与原生插件 ACL／扩展属性捕获状态机。具体契约：
+  - 保留目标并发修改检查，写入或发布失败时旧文件原样保留。
+  - **覆盖已有同名文件时不继承旧文件的 ACL、备用数据流与扩展属性**：导出物是应用生成的新产物，按目标目录的默认权限落盘。
+  - 临时文件使用可辨识的应用前缀命名，任何失败路径在 `finally` 中删除；进程崩溃可能在用户目录残留一个临时文件，不为此维护持久日志。
+  - `FileReplacementJournals` 与元数据保留继续服务文件工具的复制、移动、原子编辑以及全量恢复的文件替换，这些路径不在本条范围内。
+- **移除窗口端旧导出损坏残留链**：彻底删除 `src/tools/llm-chat/composables/features/useExportManager.ts` 及其在 `useSessionManager.ts`、`sessionLifecycleManager.ts`、`llmChatStore.ts` 中的失配包装与暴露；原旧导出测试中仍有价值的排版、来源名称、附件替换与角色筛选断言归并至共享排版或后台导出测试。同步清理死引用：`useSessionManager.test.ts` 中的 mock，以及 `src/tools/llm-chat/ARCHITECTURE.md`、`docs/architecture/composables-reference.md`、`docs/Plan/virtual-text-attachments.md` 中的相关描述。
+
+### 2.3 同机私有资产交付直通
+
+- **废除同机 Base64 分块断点续传协议**：移除 `src/tools/agent-manager/services/agentPrivateAssetClient.ts` 与 `src/backend/agents/private-assets.ts` 中的切片 `btoa` 编码、`beginUpload / appendUpload / discardUpload` 分块状态机、并发配额池、120s 超时清理、`Buffer` 反向重编码一致性核对及分块 SHA-256 重传校验；`AgentAssetSource` 的 `upload` 形态随之删除，只保留 `path`。
+- **统一交付通道为“本机路径”**：
+  - 本机文件选择器来源直接传递本地绝对路径，由后台执行复制。
+  - 内存 `Blob`、剪贴板媒体及导入时在窗口内拼出的资产包（`restoreAgentPrivateAssets`、`agentImportClient`，上限 256 MiB）：窗口通过平台文件门面一次性写入应用数据目录下的专用暂存子目录，再以路径提交。
+  - 暂存文件的清理归后台：消费完成或失败后删除位于该暂存子目录内的来源文件，后台启动时清空该目录；该目录之外的来源路径一律只读不删。
+
+---
+
+## 三、 恢复子系统降维、工具边界与总装配终态
+
+### 3.1 `repository-archive` 恢复流水线与界面大幅瘦身
+
+- **移除取证式多阶段恢复与二次合成归档**：删除 `src/backend/repository-archive/` 中将已移交历史救援目录包装为 `synthetic` 现场再次执行导出／核对／清理的 `tidyRetainedRecovery()` 流程、独立 Worker `VACUUM`（`storage-worker.ts`）及 `{ archived: true }` 永久墓碑栅栏；删除未登记恢复目录、未登记导入暂存、旧传输目录的多阶段办证式接管子系统及 `retainOrphanWorkspace()` 连续三次四万条目遍历。
+- **清理针对“另一个后台”的进程探测**：在 §1.0 成立后，记录中属于其他后台实例的所有者必然已退出，直接按中断处理。据此移除 `leases.ts`、`input-staging.ts`（`backendPid`）与 `file-operator/transfer-journal.ts`（`ownerAlive()`）中对后台进程的 `process.kill(pid, 0)` 探测。
+- **保留对原生解包方的存活判定**：`input-staging.ts` 中的 `record.pid` 指向宿主侧的解包进程，后台崩溃重启而宿主仍在解包是真实场景；这一处探测保留，作为“活跃私有输入所有权保护”的依据。
+- **导入暂存记录的连接**：若保留导入暂存记录，将其从每次调用重复打开／建表／关闭 `journal.sqlite` 改为单一长生命周期连接或直接并入既有后台状态库。
+- **极简用户恢复弹窗**：将 `src/views/Settings/general/RepositoryRecoveryDialog.vue` 重写收缩为面向普通桌面用户的直观操作：**展示未完成导入／遗留备份目录的路径与占用大小 + `[打开文件夹]` + `[一键清理已知私有临时文件]`**（保留活跃私有输入的所有权保护，未知外部文件原位保留并提示用户自行查看）。§1.4 列出的遗留备份与旧恢复目录在此统一呈现。
+
+### 3.2 后台工具边界、目录分层与总装配收口
+
+- **下架暂缓工具的后台注册**：从 `src/backend/tools/builtins.ts`、`builtin-descriptors.ts` 及 `services.ts` 的 `createBuiltinTools()` 中撤除 `data-filter` 与 `json-formatter` 的专用后台工具注册及 Agent 可调用入口（保留前端工作台所需的纯函数算法）；`text-diff` 仅保留文件安全编辑依赖的底层补丁能力，撤除多余独立暴露，并为存量绑定了已下架工具的 Agent 提供清晰的可行动提示。
+- **扶正模块依赖方向**：`src/backend/`、`src/shared/`、`src/background-runtime/` 对 `src/tools/` 的**值引用清零**——纯算法、排版函数与默认值常量下沉至 `src/shared/`，后台业务执行核心归位至 `src/backend/`。当前约 150 处后台引用与 40 余处共享层引用中，运行时函数与常量（如 `chat/pipeline-runtime.ts` 的处理器、`shared/chat/session-reading.ts` 的排版函数、`shared/chat/settings.ts` 的默认设置）全部纳入本轮。**纯类型引用（`import type`）本轮不强制搬迁**，作为分层尾项登记在主方案中；完成标准为上述三个目录对 `src/tools/` 只剩 `import type`。
+- **`BackendServices` 装配与关闭平铺**：将 `src/backend/services.ts` 构造函数的 36 个位置参数重构为单一具名配置对象（Options Bag）；将 `shutdown()` 中的 12 层嵌套 `try/finally` 与末尾裸顺序 `await` 链统一替换为平铺式异常隔离关闭流程（确保任一服务关闭抛错均不影响后续全部仓储与运行时的关闭排空，最后汇总抛出首个异常）。
+- **回归转正与文档状态同步**：将 `.tmp/backend-rebuild-review/` 下复现缺陷用的临时诊断转化为验证终态正确行为的正式回归测试，物理删除 `.tmp/backend-rebuild-review/` 目录，并在审查报告 §6 注明诊断已转正及对应的正式测试位置；按最终源码事实重写 `docs/Plan/chat-agent-tool-runtime-backend-rebuild.md` 的 §3、§4 现行状态与完成边界。
+
+---
+
+## 四、 严禁破坏的安全与一致性承重墙
+
+以下机制对应真实风险，重构瘦身过程中必须完整保留：
+
+1. **有副作用长任务的持久受理与排空**：持久受理记录、进程崩溃后的中断结算，以及取消任务后等待子进程与底层句柄彻底排空。
+2. **多窗口乐观并发控制**：并发编辑同一会话、智能体、用户档案或设置时的 `expectedRevision` 版本冲突拦截（CAS）。
+3. **Agent 文件沙箱安全边界**：`FileSecurity` 面向不可信外部路径与 Agent 工具调用的白名单／黑名单校验、符号链接越界拦截及敏感操作人工审批；以及 §1.1 中“外部内容决定的路径”的域内包含检查。
+4. **原子覆盖保护**：覆盖用户既有重要文件前的同目录临时文件写入与 `rename` 原子替换（写入失败保留原文件）；文件工具复制、移动、原子编辑的权限与扩展属性保留。
+5. **全量备份一致性屏障**：跨 SQLite 数据库执行全量备份或恢复时的一致快照与写入暂停屏障。
+6. **数据根目录独占**：§1.0 的宿主级独占锁是撤除其余跨进程防御的前提，不得弱化为心跳式或可降级的实现。
+
+---
+
+## 五、 终态验收
+
+以最终全量收口为准，全部通过才算完成：
+
+- **检索清零**（`src/` 范围，测试文件同样计入）：`proper-lockfile`；`beginUpload` / `appendUpload` / `discardUpload`；`useExportManager`；`tidyRetainedRecovery`；`__` 前缀的 `Backend` 元数据键的写入；对后台进程的 `process.kill(pid, 0)`（仅余 §3.1 保留的一处）；`src/backend`、`src/shared`、`src/background-runtime` 对 `src/tools/` 的值引用。
+- **脚本**：`bun run check:frontend`、`bun run build:vite`、`bun run check:platform-isolation`、`bun run test:backend-runtime`，以及受影响窗口端模块的相关 `bun run test:run` 用例；宿主原生端有改动时追加 `bun run check:backend:compile` 与 `bun run check:tauri-commands`。
+- **正式回归覆盖的行为**（由临时诊断转正）：分支导出停用再启用后可预览；设置落盘失败回滚后分支导出与文件工具均可用；受理失败与执行前取消后原预览可用新身份保存；文件工具重启后旧格式文档读取与文件外传可用；数据子目录为联接时读写正常，域内指向域外的链接被拦截。
+- **真实窗口走查**：第二个实例指向同一数据目录时被拒绝并有提示；恢复弹窗的目录展示、打开文件夹与一键清理；Agent 资产的文件选择与剪贴板粘贴导入；会话与分支导出覆盖已有文件。

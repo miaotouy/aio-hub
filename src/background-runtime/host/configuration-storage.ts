@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { lock } from "proper-lockfile";
 import { applicationPath, writeAtomic } from "./application-files";
 import type {
   LlmConfigurationFile,
@@ -18,55 +17,20 @@ export class NodeChannelFileStorage<
   constructor(
     private root: string,
     private files: readonly Name[],
-    private lockName: string
+    private namespace: string
   ) {}
   private assertFile(name: Name) {
     if (!this.files.includes(name)) throw new Error("渠道文件访问未授权");
   }
-  transaction<T>(
-    operation: (check: () => Promise<void>) => Promise<T>
-  ): Promise<T> {
+  transaction<T>(operation: () => Promise<T>): Promise<T> {
     const root =
       process.platform === "win32"
         ? path.resolve(this.root).toLowerCase()
         : path.resolve(this.root);
-    const key = root + "/" + this.lockName;
+    const key = root + "/" + this.namespace;
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
-      .then(async () => {
-        const dir = applicationPath(this.root, "llm-service");
-        await fs.mkdir(dir, { recursive: true });
-        const lockfilePath = applicationPath(
-          this.root,
-          "llm-service/" + this.lockName
-        );
-        let compromised: Error | undefined;
-        // proper-lockfile keys in-process ownership by this target, even with a custom lockfilePath.
-        const release = await lock(lockfilePath, {
-          realpath: false,
-          lockfilePath,
-          stale: 30000,
-          update: 5000,
-          retries: { retries: 200, factor: 1, minTimeout: 25, maxTimeout: 25 },
-          onCompromised: (error) => {
-            compromised = error;
-          },
-        });
-        const check = async () => {
-          if (compromised)
-            throw Object.assign(new Error("渠道配置保存锁已失效，请重试"), {
-              cause: compromised,
-            });
-        };
-        try {
-          await check();
-          return await operation(check);
-        } finally {
-          await release().catch((error) => {
-            if (!compromised) throw error;
-          });
-        }
-      });
+      .then(operation);
     queues.set(key, task);
     const settled = () => {
       if (queues.get(key) === task) queues.delete(key);
@@ -98,12 +62,12 @@ export class NodeConfigurationStorage extends NodeChannelFileStorage<LlmConfigur
     super(
       root,
       ["profiles.json", "secrets.dat", "secrets.dat.bak"],
-      "profiles.electron-lock"
+      "profiles"
     );
   }
 }
 export class NodeKeyStateStorage extends NodeChannelFileStorage<"key-states.json"> {
   constructor(root: string) {
-    super(root, ["key-states.json"], "key-states.electron-lock");
+    super(root, ["key-states.json"], "key-states");
   }
 }

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WorldbooksRepository } from "./repository";
+import { openSessionDatabase } from "../chat/database";
 import { ChatContextConfiguration } from "../chat/context-configuration";
 import { BackgroundRuntimeServices } from "../../background-runtime/services";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../background-runtime/protocol";
@@ -388,4 +389,38 @@ it("resolves concurrent import names and equivalent content atomically with dura
     "Shared",
     "Shared (1)",
   ]);
+});
+
+it("prunes accumulated edit receipts with the next accepted write and keeps that receipt replayable after restart", async () => {
+  const owner = create();
+  const book = await insert(owner);
+  const db = await openSessionDatabase(
+    path.join(root, "backend/worldbooks.sqlite")
+  );
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const insert = db.prepare("INSERT INTO worldbook_operations VALUES(?,?,?)");
+    for (let index = 0; index < 200; index++)
+      insert.run("legacy-" + index, "old", "{}");
+    db.exec("COMMIT");
+    const command: WorldbooksWrite = {
+      operationId: "bounded",
+      changes: [
+        {
+          id: "book",
+          expectedRevision: book.revision,
+          metadata: { name: "Edited" },
+        },
+      ],
+    };
+    const receipt = await owner.write(command);
+    expect(
+      db.prepare("SELECT count(*) AS total FROM worldbook_operations").get()
+        ?.total
+    ).toBe(64);
+    expect(await create().write(command)).toEqual(receipt);
+    expect((await owner.read("book")).metadata.name).toBe("Edited");
+  } finally {
+    db.close();
+  }
 });

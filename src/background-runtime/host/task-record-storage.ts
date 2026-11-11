@@ -24,7 +24,7 @@ export class NodeTaskRecordStorage implements ChannelTaskRecordStorage {
       const info = await file.stat();
       if (!info.isFile() || info.size > MAX_BYTES)
         throw new Error("请求记录文件大小无效");
-      const buffer = Buffer.alloc(MAX_BYTES + 1);
+      const buffer = Buffer.alloc(info.size + 1);
       let size = 0;
       while (size < buffer.length) {
         const { bytesRead } = await file.read(
@@ -36,7 +36,14 @@ export class NodeTaskRecordStorage implements ChannelTaskRecordStorage {
         if (!bytesRead) break;
         size += bytesRead;
       }
-      if (size > MAX_BYTES) throw new Error("请求记录文件过大");
+      const after = await file.stat();
+      if (
+        size !== info.size ||
+        after.size !== info.size ||
+        after.mtimeMs !== info.mtimeMs ||
+        after.ctimeMs !== info.ctimeMs
+      )
+        throw new Error("请求记录文件在读取期间发生变化，请重新加载");
 
       return JSON.parse(
         new TextDecoder("utf-8", { fatal: true }).decode(

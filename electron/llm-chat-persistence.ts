@@ -16,7 +16,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { lock } from "proper-lockfile";
 import { applicationPath, relativeApplicationPath } from "./application-path";
 
 const TOMBSTONE_REVISION = Number.MAX_SAFE_INTEGER;
@@ -135,44 +134,15 @@ export class LlmChatPersistence {
     );
     return task;
   }
-  private async withLock<T>(
+  private async withFileQueue<T>(
     relative: string,
-    operation: (check: () => Promise<void>) => Promise<T>
+    operation: () => Promise<T>
   ): Promise<T> {
     const target = applicationPath(this.root, relative);
     const key = process.platform === "win32" ? target.toLowerCase() : target;
     const task = (pathQueues.get(key) ?? Promise.resolve())
       .catch(() => {})
-      .then(async () => {
-        await fs.mkdir(path.dirname(target), { recursive: true });
-        const lockfilePath = applicationPath(
-          this.root,
-          relative + ".electron-lock"
-        );
-        let compromised: Error | undefined;
-        const release = await lock(target, {
-          realpath: false,
-          lockfilePath,
-          stale: 30000,
-          update: 5000,
-          retries: { retries: 200, factor: 1, minTimeout: 25, maxTimeout: 25 },
-          onCompromised: (error) => {
-            compromised = error;
-          },
-        });
-        const check = async () => {
-          if (compromised)
-            throw new Error("会话保存锁已失效，请重试", { cause: compromised });
-        };
-        try {
-          await check();
-          return await operation(check);
-        } finally {
-          await release().catch((error) => {
-            if (!compromised) throw error;
-          });
-        }
-      });
+      .then(operation);
     pathQueues.set(key, task);
     try {
       return await task;
@@ -205,11 +175,7 @@ export class LlmChatPersistence {
       return { exists: true, valid: false, revision: 0 };
     }
   }
-  private async replace(
-    relative: string,
-    content: string,
-    check: () => Promise<void>
-  ) {
+  private async replace(relative: string, content: string) {
     const target = applicationPath(this.root, relative);
     await fs.mkdir(path.dirname(target), { recursive: true });
     const tempRelative = path.posix.join(
@@ -231,7 +197,6 @@ export class LlmChatPersistence {
       } finally {
         await handle.close();
       }
-      await check();
 
       const start = performance.now();
       await fs.rename(temp, target);
@@ -244,7 +209,7 @@ export class LlmChatPersistence {
     return this.track(async () => {
       const request = parseRequest(value),
         relative = targetPath(request);
-      return this.withLock(relative, async (check) => {
+      return this.withFileQueue(relative, async () => {
         const current = await this.revision(relative);
         let deletedRevision = 0;
         if (request.sessionId) {
@@ -283,10 +248,10 @@ export class LlmChatPersistence {
             } catch {
               /* Preserve the last valid backup when the primary is damaged. */
             }
-            if (valid) await this.replace(relative + ".bak", previous, check);
+            if (valid) await this.replace(relative + ".bak", previous);
           }
         }
-        const timing = await this.replace(relative, request.content, check);
+        const timing = await this.replace(relative, request.content);
         return {
           outcome: "committed" as const,
           revision: request.revision,
@@ -300,7 +265,7 @@ export class LlmChatPersistence {
     return this.track(async () => {
       const id = sessionId(object(value).sessionId),
         relative = "llm-chat/sessions/" + id + ".json";
-      return this.withLock(relative, async (check) => {
+      return this.withFileQueue(relative, async () => {
         await this.replace(
           "llm-chat/sessions-tombstones/" + id + ".json",
           JSON.stringify({
@@ -310,18 +275,14 @@ export class LlmChatPersistence {
               committedAt: new Date().toISOString(),
             },
             sessionId: id,
-          }),
-          check
+          })
         );
         const snapshots = "llm-chat/request-snapshots/" + id + ".json";
-        await this.withLock(snapshots, async (snapshotCheck) => {
-          await snapshotCheck();
-          await check();
+        await this.withFileQueue(snapshots, async () => {
           await fs.rm(applicationPath(this.root, snapshots), {
             force: true,
           });
         });
-        await check();
         const target = applicationPath(this.root, relative);
         try {
           await fs.lstat(target);
@@ -335,7 +296,6 @@ export class LlmChatPersistence {
           "llm-chat/sessions-trash/" + id + "." + randomUUID() + ".json"
         );
         await fs.mkdir(path.dirname(trash), { recursive: true });
-        await check();
         await fs.rename(target, trash);
         return { movedToTrash: true };
       });

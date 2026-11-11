@@ -588,7 +588,8 @@ it("reloads restored VCP history and validates all resident files before the dat
     "vcp-connector/distributed-config.json": '{"enableBridge":"invalid"}',
     "vcp-connector/messages.json": '{"list":[{"type":"invalid"}]}',
     "vcp-connector/emoticon_library.json": '{"items":[{}]}',
-    "backend/startup/tasks.json": '{"version":1,"tasks":{},"operations":[]}',
+    "backend/startup/tasks.json":
+      '{"version":1,"tasks":{"vcp":{"enabled":"invalid"}}}',
   })) {
     const incoming = await importFiles({
       [relative]: content,

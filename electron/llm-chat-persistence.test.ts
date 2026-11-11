@@ -16,9 +16,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { spawn } from "node:child_process";
-import { lock } from "proper-lockfile";
 import { LlmChatPersistence } from "./llm-chat-persistence";
 
 let directory: string, root: string, store: LlmChatPersistence;
@@ -258,85 +255,17 @@ describe("LLM persistence public file and revision contract", () => {
   });
   it("drains accepted writes before shutdown and rejects new writes while draining", async () => {
     await store.write(request());
-    const filename = path.join(root, "llm-chat/sessions/session-1.json");
-    const release = await lock(filename, {
-      realpath: false,
-      lockfilePath: filename + ".electron-lock",
-      stale: 30000,
-      update: 5000,
-    });
-    try {
-      const saving = store.write(request("session", 2));
-      const stopping = store.shutdown();
-      expect(store.hasPendingOperations).toBe(true);
-      await expect(store.write(request("session", 3))).rejects.toThrow(
-        "正在退出"
-      );
-      await release();
-      await stopping;
-      await saving;
-      expect(store.hasPendingOperations).toBe(false);
-      expect(
-        (await read("sessions/session-1.json"))._persistence.revision
-      ).toBe(2);
-    } finally {
-      await release().catch(() => {});
-    }
-  });
-  it("waits for another process's lease before evaluating the current revision", async () => {
-    await store.write(request("session", 2));
-    const filename = path.join(root, "llm-chat/sessions/session-1.json");
-    const release = await lock(filename, {
-      realpath: false,
-      lockfilePath: filename + ".electron-lock",
-      stale: 30000,
-      update: 5000,
-    });
-    const worker = path.join(directory, "writer.ts"),
-      source = pathToFileURL(
-        path.resolve("electron/llm-chat-persistence.ts")
-      ).href;
-    await fs.writeFile(
-      worker,
-      "import {LlmChatPersistence} from " +
-        JSON.stringify(source) +
-        ';const store=new LlmChatPersistence(process.argv[2]);console.log("ready");const saving=store.write(JSON.parse(process.argv[3]));setTimeout(()=>console.log("waiting"),200);console.log(JSON.stringify(await saving));await store.shutdown();'
+    const saving = store.write(request("session", 2));
+    const stopping = store.shutdown();
+    expect(store.hasPendingOperations).toBe(true);
+    await expect(store.write(request("session", 3))).rejects.toThrow(
+      "正在退出"
     );
-    const child = spawn(
-      "bun",
-      [worker, root, JSON.stringify(request("session", 3))],
-      { stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
+    await stopping;
+    expect(store.hasPendingOperations).toBe(false);
+    expect((await read("sessions/session-1.json"))._persistence.revision).toBe(
+      2
     );
-    let output = "",
-      errors = "";
-    child.stdout.on("data", (data) => {
-      output += String(data);
-    });
-    child.stderr.on("data", (data) => {
-      errors += String(data);
-    });
-    const exited = new Promise<number | null>((resolve, reject) => {
-      child.once("error", reject);
-      child.once("exit", resolve);
-    });
-    try {
-      await vi.waitFor(() => expect(output).toContain("waiting"));
-      expect(output.trim().split(/\r?\n/)).toEqual(["ready", "waiting"]);
-      // While this process owns the lease, a newer commit becomes visible to the waiting writer.
-      await fs.writeFile(filename, request("session", 4).content);
-      await release();
-      expect(await exited, errors).toBe(0);
-      expect(JSON.parse(output.trim().split(/\r?\n/).at(-1)!)).toMatchObject({
-        outcome: "staleRejected",
-        revision: 4,
-      });
-      expect(
-        (await read("sessions/session-1.json"))._persistence.revision
-      ).toBe(4);
-    } finally {
-      child.kill();
-      await exited.catch(() => {});
-      await release().catch(() => {});
-    }
+    await expect(saving).resolves.toMatchObject({ outcome: "committed" });
   });
 });

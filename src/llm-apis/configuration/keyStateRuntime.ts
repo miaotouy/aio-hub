@@ -204,7 +204,7 @@ export class LlmKeyState {
       );
     }
     const profile = "profile" in command ? command.profile : undefined;
-    const task = this.storage.transaction(async (check) => {
+    const task = this.storage.transaction(async () => {
       let stored: KeyStatesStorage & { version?: string } = empty();
       try {
         const content = await this.storage.readOptional("key-states.json");
@@ -337,7 +337,6 @@ export class LlmKeyState {
         };
       }
       if (dirty) {
-        await check();
         await this.storage.writeAtomic(
           "key-states.json",
           JSON.stringify({ ...state.value, version: "1.1.0" }, null, 2)

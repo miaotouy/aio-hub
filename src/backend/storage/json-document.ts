@@ -31,7 +31,7 @@ interface JsonTransactionOptions {
 }
 const queues = new Map<string, Promise<unknown>>();
 /** Old private metadata is ignored on read and stripped by the next ordinary write. */
-function businessDocument(value: Record<string, unknown>) {
+export function businessDocument(value: Record<string, unknown>) {
   return Object.fromEntries(
     Object.entries(value).filter(([key]) => !/^__.*Backend$/.test(key))
   );

@@ -4,7 +4,7 @@ import { withinPath } from "../../background-runtime/host/file-security";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { lock } from "proper-lockfile";
+import { businessDocument } from "../storage/json-document";
 import {
   containedApplicationPath,
   applicationPath,
@@ -18,8 +18,7 @@ import type {
   VcpEmoticonSnapshot,
 } from "../../shared/vcp/emoticons";
 import { ToolRuntimeError } from "../tools/types";
-const FILE = "vcp-connector/emoticon_library.json",
-  META = "__vcpEmoticonsBackend";
+const FILE = "vcp-connector/emoticon_library.json";
 const LIMIT = 8 * 1024 * 1024,
   MAX_ITEMS = 20000,
   MAX_ENTRIES = 100000;
@@ -89,19 +88,16 @@ function parseIndex(raw: string | null): Record<string, unknown> {
       !document.items.every(entry)
     )
       fail("表情包索引格式无效，原文件已保留，请修复后刷新");
-    const meta = document[META];
     if (
-      meta !== undefined &&
-      (!object(meta) ||
-        meta.version !== 1 ||
-        typeof meta.source !== "string" ||
-        !/^[a-f0-9]{64}$/.test(meta.source))
+      document.source !== undefined &&
+      (typeof document.source !== "string" ||
+        !/^[a-f0-9]{64}$/.test(document.source))
     )
-      fail("表情包索引保存记录无效，原文件已保留，请修复后刷新");
+      fail("表情包索引来源无效，请检查文件后刷新");
   } catch {
     fail("表情包索引格式无效，原文件已保留，请修复后刷新");
   }
-  return document;
+  return businessDocument(document);
 }
 /** Owns directory traversal and cache writes independently of WebSocket/page lifetime. */
 export class VcpEmoticonIndex {
@@ -118,8 +114,6 @@ export class VcpEmoticonIndex {
   private raw: string | null = null;
   private document: Record<string, unknown> = { items: [] };
   private loaded = false;
-  private release?: () => Promise<void>;
-  private compromised = false;
   private closing = false;
   private running?: Promise<void>;
   private requested = false;
@@ -217,7 +211,6 @@ export class VcpEmoticonIndex {
     try {
       await previous;
       await this.running;
-      await this.ensureOwner();
       return await action();
     } finally {
       if (restoring) {
@@ -243,41 +236,11 @@ export class VcpEmoticonIndex {
     if (paths && !paths.some((path) => path.toLowerCase() === FILE)) return;
     parseIndex(await read(applicationPath(this.root, FILE)));
   }
-  private async ensureOwner() {
-    if (this.compromised) fail("表情包索引写锁失效，请重新启动应用");
-    const target = applicationPath(this.root, "vcp-connector/emoticons.lock");
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    try {
-      this.release ??= await lock(target, {
-        realpath: false,
-        lockfilePath: target,
-        stale: 30000,
-        update: 5000,
-        retries: 0,
-        onCompromised: () => {
-          this.compromised = true;
-          this.scan?.abort();
-          this.state.status = "error";
-          this.state.error = "表情包索引写锁失效，请重新启动应用";
-          this.publish();
-        },
-      });
-    } catch {
-      fail("表情包索引正在由其他实例使用，请关闭该实例后刷新");
-    }
-  }
   private async load() {
     if (this.loaded) return;
-    await this.ensureOwner();
-    try {
-      this.raw = await read(applicationPath(this.root, FILE));
-      this.document = parseIndex(this.raw);
-      this.loaded = true;
-    } catch (e) {
-      await this.release?.();
-      this.release = undefined;
-      throw e;
-    }
+    this.raw = await read(applicationPath(this.root, FILE));
+    this.document = parseIndex(this.raw);
+    this.loaded = true;
   }
   private async reconcile(force: boolean, signal: AbortSignal) {
     const saved = await this.settings.read("connection");
@@ -306,8 +269,7 @@ export class VcpEmoticonIndex {
     await this.load();
     signal.throwIfAborted();
     const fingerprint = hash(source);
-    const meta = this.document[META];
-    if (!this.scanned && object(meta) && meta.source === fingerprint) {
+    if (!this.scanned && this.document.source === fingerprint) {
       this.state.items = (this.document.items as VcpEmoticonEntry[]).map(
         ({ category, filename, searchKey }) => ({
           category,
@@ -403,19 +365,23 @@ export class VcpEmoticonIndex {
     source: string,
     signal: AbortSignal
   ) {
-    if (this.compromised) fail("表情包索引写锁失效，请重新启动应用");
     const filename = applicationPath(this.root, FILE);
     if ((await read(filename)) !== this.raw)
       fail("表情包索引已有外部修改，请保留文件并重新启动应用");
     const document = {
       ...this.document,
       items,
-      [META]: { version: 1, source },
+      source,
     };
     const content = JSON.stringify(document);
     if (Buffer.byteLength(content) > LIMIT)
       fail("表情包索引超过大小限制，请整理后刷新");
-    if (this.raw !== null && this.document[META] === undefined) {
+    if (
+      this.raw !== null &&
+      (this.document.items as Record<string, unknown>[]).some(
+        (item) => typeof item.url === "string"
+      )
+    ) {
       await writeAtomic(
         applicationPath(
           this.root,
@@ -426,7 +392,6 @@ export class VcpEmoticonIndex {
       );
     }
     signal.throwIfAborted();
-    if (this.compromised) fail("表情包索引写锁失效，请重新启动应用");
     await writeAtomic(filename, content, 0o600);
     // Advance disk CAS even if cancellation arrived during the atomic write.
     this.raw = content;
@@ -435,11 +400,6 @@ export class VcpEmoticonIndex {
   async shutdown() {
     this.closing = true;
     this.scan?.abort();
-    try {
-      await this.running;
-    } finally {
-      await this.release?.();
-      this.release = undefined;
-    }
+    await this.running;
   }
 }

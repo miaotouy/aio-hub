@@ -8,9 +8,7 @@ export type LlmConfigurationStorage = ChannelFileStorage<LlmConfigurationFile>;
 
 /** Host-neutral transaction port over a fixed set of channel files. */
 export interface ChannelFileStorage<Name extends string> {
-  transaction<T>(
-    operation: (check: () => Promise<void>) => Promise<T>
-  ): Promise<T>;
+  transaction<T>(operation: () => Promise<T>): Promise<T>;
   readOptional(name: Name): Promise<string | undefined>;
   writeAtomic(name: Name, content: string): Promise<void>;
 }

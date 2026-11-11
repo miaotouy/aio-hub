@@ -286,7 +286,7 @@ describe("User profile backend ownership", () => {
     ).toEqual(used);
     expect((await repository.resolve(""))?.id).toBeUndefined();
   });
-  it("rejects incomplete data, unsafe identifiers and application path redirects", async () => {
+  it("rejects incomplete data and unsafe identifiers while allowing mounted private storage", async () => {
     const repository = new UserProfileRepository(root);
     await expect(
       save(repository, { ...fixture(), regexConfig: undefined })
@@ -307,8 +307,15 @@ describe("User profile backend ownership", () => {
         path.join(root, "user-profile-manager/user-profiles"),
         "junction"
       );
-      await expect(save(repository)).rejects.toThrow("重定向链接");
-      expect(await fs.readdir(external)).toEqual([]);
+      await expect(save(repository)).resolves.toMatchObject({ revision: 1 });
+      expect(
+        JSON.parse(
+          await fs.readFile(
+            path.join(external, "profile-1/profile.json"),
+            "utf8"
+          )
+        )
+      ).toMatchObject({ id: "profile-1" });
     } finally {
       await fs.rm(path.join(root, "user-profile-manager/user-profiles"), {
         force: true,
@@ -328,12 +335,12 @@ describe("User profile backend ownership", () => {
         expectedRevision: null,
         operationId: "rpc",
       });
-      await services.userProfiles.close();
+      await services.shutdown();
       expect(await accepted).toMatchObject({ revision: 1 });
       expect(changed).toHaveBeenCalledTimes(1);
       await expect(
         services.call("userProfiles.list", null)
-      ).rejects.toMatchObject({ code: "USER_PROFILES_STOPPED" });
+      ).rejects.toMatchObject({ code: "RUNTIME_STOPPED" });
       expect(
         await new UserProfileRepository(root).resolve("profile-1")
       ).toMatchObject({ content: "saved persona" });
@@ -341,4 +348,68 @@ describe("User profile backend ownership", () => {
       await services.shutdown();
     }
   });
+});
+
+it("bounds accumulated edit receipts, keeps usage retries in memory and retains only the original migration backup", async () => {
+  const profile = fixture();
+  const original = JSON.stringify(profile);
+  const projection = await put(location(), original);
+  const repository = new UserProfileRepository(root);
+  const draft = (await repository.get(profile.id))!;
+  const backups = path.join(
+    root,
+    "user-profile-manager/repository-backups/profile-1"
+  );
+  const before = await fs.readdir(backups);
+  const authority = path.join(root, "user-profile-manager/repository.json");
+  const record = JSON.parse(await fs.readFile(authority, "utf8"));
+  record.operations = Object.fromEntries(
+    Array.from({ length: 200 }, (_, index) => [
+      "old-" + index,
+      {
+        fingerprint: "a".repeat(64),
+        receipt: {
+          id: profile.id,
+          revision: 1,
+          deleted: false,
+          settingsRevision: 1,
+          globalProfileId: null,
+        },
+      },
+    ])
+  );
+  await fs.writeFile(authority, JSON.stringify(record));
+  const receipt = await save(
+    repository,
+    { ...draft, content: "Edited" },
+    draft.repositoryRevision,
+    "1"
+  );
+  const afterSave = JSON.parse(await fs.readFile(authority, "utf8"));
+  expect(Object.keys(afterSave.operations)).toHaveLength(64);
+  const used = await repository.markUsed({
+    id: profile.id,
+    operationId: "usage",
+  });
+  expect(
+    await repository.markUsed({ id: profile.id, operationId: "usage" })
+  ).toEqual(used);
+  expect(JSON.parse(await fs.readFile(authority, "utf8")).operations).toEqual(
+    afterSave.operations
+  );
+  await fs.writeFile(
+    projection,
+    JSON.stringify({ ...profile, content: "External" })
+  );
+  const refreshed = await repository.refreshFile({
+    id: profile.id,
+    operationId: "refresh",
+    expectedRevision: receipt.revision,
+  });
+  expect(refreshed.profile?.content).toBe("External");
+  expect(await fs.readdir(backups)).toEqual(before);
+  expect(await fs.readFile(path.join(backups, before[0]), "utf8")).toBe(
+    original
+  );
+  await repository.close();
 });

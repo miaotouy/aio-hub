@@ -21,24 +21,23 @@ afterEach(async () => {
   if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
     await fs.rm(root, { recursive: true, force: true });
 });
-it("flushes retained messages on exit, backs up legacy bytes once and replays clear receipts across restart", async () => {
+it("flushes retained messages, ignores old private metadata and keeps clear retries within the owner lifetime", async () => {
   const original =
     "\uFEFF" +
-    JSON.stringify({ list: [message("old")], future: { keep: true } });
+    JSON.stringify({
+      list: [message("old")],
+      future: { keep: true },
+      __vcpRuntimeBackend: "obsolete",
+    });
   await fs.writeFile(file(), original);
   await history.initialize();
+  expect(await fs.readFile(file(), "utf8")).toBe(original);
   await history.append(message("new"), 1);
   await history.shutdown();
-  const backups = path.join(root, "vcp-connector/backups");
-  const names = await fs.readdir(backups);
-  expect(names).toHaveLength(1);
-  expect(await fs.readFile(path.join(backups, names[0]), "utf8")).toBe(
-    original
-  );
-  const stored = JSON.parse(await fs.readFile(file(), "utf8"));
-  expect(stored).toMatchObject({
+  expect(JSON.parse(await fs.readFile(file(), "utf8"))).toEqual({
     future: { keep: true },
-    list: [{ data: { content: "new" } }],
+    list: [expect.objectContaining({ data: { content: "new" } })],
+    sequence: 2,
   });
   history = new VcpHistory(root, () => {});
   await history.initialize();
@@ -46,16 +45,18 @@ it("flushes retained messages on exit, backs up legacy bytes once and replays cl
     sequence = history.sequence;
   const receipt = await history.clear(id, sequence);
   await history.append(message("after clear"), 10);
+  expect(await history.clear(id, sequence)).toEqual(receipt);
   await history.shutdown();
   history = new VcpHistory(root, () => {});
   await history.initialize();
-  expect(await history.clear(id, sequence)).toEqual(receipt);
+  await expect(history.clear(id, sequence)).rejects.toMatchObject({
+    code: "VCP_HISTORY_CONFLICT",
+  });
   expect(history.messages).toHaveLength(1);
-  expect(await fs.readdir(backups)).toEqual(names);
   if (process.platform !== "win32")
     expect((await fs.stat(file())).mode & 0o777).toBe(0o600);
 });
-it("keeps corrupt bytes recoverable, can retry loading, and refuses a competing physical owner", async () => {
+it("keeps corrupt bytes recoverable and can retry loading", async () => {
   await fs.writeFile(file(), "{broken");
   await expect(history.initialize()).rejects.toMatchObject({
     code: "VCP_HISTORY_INVALID",
@@ -65,17 +66,6 @@ it("keeps corrupt bytes recoverable, can retry loading, and refuses a competing 
   await fs.writeFile(file(), JSON.stringify({ list: [] }));
   await history.initialize();
   expect(history.error).toBe("");
-  const second = new VcpHistory(root, () => {});
-  try {
-    await expect(second.initialize()).rejects.toMatchObject({
-      code: "VCP_RUNTIME_IN_USE",
-    });
-    await expect(
-      second.archiveScope(async () => {}, true)
-    ).rejects.toMatchObject({ code: "VCP_RUNTIME_IN_USE" });
-  } finally {
-    await second.shutdown();
-  }
 });
 it("clear is compare-and-swap and external writes are preserved", async () => {
   await history.append(message("one"), 10);
@@ -136,7 +126,7 @@ it("flushes debounced history before capture and queues later messages until rel
     await next.shutdown();
   }
 });
-it("reloads imported history without reacquiring its own lock and keeps subsequent clear receipts", async () => {
+it("reloads imported history, retries a clear in memory and retains its sequence across restart", async () => {
   await history.append(message("old"), 10);
   const imported = JSON.stringify({
     list: [message("imported")],
@@ -152,10 +142,14 @@ it("reloads imported history without reacquiring its own lock and keeps subseque
   const id = crypto.randomUUID(),
     before = history.sequence;
   const receipt = await history.clear(id, before);
+  expect(await history.clear(id, before)).toEqual(receipt);
   await history.shutdown();
   history = new VcpHistory(root, () => {});
   await history.initialize();
-  expect(await history.clear(id, before)).toEqual(receipt);
+  expect(history.sequence).toBe(receipt.sequence);
+  await expect(history.clear(id, before)).rejects.toMatchObject({
+    code: "VCP_HISTORY_CONFLICT",
+  });
   expect(JSON.parse(await fs.readFile(file(), "utf8")).future).toEqual({
     keep: true,
   });

@@ -4,10 +4,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createModuleLogger } from "../logging";
 import {
-  applicationPath,
   absoluteFilePath,
   canonicalPath,
 } from "../../background-runtime/host/application-files";
+import { readVcpDistributedConfig } from "../vcp/config";
 import { FileSecurity } from "../../background-runtime/host/file-security";
 import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
@@ -112,62 +112,17 @@ export class FileTransferRuntime {
     localPath(value.path);
   }
   private async enabled() {
-    const relative = "vcp-connector/distributed-config.json";
-    const target = applicationPath(this.root, relative);
-    let file;
+    let config;
     try {
-      file = await fs.open(target, "r");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
+      config = await readVcpDistributedConfig(this.root);
+    } catch {
+      fail(
+        "FILE_TRANSFER_CONFIG",
+        "VCP 外部文件传输配置损坏，请检查并重新保存节点设置"
+      );
     }
-    try {
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size > 1024 * 1024)
-        fail("FILE_TRANSFER_CONFIG", "VCP 节点配置过大或格式无效，请检查配置");
-      const buffer = Buffer.alloc(1024 * 1024 + 1);
-      let bytes = 0;
-      while (bytes < buffer.length) {
-        const read = await file.read(
-          buffer,
-          bytes,
-          buffer.length - bytes,
-          null
-        );
-        if (!read.bytesRead) break;
-        bytes += read.bytesRead;
-      }
-      if (bytes > 1024 * 1024)
-        fail("FILE_TRANSFER_CONFIG", "VCP 节点配置超过大小限制");
-      let config;
-      try {
-        config = JSON.parse(
-          new TextDecoder("utf-8", { fatal: true }).decode(
-            buffer.subarray(0, bytes)
-          )
-        );
-      } catch {
-        fail(
-          "FILE_TRANSFER_CONFIG",
-          "VCP 外部文件传输配置损坏，请检查并重新保存节点设置"
-        );
-      }
-      if (
-        !config ||
-        typeof config !== "object" ||
-        Array.isArray(config) ||
-        (config.externalFileTransferEnabled !== undefined &&
-          typeof config.externalFileTransferEnabled !== "boolean")
-      )
-        fail(
-          "FILE_TRANSFER_CONFIG",
-          "VCP 外部文件传输配置无效，请重新保存节点设置"
-        );
-      if (config.externalFileTransferEnabled === false)
-        fail("FILE_TRANSFER_DISABLED", "当前节点已关闭 VCP 外部文件传输能力");
-    } finally {
-      await file.close();
-    }
+    if (!config.externalFileTransferEnabled)
+      fail("FILE_TRANSFER_DISABLED", "当前节点已关闭 VCP 外部文件传输能力");
   }
   private reserve(serverId: string) {
     if (this.stopping) fail("FILE_TRANSFER_STOPPED", "文件外传服务正在关闭");

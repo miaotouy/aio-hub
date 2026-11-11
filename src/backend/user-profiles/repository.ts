@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { lock } from "proper-lockfile";
+import { boundedOperationReceipts } from "../storage/operation-receipts";
 import {
   applicationPath,
   writeAtomic,
@@ -119,6 +119,10 @@ export class UserProfileRepository {
   private readonly logger = createModuleLogger("backend/user-profiles");
   private pending = new Set<Promise<unknown>>();
   private stopping = false;
+  private usageReceipts = new Map<
+    string,
+    { fingerprint: string; receipt: UserProfileReceipt }
+  >();
   constructor(
     private readonly root: string,
     private readonly onChanged?: () => void
@@ -144,9 +148,7 @@ export class UserProfileRepository {
       throw error;
     }
   }
-  private transaction<T>(
-    operation: (state: State, check: () => Promise<void>) => Promise<T>
-  ): Promise<T> {
+  private transaction<T>(operation: (state: State) => Promise<T>): Promise<T> {
     if (this.stopping)
       return Promise.reject(
         new UserProfileRepositoryError(
@@ -160,34 +162,7 @@ export class UserProfileRepository {
         : path.resolve(this.root);
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
-      .then(async () => {
-        await fs.mkdir(await this.safe(base), { recursive: true });
-        let compromised: Error | undefined;
-        const release = await lock(await this.safe(base), {
-          realpath: false,
-          lockfilePath: await this.safe(`${base}/repository.lock`),
-          stale: 30000,
-          update: 5000,
-          retries: { retries: 200, factor: 1, minTimeout: 25, maxTimeout: 25 },
-          onCompromised: (error) => {
-            compromised = error;
-          },
-        });
-        const check = async () => {
-          if (compromised)
-            fail("USER_PROFILE_LOCK_LOST", "用户档案保存锁已失效，请重试");
-          await this.safe(filename);
-          await this.safe(`${base}/repository.lock`);
-        };
-        try {
-          await check();
-          return await operation(await this.read(check), check);
-        } finally {
-          await release().catch((error) => {
-            if (!compromised) throw error;
-          });
-        }
-      });
+      .then(async () => operation(await this.read()));
     queues.set(key, task);
     this.pending.add(task);
     void task
@@ -198,9 +173,9 @@ export class UserProfileRepository {
       .catch(() => {});
     return task;
   }
-  private async read(check: () => Promise<void>): Promise<State> {
+  private async read(): Promise<State> {
     const raw = await this.optional(filename);
-    if (raw === null) return this.migrate(check);
+    if (raw === null) return this.migrate();
     try {
       const state = JSON.parse(raw) as State;
       if (
@@ -241,8 +216,8 @@ export class UserProfileRepository {
       );
     }
   }
-  private async commit(state: State, check: () => Promise<void>) {
-    await check();
+  private async commit(state: State) {
+    state.operations = boundedOperationReceipts(state.operations);
     await writeAtomic(
       await this.safe(filename),
       JSON.stringify(state, null, 2)
@@ -274,7 +249,6 @@ export class UserProfileRepository {
         "USER_PROFILE_EXTERNAL_CHANGED",
         "档案文件有外部改动，请保留草稿并刷新配置后合并"
       );
-    if (raw !== null) await this.backup(id, raw);
     await writeAtomic(
       await this.safe(relative),
       JSON.stringify(record.document, null, 2)
@@ -367,7 +341,7 @@ export class UserProfileRepository {
         .map((entry) => entry.name);
     return document(profile, id);
   }
-  private async migrate(check: () => Promise<void>): Promise<State> {
+  private async migrate(): Promise<State> {
     const state: State = {
       schema: 1,
       profiles: {},
@@ -484,7 +458,7 @@ export class UserProfileRepository {
     }
     state.globalProfileId =
       selections.find((id) => own(state.profiles, id)?.document) ?? null;
-    await this.commit(state, check);
+    await this.commit(state);
     return state;
   }
   async list(): Promise<UserProfileRepositorySnapshot> {
@@ -569,16 +543,13 @@ export class UserProfileRepository {
     state: State,
     operationId: string,
     fingerprint: string,
-    receipt: UserProfileReceipt,
-    check: () => Promise<void>
+    receipt: UserProfileReceipt
   ) {
-    Object.defineProperty(state.operations, operationId, {
+    state.operations = boundedOperationReceipts(state.operations, {
+      id: operationId,
       value: { fingerprint, receipt },
-      enumerable: true,
-      configurable: true,
-      writable: true,
     });
-    await this.commit(state, check);
+    await this.commit(state);
     try {
       this.onChanged?.();
     } catch {
@@ -598,7 +569,7 @@ export class UserProfileRepository {
         profile,
       ] as unknown as JsonValue)
     );
-    return this.transaction(async (state, check) => {
+    return this.transaction(async (state) => {
       const replay = this.replay(state, command.operationId, fingerprint);
       if (replay) return replay;
       const previous = own(state.profiles, id);
@@ -620,7 +591,6 @@ export class UserProfileRepository {
           after: hash(JSON.stringify(profile, null, 2)),
         },
       };
-      if (external !== null) await this.backup(id, external);
       Object.defineProperty(state.profiles, id, {
         value: record,
         enumerable: true,
@@ -628,13 +598,7 @@ export class UserProfileRepository {
         writable: true,
       });
       const receipt = this.receipt(state, id);
-      await this.accept(
-        state,
-        command.operationId,
-        fingerprint,
-        receipt,
-        check
-      );
+      await this.accept(state, command.operationId, fingerprint, receipt);
       await this.materialize(id, record).catch((error) =>
         this.logger.warn("用户档案已保存，配置文件同步待重试", { id, error })
       );
@@ -648,9 +612,16 @@ export class UserProfileRepository {
     identity(command.id);
     identity(command.operationId);
     const fingerprint = hash(stableJson(["markUsed", command.id]));
-    return this.transaction(async (state, check) => {
-      const replay = this.replay(state, command.operationId, fingerprint);
-      if (replay) return replay;
+    return this.transaction(async (state) => {
+      const replay = this.usageReceipts.get(command.operationId);
+      if (replay) {
+        if (replay.fingerprint !== fingerprint)
+          fail(
+            "USER_PROFILE_OPERATION_REUSED",
+            "用户档案操作标识重复，请重新提交"
+          );
+        return clone(replay.receipt);
+      }
       const record = own(state.profiles, command.id);
       if (!record?.document)
         return fail("USER_PROFILE_NOT_FOUND", "用户档案已删除，请重新选择");
@@ -662,13 +633,18 @@ export class UserProfileRepository {
         after: hash(JSON.stringify(record.document, null, 2)),
       };
       const receipt = this.receipt(state, command.id);
-      await this.accept(
-        state,
-        command.operationId,
+      await this.commit(state);
+      this.usageReceipts.set(command.operationId, {
         fingerprint,
-        receipt,
-        check
-      );
+        receipt: clone(receipt),
+      });
+      if (this.usageReceipts.size > 64)
+        this.usageReceipts.delete(this.usageReceipts.keys().next().value!);
+      try {
+        this.onChanged?.();
+      } catch {
+        /* Accepted usage remains durable. */
+      }
       await this.materialize(command.id, record).catch((error) =>
         this.logger.warn("档案使用时间已保存，配置文件同步待重试", {
           id: command.id,
@@ -687,7 +663,7 @@ export class UserProfileRepository {
     const fingerprint = hash(
       stableJson(["delete", command.id, command.expectedRevision])
     );
-    return this.transaction(async (state, check) => {
+    return this.transaction(async (state) => {
       const replay = this.replay(state, command.operationId, fingerprint);
       if (replay) return replay;
       const record = own(state.profiles, command.id);
@@ -700,13 +676,7 @@ export class UserProfileRepository {
         state.settingsRevision++;
       }
       const receipt = this.receipt(state, command.id, true);
-      await this.accept(
-        state,
-        command.operationId,
-        fingerprint,
-        receipt,
-        check
-      );
+      await this.accept(state, command.operationId, fingerprint, receipt);
       return receipt;
     });
   }
@@ -719,7 +689,7 @@ export class UserProfileRepository {
     const fingerprint = hash(
       stableJson(["select", command.globalProfileId, command.expectedRevision])
     );
-    return this.transaction(async (state, check) => {
+    return this.transaction(async (state) => {
       const replay = this.replay(state, command.operationId, fingerprint);
       if (replay) return replay;
       if (state.settingsRevision !== command.expectedRevision)
@@ -735,13 +705,7 @@ export class UserProfileRepository {
       state.globalProfileId = command.globalProfileId;
       state.settingsRevision++;
       const receipt = this.receipt(state, null);
-      await this.accept(
-        state,
-        command.operationId,
-        fingerprint,
-        receipt,
-        check
-      );
+      await this.accept(state, command.operationId, fingerprint, receipt);
       return receipt;
     });
   }
@@ -754,7 +718,7 @@ export class UserProfileRepository {
     const fingerprint = hash(
       stableJson(["refresh", command.id, command.expectedRevision])
     );
-    return this.transaction(async (state, check) => {
+    return this.transaction(async (state) => {
       const replay = this.replay(state, command.operationId, fingerprint);
       const previous = own(state.profiles, command.id);
       if (replay)
@@ -776,7 +740,6 @@ export class UserProfileRepository {
           "档案文件暂时不可读，请检查文件位置后重试"
         );
       const profile = await this.normalize(raw, command.id);
-      await this.backup(command.id, raw);
       const record: ProfileRecord = {
         revision: (previous?.revision ?? 0) + 1,
         document: profile,
@@ -790,18 +753,13 @@ export class UserProfileRepository {
       });
       state.issues = state.issues.filter((issue) => issue.id !== command.id);
       const receipt = this.receipt(state, command.id);
-      await this.accept(
-        state,
-        command.operationId,
-        fingerprint,
-        receipt,
-        check
-      );
+      await this.accept(state, command.operationId, fingerprint, receipt);
       return { receipt, profile: this.snapshot(record) };
     });
   }
   async close() {
     this.stopping = true;
     await Promise.allSettled(this.pending);
+    this.usageReceipts.clear();
   }
 }

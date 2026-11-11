@@ -46,7 +46,7 @@ function profilesFrom(value: unknown): LlmProfile[] {
 export class LlmConfiguration {
   private pending = new Set<Promise<unknown>>();
   private stopping?: Promise<void>;
-  private archiveCheck?: () => Promise<void>;
+  private archiving = false;
   constructor(private storage: LlmConfigurationStorage) {}
   get hasPendingOperations() {
     return this.pending.size > 0;
@@ -56,9 +56,7 @@ export class LlmConfiguration {
       () => {}
     ));
   }
-  private transaction<T>(
-    operation: (check: () => Promise<void>) => Promise<T>
-  ): Promise<T> {
+  private transaction<T>(operation: () => Promise<T>): Promise<T> {
     if (this.stopping)
       return Promise.reject(new Error("应用正在退出，请稍后重试"));
     const task = this.storage.transaction(operation);
@@ -70,12 +68,12 @@ export class LlmConfiguration {
     return task;
   }
   archiveScope<T>(action: () => Promise<T>): Promise<T> {
-    return this.transaction(async (check) => {
-      this.archiveCheck = check;
+    return this.transaction(async () => {
+      this.archiving = true;
       try {
         return await action();
       } finally {
-        this.archiveCheck = undefined;
+        this.archiving = false;
       }
     });
   }
@@ -87,15 +85,15 @@ export class LlmConfiguration {
       )
     )
       return;
-    if (!this.archiveCheck) throw new Error("渠道配置归档作用域尚未持有");
-    const current = await this.read(this.archiveCheck);
+    if (!this.archiving) throw new Error("渠道配置归档作用域尚未持有");
+    const current = await this.read();
     if (
       current.config.secretRevision &&
       current.loaded.revision !== current.config.secretRevision
     )
       throw new Error("渠道配置与凭据版本不匹配，请检查配置包后重试");
   }
-  private vault(check: () => Promise<void>, expectedRevision?: string) {
+  private vault(expectedRevision?: string) {
     const decode = (content: string): unknown => {
       const value = decodeObfuscatedPayload(content);
       if (value === null)
@@ -119,11 +117,9 @@ export class LlmConfiguration {
         return {};
       },
       save: async (value) => {
-        await check();
         const primary = await this.storage.readOptional("secrets.dat");
         if (primary !== undefined && decodeObfuscatedPayload(primary) !== null)
           await this.storage.writeAtomic("secrets.dat.bak", primary);
-        await check();
         await this.storage.writeAtomic(
           "secrets.dat",
           encodeObfuscatedPayload(value)
@@ -131,7 +127,7 @@ export class LlmConfiguration {
       },
     });
   }
-  private async read(check: () => Promise<void>) {
+  private async read() {
     const content = await this.storage.readOptional("profiles.json");
     // Parse failures are actionable: never convert unreadable configuration into empty credentials.
     let config: ProfilesConfig = { profiles: [] };
@@ -152,7 +148,7 @@ export class LlmConfiguration {
         throw new Error("渠道凭据版本无效，请检查配置文件");
     }
     const normalized = profilesFrom(config.profiles);
-    const vault = this.vault(check, config.secretRevision);
+    const vault = this.vault(config.secretRevision);
     const loaded = await vault.load(config.secretRevision ?? null);
     if (content === undefined && Object.keys(loaded.secrets).length > 0)
       throw new Error("渠道结构文件缺失，请恢复 profiles.json 后重试");
@@ -172,18 +168,15 @@ export class LlmConfiguration {
   }
   private async commit(
     profiles: LlmProfile[],
-    current: Awaited<ReturnType<LlmConfiguration["read"]>>,
-    check: () => Promise<void>
+    current: Awaited<ReturnType<LlmConfiguration["read"]>>
   ): Promise<LlmProfilesSnapshot> {
     const revision = createLlmSecretRevision();
-    await check();
     await current.vault.stage({
       revision,
       secrets: extractLlmSecrets(profiles),
       previousRevision: current.loaded.revision,
       previousSecrets: current.loaded.secrets,
     });
-    await check();
     await this.storage.writeAtomic(
       "profiles.json",
       JSON.stringify(
@@ -200,10 +193,10 @@ export class LlmConfiguration {
     return { profiles, revision };
   }
   load(): Promise<LlmProfilesSnapshot> {
-    return this.transaction(async (check) => {
-      const current = await this.read(check);
+    return this.transaction(async () => {
+      const current = await this.read();
       return current.rewrite
-        ? this.commit(current.profiles, current, check)
+        ? this.commit(current.profiles, current)
         : {
             profiles: current.profiles,
             revision: current.config.secretRevision!,
@@ -221,8 +214,8 @@ export class LlmConfiguration {
     } catch (error) {
       return Promise.reject(error);
     }
-    return this.transaction(async (check) => {
-      const current = await this.read(check);
+    return this.transaction(async () => {
+      const current = await this.read();
       // Hydration/default normalization can produce an identical save in another view.
       // A no-op keeps the current revision; a stale content change still conflicts.
       if (!current.rewrite && isDeepStrictEqual(profiles, current.profiles))
@@ -237,7 +230,7 @@ export class LlmConfiguration {
         throw Object.assign(new Error("渠道配置已更新，请刷新窗口后重新保存"), {
           code: "LLM_CONFIG_CONFLICT",
         });
-      return this.commit(profiles, current, check);
+      return this.commit(profiles, current);
     });
   }
 }

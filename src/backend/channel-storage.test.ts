@@ -13,12 +13,12 @@ afterEach(async () => {
   if (
     root &&
     path.dirname(root) === path.resolve(os.tmpdir()) &&
-    path.basename(root).startsWith("aio-channel-lock-")
+    path.basename(root).startsWith("aio-channel-queue-")
   )
     await fs.rm(root, { recursive: true, force: true });
 });
-it("allows channel configuration and key state transactions to overlap without releasing each other's ownership", async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-channel-lock-"));
+it("serializes channel configuration owners while independent key-state transactions proceed", async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-channel-queue-"));
   const configuration = new NodeConfigurationStorage(root);
   const keys = new NodeKeyStateStorage(root);
   let entered!: () => void, release!: () => void;
@@ -28,30 +28,30 @@ it("allows channel configuration and key state transactions to overlap without r
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const first = configuration.transaction(async (check) => {
+  const first = configuration.transaction(async () => {
     entered();
     await held;
-    await check();
     await configuration.writeAtomic("profiles.json", "fixture-profile");
     return "configuration saved";
   });
+  await acquired;
+  let queuedFinished = false;
+  const queued = new NodeConfigurationStorage(root).transaction(async () => {
+    await configuration.writeAtomic("profiles.json", "next-profile");
+    queuedFinished = true;
+  });
   try {
-    await acquired;
-    await keys.transaction(async (check) => {
-      await check();
+    await keys.transaction(async () => {
       await keys.writeAtomic("key-states.json", "fixture-key-state");
     });
+    expect(queuedFinished).toBe(false);
   } finally {
     release();
   }
   await expect(first).resolves.toBe("configuration saved");
+  await queued;
   expect(await configuration.readOptional("profiles.json")).toBe(
-    "fixture-profile"
+    "next-profile"
   );
   expect(await keys.readOptional("key-states.json")).toBe("fixture-key-state");
-  await expect(
-    configuration.transaction(async (check) => {
-      await check();
-    })
-  ).resolves.toBeUndefined();
 });

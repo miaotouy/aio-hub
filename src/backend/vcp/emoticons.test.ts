@@ -63,6 +63,7 @@ it("migrates legacy URLs to a source-bound relative index and preserves the orig
         },
       ],
       future: { keep: true },
+      __vcpEmoticonsBackend: "obsolete",
     });
   await fs.writeFile(cache(), original);
   await fs.writeFile(
@@ -186,20 +187,8 @@ it("coalesces concurrent refreshes and retires an obsolete scan before publishin
     index.snapshot().items
   );
 });
-it("rejects redirected category traversal and a competing cache owner", async () => {
+it("rejects redirected category traversal without replacing the saved index", async () => {
   await index.start();
-  const second = new VcpEmoticonIndex(root, {
-    read: async () => structuredClone(saved),
-  } as Pick<VcpSettingsRepository, "read">);
-  try {
-    await second.start();
-    expect(second.snapshot().error).toContain("其他实例");
-    await expect(
-      second.archiveScope(async () => {}, true)
-    ).rejects.toMatchObject({ code: "VCP_EMOTICONS_FAILED" });
-  } finally {
-    await second.shutdown();
-  }
   const outside = path.join(root, "outside");
   await fs.mkdir(outside);
   await fs.symlink(

@@ -90,14 +90,21 @@ export async function readSkillText(
     const info = await handle.stat();
     if (!info.isFile() || info.size > max)
       throw new Error("技能文本文件过大或类型无效");
-    const buffer = Buffer.alloc(max + 1);
+    const buffer = Buffer.alloc(info.size + 1);
     let size = 0;
-    while (size <= max) {
-      const read = await handle.read(buffer, size, max + 1 - size, null);
+    while (size < buffer.length) {
+      const read = await handle.read(buffer, size, buffer.length - size, null);
       if (!read.bytesRead) break;
       size += read.bytesRead;
     }
-    if (size > max) throw new Error("技能文本文件超出大小上限");
+    const after = await handle.stat();
+    if (
+      size !== info.size ||
+      after.size !== info.size ||
+      after.mtimeMs !== info.mtimeMs ||
+      after.ctimeMs !== info.ctimeMs
+    )
+      throw new Error("技能文本文件在读取期间发生变化，请重试");
     const text = new TextDecoder("utf-8", { fatal: true }).decode(
       buffer.subarray(0, size)
     );

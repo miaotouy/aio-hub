@@ -630,6 +630,9 @@ export class WorldbooksRepository {
             fingerprint,
             JSON.stringify(receipt)
           );
+          db.exec(
+            "DELETE FROM worldbook_operations WHERE rowid NOT IN (SELECT rowid FROM worldbook_operations ORDER BY rowid DESC LIMIT 64)"
+          );
           db.exec("COMMIT");
         } catch (error) {
           db.exec("ROLLBACK");

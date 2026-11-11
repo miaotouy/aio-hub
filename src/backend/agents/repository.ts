@@ -7,7 +7,7 @@ import { createModuleLogger } from "../logging";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { lock } from "proper-lockfile";
+import { boundedOperationReceipts } from "../storage/operation-receipts";
 import {
   applicationPath,
   relativeApplicationPath,
@@ -131,44 +131,14 @@ export class AgentRepository {
       throw error;
     }
   }
-  private async transaction<T>(
-    operation: (check: () => Promise<void>) => Promise<T>
-  ): Promise<T> {
+  private async transaction<T>(operation: () => Promise<T>): Promise<T> {
     const key =
       process.platform === "win32"
         ? path.resolve(this.root).toLowerCase()
         : path.resolve(this.root);
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
-      .then(async () => {
-        const dir = await this.safe("agent-manager/repository");
-        await fs.mkdir(dir, { recursive: true });
-        let compromised: Error | undefined;
-        const release = await lock(dir, {
-          realpath: false,
-          lockfilePath: await this.safe("agent-manager/repository.lock"),
-          stale: 30000,
-          update: 5000,
-          retries: { retries: 200, factor: 1, minTimeout: 25, maxTimeout: 25 },
-          onCompromised: (error) => {
-            compromised = error;
-          },
-        });
-        const check = async () => {
-          if (compromised)
-            fail("AGENT_LOCK_LOST", "智能体保存锁已失效，请重试");
-          await this.safe("agent-manager/repository");
-          await this.safe("agent-manager/repository.lock");
-        };
-        try {
-          await check();
-          return await operation(check);
-        } finally {
-          await release().catch((error) => {
-            if (!compromised) throw error;
-          });
-        }
-      });
+      .then(operation);
     queues.set(key, task);
     void task
       .finally(() => {
@@ -189,6 +159,8 @@ export class AgentRepository {
         !Number.isSafeInteger(record.revision) ||
         record.revision < 1 ||
         !record.operations ||
+        typeof record.operations !== "object" ||
+        Array.isArray(record.operations) ||
         !record.projection
       )
         throw new Error();
@@ -202,8 +174,8 @@ export class AgentRepository {
       );
     }
   }
-  private async commit(record: RecordFile, check: () => Promise<void>) {
-    await check();
+  private async commit(record: RecordFile) {
+    record.operations = boundedOperationReceipts(record.operations);
     await writeAtomic(
       await this.filename(record.id),
       JSON.stringify(record, null, 2)
@@ -240,7 +212,6 @@ export class AgentRepository {
         "AGENT_EXTERNAL_CHANGED",
         "配置文件有外部改动，请保留草稿并刷新配置后合并"
       );
-    if (raw !== null) await this.backup(record.id, raw);
     await writeAtomic(
       await this.projection(record.id),
       encoded(record.document)
@@ -361,7 +332,7 @@ export class AgentRepository {
   }
   initialize(): Promise<void> {
     if (!this.initialized) {
-      const pending = this.transaction(async (check) => {
+      const pending = this.transaction(async () => {
         this.issues = [];
         const candidates = new Map<string, string[]>();
         for (const base of [
@@ -466,25 +437,22 @@ export class AgentRepository {
               );
               const before = projection === null ? null : hash(projection);
               // Migration leaves the external editor source byte-for-byte intact.
-              await this.commit(
-                {
-                  schema: 1,
-                  id,
-                  revision: 1,
-                  document: agent,
-                  projection: { before, after: before ?? hash(encoded(agent)) },
-                  operations: {},
-                },
-                check
-              );
+              await this.commit({
+                schema: 1,
+                id,
+                revision: 1,
+                document: agent,
+                projection: { before, after: before ?? hash(encoded(agent)) },
+                operations: {},
+              });
               migrated = true;
               break;
             } catch (error) {
-              if (
-                error instanceof AgentRepositoryError &&
-                error.code === "AGENT_LOCK_LOST"
-              )
-                throw error;
+              this.logger.warn("历史智能体迁移失败，保留原文件", {
+                id,
+                source,
+                error,
+              });
             }
           }
           if (!migrated)
@@ -587,7 +555,7 @@ export class AgentRepository {
       ] as unknown as JsonValue)
     );
     await this.initialize();
-    return this.transaction(async (check) => {
+    return this.transaction(async () => {
       const record = await this.readRecord(agent.id);
       const replay = this.replay(record, command.operationId, fingerprint);
       if (replay) return replay;
@@ -612,13 +580,12 @@ export class AgentRepository {
           before: external === null ? null : hash(external),
           after: hash(encoded(agent)),
         },
-        operations: {
-          ...record?.operations,
-          [command.operationId]: { fingerprint, receipt },
-        },
+        operations: boundedOperationReceipts(record?.operations, {
+          id: command.operationId,
+          value: { fingerprint, receipt },
+        }),
       };
-      if (external !== null) await this.backup(agent.id, external);
-      await this.commit(next, check);
+      await this.commit(next);
       // The envelope is already durable. A projection failure must not turn acceptance into a reported rejection.
       await this.materialize(next).catch((error) =>
         this.logger.warn("智能体已保存，配置文件同步待重试", {
@@ -634,7 +601,7 @@ export class AgentRepository {
     identity(input.id);
     const agent = document(input, input.id);
     await this.initialize();
-    return this.transaction(async (check) => {
+    return this.transaction(async () => {
       const record = await this.readRecord(agent.id);
       if (record?.document) return;
       const external = await this.optional(
@@ -642,7 +609,6 @@ export class AgentRepository {
       );
       if (!record && external !== null)
         fail("AGENT_EXTERNAL_CHANGED", "该智能体已有配置文件，请先导入配置");
-      if (external !== null) await this.backup(agent.id, external);
       const next: RecordFile = {
         schema: 1,
         id: agent.id,
@@ -654,7 +620,7 @@ export class AgentRepository {
         },
         operations: record?.operations ?? {},
       };
-      await this.commit(next, check);
+      await this.commit(next);
       await this.materialize(next).catch((error) =>
         this.logger.warn("内置智能体已保存，配置文件同步待重试", {
           id: next.id,
@@ -670,7 +636,7 @@ export class AgentRepository {
       stableJson(["delete", command.id, command.expectedRevision])
     );
     await this.initialize();
-    return this.transaction(async (check) => {
+    return this.transaction(async () => {
       const record = await this.readRecord(command.id);
       const replay = this.replay(record, command.operationId, fingerprint);
       if (replay) return replay;
@@ -681,18 +647,15 @@ export class AgentRepository {
         revision: record.revision + 1,
         deleted: true,
       };
-      await this.commit(
-        {
-          ...record,
-          revision: receipt.revision,
-          document: null,
-          operations: {
-            ...record.operations,
-            [command.operationId]: { fingerprint, receipt },
-          },
-        },
-        check
-      );
+      await this.commit({
+        ...record,
+        revision: receipt.revision,
+        document: null,
+        operations: boundedOperationReceipts(record.operations, {
+          id: command.operationId,
+          value: { fingerprint, receipt },
+        }),
+      });
       return receipt;
     });
   }
@@ -700,7 +663,7 @@ export class AgentRepository {
     this.operation(command);
     identity(command.id);
     await this.initialize();
-    return this.transaction(async (check) => {
+    return this.transaction(async () => {
       const record = await this.readRecord(command.id);
       const fingerprint = hash(
         stableJson(["refresh", command.id, command.expectedRevision])
@@ -719,7 +682,6 @@ export class AgentRepository {
       if (raw === null)
         return { agent: null, missing: true, removed: false as const };
       const agent = await this.normalize(raw, command.id);
-      await this.backup(command.id, raw);
       const receipt = {
         id: command.id,
         revision: record.revision + 1,
@@ -730,12 +692,12 @@ export class AgentRepository {
         revision: receipt.revision,
         document: agent,
         projection: { before: hash(raw), after: hash(raw) },
-        operations: {
-          ...record.operations,
-          [command.operationId]: { fingerprint, receipt },
-        },
+        operations: boundedOperationReceipts(record.operations, {
+          id: command.operationId,
+          value: { fingerprint, receipt },
+        }),
       };
-      await this.commit(next, check);
+      await this.commit(next);
       return {
         agent: this.snapshot(next),
         missing: false,

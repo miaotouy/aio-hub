@@ -1,8 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
-import { createHash } from "node:crypto";
-import { lock } from "proper-lockfile";
+import { businessDocument } from "../storage/json-document";
 import {
   applicationPath,
   writeAtomic,
@@ -11,8 +10,7 @@ import { ToolRuntimeError } from "../tools/types";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import { VCP_MESSAGE_TYPES, type VcpMessage } from "../../shared/vcp/messages";
 const FILE = "vcp-connector/messages.json",
-  LIMIT = 32 * 1024 * 1024,
-  META = "__vcpRuntimeBackend";
+  LIMIT = 32 * 1024 * 1024;
 const object = (v: unknown): v is Record<string, any> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 function invalid(): never {
@@ -72,41 +70,22 @@ function parseHistory(raw: string | null): Record<string, any> {
       )
     )
       invalid();
-    const meta = value[META];
     if (
-      meta !== undefined &&
-      (!object(meta) ||
-        meta.version !== 1 ||
-        !Number.isSafeInteger(meta.sequence) ||
-        meta.sequence < value.list.length ||
-        !Array.isArray(meta.clears) ||
-        meta.clears.length > 128 ||
-        new Set(meta.clears.map((v: any) => v?.id)).size !==
-          meta.clears.length ||
-        meta.clears.some(
-          (v: any) =>
-            !object(v) ||
-            !isEntityId(v.id) ||
-            !Number.isSafeInteger(v.before) ||
-            v.before < 0 ||
-            !Number.isSafeInteger(v.after) ||
-            v.after !== v.before + 1 ||
-            v.after > meta.sequence
-        ))
+      value.sequence !== undefined &&
+      (!Number.isSafeInteger(value.sequence) ||
+        value.sequence < value.list.length)
     )
       invalid();
   }
-  return value;
+  return businessDocument(value);
 }
-/** One physical owner, including legacy migration and explicit clear receipts. */
+/** Batches owned history writes; clear retries live only in this owner. */
 export class VcpHistory {
   private value: Record<string, any> = { list: [] };
   private raw: string | null = null;
   private loaded = false;
-  private legacy = false;
   private loading?: Promise<void>;
-  private release?: () => Promise<void>;
-  private compromised?: Error;
+  private clears = new Map<string, { before: number; after: number }>();
   private queue: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setTimeout>;
   private dirty = false;
@@ -119,39 +98,10 @@ export class VcpHistory {
     private changed: () => void
   ) {}
   get sequence(): number {
-    return this.value[META]?.sequence ?? this.value.list.length;
+    return this.value.sequence ?? this.value.list.length;
   }
   get messages(): VcpMessage[] {
     return structuredClone(this.value.list);
-  }
-  private async ensureOwner() {
-    if (this.compromised)
-      throw new ToolRuntimeError(
-        "VCP_HISTORY_LOCK_LOST",
-        "VCP 历史记录写锁失效，请重新启动应用"
-      );
-    const dir = applicationPath(this.root, "vcp-connector");
-    await fs.mkdir(dir, { recursive: true });
-    const target = applicationPath(this.root, "vcp-connector/runtime.lock");
-    try {
-      this.release ??= await lock(target, {
-        realpath: false,
-        lockfilePath: target,
-        stale: 30000,
-        update: 5000,
-        retries: 0,
-        onCompromised: (error) => {
-          this.compromised = error;
-          this.error = "VCP 历史记录写锁失效，请重新启动应用";
-          this.changed();
-        },
-      });
-    } catch {
-      throw new ToolRuntimeError(
-        "VCP_RUNTIME_IN_USE",
-        "VCP 运行记录正在由其他实例使用，请关闭该实例后重试"
-      );
-    }
   }
   private archiveBarrier?: Promise<void>;
   async initialize(): Promise<void> {
@@ -160,19 +110,15 @@ export class VcpHistory {
     if (this.loaded) return;
     if (this.loading) return this.loading;
     this.loading = (async () => {
-      await this.ensureOwner();
       try {
         this.raw = await readHistory(applicationPath(this.root, FILE));
         if (this.raw !== null) {
           this.value = parseHistory(this.raw);
         }
-        this.legacy = this.raw !== null && this.value[META] === undefined;
 
         this.loaded = true;
         this.error = "";
       } catch (e) {
-        await this.release?.().catch(() => {});
-        this.release = undefined;
         this.raw = null;
         this.value = { list: [] };
         throw e;
@@ -201,7 +147,6 @@ export class VcpHistory {
     if (restoring) await this.loading?.catch(() => {});
     else await this.initialize();
     return this.serial(async () => {
-      await this.ensureOwner();
       if (this.timer) clearTimeout(this.timer);
       this.timer = undefined;
       await this.flushNow();
@@ -217,7 +162,7 @@ export class VcpHistory {
           this.raw = null;
           this.loaded = false;
           this.dirty = false;
-          this.legacy = false;
+          this.clears.clear();
         }
         this.archiveBarrier = undefined;
         release();
@@ -237,17 +182,7 @@ export class VcpHistory {
     this.queue = task;
     return task;
   }
-  private state() {
-    return (
-      this.value[META] ?? { version: 1, sequence: this.sequence, clears: [] }
-    );
-  }
   private async persist(value: Record<string, any>) {
-    if (this.compromised)
-      throw new ToolRuntimeError(
-        "VCP_HISTORY_LOCK_LOST",
-        "VCP 历史记录写锁失效，请重新启动应用"
-      );
     const filename = applicationPath(this.root, FILE);
     const original = await readHistory(filename);
     if (original !== this.raw)
@@ -257,20 +192,8 @@ export class VcpHistory {
       );
     const content = JSON.stringify(value);
     if (Buffer.byteLength(content) > LIMIT) invalid();
-    if (this.raw !== null && this.legacy) {
-      const digest = createHash("sha256").update(this.raw).digest("hex");
-      await writeAtomic(
-        applicationPath(
-          this.root,
-          "vcp-connector/backups/messages-" + digest + ".json"
-        ),
-        this.raw,
-        0o600
-      );
-    }
     await writeAtomic(applicationPath(this.root, FILE), content, 0o600);
     this.raw = content;
-    this.legacy = false;
   }
   private async flushNow() {
     if (!this.dirty) return;
@@ -296,13 +219,11 @@ export class VcpHistory {
     try {
       return await this.serial(async () => {
         await this.initialize();
-        const meta = structuredClone(this.state());
-        if (meta.sequence >= Number.MAX_SAFE_INTEGER) invalid();
-        meta.sequence++;
+        if (this.sequence >= Number.MAX_SAFE_INTEGER) invalid();
         const next = {
           ...this.value,
           list: [...this.value.list, input],
-          [META]: meta,
+          sequence: this.sequence + 1,
         };
         next.list = next.list.slice(-max);
         if (Buffer.byteLength(JSON.stringify(next)) > LIMIT) {
@@ -341,7 +262,7 @@ export class VcpHistory {
         this.value = {
           ...this.value,
           list: this.value.list.slice(-max),
-          [META]: this.state(),
+          sequence: this.sequence,
         };
         this.dirty = true;
         await this.flushNow();
@@ -356,8 +277,7 @@ export class VcpHistory {
           "VCP_REQUEST_INVALID",
           "请重新加载 VCP 消息后清空"
         );
-      const state = structuredClone(this.state()),
-        prior = state.clears.find((v: any) => v.id === id);
+      const prior = this.clears.get(id);
       if (prior) {
         if (prior.before !== expectedSequence)
           throw new ToolRuntimeError(
@@ -371,18 +291,17 @@ export class VcpHistory {
           "VCP_HISTORY_CONFLICT",
           "有新消息到达，请重新确认清空"
         );
-      if (state.sequence >= Number.MAX_SAFE_INTEGER) invalid();
-      state.sequence++;
-      state.clears = [
-        ...state.clears,
-        { id, before: expectedSequence, after: state.sequence },
-      ].slice(-128);
-      const next = { ...this.value, list: [], [META]: state };
+      if (this.sequence >= Number.MAX_SAFE_INTEGER) invalid();
+      const sequence = this.sequence + 1;
+      const next = { ...this.value, list: [], sequence };
       await this.persist(next);
+      this.clears.set(id, { before: expectedSequence, after: sequence });
+      if (this.clears.size > 64)
+        this.clears.delete(this.clears.keys().next().value!);
       this.value = next;
       this.dirty = false;
       this.error = "";
-      return { sequence: state.sequence };
+      return { sequence };
     });
   }
   async shutdown() {
@@ -391,11 +310,7 @@ export class VcpHistory {
     if (this.timer) clearTimeout(this.timer);
     await this.loading?.catch(() => {});
     await this.queue.catch(() => {});
-    try {
-      await this.flushNow();
-    } finally {
-      await this.release?.().catch(() => {});
-      this.release = undefined;
-    }
+    await this.flushNow();
+    this.clears.clear();
   }
 }

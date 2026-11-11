@@ -361,3 +361,51 @@ it("keeps acceptance durable when a projection observer throws and emits nothing
   vi.restoreAllMocks();
   expect((await repository.get("agent-1"))!.name).toBe("Agent");
 });
+
+it("bounds accumulated retry receipts on the next edit while retaining migration backups across saves and external refresh", async () => {
+  const agent = fixture();
+  const original = JSON.stringify(agent);
+  const projection = await put(
+    "agent-manager/agents/agent-1/agent.json",
+    original
+  );
+  const repository = new AgentRepository(root);
+  const draft = (await repository.get(agent.id))!;
+  const backups = path.join(root, "agent-manager/repository-backups/agent-1");
+  const before = await fs.readdir(backups);
+  expect(before).toHaveLength(1);
+  const authority = path.join(root, "agent-manager/repository/agent-1.json");
+  const record = JSON.parse(await fs.readFile(authority, "utf8"));
+  record.operations = Object.fromEntries(
+    Array.from({ length: 200 }, (_, index) => [
+      "old-" + index,
+      {
+        fingerprint: "a".repeat(64),
+        receipt: { id: agent.id, revision: 1, deleted: false },
+      },
+    ])
+  );
+  await fs.writeFile(authority, JSON.stringify(record));
+  const command = {
+    operationId: "1",
+    expectedRevision: draft.repositoryRevision!,
+    agent: { ...draft, name: "Edited" },
+  };
+  const accepted = await repository.save(command);
+  expect(await new AgentRepository(root).save(command)).toEqual(accepted);
+  expect(
+    Object.keys(JSON.parse(await fs.readFile(authority, "utf8")).operations)
+  ).toHaveLength(64);
+  const external = { ...(await repository.get(agent.id))!, name: "External" };
+  await fs.writeFile(projection, JSON.stringify(external));
+  const refreshed = await repository.refreshFile({
+    id: agent.id,
+    operationId: "refresh",
+    expectedRevision: accepted.revision,
+  });
+  expect(refreshed.agent?.name).toBe("External");
+  expect(await fs.readdir(backups)).toEqual(before);
+  expect(await fs.readFile(path.join(backups, before[0]), "utf8")).toBe(
+    original
+  );
+});

@@ -1845,8 +1845,8 @@ export class BackendServices {
     const failures: unknown[] = [];
     // Preserve dependency order and drain every owner, even if an earlier close fails.
     for (const close of [
-      () => this.repositoryArchives.shutdown(),
       () => this.ready.catch(() => {}),
+      () => this.repositoryArchives.shutdown(),
       () => this.pluginRuntime.shutdown(),
       () => this.startup.shutdown(),
       () => this.vcpRuntime.shutdown(),

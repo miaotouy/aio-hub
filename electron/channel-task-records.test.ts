@@ -298,7 +298,7 @@ it("writes only metadata and recovers after a malformed file is repaired", async
   await records.ready();
   expect(records.list()).toHaveLength(1);
 });
-it("persists atomic records and preserves malformed files or redirected paths for repair", async () => {
+it("persists atomic records, preserves malformed bytes and reads through mounted private storage", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-task-records-"));
   roots.push(root);
   const storage = new NodeTaskRecordStorage(root),
@@ -321,16 +321,15 @@ it("persists atomic records and preserves malformed files or redirected paths fo
     path.join(root, "llm-runtime"),
     process.platform === "win32" ? "junction" : "dir"
   );
-  await expect(storage.read()).rejects.toThrow("重定向链接");
-  await expect(storage.write({ version: 1, records: [] })).rejects.toThrow(
-    "重定向链接"
-  );
+  await expect(storage.read()).rejects.toThrow();
+  await storage.write({ version: 1, records: [] });
+  await expect(storage.read()).resolves.toEqual({ version: 1, records: [] });
   expect(
     await fs.readFile(
       path.join(root, "redirected", "task-records.json"),
       "utf8"
     )
-  ).toBe("{broken");
+  ).toBe(JSON.stringify({ version: 1, records: [] }));
 });
 
 // Accepted channel work retains its owner through upstream completion, physical disposal and the terminal journal write.

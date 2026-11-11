@@ -289,12 +289,19 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
 
             // 动态扩展文件系统权限 (Scope)，确保便携模式下前端插件也能访问数据目录
             let app_data_dir = get_app_data_dir(app.config());
-            let data_lock = data_directory_lock::DataDirectoryLock::acquire(&app_data_dir)
-                .map_err(|message| {
+            let data_lock = match data_directory_lock::DataDirectoryLock::acquire(&app_data_dir) {
+                Ok(lock) => lock,
+                Err(message) => {
                     use tauri_plugin_dialog::DialogExt;
-                    app.dialog().message(&message).title("无法打开数据目录").blocking_show();
-                    std::io::Error::other(message)
-                })?;
+                    let handle = app.handle().clone();
+                    // The event loop must run for the dialog callback; no backend is started.
+                    app.dialog()
+                        .message(&message)
+                        .title("无法打开数据目录")
+                        .show(move |_| handle.exit(1));
+                    return Ok(());
+                }
+            };
             app.manage(data_lock);
             commands::agent_control::setup(app);
             #[cfg(desktop)]

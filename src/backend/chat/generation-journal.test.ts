@@ -264,6 +264,132 @@ it("reconciles retained-event gaps from a full durable projection and pages curr
   expect((await journal.read(run.id, page2.cursor)).events).toEqual([]);
 }, 30_000);
 
+it.each(["completed", "cancelled", "error", "interrupted"] as const)(
+  "retires %s delta bodies while reconnecting from final durable output",
+  async (status) => {
+    const owner = repository();
+    const { journal, run: initial } = await start(owner);
+    const beforeStreaming = (await journal.read(initial.id)).cursor;
+    let run = await journal.append(delta(initial, "正文😀".repeat(1024)));
+    run = await journal.append(delta(run, "思考😀", 0, true));
+    const beforeTerminal = (await journal.read(run.id)).cursor;
+    let content = "正文😀".repeat(1024);
+    if (status === "completed") {
+      const final = await document(owner);
+      content = final.nodes.assistant.content = "asset://final-output";
+      final.nodes.assistant.metadata = { reasoningContent: "思考😀" };
+      run = await journal.checkpoint({
+        ...checkpoint(run),
+        session: final,
+        status,
+        replaceOutput: true,
+      });
+    } else if (status === "cancelled") run = await journal.cancel(run.id);
+    else run = await journal.seal(run.id, run.ownerId, status, "已结束");
+    for (const cursor of [beforeStreaming, beforeTerminal]) {
+      const read = await journal.read(run.id, cursor);
+      expect(read).toMatchObject({
+        snapshot: { status, sequence: run.sequence },
+        reconcile: true,
+        hasMore: false,
+        events: [],
+        projection: [
+          { nodeId: "assistant", content, reasoningContent: "思考😀" },
+        ],
+      });
+      expect(await journal.read(run.id, read.cursor)).toMatchObject({
+        reconcile: false,
+        hasMore: false,
+        events: [],
+      });
+    }
+    const db = await openSessionDatabase(
+      path.join(root, "llm-chat/session-repository.sqlite"),
+      { readonly: true }
+    );
+    try {
+      expect(
+        db
+          .prepare(
+            "SELECT count(*) AS count FROM chat_generation_events WHERE run_id=?"
+          )
+          .get(run.id)?.count
+      ).toBe(0);
+    } finally {
+      db.close();
+    }
+  }
+);
+
+it("retires legacy terminal events once without changing active cursors, outputs or replay receipts", async () => {
+  const owner = repository();
+  const { journal, run: initial, command, receipt } = await start(owner);
+  const cursor = (await journal.read(initial.id)).cursor;
+  const run = await journal.append(delta(initial, "历史正文😀".repeat(1024)));
+  const legacy = (await journal.read(run.id, cursor)).events;
+  await journal.cancel(run.id);
+  const active = await start(owner, "active-session");
+  const activeCursor = (await journal.read(active.run.id)).cursor;
+  await journal.append(delta(active.run, "仍在生成😀"));
+  const activeRead = await journal.read(active.run.id, activeCursor);
+  await owner.close();
+  const filename = path.join(root, "llm-chat/session-repository.sqlite");
+  const oldDb = await openSessionDatabase(filename);
+  try {
+    oldDb
+      .prepare("DELETE FROM metadata WHERE id=?")
+      .run("terminalGenerationEventsRetired");
+    for (const event of legacy)
+      oldDb
+        .prepare(
+          "INSERT INTO chat_generation_events(run_id,sequence,body_json) VALUES(?,?,?)"
+        )
+        .run(run.id, event.sequence, JSON.stringify(event));
+  } finally {
+    oldDb.close();
+  }
+  const restarted = repository();
+  expect(await restarted.generations.read(run.id, cursor)).toMatchObject({
+    snapshot: { status: "cancelled" },
+    reconcile: true,
+    projection: [{ content: "历史正文😀".repeat(1024) }],
+  });
+  expect(await restarted.generations.read(active.run.id, activeCursor)).toEqual(
+    activeRead
+  );
+  expect(
+    await restarted.generations.accept(
+      command,
+      undefined,
+      restarted.generations.ownerId
+    )
+  ).toEqual(receipt);
+  const db = await openSessionDatabase(filename, { readonly: true });
+  try {
+    expect(
+      db
+        .prepare(
+          "SELECT count(*) AS count FROM chat_generation_events WHERE run_id=?"
+        )
+        .get(run.id)?.count
+    ).toBe(0);
+    expect(
+      db
+        .prepare(
+          "SELECT count(*) AS count FROM chat_generation_events WHERE run_id=?"
+        )
+        .get(active.run.id)?.count
+    ).toBeGreaterThan(0);
+    expect(
+      db
+        .prepare("SELECT value_json FROM metadata WHERE id=?")
+        .get("terminalGenerationEventsRetired")?.value_json
+    ).toBe("true");
+  } finally {
+    db.close();
+  }
+});
+
 it("rolls back stale checkpoints and keeps later user edits authoritative when cancellation seals output", async () => {
   const owner = repository();
   const { journal, run: initial } = await start(owner);

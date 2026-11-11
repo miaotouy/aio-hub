@@ -186,11 +186,22 @@ export class ChatGenerationJournal {
         "INSERT INTO chat_generation_events(run_id,sequence,body_json) VALUES(?,?,?)"
       )
       .run(record.id, entry.sequence, JSON.stringify(entry));
+    // Terminal readers reconcile from the durable projection, including final transforms.
+    // Only active runs need a rolling delta window.
     this.db
       .prepare(
         "DELETE FROM chat_generation_events WHERE run_id=? AND sequence<=?"
       )
-      .run(record.id, record.sequence - 256);
+      .run(
+        record.id,
+        terminal(record.status) ? record.sequence : record.sequence - 256
+      );
+  }
+  /** One-time repository migration; snapshots, streams and replay receipts stay intact. */
+  retireTerminalEventsNow() {
+    this.db.exec(
+      "DELETE FROM chat_generation_events WHERE run_id IN (SELECT id FROM chat_generations WHERE status IN ('completed','cancelled','error','interrupted'))"
+    );
   }
   /** Replayed acceptance is resolved before the mutable session, Agent or seed is inspected. */
   accept(

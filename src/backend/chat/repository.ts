@@ -69,6 +69,7 @@ interface FolderState {
 interface RepositoryMetadata {
   migrationComplete: boolean;
   subAgentsMigrationComplete: boolean;
+  terminalGenerationEventsRetired: boolean;
   folders: FolderState;
   legacySelection: string | null;
 }
@@ -285,6 +286,11 @@ export class SessionRepository {
       });
     }
     await this.migrateLegacySubAgents();
+    if (!this.meta("terminalGenerationEventsRetired"))
+      this.atomic(() => {
+        this.generations.retireTerminalEventsNow();
+        this.setMeta("terminalGenerationEventsRetired", true);
+      });
   }
   private async migrateLegacySubAgents() {
     if (this.meta("subAgentsMigrationComplete")) return;

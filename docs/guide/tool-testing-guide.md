@@ -376,7 +376,7 @@ Authorization header。
 
 ### 8.4. 不能由 WDIO 单独替代的入口
 
-WDIO 和 WebView2 CDP 只能直接控制 Tauri WebView。Windows 原生文件/目录选择器使用独立的 FlaUI/UIA3 helper：
+WDIO 和 WebView2 CDP 直接控制 Tauri WebView；Windows 原生文件/目录选择、另存为和取消由独立的 FlaUI/UIA3 helper 完成。开发走查同样采用“Dev Control 触发真实页面动作 → 按应用 PID 调用 helper → 检查页面与文件结果”的顺序。集成场景入口：
 
 ```powershell
 bun run test:tauri:e2e -- --preset native
@@ -385,7 +385,8 @@ bun run test:tauri:e2e -- --preset native
 该 `native` preset 由统一 E2E CLI 装配；可运行
 `bun run test:tauri:e2e -- --list-presets` 查看运行前提。
 
-该入口只在 Windows 10 及以上、已登录且未锁屏的交互式桌面运行。helper 与 AIO Hub 必须属于同一用户和相同完整性级别。原生 selector 按进程、Owner/模态窗口、AutomationId、ControlType 和 UIA Pattern 定位；Win10 Common Item Dialog 的 `#32770` 仅作为辅助信号，不依赖“打开”“文件名”等本地化文案。每次动作前保存 UIA 树，失败时额外保存桌面截图。详细契约见 [`tests/windows-ui-automation/README.md`](../../tests/windows-ui-automation/README.md)。
+该入口只在 Windows 10 及以上、已登录且未锁屏的交互式桌面运行。helper 与 AIO Hub 必须属于同一用户和相同完整性级别。原生 selector 按进程、顶层模态窗口语义、AutomationId、ControlType 和 UIA Pattern 定位；Win10 Common Item Dialog 的 `#32770` 是窗口识别信号之一。每次动作前保存 UIA 树，失败时额外保存桌面截图。命令契约、当前鼠标位置恢复与目录导航的输入占用边界，以及资源管理器 Shell/UIA 实验范围，见 [`tests/windows-ui-automation/README.md`](../../tests/windows-ui-automation/README.md)。
+
 
 绝对路径拖放、桌面窗口激活和系统级窗口排列仍需继续扩展 Windows UI Automation runner 或执行可见桌面人工验收。拖放必须从真实 Explorer 文件项执行指针拖动，不能用直接 `invoke`、repository 调用或伪造 H5 `File` 冒充通过。
 

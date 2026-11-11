@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createModuleLogger } from "@/utils/logger";
-import { createModelMatchResolver } from "../core/pipeline/model-match";
+import { createModelMatchResolver } from "../../../shared/chat/pipeline/model-match";
 export type {
   ModelMatchContext,
   ModelMatchConfig,
-} from "../core/pipeline/model-match";
+} from "../../../shared/chat/pipeline/model-match";
 
 export const isModelMatchSatisfied = createModelMatchResolver({
   logger: createModuleLogger("llm-chat/modelMatchUtils"),

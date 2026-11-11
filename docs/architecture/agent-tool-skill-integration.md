@@ -161,7 +161,7 @@ LLM 输出 `tool_name: skill:system`, `command: activate_gitnexus` → 执行器
 
 ### 4.1. 编排器入口
 
-当前生产运行由 [`ChatGenerationRuntime`](../../src/backend/chat/generation-runtime.ts) 接受命令、调度并持久保存，工具循环由 [`runChatOrchestration()`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts) 控制。
+当前生产运行由 [`ChatGenerationRuntime`](../../src/backend/chat/generation-runtime.ts) 接受命令、调度并持久保存，工具循环由 [`runChatOrchestration()`](../../src/backend/chat/execution/chat-orchestrator.ts) 控制。
 
 ### 4.2. 循环流程图
 
@@ -227,10 +227,10 @@ sequenceDiagram
 
 | 条件         | 触发位置                                                                                               | 说明                                           |
 | ------------ | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| 无工具调用   | [`chatOrchestrator.ts`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts) | LLM 回复中不含 VCP 请求块                      |
-| 静默模式     | [`chatOrchestrator.ts`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts) | 用户开启"静默执行"，当前轮完成后停止           |
-| 全部拒绝     | [`chatOrchestrator.ts`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts) | 用户拒绝了所有待审批请求                       |
-| 达到最大迭代 | [`chatOrchestrator.ts`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts)   | `iterationCount >= maxIterations`（默认 5 轮） |
+| 无工具调用   | [`chatOrchestrator.ts`](../../src/backend/chat/execution/chat-orchestrator.ts) | LLM 回复中不含 VCP 请求块                      |
+| 静默模式     | [`chatOrchestrator.ts`](../../src/backend/chat/execution/chat-orchestrator.ts) | 用户开启"静默执行"，当前轮完成后停止           |
+| 全部拒绝     | [`chatOrchestrator.ts`](../../src/backend/chat/execution/chat-orchestrator.ts) | 用户拒绝了所有待审批请求                       |
+| 达到最大迭代 | [`chatOrchestrator.ts`](../../src/backend/chat/execution/chat-orchestrator.ts)   | `iterationCount >= maxIterations`（默认 5 轮） |
 | 请求被取消   | `abortController.abort()`                                                                              | 用户主动取消生成                               |
 
 ### 4.4. 重新解析模式
@@ -239,7 +239,7 @@ sequenceDiagram
 
 触发方式：右键助手消息 → "重新解析工具调用"。
 
-代码路径：[`runChatOrchestration({ isReparse: true, ... })`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts)，设置 `isReparse=true` 后在共享编排核心中跳过第一轮 LLM 请求，直接从现有 `assistantNode.content` 进行 VCP 解析。
+代码路径：[`runChatOrchestration({ isReparse: true, ... })`](../../src/backend/chat/execution/chat-orchestrator.ts)，设置 `isReparse=true` 后在共享编排核心中跳过第一轮 LLM 请求，直接从现有 `assistantNode.content` 进行 VCP 解析。
 
 ---
 
@@ -457,7 +457,7 @@ graph TD
 | 层级       | 文件                                                                                                                                               | 职责                         |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
 | Agent 配置 | [`src/tools/agent-manager/types/agent.ts`](src/tools/agent-manager/types/agent.ts)                                                                 | ToolCallConfig 类型定义      |
-| 编排器     | [`src/tools/llm-chat/core/execution/chatOrchestrator.ts`](../../src/tools/llm-chat/core/execution/chatOrchestrator.ts)                 | 核心循环逻辑                 |
+| 编排器     | [`src/tools/llm-chat/core/execution/chatOrchestrator.ts`](../../src/backend/chat/execution/chat-orchestrator.ts)                 | 核心循环逻辑                 |
 | 执行器     | [`src/backend/chat/single-node-runtime.ts`](../../src/backend/chat/single-node-runtime.ts)                                 | 请求执行入口                 |
 | 工具调用   | [`src/tools/tool-calling/composables/useToolCalling.ts`](src/tools/tool-calling/composables/useToolCalling.ts)                                     | 统一门面                     |
 | 工具发现   | [`src/tools/tool-calling/core/discovery.ts`](src/tools/tool-calling/core/discovery.ts)                                                             | Prompt 生成 + 缓存           |

@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { STWorldbook } from "../../tools/st-worldbook-manager/types/worldbook";
+import type { STWorldbook } from "../worldbook/types";
 import { convertMacros } from "./macros";
 export function normalizeWorldbook(data: any): STWorldbook {
   const result: STWorldbook = {

@@ -6,7 +6,7 @@ import { KnowledgeAccessError, resolveAuthorizedLibraryIds } from "./access";
 import type {
   createKnowledgeApplication,
   KnowledgeApplicationContext,
-} from "../../tools/knowledge-base/core/application";
+} from "../../backend/knowledge/application";
 import {
   KNOWLEDGE_REFERENCE_SCHEMA_VERSION,
   type KnowledgeLibrarySummary,
@@ -18,7 +18,7 @@ import type {
   KnowledgeResearchRequest,
   KnowledgeResearchProgress,
   KnowledgeResearchResult,
-} from "../../tools/knowledge-base/core/research";
+} from "../../backend/knowledge/research";
 
 function uniqueIds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];

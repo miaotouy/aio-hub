@@ -31,9 +31,9 @@ import {
   effectiveImageSlicingConfig,
   planImageSlicesFromVariances,
 } from "../src/shared/ocr/image-slice-plan";
-import { createAssetResolver } from "../src/tools/llm-chat/core/pipeline/processors/asset-resolver";
-import { createTokenLimiter } from "../src/tools/llm-chat/core/pipeline/processors/token-limiter";
-import { executeContextPipeline } from "../src/tools/llm-chat/core/pipeline/executeContextPipeline";
+import { createAssetResolver } from "../src/backend/chat/pipeline/processors/asset-resolver";
+import { createTokenLimiter } from "../src/backend/chat/pipeline/processors/token-limiter";
+import { executeContextPipeline } from "../src/backend/chat/pipeline/executeContextPipeline";
 import type { PipelineContext } from "../src/tools/llm-chat/types/pipeline";
 import type { PipelineAttachment } from "../src/shared/chat/pipeline-attachment";
 import type { AssetResolverPorts } from "../src/tools/llm-chat/core/pipeline/service-ports";

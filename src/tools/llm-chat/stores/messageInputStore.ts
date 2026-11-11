@@ -42,7 +42,7 @@ import { open } from "@/platform/native/dialog";
 import { processInlineData } from "@/composables/useAttachmentProcessor";
 import { useTranscriptionManager } from "../composables/features/useTranscriptionManager";
 import { assetManagerEngine } from "@/composables/useAssetManager";
-import type { PendingInputData } from "../types/context";
+import type { PendingInputData } from "../../../shared/chat/context";
 import { validateKnowledgeReferenceForAgent } from "@/tools/knowledge-base/services/reference";
 import { normalizeAgentKnowledgeAccess } from "@/tools/knowledge-base/services/access";
 

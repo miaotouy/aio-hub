@@ -26,8 +26,8 @@ export type {
 export { MacroRegistry, MacroPhase, MacroType } from "./MacroRegistry";
 export type { MacroDefinition } from "./MacroRegistry";
 
-export { createMacroContext, extractContextFromSession } from "./MacroContext";
-export type { MacroContext } from "./MacroContext";
+export { createMacroContext, extractContextFromSession } from "../../../shared/chat/macros/context";
+export type { MacroContext } from "../../../shared/chat/macros/context";
 
 // 导入宏注册中心
 import { MacroRegistry } from "./MacroRegistry";
@@ -38,14 +38,14 @@ import { createModuleLogger } from "@/utils/logger";
 import { createToolDiscoveryService } from "@/tools/tool-calling/core/discovery";
 
 // 注册所有内置宏
-import { registerCoreMacros } from "./macros/core";
-import { registerDateTimeMacros } from "./macros/datetime";
-import { registerVariableMacros } from "./macros/variables";
-import { registerFunctionMacros } from "./macros/functions";
-import { registerSystemMacros } from "./macros/system";
-import { registerAssetMacros } from "./macros/assets";
-import { registerToolMacros } from "./macros/tools";
-import { registerRecallMacros } from "./macros/recall";
+import { registerCoreMacros } from "../../../backend/chat/macro-engine/macros/core";
+import { registerDateTimeMacros } from "../../../backend/chat/macro-engine/macros/datetime";
+import { registerVariableMacros } from "../../../backend/chat/macro-engine/macros/variables";
+import { registerFunctionMacros } from "../../../backend/chat/macro-engine/macros/functions";
+import { registerSystemMacros } from "../../../backend/chat/macro-engine/macros/system";
+import { registerAssetMacros } from "../../../backend/chat/macro-engine/macros/assets";
+import { registerToolMacros } from "../../../backend/chat/macro-engine/macros/tools";
+import { registerRecallMacros } from "../../../backend/chat/macro-engine/macros/recall";
 import { registerKnowledgeMacros } from "./macros/knowledge";
 import { registerCssVariableMacros } from "./macros/cssVariables";
 

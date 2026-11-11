@@ -23,7 +23,7 @@ import {
   Scissor,
   Reading,
 } from "@element-plus/icons-vue";
-import type { ContextPreviewData } from "@/tools/llm-chat/types/context";
+import type { ContextPreviewData } from "@/shared/chat/context";
 
 interface Props {
   stats: ContextPreviewData["statistics"] | null;

@@ -25,7 +25,7 @@ import {
 } from "../../shared/runtime/agent-exports";
 import { isAgentId } from "../../shared/agents/identity";
 import type { ChatAgent } from "../../shared/agents/types";
-import type { STWorldbook } from "../../tools/st-worldbook-manager/types/worldbook";
+import type { STWorldbook } from "../../shared/worldbook/types";
 import type { AgentRepository } from "./repository";
 import {
   publishGeneratedFile,

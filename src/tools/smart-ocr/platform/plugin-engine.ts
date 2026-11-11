@@ -8,7 +8,7 @@ import type {
   PluginOcrEngineConfig,
   OcrResult,
 } from "./types";
-import { imageBlockToOcrImage } from "./adapters/image-input";
+import { imageBlockToOcrImage } from "../../../shared/ocr/image-input";
 const client = createPluginOcrClient(backendToolsClient);
 /** The window supplies inputs and observes the shared task; Bun owns execution and cleanup. */
 export function usePluginOcrEngine() {

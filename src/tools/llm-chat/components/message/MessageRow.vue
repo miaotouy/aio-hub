@@ -15,7 +15,7 @@ import type {
   MessagePresentationRow,
   MessagePresentationGroup,
 } from "../../utils/messagePresentation";
-import { getMessageStatusPresentation } from "../../utils/messageStatus";
+import { getMessageStatusPresentation } from "../../../../shared/chat/message-status";
 import ChatMessage from "./ChatMessage.vue";
 import CompressionMessage from "./CompressionMessage.vue";
 import ToolCallMessage from "./ToolCallMessage.vue";

@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ContextProcessorDescriptor } from "../../tools/llm-chat/types/pipeline";
-import { getBuiltinContextProcessorCatalogue } from "../../tools/llm-chat/core/pipeline/processor-catalogue";
+import { getBuiltinContextProcessorCatalogue } from "../chat/pipeline/processor-catalogue";
 export interface PluginChatProcessorRegistration {
   token: string;
   descriptor: ContextProcessorDescriptor;

@@ -2,34 +2,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
-import { registerKnowledgeMacros } from "../../tools/llm-chat/macro-engine/macros/knowledge-runtime";
+import { registerKnowledgeMacros } from "./macro-engine/macros/knowledge-runtime";
 import os from "node:os";
 import { version as applicationVersion } from "../../../package.json";
 import type { BackendToolDiscovery } from "../tools/discovery";
 import type { UserProfile } from "../../shared/user-profiles/types";
 import type { ContextServicePorts } from "../../tools/llm-chat/core/pipeline/ports";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
-import { createMacroRegistryRuntime } from "../../tools/llm-chat/macro-engine/runtime/registry";
-import { createMacroProcessorClass } from "../../tools/llm-chat/macro-engine/runtime/processor";
+import { createMacroRegistryRuntime } from "./macro-engine/runtime/registry";
+import { createMacroProcessorClass } from "./macro-engine/runtime/processor";
 import {
   createMacroProcessingFunctions,
   type MacroContextData,
-} from "../../tools/llm-chat/macro-engine/runtime/processing";
+} from "./macro-engine/runtime/processing";
 import {
   MacroPhase,
   MacroType,
-} from "../../tools/llm-chat/macro-engine/runtime/definitions";
-import { registerRecallMacros } from "../../tools/llm-chat/macro-engine/macros/recall";
-import { registerCoreMacros } from "../../tools/llm-chat/macro-engine/macros/core";
-import { registerDateTimeMacros } from "../../tools/llm-chat/macro-engine/macros/datetime";
-import { registerVariableMacros } from "../../tools/llm-chat/macro-engine/macros/variables";
-import { registerFunctionMacros } from "../../tools/llm-chat/macro-engine/macros/functions";
-import { registerAssetMacros } from "../../tools/llm-chat/macro-engine/macros/assets";
-import { registerToolMacros } from "../../tools/llm-chat/macro-engine/macros/tools";
+} from "../../shared/chat/macros/definitions";
+import { registerRecallMacros } from "./macro-engine/macros/recall";
+import { registerCoreMacros } from "./macro-engine/macros/core";
+import { registerDateTimeMacros } from "./macro-engine/macros/datetime";
+import { registerVariableMacros } from "./macro-engine/macros/variables";
+import { registerFunctionMacros } from "./macro-engine/macros/functions";
+import { registerAssetMacros } from "./macro-engine/macros/assets";
+import { registerToolMacros } from "./macro-engine/macros/tools";
 import {
   registerSystemMacros,
   type SystemMacroPorts,
-} from "../../tools/llm-chat/macro-engine/macros/system";
+} from "./macro-engine/macros/system";
 
 type DiscoveryScope = Awaited<ReturnType<BackendToolDiscovery["createScope"]>>;
 /** Same platform/architecture vocabulary as the desktop host adapters. */
@@ -109,7 +109,7 @@ export function createBackendMacroScope(
   };
   const selection = (
     input: Parameters<
-      import("../../tools/llm-chat/macro-engine/macros/tools").ToolMacroPorts["generatePrompt"]
+      import("./macro-engine/macros/tools").ToolMacroPorts["generatePrompt"]
     >[0]
   ) => {
     signal.throwIfAborted();

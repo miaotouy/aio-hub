@@ -14,11 +14,11 @@ import {
   DEFAULT_TOOL_CALL_CONFIG,
 } from "../../src/shared/agents/types";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../src/background-runtime/protocol";
-import type { ContextPreviewData } from "../../src/tools/llm-chat/types/context";
-import { createPreviewBuilder } from "../../src/tools/llm-chat/core/context-utils/preview-runtime";
+import type { ContextPreviewData } from "../../src/shared/chat/context";
+import { createPreviewBuilder } from "../../src/backend/chat/context-utils/preview-runtime";
 import { DEFAULT_SETTINGS } from "../../src/shared/chat/default-settings";
 import { CONTEXT_ANCHORS } from "../../src/shared/chat/anchors";
-import { TokenCalculatorEngine } from "../../src/tools/token-calculator/core/tokenCalculatorEngine";
+import { TokenCalculatorEngine } from "../../src/shared/tokenizers/token-calculator-engine";
 import type { PipelineContext } from "../../src/tools/llm-chat/types/pipeline";
 import fs from "node:fs/promises";
 import path from "node:path";

@@ -24,7 +24,7 @@ import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { createChatContextPreview } from "../../services/contextPreview";
 import { useChatInputManager } from "../input/useChatInputManager";
 import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
-import type { ContextPreviewData } from "../../types/context";
+import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("llm-chat/useChatContextStats");

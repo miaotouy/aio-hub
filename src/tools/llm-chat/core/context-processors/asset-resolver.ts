@@ -8,7 +8,7 @@ import { convertPdfToImages } from "@/utils/pdfUtils";
 import { getImageDimensions, resizeImage } from "@/utils/imageProcessor";
 import { getAttachmentBuffer } from "../context-utils/attachment-binary";
 import { processImageSlices } from "../context-utils/image-slicing";
-import { createAssetResolver } from "../pipeline/processors/asset-resolver";
+import { createAssetResolver } from "../../../../backend/chat/pipeline/processors/asset-resolver";
 
 export const assetResolver = createAssetResolver({
   logger: createModuleLogger("llm-chat/asset-resolver"),

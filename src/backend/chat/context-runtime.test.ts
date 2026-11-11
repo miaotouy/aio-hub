@@ -28,7 +28,7 @@ import {
   DEFAULT_TOOL_CALL_CONFIG,
 } from "../../shared/agents/types";
 import type { SessionDocument } from "../../shared/runtime/sessions";
-import type { ContextPreviewData } from "../../tools/llm-chat/types/context";
+import type { ContextPreviewData } from "../../shared/chat/context";
 import type { Asset } from "../../types/asset-management";
 let runtimeRoot: string, root: string, runtime: BackgroundRuntimeServices;
 let recall: import("../../background-runtime/host/context-recall").ContextRecallPort;

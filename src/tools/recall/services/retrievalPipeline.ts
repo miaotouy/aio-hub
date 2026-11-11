@@ -9,8 +9,8 @@ import { resolveEmbeddingAssetGeneration } from "../../../shared/recall/embeddin
 import {
   createRecallPipeline,
   RetrievalPipelineBlockingError,
-} from "../core/pipeline-runtime";
-export * from "../core/pipeline-runtime";
+} from "../../../backend/recall/pipeline-runtime";
+export * from "../../../backend/recall/pipeline-runtime";
 export const {
   listRetrievalPresets,
   listRetrievalModules,

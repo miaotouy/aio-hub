@@ -180,7 +180,7 @@ export interface BackendServicesOptions {
     ids: string[],
     signal: AbortSignal
   ) => Promise<
-    import("../tools/st-worldbook-manager/types/worldbook").STWorldbook[]
+    import("../shared/worldbook/types").STWorldbook[]
   >;
   agentAssetPorts?: Pick<
     import("../background-runtime/assets/types").AssetStoragePorts,

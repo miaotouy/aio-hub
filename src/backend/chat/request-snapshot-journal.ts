@@ -11,7 +11,7 @@ import {
   boundAttempt,
   SNAPSHOT_LIMITS,
   snapshotBytes,
-} from "../../tools/llm-chat/services/requestSnapshotRepository";
+} from "./execution/request-snapshot-repository";
 import { assertArguments, assertJson } from "../tools/types";
 import { fail, identity, fingerprint } from "./document";
 

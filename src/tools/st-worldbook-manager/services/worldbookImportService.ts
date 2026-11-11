@@ -17,7 +17,7 @@
  */
 
 import { normalizeWorldbook } from "../../../shared/worldbooks/import";
-import { STWorldbook } from "../types/worldbook";
+import { STWorldbook } from "../../../shared/worldbook/types";
 import { useWorldbookStore } from "../stores/worldbookStore";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";

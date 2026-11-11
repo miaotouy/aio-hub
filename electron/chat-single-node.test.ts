@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   executeSingleNode,
   type SingleNodeExecutionPorts,
-} from "../src/tools/llm-chat/core/execution/singleNodeExecutor";
+} from "../src/backend/chat/execution/single-node-executor";
 import type {
   SingleNodeExecuteParams,
   CreateNodeConfig,

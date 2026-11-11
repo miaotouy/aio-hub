@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import type { ContextPostProcessRule } from "@/shared/chat/llm";
-import { AvailableFormatters } from "@/tools/llm-chat/core/pipeline/formatter-catalogue";
+import { AvailableFormatters } from "@/shared/chat/pipeline/formatter-catalogue";
 import { Info, RotateCcw } from "lucide-vue-next";
 
 interface Props {

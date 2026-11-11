@@ -27,10 +27,10 @@ import { ref, computed } from "vue";
 import { createConfigManager } from "@/utils/configManager";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { getSerializableBuiltinProfiles } from "../data/builtin-tokenizer-index";
+import { getSerializableBuiltinProfiles } from "../../../shared/tokenizers/builtin-tokenizer-index";
 import { calculatorProxy } from "../worker/calculator.proxy";
-import { tokenCalculatorEngine } from "../core/tokenCalculatorEngine";
-import { applyBuiltinTokenizerOverrides } from "../core/registrySnapshot";
+import { tokenCalculatorEngine } from "../../../shared/tokenizers/token-calculator-engine";
+import { applyBuiltinTokenizerOverrides } from "../../../shared/tokenizers/registry-snapshot";
 import { readProfileFiles } from "../services/tokenizerAssetService";
 import type {
   TokenizerProfile,

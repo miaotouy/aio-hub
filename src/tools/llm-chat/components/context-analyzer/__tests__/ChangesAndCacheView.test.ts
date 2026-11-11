@@ -3,7 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { ElRadioButton, ElRadioGroup } from "element-plus";
 import type { WireJsonValue } from "@aiohub/llm-core";
 import ChangesAndCacheView from "../ChangesAndCacheView.vue";
-import { projectSnapshot } from "../../../services/requestSnapshotProjection";
+import { projectSnapshot } from "../../../../../backend/chat/execution/request-snapshot-projection";
 import type { ChatRequestAttemptSnapshot } from "../../../types/requestSnapshot";
 import type { ChatSessionDetail } from "../../../types/session";
 

@@ -3,7 +3,7 @@ import {
   OpenAiCompatibleStreamDecoder,
   type LlmResponseChunk,
 } from "@aiohub/llm-core";
-import { VcpStreamSegmenter } from "../vcp-stream-segmenter";
+import { VcpStreamSegmenter } from "../../../../../shared/chat/tool-calling/vcp-stream-segmenter";
 
 const usage = (promptTokens: number, completionTokens: number) => ({
   promptTokens,

@@ -15,7 +15,7 @@ import { PresetConfigurationError } from "@aiohub/agent-preset-core";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { executeContextPipeline } from "../executeContextPipeline";
+import { executeContextPipeline } from "../../../../../backend/chat/pipeline/executeContextPipeline";
 const mocks = { handleError: vi.fn(async () => {}) };
 const ports = {
   logger: { info() {}, debug() {}, warn() {}, error() {} },

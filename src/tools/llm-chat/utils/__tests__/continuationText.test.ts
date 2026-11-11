@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   ContinuationTextFilter,
   mergeContinuationText,
-} from "../continuationText";
+} from "../../../../shared/chat/continuation-text";
 
 const tail = "他推开旧宅的门，借着闪电看见桌上放着一封信。";
 const prefix = "雨水顺着袖口淌下。\n" + tail;

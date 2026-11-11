@@ -38,7 +38,7 @@ import type { ButtonVisibility } from "../../types";
 import { useTranslation } from "../../composables/chat/useTranslation";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { customMessage } from "@/utils/customMessage";
-import { resolveMessageDisplayStatus } from "../../utils/messageStatus";
+import { resolveMessageDisplayStatus } from "../../../../shared/chat/message-status";
 
 interface Props {
   hideStatistics?: boolean;

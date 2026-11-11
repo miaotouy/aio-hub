@@ -34,7 +34,7 @@ import {
   convertSillyTavernArrayToPreset,
   type SillyTavernRegexScript,
 } from "../utils/chatRegexUtils";
-import type { STWorldbook } from "@/tools/st-worldbook-manager/types/worldbook";
+import type { STWorldbook } from "@/shared/worldbook/types";
 
 const logger = createModuleLogger("llm-chat/sillyTavernParser");
 

@@ -14,7 +14,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { sessionLoader } from "../session-loader";
-import { VcpStreamSegmenter } from "../../tool-calling/vcp-stream-segmenter";
+import { VcpStreamSegmenter } from "../../../../../shared/chat/tool-calling/vcp-stream-segmenter";
 import type { LlmResponseChunk } from "@aiohub/llm-core";
 import type {
   ChatMessageNode,

@@ -36,7 +36,7 @@ import DynamicIcon from "@/components/common/DynamicIcon.vue";
 import { useResolvedAgentAvatar } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { useResolvedProfileAvatar } from "@/tools/user-profile-manager/utils/profileAssetUtils";
 import { formatRelativeTime } from "@/utils/time";
-import { getMessageStatusPresentation } from "../../utils/messageStatus";
+import { getMessageStatusPresentation } from "../../../../shared/chat/message-status";
 
 interface Props {
   message: ChatMessageNode;

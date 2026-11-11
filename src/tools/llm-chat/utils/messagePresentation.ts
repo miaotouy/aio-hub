@@ -1,6 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 import type { ChatMessageNode } from "../types";
-import { resolveMessageDisplayStatus } from "./messageStatus";
+import { resolveMessageDisplayStatus } from "../../../shared/chat/message-status";
 
 export interface MessageNavigationPoint {
   id: string;

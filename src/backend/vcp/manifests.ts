@@ -7,7 +7,7 @@ import {
   buildMethodDescription,
   TOOL_DEFINITION_START,
   TOOL_DEFINITION_END,
-} from "../../tools/tool-calling/core/protocols/vcp-definitions";
+} from "../../shared/tool-calling/vcp-definitions";
 import { BUILTIN_VCP_TOOLS } from "../../shared/vcp/manifests";
 
 export function createVcpManifests(

@@ -3,10 +3,10 @@
 import {
   createAttachmentResolution,
   type TranscriptionReadPorts,
-} from "../../tools/llm-chat/core/context-utils/attachment-resolution";
+} from "./context-utils/attachment-resolution";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createDocxParser } from "../../utils/docx-core";
-import { createZipDocumentSplitter } from "../../tools/llm-chat/core/context-utils/zip-document-split-runtime";
+import { createZipDocumentSplitter } from "./context-utils/zip-document-split-runtime";
 import { createTextDecoder } from "../../utils/encoding-core";
 import { isTextFile } from "../../utils/fileTypeMetadata";
 import { isDocxAssetLike } from "../../utils/document-types";

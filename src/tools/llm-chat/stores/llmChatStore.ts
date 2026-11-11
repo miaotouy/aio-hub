@@ -59,7 +59,7 @@ import type {
 } from "../types";
 import type { FavoriteFolder } from "../composables/storage/useChatStorageSeparated";
 import type { RecoveryState } from "../types/persistence";
-import type { PendingInputData } from "../types/context";
+import type { PendingInputData } from "../../../shared/chat/context";
 import type { LlmMessageContent } from "@/llm-apis/common";
 import type { Asset } from "@/types/asset-management";
 import type { KnowledgeReference } from "@/shared/knowledge/types";

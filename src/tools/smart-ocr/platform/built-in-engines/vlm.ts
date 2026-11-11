@@ -14,7 +14,7 @@
 
 import type { ImageBlock, OcrResult } from "../types";
 import type { OcrEngineConfig } from "../../types";
-import { createVlmOcrRecognizer } from "../../core/vlm";
+import { createVlmOcrRecognizer } from "../../../../backend/ocr/vlm";
 import { useLlmRequest } from "@/composables/useLlmRequest";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { getImageDimensions, resizeImage } from "@/utils/imageProcessor";

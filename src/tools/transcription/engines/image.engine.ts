@@ -10,7 +10,7 @@ import {
 import SmartOcrRegistry from "@/tools/smart-ocr/smart-ocr.registry";
 import { createModuleLogger } from "@/utils/logger";
 import { getImageDimensions, resizeImage } from "@/utils/imageProcessor";
-import { ImageTranscriptionEngineCore } from "../core/image";
+import { ImageTranscriptionEngineCore } from "../../../backend/transcription/engines/image";
 import type { TranscriptionTask } from "../types";
 async function loadImage(task: TranscriptionTask) {
   const buffer = await assetManagerEngine.getAssetBinary(task.path);

@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { createAttachmentResolution } from "./attachment-resolution";
+import { createAttachmentResolution } from "../../../../backend/chat/context-utils/attachment-resolution";
 import { assetManagerEngine } from "../../../../composables/useAssetManager";
 import { useTranscriptionManager } from "../../composables/features/useTranscriptionManager";
 import { createModuleLogger } from "../../../../utils/logger";
@@ -15,7 +15,7 @@ import {
   parseXlsx,
 } from "../../../../utils/zipDocumentParser";
 import { getAttachmentBuffer } from "./attachment-binary";
-export type { ResolvedAttachment } from "./attachment-resolution";
+export type { ResolvedAttachment } from "../../../../backend/chat/context-utils/attachment-resolution";
 export const {
   getTranscriptionAsset,
   resolveAttachmentContent,

@@ -1,4 +1,4 @@
-import { knowledgeToolMethods } from "./core/tool-methods";
+import { knowledgeToolMethods } from "../../shared/knowledge/tool-methods";
 import type {
   ServiceMetadata,
   ToolContext,

@@ -38,7 +38,7 @@ export interface BundledWorldbook {
   /** 相对路径（如果是独立文件打包） */
   fileName?: string;
   /** 世界书内容（如果是内嵌到配置文件） */
-  content?: import("@/tools/st-worldbook-manager/types/worldbook").STWorldbook;
+  content?: import("@/shared/worldbook/types").STWorldbook;
 }
 
 /**
@@ -107,7 +107,7 @@ export interface ParsedAgentImportBundle {
   bundledWorldbooks?: Record<string, BundledWorldbook[]>;
   embeddedWorldbooks?: Record<
     string,
-    import("@/tools/st-worldbook-manager/types/worldbook").STWorldbook
+    import("@/shared/worldbook/types").STWorldbook
   >;
   sourceMeta?: Record<string, AgentImportSourceMeta>;
   modelRecommendations?: Record<string, AgentImportModelRecommendation>;
@@ -126,7 +126,7 @@ export interface AgentImportPreflightResult {
   /** 待导入的世界书内容 { agentId: STWorldbook } (针对角色卡中嵌入的世界书) */
   embeddedWorldbooks?: Record<
     string,
-    import("@/tools/st-worldbook-manager/types/worldbook").STWorldbook
+    import("@/shared/worldbook/types").STWorldbook
   >;
   /** 来源元信息 { agentId: AgentImportSourceMeta } */
   sourceMeta?: Record<string, AgentImportSourceMeta>;
@@ -180,6 +180,6 @@ export interface ConfirmImportParams {
   /** 待导入的世界书内容 { agentId: STWorldbook } */
   embeddedWorldbooks?: Record<
     string,
-    import("@/tools/st-worldbook-manager/types/worldbook").STWorldbook
+    import("@/shared/worldbook/types").STWorldbook
   >;
 }

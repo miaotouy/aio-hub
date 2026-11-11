@@ -17,7 +17,7 @@ import type { JsonValue } from "../../shared/runtime/tools";
 import type {
   STWorldbook,
   WorldbookMetadata,
-} from "../../tools/st-worldbook-manager/types/worldbook";
+} from "../../shared/worldbook/types";
 import type {
   WorldbookSnapshot,
   WorldbooksSnapshot,

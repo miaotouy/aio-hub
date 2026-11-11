@@ -276,7 +276,7 @@ import {
   useContextChart,
   type ChartMode,
 } from "../../composables/visualization/useContextChart";
-import type { ContextPreviewData } from "../../types/context";
+import type { ContextPreviewData } from "../../../../shared/chat/context";
 
 const props = defineProps<{
   contextData: ContextPreviewData;

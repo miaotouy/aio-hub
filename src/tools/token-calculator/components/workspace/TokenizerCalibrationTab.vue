@@ -344,7 +344,7 @@ import { storeToRefs } from "pinia";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useTokenizerRegistryStore } from "../../stores/tokenizerRegistryStore";
-import { tokenCalculatorEngine } from "../../core/tokenCalculatorEngine";
+import { tokenCalculatorEngine } from "../../../../shared/tokenizers/token-calculator-engine";
 import type {
   TokenizerProfile,
   TokenizerCalibration,

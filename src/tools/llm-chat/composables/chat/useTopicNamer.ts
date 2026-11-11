@@ -21,7 +21,7 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useRichTextRendererStore } from "@/tools/rich-text-renderer/stores/store";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { createTopicNamer } from "../../core/execution/topicNamer";
+import { createTopicNamer } from "../../../../backend/chat/execution/topic-namer";
 const logger = createModuleLogger("llm-chat/topic-namer");
 const errorHandler = createModuleErrorHandler("llm-chat/topic-namer");
 const generatingSessionIds = ref<Set<string>>(new Set());

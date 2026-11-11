@@ -34,7 +34,7 @@ import InputSettingsPanel from "./toolbar/InputSettingsPanel.vue";
 import { useInputPanel } from "@/composables/useInputPanel";
 import ToolbarStatusCapsules from "./toolbar/ToolbarStatusCapsules.vue";
 import KnowledgeReferencePanel from "./KnowledgeReferencePanel.vue";
-import type { ContextPreviewData } from "../../types/context";
+import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { useQuickActionStore } from "../../stores/quickActionStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import ToolbarActionButton from "./toolbar/ToolbarActionButton.vue";

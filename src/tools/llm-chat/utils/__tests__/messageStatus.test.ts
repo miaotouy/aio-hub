@@ -3,7 +3,7 @@ import type { ChatMessageNode } from "../../types";
 import {
   getMessageStatusPresentation,
   resolveMessageDisplayStatus,
-} from "../messageStatus";
+} from "../../../../shared/chat/message-status";
 
 function createMessage(
   overrides: Partial<ChatMessageNode> = {}

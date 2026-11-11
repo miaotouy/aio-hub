@@ -1,10 +1,10 @@
 # Bun 后台业务模块
 
-本目录承载独立于桌面工作台窗口的业务所有者，由 `src/background-runtime/services.ts` 创建。当前已接入工具运行时、首批三个工具、通用进程服务和 Knowledge 原子检索／读取；核心能力交接进度与工具取舍见 [施工记录](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+本目录承载独立于桌面工作台窗口的业务所有者，由 `src/background-runtime/services.ts` 创建。当前承载工具运行时、聊天执行、Agent、文件安全操作、通用进程服务和 Knowledge／Recall 检索；核心能力交接进度与工具取舍见 [施工记录](../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
 ## 施工范围
 
-优先交接工具管理器、聊天与子 Agent、文件安全编辑、受管进程／Shell／脚本，以及核心上下文依赖。外围专项工具按实际价值安排，具体分组见施工记录第 1.1 节。已接入的三个工具保留，暂停外围功能扩展。Agent 工具目录与通用执行已读取后台投影并提交持久任务；尚未接入后台的旧服务退出自动实例化，源码继续作为迁移来源。
+优先交接工具管理器、聊天与子 Agent、文件安全编辑、受管进程／Shell／脚本，以及核心上下文依赖。外围专项工具按实际价值安排，具体分组见施工记录第 1.1 节。JSON 格式化、数据筛选与文本差异保留手动工作台，其专用后台入口已撤除。Agent 工具目录与通用执行已读取后台投影并提交持久任务；尚未接入后台的旧服务退出自动实例化，源码继续作为迁移来源。
 
 ## 工具服务
 
@@ -12,10 +12,10 @@
 - `tools/registry.ts`：实例、依赖、工厂、方法分派及生命周期。
 - `tools/runtime.ts`：持久接受、去重、取消、审批、状态恢复、事件与工具设置。
 - `tools/settings-schema.ts`：数据型字段元数据、保存值与执行参数的校验。
-- `tools/builtins.ts`：当前工具装配及 UI / Agent 调用方法。
+- `tools/unavailable.ts`：已下架工具的可行动提示。
 - `tools/process.ts`：需审批的程序、Shell 和脚本执行。
 - `../background-runtime/host/process-runner.ts`：复用的进程捕获端口、输出限额、超时和进程监督。
-- `tools/files.ts`：带文件策略的文本读取端口。
+- `file-operator/file-access.ts`：复用的路径授权有界文件读取端口。
 - `tools/node-storage.ts`：宿主选定数据根下的 `backend/tool-runtime.sqlite`；工具配置、任务回执与独立结果表按 SQLite 事务保存，复用 Bun／Node 数据库适配器。旧 `backend/tool-runtime.json` 经运行时校验后备份原字节并导入，迁移后以 SQLite 为准。
 
 服务实现通过 `ToolServiceScope.defer()` 托管资源，通过 `ToolCallContext.signal` 接收取消。方法返回 JSON 数据，状态通过 `reportProgress()` 投影。调用超时后，实际方法仍归服务管理，待其结束后再释放相应资源。
@@ -316,3 +316,7 @@ Agent、用户档案及世界书的持久编辑回执在下一次普通写入裁
 Agent 私有资产统一接受本机路径：窗口内存输入经平台文件门面一次写入 `tmp/agent-asset-inputs/`，后台初始化先清扫该目录；受理后的输入持有与清理复用 `reserveRequest`，异步释放在物理调用排空后等待完成。该目录列入两个宿主的配置导出排除和后台恢复保护范围，外部原文件只读。资源读取保留有界桥接查询。
 
 共享纯算法与默认值集中在 `src/shared/chat/`、`transcription/`、`knowledge/`、`ffmpeg/`、`ocr/`、`file-operator/` 和 `rich-text/`。后台、宿主与窗口直接导入这些实际实现；上下文／执行核心的进一步归位见拆迁目标书施工记录。
+
+## 执行核心与共享算法
+
+聊天编排、上下文处理器、宏执行、Knowledge／Recall 应用逻辑、工具调用周期、转写与 OCR 执行核心位于本目录，通过注入的端口使用宿主能力。`src/shared/` 承载计数算法、默认值、协议排版、管线描述符与无宿主的数据转换。后台、共享层及宿主运行时对工作台目录只保留类型引用。OCR 的 canvas 创建保留在工作台适配器。

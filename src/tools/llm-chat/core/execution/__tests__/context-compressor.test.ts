@@ -1,8 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createContextCompressor } from "../contextCompressor";
-import { switchCompressionCountUnit } from "../../../utils/contextCompressionCounting";
+import { createContextCompressor } from "../../../../../backend/chat/execution/context-compressor";
+import { switchCompressionCountUnit } from "../../../../../shared/chat/context-compression-counting";
 const mocks = {
   addNodeToSession: vi.fn(),
   calculateTokens: vi.fn(),

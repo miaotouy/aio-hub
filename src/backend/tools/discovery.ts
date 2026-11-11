@@ -13,7 +13,7 @@ import type { ToolDefinitionInput } from "../../tools/tool-calling/core/protocol
 import {
   generateVcpToolDefinitions,
   generateVcpUsageInstructions,
-} from "../../tools/tool-calling/core/protocols/vcp-definitions";
+} from "../../shared/tool-calling/vcp-definitions";
 import {
   admitAgentSnapshot,
   resolveSavedAgent,

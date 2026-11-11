@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MacroProcessor } from "../MacroProcessor";
-import { createMacroContext } from "../MacroContext";
+import { createMacroContext } from "../../../../shared/chat/macros/context";
 import { getMacroRegistry, MacroPhase, MacroType } from "../MacroRegistry";
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({

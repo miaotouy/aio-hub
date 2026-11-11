@@ -15,7 +15,7 @@
 import { ref, onUnmounted, watch, type Ref } from "vue";
 import { useDark } from "@vueuse/core";
 import * as echarts from "echarts";
-import type { ContextPreviewData } from "../../types/context";
+import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("llm-chat/context-chart");

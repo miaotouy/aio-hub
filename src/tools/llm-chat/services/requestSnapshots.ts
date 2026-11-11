@@ -6,7 +6,7 @@ import {
   RequestSnapshotRepository,
   snapshotBytes,
   SNAPSHOT_LIMITS,
-} from "./requestSnapshotRepository";
+} from "../../../backend/chat/execution/request-snapshot-repository";
 import type {
   ChatRequestAttemptSnapshot,
   SnapshotEpoch,

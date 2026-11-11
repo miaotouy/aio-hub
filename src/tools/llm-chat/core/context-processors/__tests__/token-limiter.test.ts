@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { tokenLimiter } from "../token-limiter";
 import type { PipelineContext } from "../../../types/pipeline";
-import type { ProcessableMessage } from "../../../types/context";
+import type { ProcessableMessage } from "../../../../../shared/chat/context";
 import { getAttachmentBuffer } from "../../context-utils/attachment-binary";
 import { loadImageFromBuffer } from "@/utils/imageProcessor";
 import { planImageSlices } from "@/tools/smart-ocr/utils/imageSlicing";

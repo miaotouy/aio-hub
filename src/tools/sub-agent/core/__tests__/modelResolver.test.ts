@@ -17,7 +17,7 @@ import type { LlmProfile } from "@/types/llm-profiles";
 import {
   resolveSubAgentModelFromProfiles,
   type SubAgentResolveContext,
-} from "../modelResolver";
+} from "../../../../shared/agents/sub-agent-model";
 import type { ChatAgent } from "@/tools/agent-manager/types/agent";
 
 let profiles: LlmProfile[];

@@ -18,7 +18,7 @@ import {
   parseRecallPlaceholder,
   scanRecallPlaceholders,
   serializeRecallPlaceholder,
-} from "../recall-placeholder";
+} from "../../../../../shared/chat/retrieval/recall-placeholder";
 
 describe("Recall placeholder protocol", () => {
   it("serializes in canonical order and round-trips URL encoded values", () => {

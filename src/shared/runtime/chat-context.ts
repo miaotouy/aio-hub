@@ -5,7 +5,7 @@ import type { LlmParameters } from "../chat/llm";
 import type {
   PendingInputData,
   ContextPreviewData,
-} from "../../tools/llm-chat/types/context";
+} from "../chat/context";
 export interface ChatContextPreviewCommand {
   requestId: string;
   sessionId: string;

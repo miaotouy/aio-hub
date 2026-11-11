@@ -17,7 +17,7 @@ import type {
   ChatSessionDetail,
 } from "@/tools/llm-chat/types/session";
 import type { UserProfile } from "@/tools/user-profile-manager/types/profile";
-import type { ProcessableMessage } from "@/tools/llm-chat/types/context";
+import type { ProcessableMessage } from "@/shared/chat/context";
 import type { ModelCapabilities } from "@/types/llm-profiles";
 import type { ChatAgent } from "@/tools/agent-manager/types/agent";
 import type { ChatSettings } from "@/tools/llm-chat/types/settings";

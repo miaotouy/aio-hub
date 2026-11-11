@@ -22,7 +22,7 @@ import type {
   SubAgentRpc,
   SubAgentTaskSnapshot,
 } from "../../shared/runtime/sub-agents";
-import { resolveSubAgentModelFromProfiles } from "../../tools/sub-agent/core/modelResolver";
+import { resolveSubAgentModelFromProfiles } from "../../shared/agents/sub-agent-model";
 import { SubAgentBaseline } from "./baseline";
 import { subAgentTerminal, type SubAgentRecord } from "./journal";
 import { createModuleLogger } from "../logging";

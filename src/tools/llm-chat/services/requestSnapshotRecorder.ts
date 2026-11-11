@@ -15,9 +15,9 @@
 import {
   createPortableSnapshotRecorder,
   type SnapshotRecorderContext,
-} from "../core/execution/requestSnapshotRecorder";
+} from "../../../backend/chat/execution/request-snapshot-recorder";
 import { requestSnapshots, reportSnapshotError } from "./requestSnapshots";
-export type { SnapshotRecorderContext } from "../core/execution/requestSnapshotRecorder";
+export type { SnapshotRecorderContext } from "../../../backend/chat/execution/request-snapshot-recorder";
 export function createRequestSnapshotRecorder(
   context: SnapshotRecorderContext
 ) {

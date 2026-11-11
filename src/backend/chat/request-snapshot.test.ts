@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { SessionRepository } from "./repository";
-import { createPortableSnapshotRecorder } from "../../tools/llm-chat/core/execution/requestSnapshotRecorder";
+import { createPortableSnapshotRecorder } from "./execution/request-snapshot-recorder";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 let directory: string | undefined, owner: SessionRepository | undefined;
 afterEach(async () => {

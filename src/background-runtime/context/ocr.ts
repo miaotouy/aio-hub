@@ -12,8 +12,8 @@ import { NodeModelPreferences } from "../host/model-preferences";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { setTimeout as delay } from "node:timers/promises";
 import { ChatContextConfiguration } from "../../backend/chat/context-configuration";
-import { createCloudOcrRecognizer } from "../../tools/smart-ocr/core/cloud";
-import { createVlmOcrRecognizer } from "../../tools/smart-ocr/core/vlm";
+import { createCloudOcrRecognizer } from "../../backend/ocr/cloud";
+import { createVlmOcrRecognizer } from "../../backend/ocr/vlm";
 import type {
   ImageBlock,
   OcrEngineConfig,
@@ -23,7 +23,7 @@ import type { OcrRunOptions } from "../../tools/smart-ocr/platform/types";
 import type { OcrProfile } from "../../tools/smart-ocr/platform/cloud/types";
 import type { ImageTranscriptionPorts } from "../../tools/transcription/core/ports";
 import type { PluginOcrRunner } from "../../shared/runtime/plugin-ocr-client";
-import { imageBlockToOcrImage } from "../../tools/smart-ocr/platform/adapters/image-input";
+import { imageBlockToOcrImage } from "../../shared/ocr/image-input";
 interface NativeRuntime {
   run(command: string, configuration: string): Promise<string>;
   cancel(): void;

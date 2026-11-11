@@ -1,4 +1,4 @@
-import { createKnowledgeSearch } from "../core/search";
+import { createKnowledgeSearch } from "../../../backend/knowledge/search";
 import { invoke } from "@/platform/native/core";
 import { callEmbeddingApi } from "@/llm-apis/embedding";
 import {

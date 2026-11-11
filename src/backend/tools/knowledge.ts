@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import os from "node:os";
 import { version } from "../../../package.json";
-import { createKnowledgeApplication } from "../../tools/knowledge-base/core/application";
-import { createKnowledgeResearch } from "../../tools/knowledge-base/core/research";
+import { createKnowledgeApplication } from "../knowledge/application";
+import { createKnowledgeResearch } from "../knowledge/research";
 import { createKnowledgeReferenceService } from "../../shared/knowledge/reference";
-import { createKnowledgeSearch } from "../../tools/knowledge-base/core/search";
+import { createKnowledgeSearch } from "../knowledge/search";
 import { KnowledgeAccessError } from "../../shared/knowledge/access";
-import { knowledgeToolMethods } from "../../tools/knowledge-base/core/tool-methods";
+import { knowledgeToolMethods } from "../../shared/knowledge/tool-methods";
 import type {
   KnowledgeLibrary,
   KnowledgeChunk,

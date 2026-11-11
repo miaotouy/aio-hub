@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { ref, watch } from "vue";
-import type { STWorldbook } from "../types/worldbook";
+import type { STWorldbook } from "../../../shared/worldbook/types";
 import type {
   WorldbookSnapshot,
   WorldbookChange,

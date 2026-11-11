@@ -3,9 +3,9 @@
 // Licensed under the Apache License, Version 2.0 (the "License");
 
 import { afterEach, describe, expect, it } from "vitest";
-import { createMacroContext } from "../../MacroContext";
+import { createMacroContext } from "../../../../../shared/chat/macros/context";
 import { getMacroRegistry } from "../../MacroRegistry";
-import { registerRecallMacros } from "../recall";
+import { registerRecallMacros } from "../../../../../backend/chat/macro-engine/macros/recall";
 import type { ChatAgent } from "@/tools/agent-manager/types/agent";
 
 function context() {

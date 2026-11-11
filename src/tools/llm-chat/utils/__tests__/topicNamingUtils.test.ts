@@ -21,7 +21,7 @@ import {
   sanitizeTopicContextContent,
   shouldUseTopicStructuredOutput,
   stripConfiguredThinkingBlocks,
-} from "../topicNamingUtils";
+} from "../../../../shared/chat/topic-naming-utils";
 
 import type { ChatMessageNode } from "../../types";
 

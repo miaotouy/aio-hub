@@ -9,7 +9,7 @@ import type {
   ToolDescriptor,
   ToolTaskSnapshot,
 } from "../../shared/runtime/tools";
-import type { ChatOrchestrationPorts } from "../../tools/llm-chat/core/execution/chatOrchestrator";
+import type { ChatOrchestrationPorts } from "./execution/chat-orchestrator";
 import type {
   ToolCallCycleResult,
   ParsedToolRequest,
@@ -17,10 +17,10 @@ import type {
 import {
   createToolCallCycle,
   formatResultsForContext,
-} from "../../tools/tool-calling/core/cycle";
-import { createToolRequestExecutor } from "../../tools/tool-calling/core/request-executor";
-import { validateToolRequest } from "../../tools/tool-calling/core/validator";
-import { VcpToolCallingProtocol } from "../../tools/tool-calling/core/protocols/vcp-protocol-core";
+} from "../tool-calling/cycle";
+import { createToolRequestExecutor } from "../tool-calling/request-executor";
+import { validateToolRequest } from "../../shared/tool-calling/validator";
+import { VcpToolCallingProtocol } from "../../shared/tool-calling/vcp-protocol-core";
 import { createModuleLogger } from "../logging";
 const logger = createModuleLogger("backend/chat/tool-cycle");
 type ToolClient = ReturnType<typeof createBackendToolsClient>;

@@ -4,7 +4,7 @@ import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useLlmRequest } from "@/composables/useLlmRequest";
 import { createModuleLogger } from "@/utils/logger";
-import { VideoTranscriptionEngineCore } from "../core/video";
+import { VideoTranscriptionEngineCore } from "../../../backend/transcription/engines/video";
 import { rendererMediaPorts } from "./media-ports";
 export class VideoTranscriptionEngine extends VideoTranscriptionEngineCore {
   constructor() {

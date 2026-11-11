@@ -61,7 +61,7 @@ import {
   filterRulesByDepth,
   processRulesWithMacros,
 } from "../../utils/chatRegexUtils";
-import { createMacroContext } from "../../macro-engine/MacroContext";
+import { createMacroContext } from "../../../../shared/chat/macros/context";
 import type { ChatRegexRule } from "../../../../shared/chat/chat-regex";
 import type {
   LlmThinkRule,
@@ -81,7 +81,7 @@ import { useAsyncTaskStore } from "@/tools/tool-calling/stores/asyncTaskStore";
 import { useToolCallingStore } from "../../stores/toolCallingStore";
 import { describeArbitration } from "@/services/decision-arbiter";
 import BackgroundTaskDispatchLink from "@/tools/sub-agent/components/BackgroundTaskDispatchLink.vue";
-import { extractTaskId } from "@/tools/tool-calling/core/utils/task-id-extractor";
+import { extractTaskId } from "@/shared/tool-calling/task-id-extractor";
 import type { AsyncTaskMetadata } from "@/tools/tool-calling/core/async-task/types";
 
 interface Props {

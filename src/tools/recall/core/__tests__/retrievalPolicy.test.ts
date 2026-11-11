@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { describe, expect, it } from "vitest";
-import { resolveRetrievalParams } from "../retrievalPolicy";
+import { resolveRetrievalParams } from "../../../../shared/recall/retrieval-policy";
 import type { RecallRetrievalRequest } from "../../types/retrieval";
 
 function request(): RecallRetrievalRequest {

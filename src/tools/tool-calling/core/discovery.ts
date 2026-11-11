@@ -16,8 +16,8 @@ import type { MethodMetadata } from "@/services/types";
 import { toolCatalog } from "@/services/tool-catalog";
 import { backendToolsClient } from "@/services/backend-tools-client";
 import { useToolsStore } from "@/stores/tools";
-import { generateVcpUsageInstructions } from "./protocols/vcp-definitions";
-import type { ToolMacroSelection } from "../../llm-chat/macro-engine/macros/tools";
+import { generateVcpUsageInstructions } from "../../../shared/tool-calling/vcp-definitions";
+import type { ToolMacroSelection } from "../../../backend/chat/macro-engine/macros/tools";
 
 /**
  * 安全获取 toolsStore，在非 Pinia 环境（如 Vitest / Bun 脚本）下优雅降级

@@ -24,7 +24,7 @@
  * 详见 docs/Plan/分词器资产注册表方案.md §9
  */
 
-import { tokenCalculatorEngine } from "../core/tokenCalculatorEngine";
+import { tokenCalculatorEngine } from "../../../shared/tokenizers/token-calculator-engine";
 import type { WorkerInbound, WorkerOutbound } from "./workerProtocol";
 import type {
   TokenizerProfile,

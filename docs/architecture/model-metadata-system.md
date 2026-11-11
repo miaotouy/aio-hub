@@ -221,7 +221,7 @@ import { getActiveModelProperties } from "@/config/model-metadata";
 const props = getActiveModelProperties(modelId, provider);
 ```
 
-**Worker 线程**（[`tokenCalculatorEngine.ts`](../../src/tools/token-calculator/core/tokenCalculatorEngine.ts)）：Worker 中维护了一份独立的匹配函数实现，直接使用 `DEFAULT_METADATA_RULES`。这是**可接受的降级**：用户几乎不会修改分词器映射规则，且 Worker 无法直接访问 Pinia Store。
+**Worker 线程**（[`tokenCalculatorEngine.ts`](../../src/shared/tokenizers/token-calculator-engine.ts)）：Worker 中维护了一份独立的匹配函数实现，直接使用 `DEFAULT_METADATA_RULES`。这是**可接受的降级**：用户几乎不会修改分词器映射规则，且 Worker 无法直接访问 Pinia Store。
 
 ### 3.2 优先级合并算法
 

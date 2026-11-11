@@ -11,7 +11,7 @@ import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 import { ChatContextConfiguration } from "./context-configuration";
 import { ChatContextError } from "./context-command";
 import { createContextAttachments } from "./context-attachments";
-import { prepareTokenInput } from "../../tools/llm-chat/core/context-utils/token-input-runtime";
+import { prepareTokenInput } from "./context-utils/token-input-runtime";
 import {
   fromAsset,
   fromLocalMedia,

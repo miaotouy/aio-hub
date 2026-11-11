@@ -11,7 +11,7 @@ import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
 } from "../../../shared/agents/types";
 import { createBackendMacroScope } from "../../chat/macros";
-import { executeContextPipeline } from "../../../tools/llm-chat/core/pipeline/executeContextPipeline";
+import { executeContextPipeline } from "../../chat/pipeline/executeContextPipeline";
 import type { PipelineContext } from "../../../tools/llm-chat/types/pipeline";
 
 const owners: ReturnType<typeof createToolFixture>[] = [];

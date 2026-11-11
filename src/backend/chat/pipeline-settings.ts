@@ -7,7 +7,7 @@ import {
   dataRevision,
   documentHash,
 } from "../storage/json-document";
-import { getBuiltinContextProcessorCatalogue } from "../../tools/llm-chat/core/pipeline/processor-catalogue";
+import { getBuiltinContextProcessorCatalogue } from "../../shared/chat/pipeline/processor-catalogue";
 import { assertJson } from "../tools/types";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import type {

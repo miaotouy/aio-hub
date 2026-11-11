@@ -31,7 +31,7 @@ import {
   handleMergeConsecutiveRoles,
   DEFAULT_SEPARATOR,
 } from "../message-format-processors";
-import { projectSnapshot } from "../../../services/requestSnapshotProjection";
+import { projectSnapshot } from "../../../../../backend/chat/execution/request-snapshot-projection";
 import { injectionAssembler } from "../injection-assembler";
 import { sessionLoader } from "../session-loader";
 import { SYSTEM_ANCHORS } from "../../../composables/ui/useAnchorRegistry";

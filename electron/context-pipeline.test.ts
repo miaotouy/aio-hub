@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest";
 import { PresetConfigurationError } from "@aiohub/agent-preset-core";
-import { executeContextPipeline } from "../src/tools/llm-chat/core/pipeline/executeContextPipeline";
-import { createSessionLoader } from "../src/tools/llm-chat/core/pipeline/processors/session-loader";
-import { createRegexProcessor } from "../src/tools/llm-chat/core/pipeline/processors/regex-processor";
-import { createVariableProcessor } from "../src/tools/llm-chat/core/pipeline/processors/variable-processor";
-import { createWorldbookProcessors } from "../src/tools/llm-chat/core/pipeline/processors/worldbook-processor";
-import { createTokenLimiter } from "../src/tools/llm-chat/core/pipeline/processors/token-limiter";
-import { createMessageFormatters } from "../src/tools/llm-chat/core/pipeline/processors/message-format-processors";
-import { STWorldbookPosition } from "../src/tools/st-worldbook-manager/types/worldbook";
+import { executeContextPipeline } from "../src/backend/chat/pipeline/executeContextPipeline";
+import { createSessionLoader } from "../src/backend/chat/pipeline/processors/session-loader";
+import { createRegexProcessor } from "../src/backend/chat/pipeline/processors/regex-processor";
+import { createVariableProcessor } from "../src/backend/chat/pipeline/processors/variable-processor";
+import { createWorldbookProcessors } from "../src/backend/chat/pipeline/processors/worldbook-processor";
+import { createTokenLimiter } from "../src/backend/chat/pipeline/processors/token-limiter";
+import { createMessageFormatters } from "../src/backend/chat/pipeline/processors/message-format-processors";
+import { STWorldbookPosition } from "../src/shared/worldbook/types";
 import type { ChatMessageNode } from "../src/tools/llm-chat/types/message";
 import type {
   ContextProcessor,

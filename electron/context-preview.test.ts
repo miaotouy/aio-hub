@@ -5,8 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createAttachmentResolution,
   type AttachmentResolutionPorts,
-} from "../src/tools/llm-chat/core/context-utils/attachment-resolution";
-import { createPreviewBuilder } from "../src/tools/llm-chat/core/context-utils/preview-runtime";
+} from "../src/backend/chat/context-utils/attachment-resolution";
+import { createPreviewBuilder } from "../src/backend/chat/context-utils/preview-runtime";
 import { ContextDependencyError } from "../src/shared/chat/context-errors";
 import { createTextDecoder } from "../src/utils/encoding-core";
 import type { PipelineContext } from "../src/tools/llm-chat/types/pipeline";

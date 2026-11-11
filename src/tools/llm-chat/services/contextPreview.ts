@@ -8,7 +8,7 @@ import type { ChatSessionDetail } from "../types/session";
 import type {
   ContextPreviewData,
   GetContextPreviewOptions,
-} from "../types/context";
+} from "../../../shared/chat/context";
 /** Independent preview consumer; this factory never creates a conversation executor. */
 export function createChatContextPreview() {
   let active: string | undefined;

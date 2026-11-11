@@ -5,8 +5,8 @@ import { createModuleLogger } from "@/utils/logger";
 import { buildMacroContext, processMacros } from "../context-utils/macro";
 import { MacroProcessor } from "@/tools/llm-chat/macro-engine";
 import { resolvePresetAttachments } from "../context-utils/preset-attachment-resolver";
-import { freezeDatetimeDisplay } from "../../macro-engine/macros/datetime";
-import { createInjectionAssembler } from "../pipeline/processors/injection-assembler";
+import { freezeDatetimeDisplay } from "../../../../backend/chat/macro-engine/macros/datetime";
+import { createInjectionAssembler } from "../../../../backend/chat/pipeline/processors/injection-assembler";
 
 export const injectionAssembler = createInjectionAssembler({
   logger: createModuleLogger("primary:injection-assembler"),

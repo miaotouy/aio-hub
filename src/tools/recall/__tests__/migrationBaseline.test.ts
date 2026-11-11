@@ -15,8 +15,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import baseline from "../__fixtures__/recall-migration-baseline-v1.json";
 import { MacroRegistry } from "@/tools/llm-chat/macro-engine/MacroRegistry";
-import { registerRecallMacros } from "@/tools/llm-chat/macro-engine/macros/recall";
-import { scanRecallPlaceholders } from "@/tools/llm-chat/core/context-processors/recall-placeholder";
+import { registerRecallMacros } from "@/backend/chat/macro-engine/macros/recall";
+import { scanRecallPlaceholders } from "@/shared/chat/retrieval/recall-placeholder";
 import { RecallProcessor } from "@/tools/llm-chat/core/context-processors/recall-processor";
 
 const mocks = vi.hoisted(() => ({ resolvePlaceholderRetrieval: vi.fn() }));

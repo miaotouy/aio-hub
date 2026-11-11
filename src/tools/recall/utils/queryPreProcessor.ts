@@ -4,8 +4,8 @@ import { createModuleLogger } from "@/utils/logger";
 import {
   preprocessQuery as preprocess,
   type PreprocessOptions,
-} from "../core/query-preprocessor";
-export * from "../core/query-preprocessor";
+} from "../../../shared/recall/query-preprocessor";
+export * from "../../../shared/recall/query-preprocessor";
 const logger = createModuleLogger("recall/query-preprocessor");
 export function preprocessQuery(
   query: string,

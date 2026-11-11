@@ -7,9 +7,9 @@ import type { ContextRecallPort } from "../../background-runtime/host/context-re
 import type { RecallRetrievalRequest } from "../../tools/recall/types/retrieval";
 import type { WorkspaceConfig } from "../../tools/recall/types/recall-collection";
 import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/recall/defaults";
-import { createRecallPipeline } from "../../tools/recall/core/pipeline-runtime";
-import { createRecallApi } from "../../tools/recall/core/api-runtime";
-import { createPlaceholderRetrieval } from "../../tools/recall/core/placeholder-runtime";
+import { createRecallPipeline } from "../recall/pipeline-runtime";
+import { createRecallApi } from "../recall/api-runtime";
+import { createPlaceholderRetrieval } from "../recall/placeholder-runtime";
 import { resolveEmbeddingAssetGeneration } from "../../shared/recall/embedding-asset-generation";
 import { getPureModelId } from "../../utils/modelIdUtils";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";

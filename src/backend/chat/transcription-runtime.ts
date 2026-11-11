@@ -11,12 +11,12 @@ import {
 import { BackgroundContextServices } from "../../background-runtime/context/services";
 import type { PluginOcrRunner } from "../../shared/runtime/plugin-ocr-client";
 import { NodeTranscriptionOcr } from "../../background-runtime/context/ocr";
-import { ImageTranscriptionEngineCore } from "../../tools/transcription/core/image";
-import { PdfTranscriptionEngineCore } from "../../tools/transcription/core/pdf";
+import { ImageTranscriptionEngineCore } from "../transcription/engines/image";
+import { PdfTranscriptionEngineCore } from "../transcription/engines/pdf";
 import {
   defaultSmartOcrConfig,
   getCurrentEngineConfig,
-} from "../../tools/smart-ocr/core/config";
+} from "../../shared/ocr/config";
 import type { SmartOcrConfig } from "../../tools/smart-ocr/types";
 import { ChatTranscriptionMediaRuntime } from "./transcription-media-runtime";
 import { assetPath } from "../../background-runtime/host/asset-path";
@@ -25,10 +25,10 @@ import {
   transcriptionResultReference,
 } from "../../background-runtime/host/transcription-result";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
-import { AudioTranscriptionEngineCore } from "../../tools/transcription/core/audio";
-import { VideoTranscriptionEngineCore } from "../../tools/transcription/core/video";
-import { DocxTranscriptionEngineCore } from "../../tools/transcription/core/docx";
-import { getModelParams } from "../../tools/transcription/core/config";
+import { AudioTranscriptionEngineCore } from "../transcription/engines/audio";
+import { VideoTranscriptionEngineCore } from "../transcription/engines/video";
+import { DocxTranscriptionEngineCore } from "../transcription/engines/docx";
+import { getModelParams } from "../../shared/transcription/config";
 import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../shared/transcription/defaults";
 import { createDocxParser } from "../../utils/docx-core";
 import { isDocxAssetLike } from "../../utils/document-types";

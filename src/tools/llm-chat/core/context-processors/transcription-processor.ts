@@ -12,7 +12,7 @@ import { isDocxAssetLike } from "@/utils/docxParser";
 import { isPptxAssetLike, isXlsxAssetLike } from "@/utils/zipDocumentParser";
 import { useTranscriptionManager } from "../../composables/features/useTranscriptionManager";
 import { getActivePinia } from "pinia";
-import { createTranscriptionProcessor } from "../pipeline/processors/transcription-processor";
+import { createTranscriptionProcessor } from "../../../../backend/chat/pipeline/processors/transcription-processor";
 
 export const {
   transcriptionProcessor,

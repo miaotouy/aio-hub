@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { createModuleLogger } from "../../../../utils/logger";
-import type { TokenCalculationScope } from "../../../token-calculator/core/messageTokenCalculator";
+import type { TokenCalculationScope } from "../../../../shared/tokenizers/message-token-calculator";
 
 /** Execution-owned diagnostics and scoped token calculation. No host is loaded here. */
 export type ContextLogger = Pick<

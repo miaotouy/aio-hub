@@ -9,7 +9,7 @@ import { openSessionDatabase } from "../chat/database";
 import { ChatContextConfiguration } from "../chat/context-configuration";
 import { BackgroundRuntimeServices } from "../../background-runtime/services";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../background-runtime/protocol";
-import type { STWorldbook } from "../../tools/st-worldbook-manager/types/worldbook";
+import type { STWorldbook } from "../../shared/worldbook/types";
 import type { WorldbooksWrite } from "../../shared/runtime/worldbooks";
 let root: string;
 const owners: WorldbooksRepository[] = [];

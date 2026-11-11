@@ -15,7 +15,7 @@ import {
   type AttachmentLike,
   type PipelineAttachment,
 } from "../../shared/chat/pipeline-attachment";
-import type { TokenCalculationScope } from "../../tools/token-calculator/core/messageTokenCalculator";
+import type { TokenCalculationScope } from "../../shared/tokenizers/message-token-calculator";
 import type { SlicerConfig } from "../../tools/smart-ocr/types";
 import type { NodeContextAttachments } from "./attachments";
 

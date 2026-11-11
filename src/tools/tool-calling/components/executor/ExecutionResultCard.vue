@@ -29,7 +29,7 @@ import {
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import { RendererVersion } from "@/shared/rich-text/types";
-import { extractTaskId } from "../../core/utils/task-id-extractor";
+import { extractTaskId } from "../../../../shared/tool-calling/task-id-extractor";
 import { useAsyncTaskStore } from "../../stores/asyncTaskStore";
 
 const props = defineProps<{

@@ -7,14 +7,14 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { applicationPath } from "../host/application-files";
-import { TokenCalculatorEngine } from "../../tools/token-calculator/core/tokenCalculatorEngine";
-import { createTextTokenScope } from "../../tools/token-calculator/core/tokenCalculationScope";
-import { createMessageTokenCalculator } from "../../tools/token-calculator/core/messageTokenCalculator";
-import { applyBuiltinTokenizerOverrides } from "../../tools/token-calculator/core/registrySnapshot";
-import { getSerializableBuiltinProfiles } from "../../tools/token-calculator/data/builtin-tokenizer-index";
-import { BUILTIN_TOKENIZER_ASSET_SOURCES } from "../../tools/token-calculator/data/builtin-tokenizer-assets-manifest";
+import { TokenCalculatorEngine } from "../../shared/tokenizers/token-calculator-engine";
+import { createTextTokenScope } from "../../shared/tokenizers/token-calculation-scope";
+import { createMessageTokenCalculator } from "../../shared/tokenizers/message-token-calculator";
+import { applyBuiltinTokenizerOverrides } from "../../shared/tokenizers/registry-snapshot";
+import { getSerializableBuiltinProfiles } from "../../shared/tokenizers/builtin-tokenizer-index";
+import { BUILTIN_TOKENIZER_ASSET_SOURCES } from "../../shared/tokenizers/builtin-tokenizer-assets-manifest";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
-import type { TokenCalculationScope } from "../../tools/token-calculator/core/messageTokenCalculator";
+import type { TokenCalculationScope } from "../../shared/tokenizers/message-token-calculator";
 import type { LlmModelInfo } from "../../types/llm-profiles";
 import type {
   TokenizerProfile,

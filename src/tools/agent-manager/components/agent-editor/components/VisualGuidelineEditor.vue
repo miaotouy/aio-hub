@@ -18,7 +18,7 @@
 import { computed, ref } from "vue";
 import { InfoFilled, MagicStick, RefreshLeft } from "@element-plus/icons-vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
-import { DEFAULT_VISUAL_GUIDELINE } from "@/tools/llm-chat/config/visualGuidelinePresets";
+import { DEFAULT_VISUAL_GUIDELINE } from "@/shared/chat/visual-guideline-presets";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const errorHandler = createModuleErrorHandler(

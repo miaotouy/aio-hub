@@ -72,7 +72,7 @@ vi.mock("@/utils/logger", () => ({
 
 import { createSessionLifecycleManager } from "../sessionLifecycleManager";
 import { MacroRegistry } from "../../../macro-engine/MacroRegistry";
-import { registerCoreMacros } from "../../../macro-engine/macros/core";
+import { registerCoreMacros } from "../../../../../backend/chat/macro-engine/macros/core";
 import {
   loadNewSessionDraft,
   saveNewSessionDraft,

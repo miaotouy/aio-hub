@@ -16,7 +16,7 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
   readFile: reads.readFile,
 }));
 vi.mock(
-  "../../src/tools/token-calculator/data/builtin-tokenizer-assets-manifest",
+  "../../src/shared/tokenizers/builtin-tokenizer-assets-manifest",
   () => ({
     BUILTIN_TOKENIZER_ASSET_SOURCES: {
       fixture: { packageName: "@lenml/tokenizer-gpt4" },

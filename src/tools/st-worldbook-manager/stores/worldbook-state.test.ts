@@ -3,7 +3,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createWorldbooksState } from "./worldbook-state";
 import { createWorldbookEditor } from "../composables/useWorldbookEditor";
-import type { STWorldbook } from "../types/worldbook";
+import type { STWorldbook } from "../../../shared/worldbook/types";
 import type {
   WorldbookSnapshot,
   WorldbooksWrite,

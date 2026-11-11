@@ -28,8 +28,8 @@ import type {
   EngineConfigs,
 } from "../types";
 
-import { defaultSmartOcrConfig } from "../core/config";
-export { defaultSmartOcrConfig, getCurrentEngineConfig } from "../core/config";
+import { defaultSmartOcrConfig } from "../../../shared/ocr/config";
+export { defaultSmartOcrConfig, getCurrentEngineConfig } from "../../../shared/ocr/config";
 
 // 创建模块错误处理器
 const errorHandler = createModuleErrorHandler("smart-ocr/config");

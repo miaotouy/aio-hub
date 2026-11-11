@@ -89,7 +89,7 @@ import AnalysisChartView from "./AnalysisChartView.vue";
 import MacroDebugView from "./MacroDebugView.vue";
 import VariablesView from "./VariablesView.vue";
 import { createChatContextPreview } from "../../services/contextPreview";
-import type { ContextPreviewData } from "../../types/context";
+import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
 import { createModuleLogger } from "@/utils/logger";

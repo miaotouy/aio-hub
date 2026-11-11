@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { getContextProcessorList } from "../../../src/tools/llm-chat/core/pipeline/processor-list";
-import { executeContextPipeline } from "../../../src/tools/llm-chat/core/pipeline/executeContextPipeline";
+import { getContextProcessorList } from "../../../src/backend/chat/pipeline/processor-list";
+import { executeContextPipeline } from "../../../src/backend/chat/pipeline/executeContextPipeline";
 import type {
   ContextProcessor,
   PipelineContext,

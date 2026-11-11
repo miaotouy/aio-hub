@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { SingleNodeExecutionPorts } from "../../tools/llm-chat/core/execution/singleNodeExecutor";
+import type { SingleNodeExecutionPorts } from "./execution/single-node-executor";
 import { reparentTreeNode } from "../../shared/chat/treeMutations";
 import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 import { fail } from "./document";

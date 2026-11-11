@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { NodeTranscriptionOcr } from "../../background-runtime/context/ocr";
-import { createCloudOcrRecognizer } from "../../tools/smart-ocr/core/cloud";
+import { createCloudOcrRecognizer } from "../ocr/cloud";
 import type { ImageBlock } from "../../tools/smart-ocr/types";
 import type { OcrProfile } from "../../tools/smart-ocr/platform/cloud/types";
 const gate = () => {

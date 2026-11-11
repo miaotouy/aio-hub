@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createModuleLogger } from "@/utils/logger";
-import { createTokenLimiter } from "../pipeline/processors/token-limiter";
+import { createTokenLimiter } from "../../../../backend/chat/pipeline/processors/token-limiter";
 import { getContextTokenCalculator } from "../context-utils/token-calculator";
 
 export const tokenLimiter = createTokenLimiter({

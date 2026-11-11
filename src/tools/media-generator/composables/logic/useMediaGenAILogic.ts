@@ -31,7 +31,7 @@ import {
   getTopicStructuredOutputMode,
   isLikelyResponseFormatError,
   sanitizeTopicContextContent,
-} from "@/tools/llm-chat/utils/topicNamingUtils";
+} from "@/shared/chat/topic-naming-utils";
 
 const logger = createModuleLogger("media-generator/ai-logic");
 const unsupportedStructuredOutputModelKeys = new Set<string>();

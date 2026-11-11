@@ -14,19 +14,19 @@ import type { OrchestrateParams } from "../../tools/llm-chat/core/execution/type
 import {
   runChatOrchestration,
   type ChatOrchestrationPorts,
-} from "../../tools/llm-chat/core/execution/chatOrchestrator";
+} from "./execution/chat-orchestrator";
 import type { SingleNodeExecuteParams } from "../../tools/llm-chat/core/execution/types";
 import {
   executeSingleNode,
   type SingleNodeExecutionPorts,
-} from "../../tools/llm-chat/core/execution/singleNodeExecutor";
+} from "./execution/single-node-executor";
 import { buildEffectiveParameters } from "../../shared/chat/parameter-config";
-import { createPortableSnapshotRecorder } from "../../tools/llm-chat/core/execution/requestSnapshotRecorder";
+import { createPortableSnapshotRecorder } from "./execution/request-snapshot-recorder";
 import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
 import { isAbortError } from "../../llm-apis/errors";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { executionNodes } from "./execution-nodes";
-import { prepareTokenInput } from "../../tools/llm-chat/core/context-utils/token-input-runtime";
+import { prepareTokenInput } from "./context-utils/token-input-runtime";
 import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
 import { fail, sessionIndex } from "./document";
 import { createModuleLogger } from "../logging";

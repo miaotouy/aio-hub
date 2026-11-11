@@ -17,8 +17,8 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { parseDocx } from "@/utils/docxParser";
 import { getImageDimensions } from "@/utils/imageProcessor";
 import { getAttachmentBuffer } from "./attachment-binary";
-import { createZipDocumentSplitter } from "./zip-document-split-runtime";
-export type { ZipDocumentSplitResult } from "./zip-document-split-runtime";
+import { createZipDocumentSplitter } from "../../../../backend/chat/context-utils/zip-document-split-runtime";
+export type { ZipDocumentSplitResult } from "../../../../backend/chat/context-utils/zip-document-split-runtime";
 export const { splitZipDocumentIntoImageAssets } = createZipDocumentSplitter({
   logger: createModuleLogger("llm-chat/zip-document-image-splitter"),
   errorHandler: createModuleErrorHandler(

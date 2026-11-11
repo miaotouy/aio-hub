@@ -794,7 +794,7 @@ import AttachmentCard from "../AttachmentCard.vue";
 import {
   type ContextPreviewData,
   isVirtualPendingInputNode,
-} from "../../types/context";
+} from "../../../../shared/chat/context";
 import type { Asset } from "@/types/asset-management";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import type { LlmMessageContent } from "@/llm-apis/common";
@@ -804,7 +804,7 @@ import DynamicIcon from "@/components/common/DynamicIcon.vue";
 import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useTranscriptionManager } from "../../composables/features/useTranscriptionManager";
 import { assetManagerEngine } from "@/composables/useAssetManager";
-import { STWorldbookPosition } from "@/tools/st-worldbook-manager/types/worldbook";
+import { STWorldbookPosition } from "@/shared/worldbook/types";
 
 const props = defineProps<{
   contextData: ContextPreviewData;

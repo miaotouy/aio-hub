@@ -42,7 +42,7 @@
 
 ### 2.2 AIO：按服务端 SSE 阶段创建会话节点
 
-入口：[`vcp-stream-segmenter.ts`](../../core/tool-calling/vcp-stream-segmenter.ts)。
+入口：[`vcp-stream-segmenter.ts`](../../../../shared/chat/tool-calling/vcp-stream-segmenter.ts)。
 
 - 通过服务端 chunk ID 区分模型生成、工具批次和分隔阶段。
 - 新批次正文完整保留，包括外层角色围栏；旧工具 chunk 清除其外层 user 围栏。

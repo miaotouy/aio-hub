@@ -27,11 +27,11 @@ import { calculatorProxy } from "./worker/calculator.proxy";
 import {
   createTextTokenScope,
   type TextTokenCalculator,
-} from "./core/tokenCalculationScope";
+} from "../../shared/tokenizers/token-calculation-scope";
 import type { AssetMetadata, AssetType } from "@/types/asset-management";
 import { useTokenizerRegistryStore } from "./stores/tokenizerRegistryStore";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
-import { createMessageTokenCalculator } from "./core/messageTokenCalculator";
+import { createMessageTokenCalculator } from "../../shared/tokenizers/message-token-calculator";
 
 /**
  * Token 计算器服务类

@@ -9,14 +9,14 @@ import type {
 import type {
   TranscriptionReadPorts,
   createAttachmentResolution,
-} from "../context-utils/attachment-resolution";
+} from "../../../../backend/chat/context-utils/attachment-resolution";
 import type {
   RecallRetrievalRequest,
   RecallRetrievalResponse,
 } from "../../../recall/types/retrieval";
 import type { AsyncTaskMetadata } from "../../../tool-calling/core/async-task/types";
-import type { createMacroProcessorClass } from "../../macro-engine/runtime/processor";
-import type { createMacroProcessingFunctions } from "../../macro-engine/runtime/processing";
+import type { createMacroProcessorClass } from "../../../../backend/chat/macro-engine/runtime/processor";
+import type { createMacroProcessingFunctions } from "../../../../backend/chat/macro-engine/runtime/processing";
 export interface AsyncTaskProcessorPorts {
   logger: ContextLogger;
   resolveAsset?(id: string): Promise<PipelineAttachment | null>;
@@ -44,9 +44,9 @@ export interface InjectionAssemblerPorts extends Pick<
   createMacroProcessor(): InstanceType<
     ReturnType<typeof createMacroProcessorClass>
   >;
-  freezeDatetimeDisplay: (typeof import("../../macro-engine/macros/datetime"))["freezeDatetimeDisplay"];
+  freezeDatetimeDisplay: (typeof import("../../../../backend/chat/macro-engine/macros/datetime"))["freezeDatetimeDisplay"];
   resolvePresetAttachments: ReturnType<
-    typeof import("./preset-attachments").createPresetAttachmentResolver
+    typeof import("../../../../shared/chat/pipeline/preset-attachments").createPresetAttachmentResolver
   >;
 }
 type Resolution = ReturnType<typeof createAttachmentResolution>;

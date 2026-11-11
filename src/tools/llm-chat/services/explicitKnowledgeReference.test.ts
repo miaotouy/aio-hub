@@ -9,7 +9,7 @@ import {
   completeExplicitKnowledgeResearchEvent,
   createExplicitKnowledgeToolEvent,
   failExplicitKnowledgeToolEvent,
-} from "./explicitKnowledgeReference";
+} from "../../../backend/chat/execution/explicit-knowledge-reference";
 
 function node(
   id: string,

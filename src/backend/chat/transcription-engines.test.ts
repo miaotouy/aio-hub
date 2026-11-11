@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, it, vi } from "vitest";
 import JSZip from "jszip";
-import { ImageTranscriptionEngineCore } from "../../tools/transcription/core/image";
-import { AudioTranscriptionEngineCore } from "../../tools/transcription/core/audio";
-import { VideoTranscriptionEngineCore } from "../../tools/transcription/core/video";
-import { PdfTranscriptionEngineCore } from "../../tools/transcription/core/pdf";
-import { DocxTranscriptionEngineCore } from "../../tools/transcription/core/docx";
+import { ImageTranscriptionEngineCore } from "../transcription/engines/image";
+import { AudioTranscriptionEngineCore } from "../transcription/engines/audio";
+import { VideoTranscriptionEngineCore } from "../transcription/engines/video";
+import { PdfTranscriptionEngineCore } from "../transcription/engines/pdf";
+import { DocxTranscriptionEngineCore } from "../transcription/engines/docx";
 import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../shared/transcription/defaults";
 import { createDocxParser } from "../../utils/docx-core";
 import type {

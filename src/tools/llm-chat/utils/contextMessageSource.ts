@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ProcessableMessage } from "../types/context";
+import type { ProcessableMessage } from "../../../shared/chat/context";
 
 type SourceMessage = Pick<
   ProcessableMessage,

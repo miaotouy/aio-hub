@@ -25,8 +25,8 @@ import type {
   ChatRegexRule,
   MessageRole,
 } from "../../../shared/chat/chat-regex";
-import { parseRegexString } from "../core/pipeline/regex";
-import type { MacroContext } from "../macro-engine/MacroContext";
+import { parseRegexString } from "../../../shared/chat/pipeline/regex";
+import type { MacroContext } from "../../../shared/chat/macros/context";
 import { MacroProcessor } from "../macro-engine/MacroProcessor";
 import { processMacros } from "../core/context-utils/macro";
 
@@ -433,7 +433,7 @@ export interface SillyTavernRegexScript {
  * @param regexString - ST 的 findRegex 字符串
  * @returns 解析后的模式和标志
  */
-export { parseRegexString } from "../core/pipeline/regex";
+export { parseRegexString } from "../../../shared/chat/pipeline/regex";
 
 /**
  * 将 SillyTavern 的 RegexScript 转换为本系统的 ChatRegexRule

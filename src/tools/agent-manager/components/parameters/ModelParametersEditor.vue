@@ -26,7 +26,7 @@ import type {
 } from "@/types/llm-profiles";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import type { ContextPreviewData } from "@/tools/llm-chat/types/context";
+import type { ContextPreviewData } from "@/shared/chat/context";
 import ConfigSection from "@/tools/llm-chat/components/common/ConfigSection.vue";
 import ParameterItem from "./ParameterItem.vue";
 import ContextCompressionConfigPanel from "./ContextCompressionConfigPanel.vue";

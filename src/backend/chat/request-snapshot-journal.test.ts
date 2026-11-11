@@ -10,7 +10,7 @@ import type { ChatRequestAttemptSnapshot } from "../../tools/llm-chat/types/requ
 import {
   SNAPSHOT_LIMITS,
   snapshotBytes,
-} from "../../tools/llm-chat/services/requestSnapshotRepository";
+} from "./execution/request-snapshot-repository";
 
 // These tests protect multi-owner record retention, clear epochs and restore boundaries.
 let root: string, owner: SessionRepository;

@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest";
-import { createTextTokenScope } from "../tokenCalculationScope";
+import { createTextTokenScope } from "../../../../shared/tokenizers/token-calculation-scope";
 const result = (count: number) => ({
   count,
   isEstimated: false,

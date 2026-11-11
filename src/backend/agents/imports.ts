@@ -33,7 +33,7 @@ import { isAgentId } from "../../shared/agents/identity";
 import type { ChatAgent } from "../../shared/agents/types";
 import { applyAgentResourceChanges } from "../../shared/agents/resource-references";
 import { normalizeWorldbook } from "../../shared/worldbooks/import";
-import type { STWorldbook } from "../../tools/st-worldbook-manager/types/worldbook";
+import type { STWorldbook } from "../../shared/worldbook/types";
 import { validateAgentRestoreInput } from "./asset-restore";
 import {
   sanitizeImportedAgent,

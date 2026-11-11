@@ -3,10 +3,10 @@
 import { toolCatalog } from "@/services/tool-catalog";
 import { parseToolRequests } from "./parser";
 import { executeToolRequests } from "./executor";
-import { validateToolRequest } from "./validator";
-import { createToolCallCycle } from "./cycle";
-export { formatResultsForContext } from "./cycle";
-export type { ToolCallEngineOptions } from "./cycle";
+import { validateToolRequest } from "../../../shared/tool-calling/validator";
+import { createToolCallCycle } from "../../../backend/tool-calling/cycle";
+export { formatResultsForContext } from "../../../backend/tool-calling/cycle";
+export type { ToolCallEngineOptions } from "../../../backend/tool-calling/cycle";
 /** Renderer catalog and observation adapter for the shared production cycle. */
 export const processToolCallCycle = createToolCallCycle({
   parseRequests: parseToolRequests,

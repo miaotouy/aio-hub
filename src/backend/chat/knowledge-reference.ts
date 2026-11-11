@@ -16,7 +16,7 @@ import {
   completeExplicitKnowledgeToolEvent,
   completeExplicitKnowledgeResearchEvent,
   failExplicitKnowledgeToolEvent,
-} from "../../tools/llm-chat/services/explicitKnowledgeReference";
+} from "./execution/explicit-knowledge-reference";
 import { executionNodes } from "./execution-nodes";
 import { fail } from "./document";
 const applicationContext = (pipeline: ChatPipelineScope) => ({

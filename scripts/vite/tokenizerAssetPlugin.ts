@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { gzip, gzipSync } from "node:zlib";
 import type { Plugin, ViteDevServer } from "vite";
-import { BUILTIN_TOKENIZER_ASSET_SOURCES } from "../../src/tools/token-calculator/data/builtin-tokenizer-assets-manifest";
+import { BUILTIN_TOKENIZER_ASSET_SOURCES } from "../../src/shared/tokenizers/builtin-tokenizer-assets-manifest";
 
 const VIRTUAL_MODULE_ID = "virtual:aiohub-builtin-tokenizer-assets";
 const RESOLVED_VIRTUAL_MODULE_ID = `\0${VIRTUAL_MODULE_ID}`;

@@ -17,7 +17,7 @@ Token Calculator 既是一个**面向用户**的 Token 计数器，也是 AIO Hu
 
 Profile 由 [`tokenizerRegistryStore`](./stores/tokenizerRegistryStore.ts) 集中管理，分为：
 
-- **内置 Profile**：由 [`builtin-tokenizer-index.ts`](./data/builtin-tokenizer-index.ts) 提供，对应 7 个 `@lenml/tokenizer-*` 资产来源，每次启动从轻量元数据重建；模型 JSON 在构建期静态压缩为 `dist/tokenizers/<profile>/*.json.gz`。彻底移除了运行时从外部动态下载或执行动态 JS 分词脚本的机制，实现资产化纯静态加载。
+- **内置 Profile**：由 [`builtin-tokenizer-index.ts`](../../shared/tokenizers/builtin-tokenizer-index.ts) 提供，对应 7 个 `@lenml/tokenizer-*` 资产来源，每次启动从轻量元数据重建；模型 JSON 在构建期静态压缩为 `dist/tokenizers/<profile>/*.json.gz`。彻底移除了运行时从外部动态下载或执行动态 JS 分词脚本的机制，实现资产化纯静态加载。
 - **用户 Profile**：本地导入或远端下载，持久化在 AppData `tokenizer-registry/profiles.json`。
 - **匹配规则**：用户在「匹配规则」Tab 添加的显式覆盖，存于 `tokenizer-registry/rules.json`。
 
@@ -71,7 +71,7 @@ Worker 内部对已实例化的 tokenizer 做 LRU 缓存。
 
 ### 1.6. 多模态 Token 计算
 
-图片 / 视频 / 音频的 token 估算由 [`tokenCalculatorEngine`](./core/tokenCalculatorEngine.ts) 主线程实例同步执行，不走 Worker（计算量小，无需异步化）：
+图片 / 视频 / 音频的 token 估算由 [`tokenCalculatorEngine`](../../shared/tokenizers/token-calculator-engine.ts) 主线程实例同步执行，不走 Worker（计算量小，无需异步化）：
 
 - **OpenAI 瓦片法**（GPT-4o vision 等）
 - **Gemini 2.0 瓦片法**
@@ -95,7 +95,7 @@ Worker 内部对已实例化的 tokenizer 做 LRU 缓存。
 | **Store**   | [`tokenizerRegistryStore.ts`](./stores/tokenizerRegistryStore.ts)        | Profile / Rule 的主线程权威态             |
 | **Proxy**   | [`calculator.proxy.ts`](./worker/calculator.proxy.ts)                    | Worker 通信代理 + 启动握手 + 重启         |
 | **Worker**  | [`calculator.worker.ts`](./worker/calculator.worker.ts)                  | 后台计算节点                              |
-| **Engine**  | [`tokenCalculatorEngine.ts`](./core/tokenCalculatorEngine.ts)            | 纯逻辑计算引擎（无 UI 依赖）              |
+| **Engine**  | [`tokenCalculatorEngine.ts`](../../shared/tokenizers/token-calculator-engine.ts)            | 纯逻辑计算引擎（无 UI 依赖）              |
 | **Service** | [`token-calculator.registry.ts`](./token-calculator.registry.ts)         | 跨模块服务外壳                            |
 
 ## 3. 数据流：计算一段文本
@@ -153,7 +153,7 @@ sequenceDiagram
 1. **用户匹配规则**（store.rules，按优先级排序）
 2. **`metadata.tokenizer`**（来自 [model-metadata 系统](../../config/model-metadata-presets.ts) 的字符串字段，直接作为 profileId 查表）
 3. **Profile.modelPatterns**（注册表里所有 enabled profile 的正则匹配）
-4. **字符级估算**（[`estimateTokens`](./core/tokenCalculatorEngine.ts) 的中英文混合启发式）
+4. **字符级估算**（[`estimateTokens`](../../shared/tokenizers/token-calculator-engine.ts) 的中英文混合启发式）
 
 匹配命中后，叠加该 Profile 的 `calibration`：
 

@@ -13,7 +13,7 @@ import {
 import {
   createChatResponseHandler,
   type ChatResponsePorts,
-} from "../../tools/llm-chat/core/execution/responseHandler";
+} from "./execution/response-handler";
 import { isAbortError, isTimeoutError } from "../../llm-apis/errors";
 import { createModuleLogger } from "../logging";
 const logger = createModuleLogger("backend/chat/response");

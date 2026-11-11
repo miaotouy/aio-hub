@@ -44,7 +44,7 @@ import {
   filterRulesByDepth,
   processRulesWithMacros,
 } from "../../utils/chatRegexUtils";
-import { createMacroContext } from "../../macro-engine/MacroContext";
+import { createMacroContext } from "../../../../shared/chat/macros/context";
 import type { ChatRegexRule } from "../../../../shared/chat/chat-regex";
 import type {
   LlmThinkRule,

@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { NodeTokenCalculator } from "./token-calculator";
-import { createTokenLimiter } from "../src/tools/llm-chat/core/pipeline/processors/token-limiter";
+import { createTokenLimiter } from "../src/backend/chat/pipeline/processors/token-limiter";
 import type { PipelineContext } from "../src/tools/llm-chat/types/pipeline";
 import { installBundledTokenizerFixture } from "./fixtures/tokenizer-assets";
 import type { LlmModelInfo } from "../src/types/llm-profiles";

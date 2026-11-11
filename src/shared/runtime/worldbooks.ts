@@ -3,7 +3,7 @@
 import type {
   STWorldbook,
   WorldbookMetadata,
-} from "../../tools/st-worldbook-manager/types/worldbook";
+} from "../worldbook/types";
 export interface WorldbookSummary extends WorldbookMetadata {
   revision: string;
 }

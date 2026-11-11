@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createModuleLogger } from "@/utils/logger";
-import { createMessageFormatters } from "../pipeline/processors/message-format-processors";
+import { createMessageFormatters } from "../../../../backend/chat/pipeline/processors/message-format-processors";
 import { getContextTokenCalculator } from "../context-utils/token-calculator";
 
 export const {

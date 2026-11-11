@@ -48,7 +48,7 @@
 
 ### 4.3 其他类型
 
-- **[`FlatVariableDefinition`](../../types/sessionVariable.ts:54)**：运行时由 [`flattenDefinitions`](../../utils/variableUtils.ts) 把树形结构压成 `path` 索引的扁平定义，供处理器快速查询初始值/边界。
+- **[`FlatVariableDefinition`](../../types/sessionVariable.ts:54)**：运行时由 [`flattenDefinitions`](../../../../shared/chat/variable-utils.ts) 把树形结构压成 `path` 索引的扁平定义，供处理器快速查询初始值/边界。
 - **[`VariableChange`](../../types/sessionVariable.ts:68)**：单次 `<svar>` 触发的变更记录（`path` / `op` / `opValue` / `oldValue` / `newValue`），用于审计与回放。
 - **[`SessionVariableSnapshot`](../../types/sessionVariable.ts:85)**：写入消息元数据的快照，包含 `values: Record<string, any>`、`changes?: VariableChange[]` 与 `timestamp?`。
 

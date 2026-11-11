@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import {
   createToolRequestExecutor,
   type ToolRequestClient,
-} from "../core/request-executor";
+} from "../../../backend/tool-calling/request-executor";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import type { ToolTaskCommand, ToolTaskSnapshot } from "@/shared/runtime/tools";
 import type { ParsedToolRequest } from "../types";

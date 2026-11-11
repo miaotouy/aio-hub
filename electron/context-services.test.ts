@@ -6,30 +6,30 @@ import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createMacroRegistryRuntime } from "../src/tools/llm-chat/macro-engine/runtime/registry";
-import { createMacroProcessorClass } from "../src/tools/llm-chat/macro-engine/runtime/processor";
-import { createMacroProcessingFunctions } from "../src/tools/llm-chat/macro-engine/runtime/processing";
+import { createMacroRegistryRuntime } from "../src/backend/chat/macro-engine/runtime/registry";
+import { createMacroProcessorClass } from "../src/backend/chat/macro-engine/runtime/processor";
+import { createMacroProcessingFunctions } from "../src/backend/chat/macro-engine/runtime/processing";
 import {
   MacroPhase,
   MacroType,
-} from "../src/tools/llm-chat/macro-engine/runtime/definitions";
-import { registerCoreMacros } from "../src/tools/llm-chat/macro-engine/macros/core";
-import { registerVariableMacros } from "../src/tools/llm-chat/macro-engine/macros/variables";
-import { registerFunctionMacros } from "../src/tools/llm-chat/macro-engine/macros/functions";
+} from "../src/shared/chat/macros/definitions";
+import { registerCoreMacros } from "../src/backend/chat/macro-engine/macros/core";
+import { registerVariableMacros } from "../src/backend/chat/macro-engine/macros/variables";
+import { registerFunctionMacros } from "../src/backend/chat/macro-engine/macros/functions";
 import {
   registerDateTimeMacros,
   freezeDatetimeDisplay,
-} from "../src/tools/llm-chat/macro-engine/macros/datetime";
+} from "../src/backend/chat/macro-engine/macros/datetime";
 import {
   createContextProcessors,
   type ContextProcessorServices,
-} from "../src/tools/llm-chat/core/pipeline/createContextProcessors";
-import { executeContextPipeline } from "../src/tools/llm-chat/core/pipeline/executeContextPipeline";
-import { createPresetAttachmentResolver } from "../src/tools/llm-chat/core/pipeline/preset-attachments";
-import { createRecallProcessors } from "../src/tools/llm-chat/core/pipeline/processors/recall-processor";
-import { createTranscriptionProcessor } from "../src/tools/llm-chat/core/pipeline/processors/transcription-processor";
-import { createAssetResolver } from "../src/tools/llm-chat/core/pipeline/processors/asset-resolver";
-import { createAsyncTaskProcessor } from "../src/tools/llm-chat/core/pipeline/processors/async-task-processor";
+} from "../src/backend/chat/pipeline/createContextProcessors";
+import { executeContextPipeline } from "../src/backend/chat/pipeline/executeContextPipeline";
+import { createPresetAttachmentResolver } from "../src/shared/chat/pipeline/preset-attachments";
+import { createRecallProcessors } from "../src/backend/chat/pipeline/processors/recall-processor";
+import { createTranscriptionProcessor } from "../src/backend/chat/pipeline/processors/transcription-processor";
+import { createAssetResolver } from "../src/backend/chat/pipeline/processors/asset-resolver";
+import { createAsyncTaskProcessor } from "../src/backend/chat/pipeline/processors/async-task-processor";
 import { createNodeLlmTransport, type NodeLlmTransport } from "./llm-transport";
 import { executeOpenAiChat } from "../src/llm-apis/adapters/openai/chat-executor";
 import { NodeTokenCalculator } from "./token-calculator";

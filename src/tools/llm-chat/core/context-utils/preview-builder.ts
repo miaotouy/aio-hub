@@ -6,7 +6,7 @@ import { tokenCalculatorEngine } from "../../../token-calculator/composables/use
 import { resolveAttachmentsBatch } from "./attachment-resolver";
 import { assetManagerEngine } from "../../../../composables/useAssetManager";
 import { useTranscriptionManager } from "../../composables/features/useTranscriptionManager";
-import { createPreviewBuilder } from "./preview-runtime";
+import { createPreviewBuilder } from "../../../../backend/chat/context-utils/preview-runtime";
 export const buildPreviewDataFromContext = (
   context: import("../../types/pipeline").PipelineContext
 ) =>

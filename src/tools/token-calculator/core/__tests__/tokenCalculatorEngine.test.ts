@@ -21,7 +21,7 @@ const { fromPreTrainedMock } = vi.hoisted(() => ({
 vi.mock("@lenml/tokenizers", () => ({
   TokenizerLoader: { fromPreTrained: fromPreTrainedMock },
 }));
-import { TokenCalculatorEngine } from "../tokenCalculatorEngine";
+import { TokenCalculatorEngine } from "../../../../shared/tokenizers/token-calculator-engine";
 import type { TokenizerProfile } from "../../types/tokenizer-profile";
 
 function createProfile(

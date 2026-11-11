@@ -4,7 +4,7 @@ import {
   projectSnapshot,
   freezeSnapshotSources,
   snapshotHash,
-} from "../requestSnapshotProjection";
+} from "../../../../backend/chat/execution/request-snapshot-projection";
 import {
   compareRequestSnapshots,
   defaultSnapshot,
@@ -16,7 +16,7 @@ import {
   boundAttempt,
   SNAPSHOT_LIMITS,
   snapshotBytes,
-} from "../requestSnapshotRepository";
+} from "../../../../backend/chat/execution/request-snapshot-repository";
 import type {
   ChatRequestAttemptSnapshot,
   SessionRequestSnapshotFile,

@@ -81,7 +81,7 @@ import {
   processRulesWithMacros,
 } from "../../utils/chatRegexUtils";
 import { getOrCreateStreamingMessageSource } from "../../composables/chat/useStreamingMessageSources";
-import { createMacroContext } from "../../macro-engine/MacroContext";
+import { createMacroContext } from "../../../../shared/chat/macros/context";
 import type { ChatRegexRule } from "../../../../shared/chat/chat-regex";
 import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
 import { fixVcpEmoticonUrl } from "@/tools/vcp-connector/utils/emoticonFixer";
@@ -104,7 +104,7 @@ import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
 import { useAttachmentManager } from "../../composables/features/useAttachmentManager";
 import { useChatFileInteraction } from "@/composables/useFileInteraction";
-import { generateAssetPlaceholder } from "../../utils/assetPlaceholders";
+import { generateAssetPlaceholder } from "../../../../shared/chat/asset-placeholders";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import DocumentViewer from "@/components/common/DocumentViewer.vue";
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   shouldAutoCreateTranscriptionTask,
   shouldUseFailedTranscriptionFallback,
-} from "../transcriptionRetryPolicy";
+} from "../../../../shared/chat/transcription-retry-policy";
 
 describe("shouldAutoCreateTranscriptionTask", () => {
   it("creates a task when no transcription exists", () => {

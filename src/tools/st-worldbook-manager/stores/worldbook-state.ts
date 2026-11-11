@@ -3,7 +3,7 @@
 import { ref } from "vue";
 import { stableJson } from "@/shared/runtime/json";
 import type { JsonValue } from "@/shared/runtime/tools";
-import type { STWorldbook, WorldbookMetadata } from "../types/worldbook";
+import type { STWorldbook, WorldbookMetadata } from "../../../shared/worldbook/types";
 import type {
   WorldbookChange,
   WorldbooksWrite,

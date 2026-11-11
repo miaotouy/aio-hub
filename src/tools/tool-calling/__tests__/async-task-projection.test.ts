@@ -104,7 +104,7 @@ it("leaves a missing saved task actionable without polling its stale reference f
 });
 
 it("extracts only bounded string identities from untrusted saved tool content", async () => {
-  const { extractTaskId } = await import("../core/utils/task-id-extractor");
+  const { extractTaskId } = await import("../../../shared/tool-calling/task-id-extractor");
   expect(extractTaskId(JSON.stringify({ taskId: "task_saved" }))).toBe(
     "task_saved"
   );

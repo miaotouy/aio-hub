@@ -6,8 +6,8 @@ import {
   MacroPhase,
   MacroType,
 } from "../../macro-engine/MacroRegistry";
-import { registerDateTimeMacros } from "../../macro-engine/macros/datetime";
-import { registerVariableMacros } from "../../macro-engine/macros/variables";
+import { registerDateTimeMacros } from "../../../../backend/chat/macro-engine/macros/datetime";
+import { registerVariableMacros } from "../../../../backend/chat/macro-engine/macros/variables";
 import { getContextDynamicMacros } from "../contextDynamicMacros";
 
 vi.mock("@/utils/logger", () => ({

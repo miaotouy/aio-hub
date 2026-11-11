@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { MacroProcessor } from "../macro-engine/MacroProcessor";
 import { MacroRegistry } from "../macro-engine/MacroRegistry";
-import type { ProcessableMessage } from "../types/context";
+import type { ProcessableMessage } from "../../../shared/chat/context";
 
 // VCPToolBox/modules/messageProcessor.js expands these placeholders upstream.
 const VCP_DYNAMIC_MACROS = new Set([

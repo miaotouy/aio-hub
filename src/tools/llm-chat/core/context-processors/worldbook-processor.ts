@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createModuleLogger } from "@/utils/logger";
-import { createWorldbookProcessors } from "../pipeline/processors/worldbook-processor";
+import { createWorldbookProcessors } from "../../../../backend/chat/pipeline/processors/worldbook-processor";
 
 export const { WorldbookProcessor, worldbookProcessor } =
   createWorldbookProcessors({

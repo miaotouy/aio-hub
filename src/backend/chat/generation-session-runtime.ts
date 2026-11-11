@@ -15,7 +15,7 @@ import type {
   ChatGenerationStatus,
 } from "../../shared/runtime/chat-generation";
 import type { ChatSessionDetail } from "../../shared/chat/session";
-import type { ChatStreamDelta } from "../../tools/llm-chat/core/execution/responseHandler";
+import type { ChatStreamDelta } from "./execution/response-handler";
 import { fail, normalizeDocument, sessionIndex } from "./document";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import { createModuleLogger } from "../logging";

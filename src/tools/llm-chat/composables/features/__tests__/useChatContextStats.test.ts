@@ -6,7 +6,7 @@ import type {
   ChatSessionIndex,
   ChatSessionDetail,
 } from "../../../types/session";
-import type { ContextPreviewData } from "../../../types/context";
+import type { ContextPreviewData } from "../../../../../shared/chat/context";
 
 const probe = vi.hoisted(() => ({
   chat: { isSending: false },

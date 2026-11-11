@@ -15,8 +15,8 @@ import type {
   CompressionResult,
   ContextCompressionTaskView,
 } from "../../tools/llm-chat/types/contextCompression";
-import { createContextCompressor } from "../../tools/llm-chat/core/execution/contextCompressor";
-import { createTopicNamer } from "../../tools/llm-chat/core/execution/topicNamer";
+import { createContextCompressor } from "./execution/context-compressor";
+import { createTopicNamer } from "./execution/topic-namer";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createModuleLogger } from "../logging";
 import { awaitWithSignal } from "../../shared/async/await-with-signal";

@@ -11,7 +11,7 @@
 
 - **`createSessionGenerationManager`** ([`stores/session/sessionGenerationManager.ts`](../../stores/session/sessionGenerationManager.ts)): 发送、续写、重新生成与工具重解析的窗口命令入口；持久发送箱处理受理回执与重试，后台承担执行。
 - **`createBackendGenerationManager`** ([`stores/session/backendGenerationManager.ts`](../../stores/session/backendGenerationManager.ts)): 将后台生成快照与增量事件投影到已加载会话，维护窗口阅读状态及取消入口。
-- **共享执行核心**: [`runChatOrchestration`](../../core/execution/chatOrchestrator.ts)、[`executeSingleNode`](../../core/execution/singleNodeExecutor.ts) 和 [`createChatResponseHandler`](../../core/execution/responseHandler.ts) 分别负责多轮工具编排、单节点请求与流式响应收尾。后台生成运行时注入生产服务、持久化和取消作用域。
+- **共享执行核心**: [`runChatOrchestration`](../../../../backend/chat/execution/chat-orchestrator.ts)、[`executeSingleNode`](../../../../backend/chat/execution/single-node-executor.ts) 和 [`createChatResponseHandler`](../../../../backend/chat/execution/response-handler.ts) 分别负责多轮工具编排、单节点请求与流式响应收尾。后台生成运行时注入生产服务、持久化和取消作用域。
 - **`createChatContextPreview`** ([`services/contextPreview.ts`](../../services/contextPreview.ts)): 可注入管道与 Token 服务的上下文预览核心；窗口通过后台预览客户端提交保存态身份，接收可展示结果。
 
 ## 3. 上下文构建 (统一管道)
@@ -64,8 +64,8 @@
 - **`MacroProcessor`** ([`macro-engine/MacroProcessor.ts`](../../macro-engine/MacroProcessor.ts)): **宏执行的核心引擎**。按 `PRE_PROCESS → SUBSTITUTE → POST_PROCESS` 三阶段处理文本中的 `{{...}}` 占位符，支持参数解析、上下文传递与执行结果统计；同时提供静态方法 `extractMacros` / `executeDirectly` / `getContextFreeMacros` / `isContextFree`，用于在不构建完整管道的情况下做轻量调用与校验。
 - **`MacroRegistry`** ([`macro-engine/MacroRegistry.ts`](../../macro-engine/MacroRegistry.ts)): **宏定义的中心化管理器**（单例）。负责注册、注销、查询所有内置与扩展宏的 `MacroDefinition`，并提供 `getInstance()` / `getAllMacros()` / `getMacro()` 等接口供 UI（如 `MacroSelector`、`PresetMessageEditor`）和处理器消费。
 - **`initializeMacroEngine`** ([`macro-engine/index.ts`](../../macro-engine/index.ts)): **宏引擎全局初始化函数**。在应用层（[`LlmChat.vue`](../../LlmChat.vue) 的 `onMounted`）调用一次，会清空注册表并依次注册 9 类内置宏：`core` / `datetime` / `variables` / `functions` / `system` / `assets` / `tools` / `knowledge` / `cssVariables`；UI 组件在 registry 为空时也会按需触发它，保证宏列表始终可用。
-- **`createMacroContext`** ([`macro-engine/MacroContext.ts`](../../macro-engine/MacroContext.ts)): **基础宏上下文构造器**。根据 `userName`、`charName`、`agent`、`userProfile`、`modelId`、`modelName`、`profileId`、`providerType`、`timestamp` 等可选选项构建初始 `MacroContext`，初始化空的 `variables` / `globalVariables` Map，供 `MacroProcessor.process()` 使用。
-- **`extractContextFromSession`** ([`macro-engine/MacroContext.ts`](../../macro-engine/MacroContext.ts)): **会话级上下文增量提取器**。基于 `ChatSessionIndex` + `ChatSessionDetail` 沿 `activeLeafId`（或指定 `targetNodeId`）回溯活跃路径上启用的节点，提取 `lastMessage` / `lastUserMessage` / `lastCharMessage` 等会话语义字段，并把 `index` / `detail` / `agent` / `userProfileObj` 一起返回为 `Partial<MacroContext>`，由调用方与 `createMacroContext` 的基础上下文合并后使用。
+- **`createMacroContext`** ([`macro-engine/MacroContext.ts`](../../../../shared/chat/macros/context.ts)): **基础宏上下文构造器**。根据 `userName`、`charName`、`agent`、`userProfile`、`modelId`、`modelName`、`profileId`、`providerType`、`timestamp` 等可选选项构建初始 `MacroContext`，初始化空的 `variables` / `globalVariables` Map，供 `MacroProcessor.process()` 使用。
+- **`extractContextFromSession`** ([`macro-engine/MacroContext.ts`](../../../../shared/chat/macros/context.ts)): **会话级上下文增量提取器**。基于 `ChatSessionIndex` + `ChatSessionDetail` 沿 `activeLeafId`（或指定 `targetNodeId`）回溯活跃路径上启用的节点，提取 `lastMessage` / `lastUserMessage` / `lastCharMessage` 等会话语义字段，并把 `index` / `detail` / `agent` / `userProfileObj` 一起返回为 `Partial<MacroContext>`，由调用方与 `createMacroContext` 的基础上下文合并后使用。
 
 ## 8. 历史记录管理
 

@@ -8,7 +8,7 @@ import {
   STWorldbookPosition,
   type STWorldbookEntry,
   type MatchedWorldbookEntry,
-} from "@/tools/st-worldbook-manager/types/worldbook";
+} from "@/shared/worldbook/types";
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({ debug() {} }),
 }));

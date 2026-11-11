@@ -224,7 +224,7 @@ import {
   parseRecallPlaceholder,
   serializeRecallPlaceholder,
   type RecallPlaceholder,
-} from "@/tools/llm-chat/core/context-processors/recall-placeholder";
+} from "@/shared/chat/retrieval/recall-placeholder";
 import type { RecallEntryIndexItem } from "@/tools/recall/types";
 
 const props = defineProps<{

@@ -17,7 +17,7 @@
  * 支持将内部格式转换回 SillyTavern 兼容格式
  */
 
-import { STWorldbook, STWorldbookEntry } from "../types/worldbook";
+import { STWorldbook, STWorldbookEntry } from "../../../shared/worldbook/types";
 import { useWorldbookStore } from "../stores/worldbookStore";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";

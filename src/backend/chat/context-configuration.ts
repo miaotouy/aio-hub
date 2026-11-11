@@ -18,7 +18,7 @@ import {
   WorldbooksRepository,
   WorldbooksError,
 } from "../worldbooks/repository";
-import type { STWorldbook } from "../../tools/st-worldbook-manager/types/worldbook";
+import type { STWorldbook } from "../../shared/worldbook/types";
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 export { mergeContextDefaults } from "../../shared/chat/settings";

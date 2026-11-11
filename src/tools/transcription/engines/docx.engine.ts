@@ -4,7 +4,7 @@ import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useLlmRequest } from "@/composables/useLlmRequest";
 import { parseDocx } from "@/utils/docxParser";
-import { DocxTranscriptionEngineCore } from "../core/docx";
+import { DocxTranscriptionEngineCore } from "../../../backend/transcription/engines/docx";
 export class DocxTranscriptionEngine extends DocxTranscriptionEngineCore {
   constructor() {
     super({

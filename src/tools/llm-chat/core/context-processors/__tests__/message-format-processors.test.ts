@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { describe, expect, it, vi } from "vitest";
-import type { ProcessableMessage } from "@/tools/llm-chat/types/context";
+import type { ProcessableMessage } from "@/shared/chat/context";
 import type { LlmReasoningArtifact } from "@/llm-apis/common";
 import {
   handleConvertSystemToUser,

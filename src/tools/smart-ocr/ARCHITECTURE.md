@@ -141,7 +141,7 @@ Smart OCR 采用"页面工具 + 平台能力层"的混合架构。核心 OCR 能
 - **云端 OCR** — [`platform/cloud/`](src/tools/smart-ocr/platform/cloud/): 对接系统全局的云端 OCR 服务配置，含 `types.ts`、`profiles.ts`、`providers.ts`、`runner.ts`。
 - **插件引擎适配** — [`platform/plugin-engine.ts`](src/tools/smart-ocr/platform/plugin-engine.ts): 只按 `pluginId + contributionId` 解析当前贡献点，不持久化方法名。request 模式可由宿主分片；job 模式负责提交确认、事件终态、真实取消、无进度超时和必要的 Sidecar 重启。
 - **扩展发现** — [`platform/extension-registry.ts`](src/tools/smart-ocr/platform/extension-registry.ts): 动态扫描并解析已安装插件的 `ocr-engine` 贡献点（contributions），提取支持的模型、语言等元数据，供 UI 渲染选择。
-- **标准类型与适配器** — [`platform/types.ts`](src/tools/smart-ocr/platform/types.ts) 和 [`platform/adapters/image-input.ts`](src/tools/smart-ocr/platform/adapters/image-input.ts): 定义 `OcrImageInput` 通用标准输入及与 `ImageBlock` 的转换规则，支持 `path`/`dataUrl` 双通道。
+- **标准类型与适配器** — [`platform/types.ts`](src/tools/smart-ocr/platform/types.ts) 和 [`platform/adapters/image-input.ts`](src/shared/ocr/image-input.ts): 定义 `OcrImageInput` 通用标准输入及与 `ImageBlock` 的转换规则，支持 `path`/`dataUrl` 双通道。
 
 ### 2.2. 初始化与就绪契约 (Initialization & Readiness Contract)
 

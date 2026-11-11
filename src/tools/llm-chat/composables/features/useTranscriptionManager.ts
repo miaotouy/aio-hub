@@ -35,7 +35,7 @@ import {
   transcriptionModelIdentifier,
 } from "../../../../shared/chat/transcription-policy";
 import type { Asset } from "@/types/asset-management";
-import { shouldAutoCreateTranscriptionTask } from "../../utils/transcriptionRetryPolicy";
+import { shouldAutoCreateTranscriptionTask } from "../../../../shared/chat/transcription-retry-policy";
 
 const logger = createModuleLogger("useTranscriptionManager");
 

@@ -25,7 +25,7 @@ import {
   DEFAULT_CONTEXT_COMPRESSION_PROMPT,
   CONTINUE_CONTEXT_COMPRESSION_PROMPT,
 } from "@/shared/chat/llm";
-import { switchCompressionCountUnit } from "@/tools/llm-chat/utils/contextCompressionCounting";
+import { switchCompressionCountUnit } from "@/shared/chat/context-compression-counting";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { parseModelCombo } from "@/utils/modelIdUtils";
 import BaseDialog from "@/components/common/BaseDialog.vue";

@@ -25,7 +25,7 @@
  */
 
 import type { VisionTokenCost } from "@/types/llm-profiles";
-import type { TokenCalculationResult } from "../core/tokenCalculatorEngine";
+import type { TokenCalculationResult } from "../../../shared/tokenizers/token-calculator-engine";
 import type {
   TokenizerProfile,
   TokenizerRule,

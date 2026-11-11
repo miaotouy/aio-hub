@@ -12,7 +12,7 @@ import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimen
 import { ChatContextConfiguration } from "./context-configuration";
 import { createContextAttachments } from "./context-attachments";
 import { createBackendMacroScope } from "./macros";
-import { prepareTokenInput } from "../../tools/llm-chat/core/context-utils/token-input-runtime";
+import { prepareTokenInput } from "./context-utils/token-input-runtime";
 import { updateSessionTokenMetadata } from "./token-metadata";
 import { validateTokenMetadata, validateInputTokens } from "./token-command";
 import { ChatContextError, contextRequestId } from "./context-command";

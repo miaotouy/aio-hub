@@ -4,15 +4,15 @@
 import {
   executeSingleNode,
   type SingleNodeExecutionPorts,
-} from "../singleNodeExecutor";
+} from "../../../../../backend/chat/execution/single-node-executor";
 import {
   runChatOrchestration,
   type ChatOrchestrationPorts,
-} from "../chatOrchestrator";
+} from "../../../../../backend/chat/execution/chat-orchestrator";
 import {
   createChatResponseHandler,
   type ChatResponsePorts,
-} from "../responseHandler";
+} from "../../../../../backend/chat/execution/response-handler";
 import { executionNodes } from "@/backend/chat/execution-nodes";
 import { DEFAULT_SETTINGS } from "../../../../../shared/chat/default-settings";
 import { isAbortError, isTimeoutError } from "@/llm-apis/errors";

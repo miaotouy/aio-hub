@@ -3,7 +3,7 @@
 /** Bounded cold-load diagnostic using a tiny real tokenizer, no model asset downloads. */
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { TokenCalculatorEngine } from "../../../src/tools/token-calculator/core/tokenCalculatorEngine";
+import { TokenCalculatorEngine } from "../../../src/shared/tokenizers/token-calculator-engine";
 
 const out = resolve(".tmp/context-pipeline/cold-tokenizer");
 await mkdir(out, { recursive: true });

@@ -18,7 +18,7 @@
 
 import type { OcrProfile } from "./types";
 import type { ImageBlock, OcrResult } from "../types";
-import { createCloudOcrRecognizer } from "../../core/cloud";
+import { createCloudOcrRecognizer } from "../../../../backend/ocr/cloud";
 import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 

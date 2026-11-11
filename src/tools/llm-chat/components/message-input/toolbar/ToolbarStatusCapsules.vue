@@ -20,7 +20,7 @@ import { ElTooltip } from "element-plus";
 import { AtSign, X, Sparkles } from "lucide-vue-next";
 import { WebCanvasIcon } from "@aiohub/tool-icons";
 import { useInputPanel } from "@/composables/useInputPanel";
-import type { ContextPreviewData } from "../../../types/context";
+import type { ContextPreviewData } from "../../../../../shared/chat/context";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useMessageInputStore } from "../../../stores/messageInputStore";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/tools/agent-manager/types/agent";

@@ -29,7 +29,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import DocumentViewer from "@/components/common/DocumentViewer.vue";
-import type { ContextPreviewData } from "../../types/context";
+import type { ContextPreviewData } from "../../../../shared/chat/context";
 
 const props = defineProps<{
   contextData: ContextPreviewData;

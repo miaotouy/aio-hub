@@ -50,7 +50,7 @@ const emit = defineEmits<{
       >;
       embeddedWorldbooks: Record<
         string,
-        import("@/tools/st-worldbook-manager/types/worldbook").STWorldbook
+        import("@/shared/worldbook/types").STWorldbook
       >;
     },
   ];
@@ -232,7 +232,7 @@ const handleConfirm = () => {
   > = {};
   const filteredEmbeddedWorldbooks: Record<
     string,
-    import("@/tools/st-worldbook-manager/types/worldbook").STWorldbook
+    import("@/shared/worldbook/types").STWorldbook
   > = {};
 
   // 将 UI 层的选项应用回数据结构

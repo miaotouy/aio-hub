@@ -33,7 +33,7 @@ import { createModuleErrorHandler } from "@utils/errorHandler";
 import {
   tokenCalculatorEngine,
   type TokenCalculationResult,
-} from "@/tools/token-calculator/core/tokenCalculatorEngine";
+} from "@/shared/tokenizers/token-calculator-engine";
 import type { ParsedMessage } from "../types";
 import type { ApiFormat } from "./apiFormat";
 

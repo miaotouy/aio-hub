@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   runChatOrchestration,
   type ChatOrchestrationPorts,
-} from "../src/tools/llm-chat/core/execution/chatOrchestrator";
+} from "../src/backend/chat/execution/chat-orchestrator";
 import type {
   OrchestrateParams,
   SingleNodeExecuteParams,

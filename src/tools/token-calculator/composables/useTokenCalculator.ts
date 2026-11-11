@@ -19,5 +19,5 @@
  * 注意：本文件导出的 tokenCalculatorEngine 实例来自核心引擎。
  */
 
-export { tokenCalculatorEngine } from "../core/tokenCalculatorEngine";
-export type { TokenCalculationResult } from "../core/tokenCalculatorEngine";
+export { tokenCalculatorEngine } from "../../../shared/tokenizers/token-calculator-engine";
+export type { TokenCalculationResult } from "../../../shared/tokenizers/token-calculator-engine";

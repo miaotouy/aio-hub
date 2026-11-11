@@ -33,4 +33,6 @@ export {
   createOcrImageFromDataUrl,
   imageBlockToOcrImage,
   ocrImageToPluginImage,
-} from "./adapters/image-input";
+} from "../../../shared/ocr/image-input";
+
+export { ocrImageToImageBlock } from "./adapters/image-block";

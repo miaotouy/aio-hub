@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatAgent } from "@/tools/agent-manager/types/agent";
-import { createMacroContext } from "../../MacroContext";
+import { createMacroContext } from "../../../../../shared/chat/macros/context";
 import { getMacroRegistry } from "../../MacroRegistry";
 import { registerKnowledgeMacros } from "../knowledge";
 

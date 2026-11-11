@@ -19,8 +19,8 @@ import { ref, computed, watch, onBeforeUnmount } from "vue";
 import { createWorldbookEditor } from "../composables/useWorldbookEditor";
 import { ElMessageBox } from "element-plus";
 import { useWorldbookStore } from "../stores/worldbookStore";
-import type { STWorldbookEntry } from "../types/worldbook";
-import { STWorldbookLogic, STWorldbookPosition } from "../types/worldbook";
+import type { STWorldbookEntry } from "../../../shared/worldbook/types";
+import { STWorldbookLogic, STWorldbookPosition } from "../../../shared/worldbook/types";
 import {
   Plus,
   Trash2,

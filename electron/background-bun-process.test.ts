@@ -13,7 +13,7 @@ import type {
 } from "../src/shared/runtime/asset-manager-settings";
 import type { ApprovalSettingsSnapshot } from "../src/shared/runtime/approval-settings";
 import type { TranscriptionSettingsSnapshot } from "../src/shared/transcription/settings";
-import type { ContextPreviewData } from "../src/tools/llm-chat/types/context";
+import type { ContextPreviewData } from "../src/shared/chat/context";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";

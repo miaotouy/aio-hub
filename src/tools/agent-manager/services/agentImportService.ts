@@ -24,7 +24,7 @@ import type {
   BundledWorldbook,
   ParsedAgentImportBundle,
 } from "../types/agentImportExport";
-import { STWorldbook } from "@/tools/st-worldbook-manager/types/worldbook";
+import { STWorldbook } from "@/shared/worldbook/types";
 import {
   isCharacterCard,
   parseCharacterCard,

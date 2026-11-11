@@ -3,7 +3,7 @@
 import type { BackendServices } from "../services";
 import type { ChatPipelineRuntime } from "./pipeline-runtime";
 import type { ChatContextPreviewCommand } from "../../shared/runtime/chat-context";
-import type { ContextPreviewData } from "../../tools/llm-chat/types/context";
+import type { ContextPreviewData } from "../../shared/chat/context";
 import type { PipelineContext } from "../../tools/llm-chat/types/pipeline";
 import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
 import {
@@ -12,10 +12,10 @@ import {
   validateContextPreview,
 } from "./context-command";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
-import { createPreviewBuilder } from "../../tools/llm-chat/core/context-utils/preview-runtime";
+import { createPreviewBuilder } from "./context-utils/preview-runtime";
 import { resolveEffectiveImageMaxDimension } from "../../shared/chat/image-dimensions";
 import { resolveChannelToolHandling } from "../../shared/chat/channel-tool-handling";
-import { TokenCalculatorEngine } from "../../tools/token-calculator/core/tokenCalculatorEngine";
+import { TokenCalculatorEngine } from "../../shared/tokenizers/token-calculator-engine";
 import { CONTEXT_ANCHORS } from "../../shared/chat/anchors";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 /** One execution owner for previews; transient input never becomes saved chat state. */

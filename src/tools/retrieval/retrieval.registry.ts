@@ -10,7 +10,7 @@ import {
   type RetrievalRouterResponse,
 } from "@/services/retrievalRouter";
 import type { KnowledgeSearchStrategy } from "@/shared/knowledge/types";
-import type { RecallProfile } from "@/tools/recall/types/search";
+import type { RecallProfile } from "@/shared/recall/types/search";
 import {
   authorizeKnowledgeLibraryScope,
   resolveKnowledgeApplicationContext,

@@ -42,7 +42,7 @@ import { format } from "date-fns";
 import { invoke } from "@/platform/native/core";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import TagEditor from "./TagEditor.vue";
-import type { RecallEntryInput } from "../types";
+import type { RecallEntryInput } from "../../../shared/recall/types/recall-entry";
 import { isEqual } from "lodash-es";
 import { useDebounceFn } from "@vueuse/core";
 

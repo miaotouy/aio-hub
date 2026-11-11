@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import os from "node:os";
 import { resolveTerminalEnvironment } from "../../shared/skills/host-environment";
-import type { SkillManifest } from "../../tools/skill-manager/types";
+import type { SkillManifest } from "../../shared/skills/types";
 import type { SkillManagerConfig } from "../../shared/runtime/skill-settings";
 /** Disclosure is derived from saved domain state, with no absolute resource or runtime paths. */
 export function skillInstruction(

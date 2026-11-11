@@ -2,6 +2,8 @@
 
 > 更新日期：2026-11-08。当前处于后台运行时重构阶段，整体进度见[施工计划](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
+技能清单、脚本、运行时与包安装的数据契约见 [`shared/skills/types.ts`](../../shared/skills/types.ts)。
+
 ## 1. 职责与当前接线
 
 `skill-manager` 管理符合 [Agent Skills 规范](https://agentskills.io/llms.txt) 的本地技能、外部扫描目录、内置模板和集合包。Tauri 与 Electron 共用 Bun 后台的文件、包和脚本所有者，窗口负责列表、详情、编辑及人工操作。

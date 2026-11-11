@@ -19,7 +19,7 @@
 
 import { callEmbeddingApi } from "@/llm-apis/embedding";
 import type { LlmProfile } from "@/types/llm-profiles";
-import type { RecallRequestSettings } from "../types";
+import type { RecallRequestSettings } from "../../../shared/recall/types/recall-collection";
 import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("recall-embedding-core");

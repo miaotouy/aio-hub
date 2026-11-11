@@ -21,11 +21,10 @@ import { createModuleLogger } from "@/utils/logger";
 import type {
   RecallCollectionIndex,
   RecallCollectionMeta,
-  RecallEntry,
   WorkspaceConfig,
-  RecallMonitorMessage,
-  RecallMessageType,
-} from "../types";
+} from "../../../shared/recall/types/recall-collection";
+import type { RecallEntry } from "../../../shared/recall/types/recall-entry";
+import type { RecallMonitorMessage, RecallMessageType } from "../types/monitor";
 import { getRecallSettingsConfig } from "../config";
 import { DEFAULT_WORKSPACE_CONFIG } from "../../../shared/recall/defaults";
 import { recallStorage, type WorkspaceData } from "../utils/recallStorage";

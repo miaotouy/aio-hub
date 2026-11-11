@@ -15,7 +15,7 @@ import type {
   BackupExportResult,
   BackupBatchExportResult,
   BackupImportReport,
-} from "../../tools/recall/types/backup";
+} from "../../shared/recall/types/backup";
 
 const logger = createModuleLogger("backend/recall-backup");
 

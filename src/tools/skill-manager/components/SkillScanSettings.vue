@@ -205,7 +205,7 @@ import type {
   WellKnownPath,
   RuntimeSettings,
   TerminalPreferences,
-} from "../types";
+} from "../../../shared/skills/types";
 
 const store = useSkillManagerStore();
 const loading = ref(false);

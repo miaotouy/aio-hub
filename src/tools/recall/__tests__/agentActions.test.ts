@@ -23,7 +23,8 @@ import {
   updateEntryContent,
   upsertEntry,
 } from "../actions/agentActions";
-import type { RecallEntry, RecallCollectionMeta } from "../types";
+import type { RecallEntry } from "../../../shared/recall/types/recall-entry";
+import type { RecallCollectionMeta } from "../../../shared/recall/types/recall-collection";
 
 const {
   mockInvoke,

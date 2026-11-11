@@ -22,8 +22,8 @@ import type {
   RecallPresetId,
   RecallPresetSummary,
   RecallRetrievalModuleInfo,
-} from "../types/pipeline";
-import type { RecallResult } from "../types/search";
+} from "../../../shared/recall/types/pipeline";
+import type { RecallResult } from "../../../shared/recall/types/search";
 
 interface SlotData {
   id: string;

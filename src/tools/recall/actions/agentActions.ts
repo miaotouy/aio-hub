@@ -40,8 +40,8 @@ import type {
   ListEntriesMetadataResult,
   ListRecallCollectionsOptions,
   ListRecallCollectionsResult,
-  RecallEntry,
-} from "../types";
+} from "../types/agent";
+import type { RecallEntry } from "../../../shared/recall/types/recall-entry";
 
 const errorHandler = createModuleErrorHandler("recall/agent");
 const logger = createModuleLogger("recall/agent");

@@ -193,7 +193,7 @@ import { getExtension } from "@/utils/fileTypeDetector";
 import { SkillService } from "../services/SkillService";
 import { useSkillManagerStore } from "../stores/skillManagerStore";
 import { customMessage } from "@/utils/customMessage";
-import type { SkillManifest } from "../types";
+import type { SkillManifest } from "../../../shared/skills/types";
 
 // 引入拆分后的子组件
 import SkillDetailOverview from "./SkillDetailOverview.vue";

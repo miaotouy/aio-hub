@@ -21,7 +21,7 @@ import type {
   RuntimeSettings,
   SkillManifest,
   SkillScriptResult,
-} from "../../tools/skill-manager/types";
+} from "../../shared/skills/types";
 
 /** Argument tokenization only; shell operators remain literal arguments. */
 export function splitSkillArguments(value: string): string[] {

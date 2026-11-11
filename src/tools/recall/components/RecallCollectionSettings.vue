@@ -35,7 +35,7 @@ import DynamicIcon from "@/components/common/DynamicIcon.vue";
 import { format } from "date-fns";
 import { useModelMetadata } from "@/composables/useModelMetadata";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
-import type { TagWithWeight } from "../types";
+import type { TagWithWeight } from "../../../shared/recall/types/recall-entry";
 
 const emit = defineEmits(["close"]);
 const recallStore = useRecallCollectionStore();

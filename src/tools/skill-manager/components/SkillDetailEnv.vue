@@ -200,7 +200,7 @@ import {
   resetToDefaults,
 } from "../services/envFileManager";
 import type { EnvExampleParseResult } from "@/shared/skills/env-example";
-import type { SkillManifest } from "../types";
+import type { SkillManifest } from "../../../shared/skills/types";
 
 const props = defineProps<{
   manifest: SkillManifest;

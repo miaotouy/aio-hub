@@ -39,7 +39,7 @@ import type {
   RecallPipelineCompileResult,
   RecallPresetId,
   RecallPresetSummary,
-} from "@/tools/recall/types/pipeline";
+} from "@/shared/recall/types/pipeline";
 import type { RecallBinding } from "@/shared/agents/types";
 import type { SettingItem } from "@/types/settings-renderer";
 import { getProfileId, getPureModelId } from "@/utils/modelIdUtils";

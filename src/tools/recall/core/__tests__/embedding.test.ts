@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LlmProfile } from "@/types/llm-profiles";
-import type { RecallRequestSettings } from "../../types";
+import type { RecallRequestSettings } from "../../../../shared/recall/types/recall-collection";
 import { detectDimension, generateVectors, vectorizeTags } from "../embedding";
 
 const mocks = vi.hoisted(() => ({

@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 import { resolveRetrievalParams } from "../../../../shared/recall/retrieval-policy";
-import type { RecallRetrievalRequest } from "../../types/retrieval";
+import type { RecallRetrievalRequest } from "../../../../shared/recall/types/retrieval";
 
 function request(): RecallRetrievalRequest {
   return {

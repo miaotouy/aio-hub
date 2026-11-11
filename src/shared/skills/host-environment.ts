@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { TerminalPreferences } from "../../tools/skill-manager/types";
+import type { TerminalPreferences } from "./types";
 
 /** 按宿主平台解析自动终端偏好，显式选择始终优先。 */
 export function resolveTerminalEnvironment(

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { DEFAULT_WORKSPACE_CONFIG } from "../../shared/recall/defaults";
 import { withCurrentEmbeddingAssetGeneration } from "../../shared/recall/embedding-asset-generation";
-import type { WorkspaceConfig } from "../../tools/recall/types/recall-collection";
+import type { WorkspaceConfig } from "../../shared/recall/types/recall-collection";
 import { mergeContextDefaults } from "../../shared/chat/settings";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import type {

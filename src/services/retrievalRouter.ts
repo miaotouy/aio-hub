@@ -2,7 +2,7 @@ import {
   searchWithCache,
   type SearchWithCacheParams,
 } from "@/tools/recall/services/api";
-import type { RecallResult } from "@/tools/recall/types/search";
+import type { RecallResult } from "@/shared/recall/types/search";
 import { searchKnowledge } from "@/tools/knowledge-base/services/service";
 import type {
   KnowledgeResult,

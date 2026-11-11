@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { WorkspaceConfig } from "../../tools/recall/types/recall-collection";
+import type { WorkspaceConfig } from "./types/recall-collection";
 export const DEFAULT_WORKSPACE_CONFIG: WorkspaceConfig = {
   activeBaseId: null,
   defaultEmbeddingModel: "",

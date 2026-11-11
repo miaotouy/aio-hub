@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { RecallResult } from "../../tools/recall/types/search";
-import type { RecallProfile } from "../../tools/recall/types/search";
-import type { RecallRetrievalRequest } from "../../tools/recall/types/retrieval";
+import type { RecallResult } from "./types/search";
+import type { RecallProfile } from "./types/search";
+import type { RecallRetrievalRequest } from "./types/retrieval";
 
 /**
  * 检索策略核心纯函数

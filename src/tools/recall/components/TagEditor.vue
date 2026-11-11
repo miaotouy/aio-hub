@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { Plus, X } from "lucide-vue-next";
-import type { TagWithWeight } from "../types";
+import type { TagWithWeight } from "../../../shared/recall/types/recall-entry";
 import { calculateHash, normalizeTagName } from "../utils/recallUtils";
 
 const props = defineProps<{

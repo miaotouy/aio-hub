@@ -52,7 +52,7 @@ import type {
   BundleMetadata,
   ExternalScanPath,
   SkillManifest,
-} from "../../tools/skill-manager/types";
+} from "../../shared/skills/types";
 export interface SkillHost {
   root: string;
   builtinRoot: string | (() => Promise<string>);

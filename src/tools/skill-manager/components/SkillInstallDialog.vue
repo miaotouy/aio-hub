@@ -223,7 +223,7 @@ import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useSkillManager } from "../composables/useSkillManager";
 import { skillLoader } from "../services/SkillLoader";
-import type { SkillPackageInfo } from "../types/index";
+import type { SkillPackageInfo } from "../../../shared/skills/types";
 
 const errorHandler = createModuleErrorHandler("skill-manager/install-dialog");
 

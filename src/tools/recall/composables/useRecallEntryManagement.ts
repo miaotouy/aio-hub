@@ -17,7 +17,10 @@ import { useRecallCollectionStore } from "../stores/recallCollectionStore";
 import { recallStorage } from "../utils/recallStorage";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import type { RecallEntry, RecallEntryInput } from "../types";
+import type {
+  RecallEntry,
+  RecallEntryInput,
+} from "../../../shared/recall/types/recall-entry";
 import { useRecallVectorSync } from "./useRecallVectorSync";
 
 const errorHandler = createModuleErrorHandler("useRecallEntryManagement");

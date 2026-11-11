@@ -150,7 +150,7 @@ import { ref, onMounted } from "vue";
 import { LoaderCircle, AlertTriangle } from "lucide-vue-next";
 import { customMessage } from "@/utils/customMessage";
 import { useSkillManager } from "../composables/useSkillManager";
-import type { SkillManifest } from "../types";
+import type { SkillManifest } from "../../../shared/skills/types";
 import SkillListPanel from "./SkillListPanel.vue";
 import SkillDetailPanel from "./SkillDetailPanel.vue";
 import SkillInstallDialog from "./SkillInstallDialog.vue";

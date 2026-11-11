@@ -18,7 +18,7 @@ import type {
   PipelineContext,
 } from "../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../shared/chat/context";
-import type { RecallRetrievalRequest } from "../../../../tools/recall/types/retrieval";
+import type { RecallRetrievalRequest } from "../../../../shared/recall/types/retrieval";
 import {
   parseRecallPlaceholder,
   RecallPlaceholderError,

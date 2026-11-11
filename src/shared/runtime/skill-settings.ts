@@ -6,7 +6,7 @@ import type {
   TerminalPreferences,
   SkillSource,
   BuiltinInstallInfo,
-} from "../../tools/skill-manager/types";
+} from "../skills/types";
 /** Saved domain configuration. Execution scopes resolve this on the backend. */
 export interface SkillManagerConfig {
   enabled: boolean;

@@ -6,7 +6,7 @@ import {
 import type {
   RecallPipelineCompileResult,
   RecallPresetSummary,
-} from "../../types/pipeline";
+} from "../../../../shared/recall/types/pipeline";
 
 const summary = (schema: Record<string, unknown>): RecallPresetSummary => ({
   id: "comprehensive",

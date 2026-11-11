@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { getProfileId, getPureModelId } from "../../utils/modelIdUtils";
-import type { RecallResult } from "../../tools/recall/types/search";
+import type { RecallResult } from "../../shared/recall/types/search";
 import type {
   RecallPipelineCompileResult,
   RecallPipelineExecutionId,
@@ -11,9 +11,9 @@ import type {
   RecallPresetSummary,
   RecallRetrievalModuleInfo,
   RecallRetrievalPipelineV1,
-} from "../../tools/recall/types/pipeline";
+} from "../../shared/recall/types/pipeline";
 import type { ContextLogger } from "../../shared/chat/pipeline/ports";
-export type { RecallPresetId } from "../../tools/recall/types/pipeline";
+export type { RecallPresetId } from "../../shared/recall/types/pipeline";
 export interface RetrievalPipelineSearchParams {
   query: string;
   secondaryQuery?: string;

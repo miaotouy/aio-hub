@@ -5,7 +5,7 @@
 import type {
   RecallPipelineErrorCode,
   RecallPresetId,
-} from "../types/pipeline";
+} from "../../../shared/recall/types/pipeline";
 
 export const RECALL_PIPELINE_MIGRATION_VERSION =
   "recall-retrieval-migration-v1" as const;

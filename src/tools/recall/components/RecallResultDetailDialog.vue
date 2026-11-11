@@ -10,7 +10,10 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import { RendererVersion } from "@/shared/rich-text/types";
 import type { RetrievalPipelineRunSnapshot } from "../composables/useRetrievalPipelineRun";
-import type { RecallSignalType, RecallResult } from "../types/search";
+import type {
+  RecallSignalType,
+  RecallResult,
+} from "../../../shared/recall/types/search";
 
 const SIGNAL_LABELS: Record<RecallSignalType, string> = {
   key: "键名",

@@ -7,16 +7,16 @@ import { createPlaceholderRetrieval } from "./placeholder-runtime";
 import type {
   RecallProfile,
   RecallResult,
-} from "../../tools/recall/types/search";
-import type { RecallEntry } from "../../tools/recall/types/recall-entry";
+} from "../../shared/recall/types/search";
+import type { RecallEntry } from "../../shared/recall/types/recall-entry";
 import type {
   RecallCollectionMeta,
   WorkspaceConfig,
-} from "../../tools/recall/types/recall-collection";
+} from "../../shared/recall/types/recall-collection";
 import type {
   RecallRetrievalRequest,
   RecallRetrievalResponse,
-} from "../../tools/recall/types/retrieval";
+} from "../../shared/recall/types/retrieval";
 import type { RecallPresetId, createRecallPipeline } from "./pipeline-runtime";
 import type { ContextLogger } from "../../shared/chat/pipeline/ports";
 export interface SearchParams {

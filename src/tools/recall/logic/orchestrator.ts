@@ -23,7 +23,8 @@
 
 import { invoke } from "@/platform/native/core";
 import type { LlmProfile } from "@/types/llm-profiles";
-import type { RecallEntry, RecallRequestSettings } from "../types";
+import type { RecallEntry } from "../../../shared/recall/types/recall-entry";
+import type { RecallRequestSettings } from "../../../shared/recall/types/recall-collection";
 import { generateVectors, vectorizeTags } from "../core/embedding";
 import { createModuleLogger } from "@/utils/logger";
 

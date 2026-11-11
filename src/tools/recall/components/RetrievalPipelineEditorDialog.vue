@@ -15,7 +15,7 @@ import type {
   RecallRetrievalPhase,
   RecallRetrievalPipelineNodeV1,
   RecallRetrievalPipelineV1,
-} from "../types/pipeline";
+} from "../../../shared/recall/types/pipeline";
 
 const props = defineProps<{
   modelValue: boolean;

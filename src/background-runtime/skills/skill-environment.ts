@@ -9,7 +9,7 @@ import {
   type EnvVarDefinition,
 } from "../../shared/skills/env-example";
 import type { SkillEnvironmentSnapshot } from "../../shared/runtime/skill-environment";
-import type { SkillManifest } from "../../tools/skill-manager/types";
+import type { SkillManifest } from "../../shared/skills/types";
 import { ToolRuntimeError } from "../../backend/tools/types";
 async function optional(
   manifest: SkillManifest,

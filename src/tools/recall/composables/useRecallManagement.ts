@@ -20,7 +20,7 @@ import { useRecallCollectionStore } from "../stores/recallCollectionStore";
 import { recallStorage } from "../utils/recallStorage";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import type { RecallCollectionMeta } from "../types";
+import type { RecallCollectionMeta } from "../../../shared/recall/types/recall-collection";
 import { getPureModelId } from "../utils/recallUtils";
 
 const errorHandler = createModuleErrorHandler("useRecallManagement");

@@ -10,7 +10,7 @@ import type { SkillManagementPorts } from "./management";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import { SKILL_MANAGEMENT_TOOL_ID as id } from "../../shared/runtime/skills";
 import type { ToolArguments, ToolRuntimeRpc } from "../../shared/runtime/tools";
-import type { SkillManifest } from "../../tools/skill-manager/types";
+import type { SkillManifest } from "../../shared/skills/types";
 let directory: string, root: string, source: string, backend: BackendServices;
 function start(extra: Partial<SkillManagementPorts> = {}) {
   return new BackendServices({

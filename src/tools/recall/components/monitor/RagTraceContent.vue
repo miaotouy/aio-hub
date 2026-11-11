@@ -17,7 +17,7 @@ import {
   Zap,
 } from "lucide-vue-next";
 import type { RagPayload, RecallStepStatus } from "../../types/monitor";
-import type { RecallSignalType } from "../../types/search";
+import type { RecallSignalType } from "../../../../shared/recall/types/search";
 
 const props = defineProps<{
   payload: RagPayload;

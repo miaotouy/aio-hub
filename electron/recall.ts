@@ -11,7 +11,7 @@ import path from "node:path";
 import { nativeArchiveRecoveryPending } from "./native-database-archive";
 import { createRequire } from "node:module";
 import { monitorHeartbeat, pipelineMonitor } from "./recall-monitor";
-import type { RecallPipelineRunResponse } from "../src/tools/recall/types/pipeline";
+import type { RecallPipelineRunResponse } from "../src/shared/recall/types/pipeline";
 
 interface RecallRuntimeBinding {
   new (dataDirectory: string): {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspaceConfig } from "../../types/recall-collection";
+import type { WorkspaceConfig } from "../../../../shared/recall/types/recall-collection";
 import {
   createEmbeddingAssetGeneration,
   resolveEmbeddingAssetGeneration,

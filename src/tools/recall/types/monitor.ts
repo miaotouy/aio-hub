@@ -12,8 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { RecallPipelineRunError, RecallPipelineTraceV1 } from "./pipeline";
-import type { RecallSignal, RecallTrace } from "./search";
+import type {
+  RecallPipelineRunError,
+  RecallPipelineTraceV1,
+} from "../../../shared/recall/types/pipeline";
+import type {
+  RecallSignal,
+  RecallTrace,
+} from "../../../shared/recall/types/search";
 
 /**
  * 思绪集监控消息类型

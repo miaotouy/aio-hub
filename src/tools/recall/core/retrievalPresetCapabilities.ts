@@ -6,7 +6,7 @@ import type {
   RecallExternalRequirementKind,
   RecallPipelineCompileResult,
   RecallPresetSummary,
-} from "../types/pipeline";
+} from "../../../shared/recall/types/pipeline";
 
 export interface RecallIntegerOverrideBounds {
   minimum: number;

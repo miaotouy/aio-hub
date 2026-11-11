@@ -20,7 +20,10 @@
  */
 import { defineStore } from "pinia";
 import { ref, computed, onScopeDispose } from "vue";
-import type { SkillManifest, BuiltinInstallInfo } from "../types";
+import type {
+  SkillManifest,
+  BuiltinInstallInfo,
+} from "../../../shared/skills/types";
 
 export type { SkillManagerConfig } from "@/shared/runtime/skill-settings";
 import type { SkillManagerConfig } from "@/shared/runtime/skill-settings";
@@ -30,7 +33,7 @@ import { listen } from "@/platform/native/events";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 const errors = createModuleErrorHandler("skill-manager/settings");
 
-import type { BundleMetadata } from "../types";
+import type { BundleMetadata } from "../../../shared/skills/types";
 
 export const useSkillManagerStore = defineStore("skill-manager", () => {
   const settings = createSkillSettingsState(

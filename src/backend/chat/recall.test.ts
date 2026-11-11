@@ -3,7 +3,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { ContextRecallPort } from "../../background-runtime/host/context-recall";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
-import type { RecallRetrievalRequest } from "../../tools/recall/types/retrieval";
+import type { RecallRetrievalRequest } from "../../shared/recall/types/retrieval";
 import { createBackendRecallScope } from "./recall";
 const scopes: ReturnType<typeof createBackendRecallScope>[] = [];
 afterEach(async () => {

@@ -225,7 +225,7 @@ import {
   serializeRecallPlaceholder,
   type RecallPlaceholder,
 } from "@/shared/chat/retrieval/recall-placeholder";
-import type { RecallEntryIndexItem } from "@/tools/recall/types";
+import type { RecallEntryIndexItem } from "@/shared/recall/types/recall-collection";
 
 const props = defineProps<{
   /** 当前选中的占位符文本，用于编辑模式 */

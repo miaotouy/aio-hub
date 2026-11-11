@@ -13,7 +13,8 @@
 // limitations under the License.
 
 import { getPureModelId, getProfileId } from "../utils/recallUtils";
-import type { TagGenerationConfig, TagWithWeight } from "../types";
+import type { TagGenerationConfig } from "../../../shared/recall/types/recall-collection";
+import type { TagWithWeight } from "../../../shared/recall/types/recall-entry";
 import type { LlmProfile } from "@/types/llm-profiles";
 
 /**

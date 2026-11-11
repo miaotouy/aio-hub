@@ -19,7 +19,7 @@ import type {
   SkillScriptResult,
   SkillManifest,
   AvailableSkillInfo,
-} from "../types";
+} from "../../../shared/skills/types";
 
 const errorHandler = createModuleErrorHandler("skill-manager/service");
 const logger = createModuleLogger("skill-manager/service");

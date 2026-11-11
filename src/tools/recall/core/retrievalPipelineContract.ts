@@ -10,7 +10,7 @@ import {
   type RecallPipelineRunResponse,
   type RecallPresetSummary,
   type RecallRetrievalPipelineV1,
-} from "../types/pipeline";
+} from "../../../shared/recall/types/pipeline";
 
 export const RECALL_PIPELINE_ALGORITHM_VERSIONS = {
   algorithmic: "recall-pipeline-algorithmic-v2",

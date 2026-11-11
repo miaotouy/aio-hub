@@ -161,7 +161,7 @@ import { useSkillManagerStore } from "../stores/skillManagerStore";
 import { useSkillManager } from "../composables/useSkillManager";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
-import type { SkillManifest } from "../types";
+import type { SkillManifest } from "../../../shared/skills/types";
 
 const store = useSkillManagerStore();
 const { uninstallBundle } = useSkillManager();

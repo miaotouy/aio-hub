@@ -3,7 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { RecallMonitorMessage } from "../src/tools/recall/types/monitor";
-import type { RecallPipelineRunResponse } from "../src/tools/recall/types/pipeline";
+import type { RecallPipelineRunResponse } from "../src/shared/recall/types/pipeline";
 
 export function pipelineMonitor(
   request: Record<string, unknown>,

@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { WorkspaceConfig } from "../../tools/recall/types/recall-collection";
+import type { WorkspaceConfig } from "../recall/types/recall-collection";
 export interface RecallWorkspaceSnapshot {
   config: WorkspaceConfig;
   revision: string;

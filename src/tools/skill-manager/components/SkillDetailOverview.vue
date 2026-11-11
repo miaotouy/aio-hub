@@ -220,7 +220,7 @@ import { useClipboard } from "@vueuse/core";
 import { customMessage } from "@/utils/customMessage";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import { RendererVersion } from "@/shared/rich-text/types";
-import type { SkillManifest } from "../types";
+import type { SkillManifest } from "../../../shared/skills/types";
 const props = defineProps<{
   manifest: SkillManifest;
 }>();

@@ -21,7 +21,7 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import { useRecallCollectionStore } from "../stores/recallCollectionStore";
 import { recallStorage } from "../utils/recallStorage";
-import type { RecallCollectionMeta } from "../types";
+import type { RecallCollectionMeta } from "../../../shared/recall/types/recall-collection";
 import type {
   BackupBatchExportResult,
   BackupExportResult,
@@ -31,7 +31,7 @@ import type {
   BackupOperationItem,
   BackupProgressEvent,
   LegacyKnowledgeImportReport,
-} from "../types/backup";
+} from "../../../shared/recall/types/backup";
 
 const errorHandler = createModuleErrorHandler("recall/backup");
 

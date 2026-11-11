@@ -18,7 +18,7 @@
  */
 
 import type { LlmProfile } from "@/types/llm-profiles";
-import type { RecallRequestSettings } from "../types";
+import type { RecallRequestSettings } from "../../../shared/recall/types/recall-collection";
 import { generateVectors } from "./embedding";
 
 // ============================================================================

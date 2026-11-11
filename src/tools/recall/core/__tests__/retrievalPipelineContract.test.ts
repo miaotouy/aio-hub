@@ -13,10 +13,12 @@ import {
   RECALL_PIPELINE_CONTRACT_VERSION,
   RECALL_PIPELINE_SCHEMA_VERSION,
   RECALL_PIPELINE_TRACE_VERSION,
+  isCurrentRecallPipelineResponse,
+} from "../../../../shared/recall/types/pipeline";
+import {
   RECALL_PIPELINE_UI_TRANSITIONS,
   canTransitionRecallPipelineUiState,
-  isCurrentRecallPipelineResponse,
-} from "../../types/pipeline";
+} from "../../types/pipeline-ui";
 
 describe("Recall retrieval pipeline v1 contract", () => {
   it("keeps the shared wire fixture aligned with TypeScript constants", () => {

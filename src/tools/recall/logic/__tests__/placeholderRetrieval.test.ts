@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecallEntryLookup } from "../../services/api";
-import type { RecallRetrievalRequest } from "../../types/retrieval";
+import type { RecallRetrievalRequest } from "../../../../shared/recall/types/retrieval";
 import { resolvePlaceholderRetrieval } from "../placeholderRetrieval";
 
 const mocks = vi.hoisted(() => ({

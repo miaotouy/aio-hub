@@ -25,7 +25,7 @@ import type {
   SkillScriptResult,
   BundleMetadata,
   SkillPackageInfo,
-} from "../../tools/skill-manager/types";
+} from "../../shared/skills/types";
 let directory: string, root: string, builtinRoot: string, service: SkillManager;
 const document = (name: string, extra = "") =>
   "---\nname: " +

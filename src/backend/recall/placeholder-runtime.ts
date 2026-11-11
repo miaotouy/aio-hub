@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { RecallResult } from "../../tools/recall/types/search";
+import type { RecallResult } from "../../shared/recall/types/search";
 import type {
   RecallEntryLookup,
   SearchWithCacheParams,
@@ -9,8 +9,8 @@ import type {
 import type {
   RecallRetrievalRequest,
   RecallRetrievalResponse,
-} from "../../tools/recall/types/retrieval";
-import type { RecallCollectionMeta } from "../../tools/recall/types/recall-collection";
+} from "../../shared/recall/types/retrieval";
+import type { RecallCollectionMeta } from "../../shared/recall/types/recall-collection";
 import {
   shouldActivate,
   resolveRetrievalParams,

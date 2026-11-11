@@ -19,9 +19,9 @@ import type {
   RecallPresetSummary,
   RecallRetrievalModuleInfo,
   RecallRetrievalPipelineV1,
-} from "../types/pipeline";
+} from "../../../shared/recall/types/pipeline";
 import { getRetrievalPipelineTemplate } from "../services/retrievalPipeline";
-import type { RecallResult } from "../types/search";
+import type { RecallResult } from "../../../shared/recall/types/search";
 
 const props = defineProps<{
   selectedRecallIds: string[];

@@ -24,7 +24,7 @@ import {
   SkipForward,
   XCircle,
 } from "lucide-vue-next";
-import type { BackupOperationItem } from "../types/backup";
+import type { BackupOperationItem } from "../../../shared/recall/types/backup";
 
 const props = defineProps<{
   modelValue: boolean;

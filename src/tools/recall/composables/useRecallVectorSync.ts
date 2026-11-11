@@ -28,7 +28,8 @@ import {
 import { performGenerateTags, mergeTags } from "../core/tagGenerator";
 import { IndexingOrchestrator, VectorSyncManager } from "../logic/orchestrator";
 import { invoke } from "@/platform/native/core";
-import type { RecallCollectionMeta, RecallEntry } from "../types";
+import type { RecallCollectionMeta } from "../../../shared/recall/types/recall-collection";
+import type { RecallEntry } from "../../../shared/recall/types/recall-entry";
 
 const errorHandler = createModuleErrorHandler("useRecallVectorSync");
 const logger = createModuleLogger("useRecallVectorSync");

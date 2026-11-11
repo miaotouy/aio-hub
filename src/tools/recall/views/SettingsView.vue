@@ -26,7 +26,7 @@ import { useRecallIndexer } from "../composables/useRecallIndexer";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import type { WorkspaceConfig } from "../types";
+import type { WorkspaceConfig } from "../../../shared/recall/types/recall-collection";
 import { createRecallWorkspaceDraft } from "../composables/workspaceDraft";
 import { DEFAULT_WORKSPACE_CONFIG } from "../../../shared/recall/defaults";
 

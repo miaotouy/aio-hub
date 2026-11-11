@@ -23,7 +23,7 @@ import { getIntegerOverrideBounds } from "@/tools/recall/core/retrievalPresetCap
 import type {
   RecallPresetId,
   RecallPresetSummary,
-} from "@/tools/recall/types/pipeline";
+} from "@/shared/recall/types/pipeline";
 import type { RecallBinding } from "@/shared/agents/types";
 
 const props = defineProps<{

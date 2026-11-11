@@ -148,7 +148,7 @@ import type {
   AvailableSkillInfo,
   SkillSourceType,
   AvailableSkillInfo as AvailableSkill,
-} from "../types";
+} from "../../../shared/skills/types";
 import { customMessage } from "@/utils/customMessage";
 
 const store = useSkillManagerStore();

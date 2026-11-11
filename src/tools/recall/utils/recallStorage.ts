@@ -22,9 +22,9 @@ import type {
   WorkspaceConfig,
   RecallCollectionIndex,
   RecallCollectionMeta,
-  RecallEntry,
   RecallCollection,
-} from "../types";
+} from "../../../shared/recall/types/recall-collection";
+import type { RecallEntry } from "../../../shared/recall/types/recall-entry";
 
 const errorHandler = createModuleErrorHandler("KnowledgeStorage");
 

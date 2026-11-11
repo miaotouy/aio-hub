@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ref } from "vue";
 import { DEFAULT_WORKSPACE_CONFIG } from "../../../shared/recall/defaults";
-import type { WorkspaceConfig } from "../types/recall-collection";
+import type { WorkspaceConfig } from "../../../shared/recall/types/recall-collection";
 import type { RecallWorkspaceSnapshot } from "@/shared/runtime/recall-workspace";
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 /** An editor keeps the version it actually displayed, even while saved projections advance. */

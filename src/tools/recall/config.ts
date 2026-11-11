@@ -16,7 +16,7 @@ import { Cpu, Database, Zap, Tag, FileUp } from "lucide-vue-next";
 import { h } from "vue";
 import { ElButton, ElIcon, ElTooltip } from "element-plus";
 import type { SettingsSection } from "@/types/settings-renderer";
-import type { WorkspaceConfig } from "./types";
+import type { WorkspaceConfig } from "../../shared/recall/types/recall-collection";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { cloneDeep } from "lodash-es";
 

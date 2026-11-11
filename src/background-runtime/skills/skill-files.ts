@@ -22,7 +22,7 @@ import {
   relativeApplicationPath,
 } from "../host/application-files";
 import { canonicalPath } from "../host/file-security";
-import type { SkillManifest } from "../../tools/skill-manager/types";
+import type { SkillManifest } from "../../shared/skills/types";
 
 export const skillLimits = {
   archive: 256 * 1024 ** 2,

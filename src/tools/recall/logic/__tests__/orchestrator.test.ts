@@ -4,7 +4,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LlmProfile } from "@/types/llm-profiles";
-import type { RecallEntry } from "../../types";
+import type { RecallEntry } from "../../../../shared/recall/types/recall-entry";
 import { IndexingOrchestrator } from "../orchestrator";
 
 const mocks = vi.hoisted(() => ({

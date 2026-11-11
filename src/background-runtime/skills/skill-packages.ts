@@ -41,7 +41,7 @@ import type {
   BundleInfo,
   SkillPackageInfo,
   SkillPreview,
-} from "../../tools/skill-manager/types";
+} from "../../shared/skills/types";
 export interface PreparedSkillPackage {
   tempPath: string;
   packageInfo: SkillPackageInfo;

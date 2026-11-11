@@ -22,7 +22,7 @@ import type {
   WellKnownPath,
   SkillPackageInfo,
   BundleMetadata,
-} from "../types";
+} from "../../../shared/skills/types";
 
 export interface PrepareDetectResult {
   tempPath: string;

@@ -1,6 +1,6 @@
 # Recall（思绪）架构说明
 
-> 最后更新：2026-11-09
+> 最后更新：2026-11-12
 
 Recall 是 AIO Hub 的完整语义条目与召回领域。它管理思绪集、原子条目、标签、优先级、向量及检索运行时，不负责文档切片、文件同步或来源回溯；后者属于独立的 Knowledge 文档资料域。
 
@@ -33,7 +33,7 @@ Recall 条目不自动切片，也不保存文档 manifest、文件监听状态�
 - `logic/placeholderRetrieval.ts`：被动召回请求的前端适配入口。
 - `composables/`：集合、条目、索引、搜索、向量同步、监控及备份交互。
 - `core/`：Embedding、检索策略、查询准备与标签生成等纯逻辑。`pipeline-runtime.ts`、`api-runtime.ts`、`placeholder-runtime.ts` 和 `query-preprocessor.ts` 提供共享工厂及查询算法，依赖由使用方注入；前端 service 保留原有 API 和 Store／IPC 适配。
-- `types/`：Recall 对外类型与迁移期兼容契约；`types/pipeline.ts` 定义检索管线 v1 wire contract。
+- [`shared/recall/types/`](../../shared/recall/types/)：集合、条目、检索、备份与管线 v1 契约，供后台和工作台直接引用。页面的监控投影、Agent 操作表单及 [`types/pipeline-ui.ts`](./types/pipeline-ui.ts) 继续归工作台。
 - `utils/recallStorage.ts`：原生 Recall repository 与 Bun 工作区配置的薄客户端，保存操作携带固定编辑版本及可重试身份。`src/backend/recall/workspace.ts` 是工作区配置文件的唯一持久化所有者；集合、向量和原生检索仍沿用原领域边界。
 - `utils/recallTime.ts`：将旧/native 秒时间戳与浏览器毫秒时间戳统一用于日期展示和更新时间排序，保持原始持久化数据。
 

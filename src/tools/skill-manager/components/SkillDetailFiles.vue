@@ -81,7 +81,7 @@ import { groupBy } from "lodash-es";
 import { Folder } from "lucide-vue-next";
 import FileIcon from "@/components/common/FileIcon.vue";
 import { determineAssetType } from "@/utils/fileTypeDetector";
-import type { SkillManifest } from "../types";
+import type { SkillManifest } from "../../../shared/skills/types";
 
 const props = defineProps<{
   manifest: SkillManifest;

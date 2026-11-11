@@ -16,14 +16,16 @@ import {
 } from "../services/retrievalPipeline";
 import {
   canTransitionRecallPipelineUiState,
+  type RecallPipelineUiState,
+} from "../types/pipeline-ui";
+import {
   isCurrentRecallPipelineResponse,
   type RecallPipelineCompileResult,
   type RecallPipelineExecutionId,
   type RecallPipelineRequestIdentity,
   type RecallPipelineTraceV1,
-  type RecallPipelineUiState,
-} from "../types/pipeline";
-import type { RecallResult } from "../types/search";
+} from "../../../shared/recall/types/pipeline";
+import type { RecallResult } from "../../../shared/recall/types/search";
 
 export interface RetrievalPipelineRunSnapshot {
   runId: string;

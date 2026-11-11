@@ -21,11 +21,11 @@ import {
 } from "lucide-vue-next";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import type { SettingsSection } from "@/types/settings-renderer";
-import type { OcrExtension } from "@/tools/smart-ocr/platform";
+import type { OcrExtension } from "@/shared/ocr/platform";
 import { useOcrExtensions } from "@/tools/smart-ocr/platform";
 
 import { DEFAULT_TRANSCRIPTION_CONFIG } from "../../shared/transcription/defaults";
-import type { TranscriptionConfig } from "./types";
+import type { TranscriptionConfig } from "../../shared/transcription/types";
 
 const TRANSCRIPTION_MAX_OUTPUT_TOKENS = 65_536;
 

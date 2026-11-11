@@ -30,7 +30,7 @@ import type { TableInstance } from "element-plus";
 import { Loading, Search } from "@element-plus/icons-vue";
 import { useClipboard } from "@vueuse/core";
 import { useOcrHistory } from "../composables/useOcrHistory";
-import type { OcrHistoryIndexItem } from "../types";
+import type { OcrHistoryIndexItem } from "../../../shared/ocr/types";
 import { useAssetManager } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { createModuleErrorHandler } from "@/utils/errorHandler";

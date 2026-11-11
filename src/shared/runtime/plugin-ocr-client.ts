@@ -100,7 +100,7 @@ export function createPluginOcrClient(
   return {
     list: () =>
       tools.query<
-        import("../../tools/smart-ocr/platform/types").OcrExtension[]
+        import("../ocr/platform").OcrExtension[]
       >(PLUGIN_OCR_TOOL_ID, "list", {}),
     recognize,
     check: (config: PluginOcrEngineConfig) =>

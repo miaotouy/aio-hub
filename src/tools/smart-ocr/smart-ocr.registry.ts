@@ -15,18 +15,14 @@
 import type { ToolRegistry } from "@/services/types";
 import type {
   SlicerConfig,
-  ImageBlock,
   OcrEngineConfig,
   OcrResult,
-} from "./types";
+} from "../../shared/ocr/types";
+import type { ImageBlock } from "./types";
 import { loadSmartOcrConfig } from "./config/config";
 import { useImageSlicer } from "./composables/useImageSlicer";
-import {
-  useOcrRunner,
-  useOcrExtensions,
-  type OcrRunOptions,
-  type OcrExtension,
-} from "./platform";
+import { useOcrRunner, useOcrExtensions } from "./platform";
+import type { OcrRunOptions, OcrExtension } from "../../shared/ocr/platform";
 
 /**
  * SmartOcr 服务

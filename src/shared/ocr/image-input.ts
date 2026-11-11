@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ImageBlock } from "../../tools/smart-ocr/types";
-import type { OcrImageInput } from "../../tools/smart-ocr/platform/types";
+import type { ImageBlock } from "./types";
+import type { OcrImageInput } from "./platform";
 
 export function createOcrImageFromDataUrl(
   dataUrl: string,

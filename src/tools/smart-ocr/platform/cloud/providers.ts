@@ -16,7 +16,10 @@
  * 云端 OCR 服务提供商配置
  */
 
-import type { OcrProviderTypeInfo, OcrProviderType } from "./types";
+import type {
+  OcrProviderTypeInfo,
+  OcrProviderType,
+} from "../../../../shared/ocr/cloud";
 
 /**
  * 支持的云端 OCR 服务提供商列表

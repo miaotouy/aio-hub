@@ -17,7 +17,7 @@
  */
 
 import { ref, computed } from "vue";
-import type { OcrProfile } from "./types";
+import type { OcrProfile } from "../../../../shared/ocr/cloud";
 import type { OcrPreset } from "./providers";
 import { createConfigManager } from "@utils/configManager";
 import { createModuleLogger } from "@utils/logger";

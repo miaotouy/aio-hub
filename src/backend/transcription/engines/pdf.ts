@@ -19,7 +19,7 @@ import type {
   EngineContext,
   EngineResult,
   DocumentSpecificConfig,
-} from "../../../tools/transcription/types";
+} from "../../../shared/transcription/types";
 import {
   getEffectiveConfig,
   getModelParams,
@@ -29,8 +29,8 @@ import {
   detectRepetition,
   detectModelRefusal,
 } from "../../../shared/transcription/text";
-import type { PdfTranscriptionPorts } from "../../../tools/transcription/core/ports";
-import type { OcrResult } from "../../../tools/smart-ocr/types";
+import type { PdfTranscriptionPorts } from "../ports";
+import type { OcrResult } from "../../../shared/ocr/types";
 
 // 文件大小阈值：超过此值使用 Rust 代理，避免 IPC 阻塞（10MB）
 const FILE_SIZE_THRESHOLD = 10 * 1024 * 1024;
@@ -265,7 +265,7 @@ export class PdfTranscriptionEngineCore implements ITranscriptionEngine {
     const blocks = images.map((img, index) => ({
       id: `${task.assetId}_page_${index}`,
       imageId: task.assetId,
-      canvas: null as any,
+      canvas: null,
       dataUrl: `data:image/png;base64,${img.base64}`,
       startY: 0,
       endY: img.height || 1100,

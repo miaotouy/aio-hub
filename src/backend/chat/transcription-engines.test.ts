@@ -12,15 +12,15 @@ import { createDocxParser } from "../../utils/docx-core";
 import type {
   EngineContext,
   TranscriptionTask,
-} from "../../tools/transcription/types";
+} from "../../shared/transcription/types";
 import type {
   TranscriptionMediaPorts,
   ImageTranscriptionPorts,
   PdfTranscriptionPorts,
-} from "../../tools/transcription/core/ports";
+} from "../transcription/ports";
 import type { LlmProfile, LlmModelInfo } from "../../types/llm-profiles";
 import type { LlmRequestOptions } from "../../llm-apis/common";
-import type { ImageBlock, OcrResult } from "../../tools/smart-ocr/types";
+import type { ImageBlock, OcrResult } from "../../shared/ocr/types";
 const bytes = new Uint8Array([1, 2, 3]).buffer;
 function context(
   type: TranscriptionTask["assetType"],
@@ -84,7 +84,7 @@ function block(id: string): ImageBlock {
   return {
     id,
     imageId: "asset",
-    canvas: null as unknown as HTMLCanvasElement,
+    canvas: null,
     dataUrl: "data:image/png;base64,AQID",
     startY: 0,
     endY: 100,

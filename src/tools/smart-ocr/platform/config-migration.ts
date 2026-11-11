@@ -17,7 +17,10 @@ import type {
   PluginContribution,
   PluginOcrEngineContribution,
 } from "@/services/plugin-types";
-import type { OcrEngineConfig, PluginOcrEngineConfig } from "../types";
+import type {
+  OcrEngineConfig,
+  PluginOcrEngineConfig,
+} from "../../../shared/ocr/types";
 
 const LEGACY_CONTRIBUTION_IDS: Record<string, Record<string, string>> = {
   "paddle-ocr": { recognizeBatch: "ppocr-v5-mobile" },

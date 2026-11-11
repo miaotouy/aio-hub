@@ -84,7 +84,7 @@ import { ElButton, ElEmpty, ElTag } from "element-plus";
 import { Delete } from "@element-plus/icons-vue";
 import { customMessage } from "@utils/customMessage";
 import { useApiTesterStore } from "../stores/store";
-import type { HttpMethod } from "../types";
+import type { HttpMethod } from "../../../shared/http/request-template";
 
 const store = useApiTesterStore();
 

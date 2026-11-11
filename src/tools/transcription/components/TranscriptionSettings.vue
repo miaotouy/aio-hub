@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { TranscriptionConfig } from "../types";
+import type { TranscriptionConfig } from "../../../shared/transcription/types";
 import {
   transcriptionSettings as settings,
   reloadTranscriptionConfig,

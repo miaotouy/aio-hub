@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { Variable } from "../types";
+import type { Variable } from "../../../shared/http/request-template";
 
 export type TemplateVariableValue = string | boolean;
 

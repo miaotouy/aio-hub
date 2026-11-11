@@ -1,23 +1,20 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { Asset } from "../../../types/asset-management";
-import type { LlmProfile } from "../../../types/llm-profiles";
-import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/common";
-import type { TranscriptionTask } from "../types";
+import type { Asset } from "../../types/asset-management";
+import type { LlmProfile } from "../../types/llm-profiles";
+import type { LlmRequestOptions, LlmResponse } from "../../llm-apis/common";
+import type { TranscriptionTask } from "../../shared/transcription/types";
 import type {
   SmartOcrConfig,
   OcrEngineConfig,
   ImageBlock,
   OcrResult,
   SlicerConfig,
-} from "../../smart-ocr/types";
-import type {
-  OcrRunOptions,
-  OcrExtension,
-} from "../../smart-ocr/platform/types";
-import type { DocxParseResult } from "../../../utils/docx-core";
-import type { FFmpegExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
-import type { PdfPageImage } from "../../../shared/pdf/rendering";
+} from "../../shared/ocr/types";
+import type { OcrRunOptions, OcrExtension } from "../../shared/ocr/platform";
+import type { DocxParseResult } from "../../utils/docx-core";
+import type { FFmpegExecutionPlan } from "../../shared/ffmpeg/execution-plan";
+import type { PdfPageImage } from "../../shared/pdf/rendering";
 
 export interface TranscriptionAssets {
   getAssetBinary(path: string): Promise<ArrayBuffer>;

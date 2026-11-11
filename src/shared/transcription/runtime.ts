@@ -5,10 +5,7 @@ import type {
   TranscriptionResultDelete,
   TranscriptionResultSnapshot,
 } from "./results";
-import type {
-  TranscriptionConfig,
-  TranscriptionTask,
-} from "../../tools/transcription/types";
+import type { TranscriptionConfig, TranscriptionTask } from "./types";
 export type TranscriptionJobStatus =
   | "queued"
   | "processing"

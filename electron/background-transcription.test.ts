@@ -29,7 +29,7 @@ import { ChatTranscriptionTasks } from "../src/backend/chat/transcription-tasks"
 import { transcriptionResultPath } from "../src/background-runtime/host/transcription-result";
 import { ChatTranscriptionRuntime } from "../src/backend/chat/transcription-runtime";
 import type { PluginOcrRunner } from "../src/shared/runtime/plugin-ocr-client";
-import type { OcrExtension } from "../src/tools/smart-ocr/platform/types";
+import type { OcrExtension } from "../src/shared/ocr/platform";
 import type { Asset } from "../src/types/asset-management";
 import type { LlmRequestOptions } from "../src/llm-apis/common";
 import type { ChannelModelServices } from "../src/llm-apis/execution/modelServices";

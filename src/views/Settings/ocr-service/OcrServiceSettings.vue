@@ -30,7 +30,7 @@ import type {
   OcrProfile,
   OcrProviderType,
   OcrApiRequest,
-} from "@/tools/smart-ocr/platform/cloud/types";
+} from "@/shared/ocr/cloud";
 import type { OcrPreset } from "@/tools/smart-ocr/platform/cloud/providers";
 
 const {

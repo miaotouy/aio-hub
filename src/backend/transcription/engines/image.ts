@@ -20,7 +20,7 @@ import type {
   EngineResult,
   ImageOcrEngineType,
   ImageSpecificConfig,
-} from "../../../tools/transcription/types";
+} from "../../../shared/transcription/types";
 import {
   getEffectiveConfig,
   getModelParams,
@@ -30,8 +30,8 @@ import {
   detectRepetition,
   detectModelRefusal,
 } from "../../../shared/transcription/text";
-import type { ImageTranscriptionPorts } from "../../../tools/transcription/core/ports";
-import type { OcrEngineConfig } from "../../../tools/smart-ocr/types";
+import type { ImageTranscriptionPorts } from "../ports";
+import type { OcrEngineConfig } from "../../../shared/ocr/types";
 
 /** 将 data URL 直接转为 ArrayBuffer，避免 fetch 触发 CSP 限制 */
 function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer {

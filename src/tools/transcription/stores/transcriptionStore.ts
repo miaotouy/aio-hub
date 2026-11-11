@@ -3,7 +3,10 @@
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref, watch } from "vue";
 import type { Asset } from "@/types/asset-management";
-import type { TranscriptionConfig, TranscriptionTask } from "../types";
+import type {
+  TranscriptionConfig,
+  TranscriptionTask,
+} from "../../../shared/transcription/types";
 import {
   transcriptionConfig,
   ensureTranscriptionConfig,

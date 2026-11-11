@@ -34,7 +34,7 @@ import type {
   OcrHistoryIndexItem,
   OcrHistoryRecord,
   OcrEngineConfig,
-} from "../types";
+} from "../../../shared/ocr/types";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
 import { nanoid } from "nanoid";

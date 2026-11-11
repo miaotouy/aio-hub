@@ -20,7 +20,8 @@
  */
 
 import { useOcrRunner } from "@/tools/smart-ocr/platform";
-import type { ImageBlock, OcrEngineConfig } from "@/tools/smart-ocr/types";
+import type { ImageBlock } from "@/tools/smart-ocr/types";
+import type { OcrEngineConfig } from "@/shared/ocr/types";
 import {
   applyImageFilterToPixels,
   canvasToPngBlob,

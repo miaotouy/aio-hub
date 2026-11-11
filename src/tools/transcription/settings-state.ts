@@ -5,7 +5,7 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createVersionedSettingsState } from "@/services/versioned-settings-state";
 import { transcriptionSettingsClient } from "@/services/backend-transcription-settings-client";
 import { createDefaultTranscriptionConfig } from "@/shared/transcription/settings";
-import type { TranscriptionConfig } from "./types";
+import type { TranscriptionConfig } from "../../shared/transcription/types";
 export { createDefaultTranscriptionConfig } from "@/shared/transcription/settings";
 const errors = createModuleErrorHandler("transcription/settings");
 export const transcriptionSettings = createVersionedSettingsState(

@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { Asset } from "@/types/asset-management";
-import type { TranscriptionConfig } from "../types";
+import type { TranscriptionConfig } from "../../../shared/transcription/types";
 import { backendTranscriptionClient } from "@/services/backend-transcription-client";
 import type { TranscriptionResultDraft } from "@/services/transcription-result-editor";
 import { openTranscriptionResult } from "../result-state";

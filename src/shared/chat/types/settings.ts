@@ -16,7 +16,7 @@ import {
   RendererVersion,
   type RichTextRendererStyleOptions,
 } from "@/shared/rich-text/types";
-import type { TranscriptionConfig as BaseTranscriptionConfig } from "@/tools/transcription/types";
+import type { TranscriptionConfig as BaseTranscriptionConfig } from "@/shared/transcription/types";
 import type { ChatRegexConfig } from "../chat-regex";
 
 /**

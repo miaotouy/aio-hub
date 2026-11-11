@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { SlicerConfig } from "../types";
+import type { SlicerConfig } from "../../../shared/ocr/types";
 
 import {
   calculateRowVariance,

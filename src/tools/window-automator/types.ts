@@ -387,11 +387,5 @@ export interface ScreenshotPickerOriginResult {
  * 这里仅在类型层面引用，避免在本工具内复制定义。
  * 实际运行通过 toolRegistryManager.getRegistry("smart-ocr").runOcr() 调用。
  */
-export type {
-  OcrEngineType,
-  OcrEngineConfig,
-} from "@/tools/smart-ocr/platform/types";
-import type {
-  OcrEngineType,
-  OcrEngineConfig,
-} from "@/tools/smart-ocr/platform/types";
+export type { OcrEngineType, OcrEngineConfig } from "@/shared/ocr/types";
+import type { OcrEngineType, OcrEngineConfig } from "@/shared/ocr/types";

@@ -19,7 +19,7 @@ import type {
   PluginOcrEngineContribution,
   PluginProxy,
 } from "@/services/plugin-types";
-import type { OcrExtension } from "./types";
+import type { OcrExtension } from "../../../shared/ocr/platform";
 import { getPluginFailureSummary } from "@/services/plugin-diagnostics";
 
 function isOcrEngineContribution(

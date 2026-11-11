@@ -15,11 +15,13 @@
 export type {
   OcrEngineType,
   OcrEngineConfig,
-  OcrImageInput,
   OcrResult,
+} from "../../../shared/ocr/types";
+export type {
+  OcrImageInput,
   OcrRunOptions,
   OcrExtension,
-} from "./types";
+} from "../../../shared/ocr/platform";
 
 export { useOcrRunner } from "./runner";
 export { useOcrExtensions } from "./extension-registry";

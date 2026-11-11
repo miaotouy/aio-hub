@@ -2,9 +2,15 @@
 
 本文档旨在解析 Smart OCR 工具的内部架构、设计理念、数据流以及插件扩展机制，为后续开发和维护提供清晰的指引。
 
-> 最后更新：2026-11-05
+> 最后更新：2026-11-12
 
 ---
+
+## 契约归属
+
+- [`shared/ocr/types.ts`](../../shared/ocr/types.ts) 定义引擎配置、结果、切图与历史数据，[`shared/ocr/platform.ts`](../../shared/ocr/platform.ts) 定义识别输入、取消／进度与插件扩展，云服务配置位于 [`shared/ocr/cloud.ts`](../../shared/ocr/cloud.ts)。
+- 图片块以泛型携带宿主资源；页面 [`types.ts`](./types.ts) 将资源特化为 HTML Canvas，并保留上传图片的 File 与 HTMLImageElement。Bun 使用自身图片资源，共享执行契约由双方消费。
+- 云服务与 API 请求编辑器共用 [`shared/http/request-template.ts`](../../shared/http/request-template.ts) 中的 HTTP 方法及模板变量定义。插件 SDK 的平台服务聚合入口继续公开既有类型。
 
 ## 1. 核心概念
 
@@ -138,10 +144,10 @@ Smart OCR 采用"页面工具 + 平台能力层"的混合架构。核心 OCR 能
   - [`tesseract.ts`](src/tools/smart-ocr/platform/built-in-engines/tesseract.ts): 封装 Tesseract.js 的 Worker 创建、语言包加载和识别逻辑。
   - [`native.ts`](src/tools/smart-ocr/platform/built-in-engines/native.ts): 通过 Tauri IPC 调用 Rust 后端的 Windows 原生 OCR 能力。
   - [`vlm.ts`](src/tools/smart-ocr/platform/built-in-engines/vlm.ts): 封装多模态大模型请求，支持自定义 Prompt 和并发控制。
-- **云端 OCR** — [`platform/cloud/`](src/tools/smart-ocr/platform/cloud/): 对接系统全局的云端 OCR 服务配置，含 `types.ts`、`profiles.ts`、`providers.ts`、`runner.ts`。
+- **云端 OCR** — [`platform/cloud/`](src/tools/smart-ocr/platform/cloud/): 对接系统全局的云端 OCR 服务配置，包含 `profiles.ts`、`providers.ts`、`runner.ts`，配置契约位于共享 OCR 模块。
 - **插件引擎适配** — [`platform/plugin-engine.ts`](src/tools/smart-ocr/platform/plugin-engine.ts): 只按 `pluginId + contributionId` 解析当前贡献点，不持久化方法名。request 模式可由宿主分片；job 模式负责提交确认、事件终态、真实取消、无进度超时和必要的 Sidecar 重启。
 - **扩展发现** — [`platform/extension-registry.ts`](src/tools/smart-ocr/platform/extension-registry.ts): 动态扫描并解析已安装插件的 `ocr-engine` 贡献点（contributions），提取支持的模型、语言等元数据，供 UI 渲染选择。
-- **标准类型与适配器** — [`platform/types.ts`](src/tools/smart-ocr/platform/types.ts) 和 [`platform/adapters/image-input.ts`](src/shared/ocr/image-input.ts): 定义 `OcrImageInput` 通用标准输入及与 `ImageBlock` 的转换规则，支持 `path`/`dataUrl` 双通道。
+- **标准类型与适配器** — [`shared/ocr/platform.ts`](../../shared/ocr/platform.ts) 和 [`shared/ocr/image-input.ts`](../../shared/ocr/image-input.ts): 定义 `OcrImageInput` 通用标准输入及与 `ImageBlock` 的转换规则，支持 `path`/`dataUrl` 双通道。
 
 ### 2.2. 初始化与就绪契约 (Initialization & Readiness Contract)
 

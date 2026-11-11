@@ -70,7 +70,7 @@ export interface ImageSpecificConfig extends TypeSpecificConfig {
 1. **第一阶段：文档与设计记录**（已完成）
    - 创建本设计文档，明确架构与交互。
 2. **第二阶段：类型与配置扩展**（已完成）
-   - 修改 `src/tools/transcription/types.ts`，扩展 `ImageSpecificConfig`。
+   - 修改 `src/shared/transcription/types.ts`，扩展 `ImageSpecificConfig`。
    - 修改 `src/tools/transcription/config.ts`，添加默认值与 UI 联动配置。
 3. **第三阶段：引擎层重构**（已完成）
    - 重构 `src/tools/transcription/engines/image.engine.ts`，实现 `executeOcr` 分支，对接 `SmartOcrRegistry`。

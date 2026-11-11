@@ -1,10 +1,12 @@
 # 多模态转写管理 (Transcription): 架构与开发者指南
 
-> 最后更新：2026-11-10
+> 最后更新：2026-11-12
 
 本文档旨在深入解析 `transcription` 工具的内部架构、设计理念和数据流，为后续的开发和维护提供清晰的指引。
 
 ## 当前后台交接边界
+
+- **类型与端口**：任务、配置、执行上下文与结果定义于 [`shared/transcription/types.ts`](../../shared/transcription/types.ts)，引擎显式端口定义于 [`backend/transcription/ports.ts`](../../backend/transcription/ports.ts)。页面与后台均直接引用所属模块，OCR 配置与输入共用共享 OCR 契约。
 
 - **共享配置**：Bun 的 `src/backend/transcription/settings.ts` 持有 `transcription/config.json`。直接 RPC `transcriptionSettings.read/save` 使用预期版本和持久操作身份保存；跨窗口广播 `transcription-settings://changed`，窗口通过 `settings-state.ts` 维护版本化草稿、自动保存、重试与显式重载。
 - **兼容与恢复**：旧配置按当前字段补齐默认值，首次保存备份原字节；保留未知扩展字段，重置会清除已移除的可选设置。配置读取、保存和归档恢复共享作用域，恢复完成后通知窗口重新读取。
@@ -109,9 +111,9 @@ Smart OCR 通过结构化作业协议和稳定 contribution point 提供插件�
 
 ### 6.1. 添加新引擎
 
-1. 在 `core/` 中实现引擎并消费显式 ports，遵循 `ITranscriptionEngine`。
+1. 在 `src/backend/transcription/engines/` 中实现引擎并消费显式 ports，遵循 `ITranscriptionEngine`。
 2. 在 `src/backend/chat/transcription-runtime.ts` 接入模态，资源纳入受管执行作用域。
-3. 在 `types.ts` 的 `TranscriptionConfig` 中添加对应的配置项。
+3. 在 `src/shared/transcription/types.ts` 的 `TranscriptionConfig` 中添加对应的配置项。
 
 ### 6.2. 调试转写任务
 

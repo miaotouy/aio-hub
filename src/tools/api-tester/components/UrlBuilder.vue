@@ -78,7 +78,7 @@ import { useApiTesterStore } from "../stores/store";
 import { customMessage } from "@utils/customMessage";
 import { ElSelect, ElOption, ElInput, ElButton } from "element-plus";
 import { Promotion, DocumentCopy, CloseBold } from "@element-plus/icons-vue";
-import type { HttpMethod } from "../types";
+import type { HttpMethod } from "../../../shared/http/request-template";
 
 defineProps<{
   isLoading?: boolean;

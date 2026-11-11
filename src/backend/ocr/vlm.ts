@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { OcrEngineConfig } from "../../tools/smart-ocr/types";
-import type { ImageTranscriptionPorts } from "../../tools/transcription/core/ports";
+import type { OcrEngineConfig } from "../../shared/ocr/types";
+import type { ImageTranscriptionPorts } from "../transcription/ports";
 export function createVlmOcrRecognizer<Image>(
   ports: Pick<
     ImageTranscriptionPorts<Image>,

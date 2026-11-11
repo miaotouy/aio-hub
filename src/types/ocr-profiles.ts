@@ -18,4 +18,4 @@ export type {
   OcrCredentials,
   OcrApiRequest,
   OcrProfile,
-} from "@/tools/smart-ocr/platform/cloud/types";
+} from "@/shared/ocr/cloud";

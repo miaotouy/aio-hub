@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ImageBlock, OcrEngineConfig, OcrResult } from "../types";
+import type { ImageBlock } from "../types";
+import type { OcrEngineConfig, OcrResult } from "../../../shared/ocr/types";
 import { useTesseractEngine } from "./built-in-engines/tesseract";
 import { useNativeEngine } from "./built-in-engines/native";
 import { useVlmEngine } from "./built-in-engines/vlm";

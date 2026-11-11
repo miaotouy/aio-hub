@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { applicationPath } from "../../background-runtime/host/application-files";
 import { openSessionDatabase, type SessionDatabase } from "./database";
-import type { TranscriptionConfig } from "../../tools/transcription/types";
+import type { TranscriptionConfig } from "../../shared/transcription/types";
 import type {
   TranscriptionJobSnapshot,
   TranscriptionAssetInfo,

@@ -13,7 +13,8 @@
 // limitations under the License.
 
 import { invoke } from "@/platform/native/core";
-import type { ImageBlock, OcrResult } from "../types";
+import type { ImageBlock } from "../../types";
+import type { OcrResult } from "../../../../shared/ocr/types";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
 

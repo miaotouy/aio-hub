@@ -6,7 +6,7 @@ import {
   buildHeaders,
   getValueByPath,
 } from "../../utils/apiRequestCore";
-import type { OcrProfile } from "../../tools/smart-ocr/platform/cloud/types";
+import type { OcrProfile } from "../../shared/ocr/cloud";
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 /** Shared Baidu/custom protocols. The owner supplies networking and cancellation; credentials stay in memory. */
 export function createCloudOcrRecognizer(fetch: Fetch) {

@@ -13,7 +13,7 @@ import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import type { Asset } from "../../types/asset-management";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type { ChatSettings } from "../../shared/chat/types/settings";
-import type { TranscriptionConfig } from "../../tools/transcription/types";
+import type { TranscriptionConfig } from "../../shared/transcription/types";
 import type { BackgroundContextHostCapabilities } from "../../background-runtime/host/capabilities";
 export interface ChatTranscriptionPreparationOptions {
   operationId: string;

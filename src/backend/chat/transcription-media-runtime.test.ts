@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatTranscriptionMediaRuntime } from "./transcription-media-runtime";
 import { buildExecutionPlan } from "../../shared/ffmpeg/execution-plan";
 import type { CapturedProcess } from "../../background-runtime/host/process-runner";
-import type { TranscriptionTask } from "../../tools/transcription/types";
+import type { TranscriptionTask } from "../../shared/transcription/types";
 let root: string, assets: string, runtime: ChatTranscriptionMediaRuntime;
 const task = { id: "task" } as TranscriptionTask;
 function deferred() {

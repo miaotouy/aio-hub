@@ -140,7 +140,7 @@ export interface MonitorConfig {
   /** 去重灵敏度（决定 aHash 汉明距离阈值） */
   dedupSensitivity: DedupSensitivity;
   /** OCR 引擎配置 */
-  engineConfig: import("@/tools/smart-ocr/types").OcrEngineConfig;
+  engineConfig: import("@/shared/ocr/types").OcrEngineConfig;
   /** 在发送 OCR 前应用到截图的图像滤镜 */
   imageFilter: ImageFilterConfig;
 }

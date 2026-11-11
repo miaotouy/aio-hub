@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { RepositoryOwnerScope } from "../../shared/runtime/repository-owner";
-import type { SlicerConfig, ImageBlock } from "../../tools/smart-ocr/types";
+import type { SlicerConfig, ImageBlock } from "../../shared/ocr/types";
 import { NodeContextPdf } from "./pdf";
 import path from "node:path";
 import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
@@ -269,7 +269,7 @@ export class BackgroundContextServices {
               const block: ImageBlock = {
                 id: plan.regions.length === 1 ? "full" : `block-${index}`,
                 imageId,
-                canvas: null as unknown as HTMLCanvasElement,
+                canvas: null,
                 dataUrl:
                   "data:image/png;base64," +
                   Buffer.from(bytes).toString("base64"),

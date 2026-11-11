@@ -18,10 +18,10 @@ import type {
   ImageBlock,
   OcrEngineConfig,
   OcrResult,
-} from "../../tools/smart-ocr/types";
-import type { OcrRunOptions } from "../../tools/smart-ocr/platform/types";
-import type { OcrProfile } from "../../tools/smart-ocr/platform/cloud/types";
-import type { ImageTranscriptionPorts } from "../../tools/transcription/core/ports";
+} from "../../shared/ocr/types";
+import type { OcrRunOptions } from "../../shared/ocr/platform";
+import type { OcrProfile } from "../../shared/ocr/cloud";
+import type { ImageTranscriptionPorts } from "../../backend/transcription/ports";
 import type { PluginOcrRunner } from "../../shared/runtime/plugin-ocr-client";
 import { imageBlockToOcrImage } from "../../shared/ocr/image-input";
 interface NativeRuntime {

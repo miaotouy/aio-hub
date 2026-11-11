@@ -26,7 +26,7 @@ import type {
   OcrEngineType,
   SmartOcrConfig,
   EngineConfigs,
-} from "../types";
+} from "../../../shared/ocr/types";
 
 import { defaultSmartOcrConfig } from "../../../shared/ocr/config";
 export { defaultSmartOcrConfig, getCurrentEngineConfig } from "../../../shared/ocr/config";
@@ -34,7 +34,7 @@ export { defaultSmartOcrConfig, getCurrentEngineConfig } from "../../../shared/o
 // 创建模块错误处理器
 const errorHandler = createModuleErrorHandler("smart-ocr/config");
 
-export type { SmartOcrConfig } from "../types";
+export type { SmartOcrConfig } from "../../../shared/ocr/types";
 
 // 创建配置管理器实例
 const smartOcrConfigManager = createConfigManager<SmartOcrConfig>({

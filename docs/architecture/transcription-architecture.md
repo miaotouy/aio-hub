@@ -82,7 +82,7 @@ graph TD
 | `TranscriptionRegistry`   | `src/tools/transcription/transcription.registry.ts`              | **外观服务**。提供单例接口，供其他工具（如聊天、搜索）调用。     |
 | `useTranscriptionManager` | `src/tools/transcription/composables/useTranscriptionManager.ts` | **核心调度器**。负责任务队列管理、并发控制、速率限制和引擎分发。 |
 | `useTranscriptionStore`   | `src/tools/transcription/stores/transcriptionStore.ts`           | **状态中心**。存储任务列表、全局配置及调度状态。                 |
-| `ITranscriptionEngine`    | `src/tools/transcription/types.ts`                               | **引擎接口**。定义了 `canHandle` 和 `execute` 标准接口。         |
+| `ITranscriptionEngine`    | `src/shared/transcription/types.ts`                               | **引擎接口**。定义了 `canHandle` 和 `execute` 标准接口。         |
 | `engines/*`               | `src/tools/transcription/engines/`                               | **模态引擎实现**。包含 Image, Audio, Video, Pdf 的具体转写逻辑。 |
 
 ### 2. 后端架构 (Rust)

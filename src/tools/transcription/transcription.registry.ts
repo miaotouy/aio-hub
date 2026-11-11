@@ -6,7 +6,10 @@ import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type { ToolRegistry } from "@/services/types";
 import type { Asset } from "@/types/asset-management";
-import type { TranscriptionConfig, TranscriptionTask } from "./types";
+import type {
+  TranscriptionConfig,
+  TranscriptionTask,
+} from "../../shared/transcription/types";
 
 const logger = createModuleLogger("transcription/registry");
 

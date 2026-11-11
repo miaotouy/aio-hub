@@ -31,7 +31,8 @@ import {
   Check,
   Close,
 } from "@element-plus/icons-vue";
-import type { OcrResult, UploadedImage, ImageBlock } from "../types";
+import type { OcrResult } from "../../../shared/ocr/types";
+import type { UploadedImage, ImageBlock } from "../types";
 import { writeText } from "@/platform/native/clipboard";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useSendToChat } from "@/composables/useSendToChat";

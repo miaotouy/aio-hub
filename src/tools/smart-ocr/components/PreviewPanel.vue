@@ -33,7 +33,8 @@ import {
   Scissor,
   Plus,
 } from "@element-plus/icons-vue";
-import type { ImageBlock, CutLine, UploadedImage } from "../types";
+import type { ImageBlock, UploadedImage } from "../types";
+import type { CutLine } from "../../../shared/ocr/types";
 import { useFileDrop } from "@composables/useFileDrop";
 import { invoke } from "@/platform/native/core";
 import { createModuleErrorHandler } from "@/utils/errorHandler";

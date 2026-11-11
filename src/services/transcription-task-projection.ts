@@ -4,7 +4,7 @@ import type {
   TranscriptionSubmit,
   TranscriptionTaskRecord,
 } from "../shared/transcription/runtime";
-import type { TranscriptionConfig } from "../tools/transcription/types";
+import type { TranscriptionConfig } from "../shared/transcription/types";
 interface Client {
   submit(command: TranscriptionSubmit): Promise<TranscriptionTaskRecord>;
   list(

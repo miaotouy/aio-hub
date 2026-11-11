@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ImageBlock, SlicerConfig, CutLine } from "../types";
+import type { ImageBlock } from "../types";
+import type { SlicerConfig, CutLine } from "../../../shared/ocr/types";
 import { planImageSlices } from "../utils/imageSlicing";
 
 /** OCR adapter: chat shares the plan, while OCR keeps its editable image blocks. */

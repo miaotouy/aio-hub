@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-import type { OcrEngineType } from "@/tools/smart-ocr/types";
+import type { OcrEngineType } from "@/shared/ocr/types";
 import type { Asset } from "@/types/asset-management";
 
 /**

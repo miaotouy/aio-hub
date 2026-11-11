@@ -12,7 +12,7 @@ import {
 } from "../../background-runtime/host/process-runner";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import type { BackgroundContextHostCapabilities } from "../../background-runtime/host/capabilities";
-import type { TranscriptionMediaPorts } from "../../tools/transcription/core/ports";
+import type { TranscriptionMediaPorts } from "../transcription/ports";
 
 type MediaPorts = Pick<
   TranscriptionMediaPorts,

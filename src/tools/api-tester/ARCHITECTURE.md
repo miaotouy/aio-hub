@@ -18,6 +18,8 @@ API Tester 的设计围绕三大核心概念，旨在提供一个灵活、高效
 
 ### 1.2. 变量系统 (Variable System)
 
+HTTP 方法、模板变量类型及字段定义与云 OCR 配置共用 [`shared/http/request-template.ts`](../../shared/http/request-template.ts)。请求预设、响应与页面历史继续在本工具定义。
+
 为了实现最大的灵活性，工具内置了一个采用 `{{variable}}` 占位符语法的模板变量系统。
 
 - **应用范围**: 变量可同时应用于 **URL**、**请求头** 和 **请求体**。

@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { NodeTranscriptionOcr } from "../../background-runtime/context/ocr";
 import { createCloudOcrRecognizer } from "../ocr/cloud";
-import type { ImageBlock } from "../../tools/smart-ocr/types";
-import type { OcrProfile } from "../../tools/smart-ocr/platform/cloud/types";
+import type { ImageBlock } from "../../shared/ocr/types";
+import type { OcrProfile } from "../../shared/ocr/cloud";
 const gate = () => {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
@@ -18,7 +18,7 @@ const gate = () => {
 const block = (id = "one"): ImageBlock => ({
   id,
   imageId: "asset",
-  canvas: null as unknown as HTMLCanvasElement,
+  canvas: null,
   dataUrl: "data:image/png;base64,AQID",
   startY: 0,
   endY: 20,

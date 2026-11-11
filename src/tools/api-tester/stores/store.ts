@@ -21,10 +21,12 @@ import type {
   ApiPreset,
   RequestProfile,
   ApiResponse,
-  HttpMethod,
-  Variable,
   RequestHistoryItem,
 } from "../types";
+import type {
+  HttpMethod,
+  Variable,
+} from "../../../shared/http/request-template";
 import { presets } from "../config/presets";
 import {
   extractPlaceholders,

@@ -29,7 +29,7 @@ import {
 import { Settings as SettingsIcon } from "lucide-vue-next";
 import { useScreenMonitor } from "../composables/useScreenMonitor";
 import { useOcrProfiles, useOcrExtensions } from "@/tools/smart-ocr/platform";
-import type { OcrEngineConfig } from "@/tools/smart-ocr/types";
+import type { OcrEngineConfig } from "@/shared/ocr/types";
 import type {
   DedupSensitivity,
   ImageFilterConfig,

@@ -16,24 +16,7 @@
  * API 测试工具的类型定义
  */
 
-// 变量类型
-export type VariableType = "string" | "enum" | "boolean";
-
-// 变量定义
-export interface Variable {
-  key: string;
-  value: string | boolean;
-  type: VariableType;
-  label?: string; // 显示标签
-  placeholder?: string; // 占位符
-  options?: string[]; // enum 类型的选项
-  required?: boolean; // 是否必填
-  description?: string; // 变量说明
-}
-
-// HTTP 方法
-export type HttpMethod =
-  "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
+import type { HttpMethod, Variable } from "../../shared/http/request-template";
 
 // API 预设
 export interface ApiPreset {

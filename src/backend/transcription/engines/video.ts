@@ -17,7 +17,7 @@ import type {
   ITranscriptionEngine,
   EngineContext,
   EngineResult,
-} from "../../../tools/transcription/types";
+} from "../../../shared/transcription/types";
 import {
   getEffectiveConfig,
   getModelParams,
@@ -27,7 +27,7 @@ import {
   detectRepetition,
   detectModelRefusal,
 } from "../../../shared/transcription/text";
-import type { TranscriptionMediaPorts } from "../../../tools/transcription/core/ports";
+import type { TranscriptionMediaPorts } from "../ports";
 import { buildExecutionPlan } from "../../../shared/ffmpeg/execution-plan";
 
 export class VideoTranscriptionEngineCore implements ITranscriptionEngine {

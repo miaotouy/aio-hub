@@ -67,7 +67,7 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
 import { useApiTesterStore } from "../stores/store";
-import type { Variable } from "../types";
+import type { Variable } from "../../../shared/http/request-template";
 import { ElButton, ElEmpty, ElInput } from "element-plus";
 import BaseDialog from "@components/common/BaseDialog.vue";
 import VariableEditor from "./VariableEditor.vue";

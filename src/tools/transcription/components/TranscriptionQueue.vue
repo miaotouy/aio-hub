@@ -44,7 +44,7 @@ import {
   Info,
   Eye,
 } from "lucide-vue-next";
-import type { TranscriptionTask } from "../types";
+import type { TranscriptionTask } from "../../../shared/transcription/types";
 
 const store = useTranscriptionStore();
 

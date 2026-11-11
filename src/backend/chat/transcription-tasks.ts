@@ -19,7 +19,7 @@ import {
   type TranscriptionJob,
   type TranscriptionJobSnapshot,
 } from "./transcription-journal";
-import type { TranscriptionConfig } from "../../tools/transcription/types";
+import type { TranscriptionConfig } from "../../shared/transcription/types";
 import type { ChatTranscriptionRuntime } from "./transcription-runtime";
 import type { BackgroundContextHostCapabilities } from "../../background-runtime/host/capabilities";
 import type {

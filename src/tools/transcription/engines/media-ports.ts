@@ -6,7 +6,7 @@ import { invoke } from "@/platform/native/core";
 import { listen } from "@/platform/native/events";
 import { stat } from "@/platform/native/fs";
 import { getHostCapability } from "@/platform/core/capabilities";
-import type { TranscriptionMediaPorts } from "../core/ports";
+import type { TranscriptionMediaPorts } from "../../../backend/transcription/ports";
 /** Existing renderer media effects; the shared engine owns all conversion and request decisions. */
 export const rendererMediaPorts: Pick<
   TranscriptionMediaPorts,

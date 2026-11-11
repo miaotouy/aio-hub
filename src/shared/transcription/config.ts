@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { merge } from "lodash-es";
-import type { EngineContext } from "../../tools/transcription/types";
+import type { EngineContext } from "./types";
 import { resolveTranscriptionModelIdentifier } from "./model-binding";
 
 /**

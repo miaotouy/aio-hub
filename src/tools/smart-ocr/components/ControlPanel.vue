@@ -25,12 +25,12 @@ import { useRouter } from "vue-router";
 import { Setting } from "@element-plus/icons-vue";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { useSettingsNavigator } from "@/composables/useSettingsNavigator";
+import type { UploadedImage } from "../types";
 import type {
-  UploadedImage,
   OcrEngineConfig,
   OcrEngineType,
   SlicerConfig,
-} from "../types";
+} from "../../../shared/ocr/types";
 import type { SmartOcrConfig } from "../config/config";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useOcrProfiles } from "@/composables/useOcrProfiles";

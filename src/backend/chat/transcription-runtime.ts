@@ -17,7 +17,7 @@ import {
   defaultSmartOcrConfig,
   getCurrentEngineConfig,
 } from "../../shared/ocr/config";
-import type { SmartOcrConfig } from "../../tools/smart-ocr/types";
+import type { SmartOcrConfig } from "../../shared/ocr/types";
 import { ChatTranscriptionMediaRuntime } from "./transcription-media-runtime";
 import { assetPath } from "../../background-runtime/host/asset-path";
 import {
@@ -37,8 +37,8 @@ import type {
   TranscriptionConfig,
   TranscriptionTask,
   EngineResult,
-} from "../../tools/transcription/types";
-import type { TranscriptionRequestPorts } from "../../tools/transcription/core/ports";
+} from "../../shared/transcription/types";
+import type { TranscriptionRequestPorts } from "../transcription/ports";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { BackgroundContextHostCapabilities } from "../../background-runtime/host/capabilities";
 const logger = createModuleLogger("backend/chat/transcription");
@@ -81,7 +81,7 @@ export class ChatTranscriptionRuntime {
     resolveProxy?: (url: string) => Promise<string>,
     pluginOcr?: PluginOcrRunner,
     private pluginExtensions?: () => Promise<
-      import("../../tools/smart-ocr/platform/types").OcrExtension[]
+      import("../../shared/ocr/platform").OcrExtension[]
     >
   ) {
     this.configuration = new ChatContextConfiguration(root);
@@ -289,7 +289,7 @@ export class ChatTranscriptionRuntime {
           sliceImage: async (
             buffer: ArrayBuffer,
             config: Partial<
-              import("../../tools/smart-ocr/types").SlicerConfig
+              import("../../shared/ocr/types").SlicerConfig
             > = {},
             imageId = "default"
           ) =>

@@ -17,7 +17,7 @@ import {
   type PipelineAttachment,
 } from "../../shared/chat/pipeline-attachment";
 import type { TokenCalculationScope } from "../../shared/tokenizers/message-token-calculator";
-import type { SlicerConfig } from "../../tools/smart-ocr/types";
+import type { SlicerConfig } from "../../shared/ocr/types";
 import type { NodeContextAttachments } from "./attachments";
 
 export interface RasterImageRuntime {

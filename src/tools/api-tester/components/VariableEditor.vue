@@ -110,7 +110,7 @@ import {
   ElButton,
 } from "element-plus";
 import { Delete } from "@element-plus/icons-vue";
-import type { Variable } from "../types";
+import type { Variable } from "../../../shared/http/request-template";
 
 const props = defineProps<{
   modelValue: Variable;

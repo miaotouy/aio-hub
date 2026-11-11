@@ -38,7 +38,7 @@ import { availableVersions } from "@/tools/rich-text-renderer/stores/store";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";
 import { useOcrExtensions } from "@/tools/smart-ocr/platform";
-import type { OcrExtension } from "@/tools/smart-ocr/platform";
+import type { OcrExtension } from "@/shared/ocr/platform";
 
 const RetryStatusCodesEditor = defineAsyncComponent(
   () => import("./RetryStatusCodesEditor.vue")

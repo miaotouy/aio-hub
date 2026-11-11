@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ImageBlock, OcrResult } from "../types";
-import type { OcrEngineConfig } from "../../types";
+import type { ImageBlock } from "../../types";
+import type { OcrResult } from "../../../../shared/ocr/types";
+import type { OcrEngineConfig } from "../../../../shared/ocr/types";
 import { createVlmOcrRecognizer } from "../../../../backend/ocr/vlm";
 import { useLlmRequest } from "@/composables/useLlmRequest";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";

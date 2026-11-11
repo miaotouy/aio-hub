@@ -16,8 +16,9 @@
  * 云端 OCR 识别引擎
  */
 
-import type { OcrProfile } from "./types";
-import type { ImageBlock, OcrResult } from "../types";
+import type { OcrProfile } from "../../../../shared/ocr/cloud";
+import type { ImageBlock } from "../../types";
+import type { OcrResult } from "../../../../shared/ocr/types";
 import { createCloudOcrRecognizer } from "../../../../backend/ocr/cloud";
 import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";

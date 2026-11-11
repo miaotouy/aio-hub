@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ImageBlock } from "../../types";
-import type { OcrImageInput } from "../types";
+import type { OcrImageInput } from "../../../../shared/ocr/platform";
 
 export function ocrImageToImageBlock(image: OcrImageInput): ImageBlock {
   const canvas = document.createElement("canvas");

@@ -19,7 +19,7 @@ import { ref, watch } from "vue";
 import { open } from "@/platform/native/dialog";
 import { convertFileSrc } from "@/platform/native/core";
 import type { OcrApiRequest } from "@/types/ocr-profiles";
-import type { Variable } from "@/tools/api-tester/types";
+import type { Variable } from "@/shared/http/request-template";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 // 宏示例常量（避免格式化工具添加空格）

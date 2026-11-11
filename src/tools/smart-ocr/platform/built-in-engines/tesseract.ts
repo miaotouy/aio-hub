@@ -13,7 +13,8 @@
 // limitations under the License.
 
 import { createWorker, createScheduler, type Scheduler } from "tesseract.js";
-import type { ImageBlock, OcrResult } from "../types";
+import type { ImageBlock } from "../../types";
+import type { OcrResult } from "../../../../shared/ocr/types";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 

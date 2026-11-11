@@ -16,8 +16,8 @@
  * 云端 OCR 服务配置相关的类型定义
  */
 
-// 引入 api-tester 的类型以复用
-import type { HttpMethod, Variable } from "../../../api-tester/types";
+// 云服务配置与请求编辑器共用模板字段。
+import type { HttpMethod, Variable } from "../http/request-template";
 
 /**
  * 云端 OCR 服务提供商类型

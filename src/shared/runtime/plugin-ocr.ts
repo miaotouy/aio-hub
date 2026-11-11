@@ -1,15 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { JsonValue } from "./tools";
-import type {
-  OcrImageInput,
-  OcrResult,
-} from "../../tools/smart-ocr/platform/types";
-export type {
-  OcrImageInput,
-  OcrResult,
-} from "../../tools/smart-ocr/platform/types";
-export type { PluginOcrEngineConfig } from "../../tools/smart-ocr/types";
+import type { OcrImageInput } from "../ocr/platform";
+import type { OcrResult } from "../ocr/types";
+export type { OcrImageInput } from "../ocr/platform";
+export type { OcrResult } from "../ocr/types";
+export type { PluginOcrEngineConfig } from "../ocr/types";
 export const PLUGIN_OCR_TOOL_ID = "aio-plugin-ocr";
 export function jsonData<T>(value: T): JsonValue {
   return JSON.parse(JSON.stringify(value));

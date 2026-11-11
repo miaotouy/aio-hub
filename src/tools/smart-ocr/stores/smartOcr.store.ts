@@ -13,14 +13,13 @@
 // limitations under the License.
 
 import { defineStore } from "pinia";
+import type { UploadedImage, ImageBlock } from "../types";
 import type {
-  UploadedImage,
   CutLine,
-  ImageBlock,
   OcrResult,
   OcrEngineConfig,
   SlicerConfig,
-} from "../types";
+} from "../../../shared/ocr/types";
 import type { SmartOcrConfig } from "../config/config";
 import {
   defaultSmartOcrConfig,

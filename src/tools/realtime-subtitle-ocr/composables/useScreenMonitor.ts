@@ -37,7 +37,7 @@ import {
   useOcrRunner,
 } from "@/tools/smart-ocr/platform";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
-import type { OcrEngineConfig } from "@/tools/smart-ocr/types";
+import type { OcrEngineConfig } from "@/shared/ocr/types";
 import type { StateSyncPayload } from "@/types/window-sync";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";

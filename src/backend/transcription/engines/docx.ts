@@ -18,14 +18,14 @@ import type {
   ITranscriptionEngine,
   EngineContext,
   EngineResult,
-} from "../../../tools/transcription/types";
+} from "../../../shared/transcription/types";
 import { getModelParams } from "../../../shared/transcription/config";
 import {
   cleanLlmOutput,
   detectRepetition,
   detectModelRefusal,
 } from "../../../shared/transcription/text";
-import type { DocxTranscriptionPorts } from "../../../tools/transcription/core/ports";
+import type { DocxTranscriptionPorts } from "../ports";
 import { isDocxAssetLike } from "../../../utils/document-types";
 import type { DocxImage } from "../../../utils/docx-core";
 

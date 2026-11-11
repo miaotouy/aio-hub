@@ -18,11 +18,10 @@ import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler, ErrorLevel } from "@/utils/errorHandler";
 import type {
   OcrEngineConfig,
-  ImageBlock,
   OcrResult,
   SlicerConfig,
-  UploadedImage,
-} from "../types";
+} from "../../../shared/ocr/types";
+import type { ImageBlock, UploadedImage } from "../types";
 import type { SmartOcrConfig } from "../config/config";
 import { loadSmartOcrConfig, saveSmartOcrConfig } from "../config/config";
 import { useImageSlicer } from "./useImageSlicer";

@@ -11,7 +11,7 @@ import SmartOcrRegistry from "@/tools/smart-ocr/smart-ocr.registry";
 import { createModuleLogger } from "@/utils/logger";
 import { getImageDimensions, resizeImage } from "@/utils/imageProcessor";
 import { ImageTranscriptionEngineCore } from "../../../backend/transcription/engines/image";
-import type { TranscriptionTask } from "../types";
+import type { TranscriptionTask } from "../../../shared/transcription/types";
 async function loadImage(task: TranscriptionTask) {
   const buffer = await assetManagerEngine.getAssetBinary(task.path);
   const objectUrl = URL.createObjectURL(

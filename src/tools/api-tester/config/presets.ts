@@ -16,7 +16,8 @@
  * API 预设数据
  */
 
-import type { ApiPreset, Variable } from "../types";
+import type { ApiPreset } from "../types";
+import type { Variable } from "../../../shared/http/request-template";
 
 type OpenAiCompatiblePresetOptions = {
   id: string;

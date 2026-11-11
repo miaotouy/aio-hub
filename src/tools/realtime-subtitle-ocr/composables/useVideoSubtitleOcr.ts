@@ -13,7 +13,7 @@ import { getAppConfigDir } from "@/utils/appPath";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useOcrRunner } from "@/tools/smart-ocr/platform";
 import type { ImageBlock } from "@/tools/smart-ocr/types";
-import type { OcrEngineConfig } from "@/tools/smart-ocr/types";
+import type { OcrEngineConfig } from "@/shared/ocr/types";
 import {
   blobToDataUrl,
   createFilteredImageBlob,

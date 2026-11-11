@@ -965,7 +965,7 @@ function drawDecoration(
 }
 
 /**
- * 将 Canvas 转换为 Uint8Array (PNG 字节流), 用于 Tauri writeFile。
+ * 将 Canvas 转换为 Uint8Array (PNG 字节流), 用于后台文件保存。
  *
  * 严格遵守 CSP 规范: 不使用 fetch(dataUrl), 而是 atob + Uint8Array 解码。
  */

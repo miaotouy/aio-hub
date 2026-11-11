@@ -51,7 +51,7 @@ import type { ModelIdentifier } from "./types";
 import { customMessage } from "@/utils/customMessage";
 import { ElMessageBox } from "element-plus";
 import { save } from "@/platform/native/dialog";
-import { writeTextFile } from "@/platform/native/fs";
+import { saveChatCorruptionDiagnostics } from "@/services/backend-chat-output-client";
 import { revealItemInDir } from "@/platform/native/opener";
 
 const ToolbarCustomizeDialog = defineAsyncComponent(
@@ -368,13 +368,12 @@ const handleOpenCorruptSessionsDirectory = async () => {
 
 const handleExportCorruptionDiagnostics = async () => {
   try {
-    const storage = await getSessionPersistenceStorage();
     const path = await save({
       defaultPath: "llm-chat-corruption-diagnostics.json",
       filters: [{ name: "JSON", extensions: ["json"] }],
     });
     if (!path) return;
-    await writeTextFile(path, await storage.exportCorruptionDiagnostics());
+    await saveChatCorruptionDiagnostics(path);
     customMessage.success("会话损坏诊断信息已导出");
   } catch (error) {
     errorHandler.error(error, "导出会话损坏诊断信息失败");

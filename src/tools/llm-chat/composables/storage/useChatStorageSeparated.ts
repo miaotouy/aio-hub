@@ -535,12 +535,6 @@ export function useChatStorageSeparated() {
       join(await getAppConfigDir(), "llm-chat", "session-exports"),
     getCorruptSessionsDir: async () =>
       join(await getAppConfigDir(), "llm-chat", "sessions-corrupt"),
-    exportCorruptionDiagnostics: async () =>
-      JSON.stringify(
-        { version: 1, entries: await client.diagnostics() },
-        null,
-        2
-      ),
     clearQuarantinedSessionFiles: () => client.clearQuarantine(),
     reconcileIndexIncrementally,
     repairIndex: async (options?: {

@@ -406,9 +406,14 @@ import {
   checkPresetHasScript,
 } from "../../utils/chatRegexUtils";
 import { customMessage } from "@/utils/customMessage";
+import { save } from "@/platform/native/dialog";
+import { saveChatOutput } from "@/services/backend-chat-output-client";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { ElMessageBox } from "element-plus";
 import ChatRegexRuleForm from "./ChatRegexRuleForm.vue";
 import ChatRegexHelpDialog from "./ChatRegexHelpDialog.vue";
+
+const errorHandler = createModuleErrorHandler("llm-chat/regex-export");
 
 interface Props {
   modelValue?: ChatRegexConfig;
@@ -779,22 +784,24 @@ async function executeImport(jsonContent: string) {
 // 导出
 // =====================
 
-function downloadJson(data: any, filename: string) {
+async function downloadJson(
+  data: ChatRegexPreset | ChatRegexPreset[],
+  filename: string
+) {
   try {
-    const jsonStr = JSON.stringify(data, null, 2);
-    const blob = new Blob([jsonStr], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    customMessage.success(`已导出: ${filename}`);
+    const content = JSON.stringify(data, null, 2);
+    const destination = await save({
+      defaultPath: filename,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (!destination) return;
+    await saveChatOutput(destination, content);
+    customMessage.success("已导出: " + filename);
   } catch (error) {
-    console.error("导出失败", error);
-    customMessage.error("导出文件失败");
+    errorHandler.handle(error, {
+      userMessage: "导出文件失败",
+      showToUser: true,
+    });
   }
 }
 

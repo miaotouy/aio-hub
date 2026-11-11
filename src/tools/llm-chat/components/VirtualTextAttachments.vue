@@ -16,7 +16,7 @@ import {
   CornerDownLeft,
 } from "lucide-vue-next";
 import { save } from "@/platform/native/dialog";
-import { writeTextFile } from "@/platform/native/fs";
+import { saveChatOutput } from "@/services/backend-chat-output-client";
 import { writeText } from "@/platform/native/clipboard";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
@@ -169,6 +169,7 @@ async function copyText() {
   }
 }
 async function saveFile() {
+  const text = working.value.text;
   try {
     const name =
       working.value.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_") || "文本附件";
@@ -176,7 +177,7 @@ async function saveFile() {
       defaultPath: `${name}.txt`,
       filters: [{ name: "文本文件", extensions: ["txt"] }],
     });
-    if (path) await writeTextFile(path, working.value.text);
+    if (path) await saveChatOutput(path, text);
   } catch (cause) {
     errorHandler.handle(cause, {
       userMessage: "另存文件失败，请重试",

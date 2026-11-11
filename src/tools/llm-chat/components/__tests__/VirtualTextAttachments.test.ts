@@ -8,6 +8,12 @@ import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
 import type { VirtualTextAttachment } from "../../types/virtual-attachment";
 
+const output = vi.hoisted(() => ({ save: vi.fn(), publish: vi.fn() }));
+vi.mock("@/platform/native/dialog", () => ({ save: output.save }));
+vi.mock("@/services/backend-chat-output-client", () => ({
+  saveChatOutput: output.publish,
+}));
+
 vi.mock("@composables/useTheme", async () => {
   const { ref } = await import("vue");
   return { useTheme: () => ({ isDark: ref(false) }) };
@@ -85,6 +91,10 @@ beforeEach(() => {
     })
   );
   commit.mockReset().mockResolvedValue(undefined);
+  output.save.mockReset();
+  output.publish
+    .mockReset()
+    .mockResolvedValue({ path: "C:/saved.txt", bytes: 1 });
 });
 afterEach(() => {
   wrapper?.unmount();
@@ -229,4 +239,32 @@ it("previews current edits and returns to the same focused editor before saving"
     { ...original, text },
     false
   );
+});
+
+// 另存冻结点击时的编辑草稿；后续编辑和消息提交独立继续。
+it("exports the click-time draft while editing continues through destination selection", async () => {
+  let choose!: (value: string | null) => void;
+  output.save.mockImplementation(
+    () => new Promise<string | null>((resolve) => (choose = resolve))
+  );
+  await open();
+  await edit();
+  await button("另存文件").trigger("click");
+  wrapper!.getComponent(RichCodeEditor).vm.setContent("later draft");
+  await flushPromises();
+  choose("C:/saved.txt");
+  await flushPromises();
+  expect(output.publish).toHaveBeenCalledExactlyOnceWith(
+    "C:/saved.txt",
+    "edited\n{{literal}}\n😀"
+  );
+  expect(wrapper!.getComponent(RichCodeEditor).vm.getContent()).toBe(
+    "later draft"
+  );
+  expect(commit).not.toHaveBeenCalled();
+  expect(wrapper!.props("attachments")).toEqual([original]);
+  output.save.mockResolvedValueOnce(null);
+  await button("另存文件").trigger("click");
+  await flushPromises();
+  expect(output.publish).toHaveBeenCalledOnce();
 });

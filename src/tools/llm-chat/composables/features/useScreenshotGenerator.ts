@@ -28,7 +28,7 @@
 
 import { ref } from "vue";
 import { save } from "@/platform/native/dialog";
-import { writeFile } from "@/platform/native/fs";
+import { saveChatOutput } from "@/services/backend-chat-output-client";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
@@ -134,7 +134,7 @@ export function useScreenshotGenerator() {
   }
 
   /**
-   * 通过 Tauri save dialog + writeFile 保存 PNG。
+   * 窗口编码 PNG 并选择目标，后台接管输入及原子保存。
    * 默认文件名格式: `<会话标题>-分享-YYYY-MM-DD_HH-mm.png`。
    */
   async function saveToFile(
@@ -145,6 +145,7 @@ export function useScreenshotGenerator() {
       defaultName ?? `AIO-Hub-分享-${formatDateTime(new Date())}.png`;
 
     try {
+      const bytes = canvasToPngBytes(canvas);
       const target = await save({
         title: "保存消息截图",
         defaultPath: sanitizeFilename(fileName),
@@ -157,8 +158,7 @@ export function useScreenshotGenerator() {
         return false; // 用户取消
       }
 
-      const bytes = canvasToPngBytes(canvas);
-      await writeFile(target, bytes);
+      await saveChatOutput(target, bytes);
       customMessage.success("图片已保存");
       logger.info("截图已保存", { path: target, size: bytes.length });
       return true;

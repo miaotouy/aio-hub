@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { lock } from "proper-lockfile";
 import {
   applicationPath,
   writeAtomic,
@@ -31,7 +30,6 @@ type SnapshotKind = "full" | "session";
 type SnapshotKey = "sessions" | "tools" | RepositoryDomainKey;
 interface Lease {
   owner: string;
-  pid: number;
   expiresAt: number;
   state: State;
   kind: SnapshotKind;
@@ -62,15 +60,6 @@ export function validateSnapshotLease(
     Object.keys(value).some((key) => !["owner", "expiresAt"].includes(key))
   )
     throw error("INVALID_REPOSITORY_SNAPSHOT", "备份租约无效，请重新导出配置");
-}
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (failure) {
-    // EPERM and other uncertain failures keep a possibly live owner intact. PID reuse is conservative until expiry.
-    return (failure as NodeJS.ErrnoException).code !== "ESRCH";
-  }
 }
 /** Durable export ownership. Import staging is owned by the native host and never swept here. */
 export class RepositorySnapshotLeases {
@@ -135,8 +124,6 @@ export class RepositorySnapshotLeases {
         !object(lease) ||
         typeof lease.owner !== "string" ||
         !UUID.test(lease.owner) ||
-        !Number.isSafeInteger(lease.pid) ||
-        Number(lease.pid) < 1 ||
         !Number.isSafeInteger(lease.expiresAt) ||
         Number(lease.expiresAt) < 0 ||
         !STATES.includes(lease.state as State) ||
@@ -253,119 +240,82 @@ export class RepositorySnapshotLeases {
       .then(async () => {
         const directory = applicationPath(this.root, REPOSITORY_SNAPSHOT_ROOT);
         await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-        let compromised: Error | undefined;
-        const lockfilePath = applicationPath(
-          this.root,
-          REPOSITORY_SNAPSHOT_ROOT + "/owner.lock"
-        );
-        const release = await lock(lockfilePath, {
-          realpath: false,
-          lockfilePath,
-          stale: 5000,
-          update: 1000,
-          retries: {
-            retries: 100,
-            factor: 1,
-            minTimeout: 100,
-            maxTimeout: 100,
-          },
-          onCompromised: (failure) => {
-            compromised = failure;
-          },
-        });
-        try {
-          const doc = await this.read();
-          const save = async () => {
-            if (compromised)
-              throw error(
-                "REPOSITORY_LEASE_OWNER_LOST",
-                "备份临时记录保存锁已失效，请重新启动应用"
+        const doc = await this.read();
+        const save = async () => {
+          for (let attempt = 0; ; attempt++) {
+            try {
+              await writeAtomic(
+                applicationPath(this.root, FILE),
+                JSON.stringify(doc),
+                0o600
               );
-            for (let attempt = 0; ; attempt++) {
+              break;
+            } catch (failure) {
+              // Windows readers and antivirus may briefly deny replacement of the ledger.
+              if (
+                attempt >= 4 ||
+                !["EPERM", "EACCES", "EBUSY"].includes(
+                  (failure as NodeJS.ErrnoException).code ?? ""
+                )
+              )
+                throw failure;
+              await new Promise((resolve) =>
+                setTimeout(resolve, 25 * 2 ** attempt)
+              );
+            }
+          }
+        };
+        let invalidated = false;
+        for (const [id, lease] of Object.entries(doc.leases))
+          if (active(lease)) {
+            if (lease.expiresAt <= Date.now()) {
+              lease.state = "expired";
+              invalidated = true;
+            } else if (lease.owner !== this.owner) {
+              lease.state = "interrupted";
+              invalidated = true;
+            } else if (lease.kind === "session" && lease.state === "captured") {
               try {
-                await writeAtomic(
-                  applicationPath(this.root, FILE),
-                  JSON.stringify(doc),
-                  0o600
+                await fs.lstat(
+                  applicationPath(this.root, this.relative(id, "sessions"))
                 );
-                break;
               } catch (failure) {
-                // Windows readers and antivirus may briefly deny replacement of the ledger.
-                if (
-                  attempt >= 4 ||
-                  !["EPERM", "EACCES", "EBUSY"].includes(
-                    (failure as NodeJS.ErrnoException).code ?? ""
-                  )
-                )
+                if ((failure as NodeJS.ErrnoException).code !== "ENOENT")
                   throw failure;
-                await new Promise((resolve) =>
-                  setTimeout(resolve, 25 * 2 ** attempt)
-                );
-                if (compromised)
-                  throw error(
-                    "REPOSITORY_LEASE_OWNER_LOST",
-                    "备份临时记录保存锁已失效，请重新启动应用"
-                  );
+                // Legacy callers acknowledge consumption by removing the returned standalone file.
+                lease.state = "released";
+                invalidated = true;
               }
             }
-          };
-          let invalidated = false;
-          for (const [id, lease] of Object.entries(doc.leases))
-            if (active(lease)) {
-              if (lease.expiresAt <= Date.now()) {
-                lease.state = "expired";
-                invalidated = true;
-              } else if (!alive(lease.pid)) {
-                lease.state = "interrupted";
-                invalidated = true;
-              } else if (
-                lease.kind === "session" &&
-                lease.state === "captured"
-              ) {
-                try {
-                  await fs.lstat(
-                    applicationPath(this.root, this.relative(id, "sessions"))
-                  );
-                } catch (failure) {
-                  if ((failure as NodeJS.ErrnoException).code !== "ENOENT")
-                    throw failure;
-                  // Legacy callers acknowledge consumption by removing the returned standalone file.
-                  lease.state = "released";
-                  invalidated = true;
-                }
-              }
-            }
-          // Persist invalidation before deleting files: a retried native release must keep reporting interruption.
-          if (invalidated) await save();
-          for (const [id, lease] of Object.entries(doc.leases))
-            if (!active(lease)) await this.clean(id, lease);
-          for (const entry of await fs.readdir(directory, {
-            withFileTypes: true,
-          }))
-            if (
-              entry.isFile() &&
-              /^leases\.json\.[a-f0-9-]{36}\.tmp$/i.test(entry.name)
-            )
-              await fs.unlink(
-                applicationPath(
-                  this.root,
-                  `${REPOSITORY_SNAPSHOT_ROOT}/${entry.name}`
-                )
-              );
-          const result = await action(doc, save);
-          const completed = Object.entries(doc.leases).filter(
-            ([, lease]) => lease.cleaned && !active(lease)
-          );
-          for (const [id] of completed.slice(
-            0,
-            Math.max(0, completed.length - 128)
-          ))
-            delete doc.leases[id];
-          await save();
-          return result;
-        } finally {
-          await release();
-        }
+          }
+        // Persist invalidation before deleting files: a retried native release must keep reporting interruption.
+        if (invalidated) await save();
+        for (const [id, lease] of Object.entries(doc.leases))
+          if (!active(lease)) await this.clean(id, lease);
+        for (const entry of await fs.readdir(directory, {
+          withFileTypes: true,
+        }))
+          if (
+            entry.isFile() &&
+            /^leases\.json\.[a-f0-9-]{36}\.tmp$/i.test(entry.name)
+          )
+            await fs.unlink(
+              applicationPath(
+                this.root,
+                `${REPOSITORY_SNAPSHOT_ROOT}/${entry.name}`
+              )
+            );
+        const result = await action(doc, save);
+        const completed = Object.entries(doc.leases).filter(
+          ([, lease]) => lease.cleaned && !active(lease)
+        );
+        for (const [id] of completed.slice(
+          0,
+          Math.max(0, completed.length - 128)
+        ))
+          delete doc.leases[id];
+        await save();
+        return result;
       });
     this.pending = next;
     return next;
@@ -408,7 +358,6 @@ export class RepositorySnapshotLeases {
         );
       const lease: Lease = {
         owner: this.owner,
-        pid: process.pid,
         expiresAt: Date.now() + leaseMs,
         state: "capturing",
         kind,

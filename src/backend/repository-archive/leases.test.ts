@@ -229,21 +229,34 @@ it.each(["captured", "prepared"] as const)(
   },
   20000
 );
-it("leaves a live foreign owner intact and shares the capture budget across instances", async () => {
-  const a = await owner("data"),
-    snapshot = await a.archives.export(crypto.randomUUID());
-  const b = await owner("data");
-  await b.archives.initialize();
-  await expect(b.archives.release(snapshot.id)).rejects.toMatchObject({
-    code: "REPOSITORY_SNAPSHOT_BUSY",
+it("interrupts a stale backend owner even when its recorded PID belongs to this live process", async () => {
+  const { root, leases } = await store("data");
+  const id = crypto.randomUUID();
+  const directory = path.join(root, "backend/repository-archives", id);
+  await fs.mkdir(directory);
+  const info = await fs.lstat(directory, { bigint: true });
+  await fs.writeFile(path.join(directory, "sessions.sqlite"), "stale snapshot");
+  await fs.writeFile(
+    path.join(root, "backend/repository-archives/leases.json"),
+    JSON.stringify({
+      version: 1,
+      leases: {
+        [id]: {
+          owner: crypto.randomUUID(),
+          pid: process.pid,
+          expiresAt: Date.now() + 10000,
+          state: "captured",
+          kind: "full",
+          directory: { dev: String(info.dev), ino: String(info.ino) },
+        },
+      },
+    })
+  );
+  await leases.sweep();
+  await expect(leases.release(id)).rejects.toMatchObject({
+    code: "REPOSITORY_SNAPSHOT_INTERRUPTED",
   });
-  expect((await fs.stat(snapshot.sessions)).size).toBeGreaterThan(0);
-  const second = await b.archives.export(crypto.randomUUID());
-  await expect(a.archives.export(crypto.randomUUID())).rejects.toMatchObject({
-    code: "REPOSITORY_SNAPSHOT_BUSY",
-  });
-  await b.archives.release(second.id);
-  await a.archives.release(snapshot.id);
+  await missing(directory);
 });
 it("keeps expiry failures after the original runtime has shut down", async () => {
   const o = await owner("data", 200);

@@ -34,6 +34,8 @@ import type {
   ChatSessionIndex,
   MessageRole,
 } from "../../../types";
+import { renderSessionMarkdownTree } from "@/shared/chat/session-reading";
+import { formatDateTime } from "@/utils/time";
 import { useExportManager } from "../useExportManager";
 import { filterSessionExportRoles } from "../../../utils/exportRoles";
 
@@ -257,10 +259,11 @@ describe("导出消息角色筛选", () => {
   });
 
   it("树状导出保留被筛父节点下的匹配消息，并正确标记工具角色", async () => {
-    const markdown = await useExportManager().exportSessionAsMarkdownTree(
+    const markdown = await renderSessionMarkdownTree(
       index,
       roleDetail,
-      { roles: ["tool"], includeAttachments: false }
+      { roles: ["tool"], includeAttachments: false },
+      { formatDateTime, getProfileById: () => undefined, now: () => new Date() }
     );
     expect(markdown).toContain("**总消息数**: 1 条");
     expect(markdown).toContain("content-3");

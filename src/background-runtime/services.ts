@@ -285,7 +285,16 @@ export class BackgroundRuntimeServices {
         context?.agentPresetRoot,
         publishAgentsChanged,
         publishRequestSnapshotSettingsChanged,
-        publishSessionsImported
+        publishSessionsImported,
+        async () =>
+          (await this.configuration!.load()).profiles.map((profile) => ({
+            id: profile.id,
+            name: profile.name,
+            models: profile.models.map((model) => ({
+              id: model.id,
+              name: model.name,
+            })),
+          }))
       );
       this.chatSearch = new ChatSearchRuntime(
         this.backend,

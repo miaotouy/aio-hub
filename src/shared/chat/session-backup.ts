@@ -35,6 +35,7 @@ export interface SessionBackupWork {
 }
 export interface SessionExportOptions extends SessionBackupWork {
   exportedBy?: string;
+  exportedAt?: string;
 }
 
 export interface ExportableChatSession {
@@ -183,7 +184,7 @@ export function exportSessionAsBackupJson(
   const backup: SingleSessionBackup = {
     format: SINGLE_SESSION_BACKUP_FORMAT,
     version: SINGLE_SESSION_BACKUP_VERSION,
-    exportedAt: new Date().toISOString(),
+    exportedAt: options.exportedAt ?? new Date().toISOString(),
     ...(options.exportedBy ? { exportedBy: options.exportedBy } : {}),
     session: {
       index: portableSessionPart(session.index),

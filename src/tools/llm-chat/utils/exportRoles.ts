@@ -64,17 +64,19 @@ export function filterSessionExportRoles(
   };
 
   // 按原树的顺序重接，保持同层分支顺序。
-  const visit = (id: string) => {
+  const pending = [detail.rootNodeId];
+  while (pending.length) {
+    const id = pending.pop()!;
     const original = detail.nodes[id];
-    if (!original) return;
+    if (!original) continue;
     const node = nodes[id];
     if (node) {
       node.parentId = nearestRetained(original.parentId);
       if (node.parentId) nodes[node.parentId].childrenIds.push(id);
     }
-    original.childrenIds.forEach(visit);
-  };
-  visit(detail.rootNodeId);
+    for (let i = original.childrenIds.length - 1; i >= 0; i--)
+      pending.push(original.childrenIds[i]);
+  }
 
   return {
     ...detail,

@@ -438,7 +438,6 @@ export function useSessionManager() {
     exportSessionAsMarkdown,
     exportBranchAsMarkdown,
     exportBranchAsJson,
-    exportSessionAsMarkdownTree,
   } = exportManager;
 
   /**
@@ -479,7 +478,6 @@ export function useSessionManager() {
     updateMessageCount,
     updateSessionDisplayAgent,
     exportSessionAsMarkdown: exportSessionAsMarkdown as any,
-    exportSessionAsMarkdownTree,
     exportBranchAsMarkdown,
     exportBranchAsJson,
     clearAllSessions,

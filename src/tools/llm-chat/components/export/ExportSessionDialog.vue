@@ -27,6 +27,10 @@
         <!-- 导出信息摘要 -->
         <div class="export-summary">
           <div class="summary-item summary-item-full">
+            <span class="summary-label">导出来源:</span
+            ><span class="summary-value">已保存的会话内容</span>
+          </div>
+          <div class="summary-item summary-item-full">
             <span class="summary-label">会话名称:</span>
             <span class="summary-value">{{
               sessionIndex?.name || "未命名"
@@ -94,31 +98,29 @@
 </template>
 
 <script setup lang="ts">
-import { portableSessionPart } from "@/shared/chat/content";
-import { ref, computed, watch } from "vue";
 import {
-  EXPORT_MESSAGE_ROLES,
-  filterSessionExportRoles,
-} from "../../utils/exportRoles";
+  previewSessionExport,
+  saveSessionExport,
+} from "../../services/sessionExportClient";
+import type {
+  SessionPreviewCommand,
+  SessionPreviewResult,
+} from "@/shared/runtime/session-exports";
+import { ref, computed, watch } from "vue";
+import { EXPORT_MESSAGE_ROLES } from "../../utils/exportRoles";
 import { ElButton } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import ExportOptionsPanel from "./ExportOptionsPanel.vue";
 import ExportPreviewSection from "./ExportPreviewSection.vue";
 import type { ChatSessionDetail, ChatSessionIndex } from "../../types";
-import {
-  useExportManager,
-  type ExportOptions,
-} from "../../composables/features/useExportManager";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
 import { sanitizeFilename } from "@/utils/fileUtils";
 import { save } from "@/platform/native/dialog";
-import { writeTextFile } from "@/platform/native/fs";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { getEffectiveMessageCount } from "../../utils/sessionMessageCount";
-import { formatDateTime } from "@/utils/time";
-import { exportSessionAsBackupJson } from "../../services/sessionImportExportService";
+import { formatDateTime, getAppTimezone } from "@/utils/time";
 
 interface Props {
   visible: boolean;
@@ -190,7 +192,10 @@ const previewLoading = ref(false);
 const previewError = ref("");
 const previewRetry = ref(0);
 
-const { exportSessionAsMarkdownTree } = useExportManager();
+const preparedExport = ref<{
+  command: SessionPreviewCommand;
+  result: SessionPreviewResult;
+} | null>(null);
 
 // 异步更新预览内容
 watch(
@@ -209,13 +214,11 @@ watch(
     includeErrors,
   ],
   async (_value, _previous, onCleanup) => {
-    const abort = new AbortController();
     previewError.value = "";
     previewLoading.value = true;
     let current = true;
     onCleanup(() => {
       current = false;
-      abort.abort();
     });
     if (!localVisible.value) {
       previewLoading.value = false;
@@ -234,75 +237,38 @@ watch(
       return;
     }
 
-    const options: ExportOptions = {
-      signal: abort.signal,
-      roles: exportRoles.value,
-      includeUserProfile: includeUserProfile.value,
-      includeAgentInfo: includeAgentInfo.value,
-      includeModelInfo: includeModelInfo.value,
-      includeTokenUsage: includeTokenUsage.value,
-      includeAttachments: includeAttachments.value,
-      includeErrors: includeErrors.value,
-    };
-
-    const exportDetail = filterSessionExportRoles(
-      props.sessionDetail,
-      exportRoles.value
-    );
-
-    let nextContent = "";
+    preparedExport.value = null;
     try {
-      if (exportFormat.value === "backup") {
-        nextContent = exportSessionAsBackupJson({
-          index: props.sessionIndex,
-          detail: props.sessionDetail,
-        });
-      } else if (exportFormat.value === "raw") {
-        nextContent = JSON.stringify(
-          {
-            index: portableSessionPart(props.sessionIndex),
-            detail: portableSessionPart(exportDetail),
-          },
-          null,
-          2
-        );
-      } else if (exportFormat.value === "json") {
-        // 简化的 JSON 导出（包含完整节点树）
-        const jsonData = {
-          session: {
-            id: props.sessionIndex.id,
-            name: props.sessionIndex.name,
-            createdAt: props.sessionIndex.createdAt,
-            updatedAt: props.sessionIndex.updatedAt,
-          },
-          exportTime: new Date().toISOString(),
-          totalNodes: getEffectiveMessageCount(
-            exportDetail.nodes,
-            props.sessionDetail.rootNodeId
-          ),
-          branchCount: Object.values(exportDetail.nodes).reduce(
-            (count, node) =>
-              count +
-              (node.childrenIds.length > 1 ? node.childrenIds.length : 0),
-            0
-          ),
-          nodes: exportDetail.nodes,
-        };
-        nextContent = JSON.stringify(jsonData, null, 2);
-      } else {
-        nextContent = await exportSessionAsMarkdownTree(
-          props.sessionIndex,
-          props.sessionDetail,
-          options
-        );
+      const command: SessionPreviewCommand = {
+        session: {
+          id: props.sessionIndex.id,
+          expectedRevision: props.sessionIndex.repositoryRevision ?? 0,
+        },
+        activeLeafId: props.sessionDetail.activeLeafId,
+        format: exportFormat.value,
+        options: {
+          roles: [...exportRoles.value],
+          includeUserProfile: includeUserProfile.value,
+          includeAgentInfo: includeAgentInfo.value,
+          includeModelInfo: includeModelInfo.value,
+          includeTokenUsage: includeTokenUsage.value,
+          includeAttachments: includeAttachments.value,
+          includeErrors: includeErrors.value,
+        },
+        exportedAt: new Date().toISOString(),
+        timezone: getAppTimezone(),
+      };
+      const result = await previewSessionExport(command);
+      if (current) {
+        previewContent.value = result.content;
+        preparedExport.value = { command, result };
       }
-      if (current) previewContent.value = nextContent;
     } catch (err) {
       if (!current) return;
       previewContent.value = "";
       previewError.value =
         err instanceof Error
-          ? `${err.message}。请重试，或关闭附件信息后再导出`
+          ? `${err.message}。请重新加载会话或刷新预览后重试`
           : "预览生成失败，请重试";
     } finally {
       if (current) previewLoading.value = false;
@@ -346,13 +312,13 @@ const handleExport = async () => {
   try {
     exporting.value = true;
 
+    const prepared = preparedExport.value;
+    if (!prepared) throw Error("请刷新预览后导出");
+
     // 生成默认文件名 (使用本地时间)
     const timestamp = formatDateTime(new Date(), "yyyy-MM-dd");
 
-    const isJson =
-      exportFormat.value === "json" ||
-      exportFormat.value === "backup" ||
-      exportFormat.value === "raw";
+    const isJson = prepared.command.format !== "markdown";
     const extension = isJson ? "json" : "md";
 
     // 对会话名称和时间戳分别清理并合并，确保万无一失
@@ -377,8 +343,14 @@ const handleExport = async () => {
       return;
     }
 
-    // 写入文件
-    await writeTextFile(filePath, previewContent.value);
+    await saveSessionExport(
+      {
+        ...prepared.command,
+        expectedDigest: prepared.result.digest,
+        destination: filePath,
+      },
+      () => customMessage.info("已开始导出，可在工具任务查看进度与结果")
+    );
 
     customMessage.success("会话导出成功");
     localVisible.value = false;

@@ -30,6 +30,7 @@ export const isRecoverableFileTask = (task: ToolTaskSnapshot) =>
   (task.toolId === "process" && ["run", "shell"].includes(task.method)) ||
   (task.toolId === "agent-exports" && task.method === "export") ||
   (task.toolId === "quick-action-transfers" && task.method === "export") ||
+  (task.toolId === "session-exports" && task.method === "save") ||
   (task.toolId === "session-transfers" && task.method === "export") ||
   (task.toolId === "agent-imports" && task.method === "import") ||
   (task.toolId === "agent-copies" && task.method === "copy") ||

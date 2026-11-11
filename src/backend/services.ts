@@ -1,3 +1,4 @@
+import { SessionExports } from "./chat/exports";
 import { SessionTransfers } from "./chat/transfers";
 import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
 import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-transfers";
@@ -240,7 +241,10 @@ export class BackendServices {
     agentPresetRoot?: string,
     publishAgentsChanged?: () => void,
     publishRequestSnapshotSettingsChanged?: () => void,
-    publishSessionsImported?: () => void
+    publishSessionsImported?: () => void,
+    readExportProfiles: () => Promise<
+      import("../shared/chat/session-reading").ExportProfile[]
+    > = async () => []
   ) {
     this.requestSnapshotSettings = new RequestSnapshotSettingsRepository(
       root,
@@ -615,6 +619,12 @@ export class BackendServices {
         replacementJournals
       );
       await registry.register(
+        new SessionExports(
+          root,
+          sessions,
+          replacementJournals,
+          readExportProfiles
+        ).tool(),
         new SessionTransfers(
           root,
           sessions,

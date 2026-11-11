@@ -18,6 +18,8 @@ import type {
   ChatSessionDetail,
   ChatSessionIndex,
 } from "../../../types";
+import { renderSessionMarkdownTree } from "@/shared/chat/session-reading";
+import { formatDateTime } from "@/utils/time";
 import { useExportManager } from "../useExportManager";
 
 vi.mock("@/composables/useLlmProfiles", () => ({
@@ -99,16 +101,20 @@ const detail = {
 
 describe("阅读型会话导出的消息来源", () => {
   it("保留委派 Agent 与用户介入的身份，不把两条 user role 混为同一发送者", async () => {
-    const { exportSessionAsMarkdown, exportSessionAsMarkdownTree } =
-      useExportManager();
+    const { exportSessionAsMarkdown } = useExportManager();
     const active = await exportSessionAsMarkdown(index, detail, [
       root,
       delegation,
       intervention,
     ]);
-    const tree = await exportSessionAsMarkdownTree(index, detail, {
-      includeAttachments: false,
-    });
+    const tree = await renderSessionMarkdownTree(
+      index,
+      detail,
+      {
+        includeAttachments: false,
+      },
+      { formatDateTime, getProfileById: () => undefined, now: () => new Date() }
+    );
 
     expect(active).toContain("## 调度者");
     expect(active).toContain("## 主人");

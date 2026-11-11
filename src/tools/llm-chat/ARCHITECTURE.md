@@ -314,8 +314,9 @@ graph TD
 
 - **多格式支持**: 支持将会话、智能体、世界书、快捷操作导出为 JSON、Markdown 或 Zip 压缩包。
 - **单会话完整备份 JSON**: 会话导出提供 `backup` 格式（`exportSessionAsBackupJson`，信封 `format: "aiohub-chat-session"` / `version` / `session.index` + `session.detail`），与阅读型 JSON 区分；完整打包节点树、关联附件引用、上下文参数快照及分支记忆；导入时严格校验信封版本与 `nodes` / `rootNodeId` / `activeLeafId` 的数据结构完整性，支持无损还原单会话。详见 [`composables-reference.md`](./docs/architecture/composables-reference.md) 第 9 节。
+- **完整单会话导出**: `ExportSessionDialog` 的四格式预览由 `session-exports/preview` 按会话保存版本生成，最终保存交 `session-exports/save` 持久任务。窗口只保留格式选择、固定时区／时间、阅读位置和预览投影；保存重新生成并校验预览摘要，过期会话或模型显示信息变化时保留旧目标并提示重试。复用原子文件发布及恢复日志，正文上限 64 MiB；完整备份始终保留整树和撤销历史，阅读型角色筛选重接保留节点。
 - **会话批量备份任务**: `BatchManagerDialog` 只选择文件／路径、提交保存态会话引用与冲突策略并刷新投影，`session-transfers` 私有持久任务负责路径读取、解析、压缩和文件发布。导出固定全部所选会话的预期版本；导入整批校验后同事务保存，覆盖要求与窗口观察版本一致，保留／跳过策略由仓储处理。原生失效通知刷新其他窗口，已加载会话通过基线读取器保留本地编辑稿；接受后的工作跨窗口刷新继续，可在工具任务查看进度与取消。
-- **共享备份编解码**: `shared/chat/session-backup.ts` 支持完整单会话信封、旧平铺 JSON 及带元数据 ZIP，保留未知字段、附件引用和撤销／重做历史。输入、输出与 ZIP 展开总量上限 64 MiB，最多 4096 个会话；ZIP 成员名按大小写不敏感规则避让。`sessionImportExportService` 保留共享导出入口，单会话预览与阅读型排版仍由既有窗口流程处理。
+- **共享备份编解码**: `shared/chat/session-backup.ts` 支持完整单会话信封、旧平铺 JSON 及带元数据 ZIP，保留未知字段、附件引用和撤销／重做历史。输入、输出与 ZIP 展开总量上限 64 MiB，最多 4096 个会话；ZIP 成员名按大小写不敏感规则避让。`sessionImportExportService` 保留共享编解码入口；完整单会话预览和保存已交后台，分支排版与活动路径导出的其余入口继续迁移。
 - **智能迁移**: `agent-manager/services/agentMigrationService` 负责处理不同版本间的配置结构差异，确保旧版 Agent 能够平滑升级到新架构。
 - **资产打包**: 导出智能体时，会自动扫描并包含其引用的所有私有资产。
 

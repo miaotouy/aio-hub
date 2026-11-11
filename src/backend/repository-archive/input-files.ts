@@ -12,7 +12,6 @@ export const INPUT_LIMITS = {
   maxFile: 2 * 1024 ** 3,
   maxTotal: 4 * 1024 ** 3,
   maxEntries: 40000,
-  maxManifest: 64 * 1024 ** 2,
 };
 function fail(message: string): never {
   throw new ToolRuntimeError("REPOSITORY_INPUT_RETAINED", message);

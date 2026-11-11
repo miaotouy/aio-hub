@@ -392,7 +392,13 @@ const subscriptions = new Map<
 const initialDeepLinks = readDeepLinks(process.argv);
 const deepLinks = new PendingDeepLinks(initialDeepLinks);
 // Chromium scopes the process singleton to userData; isolated data roots stay independent.
-if (!app.requestSingleInstanceLock({ urls: initialDeepLinks })) app.exit(0);
+if (!app.requestSingleInstanceLock({ urls: initialDeepLinks })) {
+  dialog.showErrorBox(
+    "无法打开数据目录",
+    "该数据目录已被另一个实例使用，请关闭该实例，或选择其他数据目录后重试"
+  );
+  app.exit(0);
+}
 const workspaceWindows = new WorkspaceWindows({
   windows,
   create: createWindow,

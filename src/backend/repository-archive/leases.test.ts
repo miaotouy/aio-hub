@@ -260,8 +260,10 @@ it("interrupts a stale backend owner even when its recorded PID belongs to this 
 });
 it("keeps expiry failures after the original runtime has shut down", async () => {
   const o = await owner("data", 200);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   const snapshot = await o.archives.export(crypto.randomUUID());
-  await new Promise((resolve) => setTimeout(resolve, 350));
+  clock.mockReturnValue(now + 350);
   await expect(o.archives.release(snapshot.id)).rejects.toMatchObject({
     code: "REPOSITORY_LEASE_EXPIRED",
   });

@@ -3,6 +3,7 @@
 > 关联背景：[重构审查报告](./chat-agent-tool-runtime-backend-rebuild-review.md)（问题定位与行号证据参考）｜[主重构方案](./chat-agent-tool-runtime-backend-rebuild.md)
 > 文档性质：**终态契约与拆除清单（全部范围与契约取舍已拍板定案）**
 > 实施状态：2026-11-12 本目标书范围已完成；验证结果、实际偏差与后续边界见 §6 最终收口记录。
+> 主线续接：[主方案 §4：拆迁后的主线施工路线](./chat-agent-tool-runtime-backend-rebuild.md#4-拆迁后的主线施工路线)。后续批次与进度统一维护在主方案，本文保留终态契约和已完成的拆迁记录。
 
 ---
 

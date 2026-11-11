@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { SessionVariableSnapshot } from "@/tools/llm-chat/types/sessionVariable";
+import type { SessionVariableSnapshot } from "@/shared/chat/types/sessionVariable";
 
 const props = defineProps<{
   nodeId: string;

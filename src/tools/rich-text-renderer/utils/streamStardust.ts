@@ -5,18 +5,17 @@ import {
   streamEffectConfig,
   paintStreamSweep,
   paintStreamSpark,
-  type AnimatedStreamEffect,
   type StreamEffectColors,
   type StreamSpark,
   type StreamSweep,
 } from "./streamEffectStyles";
+import { type AnimatedStreamEffect } from "../../../shared/rich-text/stream-effects";
 import {
   collectStreamText,
   isStreamText,
   scanStreamText,
 } from "./streamTextTargets";
 import { createStreamTextTint } from "./streamTextTint";
-export type { StreamEffect } from "./streamEffectStyles";
 
 export interface StardustStats {
   observerMs: number;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { MessageRole } from "../../../types/common";
-import type { ChatSessionDetail } from "../../../types/session";
+import type { MessageRole } from "../../../../../shared/chat/types/common";
+import type { ChatSessionDetail } from "../../../../../shared/chat/session";
 import { useNodeManager } from "../useNodeManager";
 
 describe("useNodeManager", () => {

@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { Search, ArrowRight } from "lucide-vue-next";
 import BaseDialog from "@/components/common/BaseDialog.vue";
-import type { SessionVariableSnapshot } from "../../types/sessionVariable";
+import type { SessionVariableSnapshot } from "../../../../shared/chat/types/sessionVariable";
 import {
   useVariableSnapshotView,
   formatVariableValue as formatValue,

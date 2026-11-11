@@ -6,7 +6,7 @@ import type {
   SnapshotMessageItem,
   ChatRequestAttemptSnapshot,
   SessionRequestSnapshotFile,
-} from "../../tools/llm-chat/types/requestSnapshot";
+} from "../../shared/chat/types/requestSnapshot";
 import {
   boundAttempt,
   SNAPSHOT_LIMITS,

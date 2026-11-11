@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
-import type { ChatMessageNode } from "../../../types/message";
+import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 import type {
   ChatSessionDetail,
   ChatSessionDraft,
   ChatSessionIndex,
-} from "../../../types/session";
+} from "../../../../../shared/chat/session";
 
 const { agentStore, userProfileStore, inputManager, sessionManager, storage } =
   vi.hoisted(() => ({

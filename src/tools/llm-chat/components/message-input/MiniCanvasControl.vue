@@ -23,7 +23,7 @@ import { useCanvasStore } from "@/tools/web-canvas/stores/canvasStore";
 import { formatDateTime } from "@/utils/time";
 import { useToolsStore } from "@/stores/tools";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { DEFAULT_TOOL_CALL_CONFIG } from "@/tools/agent-manager/types/agent";
+import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import { createModuleLogger } from "@/utils/logger";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";

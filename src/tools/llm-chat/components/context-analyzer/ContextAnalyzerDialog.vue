@@ -91,7 +91,10 @@ import VariablesView from "./VariablesView.vue";
 import { createChatContextPreview } from "../../services/contextPreview";
 import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { useLlmChatStore } from "../../stores/llmChatStore";
-import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
+import type {
+  ChatSessionIndex,
+  ChatSessionDetail,
+} from "../../../../shared/chat/session";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 

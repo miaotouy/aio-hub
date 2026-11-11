@@ -271,8 +271,11 @@ import {
 import { ElButton, ElIcon } from "element-plus";
 import ScreenshotRenderer from "./ScreenshotRenderer.vue";
 import { useImageViewer } from "@/composables/useImageViewer";
-import type { ChatMessageNode } from "../../types";
-import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type {
+  ChatSessionIndex,
+  ChatSessionDetail,
+} from "../../../../shared/chat/session";
 import type {
   CollapseStrategy,
   ElementToggles,

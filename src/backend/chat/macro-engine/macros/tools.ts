@@ -14,12 +14,12 @@
 
 import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import type { ToolAgentReference } from "../../../../shared/runtime/tools";
-import type { MacroRegistry } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroRegistry } from "../runtime/registry";
 import {
   MacroPhase,
   MacroType,
 } from "../../../../shared/chat/macros/definitions";
-import type { MacroDefinition } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
 
 export interface ToolMacroSelection {
   agent: ToolAgentReference;

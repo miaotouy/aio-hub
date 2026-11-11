@@ -26,7 +26,7 @@ const execute = (context: PipelineContext, processors: ContextProcessor[]) =>
 import type {
   PipelineContext,
   ContextProcessor,
-} from "../../../types/pipeline";
+} from "../../../../../shared/chat/pipeline/types";
 
 describe("Shared context pipeline", () => {
   const createMockContext = (): PipelineContext => ({

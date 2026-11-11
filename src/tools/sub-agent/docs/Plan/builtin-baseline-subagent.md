@@ -87,7 +87,7 @@ AIO Hub 现有的类似场景（如 [`agentStore.createDefaultAgents`](../../../
 
 > 配置字段已于 2026-10-04 实施。2026-10-19 修订模型绑定语义：保留存储枚举值，具体行为随虚拟渠道接入迁移，见第 4.2 节。
 
-在 [`src/tools/agent-manager/types/agent.ts`](../../../agent-manager/types/agent.ts) 中扩展 `SubAgentConfig`：
+在 [`src/shared/agents/types.ts`](../../../../shared/agents/types.ts) 中扩展 `SubAgentConfig`：
 
 ```typescript
 export interface SubAgentConfig {
@@ -143,7 +143,7 @@ export const DEFAULT_SUB_AGENT_CONFIG: SubAgentConfig = {
 
 - `config.json` 的 `name` 是**稳定 ID/宏替换名**（`{{char}}`），用英文 slug（如 `\"builtin-subagent\"`）；UI 显示名单独放在 `displayName`（如 `\"子任务助手\"`）。这与智能体编辑器「ID/名称 → 显示名称」的分工一致（见 [`BasicInfoSection.vue:55-75`](../../../agent-manager/components/agent-editor/sections/BasicInfoSection.vue)），UI 处统一按 `displayName || name` 回退（如 [`sub-agent.registry.ts`](../../sub-agent.registry.ts) 的 `list_available_agents`）；
 - 预设 ID 由索引 `id`（即目录名）注入，`config.json` 内不写 `id`；`name` 的 slug 应与目录名保持一致；
-- `category` 必须取自 [`AgentCategory`](../../../agent-manager/types/agent.ts:594) 枚举值（`assistant / character / expert / creative / workflow / other`）。内置子智能体作为系统级执行节点统一使用 `workflow`，**不存在 `system` 这个枚举值**；
+- `category` 必须取自 [`AgentCategory`](../../../../shared/agents/types.ts) 枚举值（`assistant / character / expert / creative / workflow / other`）。内置子智能体作为系统级执行节点统一使用 `workflow`，**不存在 `system` 这个枚举值**；
 - 预设不携带具体 `profileId / modelId`（模型绑定偏好由 `subAgentConfig.modelBindingMode` 表达）；
 - 图标可直接用 Emoji（表格所示），也可放置 `icon.jpg` 并将 `icon` 指向 `/agent-presets/{id}/icon.jpg`，后者会在释出后由 `ensurePresetAssetsImported` 本地化。
 
@@ -426,7 +426,7 @@ if (context?.agent?.id === args.agentId) {
 - [x] 在 `public/agent-presets/` 下建立 `builtin-subagent` 极简通用预设（`name` 用英文 slug、`displayName` 填中文显示名、`category` 用合法枚举 `workflow`；采用极简中立提示词，避免预制复杂指令造成模型降智）；
 - [x] 在 [`src/config/agent-presets/index.ts`](../../../../config/agent-presets/index.ts) 的 `builtinPresets` 中注册 `builtin-subagent` 预设的元数据（`id / name / description / icon / configUrl`）——预设目录不会自动发现，缺此步释出与预设列表均不可用；
 - [x] 扩展 [`src/services/types.ts`](../../../../services/types.ts) 的 `ToolContext`，增加 `delegationDepth?: number` 支持嵌套深度追踪；
-- [x] 扩展 [`src/tools/agent-manager/types/agent.ts`](../../../agent-manager/types/agent.ts) 的 `SubAgentConfig`，支持 `modelBindingMode`、`maxDelegationDepth` 与 `onlySubVisible`（另新增 `MAX_DELEGATION_DEPTH_LIMIT = 3` 常量）；
+- [x] 扩展 [`src/shared/agents/types.ts`](../../../../shared/agents/types.ts) 的 `SubAgentConfig`，支持 `modelBindingMode`、`maxDelegationDepth` 与 `onlySubVisible`（另新增 `MAX_DELEGATION_DEPTH_LIMIT = 3` 常量）；
 - [x] 改造 `agentStore.createAgent` 支持可选显式 `customId`（ID 已存在时返回空串由调用方跳过），确保释出内置智能体时的 ID 稳定性；
 - [x] 实现 `SubAgentBaselineService`，支持按需释出并在释出后调用 `agentStore.ensurePresetAssetsImported` 完成资源本地物理化（并发调用共享同一释出 Promise，完成后重置以支持"删除即重释"）。
 

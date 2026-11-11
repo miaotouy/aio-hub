@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { inject, computed } from "vue";
 import AvatarSelector from "@/components/common/AvatarSelector.vue";
-import { AgentCategoryLabels } from "../../../types/agent";
+import { AgentCategoryLabels } from "../../../../../shared/agents/types";
 import { useAgentStore } from "../../../stores/agentStore";
 import {
   getAgentStorageSubdirectory,

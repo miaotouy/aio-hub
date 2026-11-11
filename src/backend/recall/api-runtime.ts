@@ -18,7 +18,7 @@ import type {
   RecallRetrievalResponse,
 } from "../../tools/recall/types/retrieval";
 import type { RecallPresetId, createRecallPipeline } from "./pipeline-runtime";
-import type { ContextLogger } from "../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../../shared/chat/pipeline/ports";
 export interface SearchParams {
   /** 查询文本 */
   query: string;

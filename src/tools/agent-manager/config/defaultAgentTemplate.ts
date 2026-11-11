@@ -20,7 +20,7 @@
  */
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
-import type { ChatMessageNode } from "@/tools/llm-chat/types/message";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { LlmParameters } from "@/shared/chat/llm";
 import { getLocalISOString } from "@/utils/time";
 

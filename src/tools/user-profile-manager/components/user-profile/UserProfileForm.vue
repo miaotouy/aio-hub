@@ -200,7 +200,7 @@ import AvatarSelector from "@/components/common/AvatarSelector.vue";
 import WorldbookSelector from "@/tools/st-worldbook-manager/components/WorldbookSelector.vue";
 import QuickActionSelector from "@/tools/llm-chat/components/quick-action/QuickActionSelector.vue";
 import type { RichTextRendererStyleOptions } from "@/shared/rich-text/types";
-import type { ChatRegexConfig } from "@/tools/llm-chat/types";
+import type { ChatRegexConfig } from "@/shared/chat/chat-regex";
 import {
   getProfileStorageSubdirectory,
   resolveProfileAvatarPath,

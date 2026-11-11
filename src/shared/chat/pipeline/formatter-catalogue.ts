@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ContextProcessorDescriptor } from "../../../tools/llm-chat/types/pipeline";
+import type { ContextProcessorDescriptor } from "./types";
 export const DEFAULT_SEPARATOR = "\n\n---\n\n";
 export const DEFAULT_USER_PLACEHOLDER = "继续";
 export const DEFAULT_ASSISTANT_PLACEHOLDER = "好的";

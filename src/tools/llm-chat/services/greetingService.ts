@@ -12,14 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { ChatAgent, GreetingMessage } from "../../../shared/agents/types";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type {
-  ChatAgent,
-  ChatMessageNode,
   ChatSessionDetail,
   ChatSessionIndex,
-  GreetingMessage,
-  UserProfile,
-} from "../types";
+} from "../../../shared/chat/session";
+import type { UserProfile } from "../../../shared/user-profiles/types";
 import { MacroProcessor } from "../macro-engine/MacroProcessor";
 import { buildMacroContext, processMacros } from "../core/context-utils/macro";
 import { getLocalISOString } from "@/utils/time";

@@ -23,7 +23,7 @@ import { Play, Zap, RotateCcw, Copy } from "lucide-vue-next";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import { customMessage } from "@/utils/customMessage";
 import { executeToolRequests } from "../core/executor";
-import { DEFAULT_TOOL_CALL_CONFIG } from "@/tools/agent-manager/types/agent";
+import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 const observerController = new AbortController();
 onUnmounted(() => observerController.abort());
 import { VcpToolCallingProtocol } from "../core/protocols/vcp-protocol";

@@ -19,8 +19,8 @@ import { ref, computed } from "vue";
 import { Search } from "lucide-vue-next";
 import { useAgentPresets } from "@/composables/useAgentPresets";
 import Avatar from "@/components/common/Avatar.vue";
-import type { AgentPreset } from "@/tools/llm-chat/types";
-import { AgentCategory, AgentCategoryLabels } from "@/tools/llm-chat/types";
+import type { AgentPreset } from "@/shared/agents/types";
+import { AgentCategory, AgentCategoryLabels } from "@/shared/agents/types";
 
 // 事件
 interface Emits {

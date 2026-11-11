@@ -17,13 +17,13 @@
  * 提供操作系统、环境等相关信息
  */
 
-import type { MacroRegistry } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroRegistry } from "../runtime/registry";
 import {
   MacroPhase,
   MacroType,
   type MacroDefinition,
 } from "../../../../shared/chat/macros/definitions";
-import type { ContextLogger } from "../../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../../../../shared/chat/pipeline/ports";
 export interface SystemMacroPorts {
   type(): string;
   version(): string;

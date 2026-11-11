@@ -545,7 +545,7 @@
 </template>
 
 <script setup lang="ts">
-import { STREAM_EFFECT_OPTIONS } from "../../utils/streamEffectStyles";
+import { STREAM_EFFECT_OPTIONS } from "../../../../shared/rich-text/stream-effects";
 import { computed } from "vue";
 import { storeToRefs } from "pinia";
 import {
@@ -555,8 +555,8 @@ import {
 import { presets } from "../../config/presets";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { resolveProfileAvatarPath } from "@/tools/user-profile-manager/utils/profileAssetUtils";
-import type { ChatAgent } from "@/tools/agent-manager/types/agent";
-import type { UserProfile } from "@/tools/user-profile-manager/types/profile";
+import type { ChatAgent } from "@/shared/agents/types";
+import type { UserProfile } from "@/shared/user-profiles/types";
 import { tokenCalculatorRegistry } from "@/tools/token-calculator/token-calculator.registry";
 import Avatar from "@/components/common/Avatar.vue";
 import InfoCard from "@/components/common/InfoCard.vue";

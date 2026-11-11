@@ -43,9 +43,9 @@ import {
 import type {
   PipelineContext,
   ContextProcessor,
-} from "../src/tools/llm-chat/types/pipeline";
+} from "../src/shared/chat/pipeline/types";
 import type { PipelineAttachment } from "../src/shared/chat/pipeline-attachment";
-import type { ChatMessageNode } from "../src/tools/llm-chat/types/message";
+import type { ChatMessageNode } from "../src/shared/chat/types/message";
 
 const logger = { debug() {}, info() {}, warn() {}, error() {} };
 const diagnosticPorts = () => ({ logger, errorHandler: { handle: vi.fn() } });

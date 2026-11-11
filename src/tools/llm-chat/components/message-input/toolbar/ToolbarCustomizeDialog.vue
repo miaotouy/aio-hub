@@ -22,7 +22,7 @@ import {
   normalizeInputToolbarLayout,
   reorderToolbarIds,
 } from "../../../../../shared/chat/input-toolbar";
-import type { InputToolbarLayout } from "../../../types/input-toolbar";
+import type { InputToolbarLayout } from "../../../../../shared/chat/types/input-toolbar";
 
 defineProps<{ isDetached?: boolean }>();
 const inputStore = useMessageInputStore();

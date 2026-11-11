@@ -27,11 +27,11 @@ import {
   provide,
 } from "vue";
 import { useThrottleFn } from "@vueuse/core";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type {
-  ChatMessageNode,
   ChatSessionIndex,
   ChatSessionDetail,
-} from "../../types";
+} from "../../../../shared/chat/session";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { useMessageLayout } from "../../composables/ui/useMessageLayout";

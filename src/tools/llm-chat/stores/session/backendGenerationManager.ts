@@ -16,7 +16,10 @@ import {
   disposeStreamingMessageSource,
   getOrCreateStreamingMessageSource,
 } from "../../composables/chat/useStreamingMessageSources";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../../shared/chat/session";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 const logger = createModuleLogger("llm-chat/backend-generation");

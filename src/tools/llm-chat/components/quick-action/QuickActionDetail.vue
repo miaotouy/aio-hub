@@ -17,7 +17,10 @@
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount, toRaw } from "vue";
 import { useQuickActionStore } from "../../stores/quickActionStore";
-import type { QuickAction, QuickActionSet } from "../../types/quick-action";
+import type {
+  QuickAction,
+  QuickActionSet,
+} from "../../../../shared/quick-actions/types";
 import {
   Plus,
   Trash2,

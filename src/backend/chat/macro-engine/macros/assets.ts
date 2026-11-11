@@ -17,12 +17,12 @@
  * 提供 {{assets}} 宏，用于向 LLM 注入可用的资产列表
  */
 
-import type { MacroRegistry } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroRegistry } from "../runtime/registry";
 import {
   MacroPhase,
   MacroType,
 } from "../../../../shared/chat/macros/definitions";
-import type { MacroDefinition } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
 
 /**
  * 注册资产宏

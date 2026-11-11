@@ -15,7 +15,8 @@
 import { ref, reactive, shallowRef, watch, type Ref } from "vue";
 import * as d3Force from "d3-force";
 import { stratify, tree, type HierarchyNode } from "d3-hierarchy";
-import type { ChatSessionDetail, ChatMessageNode } from "../../../../types";
+import type { ChatSessionDetail } from "../../../../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../../../../shared/chat/types/message";
 import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("llm-chat/composables/useGraphD3Simulation");

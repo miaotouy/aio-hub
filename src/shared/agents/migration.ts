@@ -23,7 +23,7 @@ import {
   DEFAULT_SUB_AGENT_CONFIG,
   DEFAULT_TOOL_CALL_CONFIG,
 } from "./types";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "../chat/types/message";
 import { normalizeAgentKnowledgeAccess } from "./knowledge-access";
 
 export const USER_PROFILE_TEMPLATE = "### {{user}}的档案\n\n{{persona}}";

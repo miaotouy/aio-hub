@@ -15,7 +15,7 @@
 import { ContextDependencyError } from "../../../shared/chat/context-errors";
 import { resolveEffectiveImageMaxDimension } from "../../../shared/chat/image-dimensions";
 import type { AttachmentLike } from "../../../shared/chat/pipeline-attachment";
-import type { PipelineContext } from "../../../tools/llm-chat/types/pipeline";
+import type { PipelineContext } from "../../../shared/chat/pipeline/types";
 import type {
   ContextPreviewData,
   WorldbookEntryPreview,
@@ -33,7 +33,7 @@ import type { MatchedWorldbookEntry } from "@/shared/worldbook/types";
 export interface PreviewBuilderPorts {
   getContextTokenCalculator(
     context: PipelineContext
-  ): import("../../../tools/llm-chat/core/pipeline/ports").ContextTokenCalculator;
+  ): import("../../../shared/chat/pipeline/ports").ContextTokenCalculator;
   resolveAttachmentsBatch: ReturnType<
     typeof import("./attachment-resolution").createAttachmentResolution
   >["resolveAttachmentsBatch"];

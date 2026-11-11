@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUpdate, nextTick } from "vue";
 import { ElScrollbar } from "element-plus";
-import type { ChatMessageNode } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useResolvedAgentAvatar } from "@/tools/agent-manager/utils/agentAssetUtils";

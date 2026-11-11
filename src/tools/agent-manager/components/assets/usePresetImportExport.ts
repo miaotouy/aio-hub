@@ -26,8 +26,8 @@ import yaml from "js-yaml";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
 import { useAnchorRegistry } from "@/tools/llm-chat/composables/ui/useAnchorRegistry";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
-import type { PresetMessageGroup } from "../../types/agent";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import {
   isPromptFile,
   parsePromptFile,
@@ -42,7 +42,7 @@ export function usePresetImportExport(options: {
   onSyncToParent: () => void;
   importFileInput: Ref<HTMLInputElement | null>;
   /** 当前 Agent 的资产列表（用于检测悬空引用） */
-  agentAssets?: Ref<import("../../types/agent").AgentAsset[] | undefined>;
+  agentAssets?: Ref<import("../../../../shared/agents/types").AgentAsset[] | undefined>;
 }) {
   const {
     localMessages,

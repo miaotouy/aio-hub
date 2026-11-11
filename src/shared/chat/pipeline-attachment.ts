@@ -51,7 +51,7 @@ export function isPipelineAttachment(
 }
 
 export function fromVirtualTextAttachment(
-  attachment: import("../../tools/llm-chat/types/virtual-attachment").VirtualTextAttachment
+  attachment: import("./types/virtual-attachment").VirtualTextAttachment
 ): PipelineAttachment {
   return {
     id: attachment.id,

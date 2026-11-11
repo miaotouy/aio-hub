@@ -17,7 +17,7 @@ import {
   filterParametersForModel,
   buildEffectiveParameters,
 } from "../../../../shared/chat/parameter-config";
-import type { LlmParameters } from "../../types";
+import type { LlmParameters } from "../../../../shared/chat/llm";
 import type {
   LlmParameterSupport,
   ModelCapabilities,

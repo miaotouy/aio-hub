@@ -6,7 +6,7 @@ import { useModelSelectDialog } from "@/composables/useModelSelectDialog";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useLlmChatUiState } from "./useLlmChatUiState";
-import type { ModelIdentifier } from "../../types";
+import type { ModelIdentifier } from "../../../../shared/chat/llm";
 
 export function useChatEntryPreparation() {
   const store = useLlmChatStore();

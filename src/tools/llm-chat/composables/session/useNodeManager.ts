@@ -23,7 +23,8 @@ import {
  * 负责树形对话历史的节点操作逻辑
  */
 
-import type { ChatSessionDetail, ChatMessageNode } from "../../types";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type { Asset } from "@/types/asset-management";
 import { BranchNavigator } from "../../utils/BranchNavigator";
 import { createModuleLogger } from "@/utils/logger";
@@ -36,8 +37,8 @@ const errorHandler = createModuleErrorHandler("llm-chat/node-manager");
 /**
  * 创建节点的配置
  */
-export type { CreateNodeConfig } from "../../core/execution/types";
-import type { CreateNodeConfig } from "../../core/execution/types";
+export type { CreateNodeConfig } from "../../../../backend/chat/execution/types";
+import type { CreateNodeConfig } from "../../../../backend/chat/execution/types";
 
 /**
  * 节点管理器

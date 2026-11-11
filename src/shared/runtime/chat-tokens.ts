@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SessionSnapshot } from "./sessions";
 import type { ToolAgentReference } from "./tools";
-import type { VirtualTextAttachment } from "../../tools/llm-chat/types/virtual-attachment";
+import type { VirtualTextAttachment } from "../chat/types/virtual-attachment";
 export interface ChatInputTokensCommand {
   requestId: string;
   sessionId?: string;

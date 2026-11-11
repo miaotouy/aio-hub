@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, expect, it, vi } from "vitest";
 import { reactive } from "vue";
-import type { QuickActionSet } from "../../../types/quick-action";
+import type { QuickActionSet } from "../../../../../shared/quick-actions/types";
 const client = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }));
 vi.mock("@/services/backend-quick-actions-client", () => ({
   backendQuickActionsClient: client,

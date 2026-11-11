@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useAgentStore } from "../../stores/agentStore";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import PresetMessageEditor from "./PresetMessageEditor.vue";
 const props = defineProps<{
   agentId: string;

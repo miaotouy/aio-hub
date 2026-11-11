@@ -29,11 +29,13 @@ import {
 import { useResizeObserver, useClipboard } from "@vueuse/core";
 import type {
   ChatMessageNode,
+  TranslationDisplayMode,
+} from "../../../../shared/chat/types/message";
+import type {
   ChatSessionIndex,
   ChatSessionDetail,
-  TranslationDisplayMode,
-  ButtonVisibility,
-} from "../../types";
+} from "../../../../shared/chat/session";
+import type { ButtonVisibility } from "../../types/ui";
 import type { Asset } from "@/types/asset-management";
 import {
   Terminal,

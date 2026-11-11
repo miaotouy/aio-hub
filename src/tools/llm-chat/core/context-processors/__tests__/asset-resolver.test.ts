@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LlmMessageContent } from "@/llm-apis/common";
-import type { PipelineContext } from "../../../types/pipeline";
+import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../../shared/chat/context";
 import type { PipelineAttachment } from "../../../../../shared/chat/pipeline-attachment";
 import { DEFAULT_SETTINGS } from "../../../../../shared/chat/default-settings";

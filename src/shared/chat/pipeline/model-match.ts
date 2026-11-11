@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { getPureModelId } from "../../../utils/modelIdUtils";
-import type { ContextLogger } from "../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "./ports";
 
 /**
  * 模型匹配上下文

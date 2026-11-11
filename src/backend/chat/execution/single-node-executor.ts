@@ -12,24 +12,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { SnapshotEpoch } from "../../../tools/llm-chat/types/requestSnapshot";
+import type { SnapshotEpoch } from "../../../shared/chat/types/requestSnapshot";
 import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/common";
 import type { LlmProfile } from "../../../types/llm-profiles";
 import type { Asset } from "../../../types/asset-management";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type {
-  ChatMessageNode,
   ChatSessionDetail,
   ChatSessionIndex,
-  LlmParameters,
-} from "../../../tools/llm-chat/types";
-import type { ChatSettings } from "../../../tools/llm-chat/types/settings";
-import type { PipelineContext } from "../../../tools/llm-chat/types/pipeline";
+} from "../../../shared/chat/session";
+import type { LlmParameters } from "../../../shared/chat/llm";
+import type { ChatSettings } from "../../../shared/chat/types/settings";
+import type { PipelineContext } from "../../../shared/chat/pipeline/types";
 import type { SnapshotRecorderContext } from "./request-snapshot-recorder";
 import type {
   SingleNodeExecuteParams,
   SingleNodeExecuteResult,
   CreateNodeConfig,
-} from "../../../tools/llm-chat/core/execution/types";
+} from "./types";
 import { normalizeContinuationSettings } from "../../../llm-apis/continuation";
 import { VcpStreamSegmenter } from "../../../shared/chat/tool-calling/vcp-stream-segmenter";
 import { resolveMessageDisplayStatus } from "../../../shared/chat/message-status";

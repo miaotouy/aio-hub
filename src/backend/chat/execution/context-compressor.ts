@@ -10,16 +10,16 @@ import {
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
-} from "../../../tools/llm-chat/types/session";
-import type { ChatMessageNode } from "../../../tools/llm-chat/types/message";
-import type { MessageRole } from "../../../tools/llm-chat/types/common";
+} from "../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type { MessageRole } from "../../../shared/chat/types/common";
 import { groupCompressionMessages } from "../../../shared/chat/context-compression-counting";
 import { formatVirtualAttachments } from "../../../shared/chat/virtual-attachments";
-import type { CompressionResult } from "../../../tools/llm-chat/types/contextCompression";
+import type { CompressionResult } from "../../../shared/chat/types/contextCompression";
 import { awaitWithSignal } from "../../../shared/async/await-with-signal";
 import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/common";
-import type { CreateNodeConfig } from "../../../tools/llm-chat/core/execution/types";
-import type { ContextLogger } from "../../../tools/llm-chat/core/pipeline/ports";
+import type { CreateNodeConfig } from "./types";
+import type { ContextLogger } from "../../../shared/chat/pipeline/ports";
 export interface ContextCompressionPorts {
   getNodePath(detail: ChatSessionDetail, leaf: string): ChatMessageNode[];
   createNode(config: CreateNodeConfig): ChatMessageNode;

@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ChatAgent } from "../types/agent";
+import type { ChatAgent } from "../../../shared/agents/types";
 import type { AgentRepositorySnapshot } from "@/shared/runtime/agents";
 import { stableJson } from "@/shared/runtime/json";
 import type { JsonValue } from "@/shared/runtime/tools";

@@ -7,7 +7,7 @@ import type {
   ChatTokenMetadataCommand,
   ChatTokenMetadataResult,
 } from "../../shared/runtime/chat-tokens";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
 import { ChatContextConfiguration } from "./context-configuration";
 import { ChatContextError } from "./context-command";
 import { createContextAttachments } from "./context-attachments";

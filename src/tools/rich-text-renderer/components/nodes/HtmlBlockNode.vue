@@ -26,7 +26,7 @@
 import { computed, inject, type ComputedRef } from "vue";
 import DOMPurify from "dompurify";
 import { processMessageAssetsSync } from "@/tools/agent-manager/utils/agentAssetUtils";
-import type { ChatAgent } from "@/tools/agent-manager/types/agent";
+import type { ChatAgent } from "@/shared/agents/types";
 import { processHtmlStyles, generateSimpleId } from "../../utils/cssUtils";
 
 const props = defineProps<{

@@ -20,8 +20,8 @@ import {
 import type {
   ChatRequestAttemptSnapshot,
   SessionRequestSnapshotFile,
-} from "../../types/requestSnapshot";
-import type { ChatSessionDetail } from "../../types/session";
+} from "../../../../shared/chat/types/requestSnapshot";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import type { WireRequest } from "@aiohub/llm-core";
 beforeAll(() => {
   vi.stubGlobal("crypto", webcrypto);

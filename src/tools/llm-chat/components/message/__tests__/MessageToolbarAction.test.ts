@@ -4,7 +4,7 @@ import { mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import { Languages } from "lucide-vue-next";
 import MessageToolbarAction from "../MessageToolbarAction.vue";
-import type { ChatMessageNode } from "../../../types";
+import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 
 vi.mock("../../../composables/settings/useChatSettings", async () => {
   const { ref } = await import("vue");

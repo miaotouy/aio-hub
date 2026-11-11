@@ -35,11 +35,11 @@ import { useWorldbookStore } from "@/tools/st-worldbook-manager/stores/worldbook
 import { useLlmChatUiState } from "./useLlmChatUiState";
 import { useChatSettings } from "../settings/useChatSettings";
 import { createModuleLogger } from "@/utils/logger";
+import type { ChatAgent } from "../../../../shared/agents/types";
 import type {
-  ChatAgent,
   ChatSessionIndex,
   ChatSessionDetail,
-} from "../../types";
+} from "../../../../shared/chat/session";
 import { CHAT_STATE_KEYS, createChatSyncConfig } from "../../types/sync";
 import {
   ChatStreamReceiver,

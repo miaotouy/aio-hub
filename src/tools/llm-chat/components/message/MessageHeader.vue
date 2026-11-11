@@ -25,7 +25,7 @@ import {
   ListOrdered,
   AlertTriangle,
 } from "lucide-vue-next";
-import type { ChatMessageNode } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";

@@ -22,12 +22,12 @@ import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import PresetCompositionSourceEditor from "@/tools/agent-manager/components/editors/PresetCompositionSourceEditor.vue";
 import { useDraggable } from "@vueuse/core";
+import type { ChatMessageNode } from "../../../../../../shared/chat/types/message";
 import type {
-  ChatMessageNode,
   ChatSessionIndex,
   ChatSessionDetail,
-  MessageRole,
-} from "../../../../types";
+} from "../../../../../../shared/chat/session";
+import type { MessageRole } from "../../../../../../shared/chat/types/common";
 import type { Asset } from "@/types/asset-management";
 import ChatMessage from "../../../message/ChatMessage.vue";
 import CompressionMessage from "../../../message/CompressionMessage.vue";

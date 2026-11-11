@@ -38,7 +38,7 @@ import { useToolCallingStore } from "../../stores/toolCallingStore";
 import { createModuleLogger } from "@/utils/logger";
 import type { LlmChatStateKey } from "../../types/sync";
 import { CHAT_STATE_KEYS, createChatSyncConfig } from "../../types/sync";
-import type { ChatSessionIndex } from "../../types";
+import type { ChatSessionIndex } from "../../../../shared/chat/session";
 
 const logger = createModuleLogger("LlmChatSync");
 

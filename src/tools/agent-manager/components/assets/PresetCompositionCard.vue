@@ -10,8 +10,8 @@ import {
   type PresetChoicePart,
   type PresetPart,
 } from "@aiohub/agent-preset-core";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
-import type { PresetMessageGroup } from "../../types/agent";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import PresetMessageCard from "./PresetMessageCard.vue";
 
 const props = defineProps<{

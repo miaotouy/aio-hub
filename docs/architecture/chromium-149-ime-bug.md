@@ -57,7 +57,7 @@
      - `getValue()`
    - 完美兼容原有的快捷键发送逻辑（如 `Ctrl+Enter` 发送、单 `Enter` 换行等）和粘贴/拖拽附件逻辑。
 
-2. **配置项扩展**：[`settings.ts`](../../src/tools/llm-chat/types/settings.ts)
+2. **配置项扩展**：[`settings.ts`](../../src/shared/chat/types/settings.ts)
    - 在 `uiPreferences` 中新增 `useNativeTextarea: boolean` 字段（默认 `false`）。
 
 3. **动态切换桥接**：[`MessageInput.vue`](../../src/tools/llm-chat/components/message-input/MessageInput.vue)

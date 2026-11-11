@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
-import type { AssetGroup } from "../../types/agent";
+import type { AssetGroup } from "../../../../shared/agents/types";
 
 interface Props {
   modelValue: boolean;

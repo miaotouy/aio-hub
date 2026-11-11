@@ -17,12 +17,12 @@
  * 提供基础的值替换宏（如 {{user}}, {{char}} 等）
  */
 
-import type { MacroRegistry } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroRegistry } from "../runtime/registry";
 import {
   MacroPhase,
   MacroType,
 } from "../../../../shared/chat/macros/definitions";
-import type { MacroDefinition } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
 import { DEFAULT_VISUAL_GUIDELINE } from "../../../../shared/chat/visual-guideline-presets";
 
 /**

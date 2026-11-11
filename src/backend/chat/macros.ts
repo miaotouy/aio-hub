@@ -7,7 +7,7 @@ import os from "node:os";
 import { version as applicationVersion } from "../../../package.json";
 import type { BackendToolDiscovery } from "../tools/discovery";
 import type { UserProfile } from "../../shared/user-profiles/types";
-import type { ContextServicePorts } from "../../tools/llm-chat/core/pipeline/ports";
+import type { ContextServicePorts } from "../../shared/chat/pipeline/ports";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createMacroRegistryRuntime } from "./macro-engine/runtime/registry";
 import { createMacroProcessorClass } from "./macro-engine/runtime/processor";

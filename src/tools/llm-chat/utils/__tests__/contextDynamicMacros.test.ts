@@ -1,11 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { MacroRegistry } from "../../macro-engine/MacroRegistry";
 import {
-  MacroRegistry,
   MacroPhase,
   MacroType,
-} from "../../macro-engine/MacroRegistry";
+} from "../../../../shared/chat/macros/definitions";
 import { registerDateTimeMacros } from "../../../../backend/chat/macro-engine/macros/datetime";
 import { registerVariableMacros } from "../../../../backend/chat/macro-engine/macros/variables";
 import { getContextDynamicMacros } from "../contextDynamicMacros";

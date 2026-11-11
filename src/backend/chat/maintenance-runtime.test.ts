@@ -13,7 +13,7 @@ import type { LlmRequestOptions, LlmResponse } from "../../llm-apis/common";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
-} from "../../tools/llm-chat/types";
+} from "../../shared/chat/session";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 let root: string, repository: SessionRepository;
 const runtimes: ChatMaintenanceRuntime[] = [];

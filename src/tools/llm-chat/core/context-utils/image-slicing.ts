@@ -8,8 +8,8 @@ import {
   type ImageSlicePlan,
 } from "@/tools/smart-ocr/utils/imageSlicing";
 import { effectiveImageSlicingConfig as effectiveConfig } from "../../../../shared/ocr/image-slice-plan";
-import type { PipelineContext } from "../../types/pipeline";
-import type { ChatSettings } from "../../types/settings";
+import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
+import type { ChatSettings } from "../../../../shared/chat/types/settings";
 import {
   toPipelineAttachment,
   type AttachmentLike,

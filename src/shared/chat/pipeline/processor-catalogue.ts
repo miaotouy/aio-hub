@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ContextProcessorDescriptor } from "../../../tools/llm-chat/types/pipeline";
+import type { ContextProcessorDescriptor } from "./types";
 /** Shared serializable metadata; executable processors are assembled by the backend. */
 export const BUILTIN_CONTEXT_PROCESSORS = {
   assetResolver: {

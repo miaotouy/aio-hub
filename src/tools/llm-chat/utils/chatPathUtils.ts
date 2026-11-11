@@ -19,11 +19,13 @@ import { materializePresetMessage } from "@aiohub/agent-preset-core";
 
 import type {
   ChatMessageNode,
-  ChatAgent,
+  InjectionStrategy,
+} from "../../../shared/chat/types/message";
+import type { ChatAgent } from "../../../shared/agents/types";
+import type {
   ChatSessionIndex,
   ChatSessionDetail,
-  InjectionStrategy,
-} from "../types";
+} from "../../../shared/chat/session";
 import {
   isModelMatchSatisfied,
   type ModelMatchContext,

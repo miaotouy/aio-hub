@@ -3,7 +3,7 @@ import {
   export_agent_as_text,
   import_agent_from_text,
 } from "../agentManagementService";
-import type { ChatAgent } from "../../types/agent";
+import type { ChatAgent } from "../../../../shared/agents/types";
 
 const agent = {
   id: "agent-1",

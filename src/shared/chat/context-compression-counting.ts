@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "./types/message";
 import {
   DEFAULT_CONTEXT_COMPRESSION_CONFIG,
   type ContextCompressionConfig,

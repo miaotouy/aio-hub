@@ -5,7 +5,7 @@ import {
   fromAsset,
   type PipelineAttachment,
 } from "../../../shared/chat/pipeline-attachment";
-import type { VirtualTextAttachment } from "../../../tools/llm-chat/types/virtual-attachment";
+import type { VirtualTextAttachment } from "../../../shared/chat/types/virtual-attachment";
 import { formatVirtualAttachments } from "../../../shared/chat/virtual-attachments";
 import { isDocxAssetLike } from "../../../utils/document-types";
 import {

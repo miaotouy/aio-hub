@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatSessionDetail } from "../../types";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import { createChatContextPreview } from "../contextPreview";
 const mocks = vi.hoisted(() => ({
   preview: vi.fn(),

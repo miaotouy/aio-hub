@@ -17,7 +17,7 @@ import {
   type RichTextRendererStyleOptions,
 } from "@/shared/rich-text/types";
 import type { TranscriptionConfig as BaseTranscriptionConfig } from "@/tools/transcription/types";
-import type { ChatRegexConfig } from "../../../shared/chat/chat-regex";
+import type { ChatRegexConfig } from "../chat-regex";
 
 /**
  * 聊天场景下的转写配置
@@ -195,7 +195,7 @@ export interface ChatSettings {
     /** 是否启用节点进入动画 */
     enableEnterAnimation: boolean;
     /** 流式文字装饰特效 */
-    streamEffect: import("@/tools/rich-text-renderer/utils/streamStardust").StreamEffect;
+    streamEffect: import("@/shared/rich-text/stream-effects").StreamEffect;
     /** 分离模式下是否显示壁纸 */
     showWallpaperInDetachedMode: boolean;
     /** 是否允许组件分离（显示分离手柄） */

@@ -5,7 +5,7 @@ import { effectScope, reactive, ref, type EffectScope } from "vue";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
-} from "../../../types/session";
+} from "../../../../../shared/chat/session";
 import type { ContextPreviewData } from "../../../../../shared/chat/context";
 
 const probe = vi.hoisted(() => ({

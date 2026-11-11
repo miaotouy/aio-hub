@@ -19,7 +19,7 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import VideoViewer from "@/components/common/VideoViewer.vue";
 import AudioViewer from "@/components/common/AudioViewer.vue";
 import FileIcon from "@/components/common/FileIcon.vue";
-import type { AssetType } from "../../types/agent";
+import type { AssetType } from "../../../../shared/agents/types";
 
 interface Props {
   modelValue: boolean;

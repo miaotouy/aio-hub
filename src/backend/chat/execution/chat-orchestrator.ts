@@ -12,11 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  ChatSessionDetail,
-  ChatMessageNode,
-  ChatAgent,
-} from "../../../tools/llm-chat/types";
+import type { ChatSessionDetail } from "../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type { ChatAgent } from "../../../shared/agents/types";
 import type {
   ToolCallConfig,
   ParsedToolRequest,
@@ -30,9 +28,9 @@ import type {
   OrchestrateParams,
   SingleNodeExecuteParams,
   SingleNodeExecuteResult,
-} from "../../../tools/llm-chat/core/execution/types";
+} from "./types";
 import { waitForExecutionDelay } from "./wait-for-execution-delay";
-export type { OrchestrateParams } from "../../../tools/llm-chat/core/execution/types";
+export type { OrchestrateParams } from "./types";
 
 /** Host ports for the existing Agent loop; no store, window, or UI ownership here. */
 export interface ChatOrchestrationPorts {

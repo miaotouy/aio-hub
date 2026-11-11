@@ -74,7 +74,8 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import { useLlmChatStore } from "../../stores/llmChatStore";
-import type { ChatMessageNode, ChatSessionDetail } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
 
 const errorHandler = createModuleErrorHandler("LlmChat/MessageDataEditor");
 

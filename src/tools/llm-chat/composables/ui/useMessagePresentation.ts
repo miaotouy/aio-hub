@@ -9,7 +9,7 @@ import {
   type InjectionKey,
   type Ref,
 } from "vue";
-import type { ChatMessageNode } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { projectMessagePresentation } from "../../utils/messagePresentation";
 
 const characterCountsKey: InjectionKey<Map<string, number>> = Symbol(

@@ -4,9 +4,9 @@
 import { onBeforeUnmount, ref, watch, type Ref } from "vue";
 import {
   createStreamStardust,
-  type StreamEffect,
   type StreamStardustOptions,
 } from "../utils/streamStardust";
+import { type StreamEffect } from "../../../shared/rich-text/stream-effects";
 
 export function useStreamStardust(
   root: Ref<HTMLElement | null>,

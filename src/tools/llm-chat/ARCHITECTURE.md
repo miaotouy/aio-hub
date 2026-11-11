@@ -1,6 +1,6 @@
 # LLM Chat: 架构与开发者指南
 
-> 最后更新：2026-11-08
+> 最后更新：2026-11-12
 
 本文档是 `llm-chat` 工具的**架构概览**。每个章节只保留核心理念与定位，详细实现请参考 [`docs/architecture/`](./docs/architecture/) 下的专题文档。
 
@@ -101,7 +101,7 @@ graph TD
 - **预设消息多模态附件**: 预设消息支持引用智能体资产作为多模态附件（图片、音频、视频等），通过 `PresetAttachmentRef` 声明附件引用关系，在发送时由 `preset-attachment-resolver` 解析为管道附件。编辑器由 `agent-manager` 的 [`PresetAttachmentPicker`](../agent-manager/components/editors/PresetAttachmentPicker.vue)、`PresetMessageEditor`、`MacroSelector` / `VariableSelector` / `RecallPlaceholderEditor` 组成；Knowledge 目录通过宏选择器插入 `{{knowledge_list}}`。导入导出会检测悬空附件引用，Token 计算器可按附件类型估算消耗。
 - **思考规则、自定义样式、交互偏好**: 通过 `llmThinkRules` / `richTextStyleOptions` / `interactionConfig` 等字段实现高度定制化。
 
-完整字段定义位于 [`agent-manager/types/agent.ts`](../agent-manager/types/agent.ts)；`llm-chat/types/index.ts` 保留重导出以兼容既有调用。
+完整字段定义位于 [`shared/agents/types.ts`](../../shared/agents/types.ts)，聊天与 Agent 工作台直接引用共享契约。
 
 #### 1.3.1. 跨工具职责边界
 
@@ -131,7 +131,7 @@ graph TD
 | 历史展示与跨窗口同步                                       | `llm-chat`                                    | 用户消息保存档案元数据快照；`useLlmChatSync` 同步档案列表和 `globalProfileId` 给聊天分离窗口。                                                    |
 | 聊天内就地编辑                                             | `user-profile-manager` 组件 + `llm-chat` 入口 | `ChatArea` 复用 [`EditUserProfileDialog`](../user-profile-manager/components/user-profile/EditUserProfileDialog.vue)，保存仍通过档案 Store 完成。 |
 
-完整字段定义位于 [`user-profile-manager/types/profile.ts`](../user-profile-manager/types/profile.ts)。`llm-chat/types/index.ts`、`stores/userProfileStore.ts` 与 `composables/storage/useUserProfileStorage.ts` 仅保留兼容重导出，不意味着数据仍归属聊天模块。
+完整字段定义位于 [`shared/user-profiles/types.ts`](../../shared/user-profiles/types.ts)。聊天和档案工作台共用该定义，界面编辑仍通过档案客户端提交。
 
 ### 1.5. 附件系统与管道附件抽象层 (Attachments & PipelineAttachment)
 
@@ -591,7 +591,7 @@ graph TD
 
 ### 6.1. 共享 Agent 执行核心
 
-[`runChatOrchestration`](../../backend/chat/execution/chat-orchestrator.ts) 负责多轮执行逻辑。Bun 后台负责注入生产模型执行、工具协议与审批服务、会话树更新及持久化；共享核心仅依赖领域类型及可取消的标准计时器。生产入口为后台 [`ChatGenerationRuntime`](../../../src/backend/chat/generation-runtime.ts) 与 [`ChatSingleNodeRuntime`](../../../src/backend/chat/single-node-runtime.ts)，窗口通过命令提交和观察投影交互。请求与单节点执行参数统一位于 [`core/execution/types.ts`](./core/execution/types.ts)；执行契约测试直接覆盖共享核心。
+[`runChatOrchestration`](../../backend/chat/execution/chat-orchestrator.ts) 负责多轮执行逻辑。Bun 后台负责注入生产模型执行、工具协议与审批服务、会话树更新及持久化；共享核心仅依赖领域类型及可取消的标准计时器。生产入口为后台 [`ChatGenerationRuntime`](../../../src/backend/chat/generation-runtime.ts) 与 [`ChatSingleNodeRuntime`](../../../src/backend/chat/single-node-runtime.ts)，窗口通过命令提交和观察投影交互。请求与单节点执行参数统一位于 [`core/execution/types.ts`](../../backend/chat/execution/types.ts)；执行契约测试直接覆盖共享核心。
 
 - 一次运行共用一个 `AbortController`，可由执行所有者提供。初始响应、工具节点和后续响应均进入同一运行的清理集合；取消会释放限速计时器，异步调度返回后再次检查信号。
 - 工具请求先挂载并保存等待审批的节点，再进入执行。安全上下文、Agent 权限、派发深度和模型绑定沿现有审批/工具链透传；异步状态保存串行完成后才进入下一轮模型请求。

@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
-import type { PipelineContext } from "../../tools/llm-chat/types/pipeline";
+import type { PipelineContext } from "../../shared/chat/pipeline/types";
 
 // Local exchange files keep media out of the bounded JSON control channel.
 const MAX_BYTES = 128 * 1024 * 1024;

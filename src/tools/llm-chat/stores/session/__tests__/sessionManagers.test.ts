@@ -3,8 +3,8 @@
 import { it, expect, vi } from "vitest";
 import { ref } from "vue";
 import { createSessionRuntimeManager } from "../sessionRuntimeManager";
-import type { ChatSessionDetail } from "../../../types/session";
-import type { ChatMessageNode } from "../../../types/message";
+import type { ChatSessionDetail } from "../../../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 function node(
   id: string,
   parentId: string | null,

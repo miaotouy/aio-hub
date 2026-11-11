@@ -18,12 +18,10 @@ import { mergeVcpResponseHistory } from "../../../../shared/chat/tool-calling/vc
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../../tools/llm-chat/types/pipeline";
+} from "../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../shared/chat/context";
-import type {
-  ChatMessageNode,
-  ChatSessionDetail,
-} from "../../../../tools/llm-chat/types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import type { LlmThinkRule } from "../../../../shared/rich-text/types";
 import {
   fromAsset,
@@ -31,7 +29,7 @@ import {
   fromVirtualTextAttachment,
 } from "../../../../shared/chat/pipeline-attachment";
 
-import type { ContextLogger } from "../../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../../../../shared/chat/pipeline/ports";
 
 /** Original processor implementation, with execution-owner services. */
 export function createSessionLoader({ logger }: { logger: ContextLogger }) {

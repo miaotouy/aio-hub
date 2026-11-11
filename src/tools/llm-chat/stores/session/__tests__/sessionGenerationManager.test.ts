@@ -11,7 +11,7 @@ import { createSessionGenerationManager } from "../sessionGenerationManager";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
-} from "../../../types/session";
+} from "../../../../../shared/chat/session";
 import type {
   ChatGenerationCommand,
   ChatGenerationReceipt,

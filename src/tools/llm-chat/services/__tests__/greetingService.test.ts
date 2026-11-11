@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ChatMessageNode, ChatSessionDetail } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import { removeLiveGreetings } from "../greetingService";
 
 function message(

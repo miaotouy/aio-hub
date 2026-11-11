@@ -186,7 +186,7 @@ import {
 } from "element-plus";
 
 import { UserRound, Bot, Settings2, Wrench } from "lucide-vue-next";
-import type { MessageRole } from "../../types";
+import type { MessageRole } from "../../../../shared/chat/types/common";
 import { EXPORT_MESSAGE_ROLES } from "../../../../shared/chat/export-roles";
 
 const roles = defineModel<MessageRole[]>("roles", {

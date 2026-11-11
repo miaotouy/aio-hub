@@ -304,7 +304,7 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { formatDateTime } from "@/utils/time";
-import type { ChatSessionIndex } from "../../types";
+import type { ChatSessionIndex } from "../../../../shared/chat/session";
 import {
   useLlmSearch,
   type HighlightPart,

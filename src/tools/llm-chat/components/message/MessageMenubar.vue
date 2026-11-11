@@ -43,11 +43,13 @@ import {
 } from "lucide-vue-next";
 import type {
   ChatMessageNode,
+  TranslationDisplayMode,
+} from "../../../../shared/chat/types/message";
+import type {
   ChatSessionDetail,
   ChatSessionIndex,
-  ButtonVisibility,
-  TranslationDisplayMode,
-} from "../../types";
+} from "../../../../shared/chat/session";
+import type { ButtonVisibility } from "../../types/ui";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -68,7 +70,7 @@ import { partitionToolbarActions } from "../../../../shared/chat/input-toolbar";
 import type {
   MessageToolbarLayout,
   MessageToolbarActionId,
-} from "../../types/message-toolbar";
+} from "../../../../shared/chat/types/message-toolbar";
 
 const MessageToolbarCustomizeDialog = defineAsyncComponent(
   () => import("./MessageToolbarCustomizeDialog.vue")

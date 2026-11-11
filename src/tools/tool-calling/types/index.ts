@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { ToolResultWithLocalMedia } from "@/services/types";
-import type { ToolCallConfig as AgentToolCallConfig } from "@/tools/agent-manager/types/agent";
+import type { ToolCallConfig as AgentToolCallConfig } from "@/shared/agents/types";
 
 export interface ParsedToolRequest {
   /** Client-owned submission identity, independent of model-provided request IDs. */

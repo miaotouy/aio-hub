@@ -23,7 +23,8 @@ import {
 } from "vue";
 import { usePageActivity } from "@/composables/usePageActivity";
 import { useChatSettings } from "../../../../composables/settings/useChatSettings";
-import type { ChatSessionDetail, ChatMessageNode } from "../../../../types";
+import type { ChatSessionDetail } from "../../../../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../../../../shared/chat/types/message";
 import { useLlmChatStore } from "../../../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "../../../../stores/userProfileStore";

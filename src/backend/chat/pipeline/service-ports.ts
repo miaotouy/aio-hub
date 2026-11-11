@@ -1,22 +1,25 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ContextLogger, ContextServicePorts } from "./ports";
-import type { PipelineContext } from "../../types/pipeline";
+import type {
+  ContextLogger,
+  ContextServicePorts,
+} from "../../../shared/chat/pipeline/ports";
+import type { PipelineContext } from "../../../shared/chat/pipeline/types";
 import type {
   AttachmentLike,
   PipelineAttachment,
-} from "../../../../shared/chat/pipeline-attachment";
+} from "../../../shared/chat/pipeline-attachment";
 import type {
   TranscriptionReadPorts,
   createAttachmentResolution,
-} from "../../../../backend/chat/context-utils/attachment-resolution";
+} from "../context-utils/attachment-resolution";
 import type {
   RecallRetrievalRequest,
   RecallRetrievalResponse,
-} from "../../../recall/types/retrieval";
-import type { AsyncTaskMetadata } from "../../../tool-calling/core/async-task/types";
-import type { createMacroProcessorClass } from "../../../../backend/chat/macro-engine/runtime/processor";
-import type { createMacroProcessingFunctions } from "../../../../backend/chat/macro-engine/runtime/processing";
+} from "../../../tools/recall/types/retrieval";
+import type { AsyncTaskMetadata } from "../../../tools/tool-calling/core/async-task/types";
+import type { createMacroProcessorClass } from "../macro-engine/runtime/processor";
+import type { createMacroProcessingFunctions } from "../macro-engine/runtime/processing";
 export interface AsyncTaskProcessorPorts {
   logger: ContextLogger;
   resolveAsset?(id: string): Promise<PipelineAttachment | null>;
@@ -44,9 +47,9 @@ export interface InjectionAssemblerPorts extends Pick<
   createMacroProcessor(): InstanceType<
     ReturnType<typeof createMacroProcessorClass>
   >;
-  freezeDatetimeDisplay: (typeof import("../../../../backend/chat/macro-engine/macros/datetime"))["freezeDatetimeDisplay"];
+  freezeDatetimeDisplay: (typeof import("../macro-engine/macros/datetime"))["freezeDatetimeDisplay"];
   resolvePresetAttachments: ReturnType<
-    typeof import("../../../../shared/chat/pipeline/preset-attachments").createPresetAttachmentResolver
+    typeof import("../../../shared/chat/pipeline/preset-attachments").createPresetAttachmentResolver
   >;
 }
 type Resolution = ReturnType<typeof createAttachmentResolution>;

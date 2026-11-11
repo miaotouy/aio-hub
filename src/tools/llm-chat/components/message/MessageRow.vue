@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import "./messageRowLayout.css";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type {
-  ChatMessageNode,
   ChatSessionIndex,
   ChatSessionDetail,
-} from "../../types";
-import type { BubbleLayoutConfig } from "../../types/settings";
+} from "../../../../shared/chat/session";
+import type { BubbleLayoutConfig } from "../../../../shared/chat/types/settings";
 import type {
   MessageLayoutInfo,
   MessageSiblingInfo,

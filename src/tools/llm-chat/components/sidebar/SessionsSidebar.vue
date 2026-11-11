@@ -31,7 +31,7 @@ import {
 } from "@element-plus/icons-vue";
 import type { SearchMatchMode } from "../../composables/chat/useLlmSearch";
 import { customMessage } from "@/utils/customMessage";
-import type { ChatSessionIndex } from "../../types";
+import type { ChatSessionIndex } from "../../../../shared/chat/session";
 
 import SessionItem from "./SessionItem.vue";
 import FilterPanel from "./FilterPanel.vue";

@@ -19,9 +19,9 @@ import {
   type MaybeRefOrGetter,
   type Ref,
 } from "vue";
-import type { ChatMessageNode } from "../../types";
-import type { ChatSettings } from "../../types/settings";
-import type { BubbleLayoutConfig } from "../../types/settings";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type { ChatSettings } from "../../../../shared/chat/types/settings";
+import type { BubbleLayoutConfig } from "../../../../shared/chat/types/settings";
 
 export interface MessageSiblingInfo {
   siblings: ChatMessageNode[];

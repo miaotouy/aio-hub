@@ -138,7 +138,7 @@ import type {
   HistoryEntry,
   HistoryActionTag,
   HistoryDelta,
-} from "../../../../types";
+} from "../../../../../../shared/chat/types/history";
 import {
   Clock,
   Close,

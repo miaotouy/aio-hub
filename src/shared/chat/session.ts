@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { HistoryEntry } from "../../tools/llm-chat/types/history";
+import type { HistoryEntry } from "./types/history";
 import type { LlmParameters } from "./llm";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "./types/message";
 
 /**
  * 聊天会话索引（轻量级，用于列表展示）

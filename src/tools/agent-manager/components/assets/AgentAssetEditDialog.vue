@@ -20,7 +20,7 @@ import { MagicStick } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import BaseDialog from "@/components/common/BaseDialog.vue";
-import type { AgentAsset, AssetGroup } from "../../types/agent";
+import type { AgentAsset, AssetGroup } from "../../../../shared/agents/types";
 import type { AssetDescriptionOperation } from "../../services/agentAssetDescriptionService";
 
 interface Props {

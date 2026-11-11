@@ -27,7 +27,7 @@ import {
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import DropZone from "@/components/common/DropZone.vue";
 import { customMessage } from "@/utils/customMessage";
-import type { ChatAgent } from "../../types/agent";
+import type { ChatAgent } from "../../../../shared/agents/types";
 import { useAgentStore } from "../../stores/agentStore";
 import { useWorldbookStore } from "@/tools/st-worldbook-manager/stores/worldbookStore";
 import { createModuleLogger } from "@/utils/logger";

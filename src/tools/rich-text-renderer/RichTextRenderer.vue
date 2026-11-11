@@ -52,7 +52,7 @@ import {
 } from "vue";
 import { useThrottleFn } from "@vueuse/core";
 import { useStreamStardust } from "./composables/useStreamStardust";
-import type { StreamEffect } from "./utils/streamStardust";
+import type { StreamEffect } from "../../shared/rich-text/stream-effects";
 import { createAstImageIndex } from "./utils/astImageIndex";
 import { provideRendererBlockMounting } from "./composables/useRendererBlockMounting";
 import { provideRendererLayoutState } from "./composables/useRendererLayoutState";

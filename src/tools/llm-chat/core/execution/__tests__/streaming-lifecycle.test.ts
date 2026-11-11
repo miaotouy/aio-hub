@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, reactive } from "vue";
 import type { LlmRequestOptions } from "@/llm-apis/common";
-import type { ChatAgent, ChatSessionDetail } from "../../../types";
+import type { ChatAgent } from "../../../../../shared/agents/types";
+import type { ChatSessionDetail } from "../../../../../shared/chat/session";
 
 const mocks = vi.hoisted(() => ({
   sendRequest: vi.fn(),
@@ -23,7 +24,7 @@ import {
   orchestrationFixture,
 } from "./execution-fixture";
 import { executionNodes } from "@/backend/chat/execution-nodes";
-import type { ChatSettings } from "../../../types/settings";
+import type { ChatSettings } from "../../../../../shared/chat/types/settings";
 import {
   disposeStreamingMessageSource,
   getOrCreateStreamingMessageSource,

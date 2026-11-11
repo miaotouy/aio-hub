@@ -32,7 +32,7 @@ import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUt
 import { useAgentStorage } from "@/tools/agent-manager/composables/storage/useAgentStorage";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { customMessage } from "@/utils/customMessage";
-import type { ChatAgent } from "@/tools/agent-manager/types/agent";
+import type { ChatAgent } from "@/shared/agents/types";
 import {
   useLlmSearch,
   type MatchDetail,

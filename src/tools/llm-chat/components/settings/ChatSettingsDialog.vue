@@ -164,7 +164,7 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import { customMessage } from "@/utils/customMessage";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
-import { type ChatSettings } from "../../types/settings";
+import { type ChatSettings } from "../../../../shared/chat/types/settings";
 import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { settingsConfig } from "./settingsConfig";

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createMacroContext } from "../../../../../shared/chat/macros/context";
 import { getMacroRegistry } from "../../MacroRegistry";
 import { registerRecallMacros } from "../../../../../backend/chat/macro-engine/macros/recall";
-import type { ChatAgent } from "@/tools/agent-manager/types/agent";
+import type { ChatAgent } from "@/shared/agents/types";
 
 function context() {
   const agent = {

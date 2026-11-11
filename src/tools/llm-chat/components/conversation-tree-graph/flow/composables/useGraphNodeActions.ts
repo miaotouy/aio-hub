@@ -15,7 +15,7 @@
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { ref, type Ref } from "vue";
-import type { ChatSessionDetail } from "../../../../types";
+import type { ChatSessionDetail } from "../../../../../../shared/chat/session";
 import { createModuleLogger } from "@/utils/logger";
 import { customMessage } from "@/utils/customMessage";
 import type { MenuItem } from "../../ContextMenu.vue";

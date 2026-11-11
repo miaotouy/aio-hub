@@ -97,7 +97,7 @@ import {
   MISSING_IMAGE_PLACEHOLDER_BACKGROUND,
   resolveAgentAssetUrlSync,
 } from "@/tools/agent-manager/utils/agentAssetUtils";
-import type { ChatAgent } from "@/tools/agent-manager/types/agent";
+import type { ChatAgent } from "@/shared/agents/types";
 import { resolveLocalPath } from "../../utils/path-utils";
 import { resolveResourceLabel } from "../../utils/resourceLabel";
 import { fixVcpEmoticonUrl } from "@/tools/vcp-connector/utils/emoticonFixer";

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { it, expect } from "vitest";
 import { AgentProjection } from "./agentProjection";
-import type { ChatAgent } from "../types/agent";
+import type { ChatAgent } from "../../../shared/agents/types";
 const agent = (id = "a", revision = 1, name = "Saved"): ChatAgent => ({
   id,
   name,

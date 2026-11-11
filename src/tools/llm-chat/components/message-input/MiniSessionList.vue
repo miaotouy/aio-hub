@@ -20,7 +20,7 @@ import { computed, ref, watch, nextTick, onBeforeUnmount } from "vue";
 import { useMeasuredVirtualizer } from "@/composables/useMeasuredVirtualizer";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
-import type { ChatSessionIndex } from "../../types";
+import type { ChatSessionIndex } from "../../../../shared/chat/session";
 import {
   useLlmSearch,
   type SearchMatchMode,

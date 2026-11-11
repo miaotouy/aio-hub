@@ -168,8 +168,8 @@
 <script setup lang="ts">
 import { resolveMediaSource, type MediaSourceLease } from "@/utils/mediaSource";
 import { ref, computed, onBeforeUnmount } from "vue";
-import type { PresetAttachmentRef } from "@/tools/llm-chat/types";
-import type { AgentAsset } from "../../types/agent";
+import type { PresetAttachmentRef } from "@/shared/chat/types/message";
+import type { AgentAsset } from "../../../../shared/agents/types";
 import { Close, Check } from "@element-plus/icons-vue";
 import { Eye, Play, Square, Paperclip } from "lucide-vue-next";
 import FileIcon from "@/components/common/FileIcon.vue";

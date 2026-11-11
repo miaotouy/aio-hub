@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { readText, writeText } from "@/platform/native/clipboard";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
-import type { PresetMessageGroup } from "../../types/agent";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import { usePresetImportExport } from "./usePresetImportExport";
 
 vi.mock("@/tools/llm-chat/composables/ui/useAnchorRegistry", () => ({

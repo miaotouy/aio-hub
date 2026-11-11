@@ -35,7 +35,7 @@ import {
   Star,
   StarFilled,
 } from "@element-plus/icons-vue";
-import type { ChatSessionIndex } from "../../types";
+import type { ChatSessionIndex } from "../../../../shared/chat/session";
 import type { MatchDetail } from "../../composables/chat/useLlmSearch";
 import { useLlmSearch } from "../../composables/chat/useLlmSearch";
 import Avatar from "@/components/common/Avatar.vue";

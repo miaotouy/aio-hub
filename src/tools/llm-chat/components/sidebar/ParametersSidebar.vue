@@ -33,11 +33,9 @@ import ModelParametersEditor from "@/tools/agent-manager/components/parameters/M
 import ModelEditDialog from "@/views/Settings/llm-service/components/ModelEditDialog.vue";
 import ConfigSection from "../common/ConfigSection.vue";
 import { customMessage } from "@/utils/customMessage";
-import type {
-  ChatMessageNode,
-  LlmParameters,
-  AgentEditData,
-} from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type { LlmParameters } from "../../../../shared/chat/llm";
+import type { AgentEditData } from "../../../../shared/agents/types";
 import type { LlmModelInfo } from "@/types/llm-profiles";
 import { Edit, Setting, ChatLineRound, Refresh } from "@element-plus/icons-vue";
 

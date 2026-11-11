@@ -16,7 +16,7 @@ import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/pro
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../../tools/llm-chat/types/pipeline";
+} from "../../../../shared/chat/pipeline/types";
 import type {
   ChatRegexConfig,
   ChatRegexRule,
@@ -24,7 +24,7 @@ import type {
 } from "../../../../shared/chat/chat-regex";
 import { parseRegexString } from "../../../../shared/chat/pipeline/regex";
 
-import type { ContextLogger } from "../../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../../../../shared/chat/pipeline/ports";
 
 /** Original processor implementation, with execution-owner services. */
 export function createRegexProcessor({ logger }: { logger: ContextLogger }) {

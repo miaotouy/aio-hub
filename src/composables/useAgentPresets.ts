@@ -20,7 +20,7 @@
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { ref, computed } from "vue";
-import type { AgentPreset } from "@/tools/llm-chat/types";
+import type { AgentPreset } from "@/shared/agents/types";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import yaml from "js-yaml";

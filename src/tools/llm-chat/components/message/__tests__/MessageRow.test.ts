@@ -2,7 +2,7 @@ import { mount } from "@vue/test-utils";
 import { defineComponent, h, ref } from "vue";
 import { expect, it, vi } from "vitest";
 import MessageRow from "../MessageRow.vue";
-import type { BubbleLayoutConfig } from "../../../types/settings";
+import type { BubbleLayoutConfig } from "../../../../../shared/chat/types/settings";
 const layout: BubbleLayoutConfig = {
   mode: "card",
   userAlign: "right",

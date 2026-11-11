@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDefaultUserProfileConfig,
   type UserProfile,
-} from "../../../types/profile";
+} from "../../../../../shared/user-profiles/types";
 const client = vi.hoisted(() => ({
   list: vi.fn(),
   save: vi.fn(),

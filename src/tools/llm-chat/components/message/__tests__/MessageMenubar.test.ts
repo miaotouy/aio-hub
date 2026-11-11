@@ -6,11 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defineComponent, h, KeepAlive, nextTick, ref } from "vue";
 import MessageMenubar from "../MessageMenubar.vue";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
+import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 import type {
-  ChatMessageNode,
   ChatSessionDetail,
   ChatSessionIndex,
-} from "../../../types";
+} from "../../../../../shared/chat/session";
 
 vi.mock("../../../composables/settings/useChatSettings", async () => {
   const { ref } = await import("vue");

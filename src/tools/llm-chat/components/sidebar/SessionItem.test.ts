@@ -4,7 +4,7 @@ import { mount, type VueWrapper } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { h } from "vue";
 import SessionItem from "./SessionItem.vue";
-import type { ChatSessionIndex } from "../../types";
+import type { ChatSessionIndex } from "../../../../shared/chat/session";
 
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
   useAgentStore: () => ({ getAgentById: () => null }),

@@ -4,7 +4,8 @@ import { expect, it, vi } from "vitest";
 import { orchestrationFixture } from "./execution-fixture";
 import { executionNodes as nodes } from "@/backend/chat/execution-nodes";
 import { awaitWithSignal } from "../../../../../shared/async/await-with-signal";
-import type { ChatAgent, ChatSessionDetail } from "../../../types";
+import type { ChatAgent } from "../../../../../shared/agents/types";
+import type { ChatSessionDetail } from "../../../../../shared/chat/session";
 function fixture() {
   const root = {
     ...nodes.createNode({ role: "system", content: "", parentId: null }),

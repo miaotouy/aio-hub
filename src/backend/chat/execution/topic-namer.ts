@@ -3,12 +3,12 @@
 import type {
   ChatSessionDetail,
   ChatSessionIndex,
-  ChatMessageNode,
-} from "../../../tools/llm-chat/types";
-import type { ChatSettings } from "../../../tools/llm-chat/types/settings";
+} from "../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type { ChatSettings } from "../../../shared/chat/types/settings";
 import type { LlmProfile } from "../../../types/llm-profiles";
 import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/common";
-import type { ContextLogger } from "../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../../../shared/chat/pipeline/ports";
 import { awaitWithSignal } from "../../../shared/async/await-with-signal";
 import {
   TOPIC_NAMING_SYSTEM_PROMPT,

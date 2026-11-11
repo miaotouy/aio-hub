@@ -23,7 +23,7 @@
  * - 其他角色 (tool / system / compression) 渲染同尺寸的透明占位，保持气泡的左右对齐
  */
 import { computed } from "vue";
-import type { ChatMessageNode } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useResolvedAgentAvatar } from "@/tools/agent-manager/utils/agentAssetUtils";

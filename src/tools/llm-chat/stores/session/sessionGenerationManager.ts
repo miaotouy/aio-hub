@@ -1,9 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { Ref } from "vue";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../../shared/chat/session";
 import type { Asset } from "@/types/asset-management";
-import type { VirtualTextAttachment } from "../../types/virtual-attachment";
+import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 import type { KnowledgeReference } from "@/shared/knowledge/types";
 import type { ModelIdentifier } from "../../../../shared/chat/llm";
 import type { ChatGenerationCommand } from "@/shared/runtime/chat-generation";

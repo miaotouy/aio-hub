@@ -3,7 +3,7 @@
 import { isDocxAssetLike } from "../../utils/document-types";
 import type { Asset } from "../../types/asset-management";
 import type { LlmModelInfo } from "../../types/llm-profiles";
-import type { ChatSettings, ChatTranscriptionConfig } from "../../tools/llm-chat/types/settings";
+import type { ChatSettings, ChatTranscriptionConfig } from "./types/settings";
 export function supportsTranscription(asset: Asset): boolean {
   return (
     ["image", "audio", "video"].includes(asset.type) ||

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { VirtualTextAttachment } from "../../types/virtual-attachment";
+import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { ref, watch, computed, onScopeDispose, type Ref } from "vue";
 import { createModuleLogger } from "@/utils/logger";
@@ -21,7 +21,8 @@ import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useTranscriptionManager } from "../features/useTranscriptionManager";
 import type { Asset } from "@/types/asset-management";
-import type { ChatMessageNode, ModelIdentifier } from "@/tools/llm-chat/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { ModelIdentifier } from "@/shared/chat/llm";
 
 import { useChatSettings } from "../settings/useChatSettings";
 

@@ -4,8 +4,8 @@ import type { BackendServices } from "../services";
 import type { ChatPipelineRuntime } from "./pipeline-runtime";
 import type { ChatContextPreviewCommand } from "../../shared/runtime/chat-context";
 import type { ContextPreviewData } from "../../shared/chat/context";
-import type { PipelineContext } from "../../tools/llm-chat/types/pipeline";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { PipelineContext } from "../../shared/chat/pipeline/types";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
 import {
   ChatContextError,
   contextRequestId,

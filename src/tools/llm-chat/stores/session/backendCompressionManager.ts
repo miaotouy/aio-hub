@@ -10,11 +10,14 @@ import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import type { ChatCompressionSnapshot } from "@/shared/runtime/chat-compression";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../../shared/chat/session";
 import type {
   CompressionResult,
   ContextCompressionTaskView,
-} from "../../types/contextCompression";
+} from "../../../../shared/chat/types/contextCompression";
 const logger = createModuleLogger("llm-chat/backend-compression");
 const errors = createModuleErrorHandler("llm-chat/backend-compression");
 interface State {

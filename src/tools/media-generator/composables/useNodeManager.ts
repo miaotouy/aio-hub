@@ -29,7 +29,7 @@ const logger = createModuleLogger("media-generator/node-manager");
 /**
  * 创建节点的配置
  */
-import type { MessageRole, MessageStatus } from "@/tools/llm-chat/types/common";
+import type { MessageRole, MessageStatus } from "@/shared/chat/types/common";
 
 /**
  * 创建节点的配置

@@ -12,11 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  ChatMessageNode,
-  ChatSessionDetail,
-} from "../../../tools/llm-chat/types";
-import type { ChatSettings } from "../../../tools/llm-chat/types/settings";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type { ChatSessionDetail } from "../../../shared/chat/session";
+import type { ChatSettings } from "../../../shared/chat/types/settings";
 import type { LlmMessageContent } from "../../../llm-apis/common";
 import type { TokenCalculationResult } from "../../../shared/tokenizers/token-calculator-engine";
 import { decodeAssetBase64 } from "../../../shared/assets/inline-data";

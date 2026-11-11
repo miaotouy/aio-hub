@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ChatSettings } from "../types/settings";
-import type { AgentBaseConfig } from "@/tools/agent-manager/types/agent";
+import type { ChatSettings } from "../../../shared/chat/types/settings";
+import type { AgentBaseConfig } from "@/shared/agents/types";
 
 /**
  * 将聊天全局渲染偏好与 Agent 文字动效覆盖映射为 RichTextRenderer props。

@@ -27,7 +27,10 @@ import RenameDialog from "./RenameDialog.vue";
 import ExportSessionDialog from "../export/ExportSessionDialog.vue";
 import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
 import { useLlmChatStore } from "../../stores/llmChatStore";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../../shared/chat/session";
 
 const emit = defineEmits<{
   delete: [sessionId: string];

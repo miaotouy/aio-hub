@@ -15,7 +15,7 @@
 import { createSessionImportProjection } from "./session/importProjection";
 import { listen } from "@/platform/native/events";
 import { SESSION_IMPORTS_CHANGED_EVENT } from "@/shared/runtime/session-transfers";
-import type { VirtualTextAttachment } from "@/tools/llm-chat/types/virtual-attachment";
+import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
 /**
  * LLM Chat 状态管理（树形历史结构）
  * 重构后的版本：专注于状态管理，复杂逻辑委托给 composables 和 services
@@ -53,12 +53,11 @@ import type {
   ChatSessionIndex,
   ChatSessionDetail,
   ChatSessionDraft,
-  ChatMessageNode,
-  LlmParameters,
-  ModelIdentifier,
-} from "../types";
+} from "../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type { LlmParameters, ModelIdentifier } from "../../../shared/chat/llm";
 import type { FavoriteFolder } from "../composables/storage/useChatStorageSeparated";
-import type { RecoveryState } from "../types/persistence";
+import type { RecoveryState } from "../../../shared/chat/types/persistence";
 import type { PendingInputData } from "../../../shared/chat/context";
 import type { LlmMessageContent } from "@/llm-apis/common";
 import type { Asset } from "@/types/asset-management";

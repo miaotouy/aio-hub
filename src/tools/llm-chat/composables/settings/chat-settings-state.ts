@@ -8,9 +8,9 @@ import {
 } from "../../../../shared/chat/settings";
 import { normalizeInputToolbarLayout } from "../../../../shared/chat/input-toolbar";
 import { normalizeMessageToolbarLayout } from "../../../../shared/chat/message-toolbar";
-import type { ChatSettings } from "../../types/settings";
-import type { InputToolbarLayout } from "../../types/input-toolbar";
-import type { MessageToolbarLayout } from "../../types/message-toolbar";
+import type { ChatSettings } from "../../../../shared/chat/types/settings";
+import type { InputToolbarLayout } from "../../../../shared/chat/types/input-toolbar";
+import type { MessageToolbarLayout } from "../../../../shared/chat/types/message-toolbar";
 import type {
   ChatSettingsSave,
   ChatSettingsSnapshot,

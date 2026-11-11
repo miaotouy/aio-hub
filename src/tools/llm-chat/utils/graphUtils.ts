@@ -12,11 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  ChatSessionDetail,
-  ChatMessageNode,
-  NodeRelationChange,
-} from "../types";
+import type { ChatSessionDetail } from "../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type { NodeRelationChange } from "../../../shared/chat/types/history";
 
 /**
  * 提取节点关系变更（用于历史记录）

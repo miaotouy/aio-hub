@@ -13,11 +13,8 @@
 // limitations under the License.
 
 import { describe, expect, it } from "vitest";
-import type {
-  ChatMessageNode,
-  ChatSessionDetail,
-  ChatSessionIndex,
-} from "../../tools/llm-chat/types";
+import type { ChatMessageNode } from "./types/message";
+import type { ChatSessionDetail, ChatSessionIndex } from "./session";
 import { renderSessionMarkdownTree } from "@/shared/chat/session-reading";
 import { formatDateTime } from "@/utils/time";
 

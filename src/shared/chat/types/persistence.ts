@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ChatSessionIndex } from "./session";
+import type { ChatSessionIndex } from "../session";
 
 export interface PersistenceMeta {
   schema: 1;

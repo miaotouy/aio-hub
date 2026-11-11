@@ -26,7 +26,7 @@ import {
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
 import ToolCallingHelpDialog from "@/tools/llm-chat/components/common/ToolCallingHelpDialog.vue";
 import { useToolSearch } from "@/tools/tool-calling/composables/useToolSearch";
-import { DEFAULT_TOOL_CALL_CONFIG } from "@/tools/agent-manager/types/agent";
+import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import { getDecisionChannelSettings } from "@/services/decision-arbiter/channelConfig";
 import {
   DEFAULT_DECISION_ARBITRATION_CONFIG,

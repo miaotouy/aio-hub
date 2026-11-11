@@ -4,7 +4,7 @@
 import { shallowRef, type Ref } from "vue";
 import { useStreamStardust } from "./useStreamStardust";
 import { collectStreamText } from "../utils/streamTextTargets";
-import type { StreamEffect } from "../utils/streamStardust";
+import type { StreamEffect } from "../../../shared/rich-text/stream-effects";
 
 /** Attach to the existing same-origin preview; keep its sandbox policy intact. */
 export function useHtmlStreamStardust(

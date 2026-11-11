@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolAgentReference } from "./tools";
-import type { VirtualTextAttachment } from "../../tools/llm-chat/types/virtual-attachment";
+import type { VirtualTextAttachment } from "../chat/types/virtual-attachment";
 /** Draft input; asset metadata, identity snapshots and macro expansion come from the backend. */
 export interface ChatMessageInput {
   text: string;

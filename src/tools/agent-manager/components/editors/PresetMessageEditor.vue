@@ -265,13 +265,16 @@ import PresetCompositionEditor from "./PresetCompositionEditor.vue";
 import PresetBodyToolbar from "./PresetBodyToolbar.vue";
 import { writeText } from "@/platform/native/clipboard";
 import PresetInlineLeaveGuard from "../assets/PresetInlineLeaveGuard.vue";
+import type { MessageRole } from "@/shared/chat/types/common";
+import type { UserProfile } from "@/shared/user-profiles/types";
 import type {
-  MessageRole,
-  UserProfile,
   InjectionStrategy,
   PresetAttachmentRef,
-} from "@/tools/llm-chat/types";
-import type { PresetMessageGroup, AgentAsset } from "../../types/agent";
+} from "@/shared/chat/types/message";
+import type {
+  PresetMessageGroup,
+  AgentAsset,
+} from "../../../../shared/agents/types";
 import { ChatDotRound, User, CopyDocument } from "@element-plus/icons-vue";
 import { Bot, Split } from "lucide-vue-next";
 import { customMessage } from "@/utils/customMessage";

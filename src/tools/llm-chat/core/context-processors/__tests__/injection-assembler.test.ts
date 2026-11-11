@@ -35,11 +35,11 @@ import { projectSnapshot } from "../../../../../backend/chat/execution/request-s
 import { injectionAssembler } from "../injection-assembler";
 import { sessionLoader } from "../session-loader";
 import { SYSTEM_ANCHORS } from "../../../composables/ui/useAnchorRegistry";
-import type { PipelineContext } from "../../../types/pipeline";
+import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
 import type {
   ChatMessageNode,
   InjectionStrategy,
-} from "../../../types/message";
+} from "../../../../../shared/chat/types/message";
 
 function preset(id: string, strategy?: InjectionStrategy): ChatMessageNode {
   return {

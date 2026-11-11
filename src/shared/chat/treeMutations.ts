@@ -1,8 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ChatSessionDetail } from "./session";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
-import type { HistoryActionTag } from "../../tools/llm-chat/types/history";
+import type { ChatMessageNode } from "./types/message";
+import type { HistoryActionTag } from "./types/history";
 import type { Asset } from "../../types/asset-management";
 import {
   cloneVirtualAttachments,

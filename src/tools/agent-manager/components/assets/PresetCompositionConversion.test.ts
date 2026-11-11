@@ -1,7 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
-import type { PresetMessageGroup } from "../../types/agent";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import PresetCompositionConversion from "./PresetCompositionConversion.vue";
 
 vi.mock("../editors/PresetCompositionEditor.vue", () => ({

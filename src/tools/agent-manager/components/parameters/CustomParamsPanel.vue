@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
 import { Plus, EditPen } from "@element-plus/icons-vue";
-import type { LlmParameters } from "@/tools/llm-chat/types";
+import type { LlmParameters } from "@/shared/chat/llm";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import { customMessage } from "@/utils/customMessage";

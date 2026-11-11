@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest";
 import { WorldbookProcessor } from "../worldbook-processor";
-import type { PipelineContext } from "../../../types/pipeline";
+import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
 import {
   STWorldbookLogic,
   STWorldbookPosition,

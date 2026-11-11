@@ -1,7 +1,10 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { computed, type Ref } from "vue";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../../shared/chat/session";
 import type { SessionTreeMutation } from "@/shared/chat/tree";
 import { useSessionNodeHistory } from "../../composables/session/useSessionNodeHistory";
 import { executeSessionTreeCommand } from "../../composables/session/sessionTreeCommands";

@@ -33,7 +33,7 @@ import InputPanelLayout from "@/components/common/input-panel/InputPanelLayout.v
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
 import { useToolSearch } from "@/tools/tool-calling/composables/useToolSearch";
 import { useToolsStore } from "@/stores/tools";
-import { DEFAULT_TOOL_CALL_CONFIG } from "@/tools/agent-manager/types/agent";
+import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import { useIsVcpChannel } from "../../composables/useIsVcpChannel";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 

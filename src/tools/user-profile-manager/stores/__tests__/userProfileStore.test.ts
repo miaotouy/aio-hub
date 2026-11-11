@@ -14,7 +14,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import type { UserProfile } from "../../types/profile";
+import type { UserProfile } from "../../../../shared/user-profiles/types";
 import { useUserProfileStore } from "../userProfileStore";
 
 const storageMocks = vi.hoisted(() => ({

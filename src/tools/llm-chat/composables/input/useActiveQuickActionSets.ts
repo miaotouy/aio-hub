@@ -5,7 +5,7 @@ import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useQuickActionStore } from "../../stores/quickActionStore";
 import { useLlmChatUiState } from "../ui/useLlmChatUiState";
 import { useChatSettings } from "../settings/useChatSettings";
-import type { QuickActionSet } from "../../types/quick-action";
+import type { QuickActionSet } from "../../../../shared/quick-actions/types";
 
 /** Explicitly linked groups for the independent shortcut bar, including detached input windows. */
 export function useActiveQuickActionSets() {

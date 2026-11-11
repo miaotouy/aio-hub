@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import type { VirtualTextAttachment } from "@/tools/llm-chat/types/virtual-attachment";
+import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
 import {
   ref,
   computed,
@@ -28,7 +28,7 @@ import {
 } from "vue";
 import { useElementSize } from "@vueuse/core";
 import { invoke } from "@/platform/native/core";
-import type { ChatMessageNode } from "../types";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type { Asset } from "@/types/asset-management";
 import type { KnowledgeReference } from "@/shared/knowledge/types";
 import { useDetachable } from "@/composables/useDetachable";

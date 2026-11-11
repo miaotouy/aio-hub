@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import type { ChatAgent } from "../../types/agent";
+import type { ChatAgent } from "../../../../shared/agents/types";
 const client = vi.hoisted(() => ({
   save: vi.fn(),
   get: vi.fn(),

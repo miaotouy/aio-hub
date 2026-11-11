@@ -17,12 +17,12 @@
  * 提供随机选择、掷骰子、文本处理等功能
  */
 
-import type { MacroRegistry } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroRegistry } from "../runtime/registry";
 import {
   MacroPhase,
   MacroType,
 } from "../../../../shared/chat/macros/definitions";
-import type { MacroDefinition } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
 
 /**
  * 简单的哈希函数（用于 pick 宏的稳定选择）

@@ -15,10 +15,10 @@ import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,
 } from "@/shared/rich-text/types";
-import type { VariableConfig } from "@/tools/llm-chat/types/sessionVariable";
+import type { VariableConfig } from "@/shared/chat/types/sessionVariable";
 import type { AgentKnowledgeAccess } from "@/shared/knowledge/types";
-import type { ChatMessageNode } from "@/tools/llm-chat/types/message";
-import type { MessageRole } from "@/tools/llm-chat/types/common";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { MessageRole } from "@/shared/chat/types/common";
 import type { LlmParameters } from "@/shared/chat/llm";
 import type { Asset } from "@/types/asset-management";
 
@@ -428,7 +428,7 @@ export interface AgentBaseConfig {
 
   /** 流式文字特效；省略或 inherit 时跟随聊天全局设置。 */
   streamEffect?:
-    | import("@/tools/rich-text-renderer/utils/streamEffectStyles").StreamEffect
+    | import("@/shared/rich-text/stream-effects").StreamEffect
     | "inherit";
 
   /**

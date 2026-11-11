@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { Plus, Delete, FolderOpened, Folder } from "@element-plus/icons-vue";
-import type { VariableTreeNode } from "@/tools/llm-chat/types/sessionVariable";
+import type { VariableTreeNode } from "@/shared/chat/types/sessionVariable";
 
 interface Props {
   node: VariableTreeNode;

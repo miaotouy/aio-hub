@@ -1,7 +1,7 @@
 import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import { compilePresetComposition } from "@aiohub/agent-preset-core";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import PresetCompositionCard from "./PresetCompositionCard.vue";
 
 vi.mock("./PresetMessageCard.vue", () => ({

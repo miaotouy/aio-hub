@@ -13,10 +13,13 @@
 // limitations under the License.
 
 import { inject, provide, type InjectionKey, type Ref } from "vue";
-import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
+import type {
+  ChatSessionIndex,
+  ChatSessionDetail,
+} from "../../../../shared/chat/session";
 import type { Asset } from "@/types/asset-management";
 import type { MacroDefinition } from "../../macro-engine";
-import type { QuickAction } from "../../types/quick-action";
+import type { QuickAction } from "../../../../shared/quick-actions/types";
 
 /**
  * 对话上下文的状态部分

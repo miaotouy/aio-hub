@@ -1,5 +1,5 @@
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
-import type { PresetMessageGroup } from "../types/agent";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { PresetMessageGroup } from "../../../shared/agents/types";
 
 /** Keep the current choice, or select an explicitly enabled incoming message. */
 export function reconcilePresetGroupSelection(

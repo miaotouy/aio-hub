@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import type { ChatSessionIndex, ChatSessionDetail } from "./session";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "./types/message";
 import { formatVirtualAttachments } from "./virtual-attachments";
 import { getEffectiveMessageCount } from "./session-message-count";
 import { filterExportMessages } from "./export-roles";

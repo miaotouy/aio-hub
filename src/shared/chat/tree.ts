@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "./types/message";
 import type { Asset } from "../../types/asset-management";
 
 /** Reading selection is deliberately absent: it belongs to each window. */

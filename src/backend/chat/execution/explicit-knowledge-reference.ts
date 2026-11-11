@@ -7,9 +7,9 @@ import type {
   KnowledgeToolSearchResponse,
 } from "@/shared/knowledge/types";
 import type { KnowledgeResearchResult } from "@/backend/knowledge/research";
-import type { ChatMessageNode } from "../../../tools/llm-chat/types/message";
-import type { ChatSessionDetail } from "../../../tools/llm-chat/types/session";
-import type { CreateNodeConfig } from "../../../tools/llm-chat/core/execution/types";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type { ChatSessionDetail } from "../../../shared/chat/session";
+import type { CreateNodeConfig } from "./types";
 
 interface NodeManager {
   createNode(config: CreateNodeConfig): ChatMessageNode;

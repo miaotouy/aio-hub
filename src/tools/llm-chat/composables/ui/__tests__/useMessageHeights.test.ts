@@ -22,7 +22,7 @@ import {
   shallowRef,
   withDirectives,
 } from "vue";
-import type { ChatMessageNode } from "../../../types";
+import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 import { useMessageHeights } from "../useMessageHeights";
 
 vi.mock("@/utils/logger", () => ({

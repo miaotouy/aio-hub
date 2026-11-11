@@ -16,11 +16,9 @@ import { describe, expect, it, vi } from "vitest";
 import { sessionLoader } from "../session-loader";
 import { VcpStreamSegmenter } from "../../../../../shared/chat/tool-calling/vcp-stream-segmenter";
 import type { LlmResponseChunk } from "@aiohub/llm-core";
-import type {
-  ChatMessageNode,
-  ChatSessionDetail,
-} from "@/tools/llm-chat/types";
-import type { PipelineContext } from "@/tools/llm-chat/types/pipeline";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { ChatSessionDetail } from "@/shared/chat/session";
+import type { PipelineContext } from "@/shared/chat/pipeline/types";
 
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({

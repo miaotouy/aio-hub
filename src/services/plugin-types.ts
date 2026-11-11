@@ -399,7 +399,7 @@ export interface PluginContext {
      * @param processor 要注册的处理器对象
      */
     registerProcessor: (
-      processor: import("../tools/llm-chat/types/pipeline").ContextProcessor
+      processor: import("../shared/chat/pipeline/types").ContextProcessor
     ) => void;
     /**
      * 注销一个上下文处理器

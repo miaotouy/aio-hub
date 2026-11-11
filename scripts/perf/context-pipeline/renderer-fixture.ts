@@ -5,7 +5,7 @@ import { executeContextPipeline } from "../../../src/backend/chat/pipeline/execu
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../src/tools/llm-chat/types/pipeline";
+} from "../../../src/shared/chat/pipeline/types";
 const base = "/src/";
 const { createModuleLogger } = await import(base + "utils/logger.ts");
 const logger = createModuleLogger("perf/context-pipeline");

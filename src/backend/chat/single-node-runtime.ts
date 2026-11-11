@@ -10,12 +10,12 @@ import type { ChatResponseRuntime } from "./response-runtime";
 import type { ChatMaintenanceRuntime } from "./maintenance-runtime";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { ChatGenerationSessionScope } from "./generation-session-runtime";
-import type { OrchestrateParams } from "../../tools/llm-chat/core/execution/types";
+import type { OrchestrateParams } from "./execution/types";
 import {
   runChatOrchestration,
   type ChatOrchestrationPorts,
 } from "./execution/chat-orchestrator";
-import type { SingleNodeExecuteParams } from "../../tools/llm-chat/core/execution/types";
+import type { SingleNodeExecuteParams } from "./execution/types";
 import {
   executeSingleNode,
   type SingleNodeExecutionPorts,

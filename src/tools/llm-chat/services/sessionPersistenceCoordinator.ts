@@ -16,7 +16,7 @@ import type {
   AtomicWriteRequest,
   CommitResult,
   PersistReason,
-} from "../types/persistence";
+} from "../../../shared/chat/types/persistence";
 
 export interface SessionPersistenceWriter {
   write(request: AtomicWriteRequest): Promise<CommitResult>;

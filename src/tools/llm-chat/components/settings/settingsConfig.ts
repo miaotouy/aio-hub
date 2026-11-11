@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { STREAM_EFFECT_OPTIONS } from "@/tools/rich-text-renderer/utils/streamEffectStyles";
+import { STREAM_EFFECT_OPTIONS } from "@/shared/rich-text/stream-effects";
 import { OUTPUT_TOKEN_INPUT_MAX } from "@aiohub/llm-core";
 import { defineAsyncComponent } from "vue";
 import {
@@ -33,7 +33,7 @@ import {
 } from "lucide-vue-next";
 import { RecallIcon, WorldbookIcon } from "@aiohub/tool-icons";
 import type { SettingsSection } from "@/types/settings-renderer";
-import type { ChatSettings } from "../../types/settings";
+import type { ChatSettings } from "../../../../shared/chat/types/settings";
 import { availableVersions } from "@/tools/rich-text-renderer/stores/store";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";

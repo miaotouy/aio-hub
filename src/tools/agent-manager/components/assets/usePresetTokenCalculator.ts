@@ -20,8 +20,9 @@ import { ref, computed, watch, type Ref, type ComputedRef } from "vue";
 import { createModuleLogger } from "@/utils/logger";
 import { useDebounceFn } from "@vueuse/core";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
-import type { ChatMessageNode, UserProfile } from "@/tools/llm-chat/types";
-import type { AgentAsset } from "../../types/agent";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { UserProfile } from "@/shared/user-profiles/types";
+import type { AgentAsset } from "../../../../shared/agents/types";
 import {
   MacroProcessor,
   createMacroContext,

@@ -6,7 +6,7 @@ import {
   MacroType,
   type MacroDefinition,
 } from "../../../../shared/chat/macros/definitions";
-import type { ContextLogger } from "../../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../../../../shared/chat/pipeline/ports";
 
 /** Owner-local registry; Renderer supplies its reactive map wrapper. */
 export function createMacroRegistryRuntime({
@@ -135,3 +135,8 @@ export function createMacroRegistryRuntime({
   }
   return { MacroRegistry, getMacroRegistry };
 }
+
+/** Registry contract shared by execution owners and the renderer adapter. */
+export type MacroRegistry = ReturnType<
+  ReturnType<typeof createMacroRegistryRuntime>["getMacroRegistry"]
+>;

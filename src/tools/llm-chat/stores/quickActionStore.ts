@@ -7,7 +7,7 @@ import type {
   QuickAction,
   QuickActionSet,
   QuickActionSetMetadata,
-} from "../types/quick-action";
+} from "../../../shared/quick-actions/types";
 import { QUICK_ACTIONS_CHANGED_EVENT } from "@/shared/runtime/quick-actions";
 import { listen } from "@/platform/native/events";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";

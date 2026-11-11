@@ -20,7 +20,7 @@ import type {
   SettingItem as GenericSettingItem,
   SettingsSection as GenericSettingsSection,
 } from "@/types/settings-renderer";
-import type { ChatSettings } from "../../types/settings";
+import type { ChatSettings } from "../../../../shared/chat/types/settings";
 
 /**
  * @deprecated 使用 SettingItem<ChatSettings> 代替

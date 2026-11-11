@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ChatSettings } from "../../tools/llm-chat/types/settings";
-import type { InputToolbarLayout } from "../../tools/llm-chat/types/input-toolbar";
+import type { ChatSettings } from "../chat/types/settings";
+import type { InputToolbarLayout } from "../chat/types/input-toolbar";
 export interface ChatSettingsSnapshot {
   settings: ChatSettings;
   revision: string;

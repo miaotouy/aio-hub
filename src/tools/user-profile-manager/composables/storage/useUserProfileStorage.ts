@@ -11,7 +11,7 @@ import type {
 } from "@/shared/runtime/user-profiles";
 import { getAppConfigDir } from "@/utils/appPath";
 import { join } from "@/platform/native/path";
-import type { UserProfile } from "../../types/profile";
+import type { UserProfile } from "../../../../shared/user-profiles/types";
 export interface UserProfileSettings {
   globalProfileId: string | null;
   settingsRevision: number;

@@ -8,8 +8,8 @@ import type { SessionSnapshot } from "@/shared/runtime/sessions";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
-  ChatMessageNode,
-} from "../../../types";
+} from "../../../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 function snapshot(revision = 1): SessionSnapshot {
   const node = (
     id: string,

@@ -56,7 +56,7 @@ import {
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../tools/llm-chat/types/pipeline";
+} from "../../shared/chat/pipeline/types";
 import {
   pluginChatDescriptor,
   type PluginChatProcessorRegistration,

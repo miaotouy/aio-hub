@@ -12,12 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { PresetAttachmentRef } from "../../../tools/llm-chat/types/message";
-import type { AgentAsset } from "../../../tools/agent-manager/types/agent";
+import type { PresetAttachmentRef } from "../types/message";
+import type { AgentAsset } from "../../agents/types";
 import type { AssetType } from "../../../types/asset-management";
 import type { PipelineAttachment } from "../pipeline-attachment";
 
-import type { ContextLogger } from "../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "./ports";
 
 export function createPresetAttachmentResolver({
   logger,

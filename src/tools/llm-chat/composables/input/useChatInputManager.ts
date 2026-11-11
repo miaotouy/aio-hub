@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { VirtualTextAttachment } from "../../types/virtual-attachment";
+import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 import {
   cloneVirtualAttachments,
   normalizeVirtualAttachments,
@@ -63,7 +63,7 @@ import type {
   StateSyncPayload,
   JsonPatchOperation,
 } from "@/types/window-sync";
-import type { ModelIdentifier } from "../../types";
+import type { ModelIdentifier } from "../../../../shared/chat/llm";
 import type { KnowledgeReference } from "@/shared/knowledge/types";
 import { normalizeKnowledgeReference } from "@/tools/knowledge-base/services/reference";
 import {

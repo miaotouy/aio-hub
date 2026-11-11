@@ -1,11 +1,11 @@
 import type { WireRequest } from "@aiohub/llm-core";
 import type { ProcessableMessage } from "../../../shared/chat/context";
-import type { MacroExecution } from "../../../tools/llm-chat/macro-engine/MacroProcessor";
+import type { MacroExecution } from "../macro-engine/runtime/processor";
 import type {
   SnapshotContentPart,
   SnapshotMessageItem,
   SnapshotSource,
-} from "../../../tools/llm-chat/types/requestSnapshot";
+} from "../../../shared/chat/types/requestSnapshot";
 
 export function stableJson(value: unknown): string {
   return (
@@ -440,7 +440,7 @@ export function freezeSnapshotSources(
 
 export function createSnapshotPipelineTrace() {
   const steps: Promise<
-    import("../../../tools/llm-chat/types/requestSnapshot").SnapshotTransformation
+    import("../../../shared/chat/types/requestSnapshot").SnapshotTransformation
   >[] = [];
   const identities = (messages: ProcessableMessage[]): string[] =>
     messages.flatMap((message) => [

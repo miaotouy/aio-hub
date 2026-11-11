@@ -18,7 +18,7 @@
 import { OUTPUT_TOKEN_INPUT_MAX } from "@aiohub/llm-core";
 
 import { ref, computed, watch, nextTick } from "vue";
-import type { LlmParameters } from "@/tools/llm-chat/types";
+import type { LlmParameters } from "@/shared/chat/llm";
 import type {
   ProviderType,
   LlmParameterSupport,

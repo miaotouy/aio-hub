@@ -21,7 +21,7 @@ import {
   Camera,
 } from "lucide-vue-next";
 import type { ButtonVisibility } from "../../types/ui";
-import type { MessageToolbarActionId } from "../../types/message-toolbar";
+import type { MessageToolbarActionId } from "../../../../shared/chat/types/message-toolbar";
 
 export interface MessageToolbarAction {
   id: MessageToolbarActionId;

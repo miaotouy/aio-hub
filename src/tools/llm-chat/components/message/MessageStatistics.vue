@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { ChatMessageNode } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 const props = defineProps<{
   message: ChatMessageNode;

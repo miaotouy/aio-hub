@@ -21,10 +21,11 @@ export { MacroProcessor } from "./MacroProcessor";
 export type {
   MacroProcessResult,
   MacroValidationResult,
-} from "./MacroProcessor";
+} from "../../../backend/chat/macro-engine/runtime/processor";
 
-export { MacroRegistry, MacroPhase, MacroType } from "./MacroRegistry";
-export type { MacroDefinition } from "./MacroRegistry";
+export { MacroRegistry } from "./MacroRegistry";
+export { MacroPhase, MacroType } from "../../../shared/chat/macros/definitions";
+export type { MacroDefinition } from "../../../shared/chat/macros/definitions";
 
 export { createMacroContext, extractContextFromSession } from "../../../shared/chat/macros/context";
 export type { MacroContext } from "../../../shared/chat/macros/context";

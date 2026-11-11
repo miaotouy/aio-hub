@@ -6,11 +6,9 @@ import { useNodeManager } from "../../../composables/session/useNodeManager";
 const nodes = () => executionNodes;
 import { createSessionRuntimeManager } from "../../../stores/session/sessionRuntimeManager";
 import type { LlmRequestOptions } from "@/llm-apis/common";
-import type {
-  ChatAgent,
-  ChatMessageNode,
-  ChatSessionDetail,
-} from "../../../types";
+import type { ChatAgent } from "../../../../../shared/agents/types";
+import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
+import type { ChatSessionDetail } from "../../../../../shared/chat/session";
 
 const mocks = vi.hoisted(() => ({
   settings: {
@@ -34,8 +32,8 @@ const mocks = vi.hoisted(() => ({
   completeStreamSegment: vi.fn(),
 }));
 import { singleNodeFixture } from "./execution-fixture";
-import type { ChatSettings } from "../../../types/settings";
-import type { ChatSessionIndex } from "../../../types/session";
+import type { ChatSettings } from "../../../../../shared/chat/types/settings";
+import type { ChatSessionIndex } from "../../../../../shared/chat/session";
 const single = () =>
   singleNodeFixture({
     getSettings: () => mocks.settings.value as ChatSettings,

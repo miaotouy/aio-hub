@@ -13,9 +13,9 @@
 // limitations under the License.
 
 import { describe, expect, it } from "vitest";
-import type { ChatSettings } from "../../types/settings";
-import { STREAM_EFFECT_OPTIONS } from "@/tools/rich-text-renderer/utils/streamEffectStyles";
-import type { AgentBaseConfig } from "@/tools/agent-manager/types/agent";
+import type { ChatSettings } from "../../../../shared/chat/types/settings";
+import { STREAM_EFFECT_OPTIONS } from "@/shared/rich-text/stream-effects";
+import type { AgentBaseConfig } from "@/shared/agents/types";
 import {
   buildRichTextRendererSettings,
   resolveMessageEnterAnimationEnabled,

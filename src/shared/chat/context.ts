@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { VirtualTextAttachment } from "../../tools/llm-chat/types/virtual-attachment";
+import type { VirtualTextAttachment } from "./types/virtual-attachment";
 import type { PresetContribution } from "@aiohub/agent-preset-core";
 import type {
   LlmMessageContent,
@@ -21,14 +21,8 @@ import type {
 import type { LlmParameters } from "./llm";
 import type { ModelIdentifier } from "./llm";
 import type { Asset, AssetMetadata } from "@/types/asset-management";
-import type {
-  ChatMessageNode,
-  InjectionStrategy,
-} from "../../tools/llm-chat/types/message";
-import type {
-  ChatSessionIndex,
-  ChatSessionDetail,
-} from "../../tools/llm-chat/types/session";
+import type { ChatMessageNode, InjectionStrategy } from "./types/message";
+import type { ChatSessionIndex, ChatSessionDetail } from "./session";
 import type { STWorldbookPosition } from "@/shared/worldbook/types";
 import type { PipelineAttachment } from "./pipeline-attachment";
 

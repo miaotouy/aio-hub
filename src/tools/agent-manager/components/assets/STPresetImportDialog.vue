@@ -242,7 +242,8 @@
 <script setup lang="ts">
 import { ref, computed, watch } from "vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
-import type { ChatMessageNode, MessageRole } from "@/tools/llm-chat/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { MessageRole } from "@/shared/chat/types/common";
 import {
   type ParsedPromptFile,
   convertMacros,

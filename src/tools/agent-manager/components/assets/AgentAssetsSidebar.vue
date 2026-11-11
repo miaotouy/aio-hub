@@ -26,7 +26,7 @@ import {
   MoreFilled,
 } from "@element-plus/icons-vue";
 import Avatar from "@/components/common/Avatar.vue";
-import type { AssetGroup } from "../../types/agent";
+import type { AssetGroup } from "../../../../shared/agents/types";
 
 interface Props {
   selectedGroup: string;

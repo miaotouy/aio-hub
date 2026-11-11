@@ -4,8 +4,8 @@ import { ElRadioButton, ElRadioGroup } from "element-plus";
 import type { WireJsonValue } from "@aiohub/llm-core";
 import ChangesAndCacheView from "../ChangesAndCacheView.vue";
 import { projectSnapshot } from "../../../../../backend/chat/execution/request-snapshot-projection";
-import type { ChatRequestAttemptSnapshot } from "../../../types/requestSnapshot";
-import type { ChatSessionDetail } from "../../../types/session";
+import type { ChatRequestAttemptSnapshot } from "../../../../../shared/chat/types/requestSnapshot";
+import type { ChatSessionDetail } from "../../../../../shared/chat/session";
 
 const { list } = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock("../../../services/requestSnapshots", async () => {

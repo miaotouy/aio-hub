@@ -99,7 +99,7 @@ requestSettings: {
 
 涉及文件：
 
-- [`types/settings.ts`](../../types/settings.ts)
+- [`types/settings.ts`](../../../../shared/chat/types/settings.ts)
 - [`config/defaultSettings.ts`](../../../../shared/chat/default-settings.ts)
 - [`components/settings/settingsConfig.ts`](../../components/settings/settingsConfig.ts)
 - [`composables/settings/useChatSettings.ts`](../../composables/settings/useChatSettings.ts)

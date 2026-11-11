@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import type { GeminiSafetySetting } from "@/tools/llm-chat/types";
+import type { GeminiSafetySetting } from "@/shared/chat/llm";
 
 interface Props {
   modelValue?: GeminiSafetySetting[];

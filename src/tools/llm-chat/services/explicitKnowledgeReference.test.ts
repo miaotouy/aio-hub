@@ -3,7 +3,8 @@ import type {
   KnowledgeReference,
   KnowledgeToolSearchResponse,
 } from "@/shared/knowledge/types";
-import type { ChatMessageNode, ChatSessionDetail } from "../types";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type { ChatSessionDetail } from "../../../shared/chat/session";
 import {
   completeExplicitKnowledgeToolEvent,
   completeExplicitKnowledgeResearchEvent,

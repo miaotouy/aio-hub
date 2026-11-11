@@ -5,7 +5,8 @@ import {
   ChatStreamReceiver,
   type ChatStreamingDelta,
 } from "../chatStreamReceiver";
-import type { ChatMessageNode, ChatSessionDetail } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
 function node(
   content = "",
   role: ChatMessageNode["role"] = "assistant"

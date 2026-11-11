@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { isSamplingParameterUnsupported } from "@aiohub/llm-core";
-import type { LlmParameters } from "@/tools/llm-chat/types";
+import type { LlmParameters } from "@/shared/chat/llm";
 import type {
   LlmModelInfo,
   LlmParameterSupport,

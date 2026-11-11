@@ -148,7 +148,7 @@ it("counts merged text and separators when reporting formatter token differences
     messages: [msg("system", "a"), msg("system", "b"), msg("user", "hello")],
     agentConfig: { modelId: "model", parameters: {} },
     sharedData: new Map([["isPreviewMode", true]]),
-  } as unknown as import("../../../types/pipeline").PipelineContext;
+  } as unknown as import("../../../../../shared/chat/pipeline/types").PipelineContext;
   await messageFormatter.execute(context);
   expect(context.messages[0].content).toBe("a\n\n---\n\nb");
   expect(context.sharedData.get("postProcessingTokenDelta")).toBe(7);

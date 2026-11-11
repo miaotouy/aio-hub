@@ -27,8 +27,8 @@ import {
 } from "vue";
 import { clearCache } from "@chenglou/pretext";
 import { createModuleLogger } from "@/utils/logger";
-import type { ChatMessageNode } from "../../types";
-import type { ChatSettings } from "../../types/settings";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type { ChatSettings } from "../../../../shared/chat/types/settings";
 import {
   DEFAULT_MESSAGE_HEIGHT,
   MessageHeightCache,

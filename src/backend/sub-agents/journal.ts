@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { clearSubAgentSummary } from "../../shared/runtime/sub-agents";
 import type { GenerationJournalPorts } from "../chat/generation-journal";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
 import type { SessionWriteReceipt } from "../../shared/runtime/sessions";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";

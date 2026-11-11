@@ -8,13 +8,13 @@ import type { ChatPipelineScope } from "./pipeline-runtime";
 import type {
   ChatSessionDetail,
   ChatSessionIndex,
-  ChatMessageNode,
-  ContextCompressionConfig,
-} from "../../tools/llm-chat/types";
+} from "../../shared/chat/session";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
+import type { ContextCompressionConfig } from "../../shared/chat/llm";
 import type {
   CompressionResult,
   ContextCompressionTaskView,
-} from "../../tools/llm-chat/types/contextCompression";
+} from "../../shared/chat/types/contextCompression";
 import { createContextCompressor } from "./execution/context-compressor";
 import { createTopicNamer } from "./execution/topic-namer";
 import { ChatContextConfiguration } from "./context-configuration";

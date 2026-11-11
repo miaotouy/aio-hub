@@ -46,15 +46,9 @@ import {
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import type {
-  ChatAgent,
-  AgentEditData,
-} from "@/tools/agent-manager/types/agent";
-import type { AgentPreset } from "@/tools/agent-manager/types/agent";
-import {
-  AgentCategory,
-  AgentCategoryLabels,
-} from "@/tools/agent-manager/types/agent";
+import type { ChatAgent, AgentEditData } from "@/shared/agents/types";
+import type { AgentPreset } from "@/shared/agents/types";
+import { AgentCategory, AgentCategoryLabels } from "@/shared/agents/types";
 import type {
   ExportableAgent,
   AgentExportFile,

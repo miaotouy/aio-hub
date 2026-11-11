@@ -1,7 +1,7 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { computed, type Ref } from "vue";
-import type { ChatSessionDetail } from "../../types/session";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
 
 export interface SessionHistoryCommands {
   undo(): Promise<void>;

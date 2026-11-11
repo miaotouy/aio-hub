@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { effectScope, nextTick, ref, type EffectScope } from "vue";
-import type { AgentAsset } from "../../../types/agent";
+import type { AgentAsset } from "../../../../../shared/agents/types";
 import type {
   AssetDescriptionBatchResult,
   AssetDescriptionResult,

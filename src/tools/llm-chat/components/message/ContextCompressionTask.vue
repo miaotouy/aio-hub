@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { ChevronRight, Database, LoaderCircle, X } from "lucide-vue-next";
-import type { ContextCompressionTaskView } from "../../types/contextCompression";
+import type { ContextCompressionTaskView } from "../../../../shared/chat/types/contextCompression";
 
 const props = defineProps<{
   task: ContextCompressionTaskView;

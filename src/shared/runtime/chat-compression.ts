@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolAgentReference } from "./tools";
-import type { CompressionResult } from "../../tools/llm-chat/types/contextCompression";
+import type { CompressionResult } from "../chat/types/contextCompression";
 export interface ChatCompressionCommand {
   operationId: string;
   sessionId: string;

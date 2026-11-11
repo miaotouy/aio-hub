@@ -6,7 +6,7 @@ import type { LlmConfiguration } from "../../llm-apis/configuration/configuratio
 import type { BackgroundContextServices } from "../../background-runtime/context/services";
 import type { ContextRecallPort } from "../../background-runtime/host/context-recall";
 import type { BackendServices } from "../services";
-import type { PipelineContext } from "../../tools/llm-chat/types/pipeline";
+import type { PipelineContext } from "../../shared/chat/pipeline/types";
 import { stripLlmSecrets } from "../../utils/llm-secret/profiles";
 import { ChatContextConfiguration } from "./context-configuration";
 import { createContextAttachments } from "./context-attachments";

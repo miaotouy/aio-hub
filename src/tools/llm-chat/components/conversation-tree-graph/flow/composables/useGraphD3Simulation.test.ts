@@ -1,7 +1,7 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 import { ref } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatSessionDetail } from "../../../../types";
+import type { ChatSessionDetail } from "../../../../../../shared/chat/session";
 import { useGraphD3Simulation } from "./useGraphD3Simulation";
 
 vi.mock("@/utils/logger", () => ({

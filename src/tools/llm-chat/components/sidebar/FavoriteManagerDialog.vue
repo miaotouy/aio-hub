@@ -31,7 +31,7 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import { customMessage } from "@/utils/customMessage";
 import { formatRelativeTime } from "@/utils/time";
 import { useLlmChatStore } from "../../stores/llmChatStore";
-import type { ChatSessionIndex } from "../../types";
+import type { ChatSessionIndex } from "../../../../shared/chat/session";
 import type { FavoriteFolder } from "../../composables/storage/useChatStorageSeparated";
 
 const props = defineProps<{

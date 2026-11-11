@@ -132,7 +132,7 @@ import {
   ElMessageBox,
 } from "element-plus";
 import { Rank, Refresh } from "@element-plus/icons-vue";
-import type { ContextProcessorDescriptor } from "@/tools/llm-chat/types/pipeline";
+import type { ContextProcessorDescriptor } from "@/shared/chat/pipeline/types";
 import { customMessage } from "@/utils/customMessage";
 
 const emit = defineEmits<{

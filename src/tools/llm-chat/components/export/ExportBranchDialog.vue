@@ -142,8 +142,11 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import ExportOptionsPanel from "./ExportOptionsPanel.vue";
 import ExportPreviewSection from "./ExportPreviewSection.vue";
 import Avatar from "@/components/common/Avatar.vue";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
-import type { ChatMessageNode } from "../../types/message";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { processMessageAssetsSync } from "../../utils/agentAssetUtils";

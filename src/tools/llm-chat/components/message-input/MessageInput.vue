@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
-import type { VirtualTextAttachment } from "@/tools/llm-chat/types/virtual-attachment";
+import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import {
   ref,
@@ -40,7 +40,7 @@ import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSettings";
 import { useMessageInputStore } from "../../stores/messageInputStore";
 import type { Asset } from "@/types/asset-management";
-import type { ModelIdentifier } from "@/tools/llm-chat/types";
+import type { ModelIdentifier } from "@/shared/chat/llm";
 import type { KnowledgeReference } from "@/shared/knowledge/types";
 import { customMessage } from "@/utils/customMessage";
 import { useTranscriptionManager } from "@/tools/llm-chat/composables/features/useTranscriptionManager";

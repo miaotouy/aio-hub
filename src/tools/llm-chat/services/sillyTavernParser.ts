@@ -21,12 +21,12 @@
 
 import { convertMacros } from "../../../shared/worldbooks/macros";
 import { createModuleLogger } from "@/utils/logger";
+import type { ChatAgent, GreetingMessage } from "@/shared/agents/types";
 import type {
-  ChatAgent,
-  GreetingMessage,
-} from "@/tools/agent-manager/types/agent";
-import type { ChatMessageNode, InjectionStrategy } from "../types/message";
-import type { MessageRole } from "../types/common";
+  ChatMessageNode,
+  InjectionStrategy,
+} from "../../../shared/chat/types/message";
+import type { MessageRole } from "../../../shared/chat/types/common";
 import type { LlmParameters } from "../../../shared/chat/llm";
 import { pick } from "lodash-es";
 import type { ChatRegexConfig } from "../../../shared/chat/chat-regex";

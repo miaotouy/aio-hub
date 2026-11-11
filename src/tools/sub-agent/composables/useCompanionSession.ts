@@ -29,7 +29,7 @@ import { createModuleLogger } from "@/utils/logger";
 import { type BackgroundTaskSnapshot } from "@/services/background-tasks/types";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import { useChatCompanionDock } from "@/tools/llm-chat/composables/ui/useChatCompanionDock";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 
 /** 伴生视图呈现形态：侧栏伴生栏 / 画中画悬浮窗 */
 export type CompanionSessionMode = "sheet" | "pip";

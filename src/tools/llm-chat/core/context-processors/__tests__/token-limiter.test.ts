@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest";
 import { tokenLimiter } from "../token-limiter";
-import type { PipelineContext } from "../../../types/pipeline";
+import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../../shared/chat/context";
 import { getAttachmentBuffer } from "../../context-utils/attachment-binary";
 import { loadImageFromBuffer } from "@/utils/imageProcessor";

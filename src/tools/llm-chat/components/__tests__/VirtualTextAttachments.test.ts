@@ -6,7 +6,7 @@ import { ElMessageBox } from "element-plus";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
-import type { VirtualTextAttachment } from "../../types/virtual-attachment";
+import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 
 const output = vi.hoisted(() => ({ save: vi.fn(), publish: vi.fn() }));
 vi.mock("@/platform/native/dialog", () => ({ save: output.save }));

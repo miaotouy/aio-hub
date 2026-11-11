@@ -19,7 +19,7 @@ import ImageNode from "@/tools/rich-text-renderer/components/nodes/ImageNode.vue
 import HtmlBlockNode from "@/tools/rich-text-renderer/components/nodes/HtmlBlockNode.vue";
 import GenericHtmlNode from "@/tools/rich-text-renderer/components/nodes/GenericHtmlNode.vue";
 import { RICH_TEXT_CONTEXT_KEY } from "@/shared/rich-text/types";
-import type { AgentAsset, ChatAgent } from "../../types/agent";
+import type { AgentAsset, ChatAgent } from "../../../../shared/agents/types";
 import {
   initAgentAssetCache,
   processMessageAssetsSync,

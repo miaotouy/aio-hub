@@ -19,7 +19,7 @@ import { createPreviewBuilder } from "../../src/backend/chat/context-utils/previ
 import { DEFAULT_SETTINGS } from "../../src/shared/chat/default-settings";
 import { CONTEXT_ANCHORS } from "../../src/shared/chat/anchors";
 import { TokenCalculatorEngine } from "../../src/shared/tokenizers/token-calculator-engine";
-import type { PipelineContext } from "../../src/tools/llm-chat/types/pipeline";
+import type { PipelineContext } from "../../src/shared/chat/pipeline/types";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";

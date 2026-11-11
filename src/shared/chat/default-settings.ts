@@ -19,7 +19,7 @@ import { createDefaultChatRegexConfig } from "./chat-regex";
 import { DEFAULT_RETRY_STATUS_CODES } from "./retry-status-codes";
 import { createCompactToolbarLayout } from "./input-toolbar";
 import { createDefaultMessageToolbarLayout } from "./message-toolbar";
-import type { ChatSettings } from "../../tools/llm-chat/types/settings";
+import type { ChatSettings } from "./types/settings";
 import { DEFAULT_CONTINUATION_SETTINGS } from "../../llm-apis/continuation";
 
 /**

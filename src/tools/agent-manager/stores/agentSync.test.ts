@@ -3,7 +3,7 @@
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises } from "@vue/test-utils";
-import type { ChatAgent } from "../types/agent";
+import type { ChatAgent } from "../../../shared/agents/types";
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   load: vi.fn(),

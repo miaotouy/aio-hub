@@ -23,7 +23,7 @@
  */
 
 import { isStopword } from "./stopwords";
-import type { ContextLogger } from "../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../chat/pipeline/ports";
 
 // ─── 类型定义 ───────────────────────────────────────────────
 

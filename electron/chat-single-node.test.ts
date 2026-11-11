@@ -9,16 +9,16 @@ import {
 import type {
   SingleNodeExecuteParams,
   CreateNodeConfig,
-} from "../src/tools/llm-chat/core/execution/types";
+} from "../src/backend/chat/execution/types";
+import type { ChatMessageNode } from "../src/shared/chat/types/message";
 import type {
-  ChatMessageNode,
   ChatSessionDetail,
   ChatSessionIndex,
-} from "../src/tools/llm-chat/types";
-import type { ChatSettings } from "../src/tools/llm-chat/types/settings";
+} from "../src/shared/chat/session";
+import type { ChatSettings } from "../src/shared/chat/types/settings";
 import type { LlmRequestOptions, LlmResponse } from "../src/llm-apis/common";
 import type { Asset } from "../src/types/asset-management";
-import type { PipelineContext } from "../src/tools/llm-chat/types/pipeline";
+import type { PipelineContext } from "../src/shared/chat/pipeline/types";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -158,7 +158,7 @@ function fixture() {
       reportError: vi.fn(),
       createRecorder: vi.fn<
         SingleNodeExecutionPorts["snapshots"]["createRecorder"]
-      >(() => ({ capture, supplement })),
+      >(() => ({ capture, supplement, flush: async () => {} })),
     },
     logger: { info: vi.fn(), warn: vi.fn() },
   } satisfies SingleNodeExecutionPorts;

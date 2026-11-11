@@ -18,7 +18,7 @@
 import { computed, ref } from "vue";
 import { useMeasuredVirtualizer } from "@/composables/useMeasuredVirtualizer";
 import { useAgentStore } from "../../stores/agentStore";
-import type { ChatAgent } from "../../types/agent";
+import type { ChatAgent } from "../../../../shared/agents/types";
 import { Search, Plus } from "@element-plus/icons-vue";
 import Avatar from "@/components/common/Avatar.vue";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";

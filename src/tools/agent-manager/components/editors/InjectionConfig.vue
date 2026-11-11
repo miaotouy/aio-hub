@@ -125,7 +125,7 @@
 import { ref, watch, computed } from "vue";
 import { InfoFilled } from "@element-plus/icons-vue";
 import { useAnchorRegistry } from "@/tools/llm-chat/composables/ui/useAnchorRegistry";
-import type { InjectionStrategy } from "@/tools/llm-chat/types";
+import type { InjectionStrategy } from "@/shared/chat/types/message";
 
 type InjectionMode = "default" | "depth" | "advanced_depth" | "anchor";
 

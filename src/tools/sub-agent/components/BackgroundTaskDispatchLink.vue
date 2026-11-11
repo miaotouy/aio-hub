@@ -35,7 +35,7 @@ import {
   MessageSquarePlus,
   Send,
 } from "lucide-vue-next";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import {
   type BackgroundTaskActivity,
   type BackgroundTaskLinkSnapshot,

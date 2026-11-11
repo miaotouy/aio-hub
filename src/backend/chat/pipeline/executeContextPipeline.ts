@@ -6,8 +6,8 @@ import { PresetConfigurationError } from "@aiohub/agent-preset-core";
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../tools/llm-chat/types/pipeline";
-import type { ContextLogger } from "../../../tools/llm-chat/core/pipeline/ports";
+} from "../../../shared/chat/pipeline/types";
+import type { ContextLogger } from "../../../shared/chat/pipeline/ports";
 
 export interface ContextPipelinePorts {
   logger: ContextLogger;

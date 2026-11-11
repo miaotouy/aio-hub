@@ -101,7 +101,7 @@ AIO Hub 已经具备亮暗模式、主题色、壁纸、透明度、毛玻璃、
 
 `src/tools/llm-chat/composables/ui/useLlmChatUiState.ts` 当前维护全局单例的 `currentAgentId`。主动选择角色时还会把角色写入当前会话的 `displayAgentId`。
 
-`src/tools/llm-chat/types/session.ts` 已经有 `displayAgentId`，这对角色主题非常重要：
+`src/shared/chat/session.ts` 已经有 `displayAgentId`，这对角色主题非常重要：
 
 - `currentAgentId` 更像当前 UI 选中项；
 - `displayAgentId` 是会话持久化的展示角色；
@@ -119,7 +119,7 @@ AIO Hub 已经具备亮暗模式、主题色、壁纸、透明度、毛玻璃、
 
 ### 3.3 Agent 数据与资产系统
 
-`src/tools/agent-manager/types/agent.ts` 已有：
+`src/shared/agents/types.ts` 已有：
 
 - `icon`；
 - `assetGroups`；
@@ -957,7 +957,7 @@ const variant = useCharacterComponentVariant("message");
 
 实现 Phase 1 时大致涉及：
 
-- `src/tools/agent-manager/types/agent.ts`：新增 presentation 类型/字段；
+- `src/shared/agents/types.ts`：新增 presentation 类型/字段；
 - `src/tools/agent-manager/types/agentImportExport.ts`：导出类型；
 - AgentEditor：新增角色主题设置区块；
 - `src/tools/llm-chat/LLMChat.vue`：接入 scope/backdrop；

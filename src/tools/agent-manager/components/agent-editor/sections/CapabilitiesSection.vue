@@ -21,7 +21,7 @@ import { MagicStick, Folder, Collection } from "@element-plus/icons-vue";
 import MacroSelector from "../../selectors/MacroSelector.vue";
 import type { MacroDefinition } from "@/tools/llm-chat/macro-engine";
 import { MacroProcessor } from "@/tools/llm-chat/macro-engine/MacroProcessor";
-import type { ChatAgent } from "../../../types/agent";
+import type { ChatAgent } from "../../../../../shared/agents/types";
 
 // 宏示例常量（避免格式化工具添加空格）
 const timeMacro = "{{time}}";

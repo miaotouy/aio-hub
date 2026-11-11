@@ -22,10 +22,10 @@ import {
 } from "../../utils/zipDocumentParser";
 import { toPipelineAttachment } from "../../shared/chat/pipeline-attachment";
 import type { BackgroundContextServices } from "../../background-runtime/context/services";
-import type { ChatSettings } from "../../tools/llm-chat/types/settings";
+import type { ChatSettings } from "../../shared/chat/types/settings";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type { Asset } from "../../types/asset-management";
-import type { ContextLogger } from "../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../../shared/chat/pipeline/ports";
 export const contextUnavailable = (name: string): never => {
   throw new ContextDependencyError(name + "尚待接入后台，请在该能力接入后重试");
 };

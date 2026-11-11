@@ -3,7 +3,7 @@
 // Licensed under the Apache License, Version 2.0 (the "License");
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PipelineContext } from "../../../types/pipeline";
+import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
 import { RecallProcessor } from "../recall-processor";
 
 const resolvePlaceholderRetrieval = vi.hoisted(() => vi.fn());

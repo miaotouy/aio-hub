@@ -12,12 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { MacroRegistry } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroRegistry } from "../runtime/registry";
 import {
   MacroPhase,
   MacroType,
 } from "../../../../shared/chat/macros/definitions";
-import type { MacroDefinition } from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
 import {
   parseRecallPlaceholder,
   serializeRecallPlaceholder,

@@ -25,7 +25,7 @@ import {
 } from "lucide-vue-next";
 import { KnowledgeBaseIcon, RecallIcon } from "@aiohub/tool-icons";
 import type { Component } from "vue";
-import type { LlmParameters } from "@/tools/llm-chat/types";
+import type { LlmParameters } from "@/shared/chat/llm";
 import {
   modelParameterSearchItems,
   contextParameterSearchItems,

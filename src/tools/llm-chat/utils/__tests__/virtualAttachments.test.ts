@@ -6,7 +6,7 @@ import {
   textCharacterCount,
 } from "../../../../shared/chat/virtual-attachments";
 import { fromVirtualTextAttachment } from "../../../../shared/chat/pipeline-attachment";
-import type { PipelineContext } from "../../types/pipeline";
+import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
 
 vi.mock("../../core/context-utils/attachment-resolver", () => ({
   getTranscriptionAsset: vi.fn(),

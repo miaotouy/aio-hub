@@ -5,7 +5,7 @@ const { store, currentAgentId, input } = vi.hoisted(() => ({
     temporaryModel: { value: null },
     virtualAttachments: {
       value:
-        [] as import("../../types/virtual-attachment").VirtualTextAttachment[],
+        [] as import("../../../../shared/chat/types/virtual-attachment").VirtualTextAttachment[],
     },
     attachmentCount: { value: 0 },
     getContent: vi.fn(() => "原有问题"),

@@ -1,10 +1,10 @@
 # 关键类型定义 (Key Types)
 
-本文档汇总 `llm-chat` 中最常被引用的核心类型，便于跨模块的开发者快速查阅。完整定义见 [`types/`](../../types/) 目录。
+本文档汇总 `llm-chat` 中最常被引用的核心类型，便于跨模块的开发者快速查阅。消息、历史、设置与请求快照定义见 [`shared/chat/types/`](../../../../shared/chat/types/)，会话定义见 [`shared/chat/session.ts`](../../../../shared/chat/session.ts)。管道执行契约位于 [`shared/chat/pipeline/`](../../../../shared/chat/pipeline/)，执行器端口位于 [`backend/chat/execution/types.ts`](../../../../backend/chat/execution/types.ts)。
 
 ## 1. `ChatMessageNode` — 树的基本构建块
 
-定义文件：[`types/message.ts`](../../types/message.ts)。
+定义文件：[`types/message.ts`](../../../../shared/chat/types/message.ts)。
 
 - `id`, `parentId`, `childrenIds`: 定义树结构。
 - `role`, `content`, `status`: 消息基本信息。
@@ -12,7 +12,7 @@
 - `isEnabled`: 核心状态，标记节点内容是否参与上下文构建。
 - `injectionStrategy`: 注入策略，支持高级深度配置 (`depthConfig`)。
 - `modelMatch`: 按模型 ID 或渠道名称正则表达式过滤消息的生效范围。
-- `metadata`: 存储丰富元数据（完整字段定义见 [`types/message.ts`](../../types/message.ts)），核心分组如下：
+- `metadata`: 存储丰富元数据（完整字段定义见 [`types/message.ts`](../../../../shared/chat/types/message.ts)），核心分组如下：
 
 ### 1.1 配置快照
 
@@ -78,7 +78,7 @@
 
 ### 1.10 会话变量
 
-- `sessionVariableSnapshot`（[`SessionVariableSnapshot`](../../types/sessionVariable.ts:85)，由 `variable-processor` 写入的最近变量快照与变更列表）
+- `sessionVariableSnapshot`（[`SessionVariableSnapshot`](../../../../shared/chat/types/sessionVariable.ts)，由 `variable-processor` 写入的最近变量快照与变更列表）
 
 ### 1.11 流式预览与其它
 
@@ -94,17 +94,17 @@
 
 ## 2. `ChatSessionIndex` — 会话的轻量索引
 
-用于列表展示，对应 `sessions-index.json` 中的条目。
+用于列表展示，由后台 SQLite 会话仓储的索引投影返回。
 
 - `id`: 会话唯一标识符。
 - `name`: 会话标题。
-- `displayAgentId`: 用于 UI 展示的智能体 ID（当前活动路径最新助手消息所使用的智能体，可为空）。
+- `displayAgentId`: 用于 UI 展示的智能体 ID（完整消息树最新助手消息所使用的智能体，可为空；窗口可按阅读路径派生）。
 - `messageCount`: 缓存的有效消息总数（排除根节点和未固化开场白），用于列表性能优化。
 - `createdAt` / `updatedAt`: 创建与最后更新时间戳。
 
 ## 3. `ChatSessionDetail` — 会话的完整数据
 
-按需异步加载，对应 `sessions/{sessionId}.json`。
+按需异步加载，由后台 SQLite 会话仓储保存完整消息树与撤销历史。
 
 - `id`: 与索引中的 `id` 对应。
 - `updatedAt`: 最后更新时间戳（用于同步校验）。

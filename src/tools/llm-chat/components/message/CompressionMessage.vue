@@ -18,12 +18,12 @@
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { computed, ref, watch, provide, nextTick, inject } from "vue";
 import { useResizeObserver } from "@vueuse/core";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type { MessageRole } from "../../../../shared/chat/types/common";
 import type {
-  ChatMessageNode,
-  MessageRole,
   ChatSessionIndex,
   ChatSessionDetail,
-} from "../../types";
+} from "../../../../shared/chat/session";
 import {
   ChevronRight,
   Database,

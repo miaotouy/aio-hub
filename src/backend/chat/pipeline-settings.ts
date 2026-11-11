@@ -15,7 +15,7 @@ import type {
   ChatPipelineSettingsSave,
   ChatPipelineSettingsSnapshot,
 } from "../../shared/runtime/chat-pipeline-settings";
-import type { ContextProcessorDescriptor } from "../../tools/llm-chat/types/pipeline";
+import type { ContextProcessorDescriptor } from "../../shared/chat/pipeline/types";
 function ids(v: unknown): string[] {
   if (
     !Array.isArray(v) ||

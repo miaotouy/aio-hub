@@ -566,8 +566,9 @@ import {
 } from "@element-plus/icons-vue";
 import customMessage from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import type { ChatSettings } from "../../../types/settings";
-import type { ChatSessionDetail, ChatMessageNode } from "../../../types";
+import type { ChatSettings } from "../../../../../shared/chat/types/settings";
+import type { ChatSessionDetail } from "../../../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 import { useFlowTreeGraph } from "./composables/useFlowTreeGraph";
 import { useGraphStats } from "./composables/useGraphStats";
 import { useLlmChatStore } from "../../../stores/llmChatStore";

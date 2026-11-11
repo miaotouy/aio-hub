@@ -6,8 +6,8 @@ import {
   assertPresetComposition,
   presetMessageRevision,
 } from "@aiohub/agent-preset-core";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
-import type { PresetMessageGroup } from "../../types/agent";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import PresetCompositionEditor from "../editors/PresetCompositionEditor.vue";
 const props = defineProps<{

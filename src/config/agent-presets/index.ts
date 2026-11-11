@@ -19,7 +19,7 @@
  * 配置文件和资产现在统一存放于 public/agent-presets/{id}/ 目录下。
  */
 
-import { AgentCategory } from "@/tools/llm-chat/types";
+import { AgentCategory } from "@/shared/agents/types";
 
 export interface AgentPresetMetadata {
   id: string;

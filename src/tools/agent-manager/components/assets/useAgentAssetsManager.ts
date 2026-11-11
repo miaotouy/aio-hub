@@ -29,7 +29,11 @@ import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
 import { useClipboard } from "@vueuse/core";
-import type { AgentAsset, AssetType, AssetGroup } from "../../types/agent";
+import type {
+  AgentAsset,
+  AssetType,
+  AssetGroup,
+} from "../../../../shared/agents/types";
 
 const errorHandler = createModuleErrorHandler("AgentAssetsManager");
 const logger = createModuleLogger("AgentAssetsManager");

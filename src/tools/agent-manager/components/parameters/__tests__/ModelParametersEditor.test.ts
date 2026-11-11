@@ -1,7 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { reactive, ref, type ComponentPublicInstance } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LlmParameters } from "@/tools/llm-chat/types";
+import type { LlmParameters } from "@/shared/chat/llm";
 
 // 保护跨页参数保留、旧配置启用状态与模型能力契约，避免只检查文案或组件实现。
 const mocks = vi.hoisted(() => ({

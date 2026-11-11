@@ -13,8 +13,8 @@
 // limitations under the License.
 
 import type { Ref } from "vue";
-import type { ChatSessionDetail } from "../../types/session";
-import type { ChatMessageNode } from "../../types/message";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { completeAndDisposeStreamingMessageSource } from "../../composables/chat/useStreamingMessageSources";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";

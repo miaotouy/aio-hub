@@ -18,7 +18,7 @@ import {
   normalizeMessageToolbarLayout,
 } from "../../../../shared/chat/message-toolbar";
 import { reorderToolbarIds } from "../../../../shared/chat/input-toolbar";
-import type { MessageToolbarLayout } from "../../types/message-toolbar";
+import type { MessageToolbarLayout } from "../../../../shared/chat/types/message-toolbar";
 
 const props = defineProps<{
   modelValue: boolean;

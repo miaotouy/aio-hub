@@ -4,7 +4,10 @@ import { backendChatTokenClient } from "@/services/backend-chat-token-client";
 import { useChatStorageSeparated } from "../composables/storage/useChatStorageSeparated";
 import { isSessionVolatile } from "../composables/session/useSessionManager";
 import { createModuleLogger } from "@/utils/logger";
-import type { ChatSessionDetail, ChatSessionIndex } from "../types/session";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../shared/chat/session";
 const logger = createModuleLogger("llm-chat/token-metadata");
 async function update(
   index: ChatSessionIndex,

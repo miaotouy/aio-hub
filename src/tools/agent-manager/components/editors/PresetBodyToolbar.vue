@@ -8,7 +8,7 @@ import {
   Document,
 } from "@element-plus/icons-vue";
 import { Book, Variable } from "lucide-vue-next";
-import type { VariableConfig } from "@/tools/llm-chat/types/sessionVariable";
+import type { VariableConfig } from "@/shared/chat/types/sessionVariable";
 import type { MacroDefinition } from "@/tools/llm-chat/macro-engine";
 import type RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import * as monaco from "@/utils/monaco";

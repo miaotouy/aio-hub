@@ -2,7 +2,7 @@ import {
   assertPresetComposition,
   presetMessageRevision,
 } from "@aiohub/agent-preset-core";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -32,14 +32,14 @@ import { copyAgentInBackground } from "../services/agentCopyClient";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createDefaultAgentTemplate } from "../config/defaultAgentTemplate";
 import { useAgentStorage } from "../composables/storage/useAgentStorage";
-import type { ChatAgent } from "../types/agent";
+import type { ChatAgent } from "../../../shared/agents/types";
 import { reconcilePresetGroupSelection } from "../utils/presetGroupSelection";
 import type { LlmParameters } from "@/shared/chat/llm";
 import { normalizeAgentKnowledgeAccess } from "@/tools/knowledge-base/services/access";
 import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
   DEFAULT_SUB_AGENT_CONFIG,
-} from "../types/agent";
+} from "../../../shared/agents/types";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
@@ -413,7 +413,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
     },
 
     async saveAgentFromEditor(
-      data: import("../types/agent").AgentEditData,
+      data: import("../../../shared/agents/types").AgentEditData,
       agentId: string,
       create = false
     ): Promise<string> {

@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 import { migrateAgent } from "../agentMigrationService";
-import type { ChatAgent } from "../../types/agent";
+import type { ChatAgent } from "../../../../shared/agents/types";
 
 function legacyAgent(): ChatAgent {
   return {

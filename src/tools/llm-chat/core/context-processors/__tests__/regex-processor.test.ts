@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it, vi } from "vitest";
-import type { PipelineContext } from "../../../types/pipeline";
+import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../../shared/chat/context";
 import type { ChatRegexConfig, ChatRegexRule } from "../../../../../shared/chat/chat-regex";
 const state = vi.hoisted(() => ({

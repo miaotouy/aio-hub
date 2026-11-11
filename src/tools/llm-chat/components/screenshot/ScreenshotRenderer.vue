@@ -16,8 +16,11 @@
 
 <script setup lang="ts">
 import { computed, provide, ref } from "vue";
-import type { ChatMessageNode } from "../../types";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../../shared/chat/session";
 import { useMessageLayout } from "../../composables/ui/useMessageLayout";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useChatSettings } from "../../composables/settings/useChatSettings";

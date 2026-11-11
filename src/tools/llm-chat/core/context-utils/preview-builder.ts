@@ -8,7 +8,7 @@ import { assetManagerEngine } from "../../../../composables/useAssetManager";
 import { useTranscriptionManager } from "../../composables/features/useTranscriptionManager";
 import { createPreviewBuilder } from "../../../../backend/chat/context-utils/preview-runtime";
 export const buildPreviewDataFromContext = (
-  context: import("../../types/pipeline").PipelineContext
+  context: import("../../../../shared/chat/pipeline/types").PipelineContext
 ) =>
   createPreviewBuilder({
     getContextTokenCalculator,

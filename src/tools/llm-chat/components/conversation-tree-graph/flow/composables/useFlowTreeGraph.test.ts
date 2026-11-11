@@ -3,7 +3,7 @@ import { defineComponent, h, nextTick, reactive, ref } from "vue";
 import { mount } from "@vue/test-utils";
 import { useVueFlow, VueFlow } from "@vue-flow/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatSessionDetail } from "../../../../types";
+import type { ChatSessionDetail } from "../../../../../../shared/chat/session";
 import { useFlowTreeGraph } from "./useFlowTreeGraph";
 
 const { palette, layoutFixture } = vi.hoisted(() => ({

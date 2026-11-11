@@ -2,7 +2,7 @@
 import { AtSign, BookOpen, Pencil, Sparkles } from "lucide-vue-next";
 import { WebCanvasIcon } from "@aiohub/tool-icons";
 import type { Component } from "vue";
-import type { InputToolbarStatusId } from "../../../types/input-toolbar";
+import type { InputToolbarStatusId } from "../../../../../shared/chat/types/input-toolbar";
 
 export const INPUT_TOOLBAR_STATUSES: {
   id: InputToolbarStatusId;

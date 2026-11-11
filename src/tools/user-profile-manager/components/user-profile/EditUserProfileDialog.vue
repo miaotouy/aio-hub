@@ -53,7 +53,7 @@ import {
   type UserProfile,
   type UserProfileUpdateData,
   createDefaultUserProfileConfig,
-} from "../../types/profile";
+} from "../../../../shared/user-profiles/types";
 
 interface Props {
   visible: boolean;

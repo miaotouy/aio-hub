@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { PipelineContext } from "../../../src/tools/llm-chat/types/pipeline";
+import type { PipelineContext } from "../../../src/shared/chat/pipeline/types";
 
 export interface ContextProbeOptions {
   id: string;

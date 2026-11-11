@@ -21,7 +21,7 @@ export function sanitizeImportedAgent(agent: Partial<ChatAgent>): ChatAgent {
   delete source.repositoryRevision;
   migrateAgent(source);
   source.presetMessages = (source.presetMessages ?? []).map(
-    (message: import("../../tools/llm-chat/types").ChatMessageNode) =>
+    (message: import("../../shared/chat/types/message").ChatMessageNode) =>
       importPresetMessage(message)
   );
   source.presetMessages = normalizePresetGroupState(

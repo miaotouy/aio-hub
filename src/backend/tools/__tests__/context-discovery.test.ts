@@ -12,7 +12,7 @@ import {
 } from "../../../shared/agents/types";
 import { createBackendMacroScope } from "../../chat/macros";
 import { executeContextPipeline } from "../../chat/pipeline/executeContextPipeline";
-import type { PipelineContext } from "../../../tools/llm-chat/types/pipeline";
+import type { PipelineContext } from "../../../shared/chat/pipeline/types";
 
 const owners: ReturnType<typeof createToolFixture>[] = [];
 const logger = { debug() {}, info() {}, warn() {}, error() {} };

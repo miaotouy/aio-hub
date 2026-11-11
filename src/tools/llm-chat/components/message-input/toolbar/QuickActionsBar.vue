@@ -15,7 +15,10 @@
 -->
 
 <script setup lang="ts">
-import type { QuickAction, QuickActionSet } from "../../../types/quick-action";
+import type {
+  QuickAction,
+  QuickActionSet,
+} from "../../../../../shared/quick-actions/types";
 
 const props = defineProps<{
   activeActionSets: QuickActionSet[];

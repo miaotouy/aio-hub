@@ -7,7 +7,7 @@ import {
   type AssetDescriptionBinding,
   type AssetDescriptionResult,
 } from "@/shared/runtime/agent-asset-descriptions";
-import type { AgentAsset, AssetGroup } from "../types/agent";
+import type { AgentAsset, AssetGroup } from "../../../shared/agents/types";
 export { ASSET_DESCRIPTION_TYPE_LABELS } from "@/shared/runtime/agent-asset-descriptions";
 export type { AssetDescriptionBinding } from "@/shared/runtime/agent-asset-descriptions";
 export interface AssetDescriptionOperation<T> {

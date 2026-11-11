@@ -17,13 +17,10 @@
  * 提供宏执行时需要的所有数据和状态
  */
 
-import type {
-  ChatAgent,
-  ChatMessageNode,
-  ChatSessionIndex,
-  ChatSessionDetail,
-} from "../../../tools/llm-chat/types";
-import type { UserProfile } from "../../../tools/llm-chat/types";
+import type { ChatAgent } from "../../agents/types";
+import type { ChatMessageNode } from "../types/message";
+import type { ChatSessionIndex, ChatSessionDetail } from "../session";
+import type { UserProfile } from "../../user-profiles/types";
 
 /**
  * 宏执行上下文

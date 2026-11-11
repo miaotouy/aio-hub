@@ -30,7 +30,11 @@ import { useClipboard } from "@vueuse/core";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 import DropZone from "@/components/common/DropZone.vue";
-import type { AgentAsset, AssetGroup, AssetType } from "../../types/agent";
+import type {
+  AgentAsset,
+  AssetGroup,
+  AssetType,
+} from "../../../../shared/agents/types";
 
 import { useAgentAssetsManager } from "./useAgentAssetsManager";
 import AgentAssetsSidebar from "./AgentAssetsSidebar.vue";

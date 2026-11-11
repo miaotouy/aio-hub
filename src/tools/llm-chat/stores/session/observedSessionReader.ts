@@ -1,7 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { Ref } from "vue";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../../shared/chat/session";
 import type { SessionSnapshot } from "@/shared/runtime/sessions";
 type ObservedSession = Pick<SessionSnapshot, "index" | "detail">;
 interface Ports {

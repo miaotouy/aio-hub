@@ -16,7 +16,7 @@ import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/pro
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../../tools/llm-chat/types/pipeline";
+} from "../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../shared/chat/context";
 import type { RecallRetrievalRequest } from "../../../../tools/recall/types/retrieval";
 import {
@@ -34,7 +34,7 @@ import {
 } from "../../context-utils/runtime-context";
 
 import { runContextOperation } from "../runContextOperation";
-import type { RecallProcessorPorts } from "../../../../tools/llm-chat/core/pipeline/service-ports";
+import type { RecallProcessorPorts } from "../service-ports";
 
 /** Original processor with execution-owned host services. */
 export function createRecallProcessors({

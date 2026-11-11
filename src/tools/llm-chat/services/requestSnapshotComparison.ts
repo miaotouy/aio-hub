@@ -1,11 +1,11 @@
 import type { TokenUsage } from "@aiohub/llm-core";
-import type { ChatSessionDetail } from "../types/session";
+import type { ChatSessionDetail } from "../../../shared/chat/session";
 import type {
   ChatRequestAttemptSnapshot,
   SnapshotContentPart,
   SnapshotMessageItem,
   SnapshotSource,
-} from "../types/requestSnapshot";
+} from "../../../shared/chat/types/requestSnapshot";
 
 export function defaultSnapshot(
   attempts: ChatRequestAttemptSnapshot[],

@@ -4,8 +4,8 @@ import type { Ref } from "vue";
 import type {
   ChatSessionDetail,
   ChatSessionIndex,
-  ChatMessageNode,
-} from "../../types";
+} from "../../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type { Asset } from "@/types/asset-management";
 import type { SessionTreeMutation } from "@/shared/chat/tree";
 import { useLlmChatUiState } from "../ui/useLlmChatUiState";

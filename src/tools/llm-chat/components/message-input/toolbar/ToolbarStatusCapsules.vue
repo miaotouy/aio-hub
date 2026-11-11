@@ -23,7 +23,7 @@ import { useInputPanel } from "@/composables/useInputPanel";
 import type { ContextPreviewData } from "../../../../../shared/chat/context";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useMessageInputStore } from "../../../stores/messageInputStore";
-import { DEFAULT_TOOL_CALL_CONFIG } from "@/tools/agent-manager/types/agent";
+import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 
 const props = defineProps<{
   isDetached?: boolean;

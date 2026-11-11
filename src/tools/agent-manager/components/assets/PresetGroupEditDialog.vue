@@ -80,7 +80,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import type { PresetMessageGroup } from "../../types/agent";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { customMessage } from "@/utils/customMessage";
 

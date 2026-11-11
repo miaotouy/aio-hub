@@ -17,13 +17,13 @@ import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../../tools/llm-chat/types/pipeline";
+} from "../../../../shared/chat/pipeline/types";
 import type { LlmMessageContent } from "../../../../llm-apis/common";
-import type { ContextResizeOptions as ResizeOptions } from "../../../../tools/llm-chat/core/pipeline/service-ports";
+import type { ContextResizeOptions as ResizeOptions } from "../service-ports";
 import type { PipelineAttachment } from "../../../../shared/chat/pipeline-attachment";
 
 import { runContextOperation } from "../runContextOperation";
-import type { AssetResolverPorts } from "../../../../tools/llm-chat/core/pipeline/service-ports";
+import type { AssetResolverPorts } from "../service-ports";
 
 /** Original processor with execution-owned host services. */
 export function createAssetResolver({

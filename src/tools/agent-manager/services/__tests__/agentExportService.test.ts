@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, it, expect, vi } from "vitest";
-import type { ChatAgent } from "../../types/agent";
+import type { ChatAgent } from "../../../../shared/agents/types";
 import { exportAgents } from "../agentExportService";
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ChatMessageNode } from "@/tools/llm-chat/types/message";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { LlmParameters } from "@/shared/chat/llm";
 import type {
   AgentCategory,
@@ -20,7 +20,7 @@ import type {
   AssetGroup,
   GreetingMessage,
   PresetMessageGroup,
-} from "./agent";
+} from "../../../shared/agents/types";
 import type {
   LlmThinkRule,
   RichTextRendererStyleOptions,

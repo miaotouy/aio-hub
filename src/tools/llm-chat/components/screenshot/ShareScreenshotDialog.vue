@@ -95,8 +95,11 @@ import {
   type ScreenshotRenderOptions,
 } from "./screenshotTypes";
 import { useScreenshotGenerator } from "../../composables/features/useScreenshotGenerator";
-import type { ChatMessageNode } from "../../types";
-import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type {
+  ChatSessionIndex,
+  ChatSessionDetail,
+} from "../../../../shared/chat/session";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 

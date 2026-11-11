@@ -6,7 +6,7 @@ import { customMessage } from "@/utils/customMessage";
 import type {
   SessionVariableSnapshot,
   VariableChange,
-} from "../../types/sessionVariable";
+} from "../../../../shared/chat/types/sessionVariable";
 
 /** Small shared state survives disposal of both popover and detail presentation. */
 export interface VariableSnapshotViewState {

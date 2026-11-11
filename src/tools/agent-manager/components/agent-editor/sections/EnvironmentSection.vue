@@ -18,7 +18,7 @@
 import { inject, computed, onMounted } from "vue";
 import { InfoFilled } from "@element-plus/icons-vue";
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
-import { DEFAULT_AGENT_EXTENSION_CONFIG } from "@/tools/agent-manager/types/agent";
+import { DEFAULT_AGENT_EXTENSION_CONFIG } from "@/shared/agents/types";
 
 const toolContextMacro = "{{tool_context}}";
 

@@ -5,7 +5,10 @@ import {
   recalculateNodeTokens,
   fillMissingTokenMetadata,
 } from "../tokenMetadata";
-import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
+import type {
+  ChatSessionIndex,
+  ChatSessionDetail,
+} from "../../../../shared/chat/session";
 const state = vi.hoisted(() => ({
   update: vi.fn(),
   flush: vi.fn(),

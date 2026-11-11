@@ -1,13 +1,13 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ChatSessionDetail } from "./session";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "./types/message";
 import type {
   HistoryEntry,
   HistoryDelta,
   HistoryActionTag,
   HistoryContext,
-} from "../../tools/llm-chat/types/history";
+} from "./types/history";
 import { stableJson } from "../runtime/json";
 import type { JsonValue } from "../runtime/tools";
 import { clearNodeTokenCache, NODE_TOKEN_CACHE_FIELDS } from "./content";

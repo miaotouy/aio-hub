@@ -692,11 +692,11 @@ import {
 import { diffLines, diffWordsWithSpace, type Change } from "diff";
 import InfoCard from "@/components/common/InfoCard.vue";
 import { customMessage } from "@/utils/customMessage";
-import type { ChatSessionDetail } from "../../types/session";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import type {
   ChatRequestAttemptSnapshot,
   SnapshotSource,
-} from "../../types/requestSnapshot";
+} from "../../../../shared/chat/types/requestSnapshot";
 import {
   requestSnapshots,
   loadSnapshotSettings,

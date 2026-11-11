@@ -23,20 +23,20 @@
  */
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
-import type { AgentPreset } from "@/tools/llm-chat/types";
-import { AgentCategory } from "@/tools/llm-chat/types";
+import type { AgentPreset } from "@/shared/agents/types";
+import { AgentCategory } from "@/shared/agents/types";
 
 // 动态导入核心类型定义和架构文档，确保预设内容与源码同步
 // @ts-ignore
-import agentTypes from "@/tools/agent-manager/types/agent.ts?raw";
+import agentTypes from "@/shared/agents/types.ts?raw";
 // @ts-ignore
-import messageTypes from "@/tools/llm-chat/types/message.ts?raw";
+import messageTypes from "@/shared/chat/types/message.ts?raw";
 // @ts-ignore
 import llmTypes from "@/shared/chat/llm.ts?raw";
 // @ts-ignore
 import chatRegexTypes from "@/shared/chat/chat-regex.ts?raw";
 // @ts-ignore
-import sessionVariableTypes from "@/tools/llm-chat/types/sessionVariable.ts?raw";
+import sessionVariableTypes from "@/shared/chat/types/sessionVariable.ts?raw";
 // @ts-ignore
 import architectureDoc from "@/tools/llm-chat/ARCHITECTURE.md?raw";
 

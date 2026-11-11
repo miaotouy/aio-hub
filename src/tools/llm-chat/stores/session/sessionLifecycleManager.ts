@@ -13,13 +13,13 @@
 // limitations under the License.
 
 import { ref, type Ref } from "vue";
-import type { RecoveryState } from "../../types/persistence";
-import type { ChatMessageNode } from "../../types/message";
+import type { RecoveryState } from "../../../../shared/chat/types/persistence";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type {
   ChatSessionDetail,
   ChatSessionDraft,
   ChatSessionIndex,
-} from "../../types/session";
+} from "../../../../shared/chat/session";
 import type { FavoriteFolder } from "../../composables/storage/useChatStorageSeparated";
 import {
   refreshLiveGreetingsIfNeeded,

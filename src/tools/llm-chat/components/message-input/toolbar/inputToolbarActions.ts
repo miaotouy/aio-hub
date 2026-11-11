@@ -23,7 +23,7 @@ import {
   Unlock,
   Eraser,
 } from "lucide-vue-next";
-import type { InputToolbarActionId } from "../../../types/input-toolbar";
+import type { InputToolbarActionId } from "../../../../../shared/chat/types/input-toolbar";
 
 export interface ToolbarActionDefinition {
   id: InputToolbarActionId;

@@ -24,10 +24,10 @@ import type {
   ChatAgent,
   AgentEditData,
   GreetingMessage,
-} from "../../types/agent";
-import type { LlmParameters } from "@/tools/llm-chat/types";
-import type { ChatMessageNode } from "@/tools/llm-chat/types/message";
-import type { PresetMessageGroup } from "../../types/agent";
+} from "../../../../shared/agents/types";
+import type { LlmParameters } from "@/shared/chat/llm";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import { Users } from "lucide-vue-next";
@@ -40,7 +40,7 @@ import { createDefaultChatRegexConfig } from "@/shared/chat/chat-regex";
 import {
   DEFAULT_TOOL_CALL_CONFIG,
   DEFAULT_SUB_AGENT_CONFIG,
-} from "../../types/agent";
+} from "../../../../shared/agents/types";
 import {
   DEFAULT_AGENT_KNOWLEDGE_ACCESS,
   normalizeAgentKnowledgeAccess,
@@ -124,8 +124,8 @@ const defaultFormState = {
     disableRecursion: false,
     defaultScanDepth: 2,
   },
-  assets: [] as import("../../types/agent").AgentAsset[],
-  assetGroups: [] as import("../../types/agent").AssetGroup[],
+  assets: [] as import("../../../../shared/agents/types").AgentAsset[],
+  assetGroups: [] as import("../../../../shared/agents/types").AssetGroup[],
   virtualTimeConfig: null as {
     virtualBaseTime: string;
     realBaseTime: string;

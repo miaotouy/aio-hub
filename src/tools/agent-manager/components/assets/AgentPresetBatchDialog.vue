@@ -213,7 +213,8 @@ import { materializePresetMessage } from "@aiohub/agent-preset-core";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { Top, Bottom, Sort, Delete } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
-import type { ChatMessageNode, MessageRole } from "@/tools/llm-chat/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { MessageRole } from "@/shared/chat/types/common";
 import { useAnchorRegistry } from "@/tools/llm-chat/composables/ui/useAnchorRegistry";
 
 interface Props {

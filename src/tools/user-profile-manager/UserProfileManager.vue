@@ -127,7 +127,7 @@ import { RefreshLeft, FolderOpened } from "@element-plus/icons-vue";
 import { invoke } from "@/platform/native/core";
 import { customMessage } from "@/utils/customMessage";
 import { useUserProfileStore } from "./stores/userProfileStore";
-import type { UserProfile } from "./types/profile";
+import type { UserProfile } from "../../shared/user-profiles/types";
 import Avatar from "@/components/common/Avatar.vue";
 import ProfileSidebar from "@/views/Settings/shared/ProfileSidebar.vue";
 import ProfileEditor from "@/views/Settings/shared/ProfileEditor.vue";

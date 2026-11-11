@@ -28,13 +28,13 @@ import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/pro
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../../tools/llm-chat/types/pipeline";
+} from "../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../shared/chat/context";
 import type { LlmMessageContent } from "../../../../llm-apis/common";
 import type { LlmModelInfo } from "../../../../types/llm-profiles";
 import type { ContextPostProcessRule } from "../../../../shared/chat/llm";
 
-import type { ContextTokenPorts } from "../../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextTokenPorts } from "../../../../shared/chat/pipeline/ports";
 
 /** Original processor implementation, with execution-owner services. */
 export function createMessageFormatters({

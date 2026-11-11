@@ -7,7 +7,7 @@ import EditUserProfileDialog from "../EditUserProfileDialog.vue";
 import {
   createDefaultUserProfileConfig,
   type UserProfile,
-} from "../../../types/profile";
+} from "../../../../../shared/user-profiles/types";
 const profile = (repositoryRevision = 1): UserProfile => ({
   ...createDefaultUserProfileConfig(),
   id: "persona",

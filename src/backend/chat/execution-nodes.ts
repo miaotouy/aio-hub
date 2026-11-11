@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SingleNodeExecutionPorts } from "./execution/single-node-executor";
 import { reparentTreeNode } from "../../shared/chat/treeMutations";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
 import { fail } from "./document";
 /** Backend execution uses the same tree relationships; reading-position fields stay local to the lane. */
 export const executionNodes: SingleNodeExecutionPorts["nodes"] = {

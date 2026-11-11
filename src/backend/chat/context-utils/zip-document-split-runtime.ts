@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { ContextDependencyError } from "../../../shared/chat/context-errors";
-import type { ContextServicePorts } from "../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextServicePorts } from "../../../shared/chat/pipeline/ports";
 import type { DocxParseResult } from "../../../utils/docx-core";
 import { isDocxAssetLike } from "../../../utils/document-types";
 import {

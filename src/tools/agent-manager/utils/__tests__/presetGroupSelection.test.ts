@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
-import type { PresetMessageGroup } from "../../types/agent";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import { normalizePresetGroupState } from "@aiohub/agent-preset-core";
 import { reconcilePresetGroupSelection } from "../presetGroupSelection";
 import { applyPresetGroupEnabledState } from "../../components/assets/presetGroupState";

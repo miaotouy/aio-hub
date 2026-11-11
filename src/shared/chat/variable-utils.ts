@@ -15,7 +15,7 @@
 import type {
   VariableTreeNode,
   FlatVariableDefinition,
-} from "../../tools/llm-chat/types/sessionVariable";
+} from "./types/sessionVariable";
 
 /**
  * 将树形变量定义扁平化为路径映射

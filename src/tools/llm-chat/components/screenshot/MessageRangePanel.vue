@@ -112,7 +112,7 @@ import {
   ElTooltip,
 } from "element-plus";
 import { ChevronDown, ChevronRight } from "lucide-vue-next";
-import type { ChatMessageNode } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 
 interface Props {
   messages: ChatMessageNode[];

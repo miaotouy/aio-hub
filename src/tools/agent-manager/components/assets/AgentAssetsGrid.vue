@@ -25,7 +25,7 @@ import {
 } from "@element-plus/icons-vue";
 import FileIcon from "@/components/common/FileIcon.vue";
 import AgentAssetThumbnail from "./AgentAssetThumbnail.vue";
-import type { AgentAsset } from "../../types/agent";
+import type { AgentAsset } from "../../../../shared/agents/types";
 
 interface Props {
   assets: AgentAsset[];

@@ -802,7 +802,7 @@ async function executionContext(
       NonNullable<BackgroundRuntimeServices["chatPipelines"]>["createScope"]
     >
   >
-): Promise<import("../../tools/llm-chat/types/pipeline").PipelineContext> {
+): Promise<import("../../shared/chat/pipeline/types").PipelineContext> {
   const saved = (await runtime.backend!.sessions.get("session"))!;
   return {
     messages: [],

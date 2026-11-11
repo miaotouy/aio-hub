@@ -13,8 +13,11 @@
 // limitations under the License.
 
 import type { Ref } from "vue";
-import type { ChatMessageNode } from "../../types/message";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../../shared/chat/session";
 import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("llm-chat/session-access");

@@ -22,7 +22,7 @@ import { getBrowserClipboard } from "@/platform/browser";
 import MessageStatistics from "./MessageStatistics.vue";
 import { reportMessageCharacterCount } from "../../composables/ui/useMessagePresentation";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
-import type { VirtualTextAttachment } from "../../types/virtual-attachment";
+import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 import {
   cloneVirtualAttachments,
   textCharacterCount,
@@ -54,10 +54,12 @@ import {
 import { useResizeObserver, useIntersectionObserver } from "@vueuse/core";
 import type {
   ChatMessageNode,
+  TranslationDisplayMode,
+} from "../../../../shared/chat/types/message";
+import type {
   ChatSessionIndex,
   ChatSessionDetail,
-  TranslationDisplayMode,
-} from "../../types";
+} from "../../../../shared/chat/session";
 import type { Asset } from "@/types/asset-management";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";

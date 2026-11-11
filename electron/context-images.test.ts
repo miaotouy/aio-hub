@@ -34,9 +34,9 @@ import {
 import { createAssetResolver } from "../src/backend/chat/pipeline/processors/asset-resolver";
 import { createTokenLimiter } from "../src/backend/chat/pipeline/processors/token-limiter";
 import { executeContextPipeline } from "../src/backend/chat/pipeline/executeContextPipeline";
-import type { PipelineContext } from "../src/tools/llm-chat/types/pipeline";
+import type { PipelineContext } from "../src/shared/chat/pipeline/types";
 import type { PipelineAttachment } from "../src/shared/chat/pipeline-attachment";
-import type { AssetResolverPorts } from "../src/tools/llm-chat/core/pipeline/service-ports";
+import type { AssetResolverPorts } from "../src/backend/chat/pipeline/service-ports";
 import type { AgentFileSecurity } from "./file-security";
 
 const require = createRequire(import.meta.url);

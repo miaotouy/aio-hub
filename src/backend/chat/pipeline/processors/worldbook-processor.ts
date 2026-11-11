@@ -16,7 +16,7 @@ import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/pro
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../../tools/llm-chat/types/pipeline";
+} from "../../../../shared/chat/pipeline/types";
 import {
   type STWorldbookEntry,
   STWorldbookLogic,
@@ -26,7 +26,7 @@ import {
 } from "../../../../shared/worldbook/types";
 import type { ProcessableMessage } from "../../../../shared/chat/context";
 
-import type { ContextLogger } from "../../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../../../../shared/chat/pipeline/ports";
 
 /** Original processor implementation, with execution-owner services. */
 export function createWorldbookProcessors({

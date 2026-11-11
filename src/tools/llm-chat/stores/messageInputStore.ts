@@ -37,7 +37,7 @@ import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useUserProfileStore } from "./userProfileStore";
 import { MacroProcessor, createMacroContext } from "../macro-engine";
 import type { MacroDefinition } from "../macro-engine";
-import type { QuickAction } from "../types/quick-action";
+import type { QuickAction } from "../../../shared/quick-actions/types";
 import { open } from "@/platform/native/dialog";
 import { processInlineData } from "@/composables/useAttachmentProcessor";
 import { useTranscriptionManager } from "../composables/features/useTranscriptionManager";

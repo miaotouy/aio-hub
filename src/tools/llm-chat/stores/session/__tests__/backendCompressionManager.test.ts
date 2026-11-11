@@ -10,7 +10,7 @@ import type {
 import type {
   ChatSessionDetail,
   ChatSessionIndex,
-} from "../../../types/session";
+} from "../../../../../shared/chat/session";
 vi.mock("@/services/backend-chat-compression-client", () => ({
   backendChatCompressionClient: {},
 }));

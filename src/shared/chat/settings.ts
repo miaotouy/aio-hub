@@ -5,7 +5,7 @@ import { normalizeContinuationSettings } from "../../llm-apis/continuation";
 import { normalizeInputToolbarLayout } from "./input-toolbar";
 import { normalizeMessageToolbarLayout } from "./message-toolbar";
 import { ContextDependencyError } from "./context-errors";
-import type { ChatSettings } from "../../tools/llm-chat/types/settings";
+import type { ChatSettings } from "./types/settings";
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 export function mergeContextDefaults(

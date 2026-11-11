@@ -800,7 +800,7 @@ export interface TesterConfig {
   /** 是否启用节点进入动画 */
   enableEnterAnimation?: boolean;
   /** 流式新增文字的装饰特效 */
-  streamEffect?: import("../../tools/rich-text-renderer/utils/streamStardust").StreamEffect;
+  streamEffect?: import("./stream-effects").StreamEffect;
   /** 是否启用仅显示侧的 VCP 围栏模糊恢复 */
   vcpFuzzyModeEnabled?: boolean;
   /** 是否模拟元数据 */
@@ -889,7 +889,7 @@ export const RICH_TEXT_CONTEXT_KEY = Symbol("rich-text-context");
  */
 export interface RichTextContext {
   /** Shared decoration settings for standalone HTML preview documents. */
-  streamEffect?: Readonly<Ref<import("../../tools/rich-text-renderer/utils/streamStardust").StreamEffect>>;
+  streamEffect?: Readonly<Ref<import("./stream-effects").StreamEffect>>;
   streamEffectActive?: Readonly<Ref<boolean>>;
   images: Ref<string[]>;
   defaultRenderHtml?: Ref<boolean>;

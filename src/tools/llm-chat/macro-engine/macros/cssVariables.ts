@@ -17,9 +17,12 @@
  * 提供实时读取 CSS 自定义属性值的能力
  */
 
-import type { MacroRegistry } from "../MacroRegistry";
-import { MacroPhase, MacroType } from "../MacroRegistry";
-import type { MacroDefinition } from "../MacroRegistry";
+import type { MacroRegistry } from "../../../../backend/chat/macro-engine/runtime/registry";
+import {
+  MacroPhase,
+  MacroType,
+} from "../../../../shared/chat/macros/definitions";
+import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
 import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("llm-chat/macros/css-variables");

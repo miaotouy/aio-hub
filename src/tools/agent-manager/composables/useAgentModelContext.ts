@@ -14,7 +14,7 @@
 
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
-import type { ChatAgent } from "../types/agent";
+import type { ChatAgent } from "../../../shared/agents/types";
 
 /** 两个配置入口都依据目标智能体解析模型，避免依赖当前聊天选择。 */
 export function useAgentModelContext(

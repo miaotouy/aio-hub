@@ -1,11 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 import type {
-  ChatMessageNode,
   ChatSessionDetail,
   ChatSessionIndex,
-} from "../../../types";
+} from "../../../../../shared/chat/session";
 import { DEFAULT_SETTINGS } from "../../../../../shared/chat/default-settings";
 import { useTopicNamer } from "../useTopicNamer";
 

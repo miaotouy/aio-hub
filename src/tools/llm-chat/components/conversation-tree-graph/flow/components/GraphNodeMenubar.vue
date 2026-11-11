@@ -47,7 +47,7 @@ import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../../../stores/llmChatStore";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
-import type { ChatMessageNode } from "../../../../types";
+import type { ChatMessageNode } from "../../../../../../shared/chat/types/message";
 import ExportBranchDialog from "../../../export/ExportBranchDialog.vue";
 import MessageDataEditor from "../../../message/MessageDataEditor.vue";
 

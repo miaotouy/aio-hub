@@ -10,12 +10,12 @@ import { createWorldbookProcessors } from "../src/backend/chat/pipeline/processo
 import { createTokenLimiter } from "../src/backend/chat/pipeline/processors/token-limiter";
 import { createMessageFormatters } from "../src/backend/chat/pipeline/processors/message-format-processors";
 import { STWorldbookPosition } from "../src/shared/worldbook/types";
-import type { ChatMessageNode } from "../src/tools/llm-chat/types/message";
+import type { ChatMessageNode } from "../src/shared/chat/types/message";
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../src/tools/llm-chat/types/pipeline";
-import type { ContextTokenPorts } from "../src/tools/llm-chat/core/pipeline/ports";
+} from "../src/shared/chat/pipeline/types";
+import type { ContextTokenPorts } from "../src/shared/chat/pipeline/ports";
 
 const logger = { debug() {}, info() {}, warn() {}, error() {} };
 const ports = () => ({ logger, reportProcessorError: vi.fn(async () => {}) });

@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import ElementPlus from "element-plus";
 import { createPresetPart } from "@aiohub/agent-preset-core";
 import AgentPresetBatchDialog from "./AgentPresetBatchDialog.vue";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 vi.mock("@/tools/llm-chat/composables/ui/useAnchorRegistry", () => ({
   useAnchorRegistry: () => ({ getAnchorById: () => undefined }),
 }));

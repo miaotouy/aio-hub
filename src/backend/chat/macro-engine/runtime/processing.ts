@@ -21,16 +21,16 @@ import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
-  ChatAgent,
-  UserProfile,
-} from "../../../../tools/llm-chat/types";
+} from "../../../../shared/chat/session";
+import type { ChatAgent } from "../../../../shared/agents/types";
+import type { UserProfile } from "../../../../shared/user-profiles/types";
 import {
   createMacroContext,
   extractContextFromSession,
 } from "../../../../shared/chat/macros/context";
-import type { MacroProcessor } from "../../../../tools/llm-chat/macro-engine/MacroProcessor";
+import type { MacroProcessor } from "./processor";
 
-import type { ContextServicePorts } from "../../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextServicePorts } from "../../../../shared/chat/pipeline/ports";
 
 export interface MacroContextData {
   signal?: AbortSignal;
@@ -114,7 +114,7 @@ export function createMacroProcessingFunctions({
       valueTransformer?: (value: string) => string;
       silent?: boolean;
       onExecution?: (
-        execution: import("../../../../tools/llm-chat/macro-engine/MacroProcessor").MacroExecution
+        execution: import("./processor").MacroExecution
       ) => void;
     }
   ): Promise<string> => {
@@ -181,7 +181,7 @@ export function createMacroProcessingFunctions({
       valueTransformer?: (value: string) => string;
       silent?: boolean;
       onExecution?: (
-        execution: import("../../../../tools/llm-chat/macro-engine/MacroProcessor").MacroExecution
+        execution: import("./processor").MacroExecution
       ) => void;
     }
   ): Promise<string[]> => {

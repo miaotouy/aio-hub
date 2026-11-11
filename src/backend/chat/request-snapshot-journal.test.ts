@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { SessionRepository } from "./repository";
 import type { SessionDocument } from "../../shared/runtime/sessions";
-import type { ChatRequestAttemptSnapshot } from "../../tools/llm-chat/types/requestSnapshot";
+import type { ChatRequestAttemptSnapshot } from "../../shared/chat/types/requestSnapshot";
 import {
   SNAPSHOT_LIMITS,
   snapshotBytes,

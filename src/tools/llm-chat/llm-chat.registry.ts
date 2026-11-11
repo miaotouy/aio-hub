@@ -38,10 +38,10 @@ import type { Asset } from "@/types/asset-management";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
-  ChatAgent,
-  ModelIdentifier,
-  UserProfile,
-} from "./types";
+} from "../../shared/chat/session";
+import type { ChatAgent } from "../../shared/agents/types";
+import type { ModelIdentifier } from "../../shared/chat/llm";
+import type { UserProfile } from "../../shared/user-profiles/types";
 import * as agentManagementService from "@/tools/agent-manager/services/agentManagementService";
 
 /**

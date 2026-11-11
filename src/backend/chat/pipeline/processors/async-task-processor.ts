@@ -25,10 +25,10 @@ import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/pro
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../../tools/llm-chat/types/pipeline";
+} from "../../../../shared/chat/pipeline/types";
 import { extractTaskId } from "../../../../shared/tool-calling/task-id-extractor";
 
-import type { AsyncTaskProcessorPorts } from "../../../../tools/llm-chat/core/pipeline/service-ports";
+import type { AsyncTaskProcessorPorts } from "../service-ports";
 
 /** Original processor with execution-owned host services. */
 export function createAsyncTaskProcessor({

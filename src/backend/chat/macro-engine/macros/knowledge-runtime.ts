@@ -1,7 +1,5 @@
-import type {
-  MacroDefinition,
-  MacroRegistry,
-} from "../../../../tools/llm-chat/macro-engine/MacroRegistry";
+import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
+import type { MacroRegistry } from "../runtime/registry";
 import {
   MacroPhase,
   MacroType,

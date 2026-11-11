@@ -19,7 +19,7 @@ import type {
   ChatRequestAttemptSnapshot,
   SnapshotSource,
   SnapshotTransformation,
-} from "../../../tools/llm-chat/types/requestSnapshot";
+} from "../../../shared/chat/types/requestSnapshot";
 import { projectSnapshot } from "./request-snapshot-projection";
 export interface SnapshotRecorderContext {
   sessionId: string;

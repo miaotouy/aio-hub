@@ -1,7 +1,10 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentEditData, ChatAgent } from "../../../types/agent";
+import type {
+  AgentEditData,
+  ChatAgent,
+} from "../../../../../shared/agents/types";
 
 // 保护草稿隔离、保存/重开与切换对象的持久化契约；控件布局重构不影响断言。
 const mocks = vi.hoisted(() => ({

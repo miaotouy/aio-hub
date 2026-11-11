@@ -11,7 +11,7 @@ import {
   type AgentExportOptions,
   type AgentExportPreview,
 } from "@/shared/runtime/agent-exports";
-import type { ChatAgent } from "../types/agent";
+import type { ChatAgent } from "../../../shared/agents/types";
 export interface ExportAgentsOptions extends AgentExportOptions {
   previewImage?: File | string;
 }

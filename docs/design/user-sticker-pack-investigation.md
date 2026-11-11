@@ -304,7 +304,7 @@ stickers?: MessageStickerRef[];
 - 输入 UI：`src/tools/llm-chat/components/message-input/MessageInputToolbar.vue`、新增表情面板组件。
 - 输入状态：`src/tools/llm-chat/stores/messageInputStore.ts`、`src/tools/llm-chat/composables/input/useChatInputManager.ts`。
 - 编辑器契约：`ChatCodeMirrorEditor.vue`、`ChatTextareaEditor.vue` 仅在实现行内 chip 时需要改动；MVP 可复用现有 `insertText()`。
-- 消息类型：`src/tools/llm-chat/types/message.ts`、上下文类型和窗口同步类型。
+- 消息类型：`src/shared/chat/types/message.ts`、上下文类型和窗口同步类型。
 - 上下文管道：`transcription-processor.ts`、`attachment-resolver.ts`、`asset-resolver.ts`、Token 预览。
 - 消息展示：`MessageContent.vue`，以及导出/编辑/分支相关逻辑。
 - 资产与配置：新增表情包独立存储服务/类型，不复用全局 `useAssetManager.ts`。

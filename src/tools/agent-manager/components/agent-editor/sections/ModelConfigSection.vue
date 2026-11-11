@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { computed, inject, ref } from "vue";
-import type { ChatAgent } from "../../../types/agent";
+import type { ChatAgent } from "../../../../../shared/agents/types";
 import { useAgentModelContext } from "../../../composables/useAgentModelContext";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { parseModelCombo } from "@/utils/modelIdUtils";

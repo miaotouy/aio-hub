@@ -17,7 +17,7 @@ import type {
   ChatSessionDraft,
   ChatSessionDetail,
   ChatSessionIndex,
-} from "../../types/session";
+} from "../../../../shared/chat/session";
 
 /** 新会话的身份与配置；输入草稿沿用 sessionId 关联的输入存储。 */
 interface NewSessionDraftRecord {

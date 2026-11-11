@@ -16,7 +16,7 @@ import {
   RefreshCw,
   Variable,
 } from "lucide-vue-next";
-import type { ChatMessageNode } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type { MessageToolbarAction } from "./messageToolbarActions";
 import type { DropdownInstance } from "element-plus";
 import { useChatSettings } from "../../composables/settings/useChatSettings";

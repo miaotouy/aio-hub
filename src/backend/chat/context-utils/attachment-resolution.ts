@@ -9,7 +9,7 @@ import {
   type AttachmentLike,
 } from "../../../shared/chat/pipeline-attachment";
 import type { Asset } from "../../../types/asset-management";
-import type { ContextLogger } from "../../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../../../shared/chat/pipeline/ports";
 import { ContextDependencyError } from "../../../shared/chat/context-errors";
 export interface ResolvedAttachment<TAttachment extends AttachmentLike> {
   type: "text" | "media";

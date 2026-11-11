@@ -16,8 +16,11 @@
 
 <script setup lang="ts">
 import { computed, ref, watchEffect } from "vue";
-import type { ChatMessageNode } from "../../types";
-import type { ChatSessionDetail, ChatSessionIndex } from "../../types/session";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type {
+  ChatSessionDetail,
+  ChatSessionIndex,
+} from "../../../../shared/chat/session";
 import type { ScreenshotBrandConfig } from "./screenshotTypes";
 import Avatar from "@/components/common/Avatar.vue";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";

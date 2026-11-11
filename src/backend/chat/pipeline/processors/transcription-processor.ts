@@ -22,17 +22,17 @@ import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../../tools/llm-chat/types/pipeline";
+} from "../../../../shared/chat/pipeline/types";
 import type { LlmMessageContent } from "../../../../llm-apis/common";
 import type { Asset } from "../../../../types/asset-management";
-import type { ChatTranscriptionConfig } from "../../../../tools/llm-chat/types/settings";
+import type { ChatTranscriptionConfig } from "../../../../shared/chat/types/settings";
 import {
   fromAsset,
   type PipelineAttachment,
 } from "../../../../shared/chat/pipeline-attachment";
 
 import { runContextOperation } from "../runContextOperation";
-import type { TranscriptionProcessorPorts } from "../../../../tools/llm-chat/core/pipeline/service-ports";
+import type { TranscriptionProcessorPorts } from "../service-ports";
 
 /** Original processor with execution-owned host services. */
 export function createTranscriptionProcessor({

@@ -29,7 +29,7 @@ import {
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useChatInputManager } from "@/tools/llm-chat/composables/input/useChatInputManager";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import type { ModelIdentifier } from "@/tools/llm-chat/types";
+import type { ModelIdentifier } from "@/shared/chat/llm";
 
 export interface ModelSelectionFallbackOptions {
   /** 目标来源缺失时是否回退到输入框临时模型，默认 true */

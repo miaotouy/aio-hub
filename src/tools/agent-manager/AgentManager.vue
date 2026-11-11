@@ -25,8 +25,8 @@ import { customMessage } from "@/utils/customMessage";
 import { ElMessageBox } from "element-plus";
 import Avatar from "@/components/common/Avatar.vue";
 import EditAgentDialog from "./components/management/EditAgentDialog.vue";
-import type { AgentEditData, ChatAgent } from "./types/agent";
-import { AgentCategoryLabels } from "./types/agent";
+import type { AgentEditData, ChatAgent } from "../../shared/agents/types";
+import { AgentCategoryLabels } from "../../shared/agents/types";
 import {
   Plus,
   Search,

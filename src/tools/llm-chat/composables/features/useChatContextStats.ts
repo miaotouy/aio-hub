@@ -23,7 +23,10 @@ import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { createChatContextPreview } from "../../services/contextPreview";
 import { useChatInputManager } from "../input/useChatInputManager";
-import type { ChatSessionIndex, ChatSessionDetail } from "../../types/session";
+import type {
+  ChatSessionIndex,
+  ChatSessionDetail,
+} from "../../../../shared/chat/session";
 import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { createModuleLogger } from "@/utils/logger";
 

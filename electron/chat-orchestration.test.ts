@@ -20,12 +20,10 @@ import {
 import type {
   OrchestrateParams,
   SingleNodeExecuteParams,
-} from "../src/tools/llm-chat/core/execution/types";
-import type {
-  ChatSessionDetail,
-  ChatMessageNode,
-  ChatAgent,
-} from "../src/tools/llm-chat/types";
+} from "../src/backend/chat/execution/types";
+import type { ChatSessionDetail } from "../src/shared/chat/session";
+import type { ChatMessageNode } from "../src/shared/chat/types/message";
+import type { ChatAgent } from "../src/shared/agents/types";
 import type {
   ParsedToolRequest,
   ToolExecutionResult,
@@ -183,6 +181,7 @@ afterEach(() => vi.useRealTimers());
 describe("shared Agent orchestration in a Node-only host", () => {
   it("continues through approved tools with the same conversation and security context", async () => {
     const f = fixture();
+    f.params.abortController = new AbortController();
     const unrelated = new AbortController();
     f.params.abortControllers.set("other-run", unrelated);
     f.params.generatingNodes.add("other-run");
@@ -227,7 +226,8 @@ describe("shared Agent orchestration in a Node-only host", () => {
       expect.any(Function),
       { id: "agent", knowledgeAccess: { enabled: true } },
       2,
-      { profileId: "profile", modelId: "model" }
+      { profileId: "profile", modelId: "model" },
+      f.params.abortController.signal
     );
     expect(f.session.activeLeafId).toBe(final.id);
     expect(

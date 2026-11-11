@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { assembleHistoryInjections } from "@aiohub/agent-preset-core";
-import type { PipelineContext } from "../../../tools/llm-chat/types/pipeline";
+import type { PipelineContext } from "../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../shared/chat/context";
 
 interface RuntimePlacement {

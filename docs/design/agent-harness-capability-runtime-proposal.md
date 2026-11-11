@@ -762,7 +762,7 @@ context.sharedData.set("activatedWorldbookEntries", activated);
 主要实现位于：
 
 ```text
-src/tools/agent-manager/types/agent.ts
+src/shared/agents/types.ts
 src/tools/agent-manager/stores/agentStore.ts
 src/tools/agent-manager/composables/storage/
 src/config/agent-presets/

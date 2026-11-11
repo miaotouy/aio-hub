@@ -1,5 +1,5 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
-import type { MessageToolbarLayout } from "../../tools/llm-chat/types/message-toolbar";
+import type { MessageToolbarLayout } from "./types/message-toolbar";
 
 export function createDefaultMessageToolbarLayout(): MessageToolbarLayout {
   return {

@@ -10,7 +10,7 @@ import {
   writePluginChatTransfer,
 } from "./host/plugin-chat-transfer";
 import { pluginChatDescriptor } from "../shared/runtime/plugin-chat";
-import type { ContextProcessor } from "../tools/llm-chat/types/pipeline";
+import type { ContextProcessor } from "../shared/chat/pipeline/types";
 import { createInterface } from "node:readline";
 import { PluginStorage } from "./host/plugin-storage";
 import { pathToFileURL } from "node:url";

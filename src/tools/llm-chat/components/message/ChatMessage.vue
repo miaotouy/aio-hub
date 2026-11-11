@@ -23,18 +23,18 @@ const PresetCompositionSourceEditor = defineAsyncComponent(
     import("@/tools/agent-manager/components/editors/PresetCompositionSourceEditor.vue")
 );
 import { useResizeObserver } from "@vueuse/core";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type {
-  ChatMessageNode,
   ChatSessionIndex,
   ChatSessionDetail,
-} from "../../types";
+} from "../../../../shared/chat/session";
 import type { Asset } from "@/types/asset-management";
 import MessageHeader from "./MessageHeader.vue";
 import MessageContent from "./MessageContent.vue";
 import MessageMenubar from "./MessageMenubar.vue";
 import MessageKnowledgeReference from "./MessageKnowledgeReference.vue";
 
-import type { ButtonVisibility } from "../../types";
+import type { ButtonVisibility } from "../../types/ui";
 import { useTranslation } from "../../composables/chat/useTranslation";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { customMessage } from "@/utils/customMessage";

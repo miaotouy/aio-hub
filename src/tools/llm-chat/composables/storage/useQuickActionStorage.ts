@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { toRaw } from "vue";
 import { backendQuickActionsClient as client } from "@/services/backend-quick-actions-client";
-import type { QuickActionSet } from "../../types/quick-action";
+import type { QuickActionSet } from "../../../../shared/quick-actions/types";
 import type { QuickActionMutation } from "@/shared/runtime/quick-actions";
 import { stableJson } from "@/shared/runtime/json";
 import type { JsonValue } from "@/shared/runtime/tools";

@@ -1,6 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ChatSessionDetail } from "../../types/session";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import { BranchNavigator } from "../../utils/BranchNavigator";
 
 /** Per-window reading navigation. Tree edits are submitted through session commands. */

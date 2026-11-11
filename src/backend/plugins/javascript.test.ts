@@ -506,7 +506,7 @@ it("keeps a self-writing activation failure stopped until explicitly retried", a
   expect((await management.readSettings("js")).values.attempts).toBe(2);
 });
 
-function pipelineContext(): import("../../tools/llm-chat/types/pipeline").PipelineContext {
+function pipelineContext(): import("../../shared/chat/pipeline/types").PipelineContext {
   return {
     messages: [{ role: "user", content: "original" }],
     logs: [],
@@ -516,7 +516,7 @@ function pipelineContext(): import("../../tools/llm-chat/types/pipeline").Pipeli
     settings: { plugins: { test: true } },
     agentConfig: { id: "agent" },
     timestamp: 100,
-  } as unknown as import("../../tools/llm-chat/types/pipeline").PipelineContext;
+  } as unknown as import("../../shared/chat/pipeline/types").PipelineContext;
 }
 const processorPlugin = (execute: string) => `
 import fs from 'node:fs';

@@ -11,7 +11,7 @@ import type {
   ChatRequestAttemptSnapshot,
   SnapshotEpoch,
   SessionRequestSnapshotFile,
-} from "../types/requestSnapshot";
+} from "../../../shared/chat/types/requestSnapshot";
 
 const errorHandler = createModuleErrorHandler("llm-chat/request-snapshots");
 export const snapshotStorageError = ref("");

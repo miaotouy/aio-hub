@@ -97,7 +97,7 @@
 | `src/tools/llm-chat/services/requestSnapshotRecorder.ts`、`types/requestSnapshot.ts` | 采集实际路由、输入摘要与 Usage；文本预览可选，依赖快照设置 | 可借鉴采集机制，业务复用需要独立的临时完整数据 |
 | `src/types/llm-profiles.ts` | `ModelCapabilities` 尚无上下文缓存能力字段 | 需要设计与模型预设、编辑入口联动的能力表达 |
 | `packages/llm-core/src/providers/openai-compatible.ts` | `parseOpenAiUsage()` 当前读取 `prompt_tokens_details.cached_tokens` | 需核对并补充 DS 专有命中、未命中字段的归一化 |
-| `src/tools/llm-chat/types/session.ts` | 索引有名称、收藏与收藏夹字段，尚无通用会话标签及标题来源字段 | 持续更新和标签需要独立的数据模型设计 |
+| `src/shared/chat/session.ts` | 索引有名称、收藏与收藏夹字段，尚无通用会话标签及标题来源字段 | 持续更新和标签需要独立的数据模型设计 |
 
 当前 `shouldAutoName()` 使用标题是否以“会话”开头辅助判断是否自动命名。该条件适合现有初次命名流程；持续更新需要明确记录标题来源，保护手动命名。
 

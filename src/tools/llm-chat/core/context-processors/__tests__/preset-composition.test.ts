@@ -14,7 +14,7 @@ vi.mock("../../context-utils/preset-attachment-resolver", () => ({
   resolvePresetAttachments: () => [],
 }));
 import { injectionAssembler } from "../injection-assembler";
-import type { PipelineContext } from "../../../types/pipeline";
+import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
 
 it("compiles the selected template before macro detection and retains host source positions", async () => {
   const composition = suggestPresetComposition([

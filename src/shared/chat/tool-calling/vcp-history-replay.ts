@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ProcessableMessage } from "../context";
-import type { ChatMessageNode } from "../../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "../types/message";
 
 function segmentIdentity(message: ProcessableMessage) {
   const segment = message.metadata?.vcpResponse;

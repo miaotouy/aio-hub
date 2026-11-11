@@ -15,12 +15,12 @@
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
-} from "@/tools/llm-chat/types/session";
-import type { UserProfile } from "@/tools/user-profile-manager/types/profile";
+} from "@/shared/chat/session";
+import type { UserProfile } from "@/shared/user-profiles/types";
 import type { ProcessableMessage } from "@/shared/chat/context";
 import type { ModelCapabilities } from "@/types/llm-profiles";
-import type { ChatAgent } from "@/tools/agent-manager/types/agent";
-import type { ChatSettings } from "@/tools/llm-chat/types/settings";
+import type { ChatAgent } from "@/shared/agents/types";
+import type { ChatSettings } from "@/shared/chat/types/settings";
 
 export interface PipelineContext {
   /** Execution-owner cancellation, shared by all processors and the model request. */

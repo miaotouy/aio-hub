@@ -6,7 +6,7 @@ import { useUserProfileStorage } from "../composables/storage/useUserProfileStor
 import {
   type UserProfile,
   createDefaultUserProfileConfig,
-} from "../types/profile";
+} from "../../../shared/user-profiles/types";
 import { USER_PROFILES_CHANGED_EVENT } from "@/shared/runtime/user-profiles";
 import { listen } from "@/platform/native/events";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";

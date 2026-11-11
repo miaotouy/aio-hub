@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { reactive } from "vue";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type {
-  ChatMessageNode,
   ChatSessionDetail,
   ChatSessionIndex,
-} from "@/tools/llm-chat/types";
+} from "@/shared/chat/session";
 const ctx = vi.hoisted(() => ({ store: null as any }));
 vi.mock("@/tools/llm-chat/stores/llmChatStore", () => ({
   useLlmChatStore: () => ctx.store,

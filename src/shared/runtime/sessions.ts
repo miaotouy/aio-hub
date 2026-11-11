@@ -4,9 +4,9 @@ import type { SessionTreeMutation } from "../chat/tree";
 import type {
   ChatRequestAttemptSnapshot,
   SessionRequestSnapshotFile,
-} from "../../tools/llm-chat/types/requestSnapshot";
+} from "../chat/types/requestSnapshot";
 import type { ChatSessionIndex, ChatSessionDetail } from "../chat/session";
-import type { FavoriteFolder } from "../../tools/llm-chat/types/persistence";
+import type { FavoriteFolder } from "../chat/types/persistence";
 export type SessionDocument = ChatSessionIndex & ChatSessionDetail;
 export interface SessionSnapshot {
   index: ChatSessionIndex;

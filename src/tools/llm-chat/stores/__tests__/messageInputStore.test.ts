@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { computed, ref } from "vue";
 import type { Asset } from "@/types/asset-management";
-import type { VirtualTextAttachment } from "../../types/virtual-attachment";
+import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 
 vi.mock("../../composables/input/useChatInputManager", () => ({
   useChatInputManager: () => {

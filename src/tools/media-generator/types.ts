@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ChatMessageNode } from "@/tools/llm-chat/types/message";
-import type { TranslationConfig } from "@/tools/llm-chat/types/settings";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { TranslationConfig } from "@/shared/chat/types/settings";
 import type { Asset } from "@/types/asset-management";
 import type { InputPanelRepeatClickAction } from "@/composables/useInputPanel";
 

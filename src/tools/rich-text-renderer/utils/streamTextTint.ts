@@ -1,10 +1,8 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  streamEffectConfig,
-  type AnimatedStreamEffect,
-} from "./streamEffectStyles";
+import { streamEffectConfig } from "./streamEffectStyles";
+import { type AnimatedStreamEffect } from "../../../shared/rich-text/stream-effects";
 
 const MAX_BANDS = 48;
 const STEPS = 16;

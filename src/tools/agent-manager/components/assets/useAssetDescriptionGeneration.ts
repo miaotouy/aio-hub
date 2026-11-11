@@ -10,7 +10,7 @@ import type {
   AssetDescriptionBatchResult,
   AssetDescriptionResult,
 } from "@/shared/runtime/agent-asset-descriptions";
-import type { AgentAsset, AssetGroup } from "../../types/agent";
+import type { AgentAsset, AssetGroup } from "../../../../shared/agents/types";
 const logger = createModuleLogger("AssetDescriptionGeneration");
 export interface AssetDescriptionJob {
   asset: AgentAsset;

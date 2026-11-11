@@ -16,7 +16,7 @@ import { computed, type Ref } from "vue";
 import { convertFileSrc } from "@/platform/native/core";
 import { getAgentPrivateAssetPath } from "../services/agentPrivateAssetClient";
 import { getAppConfigDir } from "@/utils/appPath";
-import type { ChatAgent, AgentAsset } from "../types/agent";
+import type { ChatAgent, AgentAsset } from "../../../shared/agents/types";
 import { createModuleLogger } from "@/utils/logger";
 import { resolveResourceLabel } from "@/tools/rich-text-renderer/utils/resourceLabel";
 

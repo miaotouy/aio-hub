@@ -14,7 +14,7 @@
 
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { ref, computed, watch } from "vue";
-import type { ChatSessionIndex } from "../../types";
+import type { ChatSessionIndex } from "../../../../shared/chat/session";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import {
   useLlmSearch,

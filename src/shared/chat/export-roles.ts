@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ChatMessageNode, ChatSessionDetail, MessageRole } from "../../tools/llm-chat/types";
+import type { ChatMessageNode } from "./types/message";
+import type { ChatSessionDetail } from "./session";
+import type { MessageRole } from "./types/common";
 
 export const EXPORT_MESSAGE_ROLES: MessageRole[] = [
   "user",

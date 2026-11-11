@@ -24,7 +24,7 @@ import type {
   RecallPresetId,
   RecallPresetSummary,
 } from "@/tools/recall/types/pipeline";
-import type { RecallBinding } from "@/tools/agent-manager/types/agent";
+import type { RecallBinding } from "@/shared/agents/types";
 
 const props = defineProps<{
   binding: RecallBinding;

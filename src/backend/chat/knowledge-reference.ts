@@ -4,7 +4,7 @@ import type { BackendServices } from "../services";
 import type { ChatPipelineScope } from "./pipeline-runtime";
 import type { ChatGenerationSessionScope } from "./generation-session-runtime";
 import type { SessionDocument } from "../../shared/runtime/sessions";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
 import type { KnowledgeReference } from "../../shared/knowledge/types";
 import { normalizeAgentKnowledgeAccess } from "../../shared/agents/knowledge-access";
 import {

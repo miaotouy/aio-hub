@@ -73,7 +73,7 @@ export interface TokenUsageExtensions {
 
 ### 3.2. 请求投影与来源
 
-以下为首期实现契约，放在 `src/tools/llm-chat/types/requestSnapshot.ts`。摘要默认记录，文本预览按 §5 选择开启。
+以下为首期实现契约，放在 `src/shared/chat/types/requestSnapshot.ts`。摘要默认记录，文本预览按 §5 选择开启。
 
 ```typescript
 export interface ExecutedMacroSummary {

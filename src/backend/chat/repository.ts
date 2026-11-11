@@ -30,7 +30,7 @@ import {
 import { RequestSnapshotJournal } from "./request-snapshot-journal";
 import { SessionSearchIndex, SESSION_SEARCH_SCHEMA } from "./search-index";
 import { ChatGenerationJournal, GENERATION_SCHEMA } from "./generation-journal";
-import type { SessionRequestSnapshotFile } from "../../tools/llm-chat/types/requestSnapshot";
+import type { SessionRequestSnapshotFile } from "../../shared/chat/types/requestSnapshot";
 import { applyTreeMutation } from "../../shared/chat/treeMutations";
 import { SessionTreeError } from "../../shared/chat/tree";
 import fs from "node:fs/promises";
@@ -58,7 +58,7 @@ import type {
   SessionRepositoryRpc,
   SessionRepositoryIssue,
 } from "../../shared/runtime/sessions";
-import type { FavoriteFolder } from "../../tools/llm-chat/types/persistence";
+import type { FavoriteFolder } from "../../shared/chat/types/persistence";
 import { assertArguments } from "../tools/types";
 import { createModuleLogger } from "../logging";
 const DATABASE = "llm-chat/session-repository.sqlite";

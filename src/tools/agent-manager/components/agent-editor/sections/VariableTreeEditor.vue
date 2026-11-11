@@ -19,7 +19,7 @@ import { ref, watch } from "vue";
 import { Plus, DocumentCopy, View } from "@element-plus/icons-vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import VariableTreeItem from "./VariableTreeItem.vue";
-import type { VariableTreeNode } from "@/tools/llm-chat/types/sessionVariable";
+import type { VariableTreeNode } from "@/shared/chat/types/sessionVariable";
 import { customMessage } from "@/utils/customMessage";
 
 interface Props {

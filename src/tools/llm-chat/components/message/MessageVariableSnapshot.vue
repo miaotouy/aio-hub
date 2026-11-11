@@ -23,7 +23,7 @@ import {
   Maximize2,
   Filter,
 } from "lucide-vue-next";
-import type { SessionVariableSnapshot } from "../../types/sessionVariable";
+import type { SessionVariableSnapshot } from "../../../../shared/chat/types/sessionVariable";
 import {
   createVariableSnapshotViewState,
   useVariableSnapshotView,

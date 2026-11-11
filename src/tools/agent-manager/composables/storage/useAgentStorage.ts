@@ -7,7 +7,7 @@ import { backendAgentsClient } from "@/services/backend-agents-client";
 import { getAppConfigDir } from "@/utils/appPath";
 import { join } from "@/platform/native/path";
 import type { AgentWriteCommand } from "@/shared/runtime/agents";
-import type { ChatAgent } from "../../types/agent";
+import type { ChatAgent } from "../../../../shared/agents/types";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const pendingWrites = new Map<

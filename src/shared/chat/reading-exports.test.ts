@@ -24,12 +24,9 @@ const attachmentClient = vi.hoisted(() => ({
   >(),
   cancel: vi.fn(async () => true),
 }));
-import type {
-  ChatMessageNode,
-  ChatSessionDetail,
-  ChatSessionIndex,
-  MessageRole,
-} from "../../tools/llm-chat/types";
+import type { ChatMessageNode } from "./types/message";
+import type { ChatSessionDetail, ChatSessionIndex } from "./session";
+import type { MessageRole } from "./types/common";
 import { renderSessionMarkdownTree } from "@/shared/chat/session-reading";
 import { formatDateTime } from "@/utils/time";
 import { createBranchReader } from "@/shared/chat/branch-reading";

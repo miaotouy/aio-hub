@@ -17,7 +17,8 @@
  * 负责管理分支的切换和遍历
  */
 
-import type { ChatSessionDetail, ChatMessageNode } from "../types";
+import type { ChatSessionDetail } from "../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import { createModuleLogger } from "@utils/logger";
 
 const logger = createModuleLogger("llm-chat/BranchNavigator");

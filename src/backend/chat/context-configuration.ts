@@ -6,7 +6,7 @@ import {
   PluginChatSettingsError,
   type PluginChatSettingsSection,
 } from "../../shared/runtime/plugin-chat-settings";
-import type { ContextProcessorDescriptor } from "../../tools/llm-chat/types/pipeline";
+import type { ContextProcessorDescriptor } from "../../shared/chat/pipeline/types";
 import fs from "node:fs/promises";
 import { ChatPipelineSettingsRepository } from "./pipeline-settings";
 import { RecallWorkspaceRepository } from "../recall/workspace";

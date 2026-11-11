@@ -17,7 +17,7 @@ import {
   OUTPUT_TOKEN_INPUT_MAX,
   isSamplingParameterUnsupported,
 } from "@aiohub/llm-core";
-import type { LlmParameters } from "../../tools/llm-chat/types";
+import type { LlmParameters } from "./llm";
 import type {
   LlmParameterSupport,
   LlmModelInfo,

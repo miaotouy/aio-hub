@@ -25,7 +25,7 @@ import {
   ChevronRight,
   Filter,
 } from "lucide-vue-next";
-import type { ChatMessageNode } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { format } from "date-fns";
 
 interface Props {

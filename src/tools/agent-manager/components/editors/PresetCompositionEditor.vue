@@ -31,7 +31,7 @@ import {
 } from "@aiohub/agent-preset-core";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import PresetBodyToolbar from "./PresetBodyToolbar.vue";
-import type { VariableConfig } from "@/tools/llm-chat/types/sessionVariable";
+import type { VariableConfig } from "@/shared/chat/types/sessionVariable";
 
 const props = defineProps<{
   modelValue: PresetComposition;

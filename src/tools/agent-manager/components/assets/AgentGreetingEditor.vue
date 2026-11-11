@@ -24,8 +24,8 @@ import {
   Pencil,
   ChevronDown,
 } from "lucide-vue-next";
-import type { GreetingMessage } from "../../types/agent";
-import type { MessageRole } from "@/tools/llm-chat/types/common";
+import type { GreetingMessage } from "../../../../shared/agents/types";
+import type { MessageRole } from "@/shared/chat/types/common";
 import PresetMessageEditor from "../editors/PresetMessageEditor.vue";
 import { useUserProfileStore } from "@/tools/llm-chat/stores/userProfileStore";
 

@@ -3,8 +3,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { defineComponent, h, nextTick, ref } from "vue";
-import { createStreamStardust, type StreamEffect } from "../streamStardust";
-import { STREAM_EFFECT_OPTIONS } from "../streamEffectStyles";
+import { createStreamStardust } from "../streamStardust";
+import { type StreamEffect } from "../../../../shared/rich-text/stream-effects";
+import { STREAM_EFFECT_OPTIONS } from "../../../../shared/rich-text/stream-effects";
 import { createStreamTextTint } from "../streamTextTint";
 import { useStreamStardust } from "../../composables/useStreamStardust";
 

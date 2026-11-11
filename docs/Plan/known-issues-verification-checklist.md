@@ -139,7 +139,7 @@ readFileForExternalTransfer({
 - `src/tools/agent-manager/services/agentManagementService.ts`
 - `src/tools/llm-chat/llm-chat.registry.ts`
 - `src/tools/tool-calling/core/executor.ts`
-- `src/tools/agent-manager/types/agent.ts`
+- `src/shared/agents/types.ts`
 
 处理后续验证：
 

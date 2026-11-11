@@ -14,7 +14,7 @@
 
 import { reactive, type Ref } from "vue";
 import { useMagicKeys } from "@vueuse/core";
-import type { ChatSessionDetail } from "../../../../types";
+import type { ChatSessionDetail } from "../../../../../../shared/chat/session";
 import { useNodeManager } from "../../../../composables/session/useNodeManager";
 import { createModuleLogger } from "@/utils/logger";
 

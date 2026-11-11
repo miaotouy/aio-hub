@@ -14,7 +14,7 @@
 
 import type { LlmRequestOptions, LlmResponse } from "@/llm-apis/common";
 import type { ModelCapabilities } from "@/types/llm-profiles";
-import type { ChatMessageNode } from "../../tools/llm-chat/types";
+import type { ChatMessageNode } from "./types/message";
 
 /** 按用户发言分组，统计已有完整 AI 回复的对话轮次。 */
 export function countCompletedTopicTurns(

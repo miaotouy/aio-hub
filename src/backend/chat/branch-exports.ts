@@ -20,7 +20,7 @@ import type {
 } from "../../shared/runtime/chat-attachment-text";
 import type { ContextPreviewData } from "../../shared/chat/context";
 import type { ChatAgent } from "../../shared/agents/types";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
 import type { UserProfile } from "../../shared/user-profiles/types";
 import { EXPORT_MESSAGE_ROLES } from "../../shared/chat/export-roles";
 import { isEntityId } from "../../shared/runtime/entity-id";

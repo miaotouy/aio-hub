@@ -12,15 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  MessageRole,
-  ChatSessionDetail,
-  ChatMessageNode,
-  LlmParameters,
-  UserProfile,
-  ChatAgent,
-} from "../../types";
-import type { Asset } from "../../../../types/asset-management";
+import type { MessageRole } from "../../../shared/chat/types/common";
+import type { ChatSessionDetail } from "../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type { LlmParameters } from "../../../shared/chat/llm";
+import type { UserProfile } from "../../../shared/user-profiles/types";
+import type { ChatAgent } from "../../../shared/agents/types";
+import type { Asset } from "../../../types/asset-management";
 import type { LlmMessage, LlmReasoningArtifact } from "@/llm-apis/common";
 
 export interface OrchestrateParams {

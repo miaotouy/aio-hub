@@ -30,7 +30,7 @@ import {
   BUILTIN_BASELINE_IDS,
   subAgentBaselineService,
 } from "../services/subAgentBaselineService";
-import { MAX_DELEGATION_DEPTH_LIMIT } from "@/tools/agent-manager/types/agent";
+import { MAX_DELEGATION_DEPTH_LIMIT } from "@/shared/agents/types";
 import Avatar from "@/components/common/Avatar.vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";

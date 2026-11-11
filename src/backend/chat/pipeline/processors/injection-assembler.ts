@@ -22,12 +22,12 @@ import {
 import type {
   ContextProcessor,
   PipelineContext,
-} from "../../../../tools/llm-chat/types/pipeline";
+} from "../../../../shared/chat/pipeline/types";
 import { createModelMatchResolver } from "../../../../shared/chat/pipeline/model-match";
 import type { ProcessableMessage } from "../../../../shared/chat/context";
 import type { LlmModelInfo, LlmProfile } from "../../../../types/llm-profiles";
 import { ANCHOR_IDS } from "../../../../shared/chat/context";
-import type { ChatMessageNode } from "../../../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type { InjectionMessage } from "../../../../shared/chat/context";
 import type { ContextAnchorDefinition as AnchorDefinition } from "../../../../shared/chat/anchors";
 
@@ -39,7 +39,7 @@ import {
 } from "../../context-utils/runtime-context";
 
 import { runContextOperation } from "../runContextOperation";
-import type { InjectionAssemblerPorts } from "../../../../tools/llm-chat/core/pipeline/service-ports";
+import type { InjectionAssemblerPorts } from "../service-ports";
 
 /** Original processor with execution-owned host services. */
 export function createInjectionAssembler({
@@ -147,7 +147,7 @@ export function createInjectionAssembler({
     presetMessages: ChatMessageNode[],
     agentId: string,
     agentAssets:
-      | import("../../../../tools/agent-manager/types/agent").AgentAsset[]
+      | import("../../../../shared/agents/types").AgentAsset[]
       | undefined
   ): ProcessableMessage => {
     // 解析预设附件引用
@@ -342,7 +342,7 @@ export function createInjectionAssembler({
       const processedContents = new Map<string, string>();
       const macroExecutions = new Map<
         string,
-        import("../../../../tools/llm-chat/macro-engine/MacroProcessor").MacroExecution[]
+        import("../../macro-engine/runtime/processor").MacroExecution[]
       >();
       context.sharedData.set("snapshotMacroExecutions", macroExecutions);
       for (const msg of activePresetMessages) {

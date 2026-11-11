@@ -4,7 +4,7 @@ import { backendChatContextClient } from "@/services/backend-chat-context-client
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
 import { useChatStorageSeparated } from "../composables/storage/useChatStorageSeparated";
-import type { ChatSessionDetail } from "../types/session";
+import type { ChatSessionDetail } from "../../../shared/chat/session";
 import type {
   ContextPreviewData,
   GetContextPreviewOptions,

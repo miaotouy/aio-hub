@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatMessageNode } from "../../../types/message";
+import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 
 const chat = vi.hoisted(() => ({
   sessionDetailMap: new Map(),

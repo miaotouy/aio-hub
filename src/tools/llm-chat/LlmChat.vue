@@ -47,7 +47,7 @@ import { useChatInputManager } from "./composables/input/useChatInputManager";
 import { useModelSelectDialog } from "@/composables/useModelSelectDialog";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useChatEntryPreparation } from "./composables/ui/useChatEntryPreparation";
-import type { ModelIdentifier } from "./types";
+import type { ModelIdentifier } from "../../shared/chat/llm";
 import { customMessage } from "@/utils/customMessage";
 import { ElMessageBox } from "element-plus";
 import { save } from "@/platform/native/dialog";
@@ -258,7 +258,7 @@ const agentCustomStyles = computed(() => {
 const handleSendMessage = async (payload: {
   content: string;
   attachments?: any[];
-  virtualAttachments?: import("./types/virtual-attachment").VirtualTextAttachment[];
+  virtualAttachments?: import("../../shared/chat/types/virtual-attachment").VirtualTextAttachment[];
   temporaryModel?: ModelIdentifier | null;
   knowledgeReference?:
     import("@/shared/knowledge/types").KnowledgeReference | null;

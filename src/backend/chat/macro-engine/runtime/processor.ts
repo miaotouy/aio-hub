@@ -7,12 +7,8 @@ import {
   MacroPhase,
   type MacroDefinition,
 } from "../../../../shared/chat/macros/definitions";
-import type { createMacroRegistryRuntime } from "./registry";
-import type { ContextServicePorts } from "../../../../tools/llm-chat/core/pipeline/ports";
-
-type MacroRegistry = ReturnType<
-  ReturnType<typeof createMacroRegistryRuntime>["getMacroRegistry"]
->;
+import type { MacroRegistry } from "./registry";
+import type { ContextServicePorts } from "../../../../shared/chat/pipeline/ports";
 
 /**
  * 宏验证结果
@@ -589,3 +585,8 @@ export function createMacroProcessorClass({
   }
   return MacroProcessor;
 }
+
+/** Processor contract; the renderer supplies only presentation-specific ports. */
+export type MacroProcessor = InstanceType<
+  ReturnType<typeof createMacroProcessorClass>
+>;

@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ChatMessageNode, ChatSessionDetail } from "../types";
+import type { ChatMessageNode } from "../../../shared/chat/types/message";
+import type { ChatSessionDetail } from "../../../shared/chat/session";
 
 export interface ChatStreamingDelta {
   sessionId: string;

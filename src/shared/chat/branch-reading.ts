@@ -22,7 +22,7 @@ import {
   filterSessionExportRoles,
 } from "./export-roles";
 import type { ChatSessionDetail, ChatSessionIndex } from "./session";
-import type { ChatMessageNode } from "../../tools/llm-chat/types/message";
+import type { ChatMessageNode } from "./types/message";
 import type { Asset } from "../../types/asset-management";
 import type {
   SessionReadingOptions,
@@ -590,7 +590,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
       agent?: { name: string; icon?: string };
       model?: { name: string; id?: string; provider?: string };
       attachments?: { name: string; type: string; id: string }[];
-      virtualAttachments?: import("../../tools/llm-chat/types/virtual-attachment").VirtualTextAttachment[];
+      virtualAttachments?: import("./types/virtual-attachment").VirtualTextAttachment[];
       tokenUsage?: { total: number; prompt: number; completion: number };
       error?: string;
     }

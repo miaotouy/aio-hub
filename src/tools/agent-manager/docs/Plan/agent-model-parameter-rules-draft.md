@@ -385,7 +385,7 @@ Agent 规则（随角色分享、优先）
 
 正式实施前至少需要审计：
 
-- `src/tools/agent-manager/types/agent.ts`
+- `src/shared/agents/types.ts`
 - `src/tools/agent-manager/stores/agentStore.ts`
 - `src/tools/agent-manager/services/agentImportService.ts`
 - `src/tools/agent-manager/services/agentExportService.ts`

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ChatMessageNode } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { projectMessagePresentation } from "../messagePresentation";
 function node(
   id: string,

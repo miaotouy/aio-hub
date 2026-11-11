@@ -18,7 +18,7 @@
 import { inject, defineAsyncComponent, computed, markRaw } from "vue";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import type { SettingItem } from "@/types/settings-renderer";
-import { STREAM_EFFECT_OPTIONS } from "@/tools/rich-text-renderer/utils/streamEffectStyles";
+import { STREAM_EFFECT_OPTIONS } from "@/shared/rich-text/stream-effects";
 
 const ChatRegexEditor = defineAsyncComponent(
   () => import("@/tools/llm-chat/components/common/ChatRegexEditor.vue")

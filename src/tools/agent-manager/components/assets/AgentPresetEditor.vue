@@ -390,12 +390,12 @@ import { useUserProfileStore } from "@/tools/llm-chat/stores/userProfileStore";
 import { useAnchorRegistry } from "@/tools/llm-chat/composables/ui/useAnchorRegistry";
 import type {
   ChatMessageNode,
-  MessageRole,
   InjectionStrategy,
   PresetAttachmentRef,
-} from "@/tools/llm-chat/types";
+} from "@/shared/chat/types/message";
+import type { MessageRole } from "@/shared/chat/types/common";
 import type { UserProfileUpdateData } from "@/shared/user-profiles/types";
-import type { PresetMessageGroup } from "../../types/agent";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import { convertMacros } from "@/tools/llm-chat/services/sillyTavernParser";
 import {
   QuestionFilled,

@@ -427,8 +427,9 @@ import {
   Link,
 } from "@element-plus/icons-vue";
 import { Bot } from "lucide-vue-next";
-import type { ChatMessageNode, MessageRole } from "@/tools/llm-chat/types";
-import type { PresetMessageGroup } from "../../types/agent";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { MessageRole } from "@/shared/chat/types/common";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import {
   useAnchorRegistry,
   type AnchorDefinition,

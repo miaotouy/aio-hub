@@ -11,7 +11,7 @@ import { BackendToolRegistry } from "../registry";
 import { LEGACY_ASYNC_FILE, LEGACY_ASYNC_BACKUP } from "../legacy-async";
 import { projectAsyncTask } from "../../../shared/runtime/async-task-projection";
 import { createAsyncTaskProcessor } from "../../chat/pipeline/processors/async-task-processor";
-import type { PipelineContext } from "../../../tools/llm-chat/types/pipeline";
+import type { PipelineContext } from "../../../shared/chat/pipeline/types";
 const logger = { debug() {}, info() {}, warn() {}, error() {} };
 let root: string;
 const runtimes: BackendToolRuntime[] = [];

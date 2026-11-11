@@ -12,7 +12,7 @@ import type {
   RecallRetrievalModuleInfo,
   RecallRetrievalPipelineV1,
 } from "../../tools/recall/types/pipeline";
-import type { ContextLogger } from "../../tools/llm-chat/core/pipeline/ports";
+import type { ContextLogger } from "../../shared/chat/pipeline/ports";
 export type { RecallPresetId } from "../../tools/recall/types/pipeline";
 export interface RetrievalPipelineSearchParams {
   query: string;

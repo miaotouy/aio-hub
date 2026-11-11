@@ -1,6 +1,6 @@
 import { shallowMount, flushPromises } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import AgentPresetEditor from "./AgentPresetEditor.vue";
 import PresetCompositionCard from "./PresetCompositionCard.vue";
 import PresetMessageCard from "./PresetMessageCard.vue";

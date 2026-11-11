@@ -2,7 +2,7 @@ import type {
   SnapshotEpoch,
   ChatRequestAttemptSnapshot,
   SessionRequestSnapshotFile,
-} from "../../../tools/llm-chat/types/requestSnapshot";
+} from "../../../shared/chat/types/requestSnapshot";
 
 export const SNAPSHOT_LIMITS = {
   attempts: 10,

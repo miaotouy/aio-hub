@@ -21,13 +21,13 @@ import { shallowRef } from "vue";
 import type {
   ChatSessionIndex,
   ChatSessionDetail,
-  ChatMessageNode,
-} from "../../types";
+} from "../../../../shared/chat/session";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useChatStorageSeparated as useChatStorage } from "../storage/useChatStorageSeparated";
 import type { FavoriteFolder } from "../storage/useChatStorageSeparated";
-import type { RecoveryState } from "../../types/persistence";
+import type { RecoveryState } from "../../../../shared/chat/types/persistence";
 import { insertLiveGreetings } from "../../services/greetingService";
 import { getEffectiveMessageCount } from "../../../../shared/chat/session-message-count";
 import { createModuleLogger } from "@/utils/logger";

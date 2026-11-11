@@ -207,8 +207,8 @@ import {
   Check,
 } from "@element-plus/icons-vue";
 import { Merge } from "lucide-vue-next";
-import type { ChatMessageNode } from "@/tools/llm-chat/types";
-import type { PresetMessageGroup } from "../../types/agent";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import { customMessage } from "@/utils/customMessage";
 import PresetGroupEditDialog from "./PresetGroupEditDialog.vue";
 import { applyPresetGroupEnabledState } from "./presetGroupState";

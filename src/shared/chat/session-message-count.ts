@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ChatMessageNode } from "../../tools/llm-chat/types";
+import type { ChatMessageNode } from "./types/message";
 
 export function isLiveGreetingNode(node: ChatMessageNode | undefined): boolean {
   return !!node?.metadata?.isGreeting && node.metadata.greetingLive === true;

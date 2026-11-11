@@ -23,7 +23,7 @@ import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
-import type { VirtualTextAttachment } from "../types/virtual-attachment";
+import type { VirtualTextAttachment } from "../../../shared/chat/types/virtual-attachment";
 import {
   createVirtualTextAttachment,
   normalizeVirtualAttachments,

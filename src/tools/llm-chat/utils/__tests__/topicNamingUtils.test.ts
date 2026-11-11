@@ -23,7 +23,7 @@ import {
   stripConfiguredThinkingBlocks,
 } from "../../../../shared/chat/topic-naming-utils";
 
-import type { ChatMessageNode } from "../../types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 
 function message(
   role: ChatMessageNode["role"],

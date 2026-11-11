@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ChatMessageNode } from "../../../../types";
+import type { ChatMessageNode } from "../../../../../../shared/chat/types/message";
 
 /**
  * 已知的思考块标签名列表

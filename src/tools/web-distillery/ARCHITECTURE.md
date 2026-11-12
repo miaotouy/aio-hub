@@ -1,6 +1,6 @@
 # 网页蒸馏室 (Web Distillery) — 架构文档
 
-> 最后更新：2026-11-09
+> 最后更新：2026-11-12
 
 ## 1. 概述
 
@@ -222,6 +222,8 @@ HTML 在 head 开始处注入目标路径 base、真实目标 URL、反检测/�
 后台身份仓储的严格加密端口见 `src/backend/web-distillery/cookie-crypto.ts`：批次由受管独立进程执行，整批成功后返回，失败保留为领域错误。加密使用 `enc:` 格式；解密兼容旧密文、`plain:` 和旧明文。原生解密只读取已有密钥；macOS／Linux 的首次密钥创建持有用户级锁，服务错误与损坏密钥保留原状。单批最多 20,000 个值，8 个接受量与单进程执行，30 秒包含排队；取消与退出等待进程树清理。后台 `cookie-profiles.ts` 已接既有身份文件的实体／目录版本、原回执、保存前密文预检与首次精确备份；已有密文加密要求既有密钥，空历史身份允许首次初始化。两宿主提供 `distilleryCookies.list/get/match/matching/mutate/touch` 直接 RPC，无载荷通知用于刷新投影。窗口 `cookie-profile-store.ts` 负责命令与投影适配；CookieLab 保留独立草稿、打开时的实体版本与 LocalStorage，失败重试使用原命令，重新加载与另存由用户确认。`useCookieProfiles` 订阅失效并隔离读取代次；工作台抓取固定身份与保存命令，激活阶段使用保存回执，重试保持原目标状态。普通解密批次合并进行中的相同请求，独立取消作用域保持独立，见[整体方案第 99 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#99-cookie-窗口投影与身份文件交接2026-11-09)。
 
 ### 4.4 宿主命令
+
+Linux 加密叶子调用 `secret-tool`，Debian 分发包声明 `libsecret-tools` 依赖；Electron 通过附加 FPM 依赖保留原有 Chromium 运行库声明。AppImage 和源码运行环境需准备该命令及可用的桌面 Secret Service，并在当前会话解锁凭证库。Windows DPAPI 与隔离 Linux Secret Service 的真实验证见[整体方案第 179 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#179-e-windows-跨卷权限与系统凭证交付2026-11-12)。
 
 两个宿主提供相同的 11 个命令：快速抓取、启动/停止代理、查询端口/私有来源、设置/读取 Cookie、设置 LocalStorage、检测加密及批量加解密。历史调查的 9/9 为当时统计快照，当前命令表以 `electron/web-distillery.ts` 与 Tauri 适配器为准。
 

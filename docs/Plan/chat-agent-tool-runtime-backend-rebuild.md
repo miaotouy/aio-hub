@@ -141,8 +141,8 @@ A 批直接复用冻结导出和同机素材路径交付的发布基础。B 批�
 ### 4.5 专项衔接与范围控制
 
 - **存储与恢复**：D 批沿现有领域保留策略和极简恢复界面推进；已收口的 JSON 编辑回执、世界书导入回执及旧救援流程按终态维护。未知目录、遗留备份和用户外部源文件继续遵守拆迁目标书的数据保留规则。
-- **平台能力**：§163 已完成的 Windows 权限／扩展属性能力继续复用；限制性 ACL、其他卷与网络卷、macOS 原生策略和系统凭证按原范围补齐。Linux 复用[本地工作流](../../.agents/skills/aio-hub-local-workflow/SKILL.md)及[已有兼容性记录](./electron-linux-compatibility-followup.md)，本轮聊天／Agent 重构的结果单独记录。
-- **凭证与外部上游**：带鉴权真实请求沿[渠道后台运行时计划](./llm-channel-backend-runtime-plan.md)等待主人提供授权测试入口；系统凭证使用隔离测试数据核对可用性，凭证内容留在宿主私有链。缺设备或授权时明确登记待办，继续推进可执行批次。
+- **平台能力**：§163 已完成的 Windows 权限／扩展属性能力继续复用；Windows 限制性 DACL、NTFS 跨卷及 DPAPI 已补齐，Linux 生产加密叶子通过隔离 Secret Service 核对，详见 §179；特权审计、专用存储属性、其他文件系统／网络卷、Linux 当前双宿主链及 macOS 原生策略继续验收。Linux 复用[本地工作流](../../.agents/skills/aio-hub-local-workflow/SKILL.md)及[已有兼容性记录](./electron-linux-compatibility-followup.md)，本轮聊天／Agent 重构的结果单独记录。
+- **凭证与外部上游**：带鉴权真实请求沿[渠道后台运行时计划](./llm-channel-backend-runtime-plan.md)等待主人提供授权测试入口；系统凭证继续使用隔离测试数据；Windows 双宿主与 Linux 私有凭证会话的已完成范围见 §179。缺设备或授权时明确登记待办，继续推进可执行批次。
 - **工具扩展**：外围暂缓工具、媒体生成完整领域及外置插件专项保持原排期。公网搜索／深度研究沿[能力积压清单](./agent-execution-and-research-tools-backlog.md)单列；其中旧 Rust Shell 草案在专项开工时对齐现有 `process` 服务和 Bun 后台边界。
 - **验证方式**：每批复用相关行为回归；前端改动同步类型检查和 Vite 构建，宿主行为在真实运行态核对。实施结果随对应批次更新。
 
@@ -3237,3 +3237,19 @@ bun run check:platform-isolation
 - 后台画布、文件设置／审计与聊天工具周期五文件 46 项通过；工具协议／审批、文本差异和 FFmpeg 参数五文件 79 项通过、1 项沿既有条件跳过。54 个迁移声明逐项保持一致，旧工具配置别名直接指向现有 Agent 定义。
 - Vue／Electron 类型检查、Vite 生产构建、平台隔离、改动源码定向 oxlint 和差异空白检查通过。首轮类型检查发现仅含页面类型的导入仍被整体改写，已按实际定义拆回并重跑类型与构建；保留已有 SQLite、iterable spread 及 Vite 提示。证据位于 `.tmp/type-contract-migration/`。
 - E 继续覆盖限制性权限、卷能力、真实系统凭证与双宿主交付；整体重构目标保持进行中。
+
+## 179. E Windows 跨卷权限与系统凭证交付（2026-11-12）
+
+### 实现与运行结果
+
+- Windows Electron HMR 与 Tauri 生产资源静态开发实例通过同一公开后台任务完成 E／C 两个 NTFS 卷之间的文件及目录复制、移动。核对受保护 DACL、显式拒绝追加的规则、二进制备用数据流、创建时间与目录成员属性；实际源读取拒绝、目标目录创建拒绝均使任务失败，原来源与既有目标正文保持。
+- 两种宿主分别以隔离身份仓储完成真实 DPAPI 加密、跨原生提供者进程解密、中文多值往返和损坏密文拒绝；失败读取保留密文文件，恢复原样例后可继续解密。所有身份均为本批生成的 `example.invalid` 样例。
+- Ubuntu 生产加密源码在独立 session bus、HOME 与 XDG 目录中调用真实 `secret-tool`／gnome-keyring。首次创建、跨进程解密、中文／空值、损坏密文、不可用服务及既有密钥缺失均符合严格端口契约；已有密文的失败读取与加密尝试保持原文件，缺失密钥继续保持缺失。该结果对应原生加密叶子，当前双桌面宿主链另行接续。
+- 现场发现 Ubuntu 缺少 `secret-tool`，两种 Debian 打包配置也缺少其包依赖。Tauri 补入 `libsecret-tools`；Electron 通过附加 FPM 依赖沿用默认 Chromium 运行库。VM 安装该小型依赖后完成上述凭证核对；架构和 Linux 开发说明同步说明 AppImage／源码环境的命令与桌面凭证服务要求。
+
+### 验证与交接
+
+- 两个 Windows 实例各完成 5 项成功文件任务与 2 项权限拒绝任务，文件页重新加载、截图和前端诊断已核对。两组 DPAPI 隔离仓储核对通过；C 批补充宿主聊天编排既有 14 项也通过。运行证据位于 `.tmp/runtime-platform-delivery/`，C 的宿主补充结果位于 `.tmp/type-contract-migration/final-electron-test.log`。两个 Windows 实例退出后，已核对所属进程均回收，CLI 实例列表为空；Linux 私有凭证会话也已退出。
+- Electron 使用当前打包配置生成依赖元数据样例 Debian 包，实际控制字段包含 `libsecret-tools` 及原有 GTK／NSS 等默认依赖。该样例只验收打包元数据。完整目录包重打包期间 VM 根分区余量接近耗尽，已停止并回收本次暂存，恢复约 685 MiB 可用空间；当前完整 Linux 应用构建／安装继续保留为交付事项。
+- Tauri HMR 首次启动未取得开发桥，静态生产资源实例完成本批业务链；配置改动触发的自动重编译与窗口重载独立记账。保留既有 Rust 未使用项、SQLite、Vite 与 Electron 桌面关联提示。
+- 剩余范围为特权审计描述符、Windows 专用存储属性、其他文件系统与网络卷、Linux 当前双宿主完整业务链、macOS 真实策略及凭证服务；带鉴权真实外部请求继续等待授权测试入口。A—D 已完成，E 与整体目标保持进行中。

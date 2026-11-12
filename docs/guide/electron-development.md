@@ -234,6 +234,12 @@ Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程�
 
 2026-11-07 在 Windows 10 x64 的真实 Electron 生产资源窗口完成共享 Bun 网络复验。默认 sandbox 下，Bun 1.4.4 / `0.29.0-bun-worker` 已通过直连、系统代理解析、自定义 HTTP(S)/SOCKS5 代理、TLS 策略、文件与 multipart 上传、流式取消、gzip 与重定向。虚拟渠道 SSE 回退、Embedding、模型列表、脱敏诊断，以及真实刷新后的 Worker/在途任务保留和正常退出回收也已通过。检查使用独立数据根和本地公开上游 fixture；带鉴权真实外部上游对照继续按[后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)推进。
 
+### Linux 凭证服务依赖
+
+Cookie 身份的共享原生加密叶子通过 `secret-tool` 访问桌面 Secret Service。Debian 包附加声明 `libsecret-tools`，同时沿用 electron-builder 的默认 Chromium 运行库依赖。AppImage 与源码运行环境需安装该命令，并确保当前桌面会话的凭证服务可用且已解锁。
+
+2026-11-12 使用隔离 session bus、HOME 与 XDG 目录完成生产加密源码的真实 Secret Service 核对；损坏密文、服务中断和既有密钥缺失均保留失败边界。当前完整宿主验收范围见[整体方案第 179 节](../Plan/chat-agent-tool-runtime-backend-rebuild.md#179-e-windows-跨卷权限与系统凭证交付2026-11-12)。
+
 ### Linux 验证范围与 sandbox 环境
 
 2026-11-07 在 Ubuntu 24.04.4 x64 使用 Bun 1.4.4 完成原生扩展 release 编译、相关后台 27 项测试、前端类型检查、Vite 构建和 Electron 目录包生成。实际从 `release-electron/linux-unpacked/resources/background-runtime/` 启动 Bun/Worker，加载该包 `app.asar.unpacked` 中的图片模块与 gzip tokenizer，通过流式、请求 capture、取消、PNG/JPEG/WebP、精确分词及 Worker 正常退出检查。

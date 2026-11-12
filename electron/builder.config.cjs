@@ -87,6 +87,10 @@ module.exports = {
     category: "public.app-category.developer-tools",
     ...(local ? { identity: null } : {}),
   },
+  deb: {
+    // Add the executable used by Cookie crypto while retaining Electron's default dependencies.
+    fpm: ["--depends", "libsecret-tools"],
+  },
   linux: {
     target: ["AppImage", "deb"],
     icon: "src-tauri/icons/128x128.png",

@@ -223,7 +223,7 @@ HTML 在 head 开始处注入目标路径 base、真实目标 URL、反检测/�
 
 ### 4.4 宿主命令
 
-Linux 加密叶子调用 `secret-tool`，Debian 分发包声明 `libsecret-tools` 依赖；Electron 通过附加 FPM 依赖保留原有 Chromium 运行库声明。AppImage 和源码运行环境需准备该命令及可用的桌面 Secret Service，并在当前会话解锁凭证库。Windows DPAPI 与隔离 Linux Secret Service 的真实验证见[整体方案第 179 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#179-e-windows-跨卷权限与系统凭证交付2026-11-12)。
+Linux 加密叶子调用 `secret-tool`，Debian 分发包声明 `libsecret-tools` 依赖；Electron 通过附加 FPM 依赖保留原有 Chromium 运行库声明。AppImage 和源码运行环境需准备该命令及可用的桌面 Secret Service，并在当前会话解锁凭证库。Windows DPAPI 与隔离 Linux 加密叶子的验证见[整体方案第 179 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#179-e-windows-跨卷权限与系统凭证交付2026-11-12)。Tauri 启动 Bun 时通过白名单传递 `XDG_RUNTIME_DIR` 与 `DBUS_SESSION_BUS_ADDRESS`，凭证子进程继续按自己的白名单继承当前桌面会话；Electron 沿宿主环境传递。Linux 双宿主已通过正式身份仓储 RPC 验证密文保存、刷新解密、篡改拒绝、Secret Service 停服／恢复及已有密钥缺失后的文件保留，见[整体方案第 193 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#193-e-linux-双宿主系统凭证会话与故障恢复2026-11-12)。
 
 两个宿主提供相同的 11 个命令：快速抓取、启动/停止代理、查询端口/私有来源、设置/读取 Cookie、设置 LocalStorage、检测加密及批量加解密。历史调查的 9/9 为当时统计快照，当前命令表以 `electron/web-distillery.ts` 与 Tauri 适配器为准。
 

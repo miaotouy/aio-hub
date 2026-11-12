@@ -308,6 +308,8 @@ async fn start_locked(
     for key in [
         "HOME",
         "USERPROFILE",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
         "TEMP",
         "TMP",
         "SYSTEMROOT",

@@ -223,8 +223,11 @@ it("does not adopt an external file replacing the metadata target during applica
 });
 
 it.runIf(process.platform === "win32")(
-  "keeps read-only attributes on both published and retained source files",
+  "keeps read-only attributes on both published and retained source files without hardlinks",
   async () => {
+    vi.spyOn(fs, "link").mockRejectedValue(
+      Object.assign(Error("no hardlinks"), { code: "EOPNOTSUPP" })
+    );
     await fs.writeFile(file("source"), "read-only body");
     await fs.chmod(file("source"), 0o444);
     try {

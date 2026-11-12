@@ -134,6 +134,35 @@ function sameFile(a: Info, b: Info) {
     identity(a) === identity(b) && a.size === b.size && a.mtimeMs === b.mtimeMs
   );
 }
+/** Close the writer before trusting server timestamps; callers still verify bytes and metadata. */
+async function reopenCompletedFile(
+  filename: string,
+  writer: Awaited<ReturnType<typeof fs.open>>,
+  expected: Stats,
+  readOnly = false
+) {
+  await writer.sync();
+  await writer.close();
+  const reader = await fs.open(
+    filename,
+    process.platform === "win32" && !readOnly ? "r+" : "r"
+  );
+  try {
+    const actual = await reader.stat();
+    if (
+      identity(actual) !== identity(expected) ||
+      actual.size !== expected.size ||
+      actual.mode !== expected.mode ||
+      actual.uid !== expected.uid ||
+      actual.gid !== expected.gid
+    )
+      changed("写入完成后的文件已被替换或修改");
+    return reader;
+  } catch (error) {
+    await reader.close();
+    throw error;
+  }
+}
 async function preserveMetadata(
   metadata: FileMetadataSnapshot,
   filename: string,
@@ -282,6 +311,17 @@ async function copyTree(
         await fs.chmod(destination, 0o600);
       const created = await remember(destination, staged);
       operation?.remember("staged", destination, savedInfo(created));
+      // Reopening and syncing settles a network provider's client-side copy timestamps
+      // before they become the metadata/concurrent-edit baseline.
+      const copy = await fs.open(
+        destination,
+        process.platform === "win32" ? "r+" : "r"
+      );
+      try {
+        await copy.sync();
+      } finally {
+        await copy.close();
+      }
     } else
       throw new ToolRuntimeError(
         "INVALID_FILE",
@@ -327,7 +367,7 @@ async function copyExclusive(
       changed("待发布文件已变化");
     metadata = await captureFileMetadata(source);
     if (version(await input.stat()) !== version(info)) changed();
-    const output = await fs.open(target, "wx+", 0o600);
+    let output = await fs.open(target, "wx+", 0o600);
     try {
       let expected = await output.stat();
       if (!expected.isFile() || expected.size !== 0)
@@ -372,11 +412,18 @@ async function copyExclusive(
       if (version(await output.stat()) !== version(expected))
         changed("复制中的目标已被其他程序修改");
       await access.guard([source, target]);
+      output = await reopenCompletedFile(target, output, expected);
+      expected = await output.stat();
       await preserveMetadata(metadata, target, expected, access);
       await output.utimes(info.atimeMs / 1000, info.mtimeMs / 1000);
+      output = await reopenCompletedFile(
+        target,
+        output,
+        await output.stat(),
+        true
+      );
       expected = await output.stat();
       if (expected.size !== info.size) changed("发布副本大小已变化");
-      await output.sync();
       const actual = createHash("sha256");
       position = 0;
       while (position < info.size) {
@@ -733,6 +780,8 @@ async function stageContent(
     }
     if (version(await handle.stat()) !== version(expected))
       changed("暂存文件已被其他程序修改");
+    handle = await reopenCompletedFile(filename, handle, expected);
+    expected = await handle.stat();
     if (!metadata && process.platform !== "win32") {
       try {
         await handle.chmod(mode & 0o777);
@@ -747,8 +796,13 @@ async function stageContent(
     }
     await access.guard([filename]);
     if (metadata) await preserveMetadata(metadata, filename, expected, access);
+    handle = await reopenCompletedFile(
+      filename,
+      handle,
+      await handle.stat(),
+      true
+    );
     expected = await handle.stat();
-    await handle.sync();
     const actual = createHash("sha256"),
       bytes = Buffer.alloc(256 * 1024);
     position = 0;

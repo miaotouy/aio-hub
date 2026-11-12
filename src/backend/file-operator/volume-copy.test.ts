@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createFileOperatorTool } from "./runtime";
+import * as metadata from "./metadata";
 import type { ToolCallContext } from "../tools/types";
 
 // Protect actual copy/move contracts on non-hardlink volumes: exclusive targets, verified bytes and recoverable failure.
@@ -225,4 +226,153 @@ it("propagates access denial without attempting exclusive-copy fallback", async 
     )
   ).toBe(false);
   expect(await fs.readFile(file("source"))).toEqual(bytes);
+});
+
+// A network provider can report its client clock until the first synchronized reopen.
+// Settling that clock before version checks keeps an unchanged, durable copy publishable.
+it.each(["copy_file", "move_file"])(
+  "%s publishes copies whose storage clock settles on synchronization",
+  async (method) => {
+    await write("source", bytes);
+    noLinks();
+    const pending = new Set<string>();
+    const copy = fs.copyFile.bind(fs),
+      open = fs.open.bind(fs);
+    const capture = metadata.captureFileMetadata;
+    const settle = async (filename: string) => {
+      if (!pending.delete(filename)) return;
+      const info = await fs.stat(filename);
+      await fs.utimes(filename, info.atime, new Date(info.mtimeMs - 5000));
+    };
+    vi.spyOn(fs, "copyFile").mockImplementation(async (...args) => {
+      await copy(...args);
+      pending.add(String(args[1]));
+    });
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args),
+        sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        await sync();
+        await settle(String(args[0]));
+      };
+      return handle;
+    });
+    vi.spyOn(metadata, "captureFileMetadata").mockImplementation(
+      async (filename) => {
+        const saved = await capture(filename);
+        return {
+          dispose: () => saved.dispose(),
+          async apply(target) {
+            await settle(target);
+            await saved.apply(target);
+          },
+        };
+      }
+    );
+    await invoke(method);
+    expect(await fs.readFile(file("target"))).toEqual(bytes);
+    expect((await fs.readdir(files)).sort()).toEqual(
+      method === "copy_file" ? ["source", "target"] : ["target"]
+    );
+  }
+);
+
+it.each(["copy_file", "move_file", "write_file"])(
+  "%s verifies completed bytes after the storage provider closes its writer",
+  async (method) => {
+    await write("source", bytes);
+    await write("target", "old body");
+    noLinks();
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      if (args[1] === "wx+") {
+        const close = handle.close.bind(handle);
+        let closed = false;
+        handle.close = async () => {
+          await close();
+          if (!closed) {
+            closed = true;
+            const filename = String(args[0]),
+              info = await fs.stat(filename);
+            await fs.utimes(
+              filename,
+              info.atime,
+              new Date(info.mtimeMs - 5000)
+            );
+          }
+        };
+      }
+      return handle;
+    });
+    if (method === "write_file") {
+      const tool = createFileOperatorTool(app, {
+        loadPolicy: async () => ({
+          sandboxMode: "whitelist",
+          allowedDirectories: [files],
+          blackListRules: [],
+          maxFileSize: 2 * 1024 * 1024,
+        }),
+      });
+      try {
+        await tool.methods
+          .find((entry) => entry.metadata.name === method)!
+          .invoke(
+            {
+              path: file("target"),
+              content: "edited body",
+              allowOverwrite: true,
+            },
+            {
+              taskId: crypto.randomUUID(),
+              signal: new AbortController().signal,
+              settings: {},
+              reportProgress() {},
+              requestApproval: async () => {
+                throw Error("Unexpected approval");
+              },
+            }
+          );
+      } finally {
+        await tool.dispose?.();
+      }
+      expect(await fs.readFile(file("target"), "utf8")).toBe("edited body");
+    } else {
+      await invoke(method);
+      expect(await fs.readFile(file("target"))).toEqual(bytes);
+    }
+    expect((await fs.readdir(files)).sort()).toEqual(
+      method === "move_file" ? ["target"] : ["source", "target"]
+    );
+  }
+);
+
+it("retains a same-size external edit made while the copied writer closes", async () => {
+  await write("source", bytes);
+  await write("target", "old body");
+  noLinks();
+  const open = fs.open.bind(fs),
+    external = Buffer.alloc(bytes.length, 120);
+  vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+    const handle = await open(...args);
+    if (String(args[0]) === file("target") && args[1] === "wx+") {
+      const close = handle.close.bind(handle);
+      let closed = false;
+      handle.close = async () => {
+        await close();
+        if (!closed) {
+          closed = true;
+          await fs.writeFile(file("target"), external);
+        }
+      };
+    }
+    return handle;
+  });
+  const failure = await invoke("move_file").catch((error) => error);
+  expect(failure).toMatchObject({ code: "FILE_REPLACE_BACKUP_RETAINED" });
+  expect(await fs.readFile(file("target"))).toEqual(external);
+  expect(await fs.readFile(file("source"))).toEqual(bytes);
+  expect(
+    await fs.readFile(path.join(failure.details.backupPath, "previous"), "utf8")
+  ).toBe("old body");
 });

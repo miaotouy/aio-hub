@@ -157,10 +157,32 @@ export class PluginPackageStore {
   private async move(from: string, to: string) {
     const source = await this.file(from),
       destination = await this.file(to);
+    const expected = await this.identity(from);
+    if (expected === undefined) throw Error("Package source directory missing");
     await fs.mkdir(path.dirname(destination), { recursive: true });
-    await this.file(from);
-    await this.file(to);
-    await fs.rename(source, destination);
+    for (let attempt = 0; ; attempt++) {
+      if ((await this.identity(from)) !== expected)
+        throw Error("Package source directory changed");
+      if ((await this.identity(to)) !== undefined)
+        throw Error("Package destination directory occupied");
+      try {
+        await fs.rename(source, destination);
+        break;
+      } catch (error) {
+        // Native process teardown may leave a short-lived Windows sharing lock.
+        if (
+          process.platform !== "win32" ||
+          attempt >= 6 ||
+          !["EPERM", "EACCES", "EBUSY"].includes(
+            (error as NodeJS.ErrnoException).code ?? ""
+          )
+        )
+          throw error;
+        await new Promise((resolve) =>
+          setTimeout(resolve, (attempt + 1) * 100)
+        );
+      }
+    }
     await syncDirectory(path.dirname(source));
     if (path.dirname(source) !== path.dirname(destination))
       await syncDirectory(path.dirname(destination));

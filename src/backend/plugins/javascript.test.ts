@@ -404,9 +404,7 @@ it("denies Sidecar Broker access to JavaScript's private invoke envelope", async
   const folder = path.join(root, "plugins/broker");
   await fs.mkdir(folder, { recursive: true });
   const executable = path.join(folder, path.basename(process.execPath));
-  await fs
-    .link(process.execPath, executable)
-    .catch(() => fs.copyFile(process.execPath, executable));
+  await fs.copyFile(process.execPath, executable);
   await fs.writeFile(
     path.join(folder, "worker.cjs"),
     `

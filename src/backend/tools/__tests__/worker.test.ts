@@ -3,6 +3,7 @@
 import type {
   PluginSettingsSnapshot,
   PluginStatesSnapshot,
+  PluginRuntimeSnapshot,
 } from "../../../shared/runtime/plugins";
 import type { StartupSnapshot } from "../../../shared/runtime/startup";
 import type { FileOperatorAuditSnapshot } from "../../../shared/file-operator/settings";
@@ -115,14 +116,19 @@ async function worker(bundle: string, data: string) {
 }
 async function observe<T>(
   read: () => Promise<T>,
-  matches: (value: T) => boolean
+  matches: (value: T) => boolean,
+  timeoutMs = 3000
 ) {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const value = await read();
+  let value: T | undefined;
+  const deadline = performance.now() + timeoutMs;
+  do {
+    value = await read();
     if (matches(value)) return value;
     await new Promise((resolve) => setTimeout(resolve, 15));
-  }
-  throw new Error("Worker observation did not settle");
+  } while (performance.now() < deadline);
+  throw new Error(
+    "Worker observation did not settle: " + JSON.stringify(value)
+  );
 }
 it("runs the packaged Bun tool owner and recovers its task receipt across process restarts", async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-backend-"));
@@ -224,6 +230,7 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     expect((await client.list()).map((tool) => tool.id)).toEqual([
       "branch-exports",
       "session-exports",
+      "chat-outputs",
       "session-transfers",
       "quick-action-transfers",
       "agent-asset-descriptions",
@@ -483,7 +490,10 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       () => client.read(quick.id),
       (value) => ["completed", "failed"].includes(value.snapshot.status)
     );
-    expect(quickResult.snapshot).toMatchObject({
+    expect(
+      quickResult.snapshot,
+      JSON.stringify(quickResult.snapshot)
+    ).toMatchObject({
       status: "completed",
       result: { stdout: "Bun 后台🙂", exitCode: 0 },
     });
@@ -969,9 +979,7 @@ it("starts sidecars from saved policy in the packaged Bun owner and reaps their 
     );
     await fs.mkdir(path.join(plugin, "bin"), { recursive: true });
     const binary = path.join(plugin, "bin", path.basename(process.execPath));
-    await fs
-      .link(process.execPath, binary)
-      .catch(() => fs.copyFile(process.execPath, binary));
+    await fs.copyFile(process.execPath, binary);
     await fs.writeFile(
       path.join(plugin, "sidecar.cjs"),
       `
@@ -1009,13 +1017,26 @@ require('node:readline').createInterface({input:process.stdin}).on('line',l=>{
     );
     running = await worker(bundle, data);
     const read = () =>
-      running!.call<{ entries: Array<{ id: string; status: string }> }>(
-        "plugins.readRuntime",
-        null
+      running!.call<PluginRuntimeSnapshot>("plugins.readRuntime", null);
+    const expectStarted = async () => {
+      // Automatic startup uses the resident's 30-second deadline, including native supervision.
+      const snapshot = await observe(
+        read,
+        (s) =>
+          s.entries.some(
+            (p) =>
+              p.id === "worker-sidecar" &&
+              ["running", "failed"].includes(p.status)
+          ),
+        30_000
       );
-    await observe(read, (s) =>
-      s.entries.some((p) => p.id === "worker-sidecar" && p.status === "running")
-    );
+      expect(snapshot, JSON.stringify(snapshot)).toMatchObject({
+        entries: expect.arrayContaining([
+          expect.objectContaining({ id: "worker-sidecar", status: "running" }),
+        ]),
+      });
+    };
+    await expectStarted();
     const receipt = await running.call<ToolTaskSnapshot>("tools.submitUser", {
       operationId: "pending-sidecar",
       toolId: "worker-sidecar",
@@ -1037,9 +1058,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',l=>{
       Boolean
     );
     running = await worker(bundle, data);
-    await observe(read, (s) =>
-      s.entries.some((p) => p.id === "worker-sidecar" && p.status === "running")
-    );
+    await expectStarted();
     expect(
       (
         await running.call<{ snapshot: ToolTaskSnapshot }>("tools.getTask", {

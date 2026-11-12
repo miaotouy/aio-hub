@@ -98,6 +98,9 @@ async function install(zipPath: string, receipt?: PluginPackagePreflight) {
     (await submit("install_plugin_from_zip", installArgs(zipPath, checked))).id
   );
 }
+function expectCompleted(task: ToolTaskSnapshot) {
+  expect(task, JSON.stringify(task)).toMatchObject({ status: "completed" });
+}
 async function seedResident(development = false) {
   const folder = path.join(
     root,
@@ -105,9 +108,7 @@ async function seedResident(development = false) {
   );
   await fs.mkdir(path.join(folder, "bin"), { recursive: true });
   const executable = "bin/" + path.basename(process.execPath);
-  await fs
-    .link(process.execPath, path.join(folder, executable))
-    .catch(() => fs.copyFile(process.execPath, path.join(folder, executable)));
+  await fs.copyFile(process.execPath, path.join(folder, executable));
   await fs.writeFile(
     path.join(folder, "worker.cjs"),
     `require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const p=JSON.parse(line);if(p.method==='shutdown')process.exit(0);process.stdout.write(JSON.stringify({id:p.id,type:'result',data:{pid:process.pid}})+'\\n');});`
@@ -143,7 +144,7 @@ async function seedResident(development = false) {
     operationId: crypto.randomUUID(),
   });
   const task = await terminal(receipt.id);
-  expect(task.status).toBe("completed");
+  expectCompleted(task);
   return (task.result as { pid: number }).pid;
 }
 function alive(pid: number) {
@@ -191,7 +192,7 @@ it("binds installation to the full preflighted ZIP and preserves an existing ins
     expectedRevision: null,
     archiveRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
   });
-  expect((await install(file, checked)).status).toBe("completed");
+  expectCompleted(await install(file, checked));
   const replacement = await archive("2");
   const next = await preflight(replacement);
   await fs.copyFile(await archive("3"), replacement);
@@ -207,7 +208,7 @@ it("binds installation to the full preflighted ZIP and preserves an existing ins
 it("rejects stale confirmation after another install and keeps the newly installed version", async () => {
   const first = await archive();
   const stale = await preflight(first);
-  expect((await install(await archive("2"))).status).toBe("completed");
+  expectCompleted(await install(await archive("2")));
   expect((await install(first, stale)).error?.code).toBe("VERSION_CONFLICT");
   expect((await management.readCatalog()).entries[0].manifest.version).toBe(
     "2"
@@ -229,7 +230,7 @@ it("drains the old resident before replacing files and retains saved configurati
     path.join(root, "plugins-data/fixture/private.txt"),
     "retained"
   );
-  expect((await install(await archive("2"))).status).toBe("completed");
+  expectCompleted(await install(await archive("2")));
   expect(alive(pid)).toBe(false);
   expect((await management.readSettings("fixture")).values.label).toBe("saved");
   expect(
@@ -282,7 +283,7 @@ it("restores the previous package after a failed publication and makes it callab
     args: {},
     operationId: crypto.randomUUID(),
   });
-  expect((await terminal(receipt.id)).status).toBe("completed");
+  expectCompleted(await terminal(receipt.id));
 });
 it("recycles through the private host port after draining and deduplicates a repeated accepted uninstall", async () => {
   const pid = await seedResident();
@@ -290,7 +291,8 @@ it("recycles through the private host port after draining and deduplicates a rep
   const operationId = crypto.randomUUID();
   const args = { id: "fixture", expectedRevision: revision };
   const receipt = await submit("uninstall_plugin", args, operationId);
-  expect((await terminal(receipt.id)).status).toBe("completed");
+  const task = await terminal(receipt.id);
+  expectCompleted(task);
   expect((await submit("uninstall_plugin", args, operationId)).id).toBe(
     receipt.id
   );
@@ -366,13 +368,13 @@ it("allows a development resident restart while protecting its source from packa
 
 it("invalidates stale confirmation even when a replacement keeps identical manifest bytes", async () => {
   const file = await archive();
-  expect((await install(file)).status).toBe("completed");
+  expectCompleted(await install(file));
   const stale = await preflight(file);
   const zip = await JSZip.loadAsync(await fs.readFile(file));
   zip.file("index.js", "export default { revised: true }");
   const revised = path.join(root, "revised.zip");
   await fs.writeFile(revised, await zip.generateAsync({ type: "nodebuffer" }));
-  expect((await install(revised)).status).toBe("completed");
+  expectCompleted(await install(revised));
   expect((await management.readCatalog()).entries[0].revision).not.toBe(
     stale.expectedRevision
   );

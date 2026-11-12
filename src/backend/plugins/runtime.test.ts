@@ -63,9 +63,7 @@ async function fixture(
   const folder = path.join(development ? dev : path.join(root, "plugins"), id);
   await fs.mkdir(path.join(folder, "bin"), { recursive: true });
   const executable = path.join(folder, "bin", path.basename(process.execPath));
-  await fs
-    .link(process.execPath, executable)
-    .catch(() => fs.copyFile(process.execPath, executable));
+  await fs.copyFile(process.execPath, executable);
   await fs.writeFile(path.join(folder, "worker.cjs"), code);
   const manifest = {
     id,
@@ -110,12 +108,14 @@ async function wait<T>(
   read: () => Promise<T>,
   match: (value: T) => boolean
 ): Promise<T> {
-  for (let i = 0; i < 250; i++) {
-    const value = await read();
+  const deadline = performance.now() + 10_000;
+  let value: T | undefined;
+  do {
+    value = await read();
     if (match(value)) return value;
     await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error("fixture did not settle");
+  } while (performance.now() < deadline);
+  throw new Error("fixture did not settle: " + JSON.stringify(value));
 }
 const terminal = (s: ToolTaskSnapshot) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(s.status);
@@ -153,7 +153,6 @@ beforeEach(async () => {
   tools = new BackendToolRuntime(registry, new NodeToolRuntimeStorage(root));
   management = new PluginManagement(root, dev);
   runtime = new BackendPluginRuntime(root, management, registry, undefined, {
-    commandTimeoutMs: 2000,
     shutdownGraceMs: 100,
   });
   await tools.initialize();

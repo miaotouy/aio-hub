@@ -76,9 +76,7 @@ async function fixture(job = true, patch: Record<string, unknown> = {}) {
     "bin",
     path.basename(process.execPath)
   );
-  await fs
-    .link(process.execPath, executable)
-    .catch(() => fs.copyFile(process.execPath, executable));
+  await fs.copyFile(process.execPath, executable);
   await fs.writeFile(path.join(directory, "worker.cjs"), worker);
   const caps = job
     ? {

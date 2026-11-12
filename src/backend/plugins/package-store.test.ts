@@ -321,3 +321,81 @@ it("cleans abandoned preparation workspaces while preserving redirected and unre
   ).rejects.toMatchObject({ code: "ENOENT" });
   await store.close();
 });
+it.skipIf(process.platform !== "win32")(
+  "finishes removal after a transient Windows package-directory sharing failure",
+  async () => {
+    const installed = await seed("plugins/fixture", "1");
+    const rename = fs.rename.bind(fs);
+    const recycle = vi.fn(async (request) => {
+      await rename(request.path, path.join(root, "recycled"));
+    });
+    const store = new PluginPackageStore(root, recycle);
+    await store.initialize();
+    let busy = true;
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (String(from) === installed && busy) {
+        busy = false;
+        throw Object.assign(Error("fixture sharing violation"), {
+          code: "EPERM",
+        });
+      }
+      await rename(from, to);
+    });
+    try {
+      await store.remove("fixture", signal());
+      expect(await version("recycled")).toBe("1");
+      expect(recycle).toHaveBeenCalledOnce();
+      await expect(fs.stat(installed)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(store.failures()).toEqual([]);
+    } finally {
+      await store.close();
+    }
+  }
+);
+it.skipIf(process.platform !== "win32").each(["source", "destination"])(
+  "preserves a foreign %s introduced while a Windows package move waits for sharing access",
+  async (changed) => {
+    const installed = await seed("plugins/fixture", "1");
+    const rename = fs.rename.bind(fs);
+    const recycle = vi.fn();
+    const store = new PluginPackageStore(root, recycle);
+    await store.initialize();
+    let injected = false;
+    let foreign: string | undefined;
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (String(from) === installed && !injected) {
+        injected = true;
+        expect(path.dirname(String(to))).toBe(
+          path.join(root, "backend/plugins/package-removals")
+        );
+        if (changed === "source") {
+          await rename(installed, path.join(root, "detached-original"));
+          foreign = "plugins/fixture";
+        } else {
+          foreign = path.relative(root, String(to));
+        }
+        await seed(foreign, "foreign");
+        throw Object.assign(Error("fixture sharing violation"), {
+          code: "EPERM",
+        });
+      }
+      await rename(from, to);
+    });
+    try {
+      await expect(store.remove("fixture", signal())).rejects.toMatchObject({
+        code: "PLUGIN_PACKAGE_RECOVERY_REQUIRED",
+      });
+      expect(await version(foreign!)).toBe("foreign");
+      expect(
+        await version(
+          changed === "source" ? "detached-original" : "plugins/fixture"
+        )
+      ).toBe("1");
+      expect(recycle).not.toHaveBeenCalled();
+    } finally {
+      await store.close();
+    }
+  }
+);

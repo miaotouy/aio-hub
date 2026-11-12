@@ -460,6 +460,12 @@ async function copyExclusive(
     await input.close();
   }
 }
+/** CIFS can refresh leased inode times when creating hardlink aliases; use the verified copy path. */
+async function requiresExclusiveCopy(filename: string) {
+  if (process.platform !== "linux") return false;
+  const type = (await fs.statfs(filename)).type >>> 0;
+  return type === 0xff534d42 || type === 0xfe534d42;
+}
 /** mkdir, hardlink or exclusive handle creation claims each destination, including descendants. */
 async function publishTree(
   stage: string,
@@ -523,11 +529,17 @@ async function publishTree(
         "FILE_LINK_UNSUPPORTED",
         "目录包含链接或特殊文件，请单独处理"
       );
-    let copied: Info | undefined;
-    try {
-      await fs.link(stage, target);
-    } catch (error) {
-      if (!linkUnavailable(error)) throw error;
+    let copied: Info | undefined,
+      linked = false;
+    if (!(await requiresExclusiveCopy(stage))) {
+      try {
+        await fs.link(stage, target);
+        linked = true;
+      } catch (error) {
+        if (!linkUnavailable(error)) throw error;
+      }
+    }
+    if (!linked) {
       copied = await copyExclusive(
         stage,
         target,

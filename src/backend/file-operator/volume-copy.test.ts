@@ -23,7 +23,8 @@ function noLinks(code = "EPERM") {
 }
 async function invoke(
   method = "move_file",
-  controller = new AbortController()
+  controller = new AbortController(),
+  writeArgs?: { path: string; content: string; allowOverwrite: boolean }
 ) {
   const tool = createFileOperatorTool(app, {
     loadPolicy: async () => ({
@@ -37,7 +38,7 @@ async function invoke(
     return await tool.methods
       .find((entry) => entry.metadata.name === method)!
       .invoke(
-        {
+        writeArgs ?? {
           sourcePath: file("source"),
           targetPath: file("target"),
           allowOverwrite: true,
@@ -376,3 +377,36 @@ it("retains a same-size external edit made while the copied writer closes", asyn
     await fs.readFile(path.join(failure.details.backupPath, "previous"), "utf8")
   ).toBe("old body");
 });
+
+it
+  .runIf(process.platform === "linux")
+  .each(["write_file", "copy_file", "move_file"])(
+  "%s completes on CIFS when hardlinking would refresh delayed inode timestamps",
+  async (method) => {
+    await write("source", bytes);
+    await write("target", "old body");
+    vi.spyOn(fs, "statfs").mockResolvedValue({
+      ...(await fs.statfs(files)),
+      type: 0xff534d42,
+    });
+    const link = fs.link.bind(fs);
+    vi.spyOn(fs, "link").mockImplementation(async (source, target) => {
+      await link(source, target);
+      const info = await fs.stat(source);
+      await fs.utimes(source, info.atime, new Date(info.mtimeMs + 5000));
+    });
+    await invoke(
+      method,
+      undefined,
+      method === "write_file"
+        ? { path: file("target"), content: "edited body", allowOverwrite: true }
+        : undefined
+    );
+    expect(await fs.readFile(file("target"))).toEqual(
+      method === "write_file" ? Buffer.from("edited body") : bytes
+    );
+    expect((await fs.readdir(files)).sort()).toEqual(
+      method === "move_file" ? ["target"] : ["source", "target"]
+    );
+  }
+);

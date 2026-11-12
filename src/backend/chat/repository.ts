@@ -159,7 +159,7 @@ export class SessionRepository {
   }
   private async optional(relative: string): Promise<string | null> {
     try {
-      return await fs.readFile(await this.safe(relative), "utf8");
+      return await fs.readFile(this.safe(relative), "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
@@ -186,9 +186,9 @@ export class SessionRepository {
     return (this.initialized ??= this.initialize());
   }
   private async initialize() {
-    const filename = await this.safe(DATABASE);
+    const filename = this.safe(DATABASE);
     await fs.mkdir(path.dirname(filename), { recursive: true });
-    await fs.mkdir(await this.safe("llm-chat/sessions-corrupt"), {
+    await fs.mkdir(this.safe("llm-chat/sessions-corrupt"), {
       recursive: true,
     });
     this.db = await openSessionDatabase(filename);
@@ -201,7 +201,7 @@ export class SessionRepository {
         "会话数据来自较新版本，请更新应用后打开"
       );
     if (version === 1) {
-      const backup = await this.safe(
+      const backup = this.safe(
         "llm-chat/schema-backups/v1-" + crypto.randomUUID() + ".sqlite"
       );
       await fs.mkdir(path.dirname(backup), { recursive: true });
@@ -366,7 +366,7 @@ export class SessionRepository {
       "llm-chat/sessions-index.json.bak",
     ];
     // Previous atomic writers can leave a newer valid temporary index after a crash.
-    const entries = await fs.readdir(await this.safe("llm-chat"));
+    const entries = await fs.readdir(this.safe("llm-chat"));
     candidates.push(
       ...entries
         .filter((name) => /^\.sessions-index\.json\.[^.]+\.tmp$/.test(name))
@@ -410,7 +410,7 @@ export class SessionRepository {
     );
   }
   private async readLegacyTombstones(): Promise<Set<string>> {
-    const dir = await this.safe("llm-chat/sessions-tombstones");
+    const dir = this.safe("llm-chat/sessions-tombstones");
     const entries = await fs
       .readdir(dir, { withFileTypes: true })
       .catch((error: NodeJS.ErrnoException) => {
@@ -451,7 +451,7 @@ export class SessionRepository {
     return ids;
   }
   private async readSources(): Promise<Source[]> {
-    const dir = await this.safe("llm-chat/sessions");
+    const dir = this.safe("llm-chat/sessions");
     const entries = await fs
       .readdir(dir, { withFileTypes: true })
       .catch((error: NodeJS.ErrnoException) => {
@@ -498,7 +498,7 @@ export class SessionRepository {
       return;
     }
     try {
-      await writeAtomic(await this.safe(relative), raw);
+      await writeAtomic(this.safe(relative), raw);
     } catch (error) {
       // A concurrent owner can publish the same content-addressed backup first.
       if ((await this.optional(relative)) !== raw) throw error;
@@ -1041,7 +1041,7 @@ export class SessionRepository {
   private async materializeFile(id: string): Promise<string> {
     const snapshot = await this.get(id);
     if (!snapshot) fail("SESSION_NOT_FOUND", "会话已删除或尚未保存");
-    const filename = await this.safe(`llm-chat/session-exports/${id}.json`);
+    const filename = this.safe(`llm-chat/session-exports/${id}.json`);
     const raw = await this.optional(`llm-chat/session-exports/${id}.json`);
     const previous = this.database
       .prepare("SELECT * FROM exports WHERE id=?")
@@ -1302,7 +1302,7 @@ export class SessionRepository {
           !isRepositoryInputPath(input.relative, "sessions"))
       )
         fail("INVALID_SESSION_ARCHIVE", "会话备份路径无效");
-      const filename = await this.safe(input.relative);
+      const filename = this.safe(input.relative);
       const info = await fs.lstat(filename);
       if (!info.isFile() || info.isSymbolicLink() || !info.size)
         fail("INVALID_SESSION_ARCHIVE", "会话备份文件无效");
@@ -1533,7 +1533,7 @@ export class SessionRepository {
   }
   private async clearQuarantineNow() {
     await this.ensureInitialized();
-    const dir = await this.safe("llm-chat/sessions-corrupt");
+    const dir = this.safe("llm-chat/sessions-corrupt");
     const entries = await fs
       .readdir(dir, { withFileTypes: true })
       .catch((error: NodeJS.ErrnoException) => {
@@ -1547,9 +1547,7 @@ export class SessionRepository {
         !entry.isSymbolicLink() &&
         entry.name !== "corruption-manifest.json"
       ) {
-        await fs.unlink(
-          await this.safe("llm-chat/sessions-corrupt/" + entry.name)
-        );
+        await fs.unlink(this.safe("llm-chat/sessions-corrupt/" + entry.name));
         count++;
       }
     return count;

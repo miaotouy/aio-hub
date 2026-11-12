@@ -225,3 +225,70 @@ it.each(["key-order", "mask-change", "viewport-change", "crop-change"])(
     }
   }
 );
+
+it("selects the application window while an internal managed page cannot answer scripts", async () => {
+  const startupId = randomUUID();
+  const evaluated: string[] = [];
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    let value: unknown = null;
+    if (request.url === "/session")
+      value = { sessionId: "managed-page-session" };
+    else if (request.url?.endsWith("/handles"))
+      value = ["managed-browser-" + randomUUID(), "background-js", "main"];
+    else if (request.url === "/wdio/eval") {
+      const label = JSON.parse(body).window_label;
+      evaluated.push(label);
+      // An untrusted page can keep its JavaScript thread busy indefinitely.
+      if (label !== "main") return;
+      value = {
+        ok: true,
+        value: {
+          protocolVersion: 1,
+          instanceId: "managed-page",
+          startupId,
+          pid: 4321,
+          windowLabel: "main",
+          route: "/",
+          ready: true,
+          bridgeAvailable: true,
+        },
+      };
+    }
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ value }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as { port: number }).port;
+  const connection = await EmbeddedConnection.attach(
+    {
+      protocolVersion: 1,
+      instanceId: "managed-page",
+      startupId,
+      launcherPid: process.pid,
+      startedAt: new Date().toISOString(),
+      endpoint: "http://127.0.0.1:" + port,
+      transport: "embedded-webdriver",
+      frontendUrl: "tauri://localhost",
+      frontendMode: "bundled-debug",
+      dataDir: "unused",
+      status: "ready",
+    },
+    1000
+  );
+  try {
+    expect(await connection.windows(1000)).toMatchObject([
+      { windowLabel: "main" },
+    ]);
+    await connection.select("main", 1000);
+    expect(await connection.verify()).toMatchObject({ windowLabel: "main" });
+    expect(new Set(evaluated)).toEqual(new Set(["main"]));
+  } finally {
+    await connection.close();
+    server.closeAllConnections();
+    server.close();
+    await once(server, "close");
+  }
+});

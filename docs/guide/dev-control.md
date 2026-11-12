@@ -190,7 +190,7 @@ bun scripts/dev-control/cli.ts instances
 bun scripts/dev-control/cli.ts windows --instance agent-demo
 ```
 
-只有一个实例时可省略 `--instance`。多个实例时显式指定目标。默认窗口是 `main`，分离工具和组件窗口使用 `windows` 返回的 `windowLabel`。
+只有一个实例时可省略 `--instance`。多个实例时显式指定目标。默认窗口是 `main`，分离工具和组件窗口使用 `windows` 返回的 `windowLabel`。嵌入式窗口发现跳过后台页面与 `managed-browser-` 前缀的受管页面，避免隐藏页面的脚本运行占用应用窗口发现预算；应用窗口继续核对启动身份。
 
 实例描述写在 `.dev-data/dev-control/instances/<实例>.json`，正常退出时由启动进程删除。启动进程被强制结束时描述会留在磁盘上，因此发现实例时会核验启动进程身份：Linux 比对 `/proc` 启动 tick，Windows 比对进程启动时间，`ready` 状态再探测控制端点是否仍在监听。启动进程已退出或身份已变更时，回收旧描述与对应锁。重编译期间端点暂时断开时保留描述与实例锁，本次查询返回启动中；窗口恢复后继续操作。锁文件记录持有进程的启动身份，PID 复用时可回收旧锁。实例发现、进程查询和窗口加锁共用控制指令的总超时预算。
 

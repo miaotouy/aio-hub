@@ -164,7 +164,11 @@ export class EmbeddedConnection {
       timeout
     );
     const windows: DevControlDescription[] = [];
-    for (const label of labels.filter((label) => label !== "background-js")) {
+    // Internal pages have no application bridge and may run untrusted, non-responsive scripts.
+    for (const label of labels.filter(
+      (label) =>
+        label !== "background-js" && !label.startsWith("managed-browser-")
+    )) {
       try {
         const description = await this.describeLabel(
           label,

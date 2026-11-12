@@ -186,6 +186,8 @@ InteractiveWorkbench → iframeBridge → 窗口专属原生代理 → 被代理
 
 后台隔离页面与人工编辑 iframe 分别管理生命周期；退出整个工具页面时只清理人工视口，后台已接受任务继续执行。
 
+Linux Tauri 与安装态 Electron 已通过正式工作台任务验证动态提取、同来源请求头、页面权限隔离、配方跨文档导航、超时、刷新后取消与死循环脚本取消；原生页面与代理监听在任务完成前释放。Dev Control 窗口发现跳过隐藏受管页面，应用窗口身份核对保持启用。具体范围及实测见[整体方案第 196 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#196-e-linux-双宿主网页任务与受管窗口发现2026-11-12)。
+
 ---
 
 ## 4. 后端代理服务器

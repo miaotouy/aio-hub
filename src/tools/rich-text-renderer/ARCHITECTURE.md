@@ -78,6 +78,7 @@ graph TD
     - **职责**: 接收预处理后的文本流，将其解析为 AST，计算变更并生成 Patch 指令。
     - **核心组件**:
       - `StreamController`: 流式平滑化控制器，通过内部缓冲区平滑 Token 发射节奏，避免网络包抖动导致的视觉卡顿；遇到 VCP 协议围栏、工具请求、调用结果汇总和工具摘要标记时会先冲刷积压并同步输出，避免协议块被平滑拆碎。位于 `core/StreamController.ts`。
+      - `RichTextRenderer` 从 `streamSource` 切回静态 `content` 时，先释放流订阅与完成通知、停止平滑控制器，再用完整快照替换缓冲区。快照已包含排队尾字符；完成通知和快照的先后顺序均保持最终正文单份，渲染器与已有交互节点继续复用。
       - `StreamProcessor` (V1): 基于 `markdown-it`，利用边界检测实现块级增量更新。位于 `core/StreamProcessor.ts`。
       - `StreamProcessorV2` (V2): 结合自研的 `CustomParser`，支持更复杂的 HTML 嵌套和自定义标签，是当前的核心。位于 `core/StreamProcessorV2.ts`。
       - `CustomParser`: V2 解析器核心，负责将完整文本块转换为 AST。位于 `core/CustomParser.ts`。

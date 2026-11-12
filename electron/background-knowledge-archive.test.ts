@@ -80,7 +80,7 @@ beforeEach(async () => {
   const services = createBackgroundHostServices({
     environment: {
       root,
-      runtimeRoot: directory,
+      runtimeRoot: nativeRoot,
       knowledgeArchiveEnabled: true,
     },
     knowledge: owner,

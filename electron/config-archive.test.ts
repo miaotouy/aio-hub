@@ -569,7 +569,7 @@ it("backs up live domain repositories through Bun and restores before retained J
     await expect(run("export_all_configs_to_zip")).rejects.toThrow(
       "读取配置文件失败"
     );
-    expect(await inputs.status()).toEqual({});
+    expect(await inputs.status()).toEqual([]);
     expect(
       (await fs.readdir(path.join(root, "backend/repository-inputs"))).filter(
         (name) => !name.startsWith("journal.sqlite")

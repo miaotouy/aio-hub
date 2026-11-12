@@ -71,7 +71,7 @@ beforeEach(async () => {
     services: createBackgroundHostServices({
       environment: {
         root,
-        runtimeRoot: root,
+        runtimeRoot: process.env.AIO_FILE_METADATA_RUNTIME_ROOT!,
         assetStorageEnabled: true,
         appVersion: "test",
       },

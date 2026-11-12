@@ -81,7 +81,7 @@ beforeEach(async () => {
   const services = createBackgroundHostServices({
     environment: {
       root,
-      runtimeRoot: directory,
+      runtimeRoot: nativeRoot,
       recallArchiveEnabled: true,
     },
     recall: owner,
@@ -391,7 +391,7 @@ it.each(["worker", "host"] as const)(
       const services = createBackgroundHostServices({
         environment: {
           root,
-          runtimeRoot: directory,
+          runtimeRoot: nativeRoot,
           recallArchiveEnabled: true,
         },
         recall: owner,

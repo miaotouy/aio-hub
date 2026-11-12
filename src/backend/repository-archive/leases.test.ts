@@ -15,7 +15,7 @@ import { RepositorySnapshotLeases, REPOSITORY_SNAPSHOT_ROOT } from "./leases";
 import type { RepositorySnapshotLease } from "../../shared/runtime/repository-archive";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 
-// Protect ownership across backend death, retained release failures, scoped cleanup and bounded resources.
+// Protect frozen output, active ownership, restart invalidation and scoped cleanup.
 let directory: string;
 interface Owner {
   root: string;
@@ -100,7 +100,7 @@ afterEach(async () => {
     throw Error("Unsafe cleanup");
   await fs.rm(directory, { recursive: true, force: true });
 });
-it("keeps immutable snapshots through retry and records successful release across owner replacement", async () => {
+it("keeps frozen snapshots through retry and validates native completion against the current backend", async () => {
   const o = await owner("data");
   await o.sessions.save({
     operationId: "save",
@@ -132,7 +132,11 @@ it("keeps immutable snapshots through retry and records successful release acros
   await missing(path.dirname(snapshot.sessions));
   await o.archives.shutdown();
   const next = await owner("data");
-  expect(await next.archives.release(snapshot.id, snapshot.lease)).toBeNull();
+  await expect(
+    next.archives.release(snapshot.id, snapshot.lease)
+  ).rejects.toMatchObject({
+    code: "REPOSITORY_SNAPSHOT_INTERRUPTED",
+  });
   expect((await next.sessions.get("session"))?.index.name).toBe("Accepted");
 });
 async function crash(name: string, phase: "captured" | "prepared") {
@@ -192,7 +196,7 @@ async function crash(name: string, phase: "captured" | "prepared") {
   };
 }
 it.each(["captured", "prepared"] as const)(
-  "reclaims a real Bun owner's %s files and retains interruption on repeated release",
+  "reclaims a real Bun owner's %s files and rejects its native completion ticket",
   async (phase) => {
     const dead = await crash("data", phase),
       group = path.join(dead.root, REPOSITORY_SNAPSHOT_ROOT, dead.id);
@@ -206,20 +210,16 @@ it.each(["captured", "prepared"] as const)(
     const next = await owner("data");
     await next.archives.initialize();
     await missing(group);
-    await expect(next.archives.export(dead.id)).rejects.toMatchObject({
-      code: "REPOSITORY_SNAPSHOT_INTERRUPTED",
-    });
-    await expect(next.archives.release(dead.id)).rejects.toMatchObject({
-      code: "REPOSITORY_SNAPSHOT_INTERRUPTED",
-    });
-    await expect(next.archives.release(dead.id)).rejects.toMatchObject({
-      code: "REPOSITORY_SNAPSHOT_INTERRUPTED",
-    });
+    if (dead.snapshot.lease) {
+      for (let attempt = 0; attempt < 2; attempt++)
+        await expect(
+          next.archives.release(dead.id, dead.snapshot.lease)
+        ).rejects.toMatchObject({
+          code: "REPOSITORY_SNAPSHOT_INTERRUPTED",
+        });
+    } else await next.archives.release(dead.id);
     await next.archives.shutdown();
     const restarted = await owner("data");
-    await expect(restarted.archives.release(dead.id)).rejects.toMatchObject({
-      code: "REPOSITORY_SNAPSHOT_INTERRUPTED",
-    });
     expect(await fs.readFile(incoming, "utf8")).toBe("host-owned staging");
     const fresh = await restarted.archives.export(crypto.randomUUID());
     await restarted.archives.release(fresh.id);
@@ -229,36 +229,7 @@ it.each(["captured", "prepared"] as const)(
   },
   20000
 );
-it("interrupts a stale backend owner even when its recorded PID belongs to this live process", async () => {
-  const { root, leases } = await store("data");
-  const id = crypto.randomUUID();
-  const directory = path.join(root, "backend/repository-archives", id);
-  await fs.mkdir(directory);
-  const info = await fs.lstat(directory, { bigint: true });
-  await fs.writeFile(path.join(directory, "sessions.sqlite"), "stale snapshot");
-  await fs.writeFile(
-    path.join(root, "backend/repository-archives/leases.json"),
-    JSON.stringify({
-      version: 1,
-      leases: {
-        [id]: {
-          owner: crypto.randomUUID(),
-          pid: process.pid,
-          expiresAt: Date.now() + 10000,
-          state: "captured",
-          kind: "full",
-          directory: { dev: String(info.dev), ino: String(info.ino) },
-        },
-      },
-    })
-  );
-  await leases.sweep();
-  await expect(leases.release(id)).rejects.toMatchObject({
-    code: "REPOSITORY_SNAPSHOT_INTERRUPTED",
-  });
-  await missing(directory);
-});
-it("keeps expiry failures after the original runtime has shut down", async () => {
+it("rejects expired native completion and reclaims its temporary files", async () => {
   const o = await owner("data", 200);
   const now = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -269,12 +240,14 @@ it("keeps expiry failures after the original runtime has shut down", async () =>
   });
   await o.archives.shutdown();
   const next = await owner("data");
-  await expect(next.archives.release(snapshot.id)).rejects.toMatchObject({
-    code: "REPOSITORY_LEASE_EXPIRED",
+  await expect(
+    next.archives.release(snapshot.id, snapshot.lease)
+  ).rejects.toMatchObject({
+    code: "REPOSITORY_SNAPSHOT_INTERRUPTED",
   });
   await missing(path.dirname(snapshot.sessions));
 });
-it("retries denied cleanup while retaining its owner record and leaves unknown entries untouched", async () => {
+it("retries denied cleanup and leaves unknown entries untouched", async () => {
   const { root, leases } = await store("data"),
     id = crypto.randomUUID();
   await leases.begin(id, 10000);
@@ -392,83 +365,24 @@ it("allows legacy consumers to remove their files and immediately request anothe
     await fs.unlink(filename);
   }
   await o.leases.sweep();
-  const doc = JSON.parse(
-    await fs.readFile(
-      path.join(o.root, REPOSITORY_SNAPSHOT_ROOT, "leases.json"),
-      "utf8"
-    )
+  expect(await fs.readdir(path.join(o.root, REPOSITORY_SNAPSHOT_ROOT))).toEqual(
+    []
   );
-  expect(
-    Object.values(
-      doc.leases as Record<string, { state: string; cleaned: boolean }>
-    ).every((lease) => lease.state === "released" && lease.cleaned)
-  ).toBe(true);
 });
-it("preserves malformed ownership metadata and its snapshot files for diagnosis", async () => {
-  const { root, leases } = await store("data"),
+it("cleans obsolete snapshot files on startup without depending on the old ledger", async () => {
+  const root = path.join(directory, "data"),
     id = crypto.randomUUID();
-  await leases.begin(id, 10000);
-  const file = path.join(root, leases.relative(id, "sessions"));
-  await fs.writeFile(file, "protected snapshot");
-  const metadata = path.join(root, REPOSITORY_SNAPSHOT_ROOT, "leases.json"),
-    original = await fs.readFile(metadata, "utf8");
-  try {
-    await fs.writeFile(metadata, "{broken");
-    await expect(leases.sweep()).rejects.toMatchObject({
-      code: "INVALID_REPOSITORY_LEASES",
-    });
-    expect(await fs.readFile(metadata, "utf8")).toBe("{broken");
-    expect(await fs.readFile(file, "utf8")).toBe("protected snapshot");
-  } finally {
-    await fs.writeFile(metadata, original);
-  }
-  await leases.release(id);
-});
-
-it("keeps a native crash ticket invalid after old receipts are compacted", async () => {
-  const dead = await crash("data", "captured"),
-    next = await owner("data");
-  await next.archives.initialize();
-  const filename = path.join(
-      next.root,
-      REPOSITORY_SNAPSHOT_ROOT,
-      "leases.json"
-    ),
-    doc = JSON.parse(await fs.readFile(filename, "utf8")),
-    prior = doc.leases[dead.id];
-  for (let index = 0; index < 129; index++)
-    doc.leases[crypto.randomUUID()] = {
-      ...prior,
-      state: "released",
-      cleaned: true,
-    };
-  await fs.writeFile(filename, JSON.stringify(doc));
-  await next.leases.sweep();
-  const compacted = JSON.parse(await fs.readFile(filename, "utf8"));
-  expect(Object.keys(compacted.leases)).toHaveLength(128);
-  expect(compacted.leases[dead.id]).toBeUndefined();
-  await expect(
-    next.archives.release(dead.id, dead.snapshot.lease)
-  ).rejects.toMatchObject({ code: "REPOSITORY_SNAPSHOT_INTERRUPTED" });
-});
-
-// A brief Windows replacement denial must not abort a valid export or lose its durable release receipt.
-it("exports and releases across transient ledger replacement contention", async () => {
+  const group = path.join(root, REPOSITORY_SNAPSHOT_ROOT, id);
+  await fs.mkdir(group, { recursive: true });
+  await fs.writeFile(path.join(group, "sessions.sqlite"), "old snapshot");
+  await fs.writeFile(
+    path.join(root, REPOSITORY_SNAPSHOT_ROOT, "leases.json"),
+    "{broken"
+  );
   const o = await owner("data");
-  const rename = fs.rename.bind(fs);
-  let denied = true;
-  vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
-    if (denied && String(to).endsWith("leases.json")) {
-      denied = false;
-      throw Object.assign(Error("temporarily shared"), { code: "EPERM" });
-    }
-    return rename(from, to);
-  });
+  await o.archives.initialize();
+  await missing(group);
   const snapshot = await o.archives.export(crypto.randomUUID());
   expect((await fs.stat(snapshot.sessions)).size).toBeGreaterThan(0);
   await o.archives.release(snapshot.id, snapshot.lease);
-  await o.archives.shutdown();
-  const next = await owner("data");
-  expect(await next.archives.release(snapshot.id, snapshot.lease)).toBeNull();
-  await missing(path.dirname(snapshot.sessions));
 });

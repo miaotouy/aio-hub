@@ -12,6 +12,7 @@ use std::{
     path::Path,
     ptr,
 };
+mod compression;
 type Handle = *mut c_void;
 #[link(name = "kernel32")]
 extern "system" {
@@ -313,19 +314,22 @@ impl Backup<'_> {
     }
 }
 #[derive(Debug, PartialEq, Eq)]
+struct MetadataStream {
+    data: Vec<u8>,
+    compression: Option<u16>,
+}
+#[derive(Debug, PartialEq, Eq)]
 pub struct Metadata {
     creation: u64,
     attrs: u32,
-    streams: Vec<Vec<u8>>,
+    compression: u16,
+    streams: Vec<MetadataStream>,
 }
 impl Metadata {
     pub fn capture(file: &File) -> io::Result<Self> {
         let stat = file.metadata()?;
         let attrs = stat.file_attributes();
-        // Compressed, encrypted and sparse storage require separate volume-aware data handling.
-        if attrs & (0x800 | 0x4000 | 0x200 | 0x1000 | 0x40000 | 0x400000) != 0 {
-            return Err(unsupported("Compressed, encrypted or sparse files require a native storage-preserving transfer"));
-        }
+        let compression = compression::capture(file)?;
         let mut backup = Backup {
             file,
             context: ptr::null_mut(),
@@ -366,16 +370,29 @@ impl Metadata {
                     let offset = encoded.len();
                     encoded.resize(offset + size, 0);
                     backup.exact(&mut encoded[offset..])?;
-                    streams.push(encoded);
+                    let compression = if kind == 4 {
+                        Some(compression::capture(&compression::open_stream(
+                            file,
+                            &encoded[20..20 + name],
+                            false,
+                        )?)?)
+                    } else {
+                        None
+                    };
+                    streams.push(MetadataStream {
+                        data: encoded,
+                        compression,
+                    });
                 }
                 _ => return Err(unsupported("This file has an unsupported backup stream")),
             }
         }
         // Attribute order is not a filesystem contract; compare streams by their complete encoded key.
-        streams.sort();
+        streams.sort_by(|a, b| a.data.cmp(&b.data));
         Ok(Self {
             creation: stat.creation_time(),
             attrs: attrs & 0x2027,
+            compression,
             streams,
         })
     }
@@ -383,15 +400,24 @@ impl Metadata {
         // Writing alternate streams updates the main file timestamps on Windows.
         // Keep the destination body timestamps independent from copied metadata.
         let destination = file.metadata()?;
+        compression::apply(file, self.compression)?;
         let mut backup = Backup {
             file,
             context: ptr::null_mut(),
             writing: true,
         };
         for stream in &self.streams {
-            backup.write(stream)?;
+            backup.write(&stream.data)?;
         }
         drop(backup);
+        for stream in &self.streams {
+            if let Some(format) = stream.compression {
+                let length = u32::from_le_bytes(stream.data[16..20].try_into().unwrap()) as usize;
+                let stream = compression::open_stream(file, &stream.data[20..20 + length], true)?;
+                compression::apply(&stream, format)?;
+                stream.sync_all()?;
+            }
+        }
         #[repr(C)]
         struct BasicInfo {
             creation: i64,
@@ -454,16 +480,11 @@ mod tests {
         }
     }
     #[test]
-    fn refuses_compressed_and_sparse_storage_before_mutating_the_source() {
+    fn refuses_sparse_and_offline_storage_before_mutating_the_source() {
         let dir = tempfile::tempdir().unwrap();
         for (name, flag, command, arguments) in [
-            (
-                "compressed",
-                0x800,
-                "compact.exe",
-                vec!["/C", "/I", "/Q", "/F"],
-            ),
             ("sparse", 0x200, "fsutil.exe", vec!["sparse", "setflag"]),
+            ("offline", 0x1000, "attrib.exe", vec!["+O"]),
         ] {
             let source = dir.path().join(name);
             let body = vec![42u8; 65536];
@@ -485,6 +506,115 @@ mod tests {
             );
             assert_eq!(fs::read(&source).unwrap(), body);
         }
+    }
+    #[test]
+    fn preserves_compression_per_stream_through_a_renamed_file_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let target = dir.path().join("target");
+        let renamed = dir.path().join("renamed");
+        fs::write(&source, b"original body").unwrap();
+        fs::write(&target, b"edited body").unwrap();
+        let named = |path: &std::path::Path, name: &str| format!("{}:{name}", path.display());
+        fs::write(named(&source, "plain"), [0, 255, 42]).unwrap();
+        fs::write(named(&source, "packed"), vec![17u8; 65536]).unwrap();
+        assert!(std::process::Command::new("compact.exe")
+            .args(["/C", "/I", "/Q", "/F"])
+            .arg(&source)
+            .status()
+            .unwrap()
+            .success());
+        let packed = super::open(std::path::Path::new(&named(&source, "packed")), true).unwrap();
+        super::compression::apply(&packed, 2).unwrap();
+        assert_ne!(packed.metadata().unwrap().file_attributes() & 0x800, 0);
+        drop(packed);
+        let handle = super::open(&source, false).unwrap();
+        fs::rename(&source, &renamed).unwrap();
+        fs::write(&source, b"unrelated replacement").unwrap();
+        let snapshot = MetadataSnapshot::from_file(&handle).unwrap();
+        let modified = fs::metadata(&target).unwrap().modified().unwrap();
+        snapshot.apply(&target).unwrap();
+        assert_ne!(fs::metadata(&target).unwrap().file_attributes() & 0x800, 0);
+        assert_eq!(
+            super::open(std::path::Path::new(&named(&target, "plain")), false)
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .file_attributes()
+                & 0x800,
+            0
+        );
+        assert_ne!(
+            super::open(std::path::Path::new(&named(&target, "packed")), false)
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .file_attributes()
+                & 0x800,
+            0
+        );
+        assert_eq!(fs::read(named(&target, "plain")).unwrap(), [0, 255, 42]);
+        assert_eq!(
+            fs::read(named(&target, "packed")).unwrap(),
+            vec![17u8; 65536]
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"edited body");
+        assert_eq!(fs::read(&source).unwrap(), b"unrelated replacement");
+        assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
+        // A compressed named stream also survives when the unnamed body is uncompressed.
+        super::compression::apply(&super::open(&renamed, true).unwrap(), 0).unwrap();
+        MetadataSnapshot::from_file(&handle)
+            .unwrap()
+            .apply(&target)
+            .unwrap();
+        assert_eq!(fs::metadata(&target).unwrap().file_attributes() & 0x800, 0);
+        assert_ne!(
+            super::open(std::path::Path::new(&named(&target, "packed")), false)
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .file_attributes()
+                & 0x800,
+            0
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"edited body");
+    }
+    #[test]
+    fn restores_directory_compression_and_clears_inherited_file_compression() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let target = dir.path().join("target");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert!(std::process::Command::new("compact.exe")
+            .args(["/C", "/I", "/Q"])
+            .arg(&source)
+            .status()
+            .unwrap()
+            .success());
+        assert_ne!(fs::metadata(&source).unwrap().file_attributes() & 0x800, 0);
+        MetadataSnapshot::capture(&source)
+            .unwrap()
+            .apply(&target)
+            .unwrap();
+        assert_ne!(fs::metadata(&target).unwrap().file_attributes() & 0x800, 0);
+        let plain = dir.path().join("plain");
+        fs::write(&plain, b"plain source").unwrap();
+        let inherited = target.join("child");
+        fs::write(&inherited, b"keep child body").unwrap();
+        assert_ne!(
+            fs::metadata(&inherited).unwrap().file_attributes() & 0x800,
+            0
+        );
+        MetadataSnapshot::capture(&plain)
+            .unwrap()
+            .apply(&inherited)
+            .unwrap();
+        assert_eq!(
+            fs::metadata(&inherited).unwrap().file_attributes() & 0x800,
+            0
+        );
+        assert_eq!(fs::read(inherited).unwrap(), b"keep child body");
     }
     #[test]
     fn preserves_alternate_stream_bytes_and_security_without_replacing_the_main_body() {

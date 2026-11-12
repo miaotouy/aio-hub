@@ -231,16 +231,22 @@ it.runIf(process.platform !== "win32")(
   }
 );
 
-it.runIf(process.platform === "win32").each(["compressed", "sparse"])(
+it
+  .runIf(process.platform === "win32")
+  .each(["sparse", "offline", "sparse-stream"])(
   "preserves both files when %s storage cannot be transferred safely",
   async (storage) => {
     await fs.writeFile(file("source"), "keep storage source".repeat(4096));
     await fs.writeFile(file("target"), "keep old target");
+    const storagePath =
+      storage === "sparse-stream" ? file("source") + ":sparse" : file("source");
+    if (storage === "sparse-stream")
+      await fs.writeFile(storagePath, "keep sparse stream");
     await promisify(execFile)(
-      storage === "compressed" ? "compact.exe" : "fsutil.exe",
-      storage === "compressed"
-        ? ["/C", "/I", "/Q", "/F", file("source")]
-        : ["sparse", "setflag", file("source")],
+      storage !== "offline" ? "fsutil.exe" : "attrib.exe",
+      storage !== "offline"
+        ? ["sparse", "setflag", storagePath]
+        : ["+O", storagePath],
       { windowsHide: true }
     );
     await expect(
@@ -254,5 +260,56 @@ it.runIf(process.platform === "win32").each(["compressed", "sparse"])(
       "keep storage source".repeat(4096)
     );
     expect(await fs.readFile(file("target"), "utf8")).toBe("keep old target");
+    if (storage === "sparse-stream")
+      expect(await fs.readFile(storagePath, "utf8")).toBe("keep sparse stream");
+  }
+);
+
+it
+  .runIf(process.platform === "win32")
+  .each(["write_file", "copy_file", "move_file"])(
+  "retains compressed storage and alternate bytes through %s without hardlinks",
+  async (method) => {
+    const before = "compressed source\n".repeat(2048);
+    await fs.writeFile(file("source"), before);
+    const extra = Buffer.from([0, 1, 17, 255, 128]);
+    await fs.writeFile(file("source") + ":extra", extra);
+    await promisify(execFile)(
+      "compact.exe",
+      ["/C", "/I", "/Q", "/F", file("source")],
+      { windowsHide: true }
+    );
+    vi.spyOn(fs, "link").mockRejectedValue(
+      Object.assign(Error("no hardlinks"), { code: "EOPNOTSUPP" })
+    );
+    const edited = "new compressed body";
+    await invoke(
+      method,
+      method === "write_file"
+        ? { path: file("source"), content: edited, allowOverwrite: true }
+        : { sourcePath: file("source"), targetPath: file("target") }
+    );
+    const output = method === "write_file" ? file("source") : file("target");
+    expect(await fs.readFile(output, "utf8")).toBe(
+      method === "write_file" ? edited : before
+    );
+    expect(await fs.readFile(output + ":extra")).toEqual(extra);
+    const script = path.join(root, "compression-read.ps1");
+    await fs.writeFile(
+      script,
+      "[int](Get-Item -LiteralPath $args[0]).Attributes"
+    );
+    const state = await promisify(execFile)(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-File", script, output],
+      { windowsHide: true }
+    );
+    expect(Number(state.stdout.trim()) & 0x800).toBe(0x800);
+    expect(
+      await fs.stat(file("source")).then(
+        () => true,
+        () => false
+      )
+    ).toBe(method !== "move_file");
   }
 );

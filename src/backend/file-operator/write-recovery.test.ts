@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createFileOperatorTool } from "./runtime";
-import { ReplacementOperation } from "./transfer-journal";
 import type { ToolCallContext } from "../tools/types";
 let root: string, files: string, data: string;
 const tools: ReturnType<typeof createFileOperatorTool>[] = [];
@@ -64,7 +63,7 @@ async function invoke(
       } satisfies ToolCallContext
     );
 }
-// Existing content and generated edits use the same exclusive publication contract on volumes without hardlinks.
+// Generated edits atomically replace an existing file; new files retain exclusive creation.
 it.each(["write_file", "append_file", "apply_diff"])(
   "publishes %s on a no-hardlink volume and keeps the expected contents",
   async (method) => {
@@ -93,21 +92,17 @@ it.each(["write_file", "append_file"])(
 );
 it("rejects an edit whose accepted target changes after content staging", async () => {
   await fs.writeFile(target(), "original");
-  const remember = ReplacementOperation.prototype.remember,
-    lstat = fs.lstat.bind(fs);
-  let replace = false;
-  vi.spyOn(ReplacementOperation.prototype, "remember").mockImplementation(
-    function (this: ReplacementOperation, bucket, filename, info) {
-      remember.call(this, bucket, filename, info);
-      if (bucket === "staged" && info.size > 0) replace = true;
+  const open = fs.open.bind(fs);
+  vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+    const handle = await open(...args);
+    if (String(args[0]).endsWith(".tmp") && args[1] === "wx+") {
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        await sync();
+        await fs.writeFile(target(), "external edit");
+      };
     }
-  );
-  vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
-    if (replace && String(args[0]) === target()) {
-      replace = false;
-      await fs.writeFile(target(), "external edit");
-    }
-    return lstat(...args);
+    return handle;
   });
   await expect(invoke("apply_diff")).rejects.toMatchObject({
     code: "FILE_CHANGED",
@@ -115,13 +110,15 @@ it("rejects an edit whose accepted target changes after content staging", async 
   expect(await fs.readFile(target(), "utf8")).toBe("external edit");
   expect(await fs.readdir(files)).toEqual(["target.txt"]);
 });
-it("restores the original file when exclusive publication fails after displacement", async () => {
+it("keeps the original pathname and bytes when atomic publication fails", async () => {
   await fs.writeFile(target(), "original");
-  const link = fs.link.bind(fs);
-  vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
-    if (String(from).endsWith(".tmp") && String(to) === target())
+  const rename = fs.rename.bind(fs);
+  vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    if (String(from).endsWith(".tmp") && String(to) === target()) {
+      expect(await fs.readFile(target(), "utf8")).toBe("original");
       throw Error("Injected publication failure");
-    return link(from, to);
+    }
+    return rename(from, to);
   });
   await expect(invoke("append_file")).rejects.toThrow(
     "Injected publication failure"
@@ -129,32 +126,32 @@ it("restores the original file when exclusive publication fails after displaceme
   expect(await fs.readFile(target(), "utf8")).toBe("original");
   expect(await fs.readdir(files)).toEqual(["target.txt"]);
 });
-it("preserves a concurrently created target and the displaced original instead of replacing either", async () => {
-  await fs.writeFile(target(), "original");
+it("preserves a newly created target when exclusive publication loses a race", async () => {
   const link = fs.link.bind(fs);
   vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
     if (String(from).endsWith(".tmp") && String(to) === target())
       await fs.writeFile(target(), "external target");
     return link(from, to);
   });
-  const error = await invoke("apply_diff").catch((error) => error);
-  expect(error).toMatchObject({ code: "FILE_REPLACE_BACKUP_RETAINED" });
+  await expect(invoke()).rejects.toMatchObject({ code: "EEXIST" });
   expect(await fs.readFile(target(), "utf8")).toBe("external target");
-  expect(
-    await fs.readFile(path.join(error.details.backupPath, "previous"), "utf8")
-  ).toBe("original");
+  expect(await fs.readdir(files)).toEqual(["target.txt"]);
 });
 it("withdraws a fully staged cancelled edit while preserving its original file", async () => {
   await fs.writeFile(target(), "original");
-  const remember = ReplacementOperation.prototype.remember,
+  const open = fs.open.bind(fs),
     controller = new AbortController();
-  vi.spyOn(ReplacementOperation.prototype, "remember").mockImplementation(
-    function (this: ReplacementOperation, bucket, filename, info) {
-      remember.call(this, bucket, filename, info);
-      if (bucket === "staged" && info.size > 0)
+  vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+    const handle = await open(...args);
+    if (String(args[0]).endsWith(".tmp") && args[1] === "wx+") {
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        await sync();
         controller.abort(Error("Cancelled edit"));
+      };
     }
-  );
+    return handle;
+  });
   await expect(
     invoke("write_file", target(), "replacement", controller.signal)
   ).rejects.toThrow("Cancelled edit");
@@ -230,5 +227,24 @@ it("cancels a partially written edit and cleans generated bytes before returning
     invoke("write_file", target(), "x".repeat(600001), controller.signal)
   ).rejects.toThrow("Cancelled write");
   expect(await fs.readFile(target(), "utf8")).toBe("original");
+  expect(await fs.readdir(files)).toEqual(["target.txt"]);
+});
+
+it("reports saved content when cancellation arrives after atomic publication", async () => {
+  await fs.writeFile(target(), "original");
+  const rename = fs.rename.bind(fs),
+    controller = new AbortController();
+  vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    await rename(from, to);
+    if (String(from).endsWith(".tmp") && String(to) === target())
+      controller.abort(Error("Cancelled after publication"));
+  });
+  await expect(
+    invoke("write_file", target(), "replacement", controller.signal)
+  ).rejects.toMatchObject({
+    code: "FILE_WRITE_SAVED",
+    details: { path: target(), size: 11 },
+  });
+  expect(await fs.readFile(target(), "utf8")).toBe("replacement");
   expect(await fs.readdir(files)).toEqual(["target.txt"]);
 });

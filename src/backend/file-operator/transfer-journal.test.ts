@@ -90,7 +90,7 @@ async function paused(
     fs.mkdir=async(...args)=>{const result=await mkdir(...args);if(stop==="unrecorded-parent"&&String(args[0])===files+${JSON.stringify(path.sep + "new")})pause({});return result;};
     ReplacementOperation.prototype.phase=function(value){phase.call(this,value);if(stop===value && ["committed","restored"].includes(value))pause(this.record);};
     const rename=fs.rename.bind(fs),link=fs.link.bind(fs);
-    fs.rename=async(from,to)=>{await rename(from,to);if(stop==="displacing" && String(from)===files+${JSON.stringify(path.sep + "target")})pause({directory:String(to).slice(0,-9)});};
+    fs.rename=async(from,to)=>{await rename(from,to);if(stop==="published-edit"&&String(to)===destination)pause({});if(stop==="displacing" && String(from)===files+${JSON.stringify(path.sep + "target")})pause({directory:String(to).slice(0,-9)});};
     fs.link=async(from,to)=>{
       if(noLinks)throw Object.assign(Error("Hardlinks unavailable"),{code:"EPERM"});
       if (["restoring","restored"].includes(stop) && String(to).endsWith(${JSON.stringify(path.sep + "b.txt")})) throw Error("Injected publication failure");
@@ -863,67 +863,19 @@ it("rejects a corrupted parent creation chain before touching any existing direc
 });
 
 // Editing shares the complete file transaction: before commit the original is restored, after commit the accepted body remains.
-it.each([
-  "accepted",
-  "staging",
-  "staged-body",
-  "displacing",
-  "publishing",
-  "committed",
-])(
-  "recovers an interrupted existing-file write at %s without losing the original or replaying an edit",
+// A single edit keeps the original until atomic replacement, including real process death.
+it.each(["partial-write", "published-edit"])(
+  "keeps complete user content when an edit process dies at %s",
   async (phase) => {
     await fs.rm(target(), { recursive: true });
     await fs.writeFile(target(), "original");
     const owner = await paused(phase, "write_file");
     await owner.crash();
-    const reports = await store().recover();
-    expect(reports[0].error).toMatchObject({
-      code: "FILE_TRANSFER_RECOVERED",
-      details: { recovery: phase === "committed" ? "published" : "rolledBack" },
-    });
     expect(await fs.readFile(target(), "utf8")).toBe(
-      phase === "committed" ? "replacement" : "original"
+      phase === "published-edit" ? "replacement" : "original"
     );
-    expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
   }
 );
-it.each(["append_file", "apply_diff"])(
-  "restores the original after a real %s owner dies during publication",
-  async (method) => {
-    await fs.rm(target(), { recursive: true });
-    await fs.writeFile(target(), "original");
-    const owner = await paused("publishing", method);
-    await owner.crash();
-    expect((await store().recover())[0].error.code).toBe(
-      "FILE_TRANSFER_RECOVERED"
-    );
-    expect(await fs.readFile(target(), "utf8")).toBe("original");
-  }
-);
-it("recovers a new nested-file write and prunes its created parents after a real crash", async () => {
-  const owner = await paused("publishing", "write_file", false, true);
-  await owner.crash();
-  const reports = await store().recover();
-  expect(reports[0].error).toMatchObject({
-    code: "FILE_TRANSFER_RECOVERED",
-    details: {
-      parentPaths: [path.join(files, "new"), path.join(files, "new/deep")],
-    },
-  });
-  expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
-});
-it("keeps a write's unverified stage and original file after a real partial-body crash", async () => {
-  await fs.rm(target(), { recursive: true });
-  await fs.writeFile(target(), "original");
-  const owner = await paused("partial-write", "write_file");
-  await owner.crash();
-  const reports = await store().recover();
-  expect(reports[0].error.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
-  expect(await fs.readFile(target(), "utf8")).toBe("original");
-  const details = reports[0].error.details as { stagePath: string };
-  expect((await fs.stat(details.stagePath)).size).toBeGreaterThan(0);
-});
 
 // Directory creation owns its complete absent chain, including the requested leaf.
 it.each(["accepted", "parents", "parents-ready", "committed"])(

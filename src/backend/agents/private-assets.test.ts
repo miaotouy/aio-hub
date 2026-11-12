@@ -422,35 +422,6 @@ it("preserves an externally replaced later file in a trash batch", async () => {
   });
   expect(await fs.readFile(second, "utf8")).toBe("new user file");
 });
-it("reattaches retained private publication recovery after restart and supports explicit review", async () => {
-  let retained = "";
-  const original = ReplacementOperation.prototype.phase;
-  const spy = vi
-    .spyOn(ReplacementOperation.prototype, "phase")
-    .mockImplementation(function (this: ReplacementOperation, phase) {
-      original.call(this, phase);
-      if (phase === "publishing" && !retained) {
-        retained = this.record.stage;
-        writeFileSync(retained, "concurrent user content");
-      }
-    });
-  const task = await run("import", await stagedInput());
-  expect(task.error?.code).toBe("FILE_TRANSFER_RECOVERY_REQUIRED");
-  expect(
-    (await runtime.backend!.tools.read(task.id)).fileRecoveryVersion
-  ).toBeTruthy();
-  spy.mockRestore();
-  await runtime.shutdown();
-  runtime = new BackgroundRuntimeServices(root);
-  await runtime.backend!.initialize();
-  const read = await runtime.backend!.tools.read(task.id);
-  expect(read.fileRecoveryVersion).toBeTruthy();
-  expect(
-    (await client().resolveFileRecovery(task.id, read.fileRecoveryVersion!))
-      .fileRecoveryResolvedAt
-  ).toEqual(expect.any(Number));
-  expect(await fs.readFile(retained, "utf8")).toBe("concurrent user content");
-});
 
 const restoreUpload = async (
   config: object,

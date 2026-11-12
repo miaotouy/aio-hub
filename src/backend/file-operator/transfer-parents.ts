@@ -95,7 +95,7 @@ export async function inspectTransferParents(
 export async function createTransferParents(
   plan: ReplacementParentPlan,
   owned: Map<string, ReplacementInfo>,
-  operation: ReplacementOperation,
+  operation: ReplacementOperation | undefined,
   access: Access
 ) {
   for (const filename of plan.paths) {
@@ -106,11 +106,11 @@ export async function createTransferParents(
     const current = info(await fs.lstat(filename));
     if (!current.directory) changed();
     owned.set(filename, current);
-    operation.remember("parents", filename, current);
+    operation?.remember("parents", filename, current);
     await access.guard([filename]);
     await inspectTransferParents(plan, owned);
   }
-  operation.parentsReady(owned.get(plan.paths[plan.paths.length - 1])!);
+  operation?.parentsReady(owned.get(plan.paths[plan.paths.length - 1])!);
 }
 /** Roll back only recorded empty directories, deepest first. Existing children and external edits remain available. */
 export async function removeTransferParents(

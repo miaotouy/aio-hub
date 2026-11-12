@@ -13,7 +13,7 @@ import {
   type ContextFilePolicy,
 } from "../../background-runtime/host/context-file-policy";
 import type { ToolCallContext, ToolService } from "../tools/types";
-import { ToolRuntimeError } from "../tools/types";
+import { ToolRuntimeError, ToolRecoveryError } from "../tools/types";
 import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
 import { fileOperatorMethods } from "../../shared/tools/file-operator-methods";
 import { applySearchReplaceDiff } from "../../shared/tools/search-replace-diff";
@@ -394,7 +394,6 @@ export function createFileOperatorTool(
           }
           const bytes = Buffer.from(content, "utf8");
           const saved = await publishFile(
-            method,
             target,
             bytes,
             expected,
@@ -402,12 +401,19 @@ export function createFileOperatorTool(
             context,
             replacementJournals
           );
-          return result("文件修改已保存", {
+          const details = {
             path: saved,
             size: bytes.length,
             contentHash: hash(bytes),
             ...diffDetails,
-          });
+          };
+          if (context.signal.aborted)
+            throw new ToolRecoveryError(
+              "FILE_WRITE_SAVED",
+              "文件修改已保存，取消发生于发布完成后，请检查保存结果",
+              details
+            );
+          return result("文件修改已保存", details);
         }
         case "delete_file": {
           const recycle = ports.recycle;

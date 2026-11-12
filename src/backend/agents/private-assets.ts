@@ -556,15 +556,7 @@ export class AgentPrivateAssets {
         }
         if (!target) invalid("文件重名较多，请更换资产名称");
         context.reportProgress("正在保存资产", 0.2);
-        await publishFile(
-          "write_file",
-          target,
-          bytes,
-          null,
-          access,
-          context,
-          this.journals
-        );
+        await publishFile(target, bytes, null, access, context, this.journals);
         const saved = await fs.lstat(target).catch((error) => {
           throw new ToolRecoveryError(
             "AGENT_ASSET_SAVED",
@@ -605,7 +597,6 @@ export class AgentPrivateAssets {
                 "assets/.thumbnails/" + stem(name) + ".jpg"
               );
               await publishFile(
-                "write_file",
                 thumbnail,
                 inspected.thumbnail,
                 null,

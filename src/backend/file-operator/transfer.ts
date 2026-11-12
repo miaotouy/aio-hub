@@ -833,12 +833,10 @@ type FileWrite =
   | {
       content: Uint8Array;
       expected: string | null;
-      deferred?: boolean;
     }
   | {
       entries: ReadonlyMap<string, Uint8Array>;
       expected: null;
-      deferred?: false;
     };
 /** Publish a new directory with the existing staging, rollback and crash-recovery journal. */
 export async function publishDirectory(
@@ -946,8 +944,8 @@ async function stageDirectory(
   }
 }
 
+/** Single-file edits publish a completed sibling directly, without displacing the old target or journaling it. */
 export async function publishFile(
-  method: string,
   filename: string,
   content: Uint8Array,
   expected: string | null,
@@ -958,10 +956,83 @@ export async function publishFile(
   access.security.ensureSize(content.byteLength);
   await access.guard([filename]);
   const target = await canonicalPath(filename);
-  await runTransfer(method, target, target, true, access, context, journals, {
-    content,
-    expected,
-  });
+  await journals.assertAvailable([target], context.taskId);
+  const existing = await stat(target);
+  if ((existing ? version(existing) : null) !== expected)
+    changed("文件已被其他程序修改，请重新读取后重试");
+  if (existing && !existing.isFile())
+    throw new ToolRuntimeError("INVALID_FILE", "请选择普通文件");
+  const parents = await planTransferParents(target, access);
+  await assertFileReplacementSupported(
+    existing ? target : (parents?.anchorPath ?? path.dirname(target))
+  );
+  const stage = path.join(
+    path.dirname(target),
+    `.${path.basename(target)}.aio-${crypto.randomUUID()}.tmp`
+  );
+  const createdParents = new Map<string, ReplacementInfo>();
+  const staged: Snapshot = new Map(),
+    published: Snapshot = new Map();
+  let committed = false,
+    failure: unknown;
+  try {
+    if (parents)
+      await createTransferParents(parents, createdParents, undefined, access);
+    await stageContent(
+      stage,
+      content,
+      existing?.mode ?? 0o600,
+      access,
+      staged,
+      undefined,
+      context.signal,
+      existing ? await captureFileMetadata(target) : undefined
+    );
+    await access.guard([filename, target, stage]);
+    if (parents) await inspectTransferParents(parents, createdParents);
+    const current = await stat(target);
+    if ((current ? version(current) : null) !== expected)
+      changed("文件已被其他程序修改，请重新读取后重试");
+    if (existing) {
+      // Keep the old pathname intact until the one atomic replacement operation succeeds.
+      await fs.rename(stage, target);
+      staged.clear();
+    } else {
+      // Exclusive creation keeps a newly appeared user file intact, including on non-hardlink volumes.
+      await publishTree(stage, target, access, published, staged);
+    }
+    committed = true;
+  } catch (error) {
+    failure = error;
+  }
+  let cleaned = true;
+  try {
+    if (parents) await inspectTransferParents(parents, createdParents);
+    if (!committed) cleaned = await removeOwned(published);
+    cleaned = (await removeOwned(staged)) && cleaned;
+    if (parents && !committed && cleaned)
+      cleaned = await removeTransferParents(parents, createdParents);
+  } catch (error) {
+    cleaned = false;
+    failure ??= error;
+  }
+  if (!cleaned)
+    throw new ToolRecoveryError(
+      "FILE_WRITE_CLEANUP_REQUIRED",
+      "文件暂存仍被占用或路径已变化，请检查保留路径",
+      {
+        targetPath: target,
+        stagePath: stage,
+        ...(parents ? { parentPaths: parents.paths } : {}),
+        ...(failure === undefined
+          ? {}
+          : {
+              reason:
+                failure instanceof Error ? failure.message : String(failure),
+            }),
+      }
+    );
+  if (failure !== undefined) throw failure;
   return target;
 }
 /** Publish a file while retaining rollback state; the repository journal owns final settlement. */
@@ -989,7 +1060,6 @@ export async function prepareFile(
     {
       content,
       expected,
-      deferred: true,
     }
   ))!;
 }
@@ -1249,7 +1319,7 @@ async function runTransfer(
     );
     await verify(published, access, true);
     // Keep before-images and publication identities until the companion database commits.
-    if (write?.deferred) return operation.record.id;
+    if (write && "content" in write) return operation.record.id;
     operation.phase("committed");
     committed = true;
     if (held) {

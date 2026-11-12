@@ -231,24 +231,14 @@ it.runIf(process.platform !== "win32")(
   }
 );
 
-it
-  .runIf(process.platform === "win32")
-  .each(["sparse", "offline", "sparse-stream"])(
-  "preserves both files when %s storage cannot be transferred safely",
-  async (storage) => {
-    await fs.writeFile(file("source"), "keep storage source".repeat(4096));
+it.runIf(process.platform === "win32")(
+  "preserves both files when offline storage cannot be transferred safely",
+  async () => {
+    await fs.writeFile(file("source"), "keep offline source");
     await fs.writeFile(file("target"), "keep old target");
-    const storagePath =
-      storage === "sparse-stream" ? file("source") + ":sparse" : file("source");
-    if (storage === "sparse-stream")
-      await fs.writeFile(storagePath, "keep sparse stream");
-    await promisify(execFile)(
-      storage !== "offline" ? "fsutil.exe" : "attrib.exe",
-      storage !== "offline"
-        ? ["sparse", "setflag", storagePath]
-        : ["+O", storagePath],
-      { windowsHide: true }
-    );
+    await promisify(execFile)("attrib.exe", ["+O", file("source")], {
+      windowsHide: true,
+    });
     await expect(
       invoke("move_file", {
         sourcePath: file("source"),
@@ -257,11 +247,9 @@ it
       })
     ).rejects.toMatchObject({ code: "FILE_METADATA_UNSUPPORTED" });
     expect(await fs.readFile(file("source"), "utf8")).toBe(
-      "keep storage source".repeat(4096)
+      "keep offline source"
     );
     expect(await fs.readFile(file("target"), "utf8")).toBe("keep old target");
-    if (storage === "sparse-stream")
-      expect(await fs.readFile(storagePath, "utf8")).toBe("keep sparse stream");
   }
 );
 
@@ -311,5 +299,130 @@ it
         () => false
       )
     ).toBe(method !== "move_file");
+  }
+);
+
+it
+  .runIf(process.platform === "win32")
+  .each(["write_file", "copy_file", "move_file"])(
+  "preserves sparse main and named streams through %s without hardlinks",
+  async (method) => {
+    const bytes = Buffer.alloc(524288);
+    bytes[0] = 1;
+    bytes[bytes.length - 1] = 2;
+    const extra = Buffer.from(bytes);
+    extra[0] = 17;
+    extra[extra.length - 1] = 18;
+    await fs.writeFile(file("source"), bytes);
+    await fs.writeFile(file("source") + ":sparse", extra);
+    await fs.writeFile(file("target"), "old target");
+    const run = promisify(execFile);
+    for (const filename of [file("source"), file("source") + ":sparse"]) {
+      await run("fsutil.exe", ["sparse", "setflag", filename], {
+        windowsHide: true,
+      });
+      await run(
+        "fsutil.exe",
+        ["sparse", "setrange", filename, "65536", "327680"],
+        { windowsHide: true }
+      );
+    }
+    const allocation = async (filename: string) =>
+      (
+        await run("fsutil.exe", ["sparse", "queryrange", filename], {
+          windowsHide: true,
+        })
+      ).stdout;
+    const mainAllocation = await allocation(file("source")),
+      extraAllocation = await allocation(file("source") + ":sparse");
+    vi.spyOn(fs, "link").mockRejectedValue(
+      Object.assign(Error("no hardlinks"), { code: "EOPNOTSUPP" })
+    );
+    const edited = Buffer.from(bytes);
+    edited.write("keep edited hole", 131072, "utf8");
+    await invoke(
+      method,
+      method === "write_file"
+        ? {
+            path: file("source"),
+            content: edited.toString("utf8"),
+            allowOverwrite: true,
+          }
+        : {
+            sourcePath: file("source"),
+            targetPath: file("target"),
+            allowOverwrite: true,
+          }
+    );
+    const output = method === "write_file" ? file("source") : file("target");
+    expect(await fs.readFile(output)).toEqual(
+      method === "write_file" ? edited : bytes
+    );
+    expect(await fs.readFile(output + ":sparse")).toEqual(extra);
+    expect(await allocation(output + ":sparse")).toBe(extraAllocation);
+    if (method !== "write_file")
+      expect(await allocation(output)).toBe(mainAllocation);
+    expect(
+      await fs.stat(file("source")).then(
+        () => true,
+        () => false
+      )
+    ).toBe(method !== "move_file");
+  }
+);
+
+it.runIf(process.platform === "win32")(
+  "restores a sparse old target and its named allocation after failed exclusive publication",
+  async () => {
+    const bytes = Buffer.alloc(524288);
+    bytes[0] = 17;
+    bytes[bytes.length - 1] = 42;
+    await fs.writeFile(file("source"), "keep new source");
+    await fs.writeFile(file("target"), bytes);
+    await fs.writeFile(file("target") + ":sparse", bytes);
+    const run = promisify(execFile);
+    for (const filename of [file("target"), file("target") + ":sparse"]) {
+      await run("fsutil.exe", ["sparse", "setflag", filename], {
+        windowsHide: true,
+      });
+      await run(
+        "fsutil.exe",
+        ["sparse", "setrange", filename, "65536", "327680"],
+        { windowsHide: true }
+      );
+    }
+    const allocation = async (filename: string) =>
+      (
+        await run("fsutil.exe", ["sparse", "queryrange", filename], {
+          windowsHide: true,
+        })
+      ).stdout;
+    const main = await allocation(file("target")),
+      named = await allocation(file("target") + ":sparse");
+    let failed = false;
+    vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+      if (
+        !failed &&
+        String(from).endsWith(".tmp") &&
+        String(to) === file("target")
+      ) {
+        failed = true;
+        throw Error("Injected sparse publication failure");
+      }
+      throw Object.assign(Error("no hardlinks"), { code: "EOPNOTSUPP" });
+    });
+    await expect(
+      invoke("copy_file", {
+        sourcePath: file("source"),
+        targetPath: file("target"),
+        allowOverwrite: true,
+      })
+    ).rejects.toThrow("Injected sparse publication failure");
+    expect(await fs.readFile(file("source"), "utf8")).toBe("keep new source");
+    expect(await fs.readFile(file("target"))).toEqual(bytes);
+    expect(await fs.readFile(file("target") + ":sparse")).toEqual(bytes);
+    expect(await allocation(file("target"))).toBe(main);
+    expect(await allocation(file("target") + ":sparse")).toBe(named);
+    expect((await fs.readdir(files)).sort()).toEqual(["source", "target"]);
   }
 );

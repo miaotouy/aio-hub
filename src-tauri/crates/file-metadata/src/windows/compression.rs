@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-use super::{invalid, unsupported, Handle};
+use super::{invalid, sparse, unsupported, Handle};
 use std::{
     ffi::c_void,
     fs::File,
@@ -108,8 +108,10 @@ pub(super) fn open_stream(file: &File, encoded: &[u8], write: bool) -> io::Resul
 }
 pub(super) fn capture(file: &File) -> io::Result<u16> {
     let attrs = file.metadata()?.file_attributes();
-    if attrs & (0x4000 | 0x200 | 0x1000 | 0x40000 | 0x400000) != 0 {
-        return Err(unsupported("Encrypted, sparse, offline or recall storage requires a native storage-preserving transfer"));
+    if attrs & (0x4000 | 0x1000 | 0x40000 | 0x400000) != 0 {
+        return Err(unsupported(
+            "Encrypted, offline or recall storage requires a native storage-preserving transfer",
+        ));
     }
     if attrs & 0x800 == 0 {
         return Ok(0);
@@ -160,4 +162,28 @@ pub(super) fn apply(file: &File, format: u16) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct State {
+    format: u16,
+    sparse: sparse::State,
+}
+impl State {
+    pub(super) fn capture(file: &File) -> io::Result<Self> {
+        Ok(Self {
+            format: capture(file)?,
+            sparse: sparse::State::capture(file)?,
+        })
+    }
+    pub(super) fn budget(&self) -> usize {
+        self.sparse.budget()
+    }
+    pub(super) fn apply(&self, file: &File) -> io::Result<()> {
+        if self.sparse.is_sparse() {
+            apply(file, 0)?;
+        }
+        self.sparse.apply(file)?;
+        apply(file, self.format)
+    }
 }

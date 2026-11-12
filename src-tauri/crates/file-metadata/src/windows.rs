@@ -110,13 +110,13 @@ impl Drop for Token {
         unsafe { CloseHandle(self.0) };
     }
 }
-/** Audit access belongs to a temporary copy of this thread's identity, never the process token. */
-struct AuditAccess {
+/** Privilege access belongs to a temporary copy of this thread's identity, never the process token. */
+struct PrivilegeAccess {
     previous: Option<Token>,
     _temporary: Token,
 }
-impl AuditAccess {
-    fn enter() -> io::Result<Option<Self>> {
+impl PrivilegeAccess {
+    fn enter(privilege: &str) -> io::Result<Option<Self>> {
         let mut source = ptr::null_mut();
         let had_thread = unsafe {
             OpenThreadToken(GetCurrentThread(), 0x0002 | 0x0004 | 0x0008, 1, &mut source)
@@ -145,7 +145,7 @@ impl AuditAccess {
             return Err(io::Error::last_os_error());
         }
         let duplicate = Token(duplicate);
-        let name: Vec<u16> = "SeSecurityPrivilege\0".encode_utf16().collect();
+        let name: Vec<u16> = privilege.encode_utf16().chain([0]).collect();
         let mut privilege = TokenPrivileges {
             count: 1,
             luid: Luid { low: 0, high: 0 },
@@ -169,7 +169,7 @@ impl AuditAccess {
         }
         let error = unsafe { GetLastError() };
         if error == 1300 {
-            // A standard account still captures the security descriptor readable by that identity.
+            // Keep the access available to this identity when the requested privilege is absent.
             return Ok(None);
         }
         if error != 0 {
@@ -184,7 +184,7 @@ impl AuditAccess {
         }))
     }
 }
-impl Drop for AuditAccess {
+impl Drop for PrivilegeAccess {
     fn drop(&mut self) {
         let original = self
             .previous
@@ -197,7 +197,7 @@ impl Drop for AuditAccess {
     }
 }
 pub fn open(path: &Path, write: bool) -> io::Result<File> {
-    let audit = AuditAccess::enter()?;
+    let audit = PrivilegeAccess::enter("SeSecurityPrivilege")?;
     let access = if write {
         0x80000000 | 0x40000000 | 0x40000 | 0x80000
     } else {
@@ -561,6 +561,8 @@ impl Metadata {
                 assert_protected_audit_access(file, &stream.data[20 + name..])?;
             }
         }
+        // Restoring a foreign owner uses the caller's existing restore privilege on a temporary thread token.
+        let _restore = PrivilegeAccess::enter("SeRestorePrivilege")?;
         // Writing alternate streams updates the main file timestamps on Windows.
         // Keep the destination body timestamps independent from copied metadata.
         let destination = file.metadata()?;
@@ -1148,9 +1150,9 @@ mod audit_tests {
             },
             0
         );
-        let result =
-            unsafe { String::from_utf16(std::slice::from_raw_parts(text, length as usize - 1)) }
-                .unwrap();
+        let words = unsafe { std::slice::from_raw_parts(text, length as usize) };
+        let words = words.strip_suffix(&[0]).unwrap_or(words);
+        let result = String::from_utf16(words).unwrap();
         unsafe {
             LocalFree(text.cast());
             LocalFree(descriptor);
@@ -1158,7 +1160,7 @@ mod audit_tests {
         result
     }
     fn set_protected_audit(path: &Path) {
-        let _audit = AuditAccess::enter()
+        let _audit = PrivilegeAccess::enter("SeSecurityPrivilege")
             .unwrap()
             .expect("SeSecurityPrivilege is unavailable");
         let text: Vec<u16> = "S:P(AU;SAFA;FR;;;WD)\0".encode_utf16().collect();
@@ -1203,7 +1205,7 @@ mod audit_tests {
             LocalFree(descriptor);
         }
     }
-    fn without_privileges() -> AuditAccess {
+    fn without_privileges() -> PrivilegeAccess {
         let mut source = ptr::null_mut();
         assert_ne!(
             unsafe {
@@ -1231,7 +1233,7 @@ mod audit_tests {
         );
         let limited = Token(limited);
         assert_ne!(unsafe { SetThreadToken(ptr::null(), limited.0) }, 0);
-        AuditAccess {
+        PrivilegeAccess {
             previous: Some(source),
             _temporary: limited,
         }
@@ -1246,7 +1248,7 @@ mod audit_tests {
         std::fs::write(&plain_target, b"edited plain body").unwrap();
         let initial = thread_identity();
         {
-            let _audit = AuditAccess::enter()
+            let _audit = PrivilegeAccess::enter("SeSecurityPrivilege")
                 .unwrap()
                 .expect("SeSecurityPrivilege is unavailable");
             let outer = thread_identity();
@@ -1275,7 +1277,9 @@ mod audit_tests {
                 {
                     let _limited = without_privileges();
                     let limited = thread_identity();
-                    assert!(AuditAccess::enter().unwrap().is_none());
+                    assert!(PrivilegeAccess::enter("SeSecurityPrivilege")
+                        .unwrap()
+                        .is_none());
                     assert_eq!(
                         MetadataSnapshot::capture(&source).unwrap_err().kind(),
                         io::ErrorKind::PermissionDenied
@@ -1344,7 +1348,9 @@ mod audit_tests {
         assert_eq!(audit_sddl(&target), expected);
         assert_eq!(std::fs::read(&target).unwrap(), b"edited body");
         {
-            let _outer = AuditAccess::enter().unwrap().unwrap();
+            let _outer = PrivilegeAccess::enter("SeSecurityPrivilege")
+                .unwrap()
+                .unwrap();
             let outer_identity = thread_identity();
             assert!(outer_identity.is_some());
             MetadataSnapshot::capture(&source).unwrap();

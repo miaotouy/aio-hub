@@ -26,6 +26,8 @@
 - `scripts/prepare-distillery-runtime.ts` 生成自包含解析 Worker，由两宿主共享后台准备入口调用；结果与诊断分离，输入／输出限量为 8／16 MiB。工作台通过结构化后台任务使用这些资源；人工配方编辑保留独立 iframe。
 - `src/background-runtime/web-distillery/native.ts` 由 Bun 直接装配现有原生叶子，独立持有 HTTP／代理及身份状态；`src/backend/web-distillery/local.ts` 接通 HTTP 至正文解析，随 BackendServices 关闭排空。网络投影及浏览器升级判断由后台执行入口统一使用。`fetchBrowser` 内部入口已复用原生代理与共享页面核：Bun 固定配方快照，Electron 与 Tauri Windows／Linux 创建隔离页面，导航继续经过会话代理，取消及后台代际恢复等待页面关闭。Tauri 构造时移除应用协议及 IPC handler，在远程导航前原生关闭消息传输，统一命令分发额外校验页面标签；页面窗口跳过应用窗口状态与前端监控。Windows 使用每任务独立 InPrivate 环境，等待浏览器进程退出后删除目录；Linux 使用临时上下文，终止页面进程并清理站点数据。页面并发为 4，HTML 上限 8 MiB，macOS 原生策略待接入。受管浏览器装配与平台边界见[整体重构方案第 94 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#94-tauri-受管浏览器与双平台原生验证2026-11-09)。
 
+macOS 接续需先落实可观察的物理停止边界：当前 Wry 的 WKWebView 释放路径额外持有原生对象，窗口销毁与停止资源加载均须补充页面执行资源的退出证据。后续原生／进程隔离方案沿同一后台取消与排空契约接入，并在目标 SDK 和真实 macOS 宿主核对权限拒绝、阻塞页面取消及站点数据释放；源码复核见整体方案 §200。
+
 - `src/backend/web-distillery/cloud.ts` 提供内部 Jina／DeepSeek 网页执行；每次操作固定保存态偏好，DeepSeek 通过 ChannelModelServices 固定渠道、密钥及网络快照。纯协议和结果映射由共享模块持有；统一执行入口将已接受偏好快照传入云端，复用已有渠道作用域。云端作用域有界接受、正文限量并随后台退出排空，见[整体方案第 100 节](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#100-云端网页引擎与渠道请求作用域2026-11-09)。
 
 ### 统一后台任务与窗口交接

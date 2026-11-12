@@ -3598,7 +3598,7 @@ bun run check:platform-isolation
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | 普通身份完整审计搬运   | Windows 元数据叶子仅能启用当前身份已持有的 `SeSecurityPrivilege`；缺少完整审计访问权时返回 `FILE_METADATA_AUDIT_ACCESS_REQUIRED`。§189／§192 已覆盖安全停止及来源保护。 | 普通身份的显式授权执行方案仍待设计与实现，并需受限账户验证。继续保留现有账户权限。               |
 | 专用存储搬运           | 压缩与稀疏保留已交付；`windows/compression.rs` 对 EFS、Offline／HSM 与 Recall provider 文件继续返回不支持。                                                             | 接入对应的原生存储保留路径，配套隔离的加密证书或存储提供方环境；按专用语义验证正文、权限与恢复。 |
-| macOS Tauri 受管浏览器 | `browser.rs` 的支持条件仅含 Windows／Linux；`browser/native.rs` 在其余平台的权限配置及原生停止入口返回 `Failure::Unavailable`。                                         | 仍需实现 WKWebView 原生权限策略与页面停止／释放，并在 macOS 真实宿主验收。                       |
+| macOS Tauri 受管浏览器 | `browser.rs` 的支持条件仅含 Windows／Linux；`browser/native.rs` 在其余平台的权限配置及原生停止入口返回 `Failure::Unavailable`。                                         | 先确定可验证物理停止的原生／进程隔离方案，再接 WKWebView 权限策略并实机验收；源码与 API 约束见 §200。                       |
 | macOS 文件元数据与凭证 | Unix 元数据模块已有 macOS 扩展 ACL API，系统加密已有 Keychain 与 AES-GCM 分支。                                                                                         | 取得 macOS 环境后核对双宿主文件交付、系统凭证、安装与退出行为；使用专属测试数据。                |
 | 后续文件系统与网络卷   | NTFS、FAT32／exFAT 导入及目标发布保护、ext4、HGFS 失败保护、远端 SMB 和 Linux CIFS 的已完成范围分别见 §179—§195；ReFS 完整性与继承交付见 §199。                         | 为其余目标卷登记具体文件系统、挂载方式及权限语义，再补对应的真实环境交付记录。该总项保持待办。   |
 | 带鉴权真实上游         | Windows／Linux 的 fixture 网络及双宿主后台调用已完成；沿渠道运行时计划保留真实上游对照。                                                                                | 等待主人提供获授权的测试渠道，继续验证真实鉴权与流式请求。                                       |
@@ -3639,3 +3639,10 @@ bun run check:platform-isolation
 - Windows Tauri／Electron 各 13 项公开任务验收通过：每端 9 项成功，4 项按预期以 FILE_METADATA_PRESERVATION_FAILED 拒绝启用完整性的来源向 NTFS 新建或覆盖 copy／move。独立系统回读每端 12 组元数据，核对完整性、权限、时间、二进制 ADS 和正文；同卷编辑、目录往返及清除目标继承策略均完成，任务期间 Worker PID 保持。
 - 两端正式文件页面完成截图走查，诊断为空；宿主经 exit_app 正常退出，应用及 Worker 进程、所属前端监听和开发控制实例已回收。ReFS 与 FAT32／exFAT 隔离镜像均已卸载，证据与镜像保留在 .tmp/windows-refs/。
 - A—D 维持完成；E 继续沿 §197 的普通身份完整审计、专用存储、macOS、后续卷及授权上游范围施工。
+
+## 200. E macOS 受管浏览器的停止边界复核（2026-11-12）
+
+- 当前支持判断位于 `src-tauri/src/commands/background_runtime/browser.rs`，仅含 Windows／Linux；`native.rs` 的其余平台入口返回 `Unavailable`。该状态继续保留，macOS 实现缺口沿 §197 推进。
+- 仓库当前 Wry 的 `wkwebview/mod.rs` 在 `InnerWebView` 释放时移除父视图，并额外 `retain` `webview` 与 `manager`；窗口销毁回执因此不足以作为页面资源释放证据。WKWebView 公共 `stopLoading` 的契约为停止资源加载，仍需单独解决阻塞 JavaScript 的停止边界；检查到的 `_close`、`_killWebContentProcess` 和 `_webProcessIdentifier` 属于 `WKWebViewPrivate.h`。
+- 接续先确定拥有独立页面／进程及可观察退出回执的方案，保持现有 `begin_stop` → 窗口销毁 → `finish_stop` 清理契约。权限拒绝、原生消息入口关闭、每任务临时站点数据及代理身份沿现有后台边界接入；具体 API 按目标 macOS SDK 与最低系统版本落实。
+- macOS 实机交付需覆盖普通抓取、同步无限循环页面取消、后台代际关闭，以及随后任务恢复；同时核对页面进程、站点数据与临时目录释放。当前 Windows 环境完成了源码和头文件复核，记录位于 `.tmp/macos-browser-capability/`；本节维持实现待办状态。

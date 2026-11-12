@@ -230,3 +230,29 @@ it.runIf(process.platform !== "win32")(
     }
   }
 );
+
+it.runIf(process.platform === "win32").each(["compressed", "sparse"])(
+  "preserves both files when %s storage cannot be transferred safely",
+  async (storage) => {
+    await fs.writeFile(file("source"), "keep storage source".repeat(4096));
+    await fs.writeFile(file("target"), "keep old target");
+    await promisify(execFile)(
+      storage === "compressed" ? "compact.exe" : "fsutil.exe",
+      storage === "compressed"
+        ? ["/C", "/I", "/Q", "/F", file("source")]
+        : ["sparse", "setflag", file("source")],
+      { windowsHide: true }
+    );
+    await expect(
+      invoke("move_file", {
+        sourcePath: file("source"),
+        targetPath: file("target"),
+        allowOverwrite: true,
+      })
+    ).rejects.toMatchObject({ code: "FILE_METADATA_UNSUPPORTED" });
+    expect(await fs.readFile(file("source"), "utf8")).toBe(
+      "keep storage source".repeat(4096)
+    );
+    expect(await fs.readFile(file("target"), "utf8")).toBe("keep old target");
+  }
+);

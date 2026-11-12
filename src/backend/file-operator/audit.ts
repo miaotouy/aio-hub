@@ -78,6 +78,14 @@ export function summarizeFileRequest(
   return summary;
 }
 const failures: Record<string, string> = {
+  FILE_METADATA_UNSUPPORTED:
+    "该文件或目标卷的存储属性暂不支持安全保留，请使用系统文件工具处理",
+  FILE_METADATA_CAPTURE_FAILED:
+    "无法读取文件权限或扩展属性，请检查访问权限与目标卷能力后重试",
+  FILE_METADATA_PRESERVATION_FAILED:
+    "文件权限或扩展属性无法完整保留，请检查源文件与目标卷能力后重试",
+  FILE_METADATA_RUNTIME_UNAVAILABLE:
+    "文件元数据运行库不可用，请修复应用安装后重试",
   VCP_METHOD_NOT_EXPOSED: "分布式调用已关闭，请检查节点暴露设置",
   VCP_CONFIG_INVALID: "节点配置无效，请检查并重新保存",
   DISTRIBUTED_TOOL_TIMEOUT: "分布式调用超时，请确认文件状态后重试",

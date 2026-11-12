@@ -14,7 +14,14 @@ pub async fn capture_file_metadata(path: String) -> Result<FileMetadataSnapshot>
             .map(|snapshot| FileMetadataSnapshot {
                 snapshot: Mutex::new(Some(snapshot)),
             })
-            .map_err(|e| Error::from_reason(format!("FILE_METADATA_CAPTURE: {e}")))
+            .map_err(|e| {
+                let code = if e.kind() == std::io::ErrorKind::Unsupported {
+                    "FILE_METADATA_UNSUPPORTED"
+                } else {
+                    "FILE_METADATA_CAPTURE"
+                };
+                Error::from_reason(format!("{code}: {e}"))
+            })
     })
     .await
     .map_err(|e| Error::from_reason(e.to_string()))?

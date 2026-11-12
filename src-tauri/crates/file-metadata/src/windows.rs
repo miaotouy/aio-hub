@@ -15,6 +15,10 @@ use std::{
 type Handle = *mut c_void;
 #[link(name = "kernel32")]
 extern "system" {
+    fn GetCurrentProcess() -> Handle;
+    fn GetCurrentThread() -> Handle;
+    fn CloseHandle(handle: Handle) -> i32;
+    fn GetLastError() -> u32;
     fn BackupRead(
         file: Handle,
         buffer: *mut u8,
@@ -43,16 +47,145 @@ extern "system" {
     ) -> i32;
     fn SetFileInformationByHandle(file: Handle, class: u32, info: *const c_void, size: u32) -> i32;
 }
+#[repr(C)]
+struct Luid {
+    low: u32,
+    high: i32,
+}
+#[repr(C)]
+struct TokenPrivileges {
+    count: u32,
+    luid: Luid,
+    attributes: u32,
+}
+#[link(name = "advapi32")]
+extern "system" {
+    fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
+    fn OpenThreadToken(thread: Handle, access: u32, as_self: i32, token: *mut Handle) -> i32;
+    fn DuplicateTokenEx(
+        token: Handle,
+        access: u32,
+        attributes: *const c_void,
+        level: u32,
+        kind: u32,
+        duplicate: *mut Handle,
+    ) -> i32;
+    fn LookupPrivilegeValueW(system: *const u16, name: *const u16, luid: *mut Luid) -> i32;
+    fn AdjustTokenPrivileges(
+        token: Handle,
+        disable_all: i32,
+        state: *const TokenPrivileges,
+        length: u32,
+        previous: *mut c_void,
+        required: *mut u32,
+    ) -> i32;
+    fn SetThreadToken(thread: *const Handle, token: Handle) -> i32;
+}
+struct Token(Handle);
+impl Drop for Token {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+/** Audit access belongs to a temporary copy of this thread's identity, never the process token. */
+struct AuditAccess {
+    previous: Option<Token>,
+    _temporary: Token,
+}
+impl AuditAccess {
+    fn enter() -> io::Result<Option<Self>> {
+        let mut source = ptr::null_mut();
+        let had_thread = unsafe {
+            OpenThreadToken(GetCurrentThread(), 0x0002 | 0x0004 | 0x0008, 1, &mut source)
+        } != 0;
+        if !had_thread {
+            if unsafe { GetLastError() } != 1008 {
+                return Err(io::Error::last_os_error());
+            }
+            if unsafe { OpenProcessToken(GetCurrentProcess(), 0x0002 | 0x0008, &mut source) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        let source = Token(source);
+        let mut duplicate = ptr::null_mut();
+        if unsafe {
+            DuplicateTokenEx(
+                source.0,
+                0x0004 | 0x0008 | 0x0020,
+                ptr::null(),
+                2,
+                2,
+                &mut duplicate,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let duplicate = Token(duplicate);
+        let name: Vec<u16> = "SeSecurityPrivilege\0".encode_utf16().collect();
+        let mut privilege = TokenPrivileges {
+            count: 1,
+            luid: Luid { low: 0, high: 0 },
+            attributes: 2,
+        };
+        if unsafe { LookupPrivilegeValueW(ptr::null(), name.as_ptr(), &mut privilege.luid) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if unsafe {
+            AdjustTokenPrivileges(
+                duplicate.0,
+                0,
+                &privilege,
+                0,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let error = unsafe { GetLastError() };
+        if error == 1300 {
+            // A standard account still captures the security descriptor readable by that identity.
+            return Ok(None);
+        }
+        if error != 0 {
+            return Err(io::Error::from_raw_os_error(error as i32));
+        }
+        if unsafe { SetThreadToken(ptr::null(), duplicate.0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Some(Self {
+            previous: had_thread.then_some(source),
+            _temporary: duplicate,
+        }))
+    }
+}
+impl Drop for AuditAccess {
+    fn drop(&mut self) {
+        let original = self
+            .previous
+            .as_ref()
+            .map_or(ptr::null_mut(), |token| token.0);
+        if unsafe { SetThreadToken(ptr::null(), original) } == 0 {
+            // Continuing a worker under an unintended impersonation identity is unsafe.
+            std::process::abort();
+        }
+    }
+}
 pub fn open(path: &Path, write: bool) -> io::Result<File> {
+    let audit = AuditAccess::enter()?;
     let access = if write {
         0x80000000 | 0x40000000 | 0x40000 | 0x80000
     } else {
         0x80000000
     };
     let file = OpenOptions::new()
-        .access_mode(access)
+        .access_mode(access | if audit.is_some() { 0x01000000 } else { 0 })
         .custom_flags(0x00200000 | 0x02000000)
-        .open(path)?;
+        .open(path);
+    drop(audit);
+    let file = file?;
     if file.metadata()?.file_attributes() & 0x400 != 0 {
         return Err(unsupported(
             "Reparse points require an explicit link operation",
@@ -291,7 +424,7 @@ impl Metadata {
 #[cfg(test)]
 mod tests {
     use crate::MetadataSnapshot;
-    use std::fs;
+    use std::{fs, io, os::windows::fs::MetadataExt};
     #[test]
     fn preserves_a_protected_custom_dacl_and_readonly_attributes() {
         let dir = tempfile::tempdir().unwrap();
@@ -321,6 +454,39 @@ mod tests {
         }
     }
     #[test]
+    fn refuses_compressed_and_sparse_storage_before_mutating_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, flag, command, arguments) in [
+            (
+                "compressed",
+                0x800,
+                "compact.exe",
+                vec!["/C", "/I", "/Q", "/F"],
+            ),
+            ("sparse", 0x200, "fsutil.exe", vec!["sparse", "setflag"]),
+        ] {
+            let source = dir.path().join(name);
+            let body = vec![42u8; 65536];
+            fs::write(&source, &body).unwrap();
+            let output = std::process::Command::new(command)
+                .args(arguments)
+                .arg(&source)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_ne!(fs::metadata(&source).unwrap().file_attributes() & flag, 0);
+            assert_eq!(
+                MetadataSnapshot::capture(&source).unwrap_err().kind(),
+                io::ErrorKind::Unsupported
+            );
+            assert_eq!(fs::read(&source).unwrap(), body);
+        }
+    }
+    #[test]
     fn preserves_alternate_stream_bytes_and_security_without_replacing_the_main_body() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("source");
@@ -340,5 +506,202 @@ mod tests {
             [0, 255, 17, 42]
         );
         assert_eq!(fs::read(target).unwrap(), b"edited");
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    use crate::MetadataSnapshot;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text: *const u16,
+            revision: u32,
+            descriptor: *mut *mut c_void,
+            size: *mut u32,
+        ) -> i32;
+        fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor: *const c_void,
+            revision: u32,
+            information: u32,
+            text: *mut *mut u16,
+            length: *mut u32,
+        ) -> i32;
+        fn GetSecurityDescriptorSacl(
+            descriptor: *const c_void,
+            present: *mut i32,
+            sacl: *mut *mut c_void,
+            defaulted: *mut i32,
+        ) -> i32;
+        fn SetSecurityInfo(
+            file: Handle,
+            kind: u32,
+            information: u32,
+            owner: *const c_void,
+            group: *const c_void,
+            dacl: *const c_void,
+            sacl: *const c_void,
+        ) -> u32;
+        fn GetSecurityInfo(
+            file: Handle,
+            kind: u32,
+            information: u32,
+            owner: *mut *mut c_void,
+            group: *mut *mut c_void,
+            dacl: *mut *mut c_void,
+            sacl: *mut *mut c_void,
+            descriptor: *mut *mut c_void,
+        ) -> u32;
+        fn GetTokenInformation(
+            token: Handle,
+            class: u32,
+            information: *mut c_void,
+            length: u32,
+            required: *mut u32,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+    fn thread_identity() -> Option<[u8; 8]> {
+        let mut token = ptr::null_mut();
+        if unsafe { OpenThreadToken(GetCurrentThread(), 8, 1, &mut token) } == 0 {
+            assert_eq!(unsafe { GetLastError() }, 1008);
+            return None;
+        }
+        let token = Token(token);
+        let mut buffer = [0u64; 16];
+        let mut required = 0;
+        assert_ne!(
+            unsafe {
+                GetTokenInformation(
+                    token.0,
+                    10,
+                    buffer.as_mut_ptr().cast(),
+                    std::mem::size_of_val(&buffer) as u32,
+                    &mut required,
+                )
+            },
+            0
+        );
+        Some(buffer[0].to_ne_bytes())
+    }
+    fn audit_sddl(path: &Path) -> String {
+        let file = open(path, false).unwrap();
+        let mut descriptor = ptr::null_mut();
+        assert_eq!(
+            unsafe {
+                GetSecurityInfo(
+                    file.as_raw_handle(),
+                    1,
+                    8,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    &mut descriptor,
+                )
+            },
+            0
+        );
+        let mut text = ptr::null_mut();
+        let mut length = 0;
+        assert_ne!(
+            unsafe {
+                ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                    descriptor,
+                    1,
+                    8,
+                    &mut text,
+                    &mut length,
+                )
+            },
+            0
+        );
+        let result =
+            unsafe { String::from_utf16(std::slice::from_raw_parts(text, length as usize - 1)) }
+                .unwrap();
+        unsafe {
+            LocalFree(text.cast());
+            LocalFree(descriptor);
+        }
+        result
+    }
+    #[test]
+    #[ignore = "requires an account holding SeSecurityPrivilege"]
+    fn preserves_protected_auditing_and_restores_thread_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source");
+        let target = directory.path().join("target");
+        std::fs::write(&source, b"source body").unwrap();
+        std::fs::write(&target, b"edited body").unwrap();
+        let initial = thread_identity();
+        {
+            let _audit = AuditAccess::enter()
+                .unwrap()
+                .expect("SeSecurityPrivilege is unavailable");
+            let text: Vec<u16> = "S:P(AU;SAFA;FR;;;WD)\0".encode_utf16().collect();
+            let mut descriptor = ptr::null_mut();
+            assert_ne!(
+                unsafe {
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                        text.as_ptr(),
+                        1,
+                        &mut descriptor,
+                        ptr::null_mut(),
+                    )
+                },
+                0
+            );
+            let mut sacl = ptr::null_mut();
+            let mut present = 0;
+            let mut defaulted = 0;
+            assert_ne!(
+                unsafe {
+                    GetSecurityDescriptorSacl(descriptor, &mut present, &mut sacl, &mut defaulted)
+                },
+                0
+            );
+            assert_ne!(present, 0);
+            let file = open(&source, true).unwrap();
+            assert_eq!(
+                unsafe {
+                    SetSecurityInfo(
+                        file.as_raw_handle(),
+                        1,
+                        8 | 0x40000000,
+                        ptr::null(),
+                        ptr::null(),
+                        ptr::null(),
+                        sacl,
+                    )
+                },
+                0
+            );
+            unsafe {
+                LocalFree(descriptor);
+            }
+        }
+        assert_eq!(thread_identity(), initial);
+        let expected = audit_sddl(&source);
+        assert!(expected.contains("(AU;SAFA;"), "{expected}");
+        let snapshot = MetadataSnapshot::capture(&source).unwrap();
+        assert_eq!(thread_identity(), initial);
+        snapshot.apply(&target).unwrap();
+        assert_eq!(thread_identity(), initial);
+        assert_eq!(audit_sddl(&target), expected);
+        assert_eq!(std::fs::read(&target).unwrap(), b"edited body");
+        {
+            let _outer = AuditAccess::enter().unwrap().unwrap();
+            let outer_identity = thread_identity();
+            assert!(outer_identity.is_some());
+            MetadataSnapshot::capture(&source).unwrap();
+            assert_eq!(thread_identity(), outer_identity);
+            assert!(open(&directory.path().join("missing"), false).is_err());
+            assert_eq!(thread_identity(), outer_identity);
+        }
+        assert_eq!(thread_identity(), initial);
     }
 }

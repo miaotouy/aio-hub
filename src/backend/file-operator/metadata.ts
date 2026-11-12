@@ -61,6 +61,15 @@ export async function captureFileMetadata(
       },
     };
   } catch (cause) {
+    if (
+      cause instanceof Error &&
+      cause.message.startsWith("FILE_METADATA_UNSUPPORTED:")
+    )
+      throw new ToolRuntimeError(
+        "FILE_METADATA_UNSUPPORTED",
+        "该文件或目标卷的存储属性暂不支持安全保留，请使用系统文件工具处理",
+        { cause: cause.message }
+      );
     throw new ToolRuntimeError(
       "FILE_METADATA_CAPTURE_FAILED",
       "无法读取文件权限或扩展属性，请检查访问权限与目标卷能力后重试",

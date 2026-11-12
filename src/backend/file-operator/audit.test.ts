@@ -495,3 +495,40 @@ it("projects interrupted transfer recovery paths and keeps reviewed outcomes dis
   });
   expect(reviewed.revision).not.toBe(pending.revision);
 });
+
+// Audit projections retain approved recovery advice while native diagnostics remain private.
+it("projects metadata failures through approved advice instead of native error text or bodies", () => {
+  const advice = {
+    FILE_METADATA_UNSUPPORTED:
+      "该文件或目标卷的存储属性暂不支持安全保留，请使用系统文件工具处理",
+    FILE_METADATA_CAPTURE_FAILED:
+      "无法读取文件权限或扩展属性，请检查访问权限与目标卷能力后重试",
+    FILE_METADATA_PRESERVATION_FAILED:
+      "文件权限或扩展属性无法完整保留，请检查源文件与目标卷能力后重试",
+    FILE_METADATA_RUNTIME_UNAVAILABLE:
+      "文件元数据运行库不可用，请修复应用安装后重试",
+  };
+  const tasks: ToolTaskSnapshot[] = Object.keys(advice).map((code, index) => ({
+    id: code,
+    operationId: code,
+    toolId: "aio-file-operator",
+    method: "move_file",
+    status: "failed",
+    createdAt: index,
+    updatedAt: index + 1,
+    requestSummary: { 源路径: "/source", 目标路径: "/target" },
+    error: {
+      code,
+      message: "private native diagnostic",
+    },
+    result: { cause: "private native diagnostic", content: "secret" },
+  }));
+  expect(projectFileTaskAudit(tasks).entries).toEqual(
+    Object.values(advice).map((message, index) => ({
+      timestamp: index + 1,
+      method: "移动/重命名文件/目录",
+      params: { 源路径: "/source", 目标路径: "/target" },
+      result: { success: false, message },
+    }))
+  );
+});

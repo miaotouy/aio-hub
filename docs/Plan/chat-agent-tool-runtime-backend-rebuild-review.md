@@ -3,7 +3,7 @@
 > 审查日期：2026-11-11。
 > 对应方案：[聊天、Agent 与工具运行时整体后端重构](./chat-agent-tool-runtime-backend-rebuild.md)。
 > 状态：2026-11-12 已完成拆迁目标书范围内的调整与验证，正式回归及最终结果见 §6.15—§6.18。下文审查结论保留为实施前证据；当前契约以[拆迁目标书](./chat-agent-tool-runtime-backend-rebuild-demolition-spec.md)和主方案 §3／§4 为准。
-> 后续施工：已在[主方案 §4](./chat-agent-tool-runtime-backend-rebuild.md#4-拆迁后的主线施工路线)统一编排。下一批从主聊天截图、虚拟附件与损坏诊断的文件出口交接开始；审查正文和早期批次中的待办按该路线对账。
+> 后续状态：A—D 已完成；2026-11-12 主人确认 E 按 Windows／Linux 已交付范围收口，并撤回特殊存储扩展。当前范围及后续专项统一读取[主方案 §4](./chat-agent-tool-runtime-backend-rebuild.md#4-本轮交付范围与后续安排)，调整结果见主方案 §202。
 
 ## 1. 审查结论与覆盖范围
 

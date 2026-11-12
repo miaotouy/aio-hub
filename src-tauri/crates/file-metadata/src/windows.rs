@@ -12,9 +12,7 @@ use std::{
     path::Path,
     ptr,
 };
-mod compression;
-mod integrity;
-mod sparse;
+mod streams;
 type Handle = *mut c_void;
 #[link(name = "kernel32")]
 extern "system" {
@@ -365,11 +363,6 @@ impl Backup<'_> {
         Ok(())
     }
 }
-#[derive(Debug, PartialEq, Eq)]
-struct MetadataStream {
-    data: Vec<u8>,
-    storage: Option<compression::State>,
-}
 // BackupRead may omit audit ACEs while retaining SACL_PRESENT or SACL_PROTECTED.
 // Require full handle access even when the returned audit ACL is empty.
 fn assert_audit_access(file: &File, descriptor: &[u8]) -> io::Result<()> {
@@ -404,31 +397,38 @@ fn assert_audit_access(file: &File, descriptor: &[u8]) -> io::Result<()> {
         error => Err(io::Error::from_raw_os_error(error as i32)),
     }
 }
+// Specialized storage stays outside the bounded metadata-copy contract.
+fn assert_storage_supported(file: &File) -> io::Result<()> {
+    // Sparse, compressed, encrypted, offline, integrity, no-scrub and recall attributes.
+    const SPECIAL_STORAGE: u32 =
+        0x200 | 0x800 | 0x1000 | 0x4000 | 0x8000 | 0x20000 | 0x40000 | 0x400000;
+    if file.metadata()?.file_attributes() & SPECIAL_STORAGE != 0 {
+        return Err(unsupported(
+            "Special storage attributes require a native storage-preserving transfer",
+        ));
+    }
+    Ok(())
+}
 #[derive(Debug, PartialEq, Eq)]
 pub struct Metadata {
     creation: u64,
     attrs: u32,
     persistent_acls: bool,
-    storage: compression::State,
-    streams: Vec<MetadataStream>,
+    streams: Vec<Vec<u8>>,
 }
 impl Metadata {
     pub fn capture(file: &File) -> io::Result<Self> {
         let stat = file.metadata()?;
         let attrs = stat.file_attributes();
         let persistent_acls = persistent_acls(file);
-        let storage = compression::State::capture(file)?;
+        assert_storage_supported(file)?;
         let mut backup = Backup {
             file,
             context: ptr::null_mut(),
             writing: false,
         };
-        let mut streams: Vec<MetadataStream> = Vec::new();
-        let mut total = storage.budget();
-        if total > MAX_BYTES {
-            return Err(invalid("Metadata exceeds the transfer budget"));
-        }
-        let mut named: Option<usize> = None;
+        let mut streams: Vec<Vec<u8>> = Vec::new();
+        let mut total = 0usize;
         loop {
             let mut header = [0u8; 20];
             let count = backup.read(&mut header)?;
@@ -448,41 +448,10 @@ impl Metadata {
             encoded.resize(20 + name, 0);
             backup.exact(&mut encoded[20..])?;
             match kind {
-                1 => {
-                    named = None;
-                    backup.skip(size)?;
-                }
+                1 => backup.skip(size)?,
                 5 | 7 => backup.skip(size)?, // Hardlink and object identity are caller-owned.
-                9 => {
-                    // Sparse block records follow their unnamed/named data stream header.
-                    // BackupSeek cannot skip these records; consume the body without retaining main data.
-                    if let Some(index) = named {
-                        let size = usize::try_from(size)
-                            .map_err(|_| invalid("Sparse stream is too large"))?;
-                        total = total
-                            .checked_add(encoded.len())
-                            .and_then(|n| n.checked_add(size))
-                            .ok_or_else(|| invalid("Metadata size overflow"))?;
-                        if total > MAX_BYTES {
-                            return Err(invalid("Metadata exceeds the transfer budget"));
-                        }
-                        let offset = encoded.len();
-                        encoded.resize(offset + size, 0);
-                        backup.exact(&mut encoded[offset..])?;
-                        streams[index].data.extend(encoded);
-                    } else {
-                        let mut buffer = [0u8; 65536];
-                        let mut left = size;
-                        while left > 0 {
-                            let count = left.min(buffer.len() as u64) as usize;
-                            backup.exact(&mut buffer[..count])?;
-                            left -= count as u64;
-                        }
-                    }
-                }
                 3 if !persistent_acls => {
                     // FAT/exFAT expose a virtual descriptor with no stored owner or ACL.
-                    named = None;
                     backup.skip(size)?;
                 }
                 2 | 3 | 4 | 6 => {
@@ -501,65 +470,45 @@ impl Metadata {
                     if kind == 3 {
                         assert_audit_access(file, &encoded[offset..])?;
                     }
-                    let storage = if kind == 4 {
-                        Some(compression::State::capture(&compression::open_stream(
-                            file,
-                            &encoded[20..20 + name],
-                            false,
-                        )?)?)
-                    } else {
-                        None
-                    };
-                    if let Some(storage) = &storage {
-                        total = total
-                            .checked_add(storage.budget())
-                            .ok_or_else(|| invalid("Metadata size overflow"))?;
-                        if total > MAX_BYTES {
-                            return Err(invalid("Metadata exceeds the transfer budget"));
-                        }
+                    if kind == 4 {
+                        assert_storage_supported(&streams::open(file, &encoded[20..20 + name])?)?;
                     }
-                    named = if kind == 4 { Some(streams.len()) } else { None };
-                    streams.push(MetadataStream {
-                        data: encoded,
-                        storage,
-                    });
+                    streams.push(encoded);
                 }
                 _ => return Err(unsupported("This file has an unsupported backup stream")),
             }
         }
         // Attribute order is not a filesystem contract; compare streams by their complete encoded key.
-        streams.sort_by(|a, b| a.data.cmp(&b.data));
+        streams.sort();
         Ok(Self {
             creation: stat.creation_time(),
-            attrs: attrs & 0x22027,
+            attrs: attrs & 0x2027,
             persistent_acls,
-            storage,
             streams,
         })
     }
     pub fn matches(&self, actual: &Self) -> bool {
         self.creation == actual.creation
             && self.attrs == actual.attrs
-            && self.storage == actual.storage
             && (!self.persistent_acls || actual.persistent_acls)
             && self
                 .streams
                 .iter()
                 .eq(actual.streams.iter().filter(|stream| {
-                    self.persistent_acls
-                        || u32::from_le_bytes(stream.data[..4].try_into().unwrap()) != 3
+                    self.persistent_acls || u32::from_le_bytes(stream[..4].try_into().unwrap()) != 3
                 }))
     }
     pub fn apply(&self, file: &File) -> io::Result<()> {
+        assert_storage_supported(file)?;
         if self.persistent_acls && !persistent_acls(file) {
             return Err(unsupported(
                 "Destination cannot preserve the source access control lists",
             ));
         }
         for stream in &self.streams {
-            if u32::from_le_bytes(stream.data[..4].try_into().unwrap()) == 3 {
-                let name = u32::from_le_bytes(stream.data[16..20].try_into().unwrap()) as usize;
-                assert_audit_access(file, &stream.data[20 + name..])?;
+            if u32::from_le_bytes(stream[..4].try_into().unwrap()) == 3 {
+                let name = u32::from_le_bytes(stream[16..20].try_into().unwrap()) as usize;
+                assert_audit_access(file, &stream[20 + name..])?;
             }
         }
         // Restoring a foreign owner uses the caller's existing restore privilege on a temporary thread token.
@@ -567,24 +516,15 @@ impl Metadata {
         // Writing alternate streams updates the main file timestamps on Windows.
         // Keep the destination body timestamps independent from copied metadata.
         let destination = file.metadata()?;
-        self.storage.apply(file)?;
         let mut backup = Backup {
             file,
             context: ptr::null_mut(),
             writing: true,
         };
         for stream in &self.streams {
-            backup.write(&stream.data)?;
+            backup.write(stream)?;
         }
         drop(backup);
-        for stream in &self.streams {
-            if let Some(storage) = &stream.storage {
-                let length = u32::from_le_bytes(stream.data[16..20].try_into().unwrap()) as usize;
-                let stream = compression::open_stream(file, &stream.data[20..20 + length], true)?;
-                storage.apply(&stream)?;
-                stream.sync_all()?;
-            }
-        }
         #[repr(C)]
         struct BasicInfo {
             creation: i64,
@@ -675,7 +615,7 @@ mod tests {
                     .unwrap()
                     .streams
                     .into_iter()
-                    .filter(|stream| u32::from_le_bytes(stream.data[..4].try_into().unwrap()) == 3)
+                    .filter(|stream| u32::from_le_bytes(stream[..4].try_into().unwrap()) == 3)
                     .collect::<Vec<_>>()
             };
             let inherited = security(&target);
@@ -715,309 +655,103 @@ mod tests {
         }
     }
     #[test]
-    fn refuses_offline_storage_before_mutating_the_source() {
+    fn refuses_special_storage_without_changing_source_or_target() {
+        use super::Handle;
+        use std::{
+            ffi::c_void,
+            os::windows::{io::AsRawHandle, process::CommandExt},
+            ptr,
+        };
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn DeviceIoControl(
+                file: Handle,
+                code: u32,
+                input: *const c_void,
+                input_size: u32,
+                output: *mut c_void,
+                output_size: u32,
+                returned: *mut u32,
+                overlapped: *mut c_void,
+            ) -> i32;
+        }
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("offline");
-        fs::write(&source, b"keep offline source").unwrap();
-        assert!(std::process::Command::new("attrib.exe")
-            .arg("+O")
-            .arg(&source)
-            .status()
-            .unwrap()
-            .success());
-        assert_ne!(fs::metadata(&source).unwrap().file_attributes() & 0x1000, 0);
-        assert_eq!(
-            MetadataSnapshot::capture(&source).unwrap_err().kind(),
-            io::ErrorKind::Unsupported
-        );
-        assert_eq!(fs::read(&source).unwrap(), b"keep offline source");
-    }
-    fn sparse_fixture(path: &std::path::Path) -> Vec<u8> {
-        let mut body = vec![0u8; 1048576];
-        body[0] = 1;
-        body[1048575] = 2;
-        fs::write(path, &body).unwrap();
-        for arguments in [vec!["setflag"], vec!["setrange"]] {
-            let mut command = std::process::Command::new("fsutil.exe");
-            command.arg("sparse").args(&arguments).arg(path);
-            if arguments[0] == "setrange" {
-                command.args(["65536", "786432"]);
+        for (name, flag, named) in [
+            ("compressed", 0x800, false),
+            ("sparse", 0x200, false),
+            ("offline", 0x1000, false),
+            ("compressed-stream", 0x800, true),
+            ("sparse-stream", 0x200, true),
+        ] {
+            let source = dir.path().join(name);
+            let target = dir.path().join(format!("{name}-target"));
+            let body = vec![42u8; 65536];
+            fs::write(&source, &body).unwrap();
+            fs::write(&target, b"old target").unwrap();
+            let storage = if named {
+                let stream = std::path::PathBuf::from(format!("{}:extra", source.display()));
+                fs::write(&stream, &body).unwrap();
+                stream
+            } else {
+                source.clone()
+            };
+            if flag == 0x1000 {
+                assert!(std::process::Command::new("attrib.exe")
+                    .args(["+O"])
+                    .arg(&storage)
+                    .creation_flags(0x08000000)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success());
+            } else {
+                let file = super::open(&storage, true).unwrap();
+                let format = 2u16;
+                let (code, input, size) = if flag == 0x800 {
+                    (0x9c040, (&format as *const u16).cast::<c_void>(), 2)
+                } else {
+                    (0x900c4, ptr::null(), 0)
+                };
+                let mut returned = 0;
+                assert_ne!(
+                    unsafe {
+                        DeviceIoControl(
+                            file.as_raw_handle(),
+                            code,
+                            input,
+                            size,
+                            ptr::null_mut(),
+                            0,
+                            &mut returned,
+                            ptr::null_mut(),
+                        )
+                    },
+                    0,
+                    "{name}"
+                );
             }
-            assert!(command.status().unwrap().success());
+            assert_ne!(
+                fs::metadata(&storage).unwrap().file_attributes() & flag,
+                0,
+                "{name}"
+            );
+            assert_eq!(
+                MetadataSnapshot::capture(&source).unwrap_err().kind(),
+                io::ErrorKind::Unsupported,
+                "{name}"
+            );
+            if !named {
+                let plain = MetadataSnapshot::capture(&target).unwrap();
+                assert_eq!(
+                    plain.apply(&source).unwrap_err().kind(),
+                    io::ErrorKind::Unsupported,
+                    "{name}"
+                );
+            }
+            assert_eq!(fs::read(&source).unwrap(), body, "{name}");
+            assert_eq!(fs::read(&storage).unwrap(), body, "{name}");
+            assert_eq!(fs::read(&target).unwrap(), b"old target", "{name}");
         }
-        body
-    }
-    #[test]
-    fn restores_sparse_holes_without_erasing_edited_nonzero_bytes() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source");
-        let target = dir.path().join("target");
-        let body = sparse_fixture(&source);
-        let mut edited = body.clone();
-        edited[131072..131077].copy_from_slice(b"added");
-        fs::write(&target, &edited).unwrap();
-        let modified = fs::metadata(&target).unwrap().modified().unwrap();
-        let snapshot = MetadataSnapshot::capture(&source).unwrap();
-        snapshot.apply(&target).unwrap();
-        assert_eq!(fs::read(&target).unwrap(), edited);
-        assert_ne!(fs::metadata(&target).unwrap().file_attributes() & 0x200, 0);
-        assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
-        let output = std::process::Command::new("fsutil.exe")
-            .args(["sparse", "queryrange"])
-            .arg(&target)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        // The unchanged copy keeps the original allocation; edits keep the newly allocated text.
-        let copy = dir.path().join("copy");
-        fs::write(&copy, &body).unwrap();
-        snapshot.apply(&copy).unwrap();
-        let allocation = |path: &std::path::Path| {
-            std::process::Command::new("fsutil.exe")
-                .args(["sparse", "queryrange"])
-                .arg(path)
-                .output()
-                .unwrap()
-                .stdout
-        };
-        assert_eq!(allocation(&source), allocation(&copy));
-        assert_eq!(fs::read(&source).unwrap(), body);
-        assert_ne!(allocation(&source), allocation(&target));
-    }
-    #[test]
-    fn preserves_sparse_named_streams_and_materializes_a_plain_destination() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source");
-        let target = dir.path().join("target");
-        fs::write(&source, b"plain body").unwrap();
-        fs::write(&target, b"independent body").unwrap();
-        let name =
-            |path: &std::path::Path| std::path::PathBuf::from(format!("{}:sparse", path.display()));
-        let extra = sparse_fixture(&name(&source));
-        let handle = super::open(&source, false).unwrap();
-        let renamed = dir.path().join("renamed");
-        fs::rename(&source, &renamed).unwrap();
-        fs::write(&source, b"external file").unwrap();
-        MetadataSnapshot::from_file(&handle)
-            .unwrap()
-            .apply(&target)
-            .unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"independent body");
-        assert_eq!(fs::read(name(&target)).unwrap(), extra);
-        assert_ne!(
-            super::open(&name(&target), false)
-                .unwrap()
-                .metadata()
-                .unwrap()
-                .file_attributes()
-                & 0x200,
-            0
-        );
-        assert_eq!(fs::read(&source).unwrap(), b"external file");
-        let plain = dir.path().join("plain");
-        fs::write(&plain, b"plain source").unwrap();
-        let sparse = dir.path().join("sparse");
-        let bytes = sparse_fixture(&sparse);
-        MetadataSnapshot::capture(&plain)
-            .unwrap()
-            .apply(&sparse)
-            .unwrap();
-        assert_eq!(fs::metadata(&sparse).unwrap().file_attributes() & 0x200, 0);
-        assert_eq!(fs::read(&sparse).unwrap(), bytes);
-    }
-    #[test]
-    fn preserves_fragmented_sparse_allocation_across_query_pages() {
-        use std::os::windows::fs::FileExt;
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source");
-        let target = dir.path().join("target");
-        fs::write(&source, []).unwrap();
-        assert!(std::process::Command::new("fsutil.exe")
-            .args(["sparse", "setflag"])
-            .arg(&source)
-            .status()
-            .unwrap()
-            .success());
-        let file = super::open(&source, true).unwrap();
-        let length = 300u64 * 131072;
-        file.set_len(length).unwrap();
-        for index in 0..300 {
-            file.seek_write(&[17], index * 131072).unwrap();
-        }
-        file.sync_all().unwrap();
-        // The destination starts fully allocated, including the source's zero-only gaps.
-        fs::write(&target, vec![0u8; length as usize]).unwrap();
-        let output = super::open(&target, true).unwrap();
-        for index in 0..300 {
-            output.seek_write(&[17], index * 131072).unwrap();
-        }
-        output.sync_all().unwrap();
-        let snapshot = MetadataSnapshot::capture(&source).unwrap();
-        snapshot.apply(&target).unwrap();
-        let allocation = |path: &std::path::Path| {
-            std::process::Command::new("fsutil.exe")
-                .args(["sparse", "queryrange"])
-                .arg(path)
-                .output()
-                .unwrap()
-                .stdout
-        };
-        assert_eq!(allocation(&source), allocation(&target));
-        assert_eq!(fs::read(&source).unwrap(), fs::read(&target).unwrap());
-    }
-    #[test]
-    fn copies_a_large_logical_sparse_named_stream_without_allocating_its_hole() {
-        use std::os::windows::fs::FileExt;
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source");
-        let target = dir.path().join("target");
-        fs::write(&source, b"small source body").unwrap();
-        fs::write(&target, b"independent target").unwrap();
-        let extra =
-            |path: &std::path::Path| std::path::PathBuf::from(format!("{}:large", path.display()));
-        fs::write(extra(&source), []).unwrap();
-        assert!(std::process::Command::new("fsutil.exe")
-            .args(["sparse", "setflag"])
-            .arg(extra(&source))
-            .status()
-            .unwrap()
-            .success());
-        let length = (1u64 << 32) + 65536;
-        let input = super::open(&extra(&source), true).unwrap();
-        input.set_len(length).unwrap();
-        input.seek_write(&[17], 0).unwrap();
-        input.seek_write(&[42], length - 1).unwrap();
-        input.sync_all().unwrap();
-        MetadataSnapshot::capture(&source)
-            .unwrap()
-            .apply(&target)
-            .unwrap();
-        let output = super::open(&extra(&target), false).unwrap();
-        assert_eq!(output.metadata().unwrap().len(), length);
-        let mut byte = [0];
-        output.seek_read(&mut byte, 0).unwrap();
-        assert_eq!(byte, [17]);
-        output.seek_read(&mut byte, length - 1).unwrap();
-        assert_eq!(byte, [42]);
-        assert_eq!(fs::read(&target).unwrap(), b"independent target");
-        let allocation = |path: &std::path::Path| {
-            std::process::Command::new("fsutil.exe")
-                .args(["sparse", "queryrange"])
-                .arg(extra(path))
-                .output()
-                .unwrap()
-                .stdout
-        };
-        assert_eq!(allocation(&source), allocation(&target));
-    }
-    #[test]
-    fn preserves_compression_per_stream_through_a_renamed_file_handle() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source");
-        let target = dir.path().join("target");
-        let renamed = dir.path().join("renamed");
-        fs::write(&source, b"original body").unwrap();
-        fs::write(&target, b"edited body").unwrap();
-        let named = |path: &std::path::Path, name: &str| format!("{}:{name}", path.display());
-        fs::write(named(&source, "plain"), [0, 255, 42]).unwrap();
-        fs::write(named(&source, "packed"), vec![17u8; 65536]).unwrap();
-        assert!(std::process::Command::new("compact.exe")
-            .args(["/C", "/I", "/Q", "/F"])
-            .arg(&source)
-            .status()
-            .unwrap()
-            .success());
-        let packed = super::open(std::path::Path::new(&named(&source, "packed")), true).unwrap();
-        super::compression::apply(&packed, 2).unwrap();
-        assert_ne!(packed.metadata().unwrap().file_attributes() & 0x800, 0);
-        drop(packed);
-        let handle = super::open(&source, false).unwrap();
-        fs::rename(&source, &renamed).unwrap();
-        fs::write(&source, b"unrelated replacement").unwrap();
-        let snapshot = MetadataSnapshot::from_file(&handle).unwrap();
-        let modified = fs::metadata(&target).unwrap().modified().unwrap();
-        snapshot.apply(&target).unwrap();
-        assert_ne!(fs::metadata(&target).unwrap().file_attributes() & 0x800, 0);
-        assert_eq!(
-            super::open(std::path::Path::new(&named(&target, "plain")), false)
-                .unwrap()
-                .metadata()
-                .unwrap()
-                .file_attributes()
-                & 0x800,
-            0
-        );
-        assert_ne!(
-            super::open(std::path::Path::new(&named(&target, "packed")), false)
-                .unwrap()
-                .metadata()
-                .unwrap()
-                .file_attributes()
-                & 0x800,
-            0
-        );
-        assert_eq!(fs::read(named(&target, "plain")).unwrap(), [0, 255, 42]);
-        assert_eq!(
-            fs::read(named(&target, "packed")).unwrap(),
-            vec![17u8; 65536]
-        );
-        assert_eq!(fs::read(&target).unwrap(), b"edited body");
-        assert_eq!(fs::read(&source).unwrap(), b"unrelated replacement");
-        assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), modified);
-        // A compressed named stream also survives when the unnamed body is uncompressed.
-        super::compression::apply(&super::open(&renamed, true).unwrap(), 0).unwrap();
-        MetadataSnapshot::from_file(&handle)
-            .unwrap()
-            .apply(&target)
-            .unwrap();
-        assert_eq!(fs::metadata(&target).unwrap().file_attributes() & 0x800, 0);
-        assert_ne!(
-            super::open(std::path::Path::new(&named(&target, "packed")), false)
-                .unwrap()
-                .metadata()
-                .unwrap()
-                .file_attributes()
-                & 0x800,
-            0
-        );
-        assert_eq!(fs::read(&target).unwrap(), b"edited body");
-    }
-    #[test]
-    fn restores_directory_compression_and_clears_inherited_file_compression() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source");
-        let target = dir.path().join("target");
-        fs::create_dir(&source).unwrap();
-        fs::create_dir(&target).unwrap();
-        assert!(std::process::Command::new("compact.exe")
-            .args(["/C", "/I", "/Q"])
-            .arg(&source)
-            .status()
-            .unwrap()
-            .success());
-        assert_ne!(fs::metadata(&source).unwrap().file_attributes() & 0x800, 0);
-        MetadataSnapshot::capture(&source)
-            .unwrap()
-            .apply(&target)
-            .unwrap();
-        assert_ne!(fs::metadata(&target).unwrap().file_attributes() & 0x800, 0);
-        let plain = dir.path().join("plain");
-        fs::write(&plain, b"plain source").unwrap();
-        let inherited = target.join("child");
-        fs::write(&inherited, b"keep child body").unwrap();
-        assert_ne!(
-            fs::metadata(&inherited).unwrap().file_attributes() & 0x800,
-            0
-        );
-        MetadataSnapshot::capture(&plain)
-            .unwrap()
-            .apply(&inherited)
-            .unwrap();
-        assert_eq!(
-            fs::metadata(&inherited).unwrap().file_attributes() & 0x800,
-            0
-        );
-        assert_eq!(fs::read(inherited).unwrap(), b"keep child body");
     }
     #[test]
     fn preserves_alternate_stream_bytes_and_security_without_replacing_the_main_body() {

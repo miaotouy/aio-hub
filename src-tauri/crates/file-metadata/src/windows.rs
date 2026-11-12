@@ -369,13 +369,13 @@ struct MetadataStream {
     data: Vec<u8>,
     storage: Option<compression::State>,
 }
-// BackupRead retains SACL protection flags even when its handle cannot read audit ACEs.
-// Check the granted handle access before accepting or applying such a partial descriptor.
-fn assert_protected_audit_access(file: &File, descriptor: &[u8]) -> io::Result<()> {
+// BackupRead may omit audit ACEs while retaining SACL_PRESENT or SACL_PROTECTED.
+// Require full handle access even when the returned audit ACL is empty.
+fn assert_audit_access(file: &File, descriptor: &[u8]) -> io::Result<()> {
     let control = descriptor
         .get(2..4)
         .ok_or_else(|| invalid("Incomplete security descriptor"))?;
-    if u16::from_le_bytes(control.try_into().unwrap()) & 0x2000 == 0 {
+    if u16::from_le_bytes(control.try_into().unwrap()) & (0x0010 | 0x2000) == 0 {
         return Ok(());
     }
     let mut complete = ptr::null_mut();
@@ -498,7 +498,7 @@ impl Metadata {
                     encoded.resize(offset + size, 0);
                     backup.exact(&mut encoded[offset..])?;
                     if kind == 3 {
-                        assert_protected_audit_access(file, &encoded[offset..])?;
+                        assert_audit_access(file, &encoded[offset..])?;
                     }
                     let storage = if kind == 4 {
                         Some(compression::State::capture(&compression::open_stream(
@@ -558,7 +558,7 @@ impl Metadata {
         for stream in &self.streams {
             if u32::from_le_bytes(stream.data[..4].try_into().unwrap()) == 3 {
                 let name = u32::from_le_bytes(stream.data[16..20].try_into().unwrap()) as usize;
-                assert_protected_audit_access(file, &stream.data[20 + name..])?;
+                assert_audit_access(file, &stream.data[20 + name..])?;
             }
         }
         // Restoring a foreign owner uses the caller's existing restore privilege on a temporary thread token.
@@ -1159,11 +1159,11 @@ mod audit_tests {
         }
         result
     }
-    fn set_protected_audit(path: &Path) {
+    fn set_audit(path: &Path, sddl: &str, protection: u32) {
         let _audit = PrivilegeAccess::enter("SeSecurityPrivilege")
             .unwrap()
             .expect("SeSecurityPrivilege is unavailable");
-        let text: Vec<u16> = "S:P(AU;SAFA;FR;;;WD)\0".encode_utf16().collect();
+        let text: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
         let mut descriptor = ptr::null_mut();
         assert_ne!(
             unsafe {
@@ -1192,7 +1192,7 @@ mod audit_tests {
                 SetSecurityInfo(
                     file.as_raw_handle(),
                     1,
-                    8 | 0x40000000,
+                    8 | protection,
                     ptr::null(),
                     ptr::null(),
                     ptr::null(),
@@ -1204,6 +1204,9 @@ mod audit_tests {
         unsafe {
             LocalFree(descriptor);
         }
+    }
+    fn set_protected_audit(path: &Path) {
+        set_audit(path, "S:P(AU;SAFA;FR;;;WD)", 0x40000000);
     }
     fn without_privileges() -> PrivilegeAccess {
         let mut source = ptr::null_mut();
@@ -1240,7 +1243,7 @@ mod audit_tests {
     }
     #[test]
     #[ignore = "requires an account holding SeSecurityPrivilege to prepare audit fixtures"]
-    fn refuses_protected_audit_transfer_without_audit_access() {
+    fn refuses_incomplete_audit_transfer_without_audit_access() {
         let directory = tempfile::tempdir().unwrap();
         let plain = directory.path().join("plain");
         let plain_target = directory.path().join("plain-target");
@@ -1252,77 +1255,113 @@ mod audit_tests {
                 .unwrap()
                 .expect("SeSecurityPrivilege is unavailable");
             let outer = thread_identity();
-            for is_directory in [false, true] {
-                let source = directory
-                    .path()
-                    .join(if is_directory { "folder" } else { "file" });
-                let target = directory.path().join(if is_directory {
-                    "folder-target"
-                } else {
-                    "file-target"
-                });
-                if is_directory {
-                    std::fs::create_dir(&source).unwrap();
-                    std::fs::create_dir(&target).unwrap();
-                    std::fs::write(source.join("child"), b"source child").unwrap();
-                    std::fs::write(target.join("child"), b"target child").unwrap();
-                } else {
-                    std::fs::write(&source, b"source body").unwrap();
-                    std::fs::write(&target, b"target body").unwrap();
-                }
-                set_protected_audit(&source);
-                let expected_audit = audit_sddl(&source);
-                let target_before = MetadataSnapshot::capture(&target).unwrap();
-                let snapshot = MetadataSnapshot::capture(&source).unwrap();
-                {
-                    let _limited = without_privileges();
-                    let limited = thread_identity();
-                    assert!(PrivilegeAccess::enter("SeSecurityPrivilege")
-                        .unwrap()
-                        .is_none());
+            for variant in ["protected", "unprotected", "inherited"] {
+                for is_directory in [false, true] {
+                    let case = directory.path().join(format!("{variant}-{is_directory}"));
+                    let parent = case.join("audited-parent");
+                    std::fs::create_dir_all(&parent).unwrap();
+                    if variant == "inherited" {
+                        set_audit(&parent, "S:(AU;OICISAFA;FR;;;WD)", 0x10000000);
+                    }
+                    let source = parent.join("source");
+                    let target = case.join("target");
+                    if is_directory {
+                        std::fs::create_dir(&source).unwrap();
+                        std::fs::create_dir(&target).unwrap();
+                        std::fs::write(source.join("child"), b"source child").unwrap();
+                        std::fs::write(target.join("child"), b"target child").unwrap();
+                    } else {
+                        std::fs::write(&source, b"source body").unwrap();
+                        std::fs::write(&target, b"target body").unwrap();
+                    }
+                    if variant != "inherited" {
+                        set_audit(
+                            &source,
+                            "S:(AU;SAFA;FR;;;WD)",
+                            if variant == "protected" {
+                                0x40000000
+                            } else {
+                                0x10000000
+                            },
+                        );
+                    }
+                    let expected_audit = audit_sddl(&source);
+                    assert!(
+                        expected_audit.contains("(AU;"),
+                        "{variant}: {expected_audit}"
+                    );
+                    if variant == "inherited" {
+                        assert!(expected_audit.contains("ID"), "{expected_audit}");
+                    }
+                    let target_before = MetadataSnapshot::capture(&target).unwrap();
+                    let snapshot = MetadataSnapshot::capture(&source).unwrap();
+                    {
+                        let _limited = without_privileges();
+                        let limited = thread_identity();
+                        assert!(PrivilegeAccess::enter("SeSecurityPrivilege")
+                            .unwrap()
+                            .is_none());
+                        for error in [
+                            MetadataSnapshot::capture(&source).unwrap_err(),
+                            snapshot.apply(&target).unwrap_err(),
+                        ] {
+                            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+                            assert!(
+                                error.get_ref().unwrap().is::<crate::AuditAccessRequired>(),
+                                "{variant}: {error}"
+                            );
+                        }
+                        MetadataSnapshot::capture(&plain)
+                            .unwrap()
+                            .apply(&plain_target)
+                            .unwrap();
+                        assert_eq!(thread_identity(), limited);
+                    }
+                    assert_eq!(thread_identity(), outer);
+                    assert_eq!(audit_sddl(&source), expected_audit);
+                    assert_eq!(MetadataSnapshot::capture(&target).unwrap(), target_before);
                     assert_eq!(
-                        MetadataSnapshot::capture(&source).unwrap_err().kind(),
-                        io::ErrorKind::PermissionDenied
+                        std::fs::read(if is_directory {
+                            source.join("child")
+                        } else {
+                            source.clone()
+                        })
+                        .unwrap(),
+                        if is_directory {
+                            b"source child".as_slice()
+                        } else {
+                            b"source body".as_slice()
+                        }
                     );
                     assert_eq!(
-                        snapshot.apply(&target).unwrap_err().kind(),
-                        io::ErrorKind::PermissionDenied
+                        std::fs::read(if is_directory {
+                            target.join("child")
+                        } else {
+                            target.clone()
+                        })
+                        .unwrap(),
+                        if is_directory {
+                            b"target child".as_slice()
+                        } else {
+                            b"target body".as_slice()
+                        }
                     );
-                    MetadataSnapshot::capture(&plain)
-                        .unwrap()
-                        .apply(&plain_target)
-                        .unwrap();
-                    assert_eq!(thread_identity(), limited);
+                    snapshot.apply(&target).unwrap();
+                    assert_eq!(audit_sddl(&target), expected_audit);
+                    assert_eq!(
+                        std::fs::read(if is_directory {
+                            target.join("child")
+                        } else {
+                            target
+                        })
+                        .unwrap(),
+                        if is_directory {
+                            b"target child".as_slice()
+                        } else {
+                            b"target body".as_slice()
+                        }
+                    );
                 }
-                assert_eq!(thread_identity(), outer);
-                assert_eq!(audit_sddl(&source), expected_audit);
-                assert_eq!(MetadataSnapshot::capture(&target).unwrap(), target_before);
-                assert_eq!(
-                    std::fs::read(if is_directory {
-                        source.join("child")
-                    } else {
-                        source
-                    })
-                    .unwrap(),
-                    if is_directory {
-                        b"source child".as_slice()
-                    } else {
-                        b"source body".as_slice()
-                    }
-                );
-                assert_eq!(
-                    std::fs::read(if is_directory {
-                        target.join("child")
-                    } else {
-                        target
-                    })
-                    .unwrap(),
-                    if is_directory {
-                        b"target child".as_slice()
-                    } else {
-                        b"target body".as_slice()
-                    }
-                );
             }
         }
         assert_eq!(thread_identity(), initial);

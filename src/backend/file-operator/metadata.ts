@@ -51,7 +51,7 @@ function auditAccessFailure(cause: unknown): void {
   )
     throw new ToolRuntimeError(
       "FILE_METADATA_AUDIT_ACCESS_REQUIRED",
-      "文件含受保护的审计策略，请使用具备 Windows 审计权限的身份重试",
+      "完整保留文件审计属性需要 Windows 审计权限，请使用具备该权限的身份重试",
       { cause: cause.message }
     );
 }

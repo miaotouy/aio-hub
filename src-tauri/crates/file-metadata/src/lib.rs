@@ -11,13 +11,13 @@ use unix as platform;
 #[cfg(windows)]
 use windows as platform;
 
-/// The file's protected audit policy requires a handle with ACCESS_SYSTEM_SECURITY.
+/// Complete system audit attributes require a handle with ACCESS_SYSTEM_SECURITY.
 #[derive(Debug)]
 pub struct AuditAccessRequired;
 impl std::fmt::Display for AuditAccessRequired {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(
-            "Preserving a protected audit policy requires audit access (SeSecurityPrivilege)",
+            "Preserving system audit attributes requires audit access (SeSecurityPrivilege)",
         )
     }
 }

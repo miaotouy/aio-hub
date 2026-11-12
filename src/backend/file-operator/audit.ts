@@ -81,6 +81,8 @@ const failures: Record<string, string> = {
   FILE_PATH_CONFLICT: "源路径与目标路径重叠或指向同一位置，请选择独立位置",
   FILE_METADATA_UNSUPPORTED:
     "该文件或目标卷的存储属性暂不支持安全保留，请使用系统文件工具处理",
+  FILE_METADATA_AUDIT_ACCESS_REQUIRED:
+    "文件含受保护的审计策略，请使用具备 Windows 审计权限的身份重试",
   FILE_METADATA_CAPTURE_FAILED:
     "无法读取文件权限或扩展属性，请检查访问权限与目标卷能力后重试",
   FILE_METADATA_PRESERVATION_FAILED:

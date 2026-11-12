@@ -1082,7 +1082,9 @@ async function runTransfer(
   const capabilityPath = existing
     ? to
     : (parentCreation?.anchorPath ?? path.dirname(to));
-  await access.guard([capabilityPath]);
+  // Authorize the future target, while the recorded existing ancestor supplies only volume capabilities.
+  await access.guard([to]);
+  if (parentCreation) await inspectTransferParents(parentCreation, new Map());
   await assertFileReplacementSupported(capabilityPath);
   const previous: Snapshot = new Map();
   if (existing) await captureTree(to, access, previous);

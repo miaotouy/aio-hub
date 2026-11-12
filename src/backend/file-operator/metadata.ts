@@ -44,7 +44,19 @@ function metadataAddon(): FileMetadataAddon {
     );
   }
 }
+function auditAccessFailure(cause: unknown): void {
+  if (
+    cause instanceof Error &&
+    cause.message.startsWith("FILE_METADATA_AUDIT_ACCESS_REQUIRED:")
+  )
+    throw new ToolRuntimeError(
+      "FILE_METADATA_AUDIT_ACCESS_REQUIRED",
+      "文件含受保护的审计策略，请使用具备 Windows 审计权限的身份重试",
+      { cause: cause.message }
+    );
+}
 function captureFailure(cause: unknown): never {
+  auditAccessFailure(cause);
   if (
     cause instanceof Error &&
     cause.message.startsWith("FILE_METADATA_UNSUPPORTED:")
@@ -83,6 +95,7 @@ export async function captureFileMetadata(
         try {
           await saved.apply(target);
         } catch (cause) {
+          auditAccessFailure(cause);
           throw new ToolRuntimeError(
             "FILE_METADATA_PRESERVATION_FAILED",
             "文件权限或扩展属性无法完整保留，请检查源文件与目标卷能力后重试",

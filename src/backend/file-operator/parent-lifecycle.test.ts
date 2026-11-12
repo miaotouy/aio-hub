@@ -235,3 +235,42 @@ it("creates no parent directory when accepting its journal fails", async () => {
   await expect(invoke()).rejects.toThrow("Journal full");
   expect(await fs.readdir(workspace)).toEqual(["source"]);
 });
+
+// A future whitelist root authorizes its descendants; its existing ancestor only supplies volume capabilities.
+it.each(["write_file", "copy_file", "move_file"])(
+  "publishes through a not-yet-created whitelist root during %s",
+  async (method) => {
+    const granted = path.join(root, "new-grant");
+    const destination = path.join(granted, "deep", "target");
+    const tool = createFileOperatorTool(data, {
+      loadPolicy: async () => ({
+        sandboxMode: "whitelist",
+        allowedDirectories: [workspace, granted],
+        blackListRules: [],
+        maxFileSize: 1048576,
+      }),
+    });
+    tools.push(tool);
+    await tool.methods
+      .find((entry) => entry.metadata.name === method)!
+      .invoke(
+        method === "write_file"
+          ? { path: destination, content: "source contents" }
+          : { sourcePath: source(), targetPath: destination },
+        {
+          taskId: crypto.randomUUID(),
+          signal: new AbortController().signal,
+          settings: {},
+          reportProgress() {},
+          requestApproval: async () => {
+            throw Error("Unexpected approval");
+          },
+        }
+      );
+    expect(await fs.readFile(destination, "utf8")).toBe("source contents");
+    expect(await fs.readdir(granted)).toEqual(["deep"]);
+    expect(await fs.readdir(workspace)).toEqual(
+      method === "move_file" ? [] : ["source"]
+    );
+  }
+);

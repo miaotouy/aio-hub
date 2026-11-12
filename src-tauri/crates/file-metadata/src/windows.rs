@@ -17,6 +17,7 @@ mod sparse;
 type Handle = *mut c_void;
 #[link(name = "kernel32")]
 extern "system" {
+    fn LocalFree(memory: *mut c_void) -> *mut c_void;
     fn GetCurrentProcess() -> Handle;
     fn GetCurrentThread() -> Handle;
     fn CloseHandle(handle: Handle) -> i32;
@@ -72,6 +73,16 @@ struct TokenPrivileges {
 }
 #[link(name = "advapi32")]
 extern "system" {
+    fn GetSecurityInfo(
+        file: Handle,
+        kind: u32,
+        information: u32,
+        owner: *mut *mut c_void,
+        group: *mut *mut c_void,
+        dacl: *mut *mut c_void,
+        sacl: *mut *mut c_void,
+        descriptor: *mut *mut c_void,
+    ) -> u32;
     fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
     fn OpenThreadToken(thread: Handle, access: u32, as_self: i32, token: *mut Handle) -> i32;
     fn DuplicateTokenEx(
@@ -358,6 +369,40 @@ struct MetadataStream {
     data: Vec<u8>,
     storage: Option<compression::State>,
 }
+// BackupRead retains SACL protection flags even when its handle cannot read audit ACEs.
+// Check the granted handle access before accepting or applying such a partial descriptor.
+fn assert_protected_audit_access(file: &File, descriptor: &[u8]) -> io::Result<()> {
+    let control = descriptor
+        .get(2..4)
+        .ok_or_else(|| invalid("Incomplete security descriptor"))?;
+    if u16::from_le_bytes(control.try_into().unwrap()) & 0x2000 == 0 {
+        return Ok(());
+    }
+    let mut complete = ptr::null_mut();
+    let status = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle(),
+            1,
+            8,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut complete,
+        )
+    };
+    if !complete.is_null() {
+        unsafe { LocalFree(complete) };
+    }
+    match status {
+        0 => Ok(()),
+        5 | 1314 => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            crate::AuditAccessRequired,
+        )),
+        error => Err(io::Error::from_raw_os_error(error as i32)),
+    }
+}
 #[derive(Debug, PartialEq, Eq)]
 pub struct Metadata {
     creation: u64,
@@ -452,6 +497,9 @@ impl Metadata {
                     let offset = encoded.len();
                     encoded.resize(offset + size, 0);
                     backup.exact(&mut encoded[offset..])?;
+                    if kind == 3 {
+                        assert_protected_audit_access(file, &encoded[offset..])?;
+                    }
                     let storage = if kind == 4 {
                         Some(compression::State::capture(&compression::open_stream(
                             file,
@@ -506,6 +554,12 @@ impl Metadata {
             return Err(unsupported(
                 "Destination cannot preserve the source access control lists",
             ));
+        }
+        for stream in &self.streams {
+            if u32::from_le_bytes(stream.data[..4].try_into().unwrap()) == 3 {
+                let name = u32::from_le_bytes(stream.data[16..20].try_into().unwrap()) as usize;
+                assert_protected_audit_access(file, &stream.data[20 + name..])?;
+            }
         }
         // Writing alternate streams updates the main file timestamps on Windows.
         // Keep the destination body timestamps independent from copied metadata.
@@ -1019,16 +1073,18 @@ mod audit_tests {
             dacl: *const c_void,
             sacl: *const c_void,
         ) -> u32;
-        fn GetSecurityInfo(
-            file: Handle,
-            kind: u32,
-            information: u32,
-            owner: *mut *mut c_void,
-            group: *mut *mut c_void,
-            dacl: *mut *mut c_void,
-            sacl: *mut *mut c_void,
-            descriptor: *mut *mut c_void,
-        ) -> u32;
+
+        fn CreateRestrictedToken(
+            token: Handle,
+            flags: u32,
+            disabled: u32,
+            sids: *const c_void,
+            removed: u32,
+            privileges: *const c_void,
+            restricted: u32,
+            restricting: *const c_void,
+            created: *mut Handle,
+        ) -> i32;
         fn GetTokenInformation(
             token: Handle,
             class: u32,
@@ -1036,10 +1092,6 @@ mod audit_tests {
             length: u32,
             required: *mut u32,
         ) -> i32;
-    }
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn LocalFree(memory: *mut c_void) -> *mut c_void;
     }
     fn thread_identity() -> Option<[u8; 8]> {
         let mut token = ptr::null_mut();
@@ -1105,6 +1157,173 @@ mod audit_tests {
         }
         result
     }
+    fn set_protected_audit(path: &Path) {
+        let _audit = AuditAccess::enter()
+            .unwrap()
+            .expect("SeSecurityPrivilege is unavailable");
+        let text: Vec<u16> = "S:P(AU;SAFA;FR;;;WD)\0".encode_utf16().collect();
+        let mut descriptor = ptr::null_mut();
+        assert_ne!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    text.as_ptr(),
+                    1,
+                    &mut descriptor,
+                    ptr::null_mut(),
+                )
+            },
+            0
+        );
+        let mut sacl = ptr::null_mut();
+        let mut present = 0;
+        let mut defaulted = 0;
+        assert_ne!(
+            unsafe {
+                GetSecurityDescriptorSacl(descriptor, &mut present, &mut sacl, &mut defaulted)
+            },
+            0
+        );
+        assert_ne!(present, 0);
+        let file = open(path, true).unwrap();
+        assert_eq!(
+            unsafe {
+                SetSecurityInfo(
+                    file.as_raw_handle(),
+                    1,
+                    8 | 0x40000000,
+                    ptr::null(),
+                    ptr::null(),
+                    ptr::null(),
+                    sacl,
+                )
+            },
+            0
+        );
+        unsafe {
+            LocalFree(descriptor);
+        }
+    }
+    fn without_privileges() -> AuditAccess {
+        let mut source = ptr::null_mut();
+        assert_ne!(
+            unsafe {
+                OpenThreadToken(GetCurrentThread(), 0x0002 | 0x0004 | 0x0008, 1, &mut source)
+            },
+            0
+        );
+        let source = Token(source);
+        let mut limited = ptr::null_mut();
+        assert_ne!(
+            unsafe {
+                CreateRestrictedToken(
+                    source.0,
+                    1,
+                    0,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    &mut limited,
+                )
+            },
+            0
+        );
+        let limited = Token(limited);
+        assert_ne!(unsafe { SetThreadToken(ptr::null(), limited.0) }, 0);
+        AuditAccess {
+            previous: Some(source),
+            _temporary: limited,
+        }
+    }
+    #[test]
+    #[ignore = "requires an account holding SeSecurityPrivilege to prepare audit fixtures"]
+    fn refuses_protected_audit_transfer_without_audit_access() {
+        let directory = tempfile::tempdir().unwrap();
+        let plain = directory.path().join("plain");
+        let plain_target = directory.path().join("plain-target");
+        std::fs::write(&plain, b"plain body").unwrap();
+        std::fs::write(&plain_target, b"edited plain body").unwrap();
+        let initial = thread_identity();
+        {
+            let _audit = AuditAccess::enter()
+                .unwrap()
+                .expect("SeSecurityPrivilege is unavailable");
+            let outer = thread_identity();
+            for is_directory in [false, true] {
+                let source = directory
+                    .path()
+                    .join(if is_directory { "folder" } else { "file" });
+                let target = directory.path().join(if is_directory {
+                    "folder-target"
+                } else {
+                    "file-target"
+                });
+                if is_directory {
+                    std::fs::create_dir(&source).unwrap();
+                    std::fs::create_dir(&target).unwrap();
+                    std::fs::write(source.join("child"), b"source child").unwrap();
+                    std::fs::write(target.join("child"), b"target child").unwrap();
+                } else {
+                    std::fs::write(&source, b"source body").unwrap();
+                    std::fs::write(&target, b"target body").unwrap();
+                }
+                set_protected_audit(&source);
+                let expected_audit = audit_sddl(&source);
+                let target_before = MetadataSnapshot::capture(&target).unwrap();
+                let snapshot = MetadataSnapshot::capture(&source).unwrap();
+                {
+                    let _limited = without_privileges();
+                    let limited = thread_identity();
+                    assert!(AuditAccess::enter().unwrap().is_none());
+                    assert_eq!(
+                        MetadataSnapshot::capture(&source).unwrap_err().kind(),
+                        io::ErrorKind::PermissionDenied
+                    );
+                    assert_eq!(
+                        snapshot.apply(&target).unwrap_err().kind(),
+                        io::ErrorKind::PermissionDenied
+                    );
+                    MetadataSnapshot::capture(&plain)
+                        .unwrap()
+                        .apply(&plain_target)
+                        .unwrap();
+                    assert_eq!(thread_identity(), limited);
+                }
+                assert_eq!(thread_identity(), outer);
+                assert_eq!(audit_sddl(&source), expected_audit);
+                assert_eq!(MetadataSnapshot::capture(&target).unwrap(), target_before);
+                assert_eq!(
+                    std::fs::read(if is_directory {
+                        source.join("child")
+                    } else {
+                        source
+                    })
+                    .unwrap(),
+                    if is_directory {
+                        b"source child".as_slice()
+                    } else {
+                        b"source body".as_slice()
+                    }
+                );
+                assert_eq!(
+                    std::fs::read(if is_directory {
+                        target.join("child")
+                    } else {
+                        target
+                    })
+                    .unwrap(),
+                    if is_directory {
+                        b"target child".as_slice()
+                    } else {
+                        b"target body".as_slice()
+                    }
+                );
+            }
+        }
+        assert_eq!(thread_identity(), initial);
+        assert_eq!(std::fs::read(plain_target).unwrap(), b"edited plain body");
+    }
     #[test]
     #[ignore = "requires an account holding SeSecurityPrivilege"]
     fn preserves_protected_auditing_and_restores_thread_identity() {
@@ -1114,52 +1333,7 @@ mod audit_tests {
         std::fs::write(&source, b"source body").unwrap();
         std::fs::write(&target, b"edited body").unwrap();
         let initial = thread_identity();
-        {
-            let _audit = AuditAccess::enter()
-                .unwrap()
-                .expect("SeSecurityPrivilege is unavailable");
-            let text: Vec<u16> = "S:P(AU;SAFA;FR;;;WD)\0".encode_utf16().collect();
-            let mut descriptor = ptr::null_mut();
-            assert_ne!(
-                unsafe {
-                    ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                        text.as_ptr(),
-                        1,
-                        &mut descriptor,
-                        ptr::null_mut(),
-                    )
-                },
-                0
-            );
-            let mut sacl = ptr::null_mut();
-            let mut present = 0;
-            let mut defaulted = 0;
-            assert_ne!(
-                unsafe {
-                    GetSecurityDescriptorSacl(descriptor, &mut present, &mut sacl, &mut defaulted)
-                },
-                0
-            );
-            assert_ne!(present, 0);
-            let file = open(&source, true).unwrap();
-            assert_eq!(
-                unsafe {
-                    SetSecurityInfo(
-                        file.as_raw_handle(),
-                        1,
-                        8 | 0x40000000,
-                        ptr::null(),
-                        ptr::null(),
-                        ptr::null(),
-                        sacl,
-                    )
-                },
-                0
-            );
-            unsafe {
-                LocalFree(descriptor);
-            }
-        }
+        set_protected_audit(&source);
         assert_eq!(thread_identity(), initial);
         let expected = audit_sddl(&source);
         assert!(expected.contains("(AU;SAFA;"), "{expected}");

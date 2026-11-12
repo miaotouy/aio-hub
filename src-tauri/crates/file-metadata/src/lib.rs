@@ -11,6 +11,18 @@ use unix as platform;
 #[cfg(windows)]
 use windows as platform;
 
+/// The file's protected audit policy requires a handle with ACCESS_SYSTEM_SECURITY.
+#[derive(Debug)]
+pub struct AuditAccessRequired;
+impl std::fmt::Display for AuditAccessRequired {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "Preserving a protected audit policy requires audit access (SeSecurityPrivilege)",
+        )
+    }
+}
+impl std::error::Error for AuditAccessRequired {}
+
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)

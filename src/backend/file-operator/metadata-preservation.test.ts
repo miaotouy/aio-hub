@@ -135,10 +135,11 @@ it.runIf(process.platform === "win32").each(["copy_file", "move_file"])(
     ).toBe(method === "copy_file");
   }
 );
-it.each(["existing", "new-with-parents"])(
+it.each(["existing", "new-with-parents", "new-whitelist-root"])(
   "keeps %s paths unchanged when the publication volume lacks stable identity",
   async (kind) => {
     const existing = kind === "existing";
+    if (kind === "new-whitelist-root") await fs.rmdir(files);
     const target = file(existing ? "target" : "new/deep/target");
     if (existing) await fs.writeFile(target, "keep old target");
     const before = existing ? await fs.stat(target) : undefined;
@@ -155,7 +156,9 @@ it.each(["existing", "new-with-parents"])(
         allowOverwrite: true,
       })
     ).rejects.toMatchObject({ code: "FILE_METADATA_UNSUPPORTED" });
-    expect(await fs.readdir(files)).toEqual(existing ? ["target"] : []);
+    if (kind === "new-whitelist-root")
+      await expect(fs.stat(files)).rejects.toMatchObject({ code: "ENOENT" });
+    else expect(await fs.readdir(files)).toEqual(existing ? ["target"] : []);
     if (before) {
       expect(await fs.readFile(target, "utf8")).toBe("keep old target");
       const after = await fs.stat(target);

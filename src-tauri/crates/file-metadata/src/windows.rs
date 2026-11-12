@@ -13,6 +13,7 @@ use std::{
     ptr,
 };
 mod compression;
+mod integrity;
 mod sparse;
 type Handle = *mut c_void;
 #[link(name = "kernel32")]
@@ -530,7 +531,7 @@ impl Metadata {
         streams.sort_by(|a, b| a.data.cmp(&b.data));
         Ok(Self {
             creation: stat.creation_time(),
-            attrs: attrs & 0x2027,
+            attrs: attrs & 0x22027,
             persistent_acls,
             storage,
             streams,

@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-use super::{invalid, sparse, unsupported, Handle};
+use super::{integrity, invalid, sparse, unsupported, Handle};
 use std::{
     ffi::c_void,
     fs::File,
@@ -167,12 +167,14 @@ pub(super) fn apply(file: &File, format: u16) -> io::Result<()> {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct State {
     format: u16,
+    integrity: integrity::State,
     sparse: sparse::State,
 }
 impl State {
     pub(super) fn capture(file: &File) -> io::Result<Self> {
         Ok(Self {
             format: capture(file)?,
+            integrity: integrity::State::capture(file)?,
             sparse: sparse::State::capture(file)?,
         })
     }
@@ -180,6 +182,7 @@ impl State {
         self.sparse.budget()
     }
     pub(super) fn apply(&self, file: &File) -> io::Result<()> {
+        self.integrity.apply(file)?;
         if self.sparse.is_sparse() {
             apply(file, 0)?;
         }

@@ -32,6 +32,46 @@ cd /home/mty/aio-hub-Ubuntu
 
 仓库脚本统一通过 Bun 执行。`vue-tsc` 的 Node 解释器也需在 PATH 中；本轮缺少 Node 时类型检查失败，补齐 Node 后同一源码通过检查。
 
+## 根分区容量不足时的临时构建卷
+
+2026-11-12 的聊天／Agent 交付遇到 VM 根分区仅余约 684 MiB。当前源码、依赖、Cargo target、打包暂存改放到独立 ext4 loop 卷，已完成 Electron Debian 包安装与真实双宿主后台业务链。该卷的镜像文件存放在 HGFS，挂载后的文件系统提供原生符号链接、ACL 与扩展属性。
+
+准备前先检查 guest 根分区、HGFS 和 Windows 所在卷的余量，并核对任务目录与挂载点。以下为本次使用的专用路径；新任务应换用独立名称。镜像采用稀疏分配，构建期间仍会占用实际宿主空间：
+
+```bash
+set -euo pipefail
+image=/mnt/hgfs/CodexShared/aio-hub-Ubuntu/.tmp/runtime-linux-20261112/build.ext4
+work=/mnt/aio-runtime-20261112
+mkdir -p "$(dirname "$image")"
+test ! -e "$image"
+test ! -L "$image"
+(set -C; : > "$image")
+truncate -s 24G "$image"
+mkfs.ext4 -F -m 0 -L aio-runtime-e12 \
+  -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 "$image"
+sudo mkdir -p "$work"
+test -z "$(ls -A "$work")"
+sudo mount -o loop,noatime "$image" "$work"
+sudo chown "$(id -u):$(id -g)" "$work"
+findmnt "$work"
+```
+
+准备当前任务的独立检出后，统一把依赖、Cargo 产物与临时文件放到该卷；Bun 路径按项目当前版本选择：
+
+```bash
+export CARGO_TARGET_DIR="$work/cargo-target"
+export TMPDIR="$work/tmp"
+export BUN_INSTALL_CACHE_DIR="$work/bun-cache"
+mkdir -p "$TMPDIR" "$BUN_INSTALL_CACHE_DIR"
+cd "$work/source"
+bun --version
+```
+
+- 迁移已有依赖缓存时保留符号链接，安装沿用当前锁文件；复用 Cargo target 前核对工具链和构建配置。HGFS 用于保存镜像、bundle 和证据文件，直接在 HGFS 目录中运行 Bun workspace 安装仍受文件系统能力限制。
+- Electron 打包子进程继承 TMPDIR，可把目录包与 Debian 暂存一起留在构建卷。本次 Debian 安装使用独立包身份，将其专属 /opt 目录提前 bind 到卷内后再安装；其余应用目录保持原位。Chromium 沿安装器的系统 sandbox 配置运行。
+- 构建结束先停止本次宿主、Worker 与构建进程。安装样例先清除自己的软件包，再卸载专属安装目录的 bind mount；终端切出构建卷后卸载 ext4 挂载。原 /home 检出、分支和目标分区保持原样。
+- 镜像保留构建缓存与隔离证据，后续可按原路径重新挂载。确认后续用途后再清理镜像；日常环境维护仍应安排根分区扩容。
+
 ## VMware 启动与 CPU 亲和性
 
 本机出现过 `Module 'CPUID' initialization failed`：VMware 从父进程继承 `0x3FFFFF` 的 CPU 亲和性，只能使用前 22 个逻辑处理器。临时无磁盘虚拟机同样失败；将启动进程亲和性改为全部 24 个处理器后，临时虚拟机与原 Ubuntu 均启动成功。Hyper-V 和系统安全设置保持原状。
@@ -167,6 +207,7 @@ scp ubuntu-vm:/home/mty/aio-hub-Ubuntu/.tmp/ubuntu-crash/guest-desktop.png .tmp/
 ### 环境边界
 
 - SSH 用户需已登录 GNOME 桌面。本机 Ubuntu 24.04 的 Mutter 46 已通过实际输入验证；其他合成器和版本以运行结果为准。
+- 出现 `Session creation inhibited` 时，先用 `loginctl list-sessions` 找到图形会话，再检查 `loginctl show-session <会话ID> -p LockedHint`。本机锁屏期间曾同时出现原生输入受阻、WebKit 动画帧等待超时和部分 Markdown 暂缓绘制；后台 RPC 仍可用。视觉和真实输入验证应在桌面解锁后继续。
 - Python 使用客体已有的 PyGObject/Gio；桌面截图另外使用 Gst、PipeWire source 和 PNG encoder。本轮验证使用已安装组件。
 - 接口连接当前用户的会话 D-Bus，批次结束即释放远程桌面/录屏会话。权限或能力失败时检查错误，保留现有系统权限与会话策略。
 - `xdotool` 面向 X11；本机测试包含原生 Wayland WebView，因此选用 Mutter 的客体输入。VMware VNC/RDP、`/dev/uinput` 和宿主机鼠标注入留作其他环境的独立方案。

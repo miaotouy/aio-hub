@@ -81,7 +81,7 @@ bun run dev:control -- status --instance ubuntu-probe
 bun run dev:control -- stop --instance ubuntu-probe
 ```
 
-独立运行入口接收可选的 `--binary <绝对路径>`，要求产物保留开发桥。每次启动创建独立数据目录，日志写入 `.dev-data/dev-control/launchers/`。停止操作核对启动进程身份，并由 launcher 终止自己创建的应用进程组。
+独立运行入口接收可选的 `--binary <绝对路径>`，要求产物保留开发桥。Tauri 的生产前端资源也需由 `AIO_DEV_CONTROL=1 bun run build:vite` 生成；Electron 构建入口会按本次参数重设控制标记，复用其 renderer 目录时应核对前端开发桥是否启用。每次启动创建独立数据目录，日志写入 `.dev-data/dev-control/launchers/`。停止操作核对启动进程身份，并由 launcher 终止自己创建的应用进程组。
 
 Windows 工作区可直接调用 SSH 包装：
 
@@ -321,7 +321,6 @@ bun scripts/dev-control/cli.ts screenshot --mask ".profile-secret" --instance ag
 | 资源管理器到应用的真实文件拖放                   | 需要真实 Explorer 文件项和指针路径，按专项交互验证。                                         |
 
 此表记录操作入口的覆盖范围；业务场景的验收以对应测试用例和运行记录为准。
-
 
 ## 窗口尺寸与错误摘要
 

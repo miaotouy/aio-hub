@@ -123,6 +123,15 @@ it.each(["directory-to-file", "file-to-directory"])(
     expect(await fs.readdir(root)).toEqual(["target"]);
   }
 );
+it("checks a planned directory descendant rule before replacing an existing file", async () => {
+  await write("source/new.txt", "keep source child");
+  await write("target", "keep old file");
+  policy.blackListRules = [{ path: file("target/new.txt"), type: "block" }];
+  await expect(invoke()).rejects.toThrow("死区");
+  expect(await read("target")).toBe("keep old file");
+  expect(await read("source/new.txt")).toBe("keep source child");
+  expect((await fs.readdir(root)).sort()).toEqual(["source", "target"]);
+});
 it("applies saved overwrite policy and every old descendant's access rule before displacing a target", async () => {
   await write("source/new.txt", "new");
   await write("target/private/old.txt", "old");

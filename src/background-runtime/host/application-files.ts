@@ -14,7 +14,7 @@ export function absoluteFilePath(value: unknown): string {
   return path.normalize(value as string);
 }
 
-/** Resolve existing ancestors too, so a new target cannot escape through a junction. */
+/** Resolve existing ancestors too, including a file that a directory publication will replace. */
 export async function canonicalPath(filename: string): Promise<string> {
   let current = absoluteFilePath(filename);
   const suffix: string[] = [];
@@ -22,11 +22,17 @@ export async function canonicalPath(filename: string): Promise<string> {
     try {
       return path.join(await fs.realpath(current), ...suffix.reverse());
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      if (
+        !["ENOENT", "ENOTDIR"].includes(
+          (error as NodeJS.ErrnoException).code ?? ""
+        )
+      )
+        throw error;
       const entry = await fs
         .lstat(current)
         .catch((failure: NodeJS.ErrnoException) => {
-          if (failure.code !== "ENOENT") throw failure;
+          if (!["ENOENT", "ENOTDIR"].includes(failure.code ?? ""))
+            throw failure;
           return undefined;
         });
       if (entry?.isSymbolicLink())

@@ -497,8 +497,9 @@ it("projects interrupted transfer recovery paths and keeps reviewed outcomes dis
 });
 
 // Audit projections retain approved recovery advice while native diagnostics remain private.
-it("projects metadata failures through approved advice instead of native error text or bodies", () => {
+it("projects file preservation failures through approved advice instead of native error text or bodies", () => {
   const advice = {
+    FILE_PATH_CONFLICT: "源路径与目标路径重叠或指向同一位置，请选择独立位置",
     FILE_METADATA_UNSUPPORTED:
       "该文件或目标卷的存储属性暂不支持安全保留，请使用系统文件工具处理",
     FILE_METADATA_CAPTURE_FAILED:

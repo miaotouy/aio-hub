@@ -83,6 +83,27 @@ it.each(["copy_file", "move_file"])(
     );
   }
 );
+it.each(["copy_file", "move_file"])(
+  "%s rejects hardlink aliases before replacing either entry",
+  async (method) => {
+    await write("source", "keep original body");
+    await fs.link(file("source"), file("target"));
+    const before = await fs.stat(file("source"), { bigint: true });
+    await expect(invoke(method)).rejects.toMatchObject({
+      code: "FILE_PATH_CONFLICT",
+    });
+    for (const name of ["source", "target"]) {
+      expect(await read(name)).toBe("keep original body");
+      const after = await fs.stat(file(name), { bigint: true });
+      expect([after.dev, after.ino, after.nlink]).toEqual([
+        before.dev,
+        before.ino,
+        before.nlink,
+      ]);
+    }
+    expect((await fs.readdir(root)).sort()).toEqual(["source", "target"]);
+  }
+);
 it.each(["directory-to-file", "file-to-directory"])(
   "supports whole-path replacement for %s",
   async (direction) => {

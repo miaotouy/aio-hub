@@ -992,6 +992,48 @@ export async function copyDirectory(
     excluded
   );
 }
+/** A share, mount or hardlink can expose the same entry under unrelated canonical paths. */
+async function assertIndependentTransferPaths(
+  source: string,
+  target: string,
+  signal: AbortSignal
+) {
+  const sourceInfo = await fs.lstat(source, { bigint: true });
+  const targetInfo = await fs
+    .lstat(target, { bigint: true })
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+  const same = (entry: typeof sourceInfo, other: typeof sourceInfo) =>
+    entry.dev === other.dev && entry.ino === other.ino;
+  async function isAncestor(entry: typeof sourceInfo, filename: string) {
+    for (
+      let current = path.dirname(filename);
+      ;
+      current = path.dirname(current)
+    ) {
+      signal.throwIfAborted();
+      const ancestor = await fs
+        .lstat(current, { bigint: true })
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return undefined;
+          throw error;
+        });
+      if (ancestor && same(entry, ancestor)) return true;
+      if (path.dirname(current) === current) return false;
+    }
+  }
+  if (
+    (targetInfo && same(sourceInfo, targetInfo)) ||
+    (sourceInfo.isDirectory() && (await isAncestor(sourceInfo, target))) ||
+    (targetInfo?.isDirectory() && (await isAncestor(targetInfo, source)))
+  )
+    throw new ToolRuntimeError(
+      "FILE_PATH_CONFLICT",
+      "源路径与目标路径指向同一文件或相互包含的目录，请选择独立位置"
+    );
+}
 async function runTransfer(
   method: string,
   source: string,
@@ -1015,6 +1057,7 @@ async function runTransfer(
       "FILE_PATH_CONFLICT",
       "源路径与目标路径应相互独立"
     );
+  if (!write) await assertIndependentTransferPaths(from, to, context.signal);
   await journals.assertAvailable([from, to], context.taskId);
   const existing = await stat(to);
   if (write && (existing ? version(existing) : null) !== write.expected)

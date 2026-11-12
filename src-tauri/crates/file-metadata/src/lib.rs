@@ -18,6 +18,18 @@ fn invalid(message: &str) -> io::Error {
 fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message)
 }
+/// Check the old target's filesystem before any guarded replacement can displace it.
+pub fn assert_replacement_supported(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        platform::assert_replacement_supported(&platform::open(path, false)?)
+    }
+    #[cfg(unix)]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
 #[derive(Debug, PartialEq, Eq)]
 pub struct MetadataSnapshot {
     data: platform::Metadata,
@@ -41,7 +53,7 @@ impl MetadataSnapshot {
     pub fn apply(&self, path: &Path) -> io::Result<()> {
         let file = platform::open(path, true)?;
         self.data.apply(&file)?;
-        if platform::Metadata::capture(&file)? != self.data {
+        if !self.data.matches(&platform::Metadata::capture(&file)?) {
             return Err(invalid("File metadata verification failed"));
         }
         if file.metadata()?.is_file() {

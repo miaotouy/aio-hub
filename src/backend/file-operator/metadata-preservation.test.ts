@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { createFileOperatorTool } from "./runtime";
 import * as metadata from "./metadata";
+import { ToolRuntimeError } from "../tools/types";
 import type { ToolArguments } from "../../shared/runtime/tools";
 let root: string, files: string;
 let tool: ReturnType<typeof createFileOperatorTool>;
@@ -132,6 +133,34 @@ it.runIf(process.platform === "win32").each(["copy_file", "move_file"])(
         () => false
       )
     ).toBe(method === "copy_file");
+  }
+);
+it.each(["existing", "new-with-parents"])(
+  "keeps %s paths unchanged when the publication volume lacks stable identity",
+  async (kind) => {
+    const existing = kind === "existing";
+    const target = file(existing ? "target" : "new/deep/target");
+    if (existing) await fs.writeFile(target, "keep old target");
+    const before = existing ? await fs.stat(target) : undefined;
+    vi.spyOn(metadata, "assertFileReplacementSupported").mockRejectedValue(
+      new ToolRuntimeError(
+        "FILE_METADATA_UNSUPPORTED",
+        "unsafe publication identity"
+      )
+    );
+    await expect(
+      invoke("write_file", {
+        path: target,
+        content: "replacement",
+        allowOverwrite: true,
+      })
+    ).rejects.toMatchObject({ code: "FILE_METADATA_UNSUPPORTED" });
+    expect(await fs.readdir(files)).toEqual(existing ? ["target"] : []);
+    if (before) {
+      expect(await fs.readFile(target, "utf8")).toBe("keep old target");
+      const after = await fs.stat(target);
+      expect([after.dev, after.ino]).toEqual([before.dev, before.ino]);
+    }
   }
 );
 it("leaves source and old target untouched when metadata cannot be captured", async () => {

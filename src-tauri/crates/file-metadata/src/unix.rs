@@ -129,6 +129,9 @@ fn attrs(file: &File) -> io::Result<BTreeMap<Vec<u8>, Vec<u8>>> {
     Ok(out)
 }
 impl Metadata {
+    pub fn matches(&self, actual: &Self) -> bool {
+        self == actual
+    }
     pub fn capture(file: &File) -> io::Result<Self> {
         let stat = file.metadata()?;
         let metadata = Self {

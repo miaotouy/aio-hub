@@ -8,6 +8,7 @@ export interface FileMetadataSnapshot {
   dispose(): void;
 }
 interface FileMetadataAddon {
+  assertFileReplacementSupported(filename: string): Promise<void>;
   captureFileMetadata(filename: string): Promise<FileMetadataSnapshot>;
 }
 let runtimeRoot: string | undefined;
@@ -28,7 +29,10 @@ function metadataAddon(): FileMetadataAddon {
     const loaded = createRequire(import.meta.url)(
       path.join(root, "native-runtime/knowledge-addon.node")
     ) as FileMetadataAddon;
-    if (typeof loaded.captureFileMetadata !== "function")
+    if (
+      typeof loaded.captureFileMetadata !== "function" ||
+      typeof loaded.assertFileReplacementSupported !== "function"
+    )
       throw Error("Native metadata runtime ABI is unavailable");
     addon = loaded;
     return addon;
@@ -38,6 +42,33 @@ function metadataAddon(): FileMetadataAddon {
       "文件元数据运行库不可用，请修复应用安装后重试",
       { cause: String(cause) }
     );
+  }
+}
+function captureFailure(cause: unknown): never {
+  if (
+    cause instanceof Error &&
+    cause.message.startsWith("FILE_METADATA_UNSUPPORTED:")
+  )
+    throw new ToolRuntimeError(
+      "FILE_METADATA_UNSUPPORTED",
+      "该文件或目标卷的存储属性暂不支持安全保留，请使用系统文件工具处理",
+      { cause: cause.message }
+    );
+  throw new ToolRuntimeError(
+    "FILE_METADATA_CAPTURE_FAILED",
+    "无法读取文件权限或扩展属性，请检查访问权限与目标卷能力后重试",
+    { cause: String(cause) }
+  );
+}
+/** Check the publication volume before creating journals, parents or an old-target holding area. */
+export async function assertFileReplacementSupported(
+  filename: string
+): Promise<void> {
+  const runtime = metadataAddon();
+  try {
+    await runtime.assertFileReplacementSupported(filename);
+  } catch (cause) {
+    captureFailure(cause);
   }
 }
 export async function captureFileMetadata(
@@ -61,19 +92,6 @@ export async function captureFileMetadata(
       },
     };
   } catch (cause) {
-    if (
-      cause instanceof Error &&
-      cause.message.startsWith("FILE_METADATA_UNSUPPORTED:")
-    )
-      throw new ToolRuntimeError(
-        "FILE_METADATA_UNSUPPORTED",
-        "该文件或目标卷的存储属性暂不支持安全保留，请使用系统文件工具处理",
-        { cause: cause.message }
-      );
-    throw new ToolRuntimeError(
-      "FILE_METADATA_CAPTURE_FAILED",
-      "无法读取文件权限或扩展属性，请检查访问权限与目标卷能力后重试",
-      { cause: String(cause) }
-    );
+    captureFailure(cause);
   }
 }

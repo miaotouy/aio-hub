@@ -1,7 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
-import { captureFileMetadata, type FileMetadataSnapshot } from "./metadata";
+import {
+  assertFileReplacementSupported,
+  captureFileMetadata,
+  type FileMetadataSnapshot,
+} from "./metadata";
 import type { Stats } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -1074,9 +1078,14 @@ async function runTransfer(
       "FILE_LINK_UNSUPPORTED",
       "目标是符号链接，请单独处理"
     );
+  const parentCreation = await planTransferParents(to, access);
+  const capabilityPath = existing
+    ? to
+    : (parentCreation?.anchorPath ?? path.dirname(to));
+  await access.guard([capabilityPath]);
+  await assertFileReplacementSupported(capabilityPath);
   const previous: Snapshot = new Map();
   if (existing) await captureTree(to, access, previous);
-  const parentCreation = await planTransferParents(to, access);
   const operation = await journals.begin(
     {
       taskId: context.taskId,

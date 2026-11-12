@@ -21,6 +21,16 @@ extern "system" {
     fn GetCurrentThread() -> Handle;
     fn CloseHandle(handle: Handle) -> i32;
     fn GetLastError() -> u32;
+    fn GetVolumeInformationByHandleW(
+        file: Handle,
+        volume_name: *mut u16,
+        volume_name_size: u32,
+        serial: *mut u32,
+        component_length: *mut u32,
+        flags: *mut u32,
+        filesystem_name: *mut u16,
+        filesystem_name_size: u32,
+    ) -> i32;
     fn BackupRead(
         file: Handle,
         buffer: *mut u8,
@@ -195,6 +205,35 @@ pub fn open(path: &Path, write: bool) -> io::Result<File> {
     }
     Ok(file)
 }
+fn volume_flags(file: &File) -> Option<u32> {
+    let mut flags = 0;
+    // SMB does not support this volume-management API. Unknown capability keeps full
+    // security preservation; only a confirmed non-ACL volume omits virtual descriptors.
+    let known = unsafe {
+        GetVolumeInformationByHandleW(
+            file.as_raw_handle(),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut flags,
+            ptr::null_mut(),
+            0,
+        )
+    } != 0;
+    known.then_some(flags)
+}
+fn persistent_acls(file: &File) -> bool {
+    volume_flags(file).is_none_or(|flags| flags & 8 != 0)
+}
+pub fn assert_replacement_supported(file: &File) -> io::Result<()> {
+    if volume_flags(file).is_some_and(|flags| flags & 0x01000000 == 0) {
+        return Err(unsupported(
+            "This volume lacks the persistent file IDs required for guarded replacement",
+        ));
+    }
+    Ok(())
+}
 struct Backup<'a> {
     file: &'a File,
     context: *mut c_void,
@@ -323,6 +362,7 @@ struct MetadataStream {
 pub struct Metadata {
     creation: u64,
     attrs: u32,
+    persistent_acls: bool,
     storage: compression::State,
     streams: Vec<MetadataStream>,
 }
@@ -330,6 +370,7 @@ impl Metadata {
     pub fn capture(file: &File) -> io::Result<Self> {
         let stat = file.metadata()?;
         let attrs = stat.file_attributes();
+        let persistent_acls = persistent_acls(file);
         let storage = compression::State::capture(file)?;
         let mut backup = Backup {
             file,
@@ -393,6 +434,11 @@ impl Metadata {
                         }
                     }
                 }
+                3 if !persistent_acls => {
+                    // FAT/exFAT expose a virtual descriptor with no stored owner or ACL.
+                    named = None;
+                    backup.skip(size)?;
+                }
                 2 | 3 | 4 | 6 => {
                     let size = usize::try_from(size)
                         .map_err(|_| invalid("Metadata stream is too large"))?;
@@ -437,11 +483,30 @@ impl Metadata {
         Ok(Self {
             creation: stat.creation_time(),
             attrs: attrs & 0x2027,
+            persistent_acls,
             storage,
             streams,
         })
     }
+    pub fn matches(&self, actual: &Self) -> bool {
+        self.creation == actual.creation
+            && self.attrs == actual.attrs
+            && self.storage == actual.storage
+            && (!self.persistent_acls || actual.persistent_acls)
+            && self
+                .streams
+                .iter()
+                .eq(actual.streams.iter().filter(|stream| {
+                    self.persistent_acls
+                        || u32::from_le_bytes(stream.data[..4].try_into().unwrap()) != 3
+                }))
+    }
     pub fn apply(&self, file: &File) -> io::Result<()> {
+        if self.persistent_acls && !persistent_acls(file) {
+            return Err(unsupported(
+                "Destination cannot preserve the source access control lists",
+            ));
+        }
         // Writing alternate streams updates the main file timestamps on Windows.
         // Keep the destination body timestamps independent from copied metadata.
         let destination = file.metadata()?;
@@ -522,6 +587,74 @@ mod tests {
             let mut permissions = fs::metadata(path).unwrap().permissions();
             permissions.set_readonly(false);
             fs::set_permissions(path, permissions).unwrap();
+        }
+    }
+    #[test]
+    #[ignore = "requires AIO_FILE_METADATA_NON_ACL_ROOTS pointing to isolated FAT/exFAT fixtures"]
+    fn imports_non_acl_files_and_directories_with_destination_security() {
+        use super::{open, persistent_acls, Metadata};
+        use std::path::Path;
+        let roots = std::env::var_os("AIO_FILE_METADATA_NON_ACL_ROOTS")
+            .expect("Set isolated non-ACL fixture roots");
+        assert!(!roots.is_empty());
+        for root in std::env::split_paths(&roots) {
+            let source_dir = tempfile::tempdir_in(root).unwrap();
+            let target_dir = tempfile::tempdir().unwrap();
+            let source = source_dir.path().join("source");
+            let target = target_dir.path().join("target");
+            fs::write(&source, b"source bytes").unwrap();
+            fs::write(&target, b"caller-owned target body").unwrap();
+            assert!(!persistent_acls(&open(&source, false).unwrap()));
+            assert_eq!(
+                crate::assert_replacement_supported(&source)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::Unsupported
+            );
+            crate::assert_replacement_supported(&target).unwrap();
+            assert!(persistent_acls(&open(&target, false).unwrap()));
+            let security = |path: &Path| {
+                Metadata::capture(&open(path, false).unwrap())
+                    .unwrap()
+                    .streams
+                    .into_iter()
+                    .filter(|stream| u32::from_le_bytes(stream.data[..4].try_into().unwrap()) == 3)
+                    .collect::<Vec<_>>()
+            };
+            let inherited = security(&target);
+            assert!(!inherited.is_empty());
+            MetadataSnapshot::capture(&source)
+                .unwrap()
+                .apply(&target)
+                .unwrap();
+            assert_eq!(security(&target), inherited);
+            assert_eq!(fs::read(&target).unwrap(), b"caller-owned target body");
+            assert_eq!(
+                fs::metadata(&source).unwrap().creation_time(),
+                fs::metadata(&target).unwrap().creation_time()
+            );
+            // A destination that cannot enforce the source ACL must still refuse the transfer.
+            assert_eq!(
+                MetadataSnapshot::capture(&target)
+                    .unwrap()
+                    .apply(&source)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::Unsupported
+            );
+            assert_eq!(fs::read(&source).unwrap(), b"source bytes");
+            let source = source_dir.path().join("directory");
+            let target = target_dir.path().join("directory");
+            fs::create_dir(&source).unwrap();
+            fs::create_dir(&target).unwrap();
+            fs::write(target.join("child"), b"retain child").unwrap();
+            let inherited = security(&target);
+            MetadataSnapshot::capture(&source)
+                .unwrap()
+                .apply(&target)
+                .unwrap();
+            assert_eq!(security(&target), inherited);
+            assert_eq!(fs::read(target.join("child")).unwrap(), b"retain child");
         }
     }
     #[test]

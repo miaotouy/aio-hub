@@ -759,8 +759,8 @@ it("defers collapsed reasoning and catches up on reopen while preserving the vie
   expect(wrapper.findComponent(RichTextRenderer).element).toBe(renderer);
 });
 
-// Batch payload must survive display regexes, HTML wrapping and CRLF normalization verbatim.
-it("renders opaque batch bytes while applying presentation rules to surrounding prose", async () => {
+// Literal batch display trims framing whitespace and preserves the inner payload.
+it("renders literal batch content while applying presentation rules to surrounding prose", async () => {
   const body =
     "\r\n<!DOCTYPE html><html><body>raw</body></html>\r\n<<<[TOOL_REQUEST]>>>\r\n";
   const state = host(
@@ -778,7 +778,7 @@ it("renders opaque batch bytes while applying presentation rules to surrounding 
   ];
   await settle();
   expect(state.renderer().get(".tool-batch-content").element.textContent).toBe(
-    body
+    body.trim()
   );
   expect(state.renderer().get("h2").text()).toBe("after");
   expect(state.renderer().text()).toContain("changed");

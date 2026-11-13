@@ -1,6 +1,6 @@
 # LLM 渠道后台运行时迁移待办
 
-> 状态：阶段 1.1—1.2 已完成，1.3 桌面渠道请求、回退与诊断已交接，带鉴权真实外部上游待授权测试渠道；阶段 2 Windows / Linux 双桌面共用 Bun 后台、网络与安装资源已完成验证，Linux Tauri 原应用身份的正式 Debian 安装、桌面入口和就地资源更新已验收；macOS 待设备；2026-11-07 更新
+> 状态：阶段 1.1—1.2 已完成，1.3 桌面渠道请求、回退、诊断及带鉴权真实外部上游验收已完成；阶段 2 Windows / Linux 双桌面共用 Bun 后台、网络与安装资源已完成验证，Linux Tauri 原应用身份的正式 Debian 安装、桌面入口和就地资源更新已验收；macOS 待设备；2026-11-13 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
 > 架构设计：[LLM Chat 与渠道管理 C/S 架构及 Bun 独立后台](../design/llm-chat-embedded-bun-cs-architecture.md)
@@ -80,15 +80,15 @@ Tauri Worker 由 Bun 打包为单文件 CommonJS，并通过随包 Bun 执行，
 - [x] 将模型执行路由、适配器分派、虚拟渠道回退和重试预算组合成后台服务入口，复用 `@aiohub/llm-core`。
 - [x] 让后台拥有单次请求中的候选、Key 选择和尝试记录；Renderer 接收流式增量、终态和可展示错误。
 - [x] 贯通取消、超时和流式生命周期；窗口刷新或关闭不丢失应用级请求状态，客户端重新连接后可查询后台状态。
-- [ ] 使用获授权的真实外部上游核对带鉴权流式结果、流中取消、代理/TLS 与 Inspector，以及回退顺序和执行记录。消费者交接与旧 proxy 清理已完成；该项待可用的授权测试渠道。
+- [x] 使用获授权的真实外部上游核对带鉴权流式结果、流中取消、Inspector、回退顺序和执行记录。消费者交接与旧 proxy 清理已完成；代理/TLS 的 transport 边界沿既有 Windows／Linux fixture 验证，当前授权渠道为 HTTP loopback，TLS 不适用。
 
 **1.3 当前进展**：双桌面 Worker 已接入 `ChannelTaskRuntime`，开放 `channels.getTaskInfo/prepareInput/writeInput/releaseInput/submit/read/readDiagnostics/readOutput/cancel/release/list`。Chat、独立 Embedding、统一模型请求 Rerank、专用语音转写、结构化决策、同步图片/语音生成与视频/音乐任务可通过该入口执行，后台持有配置快照、Key、尝试记录和取消控制器；短 RPC 提交后立即返回回执，流式结果按游标读取。任务归应用所有，刷新或关闭提交窗口后继续执行。事件缺口返回文本/推理与响应分段快照，终态结果保留十分钟；释放结果后保留短期去重回执，过期请求标识与旧 Worker 所有者均拒绝重新执行。当前协议和缓存边界见 [C/S 设计的渠道任务入口](../design/llm-chat-embedded-bun-cs-architecture.md#当前渠道任务入口阶段-13)。
 
 `useLlmRequest` 的桌面普通 messages Chat 已切换到后台任务客户端，接回流式、推理与响应分段回调；Inspector 与请求快照通过独立的有界脱敏诊断链路回放。显式逐 Key 探测提交已保存 Key 的哈希引用，由后台校验并选取。提交回执不确定时使用原标识对账，连接中断保留任务引用，Worker 更换后停止自动重发。独立 Embedding 的 `callEmbeddingApi` 门面也已交给后台任务客户端，物理渠道维度探测可使用尚未录入的模型 ID，后台在固定配置快照内创建临时路由；渠道配置保持原样。统一模型请求的 Rerank 也已接入后台，通过共享协议发出真实 HTTP 请求，返回结构化排序、原文档索引及尝试归因；支持物理渠道与虚拟主备。设置页的直接 Chat、Embedding 与 Rerank 探测已通过临时配置引用接入同一后台，支持未保存/禁用渠道、显式 Key 与端点覆盖；草稿独立于已保存配置及常规 Key 轮询状态。`callDecisionApi` 与统一模型请求的结构化决策已交给后台，支持 TypeSafe / OpenRouter、同协议虚拟主备及结构化结果归因；显式协议/Key 调用和设置页决策探测使用隔离草稿。仲裁状态机与审批授权沿用当前消费者。模型列表获取与设置页列表探测已使用独立 `models` 任务，空模型渠道草稿可直接查询，后台持有请求与诊断；模型身份与能力元数据沿用前端导入流程。同步图片/语音探测已复用草稿路径，并保留昂贵媒体请求的显式确认。专用语音转写已复用同一后台模型任务，使用独立 `transcription` 路由与共享 multipart 协议，支持物理/虚拟绑定及文件引用。Suno / MiniMax 音乐生成及 MiniMax 翻唱预处理已进入同一后台任务。媒体终态结果已支持任务级有界分块传输，大图片与二进制音频通过引用交接，客户端取完后释放任务；Responses 重放数据保持原样。同步图片与语音生成已接入 ports 注入的共享执行器，保留 OpenAI 编辑/遮罩、OpenRouter、Gemini、SiliconFlow、xAI 及二进制 TTS 协议；虚拟 image/audio 按现有候选策略回退。媒体工具的队列、会话持久化和结果资产导入仍由现有消费者持有。视频创建、轮询、结果下载与进度也已交给后台，支持 OpenAI、OpenRouter、Ark、Agnes 与 Gemini；上游接受任务后固定物理渠道，创建前的可重试失败沿用候选策略。Suno 保留全部音频、视频和封面结果；MiniMax 保留歌词生成、器乐、单步/特征翻唱和 hex/URL 音频。MiniMax 成功生成歌词后固定当前成员，后续合成失败停止。工具的翻唱预处理按显式 `musicAction` 提交绑定与音频来源，结果经 `musicCoverPreprocess` 返回；源标识、有效期和表单回填仍在工具消费者中维护。
 
-超过 512 KiB 的模型 options 通过 `prepareInput/writeInput/releaseInput` 交接单次任务引用，每块最多 192 KiB；普通提交仅带绑定与 inputId。Blob 参考图和遮罩先规范化，文件引用沿用宿主读取。单份输入最多 64 MiB、Worker 待传输输入合计 256 MiB，默认最多 8 份、一分钟期限；半截、跨任务、冲突写及不合规输入在执行前拒绝，重复写可对账，取消和失败释放准备容量。刷新后的终态输出仍按原引用取回。双桌面隔离实例已验证大参考图/遮罩、文件引用、五类图片协议、图片/音频主备、草稿探测、取消/超时及刷新中途继续执行；使用本地 HTTP 对端和样例凭据。大预览帧已通过任务资源引用交接；双桌面代理/TLS 和公开上游模型列表已对照，带鉴权真实上游的流式、取消与 Inspector 继续验证。
+超过 512 KiB 的模型 options 通过 `prepareInput/writeInput/releaseInput` 交接单次任务引用，每块最多 192 KiB；普通提交仅带绑定与 inputId。Blob 参考图和遮罩先规范化，文件引用沿用宿主读取。单份输入最多 64 MiB、Worker 待传输输入合计 256 MiB，默认最多 8 份、一分钟期限；半截、跨任务、冲突写及不合规输入在执行前拒绝，重复写可对账，取消和失败释放准备容量。刷新后的终态输出仍按原引用取回。双桌面隔离实例已验证大参考图/遮罩、文件引用、五类图片协议、图片/音频主备、草稿探测、取消/超时及刷新中途继续执行；使用本地 HTTP 对端和样例凭据。大预览帧已通过任务资源引用交接；双桌面代理/TLS 和公开上游模型列表已对照，带鉴权真实上游的流式、取消与 Inspector 已完成。
 
-代理策略与 VCP 地址已由 Worker 从宿主指定数据根读取，并固定到请求 scope；设置保存后用于新请求，在途请求沿用原副本。Renderer 仅提交请求头模板所需的窗口呈现身份。任务元数据保存在应用数据根的 `llm-runtime/task-records.json`；Worker 重建后将原在途记录转为 `interrupted`，旧任务引用可查询。结果、事件与媒体缓存由当前 Worker 持有。阶段 1.3 的前三项已完成；本地网络边界与公开模型接口已有双桌面证据，带鉴权真实上游的流式对照待获得可用测试凭据。
+代理策略与 VCP 地址已由 Worker 从宿主指定数据根读取，并固定到请求 scope；设置保存后用于新请求，在途请求沿用原副本。Renderer 仅提交请求头模板所需的窗口呈现身份。任务元数据保存在应用数据根的 `llm-runtime/task-records.json`；Worker 重建后将原在途记录转为 `interrupted`，旧任务引用可查询。结果、事件与媒体缓存由当前 Worker 持有。阶段 1.3 的前三项及带鉴权真实上游对照已完成；本地网络边界与公开模型接口已有双桌面证据，详细记录见文末 2026-11-13 验收段落。
 
 ### 2. 双桌面统一 Bun 后台
 
@@ -479,6 +479,15 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 正常恢复 VM 原有 `0.6.2-alpha.2` 包，18 个原安装文件与备份逐项一致，本次新增后台资源已随降级移除。测试应用、Worker 和本地上游均已退出，业务数据使用独立目录。资源准备与启动器相关测试在 Windows / Linux 均为 14 项通过，Linux 同时覆盖可执行权限。
 - 原始安装、构建和行为记录在 VM 的 `.tmp/channel-runtime-followup/`；JSON 结果、安装及构建日志已同步到本机 `.tmp/channel-runtime-followup/linux-evidence/`。
 
+## 阶段 1.3 获授权真实上游验收（2026-11-13，Windows x64）
+
+- 使用主人提供的专用 New API 测试渠道和 `agnes-2.5-flash`，通过 `BackgroundRuntimeServices` 的 `channels.*` 任务协议执行真实请求；凭证只通过本地进程环境注入，未写入仓库。
+- `models` 任务成功取得上游模型列表；带鉴权的流式 Chat 成功返回 `upstream-ok`，同时收到响应分段和推理增量，执行记录包含单次真实渠道尝试。
+- `captureDiagnostics` 成功回放 `request`、`response-start`、分块、`usage` 和 `capture-complete` 事件；任务结果、诊断回执和回退记录的序列化内容均通过凭证泄漏断言。
+- 流中读取到首批响应后发出取消，任务进入 `cancelled`，返回 `TASK_CANCELLED`，保留已收到的响应事件。
+- 虚拟渠道按 `broken → real` 执行回退：首个成员产生可重试传输错误，第二成员成功返回，执行记录保留两次尝试、最终实际渠道和回退决策。
+- 本次渠道为 HTTP loopback，`proxy.mode=none`；TLS 路径没有可适用的真实端点。代理/TLS 行为继续由既有双桌面 fixture 覆盖。
+
 ## 本轮可执行范围收尾（2026-11-07）
 
-Windows / Linux 的当前渠道运行时施工与本机验收已完成。当前清单剩余项分别依赖 macOS 设备和获授权的真实外部上游测试渠道。macOS 双架构资源准备已完成，启动、签名与安装升级在取得设备后继续；真实外部上游沿用已完成的 fixture 契约进行对照。聊天 / Agent 与无头部署继续按阶段 3、4 的独立清单推进。
+Windows / Linux 的当前渠道运行时施工与本机验收已完成，获授权的真实外部上游对照也已完成。当前清单剩余项依赖 macOS 设备；macOS 双架构资源准备已完成，启动、签名与安装升级在取得设备后继续。聊天 / Agent 与无头部署继续按阶段 3、4 的独立清单推进。

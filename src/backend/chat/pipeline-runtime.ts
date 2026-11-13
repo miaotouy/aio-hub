@@ -1,6 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ToolAgentReference } from "../../shared/runtime/tools";
+import type {
+  ToolRuntimeRpc,
+  ToolAgentReference,
+} from "../../shared/runtime/tools";
+import { randomUUID } from "node:crypto";
+import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import type { ChannelModelServices } from "../../llm-apis/execution/modelServices";
 import type { LlmConfiguration } from "../../llm-apis/configuration/configurationRuntime";
 import type { BackgroundContextServices } from "../../background-runtime/context/services";
@@ -146,6 +151,36 @@ export class ChatPipelineRuntime {
           },
           recallProcessor: {
             resolvePlaceholderRetrieval: recall.resolvePlaceholderRetrieval,
+          },
+          vcpContextProcessor: {
+            resolveContext: async (request, requestSignal) => {
+              requestSignal?.throwIfAborted();
+              const tools = createBackendToolsClient({
+                call: <M extends keyof ToolRuntimeRpc>(
+                  method: M,
+                  payload: ToolRuntimeRpc[M]["params"]
+                ) =>
+                  this.backend.call(method, payload) as Promise<
+                    ToolRuntimeRpc[M]["result"]
+                  >,
+              });
+              const receipt = await tools.submit({
+                operationId: `vcp-context-${randomUUID()}`,
+                toolId: "vcp:AIOContextBridge",
+                method: "ResolveContext",
+                args: { ...request },
+              });
+              try {
+                const task = await tools.waitForTask(receipt.id, {
+                  signal: requestSignal,
+                });
+                if (task.status !== "completed")
+                  throw new Error(task.error?.message ?? "VCP 记忆检索失败");
+                return task.result;
+              } finally {
+                await tools.cancelAndDrain(receipt.id);
+              }
+            },
           },
           asyncTaskProcessor: {
             logger,

@@ -63,6 +63,7 @@ export function parseVcpParameters(cmd: VcpBridgeCommand): ToolParameter[] {
   // 匹配模式：- 参数名 (类型, 必需/可选): 描述
   // 例如：- SearchTopic (字符串, 必需): 检索的目标主题
   const parameters: ToolParameter[] = [];
+  const names = new Set<string>();
   const lines = cmd.description.split("\n");
   const paramRegex = /[-*]\s*([a-zA-Z0-9_-]+)\s*\(([^)]+)\):\s*(.*)/;
 
@@ -70,6 +71,9 @@ export function parseVcpParameters(cmd: VcpBridgeCommand): ToolParameter[] {
     const match = line.match(paramRegex);
     if (match) {
       const [, name, typeAndRequired, description] = match;
+      // Descriptions may repeat parameters for different invocation modes.
+      if (names.has(name)) continue;
+      names.add(name);
       const isRequired =
         typeAndRequired.includes("必需") ||
         typeAndRequired.includes("必填") ||

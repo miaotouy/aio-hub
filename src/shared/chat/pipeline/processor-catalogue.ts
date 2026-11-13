@@ -38,6 +38,13 @@ export const BUILTIN_CONTEXT_PROCESSORS = {
     description: "执行 Recall 检索并替换【recall】占位符",
     priority: 450,
   },
+  vcpContextProcessor: {
+    id: "primary:vcp-context-processor",
+    name: "VCP 记忆上下文",
+    description: "将组装完成的消息交给 VCP 记忆处理器。",
+    priority: 10100,
+    defaultEnabled: true,
+  },
   regexProcessor: {
     id: "primary:regex-processor",
     name: "正则处理器",

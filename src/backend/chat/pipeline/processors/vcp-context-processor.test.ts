@@ -1,0 +1,225 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { describe, expect, it, vi } from "vitest";
+import {
+  createVcpContextProcessor,
+  type VcpContextRequest,
+} from "./vcp-context-processor";
+import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
+const raw = "《《AIO开发日记本::RiverMemo::Time》》";
+const context = (messages: PipelineContext["messages"]): PipelineContext =>
+  ({
+    messages,
+    logs: [],
+    sharedData: new Map(),
+    agentConfig: {},
+    detail: {},
+    index: {},
+    settings: {},
+    timestamp: 0,
+  }) as unknown as PipelineContext;
+
+describe("VCP request-time memory", () => {
+  it("delivers complete assembled messages, surrounding flags and long history with final roles", async () => {
+    const messages: PipelineContext["messages"] = [
+      {
+        role: "system",
+        content: "before [[AIMemo=True]] " + raw + raw + " after",
+        sourceId: "preset",
+      },
+      ...Array.from({ length: 16 }, (_, i) => ({
+        role: i % 2 ? ("assistant" as const) : ("user" as const),
+        content: `turn${i}:` + "长".repeat(25000),
+        sourceType: "session_history" as const,
+      })),
+      {
+        role: "user",
+        _historyRole: "assistant",
+        content: "[系统提示]{{公共日记本::Last1}}",
+      },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            toolUseId: "call",
+            toolName: "lookup",
+            toolInput: { q: "full" },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool_result",
+            toolResultId: "call",
+            toolResultContent: "tool output",
+          },
+        ],
+      },
+    ];
+    const ctx = context(structuredClone(messages));
+    const resolveContext = vi.fn(async (request: VcpContextRequest) => request);
+    await createVcpContextProcessor({ resolveContext }).execute(ctx);
+    const sent = resolveContext.mock.calls[0][0].messages;
+    expect(sent).toHaveLength(messages.length);
+    expect(sent.slice(0, 18)).toEqual(
+      messages.slice(0, 18).map(({ role, content }) => ({ role, content }))
+    );
+    expect(sent[18]).toMatchObject({
+      role: "assistant",
+      tool_calls: [
+        { id: "call", function: { name: "lookup", arguments: '{"q":"full"}' } },
+      ],
+    });
+    expect(sent[19]).toEqual({
+      role: "tool",
+      content: "tool output",
+      tool_call_id: "call",
+    });
+    expect(ctx.messages).toEqual(messages);
+  });
+
+  it("accepts native text merging and Base64Memo additions while preserving existing media and local metadata", async () => {
+    const ctx = context([
+      { role: "system", sourceId: "preset", content: raw },
+      {
+        role: "user",
+        sourceId: "question",
+        content: [
+          { type: "text", text: "first" },
+          { type: "image", imageBase64: "data:image/png;base64,AQID" },
+          { type: "text", text: "second" },
+          {
+            type: "audio",
+            source: { type: "base64", media_type: "audio/wav", data: "AA==" },
+          },
+          {
+            type: "video",
+            source: {
+              type: "file_uri",
+              mime_type: "video/mp4",
+              file_uri: "https://example.test/video.mp4",
+            },
+          },
+          {
+            type: "document",
+            source: {
+              type: "base64",
+              media_type: "application/pdf",
+              data: "JVBERg==",
+            },
+          },
+        ],
+      },
+    ]);
+    const before = structuredClone(ctx.messages);
+    await createVcpContextProcessor({
+      resolveContext: async ({ messages }) => {
+        expect(messages[1].content).toMatchObject([
+          { type: "text", text: "first" },
+          { type: "image_url" },
+          { type: "text", text: "second" },
+          { type: "input_audio" },
+          { type: "image_url" },
+          { type: "file" },
+        ]);
+        messages[0].content = "retrieved $& " + raw;
+        const parts = messages[1].content as Exclude<
+          (typeof messages)[1]["content"],
+          string | null
+        >;
+        messages[1].content = [
+          { type: "text", text: "firstsecond + native" },
+          ...parts.filter((part) => part.type !== "text"),
+          {
+            type: "image_url",
+            image_url: { url: "data:image/jpeg;base64,NEW" },
+          },
+        ];
+        return { messages };
+      },
+    }).execute(ctx);
+    expect(ctx.logs).toEqual([]);
+    expect(ctx.messages[0]).toEqual({
+      ...before[0],
+      content: "retrieved $& " + raw,
+    });
+    const original = before[1].content as Exclude<
+      (typeof before)[1]["content"],
+      string
+    >;
+    expect(ctx.messages[1]).toEqual({
+      ...before[1],
+      content: [
+        { type: "text", text: "firstsecond + native" },
+        ...original.filter((part) => part.type !== "text"),
+        { type: "image", imageBase64: "data:image/jpeg;base64,NEW" },
+      ],
+    });
+  });
+
+  it.each([
+    "[[研究知识库]]",
+    "[[VCP元思考]]",
+    "[[AIMemo=True]]",
+    "[[VCPTimeLine::公共]]",
+    "[系统提示]{{公共日记本::Last1}}",
+  ])("delegates directive interpretation: %s", async (content) => {
+    const resolveContext = vi.fn(async (request: VcpContextRequest) => request);
+    await createVcpContextProcessor({ resolveContext }).execute(
+      context([{ role: "user", content }])
+    );
+    expect(resolveContext).toHaveBeenCalledOnce();
+  });
+
+  it("leaves ordinary chats and upstream VCP channels alone", async () => {
+    const resolveContext = vi.fn();
+    const processor = createVcpContextProcessor({ resolveContext });
+    await processor.execute(
+      context([{ role: "user", content: "ordinary question" }])
+    );
+    const ctx = context([{ role: "system", content: raw }]);
+    await processor.execute({ ...ctx, isVcpTextChannel: true });
+    expect(resolveContext).not.toHaveBeenCalled();
+    expect(ctx.messages[0].content).toBe(raw);
+  });
+
+  it.each([
+    async () => ({ messages: [] }),
+    async () => {
+      throw new Error("disconnected");
+    },
+  ])(
+    "preserves original context and reports failures",
+    async (resolveContext) => {
+      const ctx = context([
+        { role: "system", content: raw },
+        { role: "user", content: "question" },
+      ]);
+      const before = structuredClone(ctx.messages);
+      await createVcpContextProcessor({ resolveContext }).execute(ctx);
+      expect(ctx.logs).toMatchObject([{ level: "warn" }]);
+      expect(ctx.messages).toEqual(before);
+    }
+  );
+
+  it("discards cancelled results without changing messages", async () => {
+    const abort = new AbortController();
+    const ctx = {
+      ...context([{ role: "system", content: raw }]),
+      signal: abort.signal,
+    };
+    await expect(
+      createVcpContextProcessor({
+        resolveContext: async (request) => {
+          abort.abort();
+          return request;
+        },
+      }).execute(ctx)
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(ctx.messages[0].content).toBe(raw);
+    expect(ctx.logs).toEqual([]);
+  });
+});

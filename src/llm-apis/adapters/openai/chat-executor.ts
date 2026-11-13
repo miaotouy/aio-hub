@@ -281,7 +281,10 @@ function mergeJsonObjects(
   return { ...base, ...override };
 }
 
-function toCoreMessage(message: LlmMessage, modelId: string): CoreLlmMessage {
+export function toCoreMessage(
+  message: LlmMessage,
+  modelId: string
+): CoreLlmMessage {
   const reasoningContent = isDeepSeekModel(modelId)
     ? getDeepSeekReplayReasoningContent(message)
     : undefined;

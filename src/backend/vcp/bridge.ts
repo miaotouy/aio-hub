@@ -17,12 +17,23 @@ import {
   normalizeVcpResult,
 } from "../../shared/vcp/bridge";
 import type {
+  VcpBridgeCommand,
   VcpBridgeManifest,
   VcpToolExecutionResult,
   VcpToolStatusData,
 } from "../../shared/vcp/distributed";
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
 import type { VcpDistributedConfig } from "../../shared/vcp/settings";
+// Preserve existing method names; use identifiers to disambiguate shared commands.
+function methodName(command: VcpBridgeCommand, commands: VcpBridgeCommand[]) {
+  const name = command?.command || command?.commandIdentifier;
+  return commands.some(
+    (other) =>
+      other !== command && (other?.command || other?.commandIdentifier) === name
+  )
+    ? command?.commandIdentifier || name
+    : name;
+}
 interface Pending {
   resolve: (value: JsonValue) => void;
   reject: (e: Error) => void;
@@ -153,12 +164,22 @@ export class VcpBridge {
       ids.add(item.name);
       const commands = new Set<string>();
       for (const cmd of item.capabilities.invocationCommands as any[]) {
-        const name = cmd?.command || cmd?.commandIdentifier;
+        const name = methodName(
+          cmd,
+          item.capabilities.invocationCommands as unknown as VcpBridgeCommand[]
+        );
+        const remoteCommand = cmd?.command || name;
         if (
           typeof name !== "string" ||
           !name ||
           name.length > 256 ||
           commands.has(name) ||
+          typeof remoteCommand !== "string" ||
+          !remoteCommand ||
+          remoteCommand.length > 256 ||
+          ["__proto__", "constructor", "prototype", "then"].includes(
+            remoteCommand
+          ) ||
           ["__proto__", "constructor", "prototype", "then"].includes(name) ||
           (cmd.displayName !== undefined &&
             typeof cmd.displayName !== "string") ||
@@ -261,11 +282,17 @@ export class VcpBridge {
             .filter(
               (c) =>
                 !config.disabledBridgeToolIds.includes(
+                  m.name +
+                    ":" +
+                    methodName(c, m.capabilities.invocationCommands)
+                ) &&
+                !config.disabledBridgeToolIds.includes(
                   m.name + ":" + (c.command || c.commandIdentifier)
                 )
             )
             .map((c) => {
-              const command = c.command || c.commandIdentifier!;
+              const command = methodName(c, m.capabilities.invocationCommands)!;
+              const remoteCommand = c.command || command;
               return {
                 timeoutMs: null,
                 metadata: {
@@ -284,10 +311,15 @@ export class VcpBridge {
                   if (
                     !saved.enableBridge ||
                     saved.disabledBridgeToolIds.includes(m.name) ||
-                    saved.disabledBridgeToolIds.includes(`${m.name}:${command}`)
+                    saved.disabledBridgeToolIds.includes(
+                      `${m.name}:${command}`
+                    ) ||
+                    saved.disabledBridgeToolIds.includes(
+                      `${m.name}:${remoteCommand}`
+                    )
                   )
                     throw failed("此 VCP 桥接命令已关闭");
-                  return this.execute(m.name, command, args, context);
+                  return this.execute(m.name, remoteCommand, args, context);
                 },
               };
             }),

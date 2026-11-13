@@ -122,6 +122,9 @@ function fixture() {
       logger,
       getTasks: () => ({ getTask: (id: string) => tasks.get(id) }),
     },
+    vcpContextProcessor: {
+      resolveContext: vi.fn(async ({ messages }) => ({ messages })),
+    },
     recallProcessor: {
       resolvePlaceholderRetrieval: vi.fn(async () => ({
         activated: true,

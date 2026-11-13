@@ -643,3 +643,113 @@ it("repairs corrupt resident files using a validated archive while keeping old r
   expect((await state()).messages).toEqual([]);
   expect((await services.startup.read()).tasks).toHaveLength(1);
 });
+
+it("imports repeated parameter descriptions and dispatches distinct methods sharing one remote command", async () => {
+  await connect();
+  const refreshing = services.call("vcpRuntime.refreshBridge", {});
+  const request = await until<any>(
+    () => socket().frames.find((frame) => frame.type === "get_vcp_manifests"),
+    Boolean
+  );
+  socket().receive({
+    type: "vcp_manifest_response",
+    data: {
+      requestId: request.data.requestId,
+      plugins: [
+        {
+          name: "Search",
+          description: "Search",
+          capabilities: {
+            invocationCommands: [
+              {
+                commandIdentifier: "Find",
+                command: "search",
+                description: [
+                  "Text mode:",
+                  "- query (string, required): Text query",
+                  "- limit (number, optional): Maximum results",
+                  "BM25 mode:",
+                  "- query (string, required): Ranked query",
+                  "- limit (number, optional): Maximum ranked results",
+                ].join("\n"),
+              },
+              {
+                commandIdentifier: "FindRanked",
+                command: "search",
+                description: "Ranked search",
+              },
+              {
+                commandIdentifier: "UniqueIdentifier",
+                command: "Unique",
+                description: "Existing method",
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  await refreshing;
+  expect((await state()).distributed.bridgeStatus).toBe("ready");
+  const tools = (await services.call("tools.list", null)) as any[];
+  const methods = tools.find((tool) => tool.id === "vcp:Search").methods;
+  expect(methods.map((method: any) => method.name)).toEqual([
+    "Find",
+    "FindRanked",
+    "Unique",
+  ]);
+  const method = methods[0];
+  expect(method.parameters).toEqual([
+    {
+      name: "query",
+      type: "string",
+      required: true,
+      description: "Text query",
+    },
+    {
+      name: "limit",
+      type: "number",
+      required: false,
+      description: "Maximum results",
+    },
+  ]);
+  const task = (await services.call("tools.submit", {
+    operationId: crypto.randomUUID(),
+    toolId: "vcp:Search",
+    method: "FindRanked",
+    args: { query: "memory", mode: "bm25" },
+  })) as ToolTaskSnapshot;
+  const outbound = await until<any>(
+    () => socket().frames.find((frame) => frame.type === "execute_vcp_tool"),
+    Boolean
+  );
+  expect(outbound.data.toolArgs).toEqual({
+    command: "search",
+    query: "memory",
+    mode: "bm25",
+  });
+  socket().receive({
+    type: "vcp_tool_result",
+    data: {
+      requestId: outbound.data.requestId,
+      status: "success",
+      result: "found",
+    },
+  });
+  const completed = await until(
+    tasks,
+    (list) => list.find((item) => item.id === task.id)?.status === "completed"
+  );
+  expect(completed.find((item) => item.id === task.id)?.result).toBe("found");
+  await saved("distributed", { disabledBridgeToolIds: ["Search:search"] });
+  const enabled = await until(
+    () => services.registry.describe(),
+    (list) =>
+      list.find((tool) => tool.id === "vcp:Search")?.methods.length === 1
+  );
+  expect(
+    enabled
+      .find((tool) => tool.id === "vcp:Search")
+      ?.methods.map((method) => method.name)
+  ).toEqual(["Unique"]);
+});

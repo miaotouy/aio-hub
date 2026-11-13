@@ -99,8 +99,8 @@ export interface VcpBridgeManifest {
 
 /** VCP 插件暴露的单个命令 */
 export interface VcpBridgeCommand {
-  command?: string; // 命令名称 (e.g. "ReadFile")
-  commandIdentifier?: string; // 兼容 VCP 原始 manifest 中的字段名
+  command?: string; // 发送给 VCP 插件的 command 参数
+  commandIdentifier?: string; // 清单中的唯一方法标识；多个方法可共用一个 command
   displayName?: string; // 显示名称
   description: string; // 命令描述
   parameters?: any; // JSON Schema 格式的参数描述

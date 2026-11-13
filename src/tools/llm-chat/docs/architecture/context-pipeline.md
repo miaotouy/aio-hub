@@ -36,12 +36,13 @@ graph TD
         P8[9. Token 限制器<br/>priority: 600]
         P9[10. 消息格式化器<br/>priority: 800]
         P10[11. Base64 资源解析器<br/>priority: 10000]
+        P11[12. VCP 记忆上下文<br/>priority: 10100]
 
-        P0 --> P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7 --> P8 --> P9 --> P10
+        P0 --> P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7 --> P8 --> P9 --> P10 --> P11
     end
 
     A3 --> Pipeline
-    P10 --> Final((发送至 LLM))
+    P11 --> Final((发送至 LLM))
 
 ```
 
@@ -438,3 +439,7 @@ export interface ProcessorConfigField {
 - 世界书在本次扫描缓冲内按深度与字段开关复用原文及小写文本；新增递归内容后失效。缓冲上限 64 项 / 8Mi 字符，预留原文与小写两份成本。
 - HTML→Markdown 的纯文本转换结果按原文与思考标签规则进行有界复用，上限 256 项 / 输入输出合计 8Mi 字符。转换开关与最近消息保留范围逐次判断，节点元数据与附件逐次投影。
 - 正则编译结果只在本轮构建内复用，逐条替换前重置 lastIndex；规则按现有优先级、角色和深度顺序执行。
+
+### VCP 记忆上下文
+
+`primary:vcp-context-processor` 默认在消息格式化与附件解析后运行，通过后台工具任务调用 `vcp:AIOContextBridge/ResolveContext`。本次完整消息以 OpenAI 格式交给 VCP 原生 RAG 调度器处理，返回的整组消息回填本次上下文，涵盖正文修改和 Base64Memo 图片。AIO 的上下文预算按原配置执行。已走 VCP 上游预处理的渠道跳过本地步骤。使用方法与失败处理见 [VCP 连接器架构](../../../vcp-connector/ARCHITECTURE.md#aio-请求前记忆检索)。

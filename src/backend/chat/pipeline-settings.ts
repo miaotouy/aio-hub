@@ -79,6 +79,13 @@ export class ChatPipelineSettingsRepository {
         ...defaults.orderedProcessorIds,
       ]),
     ];
+    // Introduced after saved pipelines: run VCP on fully assembled messages.
+    const vcpId = "primary:vcp-context-processor";
+    if (ordered?.length && !ordered.includes(vcpId)) {
+      orderedIds.splice(orderedIds.indexOf(vcpId), 1);
+      orderedIds.splice(orderedIds.indexOf("asset-resolver") + 1, 0, vcpId);
+      if (enabled.length) enabled.push(vcpId);
+    }
     const settings = {
       enabledProcessorIds: [
         ...new Set([

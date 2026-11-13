@@ -231,3 +231,35 @@ it("shares plugin default order, rejects edits against changed catalogues, and p
     code: "PIPELINE_SETTINGS_CONFLICT",
   });
 });
+
+it("places newly introduced VCP memory after attachment resolution and honors later opt-out", async () => {
+  const id = "primary:vcp-context-processor";
+  const defaults = (await repository.read()).defaults;
+  await fs.mkdir(path.dirname(file()), { recursive: true });
+  await fs.writeFile(
+    file(),
+    JSON.stringify({
+      enabledProcessorIds: defaults.enabledProcessorIds.filter((p) => p !== id),
+      orderedProcessorIds: defaults.orderedProcessorIds.filter((p) => p !== id),
+    }),
+    "utf8"
+  );
+  const upgraded = await repository.read();
+  expect(upgraded.settings.enabledProcessorIds).toContain(id);
+  const order = upgraded.settings.orderedProcessorIds;
+  expect(order.indexOf(id)).toBeGreaterThan(
+    order.indexOf("primary:injection-assembler")
+  );
+  expect(order.indexOf(id)).toBeGreaterThan(order.indexOf("asset-resolver"));
+  await repository.save(
+    command(upgraded, {
+      ...upgraded.settings,
+      enabledProcessorIds: upgraded.settings.enabledProcessorIds.filter(
+        (p) => p !== id
+      ),
+    })
+  );
+  expect((await repository.read()).settings.enabledProcessorIds).not.toContain(
+    id
+  );
+});

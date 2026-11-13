@@ -615,3 +615,46 @@ it("drains accepted worldbook publication before closing its repository during a
     "Accepted",
   ]);
 });
+it.each([
+  {
+    mode: "merge",
+    incoming: { profileId: "incoming-profile", modelId: "" },
+    expected: ["profile", "model"],
+  },
+  {
+    mode: "overwrite",
+    incoming: { profileId: "", modelId: "  " },
+    expected: ["profile", "model"],
+  },
+  {
+    mode: "merge",
+    incoming: { profileId: "incoming-profile", modelId: "incoming-model" },
+    expected: ["profile", "model"],
+  },
+  {
+    mode: "overwrite",
+    incoming: { profileId: "incoming-profile", modelId: "incoming-model" },
+    expected: ["incoming-profile", "incoming-model"],
+  },
+] as const)(
+  "applies $mode model policy to $incoming at admission and save",
+  async ({ mode, incoming, expected }) => {
+    const current = await savedAgent();
+    const task = await run(
+      await input([
+        entry({
+          mode,
+          target: { id: current.id, revision: current.repositoryRevision! },
+          name: undefined,
+          profileId: undefined,
+          modelId: undefined,
+          config: { ...config(), ...incoming },
+        }),
+      ])
+    );
+    expect(task.status, JSON.stringify(task)).toBe("completed");
+    const after = (await runtime.backend!.agents.get(current.id))!;
+    expect([after.profileId, after.modelId]).toEqual(expected);
+    expect(after.repositoryRevision).toBe(current.repositoryRevision! + 1);
+  }
+);

@@ -140,6 +140,25 @@ function validate(value: unknown): {
     size,
   };
 }
+function importedModelBinding(
+  entry: AgentImportEntry,
+  config: Partial<ChatAgent>,
+  current: ChatAgent | null
+): Pick<ChatAgent, "profileId" | "modelId"> {
+  // Inherited sub-agents intentionally carry empty bindings.
+  const inherited =
+    config.subAgentConfig?.modelBindingMode === "inherit_caller";
+  const supplied = (value: string | undefined) =>
+    !inherited && typeof value === "string" && !value.trim()
+      ? undefined
+      : value;
+  return {
+    profileId: (entry.profileId ??
+      supplied(config.profileId) ??
+      current?.profileId)!,
+    modelId: (entry.modelId ?? supplied(config.modelId) ?? current?.modelId)!,
+  };
+}
 interface Plan {
   entry: AgentImportEntry;
   id: string;
@@ -223,14 +242,17 @@ export class AgentImports {
       const size = entry.files.reduce((n, file) => n + file.size, 0);
       // Admission freezes all configuration transformations before the first filesystem side effect.
       validateAgentDocument(
-        sanitizeImportedAgent({
-          ...config,
-          id,
-          name,
-          profileId: entry.profileId ?? config.profileId ?? current?.profileId,
-          modelId: entry.modelId ?? config.modelId ?? current?.modelId,
-          createdAt: current?.createdAt ?? new Date().toISOString(),
-        }),
+        sanitizeImportedAgent(
+          entry.mode === "merge"
+            ? mergeAgentUpgrade(current!, config, [])
+            : {
+                ...config,
+                id,
+                name,
+                ...importedModelBinding(entry, config, current),
+                createdAt: current?.createdAt ?? new Date().toISOString(),
+              }
+        ),
         id
       );
       result.push({ entry, id, current, config, books, start, size });
@@ -317,9 +339,7 @@ export class AgentImports {
                 entry.mode === "update"
                   ? current!.name
                   : (entry.name ?? config.name ?? current?.name ?? name),
-              profileId:
-                entry.profileId ?? config.profileId ?? current?.profileId,
-              modelId: entry.modelId ?? config.modelId ?? current?.modelId,
+              ...importedModelBinding(entry, config, current),
               createdAt: current?.createdAt ?? new Date().toISOString(),
               ...(current?.lastUsedAt
                 ? { lastUsedAt: current.lastUsedAt }

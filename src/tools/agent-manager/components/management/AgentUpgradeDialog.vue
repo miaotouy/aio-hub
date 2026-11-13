@@ -407,6 +407,9 @@ const previewInfo = computed(() => {
         element-loading-text="正在解析配置..."
         :multiple="true"
         :accept="['.json', '.yaml', '.yml', '.zip', '.png', '.jpg', '.jpeg']"
+        emit-files
+        prefer-file-objects
+        @files-dropped="handleFileUpload"
         @drop="handlePathsDropped"
         bare
       >
@@ -516,7 +519,7 @@ const previewInfo = computed(() => {
           {{
             upgradeStrategy === "merge"
               ? "保留当前名称、头像和模型，更新提示词、参数、规则与资产。"
-              : "采用导入配置并补全默认项，保留当前智能体的身份与使用记录。"
+              : "采用导入配置并补全默认项，模型字段留空时沿用当前值，保留身份与使用记录。"
           }}
         </div>
       </div>

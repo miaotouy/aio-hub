@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   open: vi.fn(),
   success: vi.fn(),
+  warning: vi.fn(),
   error: vi.fn(),
 }));
 vi.mock("../../../stores/agentStore", () => ({
@@ -37,13 +38,21 @@ vi.mock("@/platform/native/fs", () => ({
   readDir: vi.fn(),
 }));
 vi.mock("@/utils/customMessage", () => ({
-  customMessage: { success: mocks.success },
+  customMessage: { success: mocks.success, warning: mocks.warning },
 }));
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ error: mocks.error }),
 }));
 vi.mock("@/tools/st-worldbook-manager/services/worldbookImportService", () => ({
   normalizeWorldbook: (value: unknown) => value,
+}));
+
+vi.mock("@/platform", () => ({ showOpenDialog: mocks.open }));
+vi.mock("@/platform/native/events", () => ({
+  listen: async () => () => undefined,
+}));
+vi.mock("@/platform/native/webview", () => ({
+  getCurrentWebview: () => ({ onDragDropEvent: async () => () => undefined }),
 }));
 
 const stubs = {
@@ -208,4 +217,41 @@ describe("agent package upgrades", () => {
       wrapper.unmount();
     }
   });
+});
+
+it("imports a pathless dropped YAML file through the real DropZone without a path warning", async () => {
+  const wrapper = mount(AgentUpgradeDialog, {
+    props: { visible: true, agent: current as any },
+    global: {
+      stubs: { ...stubs, DropZone: false },
+      directives: { loading: {} },
+    },
+  });
+  try {
+    await flushPromises();
+    const content =
+      "type: AIO_Agent_Export\nagents:\n  - name: Dropped\n    modelId: ''\n";
+    const file = new File([content], "test.agent.yaml", { type: "text/yaml" });
+    // jsdom File lacks text(); the native renderer supplies it.
+    Object.defineProperty(file, "text", { value: async () => content });
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", {
+      value: { files: [file], getData: () => "" },
+    });
+    wrapper.get(".drop-zone").element.dispatchEvent(event);
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await flushPromises();
+    expect(wrapper.get("textarea").element.value).toBe(content);
+    expect(mocks.warning).not.toHaveBeenCalled();
+    await wrapper.find("footer button:last-child").trigger("click");
+    await flushPromises();
+    expect(mocks.submit).toHaveBeenCalledOnce();
+    expect(mocks.submit.mock.calls[0][0][0].config).toMatchObject({
+      name: "Dropped",
+      modelId: "",
+    });
+  } finally {
+    wrapper.unmount();
+  }
 });

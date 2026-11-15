@@ -164,6 +164,7 @@ export function useProfileEditor() {
     if (profile) session.sync(profile, revision.value);
   });
   const refreshCurrentProfile = async () => {
+    session.cancelPending();
     try {
       await refreshProfiles();
     } catch {
@@ -173,6 +174,12 @@ export function useProfileEditor() {
       (item) => item.id === selectedProfileId.value
     );
     if (profile) session.open(profile, revision.value, false, true);
+    else {
+      session.discard();
+      selectedProfileId.value = profiles.value[0]?.id || null;
+      if (selectedProfileId.value) selectProfile(selectedProfileId.value);
+      else apiKeyInput.value = "";
+    }
   };
 
   // 创建新配置 - 从空白开始

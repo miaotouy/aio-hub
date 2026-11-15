@@ -148,6 +148,8 @@ export function useLlmProfiles() {
   ) =>
     enqueueWrite(async () => {
       try {
+        // A failed initial load has no usable revision. Recover it before building a write.
+        if (!secretVaultReady) await loadProfiles(true);
         return await persistProfiles(
           update(JSON.parse(JSON.stringify(committedProfiles))),
           expectedRevision === undefined ? revision.value : expectedRevision
@@ -277,8 +279,8 @@ export function useLlmProfiles() {
         errorHandler.error(error, "加载 LLM 配置失败");
         // 渠道结构已读到就保留，仅密钥不可用；secretVaultReady=false 已阻止覆盖保存
         if (!force) profiles.value = resolvedProfiles ?? [];
+        isLoaded.value = false;
         if (force) throw error;
-        isLoaded.value = true;
       } finally {
         loadingPromise = null;
       }
@@ -296,7 +298,7 @@ export function useLlmProfiles() {
     // Inserting a fresh id is a queued domain operation; existing drafts keep their original CAS baseline.
     const creating =
       !committedProfiles.some((item) => item.id === profile.id) &&
-      (options.expectedRevision === undefined ||
+      (options.expectedRevision == null ||
         options.expectedRevision === revision.value);
     const expectedRevision = creating
       ? undefined

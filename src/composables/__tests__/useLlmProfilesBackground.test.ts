@@ -390,3 +390,76 @@ it("retains the confirmed public configuration when an explicit refresh fails", 
   await expect(store.refreshProfiles()).rejects.toThrow("backend unavailable");
   expect(store.profiles.value).toEqual(before);
 });
+
+it.each(["retry", "reload-then-retry", "discard"] as const)(
+  "recovers a new draft after initial load failure via %s without losing existing channels",
+  async (recovery) => {
+    let healthy = false;
+    let saved: LlmProfile[] = [
+      {
+        id: "existing-channel",
+        name: "Existing channel",
+        type: "openai",
+        enabled: true,
+        baseUrl: "https://example.test",
+        apiKeys: [],
+        models: [],
+      },
+    ];
+    let revision = 1;
+    backend.call.mockImplementation(async (method: string, payload: any) => {
+      if (!healthy) throw new Error("RUNTIME_STOPPED");
+      if (method === "configuration.save") {
+        expect(payload.expectedRevision).toBe("revision-" + revision);
+        saved = structuredClone(payload.profiles);
+        revision++;
+      } else if (method !== "configuration.load")
+        throw new Error("unexpected method");
+      return {
+        profiles: structuredClone(saved),
+        revision: "revision-" + revision,
+      };
+    });
+    const { useLlmProfiles } = await import("../useLlmProfiles");
+    const store = useLlmProfiles();
+    await store.loadProfiles();
+    expect(store.isLoaded.value).toBe(false);
+    const { effectScope, nextTick } = await import("vue");
+    const { useProfileEditor } =
+      await import("../../views/Settings/llm-service/composables/useProfileEditor");
+    const scope = effectScope();
+    scopes.push(scope);
+    vi.useFakeTimers();
+    const editor = scope.run(useProfileEditor)!;
+    editor.createNewProfile();
+    await nextTick();
+    await editor.saveCurrentProfile();
+    editor.editForm.value.name = "Latest recovered draft";
+    await nextTick();
+    expect(await editor.saveCurrentProfile()).toBe(false);
+    healthy = true;
+    if (recovery !== "discard") {
+      if (recovery === "reload-then-retry") await store.refreshProfiles();
+      expect(await editor.saveCurrentProfile()).toBe(true);
+      expect(saved.map((profile) => profile.name)).toEqual([
+        "Existing channel",
+        "Latest recovered draft",
+      ]);
+    } else {
+      await editor.refreshCurrentProfile();
+      expect(editor.selectedProfileId.value).toBe("existing-channel");
+      expect(editor.editForm.value.name).toBe("Existing channel");
+      editor.editForm.value.name = "Edited after refresh";
+      await nextTick();
+      expect(await editor.saveCurrentProfile()).toBe(true);
+      expect(saved.map((profile) => profile.name)).toEqual([
+        "Edited after refresh",
+      ]);
+    }
+    expect(store.isLoaded.value).toBe(true);
+    expect(store.profiles.value.map((profile) => profile.name)).toEqual(
+      saved.map((profile) => profile.name)
+    );
+  },
+  60000
+);

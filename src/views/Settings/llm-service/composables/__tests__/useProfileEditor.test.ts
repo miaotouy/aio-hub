@@ -141,3 +141,21 @@ it("keeps the selected draft if deleting its confirmed channel fails", async () 
   expect(value.selectedProfileId.value).toBe("fixture");
   expect(value.isDirty.value).toBe(true);
 });
+
+it("discards an unsaved new channel when refresh confirms an empty collection", async () => {
+  mocks.profiles.value = [];
+  mocks.save.mockRejectedValue(new Error("RUNTIME_STOPPED"));
+  const value = editor();
+  value.createNewProfile();
+  await nextTick();
+  await value.saveCurrentProfile();
+  expect(value.selectedProfileId.value).toBe("fixture-new");
+  await value.refreshCurrentProfile();
+  expect(value.selectedProfileId.value).toBeNull();
+  expect(value.selectedProfile.value).toBeNull();
+  expect(value.editForm.value.id).toBe("");
+  expect(value.saveError.value).toBeNull();
+  mocks.save.mockClear();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(mocks.save).not.toHaveBeenCalled();
+});

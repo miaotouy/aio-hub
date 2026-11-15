@@ -105,6 +105,7 @@
 | [决策模型与 Decisions API 覆盖](./decision-model-and-decisions-api-coverage.md)    | 候选   | Jev/System One 已接入；OpenAI Decisions API 渠道与开源决策模型 id 待确认后按需做                                                             |
 | [前端平台隔离层与 Electron 迁移准备](./frontend-platform-bridge-isolation-plan.md) | 活动   | 隔离层与 Electron 基础宿主已落地；继续迁移网络、流式通道与 Rust 专项能力                                                                     |
 | [Cordis 架构演化总纲](./cordis-modular-architecture-blueprint.md)                  | 待实施 | 战场一（插件系统 Cordis 化）与战场二（独立会话运行时从零生长）双轨并行，详见演进路线与[经验复盘](./cordis-runtime-postmortem-and-lessons.md) |
+| [设置表单与配置状态评审](./settings-state-management-review-20261114.md) | 已完成 | LLM / OCR 草稿保存、渠道探测绑定与后台开发监听已落地并完成定向验证；保留评审与实施记录 |
 
 ## 5. 活动工具计划入口
 

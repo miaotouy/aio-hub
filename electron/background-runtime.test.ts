@@ -676,3 +676,23 @@ it.each([true, false])(
     expect(response.error.message).not.toContain("private-query");
   }
 );
+it("restarts once, drains the old process, and admits calls on the new generation", async () => {
+  await start();
+  const pending = runtime.call(10, "runtime.ping", null);
+  const rejected = expect(pending).rejects.toMatchObject({
+    code: "RUNTIME_STOPPED",
+  });
+  await flush();
+  const restarting = runtime.restart();
+  expect(runtime.restart()).toBe(restarting);
+  const later = runtime.call(10, "runtime.ping", null);
+  await flush();
+  expect(workers[0]!.postMessage).toHaveBeenCalledWith({ type: "shutdown" });
+  expect(workers).toHaveLength(2);
+  workers[1]!.ready();
+  expect((await restarting).generation).toBe(2);
+  await rejected;
+  await flush();
+  workers[1]!.reply();
+  await expect(later).resolves.toEqual({ pong: true });
+});

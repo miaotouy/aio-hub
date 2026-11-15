@@ -156,6 +156,7 @@ export class BackgroundRuntime {
   private nextId = 0;
   private closing = false;
   private shutdownPromise?: Promise<void>;
+  private restarting?: Promise<BackgroundJsRuntimeStatus>;
   private recovery?: Promise<void>;
   private readonly owners = new Map<number, object>();
   private readonly hostOperations = new Set<Promise<void>>();
@@ -667,7 +668,8 @@ export class BackgroundRuntime {
       );
     }
   }
-  private async ensure(): Promise<Instance> {
+  private async ensure(duringRestart = false): Promise<Instance> {
+    if (!duringRestart && this.restarting) await this.restarting;
     if (this.recovery) await this.waitRecovery();
     if (this.closing) throw failure("RUNTIME_STOPPED", "应用正在退出");
     if (
@@ -684,6 +686,20 @@ export class BackgroundRuntime {
     if (!instance.ready || instance.stopping || instance.exited)
       throw failure("RUNTIME_EXITED", "后台运行时已退出，请重试");
     return instance;
+  }
+  restart(): Promise<BackgroundJsRuntimeStatus> {
+    if (this.closing)
+      return Promise.reject(failure("RUNTIME_STOPPED", "应用正在退出"));
+    if (this.restarting) return this.restarting;
+    const task = (async () => {
+      if (this.instance) await this.stop(this.instance, true);
+      await this.ensure(true);
+      return this.getStatus();
+    })().finally(() => {
+      if (this.restarting === task) this.restarting = undefined;
+    });
+    this.restarting = task;
+    return task;
   }
   async start(): Promise<BackgroundJsRuntimeStatus> {
     await this.ensure();

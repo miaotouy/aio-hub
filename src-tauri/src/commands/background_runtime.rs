@@ -79,8 +79,22 @@ impl BackgroundJsRuntimeState {
         true
     }
 
+    /// Hold request admission across shutdown and startup; windows keep their local drafts.
+    pub(crate) async fn restart(&self, app: &AppHandle) -> Result<(), String> {
+        let mut process = self.0.process.lock().await;
+        if self.0.closing.load(Ordering::SeqCst) {
+            return Err("后台服务正在退出".into());
+        }
+        Self::shutdown_locked(&mut process).await;
+        start_locked(app, self, &mut process).await
+    }
+
     async fn shutdown(&self) {
         let mut process = self.0.process.lock().await;
+        Self::shutdown_locked(&mut process).await;
+    }
+
+    async fn shutdown_locked(process: &mut Option<WorkerProcess>) {
         if let Some(current) = process.take() {
             let WorkerProcess {
                 mut child,

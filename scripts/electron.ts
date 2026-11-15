@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { watchBackgroundRuntime } from "./watch-background-runtime";
 import { prepareBackgroundRuntime } from "./prepare-background-runtime";
 import { prepareNativeContextRuntime } from "./prepare-context-runtime";
 import { writeBundledTokenizerAssets } from "./vite/tokenizerAssetPlugin";
@@ -74,7 +75,11 @@ if (!Number.isInteger(port) || port < 1024 || port > 65534)
   throw new Error("开发端口需在 1024–65534 之间");
 const output = path.join(
   root,
-  mode === "dev" ? ".dev-data/electron/app" : "dist-electron"
+  mode === "dev"
+    ? agent
+      ? `.dev-data/electron/instances/${instanceId}/app`
+      : ".dev-data/electron/app"
+    : "dist-electron"
 );
 const packageInfo = await Bun.file(path.join(root, "package.json")).json();
 let version: string = packageInfo.version;
@@ -89,12 +94,16 @@ if (isLocal && mode === "package") {
       (version.includes("-") ? ".build." : "-build.") + git.stdout.trim();
   else console.warn("无法读取 Git 版本，使用 package.json 的版本号");
 }
+let backgroundInputs: string[] = [];
+let closeBackgroundWatcher: (() => void) | undefined;
 async function buildHost() {
   await mkdir(output, { recursive: true });
-  await prepareBackgroundRuntime({
-    preferLocal: mode === "dev",
-    output: path.join(output, "background-runtime"),
-  });
+  backgroundInputs = (
+    await prepareBackgroundRuntime({
+      preferLocal: mode === "dev",
+      output: path.join(output, "background-runtime"),
+    })
+  ).inputs;
   await rm(path.join(output, "background-runtime-worker.cjs"), { force: true });
   await rm(path.join(output, "background-runtime-worker.cjs.map"), {
     force: true,
@@ -200,6 +209,7 @@ function stop() {
   control?.dispose();
   if (stopping) return;
   stopping = true;
+  closeBackgroundWatcher?.();
   for (const child of children) {
     if (child.exitCode !== null) continue;
     if (process.platform === "win32")
@@ -272,8 +282,13 @@ try {
       );
     }
   } else {
-    if (mode === "dev") await buildHost();
-    else if (!(await Bun.file(path.join(output, "main.cjs")).exists()))
+    if (mode === "dev") {
+      await buildHost();
+      closeBackgroundWatcher = watchBackgroundRuntime(
+        path.join(output, "background-runtime"),
+        backgroundInputs
+      );
+    } else if (!(await Bun.file(path.join(output, "main.cjs")).exists()))
       throw new Error("请先运行 bun run electron:build");
     // Electron 45 downloads its binary lazily on first require. Resolve before starting Vite so failed downloads leave no server behind.
     const executable = createRequire(import.meta.url)("electron") as string;

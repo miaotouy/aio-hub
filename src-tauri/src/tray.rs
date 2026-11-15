@@ -12,13 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::commands::window_config;
+use crate::commands::{background_runtime::BackgroundJsRuntimeState, window_config};
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    App, AppHandle, Manager,
+    App, AppHandle, Emitter, Manager,
 };
+
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 // 托盘 ID 常量
 const TRAY_ID: &str = "main-tray";
@@ -35,6 +37,14 @@ pub fn build_system_tray(app_handle: &AppHandle) -> tauri::Result<()> {
         return Ok(()); // 已存在，不重复创建
     }
 
+    let restart_backend = MenuItem::with_id(
+        app_handle,
+        "restart_backend",
+        "重启后端",
+        true,
+        None::<&str>,
+    )?;
+
     // 创建托盘菜单
     let menu = Menu::with_items(
         app_handle,
@@ -48,6 +58,7 @@ pub fn build_system_tray(app_handle: &AppHandle) -> tauri::Result<()> {
                 true,
                 None::<&str>,
             )?,
+            &restart_backend,
             &MenuItem::with_id(
                 app_handle,
                 "clear_window_configs",
@@ -111,6 +122,32 @@ pub fn build_system_tray(app_handle: &AppHandle) -> tauri::Result<()> {
                     } else {
                         log::error!("[TRAY] 重启前端失败: 主窗口不存在");
                     }
+                }
+                "restart_backend" => {
+                    if !restart_backend.is_enabled().unwrap_or(false) {
+                        return;
+                    }
+                    let _ = restart_backend.set_enabled(false);
+                    let item = restart_backend.clone();
+                    let app = app_handle.clone();
+                    let runtime = app.state::<BackgroundJsRuntimeState>().inner().clone();
+                    tauri::async_runtime::spawn(async move {
+                        match runtime.restart(&app).await {
+                            Ok(()) => {
+                                let _ = app.emit("vcp-runtime://changed", ());
+                                log::info!("[TRAY] 后端已重启");
+                            }
+                            Err(error) => {
+                                log::error!("[TRAY] 重启后端失败: {error}");
+                                app.dialog()
+                                    .message(format!("{error}\n请重试；若仍失败，请退出并重新启动应用。"))
+                                    .title("重启后端失败")
+                                    .kind(MessageDialogKind::Error)
+                                    .show(|_| {});
+                            }
+                        }
+                        let _ = item.set_enabled(true);
+                    });
                 }
                 "clear_window_configs" => {
                     // 使用同步版本的清除函数

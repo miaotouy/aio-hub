@@ -516,6 +516,22 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
       );
       cursor = state.cursor;
     });
+    // Retry receipts are process-local; durable settings are checked after restart.
+    expect(await call("transcriptionSettings.save", settingsCommand)).toEqual(
+      settingsReceipt
+    );
+    expect(await call("assetSettings.save", conversionCommand)).toEqual(
+      conversionReceipt
+    );
+    expect(await call("assetSettings.saveView", assetViewCommand)).toEqual(
+      assetViewReceipt
+    );
+    expect(
+      await call("assetDescriptionSettings.save", descriptionCommand)
+    ).toEqual(descriptionReceipt);
+    expect(await call("approvalSettings.save", approvalCommand)).toEqual(
+      approvalReceipt
+    );
     const exited = once(workers[0], "exit");
     workers[0].kill();
     await exited;
@@ -525,24 +541,16 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     );
     expect(recovered.engine).toBe("bun");
     expect(recovered.pid).not.toBe(info.pid);
+
     expect(await call("transcriptionSettings.read", null)).toMatchObject({
       config: { timeout: 240 },
     });
-    expect(await call("transcriptionSettings.save", settingsCommand)).toEqual(
-      settingsReceipt
-    );
     expect(await call("assetSettings.read", null)).toMatchObject({
       config: { timeoutSeconds: 350 },
     });
     expect(await call("assetSettings.readView", null)).toMatchObject({
       config: { viewMode: "list" },
     });
-    expect(await call("assetSettings.save", conversionCommand)).toEqual(
-      conversionReceipt
-    );
-    expect(await call("assetSettings.saveView", assetViewCommand)).toEqual(
-      assetViewReceipt
-    );
     expect(await call("approvalSettings.read", null)).toMatchObject({
       config: {
         engine: "llm",
@@ -553,12 +561,6 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     expect(await call("assetDescriptionSettings.read", null)).toMatchObject({
       config: { prompt: "saved description prompt" },
     });
-    expect(
-      await call("assetDescriptionSettings.save", descriptionCommand)
-    ).toEqual(descriptionReceipt);
-    expect(await call("approvalSettings.save", approvalCommand)).toEqual(
-      approvalReceipt
-    );
     expect(await call("configuration.load", null)).toMatchObject({
       profiles: [
         expect.objectContaining({ id: "fixture", apiKeys: ["fixture-key"] }),
@@ -594,10 +596,14 @@ it("runs shared model tasks and restarts through packaged-style Bun resources", 
     });
     await call("channels.release", interrupted);
     await call("channels.release", completed);
-    const secondExit = once(workers[1], "exit");
-    workers[1].kill();
-    await secondExit;
-    await call("runtime.getInfo", null);
+    const restarted = await runtime.restart();
+    expect(restarted.ready).toBe(true);
+    const afterRestart = await call<{ pid: number }>("runtime.getInfo", null);
+    expect(afterRestart.pid).not.toBe(recovered.pid);
+    expect(await call("transcriptionSettings.read", null)).toMatchObject({
+      config: { timeout: 240 },
+    });
+
     expect(await call("channels.list", null)).toEqual([]);
     expect(requests.filter((message) => message === "crash")).toHaveLength(1);
     expect(requests.filter((message) => message === "unconsumed")).toHaveLength(

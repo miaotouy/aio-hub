@@ -36,9 +36,18 @@ export async function prepareBackgroundRuntime(options: {
     output,
     cache,
   });
+  const inputs = await buildBackgroundWorkers(output);
+  await prepareNativePluginRuntime(output, target);
+  await prepareDistilleryRuntime(output);
+  return { bunVersion, target, inputs };
+}
+
+export async function buildBackgroundWorkers(
+  output: string
+): Promise<string[]> {
   const worker = await Bun.build({
     entrypoints: [path.join(root, "src", "background-runtime", "worker.ts")],
-    outdir: output,
+    metafile: true,
     naming: "worker.cjs",
     format: "cjs",
     target: "bun",
@@ -51,7 +60,7 @@ export async function prepareBackgroundRuntime(options: {
     entrypoints: [
       path.join(root, "src/background-runtime/javascript-plugin-worker.ts"),
     ],
-    outdir: output,
+    metafile: true,
     naming: "javascript-plugin-worker.cjs",
     format: "cjs",
     target: "bun",
@@ -67,7 +76,7 @@ export async function prepareBackgroundRuntime(options: {
     entrypoints: [
       path.join(root, "src/background-runtime/native-plugin-worker.ts"),
     ],
-    outdir: output,
+    metafile: true,
     naming: "native-plugin-worker.cjs",
     format: "cjs",
     target: "bun",
@@ -86,7 +95,21 @@ export async function prepareBackgroundRuntime(options: {
   });
   if (!native.success)
     throw new AggregateError(native.logs, "原生插件 Worker 构建失败");
-  await prepareNativePluginRuntime(output, target);
-  await prepareDistilleryRuntime(output);
-  return { bunVersion, target };
+  const results = [worker, javascript, native];
+  // Publish only after all entrypoints compile, leaving the running backend intact on syntax errors.
+  for (const result of results)
+    for (const artifact of result.outputs)
+      await Bun.write(
+        path.join(output, path.basename(artifact.path)),
+        artifact
+      );
+  return [
+    ...new Set(
+      results.flatMap((result) =>
+        Object.keys(result.metafile!.inputs).map((input) =>
+          path.resolve(root, input)
+        )
+      )
+    ),
+  ].filter((input) => !input.includes(path.sep + "node_modules" + path.sep));
 }

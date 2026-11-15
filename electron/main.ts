@@ -39,6 +39,8 @@ import type {
   SaveDialogOptions,
 } from "electron";
 import fs from "node:fs/promises";
+import { watch as watchFiles } from "node:fs";
+import { installDevToolsShortcuts } from "./devtools-shortcuts";
 import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
@@ -817,6 +819,7 @@ async function createWindow(
       ],
     },
   });
+  installDevToolsShortcuts(win.webContents);
   windows.set(label, win);
   if (options.transparent === true) transparentWindows.add(win);
   tokens.set(win.webContents.id, token);
@@ -980,6 +983,29 @@ async function createWindow(
     throw error;
   }
 }
+if (devOrigin && !app.isPackaged) {
+  const directory = path.join(hostRoot, "background-runtime");
+  let appliedRevision = "";
+  let update = Promise.resolve();
+  const watcher = watchFiles(directory, (_event, name) => {
+    if (name !== ".dev-revision" || quitting) return;
+    // A second build can finish while the previous backend is still booting.
+    // Serialize revisions so that build is applied too; duplicate fs events reuse it.
+    update = update
+      .then(async () => {
+        if (quitting) return;
+        const revision = await fs.readFile(
+          path.join(directory, ".dev-revision"),
+          "utf8"
+        );
+        if (!revision || revision === appliedRevision) return;
+        await restartBackend();
+        appliedRevision = revision;
+      })
+      .catch((error) => reportTrayError("更新后端失败", error));
+  });
+  app.once("will-quit", () => watcher.close());
+}
 let openingMainWindow: Promise<void> | undefined;
 async function showMainWindow() {
   if (openingMainWindow) await openingMainWindow;
@@ -1061,6 +1087,21 @@ async function confirmApplicationExit() {
   });
   if (answer.response === 1) await exitApplication(0);
 }
+let restartingBackend: Promise<void> | undefined;
+function restartBackend(): Promise<void> {
+  if (restartingBackend) return restartingBackend;
+  const task = backgroundRuntime
+    .restart()
+    .then(() => {
+      publish("vcp-runtime://changed", null);
+      console.info("[Backend] 后端已重启");
+    })
+    .finally(() => {
+      if (restartingBackend === task) restartingBackend = undefined;
+    });
+  restartingBackend = task;
+  return task;
+}
 function createSystemTray(): Tray {
   const tray = new Tray(
     nativeImage.createFromPath(path.join(hostRoot, "icon.png"))
@@ -1089,6 +1130,17 @@ function createSystemTray(): Tray {
             void showMainWindow()
               .then(() => windows.get("main")?.webContents.reload())
               .catch((error) => reportTrayError("重启前端失败", error));
+          },
+        },
+        {
+          label: "重启后端",
+          click: (_item) => {
+            _item.enabled = false;
+            void restartBackend()
+              .catch((error) => reportTrayError("重启后端失败", error))
+              .finally(() => {
+                _item.enabled = true;
+              });
           },
         },
         {

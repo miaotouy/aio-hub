@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { normalizeDocument } from "./document";
+import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatContextPreviewCommand } from "../../shared/runtime/chat-context";
 import { isEntityId } from "../../shared/runtime/entity-id";
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -47,6 +49,7 @@ export function validateContextPreview(
     "parameterOverrides",
     "pendingInput",
     "purpose",
+    "draft",
   ]);
   contextRequestId(data.requestId);
   if (!isEntityId(data.sessionId) || !isEntityId(data.targetNodeId)) invalid();
@@ -56,6 +59,15 @@ export function validateContextPreview(
       (data.expectedSessionRevision as number) < 1)
   )
     invalid();
+  if (data.draft !== undefined) {
+    if (
+      !object(data.draft) ||
+      data.draft.id !== data.sessionId ||
+      data.expectedSessionRevision !== undefined
+    )
+      invalid();
+    data.draft = normalizeDocument(data.draft as unknown as SessionDocument);
+  }
   if (data.agent !== undefined) {
     if (!object(data.agent)) invalid();
     const agent = data.agent as Record<string, unknown>;

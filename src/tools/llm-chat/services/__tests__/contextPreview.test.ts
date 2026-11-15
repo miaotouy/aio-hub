@@ -4,9 +4,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import { createChatContextPreview } from "../contextPreview";
 const mocks = vi.hoisted(() => ({
+  draft: null as {
+    index: { id: string; name: string };
+    detail: ChatSessionDetail;
+  } | null,
   preview: vi.fn(),
   cancel: vi.fn(async () => true),
   flush: vi.fn(async (_id: string) => {}),
+}));
+vi.mock("../../stores/llmChatStore", () => ({
+  useLlmChatStore: () => ({ newSessionDraft: mocks.draft }),
 }));
 vi.mock("../../composables/ui/useLlmChatUiState", () => ({
   useLlmChatUiState: () => ({ currentAgentId: { value: "agent" } }),
@@ -23,6 +30,7 @@ vi.mock("../../composables/storage/useChatStorageSeparated", () => ({
 describe("context preview command boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.draft = null;
     mocks.preview.mockReset();
   });
   const session = {
@@ -104,5 +112,24 @@ describe("context preview command boundary", () => {
     mocks.flush.mockRejectedValueOnce(new Error("save conflict"));
     await expect(preview(session, "user")).rejects.toThrow("save conflict");
     expect(mocks.preview).toHaveBeenCalledTimes(1);
+  });
+
+  it("previews the current new-session draft without saving it as history", async () => {
+    const draft = {
+      id: "draft",
+      rootNodeId: "root",
+      activeLeafId: "root",
+      nodes: { root: { id: "root", role: "system", content: "" } },
+    } as unknown as ChatSessionDetail;
+    mocks.draft = { index: { id: "draft", name: "New chat" }, detail: draft };
+    mocks.preview.mockResolvedValue({ finalMessages: [] });
+    await createChatContextPreview()(draft, "root");
+    expect(mocks.preview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: "draft",
+        expectedSessionRevision: undefined,
+        draft: { ...mocks.draft.index, ...draft },
+      })
+    );
   });
 });

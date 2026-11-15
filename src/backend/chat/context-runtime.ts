@@ -1,3 +1,4 @@
+import { sessionIndex } from "./document";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { BackendServices } from "../services";
@@ -108,9 +109,12 @@ export class ChatContextRuntime {
       signal.throwIfAborted();
       return result;
     };
-    const session = await run(() =>
-      this.backend.sessions.get(command.sessionId)
-    );
+    const saved = await run(() => this.backend.sessions.get(command.sessionId));
+    const session =
+      saved ??
+      (command.draft
+        ? { index: sessionIndex(command.draft, 0), detail: command.draft }
+        : null);
     if (!session)
       throw new ChatContextError(
         "SESSION_NOT_FOUND",

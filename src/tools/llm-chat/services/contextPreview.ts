@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { useLlmChatStore } from "../stores/llmChatStore";
 import { backendChatContextClient } from "@/services/backend-chat-context-client";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
@@ -32,11 +33,19 @@ export function createChatContextPreview() {
         useLlmChatUiState().currentAgentId.value;
       if (!selected) return null;
       const agent = useAgentStore().getAgentById(selected);
+      const draft = useLlmChatStore().newSessionDraft;
+      const draftDocument =
+        draft?.index.id === session.id
+          ? JSON.parse(JSON.stringify({ ...draft.index, ...session }))
+          : undefined;
       const result = await backendChatContextClient.preview({
         requestId,
         sessionId: session.id,
         targetNodeId,
-        expectedSessionRevision: session.repositoryRevision,
+        expectedSessionRevision: draftDocument
+          ? undefined
+          : session.repositoryRevision,
+        ...(draftDocument ? { draft: draftDocument } : {}),
         agent: { id: selected, expectedRevision: agent?.repositoryRevision },
         parameterOverrides: options?.parameterOverrides,
         pendingInput: options?.pendingInput,

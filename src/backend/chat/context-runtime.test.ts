@@ -1676,3 +1676,36 @@ it("reads branch attachments from saved assets, releases canceled previews only 
     exportPreview({ ...input, requestId: crypto.randomUUID() })
   ).rejects.toMatchObject({ code: "ASSET_NOT_FOUND" });
 });
+
+it("previews an unsaved greeting and pending input without adding history", async () => {
+  const draft = session();
+  draft.id = "new-draft";
+  draft.nodes.user.role = "assistant";
+  draft.nodes.user.content = "Hello from the greeting";
+  draft.nodes.user.metadata = { isGreeting: true, greetingLive: true };
+  const response = await preview({
+    sessionId: draft.id,
+    draft,
+    pendingInput: { text: "Unsaved question" },
+  });
+  const text = JSON.stringify(response.finalMessages);
+  expect(text).toContain("Hello from the greeting");
+  expect(text).toContain("Unsaved question");
+  expect(await runtime.backend!.sessions.get(draft.id)).toBeNull();
+  const rootOnly = {
+    ...draft,
+    nodes: { root: { ...draft.nodes.root, childrenIds: [] } },
+    activeLeafId: "root",
+  };
+  expect(
+    (
+      await preview({
+        sessionId: draft.id,
+        targetNodeId: "root",
+        draft: rootOnly,
+        purpose: "statistics",
+      })
+    ).statistics.totalCharCount
+  ).toBeGreaterThan(0);
+  expect(await runtime.backend!.sessions.get(draft.id)).toBeNull();
+});

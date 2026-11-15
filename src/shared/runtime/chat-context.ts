@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolAgentReference } from "./tools";
 import type { LlmParameters } from "../chat/llm";
-import type {
-  PendingInputData,
-  ContextPreviewData,
-} from "../chat/context";
+import type { PendingInputData, ContextPreviewData } from "../chat/context";
+import type { SessionDocument } from "./sessions";
 export interface ChatContextPreviewCommand {
   requestId: string;
   sessionId: string;
   expectedSessionRevision?: number;
+  /** Explicit unsaved new conversation; preview never publishes it. */
+  draft?: SessionDocument;
   targetNodeId: string;
   agent?: ToolAgentReference;
   parameterOverrides?: LlmParameters;

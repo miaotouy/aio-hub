@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { DEFAULT_TOOL_CALL_CONFIG } from "../../../shared/agents/types";
 import type { ChatSessionDetail } from "../../../shared/chat/session";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type { ChatAgent } from "../../../shared/agents/types";
@@ -144,7 +145,9 @@ export async function runChatOrchestration(
   let iterationCount = 0;
   let activeToolNodeId: string | undefined;
   let stopReason: ChatOrchestrationResult["stopReason"];
-  const maxIterations = executionAgent.toolCallConfig?.maxIterations ?? 5;
+  const maxIterations =
+    executionAgent.toolCallConfig?.maxIterations ??
+    DEFAULT_TOOL_CALL_CONFIG.maxIterations;
 
   // 速率限制状态
   let lastRequestStartTime = 0;

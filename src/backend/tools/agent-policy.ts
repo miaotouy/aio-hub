@@ -9,7 +9,10 @@ import type {
   ToolArguments,
   ToolAgentReference,
 } from "../../shared/runtime/tools";
-import type { ChatAgent } from "../../shared/agents/types";
+import {
+  DEFAULT_TOOL_CALL_CONFIG,
+  type ChatAgent,
+} from "../../shared/agents/types";
 import { isAgentId } from "../../shared/agents/identity";
 import { normalizeAgentKnowledgeAccess } from "../../shared/agents/knowledge-access";
 import type { ToolCallContext } from "./types";
@@ -99,9 +102,10 @@ export async function admitSavedAgent(
 }
 export function admitAgentSnapshot(agent: ChatAgent): AgentToolAdmission {
   const revision = agent.repositoryRevision!;
-  // Missing or malformed persisted configuration fails closed through validation.
-  const config = agent.toolCallConfig;
-  assertArguments(config);
+  const saved = agent.toolCallConfig;
+  assertArguments(saved);
+  // Older Agents may predate individual fields; explicit values still pass policy validation.
+  const config = { ...structuredClone(DEFAULT_TOOL_CALL_CONFIG), ...saved };
   if (config.decisionArbitration !== undefined)
     assertArguments(config.decisionArbitration);
   const policy: ToolAgentPolicy = {

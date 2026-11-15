@@ -11,6 +11,7 @@ import {
 import { SessionRepository } from "./repository";
 import { BackgroundRuntimeServices } from "../../background-runtime/services";
 import { installBundledTokenizerFixture } from "../../../electron/fixtures/tokenizer-assets";
+import { pngFixture } from "../../../electron/fixtures/raster-image";
 import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
   DEFAULT_TOOL_CALL_CONFIG,
@@ -1132,6 +1133,68 @@ it("rejects stale or forged public commands before accepting a run or modifying 
     Object.keys((await runtime.backend!.sessions.get("session"))!.detail.nodes)
   ).toEqual(["root", "user"]);
 });
+it("sends an image-only message with enabled tools from a legacy Agent missing default approval settings", async () => {
+  const backend = runtime.backend!;
+  const agent = (await backend.agents.get("agent"))!;
+  agent.toolCallConfig!.enabled = true;
+  delete (agent.toolCallConfig as Partial<typeof DEFAULT_TOOL_CALL_CONFIG>)
+    .defaultAutoApprove;
+  await backend.agents.save({
+    agent,
+    expectedRevision: agent.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
+  const config = await runtime.configuration!.load();
+  config.profiles[0].models[0].capabilities = {
+    ...config.profiles[0].models[0].capabilities,
+    vision: true,
+  };
+  await runtime.configuration!.save(config.profiles, config.revision);
+  // The shared fixture owns the loaded native library; removing this link stays safe on Windows.
+  await fs.symlink(
+    path.join(process.env.AIO_FILE_METADATA_RUNTIME_ROOT!, "native-runtime"),
+    path.join(runtimeRoot, "native-runtime"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  const bytes = Buffer.from(pngFixture(1, 1, () => [0, 0, 0, 255]).buffer);
+  await fs.mkdir(path.join(root, "assets/images"), { recursive: true });
+  await fs.writeFile(path.join(root, "assets/images/test.png"), bytes);
+  lookup = async (id) =>
+    id === "image"
+      ? {
+          id,
+          type: "image",
+          name: "test.png",
+          path: "images/test.png",
+          mimeType: "image/png",
+          size: bytes.length,
+          metadata: { width: 1, height: 1 },
+          createdAt: "2026-11-14",
+          origins: [],
+          sourceModule: "llm-chat",
+          importStatus: "complete",
+        }
+      : null;
+  const receipt = await generations.submit(
+    await generationCommand({
+      mode: "send",
+      input: { text: "", attachmentIds: ["image"] },
+    })
+  );
+  await completed(receipt.id);
+  const saved = (await backend.sessions.get("session"))!;
+  expect(saved.detail.nodes[receipt.userNodeId!]).toMatchObject({
+    content: "",
+    attachments: [{ id: "image" }],
+  });
+  const request = requests.find((request) =>
+    request.url.includes("/chat/completions")
+  )!;
+  expect(JSON.stringify(request.body)).toContain(
+    "data:image/png;base64," + bytes.toString("base64")
+  );
+});
+
 // Sending contracts: one atomic user/task receipt, saved preparation and ancestor scheduling.
 it("atomically sends prepared input with saved persona and asset snapshots, then replays after restart without re-reading mutable input dependencies", async () => {
   const relative = "documents/reference.txt";

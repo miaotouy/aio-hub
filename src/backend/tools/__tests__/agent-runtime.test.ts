@@ -94,6 +94,38 @@ const approve = (fixture: ReturnType<typeof setup>, task: ToolTaskSnapshot) =>
   });
 
 describe("backend Agent admission and observer contracts", () => {
+  it("requires manual approval for a legacy Agent without the default auto-approval field", async () => {
+    const f = setup();
+    const saved = f.saveAgent({
+      toolCallConfig: {
+        ...DEFAULT_TOOL_CALL_CONFIG,
+        enabled: true,
+        defaultToolEnabled: true,
+        mode: "auto",
+      },
+    });
+    delete (saved.toolCallConfig as Partial<typeof DEFAULT_TOOL_CALL_CONFIG>)
+      .defaultAutoApprove;
+    f.agents.set(saved.id, saved);
+    const receipt = await f.client.submitAgent({
+      operationId: crypto.randomUUID(),
+      toolId: "test",
+      method: "echo",
+      args: {},
+      agent: { id: saved.id },
+    });
+    const task = await waiting(f, receipt.id);
+    expect(task.status).toBe("waitingApproval");
+    expect(f.invoke).not.toHaveBeenCalled();
+    await approve(f, task);
+    await until(
+      () => snapshot(f, receipt.id),
+      (value) => value.status === "completed"
+    );
+    expect(f.invoke).toHaveBeenCalledTimes(1);
+    expect(saved.toolCallConfig).not.toHaveProperty("defaultAutoApprove");
+  });
+
   it("enforces callable methods, bindings and typed protocol args before admission", async () => {
     const f = setup();
     await expect(

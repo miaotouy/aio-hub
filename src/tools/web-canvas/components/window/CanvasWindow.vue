@@ -21,7 +21,7 @@
       v-model:pinned="titleBarPinned"
       :title="activeCanvas?.metadata.name || 'Canvas Stage'"
       :show-status-bar="showStatusBar"
-      @refresh="forceRefresh"
+      @refresh="refreshCanvas"
       @toggle-status-bar="showStatusBar = !showStatusBar"
       @open-vscode="openInVSCode"
       @close="closeWindow"
@@ -31,9 +31,9 @@
       {{ runtimeReportError }}
       <el-button link @click="forceRefresh">刷新预览</el-button>
     </p>
-    <p v-if="fileStateError" role="alert">
-      {{ fileStateError }}
-      <el-button link @click="refreshFiles">重试</el-button>
+    <p v-if="canvasLoadError" role="alert">
+      {{ canvasLoadError }}
+      <el-button link @click="refreshCanvas">重试</el-button>
     </p>
     <!-- 主预览区域 -->
     <div class="preview-container">
@@ -174,27 +174,45 @@ watch(titleBarPinned, (val) => {
   localStorage.setItem("canvas-titlebar-pinned", String(val));
 });
 
-// 监听 ID 变化，加载元数据
+const metadataError = ref("");
+const canvasLoadError = computed(
+  () => fileStateError.value || metadataError.value
+);
+
+async function loadCanvasContext(id: string | null) {
+  if (!id) return;
+  try {
+    const [metadata, basePath] = await Promise.all([
+      storage.readCanvasMetadata(id),
+      storage.getCanvasBasePath(id),
+    ]);
+    if (activeCanvasId.value !== id) return;
+    if (!metadata) throw new Error("画布信息不可用，请重试");
+    activeCanvas.value = { metadata };
+    canvasBasePath.value = basePath;
+    metadataError.value = "";
+    refreshPreview();
+  } catch (error) {
+    if (activeCanvasId.value !== id) return;
+    metadataError.value =
+      error instanceof Error ? error.message : "画布信息读取失败，请重试";
+    logger.error("画布信息加载失败", error);
+  }
+}
+
+async function refreshCanvas() {
+  await Promise.all([loadCanvasContext(activeCanvasId.value), refreshFiles()]);
+  if (!canvasLoadError.value) forceRefresh();
+}
+
+// 元数据、路径和文件投影都参与首次加载后的恢复。
 watch(
   () => activeCanvasId.value,
-  async (newId) => {
-    if (newId) {
-      const [metadata, basePath] = await Promise.all([
-        storage.readCanvasMetadata(newId),
-        storage.getCanvasBasePath(newId),
-      ]);
-
-      if (activeCanvasId.value !== newId) return;
-      if (metadata) {
-        activeCanvas.value = { metadata };
-      }
-      canvasBasePath.value = basePath;
-      logger.info("Canvas 路径已加载", { basePath });
-      refreshPreview();
-    } else {
-      activeCanvas.value = null;
-      canvasBasePath.value = null;
-    }
+  (id) => {
+    activeCanvas.value = null;
+    canvasBasePath.value = null;
+    metadataError.value = "";
+    void loadCanvasContext(id);
   },
   { immediate: true }
 );

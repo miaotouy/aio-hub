@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtemp, readFile, rm, writeFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -120,6 +122,8 @@ it.each([
   await installBunExecutable(f.options);
   const obsolete = f.executable === "bun" ? "bun.exe" : "bun";
   await writeFile(path.join(f.options.output, obsolete), "previous target");
+  const offline = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", offline);
   await installBunExecutable(f.options);
   expect(
     await readFile(path.join(f.options.output, f.executable), "utf8")
@@ -127,6 +131,7 @@ it.each([
   await expect(
     stat(path.join(f.options.output, obsolete))
   ).rejects.toMatchObject({ code: "ENOENT" });
+  expect(offline).not.toHaveBeenCalled();
   if (process.platform !== "win32" && f.executable === "bun")
     expect(
       (await stat(path.join(f.options.output, f.executable))).mode & 0o777
@@ -165,3 +170,64 @@ it("reuses a verified legacy archive during the cache layout upgrade", async () 
     await readFile(path.join(f.options.output, f.executable), "utf8")
   ).toBe("release two");
 });
+
+it("requires a release digest for old caches, then reuses them offline", async () => {
+  const f = await fixture();
+  await installBunExecutable(f.options);
+  const archive = path.join(f.options.cache, f.options.version, f.archiveName);
+  await rm(archive + ".sha256");
+  const online = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockRejectedValue(new Error("ENOTFOUND api.github.com"))
+  );
+  await expect(installBunExecutable(f.options)).rejects.toThrow("已校验缓存");
+  expect(
+    await readFile(path.join(f.options.output, f.executable), "utf8")
+  ).toBe("release one");
+  vi.stubGlobal("fetch", online);
+  await installBunExecutable(f.options);
+  expect(f.downloads).toHaveLength(1);
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+  await installBunExecutable(f.options);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(["x64", "arm64"])(
+  "uses the running Bun offline only for a matching development version and %s target",
+  async (arch) => {
+    const f = await fixture();
+    const modulePath = path.resolve("scripts/background-runtime-assets.ts");
+    const script = [
+      `Object.defineProperty(process, "arch", { value: ${JSON.stringify(arch)} });`,
+      "const { installBunExecutable } = await import(" +
+        JSON.stringify(modulePath) +
+        ");",
+      "const options = " + JSON.stringify(f.options) + ";",
+      "options.version = process.versions.bun;",
+      'options.target = (process.arch === "arm64" ? "aarch64" : "x86_64") + "-" + (process.platform === "win32" ? "pc-windows-msvc" : process.platform === "darwin" ? "apple-darwin" : "unknown-linux-gnu");',
+      'globalThis.fetch = () => { throw Error("unexpected network"); };',
+      "await installBunExecutable({...options, preferLocal: true});",
+      'for (const invalid of [{...options,version:"0.0.0"}, {...options,target:options.target.startsWith("aarch64") ? "x86_64-pc-windows-msvc" : "aarch64-pc-windows-msvc"}, options]) {',
+      '  let failed = false; try { await installBunExecutable({...invalid,preferLocal:invalid !== options}); } catch(e) { if(!e.message.includes("已校验缓存")) throw e; failed=true; }',
+      '  if(!failed) throw Error("local runtime used outside matching dev configuration");',
+      "}",
+      "console.log(process.versions.bun);",
+    ].join("\n");
+    const run = promisify(execFile);
+    const { stdout } = await run("bun", ["-e", script], {
+      windowsHide: true,
+      timeout: 30000,
+    });
+    const installed = path.join(
+      f.options.output,
+      process.platform === "win32" ? "bun.exe" : "bun"
+    );
+    const version = await run(installed, ["--version"], {
+      windowsHide: true,
+      timeout: 10000,
+    });
+    expect(version.stdout.trim()).toBe(stdout.trim());
+  },
+  30000
+);

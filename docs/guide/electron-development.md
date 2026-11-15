@@ -11,6 +11,8 @@ bun install
 bun run electron:dev
 ```
 
+开发启动优先复用正在运行的本机 Bun，要求版本与根 package.json 锁定值、目标平台及架构一致。打包构建使用官方发布归档；通过校验后，归档与发布 SHA-256 一起缓存，后续可离线复用。旧归档首次补齐发布校验信息时仍需联网。
+
 首次启动会按锁定版本下载 Electron。网络环境要求代理时，可为本次终端设置 `HTTP_PROXY`、`HTTPS_PROXY` 和 `ELECTRON_GET_USE_PROXY=1`，然后重试；代理地址按本机环境配置。
 
 开发前端绑定 `127.0.0.1:1430`，HMR 使用相邻端口，Vue 源码支持热更新。修改主进程或 preload 后重新启动该命令。端口被占用时通过 `bun run electron:dev -- --port 1450` 指定其他端口，或设置 `AIO_ELECTRON_PORT`。关闭 Electron 进程或按 Ctrl+C 后，启动器释放自己启动的前端服务。开发态窗口与托盘复用项目开发版图标，托盘提示为“AIO Hub（开发）”；生产构建和预览沿用正式图标。

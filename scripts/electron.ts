@@ -92,6 +92,7 @@ if (isLocal && mode === "package") {
 async function buildHost() {
   await mkdir(output, { recursive: true });
   await prepareBackgroundRuntime({
+    preferLocal: mode === "dev",
     output: path.join(output, "background-runtime"),
   });
   await rm(path.join(output, "background-runtime-worker.cjs"), { force: true });

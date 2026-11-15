@@ -8,6 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export async function prepareBackgroundRuntime(options: {
   output: string;
   target?: string;
+  preferLocal?: boolean;
 }) {
   const output = path.resolve(options.output);
   const cache = path.join(root, ".tmp", "bun-runtime-cache");
@@ -30,6 +31,7 @@ export async function prepareBackgroundRuntime(options: {
 
   await installBunExecutable({
     version: bunVersion,
+    preferLocal: options.preferLocal,
     target,
     output,
     cache,

@@ -26,7 +26,9 @@
 - [x] 通用 Shell Command：接通 execute / spawn、输出事件、stdin 和窗口归属；Web Canvas 已通过真实宿主启动外部编辑器。
 - [x] 通用 Sidecar SDK：复用 bundle.externalBin 注册、目标后缀产物与独立资源分发；execute/spawn/stdin/kill 沿用 ShellProcesses，插件 Sidecar 保留现有入口。
 - [x] 独立子 WebView：以 WebContentsView 嵌入父窗口，接通创建、枚举、布局、事件、存储隔离与生命周期。
-- [ ] Electron 自动更新：宿主、渠道和打包元数据已接入；以本地签名的两个版本验证下载、签名校验、安装退出、升级重启和数据保留。正式发布后的渠道验收单独记录。
+- [x] Electron 自动更新本地升级链路：宿主、渠道和打包元数据已接入；本地签名的 0.0.1 → 0.0.2 已验证下载、签名校验、安装退出、升级重启及设置/数据文件保留，详见第八、九批。
+- [ ] 升级后页面存储实时读回：已在 LevelDB 原始文件检出测试键和标记；CDP 不可达，尚未通过升级后页面 API 确认当前键值。
+- [ ] 正式 Electron Release 发布与渠道可达性验收：与本地临时证书测试分开安排。
 - [x] 非 asset 自定义资源协议：已核对文件资源注册及全部调用；未注册协议返回 RESOURCE_PROTOCOL_NOT_REGISTERED，asset 沿用所属窗口授权。
 
 命令路由静态对照的候选（逐项排除宿主分支和已迁移的旧路径后处理）：
@@ -159,7 +161,7 @@
 - 第五批先区分独立子 WebView 的能力错误；第六批已接通嵌入式视图 API。
 - 合计复跑 13 项 Electron 与 10 项前端行为测试通过。第四、第五批隔离应用、开发服务和本地验证服务均已关闭。
 
-当前剩余：正式 Electron 更新产物的签名发布和跨版本升级验收。
+第五批结束时剩余：正式 Electron 更新产物的签名发布和跨版本升级验收。后续本地签名升级结果见第九批，当前待办以顶部队列为准。
 
 ## 第六批：SDK Sidecar 与独立子视图
 
@@ -202,9 +204,29 @@
 
 范围收口：主人确认沿用 Tauri 早期的本地签名、修改版本构建和覆盖测试方法。使用独立测试应用身份、临时代码签名证书、两个版本和打包器生成的更新元数据。验证下载与签名校验、安装退出、升级重启及已有配置保留；正式 Release 发布单独安排。
 
-- 当前环境仅有 Ubuntu VMware 客体。Windows Sandbox 功能启用需重启，已恢复原禁用设置，宿主机保持运行；新建 Windows 测试虚拟机的命令被执行策略拦截，未继续执行创建操作。
+- 上一轮准备时仅有 Ubuntu VMware 客体。Windows Sandbox 功能启用需重启，已恢复原禁用设置，宿主机保持运行；新建 Windows 测试虚拟机的命令被执行策略拦截，未继续执行创建操作。
 - 已使用当前完整应用代码构建 Windows x64 的 0.0.1、0.0.2 两个 NSIS 安装包，测试 appId、安装名和协议与日常应用分开。额外测试入口仅设置独立数据目录、loopback CDP 与生命周期记录，主程序和更新实现沿用当前构建，默认 Chromium sandbox 保持。
 - 两版本安装包、主程序及随包 Bun 均带同一临时证书签名；打包器生成的渠道 YAML、包尺寸、SHA-512、blockmap 与 publisherName 核对一致。构建未上传产物，源版本保持原样。证书信任加入前，Windows Authenticode 状态为 NotTrusted。
 - 真实 Windows 0.0.1 目录包通过生产页面 preload / IPC 检查到本地更新源中的 0.0.2，并下载真实安装器；系统尚未信任证书，返回 ERR_UPDATER_INVALID_SIGNATURE，进度未进入 Finished。此记录覆盖真实签名拒绝路径，实际安装尚未执行。
 - 宿主机临时证书信任操作触发系统安全确认，已取消；Root 信任库保持原样，任务签名私钥已从 My 证书库移除。后续在 Windows 客体中导入保留的公开 publisher.cer，再执行已安装 0.0.1 → 应用内下载 → 安装退出 → 0.0.2 重启及配置保持。完整升级项继续保留。
 - Electron 完整构建通过，包含主进程与前端类型检查、Vite 生产构建。测试应用与更新服务已退出，临时启动的 Ubuntu VM 已关机。安装包、公开证书、artifact-report.json、signature-report.json、runtime-result.json 及原始日志保存在 `.tmp/tauri-only-cleanup/batch8-upgrade/`。
+
+## 第九批：Windows 10 虚拟机复验
+
+状态：本地签名安装升级链路及持久化设置/数据文件核验完成；页面存储仅有磁盘记录证据，升级后页面实时读回未完成。正式 Release 发布与渠道验收仍待执行。以下保留各次尝试的历史记录。
+
+范围收口：复用第八批的两个本地签名安装包和公开证书，在主人提供的 Windows 10 VMware 客体执行安装升级。验证已安装的 0.0.1 经生产页面 preload / IPC 下载更新、安装退出、0.0.2 重启，以及真实应用设置、页面存储和数据文件保留。正式 Release 发布沿用原待办。
+
+- 已确认 Windows 10 客体运行、VMware Tools 正常。客体账户为空密码，VMware 拒绝远程进程操作；本轮采用主人在客体中执行一次启动命令、后续后台运行的方式，避免占用宿主机鼠标。
+- 验证脚本、临时传输服务和结果目录位于 `.tmp/tauri-only-cleanup/batch9-winvm/`。服务仅绑定 VMware NAT 的宿主地址，按本轮路径提供安装包、公开证书与脚本，并接收验证结果；限时退出。
+- 启动脚本仅在客体信任本轮测试证书，安装独立测试应用并运行升级验证；结束时移除本次新增的证书信任。测试应用、数据与日志保留供复查。升级安装器使用现有交互方式，出现完成页时由主人在客体确认。
+- 首次客体实测：独立 0.0.1 安装成功，安装包与已安装主程序的 Authenticode 均为 Valid；通过生产页面设置真实应用配置并完成 0.0.2 安装器下载。验证脚本遗漏 events.listen 的宿主登记，导致只挂页面监听时收不到进度事件；下载返回成功后脚本误判失败并主动关闭应用，安装升级尚未触发。本次新增的证书信任已移除。
+- 已修正验证脚本的事件登记、完成事件等待与注销，修正 Windows PowerShell 子进程退出码读取，并在失败清理后等待应用退出记录。原始结果保存在 `.tmp/tauri-only-cleanup/batch9-winvm/attempt1/`。脚本语法和延迟完成事件的订阅流程已检查，等待客体重跑，完整升级验收继续保留。
+
+- 第二次客体实测：已收到 Started / Finished，真实宿主接受安装并记录 0.0.1 正常退出，随后记录 0.0.2 从已安装目录启动；主人截图的关于页显示 0.0.2。升级重启后脚本连接 loopback CDP 返回 ECONNREFUSED，停在配置读回之前；当前结果对应验证通道中断。本次证书信任已移除。
+- 第二次记录保存在 `.tmp/tauri-only-cleanup/batch9-winvm/attempt2/`。升级安装与重启判定成立，剩余待办为已升级应用的配置、页面存储记录和数据文件读回。
+
+- 补查结果（21:02，`.tmp/tauri-only-cleanup/batch9-winvm/finish-result.json`）为 `status: passed`：结合第二次生命周期记录，确认 `0.0.1 → 0.0.2` 下载、安装退出与升级重启；已安装主程序版本为 `0.0.2.0`，SHA-256 与预期构建一致，签名者证书指纹匹配。持久化设置中的 `theme` / `themeColor` / `sidebarCollapsed` 与升级前逐字段一致，数据文件标记保持；测试证书不再位于脚本检查的 LocalMachine Root 信任位置。
+- 页面存储证据边界：补查脚本在测试 profile 的 LevelDB `.log/.ldb` 中检出测试键和标记，记录 `pageStorageRecordPreserved: true`；未通过页面 API 读回当前键值，原始文件命中也不等同于确认当前有效记录。loopback CDP 不可达的限制仍保留。按持久化文件核验口径，本地签名升级验收已完成；升级后渲染器实时读回未完成，正式 Release 发布与渠道可达性另行验收。
+- 22:16 经 SSH 复查未发现名称匹配 AIO/Electron 的运行进程，测试安装、数据与 updater 目录仍保留；该观察不判定此前进程的退出原因。
+- 客体远程通道已接通：旧 OpenSSH 服务端与客户端版本混杂，补生成主机密钥后自检仍以 `0xC0000139` 退出；改用官方 Win32-OpenSSH `10.4.0.0p1-Preview` 部署至 `C:\Program Files\OpenSSH` 后服务启动并监听 22。宿主机 `ssh -o BatchMode=yes win10-vm` 已实测进入客体 PowerShell 5.1 并具备管理员权限。后续脚本和文件复核可直接远程执行；桌面 GUI 启动仍需单独验证，连接入口见 `.agents/skills/aio-hub-local-workflow/SKILL.md`。

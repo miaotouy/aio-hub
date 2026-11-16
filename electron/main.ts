@@ -75,6 +75,7 @@ import {
 } from "./security";
 import { fileOperation, filePath } from "./filesystem";
 import { fileCommand } from "./file-commands";
+import { regexFileCommand } from "./regex-files";
 import { getSystemWallpapers, dragInputState } from "./desktop-system";
 import { DragSessions } from "./drag-sessions";
 import { desktopOpen } from "./desktop-open";
@@ -1539,6 +1540,9 @@ async function command(
     case "rebuild_catalog_index":
     case "find_duplicate_files":
       return assetManager.run(name, args);
+    case "validate_regex_pattern":
+    case "process_files_with_regex":
+      return regexFileCommand(app.getAppPath(), name, args);
     case "get_system_wallpapers":
       return getSystemWallpapers(app.getAppPath());
     case "get_app_config_dir":

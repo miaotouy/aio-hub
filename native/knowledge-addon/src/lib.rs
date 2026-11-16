@@ -15,6 +15,7 @@ mod raster_image;
 mod window_automation;
 mod external_player;
 mod system_wallpaper;
+mod regex_files;
 mod desktop_input;
 mod code_formatter;
 mod file_metadata;

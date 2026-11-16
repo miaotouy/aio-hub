@@ -15,7 +15,7 @@ Regex Applier 是一个批量正则表达式处理工具，其核心是 **双引
 
 - **后端引擎 (Rust)**:
   - **目的**: 提供高性能的 **批量文件处理**。用户可以将规则应用于整个目录，由后端完成读写操作。
-  - **实现**: 通过 Tauri `invoke` 调用 `process_files_with_regex` 命令。Rust 后端会遍历文件、读取内容、应用规则并写入新文件。
+  - **实现**: 通过平台 `invoke` 调用 `process_files_with_regex` 命令。Tauri 与 Electron Native Addon 复用 `src-tauri/src/regex_file_core.rs`，在阻塞任务线程中遍历文件、读取内容、应用规则并写入新文件。
   - **优势**: 性能远超前端，能够高效处理大量文件和大型文本，且不阻塞 UI。
 
 ### 1.2. 规则链与预设 (Rule Chain & Presets)
@@ -29,6 +29,8 @@ Regex Applier 是一个批量正则表达式处理工具，其核心是 **双引
 - **核心命令**: 在预设管理器（`PresetManager.vue`）中编辑或保存规则时，前端调用 `validate_regex_pattern` 命令校验单个规则。
 - **校验逻辑**: Rust 后端会尝试编译规则，并返回一个包含 `isValid`、`errorMessage` 和 `warning` 的结果。
 - **UI 反馈**: 预设管理器根据校验结果，在规则旁边显示警告或错误图标，提前告知用户哪些规则无法在后端批量处理时使用。
+
+批量结果沿用现有 `success_count`、`error_count`、`total_matches`、`duration_ms`、`errors` 与 `logs` 字段；兼容性校验返回 camelCase 字段。两端采用相同的规则解析、捕获替换和逐文件错误汇总。
 
 ## 2. 架构概览
 

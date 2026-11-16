@@ -19,6 +19,7 @@ mod commands;
 mod content_deduplicator;
 mod dir_search;
 mod file_operation_types;
+mod regex_file_core;
 mod symlink_mover;
 mod system_pulse;
 mod ocr;

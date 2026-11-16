@@ -116,3 +116,9 @@ sequenceDiagram
 
 - **新增算法**: 集成更多先进的颜色分析算法，如 K-Means 聚类。
 - **调色板工具**: 增加更多调色板管理功能，如锁定颜色、生成邻近色/互补色等。
+
+## Electron 批量处理接入（2026-11-16）
+
+扫描、颜色分析和归档算法统一位于 `src-tauri/src/color_picker_batch_core.rs`。Tauri command 与 Electron Native Addon 复用同一实现；扫描和分析在后台阻塞线程执行，SVG 使用相同 resvg 渲染与系统字体库。
+
+Electron 为每次任务创建独立 Native Runtime，内部任务 ID 与页面 ID 分开管理，避免不同窗口使用相同 ID 时相互取消。扫描/分析进度经有界队列交给所属窗口，命令回复等待进度事件尾部交付。刷新、崩溃、窗口关闭和退出会取消所属扫描/分析并撤回事件。归档沿用 copy / symlink 两种模式、四种目录结构、同名递增命名和逐项结果；磁盘空间及符号链接权限使用实际目录检查。

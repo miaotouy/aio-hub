@@ -35,10 +35,10 @@
 - [x] 主题目录图片 list_directory_images、壁纸 get_system_wallpapers；壁纸探测复用三系统原生实现。
 - [x] 头像缓存 read_app_data_file_binary；沿用应用目录的真实路径边界。
 - [x] 文件操作 copy_path_force / move_path_force / resolve_path_for_security / inspect_file_operation。
-- [ ] LLM Inspector 的代理启动、停止、状态和目标切换。
+- [x] LLM Inspector 的代理启动、停止、状态和目标切换。
 - [x] 正则批量应用与模式校验。
 - [x] OCR 临时文件写入和清理。
-- [ ] 图片配色批处理的扫描、分析、取消、链接权限与整理。
+- [x] 图片配色批处理的扫描、分析、取消、链接权限与整理。
 
 排除项：release_media_stream 仅由 Tauri Linux 媒体入口调用；background_runtime_start / call 在共享桥中按宿主分流，继续按其现有入口检查。
 
@@ -111,3 +111,22 @@
 - 运行材料位于 .tmp/tauri-only-cleanup/ 的 batch3-* 文件；隔离实例及所属开发服务已关闭。
 
 下一批优先接续 LLM Inspector 代理与图片配色批处理，其余补充队列仍按实际调用逐项核对。
+
+## 第四批：外部请求代理与图片配色批处理
+
+范围收口：补齐 LLM Inspector 启停、状态、目标更新及请求/响应/流事件；图片配色复用 Rust 扫描、分析、取消、磁盘/链接权限检查和归档实现。沿用当前工具输入与结果契约，图片任务按窗口隔离。其他补充队列继续推进。
+
+状态：已完成并验证，按请求检查代理、图片配色批处理分别提交。
+
+- 第四批实测发现：Windows 允许相同端口上的 127.0.0.1 服务与 0.0.0.0 监听并存，导致代理报告运行后 localhost 仍访问原服务。启动时增加本地地址占用探测，再执行正式监听；端口错误返回后仍可换端口启动。
+
+### 功能与验证
+
+- 请求代理沿用应用代理策略和已有网络传输，提供请求/响应/SSE 事件、请求头覆盖及运行中目标切换。监听成功后才报告运行；停止会结束监听和在途请求。前端先订阅事件再启动，避免漏掉首个请求。
+- 图片配色由 Tauri 与 Native Addon 共用 Rust 核心，覆盖递归扫描、栅格/SVG 分析、取消和四种目录归档结构。任务使用内部唯一标识隔离各窗口，进度在命令结束前排空，页面离开撤回任务。
+- 24 项 Electron 行为测试、1 项前端行为测试通过；前端/Electron 类型检查、平台隔离、Vite 生产构建、Tauri cargo check 和 Native Addon release 构建通过。
+- 真实 Windows Electron：从检查器组件启停并经平台 IPC 查询状态，本地 HTTP/SSE 请求进入页面记录；中文分块、压缩响应、请求头覆盖、目标切换、同端口重启和端口占用后的恢复通过。Dev Control 的两次点击超时后改用显式组件方法调用，该记录对应真实宿主链路。
+- 真实图片工作区：BMP/SVG 扫描、红/蓝色分析和完成进度通过；两万条分析任务在处理前取消并返回取消状态。复制与符号链接均生成归档，读取产物与源文件字节一致；当前 Windows 具备符号链接权限。
+- 本批实机环境为 Windows；macOS/Linux 留待对应系统验证。材料保存在忽略目录 .tmp/tauri-only-cleanup/ 的 batch4-* 文件。
+
+下一批核对通用 Sidecar 注册、独立子 WebView、自定义协议和自动更新。

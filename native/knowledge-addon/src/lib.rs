@@ -16,6 +16,7 @@ mod window_automation;
 mod external_player;
 mod system_wallpaper;
 mod regex_files;
+mod color_picker;
 mod desktop_input;
 mod code_formatter;
 mod file_metadata;

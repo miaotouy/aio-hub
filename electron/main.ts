@@ -77,6 +77,7 @@ import { fileOperation, filePath } from "./filesystem";
 import { fileCommand } from "./file-commands";
 import { regexFileCommand } from "./regex-files";
 import { tempFileCommand } from "./temp-files";
+import { ColorPicker } from "./color-picker";
 import { LlmInspector } from "./llm-inspector";
 import { NodeModelPreferences } from "../src/background-runtime/host/model-preferences";
 import { getSystemWallpapers, dragInputState } from "./desktop-system";
@@ -191,6 +192,7 @@ const agentControl = new AgentControl(app.getPath("userData"), {
   status: status => publish("agent-control:status", status),
 });
 const shellProcesses = new ShellProcesses(publishOwned);
+const colorPicker = new ColorPicker(hostRoot, publishOwned);
 const inspectorPreferences = new NodeModelPreferences(app.getPath("userData"));
 const llmInspector = new LlmInspector({
   emit: publishOwned,
@@ -893,6 +895,7 @@ async function createWindow(
     windowAutomation.disposeOwner(contentsId);
     externalPlayer.disposeOwner(contentsId);
     shellProcesses.disposeOwner(contentsId);
+    colorPicker.disposeOwner(contentsId);
     llmInspector.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
@@ -968,6 +971,7 @@ async function createWindow(
     windowAutomation.disposeOwner(contentsId);
     externalPlayer.disposeOwner(contentsId);
     shellProcesses.disposeOwner(contentsId);
+    colorPicker.disposeOwner(contentsId);
     llmInspector.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
@@ -996,6 +1000,7 @@ async function createWindow(
     windowAutomation.disposeOwner(contentsId);
     externalPlayer.disposeOwner(contentsId);
     shellProcesses.disposeOwner(contentsId);
+    colorPicker.disposeOwner(contentsId);
     llmInspector.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
@@ -1100,6 +1105,7 @@ const hostShutdown = new HostShutdown({
       () => codeFormatter.shutdown(),
        () => externalPlayer.shutdown(),
       () => shellProcesses.shutdown(),
+      () => colorPicker.shutdown(),
       () => llmInspector.shutdown(),
       () => dragSessions.shutdown(),
       () => llmChatPersistence.shutdown(),
@@ -1557,6 +1563,14 @@ async function command(
     case "get_inspector_status":
     case "update_inspector_target":
       return llmInspector.run(win.webContents.id, name, args);
+    case "color_picker_scan_images":
+    case "color_picker_cancel_scan":
+    case "color_picker_analyze_images":
+    case "color_picker_cancel_analyze":
+    case "color_picker_check_disk_space":
+    case "color_picker_check_symlink_permission":
+    case "color_picker_organize_images":
+      return colorPicker.run(win.webContents.id, name, args);
     case "write_temp_files":
     case "cleanup_temp_files":
       return tempFileCommand(app.getPath("userData"), name, args);

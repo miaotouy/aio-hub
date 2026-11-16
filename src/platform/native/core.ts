@@ -23,7 +23,11 @@ export const invoke: typeof tauri.invoke = getElectronBridge()
         args,
         options,
         // Result events and invoke replies use separate queues; retain listeners through the event fence.
-        ...(command === "dir_search"
+        ...([
+          "dir_search",
+          "color_picker_scan_images",
+          "color_picker_analyze_images",
+        ].includes(command)
           ? { __eventDrain: new ElectronChannel() }
           : {}),
       })) as typeof tauri.invoke)

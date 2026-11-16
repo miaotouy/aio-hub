@@ -82,7 +82,7 @@ bun run electron:package                # 使用正式版本号与可用的签�
 
 Windows 目录版入口为 `release-electron/win-unpacked/AIO Hub Electron.exe`，可直接双击。NSIS 安装器提供中英文、安装目录选择和独立快捷方式；便携版文件名带 `Portable`。应用标识、名称和产物目录与 Tauri 分开。
 
-本地构建使用 `<根版本>.build.<Git短提交号>`（正式版本追加 `-build.<Git短提交号>`），在生成的应用清单中写入版本，源版本文件保持原样。本地入口关闭自动证书发现和 Windows 可执行文件签名，保留图标与版本资源；正式入口可使用 electron-builder 的 `CSC_LINK` / `WIN_CSC_LINK` 等标准环境变量配置签名。首次构建可能下载 NSIS 等平台工具，按本机网络配置代理。
+本地构建使用 `<根版本>.build.<Git短提交号>`（正式版本追加 `-build.<Git短提交号>`），在生成的应用清单中写入版本，源版本文件保持原样。本地入口关闭自动证书发现和 Windows 可执行文件签名，保留图标与版本资源；正式 Windows/macOS 入口要求完成代码签名，缺少可用签名配置时构建失败；签名沿用 electron-builder 的 `CSC_LINK` / `WIN_CSC_LINK` 等标准环境变量。首次构建可能下载 NSIS 等平台工具，按本机网络配置代理。
 
 构建日志复用 `.tmp/build-logs/`。构建子进程默认使用 8 GiB 的 Node 堆上限；已在 `NODE_OPTIONS` 指定堆上限时沿用该设置。打包范围包含已构建宿主、原生扩展、前端与图标，启用 ASAR；canvases、skills 和独立 Bun 后台放入 resources。应用内更新使用独立的 Electron 发布元数据，发布步骤见[应用内更新发布说明](release-updater.md#electron-更新)。
 

@@ -60,6 +60,8 @@ module.exports = {
   ],
   artifactName: "AIO-Hub-Electron-${version}-${os}-${arch}.${ext}",
   publish: local ? null : [{ provider: "github", owner: "miaotouy", repo: "aio-hub" }],
+  // Official Windows/macOS builds require signing; --local keeps unsigned development builds.
+  forceCodeSigning: !local,
   generateUpdatesFilesForAllChannels: true,
   protocols: [{ name: "AIO Hub", schemes: ["aiohub"] }],
   win: {

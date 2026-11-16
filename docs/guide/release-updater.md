@@ -175,7 +175,7 @@ Tauri 现有 NSIS 模板已通过独立应用身份的 0.0.1 → 0.0.2 本地安
 
 Electron 与 Tauri 分别使用各自的安装包和更新元数据。正式 Electron 打包配置指向同一 GitHub 仓库，打包命令保持 --publish never，由发布操作统一上传产物。
 
-1. 在对应系统与 CPU 架构运行 bun run electron:package。Windows 使用正式代码签名配置生成 NSIS，macOS 使用签名配置生成 DMG 和 ZIP，Linux 生成 AppImage 与 deb。本地构建使用手动下载入口。
+1. 在对应系统与 CPU 架构运行 bun run electron:package。Windows 使用正式代码签名配置生成 NSIS，macOS 使用签名配置生成 DMG 和 ZIP，Linux 生成 AppImage 与 deb。正式 Windows/macOS 构建启用 forceCodeSigning，缺少可用签名配置时会失败。本地构建使用手动下载入口。
 2. 将生成的安装包、更新用 ZIP、blockmap 和渠道 YAML 一同上传对应桌面版本的 Release。稳定版使用 latest.yml、latest-mac.yml、latest-linux.yml；预发布按 alpha/beta 等版本渠道生成，并保留打包器生成的相关渠道文件。YAML 中的 URL、SHA-512 与安装包需来自同一次构建。
 3. Windows 正式构建保留签名和 publisherName 元数据，macOS 保留签名及发布所需的公证配置。上传后以已安装的旧版验证检查、下载、安装和重启；不得用手改哈希或关闭签名校验替代正式产物。
 4. 发布相同渠道的多个 CPU 架构时，汇总并核对渠道元数据中的架构文件，避免后上传的同名 YAML 覆盖其他架构。当前打包入口生成本机架构。

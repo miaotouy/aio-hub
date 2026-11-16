@@ -187,3 +187,13 @@
 ### 本轮收口
 
 清单中的本地功能接线已完成，保留正式 Electron 更新验收。后续需要带更新元数据的签名 Release 和两个可安装版本，再验证下载、签名校验、安装退出及升级重启。发布与安装步骤待主人授权后执行。
+
+## 第七批：正式更新产物的签名配置
+
+范围收口：补齐正式打包的签名要求，并核对现有发布材料。沿用 electron-builder 标准配置与本地构建入口。
+
+- 具体故障：原正式入口仅启用 signExecutable。签名配置缺失时，打包器会跳过签名并继续产出；这类产物无法证明正式升级所需的签名契约。现有 --local 入口已承接本地未签名构建。
+- 配置设置 forceCodeSigning: !local。正式 Windows/macOS 构建要求完成签名；缺少可用签名配置时构建失败。本地模式继续跳过签名与发布配置。沿用打包器的签名处理，无新增运行时状态。
+- 使用锁定的 electron-builder 26.18.0 执行 Windows 目录打包。隔离夹具清空签名环境配置：正式模式在签名步骤失败，本地模式生成未签名目录包；整个过程仅生成本地文件。Electron 类型检查通过。验证日志保存在 .tmp/tauri-only-cleanup/batch7-*；临时分发目录保留在 .tmp/tauri-only-cleanup/batch7-signing-fixture/output，当前执行策略拒绝递归清理。
+- 2026-11-16 通过公开 GitHub Releases API 核对当前 57 个 Release：最近发布为 2026-10-28，未发现 Electron 命名安装包或 YAML 更新元数据。查询投影保存于 .tmp/tauri-only-cleanup/electron-release-asset-audit.json。
+- 正式跨版本验收仍待可用签名配置、两个正式 Electron 版本及发布/安装授权；届时验证签名产物、渠道元数据、下载、安装退出与重启后的版本和数据保留。

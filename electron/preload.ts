@@ -19,6 +19,7 @@ import {
   IPC_ASSET,
   IPC_CHANNEL,
   IPC_FILE_WATCH,
+  IPC_WEBVIEW_PARENT,
   IPC_DRAG_DROP,
   IPC_FILE_DROP_FALLBACK,
 } from "./shared";
@@ -35,15 +36,27 @@ const bootstrap = process.argv.find((arg) =>
   arg.startsWith("--aio-bootstrap=")
 );
 if (process.isMainFrame && bootstrap) {
-  const { metadata, assetToken } = JSON.parse(
+  const { metadata, assetToken, dragDropEnabled } = JSON.parse(
     decodeURIComponent(bootstrap.slice("--aio-bootstrap=".length))
-  ) as { metadata: HostMetadata; assetToken: string };
+  ) as {
+    metadata: HostMetadata;
+    assetToken: string;
+    dragDropEnabled?: boolean;
+  };
+  let currentWindowLabel = metadata.webviewLabel
+    ? ((ipcRenderer.sendSync(IPC_WEBVIEW_PARENT) as string | null) ??
+      metadata.label)
+    : metadata.label;
+  ipcRenderer.on("aiohub:webview-parent", (_event, label: string) => {
+    currentWindowLabel = label;
+  });
   const dragDropListeners = new Set<
     (event: NativeDragDrop, preventDefault?: () => void) => void
   >();
   const bridge: ElectronBridge = {
     platform: "electron",
     metadata,
+    currentWindowLabel: () => currentWindowLabel,
     async request(
       operation: string,
       args?: Record<string, unknown>
@@ -105,21 +118,22 @@ if (process.isMainFrame && bootstrap) {
   contextBridge.exposeInMainWorld("aiohub", bridge);
   if (metadata.devControl)
     contextBridge.executeInMainWorld({ func: installDiagnostics });
-  installFileDragDrop(
-    document,
-    window,
-    (file) => webUtils.getPathForFile(file),
-    (event, preventDefault) => {
-      // Deliver before the page's bubbling drop handler so it can fuse one physical drop.
-      for (const listener of dragDropListeners) {
-        try {
-          listener(event, preventDefault);
-        } catch (error) {
-          console.error("文件拖放回调失败", error);
+  if (dragDropEnabled !== false)
+    installFileDragDrop(
+      document,
+      window,
+      (file) => webUtils.getPathForFile(file),
+      (event, preventDefault) => {
+        // Deliver before the page's bubbling drop handler so it can fuse one physical drop.
+        for (const listener of dragDropListeners) {
+          try {
+            listener(event, preventDefault);
+          } catch (error) {
+            console.error("文件拖放回调失败", error);
+          }
         }
-      }
-      ipcRenderer.send(IPC_DRAG_DROP, event);
-    },
-    (paths) => ipcRenderer.send(IPC_FILE_DROP_FALLBACK, paths)
-  );
+        ipcRenderer.send(IPC_DRAG_DROP, event);
+      },
+      (paths) => ipcRenderer.send(IPC_FILE_DROP_FALLBACK, paths)
+    );
 }

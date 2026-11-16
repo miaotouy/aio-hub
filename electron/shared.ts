@@ -35,6 +35,7 @@ export const IPC_CHANNEL = "aiohub:channel";
 export const IPC_FILE_DROP_FALLBACK = "aiohub:file-drop-fallback";
 export const IPC_DRAG_DROP = "aiohub:drag-drop";
 export const IPC_FILE_WATCH = "aiohub:file-watch";
+export const IPC_WEBVIEW_PARENT = "aiohub:webview-parent:current";
 export interface HostEvent<T = unknown> {
   event: string;
   id: number;
@@ -45,6 +46,7 @@ export type EventTarget = string | { kind: string; label?: string };
 export interface HostMetadata {
   platform: "electron";
   label: string;
+  webviewLabel?: string;
   appName: string;
   appVersion: string;
   /** Present only in explicitly controlled unpackaged launches. */
@@ -61,6 +63,7 @@ export interface HostMetadata {
 export interface ElectronBridge {
   readonly platform: "electron";
   readonly metadata: HostMetadata;
+  currentWindowLabel?(): string;
   request(
     operation: string,
     args?: Record<string, unknown>

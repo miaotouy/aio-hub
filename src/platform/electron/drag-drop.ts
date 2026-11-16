@@ -33,7 +33,7 @@ export async function onDragDropEvent(
 ): Promise<UnlistenFn> {
   const host = getElectronBridge();
   if (!host) throw new Error("Electron 拖放监听桥未就绪");
-  if (label === host.metadata.label) {
+  if (label === (host.metadata.webviewLabel ?? host.metadata.label)) {
     const id = ++nextId;
     let active = true;
     const stop = host.subscribeDragDrop((event, preventDefault) => {

@@ -586,3 +586,15 @@ LLM Inspector 支持外部 HTTP/SSE 代理的启动、停止、运行状态与�
 通用 Command.sidecar 使用 src-tauri/tauri.conf.json 的 bundle.externalBin 作为登记来源，与 Tauri 共用构建输入。例如声明 binaries/worker 后，为本机构建准备 src-tauri/binaries/worker-x86_64-pc-windows-msvc.exe，业务以 Command.sidecar("binaries/worker", args) 执行。macOS/Linux 输入沿用相应 Rust 目标三元组并保留可执行权限。当前包面向本机架构，缺少已声明的当前平台文件会中止构建。
 
 Electron 构建把登记表和可执行文件放入专用 sidecars 目录，打包后位于 resources/sidecars；SDK 执行只查询登记名称，支持 execute、spawn、中文/二进制输出、stdin 和所属进程停止。程序控制随页面释放，正在解析的启动请求也会取消。当前 externalBin 为空；新增程序时在同一声明中登记并提供各平台构建产物。插件 Sidecar 继续使用插件 manifest 和插件运行入口。
+
+## 独立子 WebView
+
+通过平台门面的 Webview(window, label, options) 在已有原生窗口中创建嵌入式 WebContentsView；getAllWebviews() 同时返回主页面与子视图，并保留各自父窗口标签。创建成功和失败沿用 tauri://created、tauri://error 事件。
+
+子视图位置和尺寸以逻辑像素创建，position()/size() 返回带转换方法的物理坐标对象；setPosition()/setSize() 接受逻辑/物理对象及 Position/Size 包装。setAutoResize(true) 从当前父窗口和视图边界记录比例。手动布局保留同级视图顺序，reparent() 更新原生父节点与页面当前窗口身份；子页面刷新时重新读取所属父窗口。显示、隐藏、焦点、背景色、页面缩放、浏览数据清理和目标事件沿用 SDK 方法；缩放遵循 Chromium 的页面缩放规则。
+
+应用页面沿用应用存储和网络会话，拥有独立的文档 IPC、资源授权与长任务归属。外部 HTTP/HTTPS 页面使用独立会话，可配置 userAgent、incognito、dataDirectory、proxyUrl 和 devtools。dataDirectory 使用绝对路径并与应用存储分开；隐私模式每次创建新会话。外部页面的权限请求统一拒绝，页面导航限于外部 HTTP/HTTPS，弹出窗口关闭。应用页面可通过 dragDropEnabled 配置原生拖放，zoomHotkeysEnabled 可启用 Ctrl/Command 加减与重置缩放。
+
+主页面的底层布局由 BrowserWindow 管理；主页面支持尺寸/位置查询、焦点、缩放、背景色、浏览数据清理和关闭。需要独立位置、尺寸、显隐或父窗口迁移时使用子视图；向主页面发送这类请求会得到 WEBVIEW_ROOT_LAYOUT_MANAGED。引擎专用创建选项在传入时返回带选项名的 WEBVIEW_OPTION_UNAVAILABLE，便于调用方定位。
+
+关闭父窗口会销毁其中的子视图；迁移成功后，旧父窗口的释放保留已迁出的视图。页面导航和渲染进程退出释放对应 IPC 订阅、文件监听及在途操作。创建失败或创建期间调用页面离开会回收视图与授权。

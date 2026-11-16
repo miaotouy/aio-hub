@@ -18,6 +18,7 @@ import { createBackgroundHostServices } from "./background-host-services";
 import {
   app,
   BrowserWindow,
+  WebContentsView,
   clipboard,
   ClipboardItem,
   dialog,
@@ -51,12 +52,14 @@ import {
   IPC_ASSET,
   IPC_CHANNEL,
   IPC_FILE_WATCH,
+  IPC_WEBVIEW_PARENT,
   IPC_DRAG_DROP,
   IPC_FILE_DROP_FALLBACK,
 } from "./shared";
 import { resolveUserDataPath } from "./data-path";
 import { PendingDeepLinks, readDeepLinks } from "./deep-links";
 import { HttpRequests } from "./http";
+import { ManagedWebviews, type ViewDocument } from "./managed-webviews";
 import { resolveSdkSidecar } from "./sdk-sidecars";
 import { ShellProcesses } from "./shell-processes";
 import { ExternalPlayer } from "./external-player";
@@ -225,13 +228,7 @@ const httpRequests = new HttpRequests((url, init, options) =>
 const sidecars = new Sidecars({
   root: app.getPath("userData"),
   workspaceRoot: devOrigin ? process.cwd() : undefined,
-  emit: (owner, event, payload) => {
-    const label = [...windows].find(
-      ([, candidate]) =>
-        !candidate.isDestroyed() && candidate.webContents.id === owner
-    )?.[0];
-    if (label) publish(event, payload, label);
-  },
+  emit: publishOwned,
 });
 const knowledge = new Knowledge(app.getPath("userData"), hostRoot);
 const recall = new Recall(app.getPath("userData"), hostRoot, undefined, (event, payload) => publish(event, payload), action => knowledge.withAccess(action));
@@ -341,12 +338,9 @@ const windowAutomation = new WindowAutomation({
 const webDistillery = new WebDistillery(app.getAppPath(), { networkOptions: () => distilleryNetworkOptions(app.getPath("userData")) });
 const contentDeduplicator = new ContentDeduplicator(app.getAppPath(), { trashItem: file => shell.trashItem(file), emit: publishOwned });
 const fileWatches = new FileWatches((owner, message) => {
-  const win = [...windows.values()].find(
-    (candidate) =>
-      !candidate.isDestroyed() && candidate.webContents.id === owner
-  );
-  if (!win || win.webContents.isDestroyed()) return false;
-  win.webContents.send(IPC_FILE_WATCH, message);
+  const document = documents().find(document => document.contents.id === owner);
+  if (!document || document.contents.isDestroyed()) return false;
+  document.contents.send(IPC_FILE_WATCH, message);
   return true;
 });
 const imageClipboard = new ImageClipboard({
@@ -499,11 +493,91 @@ const record = (value: unknown): Record<string, unknown> => {
     throw new Error("参数需为对象");
   return value as Record<string, unknown>;
 };
+function documentMetadata(windowLabel: string, webviewLabel?: string): HostMetadata {
+  const platform =
+    process.platform === "win32"
+      ? "windows"
+      : process.platform === "darwin"
+        ? "macos"
+        : "linux";
+  return {
+    platform: "electron",
+    label: windowLabel,
+    ...(webviewLabel ? { webviewLabel } : {}),
+    appName: "AIO Hub",
+    appVersion: app.getVersion(),
+    ...(devControl && !webviewLabel ? { devControl: true } : {}),
+    os: {
+      platform,
+      type: platform,
+      arch:
+        (
+          { x64: "x86_64", ia32: "x86", arm64: "aarch64" } as Record<
+            string,
+            string
+          >
+        )[os.arch()] ?? os.arch(),
+      version: os.release(),
+      hostname: os.hostname(),
+      locale: app.getLocale(),
+    },
+  };
+}
+function disposeDocument(contentsId: number) {
+  subscriptions.delete(contentsId);
+  httpRequests.disposeOwner(contentsId);
+  fileWatches.disposeOwner(contentsId);
+  clipboardMonitor.disposeOwner(contentsId);
+  ffmpeg.disposeOwner(contentsId);
+  gitCommands.disposeOwner(contentsId);
+  directoryTrees.disposeOwner(contentsId);
+  directoryJanitor.disposeOwner(contentsId);
+  contentDeduplicator.disposeOwner(contentsId);
+  directorySearch.disposeOwner(contentsId);
+  symlinkMover.disposeOwner(contentsId);
+  systemPulse.disposeOwner(contentsId);
+  webDistillery.disposeOwner(contentsId);
+  imageCapture.disposeOwner(contentsId);
+  windowAutomation.disposeOwner(contentsId);
+  externalPlayer.disposeOwner(contentsId);
+  shellProcesses.disposeOwner(contentsId);
+  colorPicker.disposeOwner(contentsId);
+  llmInspector.disposeOwner(contentsId);
+  appUpdates.disposeOwner(contentsId);
+  codeFormatter.disposeOwner(contentsId);
+  backgroundRuntime.disposeOwner(contentsId);
+  sidecars.disposeOwner(contentsId);
+  disposeSearchOwner(contentsId);
+  cancelWindowResize(contentsId);
+  dragSessions.disposeOwner(contentsId);
+  workspaceWindows.disposeOwner(contentsId);
+  canvasPreviews.disposeOwner(contentsId);
+  managedWebviews.disposeOwner(contentsId);
+}
+const managedWebviews = new ManagedWebviews({
+  windows, root: hostRoot, devOrigin,
+  metadata: (label, parent) => documentMetadata(parent, label) as unknown as Record<string, unknown>,
+  create: webPreferences => new WebContentsView({ webPreferences }),
+  sessionFromPath: directory => {
+    const isolated = session.fromPath(directory);
+    if (isolated === session.defaultSession) throw new Error("外部子视图需要使用独立于应用的存储目录");
+    return isolated;
+  },
+  scale: win => screen.getDisplayMatching(win.getBounds()).scaleFactor,
+  register: (document, token) => { tokens.set(document.contents.id, token); assets.set(token, new Map()); },
+  dispose: disposeDocument,
+  unregister: owner => { const token = tokens.get(owner); if (token) assets.delete(token); tokens.delete(owner); channelEpochs.delete(owner); },
+  publish: (event, payload, label) => publish(event, payload, { kind: "Webview", label }),
+});
+function documents(): ViewDocument[] {
+  return [...[...windows].filter(([,win]) => !win.isDestroyed()).map(([label,win]) => ({ label, windowLabel: label, window: win, contents: win.webContents })), ...managedWebviews.documents()];
+}
 function trusted(event: IpcMainInvokeEvent | IpcMainEvent): BrowserWindow {
-  const win = BrowserWindow.fromWebContents(event.sender);
+  const document = documents().find(document => document.contents === event.sender);
+  const win = document?.window;
   if (
     !win ||
-    !Array.from(windows.values()).includes(win) ||
+    !document ||
     event.senderFrame !== event.sender.mainFrame ||
     event.senderFrame?.origin !== (devOrigin ?? "aiohub://app") ||
     !isTrustedDocument(event.senderFrame?.url ?? "", devOrigin)
@@ -515,38 +589,30 @@ const targetLabel = (target?: EventTarget) =>
   typeof target === "string" ? target : target?.label;
 /** Deliver private operation events only to subscriptions in the owning document. */
 function publishOwned(owner: number, event: string, payload: unknown): boolean {
-  const entry = [...windows].find(([, win]) => !win.isDestroyed() &&
-    !win.webContents.isDestroyed() && win.webContents.id === owner);
-  if (!entry) return false;
+  const document = documents().find(document => !document.contents.isDestroyed() && document.contents.id === owner);
+  if (!document) return false;
   for (const [id, sub] of subscriptions.get(owner) ?? []) {
     if (sub.event !== event) continue;
     const scope = targetLabel(sub.target);
-    if (scope && scope !== entry[0]) continue;
-    entry[1].webContents.send(IPC_EVENT, { event, id, payload, windowLabel: entry[0] });
+    if (scope && scope !== document.label && !(typeof sub.target === "object" && sub.target.kind === "Window" && scope === document.windowLabel)) continue;
+    document.contents.send(IPC_EVENT, { event, id, payload, windowLabel: document.label });
   }
   return true;
 }
 function publish(event: string, payload?: unknown, target?: EventTarget) {
   const destination = targetLabel(target);
-  for (const [label, win] of windows) {
-    if (win.isDestroyed() || win.webContents.isDestroyed()) continue;
-    for (const [id, sub] of subscriptions.get(win.webContents.id) ?? []) {
+  for (const document of documents()) {
+    if (document.contents.isDestroyed()) continue;
+    for (const [id, sub] of subscriptions.get(document.contents.id) ?? []) {
       if (sub.event !== event) continue;
       const scope = targetLabel(sub.target);
-      if (
-        destination &&
-        (scope ? scope !== destination : label !== destination)
-      )
-        continue;
-      win.webContents.send(IPC_EVENT, {
-        event,
-        id,
-        payload,
-        windowLabel: destination,
-      });
+      const actual = typeof target === "object" && target.kind === "Window" ? document.windowLabel : document.label;
+      if (destination && (scope ? scope !== destination : actual !== destination)) continue;
+      document.contents.send(IPC_EVENT, { event, id, payload, windowLabel: destination });
     }
   }
 }
+
 function basePaths(): Record<number, string> {
   const data = app.getPath("userData");
   return {
@@ -807,38 +873,13 @@ async function createWindow(
     windowCall(label, "setFocus");
     return;
   }
+  if (managedWebviews.all().some(view => view.label === label)) throw new Error("标识已被子 WebView 使用：" + label);
   const route = typeof options.url === "string" ? options.url : "/";
   const url = new URL(route, devOrigin ?? "aiohub://app/");
   if (!isTrustedDocument(url.href, devOrigin))
     throw new Error("窗口仅允许加载应用页面");
   const token = randomUUID();
-  const platform =
-    process.platform === "win32"
-      ? "windows"
-      : process.platform === "darwin"
-        ? "macos"
-        : "linux";
-  const metadata: HostMetadata = {
-    platform: "electron",
-    label,
-    appName: "AIO Hub",
-    appVersion: app.getVersion(),
-    ...(devControl ? { devControl: true } : {}),
-    os: {
-      platform,
-      type: platform,
-      arch:
-        (
-          { x64: "x86_64", ia32: "x86", arm64: "aarch64" } as Record<
-            string,
-            string
-          >
-        )[os.arch()] ?? os.arch(),
-      version: os.release(),
-      hostname: os.hostname(),
-      locale: app.getLocale(),
-    },
-  };
+  const metadata = documentMetadata(label);
   const positive = (value: unknown, fallback: number) =>
     typeof value === "number" &&
     Number.isFinite(value) &&
@@ -897,34 +938,7 @@ async function createWindow(
     "did-start-navigation",
     (_event, _url, inPlace, isMainFrame) => {
       if (isMainFrame && !inPlace) {
-        subscriptions.delete(contentsId);
-        httpRequests.disposeOwner(contentsId);
-        fileWatches.disposeOwner(contentsId);
-        clipboardMonitor.disposeOwner(contentsId);
-        ffmpeg.disposeOwner(contentsId);
-        gitCommands.disposeOwner(contentsId);
-        directoryTrees.disposeOwner(contentsId);
-        directoryJanitor.disposeOwner(contentsId);
-        contentDeduplicator.disposeOwner(contentsId);
-    directorySearch.disposeOwner(contentsId);
-    symlinkMover.disposeOwner(contentsId);
-    systemPulse.disposeOwner(contentsId);
-    webDistillery.disposeOwner(contentsId);
-    imageCapture.disposeOwner(contentsId);
-    windowAutomation.disposeOwner(contentsId);
-    externalPlayer.disposeOwner(contentsId);
-    shellProcesses.disposeOwner(contentsId);
-    colorPicker.disposeOwner(contentsId);
-    llmInspector.disposeOwner(contentsId);
-    appUpdates.disposeOwner(contentsId);
-    codeFormatter.disposeOwner(contentsId);
-    backgroundRuntime.disposeOwner(contentsId);
-        sidecars.disposeOwner(contentsId);
-        disposeSearchOwner(contentsId);
-        cancelWindowResize(contentsId);
-        dragSessions.disposeOwner(contentsId);
-        workspaceWindows.disposeOwner(contentsId);
-        canvasPreviews.disposeOwner(contentsId);
+        disposeDocument(contentsId);
       }
     }
   );
@@ -971,65 +985,10 @@ async function createWindow(
         .catch((error) => reportTrayError("关闭主窗口失败", error));
     }
   });
-  win.webContents.on("render-process-gone", () => {
-    dragSessions.disposeOwner(contentsId);
-    workspaceWindows.disposeOwner(contentsId);
-    canvasPreviews.disposeOwner(contentsId);
-    httpRequests.disposeOwner(contentsId);
-    fileWatches.disposeOwner(contentsId);
-    clipboardMonitor.disposeOwner(contentsId);
-    ffmpeg.disposeOwner(contentsId);
-    gitCommands.disposeOwner(contentsId);
-    directoryTrees.disposeOwner(contentsId);
-    directoryJanitor.disposeOwner(contentsId);
-        contentDeduplicator.disposeOwner(contentsId);
-    directorySearch.disposeOwner(contentsId);
-    symlinkMover.disposeOwner(contentsId);
-    systemPulse.disposeOwner(contentsId);
-    webDistillery.disposeOwner(contentsId);
-    imageCapture.disposeOwner(contentsId);
-    windowAutomation.disposeOwner(contentsId);
-    externalPlayer.disposeOwner(contentsId);
-    shellProcesses.disposeOwner(contentsId);
-    colorPicker.disposeOwner(contentsId);
-    llmInspector.disposeOwner(contentsId);
-    appUpdates.disposeOwner(contentsId);
-    codeFormatter.disposeOwner(contentsId);
-    backgroundRuntime.disposeOwner(contentsId);
-    sidecars.disposeOwner(contentsId);
-    disposeSearchOwner(contentsId);
-    cancelWindowResize(contentsId);
-  });
+  win.webContents.on("render-process-gone", () => disposeDocument(contentsId));
   win.on("closed", () => {
-    dragSessions.disposeOwner(contentsId);
-    workspaceWindows.disposeOwner(contentsId);
-    canvasPreviews.disposeOwner(contentsId);
+    disposeDocument(contentsId);
     workspaceWindows.closed(label);
-    httpRequests.disposeOwner(contentsId);
-    fileWatches.disposeOwner(contentsId);
-    clipboardMonitor.disposeOwner(contentsId);
-    ffmpeg.disposeOwner(contentsId);
-    gitCommands.disposeOwner(contentsId);
-    directoryTrees.disposeOwner(contentsId);
-    directoryJanitor.disposeOwner(contentsId);
-        contentDeduplicator.disposeOwner(contentsId);
-    directorySearch.disposeOwner(contentsId);
-    symlinkMover.disposeOwner(contentsId);
-    systemPulse.disposeOwner(contentsId);
-    webDistillery.disposeOwner(contentsId);
-    imageCapture.disposeOwner(contentsId);
-    windowAutomation.disposeOwner(contentsId);
-    externalPlayer.disposeOwner(contentsId);
-    shellProcesses.disposeOwner(contentsId);
-    colorPicker.disposeOwner(contentsId);
-    llmInspector.disposeOwner(contentsId);
-    appUpdates.disposeOwner(contentsId);
-    codeFormatter.disposeOwner(contentsId);
-    backgroundRuntime.disposeOwner(contentsId);
-    sidecars.disposeOwner(contentsId);
-    disposeSearchOwner(contentsId);
-    cancelWindowResize(contentsId);
-    subscriptions.delete(contentsId);
     channelEpochs.delete(contentsId);
     tokens.delete(contentsId);
     assets.delete(token);
@@ -1130,6 +1089,7 @@ const hostShutdown = new HostShutdown({
       () => colorPicker.shutdown(),
       () => llmInspector.shutdown(),
       () => appUpdates.shutdown(),
+      () => managedWebviews.shutdown(),
       () => dragSessions.shutdown(),
       () => llmChatPersistence.shutdown(),
       async () => {
@@ -1262,7 +1222,9 @@ async function clearWindowConfigs() {
 async function command(
   name: string,
   args: Record<string, unknown>,
-  win: BrowserWindow
+  win: BrowserWindow,
+  contents = win.webContents,
+  documentLabel = [...windows].find(([, candidate]) => candidate === win)?.[0] ?? "main"
 ): Promise<unknown> {
   switch (name) {
     case "find_player_windows":
@@ -1275,7 +1237,7 @@ async function command(
     case "set_danmaku_overlay_zorder":
     case "bring_danmaku_overlay_to_top":
     case "set_danmaku_overlay_ignore_cursor":
-      return externalPlayer.run(win.webContents.id, name, args);
+      return externalPlayer.run(contents.id, name, args);
     case "background_runtime_get_status":
       return backgroundRuntime.getStatus();
     case "git_scan_repositories":
@@ -1322,7 +1284,7 @@ async function command(
     case "git_cancel_load":
     case "git_cancel_enrich":
     case "git_load_repository":
-      return gitCommands.runCommand(win.webContents.id, name, args);
+      return gitCommands.runCommand(contents.id, name, args);
     case "knowledge_initialize":
     case "knowledge_create_library":
     case "knowledge_update_library":
@@ -1356,7 +1318,7 @@ async function command(
     case "recall_export_backups":
     case "recall_cancel_backup_operation":
     case "recall_import_backup":
-      return recallBackup.run(name, args, win.webContents.id);
+      return recallBackup.run(name, args, contents.id);
     case "recall_list_retrieval_presets":
     case "recall_list_retrieval_modules":
     case "recall_get_retrieval_pipeline_template":
@@ -1419,7 +1381,7 @@ async function command(
       return desktopOpen(name, args, shell);
     case "format_code":
     case "code_formatter_status":
-      return codeFormatter.runCommand(win.webContents.id, name, args);
+      return codeFormatter.runCommand(contents.id, name, args);
     case "wa_get_windows":
     case "wa_get_self_pid":
     case "wa_get_pixel":
@@ -1428,11 +1390,11 @@ async function command(
     case "wa_send_keypress":
     case "wa_get_client_rect":
     case "wa_is_window_valid":
-      return windowAutomation.runCommand(win.webContents.id, name, args);
+      return windowAutomation.runCommand(contents.id, name, args);
     case "capture_screen_rect":
     case "check_native_ocr_availability":
     case "native_ocr":
-      return imageCapture.runCommand(win.webContents.id, name, args);
+      return imageCapture.runCommand(contents.id, name, args);
     case "distillery_quick_fetch":
     case "distillery_start_proxy":
     case "distillery_stop_proxy":
@@ -1444,10 +1406,10 @@ async function command(
     case "distillery_check_crypto":
     case "distillery_encrypt_cookie_values":
     case "distillery_decrypt_cookie_values":
-      return webDistillery.runCommand(win.webContents.id, name, args);
+      return webDistillery.runCommand(contents.id, name, args);
     case "start_pulse":
     case "stop_pulse":
-      return systemPulse.runCommand(win.webContents.id, name, args);
+      return systemPulse.runCommand(contents.id, name, args);
     case "validate_file_for_link":
     case "validate_files_for_link":
     case "preflight_symlink_operation":
@@ -1456,7 +1418,7 @@ async function command(
     case "cancel_move_operation":
     case "get_latest_operation_log":
     case "get_all_operation_logs":
-      return symlinkMover.runCommand(win.webContents.id, name, args);
+      return symlinkMover.runCommand(contents.id, name, args);
     case "dir_search":
     case "dir_search_cancel":
     case "dir_replace":
@@ -1464,19 +1426,19 @@ async function command(
     case "dir_replace_preview":
     case "dir_search_copy_files":
     case "dir_search_move_files":
-      return directorySearch.runCommand(win.webContents.id, name, args);
+      return directorySearch.runCommand(contents.id, name, args);
     case "scan_content_duplicates":
     case "stop_dedup_scan":
     case "read_file_content_for_diff":
     case "delete_duplicate_files":
-      return contentDeduplicator.runCommand(win.webContents.id, name, args);
+      return contentDeduplicator.runCommand(contents.id, name, args);
     case "analyze_directory_for_cleanup":
     case "cleanup_items":
     case "stop_directory_scan":
     case "stop_directory_cleanup":
-      return directoryJanitor.runCommand(win.webContents.id, name, args);
+      return directoryJanitor.runCommand(contents.id, name, args);
     case "generate_directory_tree":
-      return directoryTrees.generate(win.webContents.id, args);
+      return directoryTrees.generate(contents.id, args);
     case "check_ffmpeg_availability":
     case "check_command_version":
     case "run_ffmpeg_plan":
@@ -1485,16 +1447,16 @@ async function command(
     case "get_full_media_info":
     case "get_media_keyframes":
     case "extract_video_frames":
-      return ffmpeg.run(win.webContents.id, name, args);
+      return ffmpeg.run(contents.id, name, args);
     case "start_clipboard_monitor":
-      return clipboardMonitor.start(win.webContents.id);
+      return clipboardMonitor.start(contents.id);
     case "stop_clipboard_monitor":
-      return clipboardMonitor.disposeOwner(win.webContents.id);
+      return clipboardMonitor.disposeOwner(contents.id);
     case "get_clipboard_content_type":
-      return clipboardMonitor.contentType(win.webContents.id);
+      return clipboardMonitor.contentType(contents.id);
     case "get_system_fonts":
       return normalizeFontFamilies(
-        await win.webContents.executeJavaScript(FONT_FAMILIES_SCRIPT, true)
+        await contents.executeJavaScript(FONT_FAMILIES_SCRIPT, true)
       );
     case "search_media_generator_data":
       return searchMediaGeneratorData(app.getPath("userData"), args);
@@ -1513,27 +1475,27 @@ async function command(
     case "navigate_main_window_to_settings":
       return desktopControls.navigateToSettings(str(args.sectionId));
     case "start_drag_session":
-      return dragSessions.start(win.webContents.id, args.config);
+      return dragSessions.start(contents.id, args.config);
     case "end_drag_session":
-      return dragSessions.end(win.webContents.id, args.cancelled === true);
+      return dragSessions.end(contents.id, args.cancelled === true);
     case "begin_detach_session":
-      return workspaceWindows.begin(win.webContents.id, args.config);
+      return workspaceWindows.begin(contents.id, args.config);
     case "finalize_detach_session":
       return workspaceWindows.finalize(
-        win.webContents.id,
+        contents.id,
         str(args.sessionId),
         bool(args.shouldDetach)
       );
     case "update_detach_session_position":
       return workspaceWindows.updatePosition(
-        win.webContents.id,
+        contents.id,
         str(args.sessionId),
         Number(args.x),
         Number(args.y)
       );
     case "update_detach_session_status":
       return workspaceWindows.updateStatus(
-        win.webContents.id,
+        contents.id,
         str(args.sessionId),
         bool(args.canDetach)
       );
@@ -1549,7 +1511,7 @@ async function command(
     case "sidecar_spawn_resident":
     case "sidecar_send_command":
     case "sidecar_kill_resident":
-      return sidecars.run(win.webContents.id, name, args);
+      return sidecars.run(contents.id, name, args);
     case "detect_libreoffice_path":
     case "detect_asset_manager_document_converters":
     case "check_asset_manager_document_converter":
@@ -1584,12 +1546,12 @@ async function command(
     case "find_duplicate_files":
       return assetManager.run(name, args);
     case "download_app_update":
-      return appUpdates.download(win.webContents.id, args);
+      return appUpdates.download(contents.id, args);
     case "start_llm_inspector":
     case "stop_llm_inspector":
     case "get_inspector_status":
     case "update_inspector_target":
-      return llmInspector.run(win.webContents.id, name, args);
+      return llmInspector.run(contents.id, name, args);
     case "color_picker_scan_images":
     case "color_picker_cancel_scan":
     case "color_picker_analyze_images":
@@ -1597,7 +1559,7 @@ async function command(
     case "color_picker_check_disk_space":
     case "color_picker_check_symlink_permission":
     case "color_picker_organize_images":
-      return colorPicker.run(win.webContents.id, name, args);
+      return colorPicker.run(contents.id, name, args);
     case "write_temp_files":
     case "cleanup_temp_files":
       return tempFileCommand(app.getPath("userData"), name, args);
@@ -1693,13 +1655,13 @@ async function command(
       if (typeof args.enabled !== "boolean") throw new Error("enabled 需要布尔值");
       return agentControl.configure(args.enabled);
     case "agent_control_ready":
-      return agentControl.ready([...windows].find(([, candidate]) => candidate === win)![0]);
+      return agentControl.ready(documentLabel);
     case "agent_control_reply":
-      return agentControl.reply([...windows].find(([, candidate]) => candidate === win)![0], str(args.id), args.reply as import("../src/services/agent-control/protocol").ControlReply);
+      return agentControl.reply(documentLabel, str(args.id), args.reply as import("../src/services/agent-control/protocol").ControlReply);
     case "dev_control_identity":
       return devControlIdentity(
         devControl,
-        Array.from(windows).find(([, candidate]) => candidate === win)![0],
+        documentLabel,
         process.pid
       );
     case "frontend_probe_ready":
@@ -1789,7 +1751,7 @@ async function operation(
     case "http.cancel":
       return httpRequests.cancel(event.sender.id, str(args.id));
     case "deep-link.current":
-      return win === windows.get("main") ? deepLinks.take() : null;
+      return event.sender === windows.get("main")?.webContents ? deepLinks.take() : null;
     case "command": {
       const owner = event.sender.id,
         epoch = channelEpochs.get(owner) ?? 0;
@@ -1802,7 +1764,7 @@ async function operation(
         return await command(
           str(args.command),
           args.args === undefined ? {} : record(args.args),
-          win
+          win, event.sender, documents().find(document => document.contents === event.sender)!.label
         );
       } finally {
         if (
@@ -1821,6 +1783,12 @@ async function operation(
       );
     case "path":
       return pathOperation(str(args.method), args.args as unknown[]);
+    case "webview.create":
+      return managedWebviews.create(event.sender.id, str(args.windowLabel), str(args.label), record(args.options));
+    case "webview.all":
+      return managedWebviews.all();
+    case "webview.call":
+      return managedWebviews.call(str(args.label), str(args.method), args.value);
     case "window.labels":
       return Array.from(windows.keys());
     case "window.create":
@@ -1976,10 +1944,16 @@ ipcMain.handle(
     }
   }
 );
+ipcMain.on(IPC_WEBVIEW_PARENT, event => {
+  try {
+    trusted(event);
+    event.returnValue = documents().find(document => document.contents === event.sender)?.windowLabel ?? null;
+  } catch { event.returnValue = null; }
+});
 ipcMain.on(IPC_FILE_DROP_FALLBACK, (event, paths: unknown) => {
   try {
-    const win = trusted(event);
-    const label = [...windows].find(([, candidate]) => candidate === win)?.[0];
+    trusted(event);
+    const label = documents().find(document => document.contents === event.sender)?.label;
     if (!label) return;
     const drop = parseNativeDragDrop({
       type: "drop",
@@ -1993,8 +1967,8 @@ ipcMain.on(IPC_FILE_DROP_FALLBACK, (event, paths: unknown) => {
 });
 ipcMain.on(IPC_DRAG_DROP, (event, value: unknown) => {
   try {
-    const win = trusted(event);
-    const label = [...windows].find(([, candidate]) => candidate === win)?.[0];
+    trusted(event);
+    const label = documents().find(document => document.contents === event.sender)?.label;
     if (!label) return;
     const drop = parseNativeDragDrop(value);
     const payload = drop.type === "leave" ? undefined : drop;
@@ -2040,9 +2014,7 @@ void app
       allowLocalFonts(
         permission,
         !!contents &&
-          [...windows.values()].some(
-            (win) => !win.isDestroyed() && win.webContents === contents
-          ),
+          documents().some(document => document.contents === contents),
         details.isMainFrame,
         details.requestingUrl,
         contents?.getURL() ?? "",

@@ -216,7 +216,7 @@ export class ElectronWindow {
 }
 export const getCurrentWindow = () =>
   new ElectronWindow(
-    getElectronBridge()?.metadata.label ?? "main",
+    getElectronBridge()?.currentWindowLabel?.() ?? getElectronBridge()?.metadata.label ?? "main",
     undefined,
     true
   );

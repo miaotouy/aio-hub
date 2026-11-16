@@ -13,25 +13,16 @@
 // limitations under the License.
 
 import * as tauri from "@tauri-apps/api/webview";
-import { onDragDropEvent } from "../electron/drag-drop";
-import { getElectronBridge, unsupported } from "../electron/client";
+import { ElectronWebview } from "../electron/webview";
+import { getElectronBridge } from "../electron/client";
 export * from "@tauri-apps/api/webview";
-
 export const getCurrentWebview: typeof tauri.getCurrentWebview =
   getElectronBridge()
-    ? ((() => ({
-        label: getElectronBridge()!.metadata.label,
-        onDragDropEvent: (handler: Parameters<typeof onDragDropEvent>[1]) =>
-          onDragDropEvent(getElectronBridge()!.metadata.label, handler),
-      })) as unknown as typeof tauri.getCurrentWebview)
+    ? (ElectronWebview.getCurrent as unknown as typeof tauri.getCurrentWebview)
     : tauri.getCurrentWebview;
 export const getAllWebviews: typeof tauri.getAllWebviews = getElectronBridge()
-  ? async () => unsupported("独立 WebView")
+  ? (ElectronWebview.getAll as unknown as typeof tauri.getAllWebviews)
   : tauri.getAllWebviews;
 export const Webview: typeof tauri.Webview = getElectronBridge()
-  ? (class {
-      constructor() {
-        unsupported("独立 WebView");
-      }
-    } as unknown as typeof tauri.Webview)
+  ? (ElectronWebview as unknown as typeof tauri.Webview)
   : tauri.Webview;

@@ -25,7 +25,7 @@
 
 - [x] 通用 Shell Command：接通 execute / spawn、输出事件、stdin 和窗口归属；Web Canvas 已通过真实宿主启动外部编辑器。
 - [x] 通用 Sidecar SDK：复用 bundle.externalBin 注册、目标后缀产物与独立资源分发；execute/spawn/stdin/kill 沿用 ShellProcesses，插件 Sidecar 保留现有入口。
-- [ ] 独立子 WebView：核对业务调用和嵌入式 WebContents 语义，保持与窗口入口的区分。
+- [x] 独立子 WebView：以 WebContentsView 嵌入父窗口，接通创建、枚举、布局、事件、存储隔离与生命周期。
 - [ ] Electron 自动更新：宿主、渠道和打包元数据已接入；待正式签名产物发布与跨版本安装验收。
 - [x] 非 asset 自定义资源协议：已核对文件资源注册及全部调用；未注册协议返回 RESOURCE_PROTOCOL_NOT_REGISTERED，asset 沿用所属窗口授权。
 
@@ -147,8 +147,8 @@
 
 ### SDK 核对
 
-- 通用 Command.sidecar 在当前桌面源码中没有消费者；Tauri bundle 也未声明 externalBin。现有插件 Sidecar 继续通过 manifest 解析与插件运行入口。SDK 程序注册及打包契约保留后续实现。
-- 当前 Webview 消费者只调用 getCurrentWebview().onDragDropEvent，已由 Electron preload 适配。源码中没有独立 new Webview 或 getAllWebviews 的业务调用；嵌入式子视图兼容 API 仍保留在清单。
+- 通用 Command.sidecar 在当前桌面源码中没有消费者；Tauri bundle 也未声明 externalBin。现有插件 Sidecar 继续通过 manifest 解析与插件运行入口。SDK 程序注册及打包契约已在第六批补齐。
+- 当前 Webview 消费者只调用 getCurrentWebview().onDragDropEvent，已由 Electron preload 适配。源码中没有独立 new Webview 或 getAllWebviews 的业务调用；嵌入式子视图兼容 API 已在第六批补齐。
 - 当前文件路径转换均使用默认 asset 协议；aiohub 的应用页面、Canvas 预览与深链分别由已有入口处理。Tauri 未注册其他文件资源协议。
 
 - 更新相关验证：8 项 Electron 行为测试、8 项前端行为测试通过；前端/Electron 类型检查、平台隔离、Vite 生产构建、宿主打包编译和依赖供应链检查通过。材料位于忽略目录 .tmp/tauri-only-cleanup/ 的 batch5-* 文件。
@@ -156,16 +156,16 @@
 ### 未注册能力的错误区分
 
 - 未注册的文件资源协议在授权路径前返回协议错误；SDK Sidecar 在启动进程前返回 SIDECAR_NOT_REGISTERED。两类错误分别有行为测试覆盖。
-- 独立子 WebView 保留明确的能力未接入错误，移除通用建议切换 Tauri 的文案。
+- 第五批先区分独立子 WebView 的能力错误；第六批已接通嵌入式视图 API。
 - 合计复跑 13 项 Electron 与 10 项前端行为测试通过。第四、第五批隔离应用、开发服务和本地验证服务均已关闭。
 
-剩余施工：通用 SDK Sidecar 注册/打包、独立子 WebView，以及正式 Electron 更新产物的发布和升级验收。
+当前剩余：正式 Electron 更新产物的签名发布和跨版本升级验收。
 
 ## 第六批：SDK Sidecar 与独立子视图
 
 范围收口：通用 Sidecar 复用 Tauri externalBin 声明和目标后缀产物，构建时登记并随 Electron 分发，运行时通过现有 ShellProcesses 执行；独立子 WebView 采用嵌入式视图，补齐创建、枚举、布局、事件与父窗口回收。沿用现有 IPC 信任、资源授权和生命周期，当前应用页面与外部页面的权限分别处理。更新签名发布验收保持原待办。
 
-状态：实施中。
+状态：SDK Sidecar、独立子视图代码及 Windows 本地宿主验证已完成。正式更新产物的发布与升级验收继续按原待办推进。
 
 ### Sidecar 实施记录
 
@@ -173,3 +173,17 @@
 - SDK 使用声明的原始名称查询注册表，执行时解析真实路径并保持在资源目录中；缺少登记、缺少产物和越界文件有各自错误。插件 Sidecar 的 manifest 和入口保持原有行为。
 - 异步解析产物期间若页面离开，延迟完成后直接取消启动，避免页面销毁后新进程失去所有者；仅增加本次启动期间的占用记录，结束即释放。
 - 9 项相关行为测试通过，覆盖构建/执行、移除登记后清理旧产物、越界、启动期间销毁及既有 Shell 契约；真实 Windows Electron SDK 以隔离注册夹具验证 execute 退出码、中文参数、spawn/stdin/close 和未登记程序拒绝。
+
+### 独立子视图实施记录
+
+- 新增 ManagedWebviews 与 ElectronWebview 适配，子视图作为父窗口 contentView 的原生子节点。支持创建、按标签查询、根/子视图枚举、逻辑与物理坐标、比例自动布局、显示/隐藏、焦点、缩放、背景色、事件与迁移父窗口。
+- 应用子页面通过自己的 WebContents 身份使用 IPC、事件、文件监听和资源授权；迁移及后续页面刷新后，getCurrentWindow() 返回新父窗口。外部 HTTP/HTTPS 页面使用独立 Session，可选择隐私模式、绝对存储目录和 HTTP/SOCKS5 代理，权限请求统一拒绝，应用源导航受限。
+- 页面导航、渲染退出、父窗口销毁与应用退出沿用文档所有者回收。迁移后的视图随新父窗口管理；加载失败和创建期间页面离开会清理原生视图与授权。execute 任务随文档取消，spawn 保留既有外部编辑器生命周期约定。
+- 主页面沿用 BrowserWindow 的布局：支持当前位置/尺寸查询、焦点、缩放、背景色和浏览数据操作；独立布局与显隐操作由子视图 API 承担。Electron 的主视图没有公开的独立布局对象，相关请求返回 WEBVIEW_ROOT_LAYOUT_MANAGED。其他引擎专用选项按名称返回 WEBVIEW_OPTION_UNAVAILABLE。
+- 23 项相关 Electron 行为测试通过；SDK 坐标包装与既有拖放行为共 3 项前端测试通过。前端/Electron 类型检查、平台隔离与 Vite 生产构建通过。
+- 真实 Windows Electron 验证应用子页面 IPC、资源读取、Shell execute、文件监听、目标事件、DPI 坐标、比例布局、显示/隐藏和缩放；验证迁移后关闭旧父窗口仍可调用，新父窗口销毁后回收，以及根页面刷新时关闭子视图并取消在途 execute。外部页面验证无应用桥接、权限拒绝、应用源跳转拦截与指定存储目录。
+- Dev Control 场景通过显式 eval 调用公开 SDK。子页面渲染截图和行为记录保存在忽略目录 .tmp/tauri-only-cleanup/batch6-*；主窗口组合截图在当前桌面会话中捕获受限，子页面已单独捕获。缩放快捷键由宿主事件行为测试覆盖。
+
+### 本轮收口
+
+清单中的本地功能接线已完成，保留正式 Electron 更新验收。后续需要带更新元数据的签名 Release 和两个可安装版本，再验证下载、签名校验、安装退出及升级重启。发布与安装步骤待主人授权后执行。

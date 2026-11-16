@@ -58,7 +58,8 @@ module.exports = {
     { from: "public/agent-presets", to: "agent-presets" },
   ],
   artifactName: "AIO-Hub-Electron-${version}-${os}-${arch}.${ext}",
-  publish: null,
+  publish: local ? null : [{ provider: "github", owner: "miaotouy", repo: "aio-hub" }],
+  generateUpdatesFilesForAllChannels: true,
   protocols: [{ name: "AIO Hub", schemes: ["aiohub"] }],
   win: {
     target: ["nsis", "portable"],
@@ -82,7 +83,7 @@ module.exports = {
     artifactName: "AIO-Hub-Electron-${version}-${arch}-Portable.${ext}",
   },
   mac: {
-    target: ["dmg"],
+    target: ["dmg", "zip"],
     icon: "src-tauri/icons/icon.icns",
     category: "public.app-category.developer-tools",
     ...(local ? { identity: null } : {}),

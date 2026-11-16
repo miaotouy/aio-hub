@@ -26,7 +26,7 @@
 - [x] 通用 Shell Command：接通 execute / spawn、输出事件、stdin 和窗口归属；Web Canvas 已通过真实宿主启动外部编辑器。
 - [ ] 通用 Sidecar SDK：当前无配置入口和业务调用，后续按正式的程序注册与打包契约接入。插件 Sidecar 保留现有入口。
 - [ ] 独立子 WebView：核对业务调用和嵌入式 WebContents 语义，保持与窗口入口的区分。
-- [ ] Electron 自动更新：对齐发布渠道、安装包、签名和更新流程。
+- [ ] Electron 自动更新：宿主、渠道和打包元数据已接入；待正式签名产物发布与跨版本安装验收。
 - [ ] 非 asset 自定义资源协议：核对实际协议注册和调用，按注册情况给出精确错误。
 
 命令路由静态对照的候选（逐项排除宿主分支和已迁移的旧路径后处理）：
@@ -130,3 +130,25 @@
 - 本批实机环境为 Windows；macOS/Linux 留待对应系统验证。材料保存在忽略目录 .tmp/tauri-only-cleanup/ 的 batch4-* 文件。
 
 下一批核对通用 Sidecar 注册、独立子 WebView、自定义协议和自动更新。
+
+## 第五批：更新宿主与剩余 SDK 核对
+
+范围收口：Electron 更新使用独立发布元数据，接通稳定/预发布检查、进度、取消与安装退出，保留便携包和开发环境的下载入口。核对通用 Sidecar、独立子 WebView 和文件资源协议的当前注册及业务调用。正式签名 Release 的安装验证依赖对应发布产物，记录实测边界。
+
+状态：宿主实现与相关验证完成，正式发布验收继续保留。
+
+### 更新实现与验证
+
+- 接入 electron-updater，稳定/预发布渠道沿用用户设置，禁止自动下载、普通退出自动安装和降级；用户确认安装后，由现有宿主收尾保存数据并交给安装器。
+- 更新句柄按窗口归属，重复检查释放旧句柄，页面离开取消下载；进度使用已有事件完成屏障。前端检查失败恢复可重试状态，并释放迟到的更新句柄。
+- 正式打包生成 Electron 渠道 YAML 和平台安装包，macOS 增加 ZIP；本地构建沿用手动更新。手动回退只选择当前系统、架构与安装方式的 Electron 包，稳定渠道过滤预发布，空渠道有独立提示。
+- 真实 Windows Electron 通过平台 SDK 验证开发安装方式的下载回退；关于页以受控 Release 数据验证更新弹窗、目标包与手动下载状态。独立真实 Electron 传输验证本地 YAML、完整下载、SHA-512 错误拒绝和取消，全程使用验证文件。
+- 正式签名安装包的实际升级重启尚待对应 Release；现有 CI 为 Tauri 发布流程，Electron 上传步骤已补入发布说明。本批未触发发布或安装。
+
+### SDK 核对
+
+- 通用 Command.sidecar 在当前桌面源码中没有消费者；Tauri bundle 也未声明 externalBin。现有插件 Sidecar 继续通过 manifest 解析与插件运行入口。SDK 程序注册及打包契约保留后续实现。
+- 当前 Webview 消费者只调用 getCurrentWebview().onDragDropEvent，已由 Electron preload 适配。源码中没有独立 new Webview 或 getAllWebviews 的业务调用；嵌入式子视图兼容 API 仍保留在清单。
+- 当前文件路径转换均使用默认 asset 协议；aiohub 的应用页面、Canvas 预览与深链分别由已有入口处理。Tauri 未注册其他文件资源协议。
+
+- 更新相关验证：8 项 Electron 行为测试、8 项前端行为测试通过；前端/Electron 类型检查、平台隔离、Vite 生产构建、宿主打包编译和依赖供应链检查通过。材料位于忽略目录 .tmp/tauri-only-cleanup/ 的 batch5-* 文件。

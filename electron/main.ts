@@ -79,6 +79,8 @@ import { regexFileCommand } from "./regex-files";
 import { tempFileCommand } from "./temp-files";
 import { ColorPicker } from "./color-picker";
 import { LlmInspector } from "./llm-inspector";
+import { AppUpdates } from "./app-updates";
+import { autoUpdater } from "electron-updater";
 import { NodeModelPreferences } from "../src/background-runtime/host/model-preferences";
 import { getSystemWallpapers, dragInputState } from "./desktop-system";
 import { DragSessions } from "./drag-sessions";
@@ -192,6 +194,22 @@ const agentControl = new AgentControl(app.getPath("userData"), {
   status: status => publish("agent-control:status", status),
 });
 const shellProcesses = new ShellProcesses(publishOwned);
+const appUpdates = new AppUpdates({
+  version: app.getVersion(),
+  available: async () => {
+    if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_FILE || (process.platform === "linux" && !process.env.APPIMAGE)) return false;
+    return fs.access(path.join(process.resourcesPath, "app-update.yml")).then(() => true, () => false);
+  },
+  create: () => autoUpdater,
+  emit: publishOwned,
+  report: error => {
+    console.error("应用更新失败", error);
+    if (hostDrained) {
+      dialog.showErrorBox("更新安装失败", "请重新启动应用，或从发布页下载安装包。\n" + error.message);
+      app.exit(1);
+    }
+  },
+});
 const colorPicker = new ColorPicker(hostRoot, publishOwned);
 const inspectorPreferences = new NodeModelPreferences(app.getPath("userData"));
 const llmInspector = new LlmInspector({
@@ -897,6 +915,7 @@ async function createWindow(
     shellProcesses.disposeOwner(contentsId);
     colorPicker.disposeOwner(contentsId);
     llmInspector.disposeOwner(contentsId);
+    appUpdates.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
         sidecars.disposeOwner(contentsId);
@@ -973,6 +992,7 @@ async function createWindow(
     shellProcesses.disposeOwner(contentsId);
     colorPicker.disposeOwner(contentsId);
     llmInspector.disposeOwner(contentsId);
+    appUpdates.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
     sidecars.disposeOwner(contentsId);
@@ -1002,6 +1022,7 @@ async function createWindow(
     shellProcesses.disposeOwner(contentsId);
     colorPicker.disposeOwner(contentsId);
     llmInspector.disposeOwner(contentsId);
+    appUpdates.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
     sidecars.disposeOwner(contentsId);
@@ -1107,6 +1128,7 @@ const hostShutdown = new HostShutdown({
       () => shellProcesses.shutdown(),
       () => colorPicker.shutdown(),
       () => llmInspector.shutdown(),
+      () => appUpdates.shutdown(),
       () => dragSessions.shutdown(),
       () => llmChatPersistence.shutdown(),
       async () => {
@@ -1121,7 +1143,9 @@ const hostShutdown = new HostShutdown({
   exit: (code) => {
     dataDirectoryLock?.release();
     hostDrained = true;
-    if (code === 0) app.quit();
+    const install = code === 0 ? appUpdates.takeInstallation() : undefined;
+    if (install) install();
+    else if (code === 0) app.quit();
     else app.exit(code);
   },
 });
@@ -1558,6 +1582,8 @@ async function command(
     case "rebuild_catalog_index":
     case "find_duplicate_files":
       return assetManager.run(name, args);
+    case "download_app_update":
+      return appUpdates.download(win.webContents.id, args);
     case "start_llm_inspector":
     case "stop_llm_inspector":
     case "get_inspector_status":
@@ -1900,11 +1926,17 @@ async function operation(
       return shellProcesses.write(event.sender.id, Number(args.pid), args.data);
     case "shell.kill":
       return shellProcesses.kill(event.sender.id, Number(args.pid));
+    case "updater.target":
+      return { platform: process.platform, arch: process.arch, kind: process.env.PORTABLE_EXECUTABLE_FILE ? "portable" : process.platform === "linux" ? (process.env.APPIMAGE ? "appimage" : "deb") : process.platform === "darwin" ? "dmg" : "nsis" };
+    case "updater.check":
+      return appUpdates.check(event.sender.id, args);
+    case "updater.install":
+      return appUpdates.install(event.sender.id, args.id);
+    case "updater.close":
+      return appUpdates.close(event.sender.id, args.id);
     case "process.relaunch":
-      app.relaunch();
-      quitting = true;
-      app.quit();
-      return;
+      if (!appUpdates.hasPendingInstall) app.relaunch();
+      return exitApplication(0);
     case "process.exit":
       return exitApplication(Number(args.code) || 0);
     default:

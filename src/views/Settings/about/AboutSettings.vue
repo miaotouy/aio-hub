@@ -120,7 +120,11 @@ const checkUpdate = async (event?: MouseEvent) => {
         customMessage.success("已强制显示更新弹窗 (Alt Key Detected)");
       }
     } else {
-      customMessage.success("当前已是最新版本");
+      customMessage.success(
+        result.reason === "no-compatible-release"
+          ? "当前渠道暂无适用于此安装方式的更新"
+          : "当前已是最新版本"
+      );
     }
   } catch (error) {
     errorHandler.error(error as Error, "检查更新失败", { showToUser: true });

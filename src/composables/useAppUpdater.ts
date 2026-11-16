@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { computed, markRaw, ref, shallowRef } from "vue";
+import { computed, markRaw, onScopeDispose, ref, shallowRef } from "vue";
 import type { DownloadEvent, Update } from "@/platform/native/updater";
 import {
   checkForAppUpdate,
@@ -43,6 +43,11 @@ export function useAppUpdater() {
   const contentLength = ref<number | null>(null);
   const lastError = ref<string | null>(null);
   const updateChannel = ref<UpdateChannel>("stable");
+  let disposed = false;
+  onScopeDispose(() => {
+    disposed = true;
+    void updateResource.value?.close().catch(() => {});
+  });
 
   function initChannel(currentVersion: string) {
     updateChannel.value = getActiveUpdateChannel(currentVersion);
@@ -98,18 +103,28 @@ export function useAppUpdater() {
     lastError.value = null;
     resetDownloadProgress();
 
-    const result = await checkForAppUpdate(options);
-    if (!result.available || !result.info) {
-      updateInfo.value = null;
+    try {
+      await updateResource.value?.close();
       updateResource.value = null;
-      status.value = "not-available";
+      updateInfo.value = null;
+      const result = await checkForAppUpdate(options);
+      if (disposed) {
+        await result.update?.close();
+        return result;
+      }
+      if (!result.available || !result.info) {
+        status.value = "not-available";
+        return result;
+      }
+      updateInfo.value = result.info;
+      updateResource.value = result.update ? markRaw(result.update) : null;
+      status.value = "available";
       return result;
+    } catch (error) {
+      status.value = "failed";
+      lastError.value = error instanceof Error ? error.message : String(error);
+      throw error;
     }
-
-    updateInfo.value = result.info;
-    updateResource.value = result.update ? markRaw(result.update) : null;
-    status.value = "available";
-    return result;
   }
 
   async function installUpdate() {

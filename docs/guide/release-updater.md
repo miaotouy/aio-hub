@@ -170,3 +170,16 @@ Tauri 现有 NSIS 模板已通过独立应用身份的 0.0.1 → 0.0.2 本地安
 另将样例安装目录中的 Bun 副本置为无效文件、Worker 换成旧产物，再由同版安装器覆盖，后台恢复 Bun 1.4.4 和共享运行时 `0.28.0-bun-worker`。标准卸载移除程序与卸载/协议注册，专用数据和 DataDir 偏好按保留数据策略保留。
 
 该记录覆盖本地安装器与资源更新；应用内更新的签名、下载与重启流程见前述发布步骤。其余平台和 Electron 的安装升级状态见[渠道后台运行时计划](../Plan/llm-channel-backend-runtime-plan.md)。
+
+## Electron 更新
+
+Electron 与 Tauri 分别使用各自的安装包和更新元数据。正式 Electron 打包配置指向同一 GitHub 仓库，打包命令保持 --publish never，由发布操作统一上传产物。
+
+1. 在对应系统与 CPU 架构运行 bun run electron:package。Windows 使用正式代码签名配置生成 NSIS，macOS 使用签名配置生成 DMG 和 ZIP，Linux 生成 AppImage 与 deb。本地构建使用手动下载入口。
+2. 将生成的安装包、更新用 ZIP、blockmap 和渠道 YAML 一同上传对应桌面版本的 Release。稳定版使用 latest.yml、latest-mac.yml、latest-linux.yml；预发布按 alpha/beta 等版本渠道生成，并保留打包器生成的相关渠道文件。YAML 中的 URL、SHA-512 与安装包需来自同一次构建。
+3. Windows 正式构建保留签名和 publisherName 元数据，macOS 保留签名及发布所需的公证配置。上传后以已安装的旧版验证检查、下载、安装和重启；不得用手改哈希或关闭签名校验替代正式产物。
+4. 发布相同渠道的多个 CPU 架构时，汇总并核对渠道元数据中的架构文件，避免后上传的同名 YAML 覆盖其他架构。当前打包入口生成本机架构。
+
+关于页按选定渠道检查 Electron 更新。自动更新源暂不可用时，会在最近 100 个 Release 中选择匹配系统、架构和安装方式的 Electron 安装包；开发、便携版和 deb 同样使用该下载入口。当前渠道缺少兼容包时会明确提示。
+
+仓库现有 build.yml 负责 Tauri Release；Electron 正式产物仍需按上述步骤构建并上传。当前已验证真实 Electron 的本地更新元数据读取、下载、哈希错误拒绝与取消；签名安装包的跨版本升级和 macOS/Linux 实机验证留待正式发布环境完成。

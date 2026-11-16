@@ -78,13 +78,13 @@ bun run electron:package:portable:local # Windows 单文件便携版
 bun run electron:package                # 使用正式版本号与可用的签名配置
 ```
 
-配置位于 `electron/builder.config.cjs`，锁定 electron-builder 并复用当前系统已安装的 Electron。每次打包都会重新构建应用；输出到 `release-electron/`。当前入口以本机系统和 CPU 架构为目标，Windows 默认生成 NSIS 安装器与单文件便携版，macOS 配置 DMG，Linux 配置 AppImage 与 deb；macOS/Linux 的产物需在对应系统构建与验证。
+配置位于 `electron/builder.config.cjs`，锁定 electron-builder 并复用当前系统已安装的 Electron。每次打包都会重新构建应用；输出到 `release-electron/`。当前入口以本机系统和 CPU 架构为目标，Windows 默认生成 NSIS 安装器与单文件便携版，macOS 配置 DMG 与更新所需 ZIP，Linux 配置 AppImage 与 deb；macOS/Linux 的产物需在对应系统构建与验证。
 
 Windows 目录版入口为 `release-electron/win-unpacked/AIO Hub Electron.exe`，可直接双击。NSIS 安装器提供中英文、安装目录选择和独立快捷方式；便携版文件名带 `Portable`。应用标识、名称和产物目录与 Tauri 分开。
 
 本地构建使用 `<根版本>.build.<Git短提交号>`（正式版本追加 `-build.<Git短提交号>`），在生成的应用清单中写入版本，源版本文件保持原样。本地入口关闭自动证书发现和 Windows 可执行文件签名，保留图标与版本资源；正式入口可使用 electron-builder 的 `CSC_LINK` / `WIN_CSC_LINK` 等标准环境变量配置签名。首次构建可能下载 NSIS 等平台工具，按本机网络配置代理。
 
-构建日志复用 `.tmp/build-logs/`。构建子进程默认使用 8 GiB 的 Node 堆上限；已在 `NODE_OPTIONS` 指定堆上限时沿用该设置。打包范围包含已构建宿主、原生扩展、前端与图标，启用 ASAR；canvases、skills 和独立 Bun 后台放入 resources。应用内更新与自动发布仍按迁移计划接续。
+构建日志复用 `.tmp/build-logs/`。构建子进程默认使用 8 GiB 的 Node 堆上限；已在 `NODE_OPTIONS` 指定堆上限时沿用该设置。打包范围包含已构建宿主、原生扩展、前端与图标，启用 ASAR；canvases、skills 和独立 Bun 后台放入 resources。应用内更新使用独立的 Electron 发布元数据，发布步骤见[应用内更新发布说明](release-updater.md#electron-更新)。
 
 ## 数据目录
 
@@ -574,3 +574,9 @@ Shell 的 `execute()` 返回退出状态和完整输出（8 MiB 上限）；`spa
 LLM Inspector 支持外部 HTTP/SSE 代理的启动、停止、运行状态与目标切换，保留 Header 覆盖和现有请求记录事件。端口绑定失败会返回具体错误；系统/自定义/直连代理配置沿用应用设置，证书信任检查保持启用。代理在应用级运行，刷新页面后可从状态查询重新观察，应用退出时关闭监听与在途请求。
 
 图片色彩分析的批量工作区已接通扫描、平均色/主色/鲜艳色和亮度分析、取消、磁盘空间检查、符号链接权限检查，以及复制/链接归档。Native Addon 与 Tauri 共用 Rust 核心，取消和进度按窗口归属管理。
+
+## Electron 更新宿主
+
+关于与更新页在 Electron 中走独立 updater，支持稳定/预发布渠道、下载进度与取消。正式 Windows NSIS、macOS 应用和 Linux AppImage 在具备更新配置时可应用内更新；便携包、deb、开发环境及本地构建通过对应平台与架构的发布安装包更新。安装前先保存窗口与排空后台事务，随后交给安装器退出；普通下载完成后继续运行应用。
+
+更新传输使用 Electron updater 的系统网络会话，安装包按发布元数据校验哈希，平台签名校验沿用正式打包配置。页面离开释放更新句柄并取消所属下载；检查超时后可重试，底层仍在请求时返回操作进行中的状态。

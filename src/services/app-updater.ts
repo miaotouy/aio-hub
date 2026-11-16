@@ -12,6 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { isElectronRuntime } from "@/platform/core/env";
+import {
+  checkElectronUpdate,
+  getElectronUpdateTarget,
+} from "@/platform/electron/updater";
+import {
+  electronReleaseAsset,
+  type ElectronRelease,
+} from "./electron-update-release";
 import { getVersion } from "@/platform/native/app";
 import {
   check,
@@ -29,7 +38,7 @@ const GITHUB_LATEST_RELEASE_API =
   "https://api.github.com/repos/miaotouy/aio-hub/releases/latest";
 const GITHUB_RELEASES_URL = "https://github.com/miaotouy/aio-hub/releases";
 
-export type AppUpdateSource = "tauri" | "github";
+export type AppUpdateSource = "tauri" | "electron" | "github";
 export type UpdateChannel = "stable" | "prerelease";
 
 export interface AppUpdateInfo {
@@ -83,6 +92,7 @@ export interface AppUpdateCheckOptions {
 
 export interface AppUpdateCheckResult {
   available: boolean;
+  reason?: "no-compatible-release";
   info?: AppUpdateInfo;
   update?: Update;
 }
@@ -182,12 +192,96 @@ async function checkGitHubRelease(
   };
 }
 
+async function checkElectronRelease(
+  currentVersion: string,
+  forceShow: boolean,
+  channel: UpdateChannel,
+  timeout: number
+): Promise<AppUpdateCheckResult> {
+  const target = await getElectronUpdateTarget();
+  const response = await fetch(
+    "https://api.github.com/repos/miaotouy/aio-hub/releases?per_page=100",
+    { signal: AbortSignal.timeout(timeout) }
+  );
+  if (!response.ok) throw new Error(`GitHub API error: ${response.statusText}`);
+  const releases = (await response.json()) as ElectronRelease[];
+  const candidates = releases
+    .filter(
+      (release) =>
+        channel === "prerelease" ||
+        (!release.prerelease && !release.tag_name?.includes("-"))
+    )
+    .flatMap((release) => {
+      const url = electronReleaseAsset(release, target);
+      return url ? [{ release, url }] : [];
+    })
+    .sort((a, b) =>
+      compareVersions(
+        normalizeVersion(b.release.tag_name!),
+        normalizeVersion(a.release.tag_name!)
+      )
+    );
+  const candidate = candidates[0];
+  if (!candidate) return { available: false, reason: "no-compatible-release" };
+  const { release, url } = candidate;
+  if (!forceShow && !isNewerVersion(release.tag_name!, currentVersion))
+    return { available: false };
+  return {
+    available: true,
+    info: {
+      source: "github",
+      version: normalizeVersion(release.tag_name!),
+      currentVersion,
+      body: release.body || "",
+      date: release.published_at,
+      url,
+      installable: false,
+    },
+  };
+}
+
 export async function checkForAppUpdate(
   options: AppUpdateCheckOptions = {}
 ): Promise<AppUpdateCheckResult> {
   const currentVersion = await getVersion();
   const forceShow = options.forceShow ?? false;
   const channel = getActiveUpdateChannel(currentVersion);
+
+  if (isElectronRuntime()) {
+    try {
+      const update = await checkElectronUpdate(channel, {
+        timeout: options.timeoutMs ?? 15000,
+      });
+      if (update)
+        return {
+          available: true,
+          info: {
+            source: "electron",
+            version: update.version,
+            currentVersion: update.currentVersion || currentVersion,
+            body: update.body || "",
+            date: update.date,
+            url: GITHUB_RELEASES_URL,
+            installable: true,
+          },
+          update,
+        };
+      if (!forceShow) return { available: false };
+    } catch (error) {
+      if ((error as { code?: string })?.code === "UPDATER_MANUAL_DOWNLOAD")
+        logger.debug("当前安装方式使用手动更新");
+      else
+        logger.warn("Electron 更新检查失败，检查发布安装包", {
+          error: getErrorMessage(error),
+        });
+    }
+    return checkElectronRelease(
+      currentVersion,
+      forceShow,
+      channel,
+      options.timeoutMs ?? 15000
+    );
+  }
 
   // stable 通道：优先使用 Tauri updater
   if (channel === "stable") {

@@ -17,6 +17,19 @@ afterEach(() => {
   events.length = 0;
 });
 describe("Electron shell processes", () => {
+  it("rejects unregistered SDK sidecars before executing the named program", async () => {
+    await expect(
+      host.start(
+        1,
+        {
+          program: process.execPath,
+          sidecar: true,
+          args: ["-e", 'process.stdout.write("unexpected")'],
+        },
+        true
+      )
+    ).rejects.toMatchObject({ code: "SIDECAR_NOT_REGISTERED" });
+  });
   it("captures exact output, exit status, working directory and explicit environment", async () => {
     const result = await host.start(
       1,

@@ -43,7 +43,10 @@ export class ShellProcesses {
     };
     const program = text(input.program);
     if (!program) throw Error("请选择要启动的程序");
-    if (input.sidecar) throw Error("应用未注册此 Sidecar 程序：" + program);
+    if (input.sidecar)
+      throw Object.assign(new Error("应用未注册此 Sidecar 程序：" + program), {
+        code: "SIDECAR_NOT_REGISTERED",
+      });
     const args = (
       typeof input.args === "string" ? [input.args] : (input.args ?? [])
     ).map(text);

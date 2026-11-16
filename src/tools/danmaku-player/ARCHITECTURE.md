@@ -147,7 +147,7 @@ ASS/SSA 作为“字幕”加载时优先交给 JASSUB，而不是转成弹幕�
 
 ## 7. 约束与边界
 
-- 外部模式当前依赖 Windows Win32 API；相关 Rust command 均带 `#[cfg(windows)]`。
+- 外部模式依赖 Windows Win32 API；Tauri 与 Electron 共用 `src-tauri/src/external_player_core.rs` 的窗口扫描、客户区矩形、播放状态与原生层级逻辑。Tauri command 与 Electron Native Addon 分别适配宿主窗口。
 - 外部播放状态支持 MPC-BE、MPC-HC、PotPlayer、mpv 和 VLC；PotPlayer 状态同步仍标记为实验支持。
 - 外部模式只显示弹幕，不加载外挂字幕。
 - 图形字幕 IDX/SUP 暂不支持。
@@ -155,4 +155,8 @@ ASS/SSA 作为“字幕”加载时优先交给 JASSUB，而不是转成弹幕�
 
 ### 外部模式的平台能力反馈
 
-`getNativeDesktopCapabilities().externalPlayerOverlay` 与 Rust Windows command 的注册边界一致。Linux/macOS 的外部播放器页保留配置工作区并引导使用内置播放器；连接操作禁用，扫描、连接测试和状态预览在进入 IPC 前返回，覆盖窗口创建也按能力守卫。
+`getNativeDesktopCapabilities().externalPlayerOverlay` 在 Windows Tauri / Electron 中开放，与两端原生注册边界一致。Linux/macOS 的外部播放器页保留配置工作区并引导使用内置播放器；连接操作禁用，扫描、连接测试和状态预览在进入 IPC 前返回，覆盖窗口创建也按能力守卫。
+
+### Electron 覆盖窗口
+
+`electron/external-player.ts` 通过统一窗口创建入口加载 `danmaku-overlay.html`，接入既有事件桥与渲染器。覆盖窗口透明、鼠标穿透、隐藏任务栏并保留播放器焦点；初始矩形由物理像素转换为宿主 DIP。窗口模式通过共享 Win32 核心贴在播放器上方，全屏按现有配置提升层级。所属页面刷新、崩溃、关闭或应用退出时释放窗口，创建中的异步调用按页面所有权失效。MPC-BE / MPC-HC、PotPlayer、mpv 与 VLC 的状态协议沿用共享核心。

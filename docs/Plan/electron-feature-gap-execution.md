@@ -4,6 +4,8 @@
 
 按共享主链、工具后端、后台与发布推进；每批完成后记录验证与提交。调查的命令数量保留为当时快照，完成状态以本页和当前源码为准。
 
+后续 Tauri 限制专项清理见 [2026-11-16 清单](electron-tauri-only-cleanup-20261116.md)。
+
 ## 1. 默认模型传输
 
 - [x] 默认模型请求进入 Electron 主进程网络层。
@@ -195,6 +197,8 @@ Native 执行批次（2026-11-04）：
 - 证据位于已忽略的 `.tmp/electron-native/`：`runtime-result.json`、`ui-result.json`、`packaged-result.json`、`packaged-native.png`、`command-inventory-current.json`、`build-final.log` 和 `packaging-final.log`。
 
 ## 5. 领域工具后端
+
+2026-11-16 补充：Windows Electron 已接通外部播放器状态、窗口扫描与透明弹幕覆盖，复用 Tauri 的播放器与 Win32 核心；本轮实机记录与剩余项目见 [Tauri 限制清理清单](electron-tauri-only-cleanup-20261116.md)。
 
 - [x] LLM 会话原子写入/删除（`llm_chat_atomic_write`、`llm_chat_delete_session`）、请求快照文件、附件引用与分离草稿工作流。
 - [x] LLM 流式搜索、结果 Channel 与取消。

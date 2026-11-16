@@ -77,43 +77,24 @@ describe("宿主业务能力契约", () => {
     }
   });
 
-  it("exposes migrated Electron capture and automation while retaining other host boundaries", () => {
+  it("exposes desktop capabilities in Electron while retaining OS requirements", () => {
     host.runtime = "electron";
-    expect(getHostCapability("screenCapture").available).toBe(true);
-    expect(getHostCapability("windowAutomation").available).toBe(true);
-    expect(getHostCapability("systemCodeFormatting").available).toBe(true);
-    expect(getHostCapability("backgroundJsRuntime").available).toBe(true);
-    for (const capability of [...windowsFeatures, ...sharedFeatures].filter(
-      (item) =>
-        item !== "screenCapture" &&
-        item !== "windowAutomation" &&
-        item !== "systemCodeFormatting" &&
-        item !== "backgroundJsRuntime"
-    )) {
-      expect(getHostCapability(capability)).toMatchObject({
-        available: false,
-        reasonCode: "host-unavailable",
-      });
-      expect(() => requireHostCapability(capability)).toThrow(
-        expect.objectContaining({
-          code: "CAPABILITY_UNAVAILABLE",
-          capability,
-          reasonCode: "host-unavailable",
-        })
-      );
+    for (const capability of [...windowsFeatures, ...sharedFeatures]) {
+      expect(getHostCapability(capability).available).toBe(true);
+      expect(() => requireHostCapability(capability)).not.toThrow();
     }
     expect(getNativeDesktopCapabilities()).toEqual({
       windowAutomation: true,
       screenCapture: true,
-      externalPlayerOverlay: false,
+      externalPlayerOverlay: true,
     });
-    host.os = "linux";
-    expect(getHostCapability("screenCapture").reasonCode).toBe(
-      "platform-unavailable"
-    );
-    expect(getHostCapability("windowAutomation").reasonCode).toBe(
-      "platform-unavailable"
-    );
+    for (const os of ["linux", "macos"]) {
+      host.os = os;
+      for (const capability of windowsFeatures)
+        expect(getHostCapability(capability).reasonCode).toBe(
+          "platform-unavailable"
+        );
+    }
   });
 
   it("requires a desktop host and keeps unknown operating systems conservative", () => {

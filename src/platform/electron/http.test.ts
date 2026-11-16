@@ -149,18 +149,28 @@ describe("Electron fetch facade", () => {
       "http.cancel",
     ]);
   });
-  it("reports unsupported security/proxy options before creating a host request", async () => {
-    const host = bridge(() => info);
-    await expect(
-      electronFetch("https://example.test/", {
-        proxy: { all: "http://127.0.0.1:8080" },
+  it("forwards per-request proxy, certificate policy and integrity without weakening defaults", async () => {
+    const host = bridge(() => ({ ...info, hasBody: false }));
+    const proxy = {
+      all: { url: "http://127.0.0.1:8080", noProxy: "localhost" },
+    };
+    await electronFetch("https://example.test/", {
+      proxy,
+      danger: { acceptInvalidHostnames: true },
+      integrity: "sha256-YWJj",
+    });
+    expect(host).toHaveBeenLastCalledWith(
+      "http.start",
+      expect.objectContaining({
+        options: expect.objectContaining({
+          native: { proxy, danger: { acceptInvalidHostnames: true } },
+          integrity: "sha256-YWJj",
+        }),
       })
-    ).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
-    await expect(
-      electronFetch("https://example.test/", {
-        danger: { acceptInvalidCerts: true },
-      })
-    ).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
-    expect(host).not.toHaveBeenCalled();
+    );
+    await electronFetch("https://example.test/");
+    expect(
+      host.mock.calls[host.mock.calls.length - 1]?.[1].options
+    ).not.toHaveProperty("native");
   });
 });

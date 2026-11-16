@@ -62,19 +62,6 @@ export function getHostCapability(
         reason: label + "需要 Windows 桌面版。",
       };
   }
-  if (
-    currentPlatformRuntime === "electron" &&
-    capability !== "screenCapture" &&
-    capability !== "windowAutomation" &&
-    capability !== "systemCodeFormatting" &&
-    capability !== "backgroundJsRuntime"
-  ) {
-    return {
-      available: false,
-      reasonCode: "host-unavailable",
-      reason: label + "尚未接入 Electron 版，可在 Tauri 版中使用。",
-    };
-  }
   return { available: true, reasonCode: null, reason: null };
 }
 

@@ -57,6 +57,9 @@ import {
 import { resolveUserDataPath } from "./data-path";
 import { PendingDeepLinks, readDeepLinks } from "./deep-links";
 import { HttpRequests } from "./http";
+import { ExternalPlayer } from "./external-player";
+import { windowBackgroundColor } from "./window-color";
+import { nativeHttpFetch } from "./llm-http";
 import { chromiumFetch } from "./chromium-fetch";
 import { readDevControl, devControlIdentity } from "./dev-control";
 import { AgentControl } from "./agent-control";
@@ -167,6 +170,11 @@ let dataDirectoryLock: DataDirectoryLock | undefined;
 const rendererRoot = path.join(hostRoot, "renderer");
 const windows = new Map<string, BrowserWindow>();
 const transparentWindows = new WeakSet<BrowserWindow>();
+const windowDecorations = new WeakMap<BrowserWindow, boolean>();
+const externalPlayer = new ExternalPlayer({
+  root: app.getAppPath(), windows, create: createWindow,
+  toDip: rect => screen.screenToDipRect(null, rect),
+});
 const agentControl = new AgentControl(app.getPath("userData"), {
   windows: () => [...windows].filter(([, win]) => !win.isDestroyed()).map(([label]) => label),
   deliver: (label, event, payload) => {
@@ -175,7 +183,11 @@ const agentControl = new AgentControl(app.getPath("userData"), {
   },
   status: status => publish("agent-control:status", status),
 });
-const httpRequests = new HttpRequests((url, init) => chromiumFetch(url, init));
+const httpRequests = new HttpRequests((url, init, options) =>
+  options.native
+    ? nativeHttpFetch(url, init, options.native, address => session.defaultSession.resolveProxy(address))
+    : chromiumFetch(url, init)
+);
 const sidecars = new Sidecars({
   root: app.getPath("userData"),
   workspaceRoot: devOrigin ? process.cwd() : undefined,
@@ -427,10 +439,10 @@ let quitting = false;
 let hostDrained = false;
 let logQueue = Promise.resolve<unknown>(undefined);
 const windowStates = new WindowStateStore(app.getPath("userData"));
-const unavailable = (name: string): never => {
+const unknownOperation = (name: string): never => {
   throw Object.assign(
-    new Error("当前 Electron 版本暂未支持此功能，可从 Tauri 入口继续使用。"),
-    { code: "CAPABILITY_UNAVAILABLE", capability: name }
+    new Error("当前操作未注册，请更新应用后重试"),
+    { code: "UNKNOWN_OPERATION", capability: name }
   );
 };
 const str = (value: unknown): string => {
@@ -574,7 +586,7 @@ function pathOperation(method: string, args: unknown[]) {
     case "resolveResource":
       return scopedPath(rendererRoot, str(args[0]));
     default:
-      return unavailable("path." + method);
+      return unknownOperation("path." + method);
   }
 }
 const size = (value: unknown, factor: number) => {
@@ -651,7 +663,7 @@ function windowCall(
     case "isResizable":
       return win.isResizable();
     case "isDecorated":
-      return false;
+      return windowDecorations.get(win) ?? false;
     case "scaleFactor":
       return factor;
     case "innerSize":
@@ -688,9 +700,11 @@ function windowCall(
     case "setFullscreen":
       win.setFullScreen(Boolean(value));
       return;
-    case "setDecorations":
-      if (value) return unavailable("动态窗口边框");
-      return;
+    case "setDecorations": {
+      const decorations = bool(value);
+      if (process.platform !== "win32" && decorations === windowDecorations.get(win)) return;
+      return externalPlayer.setDecorations(win, decorations).then(() => { windowDecorations.set(win, decorations); });
+    }
     case "setSize":
       win.setSize(...size(value, factor));
       return;
@@ -714,8 +728,7 @@ function windowCall(
       return;
     }
     case "setBackgroundColor":
-      if (typeof value !== "string") return unavailable("数组背景色");
-      win.setBackgroundColor(value);
+      win.setBackgroundColor(windowBackgroundColor(value));
       return;
     case "startResizeDragging":
       return windowResizes.begin(win, owner ?? -1, value);
@@ -726,7 +739,7 @@ function windowCall(
     case "startDragging":
       return; // Native Chromium app-region performs the drag; no renderer coordinate polling.
     default:
-      return unavailable("window." + method);
+      return unknownOperation("window." + method);
   }
 }
 function saveWindow(label: string) {
@@ -788,7 +801,7 @@ async function createWindow(
   const positive = (value: unknown, fallback: number) =>
     typeof value === "number" &&
     Number.isFinite(value) &&
-    value >= 100 &&
+    value >= 1 &&
     value <= 16384
       ? Math.round(value)
       : fallback;
@@ -798,7 +811,7 @@ async function createWindow(
     minWidth: positive(options.minWidth, 600),
     minHeight: positive(options.minHeight, 400),
     title: typeof options.title === "string" ? options.title : "AIO Hub",
-    frame: false,
+    frame: options.decorations === true,
     show: false,
     backgroundColor: options.transparent === true ? "#00000000" : "#191919",
     transparent: options.transparent === true,
@@ -821,6 +834,7 @@ async function createWindow(
   });
   installDevToolsShortcuts(win.webContents);
   windows.set(label, win);
+  windowDecorations.set(win, options.decorations === true);
   if (options.transparent === true) transparentWindows.add(win);
   tokens.set(win.webContents.id, token);
   assets.set(token, new Map());
@@ -857,6 +871,7 @@ async function createWindow(
     webDistillery.disposeOwner(contentsId);
     imageCapture.disposeOwner(contentsId);
     windowAutomation.disposeOwner(contentsId);
+    externalPlayer.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
         sidecars.disposeOwner(contentsId);
@@ -927,6 +942,7 @@ async function createWindow(
     webDistillery.disposeOwner(contentsId);
     imageCapture.disposeOwner(contentsId);
     windowAutomation.disposeOwner(contentsId);
+    externalPlayer.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
     sidecars.disposeOwner(contentsId);
@@ -951,6 +967,7 @@ async function createWindow(
     webDistillery.disposeOwner(contentsId);
     imageCapture.disposeOwner(contentsId);
     windowAutomation.disposeOwner(contentsId);
+    externalPlayer.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
     sidecars.disposeOwner(contentsId);
@@ -1052,6 +1069,7 @@ const hostShutdown = new HostShutdown({
       () => systemPulse.shutdown(), () => webDistillery.shutdown(),
       () => imageCapture.shutdown(), () => windowAutomation.shutdown(),
       () => codeFormatter.shutdown(),
+       () => externalPlayer.shutdown(),
       () => llmChatPersistence.shutdown(),
       async () => {
         try { await recallBackup.shutdown(); }
@@ -1184,6 +1202,17 @@ async function command(
   win: BrowserWindow
 ): Promise<unknown> {
   switch (name) {
+    case "find_player_windows":
+    case "get_player_window_rect":
+    case "is_window_valid":
+    case "get_external_player_status":
+    case "get_mpc_be_status":
+    case "create_danmaku_overlay_window":
+    case "close_danmaku_overlay_window":
+    case "set_danmaku_overlay_zorder":
+    case "bring_danmaku_overlay_to_top":
+    case "set_danmaku_overlay_ignore_cursor":
+      return externalPlayer.run(win.webContents.id, name, args);
     case "background_runtime_get_status":
       return backgroundRuntime.getStatus();
     case "git_scan_repositories":
@@ -1617,7 +1646,7 @@ async function command(
       return task;
     }
     default:
-      return unavailable(name);
+      return unknownOperation(name);
   }
 }
 async function operation(
@@ -1803,7 +1832,7 @@ async function operation(
     case "process.exit":
       return exitApplication(Number(args.code) || 0);
     default:
-      return unavailable(name);
+      return unknownOperation(name);
   }
 }
 ipcMain.handle(

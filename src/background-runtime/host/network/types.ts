@@ -6,7 +6,22 @@ export interface LlmHttpOptions {
   proxy: { mode: "system" | "none" | "custom"; customUrl?: string };
   relaxIdCerts: boolean;
 }
+export interface NativeHttpOptions {
+  proxy?: {
+    all?: string | NativeProxyConfig;
+    http?: string | NativeProxyConfig;
+    https?: string | NativeProxyConfig;
+  };
+  danger?: { acceptInvalidCerts?: boolean; acceptInvalidHostnames?: boolean };
+}
+export interface NativeProxyConfig {
+  url: string;
+  basicAuth?: { username: string; password: string };
+  noProxy?: string;
+}
 export interface HttpRequestOptions {
+  native?: NativeHttpOptions;
+  integrity?: string;
   llm?: LlmHttpOptions;
   url: string;
   method: string;

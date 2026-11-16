@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { verifyResponseIntegrity } from "./integrity";
 import type {
   HttpRequestOptions,
   HttpResponseInfo,
@@ -99,7 +100,7 @@ export class HttpRequests {
       let redirected = false;
       for (let redirects = 0; ; redirects++) {
         if (entry.controller.signal.aborted) throw abortError();
-        const response = await this.fetcher(
+        let response = await this.fetcher(
           url.href,
           {
             method,
@@ -161,6 +162,9 @@ export class HttpRequests {
           redirected = true;
           continue;
         }
+        if (timer !== undefined) clearTimeout(timer);
+        response = await verifyResponseIntegrity(response, options.integrity);
+        entry.controller.signal.throwIfAborted();
         entry.reader = response.body?.getReader();
         if (!entry.reader) this.remove(owner, id, entry);
         return {

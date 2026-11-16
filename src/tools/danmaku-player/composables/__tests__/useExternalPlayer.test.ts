@@ -17,6 +17,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@/platform/native/core";
 import { useExternalPlayer } from "../useExternalPlayer";
+vi.mock("@/platform/core/env", () => ({ currentPlatformRuntime: "electron" }));
 const os = vi.hoisted(() => ({ name: "linux" }));
 vi.mock("@/platform/native/os", () => ({ platform: () => os.name }));
 vi.mock("@/utils/configManager", () => ({

@@ -14,6 +14,7 @@
 
 import http from "node:http";
 import https from "node:https";
+import { BlockList, isIP } from "node:net";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
@@ -21,7 +22,7 @@ import { HttpProxyAgent } from "http-proxy-agent";
 import { HttpsProxyAgent } from "https-proxy-agent";
 import { SocksProxyAgent } from "socks-proxy-agent";
 import { prepareLlmBody } from "./body";
-import type { LlmHttpOptions } from "./types";
+import type { LlmHttpOptions, NativeHttpOptions } from "./types";
 
 /** The host supplies OS/PAC resolution; explicit proxy settings stay local to each request. */
 export function proxyFromPac(pac: string): string {
@@ -54,11 +55,12 @@ function loopback(url: URL): boolean {
     /^127\./.test(url.hostname)
   );
 }
-export async function llmHttpFetch(
+async function httpFetch(
   address: string,
   init: RequestInit,
   options: LlmHttpOptions,
-  resolveProxy: (url: string) => Promise<string>
+  resolveProxy: (url: string) => Promise<string>,
+  native?: NativeHttpOptions
 ): Promise<Response> {
   const url = new URL(address);
   if (
@@ -84,12 +86,12 @@ export async function llmHttpFetch(
     signal
   );
   // Do not forward Rust proxy-control headers to a provider.
-  for (const name of [...upload.headers.keys()]) {
+  for (const name of native ? [] : [...upload.headers.keys()]) {
     if (name.startsWith("x-aio-") || name === "x-proxy-token")
       upload.headers.delete(name);
   }
   let proxy = "";
-  if (!loopback(url) && options.proxy.mode !== "none") {
+  if ((native || !loopback(url)) && options.proxy.mode !== "none") {
     if (options.proxy.mode === "custom") {
       if (
         typeof options.proxy.customUrl !== "string" ||
@@ -100,18 +102,20 @@ export async function llmHttpFetch(
     } else proxy = proxyFromPac(await resolveProxy(address));
   }
   signal.throwIfAborted();
+  const tlsOptions = {
+    rejectUnauthorized: !options.relaxIdCerts,
+    ...(native?.danger?.acceptInvalidHostnames
+      ? { checkServerIdentity: () => undefined }
+      : {}),
+  };
   let agent: http.Agent | undefined;
   if (proxy) {
     const parsed = new URL(proxy);
     if (["http:", "https:"].includes(parsed.protocol)) {
       agent =
         url.protocol === "https:"
-          ? new HttpsProxyAgent(parsed, {
-              rejectUnauthorized: !options.relaxIdCerts,
-            })
-          : new HttpProxyAgent(parsed, {
-              rejectUnauthorized: !options.relaxIdCerts,
-            });
+          ? new HttpsProxyAgent(parsed, tlsOptions)
+          : new HttpProxyAgent(parsed, tlsOptions);
     } else if (
       ["socks:", "socks4:", "socks4a:", "socks5:", "socks5h:"].includes(
         parsed.protocol
@@ -129,7 +133,7 @@ export async function llmHttpFetch(
       headers: Object.fromEntries(upload.headers),
       signal,
       agent: agent ?? false,
-      rejectUnauthorized: !options.relaxIdCerts,
+      ...tlsOptions,
     });
     const dispose = () => agent?.destroy();
     request.once("error", (error) => {
@@ -198,4 +202,80 @@ export async function llmHttpFetch(
       reject(error);
     });
   });
+}
+
+export function llmHttpFetch(
+  address: string,
+  init: RequestInit,
+  options: LlmHttpOptions,
+  resolveProxy: (url: string) => Promise<string>
+): Promise<Response> {
+  return httpFetch(address, init, options, resolveProxy);
+}
+
+function bypassProxy(url: URL, noProxy = ""): boolean {
+  const hostname = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return noProxy.split(",").some((value) => {
+    const entry = value.trim().toLowerCase();
+    if (!entry) return false;
+    if (entry === "*") return true;
+    if (entry.includes("/")) {
+      const [network, prefix] = entry.split("/");
+      const family = isIP(network);
+      if (!family || !/^\d+$/.test(prefix)) return false;
+      const rules = new BlockList();
+      try {
+        rules.addSubnet(
+          network,
+          Number(prefix),
+          family === 6 ? "ipv6" : "ipv4"
+        );
+        return rules.check(hostname, family === 6 ? "ipv6" : "ipv4");
+      } catch {
+        return false;
+      }
+    }
+    const domain = entry.replace(/^\./, "").replace(/^\[|\]$/g, "");
+    return hostname === domain || hostname.endsWith("." + domain);
+  });
+}
+
+/** Ordinary native HTTP uses the same socket transport, without model-body expansion. */
+export function nativeHttpFetch(
+  address: string,
+  init: RequestInit,
+  native: NativeHttpOptions,
+  resolveProxy: (url: string) => Promise<string>
+): Promise<Response> {
+  const url = new URL(address);
+  const entry =
+    (url.protocol === "https:" ? native.proxy?.https : native.proxy?.http) ??
+    native.proxy?.all;
+  let proxy: LlmHttpOptions["proxy"] = { mode: "system" };
+  if (entry !== undefined) {
+    const config = typeof entry === "string" ? { url: entry } : entry;
+    if (!config || typeof config.url !== "string")
+      throw new TypeError("代理配置无效");
+    if (bypassProxy(url, config.noProxy)) proxy = { mode: "none" };
+    else {
+      const address = new URL(config.url);
+      if (config.basicAuth) {
+        address.username = config.basicAuth.username;
+        address.password = config.basicAuth.password;
+      }
+      proxy = { mode: "custom", customUrl: address.href };
+    }
+  }
+  return httpFetch(
+    address,
+    init,
+    {
+      bodyKind: "raw",
+      expandJson: false,
+      proxy,
+      relaxIdCerts: native.danger?.acceptInvalidCerts === true,
+    },
+    resolveProxy,
+    native
+  );
 }

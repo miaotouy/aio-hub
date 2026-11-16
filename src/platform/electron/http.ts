@@ -17,7 +17,7 @@ import type {
   HttpReadResult,
   HttpResponseInfo,
 } from "../../../electron/shared";
-import { request, unsupported } from "./client";
+import { request } from "./client";
 
 function withResponseMetadata(
   response: Response,
@@ -39,11 +39,7 @@ export async function electronFetch(
   input: URL | Request | string,
   init?: RequestInit & ClientOptions
 ): Promise<Response> {
-  if (init?.proxy) unsupported("逐请求代理配置");
-  if (init?.danger?.acceptInvalidCerts || init?.danger?.acceptInvalidHostnames)
-    unsupported("跳过 TLS 证书校验");
   const source = new Request(input, init);
-  if (source.integrity) unsupported("请求完整性校验");
   const signal = source.signal;
   const abortReason = () =>
     signal.reason ?? new DOMException("网络请求已取消", "AbortError");
@@ -72,6 +68,10 @@ export async function electronFetch(
       id,
       options: {
         url: source.url,
+        integrity: source.integrity,
+        ...(init?.proxy || init?.danger
+          ? { native: { proxy: init.proxy, danger: init.danger } }
+          : {}),
         method: source.method,
         headers: [...source.headers.entries()],
         body,

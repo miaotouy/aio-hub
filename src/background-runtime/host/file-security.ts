@@ -14,7 +14,6 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { canonicalPath } from "./application-files";
 
 export function withinPath(target: string, root: string): boolean {
   const relative = path.relative(root, target);
@@ -25,6 +24,50 @@ export function withinPath(target: string, root: string): boolean {
   );
 }
 export { canonicalPath } from "./application-files";
+
+/** Resolve links before subsequent '..', including not-yet-created destinations. */
+export async function resolveSecurityPath(value: unknown): Promise<string> {
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.includes("\0") ||
+    !path.isAbsolute(value)
+  )
+    throw new Error("安全路径解析要求有效的绝对路径");
+  const root = path.parse(value).root;
+  let resolved = await fs.realpath(root);
+  let missing = false;
+  const parts = value
+    .slice(root.length)
+    .split(process.platform === "win32" ? /[\\/]+/ : /\/+/);
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (missing) throw new Error("无法解析不存在目录后的父路径");
+      resolved = path.dirname(resolved);
+      continue;
+    }
+    resolved = path.join(resolved, part);
+    try {
+      await fs.lstat(resolved);
+      resolved = await fs.realpath(resolved);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // A dangling link must not become a newly-authorized destination.
+      if (
+        (
+          await fs.lstat(resolved).catch((failure: NodeJS.ErrnoException) => {
+            if (failure.code !== "ENOENT") throw failure;
+            return undefined;
+          })
+        )?.isSymbolicLink()
+      )
+        throw new Error("路径包含无法解析的符号链接");
+      missing = true;
+    }
+  }
+  return resolved;
+}
 export interface AgentFileSecurity {
   allowedDirectories: string[];
   blackListRules: { path: string; type: "block" | "approve" }[];
@@ -56,12 +99,15 @@ export class FileSecurity {
       throw new Error("文件大小超过限制：" + this.maxSize + " 字节");
   }
   async needsApproval(filename: string): Promise<boolean> {
-    const resolved = await canonicalPath(filename);
+    const resolved = await resolveSecurityPath(filename);
     if (this.config.sandboxMode === "whitelist") {
       let allowed = false;
       for (const directory of this.config.allowedDirectories) {
         try {
-          allowed ||= withinPath(resolved, await canonicalPath(directory));
+          allowed ||= withinPath(
+            resolved,
+            await resolveSecurityPath(directory)
+          );
         } catch {
           /* Legacy relative or unresolvable grants do not authorize a path. */
         }
@@ -72,7 +118,7 @@ export class FileSecurity {
     for (const rule of this.config.blackListRules) {
       if (!rule || !["block", "approve"].includes(rule.type))
         throw new TypeError("文件安全规则无效");
-      const root = await canonicalPath(rule.path);
+      const root = await resolveSecurityPath(rule.path);
       if (withinPath(resolved, root)) {
         if (rule.type === "block")
           throw new Error("安全沙箱拦截：路径属于禁止访问的死区");
@@ -125,6 +171,42 @@ export class FileSecurity {
           });
     }
     return approval;
+  }
+  async inspectOperation(
+    method: string,
+    filename?: string,
+    source?: string,
+    target?: string
+  ): Promise<boolean> {
+    if (method === "delete_file") {
+      if (!filename) throw new Error("缺少删除路径");
+      return this.inspectTree(filename);
+    }
+    if (method !== "copy_file" && method !== "move_file")
+      throw new Error("不支持的目录安全检查操作");
+    if (!source || !target) throw new Error("缺少源路径或目标路径");
+    let approval = await this.inspectTree(
+      source,
+      target,
+      true,
+      method === "copy_file"
+    );
+    const existing = await fs
+      .lstat(target)
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      });
+    if (existing)
+      approval = (await this.inspectTree(target, undefined, true)) || approval;
+    return approval;
+  }
+  async ensureOperation(method: string, source: string, target: string) {
+    if (
+      (await this.inspectOperation(method, undefined, source, target)) &&
+      !this.config.approvalGranted
+    )
+      throw new Error("目录中包含需要人工审批的路径，请确认后重试");
   }
   async ensureDeletion(filename: string, signal?: AbortSignal) {
     if (

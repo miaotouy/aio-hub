@@ -15,8 +15,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { filePath, writeAtomic, writeLegacyFile } from "./filesystem";
-import { canonicalPath, FileSecurity, withinPath } from "./file-security";
+import {
+  canonicalPath,
+  FileSecurity,
+  resolveSecurityPath,
+  withinPath,
+} from "./file-security";
 import { scopedPath } from "./security";
+import { transferPath } from "./file-transfers";
 
 function string(value: unknown, label = "参数"): string {
   if (typeof value !== "string" || value.includes("\0"))
@@ -65,6 +71,27 @@ export async function fileCommand(
   const scope =
     args.security == null ? undefined : new FileSecurity(args.security);
   switch (name) {
+    case "resolve_path_for_security":
+      return resolveSecurityPath(args.path);
+    case "inspect_file_operation":
+      try {
+        if (!scope) throw new Error("缺少文件安全配置");
+        const approval = await scope.inspectOperation(
+          string(args.methodName),
+          args.path as string | undefined,
+          args.sourcePath as string | undefined,
+          args.targetPath as string | undefined
+        );
+        return { status: approval ? "approve" : "allow", message: null };
+      } catch (error) {
+        return {
+          status: "block",
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+    case "copy_path_force":
+    case "move_path_force":
+      return transferPath(args, name === "move_path_force");
     case "path_exists":
       try {
         await fs.access(target());

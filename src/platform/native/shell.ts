@@ -13,22 +13,82 @@
 // limitations under the License.
 
 import * as tauri from "@tauri-apps/plugin-shell";
-import { getElectronBridge, unsupported } from "../electron/client";
+import { getElectronBridge, request } from "../electron/client";
+import { listen } from "../electron/events";
 export * from "@tauri-apps/plugin-shell";
 
+type Output = string | number[];
+type Exit = { code: number | null; signal: number | null };
+type Options = Parameters<typeof tauri.Command.create>[2];
+class ElectronChild {
+  constructor(readonly pid: number) {}
+  write(data: string | number[]) {
+    return request<void>("shell.write", { pid: this.pid, data });
+  }
+  kill() {
+    return request<void>("shell.kill", { pid: this.pid });
+  }
+}
+class ElectronCommand extends tauri.EventEmitter<{
+  close: Exit;
+  error: string;
+}> {
+  readonly stdout = new tauri.EventEmitter<{ data: Output }>();
+  readonly stderr = new tauri.EventEmitter<{ data: Output }>();
+  constructor(
+    private program: string,
+    private args: string | string[] = [],
+    private options?: Options,
+    private sidecar = false
+  ) {
+    super();
+  }
+  static create(program: string, args?: string | string[], options?: Options) {
+    return new ElectronCommand(program, args, options);
+  }
+  static sidecar(program: string, args?: string | string[], options?: Options) {
+    return new ElectronCommand(program, args, options, true);
+  }
+  execute() {
+    return request("shell.execute", {
+      program: this.program,
+      args: this.args,
+      options: this.options,
+      sidecar: this.sidecar,
+    });
+  }
+  async spawn() {
+    const event = "shell:process:" + crypto.randomUUID();
+    const stop = await listen<{ type: string; payload: unknown }>(
+      event,
+      ({ payload: message }) => {
+        if (message.type === "stdout" || message.type === "stderr")
+          this[message.type].emit("data", message.payload as Output);
+        else if (message.type === "close") {
+          stop();
+          this.emit("close", message.payload as Exit);
+        } else if (message.type === "error")
+          this.emit("error", String(message.payload));
+      }
+    );
+    try {
+      const pid = await request<number>("shell.spawn", {
+        program: this.program,
+        args: this.args,
+        options: this.options,
+        sidecar: this.sidecar,
+        event,
+      });
+      return new ElectronChild(pid);
+    } catch (error) {
+      stop();
+      throw error;
+    }
+  }
+}
 export const Command: typeof tauri.Command = getElectronBridge()
-  ? (class {
-      static create() {
-        return new this();
-      }
-      static sidecar() {
-        return new this();
-      }
-      async execute() {
-        unsupported("子进程与 Sidecar");
-      }
-      async spawn() {
-        unsupported("子进程与 Sidecar");
-      }
-    } as unknown as typeof tauri.Command)
+  ? (ElectronCommand as unknown as typeof tauri.Command)
   : tauri.Command;
+export const Child: typeof tauri.Child = getElectronBridge()
+  ? ElectronChild
+  : tauri.Child;

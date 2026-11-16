@@ -57,6 +57,7 @@ import {
 import { resolveUserDataPath } from "./data-path";
 import { PendingDeepLinks, readDeepLinks } from "./deep-links";
 import { HttpRequests } from "./http";
+import { ShellProcesses } from "./shell-processes";
 import { ExternalPlayer } from "./external-player";
 import { windowBackgroundColor } from "./window-color";
 import { nativeHttpFetch } from "./llm-http";
@@ -184,6 +185,7 @@ const agentControl = new AgentControl(app.getPath("userData"), {
   },
   status: status => publish("agent-control:status", status),
 });
+const shellProcesses = new ShellProcesses(publishOwned);
 const httpRequests = new HttpRequests((url, init, options) =>
   options.native
     ? nativeHttpFetch(url, init, options.native, address => session.defaultSession.resolveProxy(address))
@@ -873,6 +875,7 @@ async function createWindow(
     imageCapture.disposeOwner(contentsId);
     windowAutomation.disposeOwner(contentsId);
     externalPlayer.disposeOwner(contentsId);
+    shellProcesses.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
         sidecars.disposeOwner(contentsId);
@@ -944,6 +947,7 @@ async function createWindow(
     imageCapture.disposeOwner(contentsId);
     windowAutomation.disposeOwner(contentsId);
     externalPlayer.disposeOwner(contentsId);
+    shellProcesses.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
     sidecars.disposeOwner(contentsId);
@@ -969,6 +973,7 @@ async function createWindow(
     imageCapture.disposeOwner(contentsId);
     windowAutomation.disposeOwner(contentsId);
     externalPlayer.disposeOwner(contentsId);
+    shellProcesses.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
     sidecars.disposeOwner(contentsId);
@@ -1071,6 +1076,7 @@ const hostShutdown = new HostShutdown({
       () => imageCapture.shutdown(), () => windowAutomation.shutdown(),
       () => codeFormatter.shutdown(),
        () => externalPlayer.shutdown(),
+      () => shellProcesses.shutdown(),
       () => llmChatPersistence.shutdown(),
       async () => {
         try { await recallBackup.shutdown(); }
@@ -1829,6 +1835,13 @@ async function operation(
     case "opener.path":
     case "opener.reveal":
       return desktopOpen(name, args, shell);
+    case "shell.execute":
+    case "shell.spawn":
+      return shellProcesses.start(event.sender.id, args as unknown as Parameters<ShellProcesses["start"]>[1], name === "shell.execute");
+    case "shell.write":
+      return shellProcesses.write(event.sender.id, Number(args.pid), args.data);
+    case "shell.kill":
+      return shellProcesses.kill(event.sender.id, Number(args.pid));
     case "process.relaunch":
       app.relaunch();
       quitting = true;

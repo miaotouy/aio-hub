@@ -299,3 +299,11 @@ it("keeps VCP tool-consumer compatibility fixed for an existing scope", async ()
   );
   expect(seen).toHaveLength(1);
 });
+
+it("reads proxy policy independently from unrelated VCP configuration", async () => {
+  await write("app-settings/settings.json", { proxy: { mode: "none" } });
+  await write("vcp-connector/config.json", "{invalid");
+  const reader = new NodeModelPreferences(root);
+  expect(await reader.loadProxy()).toEqual({ mode: "none" });
+  await expect(reader.load()).rejects.toThrow("VCP");
+});

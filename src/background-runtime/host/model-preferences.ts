@@ -59,11 +59,8 @@ export class NodeModelPreferences {
       }
     }
   }
-  async load(signal?: AbortSignal): Promise<ModelPreferences> {
-    const [settings, vcp] = await Promise.all([
-      this.read("app-settings/settings.json", signal),
-      this.read("vcp-connector/config.json", signal),
-    ]);
+  async loadProxy(signal?: AbortSignal): Promise<ModelPreferences["proxy"]> {
+    const settings = await this.read("app-settings/settings.json", signal);
     const invalidProxy = () =>
       new ModelPreferencesError(
         "代理配置无效，请在设置中重新选择代理模式和地址"
@@ -81,18 +78,26 @@ export class NodeModelPreferences {
       (proxy.customUrl !== undefined && typeof proxy.customUrl !== "string")
     )
       throw invalidProxy();
+    signal?.throwIfAborted();
+    return {
+      mode: mode as ModelPreferences["proxy"]["mode"],
+      ...(proxy.customUrl === undefined
+        ? {}
+        : { customUrl: proxy.customUrl as string }),
+    };
+  }
+  async load(signal?: AbortSignal): Promise<ModelPreferences> {
+    const [proxy, vcp] = await Promise.all([
+      this.loadProxy(signal),
+      this.read("vcp-connector/config.json", signal),
+    ]);
     if (vcp.wsUrl !== undefined && typeof vcp.wsUrl !== "string")
       throw new ModelPreferencesError(
         "VCP 连接地址无效，请重新保存连接设置后重试"
       );
     signal?.throwIfAborted();
     return {
-      proxy: {
-        mode: mode as ModelPreferences["proxy"]["mode"],
-        ...(proxy.customUrl === undefined
-          ? {}
-          : { customUrl: proxy.customUrl as string }),
-      },
+      proxy,
       vcpWsUrl: (vcp.wsUrl as string | undefined) ?? "",
     };
   }

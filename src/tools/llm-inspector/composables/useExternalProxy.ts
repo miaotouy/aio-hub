@@ -146,6 +146,7 @@ export function useExternalProxy(options: UseExternalProxyOptions) {
       }
 
       state.externalProxyStatus = "starting";
+      await setupEventListeners();
       await startInspectorService(config.value);
       state.externalProxyStatus = "running";
       state.monitorExternal = true;
@@ -153,13 +154,12 @@ export function useExternalProxy(options: UseExternalProxyOptions) {
 
       onTargetUrlChange?.(config.value.target_url);
 
-      await setupEventListeners();
-
       logger.info("代理服务启动成功", {
         port: config.value.port,
         targetUrl: config.value.target_url,
       });
     } catch (err) {
+      cleanupEventListeners();
       state.externalProxyStatus = "error";
       error.value = err instanceof Error ? err.message : "启动失败";
       errorHandler.handle(err, {

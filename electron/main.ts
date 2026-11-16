@@ -77,6 +77,8 @@ import { fileOperation, filePath } from "./filesystem";
 import { fileCommand } from "./file-commands";
 import { regexFileCommand } from "./regex-files";
 import { tempFileCommand } from "./temp-files";
+import { LlmInspector } from "./llm-inspector";
+import { NodeModelPreferences } from "../src/background-runtime/host/model-preferences";
 import { getSystemWallpapers, dragInputState } from "./desktop-system";
 import { DragSessions } from "./drag-sessions";
 import { desktopOpen } from "./desktop-open";
@@ -189,6 +191,11 @@ const agentControl = new AgentControl(app.getPath("userData"), {
   status: status => publish("agent-control:status", status),
 });
 const shellProcesses = new ShellProcesses(publishOwned);
+const inspectorPreferences = new NodeModelPreferences(app.getPath("userData"));
+const llmInspector = new LlmInspector({
+  emit: publishOwned,
+  fetch: async (url, init) => nativeHttpFetch(url, init, {}, address => session.defaultSession.resolveProxy(address), await inspectorPreferences.loadProxy(init.signal ?? undefined)),
+});
 const httpRequests = new HttpRequests((url, init, options) =>
   options.native
     ? nativeHttpFetch(url, init, options.native, address => session.defaultSession.resolveProxy(address))
@@ -886,6 +893,7 @@ async function createWindow(
     windowAutomation.disposeOwner(contentsId);
     externalPlayer.disposeOwner(contentsId);
     shellProcesses.disposeOwner(contentsId);
+    llmInspector.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
         sidecars.disposeOwner(contentsId);
@@ -960,6 +968,7 @@ async function createWindow(
     windowAutomation.disposeOwner(contentsId);
     externalPlayer.disposeOwner(contentsId);
     shellProcesses.disposeOwner(contentsId);
+    llmInspector.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
     sidecars.disposeOwner(contentsId);
@@ -987,6 +996,7 @@ async function createWindow(
     windowAutomation.disposeOwner(contentsId);
     externalPlayer.disposeOwner(contentsId);
     shellProcesses.disposeOwner(contentsId);
+    llmInspector.disposeOwner(contentsId);
     codeFormatter.disposeOwner(contentsId);
     backgroundRuntime.disposeOwner(contentsId);
     sidecars.disposeOwner(contentsId);
@@ -1090,6 +1100,7 @@ const hostShutdown = new HostShutdown({
       () => codeFormatter.shutdown(),
        () => externalPlayer.shutdown(),
       () => shellProcesses.shutdown(),
+      () => llmInspector.shutdown(),
       () => dragSessions.shutdown(),
       () => llmChatPersistence.shutdown(),
       async () => {
@@ -1541,6 +1552,11 @@ async function command(
     case "rebuild_catalog_index":
     case "find_duplicate_files":
       return assetManager.run(name, args);
+    case "start_llm_inspector":
+    case "stop_llm_inspector":
+    case "get_inspector_status":
+    case "update_inspector_target":
+      return llmInspector.run(win.webContents.id, name, args);
     case "write_temp_files":
     case "cleanup_temp_files":
       return tempFileCommand(app.getPath("userData"), name, args);

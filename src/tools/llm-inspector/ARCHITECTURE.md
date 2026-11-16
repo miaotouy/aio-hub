@@ -1,6 +1,6 @@
 # LLM Inspector: 架构与开发者指南
 
-> 最后更新：2026-08-01
+> 最后更新：2026-11-16
 
 本文档反映 **LLM Inspector 2.0** 架构（含 detail-panel-rework）。它深入解析工具的内部结构、设计理念和数据流，为后续开发与维护提供清晰指引。
 
@@ -12,13 +12,15 @@
 
 #### 1.1.1. 外部代理（External Proxy）
 
-Rust 原生 HTTP 代理，运行在指定端口（默认 8999）。
+桌面宿主 HTTP 代理，运行在指定端口（默认 8999）。Tauri 由 Rust 承载；Electron 由主进程持有 Node HTTP 监听器。
 
-- **目标场景**: 外部 LLM 客户端（如 IDE 插件、CLI 工具）将请求指向 `http://localhost:8999`，由 Rust 代理转发到真实上游（如 `https://api.openai.com`）。
-- **技术栈**: `axum` + `hyper` + `tokio`，原生线程运行。
+- **目标场景**: 外部 LLM 客户端（如 IDE 插件、CLI 工具）将请求指向 `http://localhost:8999`，由宿主代理转发到真实上游（如 `https://api.openai.com`）。
+- **技术栈**: Tauri 使用 `axum` + `hyper` + `tokio`；Electron 使用 Node HTTP 与共享 socket 传输，按请求读取应用代理配置，保留证书信任校验。
 - **能力**: 自定义 Header 覆盖、流式响应直透。
-- **数据通道**: 通过 Tauri `emit` 发送 `inspector-request` / `inspector-response` / `inspector-stream-update` 事件给前端。
+- **数据通道**: 平台事件 `inspector-request` / `inspector-response` / `inspector-stream-update` 沿用现有记录结构。Electron 仅向已通过启用或状态查询登记的 Inspector 窗口发送捕获内容，页面刷新/关闭撤回观察者；代理持续运行至显式停止或应用退出。
 - **监听地址展示**: 外部代理运行时由 `LlmInspector.vue` 计算 `http://localhost:{port}` 监听地址，`HeaderToolbar` 仅在代理运行时展示该地址，并通过剪贴板提供一键复制。监听地址属于运行态派生信息，端口配置变化或代理停止时应由状态重新计算，不持久化可能过期的 URL。
+
+Electron 在端口绑定成功后才报告运行，端口占用时返回可操作错误。目标更新作用于后续请求；SSE 按字节流转发并使用流式 UTF-8 解码发送增量，停止代理或客户端断开时取消上游连接。响应记录最多捕获前 10 MiB，客户端转发保留完整内容；请求体上限为 64 MiB。监听器在启动前订阅，启动失败时回收。
 
 #### 1.1.2. 内部钩子（Internal Hook）
 

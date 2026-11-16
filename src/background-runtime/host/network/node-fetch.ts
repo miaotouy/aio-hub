@@ -245,14 +245,15 @@ export function nativeHttpFetch(
   address: string,
   init: RequestInit,
   native: NativeHttpOptions,
-  resolveProxy: (url: string) => Promise<string>
+  resolveProxy: (url: string) => Promise<string>,
+  proxyPolicy?: LlmHttpOptions["proxy"]
 ): Promise<Response> {
   const url = new URL(address);
   const entry =
     (url.protocol === "https:" ? native.proxy?.https : native.proxy?.http) ??
     native.proxy?.all;
-  let proxy: LlmHttpOptions["proxy"] = { mode: "system" };
-  if (entry !== undefined) {
+  let proxy: LlmHttpOptions["proxy"] = proxyPolicy ?? { mode: "system" };
+  if (entry !== undefined && proxyPolicy === undefined) {
     const config = typeof entry === "string" ? { url: entry } : entry;
     if (!config || typeof config.url !== "string")
       throw new TypeError("代理配置无效");

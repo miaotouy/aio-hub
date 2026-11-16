@@ -24,7 +24,7 @@
 原搜索仅覆盖直接中文文案；以下通过共享 unsupported() 间接给出同类提示，需要按真实调用继续处理。
 
 - [x] 通用 Shell Command：接通 execute / spawn、输出事件、stdin 和窗口归属；Web Canvas 已通过真实宿主启动外部编辑器。
-- [ ] 通用 Sidecar SDK：当前无配置入口和业务调用，后续按正式的程序注册与打包契约接入。插件 Sidecar 保留现有入口。
+- [x] 通用 Sidecar SDK：复用 bundle.externalBin 注册、目标后缀产物与独立资源分发；execute/spawn/stdin/kill 沿用 ShellProcesses，插件 Sidecar 保留现有入口。
 - [ ] 独立子 WebView：核对业务调用和嵌入式 WebContents 语义，保持与窗口入口的区分。
 - [ ] Electron 自动更新：宿主、渠道和打包元数据已接入；待正式签名产物发布与跨版本安装验收。
 - [x] 非 asset 自定义资源协议：已核对文件资源注册及全部调用；未注册协议返回 RESOURCE_PROTOCOL_NOT_REGISTERED，asset 沿用所属窗口授权。
@@ -160,3 +160,16 @@
 - 合计复跑 13 项 Electron 与 10 项前端行为测试通过。第四、第五批隔离应用、开发服务和本地验证服务均已关闭。
 
 剩余施工：通用 SDK Sidecar 注册/打包、独立子 WebView，以及正式 Electron 更新产物的发布和升级验收。
+
+## 第六批：SDK Sidecar 与独立子视图
+
+范围收口：通用 Sidecar 复用 Tauri externalBin 声明和目标后缀产物，构建时登记并随 Electron 分发，运行时通过现有 ShellProcesses 执行；独立子 WebView 采用嵌入式视图，补齐创建、枚举、布局、事件与父窗口回收。沿用现有 IPC 信任、资源授权和生命周期，当前应用页面与外部页面的权限分别处理。更新签名发布验收保持原待办。
+
+状态：实施中。
+
+### Sidecar 实施记录
+
+- Electron 构建读取 src-tauri/tauri.conf.json 的 bundle.externalBin。源文件沿用 `<声明路径>-<Rust目标三元组>[.exe]`，生成专用 sidecars 注册表与去后缀的可执行文件；正式分发放入 resources/sidecars，开发使用当前实例的同名目录。
+- SDK 使用声明的原始名称查询注册表，执行时解析真实路径并保持在资源目录中；缺少登记、缺少产物和越界文件有各自错误。插件 Sidecar 的 manifest 和入口保持原有行为。
+- 异步解析产物期间若页面离开，延迟完成后直接取消启动，避免页面销毁后新进程失去所有者；仅增加本次启动期间的占用记录，结束即释放。
+- 9 项相关行为测试通过，覆盖构建/执行、移除登记后清理旧产物、越界、启动期间销毁及既有 Shell 契约；真实 Windows Electron SDK 以隔离注册夹具验证 execute 退出码、中文参数、spawn/stdin/close 和未登记程序拒绝。

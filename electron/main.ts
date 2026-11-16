@@ -57,6 +57,7 @@ import {
 import { resolveUserDataPath } from "./data-path";
 import { PendingDeepLinks, readDeepLinks } from "./deep-links";
 import { HttpRequests } from "./http";
+import { resolveSdkSidecar } from "./sdk-sidecars";
 import { ShellProcesses } from "./shell-processes";
 import { ExternalPlayer } from "./external-player";
 import { windowBackgroundColor } from "./window-color";
@@ -193,7 +194,7 @@ const agentControl = new AgentControl(app.getPath("userData"), {
   },
   status: status => publish("agent-control:status", status),
 });
-const shellProcesses = new ShellProcesses(publishOwned);
+const shellProcesses = new ShellProcesses(publishOwned, program => resolveSdkSidecar(path.join(app.isPackaged ? process.resourcesPath : hostRoot, "sidecars"), program));
 const appUpdates = new AppUpdates({
   version: app.getVersion(),
   available: async () => {

@@ -14,6 +14,7 @@
 
 import { watchBackgroundRuntime } from "./watch-background-runtime";
 import { prepareBackgroundRuntime } from "./prepare-background-runtime";
+import { prepareElectronSidecars } from "./prepare-electron-sidecars";
 import { prepareNativeContextRuntime } from "./prepare-context-runtime";
 import { writeBundledTokenizerAssets } from "./vite/tokenizerAssetPlugin";
 import { mkdir, copyFile, cp, rm } from "node:fs/promises";
@@ -111,6 +112,7 @@ async function buildHost() {
   if (mode === "dev")
     await writeBundledTokenizerAssets(path.join(output, "renderer"));
   await prepareNativeContextRuntime(output);
+  await prepareElectronSidecars({ repoRoot: root, output });
   const skillsOutput = path.join(output, "skills");
   if (path.dirname(skillsOutput) !== output)
     throw new Error("内置技能输出目录无效");

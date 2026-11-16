@@ -52,6 +52,7 @@ module.exports = {
     "!node_modules/**/*",
   ],
   extraResources: [
+    { from: "dist-electron/sidecars", to: "sidecars" },
     { from: "dist-electron/background-runtime", to: "background-runtime" },
     { from: "public/canvases", to: "canvases" },
     { from: "public/skills", to: "skills" },

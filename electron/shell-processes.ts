@@ -28,12 +28,15 @@ interface Entry {
 }
 export class ShellProcesses {
   private children = new Map<number, Entry>();
+  private pendingSidecars = new Set<{ owner: number; active: boolean }>();
+  private closing = false;
   constructor(
     private readonly emit: (
       owner: number,
       event: string,
       payload: unknown
-    ) => void
+    ) => void,
+    private readonly resolveSidecar?: (program: string) => Promise<string>
   ) {}
   private launch(input: Input) {
     const text = (value: unknown): string => {
@@ -43,10 +46,6 @@ export class ShellProcesses {
     };
     const program = text(input.program);
     if (!program) throw Error("请选择要启动的程序");
-    if (input.sidecar)
-      throw Object.assign(new Error("应用未注册此 Sidecar 程序：" + program), {
-        code: "SIDECAR_NOT_REGISTERED",
-      });
     const args = (
       typeof input.args === "string" ? [input.args] : (input.args ?? [])
     ).map(text);
@@ -94,6 +93,7 @@ export class ShellProcesses {
     return { child: spawn(program, args, common), encoding };
   }
   async start(owner: number, input: Input, captured = false): Promise<unknown> {
+    if (this.closing) throw new Error("应用正在退出");
     const event = input.event;
     if (
       !captured &&
@@ -101,6 +101,22 @@ export class ShellProcesses {
         !/^shell:process:[a-f0-9-]{36}$/.test(event))
     )
       throw Error("程序事件标识无效");
+    if (input.sidecar) {
+      if (!this.resolveSidecar)
+        throw Object.assign(
+          new Error("应用未注册此 Sidecar 程序：" + input.program),
+          { code: "SIDECAR_NOT_REGISTERED" }
+        );
+      const pending = { owner, active: true };
+      this.pendingSidecars.add(pending);
+      try {
+        const program = await this.resolveSidecar(input.program);
+        if (!pending.active || this.closing) throw new Error("程序启动已取消");
+        input = { ...input, program, sidecar: false };
+      } finally {
+        this.pendingSidecars.delete(pending);
+      }
+    }
     const { child, encoding } = this.launch(input);
     if (child.pid) this.children.set(child.pid, { owner, child, captured });
     return new Promise((resolve, reject) => {
@@ -207,6 +223,8 @@ export class ShellProcesses {
     await terminateProcessTree(child.pid!);
   }
   disposeOwner(owner: number): void {
+    for (const pending of this.pendingSidecars)
+      if (pending.owner === owner) pending.active = false;
     for (const [pid, entry] of this.children) {
       if (entry.owner !== owner) continue;
       if (entry.captured) void terminateProcessTree(pid);
@@ -216,6 +234,8 @@ export class ShellProcesses {
     }
   }
   shutdown(): void {
+    this.closing = true;
+    for (const pending of this.pendingSidecars) pending.active = false;
     for (const owner of new Set(
       [...this.children.values()].map((entry) => entry.owner)
     ))

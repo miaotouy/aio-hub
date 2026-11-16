@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9,9 +9,15 @@ import { ShellProcesses } from "./shell-processes";
 const event = "shell:process:12345678-1234-1234-1234-123456789abc";
 const events: { owner: number; payload: { type: string; payload: unknown } }[] =
   [];
-const host = new ShellProcesses((owner, _event, payload) =>
-  events.push({ owner, payload: payload as (typeof events)[number]["payload"] })
-);
+let host: ShellProcesses;
+beforeEach(() => {
+  host = new ShellProcesses((owner, _event, payload) =>
+    events.push({
+      owner,
+      payload: payload as (typeof events)[number]["payload"],
+    })
+  );
+});
 afterEach(() => {
   host.shutdown();
   events.length = 0;

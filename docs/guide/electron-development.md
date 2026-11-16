@@ -580,3 +580,9 @@ LLM Inspector 支持外部 HTTP/SSE 代理的启动、停止、运行状态与�
 关于与更新页在 Electron 中走独立 updater，支持稳定/预发布渠道、下载进度与取消。正式 Windows NSIS、macOS 应用和 Linux AppImage 在具备更新配置时可应用内更新；便携包、deb、开发环境及本地构建通过对应平台与架构的发布安装包更新。安装前先保存窗口与排空后台事务，随后交给安装器退出；普通下载完成后继续运行应用。
 
 更新传输使用 Electron updater 的系统网络会话，安装包按发布元数据校验哈希，平台签名校验沿用正式打包配置。页面离开释放更新句柄并取消所属下载；检查超时后可重试，底层仍在请求时返回操作进行中的状态。
+
+## 通用 SDK Sidecar
+
+通用 Command.sidecar 使用 src-tauri/tauri.conf.json 的 bundle.externalBin 作为登记来源，与 Tauri 共用构建输入。例如声明 binaries/worker 后，为本机构建准备 src-tauri/binaries/worker-x86_64-pc-windows-msvc.exe，业务以 Command.sidecar("binaries/worker", args) 执行。macOS/Linux 输入沿用相应 Rust 目标三元组并保留可执行权限。当前包面向本机架构，缺少已声明的当前平台文件会中止构建。
+
+Electron 构建把登记表和可执行文件放入专用 sidecars 目录，打包后位于 resources/sidecars；SDK 执行只查询登记名称，支持 execute、spawn、中文/二进制输出、stdin 和所属进程停止。程序控制随页面释放，正在解析的启动请求也会取消。当前 externalBin 为空；新增程序时在同一声明中登记并提供各平台构建产物。插件 Sidecar 继续使用插件 manifest 和插件运行入口。

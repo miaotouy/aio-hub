@@ -34,10 +34,10 @@
 - [x] 拖拽会话 start_drag_session / end_drag_session；Windows 全局释放/ESC 检测接入 Native Addon。
 - [x] 主题目录图片 list_directory_images、壁纸 get_system_wallpapers；壁纸探测复用三系统原生实现。
 - [x] 头像缓存 read_app_data_file_binary；沿用应用目录的真实路径边界。
-- [ ] 文件操作 copy_path_force / move_path_force / resolve_path_for_security / inspect_file_operation。
+- [x] 文件操作 copy_path_force / move_path_force / resolve_path_for_security / inspect_file_operation。
 - [ ] LLM Inspector 的代理启动、停止、状态和目标切换。
-- [ ] 正则批量应用与模式校验。
-- [ ] OCR 临时文件写入和清理。
+- [x] 正则批量应用与模式校验。
+- [x] OCR 临时文件写入和清理。
 - [ ] 图片配色批处理的扫描、分析、取消、链接权限与整理。
 
 排除项：release_media_stream 仅由 Tauri Linux 媒体入口调用；background_runtime_start / call 在共享桥中按宿主分流，继续按其现有入口检查。
@@ -87,3 +87,27 @@
 - 真实拖拽宿主：通过配置屏幕起点触发全局释放分支，创建可用的 JSON 独立窗口；预览加载期间显式取消后没有固化窗口。尚未进行物理鼠标持续拖动、跨 DPI 显示器及 macOS/Linux 实机验收。
 - 额外尝试 Native Addon 独立 Rust 单测时，本机 debug 依赖的 CMake 构建失败；已完成 release 编译和 Electron 集成验证，本批未扩展修复构建环境。
 - 验证材料位于忽略目录 `.tmp/tauri-only-cleanup/`。本批沿用隔离开发实例，结束后关闭所属应用和开发服务。
+
+## 第三批：文件流转、正则文件处理与 OCR 临时资源
+
+范围收口：接通复制/移动、真实路径解析和目录安全预检；复用 Rust 正则批处理与校验引擎；接通 OCR 临时文件写入与清理。保留现有审批、大小限制与输出契约。LLM Inspector、图片配色批处理及其余补充队列继续后续推进。
+
+状态：已完成并验证，按文件流转、正则引擎和 OCR 临时资源分别提交。
+
+### 功能与行为
+
+- 文件流转：支持递归复制、目录整体替换、同盘移动和跨设备复制后删除源。跨设备回退只处理 EXDEV，其余移动错误直接返回。拒绝源/目标相同、目标位于源目录内部，以及覆盖包含源路径的祖先目录。
+- 安全检查：复用共享 FileSecurity，补齐目录操作预检；检查源树、每个映射目标和已有目标树。复制按文件大小限制执行，移动沿用现有大小契约；审批通过后再次校验，死区保持拒绝。安全路径按段解析链接后处理父路径，拒绝不存在目录后的父路径。
+- 正则：提取共享 Rust 引擎，Tauri wrapper 与 Electron Native Addon 均在阻塞任务线程调用；规则格式、捕获替换、输出后缀、强制 TXT、跳过无效规则和逐文件错误汇总保持一致。批量结果沿用原有 snake_case 字段，兼容性校验沿用 camelCase。
+- OCR：临时文件写入当前应用根的专用共享目录，使用唯一文件名并保留扩展名；校验 base64，写入失败时回收本次已完成文件。清理按真实路径边界校验，重复清理已删除文件可以成功；来源穿越、相似目录名及链接越界均被拒绝。
+
+### 验证与边界
+
+- 19 项 Electron 行为测试通过，覆盖文件流转/安全预检、Rust 正则引擎和 OCR 临时资源；目录链接覆盖场景确认链接指向的原始内容保留。
+- 前端与 Electron 类型检查、平台隔离、Vite 生产构建、Tauri cargo check 和 Native Addon release 构建通过。
+- 真实 Windows Electron：经平台 invoke 与文件工具 checkSecurityPolicy 走通审批、嵌套死区、目录替换和移动；经正则工具 processFiles 走通规则链、中文输出及统计；OCR 临时字节往返、重复清理与原文件清理拒绝通过。
+- 跨设备回退通过 EXDEV 故障注入验证；实际跨盘、macOS/Linux 及外部 OCR 插件识别留待对应环境验收。
+- 额外运行旧文件工具套件：91 项通过、6 项旧执行器集成失败。将本批唯一涉及该前端依赖范围的共享 FileSecurity 恢复到 HEAD 版本后复跑，仍为相同 6 项失败；当前执行器已走后台客户端，旧测试仍按本地 registry 组织。本批保留记录，后续按现行后台契约迁移该组测试。
+- 运行材料位于 .tmp/tauri-only-cleanup/ 的 batch3-* 文件；隔离实例及所属开发服务已关闭。
+
+下一批优先接续 LLM Inspector 代理与图片配色批处理，其余补充队列仍按实际调用逐项核对。

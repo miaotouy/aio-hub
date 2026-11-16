@@ -76,6 +76,7 @@ import {
 import { fileOperation, filePath } from "./filesystem";
 import { fileCommand } from "./file-commands";
 import { regexFileCommand } from "./regex-files";
+import { tempFileCommand } from "./temp-files";
 import { getSystemWallpapers, dragInputState } from "./desktop-system";
 import { DragSessions } from "./drag-sessions";
 import { desktopOpen } from "./desktop-open";
@@ -1540,6 +1541,9 @@ async function command(
     case "rebuild_catalog_index":
     case "find_duplicate_files":
       return assetManager.run(name, args);
+    case "write_temp_files":
+    case "cleanup_temp_files":
+      return tempFileCommand(app.getPath("userData"), name, args);
     case "validate_regex_pattern":
     case "process_files_with_regex":
       return regexFileCommand(app.getAppPath(), name, args);

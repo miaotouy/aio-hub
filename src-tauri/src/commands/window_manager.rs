@@ -89,7 +89,7 @@ pub fn init_global_mouse_listener() {
                         .unwrap();
                     rt.block_on(async {
                         tokio::time::sleep(Duration::from_millis(100)).await;
-                        if let Err(e) = end_drag_session(app_handle).await {
+                        if let Err(e) = end_drag_session(app_handle, None).await {
                             if !e.contains("没有活动的拖拽会话") {
                                 log::warn!("[DRAG] 自动结束会话失败: {}", e);
                             }
@@ -278,7 +278,7 @@ pub async fn start_drag_session(app: AppHandle, config: DetachableConfig) -> Res
 }
 /// 结束拖拽会话
 #[tauri::command]
-pub async fn end_drag_session(app: AppHandle) -> Result<bool, String> {
+pub async fn end_drag_session(app: AppHandle, cancelled: Option<bool>) -> Result<bool, String> {
     let session_state = {
         let mut session = DRAG_SESSION.lock().unwrap();
         session.take()
@@ -301,7 +301,7 @@ pub async fn end_drag_session(app: AppHandle) -> Result<bool, String> {
         }
 
         let preview_window_label = state.preview_window_label.clone();
-        let should_detach = state.can_detach;
+        let should_detach = state.can_detach && !cancelled.unwrap_or(false);
 
         if should_detach {
             // 固化窗口

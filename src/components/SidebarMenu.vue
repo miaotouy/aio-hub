@@ -109,7 +109,6 @@ const handleDragStart = (event: MouseEvent, tool: ToolConfig) => {
         height: 700,
         mouseX: moveEvent.screenX,
         mouseY: moveEvent.screenY,
-        metadata: { tool },
         onClickInstead: () => {
           router.push(tool.path);
           emit("select", tool.path);
@@ -134,7 +133,6 @@ const handleDetachByClick = async (tool: ToolConfig) => {
     type: "tool",
     width: 900,
     height: 700,
-    metadata: { tool },
   });
 
   if (success) {

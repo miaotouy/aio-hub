@@ -6,7 +6,7 @@
 
 对每项追到实际调用与宿主实现，补齐功能后再解除限制。Windows 的外部窗口控制等操作系统边界保留，并明确说明适用系统。复用已有网络、播放器和窗口管理实现，保持页面与 IPC 契约。
 
-## 当前批次
+## 第一批
 
 | 项目 | 实际缺口 | 状态 |
 | --- | --- | --- |
@@ -23,16 +23,17 @@
 
 原搜索仅覆盖直接中文文案；以下通过共享 unsupported() 间接给出同类提示，需要按真实调用继续处理。
 
-- [ ] 通用 Shell / Sidecar SDK：复用已有受管进程入口，核对事件、stdin 与退出契约。
+- [x] 通用 Shell Command：接通 execute / spawn、输出事件、stdin 和窗口归属；Web Canvas 已通过真实宿主启动外部编辑器。
+- [ ] 通用 Sidecar SDK：当前无配置入口和业务调用，后续按正式的程序注册与打包契约接入。插件 Sidecar 保留现有入口。
 - [ ] 独立子 WebView：核对业务调用和嵌入式 WebContents 语义，保持与窗口入口的区分。
 - [ ] Electron 自动更新：对齐发布渠道、安装包、签名和更新流程。
 - [ ] 非 asset 自定义资源协议：核对实际协议注册和调用，按注册情况给出精确错误。
 
 命令路由静态对照的候选（逐项排除宿主分支和已迁移的旧路径后处理）：
 
-- [ ] 拖拽会话 start_drag_session / end_drag_session。
-- [ ] 主题目录图片 list_directory_images、壁纸 get_system_wallpapers。
-- [ ] 头像缓存 read_app_data_file_binary。
+- [x] 拖拽会话 start_drag_session / end_drag_session；Windows 全局释放/ESC 检测接入 Native Addon。
+- [x] 主题目录图片 list_directory_images、壁纸 get_system_wallpapers；壁纸探测复用三系统原生实现。
+- [x] 头像缓存 read_app_data_file_binary；沿用应用目录的真实路径边界。
 - [ ] 文件操作 copy_path_force / move_path_force / resolve_path_for_security / inspect_file_operation。
 - [ ] LLM Inspector 的代理启动、停止、状态和目标切换。
 - [ ] 正则批量应用与模式校验。
@@ -60,6 +61,29 @@
 - 待补充实机：真实播放器进程与全屏、混合 DPI 多显示器跟随、物理鼠标穿透交互。
 - 显式 SRI 请求按 Fetch 契约在响应交付前缓冲并校验一次；普通响应继续流式拉取。代理和 TLS 选项沿用已有 Node socket 传输，普通平台 HTTP 保持 Chromium 网络栈。
 
-- 当前批次 8 项已完成。验证合计 38 项相关测试通过；前端/Electron 类型检查、平台隔离检查、Vite 构建、Tauri / Native Addon cargo check 通过。
+- 第一批 8 项已完成。验证合计 38 项相关测试通过；前端/Electron 类型检查、平台隔离检查、Vite 构建、Tauri / Native Addon cargo check 通过。
 - 实际外部播放器页通过表单连接本地受控协议端点，展示已连接、文件名、播放状态与进度。验证端点和窗口均使用本轮隔离实例。
 - 下一批优先：Web Canvas 的 VSCode 启动、主题目录图片/头像读取、窗口拖拽分离；其余候选按表内顺序追到业务调用后推进。
+
+## 第二批：编辑器、主题资源与拖拽分离
+
+范围收口：本批处理既有 Command 调用、图片/头像读取、系统壁纸和窗口分离。独立子 WebView、自动更新、通用 Sidecar 注册及其他工具命令继续保留在队列。
+
+### 功能与行为
+
+- 主题目录扫描与 Tauri 保持相同扩展名范围，兼容大小写、文件链接和 Windows 正斜杠路径。修正平台命令类型中的参数名，与现有调用的 `directory` 对齐。
+- 应用数据二进制读取复用当前 appPath 校验，拒绝目录穿越和 junction 越界；头像 Blob 缓存沿用现有调用。
+- 系统壁纸探测抽为共享 Rust 模块，由 Tauri wrapper 与 Electron Native Addon 调用；Windows 多屏、macOS JXA 和 Linux GNOME/KDE 实现保持一致。
+- Command 提供真实 PID、逐行 stdout/stderr、二进制输出、stdin、kill 与退出状态。`.exe` 直接启动；Windows `.cmd/.bat` 通过关闭延迟展开的独立参数包装启动，路径中的空格及 shell 元字符保持字面含义。execute 缓冲上限 8 MiB，流式场景使用 spawn。窗口刷新后撤回进程控制权，用户启动的编辑器可以继续运行。
+- 拖拽复用 WorkspaceWindows 的预览、固化和回收。坐标统一使用 DIP，保留手柄偏移与 50 DIP 阈值；Windows 在会话期间读取全局按键状态，窗口外释放和 ESC 均能结束。其他系统由前端释放事件结束，物理拖动留待对应系统验收。
+- 点击回调留在页面；侧栏分离配置移除完整工具对象，其中包含 Vue 图标和动态加载函数。ESC 显式传递取消标记，Tauri 对应入口同步支持，移动超过阈值后取消仍回收预览。
+
+### 验证
+
+- 24 项 Electron 相关测试、4 项前端测试通过，覆盖目录/头像读取、子进程契约、归属撤销、拖拽阈值、ESC、异步创建期间结束和页面离开。
+- 前端与 Electron 类型检查、平台隔离、Vite 生产构建、Tauri cargo check、Native Addon release 构建通过。
+- 真实 Windows Electron：双屏壁纸列表与图片解码成功；主题自定义轮播加载目录列表与 asset 地址；头像 Blob 字节往返与越界拒绝成功。
+- 真实 Command/IPC：execute 的 cwd/env/退出码、spawn 的中文流式输出/stdin/close 完整往返；Web Canvas 创建隔离项目并经配置的 `.cmd` 编辑器接收正确项目路径。
+- 真实拖拽宿主：通过配置屏幕起点触发全局释放分支，创建可用的 JSON 独立窗口；预览加载期间显式取消后没有固化窗口。尚未进行物理鼠标持续拖动、跨 DPI 显示器及 macOS/Linux 实机验收。
+- 额外尝试 Native Addon 独立 Rust 单测时，本机 debug 依赖的 CMake 构建失败；已完成 release 编译和 Electron 集成验证，本批未扩展修复构建环境。
+- 验证材料位于忽略目录 `.tmp/tauri-only-cleanup/`。本批沿用隔离开发实例，结束后关闭所属应用和开发服务。

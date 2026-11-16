@@ -14,41 +14,28 @@
 
 import { ref, reactive } from "vue";
 import { invoke } from "@/platform/native/core";
+import { isElectronRuntime } from "@/platform/core/env";
+import { listen, type UnlistenFn } from "@/platform/native/events";
 import { useEventListener } from "@vueuse/core";
 
-/**
- * 统一窗口分离的配置，与 Rust 端的 `DetachableConfig` 对应。
- */
-export interface DetachableConfig {
-  /** 唯一标识符 (e.g., "json-formatter" or "chat-area") */
-  id: string;
-  /** 显示名称 (e.g., "JSON Formatter" or "对话区域") */
-  displayName: string;
-  /** 窗口类型: 'tool' 或 'component' */
-  type: "tool" | "component";
-  /** 初始宽度 */
-  width: number;
-  /** 初始高度 */
-  height: number;
-  /** 鼠标起始X坐标 */
-  mouseX: number;
-  /** 鼠标起始Y坐标 */
-  mouseY: number;
-  /** 手柄相对于窗口左上角的X偏移量（可选，默认0表示窗口中心） */
-  handleOffsetX?: number;
-  /** 手柄相对于窗口左上角的Y偏移量（可选，默认0表示窗口中心） */
-  handleOffsetY?: number;
-  /** 可选的元数据，可用于传递额外信息 */
-  metadata?: Record<string, any>;
-  /** 是否禁用原生窗口边缘的拖拽响应（即禁用窗口缩放） */
-  disableNativeResize?: boolean;
-  /** 是否使用 H5 原生拖放兼容模式 */
-  disableDragDropHandler?: boolean;
-  /** 如果未触发拖拽（视为点击），调用此回调 */
+import type { DetachableWindowConfig } from "@/platform/types/commands";
+
+export interface DetachableConfig extends DetachableWindowConfig {
+  /** 未触发拖拽时执行的页面点击回调。 */
   onClickInstead?: () => void;
 }
 
 const isDragging = ref(false);
+let stopDragEnded: UnlistenFn | undefined;
+function resetDragging() {
+  stopDragEnded?.();
+  stopDragEnded = undefined;
+  isDragging.value = false;
+  dragState.isPreparing = false;
+  dragState.config = null;
+  dragState.canDetach = false;
+  dragState.startTime = 0;
+}
 
 // 拖拽状态管理
 const dragState = reactive({
@@ -118,17 +105,19 @@ export function useDetachable() {
       isDragging.value = true;
       dragState.isPreparing = false;
 
-      // 使用新的基于 rdev 的拖拽会话
+      if (isElectronRuntime())
+        stopDragEnded = await listen("drag-session-ended", resetDragging);
+      // 点击回调保留在当前页面，宿主只接收可序列化的窗口配置。
+      const { onClickInstead: _onClickInstead, ...config } = dragState.config;
+      // 由宿主持有拖拽预览与释放检测
       await invoke("start_drag_session", {
-        config: dragState.config,
+        config,
       });
 
-      console.log("[DETACH] 基于 rdev 的拖拽会话已启动");
+      console.log("[DETACH] 拖拽会话已启动");
     } catch (error) {
       console.error("[DETACH] 启动拖拽会话失败:", error);
-      isDragging.value = false;
-      dragState.isPreparing = false;
-      dragState.config = null;
+      resetDragging();
     }
   };
 
@@ -202,11 +191,7 @@ export function useDetachable() {
           }
         })
         .finally(() => {
-          isDragging.value = false;
-          dragState.isPreparing = false;
-          dragState.config = null;
-          dragState.canDetach = false;
-          dragState.startTime = 0;
+          resetDragging();
         });
     }
   };
@@ -234,7 +219,7 @@ export function useDetachable() {
     if ((isDragging.value || dragState.isPreparing) && event.key === "Escape") {
       console.log("[DETACH] 检测到 ESC 键，强制取消拖拽");
       // 强制结束会话，不创建窗口
-      invoke("end_drag_session")
+      invoke("end_drag_session", { cancelled: true })
         .catch((error) => {
           // 忽略 "没有活动会话" 的错误，因为可能已经由后端取消
           if (!error.toString().includes("没有活动的拖拽会话")) {
@@ -242,11 +227,7 @@ export function useDetachable() {
           }
         })
         .finally(() => {
-          isDragging.value = false;
-          dragState.isPreparing = false;
-          dragState.config = null;
-          dragState.canDetach = false;
-          dragState.startTime = 0;
+          resetDragging();
         });
     }
   });
@@ -265,9 +246,10 @@ export function useDetachable() {
     try {
       console.log("[DETACH] 通过点击分离窗口", config);
 
-      // 默认使用 Tauri 路径优先拖放模式
-      const fullConfig: DetachableConfig = {
-        ...config,
+      const { onClickInstead: _onClickInstead, ...windowConfig } = config;
+      // 默认使用宿主路径优先拖放模式。
+      const fullConfig: DetachableWindowConfig = {
+        ...windowConfig,
         disableDragDropHandler: config.disableDragDropHandler ?? false,
         mouseX: 0,
         mouseY: 0,

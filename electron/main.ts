@@ -75,7 +75,8 @@ import {
 } from "./security";
 import { fileOperation, filePath } from "./filesystem";
 import { fileCommand } from "./file-commands";
-import { getSystemWallpapers } from "./desktop-system";
+import { getSystemWallpapers, dragInputState } from "./desktop-system";
+import { DragSessions } from "./drag-sessions";
 import { desktopOpen } from "./desktop-open";
 import { DirectoryTrees } from "./directory-tree";
 import { DirectoryJanitor } from "./directory-janitor";
@@ -416,6 +417,13 @@ const workspaceWindows = new WorkspaceWindows({
   create: createWindow,
   emit: publish,
   transparent: process.platform === "win32",
+});
+const dragSessions = new DragSessions({
+  workspace: workspaceWindows, windows,
+  cursor: () => screen.getCursorScreenPoint(),
+  input: () => dragInputState(app.getAppPath()),
+  emit: publishOwned,
+  error: error => console.error("拖拽分离失败", error),
 });
 const detached = workspaceWindows.detached;
 const desktopControls = new DesktopControls({
@@ -881,6 +889,7 @@ async function createWindow(
         sidecars.disposeOwner(contentsId);
         disposeSearchOwner(contentsId);
         cancelWindowResize(contentsId);
+        dragSessions.disposeOwner(contentsId);
         workspaceWindows.disposeOwner(contentsId);
         canvasPreviews.disposeOwner(contentsId);
       }
@@ -930,6 +939,7 @@ async function createWindow(
     }
   });
   win.webContents.on("render-process-gone", () => {
+    dragSessions.disposeOwner(contentsId);
     workspaceWindows.disposeOwner(contentsId);
     canvasPreviews.disposeOwner(contentsId);
     httpRequests.disposeOwner(contentsId);
@@ -955,6 +965,7 @@ async function createWindow(
     cancelWindowResize(contentsId);
   });
   win.on("closed", () => {
+    dragSessions.disposeOwner(contentsId);
     workspaceWindows.disposeOwner(contentsId);
     canvasPreviews.disposeOwner(contentsId);
     workspaceWindows.closed(label);
@@ -1077,6 +1088,7 @@ const hostShutdown = new HostShutdown({
       () => codeFormatter.shutdown(),
        () => externalPlayer.shutdown(),
       () => shellProcesses.shutdown(),
+      () => dragSessions.shutdown(),
       () => llmChatPersistence.shutdown(),
       async () => {
         try { await recallBackup.shutdown(); }
@@ -1456,6 +1468,10 @@ async function command(
       return exitApplication(0);
     case "navigate_main_window_to_settings":
       return desktopControls.navigateToSettings(str(args.sectionId));
+    case "start_drag_session":
+      return dragSessions.start(win.webContents.id, args.config);
+    case "end_drag_session":
+      return dragSessions.end(win.webContents.id, args.cancelled === true);
     case "begin_detach_session":
       return workspaceWindows.begin(win.webContents.id, args.config);
     case "finalize_detach_session":

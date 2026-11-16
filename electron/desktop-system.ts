@@ -8,7 +8,12 @@ export interface WallpaperInfo {
   monitorName: string;
   path: string;
 }
-let addon: { getSystemWallpapers(): Promise<string> } | undefined;
+let addon:
+  | {
+      getSystemWallpapers(): Promise<string>;
+      dragInputState(): { pressed: boolean; escape: boolean } | null;
+    }
+  | undefined;
 export async function getSystemWallpapers(
   root: string
 ): Promise<WallpaperInfo[]> {
@@ -18,3 +23,12 @@ export async function getSystemWallpapers(
   return JSON.parse(await addon!.getSystemWallpapers());
 }
 
+export function dragInputState(
+  root: string
+): { pressed: boolean; escape: boolean } | null {
+  if (process.platform !== "win32") return null;
+  addon ??= createRequire(import.meta.url)(
+    path.join(root, "native-runtime/knowledge-addon.node")
+  );
+  return addon!.dragInputState();
+}

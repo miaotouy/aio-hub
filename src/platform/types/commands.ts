@@ -12,6 +12,36 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+/**
+ * 统一窗口分离的配置，与 Rust 端的 `DetachableConfig` 对应。
+ */
+export interface DetachableWindowConfig {
+  /** 唯一标识符 (e.g., "json-formatter" or "chat-area") */
+  id: string;
+  /** 显示名称 (e.g., "JSON Formatter" or "对话区域") */
+  displayName: string;
+  /** 窗口类型: 'tool' 或 'component' */
+  type: "tool" | "component";
+  /** 初始宽度 */
+  width: number;
+  /** 初始高度 */
+  height: number;
+  /** 鼠标起始X坐标 */
+  mouseX: number;
+  /** 鼠标起始Y坐标 */
+  mouseY: number;
+  /** 手柄相对于窗口左上角的X偏移量（可选，默认0表示窗口中心） */
+  handleOffsetX?: number;
+  /** 手柄相对于窗口左上角的Y偏移量（可选，默认0表示窗口中心） */
+  handleOffsetY?: number;
+  /** 可选的元数据，可用于传递额外信息 */
+  metadata?: Record<string, unknown>;
+  /** 是否禁用原生窗口边缘的拖拽响应（即禁用窗口缩放） */
+  disableNativeResize?: boolean;
+  /** 是否使用 H5 原生拖放兼容模式 */
+  disableDragDropHandler?: boolean;
+}
+
 export interface CommandDefinition<TArgs = void, TReturn = void> {
   args: TArgs;
   return: TReturn;
@@ -92,10 +122,10 @@ export interface CommandMap {
 
   // === 窗口拖拽交互 (rdev) ===
   start_drag_session: CommandDefinition<
-    { targetPosition?: [number, number] },
+    { config: DetachableWindowConfig },
     void
   >;
-  end_drag_session: CommandDefinition<void, boolean>;
+  end_drag_session: CommandDefinition<{ cancelled?: boolean }, boolean>;
 
   // === 探针与后台运行时 ===
   background_runtime_start: CommandDefinition<

@@ -182,4 +182,4 @@ Electron 与 Tauri 分别使用各自的安装包和更新元数据。正式 Ele
 
 关于页按选定渠道检查 Electron 更新。自动更新源暂不可用时，会在最近 100 个 Release 中选择匹配系统、架构和安装方式的 Electron 安装包；开发、便携版和 deb 同样使用该下载入口。当前渠道缺少兼容包时会明确提示。
 
-仓库现有 build.yml 负责 Tauri Release；Electron 正式产物仍需按上述步骤构建并上传。当前已验证真实 Electron 的本地更新元数据读取、下载、哈希错误拒绝与取消；签名安装包的跨版本升级和 macOS/Linux 实机验证留待正式发布环境完成。
+仓库现有 build.yml 负责 Tauri Release；Electron 正式产物仍需按上述步骤构建并上传。当前已验证真实 Electron 的本地更新元数据读取、下载、哈希错误拒绝与取消。安装升级链路可使用独立应用身份、本地测试证书、两个版本及本地更新源验证；正式发布后再核对发布渠道和平台产物。实际执行状态见[清理清单](../Plan/electron-tauri-only-cleanup-20261116.md)。

@@ -26,7 +26,7 @@
 - [x] 通用 Shell Command：接通 execute / spawn、输出事件、stdin 和窗口归属；Web Canvas 已通过真实宿主启动外部编辑器。
 - [x] 通用 Sidecar SDK：复用 bundle.externalBin 注册、目标后缀产物与独立资源分发；execute/spawn/stdin/kill 沿用 ShellProcesses，插件 Sidecar 保留现有入口。
 - [x] 独立子 WebView：以 WebContentsView 嵌入父窗口，接通创建、枚举、布局、事件、存储隔离与生命周期。
-- [ ] Electron 自动更新：宿主、渠道和打包元数据已接入；待正式签名产物发布与跨版本安装验收。
+- [ ] Electron 自动更新：宿主、渠道和打包元数据已接入；以本地签名的两个版本验证下载、签名校验、安装退出、升级重启和数据保留。正式发布后的渠道验收单独记录。
 - [x] 非 asset 自定义资源协议：已核对文件资源注册及全部调用；未注册协议返回 RESOURCE_PROTOCOL_NOT_REGISTERED，asset 沿用所属窗口授权。
 
 命令路由静态对照的候选（逐项排除宿主分支和已迁移的旧路径后处理）：
@@ -186,7 +186,7 @@
 
 ### 本轮收口
 
-清单中的本地功能接线已完成，保留正式 Electron 更新验收。后续需要带更新元数据的签名 Release 和两个可安装版本，再验证下载、签名校验、安装退出及升级重启。发布与安装步骤待主人授权后执行。
+清单中的本地功能接线已完成，保留 Electron 签名安装升级验收。依据主人后续确认，以临时本地签名身份构建两个版本和匹配的更新元数据，在隔离环境验证完整升级链路；正式 Release 的发布与渠道可达性另行验收。
 
 ## 第七批：正式更新产物的签名配置
 
@@ -196,4 +196,15 @@
 - 配置设置 forceCodeSigning: !local。正式 Windows/macOS 构建要求完成签名；缺少可用签名配置时构建失败。本地模式继续跳过签名与发布配置。沿用打包器的签名处理，无新增运行时状态。
 - 使用锁定的 electron-builder 26.18.0 执行 Windows 目录打包。隔离夹具清空签名环境配置：正式模式在签名步骤失败，本地模式生成未签名目录包；整个过程仅生成本地文件。Electron 类型检查通过。验证日志保存在 .tmp/tauri-only-cleanup/batch7-*；临时分发目录保留在 .tmp/tauri-only-cleanup/batch7-signing-fixture/output，当前执行策略拒绝递归清理。
 - 2026-11-16 通过公开 GitHub Releases API 核对当前 57 个 Release：最近发布为 2026-10-28，未发现 Electron 命名安装包或 YAML 更新元数据。查询投影保存于 .tmp/tauri-only-cleanup/electron-release-asset-audit.json。
-- 正式跨版本验收仍待可用签名配置、两个正式 Electron 版本及发布/安装授权；届时验证签名产物、渠道元数据、下载、安装退出与重启后的版本和数据保留。
+- 该批仅验证正式构建的签名要求。主人随后确认以本地签名的两个版本验收安装升级，执行记录见第八批；正式 Release 的发布与渠道验收单独安排。
+
+## 第八批：本地签名与跨版本升级验收
+
+范围收口：主人确认沿用 Tauri 早期的本地签名、修改版本构建和覆盖测试方法。使用独立测试应用身份、临时代码签名证书、两个版本和打包器生成的更新元数据。验证下载与签名校验、安装退出、升级重启及已有配置保留；正式 Release 发布单独安排。
+
+- 当前环境仅有 Ubuntu VMware 客体。Windows Sandbox 功能启用需重启，已恢复原禁用设置，宿主机保持运行；新建 Windows 测试虚拟机的命令被执行策略拦截，未继续执行创建操作。
+- 已使用当前完整应用代码构建 Windows x64 的 0.0.1、0.0.2 两个 NSIS 安装包，测试 appId、安装名和协议与日常应用分开。额外测试入口仅设置独立数据目录、loopback CDP 与生命周期记录，主程序和更新实现沿用当前构建，默认 Chromium sandbox 保持。
+- 两版本安装包、主程序及随包 Bun 均带同一临时证书签名；打包器生成的渠道 YAML、包尺寸、SHA-512、blockmap 与 publisherName 核对一致。构建未上传产物，源版本保持原样。证书信任加入前，Windows Authenticode 状态为 NotTrusted。
+- 真实 Windows 0.0.1 目录包通过生产页面 preload / IPC 检查到本地更新源中的 0.0.2，并下载真实安装器；系统尚未信任证书，返回 ERR_UPDATER_INVALID_SIGNATURE，进度未进入 Finished。此记录覆盖真实签名拒绝路径，实际安装尚未执行。
+- 宿主机临时证书信任操作触发系统安全确认，已取消；Root 信任库保持原样，任务签名私钥已从 My 证书库移除。后续在 Windows 客体中导入保留的公开 publisher.cer，再执行已安装 0.0.1 → 应用内下载 → 安装退出 → 0.0.2 重启及配置保持。完整升级项继续保留。
+- Electron 完整构建通过，包含主进程与前端类型检查、Vite 生产构建。测试应用与更新服务已退出，临时启动的 Ubuntu VM 已关机。安装包、公开证书、artifact-report.json、signature-report.json、runtime-result.json 及原始日志保存在 `.tmp/tauri-only-cleanup/batch8-upgrade/`。

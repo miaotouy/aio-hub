@@ -14,6 +14,7 @@ mod image_capture;
 mod raster_image;
 mod window_automation;
 mod external_player;
+mod system_wallpaper;
 mod code_formatter;
 mod file_metadata;
 mod data_directory_lock;

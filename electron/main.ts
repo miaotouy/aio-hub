@@ -74,6 +74,7 @@ import {
 } from "./security";
 import { fileOperation, filePath } from "./filesystem";
 import { fileCommand } from "./file-commands";
+import { getSystemWallpapers } from "./desktop-system";
 import { desktopOpen } from "./desktop-open";
 import { DirectoryTrees } from "./directory-tree";
 import { DirectoryJanitor } from "./directory-janitor";
@@ -1516,6 +1517,8 @@ async function command(
     case "rebuild_catalog_index":
     case "find_duplicate_files":
       return assetManager.run(name, args);
+    case "get_system_wallpapers":
+      return getSystemWallpapers(app.getAppPath());
     case "get_app_config_dir":
       return app.getPath("userData");
     case "path_exists":
@@ -1526,6 +1529,8 @@ async function command(
     case "read_text_file_force":
     case "write_text_file_force":
     case "write_file_force":
+    case "list_directory_images":
+    case "read_app_data_file_binary":
     case "read_file_binary":
     case "read_file_binary_raw":
     case "read_file_as_base64":

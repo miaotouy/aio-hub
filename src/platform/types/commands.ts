@@ -88,7 +88,7 @@ export interface CommandMap {
   remove_asset_completely: CommandDefinition<{ assetId: string }, void>;
   check_ffmpeg_availability: CommandDefinition<void, boolean>;
   get_system_fonts: CommandDefinition<void, string[]>;
-  list_directory_images: CommandDefinition<{ dirPath: string }, string[]>;
+  list_directory_images: CommandDefinition<{ directory: string }, string[]>;
 
   // === 窗口拖拽交互 (rdev) ===
   start_drag_session: CommandDefinition<

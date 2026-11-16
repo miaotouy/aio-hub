@@ -139,6 +139,55 @@ describe("shared Electron file commands", () => {
     expect(await fs.readdir(outside)).toEqual([]);
     expect(await fs.readdir(root)).toEqual(["escape"]);
   });
+  it("lists image files for slideshows with normalized paths and case-insensitive extensions", async () => {
+    for (const name of ["one.JPG", "two.avif", "three.webp", "notes.txt"])
+      await fs.writeFile(path.join(root, name), "fixture");
+    await fs.mkdir(path.join(root, "folder.png"));
+    const result = await call("list_directory_images", { directory: root });
+    const normalize = (file: string) =>
+      process.platform === "win32" ? file.replace(/\\/g, "/") : file;
+    expect(result).toEqual(
+      expect.arrayContaining(
+        ["one.JPG", "two.avif", "three.webp"].map((name) =>
+          normalize(path.join(root, name))
+        )
+      )
+    );
+    expect(result).toHaveLength(3);
+    await expect(
+      call("list_directory_images", { directory: path.join(root, "notes.txt") })
+    ).rejects.toThrow();
+  });
+  it("reads exact app-data avatar bytes and rejects traversal and junction escapes", async () => {
+    await call("save_uploaded_file", {
+      subdirectory: "avatars",
+      filename: "one.png",
+      fileData: [0, 128, 255],
+    });
+    expect(
+      await call("read_app_data_file_binary", {
+        relativePath: "avatars/one.png",
+      })
+    ).toEqual([0, 128, 255]);
+    await fs.writeFile(path.join(outside, "private.png"), "private");
+    await fs.symlink(
+      outside,
+      path.join(root, "escape"),
+      process.platform === "win32" ? "junction" : "dir"
+    );
+    for (const relativePath of [
+      "../outside/private.png",
+      path.join(outside, "private.png"),
+      "escape/private.png",
+      ".",
+    ])
+      await expect(
+        call("read_app_data_file_binary", { relativePath })
+      ).rejects.toThrow();
+    await expect(
+      call("read_app_data_file_binary", { relativePath: "missing.png" })
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
   it("delegates deletion to the OS recycle bin and propagates recycle-bin failure", async () => {
     const file = path.join(root, "item.txt");
     await fs.writeFile(file, "keep until recycled");

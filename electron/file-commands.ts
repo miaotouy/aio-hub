@@ -104,6 +104,40 @@ export async function fileCommand(
         await scope.readBytes(target())
       );
     }
+    case "list_directory_images": {
+      const directory = filePath(args.directory, undefined, {});
+      const images: string[] = [];
+      const extensions = new Set([
+        "jpg",
+        "jpeg",
+        "png",
+        "webp",
+        "bmp",
+        "gif",
+        "avif",
+      ]);
+      for (const entry of await fs.readdir(directory, {
+        withFileTypes: true,
+      })) {
+        const file = path.join(directory, entry.name);
+        if (!extensions.has(path.extname(entry.name).slice(1).toLowerCase()))
+          continue;
+        // Match the native contract: include files (also linked files), skip directories.
+        if (
+          entry.isFile() ||
+          (entry.isSymbolicLink() &&
+            (await fs.stat(file).catch(() => undefined))?.isFile())
+        )
+          images.push(
+            process.platform === "win32" ? file.replace(/\\/g, "/") : file
+          );
+      }
+      return images;
+    }
+    case "read_app_data_file_binary":
+      return Array.from(
+        await fs.readFile(await appPath(host.root, args.relativePath))
+      );
     case "read_file_binary":
       return Array.from(
         scope ? await scope.readBytes(target()) : await fs.readFile(target())

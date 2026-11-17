@@ -646,6 +646,8 @@ Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台�
 
 每个类型的完整字段定义、元数据分组与使用场景详见 [`key-types.md`](./docs/architecture/key-types.md)。
 
+消息内容数组的目标结构、流式保序与兼容迁移见 [聊天消息有序内容改造方案](./docs/Plan/ordered-message-content.md)（设计草案，待实施）。
+
 ### VCP 上游响应分段
 
 聊天设置中的「VCP 消息拆分」默认关闭；开启后，VCP 文本渠道的流式回复按模型生成与工具结果阶段实时追加消息节点，逐段保存用量，并共享一次请求的取消与错误生命周期。事件契约、历史回传与协议边界见 [VCP 上游响应分段](docs/architecture/vcp-response-segmentation.md)。

@@ -832,6 +832,7 @@ pub async fn background_runtime_call(
             | "chat.saveSettings"
             | "chat.readPipelineSettings"
             | "chat.savePipelineSettings"
+            | "chat.updateThemeVariables"
             | "chat.previewContext"
             | "chat.cancelContextPreview"
             | "chat.submitGeneration"

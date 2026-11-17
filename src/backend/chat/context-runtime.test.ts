@@ -1709,3 +1709,46 @@ it("previews an unsaved greeting and pending input without adding history", asyn
   ).toBeGreaterThan(0);
   expect(await runtime.backend!.sessions.get(draft.id)).toBeNull();
 });
+
+it("expands nested visual theme macros for statistics and input measurement through the public runtime", async () => {
+  const agent = (await runtime.backend!.agents.get("agent"))!;
+  await runtime.backend!.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      presetMessages: [
+        {
+          id: "theme",
+          parentId: null,
+          childrenIds: [],
+          status: "complete",
+          role: "system",
+          content: "{{visual_guideline}}",
+          isEnabled: true,
+        },
+      ],
+    },
+  });
+  expect(
+    await call("chat.updateThemeVariables", {
+      variables: { "--primary-color": "#123456", "--bg-color": "#fafafa" },
+    })
+  ).toMatchObject({ ok: true, result: null });
+  const result = await preview({ purpose: "statistics" });
+  expect(result.statistics.totalTokenCount).toBeGreaterThan(0);
+  const full = await preview();
+  expect(JSON.stringify(full.finalMessages)).toContain("#123456");
+  expect(JSON.stringify(full.finalMessages)).not.toContain("{{cssvar");
+  const measured = await call("chat.measureInputTokens", {
+    requestId: crypto.randomUUID(),
+    text: "{{cssvar::primary-color}}",
+    profileId: "profile",
+    modelId: "model",
+    enableMacroParsing: true,
+  });
+  expect(measured).toMatchObject({
+    ok: true,
+    result: { count: expect.any(Number) },
+  });
+});

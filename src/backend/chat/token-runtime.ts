@@ -152,6 +152,7 @@ export class ChatTokenRuntime {
     const macros =
       agentMacros ??
       createBackendMacroScope({
+        themeVariables: this.backend.getThemeVariables(),
         userProfile: await run(() => this.backend.userProfiles.resolve()),
         listKnowledgeLibraries: this.listKnowledgeLibraries,
         signal,

@@ -1128,9 +1128,11 @@ export class BackgroundRuntimeServices {
         );
       try {
         const result =
-          request.method === "chat.previewContext"
-            ? await this.chatContexts.preview(request.payload)
-            : this.chatContexts.cancel(request.payload);
+          request.method === "chat.updateThemeVariables"
+            ? this.chatContexts.updateThemeVariables(request.payload)
+            : request.method === "chat.previewContext"
+              ? await this.chatContexts.preview(request.payload)
+              : this.chatContexts.cancel(request.payload);
         return {
           protocolVersion: BACKGROUND_RUNTIME_PROTOCOL_VERSION,
           id: request.id,

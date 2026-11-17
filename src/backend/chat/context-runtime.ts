@@ -11,6 +11,7 @@ import {
   ChatContextError,
   contextRequestId,
   validateContextPreview,
+  validateThemeVariables,
 } from "./context-command";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createPreviewBuilder } from "./context-utils/preview-runtime";
@@ -30,6 +31,10 @@ export class ChatContextRuntime {
     private backend: BackendServices,
     private pipelines: ChatPipelineRuntime
   ) {}
+  updateThemeVariables(value: unknown): null {
+    this.backend.setThemeVariables(validateThemeVariables(value));
+    return null;
+  }
   preview(
     value: unknown,
     ownerSignal?: AbortSignal

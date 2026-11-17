@@ -34,6 +34,24 @@ export function contextRequestId(value: unknown): string {
     invalid();
   return value as string;
 }
+export function validateThemeVariables(value: unknown): Record<string, string> {
+  if (!object(value) || Object.keys(value).some((key) => key !== "variables"))
+    invalid();
+  if (!object(value.variables)) invalid();
+  const entries = Object.entries(value.variables);
+  if (
+    entries.length > 4096 ||
+    entries.some(
+      ([name, content]) =>
+        !name.startsWith("--") ||
+        name.length > 256 ||
+        typeof content !== "string" ||
+        content.length > 4096
+    )
+  )
+    invalid();
+  return Object.fromEntries(entries) as Record<string, string>;
+}
 /** Transient input is explicit; saved identities and settings are resolved by the owner. */
 export function validateContextPreview(
   value: unknown

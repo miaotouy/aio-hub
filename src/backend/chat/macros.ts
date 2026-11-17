@@ -15,7 +15,7 @@ import {
   createMacroProcessingFunctions,
   type MacroContextData,
 } from "./macro-engine/runtime/processing";
-import { MacroPhase, MacroType } from "../../shared/chat/macros/definitions";
+import { registerCssVariableMacros } from "./macro-engine/macros/css-variables";
 import { registerRecallMacros } from "./macro-engine/macros/recall";
 import { registerCoreMacros } from "./macro-engine/macros/core";
 import { registerDateTimeMacros } from "./macro-engine/macros/datetime";
@@ -59,6 +59,7 @@ export function createNodeSystemMacroPorts(
 /** One registry, accepted identity, and cancellation lifetime per assembly. */
 export function createBackendMacroScope(
   options: ContextServicePorts & {
+    themeVariables?: Readonly<Record<string, string>>;
     discovery?: DiscoveryScope;
     userProfile: UserProfile | null;
     signal?: AbortSignal;
@@ -131,25 +132,8 @@ export function createBackendMacroScope(
         requireDiscovery().getAgentContexts(selection(input), signal)
       ),
   });
-  // These services retain their Renderer owners until their respective domain
-  // batches land. Register explicit failures so configured context stays visible.
-  for (const [name, label] of [["cssvar", "主题变量"]]) {
-    registry.register({
-      name,
-      description: label,
-      type: MacroType.VALUE,
-      phase: MacroPhase.SUBSTITUTE,
-      acceptsArgs: true,
-      priority: 100,
-      supported: true,
-      contextFree: false,
-      execute: async () => {
-        throw new ContextDependencyError(
-          label + "宏正在迁移，请在该能力接入后台后重试"
-        );
-      },
-    });
-  }
+  const themeVariables = { ...options.themeVariables };
+  registerCssVariableMacros(registry, (name) => themeVariables[name] ?? "");
   const Processor = createMacroProcessorClass({
     logger,
     errorHandler,

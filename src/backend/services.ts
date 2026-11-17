@@ -244,6 +244,13 @@ export class BackendServices {
   private pluginPreparation = Promise.resolve();
   private readonly repositoryAccess = new RepositoryAccessScope();
   private readonly repositoryFiles: RepositoryFileTransaction;
+  private themeVariables: Readonly<Record<string, string>> = {};
+  getThemeVariables(): Readonly<Record<string, string>> {
+    return { ...this.themeVariables };
+  }
+  setThemeVariables(variables: Record<string, string>): void {
+    this.themeVariables = { ...variables };
+  }
   private contextLifetime = new AbortController();
   private macroOwner = new AsyncOperationOwner(this.contextLifetime.signal);
   private contextScopes = new Set<() => Promise<void>>();
@@ -871,6 +878,7 @@ export class BackendServices {
       const logger = createModuleLogger("backend/chat/macros");
       const scope = createBackendMacroScope({
         discovery,
+        themeVariables: this.themeVariables,
         listKnowledgeLibraries: this.listKnowledgeLibraries,
         userProfile,
         signal: combined,

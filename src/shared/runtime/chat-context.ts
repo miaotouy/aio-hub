@@ -17,6 +17,10 @@ export interface ChatContextPreviewCommand {
   purpose?: "statistics";
 }
 export interface ChatContextRpc {
+  "chat.updateThemeVariables": {
+    params: { variables: Record<string, string> };
+    result: null;
+  };
   "chat.previewContext": {
     params: ChatContextPreviewCommand;
     result: ContextPreviewData | null;
@@ -27,6 +31,7 @@ export interface ChatContextRpc {
   };
 }
 export const CHAT_CONTEXT_METHODS = [
+  "chat.updateThemeVariables",
   "chat.previewContext",
   "chat.cancelContextPreview",
 ] as const satisfies readonly (keyof ChatContextRpc)[];

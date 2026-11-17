@@ -421,7 +421,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
                 win_builder = win_builder.decorations(false).transparent(true);
             }
 
-            let main_window = commands::dev_control::configure_webview(win_builder).build()?;
+            let main_window = commands::dev_control::configure_webview(win_builder, app.config()).build()?;
 
             frontend_monitor::start_frontend_monitor(app.app_handle().clone());
 

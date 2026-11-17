@@ -15,7 +15,9 @@
 -->
 
 <script setup lang="ts">
-import { inject, computed, onMounted } from "vue";
+import { inject, computed, onMounted, ref } from "vue";
+import { toolCatalog } from "@/services/tool-catalog";
+import { toolPresentationRegistry } from "@/presentation/tools";
 import { InfoFilled } from "@element-plus/icons-vue";
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
 import { DEFAULT_AGENT_EXTENSION_CONFIG } from "@/shared/agents/types";
@@ -29,6 +31,35 @@ const { getDiscoveredExtensions } = useToolCalling();
 const discoveredExtensions = computed(() => {
   return getDiscoveredExtensions();
 });
+
+const catalogError = toolCatalog.error;
+const refreshingCatalog = ref(false);
+const unavailableBindings = computed(() => {
+  const available = toolCatalog.snapshot.value;
+  if (catalogError.value || !toolCatalog.isReady()) return [];
+  return Object.entries(editForm?.extensionConfig?.extensionToggles ?? {})
+    .filter(
+      ([id, enabled]) =>
+        enabled === true && !available.some((tool) => tool.id === id)
+    )
+    .map(([id]) => ({
+      id,
+      name: toolPresentationRegistry.get(id)?.toolConfig?.name ?? id,
+    }));
+});
+async function refreshCatalog() {
+  refreshingCatalog.value = true;
+  try {
+    await toolCatalog.refresh();
+  } catch {
+    // The catalog exposes the failure next to its retry action.
+  } finally {
+    refreshingCatalog.value = false;
+  }
+}
+function disableUnavailableBindings() {
+  for (const { id } of unavailableBindings.value) toggleExtension(id, false);
+}
 
 const ensureConfig = () => {
   if (!editForm) return;
@@ -44,6 +75,7 @@ const ensureConfig = () => {
 
 onMounted(() => {
   ensureConfig();
+  void refreshCatalog();
 });
 
 const isEnabled = computed({
@@ -93,19 +125,70 @@ const isExtensionEnabled = (id: string) => {
           </el-form-item>
         </div>
 
+        <div v-if="catalogError" class="catalog-notice" role="alert">
+          <span>环境增强列表加载失败：{{ catalogError }}</span>
+          <el-button
+            size="small"
+            :loading="refreshingCatalog"
+            @click="refreshCatalog"
+            >重试</el-button
+          >
+        </div>
+        <div
+          v-else-if="unavailableBindings.length"
+          class="catalog-notice"
+          role="status"
+        >
+          <strong>部分已绑定环境增强当前不可用</strong>
+          <span>检查扩展安装和启用状态，或停用旧绑定后保存智能体。</span>
+          <div
+            v-for="binding in unavailableBindings"
+            :key="binding.id"
+            class="unavailable-binding"
+          >
+            <span>{{ binding.name }}</span>
+            <el-button size="small" @click="toggleExtension(binding.id, false)"
+              >停用绑定</el-button
+            >
+          </div>
+          <div class="catalog-actions">
+            <el-button
+              size="small"
+              :loading="refreshingCatalog"
+              @click="refreshCatalog"
+              >刷新列表</el-button
+            >
+            <el-button size="small" @click="disableUnavailableBindings"
+              >停用全部失效绑定</el-button
+            >
+          </div>
+        </div>
+
         <div class="extensions-box">
           <div class="box-header">
             <span class="box-title">可用环境增强插件</span>
+            <el-button
+              size="small"
+              text
+              :loading="refreshingCatalog"
+              @click="refreshCatalog"
+              >刷新</el-button
+            >
           </div>
 
           <div
-            v-if="discoveredExtensions.length === 0"
+            v-if="
+              !catalogError &&
+              !refreshingCatalog &&
+              toolCatalog.isReady() &&
+              discoveredExtensions.length === 0
+            "
             class="empty-extensions"
           >
             <el-empty :image-size="40" description="未发现可用的环境增强插件" />
           </div>
 
-          <div v-else class="extensions-list">
+          <div v-if="discoveredExtensions.length" class="extensions-list">
             <div
               v-for="ext in discoveredExtensions"
               :key="ext.id"
@@ -140,6 +223,36 @@ const isExtensionEnabled = (id: string) => {
 </template>
 
 <style scoped>
+.catalog-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--card-bg);
+  color: var(--text-color);
+  overflow-wrap: anywhere;
+}
+.catalog-notice strong {
+  color: var(--warning-color);
+}
+.unavailable-binding {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.catalog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.catalog-actions .el-button {
+  margin-left: 0;
+}
+
 .section-group {
   margin-bottom: 24px;
 }

@@ -43,7 +43,7 @@ pub struct RecallState {
     pub embedding_cache: Arc<RwLock<EmbeddingCache>>,
     /// 全局 RAG 检索结果缓存（不按 session 隔离）
     pub retrieval_cache: Arc<RwLock<RetrievalCache>>,
-    /// Recall SQLite 持久化真源，由 Tauri 应用启动周期初始化。
+    /// Recall SQLite 持久化真源，在界面显示后后台预热或首次访问时初始化。
     pub repository: Arc<RwLock<Option<Arc<dyn RecallRepository>>>>,
 }
 

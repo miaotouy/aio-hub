@@ -5,7 +5,12 @@ pub(super) async fn handle(app: AppHandle, id: u64, method: &str, params: Value)
     let result: Result<Value, String> = match method {
         "context.recall.archive" => {
             let state = app.state::<crate::recall::RecallState>();
-            state.archive(&crate::get_app_data_dir(app.config()), params)
+            let recovering = params.get("action").and_then(Value::as_str) == Some("recover");
+            let result = state.archive(&crate::get_app_data_dir(app.config()), params);
+            if recovering && result.as_ref().is_ok_and(|status| status == "ready") {
+                crate::recall::schedule_startup_warmup(app.clone(), false);
+            }
+            result
         }
         "context.knowledge.archive" => {
             let state = app.state::<crate::knowledge::KnowledgeState>();

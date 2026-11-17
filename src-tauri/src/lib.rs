@@ -41,9 +41,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 #[cfg(debug_assertions)]
 use tauri::image::Image;
-#[cfg(target_os = "linux")]
-use tauri::Listener;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Listener, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tokio_util::sync::CancellationToken;
 
@@ -323,14 +321,13 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
                 .prepare_startup(&app_data_dir);
             app.state::<recall::RecallState>()
                 .prepare_startup(&app_data_dir);
-            // Recall repository 和内存读模型属于应用后端生命周期，不依赖任何前端页面挂载。
-            if let Some(state) = app.try_state::<recall::RecallState>() {
-                if let Err(error) = state.initialize(&app_data_dir) {
-                    log::error!("[Recall] 启动初始化失败: {}", error);
-                } else {
-                    log::info!("[Recall] repository 与内存读模型已就绪");
-                }
-            }
+            // Register before building the window. UI readiness schedules background warmup;
+            // an earlier Recall request initializes on demand after file recovery releases admission.
+            let recall_app = app.app_handle().clone();
+            app.listen("frontend-ready", move |_| {
+                recall::schedule_startup_warmup(recall_app.clone(), true);
+            });
+            log::info!("[Recall] 初始化已延后至界面显示后");
 
             // 打印启动元数据
             let package_info = app.package_info();

@@ -4,7 +4,7 @@ use super::{
     archive,
     ops::warmup_recall_repository,
     state::RecallState,
-    storage::{RecallRepository, SqliteRecallRepository},
+    storage::{LegacyFileRecallImporter, RecallRepository, SqliteRecallRepository},
 };
 use std::{
     path::Path,
@@ -15,7 +15,30 @@ pub(super) struct Admission {
     active: usize,
     owner: Option<(String, bool)>,
     orphaned: bool,
+    frontend_ready: bool,
 }
+#[derive(Debug, PartialEq, Eq)]
+enum StartupStatus {
+    WaitingForFrontend,
+    WaitingForRecovery,
+    Ready,
+}
+
+/// Both frontend readiness and Bun recovery can arrive first. Run outside the UI / host-response thread.
+pub(crate) fn schedule_startup_warmup(app: tauri::AppHandle, frontend_ready: bool) {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<RecallState>();
+        match state.warmup_if_ready(frontend_ready) {
+            Ok(StartupStatus::WaitingForRecovery) if frontend_ready => {
+                log::info!("[Recall] 界面已显示，等待后台文件恢复检查后初始化");
+            }
+            Ok(_) => {}
+            Err(error) => log::error!("[Recall] 后台初始化失败: {}", error),
+        }
+    });
+}
+
 struct Lease(Arc<Mutex<Admission>>);
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -30,6 +53,7 @@ pub struct RecallOperation {
 impl RecallState {
     pub(crate) fn prepare_startup(&self, root: &Path) {
         *self.archive_root.lock().unwrap_or_else(|e| e.into_inner()) = Some(root.into());
+        self.archive_reload.store(true, Ordering::SeqCst);
         if root
             .join("backend/repository-restores/journal.sqlite")
             .try_exists()
@@ -45,16 +69,35 @@ impl RecallState {
         if admission.owner.is_some() {
             return Err("思绪集配置归档正在操作，请等待完成后重试".into());
         }
-        admission.active += 1;
-        let operation = RecallOperation {
-            _lease: Arc::new(Lease(self.admission.clone())),
-        };
+        let operation = self.admit(&mut admission);
         drop(admission);
         if self.archive_reload.load(Ordering::SeqCst) {
             self.reload_archive()?;
         }
         Ok(operation)
     }
+    fn admit(&self, admission: &mut Admission) -> RecallOperation {
+        admission.active += 1;
+        RecallOperation {
+            _lease: Arc::new(Lease(self.admission.clone())),
+        }
+    }
+
+    fn warmup_if_ready(&self, frontend_ready: bool) -> Result<StartupStatus, String> {
+        let mut admission = self.admission.lock().map_err(|_| "思绪集归档状态不可用")?;
+        admission.frontend_ready |= frontend_ready;
+        if !admission.frontend_ready {
+            return Ok(StartupStatus::WaitingForFrontend);
+        }
+        if admission.owner.is_some() {
+            return Ok(StartupStatus::WaitingForRecovery);
+        }
+        let _operation = self.admit(&mut admission);
+        drop(admission);
+        self.reload_archive()?;
+        Ok(StartupStatus::Ready)
+    }
+
     fn reload_archive(&self) -> Result<(), String> {
         let _lock = self.lock.lock().map_err(|_| "获取思绪集初始化锁失败")?;
         if !self.archive_reload.load(Ordering::SeqCst) {
@@ -66,8 +109,13 @@ impl RecallState {
             .map_err(|_| "获取思绪集目录失败")?
             .clone()
             .ok_or("思绪集目录尚未初始化")?;
-        let repo = SqliteRecallRepository::new(root);
+        let started = std::time::Instant::now();
+        log::info!("[Recall] 开始初始化 repository 与内存读模型");
+        let repo = SqliteRecallRepository::new(&root);
         repo.initialize()?;
+        if LegacyFileRecallImporter::new(&root, repo.clone()).has_legacy_source() {
+            log::info!("[Recall] 检测到旧文件目录，等待用户通过 Guided Flow 确认迁移");
+        }
         warmup_recall_repository(&repo, &self.imdb, &self.tag_pool)?;
         self.embedding_cache
             .write()
@@ -79,6 +127,10 @@ impl RecallState {
             .write()
             .map_err(|_| "获取思绪集仓储锁失败")? = Some(Arc::new(repo));
         self.archive_reload.store(false, Ordering::SeqCst);
+        log::info!(
+            "[Recall] repository 与内存读模型已就绪，耗时 {} ms",
+            started.elapsed().as_millis()
+        );
         Ok(())
     }
     pub(crate) fn reset_archive_owner(&self) {
@@ -293,30 +345,121 @@ mod tests {
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+
     #[test]
-    fn fresh_host_waits_for_background_file_recovery_before_native_initialization() {
+    fn fresh_startup_defers_database_creation_until_frontend_ready() {
         let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("backend/repository-restores")).unwrap();
-        std::fs::write(
-            root.path()
-                .join("backend/repository-restores/journal.sqlite"),
-            b"owned by backend",
-        )
-        .unwrap();
         let state = RecallState::new();
         state.prepare_startup(root.path());
-        assert!(state.initialize(root.path()).is_err());
-        assert!(!root.path().join("recall/recall.db").exists());
         assert_eq!(
-            state
-                .archive(
-                    root.path(),
-                    serde_json::json!({"action":"recover","id":uuid::Uuid::new_v4()})
-                )
-                .unwrap(),
-            "ready"
+            state.warmup_if_ready(false).unwrap(),
+            StartupStatus::WaitingForFrontend
         );
-        let _access = state.enter().unwrap();
+        assert!(!root.path().join("recall/recall.db").exists());
+        assert_eq!(state.warmup_if_ready(true).unwrap(), StartupStatus::Ready);
+        let first = state.repository().unwrap();
+        assert!(first.main_db_path().is_file());
+        assert!(first.vector_db_path().is_file());
+        state.warmup_if_ready(true).unwrap();
+        assert!(Arc::ptr_eq(&first, &state.repository().unwrap()));
+    }
+
+    #[test]
+    fn startup_waits_for_recovery_in_either_readiness_order() {
+        for frontend_first in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(root.path().join("backend/repository-restores")).unwrap();
+            std::fs::write(
+                root.path()
+                    .join("backend/repository-restores/journal.sqlite"),
+                b"owned by backend",
+            )
+            .unwrap();
+            let state = RecallState::new();
+            state.prepare_startup(root.path());
+            assert!(state.enter().is_err());
+            assert!(state.initialize(root.path()).is_err());
+            if frontend_first {
+                assert_eq!(
+                    state.warmup_if_ready(true).unwrap(),
+                    StartupStatus::WaitingForRecovery
+                );
+            }
+            assert!(!root.path().join("recall/recall.db").exists());
+            assert_eq!(
+                state
+                    .archive(
+                        root.path(),
+                        serde_json::json!({
+                            "action":"recover", "id":uuid::Uuid::new_v4()
+                        })
+                    )
+                    .unwrap(),
+                "ready"
+            );
+            if !frontend_first {
+                assert_eq!(
+                    state.warmup_if_ready(false).unwrap(),
+                    StartupStatus::WaitingForFrontend
+                );
+                assert!(!root.path().join("recall/recall.db").exists());
+            }
+            assert_eq!(
+                state.warmup_if_ready(!frontend_first).unwrap(),
+                StartupStatus::Ready
+            );
+            assert!(state
+                .repository()
+                .unwrap()
+                .list_collections()
+                .unwrap()
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn first_access_and_background_warmup_share_one_repository() {
+        let root = tempfile::tempdir().unwrap();
+        let state = Arc::new(RecallState::new());
+        state.prepare_startup(root.path());
+        // A request before the UI readiness signal can initialize the repository.
+        let operation = state.enter().unwrap();
+        let first = state.repository().unwrap();
+        drop(operation);
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let workers: Vec<_> = [true, false]
+            .into_iter()
+            .map(|background| {
+                let state = state.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    if background {
+                        state.warmup_if_ready(true).unwrap();
+                    } else {
+                        let _access = state.enter().unwrap();
+                    }
+                    state.repository().unwrap()
+                })
+            })
+            .collect();
+        for worker in workers {
+            assert!(Arc::ptr_eq(&first, &worker.join().unwrap()));
+        }
+    }
+
+    #[test]
+    fn background_warmup_reports_database_errors_and_can_retry() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("recall")).unwrap();
+        let db = root.path().join("recall/recall.db");
+        std::fs::write(&db, b"invalid sqlite database").unwrap();
+        let state = RecallState::new();
+        state.prepare_startup(root.path());
+        assert!(state.warmup_if_ready(true).is_err());
+        assert!(state.repository().is_err());
+        std::fs::remove_file(db).unwrap();
+        assert_eq!(state.warmup_if_ready(false).unwrap(), StartupStatus::Ready);
         assert!(state
             .repository()
             .unwrap()

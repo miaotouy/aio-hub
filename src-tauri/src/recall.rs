@@ -37,5 +37,6 @@ pub mod utils;
 #[cfg(test)]
 pub(crate) mod migration_baseline;
 
+pub(crate) use archive_owner::schedule_startup_warmup;
 pub use commands::*;
 pub use state::RecallState;

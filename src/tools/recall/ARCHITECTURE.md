@@ -110,7 +110,7 @@ running -> outcome` 状态机。controller 只接受与当前 `runId + configHas
 
 ### 4.1 初始化与预热
 
-1. Tauri `setup` 通常调用 `RecallState::initialize`，在主窗口创建前幂等建立 SQLite repository。若存在后台配置文件发布日志，先冻结 Recall 与 Knowledge 原生入口；Bun 完成启动恢复后解除持有，下一次原生访问再初始化和预热。
+1. Tauri `setup` 只准备 Recall 数据目录与恢复等待状态；主窗口显示并发出 `frontend-ready` 后，在 blocking worker 中初始化 SQLite repository 和预热内存读模型。若存在后台配置文件发布日志，先冻结 Recall 与 Knowledge 原生入口；Bun 完成启动恢复后解除持有，Recall 在界面显示与恢复检查均完成后预热，两者到达顺序均可。用户提前访问 Recall 时，恢复检查完成后可按需初始化，并与后台预热共用现有初始化锁，避免重复加载。等待恢复按正常启动状态记录，实际数据库或预热失败保留错误并允许后续访问重试。
 2. 同一后端初始化临界区从 `recall.db` 构建 `InMemoryDatabase`，并从 `recall-vectors.db` 恢复向量矩阵和标签池索引。
 3. `recall_initialize` 作为兼容 command 复用同一幂等入口；`recall_warmup` 只用于显式重建派生读模型。
 4. `recallCollectionStore` 从 Bun 读取工作区配置及版本，从原生 repository 读取集合列表，并订阅 `recall-workspace://changed` 刷新保存态。设置草稿固定其显示版本，失败保留输入并提供重试或确认重新加载；窗口切库及实验室查询条件使用本地阅读偏好。
@@ -182,7 +182,7 @@ appData/knowledge/
 
 Windows 生产资源已通过真实系统选择器验证多文件导入、损坏文件失败隔离、冲突导入副本及跳过、单包/批量目录导出。运行中点击“停止后续项目”后，当前集合完成、后续集合显示跳过，源集合保留且暂存目录清理；随后可完整导出原选择。含资产包、联合主键隔离和退出后独立进程恢复已验证。替换现有集合的二次确认 UI 与跨平台交互按 [Electron 执行待办](../../../docs/Plan/electron-feature-gap-execution.md) 接续。
 
-`appData/recall/recall.db` 与 `recall-vectors.db` 构成 Recall SQLite repository，并各自维护 migration 表；主库 schema v3 在保留集合活动模型的基础上，将条目主键迁移为 `(collection_id, id)`；复制恢复保留条目 ID，条目内容、向量状态与删除均按集合隔离。旧 v2 数据在事务内保留迁移，模型维度、tokens 和最后索引时间从向量库统计恢复。Tauri 启动阶段只初始化 repository、检测旧目录并 warmup 内存读模型，不执行旧用户数据迁移；`recall_initialize` 是幂等初始化入口。集合、条目、向量、标签池 command 与备份导入导出均以 repository 为真源。`LegacyFileRecallImporter` 负责旧集合、条目、向量与 tag pool 的幂等导入、运行状态续跑和结构化报告；执行迁移前必须校验 migration ID、source fingerprint 和用户确认，迁移可在中断后从已提交状态继续。迁移失败或验证未通过时必须保留源目录并返回原因，只有验证完成且用户再次确认后才能清理。
+`appData/recall/recall.db` 与 `recall-vectors.db` 构成 Recall SQLite repository，并各自维护 migration 表；主库 schema v3 在保留集合活动模型的基础上，将条目主键迁移为 `(collection_id, id)`；复制恢复保留条目 ID，条目内容、向量状态与删除均按集合隔离。旧 v2 数据在事务内保留迁移，模型维度、tokens 和最后索引时间从向量库统计恢复。Tauri 在界面显示后的后台预热或首次访问时初始化 repository、检测旧目录并 warmup 内存读模型；旧用户数据迁移仍由用户明确触发；`recall_initialize` 是幂等初始化入口。集合、条目、向量、标签池 command 与备份导入导出均以 repository 为真源。`LegacyFileRecallImporter` 负责旧集合、条目、向量与 tag pool 的幂等导入、运行状态续跑和结构化报告；执行迁移前必须校验 migration ID、source fingerprint 和用户确认，迁移可在中断后从已提交状态继续。迁移失败或验证未通过时必须保留源目录并返回原因，只有验证完成且用户再次确认后才能清理。
 
 ### 配置联合归档
 

@@ -12,6 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { MessagePart, MessagePartEvent } from "@aiohub/llm-core";
+import type { ChatGenerationPartUpdate } from "../../../shared/runtime/chat-generation";
+import {
+  applyMessageTextEdits,
+  getMessageText,
+  getMessageReasoning,
+  legacyMessageParts,
+  replaceMessageText,
+} from "../../../shared/chat/content";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type { ChatSessionDetail } from "../../../shared/chat/session";
 import type { ChatSettings } from "../../../shared/chat/types/settings";
@@ -24,16 +33,11 @@ import type {
   ProcessedResult,
 } from "../../../shared/assets/inline-data";
 import { buildEmptyResponseDiagnostic } from "./empty-response-diagnostics";
-import {
-  ContinuationTextFilter,
-  mergeContinuationText,
-} from "../../../shared/chat/continuation-text";
+import { ContinuationTextFilter } from "../../../shared/chat/continuation-text";
 export interface ChatStreamDelta {
   sessionId: string;
   nodeId: string;
-  delta: string;
-  isReasoning: boolean;
-  offset: number;
+  update: ChatGenerationPartUpdate;
   requestStartTime?: number;
 }
 export interface ChatResponsePorts {
@@ -88,25 +92,19 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     });
     frameHandles.add(handle);
   };
-  // 用于节流 reasoning 和 content 更新的 Map
-  const reasoningUpdateBuffer = new Map<
-    string,
-    { buffer: string; isScheduled: boolean }
-  >();
-
-  interface ContentUpdateState {
-    persistBuffer: string;
-    syncBuffer: string;
-    isSyncScheduled: boolean;
-    persistTimer: ReturnType<typeof setTimeout> | null;
+  interface OutputState {
+    base: MessagePart[];
+    ids: Map<string, string>;
+    active: Set<string>;
+    queue: ChatGenerationPartUpdate[];
+    scheduled: boolean;
     continuation?: ContinuationTextFilter;
+    pending: Array<{ partId: string; length: number }>;
+    pendingEnds: Set<string>;
+    compat?: { id: string; type: MessagePart["type"] };
   }
-
-  const contentUpdateBuffer = new Map<string, ContentUpdateState>();
-
-  // 用于控制增量保存的频率
+  const outputs = new Map<string, OutputState>();
   const lastPersistTimeMap = new Map<string, number>();
-
   /**
    * 状态跟随最近一次收到的流字段：reasoning 与正文可以交错到达，
    * 因此不能用一次性的 reasoningEndTime 锁死后续 reasoning。
@@ -143,95 +141,6 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     }
   };
 
-  /**
-   * 触发增量保存
-   */
-
-  const getContentState = (nodeId: string): ContentUpdateState => {
-    let state = contentUpdateBuffer.get(nodeId);
-    if (!state) {
-      state = {
-        persistBuffer: "",
-        syncBuffer: "",
-        isSyncScheduled: false,
-        persistTimer: null,
-      };
-      contentUpdateBuffer.set(nodeId, state);
-    }
-    return state;
-  };
-
-  const getContentPersistDelay = (): number => {
-    const config = ports.getRequestSettings();
-    return config.enableIncrementalSave
-      ? Math.max(250, config.incrementalSaveInterval)
-      : 2000;
-  };
-
-  const flushContentToNode = (
-    session: ChatSessionDetail,
-    nodeId: string
-  ): void => {
-    const state = contentUpdateBuffer.get(nodeId);
-    if (!state) return;
-
-    if (state.persistTimer !== null) {
-      clearTimeout(state.persistTimer);
-      state.persistTimer = null;
-    }
-
-    if (!state.persistBuffer || !session.nodes) return;
-    const nodeToUpdate = session.nodes[nodeId];
-    if (!nodeToUpdate) return;
-
-    nodeToUpdate.content = (nodeToUpdate.content || "") + state.persistBuffer;
-    state.persistBuffer = "";
-
-    // 尝试增量保存
-    triggerIncrementalSave(session);
-  };
-
-  const scheduleContentFlush = (
-    session: ChatSessionDetail,
-    nodeId: string
-  ): void => {
-    const state = getContentState(nodeId);
-    if (state.persistTimer !== null) return;
-
-    state.persistTimer = setTimeout(() => {
-      flushContentToNode(session, nodeId);
-    }, getContentPersistDelay());
-  };
-
-  const scheduleStreamSync = (
-    session: ChatSessionDetail,
-    nodeId: string
-  ): void => {
-    const state = getContentState(nodeId);
-    if (state.isSyncScheduled) return;
-
-    state.isSyncScheduled = true;
-    scheduleFrame(() => {
-      if (contentUpdateBuffer.get(nodeId) !== state) return;
-      const delta = state.syncBuffer;
-      state.syncBuffer = "";
-      state.isSyncScheduled = false;
-
-      if (!delta) return;
-      ports.publishDelta({
-        sessionId: session.id,
-        nodeId,
-        delta,
-        isReasoning: false,
-        offset:
-          (session.nodes[nodeId]?.content.length ?? 0) +
-          state.persistBuffer.length -
-          delta.length,
-        requestStartTime: session.nodes[nodeId]?.metadata?.requestStartTime,
-      });
-    });
-  };
-
   const triggerIncrementalSave = (session: ChatSessionDetail) => {
     const config = ports.getRequestSettings();
 
@@ -262,118 +171,207 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     }
   };
 
-  const flushReasoningToNode = (
+  const stateFor = (
+    session: ChatSessionDetail,
+    node: ChatMessageNode
+  ): OutputState => {
+    let state = outputs.get(node.id);
+    if (!state) {
+      state = {
+        base: node.content.slice(),
+        ids: new Map(),
+        active: new Set(),
+        queue: [],
+        scheduled: false,
+        pending: [],
+        pendingEnds: new Set(),
+        ...(node.metadata?.isContinuation
+          ? {
+              continuation: new ContinuationTextFilter(
+                node.metadata.continuationPrefix ?? "",
+                node.metadata.continuationDeduplicate ?? true
+              ),
+            }
+          : {}),
+      };
+      outputs.set(node.id, state);
+      sessions.set(node.id, { session, nodeId: node.id });
+    }
+    return state;
+  };
+
+  const flushStreamBuffers = (
     session: ChatSessionDetail,
     nodeId: string
   ): void => {
-    const state = reasoningUpdateBuffer.get(nodeId);
-    const node = session.nodes?.[nodeId];
-    if (!state?.buffer || !node) return;
-    const metadata = (node.metadata ??= {});
-    const offset = metadata.reasoningContent?.length ?? 0;
-    const delta = state.buffer;
-    state.buffer = "";
-    metadata.reasoningContent = (metadata.reasoningContent ?? "") + delta;
-    ports.publishDelta({
-      sessionId: session.id,
-      nodeId,
-      delta,
-      isReasoning: true,
-      offset,
-      requestStartTime: metadata.requestStartTime,
-    });
+    const state = outputs.get(nodeId);
+    if (!state) return;
+    const updates = state.queue.splice(0);
+    for (const update of updates) {
+      ports.publishDelta({
+        sessionId: session.id,
+        nodeId,
+        update,
+        requestStartTime: session.nodes[nodeId]?.metadata?.requestStartTime,
+      });
+    }
   };
 
-  /**
-   * 处理流式响应更新
-   */
+  const queueUpdate = (
+    session: ChatSessionDetail,
+    node: ChatMessageNode,
+    state: OutputState,
+    update: ChatGenerationPartUpdate
+  ) => {
+    const tail = state.queue[state.queue.length - 1];
+    if (
+      tail?.type === "part-delta" &&
+      update.type === "part-delta" &&
+      tail.partId === update.partId
+    )
+      tail.delta += update.delta;
+    else state.queue.push(update);
+    if (!state.scheduled) {
+      state.scheduled = true;
+      scheduleFrame(() => {
+        state.scheduled = false;
+        if (outputs.get(node.id) !== state) return;
+        flushStreamBuffers(session, node.id);
+        const config = ports.getRequestSettings();
+        if (config.enableIncrementalSave) triggerIncrementalSave(session);
+      });
+    }
+  };
+
+  const append = (
+    session: ChatSessionDetail,
+    node: ChatMessageNode,
+    state: OutputState,
+    partId: string,
+    delta: string
+  ) => {
+    if (!delta) return;
+    const index = node.content.findIndex((part) => part.id === partId);
+    if (index === -1) throw new Error("流式内容块尚未建立");
+    const part = node.content[index];
+    node.content[index] = { ...part, text: part.text + delta };
+    queueUpdate(session, node, state, {
+      type: "part-delta",
+      partId,
+      offset: part.text.length,
+      delta,
+    });
+    if (part.type === "text") ports.appendStreamChunk?.(node.id, delta);
+  };
+
+  const releaseContinuation = (
+    session: ChatSessionDetail,
+    node: ChatMessageNode,
+    state: OutputState,
+    text: string
+  ) => {
+    let skip =
+      state.pending.reduce((total, part) => total + part.length, 0) -
+      text.length;
+    let cursor = 0;
+    for (const { partId, length } of state.pending) {
+      const removed = Math.min(skip, length);
+      skip -= removed;
+      const end = cursor + length - removed;
+      append(session, node, state, partId, text.slice(cursor, end));
+      cursor = end;
+    }
+    state.pending = [];
+    for (const partId of state.pendingEnds)
+      queueUpdate(session, node, state, { type: "part-end", partId });
+    state.pendingEnds.clear();
+  };
+
+  const handleMessagePart = (
+    session: ChatSessionDetail,
+    nodeId: string,
+    event: MessagePartEvent
+  ): void => {
+    const node = session.nodes?.[nodeId];
+    if (signal.aborted || !node) return;
+    const state = stateFor(session, node);
+    if (event.type === "part-start") {
+      const id = node.content.some((part) => part.id === event.part.id)
+        ? crypto.randomUUID()
+        : event.part.id;
+      const index = state.base.length + event.index;
+      const part = { ...event.part, text: "", id };
+      state.ids.set(event.part.id, id);
+      state.active.add(id);
+      node.content.splice(index, 0, part);
+      queueUpdate(session, node, state, { type: "part-start", part, index });
+      updateReasoningActivity(node, part.type === "reasoning");
+      if (event.part.text)
+        handleMessagePart(session, nodeId, {
+          type: "part-delta",
+          partId: event.part.id,
+          delta: event.part.text,
+        });
+      return;
+    }
+    const partId = state.ids.get(event.partId);
+    const part = node.content.find((part) => part.id === partId);
+    if (!partId || !part) return;
+    if (event.type === "part-end") {
+      state.active.delete(partId);
+      if (state.pending.some((pending) => pending.partId === partId))
+        state.pendingEnds.add(partId);
+      else queueUpdate(session, node, state, { type: "part-end", partId });
+      if (
+        part.type === "reasoning" &&
+        !node.content.some(
+          (item) => item.type === "reasoning" && state.active.has(item.id)
+        )
+      ) {
+        updateReasoningActivity(node, false);
+      }
+      return;
+    }
+    if (!event.delta) return;
+    updateReasoningActivity(node, part.type === "reasoning");
+    (node.metadata ??= {}).firstTokenTime ??= Date.now();
+    if (node.status === "waiting") node.status = "generating";
+    if (part.type === "text" && state.continuation) {
+      state.pending.push({ partId, length: event.delta.length });
+      const text = state.continuation.push(event.delta);
+      if (text) releaseContinuation(session, node, state, text);
+    } else append(session, node, state, partId, event.delta);
+  };
+
   const handleStreamUpdate = (
     session: ChatSessionDetail,
     nodeId: string,
     chunk: string,
-    isReasoning: boolean = false
+    isReasoning = false
   ): void => {
-    if (signal.aborted || !chunk) return;
-    if (!session.nodes) return;
-    const node = session.nodes[nodeId];
-    if (!node) return;
-
-    sessions.set(nodeId, { session, nodeId });
-    updateReasoningActivity(node, isReasoning);
-
-    // 记录首字时间：reasoning/thinking 是用户可见输出，也应参与 TTFT 与速度统计。
-    if (!node.metadata?.firstTokenTime) {
-      node.metadata = {
-        ...node.metadata,
-        firstTokenTime: Date.now(),
-      };
-      // 收到首个内容后，从「等待中」进入「生成中」
-      node.status = "generating";
+    const node = session.nodes?.[nodeId];
+    if (signal.aborted || !node || !chunk) return;
+    const state = stateFor(session, node);
+    const type = isReasoning ? "reasoning" : "text";
+    if (!state.compat || state.compat.type !== type) {
+      if (state.compat)
+        handleMessagePart(session, nodeId, {
+          type: "part-end",
+          partId: state.compat.id,
+        });
+      const id = crypto.randomUUID();
+      state.compat = { id, type };
+      handleMessagePart(session, nodeId, {
+        type: "part-start",
+        index: node.content.length - state.base.length,
+        part: { id, type, text: "" },
+      });
     }
-
-    if (isReasoning) {
-      // 推理内容流式更新（节流）
-      if (!node.metadata) node.metadata = {};
-      if (!node.metadata.reasoningContent) {
-        node.metadata.reasoningContent = "";
-        node.metadata.reasoningStartTime ??= Date.now();
-        logger.info("🕐 推理开始时间已记录", {
-          nodeId,
-          startTime: node.metadata.reasoningStartTime,
-        });
-      }
-
-      if (!reasoningUpdateBuffer.has(nodeId)) {
-        reasoningUpdateBuffer.set(nodeId, { buffer: "", isScheduled: false });
-      }
-      const state = reasoningUpdateBuffer.get(nodeId)!;
-      state.buffer += chunk;
-
-      if (!state.isScheduled) {
-        state.isScheduled = true;
-        scheduleFrame(() => {
-          if (reasoningUpdateBuffer.get(nodeId) !== state) return;
-          flushReasoningToNode(session, nodeId);
-          state.isScheduled = false;
-
-          // 尝试增量保存
-          triggerIncrementalSave(session);
-        });
-      }
-    } else {
-      if (node.metadata?.reasoningStartTime) {
-        // 强制刷新一次 reasoning 缓冲区
-        flushReasoningToNode(session, nodeId);
-        node.metadata.reasoningEndTime ??= Date.now();
-        logger.info("🕐 推理结束时间已记录（正文开始）", {
-          nodeId,
-          startTime: node.metadata.reasoningStartTime,
-          endTime: node.metadata.reasoningEndTime,
-          duration:
-            node.metadata.reasoningEndTime - node.metadata.reasoningStartTime,
-        });
-      }
-
-      const contentState = getContentState(nodeId);
-      if (node.metadata?.isContinuation) {
-        contentState.continuation ??= new ContinuationTextFilter(
-          node.metadata.continuationPrefix || "",
-          node.metadata.continuationDeduplicate ?? true
-        );
-        chunk = contentState.continuation.push(chunk);
-      }
-      if (!chunk) return;
-      ports.appendStreamChunk?.(nodeId, chunk);
-      contentState.persistBuffer += chunk;
-      contentState.syncBuffer += chunk;
-      scheduleStreamSync(session, nodeId);
-      if (node.role === "tool") {
-        // 工具结果随接收同步显示，避免等待持久化定时器期间出现空卡片。
-        flushContentToNode(session, nodeId);
-      } else {
-        scheduleContentFlush(session, nodeId);
-      }
-    }
+    handleMessagePart(session, nodeId, {
+      type: "part-delta",
+      partId: state.compat.id,
+      delta: chunk,
+    });
   };
 
   /**
@@ -465,67 +463,34 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     }
   };
 
-  /** Materialize accepted offsets without ending the response or resetting continuation state. */
-  const flushStreamBuffers = (
+  const finishOutput = (
     session: ChatSessionDetail,
-    nodeId: string
-  ): void => {
-    if (signal.aborted || !session.nodes) return;
-    const node = session.nodes[nodeId];
-    if (!node) return;
-    flushReasoningToNode(session, nodeId);
-    const state = contentUpdateBuffer.get(nodeId);
-    if (!state) return;
-    if (state.persistTimer !== null) {
-      clearTimeout(state.persistTimer);
-      state.persistTimer = null;
-    }
-    if (state.persistBuffer) {
-      node.content = (node.content || "") + state.persistBuffer;
-      state.persistBuffer = "";
-    }
-    if (state.syncBuffer) {
-      ports.publishDelta({
-        sessionId: session.id,
-        nodeId,
-        delta: state.syncBuffer,
-        isReasoning: false,
-        offset: node.content.length - state.syncBuffer.length,
-        requestStartTime: node.metadata?.requestStartTime,
-      });
-      state.syncBuffer = "";
-    }
+    node: ChatMessageNode,
+    state: OutputState
+  ) => {
+    if (state.continuation)
+      releaseContinuation(session, node, state, state.continuation.finish());
+    for (const partId of state.active)
+      queueUpdate(session, node, state, { type: "part-end", partId });
+    state.active.clear();
+    flushStreamBuffers(session, node.id);
   };
 
   /** Flush and close a streamed segment before advancing the active leaf. */
   const completeStreamSegment = (
     session: ChatSessionDetail,
-    nodeId: string
+    nodeId: string,
+    retainOutput = false
   ): void => {
-    if (signal.aborted || !session.nodes) return;
-    const node = session.nodes[nodeId];
-    if (!node) return;
-
+    const node = session.nodes?.[nodeId];
+    if (signal.aborted || !node) return;
     updateReasoningActivity(node, false);
-
-    flushReasoningToNode(session, nodeId);
-    reasoningUpdateBuffer.delete(nodeId);
-    const cState = contentUpdateBuffer.get(nodeId);
-    const pendingContinuation = cState?.continuation?.finish();
-    if (cState && pendingContinuation) {
-      ports.appendStreamChunk?.(nodeId, pendingContinuation);
-      cState.persistBuffer += pendingContinuation;
-      cState.syncBuffer += pendingContinuation;
-      scheduleStreamSync(session, nodeId);
-    }
-    flushStreamBuffers(session, nodeId);
-    contentUpdateBuffer.delete(nodeId);
+    const state = outputs.get(nodeId);
+    if (state) finishOutput(session, node, state);
+    if (!retainOutput) outputs.delete(nodeId);
     sessions.delete(nodeId);
     node.status = "complete";
-    node.metadata = {
-      ...node.metadata,
-      requestEndTime: node.metadata?.requestEndTime ?? Date.now(),
-    };
+    (node.metadata ??= {}).requestEndTime ??= Date.now();
     ports.completeStream?.(nodeId);
   };
 
@@ -539,19 +504,57 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     agentId: string
   ): Promise<void> => {
     signal.throwIfAborted();
+    const streamState = outputs.get(nodeId);
     completeStreamSegment(session, nodeId);
 
     const finalNode = session.nodes ? session.nodes[nodeId] : undefined;
     if (!finalNode) return;
 
     // 处理响应内容中的 Base64 数据，转换为附件
-    let processedContent = response.content;
+    const continuation = finalNode.metadata?.isContinuation;
+    const base = continuation
+      ? (streamState?.base ?? finalNode.content.slice())
+      : [];
+    const streamed = streamState
+      ? finalNode.content.slice(streamState.base.length)
+      : !continuation && finalNode.metadata?.firstTokenTime
+        ? finalNode.content
+        : [];
+    let responseParts: MessagePart[] =
+      response.parts?.map((part: MessagePart) => ({
+        ...part,
+        id:
+          streamState?.ids.get(part.id) ??
+          (base.some((old) => old.id === part.id)
+            ? crypto.randomUUID()
+            : part.id),
+      })) ??
+      (streamed.length
+        ? streamed
+        : legacyMessageParts(
+            response.content ?? "",
+            response.reasoningContent ?? ""
+          ));
+    if (!response.parts) {
+      const body =
+        response.content ?? getMessageText({ content: responseParts });
+      if (!continuation || !streamState)
+        responseParts = replaceMessageText(responseParts, "text", body);
+      if (response.reasoningContent !== undefined)
+        responseParts = replaceMessageText(
+          responseParts,
+          "reasoning",
+          response.reasoningContent
+        );
+    }
+    const rawBody = getMessageText({ content: responseParts });
+    let processedContent = rawBody;
     let newAssets = [];
 
     try {
       const modelId = finalNode.metadata?.modelId || "unknown-model";
       const result = await ports.processInlineData(
-        response.content,
+        rawBody,
         {
           sizeThresholdKB: 100,
           assetImportOptions: {
@@ -567,6 +570,18 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       );
       signal.throwIfAborted();
       processedContent = result.processedText;
+      if (result.replacements?.length)
+        responseParts = applyMessageTextEdits(
+          responseParts,
+          "text",
+          result.replacements
+        );
+      else if (processedContent !== rawBody)
+        responseParts = replaceMessageText(
+          responseParts,
+          "text",
+          processedContent
+        );
       newAssets = result.newAssets;
 
       if (newAssets.length > 0) {
@@ -639,22 +654,32 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       });
     }
 
-    if (finalNode.metadata?.isContinuation) {
-      finalNode.content = mergeContinuationText(
-        finalNode.metadata.continuationPrefix || "",
-        processedContent,
-        finalNode.metadata.continuationDeduplicate ?? true
+    if (continuation && (response.parts || !streamState)) {
+      const filter = new ContinuationTextFilter(
+        finalNode.metadata?.continuationPrefix ?? "",
+        finalNode.metadata?.continuationDeduplicate ?? true
       );
-    } else {
-      finalNode.content = processedContent;
+      const accepted = filter.push(processedContent) + filter.finish();
+      if (accepted.length !== processedContent.length) {
+        responseParts = applyMessageTextEdits(responseParts, "text", [
+          {
+            start: 0,
+            end: processedContent.length - accepted.length,
+            text: "",
+          },
+        ]);
+      }
     }
+    finalNode.content = [...base, ...responseParts];
+    updateReasoningActivity(finalNode, false);
+    const invalidatesReplay = rawBody !== processedContent || !!continuation;
 
     ports.completeStream?.(nodeId);
 
     finalNode.status = "complete";
 
     // 保留流式更新时设置的推理内容和时间戳
-    const existingReasoningContent = finalNode.metadata?.reasoningContent;
+    const existingReasoningContent = getMessageReasoning(finalNode);
     const existingReasoningArtifacts = finalNode.metadata?.reasoningArtifacts;
     const existingReasoningStartTime = finalNode.metadata?.reasoningStartTime;
     const existingReasoningEndTime = finalNode.metadata?.reasoningEndTime;
@@ -692,12 +717,16 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       estimatedUsage: response.estimatedUsage,
       channelExecution: response.channelExecution,
       contentTokens,
-      reasoningContent: response.reasoningContent || existingReasoningContent,
-      reasoningArtifacts:
-        response.reasoningArtifacts || existingReasoningArtifacts,
-      reasoningStateStatus: response.reasoningArtifacts
-        ? "intact"
-        : finalNode.metadata?.reasoningStateStatus,
+      reasoningArtifacts: invalidatesReplay
+        ? undefined
+        : response.reasoningArtifacts || existingReasoningArtifacts,
+      reasoningStateStatus:
+        invalidatesReplay &&
+        (response.reasoningArtifacts || existingReasoningArtifacts)
+          ? "broken"
+          : response.reasoningArtifacts
+            ? "intact"
+            : finalNode.metadata?.reasoningStateStatus,
       requestEndTime,
       tokensPerSecond,
     };
@@ -710,28 +739,8 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       });
     }
 
-    // 在 finalize 阶段，确保所有缓冲的推理内容都已写入。
-    // 正文最终以 API 完整响应 processedContent 为准，避免在最终落盘后重复拼接流式缓冲。
-    const reasoningState = reasoningUpdateBuffer.get(nodeId);
-    if (reasoningState && reasoningState.buffer) {
-      finalNode.metadata.reasoningContent =
-        (finalNode.metadata.reasoningContent || "") + reasoningState.buffer;
-      reasoningState.buffer = "";
-      logger.debug("Flushed remaining reasoning buffer on finalize", {
-        nodeId,
-      });
-    }
-    const contentState = contentUpdateBuffer.get(nodeId);
-    if (contentState) {
-      if (contentState.persistTimer !== null) {
-        clearTimeout(contentState.persistTimer);
-        contentState.persistTimer = null;
-      }
-      contentState.persistBuffer = "";
-    }
-
     // 如果有推理内容和开始时间，恢复时间戳
-    if (finalNode.metadata.reasoningContent && existingReasoningStartTime) {
+    if (getMessageReasoning(finalNode) && existingReasoningStartTime) {
       finalNode.metadata.reasoningStartTime = existingReasoningStartTime;
       if (existingReasoningEndTime) {
         finalNode.metadata.reasoningEndTime = existingReasoningEndTime;
@@ -751,8 +760,8 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     const emptyResponseDiagnostic = buildEmptyResponseDiagnostic({
       response,
       visibleText: [
-        finalNode.content,
-        finalNode.metadata.reasoningContent,
+        getMessageText(finalNode),
+        getMessageReasoning(finalNode),
         finalNode.metadata.translation?.content,
       ]
         .filter((part) => typeof part === "string")
@@ -777,12 +786,8 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     }
 
     // 清理缓冲和保存状态
-    reasoningUpdateBuffer.delete(nodeId);
-    const finalContentState = contentUpdateBuffer.get(nodeId);
-    if (finalContentState?.persistTimer != null) {
-      clearTimeout(finalContentState.persistTimer);
-    }
-    contentUpdateBuffer.delete(nodeId);
+    outputs.delete(nodeId);
+    sessions.delete(nodeId);
     lastPersistTimeMap.delete(session.id);
 
     // 更新会话中的智能体使用统计
@@ -844,12 +849,6 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
     }
 
     // 清理缓冲和保存状态
-    reasoningUpdateBuffer.delete(nodeId);
-    const contentState = contentUpdateBuffer.get(nodeId);
-    if (contentState?.persistTimer != null) {
-      clearTimeout(contentState.persistTimer);
-    }
-    contentUpdateBuffer.delete(nodeId);
     lastPersistTimeMap.delete(session.id);
     ports.completeStream?.(nodeId);
   };
@@ -866,11 +865,12 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
       lifetime.abort();
       for (const handle of frameHandles) ports.cancelFrame(handle);
       frameHandles.clear();
-      reasoningUpdateBuffer.clear();
-      contentUpdateBuffer.clear();
+      outputs.clear();
+      sessions.clear();
       lastPersistTimeMap.clear();
     },
     handleStreamUpdate,
+    handleMessagePart,
     flushStreamBuffers,
     completeStreamSegment,
     validateAndFixUsage,

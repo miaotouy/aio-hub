@@ -21,6 +21,10 @@
  * 这是 Tool Calling 异步任务系统的关键组件，实现了"动态上下文注入"机制。
  */
 
+import {
+  editRequestMessage,
+  requestBody,
+} from "../../../../shared/chat/request-content";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import type {
   ContextProcessor,
@@ -160,17 +164,7 @@ export function createAsyncTaskProcessor({
         }
 
         // 提取内容字符串
-        let contentStr: string;
-        if (typeof msg.content === "string") {
-          contentStr = msg.content;
-        } else if (Array.isArray(msg.content)) {
-          // 如果是多模态内容，只处理文本部分
-          const textParts = msg.content.filter((part) => part.type === "text");
-          if (textParts.length === 0) continue;
-          contentStr = textParts.map((part) => (part as any).text).join("\n");
-        } else {
-          continue;
-        }
+        const contentStr = requestBody(msg.content);
 
         // 尝试提取 taskId
         const taskId = extractTaskId(contentStr);
@@ -205,7 +199,9 @@ export function createAsyncTaskProcessor({
         );
 
         // 替换消息内容
-        msg.content = replacementContent;
+        editRequestMessage(msg, [
+          { start: 0, end: contentStr.length, text: replacementContent },
+        ]);
         replacedCount++;
 
         // 如果任务完成且有关联资产，注入到 attachments

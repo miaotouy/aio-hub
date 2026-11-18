@@ -30,6 +30,7 @@ import type {
   LlmRequestOptions,
   LlmResponse,
 } from "../../types";
+import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { LlmProfile } from "../../../types/llm-profiles";
 import {
   applyCustomParameters,
@@ -105,10 +106,7 @@ export const executeOpenAiChat = async (
       if (options.signal?.aborted) return;
       if (event.type === "response-chunk")
         options.onResponseChunk?.(event.chunk);
-      if (event.type === "text-delta") options.onStream?.(event.delta);
-      if (event.type === "reasoning-delta") {
-        options.onReasoningStream?.(event.delta);
-      }
+      dispatchMessageContentEvent(options, event);
     },
   });
 
@@ -176,7 +174,10 @@ function buildCoreRequest(
     ),
     stream: Boolean(
       options.stream &&
-      (options.onStream || options.onReasoningStream || options.onResponseChunk)
+      (options.onMessagePart ||
+        options.onStream ||
+        options.onReasoningStream ||
+        options.onResponseChunk)
     ),
     maxTokens: options.maxTokens,
     maxCompletionTokens: options.maxCompletionTokens,
@@ -286,7 +287,13 @@ export function toCoreMessage(
   modelId: string
 ): CoreLlmMessage {
   const reasoningContent = isDeepSeekModel(modelId)
-    ? getDeepSeekReplayReasoningContent(message)
+    ? (getDeepSeekReplayReasoningContent(message) ??
+      (Array.isArray(message.content) &&
+      message.content.some((part) => part.type === "tool_use")
+        ? message.content
+            .flatMap((part) => (part.type === "reasoning" ? [part.text] : []))
+            .join("") || undefined
+        : undefined))
     : undefined;
   return {
     role: message.role,
@@ -304,6 +311,8 @@ export function toCoreMessage(
 }
 
 function toCoreContent(content: LlmMessageContent): CoreLlmMessageContent {
+  if (content.type === "reasoning")
+    return { type: "reasoning", text: content.text };
   if (content.type === "text") {
     return { type: "text", text: content.text };
   }
@@ -362,6 +371,7 @@ function mapCoreOpenAiResponse(
 
   return {
     content: response.content,
+    parts: response.parts,
     reasoningContent: response.reasoningContent,
     reasoningArtifacts: isDeepSeekModel(modelId)
       ? extractDeepSeekReasoningArtifacts(

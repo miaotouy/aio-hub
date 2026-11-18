@@ -1,10 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
-import {
-  importPresetMessage,
-  normalizePresetGroupState,
-} from "@aiohub/agent-preset-core";
+import { normalizePresetGroupState } from "@aiohub/agent-preset-core";
+import { importPresetMessage } from "../../shared/chat/preset-content";
 import { migrateAgent } from "../../shared/agents/migration";
 import {
   DEFAULT_AGENT_EXTENSION_CONFIG,

@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { describe, expect, it } from "vitest";
 import type { MessageRole } from "../../../../../shared/chat/types/common";
 import type { ChatSessionDetail } from "../../../../../shared/chat/session";
@@ -8,28 +9,28 @@ describe("useNodeManager", () => {
     const manager = useNodeManager();
     const root = manager.createNode({
       role: "system",
-      content: "root",
+      content: textMessageParts("root"),
       parentId: null,
     });
     const a = manager.createNode({
       role: "user",
-      content: "a",
+      content: textMessageParts("a"),
       parentId: root.id,
     });
     const disabled = manager.createNode({
       role: "assistant",
-      content: "disabled",
+      content: textMessageParts("disabled"),
       parentId: a.id,
     });
     disabled.isEnabled = false;
     const target = manager.createNode({
       role: "user",
-      content: "target",
+      content: textMessageParts("target"),
       parentId: disabled.id,
     });
     const other = manager.createNode({
       role: "user",
-      content: "other",
+      content: textMessageParts("other"),
       parentId: a.id,
     });
     const session = {
@@ -52,12 +53,12 @@ describe("useNodeManager", () => {
     const manager = useNodeManager();
     const root = manager.createNode({
       role: "system",
-      content: "root",
+      content: textMessageParts("root"),
       parentId: null,
     });
     const source = manager.createNode({
       role: "assistant",
-      content: "original",
+      content: textMessageParts("original"),
       parentId: root.id,
       metadata: { modelId: "old" },
     });
@@ -71,7 +72,7 @@ describe("useNodeManager", () => {
     ];
     const child = manager.createNode({
       role: "user",
-      content: "follow up",
+      content: textMessageParts("follow up"),
       parentId: source.id,
     });
     const session = {
@@ -89,7 +90,10 @@ describe("useNodeManager", () => {
       id: "injected",
       parentId: child.id,
       childrenIds: [root.id],
-      content: "edited",
+      content: [
+        ...textMessageParts("edited"),
+        { id: "thought", type: "reasoning" as const, text: "kept reasoning" },
+      ],
       name: "new name",
       virtualAttachments: [
         {
@@ -101,7 +105,6 @@ describe("useNodeManager", () => {
       status: "generating" as const,
       metadata: {
         modelId: "edited-model",
-        reasoningContent: "kept reasoning",
         isQueued: true,
         reasoningActive: true,
       },
@@ -118,12 +121,14 @@ describe("useNodeManager", () => {
     expect(branch).toMatchObject({
       parentId: root.id,
       childrenIds: [],
-      content: "edited",
+      content: [
+        ...textMessageParts("edited"),
+        { id: "thought", type: "reasoning" as const, text: "kept reasoning" },
+      ],
       name: "new name",
       status: "complete",
       metadata: {
         modelId: "edited-model",
-        reasoningContent: "kept reasoning",
         reasoningActive: false,
       },
     });
@@ -147,34 +152,34 @@ describe("useNodeManager", () => {
       const manager = useNodeManager();
       const root = manager.createNode({
         role: "system",
-        content: "system prompt",
+        content: textMessageParts("system prompt"),
         parentId: null,
       });
       const user = manager.createNode({
         role: "user",
-        content: "look it up",
+        content: textMessageParts("look it up"),
         parentId: root.id,
       });
       const toolCall = manager.createNode({
         role: "assistant",
-        content: "calling the tool",
+        content: textMessageParts("calling the tool"),
         parentId: user.id,
       });
       const parent = manager.createNode({
         role: parentRole,
-        content: "result to reuse",
+        content: textMessageParts("result to reuse"),
         parentId: toolCall.id,
       });
       const failedAssistant = manager.createNode({
         role: "assistant",
-        content: "partial response",
+        content: textMessageParts("partial response"),
         parentId: parent.id,
         status: "error",
         metadata: { error: "interrupted" },
       });
       const descendant = manager.createNode({
         role: "user",
-        content: "follow-up on the original branch",
+        content: textMessageParts("follow-up on the original branch"),
         parentId: failedAssistant.id,
       });
       const session = {
@@ -206,7 +211,7 @@ describe("useNodeManager", () => {
       expect(regenerated).toMatchObject({
         role: "assistant",
         parentId: parent.id,
-        content: "",
+        content: textMessageParts(""),
         status: "waiting",
         childrenIds: [],
       });
@@ -226,27 +231,27 @@ describe("useNodeManager", () => {
       const manager = useNodeManager();
       const root = manager.createNode({
         role: "system",
-        content: "system prompt",
+        content: textMessageParts("system prompt"),
         parentId: null,
       });
       const user = manager.createNode({
         role: "user",
-        content: "look it up",
+        content: textMessageParts("look it up"),
         parentId: root.id,
       });
       const toolCall = manager.createNode({
         role: "assistant",
-        content: "calling the tool",
+        content: textMessageParts("calling the tool"),
         parentId: user.id,
       });
       const target = manager.createNode({
         role,
-        content: "result to reuse",
+        content: textMessageParts("result to reuse"),
         parentId: toolCall.id,
       });
       const oldReply = manager.createNode({
         role: "assistant",
-        content: "partial response",
+        content: textMessageParts("partial response"),
         parentId: target.id,
         status: "error",
       });
@@ -267,7 +272,7 @@ describe("useNodeManager", () => {
       expect(result!.userNode).toBe(target);
       expect(result!.assistantNode).toMatchObject({
         role: "assistant",
-        content: "",
+        content: textMessageParts(""),
         parentId: target.id,
         status: "waiting",
       });
@@ -290,17 +295,17 @@ describe("useNodeManager", () => {
     const manager = useNodeManager();
     const root = manager.createNode({
       role: "system",
-      content: "",
+      content: textMessageParts(""),
       parentId: null,
     });
     const user = manager.createNode({
       role: "user",
-      content: "continue",
+      content: textMessageParts("continue"),
       parentId: root.id,
     });
     const queuedAssistant = manager.createNode({
       role: "assistant",
-      content: "already generated",
+      content: textMessageParts("already generated"),
       parentId: user.id,
       status: "waiting",
       metadata: {

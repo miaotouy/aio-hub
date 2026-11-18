@@ -19,6 +19,7 @@
  * 从 agentStore 中抽离，方便独立修改和维护。
  */
 
+import { textMessageParts } from "../../../shared/chat/content";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { LlmParameters } from "@/shared/chat/llm";
@@ -48,7 +49,7 @@ export function createDefaultAgentTemplate(): DefaultAgentTemplate {
         id: `preset-system-${Date.now()}`,
         parentId: null,
         childrenIds: [],
-        content: "## 核心定位\n友好且乐于助人的 AI 助手。",
+        content: textMessageParts("## 核心定位\n友好且乐于助人的 AI 助手。"),
         role: "system",
         status: "complete",
         isEnabled: true,

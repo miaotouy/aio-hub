@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getMessageText, textMessageParts } from "../../../shared/chat/content";
 import type { ChatAgent, GreetingMessage } from "../../../shared/agents/types";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type {
@@ -79,7 +80,7 @@ async function createGreetingNode(
     id: generateGreetingNodeId(),
     parentId: rootNodeId,
     childrenIds: [],
-    content,
+    content: textMessageParts(content),
     name: greeting.name,
     role: greeting.role,
     status: "complete",
@@ -318,7 +319,7 @@ export async function refreshLiveGreetingsIfNeeded(
       node.metadata?.greetingId !== desired.id ||
       node.role !== desired.role ||
       node.name !== desired.name ||
-      node.content !== desiredContent ||
+      getMessageText(node) !== desiredContent ||
       nodeAttachments !== desiredAttachments ||
       node.metadata?.agentName !== agent.name ||
       node.metadata?.agentDisplayName !== (agent.displayName || agent.name) ||

@@ -34,7 +34,7 @@ it("persists backend request capture across repository restart and rejects compl
         id: "root",
         parentId: null,
         childrenIds: [],
-        content: "",
+        content: [],
         role: "system",
         status: "complete",
       },

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getMessageText } from "../../../shared/chat/content";
 import type { Ref } from "vue";
 import type { MediaTask, MediaMessage, MediaTaskType } from "../types";
 import { normalizeMediaTaskType } from "../types";
@@ -96,7 +97,7 @@ export function useTaskActionManager(context: {
     // 移除复杂的重试挂载逻辑，新消息始终挂在当前活跃节点下
     if (
       currentNode?.role === "user" &&
-      currentNode.content === task.input.prompt
+      getMessageText(currentNode) === task.input.prompt
     ) {
       // 情况 A: 当前活跃节点就是同一个 Prompt 的 User 节点，直接挂在它下面
       parentUserNodeId = currentNode.id;

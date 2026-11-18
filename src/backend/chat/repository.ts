@@ -195,19 +195,19 @@ export class SessionRepository {
     const version = Number(
       this.database.prepare("PRAGMA user_version").get()?.user_version ?? 0
     );
-    if (version > 2)
+    if (version > 3)
       fail(
         "UNSUPPORTED_SESSION_SCHEMA",
         "会话数据来自较新版本，请更新应用后打开"
       );
-    if (version === 1) {
+    if (version === 1 || version === 2) {
       const backup = this.safe(
-        "llm-chat/schema-backups/v1-" + crypto.randomUUID() + ".sqlite"
+        `llm-chat/schema-backups/v${version}-${crypto.randomUUID()}.sqlite`
       );
       await fs.mkdir(path.dirname(backup), { recursive: true });
       this.database.prepare("VACUUM INTO ?").run(backup);
     }
-    this.atomic(() =>
+    this.atomic(() => {
       this.database.exec(`
       CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, index_json TEXT NOT NULL, document_json TEXT, content_hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt_json TEXT NOT NULL);
@@ -219,9 +219,22 @@ export class SessionRepository {
       ${GENERATION_SCHEMA}
       ${COMPRESSION_SCHEMA}
       ${SUB_AGENT_SCHEMA}
-      PRAGMA user_version=2;
-    `)
-    );
+    `);
+      if (version > 0 && version < 3) {
+        const docs = this.database
+          .prepare(
+            "SELECT revision, document_json FROM sessions WHERE document_json IS NOT NULL"
+          )
+          .all();
+        for (const row of docs)
+          this.put(
+            normalizeDocument(JSON.parse(String(row.document_json))),
+            Number(row.revision)
+          );
+        this.generations.migrateOrderedStreamsNow();
+      }
+      this.database.exec("PRAGMA user_version=3;");
+    });
     if (!this.meta("migrationComplete")) {
       const legacy = await this.readLegacy();
       const sources = await this.readSources();
@@ -1311,7 +1324,7 @@ export class SessionRepository {
       const db = this.database;
       return restoreTransaction(db, filename, companion, (applyTools) => {
         if (
-          ![1, 2].includes(
+          ![1, 2, 3].includes(
             Number(
               db.prepare("PRAGMA restored.user_version").get()?.user_version
             )

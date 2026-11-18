@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "@/shared/chat/content";
 import { listen } from "@/platform/native/events";
 import type { Ref } from "vue";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
@@ -16,6 +17,7 @@ import {
   completeAndDisposeStreamingMessageSource,
   disposeStreamingMessageSource,
   getOrCreateStreamingMessageSource,
+  setStreamingActiveParts,
 } from "../../composables/chat/useStreamingMessageSources";
 import type {
   ChatSessionDetail,
@@ -113,21 +115,9 @@ export function createBackendGenerationManager(state: {
       for (const item of output) {
         const node = detail.nodes[item.nodeId];
         if (!node) continue;
-        const content = node.content.startsWith(item.content)
-          ? node.content
-          : item.content;
-        const reasoning = node.metadata?.reasoningContent ?? "";
-        if (
-          !projectRuntimeStream(
-            detail,
-            item.nodeId,
-            content,
-            reasoning.startsWith(item.reasoningContent)
-              ? reasoning
-              : item.reasoningContent
-          )
-        )
-          continue;
+        if (!projectRuntimeStream(detail, item.nodeId, item.parts)) continue;
+        setStreamingActiveParts(item.nodeId, item.activePartIds);
+        const content = getMessageText(node);
         if (node.role !== "assistant") continue;
         const previous = shown.get(item.nodeId);
         if (previous === undefined || !content.startsWith(previous)) {

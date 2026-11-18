@@ -1,7 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, it, vi } from "vitest";
-import { BackendGenerationObserver } from "../backendGenerationObserver";
+import {
+  BackendGenerationObserver,
+  type GenerationOutput,
+} from "../backendGenerationObserver";
 import type {
   ChatGenerationRead,
   ChatGenerationSnapshot,
@@ -30,15 +33,21 @@ const run = (
   nodeIds: ["assistant"],
   streamBytes: 0,
 });
+const projection = (text: string): GenerationOutput => ({
+  nodeId: "assistant",
+  parts: [
+    { id: "r", type: "reasoning", text: "reason" },
+    { id: "t", type: "text", text },
+  ],
+  activePartIds: ["t"],
+});
 const read = (
   status: ChatGenerationSnapshot["status"] = "running",
   extra: Partial<ChatGenerationRead> = {}
 ): ChatGenerationRead => ({
   snapshot: run(status),
   reconcile: true,
-  projection: [
-    { nodeId: "assistant", content: "prefix ", reasoningContent: "reason" },
-  ],
+  projection: [projection("prefix ")],
   events: [],
   cursor: { ownerId: "owner", sequence: 1 },
   hasMore: false,
@@ -61,14 +70,7 @@ function fixture() {
     needsProjection: vi.fn(() => false),
     ownership: vi.fn(),
     project: vi.fn(
-      async (
-        _run: ChatGenerationSnapshot,
-        _output: Array<{
-          nodeId: string;
-          content: string;
-          reasoningContent: string;
-        }>
-      ) => {}
+      async (_run: ChatGenerationSnapshot, _output: GenerationOutput[]) => {}
     ),
     settled: vi.fn(),
     error: vi.fn(),
@@ -93,7 +95,8 @@ it("reconciles replayed offsets and requests a new projection after a gap before
           {
             sequence: 2,
             at: 1,
-            type: "delta",
+            type: "part-delta",
+            partId: "t",
             nodeId: "assistant",
             offset: 4,
             delta: "ix next",
@@ -111,7 +114,8 @@ it("reconciles replayed offsets and requests a new projection after a gap before
           {
             sequence: 3,
             at: 1,
-            type: "delta",
+            type: "part-delta",
+            partId: "t",
             nodeId: "assistant",
             offset: 40,
             delta: "gap",
@@ -123,21 +127,15 @@ it("reconciles replayed offsets and requests a new projection after a gap before
     .mockResolvedValueOnce(
       read("completed", {
         snapshot: { ...run("completed"), revision: 5 },
-        projection: [
-          {
-            nodeId: "assistant",
-            content: "prefix next final",
-            reasoningContent: "reason",
-          },
-        ],
+        projection: [projection("prefix next final")],
       })
     );
   await observer.watch("run");
-  expect(ports.project.mock.calls[1][1]).toEqual([
-    { nodeId: "assistant", content: "prefix next", reasoningContent: "reason" },
-  ]);
+  expect(ports.project.mock.calls[1][1]).toEqual([projection("prefix next")]);
   expect(client.read.mock.lastCall?.[1]).toBeUndefined();
-  expect(ports.project.mock.lastCall?.[1][0].content).toBe("prefix next final");
+  expect(ports.project.mock.lastCall?.[1][0].parts[1].text).toBe(
+    "prefix next final"
+  );
   expect(ports.settled).toHaveBeenCalledOnce();
   expect(client.cancel).not.toHaveBeenCalled();
 });

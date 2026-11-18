@@ -1,3 +1,4 @@
+import { replaceMessageText } from "../../../shared/chat/content";
 import {
   assertPresetComposition,
   presetMessageRevision,
@@ -698,7 +699,11 @@ export const useAgentStore = defineStore("llmChatAgent", {
         return false;
       }
       // 更新内容
-      presetMessage.content = newContent;
+      presetMessage.content = replaceMessageText(
+        presetMessage.content,
+        "text",
+        newContent
+      );
 
       // 持久化智能体
       this.persistAgent(agent);
@@ -1053,6 +1058,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
       agentIds: string[],
       options: {
         includeAssets: boolean;
+        legacyMessageContent?: boolean;
         includeWorldbooks?: boolean;
         embedWorldbooks?: boolean;
         format?: "json" | "yaml";

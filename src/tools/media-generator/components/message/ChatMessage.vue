@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { ref, computed, watch, nextTick } from "vue";
 import { useResizeObserver } from "@vueuse/core";
 import type { MediaMessage, MediaTask } from "../../types";
@@ -73,7 +74,7 @@ const handleExport = () => {
 const handleCreateBranch = () => {
   store.saveToBranch(
     props.message.id,
-    props.message.content,
+    getMessageText(props.message),
     props.message.attachments
   );
 };

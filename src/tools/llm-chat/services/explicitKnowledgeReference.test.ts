@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../shared/chat/content";
 import { describe, expect, it } from "vitest";
 import type {
   KnowledgeReference,
@@ -21,7 +22,7 @@ function node(
     id,
     parentId,
     childrenIds: [],
-    content: role === "user" ? "问题" : "",
+    content: textMessageParts(role === "user" ? "问题" : ""),
     role,
     status: role === "assistant" ? "generating" : "complete",
   };

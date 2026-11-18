@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 
@@ -35,7 +36,7 @@ const node = (
   id,
   role: "user",
   status: "complete",
-  content,
+  content: textMessageParts(content),
   parentId: null,
   childrenIds: [],
   timestamp: "2026-10-11T00:00:00.000Z",

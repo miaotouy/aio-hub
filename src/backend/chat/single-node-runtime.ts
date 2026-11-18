@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "../../shared/chat/content";
 import os from "node:os";
 import { version } from "../../../package.json";
 import type { ChatTranscriptionPreparation } from "./transcription-preparation";
@@ -278,7 +279,7 @@ export class ChatSingleNodeRuntime {
                     () =>
                       prepareTokenInput(
                         {
-                          text: node.content,
+                          text: getMessageText(node),
                           modelId: model.id,
                           profileId: pipeline.profile.id,
                           hasVision: model.capabilities?.vision === true,
@@ -333,6 +334,11 @@ export class ChatSingleNodeRuntime {
               registerNode(id);
               streamed.add(id);
               response.handleStreamUpdate(session, id, chunk, reasoning);
+            },
+            handleMessagePart: (session, id, event) => {
+              registerNode(id);
+              streamed.add(id);
+              response.handleMessagePart(session, id, event);
             },
             completeStreamSegment: response.completeStreamSegment,
             validateAndFixUsage: response.validateAndFixUsage,

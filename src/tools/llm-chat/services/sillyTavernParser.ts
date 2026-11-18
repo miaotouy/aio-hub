@@ -19,6 +19,7 @@
  * 并将它们转换为本应用的 Agent 和 ChatMessageNode 格式。
  */
 
+import { textMessageParts } from "../../../shared/chat/content";
 import { convertMacros } from "../../../shared/worldbooks/macros";
 import { createModuleLogger } from "@/utils/logger";
 import type { ChatAgent, GreetingMessage } from "@/shared/agents/types";
@@ -526,7 +527,7 @@ function createPresetMessage(
     id: `preset-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
     parentId: null,
     childrenIds: [],
-    content,
+    content: textMessageParts(content),
     name,
     role,
     status: "complete",

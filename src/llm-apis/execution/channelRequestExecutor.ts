@@ -227,6 +227,15 @@ export async function sendChannelRequest(
             options.onReasoningStream?.(chunk);
           }
         },
+        onMessagePart: options.onMessagePart
+          ? (event) => {
+              if (active()) {
+                // Once a part is published, its identity is bound to this attempt.
+                markOutput();
+                options.onMessagePart?.(event);
+              }
+            }
+          : undefined,
         onResponseChunk: options.onResponseChunk
           ? (chunk) => {
               if (active()) {

@@ -75,13 +75,19 @@ const handleClose = () => {
   emit("close");
 };
 
-const handleEdit = (newContent: string, attachments?: Asset[]) => {
+const handleEdit = (
+  newContent: string | ChatMessageNode["content"],
+  attachments?: Asset[]
+) => {
   if (props.message) {
     store.editMessage(props.message.id, newContent, attachments);
   }
 };
 
-const handleSaveToBranch = (newContent: string, attachments?: Asset[]) => {
+const handleSaveToBranch = (
+  newContent: string | ChatMessageNode["content"],
+  attachments?: Asset[]
+) => {
   if (props.message) {
     store.createBranchFromEdit(props.message.id, newContent, attachments);
   }

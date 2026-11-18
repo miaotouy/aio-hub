@@ -15,6 +15,8 @@
 -->
 
 <script setup lang="ts">
+import { getMessageReasoning } from "../../../../shared/chat/content";
+import { getMessageText } from "../../../../shared/chat/content";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { ref, computed, watch } from "vue";
@@ -93,7 +95,7 @@ const copyError = async () => {
 };
 
 const initEditMode = () => {
-  editingContent.value = props.message.content;
+  editingContent.value = getMessageText(props.message);
 
   // 清空附件管理器并加载现有附件
   attachmentManager.clearAttachments();
@@ -256,7 +258,7 @@ const isReasoning = computed(() => {
 
   return !!(
     props.message.status === "generating" &&
-    metadata?.reasoningContent &&
+    getMessageReasoning(props.message) &&
     metadata.reasoningActive === true &&
     !metadata?.error
   );
@@ -304,18 +306,18 @@ const generationMetaForRenderer = computed(() => {
 
     <!-- 推理内容 (DeepSeek / O1) -->
     <LlmThinkNode
-      v-if="message.metadata?.reasoningContent"
+      v-if="getMessageReasoning(message)"
       raw-tag-name="reasoning"
       rule-id="reasoning-metadata"
       display-name="深度思考"
       :is-thinking="isReasoning"
       :collapsed-by-default="true"
-      :raw-content="message.metadata.reasoningContent"
+      :raw-content="getMessageReasoning(message)"
       :generation-meta="generationMetaForRenderer"
     />
     <RichTextRenderer
       v-if="!isEditing"
-      :content="message.content"
+      :content="getMessageText(message)"
       :generation-meta="generationMetaForRenderer"
       :llm-think-rules="llmThinkRules"
     />

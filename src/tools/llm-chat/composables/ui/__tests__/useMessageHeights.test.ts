@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  getMessageText,
+  textMessageParts,
+} from "../../../../../shared/chat/content";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createApp,
@@ -85,7 +89,7 @@ describe("消息占位与实际高度切换", () => {
       childrenIds: [],
       role: "assistant",
       status: "complete",
-      content: "**复杂富文本**",
+      content: textMessageParts("**复杂富文本**"),
     });
     const presentation = ref("group-tail");
     const displayMounted = ref(true);
@@ -138,7 +142,7 @@ describe("消息占位与实际高度切换", () => {
                             ? ""
                             : undefined,
                         },
-                        message.value.content
+                        getMessageText(message.value)
                       )
                     : null,
                 ]),
@@ -241,7 +245,7 @@ describe("消息占位与实际高度切换", () => {
       await flush();
       expect(height()).toBe(940.5);
 
-      message.value.content += "\n\n新段落";
+      message.value.content[0].text += "\n\n新段落";
       await flush();
       expect(height()).toBe(500);
 
@@ -261,7 +265,7 @@ describe("消息占位与实际高度切换", () => {
 
       message.value.status = "generating";
       await flush();
-      message.value.content += " 新增内容";
+      message.value.content[0].text += " 新增内容";
       deliver(slot, 320, 200);
       await flush();
       expect(slot.style.getPropertyValue("content-visibility")).toBe("visible");

@@ -19,6 +19,11 @@
  */
 
 import {
+  joinedRequestContent,
+  requestBody,
+  requestText,
+} from "../../../../shared/chat/request-content";
+import {
   AvailableFormatters,
   DEFAULT_SEPARATOR,
   DEFAULT_USER_PLACEHOLDER,
@@ -30,7 +35,6 @@ import type {
   PipelineContext,
 } from "../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../shared/chat/context";
-import type { LlmMessageContent } from "../../../../llm-apis/common";
 import type { LlmModelInfo } from "../../../../types/llm-profiles";
 import type { ContextPostProcessRule } from "../../../../shared/chat/llm";
 
@@ -42,27 +46,6 @@ export function createMessageFormatters({
   getContextTokenCalculator,
 }: ContextTokenPorts) {
   // --- 1. 核心处理逻辑 ---
-
-  const contentToString = (
-    content: string | LlmMessageContent[] | undefined
-  ): string => {
-    if (!content) {
-      return "";
-    }
-    if (typeof content === "string") {
-      return content;
-    }
-    if (Array.isArray(content)) {
-      return content
-        .filter(
-          (part): part is { type: "text"; text: string } =>
-            part.type === "text" && !!part.text
-        )
-        .map((part) => part.text)
-        .join("\n");
-    }
-    return "";
-  };
 
   const hasReplayArtifacts = (msg: ProcessableMessage): boolean =>
     !!msg.reasoningArtifacts?.some(
@@ -88,9 +71,10 @@ export function createMessageFormatters({
       return messages;
     }
 
-    const mergedSystemContent = systemMessages
-      .map((msg) => contentToString(msg.content))
-      .join(separator);
+    const mergedSystemContent = joinedRequestContent(
+      systemMessages.map((msg) => msg.content),
+      separator
+    );
 
     const mergedSystemMessage: ProcessableMessage = {
       role: "system",
@@ -102,7 +86,7 @@ export function createMessageFormatters({
 
     logger.debug("合并 system 消息", {
       originalCount: systemMessages.length,
-      mergedLength: mergedSystemContent.length,
+      mergedLength: requestBody(mergedSystemContent).length,
     });
 
     return [mergedSystemMessage, ...nonSystemMessages];
@@ -119,9 +103,10 @@ export function createMessageFormatters({
 
     const flushGroup = () => {
       if (currentGroup.length > 1) {
-        const mergedContent = currentGroup
-          .map((msg) => contentToString(msg.content))
-          .join(separator);
+        const mergedContent = joinedRequestContent(
+          currentGroup.map((msg) => msg.content),
+          separator
+        );
         result.push({
           role: currentGroup[0].role,
           content: mergedContent,
@@ -215,7 +200,7 @@ export function createMessageFormatters({
         let totalTokens = 0;
         let totalChars = 0;
         for (const msg of msgs) {
-          const contentStr = contentToString(msg.content);
+          const contentStr = requestText(msg);
           totalChars += contentStr.length;
           try {
             const result = await tokenCalculatorService.calculateTokens(

@@ -1,3 +1,7 @@
+import {
+  getMessageText,
+  textMessageParts,
+} from "../../../../shared/chat/content";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { reactive } from "vue";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
@@ -20,7 +24,7 @@ import { useCompanionSession } from "../useCompanionSession";
 function message(id: string, content: string): ChatMessageNode {
   return {
     id,
-    content,
+    content: textMessageParts(content),
     role: "assistant",
     status: "complete",
     parentId: null,
@@ -49,9 +53,9 @@ describe("伴生会话实时读取", () => {
     };
     const view = useCompanionSession();
     await view.openCompanion({ taskId: "task", childSessionId: "child" });
-    expect(view.messages.value.map((m) => m.content)).toEqual(["第一轮"]);
+    expect(view.messages.value.map(getMessageText)).toEqual(["第一轮"]);
     state.paths.get("child")!.push(message("b", "第二轮"));
-    expect(view.messages.value.map((m) => m.content)).toEqual([
+    expect(view.messages.value.map(getMessageText)).toEqual([
       "第一轮",
       "第二轮",
     ]);
@@ -59,7 +63,9 @@ describe("伴生会话实时读取", () => {
       message("a", "结果已更新"),
       message("b", "第二轮"),
     ]);
-    expect(view.messages.value[0].content).toBe("结果已更新");
+    expect(view.messages.value[0].content).toMatchObject([
+      { type: "text", text: "结果已更新" },
+    ]);
     ctx.store.refreshObservedSession.mockImplementationOnce(
       () =>
         new Promise<ChatSessionDetail>((resolve) => {

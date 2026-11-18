@@ -1,6 +1,13 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+function replayBody(message: ProcessableMessage): string {
+  return typeof message.content === "string"
+    ? message.content
+    : message.content
+        .flatMap((part) => (part.type === "text" ? [part.text] : []))
+        .join("");
+}
 import type { ProcessableMessage } from "../context";
 import type { ChatMessageNode } from "../types/message";
 
@@ -34,7 +41,7 @@ export function mergeVcpResponseHistory(
       content: group
         .map((message) => {
           const framing = message.metadata!.vcpResponse!.contextReplay!;
-          return framing.prefix + message.content + framing.suffix;
+          return framing.prefix + replayBody(message) + framing.suffix;
         })
         .join(""),
       reasoningContent: undefined,
@@ -44,7 +51,6 @@ export function mergeVcpResponseHistory(
       metadata: {
         ...first.metadata,
         vcpResponse: undefined,
-        reasoningContent: undefined,
         reasoningArtifacts: undefined,
       },
     });
@@ -52,7 +58,13 @@ export function mergeVcpResponseHistory(
   };
   for (const message of messages) {
     const segment = segmentIdentity(message);
-    if (!segment || typeof message.content !== "string") {
+    if (
+      !segment ||
+      (Array.isArray(message.content) &&
+        message.content.some(
+          (part) => part.type !== "text" && part.type !== "reasoning"
+        ))
+    ) {
       flush();
       result.push(message);
       continue;

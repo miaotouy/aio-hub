@@ -120,7 +120,7 @@
         {{
           element.name
             ? truncateText(element.name, 60)
-            : truncateText(displayContent ?? element.content, 60)
+            : truncateText(displayContent ?? getMessageText(element), 60)
         }}
       </div>
       <div v-if="tokenCount !== undefined" class="token-compact">
@@ -406,7 +406,7 @@
       <div v-if="element.name" class="message-name">{{ element.name }}</div>
       <slot name="details">
         <div class="message-text">
-          {{ truncateText(displayContent ?? element.content, 120) }}
+          {{ truncateText(displayContent ?? getMessageText(element), 120) }}
         </div>
       </slot>
     </div>
@@ -414,6 +414,7 @@
 </template>
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { computed, markRaw } from "vue";
 import {
   Rank,

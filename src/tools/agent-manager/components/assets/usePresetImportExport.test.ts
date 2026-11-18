@@ -1,3 +1,7 @@
+import {
+  getMessageText,
+  textMessageParts,
+} from "../../../../shared/chat/content";
 import { afterEach, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { readText, writeText } from "@/platform/native/clipboard";
@@ -17,12 +21,14 @@ const original = (): ChatMessageNode[] =>
     {
       id: "ordinary",
       role: "system",
-      content: "  <description>Literal</description>\r\n{{CHAR}} <user> ",
+      content: textMessageParts(
+        "  <description>Literal</description>\r\n{{CHAR}} <user> "
+      ),
     },
     {
       id: "composed",
       role: "system",
-      content: "",
+      content: textMessageParts(""),
       presetComposition: {
         version: 1,
         separator: "\r\n",
@@ -110,6 +116,8 @@ it("still converts Tavern macros at the prompt-file parser boundary", async () =
   );
   expect(target.showSTImportDialog.value).toBe(true);
   target.handleConfirmSTImport(target.stImportData.value);
-  expect(target.localMessages.value[0].content).toBe("{{char}} {{user}}");
+  expect(getMessageText(target.localMessages.value[0])).toBe(
+    "{{char}} {{user}}"
+  );
   expect(target.sync).toHaveBeenCalledTimes(1);
 });

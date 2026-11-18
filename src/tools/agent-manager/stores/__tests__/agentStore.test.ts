@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { textMessageParts } from "../../../../shared/chat/content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import type { ChatAgent } from "../../../../shared/agents/types";
@@ -171,7 +172,7 @@ describe("agentStore preset persistence", () => {
         {
           id: "preset-1",
           role: "system",
-          content: "before",
+          content: textMessageParts("before"),
           parentId: null,
           childrenIds: [],
           status: "complete",
@@ -179,7 +180,7 @@ describe("agentStore preset persistence", () => {
         {
           id: "preset-2",
           role: "system",
-          content: "other",
+          content: textMessageParts("other"),
           parentId: null,
           childrenIds: [],
           status: "complete",
@@ -207,7 +208,7 @@ describe("agentStore preset persistence", () => {
     const previous = clone(disk.presetMessages![0]);
     const saving = store.savePresetMessage(
       agent.id,
-      { ...previous, content: "saved body" },
+      { ...previous, content: textMessageParts("saved body") },
       previous
     );
     await started.promise;
@@ -220,14 +221,13 @@ describe("agentStore preset persistence", () => {
     await saving;
     await vi.waitFor(() => {
       expect(disk.parameters?.temperature).toBe(0.9);
-      expect(disk.presetMessages?.map((message) => message.content)).toEqual([
-        "saved body",
-        "edited during save",
-      ]);
+      expect(
+        disk.presetMessages?.map((message) => message.content[0]?.text)
+      ).toEqual(["saved body", "edited during save"]);
     });
     expect(store.agents[0].parameters?.temperature).toBe(0.9);
     expect(
-      store.agents[0].presetMessages?.map((message) => message.content)
+      store.agents[0].presetMessages?.map((message) => message.content[0]?.text)
     ).toEqual(["saved body", "edited during save"]);
   });
 
@@ -245,7 +245,7 @@ describe("agentStore preset persistence", () => {
     const previous = clone(disk.presetMessages![0]);
     const saving = store.savePresetMessage(
       agent.id,
-      { ...previous, content: "saved body" },
+      { ...previous, content: textMessageParts("saved body") },
       previous
     );
     await started.promise;
@@ -257,23 +257,29 @@ describe("agentStore preset persistence", () => {
     await vi.waitFor(() => expect(disk.parameters?.temperature).toBe(0.9));
     expect(disk.name).toBe("renamed externally");
     expect(store.agents[0].name).toBe("renamed externally");
-    expect(disk.presetMessages![0].content).toBe("saved body");
+    expect(disk.presetMessages![0].content).toMatchObject([
+      { type: "text", text: "saved body" },
+    ]);
   });
 
   it("rejects an externally changed body without overwriting it", async () => {
     const store = useAgentStore();
     store.agents = [clone(disk)];
     const previous = clone(disk.presetMessages![0]);
-    disk.presetMessages![0].content = "external change";
+    disk.presetMessages![0].content = textMessageParts("external change");
     await expect(
       store.savePresetMessage(
         agent.id,
-        { ...previous, content: "draft" },
+        { ...previous, content: textMessageParts("draft") },
         previous
       )
     ).rejects.toThrow("文件中的消息已更新");
-    expect(disk.presetMessages![0].content).toBe("external change");
-    expect(store.agents[0].presetMessages![0].content).toBe("before");
+    expect(disk.presetMessages![0].content).toMatchObject([
+      { type: "text", text: "external change" },
+    ]);
+    expect(store.agents[0].presetMessages![0].content).toMatchObject([
+      { type: "text", text: "before" },
+    ]);
   });
 
   it("keeps the original body on write failure and allows a later save", async () => {
@@ -284,18 +290,24 @@ describe("agentStore preset persistence", () => {
     await expect(
       store.savePresetMessage(
         agent.id,
-        { ...previous, content: "draft" },
+        { ...previous, content: textMessageParts("draft") },
         previous
       )
     ).rejects.toThrow("disk full");
-    expect(store.agents[0].presetMessages![0].content).toBe("before");
+    expect(store.agents[0].presetMessages![0].content).toMatchObject([
+      { type: "text", text: "before" },
+    ]);
     await store.savePresetMessage(
       agent.id,
-      { ...previous, content: "retry" },
+      { ...previous, content: textMessageParts("retry") },
       previous
     );
-    expect(disk.presetMessages![0].content).toBe("retry");
-    expect(store.agents[0].presetMessages![0].content).toBe("retry");
+    expect(disk.presetMessages![0].content).toMatchObject([
+      { type: "text", text: "retry" },
+    ]);
+    expect(store.agents[0].presetMessages![0].content).toMatchObject([
+      { type: "text", text: "retry" },
+    ]);
   });
 
   it("persists a move into a radio group with its previous member disabled", async () => {

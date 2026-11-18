@@ -12,6 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  editRequestBody,
+  invalidateRequestReplay,
+  requestBody,
+} from "../../../../shared/chat/request-content";
+import { replaceWithEdits } from "../../../../shared/chat/regex-edits";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import type {
   ContextProcessor,
@@ -153,20 +159,14 @@ export function createRegexProcessor({ logger }: { logger: ContextLogger }) {
         }
 
         // 4. 应用规则
-        let originalContent = "";
-        if (typeof message.content === "string") {
-          originalContent = message.content;
-        } else if (Array.isArray(message.content)) {
-          // 对于多模态内容，只处理 text 部分
-          const textPart = message.content.find((p) => p.type === "text");
-          if (textPart && typeof textPart.text === "string") {
-            originalContent = textPart.text;
-          } else {
-            continue; // 没有文本部分，跳过
-          }
-        }
-
-        let newContent = originalContent;
+        if (
+          Array.isArray(message.content) &&
+          !message.content.some((part) => part.type === "text")
+        )
+          continue;
+        const originalContent = message.content;
+        let content = originalContent;
+        let text = requestBody(content);
         for (const rule of finalRules) {
           try {
             if (!compiledRules.has(rule)) {
@@ -179,11 +179,15 @@ export function createRegexProcessor({ logger }: { logger: ContextLogger }) {
             // Sticky/global expressions must behave like a fresh instance for each message.
             regex.lastIndex = 0;
 
-            const tempContent = newContent.replace(regex, rule.replacement);
-
-            if (tempContent !== newContent) {
+            const changed = replaceWithEdits(
+              text,
+              regex,
+              rule.replacement ?? ""
+            );
+            if (changed.edits.length) {
               replacementsCount++;
-              newContent = tempContent;
+              text = changed.text;
+              content = editRequestBody(content, changed.edits);
             }
           } catch (e) {
             compiledRules.set(rule, null);
@@ -197,16 +201,9 @@ export function createRegexProcessor({ logger }: { logger: ContextLogger }) {
           }
         }
 
-        // 5. 更新消息内容
-        if (newContent !== originalContent) {
-          if (typeof message.content === "string") {
-            message.content = newContent;
-          } else if (Array.isArray(message.content)) {
-            const textPart = message.content.find((p) => p.type === "text");
-            if (textPart) {
-              textPart.text = newContent;
-            }
-          }
+        if (content !== originalContent) {
+          message.content = content;
+          invalidateRequestReplay(message);
         }
       }
 

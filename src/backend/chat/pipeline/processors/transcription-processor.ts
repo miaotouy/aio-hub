@@ -12,6 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { MessageTextEdit } from "../../../../shared/chat/content";
+import {
+  editRequestBody,
+  editRequestMessage,
+  invalidateRequestReplay,
+  requestBody,
+} from "../../../../shared/chat/request-content";
 import {
   generateAssetPlaceholder,
   generateUploadingPlaceholder,
@@ -82,6 +89,7 @@ export function createTranscriptionProcessor({
     transcriptionResults: Map<string, string>
   ): {
     content: string;
+    edits: MessageTextEdit[];
     claimedAssets: Set<string>;
     unmatchedPlaceholders: string[];
   } {
@@ -89,12 +97,7 @@ export function createTranscriptionProcessor({
     const unmatchedPlaceholders: string[] = [];
 
     // 先解析所有占位符，收集所有需要替换的位置
-    const replacements: {
-      start: number;
-      end: number;
-      assetId: string;
-      replacement: string;
-    }[] = [];
+    const edits: MessageTextEdit[] = [];
 
     // 使用 exec 循环查找所有占位符
     let match: RegExpExecArray | null;
@@ -115,17 +118,12 @@ export function createTranscriptionProcessor({
         const transcription = transcriptionResults.get(assetId);
         if (transcription) {
           // 有转写结果，直接使用已格式化的内容（resolveAttachmentContent 已包含标记）
-          replacements.push({
-            start,
-            end,
-            assetId,
-            replacement: transcription,
-          });
+          edits.push({ start, end, text: transcription });
         } else {
           // 无转写结果但有附件，替换为附件标注（增强多模态指向性）
           const index = assets.findIndex((a) => a.id === assetId);
           const replacement = generateAttachmentLabel(index, attachment.name);
-          replacements.push({ start, end, assetId, replacement });
+          edits.push({ start, end, text: replacement });
         }
       } else {
         // 占位符指向的附件不存在，保留原占位符
@@ -134,29 +132,20 @@ export function createTranscriptionProcessor({
       }
     }
 
-    // 如果没有需要替换的占位符，直接返回原文本
-    if (replacements.length === 0) {
-      return { content: text, claimedAssets, unmatchedPlaceholders };
+    if (edits.length) {
+      logger.debug("占位符替换完成", {
+        totalFound: edits.length + unmatchedPlaceholders.length,
+        replaced: edits.length,
+        unmatched: unmatchedPlaceholders.length,
+      });
     }
 
-    // 从后往前替换（避免索引偏移问题）
-    replacements.sort((a, b) => b.start - a.start);
-
-    let result = text;
-    for (const rep of replacements) {
-      result =
-        result.substring(0, rep.start) +
-        rep.replacement +
-        result.substring(rep.end);
-    }
-
-    logger.debug("占位符替换完成", {
-      totalFound: replacements.length + unmatchedPlaceholders.length,
-      replaced: replacements.length,
-      unmatched: unmatchedPlaceholders.length,
-    });
-
-    return { content: result, claimedAssets, unmatchedPlaceholders };
+    return {
+      content: editRequestBody(text, edits),
+      edits,
+      claimedAssets,
+      unmatchedPlaceholders,
+    };
   }
 
   /**
@@ -220,6 +209,7 @@ export function createTranscriptionProcessor({
           if (Array.isArray(msg.content))
             msg.content = [...msg.content, { type: "text", text }];
           else msg.content = (msg.content ?? "") + text;
+          if (text) invalidateRequestReplay(msg);
         }
       };
       if (transcriptionConfig && !transcriptionConfig.enabled) {
@@ -414,67 +404,18 @@ export function createTranscriptionProcessor({
           );
         }
 
-        // 处理字符串类型的内容
-        if (typeof msg.content === "string" && msg.content) {
+        const body = requestBody(msg.content);
+        if (body) {
           const result = replacePlaceholders(
-            msg.content,
+            body,
             currentAttachments,
             transcriptionResults
           );
-
-          if (result.claimedAssets.size > 0) {
-            // 有占位符被替换
-            msg.content = result.content;
+          if (result.edits.length) {
+            editRequestMessage(msg, result.edits);
             placeholderReplacedCount += result.claimedAssets.size;
             contentModified = true;
-            // 累积已认领的 assetId
-            for (const id of result.claimedAssets) {
-              allClaimedAssetIds.add(id);
-            }
-
-            // 标记日志
-            if (result.unmatchedPlaceholders.length > 0) {
-              logger.debug("存在未匹配的占位符", {
-                unmatched: result.unmatchedPlaceholders,
-                messageIndex: i,
-              });
-            }
-          }
-        } else if (Array.isArray(msg.content)) {
-          // 处理多部分内容
-          const newContentParts: LlmMessageContent[] = [];
-          let arrayContentModified = false;
-
-          for (const part of msg.content) {
-            if (part.type === "text" && part.text) {
-              const result = replacePlaceholders(
-                part.text,
-                currentAttachments,
-                transcriptionResults
-              );
-
-              if (result.claimedAssets.size > 0) {
-                // 有占位符被替换
-                newContentParts.push({ type: "text", text: result.content });
-                placeholderReplacedCount += result.claimedAssets.size;
-                arrayContentModified = true;
-                // 累积已认领的 assetId
-                for (const id of result.claimedAssets) {
-                  allClaimedAssetIds.add(id);
-                }
-              } else {
-                // 无变化，保持原样
-                newContentParts.push(part);
-              }
-            } else {
-              // 非文本部分保持不变
-              newContentParts.push(part);
-            }
-          }
-
-          if (arrayContentModified) {
-            msg.content = newContentParts;
-            contentModified = true;
+            for (const id of result.claimedAssets) allClaimedAssetIds.add(id);
           }
         }
 
@@ -509,6 +450,7 @@ export function createTranscriptionProcessor({
                 ...additionalContent,
               ];
             }
+            invalidateRequestReplay(msg);
             contentModified = true;
           }
         }

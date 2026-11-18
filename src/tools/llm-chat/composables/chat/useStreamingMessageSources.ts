@@ -116,6 +116,17 @@ class ReplayableMessageStreamSource implements StreamSource {
   }
 }
 
+import { shallowReactive } from "vue";
+
+const activeParts = shallowReactive(new Map<string, ReadonlySet<string>>());
+export function setStreamingActiveParts(nodeId: string, ids: string[]): void {
+  if (ids.length) activeParts.set(nodeId, new Set(ids));
+  else activeParts.delete(nodeId);
+}
+export function isStreamingPartActive(nodeId: string, partId: string): boolean {
+  return activeParts.get(nodeId)?.has(partId) ?? false;
+}
+
 const sources = new Map<string, ReplayableMessageStreamSource>();
 const disposeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -153,6 +164,7 @@ export function appendStreamingMessageChunk(
 }
 
 export function completeStreamingMessageSource(nodeId: string): void {
+  activeParts.delete(nodeId);
   sources.get(nodeId)?.complete();
 }
 

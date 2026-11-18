@@ -2,6 +2,7 @@
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 
+import { textMessageParts } from "../../../shared/chat/content";
 import type {
   KnowledgeReference,
   KnowledgeToolSearchResponse,
@@ -91,7 +92,7 @@ export function completeExplicitKnowledgeToolEvent(
   durationMs: number
 ): void {
   userNode.knowledgeReference = reference;
-  event.toolNode.content = content;
+  event.toolNode.content = textMessageParts(content);
   event.toolNode.status = "complete";
   event.toolNode.metadata = {
     ...event.toolNode.metadata,
@@ -141,7 +142,7 @@ export function completeExplicitKnowledgeResearchEvent(
         ? "error"
         : "success";
   userNode.knowledgeReference = reference;
-  event.toolNode.content = content;
+  event.toolNode.content = textMessageParts(content);
   event.toolNode.status = status === "success" ? "complete" : "error";
   event.toolNode.metadata = {
     ...event.toolNode.metadata,
@@ -185,7 +186,7 @@ export function failExplicitKnowledgeToolEvent(
   failureType: string,
   durationMs: number
 ): void {
-  event.toolNode.content = "Knowledge 查询失败：" + message;
+  event.toolNode.content = textMessageParts("Knowledge 查询失败：" + message);
   event.toolNode.status = "complete";
   event.toolNode.metadata = {
     ...event.toolNode.metadata,

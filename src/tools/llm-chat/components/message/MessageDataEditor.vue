@@ -65,6 +65,7 @@
 </template>
 
 <script setup lang="ts">
+import { normalizeMessageNodeContent } from "../../../../shared/chat/content";
 import { ref, watch, computed, nextTick } from "vue";
 import { ElButton, ElTag } from "element-plus";
 import { Copy } from "lucide-vue-next";
@@ -149,10 +150,11 @@ const handleSave = async (saveToBranch = false) => {
       !parsedData ||
       Array.isArray(parsedData) ||
       typeof parsedData !== "object" ||
-      typeof parsedData.content !== "string"
+      !("content" in parsedData)
     ) {
-      throw new Error("消息数据需为包含 content 文本字段的 JSON 对象");
+      throw new Error("消息数据需包含 content 字段");
     }
+    normalizeMessageNodeContent(parsedData as ChatMessageNode);
   } catch (error) {
     parseError.value = (error as Error).message;
     errorHandler.error(error, "JSON 格式错误，请检查后再保存。");

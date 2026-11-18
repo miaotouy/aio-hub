@@ -41,6 +41,8 @@ export interface ProcessedResult {
   processedText: string;
   /** 新创建的附件列表 */
   newAssets: Asset[];
+  /** Successful replacements in the original input, in UTF-16 offsets. */
+  replacements?: Array<{ start: number; end: number; text: string }>;
 }
 
 /**
@@ -119,7 +121,7 @@ export function createInlineDataProcessor(ports: InlineDataPorts) {
   ): Promise<ProcessedResult> {
     signal?.throwIfAborted();
     const newAssets: Asset[] = [];
-    let processedText = text;
+    const replacements: NonNullable<ProcessedResult["replacements"]> = [];
     const sizeThresholdBytes = options?.sizeThresholdKB
       ? options.sizeThresholdKB * 1024
       : 0;
@@ -185,7 +187,11 @@ export function createInlineDataProcessor(ports: InlineDataPorts) {
         signal?.throwIfAborted();
 
         const newTag = `![${altText}](appdata://${asset.path})`;
-        processedText = processedText.replace(fullMatch, newTag);
+        replacements.push({
+          start: match.index,
+          end: match.index + fullMatch.length,
+          text: newTag,
+        });
         newAssets.push(asset);
 
         ports.logger.debug(`第 ${i + 1} 个数据转换成功`, {
@@ -210,10 +216,14 @@ export function createInlineDataProcessor(ports: InlineDataPorts) {
       });
     }
 
-    return {
-      processedText,
-      newAssets,
-    };
+    let cursor = 0;
+    const chunks: string[] = [];
+    for (const edit of replacements) {
+      chunks.push(text.slice(cursor, edit.start), edit.text);
+      cursor = edit.end;
+    }
+    chunks.push(text.slice(cursor));
+    return { processedText: chunks.join(""), newAssets, replacements };
   }
 
   return processInlineData;

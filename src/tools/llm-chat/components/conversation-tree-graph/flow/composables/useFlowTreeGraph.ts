@@ -13,6 +13,10 @@
 // limitations under the License.
 
 import {
+  getMessageText,
+  getMessageReasoning,
+} from "../../../../../../shared/chat/content";
+import {
   ref,
   shallowRef,
   nextTick,
@@ -526,8 +530,8 @@ export function useFlowTreeGraph(
   }
 
   function getDerivedContent(node: ChatMessageNode): DerivedContentCacheEntry {
-    const content = node.content || "";
-    const reasoningContent = node.metadata?.reasoningContent;
+    const content = getMessageText(node) || "";
+    const reasoningContent = getMessageReasoning(node);
     const cached = derivedContentCache.get(node.id);
     if (
       cached &&
@@ -673,7 +677,7 @@ export function useFlowTreeGraph(
 
     return [
       () => getNode()?.content,
-      () => getNode()?.metadata?.reasoningContent,
+      () => getNode() && getMessageReasoning(getNode()!),
       () => getNode()?.role,
       () => getNode()?.status,
       () => getNode()?.isEnabled,

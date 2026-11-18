@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "../../../shared/chat/content";
 import {
   DEFAULT_CONTEXT_COMPRESSION_CONFIG,
   DEFAULT_CONTEXT_COMPRESSION_PROMPT,
@@ -209,7 +210,8 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
         const roleLabel = getRoleLabel(msg);
         const separator = "─".repeat(40);
         const content =
-          msg.content + formatVirtualAttachments(msg.virtualAttachments);
+          getMessageText(msg) +
+          formatVirtualAttachments(msg.virtualAttachments);
         return `${separator}\n【${index + 1}】${roleLabel}\n${separator}\n${content}`;
       })
       .join("\n\n");
@@ -615,7 +617,9 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
         nodesToCompress,
         effectiveConfig,
         undefined,
-        previousCompressionNode?.content,
+        previousCompressionNode
+          ? getMessageText(previousCompressionNode)
+          : undefined,
         callerBinding,
         signal
       );

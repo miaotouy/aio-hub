@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { textMessageParts } from "../../../../shared/chat/content";
 import {
   cleanMetadataForClone,
   deleteTreeNode,
@@ -61,7 +62,10 @@ export function useNodeManager() {
       id: nodeId,
       parentId: config.parentId,
       childrenIds: [],
-      content: config.content,
+      content:
+        typeof config.content === "string"
+          ? textMessageParts(config.content)
+          : config.content,
       role: config.role,
       status: config.status || "complete",
       isEnabled: config.isEnabled !== false,
@@ -718,7 +722,7 @@ export function useNodeManager() {
   const createBranchFromEdit = (
     session: ChatSessionDetail,
     sourceNodeId: string,
-    newContent: string,
+    newContent: string | ChatMessageNode["content"],
     attachments?: Asset[],
     nodeData?: Partial<ChatMessageNode>
   ): ChatMessageNode | null => {
@@ -733,7 +737,9 @@ export function useNodeManager() {
     return createEditedTreeBranch(
       session,
       sourceNodeId,
-      newContent,
+      typeof newContent === "string"
+        ? newContent
+        : newContent.map((part) => ({ ...part })),
       plainAttachments,
       plainData,
       generateNodeId(),

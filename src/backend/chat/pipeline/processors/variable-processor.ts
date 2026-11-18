@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  editRequestMessage,
+  requestBody,
+} from "../../../../shared/chat/request-content";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import type {
   ContextProcessor,
@@ -25,6 +29,7 @@ import type {
 } from "../../../../shared/chat/types/sessionVariable";
 import { flattenDefinitions } from "../../../../shared/chat/variable-utils";
 
+import { replaceWithEdits } from "../../../../shared/chat/regex-edits";
 import type { ContextLogger } from "../../../../shared/chat/pipeline/ports";
 
 /** Original processor implementation, with execution-owner services. */
@@ -94,13 +99,14 @@ export function createVariableProcessor({ logger }: { logger: ContextLogger }) {
 
       for (let i = startIndex; i < messages.length; i++) {
         const message = messages[i];
-        if (typeof message.content !== "string") continue;
+        const body = requestBody(message.content);
+        if (!body && !message.metadata?.isCompressionNode) continue;
 
         const changes: VariableChange[] = [];
 
         // 解析 <svar> 标签
         let match;
-        while ((match = SVAR_REGEX.exec(message.content)) !== null) {
+        while ((match = SVAR_REGEX.exec(body)) !== null) {
           const attrStr = match[1];
           const attrs: Record<string, string> = {};
           let attrMatch;
@@ -201,17 +207,20 @@ export function createVariableProcessor({ logger }: { logger: ContextLogger }) {
         }
 
         // 3. 执行内置替换 $[...]
-        message.content = message.content.replace(
+        const { edits } = replaceWithEdits(
+          body,
           REPLACE_REGEX,
-          (fullMatch, key) => {
+          ({ match, groups: [key] }) => {
+            if (!key) return match;
             if (key.startsWith("svars::")) {
               const format = key.split("::")[1] || "json";
               return formatVariables(currentState, definitions, format);
             }
             const val = get(currentState, key);
-            return val !== undefined ? String(val) : fullMatch;
+            return val !== undefined ? String(val) : match;
           }
         );
+        editRequestMessage(message, edits);
       }
 
       if (totalChanges > 0) {

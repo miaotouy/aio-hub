@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { createObservedSessionReader } from "../observedSessionReader";
@@ -22,7 +23,7 @@ function snapshot(revision = 1): SessionSnapshot {
       parentId,
       childrenIds,
       role: "assistant",
-      content,
+      content: textMessageParts(content),
       status: "generating",
       isEnabled: true,
     }) as ChatMessageNode;
@@ -86,33 +87,37 @@ it("refreshes settled messages and follows new descendants while preserving a ch
     id: "b",
     parentId: "a",
     childrenIds: [],
-    content: "追加指导",
+    content: textMessageParts("追加指导"),
   };
   next.detail.activeLeafId = "b";
   ports.get.mockResolvedValueOnce(next);
   const detail = await read("child");
-  expect(detail?.nodes.b.content).toBe("追加指导");
+  expect(detail?.nodes.b.content).toMatchObject([
+    { type: "text", text: "追加指导" },
+  ]);
   expect(detail?.activeLeafId).toBe("b");
   // A reader pinned above the tail keeps that selection on later observations.
   state.sessionDetailMap.value.get("child")!.activeLeafId = "a";
   const latest = structuredClone(next);
   latest.index.repositoryRevision = latest.detail.repositoryRevision = 3;
-  latest.detail.nodes.b.content = "后台最终回复";
+  latest.detail.nodes.b.content = textMessageParts("后台最终回复");
   ports.get.mockResolvedValueOnce(latest);
   expect((await read("child"))?.activeLeafId).toBe("a");
-  expect(state.sessionDetailMap.value.get("child")!.nodes.b.content).toBe(
-    "后台最终回复"
-  );
+  expect(
+    state.sessionDetailMap.value.get("child")!.nodes.b.content
+  ).toMatchObject([{ type: "text", text: "后台最终回复" }]);
   expect(ports.load).toHaveBeenCalledTimes(1);
 });
 it("keeps unsaved content and surfaces a recovery action when adoption is refused", async () => {
   const { state, ports, read } = fixture();
   await read("child");
   const detail = state.sessionDetailMap.value.get("child")!;
-  detail.nodes.a.content = "本地编辑";
+  detail.nodes.a.content = textMessageParts("本地编辑");
   ports.get.mockResolvedValueOnce(snapshot(2));
   ports.apply.mockResolvedValueOnce(false);
   await expect(read("child")).rejects.toThrow("保存或导出");
-  expect(detail.nodes.a.content).toBe("本地编辑");
+  expect(detail.nodes.a.content).toMatchObject([
+    { type: "text", text: "本地编辑" },
+  ]);
   expect(detail.repositoryRevision).toBe(1);
 });

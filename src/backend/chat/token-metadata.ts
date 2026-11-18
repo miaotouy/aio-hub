@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "../../shared/chat/content";
 import type { BackendServices } from "../services";
 import type { BackgroundContextServices } from "../../background-runtime/context/services";
 import type { LlmConfiguration } from "../../llm-apis/configuration/configurationRuntime";
@@ -136,7 +137,7 @@ async function updateOwnedSessionTokenMetadata(
       signal.throwIfAborted();
       if (
         !["user", "assistant"].includes(node.role) ||
-        (!node.content &&
+        (!getMessageText(node) &&
           !node.attachments?.length &&
           !node.virtualAttachments?.length &&
           !node.localMedia?.length)
@@ -199,7 +200,7 @@ async function updateOwnedSessionTokenMetadata(
             ? await run(() =>
                 prepareTokenInput(
                   {
-                    text: node.content,
+                    text: getMessageText(node),
                     assets,
                     modelId: model.id,
                     profileId: profile.id,
@@ -210,7 +211,7 @@ async function updateOwnedSessionTokenMetadata(
                 )
               )
             : {
-                combinedText: node.content,
+                combinedText: getMessageText(node),
                 mediaAttachments: assets.map(fromAsset),
               };
         prepared.mediaAttachments.push(

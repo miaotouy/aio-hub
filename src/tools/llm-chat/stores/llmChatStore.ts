@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getMessageText, textMessageParts } from "../../../shared/chat/content";
 import { createSessionImportProjection } from "./session/importProjection";
 import { listen } from "@/platform/native/events";
 import { SESSION_IMPORTS_CHANGED_EVENT } from "@/shared/runtime/session-transfers";
@@ -320,7 +321,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
         .filter((node) => node.role === "user" || node.role === "assistant")
         .map((node) => ({
           role: node.role as "user" | "assistant",
-          content: node.content,
+          content: getMessageText(node),
         }));
     }
   );
@@ -835,7 +836,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       id: nodeId,
       parentId,
       childrenIds: [],
-      content: message.content,
+      content: textMessageParts(message.content),
       role: message.role,
       status: "complete",
       isEnabled: true,

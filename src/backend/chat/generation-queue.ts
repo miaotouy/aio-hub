@@ -44,8 +44,9 @@ export function findCombinedGeneration(
           session.nodes[run.assistantNodeId]?.role === "assistant" &&
           session.nodes[run.assistantNodeId].status === "queued" &&
           session.nodes[run.assistantNodeId].isEnabled !== false &&
-          session.nodes[run.assistantNodeId].content === "" &&
-          !session.nodes[run.assistantNodeId].metadata?.reasoningContent &&
+          !session.nodes[run.assistantNodeId].content.some(
+            (part) => part.text
+          ) &&
           pendingInputPath(run, session) &&
           (run.assistantNodeId === targetNodeId ||
             run.inputNodeIds[run.inputNodeIds.length - 1] === targetNodeId)

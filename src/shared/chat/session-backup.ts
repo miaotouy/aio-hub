@@ -11,6 +11,10 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import {
+  normalizeMessageNodeContent,
+  visitSessionMessageNodes,
+} from "./content";
 import { portableSessionPart } from "./content";
 
 import { normalizeVirtualAttachments } from "./virtual-attachments";
@@ -52,7 +56,8 @@ export interface SessionBackupMetadata {
 }
 
 export const SINGLE_SESSION_BACKUP_FORMAT = "aiohub-chat-session" as const;
-export const SINGLE_SESSION_BACKUP_VERSION = "1.0.0" as const;
+export const SINGLE_SESSION_BACKUP_VERSION = "2.0.0" as const;
+const LEGACY_BACKUP_VERSION = "1.0.0";
 
 export interface SingleSessionBackup {
   format: typeof SINGLE_SESSION_BACKUP_FORMAT;
@@ -174,6 +179,7 @@ function normalizeSessionFile(
       const object = part as unknown as Record<string, unknown>;
       if (object[key] === undefined) delete object[key];
     }
+  visitSessionMessageNodes(detail, normalizeMessageNodeContent);
   return { index, detail };
 }
 
@@ -207,7 +213,10 @@ function parseSingleSessionJson(text: string): ParsedSessionImport {
   }
 
   if (raw.format === SINGLE_SESSION_BACKUP_FORMAT) {
-    if (raw.version !== SINGLE_SESSION_BACKUP_VERSION) {
+    if (
+      raw.version !== SINGLE_SESSION_BACKUP_VERSION &&
+      raw.version !== LEGACY_BACKUP_VERSION
+    ) {
       throw new Error(
         `不支持的单会话备份版本：${String(raw.version ?? "未知")}`
       );
@@ -244,7 +253,7 @@ export async function exportSessionsAsZip(
   const zip = new JSZip();
   const metadata: SessionBackupMetadata = {
     format: "aiohub-chat-session-backup",
-    version: "1.0.0",
+    version: SINGLE_SESSION_BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
     sessions: sessions.map((session) => ({
       ...portableSessionPart(session.index),
@@ -383,7 +392,8 @@ export async function parseImportFile(
     metadata &&
     (!isRecord(metadata) ||
       metadata.format !== "aiohub-chat-session-backup" ||
-      metadata.version !== "1.0.0" ||
+      (metadata.version !== SINGLE_SESSION_BACKUP_VERSION &&
+        metadata.version !== LEGACY_BACKUP_VERSION) ||
       !Array.isArray(metadata.sessions))
   )
     throw Error("会话备份元数据无效或版本暂未支持");

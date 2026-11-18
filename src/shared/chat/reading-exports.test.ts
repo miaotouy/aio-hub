@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { textMessageParts } from "./content";
 import { describe, expect, it, vi } from "vitest";
 import type { Asset } from "@/types/asset-management";
 import type {
@@ -56,7 +57,7 @@ const root = {
   parentId: null,
   childrenIds: ["message-0"],
   role: "system",
-  content: "",
+  content: [],
   status: "complete",
   isEnabled: true,
   timestamp,
@@ -91,7 +92,7 @@ const roleNodes = roles.map((role, i) => ({
   role,
   parentId: i === 0 ? "root" : "message-" + (i - 1),
   childrenIds: i === roles.length - 1 ? [] : ["message-" + (i + 1)],
-  content: "content-" + i,
+  content: textMessageParts("content-" + i),
 }));
 const roleDetail: ChatSessionDetail = {
   ...detail,
@@ -103,7 +104,11 @@ const roleDetail: ChatSessionDetail = {
       context: {},
       isSnapshot: true,
       snapshot: {
-        hidden: { ...root, id: "hidden", content: "history-only-content" },
+        hidden: {
+          ...root,
+          id: "hidden",
+          content: textMessageParts("history-only-content"),
+        },
       },
     },
   ],
@@ -169,7 +174,10 @@ describe("导出消息角色筛选", () => {
       const manager = branchReader();
       const presets = roleNodes
         .slice(0, 2)
-        .map((node) => ({ ...node, content: "preset-" + node.role }));
+        .map((node) => ({
+          ...node,
+          content: textMessageParts("preset-" + node.role),
+        }));
       const options = {
         roles: ["system"] as MessageRole[],
         mergePresetIntoMessages,
@@ -303,7 +311,7 @@ describe("后台附件文本导出", () => {
     id: "attached",
     parentId: "root",
     childrenIds: [],
-    content: "Body【file::material】",
+    content: textMessageParts("Body【file::material】"),
     attachments: [
       { id: "material", name: "m.txt", path: "private/path" },
       { id: "extra", name: "e.txt", path: "another/private/path" },
@@ -403,4 +411,42 @@ describe("后台附件文本导出", () => {
     });
     await rejected;
   });
+});
+
+it("keeps thinking between body blocks in Markdown and reading JSON", async () => {
+  const content = [
+    { id: "first", type: "text" as const, text: "Body before" },
+    { id: "thought", type: "reasoning" as const, text: "Consider this" },
+    { id: "last", type: "text" as const, text: "Body after" },
+  ];
+  const conversation = structuredClone(roleDetail);
+  conversation.nodes["message-2"].content = content;
+  const branch = branchReader();
+  const options = { roles: ["assistant" as const], includeAttachments: false };
+  const markdown = await branch.exportBranchAsMarkdown(
+    index,
+    conversation,
+    "message-4",
+    false,
+    [],
+    options
+  );
+  const tree = await renderSessionMarkdownTree(index, conversation, options, {
+    now: () => new Date(timestamp),
+    formatDateTime,
+    getProfileById: () => undefined,
+  });
+  for (const readable of [markdown, tree])
+    expect(readable).toMatch(
+      /Body before[\s\S]*?\*\*思考\*\*[\s\S]*?Consider this[\s\S]*?Body after/
+    );
+  const json = await branch.exportBranchAsJson(
+    index,
+    conversation,
+    "message-4",
+    false,
+    [],
+    options
+  );
+  expect(json.messages[0].content).toEqual(content);
 });

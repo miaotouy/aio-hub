@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts, getMessageText } from "../../shared/chat/content";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { BackendServices } from "../services";
 import type { ChatGenerationRuntime } from "../chat/generation-runtime";
@@ -479,7 +480,7 @@ export class SubAgentRuntime {
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: "",
+          content: [],
           status: "complete",
           isEnabled: true,
           timestamp: now,
@@ -494,7 +495,7 @@ export class SubAgentRuntime {
     const messages = generation.nodeIds
       .map((id) => saved?.detail.nodes[id])
       .filter((node) => node?.role === "assistant");
-    return messages[messages.length - 1]?.content ?? "";
+    return getMessageText(messages[messages.length - 1] ?? { content: [] });
   }
   private async project(
     taskId: string,
@@ -796,7 +797,7 @@ export class SubAgentRuntime {
             parentId: null,
             childrenIds: [],
             role: "user",
-            content: message,
+            content: textMessageParts(message),
             isEnabled: true,
             status: "complete",
             metadata: {

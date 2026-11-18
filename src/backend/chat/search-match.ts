@@ -1,5 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText, isMessageParts } from "../../shared/chat/content";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import {
   materializePresetMessage,
@@ -12,16 +13,19 @@ import type {
 } from "../../shared/runtime/chat-search";
 type JsonObject = Record<string, unknown>;
 function presetText(node: JsonObject): unknown {
-  if (!node.presetComposition) return node.content;
+  const text = isMessageParts(node.content)
+    ? getMessageText({ content: node.content })
+    : node.content;
+  if (!node.presetComposition) return text;
   try {
     return materializePresetMessage({
       id: String(node.id ?? ""),
-      content: typeof node.content === "string" ? node.content : "",
+      content: typeof text === "string" ? text : "",
       presetComposition: node.presetComposition as PresetComposition,
     }).content;
   } catch {
     // A malformed legacy composition must not hide searchable metadata or other records.
-    return node.content;
+    return text;
   }
 }
 function object(value: unknown): JsonObject | undefined {

@@ -5,6 +5,13 @@ import path from "node:path";
 import type { Stats } from "node:fs";
 import JSZip from "jszip";
 import yaml from "js-yaml";
+import { getMessageReasoning, getMessageText } from "../../shared/chat/content";
+import {
+  LEGACY_AGENT_EXPORT,
+  ORDERED_AGENT_EXPORT,
+  ORDERED_AGENT_EXPORT_VERSION,
+  ORDERED_AGENT_FEATURE,
+} from "../../shared/agents/exchange-format";
 import { requiredPresetFeatures } from "@aiohub/agent-preset-core";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { stripDefaultContextCompressionPromptsFromParameters } from "../../shared/chat/llm";
@@ -70,6 +77,7 @@ export function validateAgentExport(value: unknown): AgentExportCommand {
           "format",
           "exportType",
           "separateFolders",
+          "legacyMessageContent",
         ].includes(k)
     )
   )
@@ -98,6 +106,7 @@ export function validateAgentExport(value: unknown): AgentExportCommand {
     "includeWorldbooks",
     "embedWorldbooks",
     "separateFolders",
+    "legacyMessageContent",
   ]) {
     if (
       (key === "includeAssets" || v[key] !== undefined) &&
@@ -418,20 +427,41 @@ export class AgentExports {
         }
         Object.assign(data, { bundledWorldbooks: bundled });
       }
+      const legacy = command.legacyMessageContent === true;
       const requiredFeatures = requiredPresetFeatures(data.presetMessages);
+      if (!legacy) requiredFeatures.push(ORDERED_AGENT_FEATURE);
+      const presetMessages = legacy
+        ? data.presetMessages.map((message) => {
+            const reasoningContent = getMessageReasoning(message);
+            const {
+              reasoningArtifacts,
+              reasoningStateStatus,
+              reasoningStateWarning,
+              ...metadata
+            } = message.metadata ?? {};
+            return {
+              ...message,
+              content: getMessageText(message),
+              metadata: {
+                ...metadata,
+                ...(reasoningContent ? { reasoningContent } : {}),
+              },
+            };
+          })
+        : data.presetMessages;
       const configPath =
         (command.separateFolders ? name + "/" : "") + name + ".agent." + format;
       add(
         configPath,
         encode({
-          version: data.presetMessages.some(
-            (message) => message.presetComposition
-          )
-            ? 2
-            : 1,
+          version: legacy
+            ? data.presetMessages.some((message) => message.presetComposition)
+              ? 2
+              : 1
+            : ORDERED_AGENT_EXPORT_VERSION,
           ...(requiredFeatures.length ? { requiredFeatures } : {}),
-          type: "AIO_Agent_Export",
-          agents: [data],
+          type: legacy ? LEGACY_AGENT_EXPORT : ORDERED_AGENT_EXPORT,
+          agents: [{ ...data, presetMessages }],
         })
       );
       if (multiFile) {

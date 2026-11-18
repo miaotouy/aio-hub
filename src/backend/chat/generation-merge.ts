@@ -1,11 +1,28 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { isDeepStrictEqual as equal } from "node:util";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import { fail, normalizeDocument } from "./document";
-export interface GenerationOwnedOutput {
-  content: string;
-  reasoningContent: string;
+export function replayState(node: ChatMessageNode) {
+  return {
+    artifacts: node.metadata?.reasoningArtifacts ?? null,
+    status: node.metadata?.reasoningStateStatus ?? null,
+  };
+}
+export function ownedGenerationOutput(node: ChatMessageNode) {
+  return structuredClone({ content: node.content, replay: replayState(node) });
+}
+export type GenerationOwnedOutput = ReturnType<typeof ownedGenerationOutput>;
+export function matchesGenerationOutput(
+  node: ChatMessageNode | undefined,
+  output: GenerationOwnedOutput
+): boolean {
+  return (
+    !!node &&
+    equal(node.content, output.content) &&
+    equal(replayState(node), output.replay)
+  );
 }
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
@@ -28,12 +45,7 @@ export function mergeGenerationSession(
   if (base.id !== current.id || draft.id !== current.id) conflict();
   for (const [id, output] of Object.entries(owned)) {
     const node = current.nodes[id];
-    if (
-      !node ||
-      node.content !== output.content ||
-      (node.metadata?.reasoningContent ?? "") !== output.reasoningContent
-    )
-      conflict();
+    if (!matchesGenerationOutput(node, output)) conflict();
   }
   const merge = (
     before: unknown,
@@ -58,7 +70,7 @@ export function mergeGenerationSession(
       ((path.length === 3 && path[2] === "content") ||
         (path.length === 4 &&
           path[2] === "metadata" &&
-          path[3] === "reasoningContent"))
+          ["reasoningArtifacts", "reasoningStateStatus"].includes(path[3])))
     )
       return structuredClone(incoming);
     if (

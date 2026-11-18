@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../shared/chat/content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   export_agent_as_text,
@@ -23,7 +24,7 @@ const agent = {
       id: "knowledge-directory",
       parentId: null,
       childrenIds: [],
-      content: "Available sources:\n{{knowledge_list}}",
+      content: textMessageParts("Available sources:\n{{knowledge_list}}"),
       role: "system",
       status: "complete",
     },
@@ -57,7 +58,9 @@ describe("Agent Knowledge import/export", () => {
     expect(exported.knowledgeAccess).toEqual(agent.knowledgeAccess);
     expect(exported).not.toHaveProperty("knowledgeConfig");
     expect(exported).not.toHaveProperty("knowledgeSettings");
-    expect(exported.presetMessages[0].content).toContain("{{knowledge_list}}");
+    expect(exported.presetMessages[0].content[0].text).toContain(
+      "{{knowledge_list}}"
+    );
   });
 
   it("imports staged bindings as access IDs without old retrieval fields", async () => {

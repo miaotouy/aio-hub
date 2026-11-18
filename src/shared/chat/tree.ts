@@ -1,11 +1,17 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { MessagePart } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "./types/message";
 import type { Asset } from "../../types/asset-management";
 
 /** Reading selection is deliberately absent: it belongs to each window. */
 export type SessionTreeMutation =
-  | { kind: "edit"; nodeId: string; content: string; attachments?: Asset[] }
+  | {
+      kind: "edit";
+      nodeId: string;
+      content: string | MessagePart[];
+      attachments?: Asset[];
+    }
   | { kind: "update"; nodeId: string; updates: Partial<ChatMessageNode> }
   | { kind: "delete" | "toggle"; nodeId: string }
   | {
@@ -19,7 +25,7 @@ export type SessionTreeMutation =
   | {
       kind: "branchFromEdit";
       nodeId: string;
-      content: string;
+      content: string | MessagePart[];
       attachments?: Asset[];
       nodeData?: Partial<ChatMessageNode>;
     }

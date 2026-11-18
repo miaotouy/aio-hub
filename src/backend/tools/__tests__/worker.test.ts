@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../../shared/chat/content";
 import type {
   PluginSettingsSnapshot,
   PluginStatesSnapshot,
@@ -766,7 +767,7 @@ it("keeps accepted session trees, paired backups and receipts across a packaged 
             childrenIds: [],
             role: "system" as const,
             status: "complete" as const,
-            content: "字".repeat(3 * 1024 * 1024),
+            content: textMessageParts("字".repeat(3 * 1024 * 1024)),
           },
         },
       },
@@ -802,7 +803,7 @@ it("keeps accepted session trees, paired backups and receipts across a packaged 
               .get(command.session.id)?.document_json
           )
         ).nodes.root.content
-      ).toBe(command.session.nodes.root.content);
+      ).toEqual(command.session.nodes.root.content);
       const savedTask = toolBackup
         .prepare("SELECT snapshot_json FROM tool_tasks WHERE id=?")
         .get(task.id);
@@ -914,7 +915,7 @@ it("keeps accepted session trees, paired backups and receipts across a packaged 
     expect(await client.readSnapshots(command.session.id)).toEqual(diagnostics);
     expect(
       (await client.get(command.session.id))?.detail.nodes.root.content
-    ).toBe(command.session.nodes.root.content);
+    ).toEqual(command.session.nodes.root.content);
     await expect(
       client.save({ ...command, operationId: "stale-create" })
     ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });

@@ -1,5 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import { Languages } from "lucide-vue-next";
@@ -29,7 +30,7 @@ const message: ChatMessageNode = {
   childrenIds: [],
   role: "assistant",
   status: "complete",
-  content: "example",
+  content: textMessageParts("example"),
   metadata: {
     translation: {
       content: "translated",

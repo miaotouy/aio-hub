@@ -1,4 +1,8 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
+import {
+  getMessageReasoning,
+  getMessageText,
+} from "../../../../../shared/chat/content";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, reactive } from "vue";
 import type { LlmRequestOptions } from "@/llm-apis/common";
@@ -123,17 +127,17 @@ describe("interrupted streaming replies", () => {
       // The orchestrator records errors through a separate handler instance.
       response().handleNodeError(session, node.id, error, "请求执行");
       expect(node.status).toBe("error");
-      expect(node.content).toBe(body);
+      expect(getMessageText(node)).toBe(body);
+      expect(getMessageReasoning(node)).toBe("partial reasoning");
       expect(node.metadata).toMatchObject({
-        reasoningContent: "partial reasoning",
         reasoningActive: false,
         reasoningDurationMs: 1200,
         requestEndTime: Date.now(),
       });
 
       await vi.advanceTimersByTimeAsync(2500);
-      expect(node.content).toBe(body);
-      expect(node.metadata?.reasoningContent).toBe("partial reasoning");
+      expect(getMessageText(node)).toBe(body);
+      expect(getMessageReasoning(node)).toBe("partial reasoning");
       expect(node.metadata?.reasoningDurationMs).toBe(1200);
     }
   );
@@ -184,7 +188,7 @@ describe("live reasoning activity", () => {
       });
       toolNodeId = session.activeLeafId;
       const tool = session.nodes[toolNodeId];
-      const visibleContent = computed(() => tool.content);
+      const visibleContent = computed(() => getMessageText(tool));
       expect(tool.role).toBe("tool");
       expect(visibleContent.value).toBe(result);
 
@@ -214,7 +218,7 @@ describe("live reasoning activity", () => {
         effectiveUserProfile: null,
         abortController: new AbortController(),
       });
-      expect(session.nodes[toolNodeId].content).toBe(result + summary);
+      expect(getMessageText(session.nodes[toolNodeId])).toBe(result + summary);
     } finally {
       for (const id of Object.keys(session.nodes))
         disposeStreamingMessageSource(id);
@@ -333,8 +337,9 @@ describe("reasoning across tool-call iterations", () => {
       options.onReasoningStream?.(reasoning);
       await vi.advanceTimersByTimeAsync(iteration === 1 ? 1000 : 500);
       if (iteration === 2) {
-        liveReasoning =
-          session.nodes[session.activeLeafId].metadata?.reasoningContent;
+        liveReasoning = getMessageReasoning(
+          session.nodes[session.activeLeafId]
+        );
       }
       const content = iteration === 1 ? "tool request" : "answer";
       options.onStream?.(content);
@@ -362,10 +367,10 @@ describe("reasoning across tool-call iterations", () => {
       });
 
       const last = session.nodes[session.activeLeafId];
-      expect(last.content).toBe("answer");
+      expect(getMessageText(last)).toBe("answer");
       expect(liveReasoning).toBe("reasoning 2");
       expect(last.metadata?.reasoningDurationMs).toBe(500);
-      expect(first.metadata?.reasoningContent).toBe("reasoning 1");
+      expect(getMessageReasoning(first)).toBe("reasoning 1");
       expect(first.metadata?.reasoningDurationMs).toBe(1000);
     } finally {
       for (const id of Object.keys(session.nodes))
@@ -441,7 +446,7 @@ describe("tool result local media", () => {
       );
       expect(toolNode?.localMedia).toEqual([media]);
       expect(toolNode?.attachments).toBeUndefined();
-      expect(toolNode?.content).toBe("tool result");
+      expect(toolNode && getMessageText(toolNode)).toBe("tool result");
       expect(session.nodes[session.activeLeafId].parentId).toBe(toolNode?.id);
     } finally {
       for (const id of Object.keys(session.nodes))
@@ -483,33 +488,48 @@ it("sends replay-safe body and reasoning ranges through the state envelope", asy
     // A body transition before the reasoning frame must still transmit that reasoning.
     handler.handleStreamUpdate(session, n.id, "tail");
     await vi.advanceTimersByTimeAsync(20);
-    expect(
-      mocks.syncState.mock.calls.map(([key, data, version, isFull]) => ({
-        key,
-        data,
-        version,
-        isFull,
-      }))
-    ).toMatchObject([
+    const frames = mocks.syncState.mock.calls.map(
+      ([key, data, _version, isFull]) => {
+        expect(key).toBe("chat:streaming-delta");
+        expect(isFull).toBe(true);
+        expect(data).toMatchObject({
+          nodeId: n.id,
+          sessionId: session.id,
+          requestStartTime: 10,
+        });
+        return data.update;
+      }
+    );
+    const starts = frames.filter((frame) => frame.type === "part-start");
+    expect(starts.map((frame) => [frame.index, frame.part.type])).toEqual([
+      [1, "text"],
+      [2, "reasoning"],
+      [3, "text"],
+    ]);
+    expect(frames.filter((frame) => frame.type === "part-delta")).toEqual([
       {
-        key: "chat:streaming-delta",
-        data: { delta: "one", offset: 6, requestStartTime: 10 },
-        isFull: true,
+        type: "part-delta",
+        partId: starts[0].part.id,
+        delta: "one",
+        offset: 0,
       },
       {
-        key: "chat:streaming-delta",
-        data: { delta: "two", offset: 9, requestStartTime: 10 },
-        isFull: true,
+        type: "part-delta",
+        partId: starts[0].part.id,
+        delta: "two",
+        offset: 3,
       },
       {
-        key: "chat:streaming-delta",
-        data: { delta: "think", offset: 0, isReasoning: true },
-        isFull: true,
+        type: "part-delta",
+        partId: starts[1].part.id,
+        delta: "think",
+        offset: 0,
       },
       {
-        key: "chat:streaming-delta",
-        data: { delta: "tail", offset: 12 },
-        isFull: true,
+        type: "part-delta",
+        partId: starts[2].part.id,
+        delta: "tail",
+        offset: 0,
       },
     ]);
   } finally {
@@ -569,7 +589,7 @@ describe("continuation streaming lifecycle", () => {
         handler.handleStreamUpdate(session, node.id, char);
       await vi.advanceTimersByTimeAsync(25);
       expect(visible).toBe(prefix + (deduplicate ? "" : tail) + "他拆开了信。");
-      expect(node.metadata?.reasoningContent).toBe("接着思考");
+      expect(getMessageReasoning(node)).toBe("接着思考");
       if (ending === "complete") {
         await handler.finalizeNode(
           session,
@@ -588,14 +608,21 @@ describe("continuation streaming lifecycle", () => {
           "续写"
         );
       }
-      expect(node.content).toBe(visible);
+      expect(getMessageText(node)).toBe(visible);
       expect(node.status).toBe(ending === "complete" ? "complete" : "error");
       await vi.advanceTimersByTimeAsync(2500);
-      expect(node.content).toBe(visible);
+      expect(getMessageText(node)).toBe(visible);
       expect(
         mocks.syncState.mock.calls
-          .filter(([, value]) => value.isReasoning === false)
-          .map(([, value]) => value.delta)
+          .map(([, value]) => value.update)
+          .filter(
+            (update) =>
+              update.type === "part-delta" &&
+              node.content.some(
+                (part) => part.id === update.partId && part.type === "text"
+              )
+          )
+          .map((update) => update.delta)
           .join("")
       ).toBe((deduplicate ? "" : tail) + "他拆开了信。");
     }

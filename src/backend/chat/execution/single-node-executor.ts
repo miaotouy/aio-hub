@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { MessagePartEvent } from "@aiohub/llm-core";
 import type { SnapshotEpoch } from "../../../shared/chat/types/requestSnapshot";
 import type { LlmRequestOptions, LlmResponse } from "../../../llm-apis/common";
 import type { LlmProfile } from "../../../types/llm-profiles";
@@ -67,7 +68,16 @@ export interface SingleNodeExecutionPorts {
     chunk: string,
     isReasoning: boolean
   ): void;
-  completeStreamSegment(session: ChatSessionDetail, nodeId: string): void;
+  handleMessagePart?(
+    session: ChatSessionDetail,
+    nodeId: string,
+    event: MessagePartEvent
+  ): void;
+  completeStreamSegment(
+    session: ChatSessionDetail,
+    nodeId: string,
+    retainOutput?: boolean
+  ): void;
   validateAndFixUsage(
     response: any,
     modelId: string,
@@ -367,14 +377,18 @@ export async function executeSingleNode(
     }
     const update = segmenter.push(chunk);
     if (!update) return;
-    const { segment, contentDelta, reasoningDelta } = update;
+    const { segment, contentDelta, reasoningDelta, partEvents } = update;
     let node = segmentNodes.get(segment.index);
     if (!node) {
       if (segment.index === 0) {
         node = session.nodes[assistantNode.id] ?? assistantNode;
         node.role = segment.kind;
       } else {
-        ports.completeStreamSegment(session, activeStreamNode.id);
+        ports.completeStreamSegment(
+          session,
+          activeStreamNode.id,
+          activeStreamNode.role === "assistant"
+        );
         const original = assistantNode.metadata;
         node = ports.nodes.createNode({
           role: segment.kind,
@@ -477,10 +491,15 @@ export async function executeSingleNode(
         nextAssistantStartTime = undefined;
       }
     }
-    if (contentDelta)
-      ports.handleStreamUpdate(session, node.id, contentDelta, false);
-    if (reasoningDelta)
-      ports.handleStreamUpdate(session, node.id, reasoningDelta, true);
+    if (ports.handleMessagePart && partEvents) {
+      for (const event of partEvents)
+        ports.handleMessagePart(session, node.id, event);
+    } else {
+      if (contentDelta)
+        ports.handleStreamUpdate(session, node.id, contentDelta, false);
+      if (reasoningDelta)
+        ports.handleStreamUpdate(session, node.id, reasoningDelta, true);
+    }
   };
 
   const snapshotRecorder =
@@ -540,6 +559,15 @@ export async function executeSingleNode(
           stream: ports.getSettings().uiPreferences.isStreaming,
           signal: abortController.signal,
           timeout: ports.getSettings().requestSettings.timeout,
+          onMessagePart:
+            ports.handleMessagePart &&
+            ports.getSettings().uiPreferences.isStreaming
+              ? (event) => {
+                  if (!canUpdate() || hasResponseChunks) return;
+                  hasReceivedStreamData = true;
+                  ports.handleMessagePart!(session, assistantNode.id, event);
+                }
+              : undefined,
           onStream: ports.getSettings().uiPreferences.isStreaming
             ? (chunk: string) => {
                 if (!canUpdate() || hasResponseChunks) return;
@@ -686,6 +714,7 @@ export async function executeSingleNode(
             } else {
               const segmentResponse = {
                 ...response,
+                parts: segment.parts,
                 content: segment.content,
                 reasoningContent: segment.reasoningContent,
                 reasoningArtifacts:

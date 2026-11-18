@@ -12,6 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  getMessageText,
+  getMessageReasoning,
+  normalizeMessageParts,
+  replaceMessageText,
+} from "../../../../shared/chat/content";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import TurndownService from "turndown";
 import { mergeVcpResponseHistory } from "../../../../shared/chat/tool-calling/vcp-history-replay";
@@ -252,23 +258,27 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
 
       for (let i = 0; i < historyCount; i++) {
         const node = historyNodes[i];
-        // 忽略空消息且没有附件的消息
-        const hasContent = !!node.content.trim();
+        const body = getMessageText(node);
+        const parts = normalizeMessageParts(
+          node.content,
+          getMessageReasoning(node)
+        );
+        const artifacts = node.metadata?.reasoningArtifacts;
+        const hasState = artifacts?.some(
+          (artifact) => artifact.replayPolicy !== "never"
+        );
         const hasAttachments = !!(
           node.attachments?.length ||
           node.virtualAttachments?.length ||
           node.localMedia?.length
         );
-
-        if (!hasContent && !hasAttachments) {
-          continue;
-        }
-
-        let finalContent = node.content;
+        let finalContent = body;
 
         // Conversion settings decide eligibility on every build, even when output is cached.
         if (
           convertHtmlToMd &&
+          !hasState &&
+          !parts.some((part) => part.type === "reasoning" && part.text) &&
           historyCount - i > htmlToMdLastMessages &&
           /<[a-z][\s\S]*>/i.test(finalContent)
         ) {
@@ -312,12 +322,6 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
           role = "user";
         }
 
-        // 优化：缩减上下文中不必要的推理内容以节约 token。
-        // 项目使用自定义文本工具调用（{{tools}} 宏 + 文本解析），而非官方 Function Calling。
-        // toolCallsRequested 标记了该助手节点是否发出了工具请求：
-        //   - 有 toolCallsRequested → 该节点是"思考→工具调用"的中间过程，后续需要继续推理，因此保留 reasoningContent 以便回传
-        //   - 无 toolCallsRequested → 该节点是最终回答，回传 reasoningContent 无意义且浪费 token
-        let reasoningContent = node.metadata?.reasoningContent;
         const hasUpstreamToolResult =
           node.metadata?.vcpResponse?.kind === "assistant" &&
           node.childrenIds.some((id) => {
@@ -328,20 +332,35 @@ export function createSessionLoader({ logger }: { logger: ContextLogger }) {
                 node.metadata?.vcpResponse?.requestId
             );
           });
+        const hasToolCalls = !!node.metadata?.toolCallsRequested?.length;
+        const keepReasoning =
+          role === "assistant" && (hasToolCalls || hasUpstreamToolResult);
+        const selected = replaceMessageText(
+          parts.filter((part) => part.type === "text" || keepReasoning),
+          "text",
+          finalContent
+        );
         if (
-          role === "assistant" &&
-          !node.metadata?.toolCallsRequested?.length &&
-          !hasUpstreamToolResult
-        ) {
-          reasoningContent = undefined;
-        }
-
+          !selected.some((part) => part.text.trim()) &&
+          !hasAttachments &&
+          !hasState &&
+          !hasToolCalls
+        )
+          continue;
+        const useParts =
+          (!finalContent && (hasState || hasToolCalls)) ||
+          selected.length > 1 ||
+          selected.some((part) => part.type === "reasoning");
         const processableMessage: ProcessableMessage = {
-          role: role as any,
+          role,
           _historyRole: node.role,
-          content: finalContent,
-          reasoningContent,
-          reasoningArtifacts: node.metadata?.reasoningArtifacts,
+          content: useParts ? selected : finalContent,
+          reasoningContent: keepReasoning
+            ? getMessageReasoning(node) || undefined
+            : undefined,
+          reasoningArtifacts: finalContent === body ? artifacts : undefined,
+          reasoningArtifactsDropped:
+            (finalContent !== body && !!artifacts?.length) || undefined,
           sourceType: "session_history",
           sourceId: node.id,
           _attachments: [

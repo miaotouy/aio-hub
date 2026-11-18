@@ -86,7 +86,7 @@ export async function loadNewSessionDraft(): Promise<ChatSessionDraft | null> {
           id: rootNodeId,
           parentId: null,
           childrenIds: [],
-          content: "",
+          content: [],
           role: "system",
           status: "complete",
           isEnabled: true,

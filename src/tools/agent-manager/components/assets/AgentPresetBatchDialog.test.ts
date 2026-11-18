@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../shared/chat/content";
 import { mount, flushPromises } from "@vue/test-utils";
 import { expect, it, vi } from "vitest";
 import ElementPlus from "element-plus";
@@ -19,14 +20,14 @@ it("previews active composition text without materializing the saved messages", 
     {
       id: "host",
       role: "system",
-      content: "",
+      content: [],
       presetComposition: {
         version: 1,
         separator: "\n",
         parts: [active, { ...createPresetPart("停用"), enabled: false }],
       },
     },
-    { id: "plain", role: "system", content: "普通正文" },
+    { id: "plain", role: "system", content: textMessageParts("普通正文") },
   ] as ChatMessageNode[];
   const before = JSON.stringify(messages);
   const wrapper = mount(AgentPresetBatchDialog, {

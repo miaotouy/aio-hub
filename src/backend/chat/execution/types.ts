@@ -85,7 +85,7 @@ export interface SingleNodeExecuteResult {
 
 export interface CreateNodeConfig {
   role: MessageRole;
-  content: string;
+  content: string | ChatMessageNode["content"];
   parentId: string | null;
   status?: "complete" | "generating" | "waiting" | "error";
   isEnabled?: boolean;

@@ -11,16 +11,14 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { getReadableMessageContent } from "./content";
 import { portableSessionPart } from "./content";
 import {
   cloneVirtualAttachments,
   formatVirtualAttachments,
 } from "./virtual-attachments";
-import { materializePresetMessage } from "@aiohub/agent-preset-core";
-import {
-  filterExportMessages,
-  filterSessionExportRoles,
-} from "./export-roles";
+import { materializePresetMessage } from "./preset-content";
+import { filterExportMessages, filterSessionExportRoles } from "./export-roles";
 import type { ChatSessionDetail, ChatSessionIndex } from "./session";
 import type { ChatMessageNode } from "./types/message";
 import type { Asset } from "../../types/asset-management";
@@ -261,7 +259,8 @@ export function createBranchReader(ports: BranchReadingPorts) {
             lines.push(`### 系统提示${nameStr}`);
             lines.push("");
             lines.push(
-              node.content + formatVirtualAttachments(node.virtualAttachments)
+              getReadableMessageContent(node) +
+                formatVirtualAttachments(node.virtualAttachments)
             );
             lines.push("");
           } else {
@@ -274,7 +273,8 @@ export function createBranchReader(ports: BranchReadingPorts) {
             lines.push(`### ${role}${nameStr}`);
             lines.push("");
             lines.push(
-              node.content + formatVirtualAttachments(node.virtualAttachments)
+              getReadableMessageContent(node) +
+                formatVirtualAttachments(node.virtualAttachments)
             );
             lines.push("");
           }
@@ -394,7 +394,8 @@ export function createBranchReader(ports: BranchReadingPorts) {
 
       // 消息内容
       let messageContent =
-        node.content + formatVirtualAttachments(node.virtualAttachments);
+        getReadableMessageContent(node) +
+        formatVirtualAttachments(node.virtualAttachments);
       // 解析附件并替换占位符/追加内容
       if (
         includeAttachments &&
@@ -583,7 +584,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
     interface ExportMessage {
       role: string;
       name?: string;
-      content: string;
+      content: ChatMessageNode["content"];
       timestamp: number;
       isEnabled?: boolean;
       user?: { name: string; icon?: string };

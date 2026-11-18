@@ -17,6 +17,11 @@
  * 负责处理不同版本间的数据格式兼容和迁移逻辑
  */
 
+import {
+  getMessageText,
+  normalizeMessageNodeContent,
+  textMessageParts,
+} from "../chat/content";
 import type { ChatAgent, RecallPresetId } from "./types";
 import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
@@ -179,6 +184,14 @@ export function createAgentMigrator(
 
     // 0. 先补齐旧文件缺失的核心字段，避免迁移保存被完整性校验拦截。
     if (migrateCoreDetails(agent)) hasChanges = true;
+    for (const message of agent.presetMessages ?? []) {
+      if (
+        !Array.isArray(message.content) ||
+        (message.metadata && "reasoningContent" in message.metadata)
+      )
+        hasChanges = true;
+      normalizeMessageNodeContent(message);
+    }
 
     // 1. 迁移旧版 custom 参数格式
     if (migrateCustomParameters(agent)) hasChanges = true;
@@ -463,13 +476,13 @@ export function createAgentMigrator(
 
         const legacyFixedTexts = ["用户档案", "user_profile", "User Profile"];
         const isLegacyFixedContent = legacyFixedTexts.some(
-          (text) => message.content.trim() === text
+          (text) => getMessageText(message).trim() === text
         );
 
         const needsMigration = !message.content || isLegacyFixedContent;
 
         if (needsMigration && anchor.defaultTemplate) {
-          message.content = anchor.defaultTemplate;
+          message.content = textMessageParts(anchor.defaultTemplate);
           migratedCount++;
         }
       }
@@ -589,7 +602,7 @@ export function createAgentMigrator(
           message.metadata?.stPromptName ||
           message.name ||
           (index === 0 ? "First Message" : `Alternate Greeting ${index}`),
-        content: message.content,
+        content: getMessageText(message),
         role: message.role === "user" ? "user" : "assistant",
         attachments: message.attachments,
       })

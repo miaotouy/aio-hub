@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import type { BackendServices } from "../services";
 import type { ChatPipelineScope } from "./pipeline-runtime";
 import type { ChatGenerationSessionScope } from "./generation-session-runtime";
@@ -119,10 +120,12 @@ export async function executeKnowledgeReferences(
               signal: owner.signal,
               onProgress(progress) {
                 if (owner.signal.aborted) return;
-                tool.content = [
-                  progress.message,
-                  `轮次 ${progress.round}/${progress.maxRounds} · 调用 ${progress.toolCalls} · 证据 ${progress.evidenceChars} 字符`,
-                ].join("\n");
+                tool.content = textMessageParts(
+                  [
+                    progress.message,
+                    `轮次 ${progress.round}/${progress.maxRounds} · 调用 ${progress.toolCalls} · 证据 ${progress.evidenceChars} 字符`,
+                  ].join("\n")
+                );
                 const publication = owner.replaceOutput(owner.session, [
                   tool.id,
                 ]);

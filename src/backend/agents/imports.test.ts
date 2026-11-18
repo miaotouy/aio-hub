@@ -204,9 +204,11 @@ it("persists complete Agents with resources, shared books and opaque native pres
     keep: true,
   });
   expect(first.parameters!.maxTokens).toBeGreaterThan(0);
-  expect(first.presetMessages![0].content).toBe(messages[0].content);
+  expect(first.presetMessages![0].content).toEqual([
+    { id: "legacy-text", type: "text", text: messages[0].content },
+  ]);
   expect(first.presetMessages![1].isEnabled).toBe(false);
-  expect(first.presetMessages![2]).toEqual(composed);
+  expect(first.presetMessages![2]).toEqual({ ...composed, content: [] });
   expect(first.description).toBe("assets/pic.png");
   expect(first.worldbookIds).toHaveLength(1);
   expect(first.worldbookIds).toEqual(second.worldbookIds);

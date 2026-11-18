@@ -1,5 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  getMessageText,
+  legacyMessageParts,
+  textMessageParts,
+} from "../../shared/chat/content";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -33,7 +38,7 @@ const fixture = (id = "one", name = id): SessionDocument => ({
       id: "root",
       parentId: null,
       childrenIds: ["user"],
-      content: "",
+      content: [],
       role: "system",
       status: "complete",
     },
@@ -41,7 +46,7 @@ const fixture = (id = "one", name = id): SessionDocument => ({
       id: "user",
       parentId: "root",
       childrenIds: [],
-      content: "  {{input}}\n\n",
+      content: textMessageParts("  {{input}}\n\n"),
       role: "user",
       status: "complete",
       virtualAttachments: [
@@ -141,12 +146,20 @@ afterEach(async () => {
 // Public task contracts: portable content, saved-version ownership, atomic imports and retained outcomes.
 it("imports a complete JSON backup, preserves content and replays its task after restart without rereading a changed source", async () => {
   const source = fixture();
+  const originalText = getMessageText(source.nodes.user);
   const file = await input({
     format: "aiohub-chat-session",
     version: "1.0.0",
     session: {
       index: { ...source, repositoryRevision: 999 },
-      detail: { ...source, future: { keep: true } },
+      detail: {
+        ...source,
+        nodes: {
+          ...source.nodes,
+          user: { ...source.nodes.user, content: originalText },
+        },
+        future: { keep: true },
+      },
     },
   });
   const args = importArgs(file),
@@ -158,7 +171,10 @@ it("imports a complete JSON backup, preserves content and replays its task after
     result: { ids: ["one"], importedCount: 1 },
   });
   const saved = await runtime.backend!.sessions.get("one");
-  expect(saved!.detail.nodes.user).toEqual(source.nodes.user);
+  expect(saved!.detail.nodes.user).toEqual({
+    ...source.nodes.user,
+    content: legacyMessageParts(originalText),
+  });
   expect(saved!.detail).toMatchObject({ future: { keep: true } });
   expect(saved!.index.repositoryRevision).toBe(1);
   await fs.writeFile(file, "source changed after acceptance");
@@ -265,7 +281,7 @@ it("exports only saved, versioned content and leaves the old output intact for s
   const parsed = await parseImportFile(
     new Uint8Array(await fs.readFile(args.destination))
   );
-  expect(parsed.sessions[0].detail.nodes.user.content).toBe(
+  expect(parsed.sessions[0].detail.nodes.user.content).toEqual(
     fixture().nodes.user.content
   );
   expect(parsed.sessions[0].index.repositoryRevision).toBeUndefined();

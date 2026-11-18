@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import {
   BRANCH_EXPORT_TOOL,
   type BranchPreviewCommand,
@@ -42,7 +43,7 @@ const document = (): SessionDocument => ({
       parentId: null,
       childrenIds: ["user"],
       role: "system",
-      content: "",
+      content: [],
       status: "complete",
     },
     user: {
@@ -51,7 +52,7 @@ const document = (): SessionDocument => ({
       childrenIds: ["assistant"],
       role: "user",
       status: "complete",
-      content: "真实用户正文",
+      content: textMessageParts("真实用户正文"),
       metadata: {
         origin: {
           kind: "agent",
@@ -67,7 +68,7 @@ const document = (): SessionDocument => ({
       childrenIds: [],
       role: "assistant",
       status: "complete",
-      content: "真实助手正文",
+      content: textMessageParts("真实助手正文"),
       attachments: [
         {
           id: "asset",
@@ -324,7 +325,7 @@ it("bounds generated tree output before accumulation and preserves deep tree ord
       childrenIds: i < 1999 ? ["n" + (i + 1)] : [],
       role: "user",
       status: "complete",
-      content: "line-" + i,
+      content: textMessageParts("line-" + i),
     };
   const filtered = filterSessionExportRoles(
     { ...saved!.detail, nodes: doc.nodes },

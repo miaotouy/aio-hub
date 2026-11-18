@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { MessagePart } from "@aiohub/llm-core";
 import type { VirtualTextAttachment } from "./virtual-attachment";
 import type {
   PresetComposition,
@@ -143,7 +144,7 @@ export interface ChatMessageNode {
   /**
    * 消息内容
    */
-  content: string;
+  content: MessagePart[];
 
   /**
    * 消息显示名称（可选）
@@ -306,8 +307,6 @@ export interface ChatMessageNode {
     tokenCount?: number;
     /** Token 数是否为估算值 */
     tokenCountEstimated?: boolean;
-    /** 推理内容（DeepSeek reasoning 模式） */
-    reasoningContent?: string;
     /** Provider-owned reasoning state that may need exact replay. */
     reasoningArtifacts?: LlmReasoningArtifact[];
     /** Replay state status after context truncation/compression. */

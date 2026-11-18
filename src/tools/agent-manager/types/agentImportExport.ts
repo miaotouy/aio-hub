@@ -82,7 +82,7 @@ export interface ExportableAgent {
 export interface AgentExportFile {
   requiredFeatures?: string[];
   version: number;
-  type: "AIO_Agent_Export";
+  type: "AIO_Agent_Export" | "AIO_Agent_Ordered_Export";
   agents: ExportableAgent[];
 }
 

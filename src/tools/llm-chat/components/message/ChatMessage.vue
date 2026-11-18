@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { ref, computed, inject, defineAsyncComponent } from "vue";
@@ -73,7 +74,11 @@ interface Emits {
   (e: "switch-sibling", direction: "prev" | "next"): void;
   (e: "switch-branch", nodeId: string): void;
   (e: "toggle-enabled"): void;
-  (e: "edit", newContent: string, attachments?: Asset[]): void;
+  (
+    e: "edit",
+    newContent: ChatMessageNode["content"],
+    attachments?: Asset[]
+  ): void;
   (e: "copy"): void;
   (e: "abort"): void;
   (e: "continue", options?: { modelId?: string; profileId?: string }): void;
@@ -83,7 +88,11 @@ interface Emits {
     e: "reparse-tools",
     options?: { modelId?: string; profileId?: string }
   ): void;
-  (e: "save-to-branch", newContent: string, attachments?: Asset[]): void;
+  (
+    e: "save-to-branch",
+    newContent: ChatMessageNode["content"],
+    attachments?: Asset[]
+  ): void;
   (
     e: "update-translation",
     translation:
@@ -160,7 +169,10 @@ const startEdit = () => {
 };
 
 // 保存编辑
-const saveEdit = (newContent: string, attachments?: Asset[]) => {
+const saveEdit = (
+  newContent: ChatMessageNode["content"],
+  attachments?: Asset[]
+) => {
   if (isSessionReadOnly.value) {
     isEditing.value = false;
     return;
@@ -170,7 +182,10 @@ const saveEdit = (newContent: string, attachments?: Asset[]) => {
 };
 
 // 保存到分支
-const onSaveToBranch = (newContent: string, attachments?: Asset[]) => {
+const onSaveToBranch = (
+  newContent: ChatMessageNode["content"],
+  attachments?: Asset[]
+) => {
   if (isSessionReadOnly.value) {
     isEditing.value = false;
     return;
@@ -204,7 +219,7 @@ const getElement = () => messageRef.value;
 // 复制消息
 const copyMessage = async () => {
   try {
-    await getBrowserClipboard().writeText(props.message.content);
+    await getBrowserClipboard().writeText(getMessageText(props.message));
     emit("copy");
   } catch (error) {
     console.error("复制失败", error);
@@ -215,7 +230,7 @@ const copyMessage = async () => {
 const handleTranslate = async (targetLang?: string) => {
   if (isSessionReadOnly.value || isTranslating.value) return;
 
-  const content = props.message.content;
+  const content = getMessageText(props.message);
   if (!content.trim()) {
     customMessage.warning("消息内容为空，无法翻译");
     return;

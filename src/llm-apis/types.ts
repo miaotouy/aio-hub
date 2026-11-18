@@ -12,7 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { LlmResponseChunk } from "@aiohub/llm-core";
+import type {
+  LlmResponseChunk,
+  MessagePart,
+  MessagePartEvent,
+} from "@aiohub/llm-core";
 /**
  * 默认配置
  */
@@ -63,6 +67,8 @@ export type MediaSource =
 export interface TextContent {
   type: "text";
   text: string;
+  /** Stable source identity for ordered chat history, stripped by adapters. */
+  id?: string;
 }
 
 export interface ImageContent {
@@ -113,6 +119,7 @@ export interface DocumentContent {
  */
 export type LlmMessageContent =
   | TextContent
+  | { type: "reasoning"; text: string; id?: string }
   | ImageContent
   | AudioContent
   | VideoContent
@@ -231,6 +238,8 @@ export interface LlmRequestOptions {
   onResponseChunk?: (chunk: LlmResponseChunk) => void;
   /** 流式推理内容回调（DeepSeek reasoning 等） */
   onReasoningStream?: (chunk: string) => void;
+  /** Ordered visible-content events. Takes precedence over string callbacks. */
+  onMessagePart?: (event: MessagePartEvent) => void;
   /** 流式预览图回调 (OpenAI Responses gpt-image-2 特性) */
   onPartialImage?: (base64: string, index: number) => void;
   /** 异步媒体任务进度快照（轮询型视频/音乐生成上报） */
@@ -570,6 +579,7 @@ export interface LlmResponse {
   transcription?: import("./transcription-types").TranscriptionResponse;
   channelExecution?: import("@aiohub/llm-core").ChannelExecution;
   content: string;
+  parts?: MessagePart[];
   /** 归一化的重排分数与原文档索引。 */
   rerank?: import("@aiohub/llm-core").RerankResponse;
   usage?: import("@aiohub/llm-core").TokenUsage;

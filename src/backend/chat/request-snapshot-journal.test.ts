@@ -29,7 +29,7 @@ const document = (id = "session"): SessionDocument => ({
       id: "root",
       parentId: null,
       childrenIds: [],
-      content: "",
+      content: [],
       role: "system",
       status: "complete",
     },

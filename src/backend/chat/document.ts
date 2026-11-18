@@ -1,7 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { SessionDocument } from "../../shared/runtime/sessions";
-import { sessionContent } from "../../shared/chat/content";
+import {
+  normalizeMessageNodeContent,
+  sessionContent,
+  visitSessionMessageNodes,
+} from "../../shared/chat/content";
 import { isAgentId } from "../../shared/agents/identity";
 import { stableJson } from "../../shared/runtime/json";
 import { createHash } from "node:crypto";
@@ -69,6 +73,14 @@ export function normalizeDocument(
   } catch {
     fail("INVALID_SESSION_HISTORY", "会话撤销记录无效，请检查会话文件");
   }
+  try {
+    visitSessionMessageNodes(session, normalizeMessageNodeContent);
+  } catch {
+    fail(
+      "INVALID_SESSION_CONTENT",
+      "会话中有无法读取的消息内容，请检查正文和内容块标识"
+    );
+  }
   identity(session.id);
   if (
     typeof session.name !== "string" ||
@@ -98,7 +110,6 @@ export function normalizeDocument(
     if (
       !node ||
       node.id !== id ||
-      typeof node.content !== "string" ||
       typeof node.role !== "string" ||
       !Array.isArray(node.childrenIds)
     )

@@ -679,6 +679,7 @@ export function filterParametersByCapabilities(
   filtered.onResponseChunk = options.onResponseChunk;
   if (options.onResponseChunk) filtered.streamOptions = options.streamOptions;
   filtered.onReasoningStream = options.onReasoningStream;
+  filtered.onMessagePart = options.onMessagePart;
   filtered.signal = options.signal;
   filtered.timeout = options.timeout;
 
@@ -1011,6 +1012,7 @@ export const KNOWN_NON_MODEL_OPTIONS_KEYS = new Set([
   "onStream",
   "onResponseChunk",
   "onReasoningStream",
+  "onMessagePart",
   "onPartialImage",
   "onMediaProgress",
   "signal",
@@ -1196,6 +1198,7 @@ export function cleanPayload(body: any): any {
     "onStream",
     "onResponseChunk",
     "onReasoningStream",
+    "onMessagePart",
     "onPartialImage",
     "onMediaProgress",
     "signal",

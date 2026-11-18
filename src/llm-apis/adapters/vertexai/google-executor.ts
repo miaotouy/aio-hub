@@ -16,10 +16,10 @@ import {
   executeProviderRequest,
   googleGenerateContentAdapter,
   type JsonValue,
-  type LlmStreamEvent,
 } from "@aiohub/llm-core";
 import type { LlmProfile } from "../../../types/llm-profiles";
 import type { LlmRequestOptions, LlmResponse } from "../../types";
+import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
   toDesktopGeminiResponse,
@@ -61,12 +61,7 @@ export async function executeVertexAiGemini(
         http1Only: options.http1Only,
       },
     },
-    onEvent: (event: LlmStreamEvent) => {
-      if (event.type === "text-delta") options.onStream?.(event.delta);
-      if (event.type === "reasoning-delta") {
-        options.onReasoningStream?.(event.delta);
-      }
-    },
+    onEvent: (event) => dispatchMessageContentEvent(options, event),
   });
   return toDesktopGeminiResponse(response, request.stream === true);
 }

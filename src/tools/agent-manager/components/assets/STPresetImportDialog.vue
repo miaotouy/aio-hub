@@ -63,7 +63,7 @@
                   {{ getRoleLabel(item.message.role) }}
                 </el-tag>
                 <span class="message-preview">{{
-                  truncateText(item.message.content, 80)
+                  truncateText(getMessageText(item.message), 80)
                 }}</span>
                 <el-switch
                   v-model="item.enabled"
@@ -112,7 +112,7 @@
                   📍{{ item.message.injectionStrategy.depth }}
                 </span>
                 <span class="message-preview">{{
-                  truncateText(item.message.content, 80)
+                  truncateText(getMessageText(item.message), 80)
                 }}</span>
                 <el-switch
                   v-model="item.enabled"
@@ -161,7 +161,7 @@
                   {{ item.message.metadata.stPromptName }}
                 </span>
                 <span class="message-preview">{{
-                  truncateText(item.message.content, 60)
+                  truncateText(getMessageText(item.message), 60)
                 }}</span>
                 <el-switch
                   v-model="item.enabled"
@@ -240,6 +240,10 @@
 </template>
 
 <script setup lang="ts">
+import {
+  getMessageText,
+  textMessageParts,
+} from "../../../../shared/chat/content";
 import { ref, computed, watch } from "vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
@@ -296,7 +300,7 @@ watch(
       // 辅助函数：确保消息内容经过宏转换
       const processMsg = (msg: ChatMessageNode) => ({
         ...msg,
-        content: convertMacros(msg.content),
+        content: textMessageParts(convertMacros(getMessageText(msg))),
       });
 
       systemPrompts.value = result.systemPrompts.map((msg) => ({

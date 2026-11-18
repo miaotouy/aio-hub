@@ -13,6 +13,10 @@
 // limitations under the License.
 
 import {
+  getMessageText,
+  getMessageReasoning,
+} from "../../../../shared/chat/content";
+import {
   computed,
   effectScope,
   onActivated,
@@ -108,7 +112,8 @@ export function useMessageHeights(options: Options) {
     slot.binding.value.eager || isLive(slot) || options.screenshotMode();
   const keyFor = (slot: Slot): MessageHeightKey => ({
     id: `${options.sessionId() ?? ""}\0${slot.binding.value.message.id}`,
-    content: sourceFor(slot)?.text ?? slot.binding.value.message.content,
+    content:
+      sourceFor(slot)?.text ?? getMessageText(slot.binding.value.message),
     revision: slot.revision + (sourceFor(slot)?.appearance ?? ""),
     appearance,
     width,
@@ -200,7 +205,7 @@ export function useMessageHeights(options: Options) {
       message.metadata?.isCompressionNode ||
       message.metadata?.isPresetDisplay ||
       message.metadata?.translation ||
-      message.metadata?.reasoningContent ||
+      getMessageReasoning(message) ||
       message.metadata?.partialImagePreviews?.length ||
       message.metadata?.error ||
       message.attachments?.length ||

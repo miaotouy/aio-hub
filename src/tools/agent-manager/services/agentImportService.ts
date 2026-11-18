@@ -12,6 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  assertAgentExchange,
+  isAgentExportType,
+  ORDERED_AGENT_EXPORT,
+} from "@/shared/agents/exchange-format";
+import { isMessageParts } from "@/shared/chat/content";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import JSZip from "jszip";
@@ -536,7 +542,7 @@ export async function preflightImportAgents(
               }
             }
           }
-        } else if (aioBundle && aioBundle.type === "AIO_Agent_Export") {
+        } else if (aioBundle && isAgentExportType(aioBundle.type)) {
           agentExportFile = aioBundle;
         } else if (stCharacter && isCharacterCard(stCharacter)) {
           const jsonData = stCharacter;
@@ -583,8 +589,20 @@ export async function preflightImportAgents(
         throw new Error(`不支持的文件格式: ${file.name}`);
       }
 
-      if (agentExportFile.type !== "AIO_Agent_Export") {
-        throw new Error(`无效的智能体导出文件: ${file.name}`);
+      assertAgentExchange(agentExportFile);
+      if (agentExportFile.type === ORDERED_AGENT_EXPORT) {
+        for (const agent of agentExportFile.agents) {
+          if (
+            !agent ||
+            typeof agent !== "object" ||
+            !Array.isArray(agent.presetMessages) ||
+            agent.presetMessages.some(
+              (message) => !message || !isMessageParts(message.content)
+            )
+          ) {
+            throw new Error(`文件 ${file.name} 中有无法读取的智能体预设内容`);
+          }
+        }
       }
 
       // 将 agent 加入总列表，并分配资产 (按 Agent ID 物理隔离)

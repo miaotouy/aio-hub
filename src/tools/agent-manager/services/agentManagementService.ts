@@ -1,11 +1,20 @@
 import {
-  importPresetMessage,
+  getMessageText,
+  textMessageParts,
+  replaceMessageText,
+} from "../../../shared/chat/content";
+import {
+  assertAgentExchange,
+  isAgentExportType,
+} from "@/shared/agents/exchange-format";
+import {
   normalizePresetGroupState,
   mapPresetCompositionText,
   applyPresetCompositionOperation,
   type PresetContribution,
   type PresetCompositionOperation,
 } from "@aiohub/agent-preset-core";
+import { importPresetMessage } from "../../../shared/chat/preset-content";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -604,7 +613,7 @@ export async function set_agent_field(
     }
 
     for (const message of agent.presetMessages ?? []) {
-      if (message.presetComposition !== undefined && message.content)
+      if (message.presetComposition !== undefined && getMessageText(message))
         throw new Error("组合消息的正文请写入 presetComposition 对应片段");
       importPresetMessage(message);
     }
@@ -713,7 +722,12 @@ export async function find_replace_in_presets(params: {
           msg.presetComposition,
           replace
         );
-      else msg.content = replace(msg.content);
+      else
+        msg.content = replaceMessageText(
+          msg.content,
+          "text",
+          replace(getMessageText(msg))
+        );
     }
 
     if (replacedCount > 0) {
@@ -773,7 +787,7 @@ export async function add_preset_message(params: {
       id: newMessageId,
       parentId: null,
       childrenIds: [],
-      content: params.content,
+      content: textMessageParts(params.content),
       role: params.role as any,
       status: "complete",
       isEnabled: true,
@@ -1051,7 +1065,8 @@ export async function import_agent_from_text(params: {
     }
 
     // 如果是 AgentExportFile 格式（包含 agents 数组），取第一个
-    if (parsed.type === "AIO_Agent_Export" && Array.isArray(parsed.agents)) {
+    if (isAgentExportType(parsed.type)) {
+      assertAgentExchange(parsed);
       parsed = parsed.agents[0];
     }
 
@@ -1135,7 +1150,7 @@ export async function edit_preset_composition(params: {
     );
     await store.savePresetMessage(
       params.agentId,
-      { ...message, content: "", presetComposition: composition },
+      { ...message, content: [], presetComposition: composition },
       JSON.parse(JSON.stringify(message))
     );
     return JSON.stringify({

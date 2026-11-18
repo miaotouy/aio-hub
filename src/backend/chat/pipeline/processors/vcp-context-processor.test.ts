@@ -81,6 +81,46 @@ describe("VCP request-time memory", () => {
     expect(ctx.messages).toEqual(messages);
   });
 
+  it("keeps ordered block positions when RAG merges and edits the wire body", async () => {
+    const parts = [
+      { type: "text" as const, id: "a", text: "before " + raw.slice(0, 4) },
+      { type: "reasoning" as const, id: "r", text: "private thought" },
+      { type: "text" as const, id: "b", text: raw.slice(4) + " after" },
+    ];
+    const ctx = context([
+      {
+        role: "assistant",
+        content: parts,
+        reasoningArtifacts: [
+          {
+            provider: "gemini",
+            kind: "model.parts",
+            replayPolicy: "always",
+            payload: { parts: [] },
+          },
+        ],
+      },
+    ]);
+    await createVcpContextProcessor({
+      resolveContext: async ({ messages }) => {
+        expect(messages[0].content).toEqual([
+          { type: "text", text: parts[0].text },
+          { type: "text", text: parts[2].text },
+        ]);
+        messages[0].content = "before retrieved $& after";
+        return { messages };
+      },
+    }).execute(ctx);
+    expect(ctx.logs).toEqual([]);
+    expect(ctx.messages[0].content).toEqual([
+      { ...parts[0], text: "before retrieved $&" },
+      parts[1],
+      { ...parts[2], text: " after" },
+    ]);
+    expect(ctx.messages[0].reasoningArtifactsDropped).toBe(true);
+    expect(ctx.messages[0].reasoningArtifacts).toBeUndefined();
+  });
+
   it("accepts native text merging and Base64Memo additions while preserving existing media and local metadata", async () => {
     const ctx = context([
       { role: "system", sourceId: "preset", content: raw },

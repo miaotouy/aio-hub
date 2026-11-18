@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { textMessageParts } from "../../shared/chat/content";
 import { describe, expect, it } from "vitest";
 import type { ChatMessageNode } from "./types/message";
 import type { ChatSessionDetail, ChatSessionIndex } from "./session";
@@ -24,7 +25,7 @@ const root = {
   parentId: null,
   childrenIds: ["delegation"],
   role: "system",
-  content: "",
+  content: textMessageParts(""),
   status: "complete",
   isEnabled: true,
   timestamp,
@@ -35,7 +36,7 @@ const delegation = {
   parentId: "root",
   childrenIds: ["intervention"],
   role: "user",
-  content: "调查问题",
+  content: textMessageParts("调查问题"),
   status: "complete",
   isEnabled: true,
   timestamp,
@@ -54,7 +55,7 @@ const intervention = {
   parentId: "delegation",
   childrenIds: [],
   role: "user",
-  content: "补充线索",
+  content: textMessageParts("补充线索"),
   status: "complete",
   isEnabled: true,
   timestamp,

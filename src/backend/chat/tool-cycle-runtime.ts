@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "../../shared/chat/content";
 import { executionNodes } from "./execution-nodes";
 import type { BackendToolRuntime } from "../tools/runtime";
 import type { BackendToolRegistry } from "../tools/registry";
@@ -100,10 +101,12 @@ export class ChatToolCycleRuntime {
               sessionId: owner.receipt.sessionId,
               generationId: owner.receipt.id,
             },
-            executionNodes
-              .getNodePath(owner.session, owner.receipt.assistantNodeId)
-              .reverse()
-              .find((node) => node.role === "user")?.content
+            getMessageText(
+              executionNodes
+                .getNodePath(owner.session, owner.receipt.assistantNodeId)
+                .reverse()
+                .find((node) => node.role === "user") ?? { content: [] }
+            ) || undefined
           )
           .then(async (receipt) => {
             taskIds.add(receipt.id);

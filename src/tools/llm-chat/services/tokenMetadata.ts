@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "../../../shared/chat/content";
 import { backendChatTokenClient } from "@/services/backend-chat-token-client";
 import { useChatStorageSeparated } from "../composables/storage/useChatStorageSeparated";
 import { isSessionVolatile } from "../composables/session/useSessionManager";
@@ -53,7 +54,7 @@ export async function fillMissingTokenMetadata(
         (node) =>
           ["user", "assistant"].includes(node.role) &&
           node.metadata?.contentTokens === undefined &&
-          (node.content ||
+          (getMessageText(node) ||
             node.attachments?.length ||
             node.virtualAttachments?.length ||
             node.localMedia?.length)

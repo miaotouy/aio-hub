@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText, textMessageParts } from "../../shared/chat/content";
 import {
   beforeAll,
   afterAll,
@@ -46,7 +47,7 @@ const agent = (id: string, extra: Partial<ChatAgent> = {}): ChatAgent => ({
       childrenIds: [],
       role: "system",
       type: "chat_history",
-      content: "",
+      content: [],
       status: "complete",
     },
   ],
@@ -314,7 +315,7 @@ it("accepts background work immediately, queues continuation, and appends guidan
   const saved = await runtime.backend!.sessions.get(first.childSessionId);
   expect(
     Object.values(saved!.detail.nodes).filter(
-      (node) => node.content === "keep this guidance"
+      (node) => getMessageText(node) === "keep this guidance"
     )
   ).toHaveLength(1);
   expect(requests).toHaveLength(3);
@@ -438,7 +439,7 @@ it("recovers a completed generation whose subtask settlement was interrupted and
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: "",
+          content: [],
           status: "complete",
         },
       },
@@ -790,7 +791,7 @@ it("adopts old handles beside existing backend tasks, permits explicit continuat
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: "",
+          content: [],
           status: "complete",
         },
       },
@@ -897,7 +898,7 @@ it("adopts old handles beside existing backend tasks, permits explicit continuat
   const child = (await runtime.backend!.sessions.get(existing.childSessionId))!;
   expect(
     Object.values(child.detail.nodes).filter(
-      (node) => node.content === "legacy guidance"
+      (node) => getMessageText(node) === "legacy guidance"
     )
   ).toHaveLength(1);
   await runtime.shutdown();
@@ -959,7 +960,7 @@ it("requires settled work before restoring, fences old guidance and delivers the
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: "",
+          content: [],
           status: "complete",
         },
       },
@@ -1020,7 +1021,7 @@ it("requires settled work before restoring, fences old guidance and delivers the
           parentId: null,
           childrenIds: [],
           role: "user",
-          content: guidance.message,
+          content: textMessageParts(guidance.message),
           status: "complete",
         },
       }
@@ -1036,7 +1037,7 @@ it("requires settled work before restoring, fences old guidance and delivers the
   let child = (await runtime.backend!.sessions.get(handle.childSessionId))!;
   expect(
     Object.values(child.detail.nodes).filter(
-      (node) => node.content === guidance.message
+      (node) => getMessageText(node) === guidance.message
     )
   ).toHaveLength(0);
   await call("subAgents.sendMessage", guidance);
@@ -1044,7 +1045,7 @@ it("requires settled work before restoring, fences old guidance and delivers the
   child = (await runtime.backend!.sessions.get(handle.childSessionId))!;
   expect(
     Object.values(child.detail.nodes).filter(
-      (node) => node.content === guidance.message
+      (node) => getMessageText(node) === guidance.message
     )
   ).toHaveLength(1);
   frames = async function* () {

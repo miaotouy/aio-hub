@@ -1,7 +1,6 @@
-import {
-  materializePresetMessage,
-  normalizePresetGroupState,
-} from "@aiohub/agent-preset-core";
+import { getMessageText } from "../../../../shared/chat/content";
+import { normalizePresetGroupState } from "@aiohub/agent-preset-core";
+import { materializePresetMessage } from "../../../../shared/chat/preset-content";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -148,7 +147,7 @@ export function usePresetTokenCalculator(options: {
       )
         return;
       try {
-        let template = materializePresetMessage(message).content;
+        let template = getMessageText(materializePresetMessage(message));
         if (isTemplateAnchorType(message.type) && !template) {
           template = getAnchorDef(message.type)?.defaultTemplate || "";
         }

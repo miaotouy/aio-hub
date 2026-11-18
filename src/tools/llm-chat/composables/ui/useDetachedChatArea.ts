@@ -23,6 +23,7 @@
  * 2. 提供一系列函数，将组件的操作请求通过 WindowSyncBus 代理到主窗口。
  * 3. 不再包含任何状态同步或数据填充逻辑。
  */
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { computed, onUnmounted, getCurrentInstance } from "vue";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
@@ -118,7 +119,7 @@ export function useDetachedChatArea() {
 
   const editMessage = (
     nodeId: string,
-    newContent: string,
+    newContent: string | ChatMessageNode["content"],
     attachments?: any[]
   ) => {
     logger.info("代理编辑消息操作", {

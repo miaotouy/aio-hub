@@ -107,7 +107,7 @@
               >
                 <span class="role-dot" :class="'role-' + msg.role" />
                 <span class="msg-label">
-                  {{ msg.name || truncate(msg.content) }}
+                  {{ msg.name || truncate(getMessageText(msg)) }}
                 </span>
 
                 <!-- 自定义选择器 -->
@@ -174,7 +174,7 @@
                   <el-option
                     v-for="msg in ungroupedMessages"
                     :key="msg.id"
-                    :label="msg.name || truncate(msg.content)"
+                    :label="msg.name || truncate(getMessageText(msg))"
                     :value="msg.id"
                   />
                 </el-select>
@@ -195,6 +195,7 @@
 </template>
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { ref, computed, reactive, h } from "vue";
 import { ElMessageBox } from "element-plus";
 import {

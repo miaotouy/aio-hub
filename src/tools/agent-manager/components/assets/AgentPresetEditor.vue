@@ -373,6 +373,11 @@
 </template>
 
 <script setup lang="ts">
+import {
+  getMessageText,
+  textMessageParts,
+  replaceMessageText,
+} from "../../../../shared/chat/content";
 import { ref, computed, watch, toRaw, nextTick } from "vue";
 import {
   createPresetPart,
@@ -582,7 +587,7 @@ async function saveCompositionMessage(
     throw new Error("消息已在其他位置更新，草稿已保留。请重新打开后合并修改。");
   if (next.presetComposition) {
     assertPresetComposition(next.presetComposition);
-    next.content = "";
+    next.content = [];
   }
   if (props.savePresetMessage) {
     await props.savePresetMessage(next, previous);
@@ -707,7 +712,7 @@ watch(
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: anchor.defaultTemplate || "",
+          content: textMessageParts(anchor.defaultTemplate || ""),
           type: anchor.id as any,
           status: "complete",
           isEnabled: true,
@@ -760,7 +765,7 @@ function handleEditMessage(message: ChatMessageNode, partId?: string) {
   editingId.value = message.id;
   editForm.value = {
     role: message.role,
-    content: message.content,
+    content: getMessageText(message),
     presetComposition: message.presetComposition
       ? JSON.parse(JSON.stringify(message.presetComposition))
       : undefined,
@@ -786,7 +791,13 @@ async function handleSaveMessage(form: typeof editForm.value) {
     if (!msg || !editingOriginal.value)
       throw new Error("原消息已被删除，请保留草稿后重新打开");
     await saveCompositionMessage(
-      { ...msg, ...normalizedForm },
+      {
+        ...msg,
+        ...normalizedForm,
+        content: normalizedForm.presetComposition
+          ? []
+          : replaceMessageText(msg.content, "text", normalizedForm.content),
+      },
       editingOriginal.value
     );
     editingOriginal.value = JSON.parse(
@@ -799,6 +810,9 @@ async function handleSaveMessage(form: typeof editForm.value) {
       parentId: null,
       childrenIds: [],
       ...normalizedForm,
+      content: normalizedForm.presetComposition
+        ? []
+        : textMessageParts(normalizedForm.content),
       status: "complete",
       type: "message",
       isEnabled: true,
@@ -830,7 +844,7 @@ async function handleCopyMessage(message: ChatMessageNode) {
       JSON.stringify(
         {
           role: message.role,
-          content: message.content,
+          content: getMessageText(message),
           name: message.name,
           injectionStrategy: message.injectionStrategy,
           modelMatch: message.modelMatch,
@@ -898,7 +912,7 @@ async function handlePasteMessage(message: ChatMessageNode) {
     if (data?.presetComposition) {
       assertPresetComposition(data.presetComposition);
       message.presetComposition = data.presetComposition;
-      message.content = "";
+      message.content = [];
     }
     if (typeof data === "object" && data !== null) {
       message.role = data.role || message.role;
@@ -913,7 +927,7 @@ async function handlePasteMessage(message: ChatMessageNode) {
       message.modelMatch = data.modelMatch || message.modelMatch;
       customMessage.success("已粘贴并覆盖消息");
     } else {
-      message.content = convertMacros(data);
+      message.content = textMessageParts(convertMacros(data));
       customMessage.success("已粘贴文本内容");
     }
     syncToParent();
@@ -1032,11 +1046,16 @@ function handleBatchSave(newMessages: ChatMessageNode[]) {
 }
 
 async function handleSaveUserProfile(updates: UserProfileUpdateData) {
-  try { await userProfileStore.updateProfile(updates.id, updates); }
-  catch (error) { customMessage.error(error instanceof Error ? error.message : "保存用户档案失败"); return; }
+  try {
+    await userProfileStore.updateProfile(updates.id, updates);
+  } catch (error) {
+    customMessage.error(
+      error instanceof Error ? error.message : "保存用户档案失败"
+    );
+    return;
+  }
   showUserProfileDialog.value = false;
 }
-
 </script>
 
 <style scoped>

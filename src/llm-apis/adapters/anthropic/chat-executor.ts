@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
   anthropicMessagesAdapter,
@@ -21,7 +22,6 @@ import {
   type LlmMessageContent as CoreLlmMessageContent,
   type LlmRequest as CoreLlmRequest,
   type LlmResponse as CoreLlmResponse,
-  type LlmStreamEvent,
   type ProviderProfile,
 } from "@aiohub/llm-core";
 import type {
@@ -42,7 +42,7 @@ export const executeClaudeChat = async (
   options: LlmRequestOptions,
   { transport, resolveCustomHeaders }: ChatAdapterPorts
 ): Promise<LlmResponse> => {
-  const request = buildCoreRequest(options);
+  const request = toAnthropicCoreRequest(options);
   const response = await executeProviderRequest({
     adapter: anthropicMessagesAdapter,
     profile: buildProviderProfile(profile, resolveCustomHeaders),
@@ -59,15 +59,10 @@ export const executeClaudeChat = async (
         http1Only: options.http1Only,
       },
     },
-    onEvent: (event: LlmStreamEvent) => {
-      if (event.type === "text-delta") options.onStream?.(event.delta);
-      if (event.type === "reasoning-delta") {
-        options.onReasoningStream?.(event.delta);
-      }
-    },
+    onEvent: (event) => dispatchMessageContentEvent(options, event),
   });
 
-  return mapCoreResponse(response, request.stream === true);
+  return toDesktopAnthropicResponse(response, request.stream === true);
 };
 
 function buildProviderProfile(
@@ -88,7 +83,9 @@ function buildProviderProfile(
   };
 }
 
-function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
+export function toAnthropicCoreRequest(
+  options: LlmRequestOptions
+): CoreLlmRequest {
   const extensions: Record<string, JsonValue> = {};
   applyCustomParameters(extensions, options);
   cleanPayload(extensions);
@@ -97,7 +94,8 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
     model: options.modelId,
     messages: (options.messages ?? []).map(toCoreMessage),
     stream: Boolean(
-      options.stream && (options.onStream || options.onReasoningStream)
+      options.stream &&
+      (options.onMessagePart || options.onStream || options.onReasoningStream)
     ),
     requestId: options.requestId,
     maxTokens: options.maxTokens,
@@ -127,7 +125,17 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
   };
 }
 
+const ANTHROPIC_BLOCKS_ARTIFACT = "message.content";
+
 function toCoreMessage(message: LlmMessage): CoreLlmMessage {
+  const metadata = toJsonObject(message.metadata);
+  const artifact = message.reasoningArtifacts?.find(
+    (item) =>
+      item.provider === "anthropic" &&
+      item.kind === ANTHROPIC_BLOCKS_ARTIFACT &&
+      item.replayPolicy === "always"
+  );
+  const replay = toJsonObject(artifact?.payload)?.blocks;
   return {
     role: message.role,
     ...(message.sourceKeys ? { sourceKeys: message.sourceKeys } : {}),
@@ -138,12 +146,16 @@ function toCoreMessage(message: LlmMessage): CoreLlmMessage {
     reasoningContent: message.reasoningContent,
     name: message.name,
     toolCallId: message.toolCallId,
-    metadata: toJsonObject(message.metadata),
+    metadata: Array.isArray(replay)
+      ? { ...metadata, anthropicReplayBlocks: replay }
+      : metadata,
     prefix: message.prefix,
   };
 }
 
 function toCoreContent(content: LlmMessageContent): CoreLlmMessageContent {
+  if (content.type === "reasoning")
+    return { type: "reasoning", text: content.text };
   if (content.type === "text") {
     return { type: "text", text: content.text };
   }
@@ -194,13 +206,28 @@ function toCoreContent(content: LlmMessageContent): CoreLlmMessageContent {
   };
 }
 
-function mapCoreResponse(
+export function toDesktopAnthropicResponse(
   response: CoreLlmResponse,
   isStream: boolean
 ): LlmResponse {
+  const blocks = response.metadata?.anthropicReplayBlocks;
   return {
     content: response.content,
+    parts: response.parts,
     reasoningContent: response.reasoningContent,
+    ...(Array.isArray(blocks)
+      ? {
+          reasoningArtifacts: [
+            {
+              provider: "anthropic",
+              kind: ANTHROPIC_BLOCKS_ARTIFACT,
+              replayPolicy: "always" as const,
+              payload: { blocks },
+              visibleText: response.reasoningContent,
+            },
+          ],
+        }
+      : {}),
     usage: response.usage,
     finishReason: response.finishReason as LlmResponse["finishReason"],
     stopSequence: response.stopSequence,

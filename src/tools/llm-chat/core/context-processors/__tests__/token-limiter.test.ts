@@ -103,17 +103,19 @@ describe("token limiter selection", () => {
       originalTotalChars: 11,
     });
   });
-  it("部分截断保留开头，清除回放状态并记录被删除的更早历史", async () => {
-    const truncated = "xxx\n...(已截断)";
-    const candidate = history("partial", "x".repeat(30), true);
+  it("truncates ordered content within a body block and drops an oversized native replay item as a unit", async () => {
+    const suffix = "\n...(已截断)";
+    const prior = history("old", "x".repeat(40), true);
+    const candidate = history("partial", "");
+    candidate.content = [
+      { id: "a", type: "text", text: "ab" },
+      { id: "r", type: "reasoning", text: "r" },
+      { id: "b", type: "text", text: "c".repeat(30) },
+      { id: "end", type: "reasoning", text: "after cutoff" },
+    ];
     const ctx = context(
-      [
-        history("old", "older", true),
-        candidate,
-        preset("p", "p"),
-        history("latest", "new"),
-      ],
-      4 + truncated.length,
+      [prior, candidate, preset("p", "p"), history("latest", "new")],
+      8 + suffix.length,
       3
     );
     await tokenLimiter.execute(ctx);
@@ -122,27 +124,16 @@ describe("token limiter selection", () => {
       "p",
       "latest",
     ]);
-    expect(ctx.messages[0]).toMatchObject({
-      content: truncated,
-      reasoningArtifactsDropped: true,
-      metadata: { reasoningStateStatus: "broken" },
-    });
-    expect(ctx.messages[0].reasoningArtifacts).toBeUndefined();
-    expect(candidate.reasoningArtifacts).toEqual([artifact]);
-    expect(
-      (
-        ctx.sharedData.get("reasoningArtifactsDropped") as Array<{
-          sourceId: string;
-        }>
-      )
-        .map((r) => r.sourceId)
-        .sort()
-    ).toEqual(["old", "partial"]);
-    expect(ctx.sharedData.get("tokenLimiterStats")).toMatchObject({
-      finalHistoryCount: 2,
-      truncatedCount: 2,
-      totalTokens: 4 + truncated.length,
-    });
+    expect(ctx.messages[0].content).toEqual([
+      { id: "a", type: "text", text: "ab" },
+      { id: "r", type: "reasoning", text: "r" },
+      { id: "b", type: "text", text: "c" + suffix },
+    ]);
+    expect(ctx.messages[0].reasoningContent).toBe("r");
+    expect(prior.reasoningArtifacts).toEqual([artifact]);
+    expect(ctx.sharedData.get("reasoningArtifactsDropped")).toEqual([
+      expect.objectContaining({ sourceId: "old" }),
+    ]);
   });
   it("预设耗尽预算时保留预设并记录历史回放丢弃", async () => {
     const p = preset("p", "long");

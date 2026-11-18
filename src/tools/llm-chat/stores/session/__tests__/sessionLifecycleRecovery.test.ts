@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
@@ -98,7 +99,7 @@ function node(
     parentId: null,
     childrenIds: [],
     role: "assistant",
-    content,
+    content: textMessageParts(content),
     status,
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
@@ -196,14 +197,15 @@ describe("sessionLifecycleManager 重启恢复", () => {
     const state = reloadState();
     const loaded = fullSession("target");
     loaded.index.name = "external title";
-    loaded.detail.nodes["target-completed"].content = "external content";
+    loaded.detail.nodes["target-completed"].content =
+      textMessageParts("external content");
     storage.loadSession.mockResolvedValue(loaded);
     await lifecycleFor(state).reloadSession("target");
     expect(storage.loadSession).toHaveBeenCalledExactlyOnceWith("target", true);
     expect(
       state.sessionDetailMap.value.get("target")?.nodes["target-completed"]
         .content
-    ).toBe("external content");
+    ).toMatchObject([{ type: "text", text: "external content" }]);
     expect(state.sessionIndexMap.value.get("target")).toMatchObject({
       name: "external title",
       isFavorite: true,
@@ -248,13 +250,13 @@ describe("sessionLifecycleManager 重启恢复", () => {
     await vi.waitFor(() => expect(storage.loadSession).toHaveBeenCalled());
     state.sessionDetailMap.value.get("target")!.nodes[
       "target-completed"
-    ].content = "local edit";
+    ].content = textMessageParts("local edit");
     finish(fullSession("target"));
     await rejected;
     expect(
       state.sessionDetailMap.value.get("target")?.nodes["target-completed"]
         .content
-    ).toBe("local edit");
+    ).toMatchObject([{ type: "text", text: "local edit" }]);
     expect(storage.saveSessionIndex).not.toHaveBeenCalled();
   });
 
@@ -649,10 +651,10 @@ describe("sessionLifecycleManager 重启恢复", () => {
     const restoredDetail = reloaded.newSessionDraft.value!.detail;
     const root = restoredDetail.nodes[restoredDetail.rootNodeId];
     expect(
-      root.childrenIds.map((id) => restoredDetail.nodes[id].content)
+      root.childrenIds.map((id) => restoredDetail.nodes[id].content[0]?.text)
     ).toEqual(["你好", "小明，我是角色"]);
     expect(restoredDetail.nodes[restoredDetail.activeLeafId]).toMatchObject({
-      content: "小明，我是角色",
+      content: textMessageParts("小明，我是角色"),
       metadata: { isGreeting: true, greetingLive: true, agentId: "agent-1" },
     });
     expect(root.lastSelectedChildId).toBe(restoredDetail.activeLeafId);
@@ -725,7 +727,7 @@ describe("sessionLifecycleManager 重启恢复", () => {
     expect(
       state.sessionDetailMap.value.get("promoted")?.nodes["promoted-completed"]
         .content
-    ).toBe("已有正文");
+    ).toMatchObject([{ type: "text", text: "已有正文" }]);
     expect(await loadNewSessionDraft()).toBeNull();
   });
 

@@ -419,6 +419,7 @@ const handleExportAgents = (
   agentIds: string[],
   options: {
     includeAssets: boolean;
+    legacyMessageContent?: boolean;
     includeWorldbooks?: boolean;
     embedWorldbooks?: boolean;
     format?: "json" | "yaml";

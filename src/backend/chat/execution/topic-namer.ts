@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "../../../shared/chat/content";
 import type {
   ChatSessionDetail,
   ChatSessionIndex,
@@ -156,7 +157,7 @@ export function createTopicNamer(ports: TopicNamingPorts) {
         .map((node: ChatMessageNode) => {
           const role = node.role === "user" ? "用户" : "助手";
           const content = sanitizeTopicContextContent(
-            node.content,
+            getMessageText(node),
             thinkTagNames
           );
           return content ? `${role}: ${content}` : "";

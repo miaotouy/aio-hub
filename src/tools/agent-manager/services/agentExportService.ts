@@ -123,6 +123,7 @@ export async function exportAgents(
         includeWorldbooks: options.includeWorldbooks ?? false,
         embedWorldbooks: options.embedWorldbooks ?? false,
         separateFolders: options.separateFolders ?? false,
+        ...(options.legacyMessageContent ? { legacyMessageContent: true } : {}),
         format,
         exportType: type,
         ...(preview ? { preview } : {}),

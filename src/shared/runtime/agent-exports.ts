@@ -8,6 +8,7 @@ export interface AgentExportOptions {
   format?: "json" | "yaml";
   exportType?: "zip" | "folder" | "file" | "png";
   separateFolders?: boolean;
+  legacyMessageContent?: boolean;
 }
 export type AgentExportPreview =
   { kind: "avatar"; agentId: string } | { kind: "bytes"; data: string };

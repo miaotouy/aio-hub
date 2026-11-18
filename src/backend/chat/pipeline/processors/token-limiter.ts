@@ -12,6 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  requestReasoning,
+  requestText,
+  truncateRequestContent,
+} from "../../../../shared/chat/request-content";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import type {
   ContextProcessor,
@@ -94,19 +99,7 @@ export function createTokenLimiter({
 
       const messagesWithTokens = await Promise.all(
         messages.map(async (msg) => {
-          let contentText = "";
-          if (typeof msg.content === "string") {
-            contentText = msg.content;
-          } else if (Array.isArray(msg.content)) {
-            // 简单地将所有 text 部分拼接起来计算 token
-            contentText = msg.content
-              .filter(
-                (p): p is { type: "text"; text: string } =>
-                  p.type === "text" && !!p.text
-              )
-              .map((p) => p.text)
-              .join("\n");
-          }
+          const contentText = requestText(msg);
 
           // 使用 calculateMessageTokens 同时计算文本和附件(_attachments)的 Token
           const { count } = await tokenCalculatorService.calculateMessageTokens(
@@ -189,16 +182,21 @@ export function createTokenLimiter({
           });
         } else {
           // 预算不足，尝试截断保留开头
-          if (retainedCharacters > 0 && typeof msg.content === "string") {
-            const originalContent = msg.content;
-            // 截取开头，并添加提示
-            const truncatedContent =
-              originalContent.slice(0, retainedCharacters) + "\n...(已截断)";
-
+          const truncatedContent =
+            retainedCharacters > 0 && !hasReplayArtifacts(msg)
+              ? truncateRequestContent(msg.content, retainedCharacters)
+              : undefined;
+          if (truncatedContent !== undefined) {
+            const retainedReasoning = requestReasoning(truncatedContent);
+            const retainedText = requestText({
+              ...msg,
+              content: truncatedContent,
+              reasoningContent: undefined,
+            });
             // 重新计算截断后的 Token
             const { count: truncatedTokens } =
               await tokenCalculatorService.calculateMessageTokens(
-                truncatedContent,
+                retainedText,
                 modelId,
                 msg._attachments,
                 tokenCalcOptions
@@ -213,28 +211,12 @@ export function createTokenLimiter({
               const truncatedMsg = {
                 ...msg,
                 content: truncatedContent,
+                reasoningContent: retainedReasoning || undefined,
                 reasoningArtifacts: undefined,
-                reasoningArtifactsDropped: hasReplayArtifacts(msg) || undefined,
-                metadata: hasReplayArtifacts(msg)
-                  ? {
-                      ...msg.metadata,
-                      reasoningStateStatus: "broken",
-                      reasoningStateWarning:
-                        "消息内容被 Token 限制器部分截断，reasoning replay state 已丢弃。",
-                    }
-                  : msg.metadata,
                 tokenCount: truncatedTokens,
-                charCount: truncatedContent.length,
+                charCount: retainedText.length,
                 isTruncated: true, // 标记已被截断
               };
-
-              if (hasReplayArtifacts(msg)) {
-                recordDroppedReasoningArtifacts(
-                  context,
-                  [msg],
-                  "历史消息被部分截断"
-                );
-              }
 
               currentHistoryTokens += truncatedTokens;
               currentHistoryChars += truncatedMsg.charCount;

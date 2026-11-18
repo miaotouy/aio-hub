@@ -9,9 +9,7 @@ const encoder = new TextEncoder();
 const aioExport = {
   version: 1,
   type: "AIO_Agent_Export",
-  agents: [
-    { name: "AIO Agent", displayName: "AIO Agent", presetMessages: [] },
-  ],
+  agents: [{ name: "AIO Agent", displayName: "AIO Agent", presetMessages: [] }],
 };
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -97,7 +95,9 @@ describe("useAgentImporter", () => {
       category: "character",
       tags: ["guide"],
     });
-    expect(result.agents[0].presetMessages?.map((message) => message.content)).toEqual(
+    expect(
+      result.agents[0].presetMessages?.map((message) => message.content)
+    ).toEqual(
       expect.arrayContaining([
         expect.stringContaining("A careful guide."),
         expect.stringContaining("Patient"),
@@ -150,6 +150,17 @@ describe("useAgentImporter", () => {
     expect(result.source).toBe("aio");
     expect(result.agents).toHaveLength(1);
     expect(result.agents[0].name).toBe("AIO Agent");
+  });
+
+  it("explains how to re-export ordered desktop presets for mobile", async () => {
+    const { parseFile } = useAgentImporter();
+    const payload = {
+      ...aioExport,
+      type: "AIO_Agent_Ordered_Export",
+      requiredFeatures: ["ordered-message-content-v1"],
+    };
+    const file = new File([JSON.stringify(payload)], "ordered.agent.json");
+    await expect(parseFile(file)).rejects.toThrow("兼容旧版和移动端");
   });
 
   it("preserves assetGroups and AgentAsset.group from an AIO export", async () => {

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import { beforeEach, afterEach, it, expect } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -38,7 +39,7 @@ const session = (id: string, name = id): SessionDocument => ({
       parentId: null,
       childrenIds: [],
       role: "system",
-      content: "",
+      content: [],
       status: "complete",
     },
   },
@@ -183,7 +184,7 @@ it("restores task histories, audits and handles while fencing pre-restore callba
         parentId: null,
         childrenIds: [],
         role: "user",
-        content: "stale",
+        content: textMessageParts("stale"),
         status: "complete",
       },
     })
@@ -284,7 +285,7 @@ it("interrupts restored activity and local-only execution, retaining historical 
     parentId: "root",
     childrenIds: [],
     role: "assistant",
-    content: "",
+    content: [],
     status: "queued",
   };
   document.activeLeafId = "late-assistant";

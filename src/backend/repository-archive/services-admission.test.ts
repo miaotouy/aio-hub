@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -29,7 +30,7 @@ const document: SessionDocument = {
       id: "root",
       parentId: null,
       childrenIds: [],
-      content: "Saved",
+      content: textMessageParts("Saved"),
       role: "system",
       status: "complete",
     },

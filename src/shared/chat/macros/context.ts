@@ -17,6 +17,7 @@
  * 提供宏执行时需要的所有数据和状态
  */
 
+import { getMessageText } from "../content";
 import type { ChatAgent } from "../../agents/types";
 import type { ChatMessageNode } from "../types/message";
 import type { ChatSessionIndex, ChatSessionDetail } from "../session";
@@ -157,18 +158,15 @@ export function extractContextFromSession(
   }
 
   // 2. 提取消息
-  const lastMessage = enabledNodes[enabledNodes.length - 1]?.content;
-  const lastUserMessage = enabledNodes
-    .filter((n) => n.role === "user")
-    .pop()?.content;
-  const lastCharMessage = enabledNodes
-    .filter((n) => n.role === "assistant")
-    .pop()?.content;
+  const last = enabledNodes[enabledNodes.length - 1];
+  const lastMessage = last && getMessageText(last);
+  const lastUser = enabledNodes.filter((n) => n.role === "user").pop();
+  const lastChar = enabledNodes.filter((n) => n.role === "assistant").pop();
 
   return {
     lastMessage,
-    lastUserMessage,
-    lastCharMessage,
+    lastUserMessage: lastUser && getMessageText(lastUser),
+    lastCharMessage: lastChar && getMessageText(lastChar),
     index,
     detail,
     agent,

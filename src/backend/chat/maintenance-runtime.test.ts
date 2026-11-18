@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -45,7 +46,7 @@ const fixture = (): SessionDocument => {
         parentId: null,
         childrenIds: [],
         role: "system",
-        content: "",
+        content: [],
         status: "complete",
       },
     },
@@ -59,7 +60,7 @@ const fixture = (): SessionDocument => {
         parentId: previous,
         childrenIds: [],
         role,
-        content: `${role} ${i}`,
+        content: textMessageParts(`${role} ${i}`),
         status: "complete",
         metadata: { tokenCount: 10, profileId: "profile", modelId: "gpt-4o" },
       };
@@ -215,7 +216,7 @@ it("compresses complete user turns, preserves live node identities and carries e
   );
   expect(
     (await repository.get("session"))!.detail.nodes[summary.id].content
-  ).toBe("Summary");
+  ).toMatchObject([{ type: "text", text: "Summary" }]);
   await scope.checkAndCompress(index, detail);
   const latest = summaries()[1];
   expect(latest.metadata?.compressedNodeIds).toEqual([summary.id, "u2", "a2"]);
@@ -234,7 +235,9 @@ it("keeps the protected tail for ordinary manual compression and respects an exp
     success: true,
     messageCount: 2,
   });
-  expect(detail.nodes.a3.content).toBe("assistant 3");
+  expect(detail.nodes.a3.content).toMatchObject([
+    { type: "text", text: "assistant 3" },
+  ]);
   expect(detail.nodes.a3.status).toBe("complete");
 });
 it("reuses one scope's compression task, exposes progress and cancels blocked model work without publishing a summary", async () => {
@@ -295,13 +298,15 @@ it("rejects in-memory concurrent edits and aborts token counting before any tree
   });
   const task = state.scope.checkAndCompress(state.index, state.detail);
   await started.promise;
-  state.detail.nodes.u1.content = "New input";
+  state.detail.nodes.u1.content = textMessageParts("New input");
   pending.resolve(response("Obsolete summary"));
   expect(await task).toEqual({
     success: false,
     failureReason: "request-failed",
   });
-  expect(state.detail.nodes.u1.content).toBe("New input");
+  expect(state.detail.nodes.u1.content).toMatchObject([
+    { type: "text", text: "New input" },
+  ]);
   expect(state.persistSession).not.toHaveBeenCalled();
   const tokenStarted = deferred<void>(),
     tokenResult = deferred<{ count: number }>();
@@ -331,8 +336,9 @@ it("sanitizes custom thinking tags, falls back from structured title output and 
       );
     return response('{"title":"流星雨观测"}');
   });
-  state.detail.nodes.a3.content =
-    "<analysis-private>hidden note</analysis-private> Useful answer";
+  state.detail.nodes.a3.content = textMessageParts(
+    "<analysis-private>hidden note</analysis-private> Useful answer"
+  );
   expect(state.scope.shouldAutoName(state.index, state.detail)).toBe(true);
   expect(await state.scope.generateTopicName(state.index, state.detail)).toBe(
     "流星雨观测"
@@ -439,13 +445,15 @@ it("preserves newer live edits made while an admitted maintenance save drains", 
   });
   const task = scope.checkAndCompress(state.index, state.detail);
   await entered.promise;
-  state.detail.nodes.u2.content = "New edit during save";
+  state.detail.nodes.u2.content = textMessageParts("New edit during save");
   release.resolve();
   expect(await task).toEqual({
     success: false,
     failureReason: "request-failed",
   });
-  expect(state.detail.nodes.u2.content).toBe("New edit during save");
+  expect(state.detail.nodes.u2.content).toMatchObject([
+    { type: "text", text: "New edit during save" },
+  ]);
   expect(
     Object.values((await repository.get("session"))!.detail.nodes).filter(
       (node) => node.metadata?.isCompressionNode

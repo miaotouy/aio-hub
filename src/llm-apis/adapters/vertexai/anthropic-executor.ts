@@ -16,22 +16,23 @@ import {
   executeProviderRequest,
   vertexAnthropicAdapter,
   type JsonValue,
-  type LlmStreamEvent,
 } from "@aiohub/llm-core";
 import type { LlmProfile } from "../../../types/llm-profiles";
 import type { LlmRequestOptions, LlmResponse } from "../../types";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
+import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import {
-  toGeminiCoreRequest,
-  toGeminiProviderProfile,
-} from "../gemini/chat-executor";
+  toAnthropicCoreRequest,
+  toDesktopAnthropicResponse,
+} from "../anthropic/chat-executor";
+import { toGeminiProviderProfile } from "../gemini/chat-executor";
 
 export async function executeVertexAiClaude(
   profile: LlmProfile,
   options: LlmRequestOptions,
   { transport, resolveCustomHeaders }: ChatAdapterPorts
 ): Promise<LlmResponse> {
-  const request = toGeminiCoreRequest(options);
+  const request = toAnthropicCoreRequest(options);
   request.stop = options.stopSequences ?? options.stop;
   request.metadata = toJsonObject(options.claudeMetadata ?? options.metadata);
   const profileOptions: Record<string, JsonValue> = {
@@ -62,22 +63,9 @@ export async function executeVertexAiClaude(
         http1Only: options.http1Only,
       },
     },
-    onEvent: (event: LlmStreamEvent) => {
-      if (event.type === "text-delta") options.onStream?.(event.delta);
-      if (event.type === "reasoning-delta") {
-        options.onReasoningStream?.(event.delta);
-      }
-    },
+    onEvent: (event) => dispatchMessageContentEvent(options, event),
   });
-  return {
-    content: response.content,
-    reasoningContent: response.reasoningContent,
-    finishReason: response.finishReason as LlmResponse["finishReason"],
-    stopSequence: response.stopSequence,
-    usage: response.usage,
-    toolCalls: response.toolCalls,
-    ...(request.stream ? { isStream: true } : {}),
-  };
+  return toDesktopAnthropicResponse(response, request.stream === true);
 }
 
 function toJsonObject(value: unknown): Record<string, JsonValue> | undefined {

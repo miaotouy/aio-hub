@@ -15,6 +15,10 @@
 -->
 
 <script setup lang="ts">
+import {
+  getMessageText,
+  getMessageReasoning,
+} from "../../../../shared/chat/content";
 import { ref, computed, onMounted, onUnmounted, nextTick } from "vue";
 import {
   Search,
@@ -65,8 +69,8 @@ const searchResults = computed(() => {
   // 从后往前搜，通常用户更关心最近的内容
   for (let i = props.messages.length - 1; i >= 0; i--) {
     const msg = props.messages[i];
-    const content = msg.content || "";
-    const reasoning = msg.metadata?.reasoningContent || "";
+    const content = getMessageText(msg) || "";
+    const reasoning = getMessageReasoning(msg);
     const fullText = (content + " " + reasoning).toLowerCase();
 
     if (fullText.includes(query)) {

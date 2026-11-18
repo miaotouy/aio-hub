@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {
+  getMessageText,
+  replaceMessageText,
+} from "../../../../shared/chat/content";
 import { computed, ref, watch } from "vue";
 import { useAgentStore } from "../../stores/agentStore";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
@@ -24,13 +28,19 @@ watch(
   { immediate: true }
 );
 async function save(
-  form: Partial<ChatMessageNode> & {
+  form: Omit<Partial<ChatMessageNode>, "content"> & {
     role: ChatMessageNode["role"];
     content: string;
   }
 ) {
   if (!original.value) throw new Error("原消息已被删除");
-  const next = { ...original.value, ...form };
+  const next = {
+    ...original.value,
+    ...form,
+    content: form.presetComposition
+      ? []
+      : replaceMessageText(original.value.content, "text", form.content),
+  };
   await store.savePresetMessage(props.agentId, next, original.value);
   original.value = JSON.parse(JSON.stringify(next));
 }
@@ -40,7 +50,7 @@ async function save(
     v-if="original"
     :visible="visible"
     :is-edit-mode="true"
-    :initial-form="original"
+    :initial-form="{ ...original, content: getMessageText(original) }"
     :agent="agent"
     :agent-name="agent?.name"
     :preset-groups="agent?.presetGroups"

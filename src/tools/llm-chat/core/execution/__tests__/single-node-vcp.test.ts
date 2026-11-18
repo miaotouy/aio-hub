@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   executePipeline: vi.fn(),
   checkAndCompress: vi.fn(),
   handleStreamUpdate: vi.fn(),
+  handleMessagePart: vi.fn(),
   finalizeNode: vi.fn(),
   completeStreamSegment: vi.fn(),
 }));
@@ -42,6 +43,7 @@ const single = () =>
     sendRequest: mocks.sendRequest,
     checkAndCompress: mocks.checkAndCompress,
     handleStreamUpdate: mocks.handleStreamUpdate,
+    handleMessagePart: mocks.handleMessagePart,
     finalizeNode: mocks.finalizeNode,
     completeStreamSegment: mocks.completeStreamSegment,
     validateAndFixUsage: async () => {},
@@ -277,13 +279,13 @@ describe("VCP message splitting preference", () => {
       ["assistant", "最终回答"],
     ]);
     expect(
-      mocks.handleStreamUpdate.mock.calls
-        .slice(3)
-        .map((call) => [session.nodes[call[1]].role, call[2], call[3]])
+      mocks.handleMessagePart.mock.calls
+        .filter(([, , event]) => event.type === "part-delta")
+        .map(([, nodeId, event]) => [session.nodes[nodeId].role, event.delta])
     ).toEqual([
-      ["assistant", "查询中", false],
-      ["tool", "工具结果", false],
-      ["assistant", "最终回答", false],
+      ["assistant", "查询中"],
+      ["tool", "工具结果"],
+      ["assistant", "最终回答"],
     ]);
   });
 });

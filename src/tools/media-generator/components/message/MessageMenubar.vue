@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { ref, computed } from "vue";
@@ -79,7 +80,7 @@ const task = computed(() => {
 // 复制消息
 const copyMessage = async () => {
   try {
-    await getBrowserClipboard().writeText(props.message.content);
+    await getBrowserClipboard().writeText(getMessageText(props.message));
     emit("copy");
     copied.value = true;
     setTimeout(() => {

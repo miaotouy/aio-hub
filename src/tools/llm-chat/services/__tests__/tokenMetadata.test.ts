@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../../../shared/chat/content";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   recalculateNodeTokens,
@@ -76,14 +77,16 @@ it("flushes accepted writes before submitting saved identities and adopts the ba
 it("keeps newer editor content and surfaces recovery when an accepted result cannot be adopted", async () => {
   const { index, detail } = session();
   state.update.mockImplementation(async () => {
-    detail.nodes.user.content = "new local edit";
+    detail.nodes.user.content = textMessageParts("new local edit");
     return { updatedNodeIds: ["user"], snapshot: session() };
   });
   state.apply.mockResolvedValue(false);
   await expect(recalculateNodeTokens(index, detail, "user")).rejects.toThrow(
     "保存或导出"
   );
-  expect(detail.nodes.user.content).toBe("new local edit");
+  expect(detail.nodes.user.content).toMatchObject([
+    { type: "text", text: "new local edit" },
+  ]);
   expect(detail.nodes.user.metadata).toBeUndefined();
 });
 it("fills loaded saved sessions sequentially, skips drafts, and continues after one session fails", async () => {

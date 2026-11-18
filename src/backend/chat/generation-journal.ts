@@ -1,5 +1,13 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { MessagePart } from "@aiohub/llm-core";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
+import {
+  getMessageText,
+  getMessageReasoning,
+  normalizeMessageParts,
+} from "../../shared/chat/content";
+import { isDeepStrictEqual as equal } from "node:util";
 import { generationCommand } from "./generation-command";
 import { findCombinedGeneration } from "./generation-queue";
 import { settleGenerationToolCalls } from "./generation-tool-status";
@@ -9,6 +17,7 @@ import {
 } from "../../shared/chat/treeMutations";
 import {
   mergeGenerationSession,
+  replayState,
   type GenerationOwnedOutput,
 } from "./generation-merge";
 import type { SessionDatabase } from "./database";
@@ -23,6 +32,7 @@ import type {
   ChatGenerationBinding,
   ChatGenerationStatus,
   ChatGenerationEvent,
+  ChatGenerationPartUpdate,
   ChatGenerationCursor,
   ChatGenerationRead,
 } from "../../shared/runtime/chat-generation";
@@ -78,7 +88,7 @@ export interface ChatGenerationSeed {
 export const GENERATION_SCHEMA = `
 CREATE TABLE IF NOT EXISTS chat_generations(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,status TEXT NOT NULL,body_json TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS chat_generations_session ON chat_generations(session_id);
-CREATE TABLE IF NOT EXISTS chat_generation_streams(run_id TEXT NOT NULL,node_id TEXT NOT NULL,content TEXT NOT NULL,reasoning TEXT NOT NULL,content_offset INTEGER NOT NULL,reasoning_offset INTEGER NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(run_id,node_id));
+CREATE TABLE IF NOT EXISTS chat_generation_streams(run_id TEXT NOT NULL,node_id TEXT NOT NULL,parts_json TEXT NOT NULL,active_json TEXT NOT NULL DEFAULT '[]',bytes INTEGER NOT NULL,PRIMARY KEY(run_id,node_id));
 CREATE TABLE IF NOT EXISTS chat_generation_events(run_id TEXT NOT NULL,sequence INTEGER NOT NULL,body_json TEXT NOT NULL,PRIMARY KEY(run_id,sequence));
 `;
 const terminal = (status: ChatGenerationStatus) =>
@@ -86,6 +96,63 @@ const terminal = (status: ChatGenerationStatus) =>
 const integer = (value: unknown, min = 1): value is number =>
   Number.isSafeInteger(value) && Number(value) >= min;
 const clone = <T>(value: T): T => structuredClone(value);
+function validPart(part: MessagePart): boolean {
+  try {
+    normalizeMessageParts([part]);
+    return Buffer.byteLength(part.text) <= 32768;
+  } catch {
+    return false;
+  }
+}
+
+function matchesOutputHash(
+  node: ChatMessageNode,
+  expected: NonNullable<
+    ChatGenerationSnapshot["checkpointOutputHashes"]
+  >[string]
+) {
+  if (expected.replayHash !== undefined) {
+    return (
+      expected.contentHash === fingerprint(node.content) &&
+      expected.replayHash === fingerprint(replayState(node))
+    );
+  }
+  return (
+    expected.contentHash === fingerprint(getMessageText(node)) &&
+    expected.reasoningHash === fingerprint(getMessageReasoning(node))
+  );
+}
+
+function mergeStreamParts(
+  draft: MessagePart[],
+  streamed: MessagePart[]
+): MessagePart[] {
+  const conflict = () =>
+    fail(
+      "CHAT_GENERATION_OUTPUT_CONFLICT",
+      "生成内容与已接受增量冲突，请重新读取结果"
+    );
+  function includesInOrder(outer: MessagePart[], inner: MessagePart[]) {
+    let next = 0;
+    for (const part of outer) if (inner[next]?.id === part.id) next++;
+    return next === inner.length;
+  }
+  const draftContains = includesInOrder(draft, streamed);
+  if (!draftContains && !includesInOrder(streamed, draft)) return conflict();
+  const outer = draftContains ? draft : streamed;
+  const inner = new Map(
+    (draftContains ? streamed : draft).map((part) => [part.id, part])
+  );
+  return outer.map((part) => {
+    const known = inner.get(part.id);
+    if (!known) return part;
+    if (known.type !== part.type) return conflict();
+    if (part.text.startsWith(known.text)) return part;
+    if (known.text.startsWith(part.text)) return known;
+    return conflict();
+  });
+}
+
 /** The session transaction also accepts the run, receipts, checkpoints and ordered event journal. */
 export class ChatGenerationJournal {
   readonly ownerId = crypto.randomUUID();
@@ -98,13 +165,13 @@ export class ChatGenerationJournal {
   private projection(id: string) {
     return this.db
       .prepare(
-        "SELECT node_id,content,reasoning FROM chat_generation_streams WHERE run_id=? ORDER BY rowid"
+        "SELECT node_id,parts_json,active_json FROM chat_generation_streams WHERE run_id=? ORDER BY rowid"
       )
       .all(id)
       .map((row) => ({
         nodeId: String(row.node_id),
-        content: String(row.content),
-        reasoningContent: String(row.reasoning),
+        parts: normalizeMessageParts(JSON.parse(String(row.parts_json))),
+        activePartIds: JSON.parse(String(row.active_json)) as string[],
       }));
   }
   private checkpointHashes(
@@ -116,9 +183,7 @@ export class ChatGenerationJournal {
         id,
         {
           contentHash: fingerprint(session.nodes[id].content),
-          reasoningHash: fingerprint(
-            session.nodes[id].metadata?.reasoningContent ?? ""
-          ),
+          replayHash: fingerprint(replayState(session.nodes[id])),
         },
       ])
     );
@@ -126,12 +191,12 @@ export class ChatGenerationJournal {
   private setStream(
     record: ChatGenerationSnapshot,
     nodeId: string,
-    content: string,
-    reasoning: string
+    parts: MessagePart[]
   ) {
-    const bytes =
-      new TextEncoder().encode(content).byteLength +
-      new TextEncoder().encode(reasoning).byteLength;
+    const bytes = parts.reduce(
+      (total, part) => total + Buffer.byteLength(part.text, "utf8"),
+      0
+    );
     const previous = this.db
       .prepare(
         "SELECT bytes FROM chat_generation_streams WHERE run_id=? AND node_id=?"
@@ -145,19 +210,73 @@ export class ChatGenerationJournal {
       );
     this.db
       .prepare(
-        "INSERT INTO chat_generation_streams(run_id,node_id,content,reasoning,content_offset,reasoning_offset,bytes) VALUES(?,?,?,?,?,?,?) ON CONFLICT(run_id,node_id) DO UPDATE SET content=excluded.content,reasoning=excluded.reasoning,content_offset=excluded.content_offset,reasoning_offset=excluded.reasoning_offset,bytes=excluded.bytes"
+        "INSERT INTO chat_generation_streams(run_id,node_id,parts_json,bytes) VALUES(?,?,?,?) ON CONFLICT(run_id,node_id) DO UPDATE SET parts_json=excluded.parts_json,bytes=excluded.bytes"
       )
-      .run(
-        record.id,
-        nodeId,
-        content,
-        reasoning,
-        content.length,
-        reasoning.length,
-        bytes
-      );
+      .run(record.id, nodeId, JSON.stringify(parts), bytes);
   }
 
+  /** Run inside the repository's version-3 transaction after sessions are normalized. */
+  migrateOrderedStreamsNow() {
+    const db = this.db;
+    const columns = db
+      .prepare("PRAGMA table_info(chat_generation_streams)")
+      .all();
+    if (columns.some((row) => row.name === "reasoning")) {
+      db.exec(
+        "ALTER TABLE chat_generation_streams RENAME TO chat_generation_streams_v2;"
+      );
+      db.exec(GENERATION_SCHEMA);
+      const insert = db.prepare(
+        "INSERT INTO chat_generation_streams(run_id,node_id,parts_json,bytes) VALUES(?,?,?,?)"
+      );
+      for (const row of db
+        .prepare(
+          "SELECT run_id,node_id,content,reasoning,bytes FROM chat_generation_streams_v2 ORDER BY rowid"
+        )
+        .all()) {
+        insert.run(
+          row.run_id,
+          row.node_id,
+          JSON.stringify(normalizeMessageParts(row.content, row.reasoning)),
+          row.bytes
+        );
+      }
+      db.exec("DROP TABLE chat_generation_streams_v2;");
+    }
+    db.exec("DELETE FROM chat_generation_events;");
+    const update = db.prepare(
+      "UPDATE chat_generations SET body_json=? WHERE id=?"
+    );
+    for (const row of db
+      .prepare(
+        "SELECT g.body_json,s.document_json FROM chat_generations g LEFT JOIN sessions s ON s.id=g.session_id"
+      )
+      .all()) {
+      const record = JSON.parse(
+        String(row.body_json)
+      ) as ChatGenerationSnapshot;
+      record.ownerId = crypto.randomUUID();
+      if (row.document_json && record.checkpointOutputHashes) {
+        const document = JSON.parse(
+          String(row.document_json)
+        ) as SessionDocument;
+        if (
+          record.nodeIds.every(
+            (id) =>
+              document.nodes[id] &&
+              record.checkpointOutputHashes![id] &&
+              matchesOutputHash(
+                document.nodes[id],
+                record.checkpointOutputHashes![id]
+              )
+          )
+        ) {
+          this.checkpointHashes(record, document);
+        }
+      }
+      update.run(JSON.stringify(record), record.id);
+    }
+  }
   private get db() {
     return this.ports.database();
   }
@@ -331,8 +450,10 @@ export class ChatGenerationJournal {
                     current.document.nodes[command.targetNodeId].parentId ||
                   current.document.nodes[command.targetNodeId].role !==
                     "assistant" ||
-                  assistant.content !==
+                  !equal(
+                    assistant.content,
                     current.document.nodes[command.targetNodeId].content
+                  )
                 : assistant.id !== command.targetNodeId)
         )
           fail(
@@ -385,12 +506,7 @@ export class ChatGenerationJournal {
               grouped.assistantNodeId,
             ];
             for (const id of preparation)
-              this.setStream(
-                grouped,
-                id,
-                document.nodes[id].content,
-                document.nodes[id].metadata?.reasoningContent ?? ""
-              );
+              this.setStream(grouped, id, document.nodes[id].content);
           }
           grouped.sessionRevision = saved.revision;
           grouped.revision++;
@@ -467,12 +583,7 @@ export class ChatGenerationJournal {
             : {}),
         };
         for (const id of record.nodeIds)
-          this.setStream(
-            record,
-            id,
-            document.nodes[id].content,
-            document.nodes[id].metadata?.reasoningContent ?? ""
-          );
+          this.setStream(record, id, document.nodes[id].content);
         this.checkpointHashes(record, document);
         this.write(record, { type: "status" });
         return accepted;
@@ -655,34 +766,14 @@ export class ChatGenerationJournal {
           for (const id of ids) {
             const node = document.nodes[id];
             const stream = streams.get(id);
-            const reasoning = node.metadata?.reasoningContent ?? "";
             if (
               stream &&
               !command.replaceOutput &&
               !command.replaceOutputNodes?.includes(id)
             ) {
-              if (stream.content.startsWith(node.content))
-                node.content = stream.content;
-              else if (!node.content.startsWith(stream.content))
-                fail(
-                  "CHAT_GENERATION_OUTPUT_CONFLICT",
-                  "生成正文与已接受增量冲突，请重新读取结果"
-                );
-              if (stream.reasoningContent.startsWith(reasoning)) {
-                (node.metadata ??= {}).reasoningContent =
-                  stream.reasoningContent;
-              } else if (!reasoning.startsWith(stream.reasoningContent))
-                fail(
-                  "CHAT_GENERATION_OUTPUT_CONFLICT",
-                  "推理内容与已接受增量冲突，请重新读取结果"
-                );
+              node.content = mergeStreamParts(node.content, stream.parts);
             }
-            this.setStream(
-              record,
-              id,
-              node.content,
-              node.metadata?.reasoningContent ?? ""
-            );
+            this.setStream(record, id, node.content);
           }
           record.nodeIds = [...ids];
           document.history = current.document.history;
@@ -703,7 +794,12 @@ export class ChatGenerationJournal {
         }
         if (command.error !== undefined) record.error = command.error;
         record.revision++;
-        this.write(record, { type: command.session ? "checkpoint" : "status" });
+        this.write(record, {
+          type: command.session ? "checkpoint" : "status",
+          ...(command.replaceOutput || command.replaceOutputNodes?.length
+            ? { refreshOutput: true }
+            : {}),
+        });
         return {
           snapshot: clone(record),
           ...(acceptedSession ? { session: clone(acceptedSession) } : {}),
@@ -716,18 +812,26 @@ export class ChatGenerationJournal {
     expectedRevision: number;
     ownerId: string;
     nodeId: string;
-    delta: string;
-    offset: number;
-    isReasoning: boolean;
+    update: ChatGenerationPartUpdate;
   }): Promise<ChatGenerationSnapshot> {
     assertArguments(input);
-    const command = clone(input);
+    const { update, ...command } = clone(input);
     if (
-      typeof command.delta !== "string" ||
-      !command.delta ||
-      new TextEncoder().encode(command.delta).byteLength > 32768 ||
-      !integer(command.offset, 0) ||
-      typeof command.isReasoning !== "boolean"
+      !update ||
+      !(
+        update.type === "part-start" ||
+        update.type === "part-end" ||
+        update.type === "part-delta"
+      ) ||
+      (update.type === "part-start"
+        ? !integer(update.index, 0) || !validPart(update.part)
+        : typeof update.partId !== "string" ||
+          !update.partId ||
+          (update.type === "part-delta" &&
+            (!integer(update.offset, 0) ||
+              typeof update.delta !== "string" ||
+              !update.delta ||
+              Buffer.byteLength(update.delta) > 32768)))
     )
       fail("INVALID_CHAT_GENERATION", "生成增量无效或过大");
     return this.ports.track(async () => {
@@ -744,46 +848,52 @@ export class ChatGenerationJournal {
           fail("INVALID_CHAT_GENERATION", "当前生成状态无法接收流式输出");
         const stream = this.db
           .prepare(
-            "SELECT content_offset,reasoning_offset FROM chat_generation_streams WHERE run_id=? AND node_id=?"
+            "SELECT parts_json,active_json FROM chat_generation_streams WHERE run_id=? AND node_id=?"
           )
           .get(record.id, command.nodeId);
-        if (
-          !stream ||
-          stream[
-            command.isReasoning ? "reasoning_offset" : "content_offset"
-          ] !== command.offset
-        )
+        if (!stream)
           fail(
             "CHAT_GENERATION_OFFSET_CONFLICT",
             "生成增量位置已变化，请重新读取结果"
           );
-        const bytes = new TextEncoder().encode(command.delta).byteLength;
-        record.streamBytes += bytes;
-        if (record.streamBytes > 64 * 1024 * 1024)
-          fail(
-            "CHAT_GENERATION_OUTPUT_LIMIT",
-            "本次生成内容过大，请减少输出长度后重试"
-          );
-        const sql = command.isReasoning
-          ? "UPDATE chat_generation_streams SET reasoning=reasoning||?,reasoning_offset=reasoning_offset+?,bytes=bytes+? WHERE run_id=? AND node_id=?"
-          : "UPDATE chat_generation_streams SET content=content||?,content_offset=content_offset+?,bytes=bytes+? WHERE run_id=? AND node_id=?";
-        this.db
-          .prepare(sql)
-          .run(
-            command.delta,
-            command.delta.length,
-            bytes,
-            record.id,
-            command.nodeId
-          );
+        const parts = normalizeMessageParts(
+          JSON.parse(String(stream.parts_json))
+        );
+        const active = new Set<string>(JSON.parse(String(stream.active_json)));
+        if (update.type === "part-start") {
+          if (
+            update.index > parts.length ||
+            parts.some((part) => part.id === update.part.id)
+          )
+            fail(
+              "CHAT_GENERATION_OFFSET_CONFLICT",
+              "生成内容块位置已变化，请重新读取结果"
+            );
+          parts.splice(update.index, 0, update.part);
+          active.add(update.part.id);
+        } else {
+          const part = parts.find((item) => item.id === update.partId);
+          if (
+            !part ||
+            (update.type === "part-delta" && part.text.length !== update.offset)
+          )
+            fail(
+              "CHAT_GENERATION_OFFSET_CONFLICT",
+              "生成增量位置已变化，请重新读取结果"
+            );
+          if (update.type === "part-delta") part.text += update.delta;
+          else active.delete(update.partId);
+        }
+        if (update.type !== "part-end")
+          this.setStream(record, command.nodeId, parts);
+        if (update.type !== "part-delta")
+          this.db
+            .prepare(
+              "UPDATE chat_generation_streams SET active_json=? WHERE run_id=? AND node_id=?"
+            )
+            .run(JSON.stringify([...active]), record.id, command.nodeId);
         record.revision++;
-        this.write(record, {
-          type: "delta",
-          nodeId: command.nodeId,
-          delta: command.delta,
-          offset: command.offset,
-          isReasoning: command.isReasoning,
-        });
+        this.write(record, { ...update, nodeId: command.nodeId });
         return clone(record);
       });
     });
@@ -805,7 +915,7 @@ export class ChatGenerationJournal {
             )
             .get(id)?.first ?? snapshot.sequence + 1
         );
-        const reconcile =
+        let reconcile =
           !cursor ||
           cursor.ownerId !== snapshot.ownerId ||
           cursor.sequence < first - 1 ||
@@ -817,9 +927,13 @@ export class ChatGenerationJournal {
                 "SELECT body_json FROM chat_generation_events WHERE run_id=? AND sequence>? ORDER BY sequence LIMIT 128"
               )
               .all(id, cursor!.sequence);
-        const events = rows.map(
+        let events = rows.map(
           (row) => JSON.parse(String(row.body_json)) as ChatGenerationEvent
         );
+        if (events.some((event) => event.refreshOutput)) {
+          reconcile = true;
+          events = [];
+        }
         const sequence = reconcile
           ? snapshot.sequence
           : (events[events.length - 1]?.sequence ?? cursor!.sequence);
@@ -850,13 +964,7 @@ export class ChatGenerationJournal {
           record.nodeIds.some((id) => {
             const node = current.document.nodes[id],
               expected = record.checkpointOutputHashes![id];
-            return (
-              !node ||
-              !expected ||
-              expected.contentHash !== fingerprint(node.content) ||
-              expected.reasoningHash !==
-                fingerprint(node.metadata?.reasoningContent ?? "")
-            );
+            return !node || !expected || !matchesOutputHash(node, expected);
           })
         )
           fail(
@@ -866,8 +974,8 @@ export class ChatGenerationJournal {
         for (const stream of this.projection(record.id)) {
           const node = current.document.nodes[stream.nodeId];
           if (!node) continue;
-          node.content = stream.content;
-          (node.metadata ??= {}).reasoningContent = stream.reasoningContent;
+          node.content = stream.parts;
+          node.metadata ??= {};
           settleGenerationToolCalls(node, status, reason);
           if (
             node.status === "waiting" ||
@@ -1025,6 +1133,12 @@ export class ChatGenerationJournal {
         "SELECT name FROM restored.sqlite_master WHERE type='table' AND name='chat_generation_streams'"
       )
       .get();
+    const orderedStreams =
+      hasStreams &&
+      this.db
+        .prepare("PRAGMA restored.table_info(chat_generation_streams)")
+        .all()
+        .some((column) => column.name === "parts_json");
     for (const row of this.db
       .prepare(
         "SELECT id,session_id,status,body_json FROM restored.chat_generations"
@@ -1069,7 +1183,9 @@ export class ChatGenerationJournal {
       if (!hasStreams) fail("INVALID_SESSION_ARCHIVE", "生成输出备份缺失");
       const streams = this.db
         .prepare(
-          "SELECT node_id,content,reasoning FROM restored.chat_generation_streams WHERE run_id=?"
+          orderedStreams
+            ? "SELECT node_id,parts_json FROM restored.chat_generation_streams WHERE run_id=?"
+            : "SELECT node_id,content,reasoning FROM restored.chat_generation_streams WHERE run_id=?"
         )
         .all(record.id);
       if (
@@ -1079,18 +1195,17 @@ export class ChatGenerationJournal {
         fail("INVALID_SESSION_ARCHIVE", "生成输出备份不完整");
       for (const stream of streams) {
         identity(stream.node_id);
-        if (
-          !record.nodeIds.includes(String(stream.node_id)) ||
-          typeof stream.content !== "string" ||
-          typeof stream.reasoning !== "string"
-        )
+        if (!record.nodeIds.includes(String(stream.node_id)))
           fail("INVALID_SESSION_ARCHIVE", "生成输出备份无效");
-        this.setStream(
-          record,
-          String(stream.node_id),
-          stream.content,
-          stream.reasoning
-        );
+        let parts: MessagePart[];
+        try {
+          parts = orderedStreams
+            ? normalizeMessageParts(JSON.parse(String(stream.parts_json)))
+            : normalizeMessageParts(stream.content, stream.reasoning);
+        } catch {
+          fail("INVALID_SESSION_ARCHIVE", "生成输出备份无效");
+        }
+        this.setStream(record, String(stream.node_id), parts);
       }
       if (record.streamBytes !== expectedBytes)
         fail("INVALID_SESSION_ARCHIVE", "生成输出备份大小不一致");
@@ -1188,7 +1303,9 @@ export class ChatGenerationJournal {
             ) ||
             !output ||
             !/^[a-f0-9]{64}$/.test(output.contentHash) ||
-            !/^[a-f0-9]{64}$/.test(output.reasoningHash)
+            !/^[a-f0-9]{64}$/.test(
+              output.replayHash ?? output.reasoningHash ?? ""
+            )
           );
         })
       )

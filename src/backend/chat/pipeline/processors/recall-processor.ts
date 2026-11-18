@@ -12,6 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  editRequestMessage,
+  requestBody,
+  joinedRequestContent,
+} from "../../../../shared/chat/request-content";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import type {
   ContextProcessor,
@@ -52,14 +57,31 @@ export function createRecallProcessors({
     position: "context_head" | "before_last_user"
   ) {
     const content = raws.join("\n");
+    const appendToSystem = (message: ProcessableMessage) => {
+      const body = requestBody(message.content);
+      const end = body.trimEnd().length;
+      if (
+        Array.isArray(message.content) &&
+        !message.content.some((part) => part.type === "text")
+      ) {
+        message.content = joinedRequestContent(
+          [message.content, content],
+          "\n\n"
+        );
+      } else {
+        editRequestMessage(message, [
+          { start: end, end: body.length, text: "\n\n" + content },
+        ]);
+      }
+    };
     if (position === "before_last_user") {
       const lastUserIndex = messages
         .map((message) => message.role)
         .lastIndexOf("user");
       const previous =
         lastUserIndex > 0 ? messages[lastUserIndex - 1] : undefined;
-      if (previous?.role === "system" && typeof previous.content === "string") {
-        previous.content = `${previous.content.trimEnd()}\n\n${content}`;
+      if (previous?.role === "system") {
+        appendToSystem(previous);
         return;
       }
       messages.splice(Math.max(0, lastUserIndex), 0, {
@@ -74,8 +96,8 @@ export function createRecallProcessors({
       .map((message) => message.role)
       .lastIndexOf("system");
     const system = lastSystemIndex >= 0 ? messages[lastSystemIndex] : undefined;
-    if (system && typeof system.content === "string") {
-      system.content = `${system.content.trimEnd()}\n\n${content}`;
+    if (system) {
+      appendToSystem(system);
       return;
     }
     messages.unshift({ role: "user", content, sourceType: "depth_injection" });
@@ -95,17 +117,14 @@ export function createRecallProcessors({
       )
       .lastIndexOf("user");
     if (userIndex < 0) return { userText: "", aiText: "" };
-    const userText =
-      typeof history[userIndex].content === "string"
-        ? history[userIndex].content.trim()
-        : "";
+    const userText = requestBody(history[userIndex].content).trim();
     let aiText = "";
     for (let index = userIndex - 1; index >= 0; index--) {
       const message = history[index];
-      if (message.role !== "assistant" || typeof message.content !== "string") {
+      if (message.role !== "assistant") {
         continue;
       }
-      aiText = message.content.trim();
+      aiText = requestBody(message.content).trim();
       if (aiText) break;
     }
     return { userText, aiText };
@@ -116,7 +135,13 @@ export function createRecallProcessors({
     reportErrors: boolean
   ): RecallPlaceholder[] {
     const placeholders: RecallPlaceholder[] = [];
-    for (const token of scanRetrievalEnvelopes(context.messages, "recall")) {
+    for (const token of scanRetrievalEnvelopes(
+      context.messages.map((message) => ({
+        sourceType: message.sourceType,
+        content: requestBody(message.content),
+      })),
+      "recall"
+    )) {
       try {
         placeholders.push(
           parseRecallPlaceholder(token.raw, token.messageIndex)
@@ -149,12 +174,10 @@ export function createRecallProcessors({
       const config = context.agentConfig.recallConfig;
       const settings = context.agentConfig.recallSettings;
       context.messages.forEach((message, messageIndex) => {
-        if (
-          message.sourceType === "session_history" ||
-          typeof message.content !== "string"
-        )
-          return;
-        const candidates = message.content.match(LEGACY_RECALL_ENVELOPE);
+        if (message.sourceType === "session_history") return;
+        const candidates = requestBody(message.content).match(
+          LEGACY_RECALL_ENVELOPE
+        );
         for (const raw of candidates?.filter(isLegacyRecallEnvelope) ?? []) {
           context.logs.push({
             processorId: this.id,
@@ -237,8 +260,8 @@ export function createRecallProcessors({
         (message) => message.sourceType === "session_history"
       );
       const recentMessageTexts = sessionHistory
-        .filter((message) => typeof message.content === "string")
-        .map((message) => message.content as string);
+        .map((message) => requestBody(message.content))
+        .filter(Boolean);
       const turnCount = sessionHistory.filter(
         (message) =>
           ((useHistoryRole ? message._historyRole : undefined) ??
@@ -305,7 +328,9 @@ export function createRecallProcessors({
           resolvePlaceholderRetrieval(request)
         );
         const message = context.messages[placeholder.messageIndex];
-        if (message && typeof message.content === "string") {
+        if (message) {
+          const start = requestBody(message.content).indexOf(placeholder.raw);
+          if (start < 0) continue;
           if (context.traceProcessor) {
             (message._snapshotFragments ??= []).push({
               sourceType: "recall",
@@ -318,10 +343,13 @@ export function createRecallProcessors({
               content: response.activated ? response.content : "",
             });
           }
-          message.content = message.content.replace(
-            placeholder.raw,
-            response.activated ? response.content : ""
-          );
+          editRequestMessage(message, [
+            {
+              start,
+              end: start + placeholder.raw.length,
+              text: response.activated ? response.content : "",
+            },
+          ]);
         }
       }
       if (autoMessage && typeof autoMessage.content === "string") {

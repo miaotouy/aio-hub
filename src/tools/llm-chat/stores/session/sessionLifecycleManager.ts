@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getMessageText } from "../../../../shared/chat/content";
 import { ref, type Ref } from "vue";
 import type { RecoveryState } from "../../../../shared/chat/types/persistence";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
@@ -91,8 +92,7 @@ export function repairInterruptedGeneratingNodes(
     ) {
       continue;
     }
-    const hasContent =
-      typeof node.content === "string" && node.content.trim().length > 0;
+    const hasContent = getMessageText(node).trim().length > 0;
     node.status = hasContent ? "complete" : "error";
     node.updatedAt = now;
     if (!hasContent) {

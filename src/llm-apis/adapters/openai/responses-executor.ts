@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
   executeProviderRequest,
@@ -139,7 +140,13 @@ function buildCoreRequest(options: LlmRequestOptions): CoreLlmRequest {
   return {
     model: options.modelId,
     messages,
-    stream: Boolean(options.stream && options.onStream),
+    stream: Boolean(
+      options.stream &&
+      (options.onMessagePart ||
+        options.onStream ||
+        options.onReasoningStream ||
+        options.onPartialImage)
+    ),
     maxTokens: options.maxTokens,
     maxCompletionTokens: options.maxCompletionTokens,
     temperature: options.temperature,
@@ -202,46 +209,46 @@ function toCoreMessage(message: LlmMessage): CoreLlmMessage {
 function toCoreContents(
   contents: LlmMessageContent[]
 ): CoreLlmMessageContent[] {
-  const parsed = parseMessageContents(contents);
-  return [
-    ...parsed.textParts.map((part) => ({
-      type: "text" as const,
-      text: part.text,
-    })),
-    ...parsed.imageParts.map((part) => ({
-      type: "image" as const,
-      source: buildBase64DataUrl(toBase64(part.base64), part.mimeType),
-    })),
-    ...parsed.documentParts.map((part) => ({
-      type: "document" as const,
-      source: toJsonValue(part.source) ?? {},
-    })),
-    ...parsed.audioParts.map((part) => ({
-      type: "audio" as const,
-      source: toJsonValue(part.source) ?? {},
-    })),
-    ...parsed.videoParts.map((part) => ({
-      type: "video" as const,
-      source: toJsonValue(part.source) ?? {},
-      metadata: toJsonValue(part.videoMetadata),
-    })),
-    ...parsed.toolUseParts.map((part) => ({
-      type: "tool_use" as const,
-      id: part.id,
-      name: part.name,
-      input: toJsonValue(part.input) ?? {},
-    })),
-    ...parsed.toolResultParts.map((part) => ({
-      type: "tool_result" as const,
-      toolUseId: part.id,
-      name: part.name,
-      content:
-        typeof part.content === "string"
-          ? part.content
-          : (toJsonValue(part.content) ?? []),
-      isError: part.isError,
-    })),
-  ];
+  return contents.flatMap((content): CoreLlmMessageContent[] => {
+    if (content.type === "text" || content.type === "reasoning")
+      return content.text ? [{ type: content.type, text: content.text }] : [];
+    const parsed = parseMessageContents([content]);
+    return [
+      ...parsed.imageParts.map((part) => ({
+        type: "image" as const,
+        source: buildBase64DataUrl(toBase64(part.base64), part.mimeType),
+      })),
+      ...parsed.documentParts.map((part) => ({
+        type: "document" as const,
+        source: toJsonValue(part.source) ?? {},
+      })),
+      ...parsed.audioParts.map((part) => ({
+        type: "audio" as const,
+        source: toJsonValue(part.source) ?? {},
+      })),
+      ...parsed.videoParts.map((part) => ({
+        type: "video" as const,
+        source: toJsonValue(part.source) ?? {},
+        metadata: toJsonValue(part.videoMetadata),
+      })),
+      ...parsed.toolUseParts.map((part) => ({
+        type: "tool_use" as const,
+        id: part.id,
+        name: part.name,
+        input: toJsonValue(part.input) ?? {},
+      })),
+      ...parsed.toolResultParts.map((part) => ({
+        type: "tool_result" as const,
+        toolUseId: part.id,
+        name: part.name,
+        content:
+          typeof part.content === "string"
+            ? part.content
+            : (toJsonValue(part.content) ?? []),
+        isError: part.isError,
+      })),
+    ];
+  });
 }
 
 function buildImageGenerationTool(
@@ -277,10 +284,7 @@ function mapStreamEvent(
   event: LlmStreamEvent,
   options: LlmRequestOptions
 ): void {
-  if (event.type === "text-delta") options.onStream?.(event.delta);
-  if (event.type === "reasoning-delta") {
-    options.onReasoningStream?.(event.delta);
-  }
+  dispatchMessageContentEvent(options, event);
   if (event.type === "partial-image") {
     const data = toPartialImageDataUrl(event.asset);
     if (!data) return;
@@ -302,6 +306,7 @@ function mapCoreResponse(
   const images = response.images?.map(mapImage);
   return {
     content: response.content,
+    parts: response.parts,
     reasoningContent: response.reasoningContent,
     reasoningArtifacts: extractOpenAiResponsesReasoningArtifacts(
       output,

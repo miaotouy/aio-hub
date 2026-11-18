@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -118,7 +119,7 @@ it("copies the complete private tree, rebinds explicit own references and saves 
         parentId: null,
         childrenIds: [],
         role: "system",
-        content: "  <char> {{USER}} " + uri,
+        content: textMessageParts("  <char> {{USER}} " + uri),
         status: "complete",
       },
     ],

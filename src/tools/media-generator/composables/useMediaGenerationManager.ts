@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getMessageText } from "../../../shared/chat/content";
 import { invokeAsset } from "@/services/backend-assets-client";
 import { computed, ref } from "vue";
 import { v4 as uuidv4 } from "uuid";
@@ -342,7 +343,7 @@ export function useMediaGenerationManager() {
       context.map(async (m) => {
         const contentParts: LlmMessageContent[] = [];
         if (m.content) {
-          contentParts.push({ type: "text", text: m.content });
+          contentParts.push({ type: "text", text: getMessageText(m) });
         }
 
         const imageParts = await Promise.all(

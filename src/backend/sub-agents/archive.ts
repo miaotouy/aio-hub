@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "../../shared/chat/content";
 import { clearSubAgentSummary } from "../../shared/runtime/sub-agents";
 import type { SessionDatabase } from "../chat/database";
 import type { SessionDocument } from "../../shared/runtime/sessions";
@@ -288,7 +289,7 @@ export function restoreSubAgentsNow(
             .filter((node) => node?.role === "assistant");
           snapshot.state = snapshot.phase = "completed";
           snapshot.lastOperationSummary =
-            replies[replies.length - 1]?.content
+            getMessageText(replies[replies.length - 1] ?? { content: [] })
               .replace(/\s+/g, " ")
               .slice(0, 160) || "子任务已完成";
           snapshot.result = {

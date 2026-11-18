@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
@@ -30,7 +31,7 @@ function message(
     parentId,
     childrenIds: [],
     role,
-    content: status === "waiting" ? "" : id,
+    content: textMessageParts(status === "waiting" ? "" : id),
     status,
   };
 }

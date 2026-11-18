@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { computed, ref, watch, provide, nextTick, inject } from "vue";
 import { useResizeObserver } from "@vueuse/core";
@@ -101,7 +102,7 @@ provide("chatSettings", settings);
 // 编辑状态
 const isExpanded = ref(false);
 const isEditing = ref(false);
-const editedContent = ref(props.message.content);
+const editedContent = ref(getMessageText(props.message));
 
 // ----- 背景分块渲染逻辑 (规避超长消息 backdrop-filter 失效) -----
 const messageRef = ref<HTMLElement | null>(null);
@@ -223,7 +224,7 @@ const formattedTime = computed(() => {
 const startEdit = () => {
   if (isSessionReadOnly.value) return;
   isExpanded.value = true;
-  editedContent.value = props.message.content;
+  editedContent.value = getMessageText(props.message);
   isEditing.value = true;
 };
 
@@ -238,7 +239,7 @@ const saveEdit = () => {
     isEditing.value = false;
     return;
   }
-  if (editedContent.value !== props.message.content) {
+  if (editedContent.value !== getMessageText(props.message)) {
     emit("update-content", editedContent.value);
   }
   isEditing.value = false;
@@ -251,7 +252,7 @@ const handleRoleChange = (role: MessageRole) => {
 };
 
 watch(
-  () => props.message.content,
+  () => getMessageText(props.message),
   (newVal) => {
     if (!isEditing.value) {
       editedContent.value = newVal;
@@ -430,7 +431,7 @@ defineExpose({
           <RichTextRenderer
             suspend-on-deactivate
             v-bind="rendererSettingsProps"
-            :content="message.content"
+            :content="getMessageText(message)"
             :regex-rules="processedRules"
             :llm-think-rules="llmThinkRules"
             :style-options="richTextStyleOptions"

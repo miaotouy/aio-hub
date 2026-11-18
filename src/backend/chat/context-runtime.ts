@@ -1,3 +1,4 @@
+import { requestText } from "../../shared/chat/request-content";
 import { sessionIndex } from "./document";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
@@ -268,13 +269,7 @@ export class ChatContextRuntime {
       const totals = await Promise.all(
         context.messages.map((message) =>
           scope!.tokens.calculateMessageTokens(
-            typeof message.content === "string"
-              ? message.content
-              : message.content
-                  .filter((part) => part.type === "text")
-                  .map((part) => part.text)
-                  .filter(Boolean)
-                  .join("\n"),
+            requestText(message),
             modelId,
             message._attachments ?? [],
             maxImageDimension === undefined ? undefined : { maxImageDimension }

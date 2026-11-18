@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../../../shared/chat/content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   label: "main",
@@ -50,7 +51,7 @@ const snapshot = (): SessionSnapshot => ({
         id: "root",
         parentId: null,
         childrenIds: ["a", "b"],
-        content: "",
+        content: [],
         role: "system",
         status: "complete",
       },
@@ -58,7 +59,7 @@ const snapshot = (): SessionSnapshot => ({
         id: "a",
         parentId: "root",
         childrenIds: [],
-        content: "A",
+        content: textMessageParts("A"),
         role: "assistant",
         status: "complete",
       },
@@ -66,7 +67,7 @@ const snapshot = (): SessionSnapshot => ({
         id: "b",
         parentId: "root",
         childrenIds: [],
-        content: "B",
+        content: textMessageParts("B"),
         role: "assistant",
         status: "complete",
       },
@@ -130,7 +131,7 @@ describe("session command adapter", () => {
       parentId: "a",
       childrenIds: [],
       role: "user",
-      content: "指导",
+      content: textMessageParts("指导"),
     };
     next.detail.activeLeafId = "guidance";
     state.client.get.mockResolvedValue(structuredClone(next));
@@ -149,9 +150,9 @@ describe("session command adapter", () => {
     const owner = await storage();
     const first = (await owner.loadSession("session"))!;
     const stale = structuredClone(first);
-    first.detail.nodes.a.content = "First edit";
+    first.detail.nodes.a.content = textMessageParts("First edit");
     await owner.persistSession(first.index, first.detail);
-    first.detail.nodes.a.content = "Next edit";
+    first.detail.nodes.a.content = textMessageParts("Next edit");
     await owner.persistSession(first.index, first.detail);
     expect(
       state.client.save.mock.calls.map(([command]) => command.expectedRevision)
@@ -162,7 +163,7 @@ describe("session command adapter", () => {
       detail: { ...snapshot().detail, repositoryRevision: 9 },
     });
     await owner.loadSession("session");
-    stale.detail.nodes.a.content = "Stale edit";
+    stale.detail.nodes.a.content = textMessageParts("Stale edit");
     state.client.save.mockRejectedValueOnce(
       Object.assign(new Error("Conflict"), {
         code: "SESSION_REVISION_CONFLICT",
@@ -172,12 +173,14 @@ describe("session command adapter", () => {
       owner.persistSession(stale.index, stale.detail)
     ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
     expect(state.client.save.mock.lastCall![0].expectedRevision).toBe(1);
-    expect(stale.detail.nodes.a.content).toBe("Stale edit");
+    expect(stale.detail.nodes.a.content).toEqual(
+      textMessageParts("Stale edit")
+    );
   });
   it("reuses the operation after a lost acknowledgement and waits for acceptance before exposing the new version", async () => {
     const owner = await storage();
     const current = (await owner.loadSession("session"))!;
-    current.detail.nodes.a.content = "Accepted eventually";
+    current.detail.nodes.a.content = textMessageParts("Accepted eventually");
     state.client.save.mockRejectedValueOnce(new Error("Lost acknowledgement"));
     await expect(
       owner.persistSession(current.index, current.detail)
@@ -194,12 +197,12 @@ describe("session command adapter", () => {
 it("resolves a lost content acknowledgement before accepting a newer checkpoint", async () => {
   const owner = await storage();
   const current = (await owner.loadSession("session"))!;
-  current.detail.nodes.a.content = "First";
+  current.detail.nodes.a.content = textMessageParts("First");
   state.client.save.mockRejectedValueOnce(new Error("Lost acknowledgement"));
   await expect(
     owner.persistSession(current.index, current.detail)
   ).rejects.toThrow();
-  current.detail.nodes.a.content = "Second";
+  current.detail.nodes.a.content = textMessageParts("Second");
   await owner.persistSession(current.index, current.detail);
   expect(
     state.client.save.mock.calls.map(([command]) => command.expectedRevision)
@@ -207,8 +210,8 @@ it("resolves a lost content acknowledgement before accepting a newer checkpoint"
   expect(state.client.save.mock.calls[1][0]).toEqual(
     state.client.save.mock.calls[0][0]
   );
-  expect(state.client.save.mock.calls[2][0].session.nodes.a.content).toBe(
-    "Second"
+  expect(state.client.save.mock.calls[2][0].session.nodes.a.content).toEqual(
+    textMessageParts("Second")
   );
   expect(current.detail.repositoryRevision).toBe(3);
 });
@@ -228,7 +231,7 @@ it("replays metadata and folder commands, serializes folder versions and keeps c
   expect(state.client.updateIndex.mock.calls[1][0]).toEqual(
     state.client.updateIndex.mock.calls[0][0]
   );
-  current.detail.nodes.a.content = "After metadata";
+  current.detail.nodes.a.content = textMessageParts("After metadata");
   await owner.persistSession(current.index, current.detail);
   expect(state.client.save.mock.lastCall![0].expectedRevision).toBe(3);
   const first = [
@@ -305,7 +308,7 @@ describe("accepted tree projection adapter", () => {
   const accepted = () => {
     const next = snapshot();
     next.index.repositoryRevision = next.detail.repositoryRevision = 2;
-    next.detail.nodes.a.content = "Accepted edit";
+    next.detail.nodes.a.content = textMessageParts("Accepted edit");
     return {
       receipt: {
         id: "session",
@@ -335,13 +338,15 @@ describe("accepted tree projection adapter", () => {
     await vi.waitFor(() =>
       expect(state.client.mutateTree).toHaveBeenCalledOnce()
     );
-    expect(current.detail.nodes.a.content).toBe("A");
+    expect(current.detail.nodes.a.content).toEqual(textMessageParts("A"));
     expect(current.detail.repositoryRevision).toBe(1);
     current.detail.activeLeafId = "b";
     current.detail.nodes.root.lastSelectedChildId = "b";
     finish(accepted());
     await job;
-    expect(current.detail.nodes.a.content).toBe("Accepted edit");
+    expect(current.detail.nodes.a.content).toEqual(
+      textMessageParts("Accepted edit")
+    );
     expect(current.detail.activeLeafId).toBe("b");
     expect(current.detail.nodes.root.lastSelectedChildId).toBe("b");
     expect(current.detail.repositoryRevision).toBe(2);
@@ -364,14 +369,16 @@ describe("accepted tree projection adapter", () => {
         nodeId: "a",
       })
     ).rejects.toThrow("Connection lost");
-    expect(current.detail.nodes.a.content).toBe("A");
+    expect(current.detail.nodes.a.content).toEqual(textMessageParts("A"));
     await owner.persistSession(current.index, current.detail);
     expect(state.client.mutateTree).toHaveBeenCalledTimes(2);
     expect(state.client.mutateTree.mock.calls[1][0]).toEqual(
       state.client.mutateTree.mock.calls[0][0]
     );
     expect(state.client.save).not.toHaveBeenCalled();
-    expect(current.detail.nodes.a.content).toBe("Accepted edit");
+    expect(current.detail.nodes.a.content).toEqual(
+      textMessageParts("Accepted edit")
+    );
     expect(current.detail.repositoryRevision).toBe(2);
   });
   it("preserves content changed during an accepted command without rebasing the local draft", async () => {
@@ -394,10 +401,14 @@ describe("accepted tree projection adapter", () => {
     await vi.waitFor(() =>
       expect(state.client.mutateTree).toHaveBeenCalledOnce()
     );
-    current.detail.nodes.a.content = "Unsaved streaming content";
+    current.detail.nodes.a.content = textMessageParts(
+      "Unsaved streaming content"
+    );
     finish(accepted());
     await rejection;
-    expect(current.detail.nodes.a.content).toBe("Unsaved streaming content");
+    expect(current.detail.nodes.a.content).toEqual(
+      textMessageParts("Unsaved streaming content")
+    );
     expect(current.detail.nodes.b).toBeDefined();
     expect(current.detail.repositoryRevision).toBe(1);
   });
@@ -415,7 +426,7 @@ describe("accepted tree projection adapter", () => {
       })
     ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
     expect(current.detail.repositoryRevision).toBe(1);
-    expect(current.detail.nodes.a.content).toBe("A");
+    expect(current.detail.nodes.a.content).toEqual(textMessageParts("A"));
   });
 });
 
@@ -425,10 +436,10 @@ it("serializes consecutive tree intents through only this draft's own accepted p
   const first = snapshot(),
     second = snapshot();
   first.index.repositoryRevision = first.detail.repositoryRevision = 2;
-  first.detail.nodes.a.content = "First command";
+  first.detail.nodes.a.content = textMessageParts("First command");
   second.index.repositoryRevision = second.detail.repositoryRevision = 3;
-  second.detail.nodes.a.content = "First command";
-  second.detail.nodes.b.content = "Second command";
+  second.detail.nodes.a.content = textMessageParts("First command");
+  second.detail.nodes.b.content = textMessageParts("Second command");
   state.client.mutateTree
     .mockResolvedValueOnce({
       receipt: {
@@ -465,8 +476,12 @@ it("serializes consecutive tree intents through only this draft's own accepted p
       ([command]) => command.expectedRevision
     )
   ).toEqual([1, 2]);
-  expect(current.detail.nodes.a.content).toBe("First command");
-  expect(current.detail.nodes.b.content).toBe("Second command");
+  expect(current.detail.nodes.a.content).toEqual(
+    textMessageParts("First command")
+  );
+  expect(current.detail.nodes.b.content).toEqual(
+    textMessageParts("Second command")
+  );
   expect(current.detail.repositoryRevision).toBe(3);
   expect(state.client.save).not.toHaveBeenCalled();
 });
@@ -488,25 +503,23 @@ describe("backend generation projections", () => {
     current.detail.activeLeafId = "b";
     current.detail.nodes.root.lastSelectedChildId = "b";
     expect(
-      projection.projectRuntimeStream(
-        current.detail,
-        "a",
-        "A streamed",
-        "thinking"
-      )
+      projection.projectRuntimeStream(current.detail, "a", [
+        { id: "body", type: "text", text: "A streamed" },
+        { id: "thought", type: "reasoning", text: "thinking" },
+      ])
     ).toBe(true);
     await owner.persistSession(current.index, current.detail);
     expect(state.client.save).not.toHaveBeenCalled();
     const accepted = structuredClone(saved);
     accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
-    accepted.detail.nodes.a.content = "A streamed final";
+    accepted.detail.nodes.a.content = textMessageParts("A streamed final");
     accepted.detail.nodes.a.status = "complete";
     expect(
       await owner.applyRuntimeSession(current.index, current.detail, accepted)
     ).toBe(true);
     expect(current.detail.nodes).toBe(nodes);
     expect(current.detail.nodes.a).toBe(node);
-    expect(node.content).toBe("A streamed final");
+    expect(node.content).toEqual(textMessageParts("A streamed final"));
     expect(current.detail.activeLeafId).toBe("b");
     expect(current.detail.nodes.root.lastSelectedChildId).toBe("b");
     await owner.persistSession(current.index, current.detail);
@@ -524,7 +537,7 @@ describe("backend generation projections", () => {
       parentId: "a",
       childrenIds: [],
       role: "user",
-      content: "追加指导",
+      content: textMessageParts("追加指导"),
     };
     accepted.detail.activeLeafId = "guidance";
     expect(
@@ -540,7 +553,7 @@ describe("backend generation projections", () => {
       id: "reply",
       parentId: "guidance",
       childrenIds: [],
-      content: "后续回复",
+      content: textMessageParts("后续回复"),
     };
     next.detail.activeLeafId = "reply";
     expect(
@@ -552,41 +565,41 @@ describe("backend generation projections", () => {
   });
   it("keeps an explicit edit to an owned message while backend snapshots and further stream updates arrive", async () => {
     const { owner, current, saved, projection } = await live();
-    projection.projectRuntimeStream(
-      current.detail,
-      "a",
-      "A streamed",
-      "thinking"
-    );
-    current.detail.nodes.a.content = "Local edit";
+    projection.projectRuntimeStream(current.detail, "a", [
+      { id: "body", type: "text", text: "A streamed" },
+      { id: "thought", type: "reasoning", text: "thinking" },
+    ]);
+    current.detail.nodes.a.content = textMessageParts("Local edit");
     const accepted = structuredClone(saved);
     accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
-    accepted.detail.nodes.a.content = "Backend final";
+    accepted.detail.nodes.a.content = textMessageParts("Backend final");
     expect(
       await owner.applyRuntimeSession(current.index, current.detail, accepted)
     ).toBe(false);
     expect(
-      projection.projectRuntimeStream(
-        current.detail,
-        "a",
-        "Later frame",
-        "later"
-      )
+      projection.projectRuntimeStream(current.detail, "a", [
+        { id: "body", type: "text", text: "Later frame" },
+        { id: "thought", type: "reasoning", text: "later" },
+      ])
     ).toBe(false);
-    expect(current.detail.nodes.a.content).toBe("Local edit");
+    expect(current.detail.nodes.a.content).toEqual(
+      textMessageParts("Local edit")
+    );
     expect(current.detail.repositoryRevision).toBe(1);
     expect(state.client.save).not.toHaveBeenCalled();
   });
   it("preserves unrelated unsaved edits and rejects stale runtime snapshots", async () => {
     const { owner, current, saved } = await live();
-    current.detail.nodes.b.content = "Edited branch";
+    current.detail.nodes.b.content = textMessageParts("Edited branch");
     const incoming = structuredClone(saved);
     incoming.index.repositoryRevision = incoming.detail.repositoryRevision = 2;
     expect(
       await owner.applyRuntimeSession(current.index, current.detail, incoming)
     ).toBe(false);
-    expect(current.detail.nodes.b.content).toBe("Edited branch");
-    current.detail.nodes.b.content = "B";
+    expect(current.detail.nodes.b.content).toEqual(
+      textMessageParts("Edited branch")
+    );
+    current.detail.nodes.b.content = textMessageParts("B");
     expect(
       await owner.applyRuntimeSession(current.index, current.detail, incoming)
     ).toBe(true);
@@ -597,12 +610,10 @@ describe("backend generation projections", () => {
   });
   it("submits an explicit tree command without checkpointing projected stream text as authored content", async () => {
     const { owner, current, saved, projection } = await live();
-    projection.projectRuntimeStream(
-      current.detail,
-      "a",
-      "A streamed",
-      "thinking"
-    );
+    projection.projectRuntimeStream(current.detail, "a", [
+      { id: "body", type: "text", text: "A streamed" },
+      { id: "thought", type: "reasoning", text: "thinking" },
+    ]);
     const accepted = structuredClone(saved);
     accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
     accepted.detail.nodes.b.isEnabled = false;

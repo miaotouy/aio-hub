@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getMessageText, textMessageParts } from "../../../shared/chat/content";
 import { DEFAULT_TOOL_CALL_CONFIG } from "../../../shared/agents/types";
 import type { ChatSessionDetail } from "../../../shared/chat/session";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
@@ -164,7 +165,7 @@ export async function runChatOrchestration(
       if (isReparse && iterationCount === 1) {
         // 重新解析模式：直接使用现有内容
         logger.info(`🔄 重新解析模式：使用现有内容进行工具调用检测`);
-        responseContent = currentAssistantNode.content;
+        responseContent = getMessageText(currentAssistantNode);
       } else {
         if (iterationCount > 1) {
           logger.info(`🔄 开始第 ${iterationCount} 轮工具调用迭代...`);
@@ -290,7 +291,7 @@ export async function runChatOrchestration(
             parentId: currentAssistantNode.id,
             childrenIds: [],
             role: "tool",
-            content: "",
+            content: [],
             status: "waiting",
             timestamp: new Date().toISOString(),
             metadata: {
@@ -420,7 +421,7 @@ export async function runChatOrchestration(
             // 强制触发响应式更新：替换整个节点对象
             const updatedNode: ChatMessageNode = {
               ...node,
-              content: toolResultText,
+              content: textMessageParts(toolResultText),
               localMedia: cycleResult.executionResults.flatMap(
                 (result) => result.localMedia ?? []
               ),
@@ -486,14 +487,13 @@ export async function runChatOrchestration(
             parentId: toolNode!.id,
             childrenIds: [],
             role: "assistant",
-            content: "",
+            content: [],
             status: "waiting",
             timestamp: new Date().toISOString(),
             metadata: {
               agentId: executionAgent.id,
               ...currentAssistantNode.metadata,
               // A tool result starts a new response with its own reasoning.
-              reasoningContent: undefined,
               reasoningArtifacts: undefined,
               reasoningStateStatus: undefined,
               reasoningStateWarning: undefined,

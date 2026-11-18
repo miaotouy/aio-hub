@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { beforeEach, it, expect, vi } from "vitest";
 import { ref } from "vue";
 import {
@@ -49,7 +50,7 @@ function fixture() {
     parentId,
     childrenIds: [] as string[],
     role,
-    content: id,
+    content: textMessageParts(id),
     status: "complete" as const,
   });
   const index = {
@@ -238,12 +239,14 @@ it("preserves a concurrent reading selection and declines to overwrite an unconf
   const sending = f.manager.sendMessage("question");
   await vi.waitFor(() => expect(f.client.submit).toHaveBeenCalledOnce());
   f.detail.activeLeafId = "root";
-  f.detail.nodes.user.content = "new edit";
+  f.detail.nodes.user.content = textMessageParts("new edit");
   f.storage.applyRuntimeSession.mockResolvedValue(false);
   gate.resolve(f.receipt);
   await sending;
   expect(f.detail.activeLeafId).toBe("root");
-  expect(f.detail.nodes.user.content).toBe("new edit");
+  expect(f.detail.nodes.user.content).toMatchObject([
+    { type: "text", text: "new edit" },
+  ]);
   expect(f.observer.attach).toHaveBeenCalledWith("session");
   expect(f.observer.watch).toHaveBeenCalledWith("run");
 });

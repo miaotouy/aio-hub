@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText, textMessageParts } from "../../shared/chat/content";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import {
   BRANCH_EXPORT_TOOL,
@@ -84,7 +85,7 @@ const session = (): SessionDocument => ({
       id: "root",
       parentId: null,
       childrenIds: ["user"],
-      content: "",
+      content: [],
       role: "system",
       status: "complete",
     },
@@ -92,7 +93,7 @@ const session = (): SessionDocument => ({
       id: "user",
       parentId: "root",
       childrenIds: [],
-      content: "Saved history",
+      content: textMessageParts("Saved history"),
       role: "user",
       status: "complete",
     },
@@ -148,7 +149,7 @@ beforeEach(async () => {
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: "{{char}} greets {{user}}",
+          content: textMessageParts("{{char}} greets {{user}}"),
           status: "complete",
         },
         {
@@ -156,7 +157,7 @@ beforeEach(async () => {
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: "",
+          content: [],
           type: "chat_history",
           status: "complete",
         },
@@ -564,7 +565,10 @@ it("expands saved Recall bindings and macros through the current backend preview
       },
       presetMessages: (saved.presetMessages ?? []).map((message) =>
         message.id === "preset"
-          ? { ...message, content: "{{recall_list}}\n{{recall}}" }
+          ? {
+              ...message,
+              content: textMessageParts("{{recall_list}}\n{{recall}}"),
+            }
           : message
       ),
     },
@@ -628,7 +632,7 @@ it("uses accepted Knowledge authorization and current native directory metadata,
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: "{{knowledge_list}}",
+          content: textMessageParts("{{knowledge_list}}"),
           status: "complete",
         },
         ...(agent.presetMessages ?? []),
@@ -675,7 +679,7 @@ it("uses the shared production pipeline for tool history and fully materialized 
       parentId: "user",
       childrenIds: [],
       role: "tool",
-      content: "Tool result",
+      content: textMessageParts("Tool result"),
       status: "complete",
       attachments: [
         {
@@ -718,7 +722,7 @@ it("uses the shared production pipeline for tool history and fully materialized 
       )
     ).toBe(true);
     // Each invocation rebuilds request messages; mutable output is returned to the caller.
-    context.detail.nodes.tool.content = "Next tool result";
+    context.detail.nodes.tool.content = textMessageParts("Next tool result");
     await scope.execute(context);
     expect(
       context.messages.some(
@@ -1060,7 +1064,7 @@ async function tokenSession(
     parentId: "user",
     childrenIds: [],
     role: "assistant",
-    content: "Saved answer",
+    content: textMessageParts("Saved answer"),
     status: "complete",
     metadata: {
       modelId: "model",
@@ -1088,10 +1092,10 @@ function updateTokens(revision: number, extra: object = {}) {
 }
 it("persists missing historical counts and explicit node recalculation while preserving existing usage, text and history across restart", async () => {
   const before = await tokenSession((value) => {
-    value.nodes.user.content = "{{char}} stays literal";
+    value.nodes.user.content = textMessageParts("{{char}} stays literal");
   });
   const expected = await measureDraft({
-    text: before.detail.nodes.user.content,
+    text: getMessageText(before.detail.nodes.user),
     modelId: "model",
     profileId: "profile",
     enableMacroParsing: false,
@@ -1148,7 +1152,7 @@ it("counts attachment-only nodes from current asset contents and retains valid s
     "Authoritative text from the asset library owner."
   );
   const before = await tokenSession((value) => {
-    value.nodes.user.content = "";
+    value.nodes.user.content = [];
     value.nodes.user.attachments = [{ ...asset, path: "stale-path.txt" }];
     value.nodes.answer.metadata = { modelId: "model", profileId: "profile" };
     value.nodes.answer.attachments = [{ ...asset, id: "removed" }];
@@ -1196,7 +1200,7 @@ it("rejects stale metadata writes after a concurrent edit and leaves that edit a
   });
   await started;
   const edited = { ...before.index, ...before.detail } as SessionDocument;
-  edited.nodes.user.content = "Newer saved edit";
+  edited.nodes.user.content = textMessageParts("Newer saved edit");
   await runtime.backend!.sessions.save({
     operationId: crypto.randomUUID(),
     expectedRevision: before.index.repositoryRevision!,
@@ -1211,7 +1215,7 @@ it("rejects stale metadata writes after a concurrent edit and leaves that edit a
     error: { code: "SESSION_REVISION_CONFLICT" },
   });
   const saved = (await runtime.backend!.sessions.get("session"))!;
-  expect(saved.detail.nodes.user.content).toBe("Newer saved edit");
+  expect(getMessageText(saved.detail.nodes.user)).toBe("Newer saved edit");
   expect(saved.detail.nodes.user.metadata?.contentTokens).toBeUndefined();
   expect(
     await updateTokens(before.index.repositoryRevision!, { nodeId: "user" })
@@ -1445,10 +1449,12 @@ it("hydrates a cold migrated tool result through the production preview pipeline
   runtime = createRuntime();
   const saved = (await runtime.backend!.sessions.get("session"))!;
   saved.detail.nodes.user.role = "tool";
-  saved.detail.nodes.user.content = JSON.stringify({
-    type: "async_task",
-    taskId: "task_saved",
-  });
+  saved.detail.nodes.user.content = textMessageParts(
+    JSON.stringify({
+      type: "async_task",
+      taskId: "task_saved",
+    })
+  );
   await runtime.backend!.sessions.save({
     operationId: crypto.randomUUID(),
     expectedRevision: saved.index.repositoryRevision!,
@@ -1478,7 +1484,9 @@ it("hydrates a cold migrated tool result through the production preview pipeline
     "Migrated context result"
   );
   expect(
-    (await runtime.backend!.sessions.get("session"))!.detail.nodes.user.content
+    getMessageText(
+      (await runtime.backend!.sessions.get("session"))!.detail.nodes.user
+    )
   ).toContain("task_saved");
   expect((await runtime.backend!.tools.history({})).tasks).toContainEqual(
     expect.objectContaining({ id: "task_saved", status: "completed" })
@@ -1544,8 +1552,8 @@ it("freezes real branch Payload at preview, reads saved presets, and saves byte-
     requestId: crypto.randomUUID(),
     options: { includePreset: true },
   });
-  expect(JSON.parse(direct.content).messages[0].content).toBe(
-    "{{char}} greets {{user}}"
+  expect(JSON.parse(direct.content).messages[0].content).toEqual(
+    textMessageParts("{{char}} greets {{user}}")
   );
   const contextSpy = vi
     .spyOn(runtime.chatContexts!, "preview")
@@ -1618,7 +1626,7 @@ it("reads branch attachments from saved assets, releases canceled previews only 
       : null;
   const saved = (await runtime.backend!.sessions.get("session"))!;
   const doc = session();
-  doc.nodes.user.content = "Body【file::material】";
+  doc.nodes.user.content = textMessageParts("Body【file::material】");
   doc.nodes.user.attachments = [
     {
       id: "material",
@@ -1681,7 +1689,7 @@ it("previews an unsaved greeting and pending input without adding history", asyn
   const draft = session();
   draft.id = "new-draft";
   draft.nodes.user.role = "assistant";
-  draft.nodes.user.content = "Hello from the greeting";
+  draft.nodes.user.content = textMessageParts("Hello from the greeting");
   draft.nodes.user.metadata = { isGreeting: true, greetingLive: true };
   const response = await preview({
     sessionId: draft.id,
@@ -1724,7 +1732,7 @@ it("expands nested visual theme macros for statistics and input measurement thro
           childrenIds: [],
           status: "complete",
           role: "system",
-          content: "{{visual_guideline}}",
+          content: textMessageParts("{{visual_guideline}}"),
           isEnabled: true,
         },
       ],

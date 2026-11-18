@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -47,7 +48,7 @@ const session = (): SessionDocument => ({
       parentId: null,
       childrenIds: ["user"],
       role: "system",
-      content: "",
+      content: [],
       status: "complete",
     },
     user: {
@@ -55,7 +56,7 @@ const session = (): SessionDocument => ({
       parentId: "root",
       childrenIds: [],
       role: "user",
-      content: "Hi",
+      content: textMessageParts("Hi"),
       status: "complete",
     },
   },
@@ -87,7 +88,7 @@ async function accept() {
         parentId: "user",
         childrenIds: [],
         role: "assistant",
-        content: "",
+        content: [],
         status: "generating",
       };
       return {

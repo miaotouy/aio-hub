@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { it, expect, vi } from "vitest";
 import { ref } from "vue";
 import { createSessionRuntimeManager } from "../sessionRuntimeManager";
@@ -16,7 +17,7 @@ function node(
     parentId,
     childrenIds: [],
     role,
-    content,
+    content: textMessageParts(content),
     status: "complete",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };

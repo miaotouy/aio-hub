@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { inject, provide, type InjectionKey, type Ref } from "vue";
 import type {
   ChatSessionIndex,
@@ -61,7 +62,7 @@ export interface ChatContextActions {
   /** 编辑消息内容 */
   editMessage?: (
     nodeId: string,
-    newContent: string,
+    newContent: string | ChatMessageNode["content"],
     attachments?: Asset[]
   ) => void;
   /** 中止单个节点的生成 */
@@ -73,7 +74,7 @@ export interface ChatContextActions {
   /** 保存编辑内容到新分支 */
   saveToBranch?: (
     nodeId: string,
-    newContent: string,
+    newContent: string | ChatMessageNode["content"],
     attachments?: Asset[]
   ) => void;
   /** 续写消息 */

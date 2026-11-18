@@ -104,18 +104,18 @@ export function findVcpRoleEnd(
 /** Apply presentation transforms only to text outside opaque batch ranges. */
 export function transformVcpTextOutsideBatches(
   text: string,
-  transform: (outside: string) => string
+  transform: (outside: string, offset: number) => string
 ): string {
   const parts: string[] = [];
   let cursor = 0;
   let batch: VcpToolBatch | undefined;
   while ((batch = findVcpToolBatch(text, cursor))) {
     if (cursor < batch.start)
-      parts.push(transform(text.slice(cursor, batch.start)));
+      parts.push(transform(text.slice(cursor, batch.start), cursor));
     parts.push(text.slice(batch.start, batch.end));
     cursor = batch.end;
   }
-  if (cursor < text.length) parts.push(transform(text.slice(cursor)));
+  if (cursor < text.length) parts.push(transform(text.slice(cursor), cursor));
   return parts.join("");
 }
 

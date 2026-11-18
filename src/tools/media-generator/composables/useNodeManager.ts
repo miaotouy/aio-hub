@@ -17,6 +17,7 @@
  * 负责树形对话历史的节点操作逻辑
  */
 
+import { textMessageParts } from "../../../shared/chat/content";
 import { toRaw } from "vue";
 import type { GenerationSession, MediaMessage } from "../types";
 import type { Asset } from "@/types/asset-management";
@@ -67,7 +68,7 @@ export function useNodeManager() {
       id: nodeId,
       parentId: config.parentId,
       childrenIds: [],
-      content: config.content,
+      content: textMessageParts(config.content),
       role: config.role,
       status: config.status || "complete",
       isEnabled: config.isEnabled !== false,

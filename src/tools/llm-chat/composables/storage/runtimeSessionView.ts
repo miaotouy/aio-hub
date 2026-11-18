@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { MessagePart } from "@aiohub/llm-core";
 import { toRaw } from "vue";
 import type {
   ChatSessionDetail,
@@ -8,15 +9,11 @@ import type {
 import type { SessionDocument } from "@/shared/runtime/sessions";
 import { sessionContent } from "@/shared/chat/content";
 interface Overlay {
-  content: string;
-  reasoning: string;
-  hadMetadata: boolean;
-  hadReasoning: boolean;
-  shownContent: string;
-  shownReasoning: string;
+  content: MessagePart[];
+  shown: MessagePart[];
 }
 const overlays = new WeakMap<ChatSessionDetail, Map<string, Overlay>>();
-/** Streaming text is a read projection. Only explicit edits belong in content commands. */
+/** Streaming output is a read projection. Only explicit edits belong in content commands. */
 export function runtimeDraft(
   index: ChatSessionIndex,
   detail: ChatSessionDetail
@@ -27,56 +24,26 @@ export function runtimeDraft(
   for (const [id, overlay] of overlays.get(toRaw(detail)) ?? []) {
     const node = value.nodes[id];
     if (!node) continue;
-    if (node.content === overlay.shownContent) node.content = overlay.content;
-    if ((node.metadata?.reasoningContent ?? "") === overlay.shownReasoning) {
-      if (overlay.hadReasoning)
-        (node.metadata ??= {}).reasoningContent = overlay.reasoning;
-      else if (node.metadata) delete node.metadata.reasoningContent;
-      if (
-        !overlay.hadMetadata &&
-        node.metadata &&
-        Object.keys(node.metadata).length === 0
-      )
-        delete node.metadata;
-    }
+    if (JSON.stringify(node.content) === JSON.stringify(overlay.shown))
+      node.content = overlay.content;
   }
   return sessionContent(value);
 }
 export function projectRuntimeStream(
   detail: ChatSessionDetail,
   id: string,
-  content: string,
-  reasoningContent: string
+  parts: MessagePart[]
 ): boolean {
   const node = detail.nodes[id];
   if (!node || !["waiting", "generating", "queued"].includes(node.status))
     return false;
   const entries = overlays.get(toRaw(detail)) ?? new Map<string, Overlay>();
   const previous = entries.get(id);
-  if (
-    previous &&
-    (node.content !== previous.shownContent ||
-      (node.metadata?.reasoningContent ?? "") !== previous.shownReasoning)
-  )
-    return false;
-  entries.set(id, {
-    content: previous?.content ?? node.content,
-    hadMetadata: previous?.hadMetadata ?? node.metadata !== undefined,
-    hadReasoning:
-      previous?.hadReasoning ??
-      Object.prototype.hasOwnProperty.call(
-        node.metadata ?? {},
-        "reasoningContent"
-      ),
-    reasoning: previous?.reasoning ?? node.metadata?.reasoningContent ?? "",
-    shownContent: content,
-    shownReasoning: reasoningContent,
-  });
+  if (previous && toRaw(node.content) !== previous.shown) return false;
+  const shown = parts.map((part) => ({ ...part }));
+  entries.set(id, { content: previous?.content ?? toRaw(node.content), shown });
   overlays.set(toRaw(detail), entries);
-  node.content = content;
-  if (reasoningContent)
-    (node.metadata ??= {}).reasoningContent = reasoningContent;
-  else if (node.metadata) delete node.metadata.reasoningContent;
+  node.content = shown;
   return true;
 }
 /** Preserve draft/node identity and this window's branch; canonical content comes from Bun. */

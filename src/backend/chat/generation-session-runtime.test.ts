@@ -1,11 +1,16 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { SessionRepository } from "./repository";
-import { ChatGenerationSessionRuntime } from "./generation-session-runtime";
+import type { ChatStreamDelta } from "./execution/response-handler";
+import {
+  ChatGenerationSessionRuntime,
+  type ChatGenerationSessionScope,
+} from "./generation-session-runtime";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatGenerationCommand } from "../../shared/runtime/chat-generation";
 let root: string,
@@ -27,7 +32,7 @@ const fixture = (): SessionDocument => ({
       parentId: null,
       childrenIds: ["user"],
       role: "system",
-      content: "",
+      content: [],
       status: "complete",
     },
     user: {
@@ -35,7 +40,7 @@ const fixture = (): SessionDocument => ({
       parentId: "root",
       childrenIds: [],
       role: "user",
-      content: "Hello",
+      content: textMessageParts("Hello"),
       status: "complete",
     },
   },
@@ -77,7 +82,7 @@ async function accept(id: string) {
       parentId: "user",
       childrenIds: [],
       role: "assistant",
-      content: "",
+      content: [],
       status: "waiting",
     };
     return {
@@ -94,27 +99,52 @@ async function accept(id: string) {
   const receipt = await runtime.accept(command, prepare);
   return { command, prepare, receipt, scope: runtime.getScope(receipt.id)! };
 }
+const partStart = (
+  nodeId: string,
+  index = 0,
+  type: "text" | "reasoning" = "text"
+): ChatStreamDelta => ({
+  sessionId: "session",
+  nodeId,
+  update: { type: "part-start", index, part: { id: type, type, text: "" } },
+});
 const delta = (
   nodeId: string,
   text: string,
   offset = 0,
-  isReasoning = false
-) => ({ sessionId: "session", nodeId, delta: text, offset, isReasoning });
+  partId = "text"
+): ChatStreamDelta => ({
+  sessionId: "session",
+  nodeId,
+  update: { type: "part-delta", partId, delta: text, offset },
+});
+async function streamPart(
+  scope: ChatGenerationSessionScope,
+  nodeId: string,
+  text: string
+) {
+  await scope.append(partStart(nodeId));
+  await scope.append(delta(nodeId, text));
+}
 
-// Contracts: independent branch writes commute; accepted user edits and stream tails survive.
 it("commits parallel sibling lanes and unrelated user edits without replacing live node identities", async () => {
   const a = await accept("a"),
     b = await accept("b");
   const node = a.scope.session.nodes.a;
   await Promise.all([a.scope.start(), b.scope.start()]);
   await Promise.all([
-    a.scope.append(delta("a", "First")),
-    b.scope.append(delta("b", "Second")),
+    streamPart(a.scope, "a", "First"),
+    streamPart(b.scope, "b", "Second"),
   ]);
-  a.scope.session.nodes.a.content = "First";
-  b.scope.session.nodes.b.content = "Second";
+  a.scope.session.nodes.a.content = textMessageParts("First");
+  const second = [
+    ...textMessageParts("Second"),
+    { id: "reasoning" as const, type: "reasoning" as const, text: "thinking" },
+  ];
+  await b.scope.append(partStart("b", 1, "reasoning"));
+  await b.scope.append(delta("b", "thinking", 0, "reasoning"));
+  b.scope.session.nodes.b.content = second;
   a.scope.session.nodes.a.metadata = { agentId: "agent" };
-  b.scope.session.nodes.b.metadata = { reasoningContent: "thinking" };
   await Promise.all([
     a.scope.persistSession(a.scope.session),
     b.scope.persistSession(b.scope.session),
@@ -133,8 +163,8 @@ it("commits parallel sibling lanes and unrelated user edits without replacing li
     name: "User title",
     isFavorite: true,
     nodes: {
-      a: { content: "First", status: "complete" },
-      b: { content: "Second", status: "complete" },
+      a: { content: textMessageParts("First"), status: "complete" },
+      b: { content: second, status: "complete" },
     },
   });
   expect(result.nodes.user.childrenIds).toEqual(["a", "b"]);
@@ -149,15 +179,16 @@ it("serializes Unicode deltas and lagging checkpoints, retaining durable tails a
   const { scope, receipt } = await accept("a");
   await scope.start();
   const text = "x".repeat(8191) + "😀" + "字".repeat(10000);
+  await scope.append(partStart("a"));
   const appending = scope.append(delta("a", text));
-  scope.session.nodes.a.content = "x";
+  scope.session.nodes.a.content = textMessageParts("x");
   const saving = scope.persistSession(scope.session);
   await Promise.all([appending, saving]);
   await scope.persistSession(scope.session);
   await scope.finish("completed");
-  expect((await saved()).nodes.a.content).toBe(text);
+  expect((await saved()).nodes.a.content).toEqual(textMessageParts(text));
   const read = await repository.generations.read(receipt.id);
-  expect(read.projection![0].content).toBe(text);
+  expect(read.projection![0].parts).toEqual(textMessageParts(text));
   expect(read.snapshot.streamBytes).toBe(
     new TextEncoder().encode(text).byteLength
   );
@@ -166,8 +197,8 @@ it("serializes Unicode deltas and lagging checkpoints, retaining durable tails a
 it("registers new tool-cycle nodes and authorizes intermediate output transforms per node", async () => {
   const { scope, receipt } = await accept("a");
   await scope.start();
-  await scope.append(delta("a", "data:image/png;base64,fixture"));
-  scope.session.nodes.a.content = "asset://saved-image";
+  await streamPart(scope, "a", "data:image/png;base64,fixture");
+  scope.session.nodes.a.content = textMessageParts("asset://saved-image");
   await scope.replaceOutput(scope.session, ["a"]);
   scope.session.nodes.a.childrenIds.push("tool");
   scope.session.nodes.tool = {
@@ -175,7 +206,7 @@ it("registers new tool-cycle nodes and authorizes intermediate output transforms
     parentId: "a",
     childrenIds: ["next"],
     role: "tool",
-    content: "tool result",
+    content: textMessageParts("tool result"),
     status: "complete",
   };
   scope.session.nodes.next = {
@@ -183,16 +214,16 @@ it("registers new tool-cycle nodes and authorizes intermediate output transforms
     parentId: "tool",
     childrenIds: [],
     role: "assistant",
-    content: "",
+    content: [],
     status: "generating",
   };
   await scope.persistSession(scope.session);
-  await scope.append(delta("next", "Answer"));
+  await streamPart(scope, "next", "Answer");
   await scope.finish("completed");
   expect((await saved()).nodes).toMatchObject({
-    a: { content: "asset://saved-image" },
-    next: { content: "Answer" },
-    tool: { content: "tool result" },
+    a: { content: textMessageParts("asset://saved-image") },
+    next: { content: textMessageParts("Answer") },
+    tool: { content: textMessageParts("tool result") },
   });
   expect((await repository.generations.get(receipt.id)).nodeIds).toEqual([
     "a",
@@ -204,11 +235,11 @@ it("registers new tool-cycle nodes and authorizes intermediate output transforms
 it("preserves explicit edits to an owned stream prefix, seals the output and replays acceptance before preparing mutable data", async () => {
   const { scope, command, receipt, prepare } = await accept("a");
   await scope.start();
-  await scope.append(delta("a", "abcdef"));
-  scope.session.nodes.a.content = "abcdef";
+  await streamPart(scope, "a", "abcdef");
+  scope.session.nodes.a.content = textMessageParts("abcdef");
   await scope.persistSession(scope.session);
   const edit = await saved();
-  edit.nodes.a.content = "abc";
+  edit.nodes.a.content = textMessageParts("abc");
   await repository.save({
     operationId: crypto.randomUUID(),
     expectedRevision: edit.repositoryRevision!,
@@ -218,10 +249,10 @@ it("preserves explicit edits to an owned stream prefix, seals the output and rep
     code: "CHAT_GENERATION_EDIT_CONFLICT",
   });
   expect(scope.signal.aborted).toBe(true);
-  expect((await saved()).nodes.a.content).toBe("abc");
+  expect((await saved()).nodes.a.content).toEqual(textMessageParts("abc"));
   expect(
-    (await repository.generations.read(receipt.id)).projection![0].content
-  ).toBe("abcdef");
+    (await repository.generations.read(receipt.id)).projection![0].parts
+  ).toEqual(textMessageParts("abcdef"));
   expect((await repository.generations.get(receipt.id)).status).toBe("error");
   expect(await runtime.accept(command, prepare)).toEqual(receipt);
   expect(prepare).toHaveBeenCalledTimes(1);
@@ -241,18 +272,23 @@ it("cancels after admitted deltas drain and disposes resources outside the sessi
     await a.scope.flush();
     disposed = true;
   });
+  a.scope.publishDelta(partStart("a"));
   a.scope.publishDelta(delta("a", "partial"));
   await a.scope.cancel();
   expect(disposed).toBe(true);
   expect(runtime.usesToolResults(a.receipt.id)).toBe(false);
   expect(a.scope.signal.aborted).toBe(true);
+  b.scope.publishDelta(partStart("b"));
   b.scope.publishDelta(delta("b", "survived"));
   await b.scope.flush();
   await runtime.shutdown();
   const result = await saved();
-  expect(result.nodes.a).toMatchObject({ content: "partial", status: "error" });
+  expect(result.nodes.a).toMatchObject({
+    content: textMessageParts("partial"),
+    status: "error",
+  });
   expect(result.nodes.b).toMatchObject({
-    content: "survived",
+    content: textMessageParts("survived"),
     status: "error",
   });
   expect(
@@ -265,7 +301,7 @@ it("reconciles deleted or edited sessions and aborts only their affected generat
     b = await accept("b");
   await Promise.all([a.scope.start(), b.scope.start()]);
   const edit = await saved();
-  edit.nodes.a.content = "manually changed";
+  edit.nodes.a.content = textMessageParts("manually changed");
   await repository.save({
     operationId: crypto.randomUUID(),
     expectedRevision: edit.repositoryRevision!,
@@ -274,7 +310,9 @@ it("reconciles deleted or edited sessions and aborts only their affected generat
   await runtime.reconcile("session");
   expect(a.scope.signal.aborted).toBe(true);
   expect(b.scope.signal.aborted).toBe(false);
-  expect((await saved()).nodes.a.content).toBe("manually changed");
+  expect((await saved()).nodes.a.content).toEqual(
+    textMessageParts("manually changed")
+  );
   const current = await saved();
   await repository.delete({
     operationId: crypto.randomUUID(),
@@ -320,7 +358,7 @@ it("ends blocked preparation on shutdown, releases its resources and never accep
         parentId: "user",
         childrenIds: [],
         role: "assistant",
-        content: "",
+        content: [],
         status: "waiting",
       };
       return {
@@ -354,13 +392,13 @@ it("recovers every unedited lane after a crash and archive restore while preserv
     c = await accept("c");
   await Promise.all([a.scope.start(), b.scope.start(), c.scope.start()]);
   await Promise.all([
-    a.scope.append(delta("a", "partial A")),
-    b.scope.append(delta("b", "partial B")),
-    c.scope.append(delta("c", "partial C")),
+    streamPart(a.scope, "a", "partial A"),
+    streamPart(b.scope, "b", "partial B"),
+    streamPart(c.scope, "c", "partial C"),
   ]);
   const edited = await saved();
   edited.name = "User title";
-  edited.nodes.c.content = "User edited C";
+  edited.nodes.c.content = textMessageParts("User edited C");
   edited.nodes.c.status = "complete";
   await repository.save({
     operationId: crypto.randomUUID(),
@@ -378,17 +416,17 @@ it("recovers every unedited lane after a crash and archive restore while preserv
     expect(value).toMatchObject({
       name: "User title",
       nodes: {
-        a: { content: "partial A", status: "error" },
-        b: { content: "partial B", status: "error" },
-        c: { content: "User edited C", status: "complete" },
+        a: { content: textMessageParts("partial A"), status: "error" },
+        b: { content: textMessageParts("partial B"), status: "error" },
+        c: { content: textMessageParts("User edited C"), status: "complete" },
       },
     });
     expect(
       (await repository.generations.list()).map((run) => run.status)
     ).toEqual(["interrupted", "interrupted", "interrupted"]);
     expect(
-      (await repository.generations.read(c.receipt.id)).projection![0].content
-    ).toBe("partial C");
+      (await repository.generations.read(c.receipt.id)).projection![0].parts
+    ).toEqual(textMessageParts("partial C"));
   };
   await check();
   await repository.importRepository({

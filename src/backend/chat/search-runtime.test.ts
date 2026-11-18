@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -58,7 +59,7 @@ const agent = (id = "helper", name = "Needle"): ChatAgent => ({
     {
       id: "p1",
       name: "needle 预设",
-      content: "needle",
+      content: textMessageParts("needle"),
       role: "system",
       parentId: null,
       childrenIds: [],
@@ -66,7 +67,7 @@ const agent = (id = "helper", name = "Needle"): ChatAgent => ({
     },
     {
       id: "p2",
-      content: "needle 正文",
+      content: textMessageParts("needle 正文"),
       role: "user",
       parentId: null,
       childrenIds: [],
@@ -89,7 +90,7 @@ const session = (id = "conversation", content = "needle"): SessionDocument => ({
   nodes: {
     root: {
       id: "root",
-      content,
+      content: textMessageParts(content),
       role: "user",
       parentId: null,
       childrenIds: ["assistant"],
@@ -97,8 +98,7 @@ const session = (id = "conversation", content = "needle"): SessionDocument => ({
     },
     assistant: {
       id: "assistant",
-      content: "",
-      metadata: { reasoningContent: "推理 needle" },
+      content: [{ id: "thought", type: "reasoning", text: "推理 needle" }],
       role: "assistant",
       parentId: "root",
       childrenIds: [],
@@ -233,7 +233,7 @@ it("reads authoritative records instead of external projections and honors repos
 it("refreshes saved search fields after edits and reuses them after restart without searching undo snapshots", async () => {
   const value = session("indexed", "旧正文😀");
   const historical = structuredClone(value.nodes);
-  historical.root.content = "仅撤销历史";
+  historical.root.content = textMessageParts("仅撤销历史");
   value.history = [
     {
       isSnapshot: true,
@@ -248,8 +248,10 @@ it("refreshes saved search fields after edits and reuses them after restart with
   expect((await search({ query: "仅撤销历史" })).results).toEqual([]);
   expect((await search({ query: "旧正文😀" })).results).toHaveLength(1);
   value.name = "新名称";
-  value.nodes.root.content = '前缀😀 "新正文"\n中文';
-  value.nodes.assistant.metadata = { reasoningContent: "新推理😀" };
+  value.nodes.root.content = textMessageParts('前缀😀 "新正文"\n中文');
+  value.nodes.assistant.content = [
+    { id: "thought", type: "reasoning", text: "新推理😀" },
+  ];
   await sessions.save({
     session: value,
     expectedRevision: first.revision,
@@ -286,7 +288,7 @@ it("rebuilds search fields through archive merge and replacement while discardin
   const filename = await sessions.exportRepository();
   const relative = "llm-chat/session-transfer/search-restore.sqlite";
   await fs.copyFile(filename, path.join(root, relative));
-  value.nodes.root.content = "当前正文😀";
+  value.nodes.root.content = textMessageParts("当前正文😀");
   await sessions.save({
     session: value,
     expectedRevision: first.revision,
@@ -326,8 +328,10 @@ it("keeps search available when an optional projection cannot be saved and rebui
     expect(await sessions.get(first.id)).toEqual(original);
     db.exec("DROP TRIGGER refuse_search_projection;");
     const value = session();
-    value.nodes.root.content = "更新正文";
-    value.nodes.assistant.metadata = { reasoningContent: "更新推理" };
+    value.nodes.root.content = textMessageParts("更新正文");
+    value.nodes.assistant.content = [
+      { id: "thought", type: "reasoning", text: "更新推理" },
+    ];
     await sessions.save({
       session: value,
       expectedRevision: first.revision,
@@ -363,7 +367,7 @@ it("indexes materialized preset choices and retains the selected composition", a
     {
       ...value.presetMessages![0],
       name: "composed",
-      content: "",
+      content: [],
       presetComposition: {
         version: 1,
         separator: "",
@@ -386,7 +390,7 @@ it("indexes materialized preset choices and retains the selected composition", a
     (await search({ query: "组合检索" })).results[0].matches[0]
   ).toMatchObject({ field: "presetMessage", context: "组合检索" });
   expect((await search({ query: "未选内容" })).results).toEqual([]);
-  expect((await agents.get(value.id))?.presetMessages?.[0].content).toBe("");
+  expect((await agents.get(value.id))?.presetMessages?.[0].content).toEqual([]);
 });
 it("flushes every result at the exact cap, bounds field matches and accepts empty searches", async () => {
   for (let i = 0; i < 23; i++) {
@@ -399,9 +403,11 @@ it("flushes every result at the exact cap, bounds field matches and accepts empt
         parentId: "root",
         childrenIds: [],
         role: "assistant",
-        content: "needle",
+        content: [
+          ...textMessageParts("needle"),
+          { id: "thought", type: "reasoning", text: "needle" },
+        ],
         status: "complete",
-        metadata: { reasoningContent: "needle" },
       };
     value.activeLeafId = "n7";
     await saveSession(value);
@@ -531,7 +537,7 @@ it("bounds the aggregate result payload and reports truncated results for refini
     ...value.presetMessages![0],
     id: "p" + i,
     name: query,
-    content: query,
+    content: textMessageParts(query),
   }));
   vi.spyOn(agents, "list").mockResolvedValue({
     agents: Array.from({ length: 1500 }, (_, i) => ({ ...value, id: "a" + i })),

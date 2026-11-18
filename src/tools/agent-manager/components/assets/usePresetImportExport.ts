@@ -1,9 +1,11 @@
 import {
-  importPresetMessage,
   requiredPresetFeatures,
-  flattenPresetMessage,
   normalizePresetGroupState,
 } from "@aiohub/agent-preset-core";
+import {
+  importPresetMessage,
+  flattenPresetMessage,
+} from "../../../../shared/chat/preset-content";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -42,7 +44,9 @@ export function usePresetImportExport(options: {
   onSyncToParent: () => void;
   importFileInput: Ref<HTMLInputElement | null>;
   /** 当前 Agent 的资产列表（用于检测悬空引用） */
-  agentAssets?: Ref<import("../../../../shared/agents/types").AgentAsset[] | undefined>;
+  agentAssets?: Ref<
+    import("../../../../shared/agents/types").AgentAsset[] | undefined
+  >;
 }) {
   const {
     localMessages,

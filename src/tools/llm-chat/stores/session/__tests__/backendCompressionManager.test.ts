@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { afterEach, expect, it, vi } from "vitest";
 import { computed, ref, toRaw, watchSyncEffect } from "vue";
 import { createBackendCompressionManager } from "../backendCompressionManager";
@@ -43,7 +44,7 @@ function fixture() {
         id: "root",
         parentId: null,
         childrenIds: ["question"],
-        content: "",
+        content: [],
         role: "system",
         status: "complete",
       },
@@ -51,7 +52,7 @@ function fixture() {
         id: "question",
         parentId: "root",
         childrenIds: [],
-        content: "Private draft",
+        content: textMessageParts("Private draft"),
         role: "user",
         status: "complete",
       },
@@ -93,7 +94,7 @@ function fixture() {
             id: "summary",
             parentId: "question",
             childrenIds: [],
-            content: "Backend summary",
+            content: textMessageParts("Backend summary"),
             role: "system" as const,
             status: "complete" as const,
           },
@@ -198,7 +199,9 @@ it("flushes before identity-only submission, coalesces clicks and applies the ac
   await f.manager.refresh();
   expect(await first).toMatchObject({ success: true });
   expect(await second).toMatchObject({ success: true });
-  expect(f.detail.nodes.summary.content).toBe("Backend summary");
+  expect(f.detail.nodes.summary.content).toMatchObject([
+    { type: "text", text: "Backend summary" },
+  ]);
   expect(f.manager.getTask("session")).toBeNull();
   expect(f.refreshStats).toHaveBeenCalledOnce();
   stop();
@@ -215,7 +218,9 @@ it("reconnects after observer disposal and reload without cancelling the backend
   await g.manager.attach("session");
   g.complete();
   await g.manager.refresh();
-  expect(g.detail.nodes.summary.content).toBe("Backend summary");
+  expect(g.detail.nodes.summary.content).toMatchObject([
+    { type: "text", text: "Backend summary" },
+  ]);
   expect(g.client.submit).not.toHaveBeenCalled();
 });
 it("routes explicit cancellation to the accepted task and keeps the original message tree", async () => {
@@ -224,7 +229,9 @@ it("routes explicit cancellation to the accepted task and keeps the original mes
   await f.manager.cancel("session");
   expect(f.client.cancel).toHaveBeenCalledWith("task");
   expect(f.manager.getTask("session")).toMatchObject({ status: "cancelled" });
-  expect(f.detail.nodes.question.content).toBe("Private draft");
+  expect(f.detail.nodes.question.content).toMatchObject([
+    { type: "text", text: "Private draft" },
+  ]);
   expect(f.storage.applyRuntimeSession).not.toHaveBeenCalled();
 });
 it("preserves a new local edit when the completed backend summary cannot be safely projected", async () => {
@@ -233,14 +240,16 @@ it("preserves a new local edit when the completed backend summary cannot be safe
     .manualCompress(f.index, f.detail)
     .catch((error) => error);
   await vi.waitFor(() => expect(f.client.submit).toHaveBeenCalledOnce());
-  f.detail.nodes.question.content = "New local edit";
+  f.detail.nodes.question.content = textMessageParts("New local edit");
   f.storage.applyRuntimeSession.mockResolvedValue(false);
   f.complete();
   await f.manager.refresh();
   expect(await outcome).toMatchObject({
     message: expect.stringContaining("新编辑"),
   });
-  expect(f.detail.nodes.question.content).toBe("New local edit");
+  expect(f.detail.nodes.question.content).toMatchObject([
+    { type: "text", text: "New local edit" },
+  ]);
   expect(f.conflict).toHaveBeenCalledOnce();
   await f.manager.refresh();
   expect(f.conflict).toHaveBeenCalledOnce();
@@ -258,7 +267,9 @@ it("recovers a lost submission acknowledgement from the operation identity witho
     success: true,
   });
   expect(f.client.submit).toHaveBeenCalledOnce();
-  expect(f.detail.nodes.summary.content).toBe("Backend summary");
+  expect(f.detail.nodes.summary.content).toMatchObject([
+    { type: "text", text: "Backend summary" },
+  ]);
 });
 it("finishes the original waiter even if a newer task becomes the session's latest discovery result", async () => {
   const f = fixture();
@@ -299,14 +310,14 @@ it("rejects unsaved sessions before sending a command and skips late projection 
   const refreshing = f.manager.refresh();
   await vi.waitFor(() => expect(f.sessions.get).toHaveBeenCalledOnce());
   const replacement = structuredClone(toRaw(f.detail));
-  replacement.nodes.question.content = "Replacement detail";
+  replacement.nodes.question.content = textMessageParts("Replacement detail");
   f.state.sessionDetailMap.value.set("session", replacement);
   release(f.incoming);
   await refreshing;
   expect(f.storage.applyRuntimeSession).not.toHaveBeenCalled();
   expect(
     f.state.sessionDetailMap.value.get("session")!.nodes.question.content
-  ).toBe("Replacement detail");
+  ).toMatchObject([{ type: "text", text: "Replacement detail" }]);
 });
 it("shares the completion projection when discovery and attachment overlap", async () => {
   const f = fixture();

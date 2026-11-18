@@ -17,6 +17,7 @@
  * 负责所有与用户交互的树结构操作：编辑、删除、切换分支等
  */
 
+import { getMessageText, textMessageParts } from "../../../shared/chat/content";
 import type { GenerationSession, MediaMessage } from "../types";
 import type { Asset } from "@/types/asset-management";
 import { useNodeManager } from "./useNodeManager";
@@ -118,7 +119,7 @@ export function useBranchManager() {
     }
 
     // 直接更新节点内容
-    node.content = newContent;
+    node.content = textMessageParts(newContent);
 
     // 更新附件
     if (attachments !== undefined) {
@@ -160,7 +161,7 @@ export function useBranchManager() {
     const newNode = nodeManager.createNode({
       parentId: sourceNode.parentId,
       role: sourceNode.role,
-      content: sourceNode.content,
+      content: getMessageText(sourceNode),
       attachments: sourceNode.attachments
         ? [...sourceNode.attachments]
         : undefined,

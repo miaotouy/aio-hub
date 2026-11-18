@@ -18,6 +18,10 @@
  */
 
 import {
+  normalizeMessageNodeContent,
+  visitSessionMessageNodes,
+} from "../../../shared/chat/content";
+import {
   exists,
   readTextFile,
   writeTextFile,
@@ -167,6 +171,8 @@ export function useMediaStorage() {
 
       const content = await readTextFile(sessionPath);
       const session: GenerationSession = JSON.parse(content);
+      visitSessionMessageNodes(session, normalizeMessageNodeContent);
+      session.messages?.forEach(normalizeMessageNodeContent);
       return session;
     } catch (error) {
       errorHandler.handle(error as Error, {

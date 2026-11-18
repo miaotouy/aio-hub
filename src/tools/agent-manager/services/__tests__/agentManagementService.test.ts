@@ -97,7 +97,7 @@ it("persists a version rename through the composition tool with its original bas
   vi.clearAllMocks();
   const message = {
     id: "message",
-    content: "",
+    content: [],
     role: "system",
     groupId: "group",
     injectionStrategy: { type: "depth", depth: 2 },

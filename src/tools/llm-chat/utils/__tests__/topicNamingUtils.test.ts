@@ -33,7 +33,7 @@ function message(
     id: "node",
     parentId: "root",
     childrenIds: [],
-    content: "",
+    content: [],
     role,
     status: "complete",
     timestamp: "2026-10-20T00:00:00.000Z",

@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { computed, ref, onMounted, onBeforeUpdate, nextTick } from "vue";
 import { ElScrollbar } from "element-plus";
 import type { MediaMessage } from "../../types";
@@ -314,7 +315,7 @@ const shouldRenderPreviewImage = (
             </div>
 
             <div class="branch-preview">
-              {{ getMessagePreview(item.content) }}
+              {{ getMessagePreview(getMessageText(item)) }}
             </div>
 
             <!-- 媒体预览图 (单独一行) -->

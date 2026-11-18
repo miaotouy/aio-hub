@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getMessageText } from "../../../../shared/chat/content";
 import { ref } from "vue";
 import type {
   MediaMessage,
@@ -123,8 +124,8 @@ export function useMediaGenAILogic(options: {
         .map((n) => {
           const rawContent =
             n.role === "user"
-              ? n.content
-              : n.metadata?.taskSnapshot?.input?.prompt || n.content;
+              ? getMessageText(n)
+              : n.metadata?.taskSnapshot?.input?.prompt || getMessageText(n);
           const content = sanitizeTopicContextContent(
             rawContent,
             thinkTagNames

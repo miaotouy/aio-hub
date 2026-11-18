@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { dispatchMessageContentEvent } from "../../execution/messageContentEvents";
 import type { ChatAdapterPorts } from "../../execution/chatAdapterPorts";
 import {
   executeProviderRequest,
@@ -22,7 +23,6 @@ import {
   type LlmMessageContent as CoreLlmMessageContent,
   type LlmRequest as CoreLlmRequest,
   type LlmResponse as CoreLlmResponse,
-  type LlmStreamEvent,
   type MediaAssetRef,
   type ProviderProfile,
 } from "@aiohub/llm-core";
@@ -83,12 +83,7 @@ export const executeGeminiChat = async (
         http1Only: options.http1Only,
       },
     },
-    onEvent: (event: LlmStreamEvent) => {
-      if (event.type === "text-delta") options.onStream?.(event.delta);
-      if (event.type === "reasoning-delta") {
-        options.onReasoningStream?.(event.delta);
-      }
-    },
+    onEvent: (event) => dispatchMessageContentEvent(options, event),
   });
 
   return toDesktopGeminiResponse(response, request.stream === true);
@@ -120,7 +115,8 @@ export function toGeminiCoreRequest(
     model: options.modelId,
     messages: (options.messages ?? []).map(toCoreMessage),
     stream: Boolean(
-      options.stream && (options.onStream || options.onReasoningStream)
+      options.stream &&
+      (options.onMessagePart || options.onStream || options.onReasoningStream)
     ),
     maxTokens: options.maxTokens,
     maxCompletionTokens: options.maxCompletionTokens,
@@ -187,6 +183,8 @@ function toCoreMessage(message: LlmMessage): CoreLlmMessage {
 }
 
 function toCoreContent(content: LlmMessageContent): CoreLlmMessageContent {
+  if (content.type === "reasoning")
+    return { type: "reasoning", text: content.text };
   switch (content.type) {
     case "text":
       return { type: "text", text: content.text };
@@ -244,6 +242,7 @@ export function toDesktopGeminiResponse(
 
   return {
     content: response.content,
+    parts: response.parts,
     reasoningContent: response.reasoningContent,
     reasoningArtifacts,
     finishReason: response.finishReason as LlmResponse["finishReason"],

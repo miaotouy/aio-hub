@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessageNode } from "../../../../../shared/chat/types/message";
 import type {
@@ -48,7 +49,7 @@ function fixture() {
     parentId: "root",
     childrenIds: [],
     role: "user",
-    content: "介绍一下流星雨",
+    content: textMessageParts("介绍一下流星雨"),
     status: "complete",
     timestamp,
   };

@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../../shared/chat/content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({
@@ -48,7 +49,7 @@ function preset(id: string, strategy?: InjectionStrategy): ChatMessageNode {
     childrenIds: [],
     status: "complete",
     role: "system",
-    content: id,
+    content: textMessageParts(id),
     injectionStrategy: strategy,
   };
 }
@@ -81,7 +82,7 @@ describe("desktop dynamic message injections", () => {
   it("retains expanded macros, attachment references and original preset source positions", async () => {
     const message = {
       ...preset("reminder", dynamic("last_user")),
-      content: "Hi {{user}}",
+      content: textMessageParts("Hi {{user}}"),
       presetAttachments: [{ assetId: "asset" }],
     } as ChatMessageNode;
     const ctx = context(
@@ -374,7 +375,7 @@ describe("automatic cache-friendly context", () => {
     explicit.agentConfig.presetMessages = [
       {
         ...preset("explicit", dynamic("last_user")),
-        content: "{{tools}}\n{{tool_context}}",
+        content: textMessageParts("{{tools}}\n{{tool_context}}"),
       },
     ];
     await injectionAssembler.execute(explicit);

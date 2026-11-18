@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getMessageText } from "../../../../shared/chat/content";
+import { requestBody } from "../../../../shared/chat/request-content";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import type {
   ContextProcessor,
@@ -255,16 +257,17 @@ export function createWorldbookProcessors({
       if (allEntries.length === 0) return;
 
       const historyTexts = messages
-        .filter((m: any) => m.sourceType === "session_history")
-        .map((m: any) => (typeof m.content === "string" ? m.content : ""))
+        .filter((message) => message.sourceType === "session_history")
+        .map((message) => requestBody(message.content))
         .reverse();
 
+      const systemPreset = agentConfig.presetMessages?.find(
+        (m) => m.role === "system"
+      );
       // 提取智能体配置中的各个字段
       const globalScanData = {
         personaDescription: agentConfig.description || "",
-        characterDescription:
-          agentConfig.presetMessages?.find((m: any) => m.role === "system")
-            ?.content || "",
+        characterDescription: systemPreset ? getMessageText(systemPreset) : "",
         characterPersonality: (agentConfig as any).personality || "",
         characterDepthPrompt: (agentConfig as any).depthPrompt || "",
         scenario: (agentConfig as any).scenario || "",

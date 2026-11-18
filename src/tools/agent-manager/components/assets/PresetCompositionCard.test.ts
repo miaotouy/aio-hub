@@ -16,7 +16,10 @@ const message = (): ChatMessageNode =>
   ({
     id: "host",
     role: "system",
-    content: "",
+    content: [],
+    parentId: null,
+    childrenIds: [],
+    status: "complete",
     isEnabled: true,
     presetComposition: {
       version: 1,

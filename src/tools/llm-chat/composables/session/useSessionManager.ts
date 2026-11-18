@@ -169,7 +169,7 @@ export function useSessionManager() {
       id: rootNodeId,
       parentId: null,
       childrenIds: [],
-      content: "",
+      content: [],
       role: "system",
       status: "complete",
       isEnabled: true,

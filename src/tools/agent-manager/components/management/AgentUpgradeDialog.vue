@@ -15,6 +15,10 @@
 -->
 
 <script setup lang="ts">
+import {
+  assertAgentExchange,
+  isAgentExportType,
+} from "@/shared/agents/exchange-format";
 import { ref, computed, watch } from "vue";
 import {
   Upload,
@@ -102,15 +106,12 @@ const parseTextConfig = (text: string) => {
     }
 
     // 自动识别 AIO 导出包格式
-    if (
-      data.type === "AIO_Agent_Export" &&
-      Array.isArray(data.agents) &&
-      data.agents.length > 0
-    ) {
-      parsedConfig.value = data.agents[0];
-      if (data.assets) {
-        logger.debug("从导出包中识别到资产定义");
-      }
+    if (isAgentExportType(data.type)) {
+      assertAgentExchange(data);
+      const agent = data.agents[0];
+      if (!agent || typeof agent !== "object" || Array.isArray(agent))
+        throw new Error("导出包中的智能体配置无效");
+      parsedConfig.value = agent as Partial<ChatAgent>;
     } else {
       parsedConfig.value = data;
     }

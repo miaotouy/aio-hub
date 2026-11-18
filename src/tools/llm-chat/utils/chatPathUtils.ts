@@ -1,4 +1,4 @@
-import { materializePresetMessage } from "@aiohub/agent-preset-core";
+import { materializePresetMessage } from "../../../shared/chat/preset-content";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");

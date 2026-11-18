@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { computed, ref } from "vue";
 import {
-  materializePresetMessage,
   suggestPresetComposition,
   assertPresetComposition,
   presetMessageRevision,
 } from "@aiohub/agent-preset-core";
+import { materializePresetMessage } from "../../../../shared/chat/preset-content";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import BaseDialog from "@/components/common/BaseDialog.vue";
@@ -38,8 +39,8 @@ const error = ref("");
 const accepted = ref(false);
 let texts: string[] = [];
 try {
-  texts = members.value.map(
-    (message) => materializePresetMessage(message).content
+  texts = members.value.map((message) =>
+    getMessageText(materializePresetMessage(message))
   );
 } catch (cause) {
   error.value = (cause as Error).message;

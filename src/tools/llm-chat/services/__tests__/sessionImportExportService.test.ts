@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { textMessageParts } from "../../../../shared/chat/content";
 import { describe, expect, it } from "vitest";
 import type { ExportableChatSession } from "../sessionImportExportService";
 import {
@@ -44,7 +45,7 @@ const session: ExportableChatSession = {
         id: "root",
         parentId: null,
         childrenIds: ["user-a"],
-        content: "",
+        content: [],
         role: "system",
         status: "complete",
       },
@@ -52,7 +53,7 @@ const session: ExportableChatSession = {
         id: "user-a",
         parentId: "root",
         childrenIds: [],
-        content: "你好",
+        content: textMessageParts("你好"),
         virtualAttachments: [
           {
             id: "text-a",
@@ -83,7 +84,7 @@ describe("sessionImportExportService", () => {
       childrenIds: [],
       role: "assistant",
       status: "complete",
-      content: "工具结果",
+      content: textMessageParts("工具结果"),
       metadata: { vcpResponse: { requestId: "request", kind: "tool" } },
     };
     nodes.example = {
@@ -92,7 +93,9 @@ describe("sessionImportExportService", () => {
       childrenIds: [],
       role: "assistant",
       status: "complete",
-      content: "<<<[ROLE_DIVIDE_USER]>>>示例<<<[END_ROLE_DIVIDE_USER]>>>",
+      content: textMessageParts(
+        "<<<[ROLE_DIVIDE_USER]>>>示例<<<[END_ROLE_DIVIDE_USER]>>>"
+      ),
       metadata: { vcpResponse: { requestId: "request", kind: "assistant" } },
     };
     nodes["user-a"].childrenIds = ["tool", "example"];
@@ -221,6 +224,20 @@ it("round-trips portable content without adopting a foreign repository baseline"
   const local = structuredClone(session);
   local.index.repositoryRevision = 41;
   local.detail.repositoryRevision = 41;
+  local.detail.nodes["user-a"].childrenIds.push("reply");
+  local.detail.activeLeafId = "reply";
+  local.detail.nodes.reply = {
+    id: "reply",
+    role: "assistant",
+    parentId: "user-a",
+    childrenIds: [],
+    status: "complete",
+    content: [
+      { id: "before", type: "text", text: "Question clarified.\n" },
+      { id: "thought", type: "reasoning", text: "Check the 😀 example" },
+      { id: "after", type: "text", text: "  Here is the answer.\n" },
+    ],
+  };
   const json = exportSessionAsBackupJson(local);
   const backup = JSON.parse(json);
   expect(backup.session.index.repositoryRevision).toBeUndefined();
@@ -231,5 +248,9 @@ it("round-trips portable content without adopting a foreign repository baseline"
   const zip = await exportSessionsAsZip([local]);
   const zipRestored = await parseImportFile(zip);
   expect(zipRestored.sessions[0].index.repositoryRevision).toBeUndefined();
+  expect(zipRestored.metadata?.version).toBe("2.0.0");
+  expect(zipRestored.sessions[0].detail.nodes.reply).toEqual(
+    local.detail.nodes.reply
+  );
   expect(local.index.repositoryRevision).toBe(41);
 });

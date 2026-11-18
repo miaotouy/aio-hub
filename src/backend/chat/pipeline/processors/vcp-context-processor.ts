@@ -7,6 +7,12 @@ import type { LlmMessageContent } from "../../../../llm-apis/types";
 import type { ProcessableMessage } from "../../../../shared/chat/context";
 import type { ContextProcessor } from "../../../../shared/chat/pipeline/types";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
+import { describeTextReplacement } from "../../../../shared/chat/content";
+import {
+  editRequestBody,
+  invalidateRequestReplay,
+  requestBody,
+} from "../../../../shared/chat/request-content";
 import { runContextOperation } from "../runContextOperation";
 
 // This gate only avoids contacting VCP for ordinary chats. RAG owns interpretation,
@@ -54,6 +60,40 @@ function restoreContent(
   const tools = Array.isArray(original)
     ? original.filter((part) => part.type === "tool_use")
     : [];
+  if (
+    Array.isArray(original) &&
+    original.some(
+      (part) => part.type === "reasoning" || (part.type === "text" && part.id)
+    )
+  ) {
+    if (received === null) throw new Error("VCP 消息正文格式无效");
+    const media = (Array.isArray(received) ? received : []).filter(
+      (part) => part.type !== "text"
+    );
+    const sentMedia = (Array.isArray(sent) ? sent : []).filter(
+      (part) => part.type !== "text"
+    );
+    if (!equal(sentMedia, media.slice(0, sentMedia.length)))
+      throw new Error("VCP 返回的原有媒体顺序无效");
+    const returnedBody =
+      typeof received === "string"
+        ? received
+        : received
+            .flatMap((part) =>
+              part.type === "text" && typeof part.text === "string"
+                ? [part.text]
+                : []
+            )
+            .join("");
+    const ordered = editRequestBody(
+      original,
+      describeTextReplacement(requestBody(original), returnedBody)
+    );
+    const additions = media.slice(sentMedia.length).map(restoreMedia);
+    if (returnedBody && !original.some((part) => part.type === "text"))
+      additions.unshift({ type: "text", text: returnedBody });
+    return additions.length ? [...ordered, ...additions] : ordered;
+  }
   if (typeof received === "string") {
     return tools.length
       ? [{ type: "text", text: received }, ...tools]
@@ -64,7 +104,8 @@ function restoreContent(
   // by wire value so their AIO source types/metadata survive text-part merging.
   const nativeMedia = Array.isArray(original)
     ? original.filter(
-        (part) => !["text", "tool_use", "tool_result"].includes(part.type)
+        (part) =>
+          !["text", "reasoning", "tool_use", "tool_result"].includes(part.type)
       )
     : [];
   const media = (Array.isArray(sent) ? sent : [])
@@ -76,13 +117,17 @@ function restoreContent(
     const index = media.findIndex((item) => equal(item.wire, part));
     if (index >= 0 && media[index].native)
       return media.splice(index, 1)[0].native;
-    const image = part.image_url as { url?: unknown } | undefined;
-    if (part.type === "image_url" && typeof image?.url === "string") {
-      return { type: "image", imageBase64: image.url };
-    }
-    throw new Error(`VCP 返回了无法转换的媒体类型：${part.type}`);
+    return restoreMedia(part);
   });
   return [...content, ...tools];
+}
+
+function restoreMedia(part: WirePart): LlmMessageContent {
+  const image = part.image_url as { url?: unknown } | undefined;
+  if (part.type === "image_url" && typeof image?.url === "string") {
+    return { type: "image", imageBase64: image.url };
+  }
+  throw new Error(`VCP 返回了无法转换的媒体类型：${part.type}`);
 }
 
 function restoreMessages(
@@ -105,14 +150,18 @@ function restoreMessages(
     )
   )
     throw new Error("VCP 上下文桥返回消息格式无效");
-  return received.map((message, i) => ({
-    ...original[i],
-    content: restoreContent(
-      original[i].content,
+  return received.map((message, i) => {
+    const source = original[i];
+    const content = restoreContent(
+      source.content,
       sent[i].content,
       message.content
-    ),
-  }));
+    );
+    if (content === source.content) return source;
+    const updated = { ...source, content };
+    invalidateRequestReplay(updated);
+    return updated;
+  });
 }
 
 export function createVcpContextProcessor({
@@ -123,23 +172,19 @@ export function createVcpContextProcessor({
     async execute(context) {
       if (context.isVcpTextChannel) return;
       const hasDirective = context.messages.some((message) =>
-        DIRECTIVE.test(
-          typeof message.content === "string"
-            ? message.content
-            : message.content
-                .filter((part) => part.type === "text")
-                .map((part) => part.text)
-                .join("")
-        )
+        DIRECTIVE.test(requestBody(message.content))
       );
       if (!hasDirective) return;
       try {
         const model = context.agentConfig.modelId ?? "";
-        const sent = buildOpenAiCompatibleBody({
+        const request = {
           model,
           messages: context.messages.map((message) =>
             toCoreMessage(message, model)
           ),
+        };
+        const sent = buildOpenAiCompatibleBody(request, undefined, {
+          keepEmptyAssistant: true,
         }).messages as unknown as WireMessage[];
         const value = await runContextOperation(context, () =>
           resolveContext({ messages: structuredClone(sent) }, context.signal)

@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../shared/chat/content";
 import { describe, expect, it } from "vitest";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { projectMessagePresentation } from "../messagePresentation";
@@ -13,7 +14,7 @@ function node(
     parentId,
     metadata,
     childrenIds: [],
-    content: id,
+    content: textMessageParts(id),
     status: "complete",
   };
 }

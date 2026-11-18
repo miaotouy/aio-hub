@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../shared/chat/content";
 import { describe, expect, it } from "vitest";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type { ChatSessionDetail } from "../../../../shared/chat/session";
@@ -12,7 +13,7 @@ function message(
     id,
     parentId,
     childrenIds: [],
-    content: id,
+    content: textMessageParts(id),
     role: parentId ? "assistant" : "system",
     status: "complete",
     isEnabled: true,

@@ -20,6 +20,7 @@
  * 解析并合并默认值。
  */
 
+import { getMessageText } from "../../../../shared/chat/content";
 import { setApprovalArbiter } from "@/tools/llm-chat/stores/toolCallingStore";
 import {
   createDecisionArbiter,
@@ -76,9 +77,9 @@ export function getRecentUserMessage(
         (node) =>
           node.role === "user" &&
           node.isEnabled !== false &&
-          node.content?.trim()
+          getMessageText(node).trim()
       );
-    return recentUser?.content.slice(0, maxChars);
+    return recentUser && getMessageText(recentUser).slice(0, maxChars);
   } catch {
     return undefined;
   }

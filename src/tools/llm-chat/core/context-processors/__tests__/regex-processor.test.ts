@@ -3,7 +3,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../../shared/chat/context";
-import type { ChatRegexConfig, ChatRegexRule } from "../../../../../shared/chat/chat-regex";
+import type {
+  ChatRegexConfig,
+  ChatRegexRule,
+} from "../../../../../shared/chat/chat-regex";
 const state = vi.hoisted(() => ({
   global: undefined as ChatRegexConfig | undefined,
 }));
@@ -79,6 +82,35 @@ describe("request regex rules", () => {
       ],
       "new",
     ]);
+  });
+  it("maps request matches across text parts and invalidates stale native state", async () => {
+    state.global = config(10, rule("cross", "(b)(c)", "$2$1"));
+    const ctx = context([
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "ab" },
+          { type: "text", text: "cd" },
+        ],
+        reasoningArtifacts: [
+          {
+            provider: "gemini",
+            kind: "parts",
+            payload: {},
+            replayPolicy: "always",
+          },
+        ],
+      },
+    ]);
+    await regexProcessor.execute(ctx);
+    expect(ctx.messages[0]).toMatchObject({
+      content: [
+        { type: "text", text: "acb" },
+        { type: "text", text: "d" },
+      ],
+      reasoningArtifactsDropped: true,
+    });
+    expect(ctx.messages[0].reasoningArtifacts).toBeUndefined();
   });
   it("每条消息重置有状态表达式，错误规则仍允许其余替换，下一次构建使用新配置", async () => {
     state.global = config(

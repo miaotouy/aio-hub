@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { MessagePart, MessagePartEvent } from "@aiohub/llm-core";
 import type { ToolAgentReference } from "./tools";
 import type { VirtualTextAttachment } from "../chat/types/virtual-attachment";
 /** Draft input; asset metadata, identity snapshots and macro expansion come from the backend. */
@@ -63,7 +64,7 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
   /** Last materialized output fingerprints permit safe multi-lane restart recovery. */
   checkpointOutputHashes?: Record<
     string,
-    { contentHash: string; reasoningHash: string }
+    { contentHash: string; replayHash?: string; reasoningHash?: string }
   >;
   error?: string;
   /** Accepted ancestor runs must release their resources before this lane starts. */
@@ -79,14 +80,22 @@ export interface ChatGenerationSnapshot extends ChatGenerationReceipt {
   /** Internal frozen-execution fingerprint used to admit a combined input. */
   queueKey?: string;
 }
+export type ChatGenerationPartUpdate =
+  | Exclude<MessagePartEvent, { type: "part-delta" }>
+  | (Extract<MessagePartEvent, { type: "part-delta" }> & { offset: number });
+
 export interface ChatGenerationEvent {
   sequence: number;
-  type: "status" | "delta" | "checkpoint";
+  type: "status" | "part-delta" | "part-start" | "part-end" | "checkpoint";
   at: number;
   nodeId?: string;
   delta?: string;
-  isReasoning?: boolean;
+  partId?: string;
+  part?: MessagePart;
+  index?: number;
   offset?: number;
+  /** A transformed checkpoint requires a new full stream projection. */
+  refreshOutput?: boolean;
 }
 export interface ChatGenerationCursor {
   ownerId: string;
@@ -100,8 +109,8 @@ export interface ChatGenerationRead {
   hasMore: boolean;
   projection?: Array<{
     nodeId: string;
-    content: string;
-    reasoningContent: string;
+    parts: MessagePart[];
+    activePartIds: string[];
   }>;
 }
 

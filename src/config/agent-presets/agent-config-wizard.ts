@@ -22,6 +22,7 @@
  * 4. 理解高级功能（知识库、工具调用、资产系统、正则管道等）
  */
 
+import { textMessageParts } from "../../shared/chat/content";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import type { AgentPreset } from "@/shared/agents/types";
 import { AgentCategory } from "@/shared/agents/types";
@@ -274,7 +275,7 @@ const preset: Omit<AgentPreset, "id"> = {
       id: "wizard-system",
       parentId: null,
       childrenIds: [],
-      content: SYSTEM_PROMPT,
+      content: textMessageParts(SYSTEM_PROMPT),
       role: "system",
       name: "向导系统提示词",
       status: "complete",
@@ -290,7 +291,7 @@ const preset: Omit<AgentPreset, "id"> = {
       id: "wizard-visual-guideline",
       parentId: null,
       childrenIds: [],
-      content: "{{ visual_guideline }}",
+      content: textMessageParts("{{ visual_guideline }}"),
       role: "system",
       name: "视觉化输出指南",
       status: "complete",
@@ -306,7 +307,7 @@ const preset: Omit<AgentPreset, "id"> = {
       id: "wizard-tools",
       parentId: null,
       childrenIds: [],
-      content: `
+      content: textMessageParts(`
 ## 工具调用工作流程
 
 你拥有操作智能体配置的工具能力（具体方法和参数由系统自动注入）。使用时遵循以下策略：
@@ -319,7 +320,7 @@ const preset: Omit<AgentPreset, "id"> = {
 {{tools}}
 
 {{tool_usage}}
-`,
+`),
       role: "system",
       name: "工具定义注入",
       status: "complete",
@@ -335,7 +336,7 @@ const preset: Omit<AgentPreset, "id"> = {
       id: "wizard-user-profile",
       parentId: null,
       childrenIds: [],
-      content: "{{persona}}",
+      content: textMessageParts("{{persona}}"),
       role: "user",
       type: "user_profile",
       status: "complete",
@@ -351,7 +352,7 @@ const preset: Omit<AgentPreset, "id"> = {
       id: "wizard-greeting",
       parentId: null,
       childrenIds: [],
-      content: `你好，{{user}}！我是智能体配置向导 🔮
+      content: textMessageParts(`你好，{{user}}！我是智能体配置向导 🔮
 
 我可以帮你：
 - 📖 **理解格式**：解释 AIO Hub 智能体配置的各个字段和注入策略
@@ -369,7 +370,7 @@ const preset: Omit<AgentPreset, "id"> = {
   <Button type="input" value="我想了解如何导入酒馆角色卡">📥 导入指引</Button>
   <Button type="input" value="我想创建一个新的智能体">✨ 创建新配置</Button>
   <Button type="input" value="我想了解高级功能的配置方法">🧩 高级功能</Button>
-</div>`,
+</div>`),
       role: "assistant",
       name: "向导开场白",
       status: "complete",
@@ -385,7 +386,7 @@ const preset: Omit<AgentPreset, "id"> = {
       id: "wizard-chat-history",
       parentId: null,
       childrenIds: [],
-      content: "聊天历史",
+      content: textMessageParts("聊天历史"),
       role: "system",
       type: "chat_history",
       status: "complete",

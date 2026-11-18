@@ -5,11 +5,9 @@ import type {
   ChatGenerationRead,
   ChatGenerationSnapshot,
 } from "@/shared/runtime/chat-generation";
-export type GenerationOutput = {
-  nodeId: string;
-  content: string;
-  reasoningContent: string;
-};
+export type GenerationOutput = NonNullable<
+  ChatGenerationRead["projection"]
+>[number];
 export const generationIsActive = (run: ChatGenerationSnapshot) =>
   ["queued", "running", "waitingApproval"].includes(run.status);
 interface Client {
@@ -175,36 +173,74 @@ export class BackendGenerationObserver {
         if (read.reconcile) {
           output.clear();
           for (const item of read.projection ?? [])
-            output.set(item.nodeId, { ...item });
+            output.set(item.nodeId, {
+              ...item,
+              parts: item.parts.slice(),
+              activePartIds: item.activePartIds.slice(),
+            });
         }
         let gap = false;
         for (const event of read.events) {
           if (
-            event.type !== "delta" ||
             !event.nodeId ||
-            event.offset === undefined ||
-            event.delta === undefined
+            (event.type !== "part-start" &&
+              event.type !== "part-delta" &&
+              event.type !== "part-end")
           )
             continue;
-          const item = output.get(event.nodeId) ?? {
-            nodeId: event.nodeId,
-            content: "",
-            reasoningContent: "",
-          };
-          const key = event.isReasoning ? "reasoningContent" : "content",
-            text = item[key];
-          if (
-            event.offset > text.length ||
-            text.slice(event.offset, event.offset + event.delta.length) !==
-              event.delta.slice(0, Math.max(0, text.length - event.offset))
-          ) {
+          const item = output.get(event.nodeId);
+          if (!item) {
             gap = true;
             break;
           }
-          item[key] += event.delta.slice(
-            Math.max(0, text.length - event.offset)
-          );
-          output.set(item.nodeId, item);
+          if (event.type === "part-start") {
+            if (
+              !event.part ||
+              event.index === undefined ||
+              event.index < 0 ||
+              event.index > item.parts.length ||
+              item.parts.some((part) => part.id === event.part!.id)
+            ) {
+              gap = true;
+              break;
+            }
+            item.parts = item.parts.slice();
+            item.parts.splice(event.index, 0, { ...event.part });
+            item.activePartIds = [...item.activePartIds, event.part.id];
+          } else if (event.type === "part-end") {
+            item.activePartIds = item.activePartIds.filter(
+              (id) => id !== event.partId
+            );
+          } else {
+            const index = item.parts.findIndex(
+              (part) => part.id === event.partId
+            );
+            const part = item.parts[index];
+            if (
+              !part ||
+              event.offset === undefined ||
+              event.delta === undefined ||
+              event.offset > part.text.length ||
+              part.text.slice(
+                event.offset,
+                event.offset + event.delta.length
+              ) !==
+                event.delta.slice(
+                  0,
+                  Math.max(0, part.text.length - event.offset)
+                )
+            ) {
+              gap = true;
+              break;
+            }
+            item.parts = item.parts.slice();
+            item.parts[index] = {
+              ...part,
+              text:
+                part.text +
+                event.delta.slice(Math.max(0, part.text.length - event.offset)),
+            };
+          }
         }
         if (gap) {
           cursor = undefined;
@@ -220,7 +256,7 @@ export class BackendGenerationObserver {
           this.remember(read.snapshot);
           const applied = await this.ports.project(
             read.snapshot,
-            [...output.values()],
+            [...output.values()].map((item) => ({ ...item })),
             this.lifetime.signal
           );
           appliedRevision =

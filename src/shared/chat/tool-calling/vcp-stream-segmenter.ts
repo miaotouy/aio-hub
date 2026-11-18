@@ -1,4 +1,9 @@
-import type { LlmResponseChunk, TokenUsage } from "@aiohub/llm-core";
+import type {
+  LlmResponseChunk,
+  MessagePart,
+  MessagePartEvent,
+  TokenUsage,
+} from "@aiohub/llm-core";
 
 import {
   parseToolSummaryItems,
@@ -10,6 +15,7 @@ export interface VcpResponseSegment {
   index: number;
   kind: "assistant" | "tool";
   responseId?: string;
+  parts: MessagePart[];
   content: string;
   reasoningContent: string;
   contextReplay: { prefix: string; suffix: string };
@@ -26,6 +32,7 @@ export interface VcpSegmentUpdate {
   segment: VcpResponseSegment;
   contentDelta?: string;
   reasoningDelta?: string;
+  partEvents?: MessagePartEvent[];
 }
 
 /** Splits server-owned VCP chunks while leaving model-authored marker examples intact. */
@@ -38,6 +45,82 @@ export class VcpStreamSegmenter {
   private summaryResponseId?: string;
   private summaryContent = "";
   private pendingPrefix = "";
+  private nativeTail?: { id: string; type: MessagePart["type"] };
+  private localParts = new Map<string, MessagePart>();
+  private fallback?: { key: string; type: MessagePart["type"] };
+  private nextFallback = 0;
+
+  private appendVisibleParts(
+    segment: VcpResponseSegment,
+    chunk: LlmResponseChunk
+  ): MessagePartEvent[] {
+    const events: MessagePartEvent[] = [];
+    const end = (key: string) => {
+      const part = this.localParts.get(key);
+      if (!part) return;
+      events.push({ type: "part-end", partId: part.id });
+      this.localParts.delete(key);
+    };
+    const append = (key: string, type: MessagePart["type"], delta: string) => {
+      if (!delta) return;
+      let part = this.localParts.get(key);
+      if (!part) {
+        part = {
+          id: `vcp-${segment.index}-${segment.parts.length}`,
+          type,
+          text: "",
+        };
+        events.push({
+          type: "part-start",
+          index: segment.parts.length,
+          part: { ...part },
+        });
+        segment.parts.push(part);
+        this.localParts.set(key, part);
+      }
+      part.text += delta;
+      events.push({ type: "part-delta", partId: part.id, delta });
+    };
+    if (chunk.partEvents) {
+      for (const event of chunk.partEvents) {
+        if (event.type === "part-start") {
+          this.nativeTail = event.part;
+          append(event.part.id, event.part.type, event.part.text);
+        } else if (event.type === "part-end") {
+          end(event.partId);
+          if (this.nativeTail?.id === event.partId) this.nativeTail = undefined;
+        } else if (this.nativeTail?.id === event.partId) {
+          append(event.partId, this.nativeTail.type, event.delta);
+        }
+      }
+    } else {
+      // Legacy chunk observers expose only the two compatible text fields.
+      for (const [type, delta] of [
+        ["text", chunk.content],
+        ["reasoning", chunk.reasoningContent],
+      ] as const) {
+        if (!delta) continue;
+        if (this.fallback?.type !== type) {
+          if (this.fallback) end(this.fallback.key);
+          this.fallback = { key: `fallback-${this.nextFallback++}`, type };
+        }
+        append(this.fallback.key, type, delta);
+      }
+    }
+    return events;
+  }
+
+  /** Framing chunks may start the same upstream block as the next visible text. */
+  private observeFramingParts(chunk: LlmResponseChunk) {
+    for (const event of chunk.partEvents ?? []) {
+      if (event.type === "part-start") this.nativeTail = event.part;
+      else if (
+        event.type === "part-end" &&
+        this.nativeTail?.id === event.partId
+      )
+        this.nativeTail = undefined;
+    }
+  }
 
   private updateToolCalls(
     segment: VcpResponseSegment,
@@ -71,20 +154,26 @@ export class VcpStreamSegmenter {
 
   push(chunk: LlmResponseChunk): VcpSegmentUpdate | undefined {
     const id = chunk.responseId ?? "";
-    if (/^chatcmpl-VCP-final-/.test(id)) return;
+    if (/^chatcmpl-VCP-final-/.test(id)) {
+      this.observeFramingParts(chunk);
+      return;
+    }
     if (/^chatcmpl-VCP-separator-/.test(id)) {
       this.nextAssistant = true;
       this.toolPhase = false;
+      this.observeFramingParts(chunk);
       return this.appendFraming(chunk.content);
     }
     if (/^chatcmpl-vcp-start-/.test(id)) {
       this.toolPhase = true;
       this.pendingPrefix += chunk.content ?? "";
+      this.observeFramingParts(chunk);
       return;
     }
     if (/^chatcmpl-vcp-end-/.test(id)) {
       this.toolPhase = false;
       this.nextAssistant = true;
+      this.observeFramingParts(chunk);
       return this.appendFraming(chunk.content);
     }
 
@@ -98,19 +187,23 @@ export class VcpStreamSegmenter {
     const reasoning = chunk.reasoningContent ?? "";
 
     let segment: VcpResponseSegment | undefined;
+    let partEvents: MessagePartEvent[] | undefined;
     if (content || reasoning) {
       const kind = isTool ? "tool" : "assistant";
       const needsSegment =
         !this.current ||
         this.current.kind !== kind ||
         (kind === "assistant" && this.nextAssistant && !reasoningClose);
-      if (needsSegment && !content.trim() && !reasoning.trim() && !isBatch)
+      if (needsSegment && !content.trim() && !reasoning.trim() && !isBatch) {
+        this.observeFramingParts(chunk);
         return this.appendFraming(content);
+      }
       if (needsSegment) {
         segment = {
           index: this.segments.length,
           kind,
           responseId: kind === "assistant" ? chunk.responseId : undefined,
+          parts: [],
           content: "",
           reasoningContent: "",
           contextReplay: { prefix: this.pendingPrefix, suffix: "" },
@@ -118,6 +211,8 @@ export class VcpStreamSegmenter {
         this.pendingPrefix = "";
         this.segments.push(segment);
         this.current = segment;
+        this.localParts.clear();
+        this.fallback = undefined;
         this.summaryResponseId = undefined;
         this.summaryContent = "";
         if (kind === "assistant") {
@@ -128,6 +223,7 @@ export class VcpStreamSegmenter {
         segment = this.current;
       }
       if (!segment) return;
+      partEvents = this.appendVisibleParts(segment, chunk);
       segment.content += content;
       segment.reasoningContent += reasoning;
       if (isTool && /^chatcmpl-vcp-summary-/.test(id)) {
@@ -168,6 +264,11 @@ export class VcpStreamSegmenter {
       }
     }
 
+    if (!segment && this.current && chunk.partEvents?.length) {
+      partEvents = this.appendVisibleParts(this.current, chunk);
+      if (partEvents.length) segment = this.current;
+    }
+
     // Usage commonly follows the finish chunk, with choices: []. Keep it on
     // the preceding assistant turn even when the next tool region has begun.
     if (chunk.usage && this.lastAssistant) {
@@ -184,6 +285,7 @@ export class VcpStreamSegmenter {
           segment,
           contentDelta: content || undefined,
           reasoningDelta: reasoning || undefined,
+          partEvents,
         }
       : undefined;
   }

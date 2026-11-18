@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import {
   computed,
@@ -173,7 +174,7 @@ const asyncTask = computed<AsyncTaskMetadata | null>(() =>
 );
 let stopTaskObservation: (() => void) | undefined;
 watch(
-  () => extractTaskId(props.message.content),
+  () => extractTaskId(getMessageText(props.message)),
   (id) => {
     stopTaskObservation?.();
     taskId.value = id;
@@ -272,7 +273,7 @@ const backgroundBlocks = computed(() => {
 const vcpDisplay = computed(() =>
   props.message.metadata?.vcpResponse?.kind === "tool"
     ? parseVcpToolMessageDisplay(
-        props.message.content,
+        getMessageText(props.message),
         props.message.status !== "waiting" &&
           props.message.status !== "generating"
       )
@@ -291,8 +292,11 @@ const toolCalls = computed(() => {
   }
 
   // 保底逻辑：从内容中尝试解析工具名称 (针对重新解析模式元数据丢失的情况或执行中的状态)
-  if (props.message.content && props.message.content.includes("### 结果")) {
-    const lines = props.message.content.split("\n");
+  if (
+    getMessageText(props.message) &&
+    getMessageText(props.message).includes("### 结果")
+  ) {
+    const lines = getMessageText(props.message).split("\n");
     const results: any[] = [];
     for (const line of lines) {
       const match = line.match(/### 结果 \d+: \[(.*?)\]/);
@@ -480,7 +484,7 @@ const {
   source: () =>
     asyncTask.value?.status === "completed"
       ? (asyncTask.value.result ?? "")
-      : props.message.content,
+      : getMessageText(props.message),
   expanded: () => !isCollapsed.value && !isEditing.value,
   streaming: () => resultIsStreaming.value,
 });
@@ -592,7 +596,7 @@ const isWideLayout = computed(() => {
 const handleTranslate = async (targetLang?: string) => {
   if (isSessionReadOnly.value || props.isTranslating) return;
 
-  const content = props.message.content;
+  const content = getMessageText(props.message);
   if (!content.trim()) {
     customMessage.warning("消息内容为空，无法翻译");
     return;
@@ -629,7 +633,7 @@ const handleTranslate = async (targetLang?: string) => {
 // 开始编辑
 const startEdit = () => {
   if (isSessionReadOnly.value) return;
-  editingContent.value = props.message.content;
+  editingContent.value = getMessageText(props.message);
   isCollapsed.value = false; // 进入编辑模式强制展开
   isEditing.value = true; // 切换到编辑模式
   nextTick(() => {

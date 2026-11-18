@@ -210,7 +210,52 @@ it("passes native preset bodies untouched while converting Tavern macros only at
   );
   expect(
     tavern.agents[0].presetMessages!.some(
-      (message) => message.content === "{{char}} {{user}}"
+      (message) =>
+        Array.isArray(message.content) &&
+        message.content.some(
+          (part) => part.type === "text" && part.text === "{{char}} {{user}}"
+        )
     )
   ).toBe(true);
+});
+
+it("preflights an ordered export and rejects unsupported required features", async () => {
+  const parts = [
+    { id: "a", type: "text", text: "A" },
+    { id: "r", type: "reasoning", text: "R" },
+    { id: "b", type: "text", text: "B" },
+  ];
+  const payload = {
+    type: "AIO_Agent_Ordered_Export",
+    version: 1,
+    requiredFeatures: ["ordered-message-content-v1"],
+    agents: [
+      {
+        name: "Ordered",
+        modelId: "model",
+        presetMessages: [
+          {
+            id: "preset",
+            role: "assistant",
+            content: parts,
+            status: "complete",
+          },
+        ],
+      },
+    ],
+  };
+  const file = (value: unknown) =>
+    new File([JSON.stringify(value)], "ordered.agent.json");
+  const context = { existingAgentNames: [], availableModelIds: ["model"] };
+  const parsed = await preflightImportAgents(file(payload), context);
+  expect(parsed.agents[0].presetMessages![0].content).toEqual(parts);
+  await expect(
+    preflightImportAgents(
+      file({
+        ...payload,
+        requiredFeatures: [...payload.requiredFeatures, "future-feature"],
+      }),
+      context
+    )
+  ).rejects.toThrow("尚未支持的功能");
 });

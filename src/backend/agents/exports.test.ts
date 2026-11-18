@@ -174,13 +174,22 @@ it("bundles saved configuration, typed assets and collision-safe worldbooks with
   });
   const zip = await bundle(),
     data = await config(zip, "Agent.agent.json");
-  expect(data.version).toBe(2);
-  expect(data.requiredFeatures).toContain("preset-composition-v1");
+  expect(data.version).toBe(1);
+  expect(data.type).toBe("AIO_Agent_Ordered_Export");
+  expect(data.requiredFeatures).toEqual([
+    "preset-composition-v1",
+    "ordered-message-content-v1",
+  ]);
   expect(data.agents[0]).toMatchObject({
     description: "agent.json",
     icon: "avatar.png",
     avatarHistory: ["avatar.png", "old.png"],
-    presetMessages: [{ content: "  source\n\n", metadata: { custom: "keep" } }],
+    presetMessages: [
+      {
+        content: [{ id: "legacy-text", type: "text", text: "  source\n\n" }],
+        metadata: { custom: "keep" },
+      },
+    ],
   });
   expect(data.agents[0]).not.toHaveProperty("repositoryRevision");
   expect(data.agents[0]).not.toHaveProperty("profileId");
@@ -499,4 +508,59 @@ it("publishes Agent exports through a user-selected directory junction", async (
       ).files
     ).length
   ).toBeGreaterThan(0);
+});
+
+it("exports ordered preset content losslessly and projects it only for legacy files", async () => {
+  const parts = [
+    { id: "a", type: "text" as const, text: " A" },
+    { id: "r", type: "reasoning" as const, text: "Reason" },
+    { id: "b", type: "text" as const, text: "B " },
+  ];
+  const agent = await save({
+    ...fixture(),
+    presetMessages: [
+      {
+        id: "preset",
+        role: "assistant",
+        parentId: null,
+        childrenIds: [],
+        status: "complete",
+        content: parts,
+      },
+    ],
+  });
+  expect((await run(command([agent]))).status).toBe("completed");
+  const ordered = await config(await bundle(), "Agent.agent.json");
+  expect(ordered).toMatchObject({
+    type: "AIO_Agent_Ordered_Export",
+    requiredFeatures: ["ordered-message-content-v1"],
+    agents: [{ presetMessages: [{ content: parts }] }],
+  });
+  expect(ordered).not.toHaveProperty("name");
+  const legacyPath = path.join(external, "legacy.zip");
+  expect(
+    (
+      await run(
+        command([agent], {
+          destination: legacyPath,
+          legacyMessageContent: true,
+        })
+      )
+    ).status
+  ).toBe("completed");
+  const legacy = await config(await bundle(legacyPath), "Agent.agent.json");
+  expect(legacy).toMatchObject({
+    type: "AIO_Agent_Export",
+    version: 1,
+    agents: [
+      {
+        presetMessages: [
+          { content: " AB ", metadata: { reasoningContent: "Reason" } },
+        ],
+      },
+    ],
+  });
+  expect(
+    (await runtime.backend!.agents.get(agent.id))!.presetMessages![0].content
+  ).toEqual(parts);
 });

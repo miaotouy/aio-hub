@@ -13,6 +13,7 @@ import {
   relativeApplicationPath,
   writeAtomic,
 } from "../../background-runtime/host/application-files";
+import { normalizeMessageNodeContent } from "../../shared/chat/content";
 import { migrateAgent } from "../../shared/agents/migration";
 import {
   AgentCategory,
@@ -94,6 +95,11 @@ function document(value: unknown, id: string): ChatAgent {
     Array.isArray(agent.extensionConfig)
   )
     fail("INVALID_AGENT", "智能体详情尚未完整加载，请保留草稿并重新加载");
+  try {
+    agent.presetMessages?.forEach(normalizeMessageNodeContent);
+  } catch {
+    fail("INVALID_AGENT", "智能体包含无效的预设消息内容，请修正后重试");
+  }
   delete agent.repositoryRevision;
   agent.parameters = stripDefaultContextCompressionPromptsFromParameters(
     agent.parameters
@@ -189,7 +195,7 @@ export class AgentRepository {
   private snapshot(record: RecordFile): ChatAgent | null {
     return record.document
       ? {
-          ...JSON.parse(JSON.stringify(record.document)),
+          ...document(record.document, record.id),
           repositoryRevision: record.revision,
         }
       : null;

@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../shared/chat/content";
 import { mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
@@ -20,7 +21,7 @@ const plain = (id: string, content: string) =>
     id,
     type: "message",
     role: "system",
-    content,
+    content: textMessageParts(content),
     isEnabled: true,
     groupId: group.id,
   }) as ChatMessageNode;

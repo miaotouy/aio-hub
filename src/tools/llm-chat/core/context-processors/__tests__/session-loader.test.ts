@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  getMessageText,
+  textMessageParts,
+} from "../../../../../shared/chat/content";
 import { describe, expect, it, vi } from "vitest";
 import { sessionLoader } from "../session-loader";
 import { VcpStreamSegmenter } from "../../../../../shared/chat/tool-calling/vcp-stream-segmenter";
@@ -40,7 +44,7 @@ const node = (
   parentId,
   childrenIds,
   role,
-  content,
+  content: textMessageParts(content, "legacy-text"),
   status: "complete",
 });
 
@@ -99,7 +103,7 @@ describe("sessionLoader", () => {
     expect(first.messages[0].content).toContain(block);
     expect(repeated.messages[0].content).toBe(first.messages[0].content);
     expect(repeated.messages[1].content).toBe("<b>recent</b>");
-    nodes.old.content = "<p>changed</p>";
+    nodes.old.content = textMessageParts("<p>changed</p>");
     const changed = await build();
     expect(changed.messages[0].content).toBe(
       "changed\n[note: this message was converted from HTML to Markdown for context compression]"
@@ -236,11 +240,19 @@ describe("sessionLoader", () => {
       nodes.t.metadata = { vcpResponse: { requestId: "a1", kind: "tool" } };
       nodes.a1.metadata = {
         vcpResponse: { requestId: "a1", kind: "assistant" },
-        reasoningContent: "intermediate thought",
       };
+      nodes.a1.content.unshift({
+        id: "legacy-reasoning",
+        type: "reasoning",
+        text: "intermediate thought",
+      });
+      nodes.a2.content.unshift({
+        id: "legacy-reasoning",
+        type: "reasoning",
+        text: "final thought",
+      });
       nodes.a2.metadata = {
         vcpResponse: { requestId: "a1", kind: "assistant" },
-        reasoningContent: "final thought",
       };
       const context = createContext({
         id: "vcp",
@@ -259,7 +271,17 @@ describe("sessionLoader", () => {
         context.messages.map((message) => [message.role, message.content])
       ).toEqual([
         ["user", "question"],
-        ["assistant", "tool request"],
+        [
+          "assistant",
+          [
+            {
+              id: "legacy-reasoning",
+              type: "reasoning",
+              text: "intermediate thought",
+            },
+            { id: "legacy-text", type: "text", text: "tool request" },
+          ],
+        ],
         ["user", "tool result"],
         ["assistant", "answer"],
       ]);
@@ -267,6 +289,45 @@ describe("sessionLoader", () => {
       expect(context.messages[3].reasoningContent).toBeUndefined();
     }
   );
+  it("retains ordered thinking for tool-dependent history and skips HTML conversion when native replay is present", async () => {
+    const nodes = {
+      root: node("root", null, "system", "", ["a"]),
+      a: node("a", "root", "assistant", "", ["next"]),
+      next: node("next", "a", "assistant", ""),
+    };
+    const content = [
+      { id: "a", type: "text" as const, text: "<p>look" },
+      { id: "thought", type: "reasoning" as const, text: "decide" },
+      { id: "b", type: "text" as const, text: "up</p>" },
+    ];
+    nodes.a.content = content;
+    nodes.a.metadata = {
+      toolCallsRequested: [{ requestId: "call" }],
+    } as typeof nodes.a.metadata;
+    const artifact = {
+      provider: "gemini",
+      kind: "model.parts",
+      replayPolicy: "always" as const,
+      payload: { parts: [{ thoughtSignature: "sig" }] },
+    };
+    nodes.next.metadata = { reasoningArtifacts: [artifact] };
+    const ctx = createContext({
+      id: "history",
+      nodes,
+      rootNodeId: "root",
+      activeLeafId: "next",
+      history: [],
+      historyIndex: -1,
+    } as unknown as ChatSessionDetail);
+    ctx.settings.contextOptimization = {
+      ...ctx.settings.contextOptimization,
+      convertHtmlToMd: true,
+      htmlToMdLastMessages: 0,
+    };
+    await sessionLoader.execute(ctx);
+    expect(ctx.messages.map(({ content }) => content)).toEqual([content, []]);
+    expect(ctx.messages[1].reasoningArtifacts).toEqual([artifact]);
+  });
   it("replays tool local media references as user media even when text tools keep their role", async () => {
     const nodes = {
       u: node("u", null, "user", "read photo", ["t"]),
@@ -426,7 +487,7 @@ describe("VCP history send projection", () => {
           segment.contextReplay.prefix,
           segment.contextReplay.suffix
         );
-        current.metadata!.reasoningContent = segment.reasoningContent;
+        current.content = segment.parts;
         nodes[id] = current;
         nodes[previous].childrenIds = [id];
       }
@@ -467,7 +528,7 @@ describe("VCP history send projection", () => {
       expect(preview.messages[1].content).toBe(
         (context.messages[1].content as string).slice(
           0,
-          -nodes.s2.content.length
+          -getMessageText(nodes.s2).length
         )
       );
     }

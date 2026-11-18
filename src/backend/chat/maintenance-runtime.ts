@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import os from "node:os";
 import type { ChatCompressionSnapshot } from "../../shared/runtime/chat-compression";
 import { version } from "../../../package.json";
@@ -295,6 +296,10 @@ export class ChatMaintenanceRuntime {
             },
             createNode: (config) => ({
               ...config,
+              content:
+                typeof config.content === "string"
+                  ? textMessageParts(config.content)
+                  : config.content,
               id: crypto.randomUUID(),
               childrenIds: [],
               timestamp: new Date().toISOString(),

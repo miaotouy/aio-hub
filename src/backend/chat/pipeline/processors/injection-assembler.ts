@@ -1,10 +1,11 @@
+import { getMessageText } from "../../../../shared/chat/content";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import {
   assembleHistoryInjections,
   isDynamicMessageAnchor,
-  materializePresetMessage,
   normalizePresetGroupState,
 } from "@aiohub/agent-preset-core";
+import { materializePresetMessage } from "../../../../shared/chat/preset-content";
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -147,8 +148,7 @@ export function createInjectionAssembler({
     presetMessages: ChatMessageNode[],
     agentId: string,
     agentAssets:
-      | import("../../../../shared/agents/types").AgentAsset[]
-      | undefined
+      import("../../../../shared/agents/types").AgentAsset[] | undefined
   ): ProcessableMessage => {
     // 解析预设附件引用
     const resolved = resolvePresetAttachments(
@@ -160,14 +160,14 @@ export function createInjectionAssembler({
       role: injection.message.role,
       content:
         processedContents.get(injection.message.id) ??
-        injection.message.content,
+        getMessageText(injection.message),
       sourceType,
       sourceId: injection.message.id,
       presetContributingParts: injection.message.presetContributingParts,
       sourceIndex: presetMessages.indexOf(injection.message),
       _attachments: resolved.length > 0 ? resolved : undefined,
       _originalContent: processedContents.has(injection.message.id)
-        ? injection.message.content
+        ? getMessageText(injection.message)
         : undefined,
       _timestamp: injection.message.timestamp
         ? new Date(injection.message.timestamp).getTime()
@@ -278,7 +278,7 @@ export function createInjectionAssembler({
         const toolMacros = ["{{tools", "{{tool_usage", "{{tool_context"];
         const hasToolMacros = activePresetMessages.some(
           (msg: ChatMessageNode) =>
-            toolMacros.some((macro) => msg.content.includes(macro))
+            toolMacros.some((macro) => getMessageText(msg).includes(macro))
         );
 
         if (!hasToolMacros) {
@@ -346,9 +346,9 @@ export function createInjectionAssembler({
       >();
       context.sharedData.set("snapshotMacroExecutions", macroExecutions);
       for (const msg of activePresetMessages) {
-        if (msg.content.includes("{{")) {
+        if (getMessageText(msg).includes("{{")) {
           const processed = await runContextOperation(context, () =>
-            processMacros(macroProcessor, msg.content, macroContext, {
+            processMacros(macroProcessor, getMessageText(msg), macroContext, {
               silent: true,
               onExecution: context.traceProcessor
                 ? (execution) => {
@@ -509,14 +509,14 @@ export function createInjectionAssembler({
         );
         finalMessages.push({
           role: msg.role,
-          content: processedContents.get(msg.id) ?? msg.content,
+          content: processedContents.get(msg.id) ?? getMessageText(msg),
           sourceType: "agent_preset",
           sourceId: msg.id,
           presetContributingParts: msg.presetContributingParts,
           sourceIndex: presetMessages.indexOf(msg),
           _attachments: resolved.length > 0 ? resolved : undefined,
           _originalContent: processedContents.has(msg.id)
-            ? msg.content
+            ? getMessageText(msg)
             : undefined,
           _timestamp: msg.timestamp
             ? new Date(msg.timestamp).getTime()
@@ -582,7 +582,8 @@ export function createInjectionAssembler({
 
           // 如果是模板锚点，渲染其内容（除非是旧格式的固定内容）
           if (isTemplateAnchor(anchorId)) {
-            const content = processedContents.get(msg.id) ?? msg.content;
+            const content =
+              processedContents.get(msg.id) ?? getMessageText(msg);
             // 如果是旧格式的固定内容，视为空内容（不渲染）
             if (content && content.trim() && !isLegacyFixedContent(content)) {
               pushSkeletonMessage(msg);
@@ -624,7 +625,8 @@ export function createInjectionAssembler({
 
           // 如果是模板锚点，渲染其内容（除非是旧格式的固定内容）
           if (isTemplateAnchor(anchorId)) {
-            const content = processedContents.get(msg.id) ?? msg.content;
+            const content =
+              processedContents.get(msg.id) ?? getMessageText(msg);
             // 如果是旧格式的固定内容，视为空内容（不渲染）
             if (content && content.trim() && !isLegacyFixedContent(content)) {
               pushSkeletonMessage(msg);

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -24,7 +25,7 @@ export const sessionFixture = (id = "session-test"): SessionDocument => ({
       id: "root",
       parentId: null,
       childrenIds: [],
-      content: "",
+      content: [],
       role: "system",
       status: "complete",
     },
@@ -125,7 +126,7 @@ describe("backend session repository", () => {
       parentId: "missing",
       childrenIds: [],
       role: "assistant",
-      content: "Retained",
+      content: textMessageParts("Retained"),
       status: "complete",
     };
     const filename = await put("llm-chat/sessions/legacy.json", source);
@@ -160,7 +161,7 @@ describe("backend session repository", () => {
     });
     expect(loaded.detail.nodes.orphan).toMatchObject({
       parentId: "root",
-      content: "Retained",
+      content: [{ type: "text", text: "Retained" }],
     });
     expect(await fs.readFile(filename, "utf8")).toBe(JSON.stringify(source));
     expect(await fs.readFile(damaged, "utf8")).toBe("{broken");
@@ -187,7 +188,7 @@ describe("backend session repository", () => {
       parentId: "root",
       childrenIds: [],
       role: "assistant",
-      content: "A",
+      content: textMessageParts("A"),
       status: "complete",
     };
     source.nodes.b = {
@@ -195,7 +196,7 @@ describe("backend session repository", () => {
       parentId: "root",
       childrenIds: [],
       role: "assistant",
-      content: "B",
+      content: textMessageParts("B"),
       status: "complete",
     };
     source.activeLeafId = "a";
@@ -395,7 +396,7 @@ describe("accepted tree commands", () => {
       parentId: "root",
       childrenIds: ["child"],
       role: "assistant",
-      content: "Original",
+      content: textMessageParts("Original"),
       status: "complete",
       metadata: { agentId: "agent-test", modelId: "model", isQueued: true },
     };
@@ -404,7 +405,7 @@ describe("accepted tree commands", () => {
       parentId: "a",
       childrenIds: [],
       role: "user",
-      content: "Follow up",
+      content: textMessageParts("Follow up"),
       status: "complete",
     };
     value.nodes.b = {
@@ -412,7 +413,7 @@ describe("accepted tree commands", () => {
       parentId: "root",
       childrenIds: [],
       role: "assistant",
-      content: "Sibling",
+      content: textMessageParts("Sibling"),
       status: "complete",
     };
     return value;
@@ -447,14 +448,16 @@ describe("accepted tree commands", () => {
     expect(accepted.snapshot!.detail.nodes[id]).toMatchObject({
       parentId: "root",
       childrenIds: [],
-      content: "Edited",
+      content: textMessageParts("Edited"),
       status: "complete",
       metadata: { modelId: "new", reasoningActive: false },
     });
     expect(
       accepted.snapshot!.detail.nodes[id].metadata?.isQueued
     ).toBeUndefined();
-    expect(accepted.snapshot!.detail.nodes.a.content).toBe("Original");
+    expect(accepted.snapshot!.detail.nodes.a.content).toMatchObject([
+      { type: "text", text: "Original" },
+    ]);
     await owner.close();
     const reopened = repository();
     expect(await reopened.mutateTree(input)).toEqual(accepted);
@@ -506,9 +509,9 @@ describe("accepted tree commands", () => {
     await expect(
       owner.mutateTree(command(4, { kind: "redo" }))
     ).rejects.toMatchObject({ code: "SESSION_HISTORY_UNAVAILABLE" });
-    expect((await owner.get(input.id))!.detail.nodes.b.content).toBe(
-      "New timeline"
-    );
+    expect((await owner.get(input.id))!.detail.nodes.b.content).toMatchObject([
+      { type: "text", text: "New timeline" },
+    ]);
   });
   it("keeps every retained history state replayable after compaction", async () => {
     const owner = repository();
@@ -525,11 +528,15 @@ describe("accepted tree commands", () => {
     const first = await owner.mutateTree(
       command(revision, { kind: "jump", historyIndex: 0 })
     );
-    expect(first.snapshot!.detail.nodes.a.content).toBe("Edit 15");
+    expect(first.snapshot!.detail.nodes.a.content).toMatchObject([
+      { type: "text", text: "Edit 15" },
+    ]);
     const last = await owner.mutateTree(
       command(first.receipt.revision, { kind: "jump", historyIndex: 49 })
     );
-    expect(last.snapshot!.detail.nodes.a.content).toBe("Edit 64");
+    expect(last.snapshot!.detail.nodes.a.content).toMatchObject([
+      { type: "text", text: "Edit 64" },
+    ]);
     expect(last.snapshot!.detail.nodes.root.childrenIds).toEqual(["a", "b"]);
   });
   it("rejects cyclic/root mutations atomically and preserves child adoption in single-node moves", async () => {
@@ -563,7 +570,7 @@ describe("accepted tree commands", () => {
       command(1, { kind: "edit", nodeId: "a", content: "Edited" })
     );
     const doc = { ...edited.snapshot!.index, ...edited.snapshot!.detail };
-    doc.nodes.b.content = "New generation";
+    doc.nodes.b.content = textMessageParts("New generation");
     doc.history = [];
     doc.historyIndex = -1;
     await save(owner, doc, 2);
@@ -579,8 +586,12 @@ describe("accepted tree commands", () => {
     const undo = await owner.mutateTree(
       command(next.receipt.revision, { kind: "undo" })
     );
-    expect(undo.snapshot!.detail.nodes.a.content).toBe("Edited");
-    expect(undo.snapshot!.detail.nodes.b.content).toBe("New generation");
+    expect(undo.snapshot!.detail.nodes.a.content).toMatchObject([
+      { type: "text", text: "Edited" },
+    ]);
+    expect(undo.snapshot!.detail.nodes.b.content).toMatchObject([
+      { type: "text", text: "New generation" },
+    ]);
   });
 });
 
@@ -593,7 +604,7 @@ it("creates a plain sibling from a node without optional metadata or attachments
     parentId: "root",
     childrenIds: [],
     role: "user",
-    content: "Plain content",
+    content: textMessageParts("Plain content"),
     timestamp: new Date(Date.now() - 60_000 + 8 * 3600_000)
       .toISOString()
       .replace("Z", "+08:00"),
@@ -610,7 +621,7 @@ it("creates a plain sibling from a node without optional metadata or attachments
   expect(sibling).toMatchObject({
     parentId: "root",
     role: "user",
-    content: "Plain content",
+    content: [{ type: "text", text: "Plain content" }],
     metadata: {},
   });
   expect(sibling.attachments).toBeUndefined();
@@ -634,7 +645,7 @@ it("keeps history replay aligned with canonical VCP tool roles after advanced ed
     parentId: "root",
     childrenIds: [],
     role: "tool",
-    content: "Old result",
+    content: textMessageParts("Old result"),
     status: "complete",
     metadata: { vcpResponse: { requestId: "request", kind: "tool" } },
   };
@@ -646,7 +657,10 @@ it("keeps history replay aligned with canonical VCP tool roles after advanced ed
     mutation: {
       kind: "update",
       nodeId: "tool",
-      updates: { role: "assistant", content: "Updated result" },
+      updates: {
+        role: "assistant",
+        content: textMessageParts("Updated result"),
+      },
     },
   });
   expect(edited.snapshot!.detail.nodes.tool.role).toBe("tool");
@@ -658,7 +672,7 @@ it("keeps history replay aligned with canonical VCP tool roles after advanced ed
   });
   expect(undone.snapshot!.detail.nodes.tool).toMatchObject({
     role: "tool",
-    content: "Old result",
+    content: [{ type: "text", text: "Old result" }],
   });
   const redone = await owner.mutateTree({
     id: input.id,
@@ -668,7 +682,7 @@ it("keeps history replay aligned with canonical VCP tool roles after advanced ed
   });
   expect(redone.snapshot!.detail.nodes.tool).toMatchObject({
     role: "tool",
-    content: "Updated result",
+    content: [{ type: "text", text: "Updated result" }],
   });
 });
 
@@ -682,7 +696,7 @@ it("keeps Undo available after derived token cache updates and invalidates only 
       parentId: "root",
       childrenIds: [],
       role: "assistant",
-      content: "Original " + id,
+      content: textMessageParts("Original " + id),
       status: "complete",
     };
   await save(owner, input);
@@ -702,7 +716,9 @@ it("keeps Undo available after derived token cache updates and invalidates only 
     operationId: crypto.randomUUID(),
     mutation: { kind: "undo" },
   });
-  expect(undone.snapshot!.detail.nodes.a.content).toBe("Original a");
+  expect(undone.snapshot!.detail.nodes.a.content).toMatchObject([
+    { type: "text", text: "Original a" },
+  ]);
   expect(
     undone.snapshot!.detail.nodes.a.metadata?.contentTokens
   ).toBeUndefined();
@@ -713,7 +729,9 @@ it("keeps Undo available after derived token cache updates and invalidates only 
     operationId: crypto.randomUUID(),
     mutation: { kind: "redo" },
   });
-  expect(redone.snapshot!.detail.nodes.a.content).toBe("Edited");
+  expect(redone.snapshot!.detail.nodes.a.content).toMatchObject([
+    { type: "text", text: "Edited" },
+  ]);
   expect(redone.snapshot!.detail.nodes.b.metadata?.contentTokens).toBe(123);
 });
 

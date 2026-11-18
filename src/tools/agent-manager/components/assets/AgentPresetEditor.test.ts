@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../shared/chat/content";
 import { shallowMount, flushPromises } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
@@ -76,7 +77,7 @@ const messages = (): ChatMessageNode[] =>
     {
       id: "a",
       role: "system",
-      content: "",
+      content: textMessageParts(""),
       isEnabled: true,
       groupId: "g",
       presetComposition: {
@@ -95,7 +96,7 @@ const messages = (): ChatMessageNode[] =>
     {
       id: "b",
       role: "system",
-      content: "other",
+      content: textMessageParts("other"),
       isEnabled: false,
       groupId: "g",
     },
@@ -219,7 +220,7 @@ it("automatically persists placeholder cards while keeping dynamic targets out o
   ];
   const wrapper = mountEditor([]);
   const emitted = wrapper.emitted("update:modelValue")!;
-  expect((emitted[emitted.length - 1][0] as ChatMessageNode[]).map((m) => m.type)).toEqual([
-    "chat_history",
-  ]);
+  expect(
+    (emitted[emitted.length - 1][0] as ChatMessageNode[]).map((m) => m.type)
+  ).toEqual(["chat_history"]);
 });

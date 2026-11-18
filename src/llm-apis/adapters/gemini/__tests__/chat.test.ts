@@ -223,6 +223,40 @@ describe("Gemini Adapter - Chat", () => {
     expect(result.reasoningContent).toBe("Thinking process...");
   });
 
+  it("forwards ordered stream content once when an ordered consumer is present", async () => {
+    const raw = [{ text: "A" }, { thought: true, text: "B" }, { text: "C" }];
+    const payload = {
+      candidates: [{ content: { parts: raw }, finishReason: "STOP" }],
+    };
+    vi.mocked(fetchWithTimeout).mockResolvedValue(
+      new Response(`data: ${JSON.stringify(payload)}\n\n`, {
+        headers: { "Content-Type": "text/event-stream" },
+      })
+    );
+    const onStream = vi.fn();
+    const onReasoningStream = vi.fn();
+    const changes: string[] = [];
+    const result = await callGeminiChatApi(mockProfile, {
+      profileId: mockProfile.id,
+      modelId: "gemini-3.5-flash",
+      messages: [{ role: "user", content: "Explain." }],
+      stream: true,
+      onStream,
+      onReasoningStream,
+      onMessagePart: (event) => {
+        if (event.type === "part-delta") changes.push(event.delta);
+      },
+    });
+    expect(changes).toEqual(["A", "B", "C"]);
+    expect(result.parts?.map(({ type, text }) => [type, text])).toEqual([
+      ["text", "A"],
+      ["reasoning", "B"],
+      ["text", "C"],
+    ]);
+    expect(onStream).not.toHaveBeenCalled();
+    expect(onReasoningStream).not.toHaveBeenCalled();
+  });
+
   it("should preserve Gemini thought signature parts as replay artifacts", async () => {
     const signedParts = [
       { text: "Thinking process...", thought: true },

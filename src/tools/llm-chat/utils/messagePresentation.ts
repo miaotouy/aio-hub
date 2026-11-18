@@ -1,4 +1,5 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
+import { getMessageText } from "../../../shared/chat/content";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import { resolveMessageDisplayStatus } from "../../../shared/chat/message-status";
 
@@ -86,7 +87,7 @@ function isQuestion(message: ChatMessageNode) {
 }
 function questionLabel(message: ChatMessageNode) {
   return (
-    message.content.replace(/\s+/g, " ").trim().slice(0, 160) ||
+    getMessageText(message).replace(/\s+/g, " ").trim().slice(0, 160) ||
     message.attachments
       ?.map((a) => a.name)
       .filter(Boolean)

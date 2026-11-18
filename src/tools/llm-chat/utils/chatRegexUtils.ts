@@ -19,6 +19,17 @@
  * @see design/chat-regex-pipeline.md
  */
 
+import {
+  applyMessageTextEdits,
+  getMessageText,
+  type MessagePart,
+  type MessageTextEdit,
+} from "@/shared/chat/content";
+import {
+  regexReplacementContext,
+  replaceWithEdits,
+} from "@/shared/chat/regex-edits";
+import { transformVcpTextOutsideBatches } from "@/utils/vcpToolBatch";
 import type {
   ChatRegexConfig,
   ChatRegexPreset,
@@ -218,14 +229,11 @@ export function getRegexReplacementContext(
   match: string,
   args: unknown[]
 ): RegexReplacementContext {
-  const hasNamedGroups = typeof args[args.length - 1] === "object";
-  const sourceIndex = args.length - (hasNamedGroups ? 2 : 1);
-  return {
+  const { namedGroups: _namedGroups, ...context } = regexReplacementContext(
     match,
-    groups: args.slice(0, sourceIndex - 1) as Array<string | undefined>,
-    index: args[sourceIndex - 1] as number,
-    source: args[sourceIndex] as string,
-  };
+    args
+  );
+  return context;
 }
 
 type ReplacementScript = (
@@ -333,56 +341,7 @@ export function applyRegexRules(
       const flags = rule.flags || parsed.flags || "gm";
       const regex = new RegExp(parsed.pattern, flags);
 
-      if (rule.replacementType === "script" && rule.scriptContent) {
-        // 脚本替换模式
-        result = result.replace(regex, (match, ...args) => {
-          return executeReplacementScript(
-            rule.scriptContent!,
-            getRegexReplacementContext(match, args)
-          );
-        });
-      } else {
-        // 正则替换模式
-        let replacement = rule.replacement || "";
-        // 处理常用的转义序列，如 \n, \t
-        replacement = replacement.replace(/\\n/g, "\n").replace(/\\t/g, "\t");
-
-        // 处理 trimStrings (后处理捕获组)
-        if (rule.trimStrings && rule.trimStrings.length > 0) {
-          result = result.replace(regex, (match, ...args) => {
-            const { groups } = getRegexReplacementContext(match, args);
-
-            // 对每个捕获组应用 trimStrings
-            let processedReplacement = replacement;
-            groups.forEach((group, index) => {
-              if (typeof group === "string") {
-                let trimmedGroup = group;
-                for (const trimStr of rule.trimStrings!) {
-                  trimmedGroup = trimmedGroup.split(trimStr).join("");
-                }
-                // 替换 $1, $2, ... 或 ${1}, ${2}, ...
-                processedReplacement = processedReplacement
-                  .replace(
-                    new RegExp(`\\$${index + 1}(?!\\d)`, "g"),
-                    trimmedGroup
-                  )
-                  .replace(
-                    new RegExp(`\\$\\{${index + 1}\\}`, "g"),
-                    trimmedGroup
-                  );
-              }
-            });
-
-            // 处理 $& (整个匹配)
-            processedReplacement = processedReplacement.replace(/\$&/g, match);
-
-            return processedReplacement;
-          });
-        } else {
-          // 简单替换
-          result = result.replace(regex, replacement);
-        }
-      }
+      result = replaceRule(result, regex, rule).text;
     } catch (error) {
       // 规则执行失败，跳过此规则
       console.warn(
@@ -393,6 +352,93 @@ export function applyRegexRules(
   }
 
   return result;
+}
+
+function replaceRule(source: string, regex: RegExp, rule: ChatRegexRule) {
+  if (rule.replacementType === "script" && rule.scriptContent) {
+    return replaceWithEdits(source, regex, (context) =>
+      executeReplacementScript(rule.scriptContent!, context)
+    );
+  }
+  const replacement = (rule.replacement || "")
+    .replace(/\\n/g, "\n")
+    .replace(/\\t/g, "\t");
+  if (!rule.trimStrings?.length)
+    return replaceWithEdits(source, regex, replacement);
+  return replaceWithEdits(source, regex, ({ groups, match }) => {
+    let processedReplacement = replacement;
+    groups.forEach((group, index) => {
+      if (typeof group === "string") {
+        let trimmedGroup = group;
+        for (const trimStr of rule.trimStrings!) {
+          trimmedGroup = trimmedGroup.split(trimStr).join("");
+        }
+        // 替换 $1, $2, ... 或 ${1}, ${2}, ...
+        processedReplacement = processedReplacement
+          .replace(new RegExp(`\\$${index + 1}(?!\\d)`, "g"), trimmedGroup)
+          .replace(new RegExp(`\\$\\{${index + 1}\\}`, "g"), trimmedGroup);
+      }
+    });
+
+    // 处理 $& (整个匹配)
+    processedReplacement = processedReplacement.replace(/\$&/g, match);
+
+    return processedReplacement;
+  });
+}
+
+/** Run display rules on complete unprotected spans, then map edits back to the ordered blocks. */
+export function applyRegexRulesToMessageParts(
+  parts: MessagePart[],
+  rules: ChatRegexRule[],
+  isStreaming = false
+): MessagePart[] {
+  const body = getMessageText({ content: parts });
+  let shift = 0;
+  transformVcpTextOutsideBatches(body, (outside, offset) => {
+    let source = outside;
+    const apply = ({
+      text,
+      edits,
+    }: {
+      text: string;
+      edits: MessageTextEdit[];
+    }) => {
+      if (edits.length)
+        parts = applyMessageTextEdits(
+          parts,
+          "text",
+          edits.map((edit) => ({
+            ...edit,
+            start: offset + shift + edit.start,
+            end: offset + shift + edit.end,
+          }))
+        );
+      source = text;
+    };
+    apply(replaceWithEdits(source, /\r\n?/g, "\n"));
+    for (const rule of rules) {
+      if (isStreaming && rule.applyInStreaming === false) continue;
+      try {
+        const parsed = parseRegexString(rule.regex);
+        apply(
+          replaceRule(
+            source,
+            new RegExp(parsed.pattern, rule.flags || parsed.flags || "gm"),
+            rule
+          )
+        );
+      } catch (error) {
+        console.warn(
+          `[ChatRegex] 规则 "${rule.name || rule.id}" 执行失败:`,
+          error
+        );
+      }
+    }
+    shift += source.length - outside.length;
+    return "";
+  });
+  return parts;
 }
 
 // =====================

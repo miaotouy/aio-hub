@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { requestText } from "../../../shared/chat/request-content";
 import { ContextDependencyError } from "../../../shared/chat/context-errors";
 import { resolveEffectiveImageMaxDimension } from "../../../shared/chat/image-dimensions";
 import type { AttachmentLike } from "../../../shared/chat/pipeline-attachment";
@@ -149,19 +150,7 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
       }
 
       // 提取纯文本内容，避免 Base64 污染
-      let contentText = "";
-      if (typeof msg.content === "string") {
-        contentText = msg.content;
-      } else if (Array.isArray(msg.content)) {
-        // 只提取文本部分
-        contentText = msg.content
-          .filter(
-            (p): p is { type: "text"; text: string } =>
-              p.type === "text" && !!p.text
-          )
-          .map((p) => p.text)
-          .join("\n");
-      }
+      const contentText = requestText(msg);
       const charCount = contentText.length;
 
       // 预设消息和注入消息的 token 计算（文本 + 预设附件）
@@ -337,8 +326,7 @@ export function createPreviewBuilder(ports: PreviewBuilderPorts) {
         // 准备用于 Token 计算的消息内容
         // 注意：优先使用 msg.content（可能被 token-limiter 截断），而非 sourceNode.content（原始内容）
         // 这确保字符统计反映截断后的实际内容
-        let combinedText =
-          typeof msg.content === "string" ? msg.content : sourceNode.content;
+        let combinedText = requestText(msg);
         const mediaAttachments: Asset[] = [];
 
         // 获取当前消息的深度

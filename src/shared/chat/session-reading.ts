@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { getReadableMessageContent } from "./content";
 import type { ChatSessionIndex, ChatSessionDetail } from "./session";
 import type { ChatMessageNode } from "./types/message";
 import { formatVirtualAttachments } from "./virtual-attachments";
@@ -228,7 +229,8 @@ export async function renderSessionMarkdownTree(
 
     // 添加消息内容（需要适当缩进和换行处理）
     const contentLines = (
-      node.content + formatVirtualAttachments(node.virtualAttachments)
+      getReadableMessageContent(node) +
+      formatVirtualAttachments(node.virtualAttachments)
     ).split("\n");
     contentLines.forEach((line, index) => {
       if (index === 0 && line.trim()) {

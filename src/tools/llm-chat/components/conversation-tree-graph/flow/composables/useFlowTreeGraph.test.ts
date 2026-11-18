@@ -1,4 +1,5 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
+import { textMessageParts } from "../../../../../../shared/chat/content";
 import { defineComponent, h, nextTick, reactive, ref } from "vue";
 import { mount } from "@vue/test-utils";
 import { useVueFlow, VueFlow } from "@vue-flow/core";
@@ -135,7 +136,7 @@ function createSession(): ChatSessionDetail {
         childrenIds: ["reply", "branch"],
         role: "user",
         status: "complete",
-        content: "Question",
+        content: textMessageParts("Question"),
         timestamp: "2026-11-01T00:00:00.000Z",
         metadata: {},
       },
@@ -145,12 +146,16 @@ function createSession(): ChatSessionDetail {
         childrenIds: [],
         role: "assistant",
         status: "generating",
-        content: "Initial answer",
+        content: [
+          {
+            id: "thought",
+            type: "reasoning",
+            text: "A reasoning preview longer than sixty characters remains stable while the stream continues.",
+          },
+          ...textMessageParts("Initial answer"),
+        ],
         timestamp: "2026-11-01T00:00:01.000Z",
-        metadata: {
-          reasoningContent:
-            "A reasoning preview longer than sixty characters remains stable while the stream continues.",
-        },
+        metadata: {},
       },
       branch: {
         id: "branch",
@@ -158,7 +163,7 @@ function createSession(): ChatSessionDetail {
         childrenIds: [],
         role: "assistant",
         status: "complete",
-        content: "Alternative answer",
+        content: textMessageParts("Alternative answer"),
         timestamp: "2026-11-01T00:00:02.000Z",
         metadata: {},
       },
@@ -181,7 +186,7 @@ function createCompressionSession(): ChatSessionDetail {
         childrenIds: ["compressed-1"],
         role: "user",
         status: "complete",
-        content: "Question",
+        content: textMessageParts("Question"),
         timestamp: "2026-11-01T00:00:00.000Z",
         metadata: {},
       },
@@ -191,7 +196,7 @@ function createCompressionSession(): ChatSessionDetail {
         childrenIds: ["compressed-2"],
         role: "assistant",
         status: "complete",
-        content: "First answer",
+        content: textMessageParts("First answer"),
         timestamp: "2026-11-01T00:00:01.000Z",
         metadata: {},
       },
@@ -201,7 +206,7 @@ function createCompressionSession(): ChatSessionDetail {
         childrenIds: ["summary"],
         role: "user",
         status: "complete",
-        content: "Follow-up",
+        content: textMessageParts("Follow-up"),
         timestamp: "2026-11-01T00:00:02.000Z",
         metadata: {},
       },
@@ -211,7 +216,7 @@ function createCompressionSession(): ChatSessionDetail {
         childrenIds: ["tail"],
         role: "system",
         status: "complete",
-        content: "Compressed summary",
+        content: textMessageParts("Compressed summary"),
         timestamp: "2026-11-01T00:00:03.000Z",
         metadata: {
           isCompressionNode: true,
@@ -225,7 +230,7 @@ function createCompressionSession(): ChatSessionDetail {
         childrenIds: [],
         role: "assistant",
         status: "complete",
-        content: "Latest answer",
+        content: textMessageParts("Latest answer"),
         timestamp: "2026-11-01T00:00:04.000Z",
         metadata: {},
       },
@@ -312,7 +317,7 @@ describe("incremental node display updates", () => {
       (node) => node.id === "reply"
     )!.data;
 
-    session.nodes.reply.content = "First streamed answer";
+    session.nodes.reply.content = textMessageParts("First streamed answer");
     await flushNodeUpdate();
 
     expect(updateNodeData).toHaveBeenCalledTimes(1);
@@ -329,8 +334,8 @@ describe("incremental node display updates", () => {
       graph.nodes.value.find((node) => node.id === "reply")!.data
     ).not.toBe(replyDataBefore);
 
-    session.nodes.reply.content = "A";
-    session.nodes.reply.content = "B";
+    session.nodes.reply.content = textMessageParts("A");
+    session.nodes.reply.content = textMessageParts("B");
     await flushNodeUpdate();
 
     expect(updateNodeData).toHaveBeenCalledTimes(2);
@@ -349,7 +354,7 @@ describe("incremental node display updates", () => {
     const session = createSession();
     const { updateNodeData } = mountGraph(session);
 
-    session.nodes.reply.metadata!.reasoningContent += " More reasoning.";
+    session.nodes.reply.content[0].text += " More reasoning.";
     await flushNodeUpdate();
 
     expect(updateNodeData).not.toHaveBeenCalled();
@@ -371,7 +376,7 @@ describe("incremental node display updates", () => {
       childrenIds: ["continued-assistant"],
       role: "user",
       status: "complete",
-      content: "Continue",
+      content: textMessageParts("Continue"),
       timestamp: "2026-11-01T00:00:03.000Z",
       metadata: {},
     };
@@ -381,7 +386,7 @@ describe("incremental node display updates", () => {
       childrenIds: [],
       role: "assistant",
       status: "waiting",
-      content: "",
+      content: [],
       timestamp: "2026-11-01T00:00:04.000Z",
       metadata: {},
     };
@@ -445,7 +450,7 @@ describe("incremental node display updates", () => {
         id,
         parentId,
         childrenIds: [],
-        content: id,
+        content: textMessageParts(id),
         metadata: {},
       };
       session.activeLeafId = id;
@@ -463,7 +468,9 @@ describe("incremental node display updates", () => {
     expect(flow!.findNode("root")!.data).toBe(rootDataBefore);
     expect(flow!.findNode("reply")!.data.isActiveLeaf).toBe(false);
 
-    session.nodes["next-reply"].content = "Streamed continuation";
+    session.nodes["next-reply"].content = textMessageParts(
+      "Streamed continuation"
+    );
     await flushNodeUpdate();
     expect(flow!.findNode("next-reply")!.data.contentPreview).toBe(
       "Streamed continuation"
@@ -517,7 +524,7 @@ describe("incremental node display updates", () => {
       id: "restored",
       parentId: "branch",
       childrenIds: [],
-      content: "Restored reply",
+      content: textMessageParts("Restored reply"),
       metadata: {},
     };
     await flushNodeUpdate();
@@ -544,7 +551,7 @@ describe("incremental node display updates", () => {
         id: "next",
         parentId: "compressed-2",
         childrenIds: [],
-        content: "New branch",
+        content: textMessageParts("New branch"),
       };
       session.activeLeafId = "next";
       await flushNodeUpdate();

@@ -1,3 +1,4 @@
+import { textMessageParts } from "../../../../shared/chat/content";
 import { describe, expect, it } from "vitest";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { PresetMessageGroup } from "../../../../shared/agents/types";
@@ -15,7 +16,7 @@ const message = (id: string, enabled = true): ChatMessageNode => ({
   id,
   groupId: group.id,
   role: "system",
-  content: id,
+  content: textMessageParts(id),
   parentId: null,
   childrenIds: [],
   status: "complete",

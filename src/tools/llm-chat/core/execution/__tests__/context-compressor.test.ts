@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { normalizeMessageParts } from "../../../../../shared/chat/content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createContextCompressor } from "../../../../../backend/chat/execution/context-compressor";
 import { switchCompressionCountUnit } from "../../../../../shared/chat/context-compression-counting";
@@ -17,6 +18,7 @@ function compressorFixture() {
     getNodePath: mocks.getNodePath,
     createNode: (node) => ({
       ...node,
+      content: normalizeMessageParts(node.content),
       id: "new-summary",
       childrenIds: [],
       metadata: node.metadata ?? {},

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import preset from "../../../public/agent-presets/builtin-subagent/config.json";
 import {
   AgentCategory,
@@ -38,9 +39,10 @@ export class SubAgentBaseline {
           ...preset.subAgentConfig,
           modelBindingMode: "inherit_caller",
         },
-        presetMessages: structuredClone(
-          preset.presetMessages
-        ) as ChatAgent["presetMessages"],
+        presetMessages: preset.presetMessages.map((message) => ({
+          ...structuredClone(message),
+          content: textMessageParts(message.content),
+        })) as ChatAgent["presetMessages"],
       };
       await this.agents.materializeMissing(agent);
     })().finally(() => {

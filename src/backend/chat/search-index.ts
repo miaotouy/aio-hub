@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { SessionDatabase } from "./database";
+import { getMessageReasoning, getMessageText } from "../../shared/chat/content";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import { createModuleLogger } from "../logging";
 
@@ -13,18 +14,17 @@ function project(document: SessionDocument) {
     name: document.name,
     updatedAt: document.updatedAt,
     nodes: Object.fromEntries(
-      Object.entries(document.nodes).map(([id, node]) => [
-        id,
-        {
-          role: node.role,
-          content: node.content,
-          ...(node.metadata?.reasoningContent === undefined
-            ? {}
-            : {
-                metadata: { reasoningContent: node.metadata.reasoningContent },
-              }),
-        },
-      ])
+      Object.entries(document.nodes).map(([id, node]) => {
+        const reasoningContent = getMessageReasoning(node);
+        return [
+          id,
+          {
+            role: node.role,
+            content: getMessageText(node),
+            ...(reasoningContent ? { metadata: { reasoningContent } } : {}),
+          },
+        ];
+      })
     ),
   };
 }

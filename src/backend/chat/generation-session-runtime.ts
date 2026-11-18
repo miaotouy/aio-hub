@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { mergeGenerationSession } from "./generation-merge";
+import {
+  matchesGenerationOutput,
+  mergeGenerationSession,
+  ownedGenerationOutput,
+} from "./generation-merge";
 import { followGenerationQueue } from "./generation-queue";
 import { settleGenerationToolCalls } from "./generation-tool-status";
 import type { SessionRepository } from "./repository";
@@ -214,11 +218,9 @@ export class ChatGenerationSessionRuntime {
           groupedLane.run = run;
           groupedLane.base = normalizeDocument(document);
           for (const id of run.nodeIds)
-            groupedLane.output[id] ??= {
-              content: document.nodes[id].content,
-              reasoningContent:
-                document.nodes[id].metadata?.reasoningContent ?? "",
-            };
+            groupedLane.output[id] ??= ownedGenerationOutput(
+              document.nodes[id]
+            );
           refreshSession(groupedLane.session, document);
           return receipt;
         }
@@ -240,10 +242,7 @@ export class ChatGenerationSessionRuntime {
           ending: false,
         };
         for (const id of run.nodeIds)
-          lane.output[id] = {
-            content: base.nodes[id].content,
-            reasoningContent: base.nodes[id].metadata?.reasoningContent ?? "",
-          };
+          lane.output[id] = ownedGenerationOutput(base.nodes[id]);
         if (this.lifetime.signal.aborted)
           controller.abort(this.lifetime.signal.reason);
         this.lanes.set(run.id, lane);
@@ -366,10 +365,7 @@ export class ChatGenerationSessionRuntime {
       lane.base = normalizeDocument(draft);
       for (const id of lane.run.nodeIds) {
         const node = accepted.session!.nodes[id];
-        lane.output[id] = {
-          content: node.content,
-          reasoningContent: node.metadata?.reasoningContent ?? "",
-        };
+        lane.output[id] = ownedGenerationOutput(node);
       }
       lane.session.repositoryRevision = lane.run.sessionRevision;
     } catch (error) {
@@ -400,26 +396,35 @@ export class ChatGenerationSessionRuntime {
       return this.serial(lane.run.sessionId, async () => {
         this.ensure(lane);
         try {
-          let index = 0;
-          while (index < delta.delta.length) {
-            let end = Math.min(delta.delta.length, index + 8192);
-            if (
-              end < delta.delta.length &&
-              /[\uD800-\uDBFF]/.test(delta.delta[end - 1]) &&
-              /[\uDC00-\uDFFF]/.test(delta.delta[end])
-            )
-              end--;
-            const part = delta.delta.slice(index, end);
+          const publish = async (update: ChatStreamDelta["update"]) => {
             lane.run = await this.repository.generations.append({
               id: lane.run.id,
               expectedRevision: lane.run.revision,
               ownerId: lane.run.ownerId,
               nodeId: delta.nodeId,
-              delta: part,
-              offset: delta.offset + index,
-              isReasoning: delta.isReasoning,
+              update,
             });
-            index = end;
+          };
+          if (delta.update.type !== "part-delta") {
+            await publish(delta.update);
+          } else {
+            const update = delta.update;
+            let index = 0;
+            while (index < update.delta.length) {
+              let end = Math.min(update.delta.length, index + 8192);
+              if (
+                end < update.delta.length &&
+                /[\uD800-\uDBFF]/.test(update.delta[end - 1]) &&
+                /[\uDC00-\uDFFF]/.test(update.delta[end])
+              )
+                end--;
+              await publish({
+                ...update,
+                offset: update.offset + index,
+                delta: update.delta.slice(index, end),
+              });
+              index = end;
+            }
           }
         } catch (error) {
           await this.failed(lane, error);
@@ -578,12 +583,7 @@ export class ChatGenerationSessionRuntime {
               !saved ||
               Object.entries(lane.output).some(([id, output]) => {
                 const node = saved.detail.nodes[id];
-                return (
-                  !node ||
-                  node.content !== output.content ||
-                  (node.metadata?.reasoningContent ?? "") !==
-                    output.reasoningContent
-                );
+                return !matchesGenerationOutput(node, output);
               })
             )
               await this.failed(

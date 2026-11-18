@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -9,6 +10,7 @@ import { openSessionDatabase } from "./database";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type {
   ChatGenerationCommand,
+  ChatGenerationPartUpdate,
   ChatGenerationSnapshot,
 } from "../../shared/runtime/chat-generation";
 
@@ -35,7 +37,7 @@ const session = (id = "session"): SessionDocument => ({
       parentId: null,
       childrenIds: ["user"],
       role: "system",
-      content: "",
+      content: [],
       status: "complete",
     },
     user: {
@@ -43,7 +45,7 @@ const session = (id = "session"): SessionDocument => ({
       parentId: "root",
       childrenIds: [],
       role: "user",
-      content: "Hello",
+      content: textMessageParts("Hello"),
       status: "complete",
     },
   },
@@ -65,7 +67,7 @@ async function prepare(owner: SessionRepository, id = "session") {
     parentId: "user",
     childrenIds: [],
     role: "assistant",
-    content: "",
+    content: [],
     status: "generating",
   };
   seed.activeLeafId = "assistant";
@@ -114,20 +116,45 @@ const checkpoint = (run: ChatGenerationSnapshot) => ({
   expectedSessionRevision: run.sessionRevision,
   ownerId: run.ownerId,
 });
-const delta = (
+const reasoning = (text: string) => ({
+  id: "reasoning",
+  type: "reasoning" as const,
+  text,
+});
+const write = (
+  journal: SessionRepository["generations"],
+  run: ChatGenerationSnapshot,
+  update: ChatGenerationPartUpdate
+) =>
+  journal.append({
+    id: run.id,
+    expectedRevision: run.revision,
+    ownerId: run.ownerId,
+    nodeId: "assistant",
+    update,
+  });
+const append = (
+  journal: SessionRepository["generations"],
   run: ChatGenerationSnapshot,
   text: string,
   offset = 0,
-  isReasoning = false
-) => ({
-  id: run.id,
-  expectedRevision: run.revision,
-  ownerId: run.ownerId,
-  nodeId: "assistant",
-  delta: text,
-  offset,
-  isReasoning,
-});
+  partId = "text"
+) => write(journal, run, { type: "part-delta", partId, delta: text, offset });
+async function startPart(
+  journal: SessionRepository["generations"],
+  run: ChatGenerationSnapshot,
+  text: string,
+  index = 0,
+  partId = "text",
+  type: "text" | "reasoning" = "text"
+) {
+  run = await write(journal, run, {
+    type: "part-start",
+    index,
+    part: { id: partId, type, text: "" },
+  });
+  return append(journal, run, text, 0, partId);
+}
 async function archive(owner: SessionRepository) {
   const filename = await owner.exportRepository();
   const relative = `llm-chat/session-transfer/${crypto.randomUUID()}.sqlite`;
@@ -199,27 +226,30 @@ it("journals exact UTF-16 offsets and merges accepted text into lagging checkpoi
   let run = initial;
   const lagging = await document(owner);
   const initialCursor = (await journal.read(run.id)).cursor;
-  run = await journal.append(delta(run, "你😀"));
-  await expect(journal.append(delta(run, "bad", 2))).rejects.toMatchObject({
+  run = await startPart(journal, run, "你😀");
+  await expect(append(journal, run, "bad", 2)).rejects.toMatchObject({
     code: "CHAT_GENERATION_OFFSET_CONFLICT",
   });
-  run = await journal.append(delta(run, "好", 3));
-  run = await journal.append(delta(run, "思考😀", 0, true));
+  run = await append(journal, run, "好", 3);
+  run = await startPart(journal, run, "思考😀", 1, "reasoning", "reasoning");
   const streamed = await journal.read(run.id, initialCursor);
-  expect(
-    streamed.events.map((e) => [e.delta, e.offset, e.isReasoning])
-  ).toEqual([
-    ["你😀", 0, false],
-    ["好", 3, false],
-    ["思考😀", 0, true],
+  expect(streamed.events).toMatchObject([
+    { type: "part-start", part: { id: "text", type: "text" }, index: 0 },
+    { type: "part-delta", partId: "text", delta: "你😀", offset: 0 },
+    { type: "part-delta", partId: "text", delta: "好", offset: 3 },
+    {
+      type: "part-start",
+      part: { id: "reasoning", type: "reasoning" },
+      index: 1,
+    },
+    { type: "part-delta", partId: "reasoning", delta: "思考😀", offset: 0 },
   ]);
   run = await journal.checkpoint({ ...checkpoint(run), session: lagging });
   expect((await document(owner)).nodes.assistant).toMatchObject({
-    content: "你😀好",
-    metadata: { reasoningContent: "思考😀" },
+    content: [...textMessageParts("你😀好"), reasoning("思考😀")],
   });
   const beforeFinal = await document(owner);
-  run = await journal.append(delta(run, "！", 4));
+  run = await startPart(journal, run, "！", 2, "tail");
   beforeFinal.nodes.assistant.status = "complete";
   run = await journal.checkpoint({
     ...checkpoint(run),
@@ -227,9 +257,13 @@ it("journals exact UTF-16 offsets and merges accepted text into lagging checkpoi
     session: beforeFinal,
   });
   expect(run.status).toBe("completed");
-  expect((await document(owner)).nodes.assistant.content).toBe("你😀好！");
+  expect((await document(owner)).nodes.assistant.content).toEqual([
+    ...textMessageParts("你😀好"),
+    reasoning("思考😀"),
+    ...textMessageParts("！", "tail"),
+  ]);
   expect((await document(owner)).history).toHaveLength(1);
-  await expect(journal.append(delta(run, "late", 5))).rejects.toMatchObject({
+  await expect(append(journal, run, "late", 5)).rejects.toMatchObject({
     code: "CHAT_GENERATION_TERMINAL",
   });
 });
@@ -239,13 +273,18 @@ it("reconciles retained-event gaps from a full durable projection and pages curr
   const { journal, run: initial } = await start(owner);
   let run = initial;
   const cursor = (await journal.read(run.id)).cursor;
-  for (let i = 0; i < 270; i++) run = await journal.append(delta(run, "x", i));
+  run = await startPart(journal, run, "x");
+  for (let i = 1; i < 270; i++) run = await append(journal, run, "x", i);
   const result = await journal.read(run.id, cursor);
   expect(result).toMatchObject({
     reconcile: true,
     hasMore: false,
     projection: [
-      { nodeId: "assistant", content: "x".repeat(270), reasoningContent: "" },
+      {
+        nodeId: "assistant",
+        parts: textMessageParts("x".repeat(270)),
+        activePartIds: ["text"],
+      },
     ],
   });
   const page1 = await journal.read(run.id, {
@@ -270,14 +309,19 @@ it.each(["completed", "cancelled", "error", "interrupted"] as const)(
     const owner = repository();
     const { journal, run: initial } = await start(owner);
     const beforeStreaming = (await journal.read(initial.id)).cursor;
-    let run = await journal.append(delta(initial, "正文😀".repeat(1024)));
-    run = await journal.append(delta(run, "思考😀", 0, true));
+    let run = await startPart(journal, initial, "正文😀".repeat(1024));
+    run = await startPart(journal, run, "思考😀", 1, "reasoning", "reasoning");
     const beforeTerminal = (await journal.read(run.id)).cursor;
-    let content = "正文😀".repeat(1024);
+    let parts = [
+      ...textMessageParts("正文😀".repeat(1024)),
+      reasoning("思考😀"),
+    ];
     if (status === "completed") {
       const final = await document(owner);
-      content = final.nodes.assistant.content = "asset://final-output";
-      final.nodes.assistant.metadata = { reasoningContent: "思考😀" };
+      parts = final.nodes.assistant.content = [
+        ...textMessageParts("asset://final-output"),
+        reasoning("思考😀"),
+      ];
       run = await journal.checkpoint({
         ...checkpoint(run),
         session: final,
@@ -293,9 +337,7 @@ it.each(["completed", "cancelled", "error", "interrupted"] as const)(
         reconcile: true,
         hasMore: false,
         events: [],
-        projection: [
-          { nodeId: "assistant", content, reasoningContent: "思考😀" },
-        ],
+        projection: [{ nodeId: "assistant", parts }],
       });
       expect(await journal.read(run.id, read.cursor)).toMatchObject({
         reconcile: false,
@@ -325,12 +367,12 @@ it("retires legacy terminal events once without changing active cursors, outputs
   const owner = repository();
   const { journal, run: initial, command, receipt } = await start(owner);
   const cursor = (await journal.read(initial.id)).cursor;
-  const run = await journal.append(delta(initial, "历史正文😀".repeat(1024)));
+  const run = await startPart(journal, initial, "历史正文😀".repeat(1024));
   const legacy = (await journal.read(run.id, cursor)).events;
   await journal.cancel(run.id);
   const active = await start(owner, "active-session");
   const activeCursor = (await journal.read(active.run.id)).cursor;
-  await journal.append(delta(active.run, "仍在生成😀"));
+  await startPart(journal, active.run, "仍在生成😀");
   const activeRead = await journal.read(active.run.id, activeCursor);
   await owner.close();
   const filename = path.join(root, "llm-chat/session-repository.sqlite");
@@ -352,7 +394,7 @@ it("retires legacy terminal events once without changing active cursors, outputs
   expect(await restarted.generations.read(run.id, cursor)).toMatchObject({
     snapshot: { status: "cancelled" },
     reconcile: true,
-    projection: [{ content: "历史正文😀".repeat(1024) }],
+    projection: [{ parts: textMessageParts("历史正文😀".repeat(1024)) }],
   });
   expect(await restarted.generations.read(active.run.id, activeCursor)).toEqual(
     activeRead
@@ -393,7 +435,7 @@ it("retires legacy terminal events once without changing active cursors, outputs
 it("rolls back stale checkpoints and keeps later user edits authoritative when cancellation seals output", async () => {
   const owner = repository();
   const { journal, run: initial } = await start(owner);
-  const run = await journal.append(delta(initial, "partial"));
+  const run = await startPart(journal, initial, "partial");
   const lagging = await document(owner);
   const edited = { ...lagging, name: "User edit" };
   await owner.save({
@@ -421,8 +463,10 @@ it("rolls back stale checkpoints and keeps later user edits authoritative when c
   expect(cancelled.status).toBe("cancelled");
   expect(await journal.cancel(run.id)).toEqual(cancelled);
   expect((await document(owner)).name).toBe("User edit");
-  expect((await journal.read(run.id)).projection![0].content).toBe("partial");
-  await expect(journal.append(delta(run, "late", 7))).rejects.toMatchObject({
+  expect((await journal.read(run.id)).projection![0].parts).toEqual(
+    textMessageParts("partial")
+  );
+  await expect(append(journal, run, "late", 7)).rejects.toMatchObject({
     code: "CHAT_GENERATION_TERMINAL",
   });
 });
@@ -430,8 +474,8 @@ it("rolls back stale checkpoints and keeps later user edits authoritative when c
 it("preserves partial output on cancellation and restart while invalidating the old owner's cursor and writer", async () => {
   const owner = repository();
   const { journal, run: initial, command, receipt } = await start(owner);
-  let run = await journal.append(delta(initial, "unfinished"));
-  run = await journal.append(delta(run, "reason", 0, true));
+  let run = await startPart(journal, initial, "unfinished");
+  run = await startPart(journal, run, "reason", 1, "reasoning", "reasoning");
   const cursor = (await journal.read(run.id)).cursor;
   await owner.close();
   const restarted = repository(),
@@ -440,32 +484,38 @@ it("preserves partial output on cancellation and restart while invalidating the 
   expect(await next.recover()).toBe(0);
   expect((await next.read(run.id, cursor)).reconcile).toBe(true);
   expect((await document(restarted)).nodes.assistant).toMatchObject({
-    content: "unfinished",
+    content: [...textMessageParts("unfinished"), reasoning("reason")],
     status: "error",
-    metadata: { reasoningContent: "reason" },
   });
   await expect(
     next.checkpoint({ ...checkpoint(run), status: "running" })
   ).rejects.toMatchObject({ code: "CHAT_GENERATION_TERMINAL" });
   expect(await next.accept(command, undefined, next.ownerId)).toEqual(receipt);
   const another = await start(restarted, "cancel-session");
-  const partial = await another.journal.append(
-    delta(another.run, "cancelled content")
+  const partial = await startPart(
+    another.journal,
+    another.run,
+    "cancelled content"
   );
   await another.journal.cancel(partial.id);
   expect(
     (await document(restarted, "cancel-session")).nodes.assistant
-  ).toMatchObject({ content: "cancelled content", status: "error" });
+  ).toMatchObject({
+    content: textMessageParts("cancelled content"),
+    status: "error",
+  });
 });
 
 it("requires an explicit terminal replacement for final asset transforms and rolls back conflicting output", async () => {
   const owner = repository();
   const { journal, run: initial } = await start(owner);
-  const run = await journal.append(
-    delta(initial, "data:image/png;base64,fixture")
+  const run = await startPart(
+    journal,
+    initial,
+    "data:image/png;base64,fixture"
   );
   const final = await document(owner);
-  final.nodes.assistant.content = "asset://image";
+  final.nodes.assistant.content = textMessageParts("asset://image");
   final.nodes.assistant.status = "complete";
   await expect(
     journal.checkpoint({
@@ -481,19 +531,21 @@ it("requires an explicit terminal replacement for final asset transforms and rol
     status: "completed",
     replaceOutput: true,
   });
-  expect((await journal.read(run.id)).projection![0].content).toBe(
-    "asset://image"
+  expect((await journal.read(run.id)).projection![0].parts).toEqual(
+    textMessageParts("asset://image")
   );
-  expect((await document(owner)).nodes.assistant.content).toBe("asset://image");
+  expect((await document(owner)).nodes.assistant.content).toEqual(
+    textMessageParts("asset://image")
+  );
 });
 
 it("restores archived partial output and receipts, interrupts removed local runs and leaves merged sessions untouched", async () => {
   const owner = repository();
   const { journal, run: initial, command, receipt } = await start(owner);
-  const run = await journal.append(delta(initial, "archived partial"));
+  const run = await startPart(journal, initial, "archived partial");
   const cursor = (await journal.read(run.id)).cursor;
   const relative = await archive(owner);
-  const later = await journal.append(delta(run, " live", 16));
+  const later = await append(journal, run, " live", 16);
   const extra = await start(owner, "local-only");
   await owner.importRepository({ operationId: "merge", relative, merge: true });
   expect(await journal.get(run.id)).toEqual(later);
@@ -504,10 +556,10 @@ it("restores archived partial output and receipts, interrupts removed local runs
   expect(restored).toMatchObject({
     reconcile: true,
     snapshot: { status: "interrupted" },
-    projection: [{ content: "archived partial" }],
+    projection: [{ parts: textMessageParts("archived partial") }],
   });
   expect((await document(owner)).nodes.assistant).toMatchObject({
-    content: "archived partial",
+    content: textMessageParts("archived partial"),
     status: "error",
   });
   expect((await journal.get(extra.run.id)).status).toBe("interrupted");
@@ -565,7 +617,7 @@ it("backs up schema v1 before upgrading and accepts old archives without generat
 it("imports new-session generation projections and rolls back a corrupt archive without interrupting live work", async () => {
   const owner = repository();
   const { journal, run: initial, command, receipt } = await start(owner);
-  const run = await journal.append(delta(initial, "durable archive"));
+  const run = await startPart(journal, initial, "durable archive");
   const relative = await archive(owner);
   const isolated = path.join(root, "import-target");
   await fs.mkdir(path.join(isolated, "llm-chat/session-transfer"), {
@@ -605,7 +657,7 @@ it("imports new-session generation projections and rolls back a corrupt archive 
     merge: true,
   });
   expect((await document(destination)).nodes.assistant).toMatchObject({
-    content: "durable archive",
+    content: textMessageParts("durable archive"),
     status: "error",
   });
   expect(
@@ -629,8 +681,8 @@ it("imports new-session generation projections and rolls back a corrupt archive 
   ).rejects.toMatchObject({ code: "INVALID_SESSION_ARCHIVE" });
   expect(await owner.get("session")).toEqual(before);
   expect(await journal.get(run.id)).toEqual(run);
-  expect((await journal.read(run.id)).projection![0].content).toBe(
-    "durable archive"
+  expect((await journal.read(run.id)).projection![0].parts).toEqual(
+    textMessageParts("durable archive")
   );
 });
 it.each(["cancelled", "interrupted"] as const)(
@@ -645,7 +697,7 @@ it.each(["cancelled", "interrupted"] as const)(
       parentId: "user",
       childrenIds: ["assistant"],
       role: "tool",
-      content: "",
+      content: [],
       status: "queued",
       metadata: {
         knowledgeReferenceUserMessageId: "user",
@@ -720,5 +772,5 @@ it("keeps token enrichment outside active generation ownership and commits only 
     new AbortController().signal
   );
   expect(applied!.detail.nodes.user.metadata?.contentTokens).toBe(7);
-  expect(applied!.detail.nodes.user.content).toBe("Hello");
+  expect(applied!.detail.nodes.user.content).toEqual(textMessageParts("Hello"));
 });

@@ -40,6 +40,7 @@ const emit = defineEmits<{
     agentIds: string[],
     options: {
       includeAssets: boolean;
+      legacyMessageContent: boolean;
       includeWorldbooks: boolean;
       embedWorldbooks: boolean;
       format: "json" | "yaml";
@@ -54,6 +55,7 @@ const agentStore = useAgentStore();
 
 const selectedAgentIds = ref<string[]>([]);
 const includeAssets = ref(true);
+const legacyMessageContent = ref(false);
 const includeWorldbooks = ref(true);
 const embedWorldbooks = ref(false);
 const exportFormat = ref<"json" | "yaml">("yaml");
@@ -137,6 +139,7 @@ const handleExport = async () => {
 
   emit("export", selectedAgentIds.value, {
     includeAssets: includeAssets.value,
+    legacyMessageContent: legacyMessageContent.value,
     includeWorldbooks: includeWorldbooks.value,
     embedWorldbooks: embedWorldbooks.value,
     format: exportFormat.value,
@@ -378,6 +381,15 @@ const canExport = computed(() => {
           <div class="option-item" v-if="!isSingleMode">
             <el-checkbox v-model="separateFolders"
               >为每个智能体创建独立文件夹</el-checkbox
+            >
+          </div>
+
+          <div class="option-item">
+            <el-checkbox v-model="legacyMessageContent"
+              >兼容旧版和移动端</el-checkbox
+            >
+            <span v-if="legacyMessageContent" class="disabled-reason"
+              >（正文和思考各合并为一段）</span
             >
           </div>
 

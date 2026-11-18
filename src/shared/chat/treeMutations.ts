@@ -13,7 +13,13 @@ import {
   recordTreeHistory,
   resetTreeHistory,
 } from "./history";
-import { canonicalizeMessageRole, clearNodeTokenCache } from "./content";
+import {
+  canonicalizeMessageRole,
+  clearNodeTokenCache,
+  isMessageParts,
+  normalizeMessageNodeContent,
+  replaceMessageText,
+} from "./content";
 import { treeFail, type SessionTreeMutation } from "./tree";
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -118,6 +124,31 @@ export function reparentTreeNode(
   parent.childrenIds.push(nodeId);
   return true;
 }
+function editedContent(
+  node: ChatMessageNode,
+  content: string | ChatMessageNode["content"]
+) {
+  if (typeof content === "string")
+    return replaceMessageText(node.content, "text", content);
+  if (!isMessageParts(content)) treeFail("消息内容块格式无效");
+  return clone(content);
+}
+function invalidateReasoningReplay(
+  node: ChatMessageNode,
+  before: ChatMessageNode["content"]
+) {
+  if (!node.metadata?.reasoningArtifacts?.length) return;
+  if (
+    node.content.length === before.length &&
+    node.content.every(
+      (part, index) =>
+        part.type === before[index].type && part.text === before[index].text
+    )
+  )
+    return;
+  delete node.metadata.reasoningArtifacts;
+  node.metadata.reasoningStateStatus = "broken";
+}
 function applyData(node: ChatMessageNode, updates: Partial<ChatMessageNode>) {
   if (!updates || typeof updates !== "object" || Array.isArray(updates))
     treeFail("消息数据格式无效");
@@ -143,8 +174,13 @@ function applyData(node: ChatMessageNode, updates: Partial<ChatMessageNode>) {
     node.virtualAttachments = normalizeVirtualAttachments(
       updates.virtualAttachments
     );
+  try {
+    normalizeMessageNodeContent(node);
+  } catch {
+    treeFail("消息内容块格式无效");
+  }
   if (
-    typeof node.content !== "string" ||
+    !isMessageParts(node.content) ||
     !["user", "assistant", "system", "tool"].includes(node.role) ||
     !["generating", "waiting", "queued", "complete", "error"].includes(
       node.status
@@ -161,7 +197,7 @@ function applyData(node: ChatMessageNode, updates: Partial<ChatMessageNode>) {
 export function createEditedTreeBranch(
   session: ChatSessionDetail,
   nodeId: string,
-  content: string,
+  content: string | ChatMessageNode["content"],
   attachments: Asset[] | undefined,
   nodeData: Partial<ChatMessageNode> | undefined,
   id: string,
@@ -173,7 +209,7 @@ export function createEditedTreeBranch(
     parentId: source.parentId,
     childrenIds: [],
     role: source.role,
-    content,
+    content: editedContent(source, content),
     status: "complete",
     isEnabled: true,
     timestamp: now,
@@ -181,6 +217,7 @@ export function createEditedTreeBranch(
     ...(attachments === undefined ? {} : { attachments: clone(attachments) }),
   };
   if (nodeData) applyData(node, nodeData);
+  invalidateReasoningReplay(node, source.content);
   node.id = id;
   node.timestamp = now;
   delete node.updatedAt;
@@ -243,12 +280,14 @@ export function applyTreeMutation(
       if (node.role !== "user" && node.role !== "assistant")
         treeFail("请选择用户或助手消息进行正文编辑");
       if (
-        typeof mutation.content !== "string" ||
+        (typeof mutation.content !== "string" &&
+          !isMessageParts(mutation.content)) ||
         (mutation.attachments !== undefined &&
           !Array.isArray(mutation.attachments))
       )
         treeFail("消息正文或附件格式无效");
-      node.content = mutation.content;
+      node.content = editedContent(node, mutation.content);
+      invalidateReasoningReplay(node, before[node.id].content);
       if (mutation.attachments !== undefined) {
         if (mutation.attachments.length)
           node.attachments = clone(mutation.attachments);
@@ -260,6 +299,7 @@ export function applyTreeMutation(
       break;
     case "update":
       applyData(node, mutation.updates);
+      invalidateReasoningReplay(node, before[node.id].content);
       node.updatedAt = timestamp;
       clearNodeTokenCache(node);
       tag = "NODE_DATA_UPDATE";
@@ -318,7 +358,8 @@ export function applyTreeMutation(
     }
     case "branchFromEdit": {
       if (
-        typeof mutation.content !== "string" ||
+        (typeof mutation.content !== "string" &&
+          !isMessageParts(mutation.content)) ||
         (mutation.attachments !== undefined &&
           !Array.isArray(mutation.attachments))
       )

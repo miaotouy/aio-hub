@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { computed, ref, onMounted, onBeforeUpdate, nextTick } from "vue";
 import { ElScrollbar } from "element-plus";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
@@ -252,7 +253,7 @@ const siblingsWithDisplayInfo = computed(() => {
 
           <!-- 消息预览 -->
           <div class="branch-preview">
-            {{ getMessagePreview(item.content) }}
+            {{ getMessagePreview(getMessageText(item)) }}
           </div>
 
           <!-- 模型信息（仅助手消息） -->

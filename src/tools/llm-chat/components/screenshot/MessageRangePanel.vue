@@ -92,7 +92,11 @@
                     : "系统"
             }}
           </span>
-          <el-tooltip :content="msg.content" placement="top" :show-after="500">
+          <el-tooltip
+            :content="getMessageText(msg)"
+            placement="top"
+            :show-after="500"
+          >
             <span class="fine-summary">{{ getMessageSummary(msg) }}</span>
           </el-tooltip>
         </div>
@@ -102,6 +106,7 @@
 </template>
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { computed, ref, watch } from "vue";
 import {
   ElButton,
@@ -140,7 +145,7 @@ watch(
 );
 
 function getMessageSummary(msg: ChatMessageNode): string {
-  const text = (msg.content ?? "").replace(/\s+/g, " ").trim();
+  const text = getMessageText(msg).replace(/\s+/g, " ").trim();
   return text.length > 60 ? `${text.slice(0, 60)}\u2026` : text;
 }
 

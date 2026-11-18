@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import type { SingleNodeExecutionPorts } from "./execution/single-node-executor";
 import { reparentTreeNode } from "../../shared/chat/treeMutations";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
@@ -8,6 +9,10 @@ import { fail } from "./document";
 export const executionNodes: SingleNodeExecutionPorts["nodes"] = {
   createNode: (config) => ({
     ...config,
+    content:
+      typeof config.content === "string"
+        ? textMessageParts(config.content)
+        : config.content,
     id: "node-" + crypto.randomUUID(),
     childrenIds: [],
     status: config.status ?? "complete",

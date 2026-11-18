@@ -698,14 +698,20 @@ function messageActions(msg: ChatMessageNode) {
     },
     "toggle-enabled": () =>
       guardedStore.toggleNodeEnabled(msg.id, scopedSessionId.value),
-    edit: (content: string, attachments?: Asset[]) =>
+    edit: (
+      content: string | ChatMessageNode["content"],
+      attachments?: Asset[]
+    ) =>
       guardedStore.editMessage(
         msg.id,
         content,
         attachments,
         scopedSessionId.value
       ),
-    "save-to-branch": (content: string, attachments?: Asset[]) =>
+    "save-to-branch": (
+      content: string | ChatMessageNode["content"],
+      attachments?: Asset[]
+    ) =>
       guardedStore.createBranchFromEdit(
         msg.id,
         content,

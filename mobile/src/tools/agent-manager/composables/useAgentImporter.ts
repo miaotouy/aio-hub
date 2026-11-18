@@ -1,3 +1,4 @@
+import { ORDERED_AGENT_EXPORT } from "../../../../../src/shared/agents/exchange-format";
 import {
   importPresetMessage,
   normalizePresetGroupState,
@@ -78,7 +79,6 @@ interface BundleResourceSink {
   /** 已被成功消费的包内条目（normalized 路径），用于避免误告警 */
   consumed: Set<string>;
 }
-
 
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -381,9 +381,7 @@ function convertPlacementToTargetRoles(
   if (script.placement.includes(2) || script.placement.includes(6))
     roles.add("assistant");
   if (script.placement.includes(5)) roles.add("system");
-  return roles.size > 0
-    ? [...roles]
-    : ["system", "user", "assistant"];
+  return roles.size > 0 ? [...roles] : ["system", "user", "assistant"];
 }
 
 /**
@@ -404,7 +402,8 @@ function convertRegexScripts(
   scripts.forEach((raw, index) => {
     if (!isRecord(raw)) return;
     const script = raw as STRegexScript;
-    const findRegex = typeof script.findRegex === "string" ? script.findRegex : "";
+    const findRegex =
+      typeof script.findRegex === "string" ? script.findRegex : "";
     if (!findRegex) {
       skippedEmpty++;
       return;
@@ -428,8 +427,10 @@ function convertRegexScripts(
     const depthRange =
       typeof script.minDepth === "number" || typeof script.maxDepth === "number"
         ? {
-            min: typeof script.minDepth === "number" ? script.minDepth : undefined,
-            max: typeof script.maxDepth === "number" ? script.maxDepth : undefined,
+            min:
+              typeof script.minDepth === "number" ? script.minDepth : undefined,
+            max:
+              typeof script.maxDepth === "number" ? script.maxDepth : undefined,
           }
         : undefined;
     rules.push({
@@ -437,7 +438,8 @@ function convertRegexScripts(
       enabled: !script.disabled,
       name: script.scriptName || "未命名规则",
       regex: pattern,
-      replacement: typeof script.replaceString === "string" ? script.replaceString : "",
+      replacement:
+        typeof script.replaceString === "string" ? script.replaceString : "",
       flags,
       // markdownOnly 落到 render；promptOnly 与默认落到 request
       applyTo,
@@ -454,9 +456,9 @@ function convertRegexScripts(
   }
   if (unknownSubstituteValues.size > 0) {
     warnings.push(
-      `正则脚本 substituteRegex 存在未识别值（${[...unknownSubstituteValues].join(
-        ", "
-      )}），已回退为 NONE。`
+      `正则脚本 substituteRegex 存在未识别值（${[
+        ...unknownSubstituteValues,
+      ].join(", ")}），已回退为 NONE。`
     );
   }
   if (rules.length === 0) return undefined;
@@ -651,7 +653,10 @@ function decodeBase64Json(value: string): unknown {
 }
 
 function base64ToBytes(base64: string): Uint8Array {
-  const encoded = base64.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  const encoded = base64
+    .replace(/\s+/g, "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
   const padded = encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "=");
   return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
 }
@@ -877,8 +882,9 @@ function extractBundleResources(
 
   // 单配置多 agent 时按配置内的资产引用精确归属；无引用则整目录归属首个 Agent，
   // 目录内未被任何 agent 引用的资产兜底归属首个 Agent，确保不丢文件。
-  const matchedByAgent: Array<Array<ImportedBinaryAsset & { bundlePath: string }>> =
-    drafts.map(() => []);
+  const matchedByAgent: Array<
+    Array<ImportedBinaryAsset & { bundlePath: string }>
+  > = drafts.map(() => []);
   const claimed = new Set<string>();
   drafts.forEach((draft, index) => {
     const references = new Set<string>();
@@ -1089,6 +1095,11 @@ function parseImportPayload(
   }
   if (!isRecord(payload)) throw new Error("Unsupported agent file");
 
+  if (payload.type === ORDERED_AGENT_EXPORT) {
+    throw new Error(
+      "此文件含有序消息。请先在桌面端打开，选择「兼容旧版和移动端」重新导出。"
+    );
+  }
   const isAioExport =
     payload.type === "AIO_Agent_Export" && Array.isArray(payload.agents);
 
@@ -1163,9 +1174,7 @@ export function useAgentImporter() {
         // compressed 恒为 true（data 是 ZIP）；兼容 compressed=false 的 JSON 直存
         result =
           bundle.compressed === false
-            ? parseImportPayload(
-                JSON.parse(new TextDecoder().decode(bytes))
-              )
+            ? parseImportPayload(JSON.parse(new TextDecoder().decode(bytes)))
             : parseAgentBundle(bytes);
         result.warnings.unshift("已从 AIO PNG 包导入。");
       } else {

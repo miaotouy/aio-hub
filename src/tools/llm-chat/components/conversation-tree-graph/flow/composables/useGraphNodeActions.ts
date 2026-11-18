@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getMessageText } from "../../../../../../shared/chat/content";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { ref, type Ref } from "vue";
@@ -122,7 +123,7 @@ export function useGraphNodeActions(
     if (!node) return;
 
     getBrowserClipboard()
-      .writeText(node.content)
+      .writeText(getMessageText(node))
       .then(() => {
         logger.info("节点内容已复制", { nodeId });
         customMessage.success("节点内容已复制");

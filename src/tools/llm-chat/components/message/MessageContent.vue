@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { applyRegexRulesToMessageParts } from "../../utils/chatRegexUtils";
 import { useAttachmentCharacterCount } from "../../composables/features/useAttachmentCharacterCount";
 import { backendChatAttachmentTextClient } from "@/services/backend-chat-attachment-text-client";
 import { getBrowserClipboard } from "@/platform/browser";
@@ -22,6 +23,13 @@ import { getBrowserClipboard } from "@/platform/browser";
 import MessageStatistics from "./MessageStatistics.vue";
 import { reportMessageCharacterCount } from "../../composables/ui/useMessagePresentation";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
+import {
+  getMessageText,
+  getMessageReasoning,
+  replaceMessageText,
+  type MessagePart,
+} from "@/shared/chat/content";
+import { isStreamingPartActive } from "../../composables/chat/useStreamingMessageSources";
 import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 import {
   cloneVirtualAttachments,
@@ -93,6 +101,7 @@ import {
   buildRichTextRendererSettings,
   resolveMessageEnterAnimationEnabled,
 } from "../../utils/richTextRendererSettings";
+import { planOrderedMarkdown } from "@/tools/rich-text-renderer/core/orderedMarkdown";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import { useMessageHeightSource } from "../../composables/ui/useMessageHeightSource";
 import {
@@ -141,9 +150,9 @@ interface Props {
 }
 
 interface Emits {
-  (e: "save-edit", newContent: string, attachments?: Asset[]): void;
+  (e: "save-edit", newContent: MessagePart[], attachments?: Asset[]): void;
   (e: "cancel-edit"): void;
-  (e: "save-to-branch", newContent: string, attachments?: Asset[]): void;
+  (e: "save-to-branch", newContent: MessagePart[], attachments?: Asset[]): void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -336,10 +345,55 @@ const hasAttachments = computed(() => {
 });
 
 // 渲染内容
-const displayedContent = ref(props.message.content);
+const displayedContent = ref(getMessageText(props.message));
+const renderedParts = computed(() =>
+  replaceMessageText(props.message.content, "text", displayedContent.value)
+);
+const singleText = computed(
+  () => renderedParts.value.filter((part) => part.type === "text").length === 1
+);
+const displayParts = computed(() =>
+  singleText.value
+    ? renderedParts.value
+    : applyRegexRulesToMessageParts(
+        renderedParts.value,
+        processedRules.value,
+        isGenerating.value
+      )
+);
+
+const displayRegions = computed(() =>
+  planOrderedMarkdown(displayParts.value, {
+    llmThinkRules: frozenLlmThinkRules.value,
+    vcpFuzzyModeEnabled: rendererSettingsProps.value.vcpFuzzyModeEnabled,
+  })
+);
 
 // 编辑状态
-const editingContent = ref("");
+const draftParts = ref<MessagePart[]>([]);
+const editingPartId = ref("");
+const editingContent = computed({
+  get: () =>
+    draftParts.value.find((part) => part.id === editingPartId.value)?.text ??
+    "",
+  set: (text: string) => {
+    const part = draftParts.value.find(
+      (item) => item.id === editingPartId.value
+    );
+    if (part) part.text = text;
+  },
+});
+function removeEditingPart() {
+  draftParts.value = draftParts.value.filter(
+    (part) => part.id !== editingPartId.value
+  );
+  editingPartId.value = draftParts.value[0]?.id ?? "";
+}
+function addEditingText() {
+  const id = crypto.randomUUID();
+  draftParts.value.push({ id, type: "text", text: "" });
+  editingPartId.value = id;
+}
 
 // 错误信息复制状态
 const errorCopied = ref(false);
@@ -355,8 +409,11 @@ const isReasoning = computed(() => {
   return !!(
     (props.message.status === "generating" ||
       props.message.status === "waiting") &&
-    metadata?.reasoningContent &&
-    metadata.reasoningActive === true &&
+    props.message.content.some(
+      (part) =>
+        part.type === "reasoning" &&
+        isStreamingPartActive(props.message.id, part.id)
+    ) &&
     !metadata?.error && // 如果有错误，停止动画
     llmChatStore.isNodeGenerating(props.message.id) // 增加 store 校验，确保 executor 还在运行
   );
@@ -387,7 +444,7 @@ const streamingSource = computed(() => {
   if (!isGenerating.value) return undefined;
   return getOrCreateStreamingMessageSource(
     props.message.id,
-    displayedContent.value || props.message.content || ""
+    displayedContent.value || getMessageText(props.message)
   );
 });
 
@@ -523,7 +580,11 @@ const editorRef = ref<any>(null);
 // 当进入编辑模式时，初始化编辑内容和附件
 const initEditMode = () => {
   if (isSessionReadOnly.value) return;
-  editingContent.value = props.message.content;
+  draftParts.value = props.message.content.map((part) => ({ ...part }));
+  if (!draftParts.value.length) addEditingText();
+  editingPartId.value =
+    draftParts.value.find((part) => part.type === "text")?.id ??
+    draftParts.value[0].id;
 
   // 自动聚焦并移动光标到末尾
   nextTick(() => {
@@ -548,20 +609,17 @@ const initEditMode = () => {
 // 保存编辑
 const saveEdit = () => {
   if (isSessionReadOnly.value) return;
-  if (editingContent.value.trim() || attachmentManager.hasAttachments.value) {
-    // 传递文本内容和附件列表
-    // 必须传递数组本身，即使是空数组，以便父组件知道需要清空附件
-    emit(
-      "save-edit",
-      editingContent.value,
-      attachmentManager.attachments.value
-    );
-  }
+  emit(
+    "save-edit",
+    draftParts.value.map((part) => ({ ...part })),
+    attachmentManager.attachments.value
+  );
 };
 
 // 取消编辑
 const cancelEdit = () => {
-  editingContent.value = "";
+  draftParts.value = [];
+  editingPartId.value = "";
   attachmentManager.clearAttachments();
   emit("cancel-edit");
 };
@@ -569,13 +627,11 @@ const cancelEdit = () => {
 // 保存到新分支
 const saveToBranch = () => {
   if (isSessionReadOnly.value) return;
-  if (editingContent.value.trim() || attachmentManager.hasAttachments.value) {
-    emit(
-      "save-to-branch",
-      editingContent.value,
-      attachmentManager.attachments.value
-    );
-  }
+  emit(
+    "save-to-branch",
+    draftParts.value.map((part) => ({ ...part })),
+    attachmentManager.attachments.value
+  );
 };
 
 // 处理附件移除
@@ -764,7 +820,7 @@ const copyEmptyDiagnostic = async () => {
 // 监听消息内容或相关上下文变化，异步处理宏
 watch(
   [
-    () => props.message.content,
+    () => getMessageText(props.message),
     () => currentAgent.value, // 监听解析后的 Agent 对象变化
     () => props.sessionIndex,
     () => props.sessionDetail,
@@ -1039,7 +1095,7 @@ const containerClasses = computed(() => ({
     !hasAttachments.value &&
     !showTranslation.value &&
     !showStreamingIndicator.value &&
-    !props.message.metadata?.reasoningContent &&
+    !getMessageReasoning(props.message) &&
     !!(
       props.message.metadata?.error ||
       props.message.metadata?.emptyResponseDiagnostic
@@ -1091,7 +1147,7 @@ const showMeta = computed(() => {
   const showChar = settings.value.uiPreferences.showCharCount;
 
   // 字数统计不依赖 metadata，只要消息有内容就能显示
-  if (showChar && props.message.content.length > 0) return true;
+  if (showChar && getMessageText(props.message).length > 0) return true;
 
   if (!metadata) return false;
   return (
@@ -1116,7 +1172,7 @@ const attachmentCharCount = useAttachmentCharacterCount(
 );
 const charCount = computed(
   () =>
-    textCharacterCount(props.message.content || "") +
+    textCharacterCount(getMessageText(props.message)) +
     (props.message.virtualAttachments ?? []).reduce(
       (sum, item) => sum + textCharacterCount(item.text),
       0
@@ -1162,34 +1218,6 @@ reportMessageCharacterCount(() => props.message.id, charCount);
       </div>
     </div>
 
-    <!-- 推理内容（DeepSeek reasoning）- 始终显示在顶部 -->
-    <LlmThinkNode
-      v-if="message.metadata?.reasoningContent"
-      raw-tag-name="reasoning"
-      rule-id="reasoning-metadata"
-      display-name="深度思考"
-      :is-thinking="isReasoning"
-      :collapsed-by-default="true"
-      :raw-content="message.metadata.reasoningContent"
-      :generation-meta="generationMetaForRenderer"
-    >
-      <template #default="{ content, expanded }">
-        <RichTextRenderer
-          suspend-on-deactivate
-          v-bind="rendererSettingsProps"
-          :content="content"
-          :is-streaming="isReasoning && expanded"
-          :style-options="frozenStyleOptions"
-          :resolve-asset="resolveAsset"
-          :render-file-placeholder="renderFilePlaceholder"
-          :default-tool-call-collapsed="
-            currentAgent?.defaultToolCallCollapsed ??
-            settings.uiPreferences.defaultToolCallCollapsed
-          "
-        />
-      </template>
-    </LlmThinkNode>
-
     <!-- 编辑模式 (截图模式强制关闭) -->
     <div
       v-if="isEditing && !props.screenshotMode"
@@ -1198,6 +1226,35 @@ reportMessageCharacterCount(() => props.message.id, charCount);
       :class="{ 'is-dragging': isDraggingOver }"
       @mousedown="handleEditAreaMouseDown"
     >
+      <div
+        v-if="draftParts.length !== 1 || draftParts[0]?.type === 'reasoning'"
+        class="message-part-edit-bar"
+      >
+        <el-select
+          v-if="draftParts.length"
+          v-model="editingPartId"
+          size="small"
+          aria-label="选择内容块"
+        >
+          <el-option
+            v-for="(part, index) in draftParts"
+            :key="part.id"
+            :value="part.id"
+            :label="`${index + 1} · ${part.type === 'reasoning' ? '思考' : '正文'}`"
+          />
+        </el-select>
+        <el-button
+          v-if="draftParts.length"
+          size="small"
+          text
+          @click="removeEditingPart"
+          >移除内容块</el-button
+        >
+        <el-button v-else size="small" text @click="addEditingText"
+          >添加正文</el-button
+        >
+      </div>
+
       <!-- 编辑模式的附件展示 -->
       <div
         v-if="attachmentManager.hasAttachments.value"
@@ -1336,27 +1393,70 @@ reportMessageCharacterCount(() => props.message.id, charCount);
           <MessageSquareText :size="14" class="translation-icon" />
           <span class="translation-title">原文</span>
         </div>
-        <RichTextRenderer
-          suspend-on-deactivate
-          v-if="displayedContent || isGenerating"
-          :key="originalRendererKey"
-          v-bind="rendererSettingsProps"
-          :content="originalRendererContent"
-          :stream-source="streamingSource"
-          :regex-rules="processedRules"
-          :llm-think-rules="frozenLlmThinkRules"
-          :style-options="frozenStyleOptions"
-          :generation-meta="generationMetaForRenderer"
-          :is-streaming="isGenerating"
-          :default-tool-call-collapsed="
-            currentAgent?.defaultToolCallCollapsed ??
-            settings.uiPreferences.defaultToolCallCollapsed
-          "
-          :resolve-asset="resolveAsset"
-          :render-file-placeholder="renderFilePlaceholder"
-          :should-freeze="shouldFreezeHtml"
-          :enable-enter-animation="originalRendererEnterAnimation"
-        />
+        <template v-for="part in displayRegions" :key="part.id">
+          <LlmThinkNode
+            v-if="
+              part.type === 'reasoning' &&
+              (part.text || isStreamingPartActive(message.id, part.id))
+            "
+            :rule-id="part.id"
+            display-name="深度思考"
+            :is-thinking="
+              isReasoning && isStreamingPartActive(message.id, part.id)
+            "
+            :collapsed-by-default="true"
+            :raw-content="part.text"
+            :generation-meta="generationMetaForRenderer"
+          >
+            <template #default="{ content, expanded }">
+              <RichTextRenderer
+                suspend-on-deactivate
+                v-bind="rendererSettingsProps"
+                :content="content"
+                :is-streaming="
+                  isReasoning &&
+                  isStreamingPartActive(message.id, part.id) &&
+                  expanded
+                "
+                :style-options="frozenStyleOptions"
+                :resolve-asset="resolveAsset"
+                :render-file-placeholder="renderFilePlaceholder"
+                :default-tool-call-collapsed="
+                  currentAgent?.defaultToolCallCollapsed ??
+                  settings.uiPreferences.defaultToolCallCollapsed
+                "
+              />
+            </template>
+          </LlmThinkNode>
+
+          <RichTextRenderer
+            suspend-on-deactivate
+            v-else-if="part.type === 'text' && (part.text || isGenerating)"
+            :key="`${originalRendererKey}:${part.id}`"
+            v-bind="rendererSettingsProps"
+            :content="singleText ? originalRendererContent : part.text"
+            :stream-source="singleText ? streamingSource : undefined"
+            :regex-rules="singleText ? processedRules : undefined"
+            :llm-think-rules="frozenLlmThinkRules"
+            :style-options="frozenStyleOptions"
+            :generation-meta="generationMetaForRenderer"
+            :is-streaming="
+              isGenerating &&
+              (singleText ||
+                part.partIds.some((id) =>
+                  isStreamingPartActive(message.id, id)
+                ))
+            "
+            :default-tool-call-collapsed="
+              currentAgent?.defaultToolCallCollapsed ??
+              settings.uiPreferences.defaultToolCallCollapsed
+            "
+            :resolve-asset="resolveAsset"
+            :render-file-placeholder="renderFilePlaceholder"
+            :should-freeze="shouldFreezeHtml"
+            :enable-enter-animation="originalRendererEnterAnimation"
+          />
+        </template>
         <div
           v-if="showStreamingIndicator && !props.screenshotMode"
           class="streaming-indicator"
@@ -1840,6 +1940,16 @@ reportMessageCharacterCount(() => props.message.id, charCount);
 /* 样式已移除，使用 LlmThinkNode 组件 */
 
 /* 布局容器 */
+.message-part-edit-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.message-part-edit-bar :deep(.el-select) {
+  max-width: 12rem;
+}
+
 .content-display-grid {
   display: flex;
   flex-direction: column;

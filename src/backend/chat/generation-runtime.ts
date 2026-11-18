@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "../../shared/chat/content";
 import { takeChatTheme } from "./context-command";
 import type { BackendServices } from "../services";
 import type {
@@ -173,7 +174,10 @@ export class ChatGenerationRuntime {
         if (command.mode !== "reparse") {
           assistant = executionNodes.createNode({
             role: "assistant",
-            content: command.mode === "continue" ? target.content : "",
+            content:
+              command.mode === "continue"
+                ? structuredClone(target.content)
+                : [],
             parentId:
               command.mode === "continue"
                 ? target.parentId
@@ -183,7 +187,10 @@ export class ChatGenerationRuntime {
                 ? cleanMetadataForClone(target.metadata)
                 : {}),
               ...(command.mode === "continue"
-                ? { isContinuation: true, continuationPrefix: target.content }
+                ? {
+                    isContinuation: true,
+                    continuationPrefix: getMessageText(target),
+                  }
                 : {}),
             },
           });
@@ -228,7 +235,7 @@ export class ChatGenerationRuntime {
                   source,
                   assistant,
                   reference,
-                  command.input?.text ?? source.content
+                  command.input?.text ?? getMessageText(source)
                 ),
               ]
             : [];

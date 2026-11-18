@@ -95,7 +95,9 @@ it("cancels the waiting turn while retaining its accepted question and leaving s
   state.controller.abort();
   expect(await state.pending).toMatchObject({ status: "cancelled" });
   expect(state.execute).not.toHaveBeenCalled();
-  expect(state.session.nodes.user.content).toBe("Saved question");
+  expect(state.session.nodes.user.content).toMatchObject([
+    { type: "text", text: "Saved question" },
+  ]);
   expect(state.params.abortControllers.size).toBe(0);
   state.release();
 });

@@ -190,7 +190,9 @@ export function materializePresetMessage<T extends ComposablePreset>(
   };
 }
 /** Retain list positions/anchors. A malformed radio group must never inject two members. */
-export function normalizePresetGroupState<T extends ComposablePreset>(
+export function normalizePresetGroupState<
+  T extends Pick<ComposablePreset, "id" | "groupId" | "isEnabled">,
+>(
   messages: readonly T[],
   groups: readonly {
     id: string;
@@ -374,12 +376,14 @@ export function extractPresetChoice(
   };
 }
 
-export function presetMessageRevision(message: ComposablePreset): string {
+export function presetMessageRevision<
+  T extends Omit<ComposablePreset, "content"> & { content: unknown },
+>(message: T): string {
   const {
     metadata: _metadata,
     presetContributingParts: _parts,
     ...value
-  } = message as ComposablePreset & { metadata?: unknown };
+  } = message as T & { metadata?: unknown };
   return JSON.stringify(value);
 }
 export function importPresetMessage<T extends ComposablePreset>(

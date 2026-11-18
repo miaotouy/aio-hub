@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText, textMessageParts } from "../../shared/chat/content";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatResponseRuntime } from "./response-runtime";
 import { DEFAULT_SETTINGS } from "../../shared/chat/default-settings";
@@ -27,8 +28,8 @@ const session = () =>
       answer: {
         id: "answer",
         role: "assistant",
-        content: "",
-        status: "pending",
+        content: [],
+        status: "waiting",
         metadata: { modelId: "model", requestStartTime: Date.now() },
       },
     },
@@ -82,22 +83,27 @@ it("closes interleaved reasoning and content before a pending frame, publishing 
   await vi.runAllTimersAsync();
   expect(detail).toEqual(before);
   expect(deltas).toEqual(published);
-  expect(deltas.filter((delta) => !delta.isReasoning)).toEqual([
-    expect.objectContaining({ delta: "hello world", offset: 0 }),
-  ]);
   expect(
-    deltas
-      .filter((delta) => delta.isReasoning)
-      .map((delta) => [delta.delta, delta.offset])
+    deltas.flatMap(({ update }) =>
+      update.type === "part-delta" ? [[update.delta, update.offset]] : []
+    )
   ).toEqual([
     ["thought", 0],
-    [" again", 7],
+    ["hello", 0],
+    [" again", 0],
+    [" world", 0],
+  ]);
+  expect(
+    detail.nodes.answer.content.map(({ type, text }) => [type, text])
+  ).toEqual([
+    ["reasoning", "thought"],
+    ["text", "hello"],
+    ["reasoning", " again"],
+    ["text", " world"],
   ]);
   expect(detail.nodes.answer).toMatchObject({
-    content: "hello world",
     status: "complete",
     metadata: {
-      reasoningContent: "thought again",
       reasoningActive: false,
       providerUsage: { totalTokens: 0 },
       usage: {
@@ -133,10 +139,10 @@ it("imports inline and separate response images with generated provenance and bo
     "generated-by:model",
     "blue image",
   ]);
-  expect(detail.nodes.answer.content).toContain(
+  expect(getMessageText(detail.nodes.answer)).toContain(
     "![s](data:image/png;base64,YQ==)"
   );
-  expect(detail.nodes.answer.content).toContain(
+  expect(getMessageText(detail.nodes.answer)).toContain(
     "![large](appdata://image/2026/image.png)"
   );
   expect(detail.nodes.answer.attachments?.map((item) => item.id)).toEqual([
@@ -202,8 +208,11 @@ it("retains partial output on cancel and keeps a second response scope independe
   expect(deltas).toHaveLength(count);
   expect(first.nodes.answer).toMatchObject({
     status: "error",
-    content: "partial",
-    metadata: { error: "已取消", reasoningContent: "reason" },
+    content: expect.arrayContaining([
+      expect.objectContaining({ type: "text", text: "partial" }),
+      expect.objectContaining({ type: "reasoning", text: "reason" }),
+    ]),
+    metadata: { error: "已取消" },
   });
   const next = runtime.createScope({
     getRequestSettings: () => DEFAULT_SETTINGS.requestSettings,
@@ -222,7 +231,7 @@ it("retains partial output on cancel and keeps a second response scope independe
     { content: "independent" },
     "agent"
   );
-  expect(second.nodes.answer.content).toBe("independent");
+  expect(getMessageText(second.nodes.answer)).toBe("independent");
 });
 it("flush drains admitted saves after a persistence failure and returns the failure to the generation owner", async () => {
   vi.useFakeTimers();
@@ -265,7 +274,7 @@ it("flush drains admitted saves after a persistence failure and returns the fail
 it("flushes checkpoints mid-continuation while retaining overlap detection and live response state", () => {
   const { scope, deltas } = setup();
   const detail = session();
-  detail.nodes.answer.content = "prefix ";
+  detail.nodes.answer.content = textMessageParts("prefix ");
   detail.nodes.answer.status = "generating";
   detail.nodes.answer.metadata = {
     isContinuation: true,
@@ -278,8 +287,107 @@ it("flushes checkpoints mid-continuation while retaining overlap detection and l
   scope.flushStreamBuffers(detail, "answer");
   expect(detail.nodes.answer.status).toBe("generating");
   scope.completeStreamSegment(detail, "answer");
-  expect(detail.nodes.answer.content).toBe("prefix tail");
-  expect(deltas.filter((delta) => !delta.isReasoning)).toEqual([
-    expect.objectContaining({ delta: "tail", offset: 7 }),
+  expect(getMessageText(detail.nodes.answer)).toBe("prefix tail");
+  expect(
+    deltas.flatMap(({ update }) =>
+      update.type === "part-delta" ? [[update.delta, update.offset]] : []
+    )
+  ).toEqual([["tail", 0]]);
+});
+
+it("releases a mismatched continuation before and after thinking into the original blocks", async () => {
+  const { scope } = setup();
+  const detail = session();
+  const original = { id: "body", type: "text" as const, text: "prefix " };
+  detail.nodes.answer.content = [original];
+  detail.nodes.answer.metadata = {
+    isContinuation: true,
+    continuationPrefix: original.text,
+  };
+  const parts = [
+    { id: "body", type: "text" as const, text: "pre" },
+    { id: "thinking", type: "reasoning" as const, text: "check" },
+    { id: "tail", type: "text" as const, text: "amble" },
+  ];
+  for (const [index, part] of parts.entries()) {
+    scope.handleMessagePart(detail, "answer", {
+      type: "part-start",
+      index,
+      part: { ...part, text: "" },
+    });
+    scope.handleMessagePart(detail, "answer", {
+      type: "part-delta",
+      partId: part.id,
+      delta: part.text,
+    });
+    scope.handleMessagePart(detail, "answer", {
+      type: "part-end",
+      partId: part.id,
+    });
+  }
+  const streamed = structuredClone(detail.nodes.answer.content);
+  expect(streamed.map(({ type, text }) => [type, text])).toEqual([
+    ["text", "prefix "],
+    ["text", "pre"],
+    ["reasoning", "check"],
+    ["text", "amble"],
+  ]);
+  expect(new Set(streamed.map(({ id }) => id)).size).toBe(4);
+  await scope.finalizeNode(
+    detail,
+    "answer",
+    { parts, content: "preamble", reasoningContent: "check" },
+    "agent"
+  );
+  expect(detail.nodes.answer.content).toEqual(streamed);
+});
+
+it("imports an inline asset spanning two ordered text blocks without moving thinking", async () => {
+  const { scope } = setup();
+  const detail = session();
+  const encoded = Buffer.alloc(110 * 1024, 33).toString("base64");
+  const parts = [
+    {
+      id: "begin",
+      type: "text",
+      text: "before ![image](data:image/png;base64,",
+    },
+    { id: "thought", type: "reasoning", text: "keep exactly here" },
+    { id: "end", type: "text", text: encoded + ") after" },
+  ];
+  for (const [index, part] of parts.entries()) {
+    scope.handleMessagePart(detail, "answer", {
+      type: "part-start",
+      index,
+      part: { ...part, type: part.type as "text" | "reasoning", text: "" },
+    });
+    scope.handleMessagePart(detail, "answer", {
+      type: "part-delta",
+      partId: part.id,
+      delta: part.text,
+    });
+    scope.handleMessagePart(detail, "answer", {
+      type: "part-end",
+      partId: part.id,
+    });
+  }
+  await scope.finalizeNode(
+    detail,
+    "answer",
+    {
+      parts,
+      content: parts[0].text + parts[2].text,
+      reasoningContent: parts[1].text,
+    },
+    "agent"
+  );
+  expect(detail.nodes.answer.content).toEqual([
+    {
+      id: "begin",
+      type: "text",
+      text: "before ![image](appdata://image/2026/image.png)",
+    },
+    parts[1],
+    { id: "end", type: "text", text: " after" },
   ]);
 });

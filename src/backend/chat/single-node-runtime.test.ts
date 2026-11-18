@@ -1,6 +1,15 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { beforeAll, beforeEach, afterEach, afterAll, it, expect } from "vitest";
+import { getMessageText, textMessageParts } from "../../shared/chat/content";
+import {
+  beforeAll,
+  beforeEach,
+  afterEach,
+  afterAll,
+  it,
+  expect,
+  vi,
+} from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -147,7 +156,7 @@ const session = (): SessionDocument => ({
       id: "root",
       parentId: null,
       childrenIds: ["user"],
-      content: "",
+      content: [],
       role: "system",
       status: "complete",
     },
@@ -155,7 +164,7 @@ const session = (): SessionDocument => ({
       id: "user",
       parentId: "root",
       childrenIds: [],
-      content: "Saved history",
+      content: textMessageParts("Saved history"),
       role: "user",
       status: "complete",
     },
@@ -210,7 +219,7 @@ beforeEach(async () => {
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: "{{char}} greets {{user}}",
+          content: textMessageParts("{{char}} greets {{user}}"),
           status: "complete",
         },
         {
@@ -218,7 +227,7 @@ beforeEach(async () => {
           parentId: null,
           childrenIds: [],
           role: "system",
-          content: "",
+          content: [],
           type: "chat_history",
           status: "complete",
         },
@@ -334,7 +343,7 @@ async function scope(split = false) {
         parentId: "user",
         childrenIds: [],
         role: "assistant",
-        content: "",
+        content: [],
         status: "generating",
         metadata: {
           modelId: "model",
@@ -390,9 +399,11 @@ it("executes the production saved pipeline and model stream, persisting offsets 
   await owner.finish("completed");
   const saved = (await runtime.backend!.sessions.get("session"))!;
   expect(saved.detail.nodes.answer).toMatchObject({
-    content: "first second",
+    content: [
+      { type: "reasoning", text: "thinking" },
+      { type: "text", text: "first second" },
+    ],
     status: "complete",
-    metadata: { reasoningContent: "thinking" },
   });
   expect(requests).toHaveLength(1);
   const body = requests[0].body as {
@@ -462,7 +473,7 @@ it("persists assistant-role compression summaries without claiming historical no
     parentId: "root",
     childrenIds: ["a0"],
     role: "user",
-    content: "Earlier question",
+    content: textMessageParts("Earlier question"),
     status: "complete",
   };
   doc.nodes.a0 = {
@@ -470,7 +481,7 @@ it("persists assistant-role compression summaries without claiming historical no
     parentId: "u0",
     childrenIds: ["user"],
     role: "assistant",
-    content: "Earlier answer",
+    content: textMessageParts("Earlier answer"),
     status: "complete",
   };
   doc.nodes.user.parentId = "a0";
@@ -513,7 +524,7 @@ it("persists assistant-role compression summaries without claiming historical no
     (node) => node.metadata?.isCompressionNode
   );
   expect(summary).toMatchObject({
-    content: "Earlier summary",
+    content: textMessageParts("Earlier summary"),
     role: "assistant",
     parentId: "a0",
     childrenIds: ["user"],
@@ -521,16 +532,26 @@ it("persists assistant-role compression summaries without claiming historical no
   expect(owner.snapshot.nodeIds).toEqual(["answer"]);
   await owner.finish("completed");
   const final = (await backend.sessions.get("session"))!.detail;
-  expect(final.nodes[summary!.id].content).toBe("Earlier summary");
+  expect(final.nodes[summary!.id].content).toMatchObject([
+    { type: "text", text: "Earlier summary" },
+  ]);
   expect(final.nodes.user.parentId).toBe(summary!.id);
-  expect(final.nodes.answer.content).toBe("Current reply");
+  expect(final.nodes.answer.content).toMatchObject([
+    { type: "text", text: "Current reply" },
+  ]);
 });
 
 it("registers all upstream VCP tool and assistant segments before their stream offsets and finalization", async () => {
   frames = async function* () {
-    yield frame("chatcmpl-initial", { content: "before" });
+    yield frame("chatcmpl-initial", { content: "before " });
+    yield frame("chatcmpl-initial", { reasoning_content: "thinking" });
+    yield frame("chatcmpl-initial", { content: "the tool" });
     yield frame("chatcmpl-vcp-1", { content: "tool result" });
-    yield frame("chatcmpl-after", { content: "after" }, "stop");
+    yield frame("chatcmpl-after", {
+      content: "after",
+      reasoning_content: "recheck",
+    });
+    yield frame("chatcmpl-after", { content: " the tool" }, "stop");
     yield "data: [DONE]\n\n";
   };
   const { owner, execute } = await scope(true);
@@ -540,10 +561,29 @@ it("registers all upstream VCP tool and assistant segments before their stream o
   const output = Object.values(saved.detail.nodes).filter(
     (node) => node.role === "assistant" || node.role === "tool"
   );
-  expect(output.map((node) => [node.role, node.content])).toEqual([
-    ["assistant", "before"],
-    ["tool", "tool result"],
-    ["assistant", "after"],
+  expect(
+    output.map((node) => [
+      node.role,
+      node.content.map(({ type, text }) => [type, text]),
+    ])
+  ).toEqual([
+    [
+      "assistant",
+      [
+        ["text", "before "],
+        ["reasoning", "thinking"],
+        ["text", "the tool"],
+      ],
+    ],
+    ["tool", [["text", "tool result"]]],
+    [
+      "assistant",
+      [
+        ["text", "after"],
+        ["reasoning", "recheck"],
+        ["text", " the tool"],
+      ],
+    ],
   ]);
   const run = await runtime.backend!.sessions.generations.get(owner.receipt.id);
   expect(run.nodeIds).toHaveLength(3);
@@ -581,9 +621,11 @@ it.each(["cancel", "shutdown"] as const)(
     try {
       const saved = (await repository.get("session"))!;
       expect(saved.detail.nodes.answer).toMatchObject({
-        content: "partial 😀",
+        content: [
+          { type: "text", text: "partial 😀" },
+          { type: "reasoning", text: "reason" },
+        ],
         status: "error",
-        metadata: { reasoningContent: "reason" },
       });
       expect((await repository.generations.get(owner.receipt.id)).status).toBe(
         action === "cancel" ? "cancelled" : "interrupted"
@@ -653,7 +695,9 @@ it("runs the complete production model/tool/model loop with durable task ownersh
   );
   expect(result).toMatchObject({ status: "complete", iterations: 2 });
   const saved = (await backend.sessions.get("session"))!;
-  expect(saved.detail.nodes[result.nodeId].content).toBe("final answer");
+  expect(saved.detail.nodes[result.nodeId].content).toMatchObject([
+    { type: "text", text: "final answer" },
+  ]);
   const tasks = await backend.tools.list();
   expect(tasks).toHaveLength(1);
   expect(tasks[0]).toMatchObject({
@@ -857,7 +901,7 @@ async function descendant(parentId: string) {
       parentId,
       childrenIds: [],
       role: "user",
-      content: "Follow parent",
+      content: textMessageParts("Follow parent"),
       status: "complete",
     };
   });
@@ -889,6 +933,13 @@ function heldFrames() {
     yield "data: [DONE]\n\n";
   };
   return { entered, release };
+}
+
+async function waitForPartialCheckpoint(nodeId: string) {
+  await vi.waitFor(async () => {
+    const saved = (await runtime.backend!.sessions.get("session"))!;
+    expect(getMessageText(saved.detail.nodes[nodeId])).toBe("partial ");
+  });
 }
 
 it("accepts public generation against saved bindings and parameter overrides and replays its receipt without executing twice", async () => {
@@ -936,7 +987,10 @@ it("accepts public generation against saved bindings and parameter overrides and
     (await runtime.backend!.sessions.get("session"))!.detail.nodes[
       receipt.assistantNodeId
     ]
-  ).toMatchObject({ content: "answer", status: "complete" });
+  ).toMatchObject({
+    content: [{ type: "text", text: "answer" }],
+    status: "complete",
+  });
 });
 it("continues in a new sibling while preserving the original reply and supplying its prefix to the model", async () => {
   const first = await generations.submit(await generationCommand());
@@ -955,14 +1009,17 @@ it("continues in a new sibling while preserving the original reply and supplying
   expect(second.assistantNodeId).not.toBe(first.assistantNodeId);
   const saved = (await runtime.backend!.sessions.get("session"))!.detail;
   expect(saved.nodes[first.assistantNodeId]).toMatchObject({
-    content: "answer",
     parentId: "user",
   });
   expect(saved.nodes[second.assistantNodeId]).toMatchObject({
-    content: "answer and more",
     parentId: "user",
     status: "complete",
   });
+  const original = saved.nodes[first.assistantNodeId].content;
+  const continued = saved.nodes[second.assistantNodeId].content;
+  expect(original.map(({ text }) => text).join("")).toBe("answer");
+  expect(continued[0]).toEqual(original[0]);
+  expect(continued.map(({ text }) => text).join("")).toBe("answer and more");
   expect(JSON.stringify(requests[1].body)).toContain('"content":"answer"');
 });
 it("reparses the saved reply through the production tool loop without repeating its first model request", async () => {
@@ -1006,8 +1063,9 @@ it("reparses the saved reply through the production tool loop without repeating 
       childrenIds: [],
       role: "assistant",
       status: "complete",
-      content:
-        "<<<[TOOL_REQUEST]>>>\ntool_name:「始」generation-echo「末」,\ncommand:「始」echo「末」,\ntext:「始」saved invocation「末」\n<<<[END_TOOL_REQUEST]>>>",
+      content: textMessageParts(
+        "<<<[TOOL_REQUEST]>>>\ntool_name:「始」generation-echo「末」,\ncommand:「始」echo「末」,\ntext:「始」saved invocation「末」\n<<<[END_TOOL_REQUEST]>>>"
+      ),
     };
   });
   const receipt = await generations.submit(
@@ -1031,6 +1089,7 @@ it("runs sibling branches concurrently while dependent descendants wait and then
   try {
     const parent = await generations.submit(await generationCommand());
     await hold.entered.promise;
+    await waitForPartialCheckpoint(parent.assistantNodeId);
     runtime
       .backend!.chatSessions.getScope(parent.id)!
       .defer(() => drained.promise);
@@ -1056,11 +1115,15 @@ it("runs sibling branches concurrently while dependent descendants wait and then
     );
     expect(JSON.stringify(requests[2].body)).toContain("Follow parent");
     const saved = (await runtime.backend!.sessions.get("session"))!.detail;
-    expect(saved.nodes[parent.assistantNodeId].content).toBe(
-      "partial parent completed"
-    );
-    expect(saved.nodes[sibling.assistantNodeId].content).toBe("reply-2");
-    expect(saved.nodes[child.assistantNodeId].content).toBe("reply-3");
+    expect(saved.nodes[parent.assistantNodeId].content).toMatchObject([
+      { type: "text", text: "partial parent completed" },
+    ]);
+    expect(saved.nodes[sibling.assistantNodeId].content).toMatchObject([
+      { type: "text", text: "reply-2" },
+    ]);
+    expect(saved.nodes[child.assistantNodeId].content).toMatchObject([
+      { type: "text", text: "reply-3" },
+    ]);
   } finally {
     hold.release.resolve();
     drained.resolve();
@@ -1108,7 +1171,10 @@ it("interrupts running and queued generations on shutdown, materializes partial 
       (await runtime.backend!.sessions.get("session"))!.detail.nodes[
         parent.assistantNodeId
       ]
-    ).toMatchObject({ content: "partial ", status: "error" });
+    ).toMatchObject({
+      content: [{ type: "text", text: "partial " }],
+      status: "error",
+    });
   } finally {
     hold.release.resolve();
   }
@@ -1184,7 +1250,7 @@ it("sends an image-only message with enabled tools from a legacy Agent missing d
   await completed(receipt.id);
   const saved = (await backend.sessions.get("session"))!;
   expect(saved.detail.nodes[receipt.userNodeId!]).toMatchObject({
-    content: "",
+    content: [],
     attachments: [{ id: "image" }],
   });
   const request = requests.find((request) =>
@@ -1241,7 +1307,12 @@ it("atomically sends prepared input with saved persona and asset snapshots, then
   expect(saved.detail.nodes[receipt.userNodeId!]).toMatchObject({
     role: "user",
     parentId: "user",
-    content: "Saved Agent answers Saved persona after Saved history",
+    content: [
+      {
+        type: "text",
+        text: "Saved Agent answers Saved persona after Saved history",
+      },
+    ],
     status: "complete",
     metadata: {
       userProfileId: "persona",
@@ -1255,7 +1326,7 @@ it("atomically sends prepared input with saved persona and asset snapshots, then
   });
   expect(saved.detail.nodes[receipt.assistantNodeId]).toMatchObject({
     parentId: receipt.userNodeId,
-    content: "answer",
+    content: [{ type: "text", text: "answer" }],
     status: "complete",
     metadata: {
       agentDisplayName: "Saved Agent",
@@ -1265,7 +1336,7 @@ it("atomically sends prepared input with saved persona and asset snapshots, then
   const estimate = await runtime.chatTokens!.measureInput({
     requestId: crypto.randomUUID(),
     agent: { id: "agent" },
-    text: saved.detail.nodes[receipt.userNodeId!].content,
+    text: getMessageText(saved.detail.nodes[receipt.userNodeId!]),
     assetIds: ["document"],
     virtualAttachments: command.input!.virtualAttachments,
     enableMacroParsing: false,
@@ -1301,7 +1372,7 @@ it("keeps disabled macro parsing literal and freezes live greetings with the new
       childrenIds: [],
       role: "assistant",
       status: "complete",
-      content: "Hello",
+      content: textMessageParts("Hello"),
       metadata: { isGreeting: true, greetingLive: true },
     };
     saved.nodes.root.childrenIds.push("greeting");
@@ -1315,9 +1386,9 @@ it("keeps disabled macro parsing literal and freezes live greetings with the new
   );
   await completed(receipt.id);
   const saved = (await runtime.backend!.sessions.get("session"))!.detail;
-  expect(saved.nodes[receipt.userNodeId!].content).toBe(
-    "Keep {{char}} verbatim"
-  );
+  expect(saved.nodes[receipt.userNodeId!].content).toMatchObject([
+    { type: "text", text: "Keep {{char}} verbatim" },
+  ]);
   expect(saved.nodes.greeting.metadata!.greetingLive).toBe(false);
 });
 it("persists a newly sent message behind its active ancestor and starts its reply with the completed ancestor context", async () => {
@@ -1340,7 +1411,7 @@ it("persists a newly sent message behind its active ancestor and starts its repl
     });
     const saved = (await runtime.backend!.sessions.get("session"))!.detail;
     expect(saved.nodes[child.userNodeId!]).toMatchObject({
-      content: "Follow-up submitted during streaming",
+      content: [{ type: "text", text: "Follow-up submitted during streaming" }],
       parentId: parent.assistantNodeId,
       status: "complete",
     });
@@ -1413,7 +1484,7 @@ it("rejects invalid input and unavailable asset references without publishing us
   expect(
     Object.values(
       (await runtime.backend!.sessions.get("session"))!.detail.nodes
-    ).filter((node) => node.content === "attachment draft")
+    ).filter((node) => getMessageText(node) === "attachment draft")
   ).toHaveLength(1);
 });
 it("retains a concurrent saved edit when input preparation loses its expected session revision", async () => {
@@ -1446,12 +1517,14 @@ it("retains a concurrent saved edit when input preparation loses its expected se
   try {
     await entered.promise;
     await editSession((saved) => {
-      saved.nodes.user.content = "Concurrent authored edit";
+      saved.nodes.user.content = textMessageParts("Concurrent authored edit");
     });
     release.resolve();
     await rejected;
     const saved = (await runtime.backend!.sessions.get("session"))!.detail;
-    expect(saved.nodes.user.content).toBe("Concurrent authored edit");
+    expect(saved.nodes.user.content).toMatchObject([
+      { type: "text", text: "Concurrent authored edit" },
+    ]);
     expect(Object.keys(saved.nodes)).toHaveLength(2);
     expect(await generations.list("session")).toEqual([]);
     expect(requests).toHaveLength(0);
@@ -1534,7 +1607,7 @@ it("anchors a queued follow-up after the completed tool loop and preserves its f
     expect(childBody).toContain("Queued after the whole tool loop");
     const saved = (await runtime.backend!.sessions.get("session"))!.detail;
     const tail = Object.values(saved.nodes).find(
-      (node) => node.content === "Completed tool-loop reply"
+      (node) => getMessageText(node) === "Completed tool-loop reply"
     )!;
     expect(saved.nodes[child.userNodeId!].parentId).toBe(tail.id);
     expect(tail.childrenIds).toContain(child.userNodeId);
@@ -1581,6 +1654,7 @@ it("combines consecutive pending inputs into one frozen reply and replays every 
   try {
     const parent = await generations.submit(await generationCommand());
     await held.entered.promise;
+    await waitForPartialCheckpoint(parent.assistantNodeId);
     const firstCommand = await generationCommand({
       mode: "send",
       targetNodeId: parent.assistantNodeId,
@@ -1616,7 +1690,7 @@ it("combines consecutive pending inputs into one frozen reply and replays every 
     expect(Object.keys(queued.nodes)).toHaveLength(7);
     expect(queued.nodes[second.userNodeId!]).toMatchObject({
       parentId: first.userNodeId,
-      content: "Second after First queued input",
+      content: textMessageParts("Second after First queued input"),
     });
     expect(queued.nodes[third.userNodeId!].parentId).toBe(second.userNodeId);
     expect(queued.nodes[first.assistantNodeId].parentId).toBe(third.userNodeId);
@@ -1633,7 +1707,10 @@ it("combines consecutive pending inputs into one frozen reply and replays every 
       (await runtime.backend!.sessions.get("session"))!.detail.nodes[
         first.assistantNodeId
       ]
-    ).toMatchObject({ content: "reply-2", status: "complete" });
+    ).toMatchObject({
+      content: [{ type: "text", text: "reply-2" }],
+      status: "complete",
+    });
     await runtime.shutdown();
     runtime = createRuntime();
     expect(await generations.submit(secondCommand)).toEqual(second);
@@ -1651,6 +1728,7 @@ it("keeps changed execution bindings and explicit chained inputs in separate ord
   try {
     const parent = await generations.submit(await generationCommand());
     await held.entered.promise;
+    await waitForPartialCheckpoint(parent.assistantNodeId);
     const first = await generations.submit(
       await generationCommand({
         mode: "send",
@@ -1716,10 +1794,12 @@ it("cancels a combined pending reply as one task while retaining all accepted us
     expect(requests).toHaveLength(1);
     expect(await generations.submit(command)).toEqual(second);
     const saved = (await runtime.backend!.sessions.get("session"))!.detail;
-    expect(saved.nodes[first.userNodeId!].content).toBe("Retained first input");
-    expect(saved.nodes[second.userNodeId!].content).toBe(
-      "Retained second input"
-    );
+    expect(saved.nodes[first.userNodeId!].content).toMatchObject([
+      { type: "text", text: "Retained first input" },
+    ]);
+    expect(saved.nodes[second.userNodeId!].content).toMatchObject([
+      { type: "text", text: "Retained second input" },
+    ]);
   } finally {
     held.release.resolve();
   }
@@ -1758,12 +1838,12 @@ it("keeps an edited pending reply intact and accepts the next input in its own t
     held.release.resolve();
     await completed(second.id);
     const saved = (await runtime.backend!.sessions.get("session"))!.detail;
-    expect(saved.nodes[first.assistantNodeId].content).toBe(
-      "Authored pending reply"
-    );
-    expect(saved.nodes[second.userNodeId!].content).toBe(
-      "Input after Authored pending reply"
-    );
+    expect(saved.nodes[first.assistantNodeId].content).toMatchObject([
+      { type: "text", text: "Authored pending reply" },
+    ]);
+    expect(saved.nodes[second.userNodeId!].content).toMatchObject([
+      { type: "text", text: "Input after Authored pending reply" },
+    ]);
     expect(JSON.stringify(requests[1].body)).toContain(
       "Input after Authored pending reply"
     );
@@ -2121,7 +2201,7 @@ it("cancels an accepted explicit Knowledge query through its native signal and k
     (await runtime.backend!.sessions.get("session"))!.detail.nodes[
       receipt.userNodeId!
     ].content
-  ).toBe("Cancel saved lookup");
+  ).toMatchObject([{ type: "text", text: "Cancel saved lookup" }]);
   expect(requests).toHaveLength(0);
   expect(await generations.submit(command)).toEqual(receipt);
 });
@@ -2149,7 +2229,9 @@ it("records explicit Knowledge failures as durable tool errors and leaves accept
     status: "error",
     resultMetadata: { failureType: "INDEX_UNAVAILABLE" },
   });
-  expect(saved.nodes[receipt.userNodeId!].content).toBe("Lookup failed index");
+  expect(saved.nodes[receipt.userNodeId!].content).toMatchObject([
+    { type: "text", text: "Lookup failed index" },
+  ]);
   expect(requests).toHaveLength(0);
   expect(await generations.submit(command)).toEqual(receipt);
 });
@@ -2256,7 +2338,7 @@ it("replies from an explicit tool result without replaying the failed assistant 
       parentId: "user",
       childrenIds: ["result"],
       role: "assistant",
-      content: "Tool request history",
+      content: textMessageParts("Tool request history"),
       status: "complete",
     };
     saved.nodes.result = {
@@ -2264,7 +2346,7 @@ it("replies from an explicit tool result without replaying the failed assistant 
       parentId: "call",
       childrenIds: ["failed"],
       role: "tool",
-      content: "Persisted tool evidence",
+      content: textMessageParts("Persisted tool evidence"),
       status: "complete",
     };
     saved.nodes.failed = {
@@ -2272,7 +2354,7 @@ it("replies from an explicit tool result without replaying the failed assistant 
       parentId: "result",
       childrenIds: [],
       role: "assistant",
-      content: "",
+      content: [],
       status: "error",
     };
     saved.activeLeafId = "failed";
@@ -2286,7 +2368,7 @@ it("replies from an explicit tool result without replaying the failed assistant 
   expect(saved.nodes[receipt.assistantNodeId].parentId).toBe("result");
   expect(saved.nodes.failed).toMatchObject({
     parentId: "result",
-    content: "",
+    content: [],
     status: "error",
   });
   expect(JSON.stringify(requests[0].body)).toContain("Persisted tool evidence");
@@ -2391,7 +2473,9 @@ it("owns public manual compression across receipt replay and new accepted questi
     (await runtime.backend!.sessions.get("session"))!.detail.nodes[
       pending.userNodeId!
     ].content
-  ).toBe("A question accepted during compression");
+  ).toMatchObject([
+    { type: "text", text: "A question accepted during compression" },
+  ]);
   release.resolve("Committed shared summary");
   await completed(pending.id);
   const compressed = await compressionStatus("completed");
@@ -2410,7 +2494,9 @@ it("owns public manual compression across receipt replay and new accepted questi
   expect(JSON.stringify(requests[1].body)).toContain(
     "A question accepted during compression"
   );
-  expect(snapshot.detail.nodes.user.content).toBe("Saved history");
+  expect(snapshot.detail.nodes.user.content).toMatchObject([
+    { type: "text", text: "Saved history" },
+  ]);
   expect(await compressions.submit(command)).toMatchObject({
     id: task.id,
     status: "completed",
@@ -2439,7 +2525,7 @@ it("owns public manual compression across receipt replay and new accepted questi
     (await runtime.backend!.sessions.get("session"))!.detail.nodes[
       summaries[0].id
     ].content
-  ).toBe("Committed shared summary");
+  ).toMatchObject([{ type: "text", text: "Committed shared summary" }]);
   expect(requests).toHaveLength(2);
 });
 it("cancels accepted manual compression without saving a late summary", async () => {
@@ -2482,18 +2568,26 @@ it("commits manual compression alongside concurrent token statistics and preserv
     Object.values(saved.detail.nodes).filter(
       (node) => node.metadata?.isCompressionNode
     )
-  ).toMatchObject([{ content: "Summary after reconnecting statistics" }]);
+  ).toMatchObject([
+    {
+      content: [
+        { type: "text", text: "Summary after reconnecting statistics" },
+      ],
+    },
+  ]);
 });
 it("preserves concurrent source edits and rejects their stale summary atomically", async () => {
   const { release } = await heldCompression();
   await editSession((saved) => {
-    saved.nodes.user.content = "Authoritative newer edit";
+    saved.nodes.user.content = textMessageParts("Authoritative newer edit");
   });
   release.resolve("Summary of the old source");
   const failed = await compressionStatus("failed");
   expect(failed.error).toContain("新编辑");
   const saved = (await runtime.backend!.sessions.get("session"))!;
-  expect(saved.detail.nodes.user.content).toBe("Authoritative newer edit");
+  expect(saved.detail.nodes.user.content).toMatchObject([
+    { type: "text", text: "Authoritative newer edit" },
+  ]);
   expect(
     Object.values(saved.detail.nodes).filter(
       (node) => node.metadata?.isCompressionNode
@@ -2541,7 +2635,7 @@ it("restores interrupted compression receipts while isolating the old owner's la
   const { task, command, release } = await heldCompression();
   const archive = await runtime.backend!.sessions.exportRepository();
   await editSession((saved) => {
-    saved.nodes.user.content = "Later local content";
+    saved.nodes.user.content = textMessageParts("Later local content");
   });
   await runtime.backend!.sessions.importRepository({
     operationId: crypto.randomUUID(),
@@ -2559,7 +2653,9 @@ it("restores interrupted compression receipts while isolating the old owner's la
     status: "interrupted",
   });
   const restored = (await runtime.backend!.sessions.get("session"))!;
-  expect(restored.detail.nodes.user.content).toBe("Saved history");
+  expect(restored.detail.nodes.user.content).toMatchObject([
+    { type: "text", text: "Saved history" },
+  ]);
   expect(
     Object.values(restored.detail.nodes).filter(
       (node) => node.metadata?.isCompressionNode
@@ -2622,7 +2718,7 @@ it("compresses the window-selected branch with its protected range while preserv
         parentId: previous,
         childrenIds: [],
         role,
-        content: id,
+        content: textMessageParts(id),
         status: "complete",
       };
       previous = id;
@@ -2633,7 +2729,7 @@ it("compresses the window-selected branch with its protected range while preserv
       parentId: "root",
       childrenIds: [],
       role: "user",
-      content: "Unrelated newer branch",
+      content: textMessageParts("Unrelated newer branch"),
       status: "complete",
       timestamp: "2027-01-01",
     };
@@ -2653,6 +2749,6 @@ it("compresses the window-selected branch with its protected range while preserv
   expect(saved.detail.nodes["old-answer"].parentId).toBe(summary.id);
   expect(saved.detail.nodes.other).toMatchObject({
     parentId: "root",
-    content: "Unrelated newer branch",
+    content: textMessageParts("Unrelated newer branch"),
   });
 });

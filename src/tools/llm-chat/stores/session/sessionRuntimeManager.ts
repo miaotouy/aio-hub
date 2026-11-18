@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getMessageText } from "../../../../shared/chat/content";
 import type { Ref } from "vue";
 import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
@@ -113,7 +114,7 @@ export function createSessionRuntimeManager(state: RuntimeState) {
   ): void {
     if (detail?.nodes?.[nodeId]) {
       const node = detail.nodes[nodeId];
-      if (node.content?.trim()) {
+      if (getMessageText(node).trim()) {
         node.status = "complete";
       } else {
         node.status = "error";
@@ -123,7 +124,7 @@ export function createSessionRuntimeManager(state: RuntimeState) {
       logger.info("已更新手动停止节点的状态", {
         nodeId,
         status: node.status,
-        hasContent: !!node.content?.trim(),
+        hasContent: !!getMessageText(node).trim(),
       });
     }
 

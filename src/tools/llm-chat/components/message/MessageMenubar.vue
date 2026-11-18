@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
@@ -176,7 +177,7 @@ const hasVariables = computed(() => !!sessionVariableSnapshot.value);
 // 复制消息
 const copyMessage = async () => {
   try {
-    await getBrowserClipboard().writeText(props.message.content);
+    await getBrowserClipboard().writeText(getMessageText(props.message));
     emit("copy");
     copied.value = true;
     setTimeout(() => {

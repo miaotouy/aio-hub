@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { textMessageParts } from "../../../shared/chat/content";
 import { readDir, readFile, readTextFile } from "@/platform/native/fs";
 import { createModuleLogger } from "@/utils/logger";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
@@ -426,7 +427,7 @@ function createSystemPresetMessage(content: string): ChatMessageNode {
     id: `preset-system-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
     parentId: null,
     childrenIds: [],
-    content,
+    content: textMessageParts(content),
     role: "system",
     status: "complete",
     isEnabled: true,

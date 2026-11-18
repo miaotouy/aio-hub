@@ -1,5 +1,6 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { getMessageText } from "../../../../shared/chat/content";
 import type { Ref } from "vue";
 import type {
   ChatSessionDetail,
@@ -47,7 +48,7 @@ export function useGraphActions(
   }
   async function editMessage(
     nodeId: string,
-    content: string,
+    content: string | ChatMessageNode["content"],
     attachments?: Asset[],
     sessionId?: string | null
   ): Promise<void> {
@@ -57,7 +58,7 @@ export function useGraphActions(
         !useAgentStore().updatePresetMessage(
           currentAgentId.value,
           nodeId,
-          content
+          typeof content === "string" ? content : getMessageText({ content })
         )
       )
         throw new Error("请通过组合消息的结构编辑器修改正文");
@@ -141,7 +142,7 @@ export function useGraphActions(
     },
     createBranchFromEdit: (
       nodeId: string,
-      content: string,
+      content: string | ChatMessageNode["content"],
       attachments?: Asset[],
       sessionId?: string | null,
       nodeData?: Partial<ChatMessageNode>

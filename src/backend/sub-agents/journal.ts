@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { textMessageParts } from "../../shared/chat/content";
 import { clearSubAgentSummary } from "../../shared/runtime/sub-agents";
 import type { GenerationJournalPorts } from "../chat/generation-journal";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
@@ -386,7 +387,9 @@ export class SubAgentJournal {
                 parentId: null,
                 childrenIds: [],
                 role: "system",
-                content: `子任务「${record.snapshot.targetAgent.actorDisplayName || record.snapshot.targetAgent.actorId || "智能体"}」${record.snapshot.state === "completed" ? "已完成" : "已结束"}：\n${record.snapshot.result?.summary || record.snapshot.error?.message || ""}\nconversationId: ${record.snapshot.conversationId}`,
+                content: textMessageParts(
+                  `子任务「${record.snapshot.targetAgent.actorDisplayName || record.snapshot.targetAgent.actorId || "智能体"}」${record.snapshot.state === "completed" ? "已完成" : "已结束"}：\n${record.snapshot.result?.summary || record.snapshot.error?.message || ""}\nconversationId: ${record.snapshot.conversationId}`
+                ),
                 status: "complete",
                 isEnabled: true,
                 metadata: {

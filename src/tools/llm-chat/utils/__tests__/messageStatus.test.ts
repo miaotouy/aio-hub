@@ -12,7 +12,7 @@ function createMessage(
     id: "message-1",
     parentId: null,
     childrenIds: [],
-    content: "",
+    content: [],
     role: "assistant",
     status: "complete",
     ...overrides,

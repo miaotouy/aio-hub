@@ -208,8 +208,9 @@
 </template>
 
 <script setup lang="ts">
+import { getMessageText } from "../../../../shared/chat/content";
 import { ref, computed, watch } from "vue";
-import { materializePresetMessage } from "@aiohub/agent-preset-core";
+import { materializePresetMessage } from "../../../../shared/chat/preset-content";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { Top, Bottom, Sort, Delete } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
@@ -302,7 +303,9 @@ function getRoleTagType(role: MessageRole) {
 function messagePreview(message: ChatMessageNode): string {
   try {
     return (
-      materializePresetMessage(message).content || message.name || "(无内容)"
+      getMessageText(materializePresetMessage(message)) ||
+      message.name ||
+      "(无内容)"
     );
   } catch {
     return "组合内容无效，请编辑修正";

@@ -8,17 +8,56 @@ import type {
   ChannelTaskRef,
   ChannelTaskSubmit,
 } from "../background-runtime/channel-task-protocol";
+import type { LlmMessage, LlmMessageContent } from "../llm-apis/types";
+
 const encode = (bytes: Uint8Array) => {
   const parts: string[] = [];
   for (let i = 0; i < bytes.length; i += 8192)
     parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
   return btoa(parts.join(""));
 };
-/** Preserve Blob references before JSON unwrapping; large normalized input travels through bounded writes. */
+function serializePart(part: LlmMessageContent): LlmMessageContent {
+  if (part.type === "image" && typeof part.imageBase64 !== "string") {
+    const data = part.imageBase64;
+    return {
+      ...part,
+      imageBase64: encode(
+        data instanceof Uint8Array ? data : new Uint8Array(data)
+      ),
+    };
+  }
+  if (
+    part.type === "audio" ||
+    part.type === "video" ||
+    part.type === "document"
+  ) {
+    const { source } = part;
+    if (source.type === "base64" && typeof source.data !== "string") {
+      const bytes =
+        source.data instanceof Uint8Array
+          ? source.data
+          : new Uint8Array(source.data);
+      return { ...part, source: { ...source, data: encode(bytes) } };
+    }
+  }
+  if (part.type === "tool_result" && Array.isArray(part.toolResultContent)) {
+    return {
+      ...part,
+      toolResultContent: part.toolResultContent.map(serializePart),
+    };
+  }
+  return part;
+}
+
+/** Preserve binary media before the JSON task handoff. */
 export async function serializeMediaReferences<T extends object>(
   options: T
 ): Promise<T> {
-  const media = options as T & { inputAttachments?: unknown[]; mask?: unknown };
+  const media = options as T & {
+    inputAttachments?: unknown[];
+    mask?: unknown;
+    messages?: LlmMessage[];
+  };
   const attachment = async (value: unknown): Promise<unknown> =>
     value instanceof Blob
       ? {
@@ -28,6 +67,15 @@ export async function serializeMediaReferences<T extends object>(
       : value;
   return {
     ...options,
+    ...(media.messages
+      ? {
+          messages: media.messages.map((message) =>
+            Array.isArray(message.content)
+              ? { ...message, content: message.content.map(serializePart) }
+              : message
+          ),
+        }
+      : {}),
     ...(media.inputAttachments
       ? {
           inputAttachments: await Promise.all(

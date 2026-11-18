@@ -25,14 +25,14 @@
  * 防止调用方把临时 IO 故障误判为“用户没有凭据”并覆盖原文件。
  */
 
-import { join } from "@/platform/native/path";
+import { join } from "../../platform/native/path";
 import {
   exists,
   mkdir,
   readTextFile,
   writeTextFile,
-} from "@/platform/native/fs";
-import { hasNativeRuntimeMarker } from "@/platform/core/env";
+} from "../../platform/native/fs";
+import { hasNativeRuntimeMarker } from "../../platform/core/env";
 import { decodeObfuscatedPayload, encodeObfuscatedPayload } from "./codec";
 
 const LOG_PREFIX = "[LlmSecretStore]";

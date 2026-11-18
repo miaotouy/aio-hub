@@ -562,6 +562,46 @@ it("updates Inspector tool metadata reactively and gives replayed stream chunks 
   stop();
 });
 
+it("delivers binary message content intact to the model owner", async () => {
+  const f = fixture();
+  const bytes = new Uint8Array([0, 1, 2, 255]);
+  const pending = createBackgroundChannelClient(f.ports).sendRequest({
+    ...f.options,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "image", imageBase64: bytes.buffer },
+          {
+            type: "tool_result",
+            toolResultId: "fixture",
+            toolResultContent: [
+              {
+                type: "audio",
+                source: {
+                  type: "base64",
+                  media_type: "audio/wav",
+                  data: bytes.subarray(1, 3),
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  expect((await f.ready()).messages?.[0].content).toMatchObject([
+    { imageBase64: "AAEC/w==" },
+    {
+      toolResultContent: [
+        { source: { media_type: "audio/wav", data: "AQI=" } },
+      ],
+    },
+  ]);
+  f.resolve({ content: "ok" });
+  await pending;
+});
+
 // Typed audio bytes must cross JSON RPC intact; task result consumption remains identical to Chat.
 it("normalizes binary transcription audio for task admission and preserves structured transcripts", async () => {
   const f = fixture();

@@ -1,6 +1,6 @@
 /**
  * 移动端富文本渲染器类型定义
- * 复用并按需裁剪 @shared/tools/rich-text-renderer/types 的纯 TypeScript AST 定义
+ * 复用并按需裁剪 @shared/shared/rich-text/types 的纯 TypeScript AST 定义
  */
 
 export type {
@@ -41,7 +41,7 @@ export type {
   StreamProcessorOptions,
   LlmThinkRule,
   StreamSource,
-} from "@shared/tools/rich-text-renderer/types";
+} from "@shared/shared/rich-text/types";
 
 import type { MediaItem } from "@/components/media/types";
 

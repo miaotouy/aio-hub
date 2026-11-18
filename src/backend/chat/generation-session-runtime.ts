@@ -459,9 +459,9 @@ export class ChatGenerationSessionRuntime {
             lane.output
           );
           if (lane.run.blockedBy?.length) {
-            const dependencies = (
-              await this.repository.generations.list(lane.run.sessionId)
-            ).filter((run) => lane.run.blockedBy!.includes(run.id));
+            const dependencies = await this.repository.generations.dependencies(
+              lane.run.blockedBy
+            );
             followGenerationQueue(
               merged,
               lane.base,

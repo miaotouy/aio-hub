@@ -478,6 +478,22 @@ export class ChatGenerationJournal {
       return this.stored(id);
     });
   }
+  /** Dependencies are recorded in acceptance order; removed runs no longer block the queue. */
+  dependencies(ids: readonly string[]): Promise<ChatGenerationSnapshot[]> {
+    if (!ids.length) return Promise.resolve([]);
+    return this.ports.track(async () => {
+      await this.ports.ready();
+      const query = this.db.prepare(
+        "SELECT body_json FROM chat_generations WHERE id=?"
+      );
+      return ids.flatMap((id) => {
+        const row = query.get(id);
+        return row
+          ? [JSON.parse(String(row.body_json)) as ChatGenerationSnapshot]
+          : [];
+      });
+    });
+  }
   list(
     sessionId?: string,
     activeOnly = false

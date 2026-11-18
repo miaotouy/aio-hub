@@ -286,9 +286,20 @@ export class ChatGenerationRuntime {
       });
   }
   private async pump() {
-    const runs = await this.backend.chatSessions.list();
+    const candidates = [...this.jobs].filter(([, job]) => !job.running);
+    if (!candidates.length) return;
+    const ids = new Set(
+      candidates.flatMap(([, { owner }]) =>
+        owner.snapshot.awaitingStart || terminal(owner.snapshot.status)
+          ? []
+          : (owner.snapshot.blockedBy ?? [])
+      )
+    );
+    const runs = ids.size
+      ? await this.backend.sessions.generations.dependencies([...ids])
+      : [];
     const statuses = new Map(runs.map((run) => [run.id, run.status]));
-    for (const [id, job] of this.jobs) {
+    for (const [id, job] of candidates) {
       if (job.running) continue;
       if (terminal(job.owner.snapshot.status)) {
         this.jobs.delete(id);

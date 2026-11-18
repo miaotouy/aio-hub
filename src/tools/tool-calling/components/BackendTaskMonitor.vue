@@ -49,6 +49,57 @@ const title = (task: ToolTaskSnapshot) => {
     ? `${tool.name} · ${method?.displayName ?? "执行"}`
     : (task.legacyAsync?.toolName ?? "工具任务");
 };
+const now = ref(Date.now());
+const processTask = computed(
+  () =>
+    selected.value?.toolId === "process" &&
+    (selected.value.method === "run" || selected.value.method === "shell")
+);
+const processResult = computed(() => {
+  const value = selected.value?.result;
+  if (
+    !processTask.value ||
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value)
+  )
+    return;
+  const { stdout, stderr, exitCode, durationMs, truncated } = value;
+  if (
+    typeof stdout === "string" &&
+    typeof stderr === "string" &&
+    (typeof exitCode === "number" || exitCode === null) &&
+    typeof durationMs === "number"
+  )
+    return {
+      stdout,
+      stderr,
+      exitCode,
+      durationMs,
+      truncated: truncated === true,
+    };
+});
+function formatDuration(ms: number) {
+  if (ms < 1000) return `${Math.max(0, ms)} 毫秒`;
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return minutes ? `${minutes} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+}
+const processElapsed = computed(() => {
+  const value = selected.value?.progress?.data;
+  if (
+    !processTask.value ||
+    selected.value?.status !== "running" ||
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    typeof value.startedAt !== "number"
+  )
+    return;
+  return formatDuration(
+    Math.floor(Math.max(0, now.value - value.startedAt) / 1000) * 1000
+  );
+});
 const processApproval = computed(() => {
   const details = selected.value?.approval?.details;
   if (typeof details?.executable !== "string" || !Array.isArray(details.args))
@@ -144,6 +195,7 @@ async function loadMore() {
   await refresh();
 }
 async function poll() {
+  now.value = Date.now();
   await refresh();
   if (!disposed) timer = setTimeout(poll, 1000);
 }
@@ -318,7 +370,12 @@ onUnmounted(() => {
             <h3>{{ title(selected) }}</h3>
             <span>{{ labels[selected.status] }}</span>
           </header>
-          <p v-if="selected.progress">{{ selected.progress.message }}</p>
+          <p v-if="processElapsed">已运行 {{ processElapsed }}</p>
+          <p
+            v-else-if="selected.progress && (!processTask || active(selected))"
+          >
+            {{ selected.progress.message }}
+          </p>
           <div
             v-if="selected.error"
             class="task-error"
@@ -470,7 +527,31 @@ onUnmounted(() => {
             <p v-if="needsRecovery(selected)" class="task-placeholder">
               请先处理文件恢复
             </p>
-            <pre>{{
+            <template v-if="processResult">
+              <p class="task-placeholder">
+                退出码：{{ processResult.exitCode ?? "未返回" }} · 用时：{{
+                  formatDuration(processResult.durationMs)
+                }}
+              </p>
+              <p v-if="processResult.truncated" class="task-placeholder">
+                已达到输出上限，后续内容已截断。
+              </p>
+              <template v-if="processResult.stdout">
+                <h5>标准输出</h5>
+                <pre aria-label="标准输出">{{ processResult.stdout }}</pre>
+              </template>
+              <template v-if="processResult.stderr">
+                <h5>标准错误</h5>
+                <pre aria-label="标准错误">{{ processResult.stderr }}</pre>
+              </template>
+              <p
+                v-if="!processResult.stdout && !processResult.stderr"
+                class="task-placeholder"
+              >
+                命令没有输出。
+              </p>
+            </template>
+            <pre v-else>{{
               typeof selected.result === "string"
                 ? selected.result
                 : JSON.stringify(selected.result, null, 2)

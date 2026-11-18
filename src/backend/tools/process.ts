@@ -249,8 +249,8 @@ export function createProcessTool(
         "PROCESS_TARGET_CHANGED",
         "程序或工作目录已变化，请重新发起审批"
       );
-    context.reportProgress("正在运行命令");
     const started = Date.now();
+    context.reportProgress("正在运行命令", undefined, { startedAt: started });
     try {
       const output = await execution.runBytes(executable, argv, {
         cwd,

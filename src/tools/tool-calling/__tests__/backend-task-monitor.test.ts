@@ -90,6 +90,51 @@ it("loads history pages without transferring every result and caches settled sel
   expect(mocks.read).toHaveBeenLastCalledWith("older");
   expect(wrapper.get(".task-detail").text()).toContain("older output");
 });
+// Results may contain line breaks and separate streams even when the runtime reports a timeout.
+it("waits for execution to start, then shows a timed-out command's partial streams separately", async () => {
+  vi.setSystemTime(10_000);
+  const pending: ToolTaskSnapshot = {
+    ...task("build"),
+    toolId: "process",
+    status: "waitingApproval",
+  };
+  let snapshot = pending;
+  mocks.taskHistory.mockImplementation(async () => ({ tasks: [snapshot] }));
+  mocks.read.mockImplementation(async () => ({ snapshot }));
+  view();
+  await flushPromises();
+  expect(wrapper.get(".task-detail").text()).not.toContain("已运行");
+  snapshot = {
+    ...pending,
+    status: "running",
+    progress: { message: "正在运行命令", data: { startedAt: Date.now() } },
+  };
+  await vi.advanceTimersByTimeAsync(1000);
+  await flushPromises();
+  expect(wrapper.get(".task-detail").text()).toContain("已运行 1 秒");
+  snapshot = {
+    ...snapshot,
+    status: "failed",
+    updatedAt: 12_000,
+    error: { code: "PROCESS_TIMEOUT", message: "执行超时" },
+    result: {
+      stdout: "准备\n编译\n",
+      stderr: "回收进程\n",
+      exitCode: null,
+      durationMs: 2000,
+      truncated: true,
+    },
+  };
+  await vi.advanceTimersByTimeAsync(1000);
+  await flushPromises();
+  expect(wrapper.get('pre[aria-label="标准输出"]').element.textContent).toBe(
+    "准备\n编译\n"
+  );
+  expect(wrapper.get('pre[aria-label="标准错误"]').element.textContent).toBe(
+    "回收进程\n"
+  );
+  expect(wrapper.get(".task-detail").text()).not.toContain("已运行");
+});
 it("keeps the chosen result when an earlier detail response arrives late", async () => {
   const first = deferred<{ snapshot: ToolTaskSnapshot }>();
   mocks.taskHistory.mockResolvedValue({ tasks: [task("a"), task("b")] });

@@ -294,6 +294,7 @@ const backgroundRuntime = new BackgroundRuntime({
   onRecallBackupProgress: (payload) => publish("recall-backup-progress", payload),
   onAssetEvent: (event, payload) => publish(event, payload),
   onAgentsChanged: () => publish("agents://changed", null),
+  onChatGenerationsChanged: (ids) => publish("chat-generation://changed", ids),
   onChatSearchEvent: (event) => publish("chat-search://event", event),
   onUserProfilesChanged: () => publish('user-profiles://changed', null),
   onPipelineSettingsChanged: () => publish('chat-pipeline://changed', null),

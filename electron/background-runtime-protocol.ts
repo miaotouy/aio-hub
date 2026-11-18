@@ -59,6 +59,7 @@ export type BackgroundWorkerMessage =
   | { type: "response"; response: BackgroundJsRuntimeResponse }
   | BackgroundUserProfilesChangedEvent
   | BackgroundAgentsChangedEvent
+  | { type: "chat-generations-changed"; ids: string[] }
   | BackgroundChatSearchEvent
   | BackgroundRequestSnapshotSettingsChangedEvent
   | BackgroundSessionImportsChangedEvent

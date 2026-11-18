@@ -135,6 +135,17 @@ const runtimeInfo = {
 };
 let services: BackgroundRuntimeServices | undefined;
 let closing = false;
+const changedRuns = new Set<string>();
+let hintTimer: ReturnType<typeof setTimeout> | undefined;
+function generationChanged(id: string) {
+  if (closing) return;
+  changedRuns.add(id);
+  hintTimer ??= setTimeout(() => {
+    hintTimer = undefined;
+    write({ type: "chat-generations-changed", ids: [...changedRuns] });
+    changedRuns.clear();
+  }, 24);
+}
 let stopping: Promise<void> | undefined;
 const initialize = (
   root?: string,
@@ -173,6 +184,7 @@ const initialize = (
     () => write({ type: "request-snapshot-settings-changed" }),
     () => write({ type: "session-imports-changed" })
   );
+  services.backend?.sessions.generations.onChanged(generationChanged);
   write({ type: "ready", runtimeVersion: BACKGROUND_RUNTIME_VERSION });
   write({ type: "canvas-runtime-changed" });
   write({ type: "agents-changed" });
@@ -185,6 +197,8 @@ function shutdown(code = 0): Promise<void> {
   if (stopping) return stopping;
   closing = true;
   clearInterval(heartbeat);
+  clearTimeout(hintTimer);
+  changedRuns.clear();
   stopping = (async () => {
     try {
       await services?.shutdown();

@@ -21,6 +21,8 @@ interface Client {
   cancel(id: string): Promise<ChatGenerationSnapshot>;
 }
 interface Ports {
+  subscribeChanges?(wake: (ids: string[]) => void): Promise<() => void>;
+  projectionCurrent?(run: ChatGenerationSnapshot): boolean;
   loaded(sessionId: string): boolean;
   needsProjection?(run: ChatGenerationSnapshot): boolean;
   ownership(run: ChatGenerationSnapshot): void;
@@ -28,7 +30,7 @@ interface Ports {
     run: ChatGenerationSnapshot,
     output: GenerationOutput[],
     signal: AbortSignal
-  ): Promise<void>;
+  ): Promise<void | false>;
   settled(run: ChatGenerationSnapshot): void;
   error(error: unknown): void;
 }
@@ -37,6 +39,9 @@ export class BackendGenerationObserver {
   private lifetime = new AbortController();
   private runs = new Map<string, ChatGenerationSnapshot>();
   private watching = new Map<string, Promise<ChatGenerationSnapshot>>();
+  private unsubscribe?: () => void;
+  private readonly hinted = new Set<string>();
+  private readonly wakeReaders = new Map<string, () => void>();
   private timer?: ReturnType<typeof setTimeout>;
   private scanPending?: Promise<void>;
   constructor(
@@ -65,18 +70,23 @@ export class BackendGenerationObserver {
     this.runs.set(run.id, run);
     this.ports.ownership(run);
   }
-  private pause(ms: number) {
+  private pause(ms: number, id?: string) {
     const signal = this.lifetime.signal;
     if (signal.aborted) return Promise.reject(signal.reason);
     return new Promise<void>((resolve, reject) => {
       const aborted = () => {
+        if (id) this.wakeReaders.delete(id);
         clearTimeout(timer);
         reject(signal.reason);
       };
-      const timer = setTimeout(() => {
+      const wake = () => {
+        clearTimeout(timer);
+        if (id) this.wakeReaders.delete(id);
         signal.removeEventListener("abort", aborted);
         resolve();
-      }, ms);
+      };
+      const timer = setTimeout(wake, ms);
+      if (id) this.wakeReaders.set(id, wake);
       signal.addEventListener("abort", aborted, { once: true });
     });
   }
@@ -98,6 +108,19 @@ export class BackendGenerationObserver {
   }
   start() {
     if (this.timer || this.scanPending || this.lifetime.signal.aborted) return;
+    void this.ports
+      .subscribeChanges?.((ids) => {
+        for (const id of ids) {
+          if (!this.watching.has(id)) continue;
+          this.hinted.add(id);
+          this.wakeReaders.get(id)?.();
+        }
+      })
+      .then((stop) => {
+        if (this.lifetime.signal.aborted) stop();
+        else this.unsubscribe = stop;
+      })
+      .catch((e) => this.ports.error(e));
     const scan = async () => {
       try {
         await this.scan();
@@ -131,6 +154,7 @@ export class BackendGenerationObserver {
     if (existing) return existing;
     const task = this.observe(id).finally(() => {
       this.watching.delete(id);
+      this.hinted.delete(id);
     });
     this.watching.set(id, task);
     void task.catch((error) => {
@@ -140,10 +164,12 @@ export class BackendGenerationObserver {
   }
   private async observe(id: string) {
     let cursor: ChatGenerationCursor | undefined;
+    let appliedRevision: number | undefined;
     const output = new Map<string, GenerationOutput>();
     while (true) {
       this.lifetime.signal.throwIfAborted();
       try {
+        this.hinted.delete(id);
         const read = await this.client.read(id, cursor);
         this.lifetime.signal.throwIfAborted();
         if (read.reconcile) {
@@ -184,20 +210,35 @@ export class BackendGenerationObserver {
           cursor = undefined;
           continue;
         }
-        this.remember(read.snapshot);
-        await this.ports.project(
-          read.snapshot,
-          [...output.values()],
-          this.lifetime.signal
-        );
+        if (
+          read.reconcile ||
+          read.events.length ||
+          appliedRevision !== read.snapshot.revision ||
+          !generationIsActive(read.snapshot) ||
+          this.ports.projectionCurrent?.(read.snapshot) === false
+        ) {
+          this.remember(read.snapshot);
+          const applied = await this.ports.project(
+            read.snapshot,
+            [...output.values()],
+            this.lifetime.signal
+          );
+          appliedRevision =
+            applied === false ? undefined : read.snapshot.revision;
+        }
         this.lifetime.signal.throwIfAborted();
         cursor = read.cursor;
         if (!generationIsActive(read.snapshot) && !read.hasMore) {
           this.ports.settled(read.snapshot);
           return read.snapshot;
         }
-        if (!read.hasMore)
-          await this.pause(read.snapshot.awaitingStart ? 1200 : this.interval);
+        if (!read.hasMore && !this.hinted.has(id))
+          await this.pause(
+            this.unsubscribe || read.snapshot.awaitingStart
+              ? 1200
+              : this.interval,
+            id
+          );
       } catch (error) {
         this.lifetime.signal.throwIfAborted();
         this.ports.error(error);
@@ -217,6 +258,8 @@ export class BackendGenerationObserver {
     await Promise.all(runs.map((run) => this.client.cancel(run.id)));
   }
   stop() {
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
     this.lifetime.abort(new DOMException("生成观察已结束", "AbortError"));
     clearTimeout(this.timer);
     this.timer = undefined;

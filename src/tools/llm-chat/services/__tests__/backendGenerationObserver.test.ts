@@ -203,3 +203,37 @@ it("keeps durable ownership and refreshes an older waiting node when its run has
   );
   expect(ports.settled).toHaveBeenCalledOnce();
 });
+
+it("wakes a watched run without projecting an unchanged page, including a hint during a read", async () => {
+  vi.useFakeTimers();
+  const { client, ports } = fixture();
+  let hint!: (ids: string[]) => void;
+  const stop = vi.fn();
+  const observer = new BackendGenerationObserver(client, {
+    ...ports,
+    subscribeChanges: async (cb) => {
+      hint = cb;
+      return stop;
+    },
+  });
+  owners.push(observer);
+  const pending = deferred<ChatGenerationRead>();
+  client.read
+    .mockResolvedValueOnce(read())
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(read("completed"));
+  observer.start();
+  const done = observer.watch("run");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ports.project).toHaveBeenCalledTimes(1);
+  hint(["run"]);
+  await vi.advanceTimersByTimeAsync(0);
+  hint(["run"]);
+  pending.resolve(
+    read("running", { reconcile: false, events: [], projection: undefined })
+  );
+  expect((await done).status).toBe("completed");
+  expect(ports.project).toHaveBeenCalledTimes(2);
+  observer.stop();
+  expect(stop).toHaveBeenCalledOnce();
+});

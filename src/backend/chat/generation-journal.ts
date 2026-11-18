@@ -90,6 +90,11 @@ const clone = <T>(value: T): T => structuredClone(value);
 export class ChatGenerationJournal {
   readonly ownerId = crypto.randomUUID();
   constructor(private ports: GenerationJournalPorts) {}
+  private readonly listeners = new Set<(id: string) => void>();
+  onChanged(listener: (id: string) => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
   private projection(id: string) {
     return this.db
       .prepare(
@@ -196,6 +201,8 @@ export class ChatGenerationJournal {
         record.id,
         terminal(record.status) ? record.sequence : record.sequence - 256
       );
+    // Wakeups are hints; a reader always reconciles against its committed cursor.
+    for (const listener of this.listeners) listener(record.id);
   }
   /** One-time repository migration; snapshots, streams and replay receipts stay intact. */
   retireTerminalEventsNow() {

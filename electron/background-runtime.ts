@@ -87,6 +87,7 @@ interface Host {
   spawnWorker(): NativeWorker;
   onUserProfilesChanged?(): void;
   onAgentsChanged?(): void;
+  onChatGenerationsChanged?(ids: string[]): void;
   onChatSearchEvent?(event: ChatSearchEvent): void;
   onPipelineSettingsChanged?(): void;
   onChatSettingsChanged?(): void;
@@ -280,6 +281,12 @@ export class BackgroundRuntime {
         } catch {
           /* A detached view cannot invalidate a committed key transaction. */
         }
+      } else if (
+        message?.type === "chat-generations-changed" &&
+        instance.ready &&
+        !instance.stopping
+      ) {
+        this.host.onChatGenerationsChanged?.(message.ids);
       } else if (
         message?.type === "chat-search-event" &&
         instance.ready &&

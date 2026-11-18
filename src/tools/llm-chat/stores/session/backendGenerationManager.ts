@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { listen } from "@/platform/native/events";
 import type { Ref } from "vue";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
 import { backendSessionsClient } from "@/services/backend-sessions-client";
@@ -36,6 +37,18 @@ export function createBackendGenerationManager(state: {
   const warned = new Set<string>();
   let lastError = 0;
   const observer = new BackendGenerationObserver(backendChatGenerationClient, {
+    subscribeChanges: (wake) =>
+      listen<string[]>("chat-generation://changed", ({ payload }) => {
+        if (Array.isArray(payload)) wake(payload);
+      }),
+    projectionCurrent: (run) => {
+      const detail = state.sessionDetailMap.value.get(run.sessionId);
+      return (
+        !!detail &&
+        applied.has(detail) &&
+        (detail.repositoryRevision ?? 0) >= run.sessionRevision
+      );
+    },
     loaded: (id) => state.sessionDetailMap.value.has(id),
     needsProjection: (run) =>
       run.nodeIds.some((id) =>
@@ -55,7 +68,7 @@ export function createBackendGenerationManager(state: {
       signal.throwIfAborted();
       const index = state.sessionIndexMap.value.get(run.sessionId),
         detail = state.sessionDetailMap.value.get(run.sessionId);
-      if (!index || !detail) return;
+      if (!index || !detail) return false as const;
       if (!follow.has(run.id) && run.nodeIds.includes(detail.activeLeafId))
         follow.set(run.id, detail.activeLeafId);
       if (
@@ -81,7 +94,7 @@ export function createBackendGenerationManager(state: {
               showToUser: true,
             });
           }
-          return;
+          return false as const;
         }
         applied.set(detail, snapshot.index.repositoryRevision!);
         const tail = run.nodeIds[run.nodeIds.length - 1];

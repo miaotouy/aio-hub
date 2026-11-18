@@ -11,7 +11,7 @@ import {
   ChatContextError,
   contextRequestId,
   validateContextPreview,
-  validateThemeVariables,
+  takeChatTheme,
 } from "./context-command";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createPreviewBuilder } from "./context-utils/preview-runtime";
@@ -31,10 +31,6 @@ export class ChatContextRuntime {
     private backend: BackendServices,
     private pipelines: ChatPipelineRuntime
   ) {}
-  updateThemeVariables(value: unknown): null {
-    this.backend.setThemeVariables(validateThemeVariables(value));
-    return null;
-  }
   preview(
     value: unknown,
     ownerSignal?: AbortSignal
@@ -44,7 +40,8 @@ export class ChatContextRuntime {
         "RUNTIME_STOPPED",
         "后台预览服务正在退出，请稍后重试"
       );
-    const command = validateContextPreview(value);
+    const { command: input, themeVariables } = takeChatTheme(value);
+    const command = validateContextPreview(input);
     if (this.active.has(command.requestId))
       throw new ChatContextError(
         "CONTEXT_PREVIEW_CONFLICT",
@@ -70,7 +67,12 @@ export class ChatContextRuntime {
       90_000
     );
     timer.unref();
-    const result = this.assemble(command, abort.signal, !!ownerSignal)
+    const result = this.assemble(
+      command,
+      abort.signal,
+      !!ownerSignal,
+      themeVariables
+    )
       .catch((error) => {
         if (abort.signal.aborted) throw abort.signal.reason;
         throw error;
@@ -104,7 +106,8 @@ export class ChatContextRuntime {
   private async assemble(
     command: ChatContextPreviewCommand,
     signal: AbortSignal,
-    owned: boolean
+    owned: boolean,
+    themeVariables?: Record<string, string>
   ): Promise<ContextPreviewData | null> {
     const run = async <T>(operation: () => T | Promise<T>) => {
       signal.throwIfAborted();
@@ -146,6 +149,7 @@ export class ChatContextRuntime {
     if (!agentId) return null;
     const scope = await this.pipelines.createScope({
       agent: command.agent ?? { id: agentId },
+      themeVariables,
       profileId:
         command.pendingInput?.temporaryModel?.profileId ||
         target.metadata?.profileId,

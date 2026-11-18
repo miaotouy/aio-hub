@@ -71,11 +71,14 @@ it("binds each assembly to its accepted Agent/profile and cancels it on backend 
       expectedRevision: null,
       agent,
     });
-    owner.setThemeVariables({ "--primary-color": "#123456" });
-    const old = await owner.createAgentMacroScope({
-      id: agent.id,
-      expectedRevision: receipt.revision,
-    });
+    const old = await owner.createAgentMacroScope(
+      {
+        id: agent.id,
+        expectedRevision: receipt.revision,
+      },
+      undefined,
+      { "--primary-color": "#123456" }
+    );
     expect(await old.processText("{{user}} / {{char}}")).toBe(
       "Accepted persona / Accepted Agent"
     );
@@ -93,8 +96,11 @@ it("binds each assembly to its accepted Agent/profile and cancels it on backend 
     expect(await old.processText("{{user}} / {{char}}")).toBe(
       "Accepted persona / Accepted Agent"
     );
-    owner.setThemeVariables({ "--primary-color": "#abcdef" });
-    const current = await owner.createAgentMacroScope({ id: agent.id });
+    const current = await owner.createAgentMacroScope(
+      { id: agent.id },
+      undefined,
+      { "--primary-color": "#abcdef" }
+    );
     expect(await old.processText("{{cssvar::primary-color}}")).toBe("#123456");
     expect(
       await current.processText(

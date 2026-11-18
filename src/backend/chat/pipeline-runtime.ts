@@ -29,6 +29,7 @@ import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 const logger = createModuleLogger("backend/chat/pipeline");
 export interface ChatPipelineScopeOptions {
+  themeVariables?: Record<string, string>;
   agent: ToolAgentReference;
   profileId?: string;
   statistics?: boolean;
@@ -84,7 +85,11 @@ export class ChatPipelineRuntime {
         const pluginSettings =
           this.backend.pluginRuntime.chatSettingsCatalogue();
         macros = await preparation.run(() =>
-          this.backend.createAgentMacroScope(options.agent, signal)
+          this.backend.createAgentMacroScope(
+            options.agent,
+            signal,
+            options.themeVariables
+          )
         );
         const [{ settings, pipeline }, saved, vcp] = await Promise.all([
           preparation.run(() =>

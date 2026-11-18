@@ -35,7 +35,9 @@ export interface ChatTokenRpc {
     result: ChatTokenMetadataResult;
   };
   "chat.measureInputTokens": {
-    params: ChatInputTokensCommand;
+    params: ChatInputTokensCommand & {
+      themeVariables?: Record<string, string>;
+    };
     result: ChatTokenEstimate;
   };
   "chat.cancelTokenMeasurement": {

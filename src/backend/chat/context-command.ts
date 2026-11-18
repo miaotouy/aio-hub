@@ -34,23 +34,24 @@ export function contextRequestId(value: unknown): string {
     invalid();
   return value as string;
 }
-export function validateThemeVariables(value: unknown): Record<string, string> {
-  if (!object(value) || Object.keys(value).some((key) => key !== "variables"))
-    invalid();
-  if (!object(value.variables)) invalid();
-  const entries = Object.entries(value.variables);
+/** Keep display input outside command validation and durable operation identity. */
+export function takeChatTheme(value: unknown) {
+  if (!object(value) || !("themeVariables" in value))
+    return { command: value, themeVariables: undefined };
+  const { themeVariables, ...command } = value;
   if (
-    entries.length > 4096 ||
-    entries.some(
-      ([name, content]) =>
+    !object(themeVariables) ||
+    Object.keys(themeVariables).length > 4096 ||
+    Object.entries(themeVariables).some(
+      ([name, v]) =>
         !name.startsWith("--") ||
         name.length > 256 ||
-        typeof content !== "string" ||
-        content.length > 4096
+        typeof v !== "string" ||
+        v.length > 4096
     )
   )
-    invalid();
-  return Object.fromEntries(entries) as Record<string, string>;
+    throw new ChatContextError("INVALID_ARGUMENTS", "聊天主题变量格式无效");
+  return { command, themeVariables: themeVariables as Record<string, string> };
 }
 /** Transient input is explicit; saved identities and settings are resolved by the owner. */
 export function validateContextPreview(

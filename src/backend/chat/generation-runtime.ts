@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { takeChatTheme } from "./context-command";
 import type { BackendServices } from "../services";
 import type {
   ChatPipelineRuntime,
@@ -57,15 +58,17 @@ export class ChatGenerationRuntime {
     subAgentOwner?: ChatGenerationSeed["subAgentOwner"]
   ): Promise<ChatGenerationReceipt> {
     if (this.closing) fail("CHAT_GENERATION_STOPPED", "聊天后台正在退出");
-    const command = generationCommand(value);
-    const task = this.accept(command, subAgentOwner);
+    const { command: input, themeVariables } = takeChatTheme(value);
+    const command = generationCommand(input);
+    const task = this.accept(command, subAgentOwner, themeVariables);
     this.accepting.add(task);
     void task.finally(() => this.accepting.delete(task)).catch(() => {});
     return task;
   }
   private async accept(
     command: ChatGenerationCommand,
-    subAgentOwner?: ChatGenerationSeed["subAgentOwner"]
+    subAgentOwner?: ChatGenerationSeed["subAgentOwner"],
+    themeVariables?: Record<string, string>
   ) {
     let pipeline: ChatPipelineScope | undefined;
     const receipt = await this.backend.chatSessions.accept(
@@ -92,6 +95,7 @@ export class ChatGenerationRuntime {
           );
         pipeline = await this.pipelines.createScope({
           agent: command.agent,
+          themeVariables,
           profileId:
             command.modelOverride?.profileId ||
             (["send", "reply"].includes(command.mode)

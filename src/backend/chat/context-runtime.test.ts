@@ -1730,19 +1730,23 @@ it("expands nested visual theme macros for statistics and input measurement thro
       ],
     },
   });
-  expect(
-    await call("chat.updateThemeVariables", {
-      variables: { "--primary-color": "#123456", "--bg-color": "#fafafa" },
-    })
-  ).toMatchObject({ ok: true, result: null });
-  const result = await preview({ purpose: "statistics" });
+  const themeVariables = {
+    "--primary-color": "#123456",
+    "--bg-color": "#fafafa",
+  };
+  const result = await preview({ purpose: "statistics", themeVariables });
   expect(result.statistics.totalTokenCount).toBeGreaterThan(0);
-  const full = await preview();
+  const [full, other] = await Promise.all([
+    preview({ themeVariables }),
+    preview({ themeVariables: { "--primary-color": "#abcdef" } }),
+  ]);
+  expect(JSON.stringify(other.finalMessages)).toContain("#abcdef");
   expect(JSON.stringify(full.finalMessages)).toContain("#123456");
   expect(JSON.stringify(full.finalMessages)).not.toContain("{{cssvar");
   const measured = await call("chat.measureInputTokens", {
     requestId: crypto.randomUUID(),
     text: "{{cssvar::primary-color}}",
+    themeVariables,
     profileId: "profile",
     modelId: "model",
     enableMacroParsing: true,

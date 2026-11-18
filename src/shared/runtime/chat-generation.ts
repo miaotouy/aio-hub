@@ -107,7 +107,7 @@ export interface ChatGenerationRead {
 
 export interface ChatGenerationRpc {
   "chat.submitGeneration": {
-    params: ChatGenerationCommand;
+    params: ChatGenerationCommand & { themeVariables?: Record<string, string> };
     result: ChatGenerationReceipt;
   };
   "chat.readGeneration": {

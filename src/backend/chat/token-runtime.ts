@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { takeChatTheme } from "./context-command";
 import type { BackendServices } from "../services";
 import type { BackgroundContextServices } from "../../background-runtime/context/services";
 import type { LlmConfiguration } from "../../llm-apis/configuration/configurationRuntime";
@@ -39,9 +40,10 @@ export class ChatTokenRuntime {
     this.configuration = new ChatContextConfiguration(root);
   }
   measureInput(value: unknown): Promise<ChatTokenEstimate> {
-    const command = validateInputTokens(value);
+    const { command: input, themeVariables } = takeChatTheme(value);
+    const command = validateInputTokens(input);
     return this.start(command.requestId, (signal) =>
-      this.measure(command, signal)
+      this.measure({ ...command, themeVariables }, signal)
     );
   }
   updateMetadata(value: unknown) {
@@ -117,7 +119,9 @@ export class ChatTokenRuntime {
     return true;
   }
   private async measure(
-    command: ChatInputTokensCommand,
+    command: ChatInputTokensCommand & {
+      themeVariables?: Record<string, string>;
+    },
     signal: AbortSignal
   ): Promise<ChatTokenEstimate> {
     const work = new AsyncOperationOwner(signal);
@@ -128,7 +132,9 @@ export class ChatTokenRuntime {
     }
   }
   private async measureOwned(
-    command: ChatInputTokensCommand,
+    command: ChatInputTokensCommand & {
+      themeVariables?: Record<string, string>;
+    },
     work: AsyncOperationOwner
   ): Promise<ChatTokenEstimate> {
     const signal = work.signal;
@@ -147,12 +153,16 @@ export class ChatTokenRuntime {
         ? { id: session.index.displayAgentId }
         : undefined);
     const agentMacros = agent
-      ? await this.backend.createAgentMacroScope(agent, signal)
+      ? await this.backend.createAgentMacroScope(
+          agent,
+          signal,
+          command.themeVariables
+        )
       : undefined;
     const macros =
       agentMacros ??
       createBackendMacroScope({
-        themeVariables: this.backend.getThemeVariables(),
+        themeVariables: command.themeVariables,
         userProfile: await run(() => this.backend.userProfiles.resolve()),
         listKnowledgeLibraries: this.listKnowledgeLibraries,
         signal,

@@ -244,13 +244,7 @@ export class BackendServices {
   private pluginPreparation = Promise.resolve();
   private readonly repositoryAccess = new RepositoryAccessScope();
   private readonly repositoryFiles: RepositoryFileTransaction;
-  private themeVariables: Readonly<Record<string, string>> = {};
-  getThemeVariables(): Readonly<Record<string, string>> {
-    return { ...this.themeVariables };
-  }
-  setThemeVariables(variables: Record<string, string>): void {
-    this.themeVariables = { ...variables };
-  }
+
   private contextLifetime = new AbortController();
   private macroOwner = new AsyncOperationOwner(this.contextLifetime.signal);
   private contextScopes = new Set<() => Promise<void>>();
@@ -860,7 +854,11 @@ export class BackendServices {
     this.contextScopes.add(dispose);
     return { ...scope, dispose };
   }
-  createAgentMacroScope(reference: ToolAgentReference, signal?: AbortSignal) {
+  createAgentMacroScope(
+    reference: ToolAgentReference,
+    signal?: AbortSignal,
+    themeVariables?: Record<string, string>
+  ) {
     return this.macroOwner.run(async () => {
       const lifetime = new AbortController();
       const combined = AbortSignal.any([
@@ -878,7 +876,7 @@ export class BackendServices {
       const logger = createModuleLogger("backend/chat/macros");
       const scope = createBackendMacroScope({
         discovery,
-        themeVariables: this.themeVariables,
+        themeVariables,
         listKnowledgeLibraries: this.listKnowledgeLibraries,
         userProfile,
         signal: combined,

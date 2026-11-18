@@ -7,7 +7,8 @@
 定义文件：[`types/message.ts`](../../../../shared/chat/types/message.ts)。
 
 - `id`, `parentId`, `childrenIds`: 定义树结构。
-- `role`, `content`, `status`: 消息基本信息。
+- `role`, `status`: 消息角色与状态。
+- `content: MessagePart[]`: 有序正文和思考块；每块有 `id`、`type` 与 `text`。
 - `attachments`: `Asset[]`，支持多模态对话。
 - `isEnabled`: 核心状态，标记节点内容是否参与上下文构建。
 - `injectionStrategy`: 注入策略，支持高级深度配置 (`depthConfig`)。
@@ -29,7 +30,7 @@
 
 ### 1.3 推理与性能
 
-- `reasoningContent`
+- `reasoningArtifacts`（供应商原始回传状态）
 - `reasoningStartTime` / `reasoningEndTime`
 - `requestStartTime` / `requestEndTime`
 - `firstTokenTime`（TTFT）、`tokensPerSecond`（TPS）

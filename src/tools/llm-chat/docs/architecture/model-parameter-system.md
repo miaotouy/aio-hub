@@ -140,7 +140,7 @@
 
 针对 DeepSeek、Gemini 和 OpenAI Responses 等提供商专属的推理状态，系统引入了统一的推理状态回放机制：
 
-- **数据与展示分离**: 引入 `LlmReasoningArtifact` 类型，将不透明的 API 推理状态（如 Gemini 的 `thought` 签名 parts、OpenAI 的 `response.output`）与用于前端展示的 `reasoningContent` 文本分离。
+- **数据与展示分离**: 引入 `LlmReasoningArtifact` 类型，将不透明的 API 推理状态（如 Gemini 的 `thought` 签名 parts、OpenAI 的 `response.output`）与用于展示的 `reasoning` 内容块分离。
 - **精确回放**: 在多轮对话或工具调用时，上下文处理器会保护 `reasoningArtifacts` 不被合并、转换或截断，确保其能被原样回传给 API。
 - **安全降级**: 当触发 Token 限制或上下文压缩导致 artifact 被迫丢弃时，系统会记录警告并向用户展示对应的丢弃状态提示。
 

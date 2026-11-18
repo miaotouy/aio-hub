@@ -648,7 +648,7 @@ Tauri、Electron 共用 Bun 生产生成运行时及模型执行核心；后台�
 
 每个类型的完整字段定义、元数据分组与使用场景详见 [`key-types.md`](./docs/architecture/key-types.md)。
 
-消息内容数组的目标结构、流式保序与兼容迁移见 [聊天消息有序内容改造方案](./docs/Plan/ordered-message-content.md)（设计草案，待实施）。
+桌面 `ChatMessageNode.content` 保存带稳定 ID 的有序正文和思考块。后端生成日志用块 ID 和块内 UTF-16 偏移追加流事件；会话读写、撤销与备份按同一序列恢复。正文投影由 `getMessageText()` 提供，供应商原始回传状态单独存入 `metadata.reasoningArtifacts`。详见 [聊天消息有序内容改造方案](./docs/Plan/ordered-message-content.md)。
 
 ### VCP 上游响应分段
 

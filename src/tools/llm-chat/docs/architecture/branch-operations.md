@@ -181,7 +181,7 @@
 
 1. 创建新节点，`role` 和 `parentId` 与源节点相同（即成为兄弟节点）
 2. 新节点的 `content` 设置为编辑后的内容
-3. 元数据清理：剥离所有执行相关字段（`error`、`usage`、`tokenCount`、`reasoningContent` 等），保留用户档案等身份信息
+3. 元数据清理：剥离所有执行相关字段（`error`、`usage`、`tokenCount`、`reasoningArtifacts` 等），保留用户档案等身份信息
 4. 添加到会话（更新父子关系）
 5. **切换 activeLeaf** 到新节点
 6. 更新分支记忆

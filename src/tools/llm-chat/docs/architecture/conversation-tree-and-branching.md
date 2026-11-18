@@ -14,7 +14,7 @@ interface ChatMessageNode {
   parentId: string | null;       // 父节点 ID（根节点为 null）
   childrenIds: string[];         // 子节点 ID 列表（有序）
   lastSelectedChildId?: string;  // 分支记忆：上次选中的子节点
-  content: string;               // 消息文本内容
+  content: MessagePart[];        // 有序正文与思考块
   role: MessageRole;             // 角色：system | user | assistant | tool
   status: MessageStatus;         // 生命周期：complete | generating | error
   isEnabled?: boolean;           // 是否参与上下文构建（软删除标记）

@@ -35,8 +35,8 @@
 - 覆盖 `context.messages`。
 - 每条消息会尽量保留：
   - `role`
-  - `content`
-  - `reasoningContent`
+  - `content`：字符串或选中的有序部分
+  - `reasoningArtifacts`：原生回传状态；适配器按目标协议使用
   - `sourceType: "session_history"`
   - `sourceId: node.id`
   - `_attachments`
@@ -47,9 +47,9 @@
 
 1. 从活动叶子节点向根节点回溯，先收集启用的压缩节点所覆盖的 `compressedNodeIds`。
 2. 再次回溯活动分支，跳过根节点和被压缩隐藏的节点，得到线性历史。
-3. 遍历历史消息，跳过无正文且无附件的空节点。
-4. 对旧消息执行可选的 HTML 到 Markdown 转换，并保护思考块标签。
-5. 处理 tool 角色转换和 assistant 推理内容裁剪。
+3. 处理 tool 角色转换，选择历史正文及工具流程所需的思考块；保留附件和可能需要回传的原生状态。
+4. 对较旧且无思考块、无原生回传状态的正文执行可选的 HTML 到 Markdown 转换，并保护旧思考标签。
+5. 略过筛选后的空节点。仅含回传状态的节点由目标适配器作最终投影。VCP 渠道按配置恢复各段围栏。
 6. 将待发送输入追加为虚拟 `session_history` 消息。
 
 ## 维护注意事项

@@ -27,9 +27,13 @@
         <span class="llm-think-label">{{
           isThinking ? "思考中" : props.displayName
         }}</span>
-        <el-tag size="small" type="primary" effect="light">{{
-          props.rawTagName
-        }}</el-tag>
+        <el-tag
+          v-if="props.rawTagName"
+          size="small"
+          type="primary"
+          effect="light"
+          >{{ props.rawTagName }}</el-tag
+        >
         <!-- 思考用时显示 -->
         <span v-if="thinkingTimeFormatted" class="thinking-time">{{
           thinkingTimeFormatted
@@ -99,7 +103,7 @@ import { tokenCalculatorService } from "@/tools/token-calculator/token-calculato
 
 interface Props {
   nodeId?: string;
-  rawTagName: string;
+  rawTagName?: string;
   ruleId: string;
   displayName: string;
   collapsedByDefault: boolean;

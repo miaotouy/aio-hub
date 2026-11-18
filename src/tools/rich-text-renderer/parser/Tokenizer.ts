@@ -145,6 +145,19 @@ function matchInlineMath(
   return null;
 }
 
+/** Optional source coordinates for splitting a document at out-of-band anchors. */
+export interface TokenSourceRange {
+  start: number;
+  end: number;
+  code?: {
+    start: number;
+    end: number;
+    indent: number;
+    marker: string;
+    language: string;
+  };
+}
+
 export class Tokenizer {
   private readonly vcpFuzzyModeEnabled: boolean;
 
@@ -175,8 +188,12 @@ export class Tokenizer {
   /**
    * 将完整文本转换为令牌序列
    */
-  public tokenize(text: string): Token[] {
+  public tokenize(text: string, ranges?: TokenSourceRange[]): Token[] {
     const tokens: Token[] = [];
+    const addText = (start: number, value: string) => {
+      for (const token of this.tokenizeText(value, ranges, start))
+        tokens.push(token);
+    };
     let cursor = 0;
     let batch = findVcpToolBatch(text);
     // Frame batches before Markdown/HTML can consume or reinterpret the payload.
@@ -192,7 +209,7 @@ export class Tokenizer {
           roles.lastIndex = end + endMarker.length;
           continue;
         }
-        tokens.push(...this.tokenizeText(text.slice(cursor, role.index)));
+        addText(cursor, text.slice(cursor, role.index));
         const next = end < 0 ? text.length : end + endMarker.length;
         tokens.push({
           type: "vcp_role",
@@ -201,12 +218,13 @@ export class Tokenizer {
           closed: end >= 0,
           raw: text.slice(role.index, next),
         });
+        ranges?.push({ start: role.index, end: next });
         cursor = next;
         wrapped = true;
         break;
       }
       if (!wrapped) {
-        tokens.push(...this.tokenizeText(text.slice(cursor, batch.start)));
+        addText(cursor, text.slice(cursor, batch.start));
         tokens.push({
           type: "vcp_role",
           role: "user",
@@ -215,24 +233,43 @@ export class Tokenizer {
           closed: batch.closed,
           raw: text.slice(batch.start, batch.end),
         });
+        ranges?.push({ start: batch.start, end: batch.end });
         cursor = batch.end;
       }
       batch = findVcpToolBatch(text, cursor);
     }
-    tokens.push(
-      ...this.tokenizeText(hideIncompleteVcpBatchStart(text.slice(cursor)))
-    );
+    addText(cursor, hideIncompleteVcpBatchStart(text.slice(cursor)));
     return tokens;
   }
 
-  private tokenizeText(text: string): Token[] {
+  private tokenizeText(
+    text: string,
+    ranges?: TokenSourceRange[],
+    base = 0
+  ): Token[] {
     const tokens: Token[] = [];
     const len = text.length;
     let i = 0;
     let atLineStart = true;
     let rawTagStack: string[] = [];
+    let rangeStart = 0;
+    let captured = 0;
+    let code: TokenSourceRange["code"];
+    const captureRanges = () => {
+      while (captured < tokens.length) {
+        ranges!.push({
+          start: base + rangeStart,
+          end: base + i,
+          ...(code && { code }),
+        });
+        captured++;
+      }
+      code = undefined;
+      rangeStart = i;
+    };
 
     while (i < len) {
+      if (ranges) captureRanges();
       const char = text.charCodeAt(i);
 
       // --- 原始文本模式 (Raw Mode) 处理 ---
@@ -615,6 +652,14 @@ export class Tokenizer {
                 raw: codeContent,
                 closed,
               });
+              if (ranges)
+                code = {
+                  start: base + contentStart,
+                  end: base + Math.max(contentStart, contentEnd),
+                  indent,
+                  marker: fence.marker,
+                  language: fence.language,
+                };
               i = currentPos;
               atLineStart = true;
               continue;
@@ -1388,6 +1433,7 @@ export class Tokenizer {
       }
     }
 
+    if (ranges) captureRanges();
     return tokens;
   }
 

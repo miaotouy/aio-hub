@@ -26,7 +26,7 @@
 
 import type { AstNode, LlmThinkRule } from "../../../shared/rich-text/types";
 import { tokenEquals } from "../parser/tokenEquality";
-import { Tokenizer } from "../parser/Tokenizer";
+import { Tokenizer, type TokenSourceRange } from "../parser/Tokenizer";
 import { tokenizerService } from "../parser/tokenizerService";
 import { Token, ParserContext, ParserOptions } from "../parser/types";
 import {
@@ -221,6 +221,19 @@ export class CustomParser implements ParserContext {
     if (epoch === this.parseEpoch)
       this.pendingCache = { tokens, blocks, context };
     return blocks.map((block) => block.node);
+  }
+
+  /** Inspect Markdown once before dividing it into reasoning-separated render regions. */
+  public inspectMarkdownLayout(text: string) {
+    this.reset();
+    const ranges: TokenSourceRange[] = [];
+    const tokens = new Tokenizer({
+      vcpFuzzyModeEnabled: this.vcpFuzzyModeEnabled,
+    }).tokenize(text, ranges);
+    this.collectReferences(tokens);
+    const blocks: PendingBlock[] = [];
+    this.parseBlockRange(tokens, 0, blocks);
+    return { tokens, ranges, blocks };
   }
 
   private collectReferences(tokens: Token[]): void {

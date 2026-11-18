@@ -43,15 +43,30 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) abort();
   });
 }
-/** Detaching an observer stops polling; cancellation is always an explicit command. */
-export function createBackendToolsClient(transport: BackendToolTransport) {
-  async function waitForTask(
+export function createToolTaskWaiter(ports: {
+  read(
+    id: string,
+    cursor?: ToolTaskCursor
+  ): Promise<ToolRuntimeRpc["tools.getTask"]["result"]>;
+  resolveApproval(
+    command: ToolRuntimeRpc["tools.resolveApproval"]["params"]
+  ): Promise<unknown>;
+  wait(
+    task: ToolTaskSnapshot,
+    cursor: ToolTaskCursor,
+    signal: AbortSignal
+  ): Promise<void>;
+}) {
+  return async function waitForTask(
     taskId: string,
     observer?: ToolTaskObserver
   ): Promise<ToolTaskSnapshot> {
     let cursor: ToolTaskCursor | undefined;
     let decision: { id: string; controller: AbortController } | undefined;
-    let decisionError: unknown;
+    const failed = new AbortController();
+    const signal = observer?.signal
+      ? AbortSignal.any([observer.signal, failed.signal])
+      : failed.signal;
     const stopDecision = () => {
       decision?.controller.abort();
       decision = undefined;
@@ -61,11 +76,8 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
     try {
       for (;;) {
         observer?.signal?.throwIfAborted();
-        if (decisionError !== undefined) throw decisionError;
-        const next = await transport.call("tools.getTask", {
-          taskId,
-          ...(cursor ? { cursor } : {}),
-        });
+        signal.throwIfAborted();
+        const next = await ports.read(taskId, cursor);
         const task = next.snapshot;
         cursor = next.cursor;
         observer?.signal?.throwIfAborted();
@@ -99,7 +111,7 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
               )
                 return;
               try {
-                await transport.call("tools.resolveApproval", {
+                await ports.resolveApproval({
                   taskId,
                   approvalId: pending.id,
                   decision: choice,
@@ -117,19 +129,29 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
               }
             })
             .catch((error) => {
-              if (!pending.controller.signal.aborted) decisionError = error;
+              if (!pending.controller.signal.aborted) failed.abort(error);
             });
         }
-        await delay(
-          task.status === "waitingApproval" ? 250 : 40,
-          observer?.signal
-        );
+        await ports.wait(task, cursor, signal);
       }
     } finally {
       observer?.signal?.removeEventListener("abort", abort);
       stopDecision();
     }
-  }
+  };
+}
+/** External callers can reconnect using only the public request/response transport. */
+export function createBackendToolsClient(transport: BackendToolTransport) {
+  const waitForTask = createToolTaskWaiter({
+    read: (taskId, cursor) =>
+      transport.call("tools.getTask", {
+        taskId,
+        ...(cursor ? { cursor } : {}),
+      }),
+    resolveApproval: (input) => transport.call("tools.resolveApproval", input),
+    wait: (task, _cursor, signal) =>
+      delay(task.status === "waitingApproval" ? 250 : 40, signal),
+  });
   function resultOf<T>(task: ToolTaskSnapshot): T {
     if (task.status !== "completed")
       throw Object.assign(new Error(task.error?.message ?? "工具执行已结束"), {

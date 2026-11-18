@@ -96,7 +96,7 @@ import {
   type UserProfileRepositoryRpc,
 } from "../shared/runtime/user-profiles";
 import { ChatToolCycleRuntime } from "./chat/tool-cycle-runtime";
-import { createBackendToolsClient } from "../shared/runtime/tool-client";
+import { createToolTaskWaiter } from "../shared/runtime/tool-client";
 import { ChatGenerationSessionRuntime } from "./chat/generation-session-runtime";
 import { SessionRepository } from "./chat/repository";
 import {
@@ -809,11 +809,12 @@ export class BackendServices {
     this.chatTools = new ChatToolCycleRuntime(
       tools,
       registry,
-      createBackendToolsClient({
-        call: <M extends keyof ToolRuntimeRpc>(
-          method: M,
-          payload: ToolRuntimeRpc[M]["params"]
-        ) => this.call(method, payload) as Promise<ToolRuntimeRpc[M]["result"]>,
+      createToolTaskWaiter({
+        read: (id, cursor) =>
+          this.withRepositoryAccess(() => tools.read(id, cursor)),
+        resolveApproval: (input) =>
+          this.withRepositoryAccess(() => tools.resolveApproval(input)),
+        wait: (task, cursor, signal) => tools.waitForChange(task.id, cursor, signal),
       }),
       () => this.ready
     );

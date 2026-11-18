@@ -4,7 +4,7 @@ import { executionNodes } from "./execution-nodes";
 import type { BackendToolRuntime } from "../tools/runtime";
 import type { BackendToolRegistry } from "../tools/registry";
 import type { ChatGenerationSessionScope } from "./generation-session-runtime";
-import type { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import type { createToolTaskWaiter } from "../../shared/runtime/tool-client";
 import type {
   ToolDescriptor,
   ToolTaskSnapshot,
@@ -23,7 +23,7 @@ import { validateToolRequest } from "../../shared/tool-calling/validator";
 import { VcpToolCallingProtocol } from "../../shared/tool-calling/vcp-protocol-core";
 import { createModuleLogger } from "../logging";
 const logger = createModuleLogger("backend/chat/tool-cycle");
-type ToolClient = ReturnType<typeof createBackendToolsClient>;
+type WaitForTask = ReturnType<typeof createToolTaskWaiter>;
 export interface ChatToolCycleScope {
   parseRequests: ChatOrchestrationPorts["parseRequests"];
   formatCycleResults: ChatOrchestrationPorts["formatCycleResults"];
@@ -36,7 +36,7 @@ export class ChatToolCycleRuntime {
   constructor(
     private readonly tools: BackendToolRuntime,
     private readonly registry: BackendToolRegistry,
-    private readonly client: ToolClient,
+    private readonly waitForTask: WaitForTask,
     private readonly ready: () => Promise<void> = async () => {}
   ) {}
   createScope(owner: ChatGenerationSessionScope): ChatToolCycleScope {
@@ -116,7 +116,7 @@ export class ChatToolCycleRuntime {
       },
       waitForTask: async (id, observer) => {
         try {
-          return await this.client.waitForTask(id, {
+          return await this.waitForTask(id, {
             ...observer,
             signal: observer?.signal
               ? AbortSignal.any([signal, observer.signal])

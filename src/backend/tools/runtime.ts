@@ -100,6 +100,41 @@ export class BackendToolRuntime {
     { resolve(): void; reject(error: unknown): void }
   >();
   private events: ToolTaskEvent[] = [];
+  private readonly observers = new Map<string, Set<() => void>>();
+  waitForChange(
+    id: string,
+    cursor: ToolTaskCursor,
+    signal: AbortSignal
+  ): Promise<void> {
+    signal.throwIfAborted();
+    if (this.closing)
+      throw new ToolRuntimeError("RUNTIME_STOPPED", "工具服务正在退出");
+    // Cover a change between snapshot read and subscription without parking on a lost event.
+    if (
+      cursor.sequence !== this.sequence ||
+      cursor.generation !== this.generation
+    )
+      return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const set = this.observers.get(id) ?? new Set<() => void>();
+      const cleanup = () => {
+        set.delete(wake);
+        if (!set.size) this.observers.delete(id);
+        signal.removeEventListener("abort", abort);
+      };
+      const wake = () => {
+        cleanup();
+        resolve();
+      };
+      const abort = () => {
+        cleanup();
+        reject(signal.reason);
+      };
+      set.add(wake);
+      this.observers.set(id, set);
+      signal.addEventListener("abort", abort, { once: true });
+    });
+  }
   private unsaved = new Map<string, ToolTaskSnapshot>();
   private pendingResults = new Map<string, StoredToolTask>();
   private retryTimer?: ReturnType<typeof setTimeout>;
@@ -421,6 +456,7 @@ export class BackendToolRuntime {
         : {}),
     });
     if (this.events.length > 256) this.events.shift();
+    this.observers.get(task.id)?.forEach((wake) => wake());
   }
   async query(toolId: string, method: string, args: ToolArguments) {
     await this.initialize();
@@ -1028,6 +1064,7 @@ export class BackendToolRuntime {
         cursor.sequence < 0)
     )
       throw new ToolRuntimeError("INVALID_CURSOR", "任务事件游标无效");
+    const sequence = this.sequence;
     const first = this.events[0]?.sequence ?? this.sequence + 1;
     const resetRequired =
       !cursor ||
@@ -1039,14 +1076,16 @@ export class BackendToolRuntime {
     return {
       snapshot,
       ...(fileRecoveryVersion ? { fileRecoveryVersion } : {}),
-      cursor: { generation: this.generation, sequence: this.sequence },
+      cursor: { generation: this.generation, sequence },
       resetRequired,
       events: resetRequired
         ? []
         : structuredClone(
             this.events.filter(
               (event) =>
-                event.taskId === id && event.sequence > cursor!.sequence
+                event.taskId === id &&
+                event.sequence <= sequence &&
+                event.sequence > cursor!.sequence
             )
           ),
     };
@@ -1847,6 +1886,7 @@ export class BackendToolRuntime {
   shutdown(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.closing = true;
+    for (const set of this.observers.values()) set.forEach((wake) => wake());
     clearTimeout(this.retryTimer);
     this.stopping = (async () => {
       try {

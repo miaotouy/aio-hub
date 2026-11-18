@@ -31,6 +31,8 @@ export interface ToolCallContext {
   };
   readonly signal: AbortSignal;
   readonly taskId: string;
+  /** Assigned only by the backend owner of a chat generation. */
+  readonly chatSessionId?: string;
   readonly settings: Readonly<ToolArguments>;
   readonly timeoutMs?: number;
   readonly processPermissions?: import("../../shared/runtime/process-permissions").ProcessPermissions;

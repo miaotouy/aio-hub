@@ -5,6 +5,16 @@ import type { ToolSettingField } from "./tool-settings";
 import type { RuntimeSettings } from "../skills/types";
 import type { ToolArguments } from "./tools";
 
+export const sessionShellMethod = "shell_session";
+export const closeSessionShellMethod = "close_shell_session";
+
+export function needsExplicitShellSessionBinding(
+  toolId: string,
+  method: string
+) {
+  return toolId === "process" && method === sessionShellMethod;
+}
+
 export const shellKinds = ["powershell", "pwsh", "sh", "bash"] as const;
 export type ShellKind = (typeof shellKinds)[number];
 export const scriptEngines = {

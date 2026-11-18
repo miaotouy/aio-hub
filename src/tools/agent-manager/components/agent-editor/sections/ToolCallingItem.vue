@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { needsExplicitShellSessionBinding } from "@/shared/runtime/process-settings";
 import ProcessPermissionsButton from "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue";
 import ProcessEnvironmentButton from "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue";
 import { computed, ref, markRaw, inject } from "vue";
@@ -160,12 +161,17 @@ const toggleAutoApprove = () => {
 };
 
 // 方法开关逻辑
+const methodLabel = (method: string) =>
+  needsExplicitShellSessionBinding(props.tool.toolId, method)
+    ? "会话 Shell"
+    : method;
 const isMethodEnabled = (methodName: string) => {
-  if (!editForm.toolCallConfig?.methodToggles) return true;
   const key = `${props.tool.toolId}_${methodName}`;
-  return editForm.toolCallConfig.methodToggles[key] !== false;
+  return (
+    editForm.toolCallConfig?.methodToggles?.[key] ??
+    !needsExplicitShellSessionBinding(props.tool.toolId, methodName)
+  );
 };
-
 const isMethodAutoApproveEnabled = (methodName: string) => {
   if (!editForm.toolCallConfig?.autoApproveMethods) return false;
   const key = `${props.tool.toolId}_${methodName}`;
@@ -321,7 +327,7 @@ const pasteToolSettings = async () => {
             effect="plain"
             class="method-tag"
           >
-            {{ method.name }}
+            {{ methodLabel(method.name) }}
           </el-tag>
         </div>
       </div>
@@ -485,7 +491,7 @@ const pasteToolSettings = async () => {
                         (getOverride(`${tool.toolId}:${method.name}`).enabled &&
                           getOverride(`${tool.toolId}:${method.name}`)
                             .displayName) ||
-                        method.name
+                        methodLabel(method.name)
                       }}
                     </span>
                     <el-tag

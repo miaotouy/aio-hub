@@ -16,6 +16,7 @@ import {
 } from "../../shared/tool-calling/vcp-definitions";
 import {
   admitAgentSnapshot,
+  isAgentMethodEnabled,
   resolveSavedAgent,
   type ToolAgentRepository,
 } from "./agent-policy";
@@ -133,8 +134,7 @@ export class BackendToolDiscovery {
                 .filter(
                   (method) =>
                     method.agentCallable === true &&
-                    policy.methodToggles?.[`${tool.id}_${method.name}`] !==
-                      false
+                    isAgentMethodEnabled(policy, tool.id, method.name)
                 )
                 .map((method) => {
                   const override =

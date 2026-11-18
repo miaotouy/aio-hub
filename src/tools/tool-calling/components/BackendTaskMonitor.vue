@@ -1,5 +1,10 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) · SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import {
+  closeSessionShellMethod,
+  sessionShellMethod,
+} from "@/shared/runtime/process-settings";
+import { customMessage } from "@/utils/customMessage";
 import { ruleFromProcessApproval } from "@/shared/runtime/process-permissions";
 import { ElMessageBox } from "element-plus";
 import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
@@ -50,11 +55,34 @@ const title = (task: ToolTaskSnapshot) => {
     : (task.legacyAsync?.toolName ?? "工具任务");
 };
 const now = ref(Date.now());
-const processTask = computed(
+const sessionTask = computed(
   () =>
     selected.value?.toolId === "process" &&
-    (selected.value.method === "run" || selected.value.method === "shell")
+    selected.value.method === sessionShellMethod
 );
+const processTask = computed(
+  () =>
+    sessionTask.value ||
+    (selected.value?.toolId === "process" &&
+      (selected.value.method === "run" || selected.value.method === "shell"))
+);
+const sessionResult = computed(() => {
+  const value = selected.value?.result;
+  if (
+    !sessionTask.value ||
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value)
+  )
+    return;
+  const { cwd, message, sessionState, state, shell } = value;
+  return {
+    cwd: typeof cwd === "string" ? cwd : undefined,
+    message: typeof message === "string" ? message : undefined,
+    ended: sessionState === "ended" || state === "closed",
+    shell: typeof shell === "string" ? shell : undefined,
+  };
+});
 const processResult = computed(() => {
   const value = selected.value?.result;
   if (
@@ -198,6 +226,29 @@ async function poll() {
   now.value = Date.now();
   await refresh();
   if (!disposed) timer = setTimeout(poll, 1000);
+}
+async function closeShellSession() {
+  const task = selected.value;
+  if (!sessionTask.value || !task?.owner || !task.agent || acting.value) return;
+  acting.value = true;
+  actionError.value = "";
+  try {
+    await backendToolsClient.execute("process", closeSessionShellMethod, {
+      agentId: task.agent.id,
+      sessionId: task.owner.sessionId,
+    });
+    if (!disposed)
+      customMessage.success("会话 Shell 已关闭；下次执行将启动新环境");
+    await refresh();
+  } catch (failure) {
+    if (!disposed && selectedId.value === task.id)
+      actionError.value =
+        failure instanceof Error
+          ? failure.message
+          : "关闭会话 Shell 失败，请重试";
+  } finally {
+    acting.value = false;
+  }
 }
 async function act(
   decision: "approve" | "deny" | "cancel",
@@ -493,6 +544,14 @@ onUnmounted(() => {
               >取消任务</el-button
             >
           </div>
+          <div
+            v-if="sessionTask && selected.owner && selected.agent"
+            class="task-actions"
+          >
+            <el-button :disabled="acting" @click="closeShellSession"
+              >关闭此聊天的会话 Shell</el-button
+            >
+          </div>
           <section
             v-if="needsRecovery(selected) && isRecoverableFileTask(selected)"
             class="task-approval"
@@ -527,6 +586,16 @@ onUnmounted(() => {
             <p v-if="needsRecovery(selected)" class="task-placeholder">
               请先处理文件恢复
             </p>
+            <p v-if="sessionResult?.cwd" class="task-placeholder">
+              {{ processResult ? "结束目录" : "当前目录" }}：{{
+                sessionResult.cwd
+              }}
+            </p>
+            <p v-if="sessionResult?.ended" class="task-placeholder">
+              {{
+                sessionResult.message ?? "会话 Shell 已结束，下次将启动新环境。"
+              }}
+            </p>
             <template v-if="processResult">
               <p class="task-placeholder">
                 退出码：{{ processResult.exitCode ?? "未返回" }} · 用时：{{
@@ -551,7 +620,7 @@ onUnmounted(() => {
                 命令没有输出。
               </p>
             </template>
-            <pre v-else>{{
+            <pre v-else-if="!sessionResult">{{
               typeof selected.result === "string"
                 ? selected.result
                 : JSON.stringify(selected.result, null, 2)

@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { needsExplicitShellSessionBinding } from "../../shared/runtime/process-settings";
 import {
   DEFAULT_DECISION_ARBITRATION_CONFIG,
   type DecisionArbitrationConfig,
@@ -230,6 +231,16 @@ export function validateAgentPolicy(value: ToolAgentPolicy): void {
       assertArguments(settings);
   }
 }
+export function isAgentMethodEnabled(
+  policy: ToolAgentPolicy,
+  toolId: string,
+  method: string
+) {
+  return (
+    policy.methodToggles?.[`${toolId}_${method}`] ??
+    !needsExplicitShellSessionBinding(toolId, method)
+  );
+}
 export function assertAgentBinding(
   policy: ToolAgentPolicy,
   toolId: string,
@@ -243,7 +254,7 @@ export function assertAgentBinding(
       "AGENT_TOOL_DISABLED",
       "该工具尚未为当前智能体启用，请调整工具绑定"
     );
-  if (policy.methodToggles?.[`${toolId}_${method}`] === false)
+  if (!isAgentMethodEnabled(policy, toolId, method))
     throw new ToolRuntimeError(
       "AGENT_METHOD_DISABLED",
       "该方法已在智能体设置中停用"

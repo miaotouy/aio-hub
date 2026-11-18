@@ -16,9 +16,23 @@ import {
 } from "../../background-runtime/host/process-execution";
 import { processDecision } from "../../shared/runtime/process-permissions";
 import type { ShellKind } from "../../shared/runtime/process-settings";
-import { processSettingsFields } from "../../shared/runtime/process-settings";
+import {
+  closeSessionShellMethod,
+  processSettingsFields,
+  sessionShellMethod,
+} from "../../shared/runtime/process-settings";
+import {
+  PowerShellSession,
+  type PowerShellLaunch,
+} from "../../background-runtime/host/powershell-session";
+import { ConversationShells } from "./conversation-shells";
+import { isAgentId } from "../../shared/agents/identity";
 import type { BinaryProcessOutput } from "../../background-runtime/host/process-runner";
-import type { ToolArguments, ToolParameter } from "../../shared/runtime/tools";
+import type {
+  JsonValue,
+  ToolArguments,
+  ToolParameter,
+} from "../../shared/runtime/tools";
 import type { ToolCallContext, ToolService } from "./types";
 import { ToolRuntimeError } from "./types";
 import { createDirectory } from "../file-operator/directory";
@@ -75,6 +89,7 @@ export function createProcessTool(
   replacementJournals?: FileReplacementJournals,
   execution = new ProcessExecutionService()
 ): ToolService {
+  const sessions = new ConversationShells();
   const journals = replacementJournals ?? new FileReplacementJournals(root);
   const sharedParameters: ToolParameter[] = [
     {
@@ -124,6 +139,52 @@ export function createProcessTool(
       throw new ToolRuntimeError("INVALID_DIRECTORY", "工作目录需为已有目录");
     return { cwd, directory, workspace };
   }
+  async function prepareTarget(
+    context: ToolCallContext,
+    target: Awaited<ReturnType<typeof workingDirectory>>,
+    executable: string,
+    programId: string
+  ) {
+    const { cwd, directory, workspace } = target;
+    const directoryId = directory && [directory.dev, directory.ino].join(":");
+    const guardWorkspace = async () => {
+      context.signal.throwIfAborted();
+      if (
+        applicationPath(root, "workspace") !== cwd ||
+        (await canonicalPath(executable)) !== executable ||
+        identity(await fs.stat(executable)) !== programId
+      )
+        throw new ToolRuntimeError(
+          "PROCESS_TARGET_CHANGED",
+          "程序或工作目录已变化，请重新发起审批"
+        );
+    };
+    if (!directory && workspace) {
+      await guardWorkspace();
+      await createDirectory(
+        "get_working_directory",
+        cwd,
+        { guard: guardWorkspace },
+        context,
+        journals,
+        true
+      );
+    }
+    const currentDirectory = await fs.stat(cwd);
+    if (
+      (await canonicalPath(cwd)) !== cwd ||
+      !currentDirectory.isDirectory() ||
+      (directoryId !== undefined &&
+        [currentDirectory.dev, currentDirectory.ino].join(":") !==
+          directoryId) ||
+      (await canonicalPath(executable)) !== executable ||
+      identity(await fs.stat(executable)) !== programId
+    )
+      throw new ToolRuntimeError(
+        "PROCESS_TARGET_CHANGED",
+        "程序或工作目录已变化，请重新发起审批"
+      );
+  }
   async function execute(
     args: ToolArguments,
     context: ToolCallContext,
@@ -165,11 +226,11 @@ export function createProcessTool(
         "INVALID_ARGUMENTS",
         "程序参数过长，请改用工作目录中的脚本文件"
       );
-    const { cwd, directory, workspace } = await workingDirectory(
+    const resolvedDirectory = await workingDirectory(
       args.cwd,
       context.settings
     );
-    const directoryId = directory && [directory.dev, directory.ino].join(":");
+    const { cwd } = resolvedDirectory;
     const programId = identity(await fs.stat(executable));
     const timeoutMs = Math.min(
       integer(args.timeoutMs, 60000, 100, 3600000),
@@ -212,43 +273,7 @@ export function createProcessTool(
         decision === "manual"
       );
     context.signal.throwIfAborted();
-    const guardWorkspace = async () => {
-      context.signal.throwIfAborted();
-      if (
-        applicationPath(root, "workspace") !== cwd ||
-        (await canonicalPath(executable)) !== executable ||
-        identity(await fs.stat(executable)) !== programId
-      )
-        throw new ToolRuntimeError(
-          "PROCESS_TARGET_CHANGED",
-          "程序或工作目录已变化，请重新发起审批"
-        );
-    };
-    if (!directory && workspace) {
-      await guardWorkspace();
-      await createDirectory(
-        "get_working_directory",
-        cwd,
-        { guard: guardWorkspace },
-        context,
-        journals,
-        true
-      );
-    }
-    const currentDirectory = await fs.stat(cwd);
-    if (
-      (await canonicalPath(cwd)) !== cwd ||
-      !currentDirectory.isDirectory() ||
-      (directoryId !== undefined &&
-        [currentDirectory.dev, currentDirectory.ino].join(":") !==
-          directoryId) ||
-      (await canonicalPath(executable)) !== executable ||
-      identity(await fs.stat(executable)) !== programId
-    )
-      throw new ToolRuntimeError(
-        "PROCESS_TARGET_CHANGED",
-        "程序或工作目录已变化，请重新发起审批"
-      );
+    await prepareTarget(context, resolvedDirectory, executable, programId);
     const started = Date.now();
     context.reportProgress("正在运行命令", undefined, { startedAt: started });
     try {
@@ -273,6 +298,166 @@ export function createProcessTool(
       throw error;
     }
   }
+  async function invokeSession(
+    args: ToolArguments,
+    context: ToolCallContext
+  ): Promise<JsonValue> {
+    if (!context.agent || !context.chatSessionId)
+      throw new ToolRuntimeError(
+        "SHELL_CHAT_REQUIRED",
+        "请在已启用会话 Shell 的智能体聊天中调用"
+      );
+    const key = ConversationShells.key(context.agent.id, context.chatSessionId);
+    const action = args.action ?? "run";
+    if (action === "status" || action === "close") {
+      if (action === "close") await sessions.close(key);
+      const current = sessions.status(key);
+      return current
+        ? { state: "active", shell: current.launch.shell, cwd: current.cwd }
+        : { state: "closed", message: "下次执行会话命令时将启动新环境" };
+    }
+    if (action !== "run" && action !== "reset")
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        "请选择 run、status、reset 或 close"
+      );
+    const script = text(args.script, "脚本正文");
+    if (Buffer.byteLength(script) > 15000)
+      throw new ToolRuntimeError(
+        "INVALID_ARGUMENTS",
+        "脚本正文过长，请改用工作目录中的脚本文件"
+      );
+    const timeoutMs = Math.min(
+      integer(args.timeoutMs, 60000, 100, 3600000),
+      context.timeoutMs ?? Infinity
+    );
+    const maxOutputBytes = integer(
+      args.maxOutputBytes,
+      256 * 1024,
+      1024,
+      1024 * 1024
+    );
+    return sessions.run<JsonValue>(
+      key,
+      context.signal,
+      async (slot, signal) => {
+        const current = action === "reset" ? undefined : slot.session;
+        if (
+          current &&
+          ((args.shell !== undefined && args.shell !== current.launch.shell) ||
+            (args.cwd !== undefined && args.cwd !== current.cwd))
+        )
+          throw new ToolRuntimeError(
+            "SHELL_SESSION_ACTIVE",
+            "会话 Shell 已运行；请用 reset 切换解释器或起始目录"
+          );
+        let fresh:
+          | {
+              launch: PowerShellLaunch;
+              target: Awaited<ReturnType<typeof workingDirectory>>;
+              programId: string;
+            }
+          | undefined;
+        if (!current) {
+          const name = args.shell ?? defaultShell(context.settings);
+          if (name !== "powershell" && name !== "pwsh")
+            throw new ToolRuntimeError(
+              "SHELL_SESSION_UNSUPPORTED",
+              "会话 Shell 目前支持 Windows PowerShell 或 pwsh；其他解释器可用一次性 Shell"
+            );
+          const env = executionEnvironment(context.settings);
+          const selected = await execution.shell(
+            args.shell,
+            context.settings,
+            env
+          );
+          const target = await workingDirectory(args.cwd, context.settings);
+          fresh = {
+            launch: {
+              executable: selected.executable,
+              shell: name,
+              cwd: target.cwd,
+              env,
+            },
+            target,
+            programId: identity(await fs.stat(selected.executable)),
+          };
+        }
+        const launch = current?.launch ?? fresh!.launch;
+        const cwd = current?.cwd ?? launch.cwd;
+        await context.requestApproval(
+          {
+            kind: "permission",
+            title:
+              action === "reset"
+                ? "重置会话 Shell 并执行脚本"
+                : "运行会话 Shell 脚本",
+            details: {
+              executable: launch.executable,
+              args: [],
+              shell: launch.shell,
+              script,
+              cwd,
+              timeoutMs,
+              maxOutputBytes,
+              permission: current
+                ? "脚本将沿用此聊天的 Shell 环境，包括已有变量、函数和目录，并使用当前系统账户权限。"
+                : "脚本将在此聊天的新 Shell 环境中运行，使用当前系统账户权限。",
+            },
+          },
+          signal,
+          true
+        );
+        signal.throwIfAborted();
+        if (fresh) {
+          await prepareTarget(
+            { ...context, signal },
+            fresh.target,
+            launch.executable,
+            fresh.programId
+          );
+          await slot.session?.close();
+          signal.throwIfAborted();
+          slot.session = new PowerShellSession(fresh.launch);
+        }
+        const session = slot.session!;
+        const started = Date.now();
+        context.reportProgress("正在运行会话命令", undefined, {
+          startedAt: started,
+        });
+        try {
+          const { ended, ...output } = await session.run(
+            script,
+            timeoutMs,
+            maxOutputBytes,
+            signal
+          );
+          return {
+            ...output,
+            durationMs: Date.now() - started,
+            sessionState: ended ? "ended" : current ? "reused" : "started",
+            ...(ended
+              ? { message: "会话 Shell 已退出，下次将启动新环境" }
+              : {}),
+          };
+        } catch (error) {
+          if (error instanceof ProcessExecutionError)
+            throw new ToolRuntimeError(
+              error.code,
+              error.message,
+              error.output
+                ? {
+                    ...outputValue(error.output, Date.now() - started),
+                    cwd: session.cwd,
+                    sessionState: "ended",
+                  }
+                : undefined
+            );
+          throw error;
+        }
+      }
+    );
+  }
   return {
     id: "process",
     settingsFields: processSettingsFields,
@@ -280,11 +465,71 @@ export function createProcessTool(
       signal.throwIfAborted();
       return `默认 Shell：${defaultShell(settings)}。默认工作目录：${settings.defaultCwd || applicationPath(root, "workspace")}。cwd 和程序路径使用宿主绝对路径；每次命令独立执行。`;
     },
-    dispose: () => (replacementJournals ? undefined : journals.close()),
+    async dispose() {
+      await sessions.closeAll();
+      if (!replacementJournals) await journals.close();
+    },
     name: "进程与脚本",
     description:
       "在后台运行本机程序和 Shell；每次执行使用独立进程，审批遵循当前智能体的进程权限。",
     methods: [
+      {
+        timeoutMs: null,
+        completionBound: true,
+        metadata: {
+          name: sessionShellMethod,
+          displayName: "会话 Shell",
+          agentCallable: true,
+          approval: "always",
+          returnType: "object",
+          description:
+            "显式启用后，仅当前智能体聊天可用。使用 Windows PowerShell 或 pwsh，保留目录、变量和函数；脚本串行执行并逐次人工确认。run 执行脚本（默认），reset 在新环境执行，status 查看目录，close 结束会话。请提交能自行结束的命令，避免交互输入和后台作业。",
+          parameters: [
+            { name: "action", type: "string" },
+            {
+              name: "script",
+              type: "string",
+              description: "run 和 reset 的脚本正文",
+            },
+            {
+              name: "shell",
+              type: "string",
+              description: "首次启动或 reset 时可选择 powershell 或 pwsh",
+            },
+            ...sharedParameters,
+          ],
+        },
+        summarizeRequest: (args) =>
+          summarizeCommand(args, ["action", "script", "shell", "cwd"]),
+        invoke: invokeSession,
+      },
+      {
+        completionBound: true,
+        metadata: {
+          name: closeSessionShellMethod,
+          displayName: "关闭会话 Shell",
+          agentCallable: false,
+          returnType: "object",
+          parameters: [],
+        },
+        summarizeRequest: () => null,
+        async invoke(args) {
+          if (
+            !isAgentId(args.agentId) ||
+            typeof args.sessionId !== "string" ||
+            !args.sessionId ||
+            args.sessionId.length > 128
+          )
+            throw new ToolRuntimeError(
+              "INVALID_ARGUMENTS",
+              "请选择要关闭 Shell 的聊天"
+            );
+          await sessions.close(
+            ConversationShells.key(args.agentId, args.sessionId)
+          );
+          return { state: "closed", message: "下次执行会话命令时将启动新环境" };
+        },
+      },
       {
         kind: "query",
         timeoutMs: 15000,

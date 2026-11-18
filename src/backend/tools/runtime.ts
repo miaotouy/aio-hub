@@ -911,6 +911,7 @@ export class BackendToolRuntime {
         {
           taskId: id,
           signal: controller.signal,
+          chatSessionId: this.current(id).owner?.sessionId,
           ...(admission
             ? {
                 agent: structuredClone(admission.agent),

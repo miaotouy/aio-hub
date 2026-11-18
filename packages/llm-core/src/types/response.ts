@@ -1,3 +1,4 @@
+import type { MessagePart } from "./content";
 import type { JsonValue } from "./json";
 
 export interface TokenUsage {
@@ -71,6 +72,8 @@ export type LlmFinishReason =
 
 export interface LlmResponse {
   content: string;
+  /** Ordered visible content; absent for responses without a part-aware decoder. */
+  parts?: MessagePart[];
   reasoningContent?: string;
   refusal?: string | null;
   finishReason?: LlmFinishReason;

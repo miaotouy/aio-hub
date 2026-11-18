@@ -3,6 +3,9 @@ import {
   usesOpenAiReasoning,
   usesAnthropicThinking,
 } from "./sampling-compatibility";
+import { IndexedResponseParts } from "../stream-parser/indexed-response-parts";
+import { responsePartProjection } from "../stream-parser/response-part-projection";
+import type { MessagePart } from "../types/content";
 import { SseDataLineDecoder } from "../stream-parser/sse";
 import type { JsonValue, WireJsonValue } from "../types/json";
 import type {
@@ -188,8 +191,6 @@ export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
     );
   }
 
-  let content = "";
-  let reasoningContent = "";
   let refusal: string | null = null;
   const toolCalls: LlmToolCall[] = [];
   const annotations: LlmAnnotation[] = [];
@@ -199,21 +200,6 @@ export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
   for (const rawItem of output) {
     const item = asObject(rawItem);
     if (!item) continue;
-
-    if (item.type === "reasoning") {
-      const summaries = readArray(item.summary) ?? [];
-      const summaryTexts = summaries
-        .map(asObject)
-        .map((summary) => readString(summary?.text))
-        .filter((text): text is string => Boolean(text));
-
-      if (summaryTexts.length > 0) {
-        for (const text of summaryTexts) {
-          reasoningContent = appendReasoningPart(reasoningContent, text);
-        }
-        continue;
-      }
-    }
 
     if (item.type === "image_generation_call") {
       const data = readString(item.result);
@@ -238,25 +224,28 @@ export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
       const contentItem = asObject(rawContent);
       if (!contentItem) continue;
       if (contentItem.type === "output_text") {
-        content += readString(contentItem.text) ?? "";
         annotations.push(...parseResponsesAnnotations(contentItem.annotations));
-      } else if (
-        contentItem.type === "reasoning_text" ||
-        contentItem.type === "summary_text"
-      ) {
-        reasoningContent = appendReasoningPart(
-          reasoningContent,
-          readString(contentItem.text) ?? ""
-        );
       } else if (contentItem.type === "refusal") {
         refusal = readString(contentItem.refusal) ?? "";
       }
     }
   }
 
-  if (!content) content = readString(root.output_text) ?? "";
-  if (!content && images.length > 0) {
-    content = `Generated ${images.length} images.`;
+  const parts = output.flatMap((item, index) =>
+    responsesItemParts(asObject(item), index).map(({ part }) => part)
+  );
+  const fallbackText =
+    readString(root.output_text) ||
+    (images.length ? `Generated ${images.length} images.` : "");
+  if (
+    fallbackText &&
+    !parts.some((part) => part.type === "text" && part.text)
+  ) {
+    parts.push({
+      id: "responses-fallback-text",
+      type: "text",
+      text: fallbackText,
+    });
   }
 
   const metadata: Record<string, JsonValue> = {};
@@ -267,8 +256,7 @@ export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
   }
 
   return {
-    content: refusal ? "" : content,
-    ...(reasoningContent ? { reasoningContent } : {}),
+    ...projectResponsesParts(parts, refusal),
     refusal,
     finishReason:
       toolCalls.length > 0
@@ -323,12 +311,15 @@ export function parseResponsesUsage(value: unknown): TokenUsage | undefined {
 
 export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
   private readonly decoder = new SseDataLineDecoder();
-  private content = "";
-  private reasoningContent = "";
+  private readonly ordered = new IndexedResponseParts(false);
+  private legacyPart: { id: string; type: MessagePart["type"] } | undefined;
+  private nextLegacyPart = 0;
+  private readonly outputIndexes = new Map<string, number>();
+  private legacyReasoning = "";
+  private reasoningPartKey: string | undefined;
   private refusal: string | null = null;
   private completed = false;
   private finalResponse: LlmResponse | undefined;
-  private reasoningPartKey: string | undefined;
 
   push(chunk: Uint8Array): LlmStreamEvent[] {
     if (this.completed) return [];
@@ -367,33 +358,19 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
           `OpenAI Responses Error: ${readString(error?.message) ?? JSON.stringify(error ?? event)}`
         );
       }
-      if (type === "response.output_text.delta") {
-        const delta = readString(event.delta);
-        if (delta) {
-          this.content += delta;
-          events.push({ type: "text-delta", delta });
-        }
+      const partEvent = this.getPartEvent(event);
+      if (partEvent) {
+        this.applyPartEvent(partEvent, events);
       } else if (
-        type === "response.reasoning_text.delta" ||
-        type === "response.reasoning_summary_text.delta"
+        type === "response.output_item.added" ||
+        type === "response.output_item.done"
       ) {
-        const delta = readString(event.delta);
-        if (delta) {
-          const partKey = getReasoningPartKey(type, event);
-          if (
-            partKey &&
-            this.reasoningPartKey &&
-            partKey !== this.reasoningPartKey
-          ) {
-            const separator = reasoningSeparator(this.reasoningContent, delta);
-            if (separator) {
-              this.reasoningContent += separator;
-              events.push({ type: "reasoning-delta", delta: separator });
-            }
+        const item = asObject(event.item);
+        const index = this.outputIndex(event, item);
+        if (index !== undefined) {
+          for (const definition of responsesItemParts(item, index)) {
+            this.applyNativePart(definition, type.endsWith(".done"), events);
           }
-          this.reasoningPartKey = partKey ?? this.reasoningPartKey;
-          this.reasoningContent += delta;
-          events.push({ type: "reasoning-delta", delta });
         }
       } else if (type === "response.refusal.delta") {
         this.refusal = `${this.refusal ?? ""}${readString(event.delta) ?? ""}`;
@@ -410,37 +387,168 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
             contentType: "image/png",
           },
         });
-      } else if (type === "response.completed") {
+      } else if (
+        type === "response.completed" ||
+        type === "response.incomplete"
+      ) {
         const response = parseOpenAiResponsesResponseValue(event.response);
-        this.finalResponse = {
-          ...response,
-          content:
-            response.content || response.refusal
-              ? response.content
-              : this.content,
-          reasoningContent: preferCompleteReasoningContent(
-            response.reasoningContent,
-            this.reasoningContent
-          ),
-        };
+        const output =
+          readArray(
+            response.metadata?.[OPENAI_RESPONSES_OUTPUT_METADATA_KEY]
+          ) ?? [];
+        for (const [index, item] of output.entries()) {
+          for (const definition of responsesItemParts(asObject(item), index)) {
+            this.applyNativePart(definition, true, events);
+          }
+        }
+        this.finalResponse = response;
         events.push(...this.complete());
       }
     }
     return events;
   }
 
+  private outputIndex(
+    event: JsonObject,
+    item?: JsonObject
+  ): number | undefined {
+    const itemId = readString(event.item_id) ?? readString(item?.id);
+    const index =
+      readNumber(event.output_index) ??
+      (itemId ? this.outputIndexes.get(itemId) : undefined);
+    if (itemId && index !== undefined) this.outputIndexes.set(itemId, index);
+    return index;
+  }
+
+  private getPartEvent(event: JsonObject) {
+    const eventType = readString(event.type);
+    const nativePart = asObject(event.part);
+    const scope = eventType?.startsWith("response.reasoning_summary_")
+      ? "summary"
+      : "content";
+    const type =
+      eventType?.startsWith("response.reasoning_text.") ||
+      scope === "summary" ||
+      nativePart?.type === "reasoning_text" ||
+      nativePart?.type === "summary_text"
+        ? "reasoning"
+        : eventType?.startsWith("response.output_text.") ||
+            nativePart?.type === "output_text"
+          ? "text"
+          : undefined;
+    if (!type || !eventType) return undefined;
+    const index = this.outputIndex(event);
+    const partIndex = readNumber(
+      scope === "summary" ? event.summary_index : event.content_index
+    );
+    const mode = eventType.endsWith(".delta")
+      ? "delta"
+      : eventType.endsWith(".done")
+        ? "done"
+        : "added";
+    const value = readString(
+      mode === "delta" ? event.delta : (event.text ?? nativePart?.text)
+    );
+    const definition =
+      index !== undefined && partIndex !== undefined
+        ? responsesPartDefinition(index, scope, partIndex, type, value ?? "")
+        : undefined;
+    return { definition, type, mode, value } as const;
+  }
+
+  private applyPartEvent(
+    event: NonNullable<
+      ReturnType<OpenAiResponsesStreamDecoder["getPartEvent"]>
+    >,
+    events: LlmStreamEvent[]
+  ): void {
+    const { definition, type, mode, value } = event;
+    if (mode !== "delta") {
+      if (definition) this.applyNativePart(definition, mode === "done", events);
+      return;
+    }
+    if (!value) return;
+    if (definition) {
+      this.endLegacyPart(events);
+      this.ordered.start(definition.part.id, type, definition.order, events);
+      this.ordered.append(definition.part.id, value, events);
+    } else {
+      if (this.legacyPart?.type !== type) {
+        this.endLegacyPart(events);
+        const index = this.nextLegacyPart++;
+        const id = `responses-legacy-${index}`;
+        this.ordered.start(id, type, [Number.POSITIVE_INFINITY, index], events);
+        this.legacyPart = { id, type };
+      }
+      this.ordered.append(this.legacyPart.id, value, events);
+    }
+    if (type === "reasoning") {
+      const partKey = definition?.part.id;
+      if (
+        partKey &&
+        this.reasoningPartKey &&
+        partKey !== this.reasoningPartKey
+      ) {
+        const separator = reasoningSeparator(this.legacyReasoning, value);
+        if (separator) {
+          this.legacyReasoning += separator;
+          events.push({ type: "reasoning-delta", delta: separator });
+        }
+      }
+      this.reasoningPartKey = partKey ?? this.reasoningPartKey;
+      this.legacyReasoning += value;
+    }
+    events.push({
+      type: type === "text" ? "text-delta" : "reasoning-delta",
+      delta: value,
+    });
+  }
+
+  private endLegacyPart(events: LlmStreamEvent[]): void {
+    if (!this.legacyPart) return;
+    this.ordered.end(this.legacyPart.id, events);
+    this.legacyPart = undefined;
+  }
+
+  private applyNativePart(
+    { part, order }: ResponsesPartDefinition,
+    done: boolean,
+    events: LlmStreamEvent[]
+  ): void {
+    this.endLegacyPart(events);
+    this.ordered.start(part.id, part.type, order, events);
+    if (done || part.text) this.ordered.reconcile(part.id, part.text, events);
+    if (done) this.ordered.end(part.id, events);
+  }
+
   private complete(): LlmStreamEvent[] {
     if (this.completed) return [];
     this.completed = true;
-    const response = this.finalResponse ?? {
-      content: this.refusal ? "" : this.content,
-      ...(this.reasoningContent
-        ? { reasoningContent: this.reasoningContent }
-        : {}),
-      refusal: this.refusal,
+    const final = this.finalResponse;
+    const refusal = final ? (final.refusal ?? null) : this.refusal;
+    const allParts = this.ordered.result().parts;
+    const indexed = new Set(
+      allParts
+        .filter((part) => !part.id.startsWith("responses-legacy-") && part.text)
+        .map((part) => part.type)
+    );
+    const parts = allParts.filter(
+      (part) =>
+        !part.id.startsWith("responses-legacy-") || !indexed.has(part.type)
+    );
+    const fallback = final?.parts?.find(
+      (part) => part.id === "responses-fallback-text"
+    );
+    if (fallback && !parts.some((part) => part.type === "text" && part.text))
+      parts.push(fallback);
+    const response = {
       finishReason: null,
+      ...final,
+      refusal,
+      ...projectResponsesParts(parts, refusal),
     };
     const events: LlmStreamEvent[] = [];
+    this.ordered.endAll(events);
     if (response.usage) events.push({ type: "usage", usage: response.usage });
     for (const toolCall of response.toolCalls ?? []) {
       events.push({ type: "tool-call", toolCall });
@@ -463,39 +571,69 @@ function reasoningSeparator(current: string, next: string): string {
   return "\n\n";
 }
 
-function getReasoningPartKey(
-  type: string | undefined,
-  event: Record<string, unknown>
-): string | undefined {
-  const outputIndex = readNumber(event.output_index);
-  if (outputIndex === undefined) return undefined;
-
-  if (type === "response.reasoning_summary_text.delta") {
-    const summaryIndex = readNumber(event.summary_index);
-    return summaryIndex === undefined
-      ? undefined
-      : `summary:${outputIndex}:${summaryIndex}`;
-  }
-
-  if (type === "response.reasoning_text.delta") {
-    const contentIndex = readNumber(event.content_index);
-    return contentIndex === undefined
-      ? undefined
-      : `content:${outputIndex}:${contentIndex}`;
-  }
-
-  return undefined;
+interface ResponsesPartDefinition {
+  part: MessagePart;
+  order: readonly number[];
 }
 
-function preferCompleteReasoningContent(
-  finalContent: string | undefined,
-  streamedContent: string
-): string | undefined {
-  if (!finalContent) return streamedContent || undefined;
-  if (!streamedContent) return finalContent;
-  return streamedContent.length > finalContent.length
-    ? streamedContent
-    : finalContent;
+function responsesPartDefinition(
+  outputIndex: number,
+  scope: "content" | "summary",
+  partIndex: number,
+  type: MessagePart["type"],
+  text: string
+): ResponsesPartDefinition {
+  return {
+    part: { id: `responses-${outputIndex}-${scope}-${partIndex}`, type, text },
+    order: [outputIndex, scope === "summary" ? 0 : 1, partIndex],
+  };
+}
+
+function responsesItemParts(
+  item: JsonObject | undefined,
+  outputIndex: number
+): ResponsesPartDefinition[] {
+  const parts: ResponsesPartDefinition[] = [];
+  for (const [index, raw] of (readArray(item?.summary) ?? []).entries()) {
+    const text = readString(asObject(raw)?.text);
+    if (text !== undefined)
+      parts.push(
+        responsesPartDefinition(
+          outputIndex,
+          "summary",
+          index,
+          "reasoning",
+          text
+        )
+      );
+  }
+  for (const [index, raw] of (readArray(item?.content) ?? []).entries()) {
+    const value = asObject(raw);
+    const type =
+      value?.type === "output_text"
+        ? "text"
+        : value?.type === "reasoning_text" || value?.type === "summary_text"
+          ? "reasoning"
+          : undefined;
+    const text = readString(value?.text);
+    if (type && text !== undefined)
+      parts.push(
+        responsesPartDefinition(outputIndex, "content", index, type, text)
+      );
+  }
+  return parts;
+}
+
+function projectResponsesParts(parts: MessagePart[], refusal: string | null) {
+  const result = responsePartProjection(
+    refusal ? parts.filter((part) => part.type !== "text") : parts
+  );
+  let reasoning = "";
+  for (const part of result.parts) {
+    if (part.type === "reasoning")
+      reasoning = appendReasoningPart(reasoning, part.text);
+  }
+  return { ...result, reasoningContent: reasoning || undefined };
 }
 
 export const openAiResponsesAdapter: ProviderAdapter = {
@@ -524,6 +662,7 @@ function buildResponsesInputItems(message: LlmMessage): WireJsonValue[] {
         },
       ];
     }
+    if (message.role === "assistant" && !message.content) return [];
     return [{ role: message.role, content: message.content }];
   }
 
@@ -563,8 +702,11 @@ function buildResponsesInputItems(message: LlmMessage): WireJsonValue[] {
 function buildResponsesContentPart(
   content: Exclude<LlmMessageContent, { type: "tool_use" | "tool_result" }>
 ): WireJsonValue | undefined {
+  if (content.type === "reasoning") return undefined;
   if (content.type === "text") {
-    return { type: "input_text", text: content.text };
+    return content.text
+      ? { type: "input_text", text: content.text }
+      : undefined;
   }
   if (content.type === "image") {
     const imageUrl = sourceToDataUrl(content.source);
@@ -663,10 +805,11 @@ function buildResponsesToolChoice(choice: LlmToolChoice): WireJsonValue {
 function messageToInstruction(message: LlmMessage): string {
   if (typeof message.content === "string") return message.content;
   return message.content
+    .filter((content) => content.type !== "reasoning")
     .map((content) =>
       content.type === "text" ? content.text : JSON.stringify(content)
     )
-    .join("\n");
+    .join("");
 }
 
 function sourceToDataUrl(source: JsonValue): string | undefined {

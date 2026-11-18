@@ -1,4 +1,5 @@
 import { usageReport, mergeTokenUsage } from "../usage";
+import { ContinuousResponseParts } from "../stream-parser/continuous-response-parts";
 import { SseDataLineDecoder } from "../stream-parser/sse";
 import type { JsonValue, WireJsonValue } from "../types/json";
 import type {
@@ -130,7 +131,7 @@ export function buildGoogleGenerateContentBody(
       .filter(
         (message) => message.role !== "system" && message.role !== "developer"
       )
-      .map(buildGoogleContent),
+      .flatMap(buildGoogleContents),
     generationConfig: buildGenerationConfig(request),
   };
 
@@ -160,22 +161,27 @@ export function buildGoogleGenerateContentBody(
   return body;
 }
 
-function buildGoogleContent(message: LlmMessage): WireJsonValue {
+function buildGoogleContents(message: LlmMessage): WireJsonValue[] {
   const replayParts = readArray(message.metadata?.geminiReplayParts);
-  return {
-    role: message.role === "assistant" ? "model" : "user",
-    parts: replayParts?.length
-      ? replayParts
-      : typeof message.content === "string"
+  const parts = replayParts?.length
+    ? replayParts
+    : typeof message.content === "string"
+      ? message.content
         ? [{ text: message.content }]
-        : message.content.flatMap(buildGooglePart),
-  };
+        : []
+      : message.content.flatMap(buildGooglePart);
+  return message.role === "assistant" && !parts.length
+    ? []
+    : [{ role: message.role === "assistant" ? "model" : "user", parts }];
 }
 
 function buildGooglePart(content: LlmMessageContent): WireJsonValue[] {
   switch (content.type) {
+    case "reasoning":
+      // Thoughts that require replay are supplied by the native signed parts.
+      return [];
     case "text":
-      return [{ text: content.text }];
+      return content.text ? [{ text: content.text }] : [];
     case "image":
     case "audio":
     case "document":
@@ -398,13 +404,15 @@ export function parseGoogleGenerateContentResponseValue(
   }
 
   const parts = readArray(asObject(candidate.content)?.parts) ?? [];
-  const parsed = parseGoogleParts(parts);
+  const ordered = new ContinuousResponseParts();
+  const parsed = parseGoogleParts(parts, ordered);
+  const visible = ordered.result();
   if (
-    !parsed.content &&
-    !parsed.reasoningContent &&
+    !visible.parts.length &&
     !parsed.toolCalls.length &&
     !parsed.images.length &&
-    !parsed.audios.length
+    !parsed.audios.length &&
+    !parts.some((part) => hasGoogleSignature(asObject(part)))
   ) {
     throw new Error("Google GenerateContent response has no supported content");
   }
@@ -415,10 +423,7 @@ export function parseGoogleGenerateContentResponseValue(
   });
 
   return {
-    content: parsed.content,
-    ...(parsed.reasoningContent
-      ? { reasoningContent: parsed.reasoningContent }
-      : {}),
+    ...visible,
     finishReason: mapGoogleFinishReason(readString(candidate.finishReason)),
     ...(parseGoogleUsage(root.usageMetadata)
       ? { usage: parseGoogleUsage(root.usageMetadata) }
@@ -432,48 +437,72 @@ export function parseGoogleGenerateContentResponseValue(
 }
 
 interface ParsedGoogleParts {
-  content: string;
-  reasoningContent: string;
   toolCalls: LlmToolCall[];
   images: MediaAssetRef[];
   audios: MediaAssetRef[];
 }
 
-function parseGoogleParts(parts: JsonValue[]): ParsedGoogleParts {
-  let content = "";
-  let reasoningContent = "";
+function parseGoogleParts(
+  parts: JsonValue[],
+  ordered: ContinuousResponseParts,
+  events?: LlmStreamEvent[],
+  toolCallOffset = 0
+): ParsedGoogleParts {
   const toolCalls: LlmToolCall[] = [];
   const images: MediaAssetRef[] = [];
   const audios: MediaAssetRef[] = [];
 
-  for (const rawPart of parts) {
+  for (const [index, rawPart] of parts.entries()) {
     const part = asObject(rawPart);
+    // Only a first, plain text part can continue the preceding event's tail.
+    // Within one event, distinct raw parts retain their explicit boundaries.
+    const plainText =
+      part &&
+      typeof part.text === "string" &&
+      !hasGoogleSignature(part) &&
+      !part.functionCall &&
+      !part.functionResponse &&
+      !part.inlineData &&
+      !part.fileData &&
+      !part.executableCode &&
+      !part.codeExecutionResult;
+    if (index > 0 || !plainText) ordered.end(events);
     if (!part) continue;
     const text = readString(part.text);
-    if (text) {
-      if (part.thought === true) reasoningContent += text;
-      else content += text;
-    }
+    if (text)
+      ordered.append(
+        part.thought === true ? "reasoning" : "text",
+        text,
+        events
+      );
     const functionCall = asObject(part.functionCall);
     const name = readString(functionCall?.name);
     if (functionCall && name) {
-      toolCalls.push({
-        id: readString(functionCall.id) ?? `call_${toolCalls.length}`,
+      const toolCall: LlmToolCall = {
+        id:
+          readString(functionCall.id) ??
+          `call_${toolCallOffset + toolCalls.length}`,
         type: "function",
         function: {
           name,
           arguments: JSON.stringify(functionCall.args ?? {}),
         },
-      });
+      };
+      toolCalls.push(toolCall);
+      events?.push({ type: "tool-call", toolCall });
     }
     const executableCode = asObject(part.executableCode);
     const code = readString(executableCode?.code);
     if (code) {
-      content += `\n\`\`\`${(readString(executableCode?.language) ?? "").toLowerCase()}\n${code}\n\`\`\`\n`;
+      ordered.append(
+        "text",
+        `\n\`\`\`${(readString(executableCode?.language) ?? "").toLowerCase()}\n${code}\n\`\`\`\n`,
+        events
+      );
     }
     const executionResult = asObject(part.codeExecutionResult);
     const output = readString(executionResult?.output);
-    if (output) content += `\n\`\`\`\n${output}\n\`\`\`\n`;
+    if (output) ordered.append("text", `\n\`\`\`\n${output}\n\`\`\`\n`, events);
 
     const inlineData = asObject(part.inlineData);
     const data = readString(inlineData?.data);
@@ -483,8 +512,15 @@ function parseGoogleParts(parts: JsonValue[]): ParsedGoogleParts {
     } else if (data && contentType?.startsWith("audio/")) {
       audios.push({ kind: "inline-base64", data, contentType });
     }
+    if (!plainText) ordered.end(events);
   }
-  return { content, reasoningContent, toolCalls, images, audios };
+  return { toolCalls, images, audios };
+}
+
+function hasGoogleSignature(part: JsonObject | undefined): boolean {
+  return Boolean(
+    part?.thoughtSignature || part?.thought_signature || part?.signature
+  );
 }
 
 export function parseGoogleUsage(value: unknown): TokenUsage | undefined {
@@ -520,8 +556,7 @@ export function parseGoogleUsage(value: unknown): TokenUsage | undefined {
 
 export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder {
   private readonly decoder = new SseDataLineDecoder();
-  private content = "";
-  private reasoningContent = "";
+  private readonly ordered = new ContinuousResponseParts();
   private finishReason: LlmResponse["finishReason"] = null;
   private usage: TokenUsage | undefined;
   private readonly toolCalls: LlmToolCall[] = [];
@@ -537,7 +572,10 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
 
   finish(): LlmStreamEvent[] {
     const events = this.decoder.finish().flatMap((data) => this.consume(data));
-    if (!this.completed) events.push(this.complete());
+    if (!this.completed) {
+      this.ordered.end(events);
+      events.push(this.complete());
+    }
     return events;
   }
 
@@ -566,22 +604,13 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
     if (annotations.length) this.annotations = annotations;
     const parts = readArray(asObject(candidate.content)?.parts) ?? [];
     this.replayParts.push(...parts);
-    const parsed = parseGoogleParts(parts);
-    if (parsed.reasoningContent) {
-      this.reasoningContent += parsed.reasoningContent;
-      events.push({ type: "reasoning-delta", delta: parsed.reasoningContent });
-    }
-    if (parsed.content) {
-      this.content += parsed.content;
-      events.push({ type: "text-delta", delta: parsed.content });
-    }
-    for (const toolCall of parsed.toolCalls) {
-      // parseGoogleParts keeps upstream IDs when Gemini provides them. Do not
-      // overwrite those IDs during stream aggregation: callers must replay the
-      // exact ID alongside the function name in the result turn.
-      this.toolCalls.push(toolCall);
-      events.push({ type: "tool-call", toolCall });
-    }
+    const parsed = parseGoogleParts(
+      parts,
+      this.ordered,
+      events,
+      this.toolCalls.length
+    );
+    this.toolCalls.push(...parsed.toolCalls);
     this.images.push(...parsed.images);
     this.audios.push(...parsed.audios);
     return events;
@@ -592,10 +621,7 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
     return {
       type: "completed",
       response: {
-        content: this.content,
-        ...(this.reasoningContent
-          ? { reasoningContent: this.reasoningContent }
-          : {}),
+        ...this.ordered.result(),
         finishReason: this.finishReason,
         ...(this.usage ? { usage: this.usage } : {}),
         ...(this.toolCalls.length ? { toolCalls: this.toolCalls } : {}),
@@ -734,7 +760,7 @@ function messageToSystemText(message: LlmMessage): string {
   return message.content
     .filter((content) => content.type === "text")
     .map((content) => (content.type === "text" ? content.text : ""))
-    .join("\n");
+    .join("");
 }
 
 function normalizeThinkingLevel(level: string): string {

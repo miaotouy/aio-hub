@@ -1,4 +1,5 @@
 import { usageReport } from "../usage";
+import { IndexedResponseParts } from "../stream-parser/indexed-response-parts";
 import { SseDataLineDecoder } from "../stream-parser/sse";
 import type { JsonValue, WireJsonValue } from "../types/json";
 import type {
@@ -126,19 +127,27 @@ export function parseCohereChatResponseValue(value: unknown): LlmResponse {
   }
 
   const message = asObject(root.message);
-  let content = "";
-  let reasoningContent = "";
-  for (const rawPart of readArray(message?.content) ?? []) {
+  const ordered = new IndexedResponseParts();
+  const parts = readArray(message?.content) ?? [];
+  let hasBody = false;
+  for (const [index, rawPart] of parts.entries()) {
     const part = asObject(rawPart);
-    if (!part) continue;
-    if (part.type === "text") content += readString(part.text) ?? "";
-    if (part.type === "thinking") {
-      reasoningContent +=
-        readString(part.thinking) ?? readString(part.text) ?? "";
-    }
+    if (part?.type !== "text" && part?.type !== "thinking") continue;
+    const type = part.type === "text" ? "text" : "reasoning";
+    const text =
+      (type === "reasoning" ? readString(part.thinking) : undefined) ??
+      readString(part.text) ??
+      "";
+    hasBody ||= type === "text" && !!text;
+    ordered.start(`cohere-${index}`, type, [index]);
+    ordered.append(`cohere-${index}`, text);
   }
-  if (!content) content = readString(root.text) ?? "";
-  if (!content && !message && root.text === undefined) {
+  const fallback = readString(root.text);
+  if (!hasBody && fallback) {
+    ordered.start("cohere-legacy-0", "text", [parts.length]);
+    ordered.append("cohere-legacy-0", fallback);
+  }
+  if (!message && root.text === undefined) {
     throw new Error(
       `Cohere Chat response format is invalid: ${JSON.stringify(root)}`
     );
@@ -147,8 +156,7 @@ export function parseCohereChatResponseValue(value: unknown): LlmResponse {
   const toolCalls = parseCohereToolCalls(message?.tool_calls);
   const usage = parseCohereUsage(root.usage) ?? parseCohereUsage(root.meta);
   return {
-    content,
-    ...(reasoningContent ? { reasoningContent } : {}),
+    ...ordered.result(),
     finishReason: normalizeFinishReason(
       readString(root.finish_reason) ?? readString(message?.finish_reason)
     ),
@@ -184,8 +192,11 @@ export class CohereChatStreamDecoder implements ProviderStreamDecoder {
   private readonly decoder = new SseDataLineDecoder();
   private readonly pendingTools = new Map<number, PendingToolCall>();
   private readonly toolCalls: LlmToolCall[] = [];
-  private content = "";
-  private reasoningContent = "";
+  private readonly ordered = new IndexedResponseParts();
+  private readonly contentTypes = new Map<number, "text" | "reasoning">();
+  private fallbackCount = 0;
+  private nextContentIndex = 0;
+  private fallback: { id: string; type: "text" | "reasoning" } | undefined;
   private finishReason: string | null = null;
   private usage: TokenUsage | undefined;
   private completed = false;
@@ -225,9 +236,14 @@ export class CohereChatStreamDecoder implements ProviderStreamDecoder {
         );
       }
 
-      if (type === "content-delta") {
-        events.push(...this.applyContentDelta(event));
+      if (type === "content-start" || type === "content-delta") {
+        this.applyContentEvent(event, events);
+      } else if (type === "content-end") {
+        const index = readNumber(event.index);
+        if (index !== undefined) this.ordered.end(`cohere-${index}`, events);
+        else this.endFallback(events);
       } else if (type === "tool-call-start") {
+        this.endFallback(events);
         this.startToolCall(event);
       } else if (type === "tool-call-delta") {
         this.updateToolCall(event);
@@ -246,28 +262,67 @@ export class CohereChatStreamDecoder implements ProviderStreamDecoder {
       } else {
         const legacyText = readString(event.text);
         if (legacyText) {
-          this.content += legacyText;
-          events.push({ type: "text-delta", delta: legacyText });
+          this.appendFallback("text", legacyText, events);
         }
       }
     }
     return events;
   }
 
-  private applyContentDelta(event: JsonObject): LlmStreamEvent[] {
+  private applyContentEvent(event: JsonObject, events: LlmStreamEvent[]): void {
     const content = asObject(asObject(asObject(event.delta)?.message)?.content);
-    const text = readString(content?.text);
-    const thinking = readString(content?.thinking);
-    const events: LlmStreamEvent[] = [];
-    if (text) {
-      this.content += text;
-      events.push({ type: "text-delta", delta: text });
+    if (!content) return;
+    const index = readNumber(event.index);
+    const text = readString(content.text);
+    const thinking = readString(content.thinking);
+    const type =
+      content.type === "thinking" || thinking !== undefined
+        ? "reasoning"
+        : content.type === "text"
+          ? "text"
+          : undefined;
+    if (index === undefined) {
+      if (type === "reasoning")
+        this.appendFallback("reasoning", thinking ?? text ?? "", events);
+      else if (text) this.appendFallback("text", text, events);
+      return;
     }
-    if (thinking) {
-      this.reasoningContent += thinking;
-      events.push({ type: "reasoning-delta", delta: thinking });
+    this.endFallback(events);
+    const effectiveType =
+      this.contentTypes.get(index) ??
+      type ??
+      (text !== undefined ? "text" : undefined);
+    if (!effectiveType) return;
+    this.contentTypes.set(index, effectiveType);
+    this.nextContentIndex = Math.max(this.nextContentIndex, index + 1);
+    const id = `cohere-${index}`;
+    this.ordered.start(id, effectiveType, [index], events);
+    this.ordered.append(
+      id,
+      (effectiveType === "reasoning" ? (thinking ?? text) : text) ?? "",
+      events
+    );
+  }
+
+  private appendFallback(
+    type: "text" | "reasoning",
+    text: string,
+    events: LlmStreamEvent[]
+  ): void {
+    if (!text) return;
+    if (this.fallback?.type !== type) {
+      this.endFallback(events);
+      const id = `cohere-legacy-${this.fallbackCount++}`;
+      this.ordered.start(id, type, [this.nextContentIndex++], events);
+      this.fallback = { id, type };
     }
-    return events;
+    this.ordered.append(this.fallback.id, text, events);
+  }
+
+  private endFallback(events: LlmStreamEvent[]): void {
+    if (!this.fallback) return;
+    this.ordered.end(this.fallback.id, events);
+    this.fallback = undefined;
   }
 
   private startToolCall(event: JsonObject): void {
@@ -311,15 +366,13 @@ export class CohereChatStreamDecoder implements ProviderStreamDecoder {
     for (const index of this.pendingTools.keys()) {
       events.push(...this.finishToolCall(index));
     }
+    this.ordered.endAll(events);
     this.completed = true;
     if (this.usage) events.push({ type: "usage", usage: this.usage });
     events.push({
       type: "completed",
       response: {
-        content: this.content,
-        ...(this.reasoningContent
-          ? { reasoningContent: this.reasoningContent }
-          : {}),
+        ...this.ordered.result(),
         finishReason:
           this.finishReason ?? (this.toolCalls.length ? "tool_calls" : null),
         ...(this.usage ? { usage: this.usage } : {}),
@@ -344,6 +397,7 @@ function buildCohereMessages(message: LlmMessage): WireJsonValue[] {
         buildCohereToolResultMessage(message.toolCallId, message.content),
       ];
     }
+    if (message.role === "assistant" && !message.content) return [];
     return [{ role: message.role, content: message.content }];
   }
 
@@ -360,7 +414,7 @@ function buildCohereMessages(message: LlmMessage): WireJsonValue[] {
   const text = message.content
     .filter((content) => content.type === "text")
     .map((content) => content.text)
-    .join("\n");
+    .join("");
   const images = message.content
     .filter((content) => content.type === "image")
     .map(buildCohereImagePart)
@@ -379,6 +433,13 @@ function buildCohereMessages(message: LlmMessage): WireJsonValue[] {
       },
     }));
 
+  if (
+    message.role === "assistant" &&
+    !text &&
+    !images.length &&
+    !toolCalls.length
+  )
+    return [];
   const result: CohereChatBody = { role: message.role };
   if (images.length) {
     result.content = [...(text ? [{ type: "text", text }] : []), ...images];

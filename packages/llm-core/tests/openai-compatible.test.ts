@@ -320,7 +320,7 @@ describe("OpenAI-compatible provider adapter", () => {
     }
     events.push(...decoder.finish());
 
-    expect(events).toEqual([
+    expect(events.filter((event) => !event.type.startsWith("part-"))).toEqual([
       { type: "reasoning-delta", delta: "先分析" },
       { type: "text-delta", delta: "结果" },
       {
@@ -350,6 +350,10 @@ describe("OpenAI-compatible provider adapter", () => {
         response: {
           content: "结果",
           reasoningContent: "先分析",
+          parts: [
+            { id: "part-0", type: "reasoning", text: "先分析" },
+            { id: "part-1", type: "text", text: "结果" },
+          ],
           finishReason: "tool_calls",
           usage: {
             providerUsageStatus: "reported",
@@ -407,6 +411,14 @@ describe("OpenAI-compatible provider adapter", () => {
         chunk: {
           responseId: "round-1",
           content: "first",
+          partEvents: [
+            {
+              type: "part-start",
+              index: 0,
+              part: { id: "part-0", type: "text", text: "" },
+            },
+            { type: "part-delta", partId: "part-0", delta: "first" },
+          ],
           finishReason: "stop",
           reasoningContent: undefined,
           usage: undefined,
@@ -438,18 +450,36 @@ describe("OpenAI-compatible provider adapter", () => {
           responseId: "round-2",
           content: "second",
           reasoningContent: "think",
+          partEvents: [
+            { type: "part-delta", partId: "part-0", delta: "second" },
+            { type: "part-end", partId: "part-0" },
+            {
+              type: "part-start",
+              index: 1,
+              part: { id: "part-1", type: "reasoning", text: "" },
+            },
+            { type: "part-delta", partId: "part-1", delta: "think" },
+          ],
           finishReason: "stop",
           usage: undefined,
         },
       },
     ]);
     expect(events.filter((event) => event.type === "completed")).toEqual([]);
-    expect(decoder.push(new TextEncoder().encode("data: [DONE]\n\n"))).toEqual([
+    expect(
+      decoder
+        .push(new TextEncoder().encode("data: [DONE]\n\n"))
+        .filter((event) => event.type === "completed")
+    ).toEqual([
       {
         type: "completed",
         response: {
           content: "firstsecond",
           reasoningContent: "think",
+          parts: [
+            { id: "part-0", type: "text", text: "firstsecond" },
+            { id: "part-1", type: "reasoning", text: "think" },
+          ],
           finishReason: "stop",
           usage: {
             providerUsageStatus: "reported",

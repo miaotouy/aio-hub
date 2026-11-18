@@ -126,6 +126,67 @@ describe("generation parameter wire contracts", () => {
   });
 });
 
+it("omits reasoning-only history when the target cannot encode it, while Gemini keeps native signed parts", () => {
+  const signature = { thoughtSignature: "opaque", text: "" };
+  const request: LlmRequest = {
+    model: "test-model",
+    messages: [
+      ...messages,
+      {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "hidden" },
+          { type: "text", text: "" },
+        ],
+        metadata: { geminiReplayParts: [signature] },
+      },
+      { role: "user", content: "Follow-up" },
+    ],
+  };
+  expect(buildOpenAiCompatibleBody(request).messages).toEqual([
+    { role: "user", content: "Hello" },
+    { role: "user", content: "Follow-up" },
+  ]);
+  expect(buildAnthropicMessagesBody(request).messages).toEqual(
+    buildOpenAiCompatibleBody(request).messages
+  );
+  expect(buildCohereChatBody(request).messages).toEqual(
+    buildOpenAiCompatibleBody(request).messages
+  );
+  expect(buildOpenAiResponsesBody(request).input).toEqual(
+    buildOpenAiCompatibleBody(request).messages
+  );
+  const google = (value: LlmRequest) =>
+    buildGoogleGenerateContentRequest(
+      {
+        provider: "gemini",
+        baseUrl: "https://example.test/",
+      },
+      value
+    ).body;
+  expect(google(request)).toMatchObject({
+    kind: "json",
+    value: {
+      contents: [
+        { role: "user", parts: [{ text: "Hello" }] },
+        { role: "model", parts: [signature] },
+        { role: "user", parts: [{ text: "Follow-up" }] },
+      ],
+    },
+  });
+  const unsigned = structuredClone(request);
+  unsigned.messages[1].metadata = undefined;
+  expect(google(unsigned)).toMatchObject({
+    kind: "json",
+    value: {
+      contents: [
+        { role: "user", parts: [{ text: "Hello" }] },
+        { role: "user", parts: [{ text: "Follow-up" }] },
+      ],
+    },
+  });
+});
+
 describe("model output budgets", () => {
   it("preserves large and omitted budgets while enforcing known model limits", () => {
     expect(limitOutputTokens(262144, undefined)).toBe(262144);

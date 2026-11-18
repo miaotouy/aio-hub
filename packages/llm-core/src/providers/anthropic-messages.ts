@@ -1,5 +1,6 @@
 import { usageReport } from "../usage";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "../output-tokens";
+import { IndexedResponseParts } from "../stream-parser/indexed-response-parts";
 import { SseDataLineDecoder } from "../stream-parser/sse";
 import type { JsonValue, WireJsonValue } from "../types/json";
 import type {
@@ -91,7 +92,7 @@ export function buildAnthropicMessagesBody(
       .filter(
         (message) => message.role !== "system" && message.role !== "developer"
       )
-      .map(buildAnthropicMessage),
+      .flatMap(buildAnthropicMessages),
     max_tokens:
       request.maxCompletionTokens ??
       request.maxTokens ??
@@ -182,16 +183,19 @@ export function parseAnthropicMessagesResponseValue(
     );
   }
 
-  let content = "";
-  let reasoningContent = "";
+  const ordered = new IndexedResponseParts();
   const toolCalls: LlmToolCall[] = [];
-  for (const rawBlock of readArray(root.content) ?? []) {
+  const rawBlocks = readArray(root.content) ?? [];
+  for (const [index, rawBlock] of rawBlocks.entries()) {
     const block = asObject(rawBlock);
     if (!block) continue;
-    if (block.type === "text") {
-      content += readString(block.text) ?? "";
-    } else if (block.type === "thinking") {
-      reasoningContent += readString(block.thinking) ?? "";
+    if (block.type === "text" || block.type === "thinking") {
+      const id = anthropicPartId(index);
+      ordered.start(id, block.type === "text" ? "text" : "reasoning", [index]);
+      ordered.append(
+        id,
+        readString(block.type === "text" ? block.text : block.thinking) ?? ""
+      );
     } else if (block.type === "tool_use") {
       const toolCall = parseAnthropicToolCall(block);
       if (toolCall) toolCalls.push(toolCall);
@@ -199,8 +203,7 @@ export function parseAnthropicMessagesResponseValue(
   }
 
   return {
-    content,
-    ...(reasoningContent ? { reasoningContent } : {}),
+    ...ordered.result(),
     finishReason: readString(root.stop_reason) ?? null,
     stopSequence: readNullableString(root.stop_sequence),
     ...(parseAnthropicUsage(root.usage)
@@ -210,6 +213,7 @@ export function parseAnthropicMessagesResponseValue(
     metadata: compactMetadata({
       anthropicMessageId: readString(root.id),
       anthropicModel: readString(root.model),
+      anthropicReplayBlocks: replayableAnthropicBlocks(rawBlocks),
     }),
   };
 }
@@ -256,8 +260,8 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
   private readonly decoder = new SseDataLineDecoder();
   private readonly pendingTools = new Map<number, PendingToolCall>();
   private readonly toolCalls: LlmToolCall[] = [];
-  private content = "";
-  private reasoningContent = "";
+  private readonly ordered = new IndexedResponseParts();
+  private readonly blocks = new Map<number, JsonObject>();
   private stopReason: string | null = null;
   private stopSequence: string | null = null;
   private rawUsage: JsonObject | undefined;
@@ -310,7 +314,9 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
       } else if (type === "content_block_delta") {
         events.push(...this.applyContentDelta(event));
       } else if (type === "content_block_stop") {
-        events.push(...this.finishToolCall(readNumber(event.index) ?? 0));
+        const index = readNumber(event.index) ?? 0;
+        this.ordered.end(anthropicPartId(index), events);
+        events.push(...this.finishToolCall(index));
       } else if (type === "message_delta") {
         const delta = asObject(event.delta);
         if (delta) {
@@ -331,7 +337,8 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
     const block = asObject(event.content_block);
     if (!block) return [];
     const index = readNumber(event.index) ?? 0;
-    if (block.type === "tool_use") {
+    this.blocks.set(index, block);
+    if (block.type === "tool_use" || block.type === "server_tool_use") {
       this.pendingTools.set(index, {
         id: readString(block.id) ?? "",
         name: readString(block.name) ?? "",
@@ -339,50 +346,79 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
       });
       return [];
     }
-    if (block.type === "text") {
-      const delta = readString(block.text);
-      if (delta) {
-        this.content += delta;
-        return [{ type: "text-delta", delta }];
-      }
+    const events: LlmStreamEvent[] = [];
+    if (block.type === "text" || block.type === "thinking") {
+      const id = anthropicPartId(index);
+      this.ordered.start(
+        id,
+        block.type === "text" ? "text" : "reasoning",
+        [index],
+        events
+      );
+      this.ordered.append(
+        id,
+        readString(block.type === "text" ? block.text : block.thinking) ?? "",
+        events
+      );
     }
-    if (block.type === "thinking") {
-      const delta = readString(block.thinking);
-      if (delta) {
-        this.reasoningContent += delta;
-        return [{ type: "reasoning-delta", delta }];
-      }
-    }
-    return [];
+    return events;
   }
 
   private applyContentDelta(event: JsonObject): LlmStreamEvent[] {
     const delta = asObject(event.delta);
     if (!delta) return [];
+    const index = readNumber(event.index) ?? 0;
     const type = readString(delta.type);
-    if (type === "text_delta") {
-      const text = readString(delta.text);
-      if (!text) return [];
-      this.content += text;
-      return [{ type: "text-delta", delta: text }];
-    }
-    if (type === "thinking_delta") {
-      const thinking = readString(delta.thinking);
-      if (!thinking) return [];
-      this.reasoningContent += thinking;
-      return [{ type: "reasoning-delta", delta: thinking }];
-    }
     if (type === "input_json_delta") {
-      const tool = this.pendingTools.get(readNumber(event.index) ?? 0);
+      const tool = this.pendingTools.get(index);
       if (tool) tool.input += readString(delta.partial_json) ?? "";
+      return [];
     }
-    return [];
+    if (
+      type !== "text_delta" &&
+      type !== "thinking_delta" &&
+      type !== "signature_delta"
+    )
+      return [];
+    const textBlock = type === "text_delta";
+    const field = textBlock
+      ? "text"
+      : type === "thinking_delta"
+        ? "thinking"
+        : "signature";
+    const text = readString(delta[field]);
+    if (!text) return [];
+    const block = this.blocks.get(index) ?? {
+      type: textBlock ? "text" : "thinking",
+    };
+    if (block.type !== (textBlock ? "text" : "thinking")) return [];
+    this.blocks.set(index, block);
+    block[field] = (readString(block[field]) ?? "") + text;
+    const events: LlmStreamEvent[] = [];
+    if (field !== "signature") {
+      const id = anthropicPartId(index);
+      // Some compatible endpoints omit start events.
+      this.ordered.start(id, textBlock ? "text" : "reasoning", [index], events);
+      this.ordered.append(id, text, events);
+    }
+    return events;
   }
 
   private finishToolCall(index: number): LlmStreamEvent[] {
     const pending = this.pendingTools.get(index);
     if (!pending) return [];
     this.pendingTools.delete(index);
+    const block = this.blocks.get(index);
+    if (block) {
+      try {
+        block.input = JSON.parse(pending.input || "{}");
+      } catch {
+        // Preserve the existing tool-call error path for malformed arguments.
+        // Such a block is not a complete native replay candidate.
+        delete block.input;
+      }
+    }
+    if (block?.type === "server_tool_use") return [];
     const toolCall: LlmToolCall = {
       id: pending.id,
       type: "function",
@@ -417,15 +453,20 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
     for (const index of this.pendingTools.keys()) {
       events.push(...this.finishToolCall(index));
     }
+    this.ordered.endAll(events);
     this.completed = true;
+    const rawBlocks = [...this.blocks.entries()]
+      .sort(([left], [right]) => left - right)
+      .map(([, block]) => block);
+    const replayBlocks = replayableAnthropicBlocks(rawBlocks);
     const usage = parseAnthropicUsage(this.rawUsage);
     if (usage) events.push({ type: "usage", usage });
     events.push({
       type: "completed",
       response: {
-        content: this.content,
-        ...(this.reasoningContent
-          ? { reasoningContent: this.reasoningContent }
+        ...this.ordered.result(),
+        ...(replayBlocks
+          ? { metadata: { anthropicReplayBlocks: replayBlocks } }
           : {}),
         finishReason:
           this.stopReason ?? (this.toolCalls.length ? "tool_use" : null),
@@ -446,22 +487,99 @@ export const anthropicMessagesAdapter: ProviderAdapter = {
     new AnthropicMessagesStreamDecoder(context.onUsage),
 };
 
-function buildAnthropicMessage(message: LlmMessage): WireJsonValue {
-  return {
-    role: message.role === "assistant" ? "assistant" : "user",
-    content:
-      typeof message.content === "string"
-        ? message.content
-        : message.content
+function anthropicPartId(index: number): string {
+  return `anthropic-${index}`;
+}
+
+function replayableAnthropicBlocks(
+  blocks: JsonValue[]
+): JsonValue[] | undefined {
+  const nativeBlocks = blocks.map(asObject);
+  if (
+    nativeBlocks.some(
+      (block) =>
+        !block ||
+        ((block.type === "tool_use" || block.type === "server_tool_use") &&
+          block.input === undefined) ||
+        (block.type === "thinking" && !readString(block.signature))
+    )
+  )
+    return undefined;
+  return nativeBlocks.some(
+    (block) => block?.type === "thinking" || block?.type === "redacted_thinking"
+  )
+    ? blocks
+    : undefined;
+}
+
+function buildAnthropicMessages(message: LlmMessage): WireJsonValue[] {
+  const replay =
+    message.role === "assistant"
+      ? replayableAnthropicBlocks(
+          readArray(message.metadata?.anthropicReplayBlocks) ?? []
+        )
+      : undefined;
+  const canonical = message.content;
+  const content =
+    replay && matchesAnthropicReplay(message, replay)
+      ? replay
+      : typeof canonical === "string"
+        ? canonical
+        : canonical
             .map(buildAnthropicContentBlock)
-            .filter((value): value is WireJsonValue => value !== undefined),
-  };
+            .filter((value): value is WireJsonValue => value !== undefined);
+  return message.role === "assistant" &&
+    (content === "" || (Array.isArray(content) && !content.length))
+    ? []
+    : [{ role: message.role === "assistant" ? "assistant" : "user", content }];
+}
+
+/** An edit or request transform can leave a stale artifact on the message. */
+function matchesAnthropicReplay(
+  { content, reasoningContent }: LlmMessage,
+  replay: JsonValue[]
+): boolean {
+  const blocks = replay.map(asObject);
+  if (reasoningContent !== undefined) {
+    const replayReasoning = blocks
+      .filter((block) => block?.type === "thinking")
+      .map((block) => readString(block?.thinking) ?? "")
+      .join("");
+    if (reasoningContent !== replayReasoning) return false;
+  }
+  const calls = blocks.filter((block) => block?.type === "tool_use");
+  const replayText = blocks
+    .filter((block) => block?.type === "text")
+    .map((block) => readString(block?.text) ?? "")
+    .join("");
+  if (typeof content === "string")
+    return content === replayText && calls.length === 0;
+
+  let text = "";
+  const remainingCalls = new Map(
+    calls.map((block) => [readString(block?.id), block])
+  );
+  for (const part of content) {
+    if (part.type === "text" && !part.cacheControl) text += part.text;
+    else if (part.type === "tool_use") {
+      const raw = remainingCalls.get(part.id);
+      if (
+        raw?.name !== part.name ||
+        JSON.stringify(raw.input) !== JSON.stringify(part.input)
+      )
+        return false;
+      remainingCalls.delete(part.id);
+    } else if (part.type !== "reasoning") return false;
+  }
+  return remainingCalls.size === 0 && text === replayText;
 }
 
 function buildAnthropicContentBlock(
   content: LlmMessageContent
 ): WireJsonValue | undefined {
+  if (content.type === "reasoning") return undefined;
   if (content.type === "text") {
+    if (!content.text) return undefined;
     return {
       type: "text",
       text: content.text,
@@ -619,10 +737,11 @@ function buildAnthropicToolChoice(
 function messageToSystemText(message: LlmMessage): string {
   if (typeof message.content === "string") return message.content;
   return message.content
+    .filter((content) => content.type !== "reasoning")
     .map((content) =>
       content.type === "text" ? content.text : JSON.stringify(content)
     )
-    .join("\n");
+    .join("");
 }
 
 function toStopSequences(value: LlmRequest["stop"]): string[] | undefined {
@@ -649,7 +768,7 @@ function initialToolInput(value: unknown): string {
 }
 
 function compactMetadata(
-  value: Record<string, string | undefined>
+  value: Record<string, JsonValue | undefined>
 ): Record<string, JsonValue> | undefined {
   const result: Record<string, JsonValue> = {};
   for (const [key, item] of Object.entries(value)) {

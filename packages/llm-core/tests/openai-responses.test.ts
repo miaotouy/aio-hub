@@ -250,6 +250,19 @@ describe("OpenAI Responses provider adapter", () => {
     ).toEqual({
       content: "Done.",
       reasoningContent: "First summary.\n\nSecond summary.",
+      parts: [
+        {
+          id: "responses-0-summary-0",
+          type: "reasoning",
+          text: "First summary.",
+        },
+        {
+          id: "responses-0-summary-1",
+          type: "reasoning",
+          text: "Second summary.",
+        },
+        { id: "responses-1-content-0", type: "text", text: "Done." },
+      ],
       refusal: null,
       finishReason: "tool_calls",
       usage: {
@@ -326,7 +339,7 @@ describe("OpenAI Responses provider adapter", () => {
     }
     events.push(...decoder.finish());
 
-    expect(events).toEqual([
+    expect(events.filter((event) => !event.type.startsWith("part-"))).toEqual([
       { type: "reasoning-delta", delta: "分析" },
       { type: "text-delta", delta: "结果" },
       {
@@ -363,6 +376,89 @@ describe("OpenAI Responses provider adapter", () => {
     ]);
   });
 
+  it("addresses deltas by item and part, and fills completion-only content", () => {
+    const summary = { type: "summary_text", text: "why" };
+    const raw = { type: "reasoning_text", text: "detail" };
+    const output = [
+      {
+        id: "m0",
+        type: "message",
+        content: [{ type: "output_text", text: "first" }],
+      },
+      { id: "r1", type: "reasoning", summary: [summary], content: [raw] },
+      {
+        id: "m2",
+        type: "message",
+        content: [{ type: "output_text", text: "last" }],
+      },
+    ];
+    const messages = [
+      {
+        type: "response.output_item.added",
+        output_index: 1,
+        item: { id: "r1", type: "reasoning", summary: [] },
+      },
+      {
+        type: "response.reasoning_summary_part.added",
+        item_id: "r1",
+        summary_index: 0,
+        part: { ...summary, text: "" },
+      },
+      {
+        type: "response.reasoning_summary_text.delta",
+        item_id: "r1",
+        summary_index: 0,
+        delta: "wh",
+      },
+      {
+        type: "response.output_text.delta",
+        item_id: "m0",
+        output_index: 0,
+        content_index: 0,
+        delta: "first",
+      },
+      {
+        type: "response.reasoning_text.delta",
+        item_id: "r1",
+        content_index: 0,
+        delta: "detail",
+      },
+      {
+        type: "response.reasoning_summary_text.done",
+        item_id: "r1",
+        summary_index: 0,
+        text: "why",
+      },
+      { type: "response.completed", response: { status: "completed", output } },
+    ];
+    const decoder = new OpenAiResponsesStreamDecoder();
+    const events = messages.flatMap((message) =>
+      decoder.push(
+        new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`)
+      )
+    );
+    const parts: { id: string; type: string; text: string }[] = [];
+    for (const event of events) {
+      if (event.type === "part-start")
+        parts.splice(event.index, 0, { ...event.part });
+      if (event.type === "part-delta")
+        parts.find((part) => part.id === event.partId)!.text += event.delta;
+    }
+    expect(parts.map(({ type, text }) => [type, text])).toEqual([
+      ["text", "first"],
+      ["reasoning", "why"],
+      ["reasoning", "detail"],
+      ["text", "last"],
+    ]);
+    expect(events[events.length - 1]).toMatchObject({
+      type: "completed",
+      response: { parts, content: "firstlast" },
+    });
+    expect(
+      parseOpenAiResponsesResponseValue({ status: "completed", output }).parts
+    ).toEqual(parts);
+  });
+
   it("preserves GPT reasoning summary part boundaries while streaming", () => {
     const completed = {
       id: "resp_reasoning_parts",
@@ -393,7 +489,7 @@ describe("OpenAI Responses provider adapter", () => {
     const decoder = new OpenAiResponsesStreamDecoder();
     const events = decoder.push(new TextEncoder().encode(fixture));
 
-    expect(events).toEqual([
+    expect(events.filter((event) => !event.type.startsWith("part-"))).toEqual([
       { type: "reasoning-delta", delta: "**First phase**" },
       { type: "reasoning-delta", delta: "\n\n" },
       { type: "reasoning-delta", delta: "**Second phase**" },

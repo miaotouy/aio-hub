@@ -28,6 +28,7 @@ export * from "./providers/model-list";
 export * from "./stream-parser/jsonl";
 export * from "./stream-parser/provider-delta";
 export * from "./stream-parser/sse";
+export * from "./types/content";
 export * from "./types/json";
 export * from "./types/async-media";
 export * from "./types/media";

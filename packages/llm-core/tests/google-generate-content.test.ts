@@ -431,6 +431,62 @@ describe("Google GenerateContent provider adapter", () => {
     expect(response.metadata?.geminiParts).toHaveLength(4);
   });
 
+  it("keeps interleaved parts, explicit boundaries and signature-only events", () => {
+    const rawParts = [
+      [{ text: "A" }, { text: "B", thought: true }, { text: "C" }],
+      [{ text: "D" }, { text: "E" }],
+      [{ text: "", thoughtSignature: "empty-signature" }],
+      [{ text: "F" }],
+    ];
+    const decoder = new GoogleGenerateContentStreamDecoder();
+    const events = rawParts.flatMap((parts) =>
+      decoder.push(
+        new TextEncoder().encode(
+          `data: ${JSON.stringify({ candidates: [{ content: { parts } }] })}\n\n`
+        )
+      )
+    );
+    events.push(...decoder.finish());
+
+    const replayed: { id: string; type: string; text: string }[] = [];
+    const ended = new Set<string>();
+    for (const event of events) {
+      if (event.type === "part-start")
+        replayed.splice(event.index, 0, { ...event.part });
+      if (event.type === "part-delta") {
+        expect(ended.has(event.partId)).toBe(false);
+        replayed.find((part) => part.id === event.partId)!.text += event.delta;
+      }
+      if (event.type === "part-end") ended.add(event.partId);
+    }
+    expect(replayed.map(({ type, text }) => [type, text])).toEqual([
+      ["text", "A"],
+      ["reasoning", "B"],
+      ["text", "CD"],
+      ["text", "E"],
+      ["text", "F"],
+    ]);
+    expect(ended).toEqual(new Set(replayed.map((part) => part.id)));
+    expect(events[events.length - 1]).toMatchObject({
+      type: "completed",
+      response: {
+        parts: replayed,
+        content: "ACDEF",
+        reasoningContent: "B",
+        metadata: { geminiParts: rawParts.flat() },
+      },
+    });
+    expect(
+      parseGoogleGenerateContentResponseValue({
+        candidates: [{ content: { parts: rawParts[0] } }],
+      }).parts
+    ).toEqual(
+      replayed
+        .slice(0, 3)
+        .map((part, index) => ({ ...part, text: ["A", "B", "C"][index] }))
+    );
+  });
+
   it("decodes byte-split SSE thought, text, tools and usage", () => {
     const values = [
       {
@@ -478,7 +534,7 @@ describe("Google GenerateContent provider adapter", () => {
     }
     events.push(...decoder.finish());
 
-    expect(events).toEqual([
+    expect(events.filter((event) => !event.type.startsWith("part-"))).toEqual([
       { type: "reasoning-delta", delta: "分析" },
       {
         type: "usage",
@@ -508,6 +564,10 @@ describe("Google GenerateContent provider adapter", () => {
         response: {
           content: "结果",
           reasoningContent: "分析",
+          parts: [
+            { id: "part-0", type: "reasoning", text: "分析" },
+            { id: "part-1", type: "text", text: "结果" },
+          ],
           finishReason: "stop",
           usage: {
             providerUsageStatus: "reported",

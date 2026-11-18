@@ -1,3 +1,4 @@
+import type { MessagePartEvent } from "./content";
 import type { JsonValue } from "./json";
 import type { LlmRequest } from "./request";
 import type {
@@ -19,6 +20,8 @@ export interface ProviderProfile {
 
 /** One decoded OpenAI-compatible chunk, available when explicitly requested. */
 export interface LlmResponseChunk {
+  /** Ordered visible-content events decoded from this chunk, when present. */
+  partEvents?: MessagePartEvent[];
   responseId?: string;
   content?: string;
   reasoningContent?: string;
@@ -27,6 +30,7 @@ export interface LlmResponseChunk {
 }
 
 export type LlmStreamEvent =
+  | MessagePartEvent
   | { type: "response-chunk"; chunk: LlmResponseChunk }
   | { type: "text-delta"; delta: string }
   | { type: "reasoning-delta"; delta: string }

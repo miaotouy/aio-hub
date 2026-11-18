@@ -1,9 +1,11 @@
+import type { MessagePartEvent } from "../types/content";
 import { usageReport, mergeTokenUsage } from "../usage";
 import {
   usesOpenAiReasoning,
   usesAnthropicThinking,
   usesOpenAiCompletionTokens,
 } from "./sampling-compatibility";
+import { ContinuousResponseParts } from "../stream-parser/continuous-response-parts";
 import { SseDataLineDecoder } from "../stream-parser/sse";
 import type { JsonValue, WireJsonValue } from "../types/json";
 import type {
@@ -93,11 +95,27 @@ export function buildOpenAiCompatibleRequest(
 
 export function buildOpenAiCompatibleBody(
   request: LlmRequest,
-  messages: WireJsonValue[] = request.messages.map(buildOpenAiMessage)
+  messages?: WireJsonValue[],
+  { keepEmptyAssistant = false } = {}
 ): OpenAiCompatibleBody {
   const body: OpenAiCompatibleBody = {
     model: request.model,
-    messages,
+    messages:
+      messages ??
+      request.messages.flatMap((message) => {
+        const mapped = buildOpenAiMessage(message);
+        if (
+          !keepEmptyAssistant &&
+          message.role === "assistant" &&
+          !message.prefix &&
+          !mapped.tool_calls &&
+          !mapped.reasoning_content &&
+          (mapped.content === "" ||
+            (Array.isArray(mapped.content) && !mapped.content.length))
+        )
+          return [];
+        return [mapped];
+      }),
   };
 
   assignDefined(body, "temperature", request.temperature);
@@ -223,9 +241,13 @@ export function parseOpenAiCompatibleResponseValue(
     audio: message?.audio,
   });
 
+  // This response contains independent fields rather than a sequence. Use
+  // the same text-before-reasoning convention as a single streaming delta.
+  const ordered = new ContinuousResponseParts();
+  if (!refusal) ordered.append("text", content);
+  if (reasoningContent) ordered.append("reasoning", reasoningContent);
   return {
-    content: refusal ? "" : content,
-    ...(reasoningContent ? { reasoningContent } : {}),
+    ...ordered.result(),
     refusal: refusal ?? null,
     finishReason: readString(choice.finish_reason),
     ...(usage ? { usage } : {}),
@@ -289,8 +311,7 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
     number,
     { id: string; name: string; arguments: string }
   >();
-  private content = "";
-  private reasoningContent = "";
+  private readonly ordered = new ContinuousResponseParts();
   private usage: TokenUsage | undefined;
   private finishReason: string | null | undefined;
   private completed = false;
@@ -343,8 +364,20 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
 
       const usage = parseOpenAiUsage(root?.usage);
       const finishReason = readString(choice?.finish_reason);
+      const eventStart = events.length;
+      if (text) this.ordered.append("text", text, events);
+      if (reasoning) this.ordered.append("reasoning", reasoning, events);
+      if (readArray(delta?.tool_calls)?.length) this.ordered.end(events);
       if (this.captureResponseChunks) {
-        events.push({
+        const partEvents = events
+          .slice(eventStart)
+          .filter(
+            (event): event is MessagePartEvent =>
+              event.type === "part-start" ||
+              event.type === "part-delta" ||
+              event.type === "part-end"
+          );
+        events.splice(eventStart, 0, {
           type: "response-chunk",
           chunk: {
             responseId: readString(root?.id),
@@ -352,19 +385,10 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
             reasoningContent: reasoning,
             finishReason,
             usage,
+            ...(partEvents.length ? { partEvents } : {}),
           },
         });
       }
-
-      if (text) {
-        this.content += text;
-        events.push({ type: "text-delta", delta: text });
-      }
-      if (reasoning) {
-        this.reasoningContent += reasoning;
-        events.push({ type: "reasoning-delta", delta: reasoning });
-      }
-
       this.collectToolCallDeltas(delta?.tool_calls);
       this.finishReason =
         readString(choice?.finish_reason) ?? this.finishReason;
@@ -408,10 +432,7 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
       }));
 
     const response: LlmResponse = {
-      content: this.content,
-      ...(this.reasoningContent
-        ? { reasoningContent: this.reasoningContent }
-        : {}),
+      ...this.ordered.result(),
       ...(this.finishReason !== undefined
         ? { finishReason: this.finishReason }
         : {}),
@@ -419,7 +440,10 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
       ...(toolCalls.length > 0 ? { toolCalls } : {}),
     };
 
+    const end: LlmStreamEvent[] = [];
+    this.ordered.end(end);
     return [
+      ...end,
       ...toolCalls.map((toolCall): LlmStreamEvent => ({
         type: "tool-call",
         toolCall,
@@ -443,7 +467,7 @@ export const openAiCompatibleAdapter: ProviderAdapter = {
   },
 };
 
-function buildOpenAiMessage(message: LlmMessage): WireJsonValue {
+function buildOpenAiMessage(message: LlmMessage): OpenAiCompatibleBody {
   const result: OpenAiCompatibleBody = {
     role: message.role,
   };
@@ -456,7 +480,8 @@ function buildOpenAiMessage(message: LlmMessage): WireJsonValue {
 
     for (const part of message.content) {
       const mapped = mapOpenAiContent(part);
-      if (mapped.content) content.push(mapped.content);
+      if (mapped.content && (part.type !== "text" || part.text))
+        content.push(mapped.content);
       if (mapped.toolCall) toolCalls.push(mapped.toolCall);
       if (mapped.toolResult) {
         result.content = mapped.toolResult.content;
@@ -481,6 +506,8 @@ function mapOpenAiContent(part: LlmMessageContent): {
   toolResult?: { content: WireJsonValue; toolCallId: string };
 } {
   switch (part.type) {
+    case "reasoning":
+      return {};
     case "text":
       return { content: { type: "text", text: part.text } };
     case "image":

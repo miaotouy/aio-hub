@@ -55,6 +55,7 @@ export interface LlmToolResultContent {
 
 export type LlmMessageContent =
   | LlmTextContent
+  | { type: "reasoning"; text: string }
   | LlmImageContent
   | LlmAudioContent
   | LlmVideoContent

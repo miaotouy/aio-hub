@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AnthropicMessagesStreamDecoder,
+  buildAnthropicMessagesBody,
   buildAnthropicMessagesUrl,
   buildAnthropicMessagesRequest,
   parseAnthropicMessagesResponseValue,
@@ -203,6 +204,10 @@ describe("Anthropic Messages provider adapter", () => {
     ).toEqual({
       content: "Done.",
       reasoningContent: "Analyze.",
+      parts: [
+        { id: "anthropic-0", type: "reasoning", text: "Analyze." },
+        { id: "anthropic-1", type: "text", text: "Done." },
+      ],
       finishReason: "tool_use",
       stopSequence: "END",
       usage: {
@@ -229,6 +234,96 @@ describe("Anthropic Messages provider adapter", () => {
         anthropicModel: "claude-sonnet-4-5",
       },
     });
+  });
+
+  it("replays signed thinking and redacted blocks with the original tool call", () => {
+    const blocks = [
+      { type: "text", text: "Before " },
+      { type: "thinking", thinking: "plan", signature: "sig-a+b=" },
+      { type: "redacted_thinking", data: "opaque" },
+      { type: "tool_use", id: "tool_1", name: "lookup", input: { q: "aio" } },
+      { type: "text", text: "after" },
+    ];
+    const events = decode([
+      { type: "content_block_start", index: 0, content_block: blocks[0] },
+      { type: "content_block_stop", index: 0 },
+      {
+        type: "content_block_start",
+        index: 1,
+        content_block: { type: "thinking", thinking: "", signature: "" },
+      },
+      {
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "thinking_delta", thinking: "plan" },
+      },
+      {
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "signature_delta", signature: "sig-a" },
+      },
+      {
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "signature_delta", signature: "+b=" },
+      },
+      { type: "content_block_stop", index: 1 },
+      { type: "content_block_start", index: 2, content_block: blocks[2] },
+      { type: "content_block_stop", index: 2 },
+      {
+        type: "content_block_start",
+        index: 3,
+        content_block: {
+          type: "tool_use",
+          id: "tool_1",
+          name: "lookup",
+          input: {},
+        },
+      },
+      {
+        type: "content_block_delta",
+        index: 3,
+        delta: { type: "input_json_delta", partial_json: '{"q":"aio"}' },
+      },
+      { type: "content_block_stop", index: 3 },
+      { type: "content_block_start", index: 4, content_block: blocks[4] },
+      { type: "content_block_stop", index: 4 },
+      { type: "message_stop" },
+    ]);
+    const completed = events.find(
+      (event) => event.type === "completed"
+    )!.response;
+    expect(completed.parts?.map(({ type, text }) => [type, text])).toEqual([
+      ["text", "Before "],
+      ["reasoning", "plan"],
+      ["text", "after"],
+    ]);
+    expect(completed.metadata?.anthropicReplayBlocks).toEqual(blocks);
+    const message = {
+      role: "assistant" as const,
+      content: [
+        { type: "text" as const, text: completed.content },
+        {
+          type: "tool_use" as const,
+          id: "tool_1",
+          name: "lookup",
+          input: { q: "aio" },
+        },
+      ],
+      metadata: completed.metadata,
+    };
+    expect(
+      buildAnthropicMessagesBody({
+        model: "claude-sonnet-4-5",
+        messages: [message],
+      }).messages
+    ).toEqual([{ role: "assistant", content: blocks }]);
+    expect(
+      buildAnthropicMessagesBody({
+        model: "claude-sonnet-4-5",
+        messages: [{ ...message, content: "edited" }],
+      }).messages
+    ).toEqual([{ role: "assistant", content: "edited" }]);
   });
 
   it("decodes byte-split thinking, text, parallel tools and split usage", () => {
@@ -279,7 +374,7 @@ describe("Anthropic Messages provider adapter", () => {
       { type: "message_stop" },
     ]);
 
-    expect(events).toEqual([
+    expect(events.filter((event) => !event.type.startsWith("part-"))).toEqual([
       { type: "reasoning-delta", delta: "分析" },
       { type: "text-delta", delta: "结果" },
       {
@@ -318,6 +413,10 @@ describe("Anthropic Messages provider adapter", () => {
         response: {
           content: "结果",
           reasoningContent: "分析",
+          parts: [
+            { id: "anthropic-0", type: "reasoning", text: "分析" },
+            { id: "anthropic-1", type: "text", text: "结果" },
+          ],
           finishReason: "tool_use",
           stopSequence: null,
           usage: {

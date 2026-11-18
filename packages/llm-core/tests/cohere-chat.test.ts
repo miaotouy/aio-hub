@@ -229,6 +229,10 @@ describe("Cohere Chat provider adapter", () => {
     ).toEqual({
       content: "Done.",
       reasoningContent: "Analyze.",
+      parts: [
+        { id: "cohere-0", type: "reasoning", text: "Analyze." },
+        { id: "cohere-1", type: "text", text: "Done." },
+      ],
       finishReason: "tool_calls",
       usage: {
         providerUsageStatus: "reported",
@@ -246,6 +250,37 @@ describe("Cohere Chat provider adapter", () => {
       ],
       metadata: { cohereResponseId: "response-1" },
     });
+  });
+
+  it("keeps adjacent indexed text blocks distinct even when their deltas interleave", () => {
+    const content = (type: string, index: number, text?: string) => ({
+      type,
+      index,
+      delta: {
+        message: { content: text === undefined ? { type: "text" } : { text } },
+      },
+    });
+    const events = decode([
+      content("content-start", 0),
+      content("content-delta", 0, "A"),
+      content("content-start", 1),
+      content("content-delta", 1, "B"),
+      content("content-delta", 0, "C"),
+      { type: "content-end", index: 0 },
+      { type: "content-end", index: 1 },
+      { type: "message-end", delta: { finish_reason: "COMPLETE" } },
+    ]);
+    const starts = events.filter((event) => event.type === "part-start");
+    const ends = events.filter((event) => event.type === "part-end");
+    const parts = events.find((event) => event.type === "completed")?.response
+      .parts;
+    expect(parts?.map((part) => part.text)).toEqual(["AC", "B"]);
+    expect(starts.map((event) => event.part.id)).toEqual(
+      parts?.map((part) => part.id)
+    );
+    expect(ends.map((event) => event.partId)).toEqual(
+      parts?.map((part) => part.id)
+    );
   });
 
   it("decodes byte-split text, thinking, tool calls and message-end usage", () => {
@@ -287,7 +322,7 @@ describe("Cohere Chat provider adapter", () => {
       },
     ]);
 
-    expect(events).toEqual([
+    expect(events.filter((event) => !event.type.startsWith("part-"))).toEqual([
       { type: "reasoning-delta", delta: "分析" },
       { type: "text-delta", delta: "结果" },
       {
@@ -313,6 +348,10 @@ describe("Cohere Chat provider adapter", () => {
         response: {
           content: "结果",
           reasoningContent: "分析",
+          parts: [
+            { id: "cohere-legacy-0", type: "reasoning", text: "分析" },
+            { id: "cohere-legacy-1", type: "text", text: "结果" },
+          ],
           finishReason: "tool_calls",
           usage: {
             providerUsageStatus: "reported",

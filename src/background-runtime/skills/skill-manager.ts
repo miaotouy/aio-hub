@@ -41,6 +41,9 @@ import {
   serializeSkillEnvironment,
 } from "./skill-environment";
 import { ToolRuntimeError } from "../../backend/tools/types";
+import { ProcessExecutionService } from "../host/process-execution";
+import { migrateScriptEngines } from "../../shared/runtime/process-settings";
+import type { ToolArguments } from "../../shared/runtime/tools";
 import { executeSkillScript } from "./skill-runtime";
 import {
   runCapturedProcess,
@@ -58,6 +61,8 @@ export interface SkillHost {
   builtinRoot: string | (() => Promise<string>);
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   run?: CapturedProcess;
+  processExecution?: ProcessExecutionService;
+  processSettings?(): Promise<ToolArguments>;
   platform?: NodeJS.Platform;
   home?: string;
   settingsChanged?(): void;
@@ -88,6 +93,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 const logger = createModuleLogger("backend/skills");
 export class SkillManager {
+  private readonly execution: ProcessExecutionService;
   readonly settings: SkillSettingsRepository;
   private queue = Promise.resolve<unknown>(undefined);
   private pendingOperations = 0;
@@ -111,6 +117,8 @@ export class SkillManager {
     return task;
   };
   constructor(private host: SkillHost) {
+    this.execution =
+      host.processExecution ?? new ProcessExecutionService(host.platform);
     this.settings = new SkillSettingsRepository(
       host.root,
       host.settingsChanged
@@ -291,9 +299,7 @@ export class SkillManager {
     signal?: AbortSignal
   ): Promise<string> {
     return this.enqueue(async () => {
-      const { config, manifests } = await this.agentCatalog(
-        this.operationSignal
-      );
+      const { manifests } = await this.agentCatalog(this.operationSignal);
       const id = method.startsWith("activate_")
         ? method.slice(9)
         : skillName(args.skill_id);
@@ -306,7 +312,7 @@ export class SkillManager {
       if (method.startsWith("activate_"))
         return skillInstruction(
           manifest,
-          config,
+          await this.processSettings(),
           this.host.platform ?? process.platform
         );
       const index = new Set([
@@ -772,23 +778,29 @@ export class SkillManager {
     await this.transaction([{ source: actual, name, builtin, replace }]);
     return (await parseSkill(await this.target("skills/" + name), "user"))!;
   }
+  private async processSettings() {
+    return this.host.processSettings
+      ? this.host.processSettings()
+      : migrateScriptEngines(
+          {},
+          (await this.settings.read()).config.runtimeSettings
+        );
+  }
   private async executeScript(
     manifest: SkillManifest,
     args: Record<string, unknown>
   ) {
     await this.migrateEnvironment(manifest);
-    const saved = await this.settings.read();
+    const settings = await this.processSettings();
     const environment = await readSkillEnvironment(manifest);
     return executeSkillScript(
       manifest,
-      {
-        ...args,
-        runtimeSettings: saved.config.runtimeSettings,
-        envVars: environment.variables,
-      },
+      args,
       this.runProcess,
       this.operationSignal ?? this.controller.signal,
-      this.host.platform ?? process.platform
+      this.execution,
+      settings,
+      environment.variables
     );
   }
   private async builtinRoot(): Promise<string> {

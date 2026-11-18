@@ -1,5 +1,6 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) · SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import { ruleFromProcessApproval } from "@/shared/runtime/process-permissions";
 import { ElMessageBox } from "element-plus";
 import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
 import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
@@ -53,6 +54,16 @@ const processApproval = computed(() => {
   if (typeof details?.executable !== "string" || !Array.isArray(details.args))
     return undefined;
   return details;
+});
+const ruleDraftFor = ref("");
+const ruleDraft = computed(() => {
+  const task = selected.value;
+  if (
+    !task?.approval?.processRuleAgentId ||
+    task.approval.phase === "arbitrating"
+  )
+    return undefined;
+  return ruleFromProcessApproval(task.method, task.approval.details, "allow");
 });
 async function readSelected() {
   const id = selectedId.value;
@@ -136,7 +147,10 @@ async function poll() {
   await refresh();
   if (!disposed) timer = setTimeout(poll, 1000);
 }
-async function act(decision: "approve" | "deny" | "cancel") {
+async function act(
+  decision: "approve" | "deny" | "cancel",
+  rememberProcessRule = false
+) {
   const task = selected.value;
   if (!task || acting.value) return;
   acting.value = true;
@@ -148,6 +162,7 @@ async function act(decision: "approve" | "deny" | "cancel") {
         taskId: task.id,
         approvalId: task.approval.id,
         decision,
+        ...(rememberProcessRule ? { rememberProcessRule: true } : {}),
       });
     await refresh();
   } catch (failure) {
@@ -346,11 +361,17 @@ onUnmounted(() => {
                 <dt>执行时限</dt>
                 <dd>{{ Number(processApproval.timeoutMs) / 1000 }} 秒</dd>
               </dl>
-              <h5>命令参数</h5>
+              <h5>
+                {{
+                  typeof processApproval.script === "string"
+                    ? `完整 ${processApproval.shell} 脚本`
+                    : "命令参数"
+                }}
+              </h5>
               <pre>{{
-                (processApproval.args as unknown[])
-                  .map((arg) => String(arg))
-                  .join("\n")
+                typeof processApproval.script === "string"
+                  ? processApproval.script
+                  : JSON.stringify(processApproval.args, null, 2)
               }}</pre>
             </template>
             <template v-else-if="selected.approval.kind === 'tool'">
@@ -362,17 +383,53 @@ onUnmounted(() => {
             <pre v-else>{{
               JSON.stringify(selected.approval.details, null, 2)
             }}</pre>
-            <div class="task-actions">
-              <el-button
-                type="primary"
-                :disabled="acting"
-                @click="act('approve')"
-                >批准执行</el-button
+            <p v-if="selected.approval.phase === 'arbitrating'">
+              AI 正在审核此请求。
+            </p>
+            <template v-else>
+              <div class="task-actions">
+                <el-button
+                  type="primary"
+                  :disabled="acting"
+                  @click="act('approve')"
+                  >{{ processApproval ? "仅本次允许" : "批准执行" }}</el-button
+                >
+                <el-button :disabled="acting" @click="act('deny')">{{
+                  processApproval ? "仅本次拒绝" : "拒绝"
+                }}</el-button>
+                <el-button
+                  v-if="ruleDraft"
+                  :disabled="acting"
+                  @click="ruleDraftFor = selected.approval.id"
+                  >保存规则</el-button
+                >
+              </div>
+              <div
+                v-if="ruleDraft && ruleDraftFor === selected.approval.id"
+                class="task-approval"
               >
-              <el-button :disabled="acting" @click="act('deny')"
-                >拒绝</el-button
-              >
-            </div>
+                <p>
+                  将上方的程序、{{
+                    ruleDraft.method === "shell" ? "完整脚本" : "参数数组"
+                  }}和工作目录保存到当前智能体的进程规则。
+                </p>
+                <div class="task-actions">
+                  <el-button :disabled="acting" @click="act('approve', true)"
+                    >保存并允许</el-button
+                  >
+                  <el-button
+                    type="danger"
+                    plain
+                    :disabled="acting"
+                    @click="act('deny', true)"
+                    >保存并拒绝</el-button
+                  >
+                  <el-button :disabled="acting" @click="ruleDraftFor = ''"
+                    >取消</el-button
+                  >
+                </div>
+              </div>
+            </template>
           </section>
           <div v-if="active(selected)" class="task-actions">
             <el-button :disabled="acting" @click="act('cancel')"

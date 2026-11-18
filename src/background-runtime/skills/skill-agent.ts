@@ -1,13 +1,14 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import os from "node:os";
-import { resolveTerminalEnvironment } from "../../shared/skills/host-environment";
+import { defaultShell } from "../host/process-execution";
+import { scriptEngines } from "../../shared/runtime/process-settings";
+import type { ToolArguments } from "../../shared/runtime/tools";
 import type { SkillManifest } from "../../shared/skills/types";
-import type { SkillManagerConfig } from "../../shared/runtime/skill-settings";
 /** Disclosure is derived from saved domain state, with no absolute resource or runtime paths. */
 export function skillInstruction(
   manifest: SkillManifest,
-  config: SkillManagerConfig,
+  settings: ToolArguments,
   platform: NodeJS.Platform
 ): string {
   const parts = [
@@ -44,21 +45,17 @@ export function skillInstruction(
       : platform === "darwin"
         ? "macos"
         : platform;
-  const terminal = resolveTerminalEnvironment(
-    nativePlatform,
-    config.terminalPreferences
-  );
-  const basename = (command: string, fallback: string) =>
-    command.split(/[\\/]/).pop() || fallback;
-  const runtime = config.runtimeSettings;
+  const shell = defaultShell(settings, platform);
+  const engines = Object.values(scriptEngines).map(({ field, label }) => {
+    const command = settings[field];
+    return `${label}: ${typeof command === "string" && command ? command.split(/[\\/]/).pop() : "自动检测"}`;
+  });
   parts.push(
     "\n### 宿主环境信息",
     `- 操作系统: ${os.type()} ${os.release()} (${nativePlatform})`,
     `- 系统架构: ${os.arch()}`,
-    `- 默认 Shell: ${terminal.shellDesc}`,
-    `- 命令链接: ${terminal.chainStyle}`,
-    `- 路径风格: ${terminal.pathStyle}`,
-    `- 运行时命令: ${basename(runtime.javascript.command, "bun / node (自动检测)")}, ${basename(runtime.python.command, nativePlatform === "windows" ? "python / python3 (自动检测)" : "python3 / python (自动检测)")}, ${basename(runtime.shell.command, "bash (自动检测)")}, ${basename(runtime.powershell.command, nativePlatform === "windows" ? "powershell / pwsh (自动检测)" : "pwsh / powershell (自动检测)")}`,
+    `- 默认 Shell: ${shell}；命令独立执行，路径使用宿主绝对路径。`,
+    `- 脚本引擎: ${engines.join("；")}`,
     "- 调用脚本请使用 skill:system.skill_run_script；原生命令使用相应文件或进程工具。",
     "- Skill 中的 npx 示例需按已公开的脚本和工具参数转换调用。",
     "</skill_context>"

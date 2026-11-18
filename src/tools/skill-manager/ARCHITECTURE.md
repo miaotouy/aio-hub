@@ -1,6 +1,6 @@
 # Skill Manager 架构
 
-> 更新日期：2026-11-08。当前处于后台运行时重构阶段，整体进度见[施工计划](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
+> 更新日期：2026-11-18。当前处于后台运行时重构阶段，整体进度见[施工计划](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 
 技能清单、脚本、运行时与包安装的数据契约见 [`shared/skills/types.ts`](../../shared/skills/types.ts)。
 
@@ -31,7 +31,8 @@
 | `src/background-runtime/skills/skill-files.ts`       | 路径约束、frontmatter、资源索引和有界目录扫描    |
 | `src/background-runtime/skills/skill-packages.ts`    | 本地／ZIP／Git 包探测、下载解包和准备工作区      |
 | `src/background-runtime/skills/skill-environment.ts` | 环境快照、dotenv 解析及无损序列化                |
-| `src/background-runtime/skills/skill-runtime.ts`     | 运行时探测、参数拆分及脚本执行                   |
+| `src/background-runtime/skills/skill-runtime.ts`     | 技能脚本路径、字面参数及输出适配                 |
+| `src/background-runtime/host/process-execution.ts`   | 共用的解释器解析、PATH 和一次性进程执行          |
 
 `BackendServices` 通过 `createSkillTools` 注册管理和 Agent 服务；`skill:system` 声明对 `skill-manager` 的依赖，复用同一个所有者。两端宿主只通过私有 `context.skills.builtinRoot` 能力提供打包模板目录；应用数据根沿用后台初始化时的宿主路径。生产代码已移除独立 Electron Skill 实例和 Rust Skill 命令实现。
 
@@ -127,3 +128,9 @@ Agent 的目标披露方式继续沿用：摘要进入 `activate_<name>` 方法�
 - `src/backend/skills/management.test.ts`：管理服务的回执恢复、临时资源读取、任务存储隐私、调用边界、取消与物理排空。
 - `src/tools/skill-manager/__tests__/skill-manager.refresh.test.ts`：目录刷新失败与成功重试的投影行为。
 - 两端真实桌面使用隔离数据验证生产安装弹窗、资源编辑、脚本、刷新重连、取消与 ZIP 下载安装。
+
+## 脚本引擎
+
+技能工作台与 Agent 的 `skill:system.skill_run_script` 共用「进程与脚本」保存的 JS/TS、Python、Shell 和 PowerShell 引擎。后台按脚本扩展名选择引擎，将脚本路径和字面参数交给共用进程执行服务，工作目录为技能根目录。原有技能授权、取消、超时和 4 MiB 输出上限保留；技能自身的环境变量只注入本次进程。
+
+启动时从旧 Skill 配置补齐未设置的共享引擎路径；旧字段仅供兼容迁移。技能管理的扫描设置提供「配置脚本引擎」入口。通用进程权限只影响 `process.run` 和 `process.shell`；技能 Agent 方法继续按已绑定技能和 `scripts/` 索引校验，等待审批结束后重新读取启用状态。

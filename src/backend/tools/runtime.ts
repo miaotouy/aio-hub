@@ -1,6 +1,16 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { isAgentId } from "../../shared/agents/identity";
+import {
+  isProcessPermissions,
+  matchesProcessRule,
+  maxProcessRules,
+  ruleFromProcessApproval,
+  type ProcessPermissions,
+  type ProcessPermissionsSnapshot,
+  type ProcessPermissionsSave,
+} from "../../shared/runtime/process-permissions";
 import { unavailableTool } from "./unavailable";
 import { validateLegacyAsyncMetadata } from "./legacy-async";
 import {
@@ -51,6 +61,7 @@ import {
   type ToolAgentRepository,
   assertAgentBinding,
   isRuleApproved,
+  resolveSavedAgent,
 } from "./agent-policy";
 import {
   validateArguments,
@@ -245,6 +256,8 @@ export class BackendToolRuntime {
         ) ||
         (approval.policyOwner !== undefined &&
           approval.policyOwner !== "backend") ||
+        (approval.processRuleAgentId !== undefined &&
+          !isAgentId(approval.processRuleAgentId)) ||
         (approval.phase !== undefined &&
           !["arbitrating", "manual"].includes(approval.phase)) ||
         (approval.expiresAt !== undefined &&
@@ -361,6 +374,15 @@ export class BackendToolRuntime {
     )
       throw new ToolRuntimeError("INVALID_STORAGE", "工具运行记录格式无效");
     validateArguments(value.settings.tools);
+    if (value.settings.processPermissions !== undefined) {
+      validateArguments(value.settings.processPermissions);
+      for (const [agentId, permissions] of Object.entries(
+        value.settings.processPermissions
+      )) {
+        if (!isAgentId(agentId) || !isProcessPermissions(permissions))
+          throw new ToolRuntimeError("INVALID_STORAGE", "进程权限配置格式无效");
+      }
+    }
     const ids = new Set<string>(),
       operations = new Set<string>();
     for (const record of value.tasks) {
@@ -501,7 +523,7 @@ export class BackendToolRuntime {
       toolId,
       {
         ...this.state.settings.tools[toolId]?.settings,
-        ...structuredClone(settings),
+        ...(toolId === "process" ? {} : structuredClone(settings)),
       },
       signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
     );
@@ -655,6 +677,11 @@ export class BackendToolRuntime {
           this.agents,
           (input as ToolAgentTaskCommand).agent
         );
+      if (admission && input.toolId === "process" && !boundary) {
+        const permissions = this.savedProcessPermissions(admission.agent.id);
+        if (permissions)
+          admission.policy.processPermissions = structuredClone(permissions);
+      }
       if (admission && recentUserMessage !== undefined)
         admission.recentUserMessage = recentUserMessage;
       const policy = admission?.policy;
@@ -677,7 +704,9 @@ export class BackendToolRuntime {
       if (policy) assertAgentBinding(policy, input.toolId, input.method);
       executionSettings = structuredClone({
         ...this.state.settings.tools[input.toolId]?.settings,
-        ...(policy?.toolSettings?.[input.toolId] ?? {}),
+        ...(input.toolId === "process"
+          ? {}
+          : policy?.toolSettings?.[input.toolId]),
       });
       // Validate the same effective arguments that will be used for approval and invocation.
       let requestArgs = input.args;
@@ -885,6 +914,13 @@ export class BackendToolRuntime {
           ...(admission
             ? {
                 agent: structuredClone(admission.agent),
+                ...(command.toolId === "process" && !boundary
+                  ? {
+                      processPermissions: structuredClone(
+                        admission.policy.processPermissions
+                      ),
+                    }
+                  : {}),
                 authorizeMethod: (method: string) =>
                   assertAgentBinding(admission.policy, command.toolId, method),
               }
@@ -926,7 +962,7 @@ export class BackendToolRuntime {
                 },
               }
             : {}),
-          requestApproval: async (prompt, signal) => {
+          requestApproval: async (prompt, signal, manualOnly) => {
             await boundary?.authorize();
             await this.requestApproval(
               id,
@@ -939,7 +975,8 @@ export class BackendToolRuntime {
                     },
                   }
                 : prompt,
-              signal
+              signal,
+              manualOnly
             );
             await boundary?.authorize();
           },
@@ -1536,7 +1573,8 @@ export class BackendToolRuntime {
   private async requestApproval(
     id: string,
     prompt: ToolApprovalPrompt,
-    signal: AbortSignal
+    signal: AbortSignal,
+    manualOnly = false
   ) {
     signal.throwIfAborted();
     validateArguments(prompt);
@@ -1554,12 +1592,20 @@ export class BackendToolRuntime {
     )?.admission;
     const backendOwned = !!task.owner && !!admission;
     const arbitrating =
+      !manualOnly &&
       backendOwned &&
       admission.policy.decisionArbitration?.enabled === true &&
       !!this.approvalPolicy;
     const manualTimeout = backendOwned
       ? ((await this.approvalPolicy?.getManualTimeout?.(signal)) ?? null)
       : null;
+    const processRuleAgentId =
+      task.toolId === "process" &&
+      !task.source &&
+      admission?.policy.processPermissions?.mode === "rules" &&
+      ruleFromProcessApproval(task.method, prompt.details, "allow")
+        ? admission.agent.id
+        : undefined;
     const approvalId = randomUUID();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let resolve!: () => void, reject!: (error: unknown) => void;
@@ -1591,6 +1637,7 @@ export class BackendToolRuntime {
         status: "waitingApproval",
         approval: {
           ...structuredClone(prompt),
+          ...(processRuleAgentId ? { processRuleAgentId } : {}),
           id: approvalId,
           status: "pending",
           ...(backendOwned
@@ -1693,7 +1740,9 @@ export class BackendToolRuntime {
     if (
       typeof input.taskId !== "string" ||
       typeof input.approvalId !== "string" ||
-      !["approve", "deny"].includes(input.decision)
+      !["approve", "deny"].includes(input.decision) ||
+      (input.rememberProcessRule !== undefined &&
+        typeof input.rememberProcessRule !== "boolean")
     )
       throw new ToolRuntimeError(
         "INVALID_APPROVAL",
@@ -1729,6 +1778,56 @@ export class BackendToolRuntime {
           "审批请求已结束，请重新发起任务"
         );
       const next = this.copyState(command.taskId);
+      if (command.rememberProcessRule) {
+        const agentId = approval.processRuleAgentId;
+        const admission = this.state.tasks.find(
+          (record) => record.snapshot.id === task.id
+        )?.admission;
+        const rule =
+          task.toolId === "process" && !task.source
+            ? ruleFromProcessApproval(
+                task.method,
+                approval.details,
+                command.decision === "approve" ? "allow" : "deny"
+              )
+            : undefined;
+        if (
+          origin !== "manual" ||
+          !rule ||
+          !agentId ||
+          admission?.agent.id !== agentId
+        )
+          throw new ToolRuntimeError(
+            "PROCESS_RULE_UNAVAILABLE",
+            "此审批无法保存为进程规则"
+          );
+        const policy = this.savedProcessPermissions(agentId);
+        if (
+          policy?.mode !== "rules" ||
+          stable(policy as unknown as JsonValue) !==
+            stable(
+              (admission.policy.processPermissions ??
+                null) as unknown as JsonValue
+            )
+        )
+          throw new ToolRuntimeError(
+            "VERSION_CONFLICT",
+            "进程权限已更新，可以仅处理本次或重新发起命令"
+          );
+        const rules = policy.rules.filter(
+          (existing) =>
+            existing.cwd !== rule.cwd || !matchesProcessRule(existing, rule)
+        );
+        if (rules.length >= maxProcessRules)
+          throw new ToolRuntimeError(
+            "PROCESS_RULE_LIMIT",
+            "进程规则已满，请在智能体设置中清理后再添加"
+          );
+        this.writeProcessPermissions(next, agentId, {
+          mode: "rules",
+          rules: [...rules, rule],
+        });
+      }
       const target = next.tasks.find(
         (record) => record.snapshot.id === command.taskId
       )!.snapshot;
@@ -1740,6 +1839,7 @@ export class BackendToolRuntime {
       // The decision must be durable before execution can resume.
       await this.commit(next, [command.taskId]);
       this.publish(target, "running");
+      if (command.rememberProcessRule) this.notifySettings();
       if (status === "approved") waiter.resolve();
       else
         waiter.reject(
@@ -1827,9 +1927,88 @@ export class BackendToolRuntime {
       return this.toolSettingsSnapshot(input.toolId);
     });
   }
+  private savedProcessPermissions(agentId: string) {
+    const saved = this.state.settings.processPermissions;
+    return saved && Object.prototype.hasOwnProperty.call(saved, agentId)
+      ? saved[agentId]
+      : null;
+  }
+  private processPermissionsSnapshot(agent: {
+    id: string;
+    name: string;
+  }): ProcessPermissionsSnapshot {
+    const permissions = this.savedProcessPermissions(agent.id);
+    return {
+      agentId: agent.id,
+      agentName: agent.name,
+      revision: createHash("sha256")
+        .update(stable([agent.id, permissions] as unknown as JsonValue))
+        .digest("hex"),
+      permissions: structuredClone(permissions),
+    };
+  }
+  async getProcessPermissions(agentId: string) {
+    await this.initialize();
+    const agent = await resolveSavedAgent(this.agents, { id: agentId });
+    return this.processPermissionsSnapshot(agent);
+  }
+  private writeProcessPermissions(
+    state: ToolRuntimeState,
+    agentId: string,
+    permissions: ProcessPermissions | null
+  ) {
+    const grants = (state.settings.processPermissions ??= {});
+    if (permissions) grants[agentId] = permissions;
+    else delete grants[agentId];
+  }
+  async saveProcessPermissions(input: ProcessPermissionsSave) {
+    await this.initialize();
+    validateArguments(input);
+    if (
+      !isAgentId(input.agentId) ||
+      !/^[a-f0-9]{64}$/.test(input.expectedRevision) ||
+      (input.confirmFullAccess !== undefined &&
+        typeof input.confirmFullAccess !== "boolean") ||
+      (input.permissions !== null && !isProcessPermissions(input.permissions))
+    )
+      throw new ToolRuntimeError(
+        "INVALID_PROCESS_PERMISSIONS",
+        "请检查进程权限设置"
+      );
+    const command = structuredClone(input);
+    const agent = await resolveSavedAgent(this.agents, { id: command.agentId });
+    return this.transaction(async () => {
+      if (this.closing)
+        throw new ToolRuntimeError("RUNTIME_STOPPED", "后台工具服务正在退出");
+      this.assertNotRestoring();
+      const before = this.processPermissionsSnapshot(agent);
+      if (before.revision !== command.expectedRevision)
+        throw new ToolRuntimeError(
+          "VERSION_CONFLICT",
+          "进程权限已更新，请重新加载后编辑"
+        );
+      if (
+        command.permissions?.mode === "full" &&
+        before.permissions?.mode !== "full" &&
+        command.confirmFullAccess !== true
+      )
+        throw new ToolRuntimeError(
+          "PROCESS_FULL_ACCESS_CONFIRMATION",
+          "请确认完全访问的权限范围"
+        );
+      const next = this.copyState();
+      this.writeProcessPermissions(next, agent.id, command.permissions);
+      await this.commit(next, []);
+      this.notifySettings();
+      return this.processPermissionsSnapshot(agent);
+    });
+  }
+  private publicSettings({ revision, tools }: ToolRuntimeSettings) {
+    return structuredClone({ revision, tools });
+  }
   async getSettings() {
     await this.initialize();
-    return structuredClone(this.state.settings);
+    return this.publicSettings(this.state.settings);
   }
   private async applyAvailability(settings: ToolRuntimeSettings) {
     await this.registry.configureAvailability(settings.tools);
@@ -1861,7 +2040,11 @@ export class BackendToolRuntime {
         this.registry.validateSettings(id, config.settings);
       }
       const next = this.copyState();
-      next.settings = { revision: input.revision + 1, tools: input.tools };
+      next.settings = {
+        ...next.settings,
+        revision: input.revision + 1,
+        tools: input.tools,
+      };
       try {
         await this.applyAvailability(next.settings);
         await this.commit(next, []);
@@ -1880,7 +2063,7 @@ export class BackendToolRuntime {
         throw error;
       }
       this.notifySettings();
-      return structuredClone(next.settings);
+      return this.publicSettings(next.settings);
     });
   }
   shutdown(): Promise<void> {

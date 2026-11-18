@@ -70,6 +70,10 @@ export function prepareToolRestore(
     ? JSON.parse(String(local.settings_json))
     : { revision: 0, tools: {} };
   value.settings = {
+    // Restore configuration and receipts without granting another device's command permissions.
+    ...(settings.processPermissions
+      ? { processPermissions: settings.processPermissions }
+      : {}),
     revision: Math.max(settings.revision, value.settings.revision) + 1,
     tools: merge
       ? { ...value.settings.tools, ...settings.tools }

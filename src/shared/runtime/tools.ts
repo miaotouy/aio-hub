@@ -78,6 +78,7 @@ export interface ToolApprovalPrompt {
 export interface ToolApproval extends ToolApprovalPrompt {
   /** Present only on requests whose policy is owned by the backend generation. */
   policyOwner?: "backend";
+  processRuleAgentId?: string;
   phase?: "arbitrating" | "manual";
   arbitrationReason?: string;
   audit?: import("../../services/decision-arbiter/types").ArbiterAuditInfo;
@@ -91,6 +92,7 @@ export interface ToolApprovalDecision {
   taskId: string;
   approvalId: string;
   decision: "approve" | "deny";
+  rememberProcessRule?: boolean;
 }
 /** Internal parent identity, assigned by the backend generation owner. */
 export interface ToolTaskOwner {
@@ -243,6 +245,14 @@ export interface ToolRuntimeRpc {
     params: ToolSettingsSave;
     result: ToolSettingsSnapshot;
   };
+  "tools.getProcessPermissions": {
+    params: { agentId: string };
+    result: import("./process-permissions").ProcessPermissionsSnapshot;
+  };
+  "tools.saveProcessPermissions": {
+    params: import("./process-permissions").ProcessPermissionsSave;
+    result: import("./process-permissions").ProcessPermissionsSnapshot;
+  };
   "tools.getSettings": { params: null; result: ToolRuntimeSettings };
   "tools.saveSettings": {
     params: ToolRuntimeSettings;
@@ -269,6 +279,8 @@ export const TOOL_RUNTIME_METHODS = [
   "tools.resolveApproval",
   "tools.getToolSettings",
   "tools.saveToolSettings",
+  "tools.getProcessPermissions",
+  "tools.saveProcessPermissions",
   "tools.getSettings",
   "tools.saveSettings",
 ] as const satisfies readonly (keyof ToolRuntimeRpc)[];

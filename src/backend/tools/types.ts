@@ -33,11 +33,13 @@ export interface ToolCallContext {
   readonly taskId: string;
   readonly settings: Readonly<ToolArguments>;
   readonly timeoutMs?: number;
+  readonly processPermissions?: import("../../shared/runtime/process-permissions").ProcessPermissions;
   /** Backend orchestration hook; covered by the invocation lease and cancellation. */
   beforeInvoke?(
     args: ToolArguments,
     method: ToolMethodDescriptor,
-    signal: AbortSignal
+    signal: AbortSignal,
+    manualOnly?: boolean
   ): Promise<void>;
   /** Related capability checks use the accepted saved Agent policy. */
   authorizeMethod?(method: string): void;
@@ -45,7 +47,8 @@ export interface ToolCallContext {
   /** A backend-created request; the invocation signal also covers service shutdown. */
   requestApproval(
     prompt: ToolApprovalPrompt,
-    signal: AbortSignal
+    signal: AbortSignal,
+    manualOnly?: boolean
   ): Promise<void>;
 }
 export interface ToolMethod {

@@ -13,12 +13,14 @@
 // limitations under the License.
 
 import fs from "node:fs/promises";
-import { constants } from "node:fs";
-import path from "node:path";
+import {
+  executionEnvironment,
+  type ProcessExecutionService,
+} from "../host/process-execution";
+import type { ToolArguments } from "../../shared/runtime/tools";
 import type { CapturedProcess } from "../host/process-runner";
 import { skillPath } from "./skill-files";
 import type {
-  RuntimeSettings,
   SkillManifest,
   SkillScriptResult,
 } from "../../shared/skills/types";
@@ -56,112 +58,62 @@ export function splitSkillArguments(value: string): string[] {
   if (started) result.push(current);
   return result;
 }
-async function executableAvailable(
-  name: string,
-  platform: NodeJS.Platform
-): Promise<boolean> {
-  const candidates = path.isAbsolute(name)
-    ? [name]
-    : (process.env.PATH ?? "").split(path.delimiter).flatMap((base) => {
-        const file = path.join(base.replace(/^"|"$/g, ""), name);
-        return platform === "win32"
-          ? [
-              file,
-              ...(process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD")
-                .split(";")
-                .map((ext) => file + ext.toLowerCase()),
-            ]
-          : [file];
-      });
-  for (const file of candidates)
-    try {
-      if ((await fs.stat(file)).isFile()) {
-        await fs.access(
-          file,
-          platform === "win32" ? constants.F_OK : constants.X_OK
-        );
-        return true;
-      }
-    } catch {
-      /* Try the next candidate. */
-    }
-  return false;
-}
 export async function executeSkillScript(
   manifest: SkillManifest,
   args: Record<string, unknown>,
   run: CapturedProcess,
   signal: AbortSignal,
-  platform: NodeJS.Platform
+  execution: ProcessExecutionService,
+  settings: Readonly<ToolArguments>,
+  variables: Record<string, string>
 ): Promise<SkillScriptResult> {
   if (typeof args.scriptName !== "string" || !args.scriptName)
     throw new Error("请选择技能脚本");
   const base = await skillPath(manifest.basePath, "scripts");
   const script = await skillPath(base, args.scriptName.replace(/\\/g, "/"));
   if (!(await fs.stat(script)).isFile()) throw new Error("技能脚本不存在");
-  const extension = path.extname(script).toLowerCase();
-  const settings = (args.runtimeSettings ?? {}) as Partial<RuntimeSettings>;
-  let configured: unknown,
-    candidates: string[],
-    prefix: string[] = [];
-  if ([".js", ".ts"].includes(extension)) {
-    configured = settings.javascript?.command;
-    candidates = ["bun", "node"];
-  } else if (extension === ".py") {
-    configured = settings.python?.command;
-    candidates =
-      platform === "win32" ? ["python", "python3"] : ["python3", "python"];
-  } else if ([".sh", ".bash"].includes(extension)) {
-    configured = settings.shell?.command;
-    candidates = ["bash", "sh"];
-  } else if (extension === ".ps1") {
-    configured = settings.powershell?.command;
-    candidates =
-      platform === "win32" ? ["powershell", "pwsh"] : ["pwsh", "powershell"];
-    prefix = ["-NoLogo", "-NoProfile", "-NonInteractive", "-File"];
-  } else throw new Error("不支持的脚本类型: " + extension);
-  let command = typeof configured === "string" ? configured.trim() : "";
-  if (!command)
-    for (const candidate of candidates)
-      if (await executableAvailable(candidate, platform)) {
-        command = candidate;
-        break;
-      }
-  if (!command)
-    throw new Error(
-      "未检测到技能脚本运行时，请在技能设置中配置 " + candidates.join(" / ")
-    );
+  const env = executionEnvironment(settings);
+  const invocation = await execution.script(script, settings, env);
+  // Skill variables apply to this process only, after resolving the executable.
+  for (const [key, value] of Object.entries(variables)) {
+    if (
+      !key ||
+      /[=\0]/.test(key) ||
+      typeof value !== "string" ||
+      value.includes("\0")
+    )
+      throw new Error("脚本环境变量格式无效");
+    const existing =
+      process.platform === "win32"
+        ? Object.keys(env).find(
+            (name) => name.toLowerCase() === key.toLowerCase()
+          )
+        : key;
+    if (existing !== undefined) delete env[existing];
+    Object.defineProperty(env, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
   const seconds = args.timeoutSecs == null ? 60 : Number(args.timeoutSecs);
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 1800)
     throw new Error("脚本超时需为 1–1800 秒");
   if (args.args != null && typeof args.args !== "string")
     throw new Error("脚本参数需为文本");
-  const env: Record<string, string> = Object.create(null);
-  if (args.envVars != null) {
-    if (typeof args.envVars !== "object" || Array.isArray(args.envVars))
-      throw new Error("脚本环境变量格式无效");
-    for (const [key, value] of Object.entries(args.envVars)) {
-      if (
-        !key ||
-        /[=\0]/.test(key) ||
-        typeof value !== "string" ||
-        value.includes("\0")
-      )
-        throw new Error("脚本环境变量格式无效");
-      env[key] = value;
-    }
-  }
   const started = Date.now();
-  const result = await run(
-    command,
-    [...prefix, script, ...splitSkillArguments((args.args as string) ?? "")],
+  const result = await execution.run(
+    invocation.executable,
+    [...invocation.args, ...splitSkillArguments((args.args as string) ?? "")],
     {
       cwd: manifest.basePath,
       env,
       timeoutMs: seconds * 1000,
       maxOutputBytes: 4 * 1024 ** 2,
       signal,
-    }
+    },
+    run
   );
   return {
     success: result.exitCode === 0,

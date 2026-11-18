@@ -521,10 +521,10 @@ export class BackendToolRegistry {
         const result = await method.invoke(prepared.args, {
           ...context,
           signal,
-          async requestApproval(prompt, approvalSignal) {
+          async requestApproval(prompt, approvalSignal, manualOnly) {
             const resume = pauseTimeout();
             try {
-              await context.requestApproval(prompt, approvalSignal);
+              await context.requestApproval(prompt, approvalSignal, manualOnly);
             } finally {
               resume();
             }

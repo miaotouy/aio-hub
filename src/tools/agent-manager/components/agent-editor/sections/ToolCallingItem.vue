@@ -15,6 +15,8 @@
 -->
 
 <script setup lang="ts">
+import ProcessPermissionsButton from "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue";
+import ProcessEnvironmentButton from "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue";
 import { computed, ref, markRaw, inject } from "vue";
 import { ArrowDown, CopyDocument, Edit, Files } from "@element-plus/icons-vue";
 import { Cpu, Power, Zap } from "lucide-vue-next";
@@ -36,6 +38,10 @@ const emit = defineEmits<{
   (e: "toggle-expand"): void;
 }>();
 
+const savedAgent = inject<{ id: string } | undefined>(
+  "agent-instance",
+  undefined
+);
 const editForm = inject<any>("agent-edit-form");
 const toolsStore = useToolsStore();
 
@@ -190,8 +196,10 @@ const enabledMethodsCount = computed(() => {
 });
 
 // 配置 Schema
-const toolSettingsFields = computed(
-  () => toolCatalog.get(props.tool.toolId)?.settingsFields ?? []
+const toolSettingsFields = computed(() =>
+  props.tool.toolId === "process"
+    ? []
+    : (toolCatalog.get(props.tool.toolId)?.settingsFields ?? [])
 );
 const toolSettingsSchema = computed(() => {
   try {
@@ -355,6 +363,7 @@ const pasteToolSettings = async () => {
         </el-icon>
         <div class="tool-switch-group">
           <el-tooltip
+            v-if="tool.toolId !== 'process'"
             :content="
               isAutoApproveEnabled ? '已开启自动批准' : '点击开启自动批准'
             "
@@ -541,6 +550,7 @@ const pasteToolSettings = async () => {
                     </div>
                   </el-tooltip>
                   <el-tooltip
+                    v-if="tool.toolId !== 'process'"
                     :content="
                       isMethodAutoApproveEnabled(method.name)
                         ? '已开启自动批准'
@@ -675,6 +685,14 @@ const pasteToolSettings = async () => {
           </div>
           <pre class="preview-content">{{ toolPromptPreview }}</pre>
         </div>
+        <div v-if="tool.toolId === 'process'" class="process-actions">
+          <ProcessEnvironmentButton />
+          <ProcessPermissionsButton
+            v-if="savedAgent?.id"
+            :agent-id="savedAgent.id"
+          />
+          <span v-else>保存智能体后可配置审批权限。</span>
+        </div>
         <!-- 工具配置（如有） -->
         <template
           v-if="toolSettingsSchema.length > 0 || toolSettingsFields.length > 0"
@@ -700,6 +718,18 @@ const pasteToolSettings = async () => {
 </template>
 
 <style scoped>
+.process-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.process-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.process-actions span {
+  color: var(--text-color-secondary);
+}
 .tool-item {
   display: flex;
   justify-content: space-between;

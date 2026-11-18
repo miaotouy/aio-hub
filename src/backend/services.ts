@@ -148,6 +148,9 @@ import {
   type FileTransferRpc,
 } from "../shared/file-operator/transfers";
 import { summarizeFileRequest } from "./file-operator/audit";
+import { ProcessExecutionService } from "../background-runtime/host/process-execution";
+import { migrateScriptEngines } from "../shared/runtime/process-settings";
+import { SkillSettingsRepository } from "./skills/settings";
 import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
@@ -689,6 +692,7 @@ export class BackendServices {
       await privateAssets.initializeInputs();
       const chatOutputs = new ChatOutputFiles(root, sessions);
       await chatOutputs.initializeInputs();
+      const processExecution = new ProcessExecutionService();
       await registry.register(
         new BranchExports(root, sessions, {
           getAgent: (id) => this.agents.get(id),
@@ -773,11 +777,18 @@ export class BackendServices {
             }),
           nativeRuntimeRoot ?? root
         ).tool(),
-        createProcessTool(root, replacementJournals),
+        createProcessTool(root, replacementJournals, processExecution),
         createDistilleryTool(distilleryExecution),
         createPluginPackageTool(root, plugins, pluginRuntime, recycleFile),
         createPluginOcrTool(plugins, pluginRuntime, registry),
-        ...(skills ? createSkillTools(root, skills) : []),
+        ...(skills
+          ? createSkillTools(root, {
+              ...skills,
+              processExecution,
+              processSettings: async () =>
+                (await tools.getToolSettings("process")).settings,
+            })
+          : []),
         ...(assets ? [createAssetManagementTool(assets)] : []),
         fileTool,
         createCanvasFileTool(canvasFiles, canvasProjects, canvasRuntime),
@@ -793,6 +804,35 @@ export class BackendServices {
           : [])
       );
       await tools.initialize();
+      if (skills) {
+        const legacy = new SkillSettingsRepository(root);
+        try {
+          const { config } = await legacy.read();
+          const snapshot = await tools.getToolSettings("process");
+          const settings = migrateScriptEngines(
+            snapshot.settings,
+            config.runtimeSettings
+          );
+          if (
+            Object.keys(settings).length !==
+            Object.keys(snapshot.settings).length
+          )
+            await tools.saveToolSettings({
+              toolId: "process",
+              settings,
+              expectedRevision: snapshot.revision,
+              schemaRevision: snapshot.schemaRevision,
+            });
+        } catch (error) {
+          createModuleLogger("backend/skills").warn(
+            "无法迁移脚本引擎设置",
+            error
+          );
+        } finally {
+          await legacy.shutdown();
+        }
+      }
+
       for (const recovery of fileRecoveries) {
         if (await tools.recordFileRecovery(recovery.taskId, recovery.error))
           await replacementJournals.acknowledge(recovery.id);
@@ -814,7 +854,8 @@ export class BackendServices {
           this.withRepositoryAccess(() => tools.read(id, cursor)),
         resolveApproval: (input) =>
           this.withRepositoryAccess(() => tools.resolveApproval(input)),
-        wait: (task, cursor, signal) => tools.waitForChange(task.id, cursor, signal),
+        wait: (task, cursor, signal) =>
+          tools.waitForChange(task.id, cursor, signal),
       }),
       () => this.ready
     );
@@ -1682,6 +1723,14 @@ export class BackendServices {
         assertArguments(payload);
         return this.tools.resolveApproval(
           payload as unknown as ToolRuntimeRpc["tools.resolveApproval"]["params"]
+        );
+      case "tools.getProcessPermissions":
+        assertArguments(payload);
+        return this.tools.getProcessPermissions(payload.agentId as string);
+      case "tools.saveProcessPermissions":
+        assertArguments(payload);
+        return this.tools.saveProcessPermissions(
+          payload as unknown as ToolRuntimeRpc["tools.saveProcessPermissions"]["params"]
         );
       case "tools.getToolSettings":
         assertArguments(payload);

@@ -248,7 +248,7 @@ it("takes script runtime and variables from saved backend state and rejects call
   await configure({
     runtimeSettings: {
       ...saved.config.runtimeSettings,
-      javascript: { command: "fixture-engine" },
+      javascript: { command: process.execPath },
     },
     skillEnvVars: { demo: { FIXTURE_PRIVATE: "saved only" } },
   });
@@ -260,11 +260,11 @@ it("takes script runtime and variables from saved backend state and rejects call
     })
   ).toMatchObject({ success: true, stdout: "fixture complete" });
   expect(run).toHaveBeenLastCalledWith(
-    "fixture-engine",
+    await fs.realpath(process.execPath),
     [installed("demo", "scripts/run.js"), "literal argument"],
     expect.objectContaining({
       cwd: installed("demo", ""),
-      env: { FIXTURE_PRIVATE: "saved only" },
+      env: expect.objectContaining({ FIXTURE_PRIVATE: "saved only" }),
     })
   );
   await expect(
@@ -290,8 +290,10 @@ it("takes script runtime and variables from saved backend state and rejects call
     scriptName: "run.js",
   });
   expect(run).toHaveBeenLastCalledWith(
-    "fixture-engine",
+    await fs.realpath(process.execPath),
     expect.any(Array),
-    expect.objectContaining({ env: {} })
+    expect.objectContaining({
+      env: expect.not.objectContaining({ FIXTURE_PRIVATE: expect.anything() }),
+    })
   );
 });

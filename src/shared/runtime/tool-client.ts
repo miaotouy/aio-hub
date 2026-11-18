@@ -192,6 +192,11 @@ export function createBackendToolsClient(transport: BackendToolTransport) {
     saveToolSettings: (
       command: ToolRuntimeRpc["tools.saveToolSettings"]["params"]
     ) => transport.call("tools.saveToolSettings", command),
+    getProcessPermissions: (agentId: string) =>
+      transport.call("tools.getProcessPermissions", { agentId }),
+    saveProcessPermissions: (
+      command: ToolRuntimeRpc["tools.saveProcessPermissions"]["params"]
+    ) => transport.call("tools.saveProcessPermissions", command),
     getSettings: () => transport.call("tools.getSettings", null),
     saveSettings: (settings: ToolRuntimeRpc["tools.saveSettings"]["params"]) =>
       transport.call("tools.saveSettings", settings),

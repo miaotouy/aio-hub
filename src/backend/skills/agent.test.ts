@@ -217,7 +217,7 @@ it("discloses indexed resources and saved runtime state, preserving empty text a
   await setup({ run });
   await configure({
     runtimeSettings: {
-      javascript: { command: "fixture-runtime" },
+      javascript: { command: process.execPath },
       python: { command: "" },
       shell: { command: "" },
       powershell: { command: "" },
@@ -272,9 +272,9 @@ it("discloses indexed resources and saved runtime state, preserving empty text a
   ).toBe("saved runtime output");
   expect(run).toHaveBeenCalledOnce();
   expect(run.mock.calls[0]).toMatchObject([
-    "fixture-runtime",
+    await fs.realpath(process.execPath),
     [expect.stringContaining("run.js"), "--fixture"],
-    { env: { FIXTURE_PRIVATE: "saved-fixture" } },
+    { env: expect.objectContaining({ FIXTURE_PRIVATE: "saved-fixture" }) },
   ]);
   expect(JSON.stringify(owner.storage.value)).not.toContain("saved-fixture");
   expect(JSON.stringify(owner.storage.value)).not.toContain("forged-fixture");
@@ -333,7 +333,7 @@ it("keeps discovery and task admission responsive during scripts and retains can
   });
   await configure({
     runtimeSettings: {
-      javascript: { command: "fixture-runtime" },
+      javascript: { command: process.execPath },
       python: { command: "" },
       shell: { command: "" },
       powershell: { command: "" },
@@ -386,7 +386,7 @@ it("replays accepted operations before rediscovery and preserves results after o
   });
   await configure({
     runtimeSettings: {
-      javascript: { command: "fixture-runtime" },
+      javascript: { command: process.execPath },
       python: { command: "" },
       shell: { command: "" },
       powershell: { command: "" },

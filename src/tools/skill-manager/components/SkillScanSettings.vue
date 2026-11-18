@@ -23,80 +23,12 @@
       (store.configPending && !store.configSaving)
     "
   >
-    <!-- 终端/Shell 偏好 -->
     <div class="section">
       <div class="section-header">
-        <div class="section-title-row">
-          <h3>终端 / Shell 偏好</h3>
-        </div>
-        <p class="section-desc">
-          配置默认终端和命令链接风格。这些信息会自动注入到 Agent
-          的环境上下文中，让 AI 正确生成宿主兼容的命令。
-        </p>
+        <h3>脚本执行环境</h3>
+        <p class="section-desc">技能脚本使用「进程与脚本」中的引擎配置。</p>
       </div>
-      <div class="terminal-prefs-grid">
-        <div class="pref-item">
-          <label class="pref-label">默认 Shell</label>
-          <el-select
-            :model-value="store.config.terminalPreferences.defaultShell"
-            @update:model-value="
-              (val: string) => handleTerminalPrefChange('defaultShell', val)
-            "
-            size="small"
-          >
-            <el-option label="自动检测" value="auto-detect" />
-            <el-option label="PowerShell" value="powershell" />
-            <el-option label="cmd.exe" value="cmd" />
-            <el-option label="bash" value="bash" />
-            <el-option label="zsh" value="zsh" />
-          </el-select>
-        </div>
-        <div class="pref-item">
-          <label class="pref-label">命令链接风格</label>
-          <el-select
-            :model-value="store.config.terminalPreferences.commandChainStyle"
-            @update:model-value="
-              (val: string) =>
-                handleTerminalPrefChange('commandChainStyle', val)
-            "
-            size="small"
-          >
-            <el-option label="自动 (根据 Shell 类型推断)" value="auto" />
-            <el-option label="分号 `;` (PowerShell 风格)" value="semicolon" />
-            <el-option
-              label="双与 `&&` (cmd/bash/zsh 风格)"
-              value="ampersand"
-            />
-          </el-select>
-        </div>
-      </div>
-    </div>
-
-    <!-- 运行环境配置 -->
-    <div class="section">
-      <div class="section-header">
-        <div class="section-title-row">
-          <h3>脚本执行环境</h3>
-        </div>
-        <p class="section-desc">
-          配置 Skill 脚本的执行引擎。留空 = 自动检测（JS/TS 自动检测
-          <code>bun</code> > <code>node</code>，其余按默认命令）
-        </p>
-      </div>
-      <div class="runtime-grid">
-        <div v-for="rt in runtimeList" :key="rt.key" class="runtime-item">
-          <label class="runtime-label">{{ rt.label }}</label>
-          <el-input
-            :model-value="store.config.runtimeSettings[rt.key].command"
-            @update:model-value="
-              (val: string | number) => handleRuntimeChange(rt.key, String(val))
-            "
-            :placeholder="rt.placeholder"
-            size="small"
-            clearable
-          />
-        </div>
-      </div>
+      <ProcessEnvironmentButton>配置脚本引擎</ProcessEnvironmentButton>
     </div>
 
     <!-- 外部扫描总开关 -->
@@ -199,36 +131,16 @@
 import { ref, computed, onMounted } from "vue";
 import { Plus, Trash2, LoaderCircle } from "lucide-vue-next";
 import { useSkillManagerStore } from "../stores/skillManagerStore";
+import ProcessEnvironmentButton from "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue";
 import { skillLoader } from "../services/SkillLoader";
 import type {
   ExternalScanPath,
   WellKnownPath,
-  RuntimeSettings,
-  TerminalPreferences,
 } from "../../../shared/skills/types";
 
 const store = useSkillManagerStore();
 const loading = ref(false);
 const knownPaths = ref<WellKnownPath[]>([]);
-
-const runtimeList: {
-  key: keyof RuntimeSettings;
-  label: string;
-  placeholder: string;
-}[] = [
-  {
-    key: "javascript",
-    label: "JavaScript / TypeScript",
-    placeholder: "留空自动检测（bun > node）",
-  },
-  { key: "python", label: "Python", placeholder: "留空自动检测（python）" },
-  { key: "shell", label: "Shell / Bash", placeholder: "留空自动检测（bash）" },
-  {
-    key: "powershell",
-    label: "PowerShell",
-    placeholder: "留空自动检测（powershell）",
-  },
-];
 
 const externalScanEnabled = computed(() => store.config.externalScanEnabled);
 
@@ -241,14 +153,6 @@ const customPaths = computed(() => {
 function getPathEnabled(id: string): boolean {
   const found = store.config.externalScanPaths.find((p) => p.id === id);
   return found?.enabled ?? false;
-}
-
-async function handleRuntimeChange(key: keyof RuntimeSettings, value: string) {
-  const settings = store.config.runtimeSettings;
-  if (settings[key]) {
-    settings[key].command = value;
-    await store.saveConfig();
-  }
 }
 
 async function handleKnownPathToggle(id: string, enabled: boolean) {
@@ -306,19 +210,6 @@ async function handleRemoveCustomPath(index: number) {
 }
 
 async function handleCustomPathChange() {
-  await store.saveConfig();
-}
-
-async function handleTerminalPrefChange(
-  key: keyof TerminalPreferences,
-  value: string
-) {
-  const prefs = store.config.terminalPreferences;
-  if (key === "defaultShell") {
-    prefs.defaultShell = value as TerminalPreferences["defaultShell"];
-  } else if (key === "commandChainStyle") {
-    prefs.commandChainStyle = value as TerminalPreferences["commandChainStyle"];
-  }
   await store.saveConfig();
 }
 
@@ -473,49 +364,5 @@ onMounted(async () => {
   to {
     transform: rotate(360deg);
   }
-}
-
-.terminal-prefs-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.pref-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background-color: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
-}
-
-.pref-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-color-secondary);
-}
-
-.runtime-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.runtime-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background-color: var(--card-bg);
-  border: var(--border-width) solid var(--border-color);
-}
-
-.runtime-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-color-secondary);
 }
 </style>

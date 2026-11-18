@@ -15,6 +15,10 @@ import {
 } from "../../shared/agents/types";
 import { isAgentId } from "../../shared/agents/identity";
 import { normalizeAgentKnowledgeAccess } from "../../shared/agents/knowledge-access";
+import {
+  isProcessPermissions,
+  type ProcessPermissions,
+} from "../../shared/runtime/process-permissions";
 import type { ToolCallContext } from "./types";
 import { ToolRuntimeError, assertArguments } from "./types";
 
@@ -31,6 +35,7 @@ export interface ToolAgentPolicy {
   defaultAutoApprove: boolean;
   timeout: number;
   toolSettings?: Record<string, ToolArguments>;
+  processPermissions?: ProcessPermissions;
 }
 export interface AgentToolAdmission {
   /** Backend generation branch context, frozen with admission. */
@@ -211,6 +216,14 @@ export function validateAgentPolicy(value: ToolAgentPolicy): void {
         "智能体审批策略无效，请重新保存"
       );
   }
+  if (
+    value.processPermissions !== undefined &&
+    !isProcessPermissions(value.processPermissions)
+  )
+    throw new ToolRuntimeError(
+      "INVALID_PROCESS_PERMISSIONS",
+      "进程与脚本权限配置无效，请检查规则"
+    );
   if (value.toolSettings !== undefined) {
     assertArguments(value.toolSettings);
     for (const settings of Object.values(value.toolSettings))

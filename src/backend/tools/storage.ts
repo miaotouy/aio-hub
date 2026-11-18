@@ -14,7 +14,13 @@ export interface StoredToolTask {
 }
 export interface ToolRuntimeState {
   version: 1;
-  settings: ToolRuntimeSettings;
+  settings: ToolRuntimeSettings & {
+    /** This device's Agent grants, excluded from Agent presets and general settings RPCs. */
+    processPermissions?: Record<
+      string,
+      import("../../shared/runtime/process-permissions").ProcessPermissions
+    >;
+  };
   tasks: StoredToolTask[];
 }
 export interface ToolRuntimeStorage {

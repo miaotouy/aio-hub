@@ -1,5 +1,7 @@
 # Electron Linux 兼容性跟进清单
 
+> 本轮机器路径与连接配置见已忽略的 `.agents/local/vm-development.md`，原始现场记录保存在同目录的 `vm-docs-archive/`。
+
 > 状态：进行中
 >
 > 更新日期：2026-11-06
@@ -17,6 +19,6 @@
 ## 环境边界
 
 - Windows 使用本机工作区构建。
-- Ubuntu 使用 `/home/mty/aio-hub-electron-check` 等 Linux 原生文件系统检出；Bun 依赖安装不在 VMware 共享目录执行。
+- Ubuntu 使用独立的 Linux 原生文件系统检出，具体路径记于本地环境文档；Bun 依赖安装不在 VMware 共享目录执行。
 - 两端各自使用独立 `node_modules`、Cargo `target` 和 Electron 输出目录，可并行构建与运行。
-- Ubuntu 原检出 `/home/mty/aio-hub-Ubuntu` 的既有改动需先保存并审阅，不在该目录执行清理、覆盖或切换操作。
+- Ubuntu 原检出的既有改动需先保存并审阅，不在该目录执行清理、覆盖或切换操作。

@@ -7,7 +7,7 @@ if (-not $Vmrun) {
   $command = Get-Command vmrun.exe -ErrorAction SilentlyContinue
   if ($command) { $Vmrun = $command.Source }
   else {
-    $Vmrun = @('D:\Program Files\VMware\VMware Workstation\vmrun.exe', 'C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe', 'C:\Program Files\VMware\VMware Workstation\vmrun.exe') | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    $Vmrun = @(${env:ProgramFiles(x86)}, $env:ProgramFiles) | Where-Object { $_ } | ForEach-Object { Join-Path $_ 'VMware\VMware Workstation\vmrun.exe' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
   }
 }
 if (-not $Vmrun) { throw 'Set AIO_VM_VMRUN to the vmrun executable.' }

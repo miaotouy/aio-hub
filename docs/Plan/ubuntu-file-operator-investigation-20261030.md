@@ -1,5 +1,7 @@
 # Ubuntu Agent 文件操作器专项调查（2026-10-30）
 
+> 本轮机器路径与连接配置见已忽略的 `.agents/local/vm-development.md`，原始现场记录保存在同目录的 `vm-docs-archive/`。
+
 ## 验证入口
 
 在 Ubuntu VM 的普通用户会话中，使用生产前端资源的 Debug Tauri 实例执行测试。通过 Dev Control 进入本地文件操作器，加载应用已经注册的工具实例，将合成 `ParsedToolRequest` 交给真实 `executeToolRequests()`；随后由工具动作层调用真实 Rust IPC，并从磁盘回读结果。
@@ -63,7 +65,7 @@ AIO_DEV_CONTROL=1 bun run build:vite
 CARGO_INCREMENTAL=0 bun run test:backend --lib security_path_tests -- --nocapture
 CARGO_INCREMENTAL=0 bun run test:backend --lib agent_security -- --nocapture
 CARGO_INCREMENTAL=0 AIO_DEV_CONTROL=1 bun run tauri build --debug --no-bundle \
-  --config /home/mty/.cache/aio-compat/2026-10-29/tauri.compat.json
+  --config "${AIO_VM_TAURI_CONFIG:?设置本轮 Tauri 配置路径}"
 ```
 
 新增回归用例保护公开的路径授权、审批、磁盘修改边界和文本完整性。断言以操作结果和文件内容为主，重构内部函数后仍可复用；原有 mock 用例继续覆盖方法契约，本轮 Rust 集成和实机样例补齐真实文件系统行为。

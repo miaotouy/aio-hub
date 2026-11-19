@@ -13,12 +13,20 @@ if [[ "$CURRENT_DIR" == /mnt/hgfs/* ]]; then
     source .env
   fi
 
-  # 配置默认值（优先使用环境变量，其次回退到默认值）
-  VM_REPO="${AIO_VM_REPO:-/home/mty/aio-hub-Ubuntu}"
+  # 原生检出位置由本地环境配置
+  if [ -z "${AIO_VM_REPO:-}" ] || [[ "$AIO_VM_REPO" != /* ]]; then
+    echo "请在本地环境中设置 AIO_VM_REPO 为 VM 原生检出的绝对路径。" >&2
+    return 1
+  fi
+  VM_REPO="$AIO_VM_REPO"
   
   # 自动获取当前分支，若获取失败则回退
   CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || echo "")
-  VM_BRANCH="${AIO_VM_BRANCH:-${CURRENT_BRANCH:-codex/aio-hub-ubuntu}}"
+  VM_BRANCH="${AIO_VM_BRANCH:-$CURRENT_BRANCH}"
+  if [ -z "$VM_BRANCH" ]; then
+    echo "当前检出需要命名分支，或通过 AIO_VM_BRANCH 指定同步分支。" >&2
+    return 1
+  fi
 
   echo "⚠️ 检测到您在 VMware 共享目录下运行 ($CURRENT_DIR)"
   echo "🔄 正在自动切换到 VM 原生目录 ($VM_REPO) 并同步代码 (分支: $VM_BRANCH)..."

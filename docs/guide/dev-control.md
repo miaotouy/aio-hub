@@ -101,9 +101,9 @@ bun run dev:vm -- control click --css ".settings-btn" --instance ubuntu-probe
 bun run dev:vm -- stop --instance ubuntu-probe
 ```
 
-默认 SSH 别名为 `ubuntu-vm`；原生与共享检出路径沿用本机工作流，可通过 `AIO_VM_SSH_HOST`、`AIO_VM_REPO`、`AIO_VM_SHARED_REPO` 覆盖。截图会自动复制到宿主工作区，结果返回可预览的本地绝对路径。`batch --stdin` 可接收宿主机管道中的 JSON；`--file`、`--text-file` 等文件参数在 guest 中解析。
+通过环境变量 `AIO_VM_SSH_HOST`、`AIO_VM_REPO` 配置 SSH 别名与原生检出，`sync` 另需 `AIO_VM_SHARED_REPO`。机器配置保存在已忽略的 `.agents/local/vm-development.md`；调用前加载本地环境脚本。截图会自动复制到宿主工作区，结果返回可预览的本地绝对路径。`batch --stdin` 可接收宿主机管道中的 JSON；`--file`、`--text-file` 等文件参数在 guest 中解析。
 
-`dev:vm sync` 只将当前宿主分支的已提交内容快进到干净的同名 guest 分支，保留本地改动时会停止同步。VM 需要启动时使用 `bun run dev:vm -- vm-start --vmx "D:\Virtual Machines\Ubuntu 64-bit\Ubuntu 64-bit.vmx"`，启动器处理本机遇到的 CPU 亲和性问题；已运行的 VM 保持原状。细节见 [Ubuntu 虚拟机兼容性验证](./ubuntu-vm-compatibility.md)。
+`dev:vm sync` 只将当前宿主分支的已提交内容快进到干净的同名 guest 分支，保留本地改动时会停止同步。VM 需要启动时使用 `bun run dev:vm -- vm-start --vmx "$env:AIO_VM_VMX"`，启动器处理本机遇到的 CPU 亲和性问题；已运行的 VM 保持原状。细节见 [Ubuntu 虚拟机兼容性验证](./ubuntu-vm-compatibility.md)。
 
 Linux 的 `dev --agent` 与 `dev:static --agent` 也选择嵌入式连接。独立程序通过 `bundled-debug` 模式保留真实本地资源来源，适合 CSP 与打包行为走查。
 
@@ -158,9 +158,9 @@ bun run dev:vm -- control click --css ".settings-btn" --instance ubuntu-probe
 bun run dev:vm -- stop --instance ubuntu-probe
 ```
 
-默认 SSH 别名为 `ubuntu-vm`；原生与共享检出路径沿用本机工作流，可通过 `AIO_VM_SSH_HOST`、`AIO_VM_REPO`、`AIO_VM_SHARED_REPO` 覆盖。截图会自动复制到宿主工作区，结果返回可预览的本地绝对路径。`batch --stdin` 可接收宿主机管道中的 JSON；`--file`、`--text-file` 等文件参数在 guest 中解析。
+通过环境变量 `AIO_VM_SSH_HOST`、`AIO_VM_REPO` 配置 SSH 别名与原生检出，`sync` 另需 `AIO_VM_SHARED_REPO`。机器配置保存在已忽略的 `.agents/local/vm-development.md`；调用前加载本地环境脚本。截图会自动复制到宿主工作区，结果返回可预览的本地绝对路径。`batch --stdin` 可接收宿主机管道中的 JSON；`--file`、`--text-file` 等文件参数在 guest 中解析。
 
-`dev:vm sync` 只将当前宿主分支的已提交内容快进到干净的同名 guest 分支，保留本地改动时会停止同步。VM 需要启动时使用 `bun run dev:vm -- vm-start --vmx "D:\Virtual Machines\Ubuntu 64-bit\Ubuntu 64-bit.vmx"`，启动器处理本机遇到的 CPU 亲和性问题；已运行的 VM 保持原状。细节见 [Ubuntu 虚拟机兼容性验证](./ubuntu-vm-compatibility.md)。
+`dev:vm sync` 只将当前宿主分支的已提交内容快进到干净的同名 guest 分支，保留本地改动时会停止同步。VM 需要启动时使用 `bun run dev:vm -- vm-start --vmx "$env:AIO_VM_VMX"`，启动器处理本机遇到的 CPU 亲和性问题；已运行的 VM 保持原状。细节见 [Ubuntu 虚拟机兼容性验证](./ubuntu-vm-compatibility.md)。
 
 Linux 的 `dev --agent` 与 `dev:static --agent` 也选择嵌入式连接。独立程序通过 `bundled-debug` 模式保留真实本地资源来源，适合 CSP 与打包行为走查。
 

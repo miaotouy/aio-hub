@@ -7,7 +7,6 @@
 | 项目               | 本次环境                           |
 | ------------------ | ---------------------------------- |
 | VMware Workstation | 26.0.0，build 25388281             |
-| 宿主 CPU           | AMD Ryzen 9 5900X，24 个逻辑处理器 |
 | 虚拟机             | 4 vCPU、16 GB RAM，NAT             |
 | 系统               | Ubuntu 24.04.4 LTS，Wayland        |
 | 内核               | 6.17.0-35-generic                  |
@@ -16,10 +15,24 @@
 | Node.js            | 22.22.0，安装在用户目录            |
 | Rust / Cargo       | 1.95.0                             |
 
-- Windows 工作区：`D:/CodexShared/aio-hub-Ubuntu`。
-- Ubuntu 原生检出：`/home/mty/aio-hub-Ubuntu`。
-- Windows 共享目录在 Ubuntu 中映射到 `/mnt/hgfs/CodexShared/aio-hub-Ubuntu`。
-- SSH 入口：`ssh ubuntu-vm`。
+机器配置保存在已忽略的 `.agents/local/vm-development.md`，可在同目录保存环境加载脚本。首次使用时按本机环境填写：
+
+| 变量 | 用途 |
+| --- | --- |
+| `AIO_VM_SSH_HOST` | 本机 SSH 配置中的客体别名 |
+| `AIO_VM_REPO` | 客体 Linux 原生检出的绝对路径 |
+| `AIO_VM_SHARED_REPO` | 客体中共享检出的绝对路径，`dev:vm sync` 使用 |
+| `AIO_VM_VMX` | 宿主上的 VMX 文件路径，启动 VM 时使用 |
+| `AIO_VM_VMRUN` | 可选的 vmrun 路径；也可通过 PATH 或标准安装位置发现 |
+
+`dev:vm` 从环境读取配置；可在 PowerShell 中加载本地脚本后调用：
+
+```powershell
+. ./.agents/local/vm-development.ps1
+bun run dev:vm -- doctor
+```
+
+客体 shell 单独设置 `AIO_VM_REPO`；需要共享目录同步时也设置 `AIO_VM_SHARED_REPO`。配置示例见根目录 `.env.example`，实际值可写入被忽略的 `.env.local` 或本地环境加载脚本。
 
 在原生检出中安装依赖、编译和运行应用。VMware 共享目录用于代码传递；依赖目录需要 Linux 原生文件系统的符号链接支持。
 
@@ -27,7 +40,7 @@
 
 ```bash
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
-cd /home/mty/aio-hub-Ubuntu
+cd "${AIO_VM_REPO:?设置客体原生检出路径}"
 ```
 
 仓库脚本统一通过 Bun 执行。`vue-tsc` 的 Node 解释器也需在 PATH 中；本轮缺少 Node 时类型检查失败，补齐 Node 后同一源码通过检查。
@@ -36,12 +49,12 @@ cd /home/mty/aio-hub-Ubuntu
 
 2026-11-12 的聊天／Agent 交付遇到 VM 根分区仅余约 684 MiB。当前源码、依赖、Cargo target、打包暂存改放到独立 ext4 loop 卷，已完成 Electron Debian 包安装与真实双宿主后台业务链。该卷的镜像文件存放在 HGFS，挂载后的文件系统提供原生符号链接、ACL 与扩展属性。
 
-准备前先检查 guest 根分区、HGFS 和 Windows 所在卷的余量，并核对任务目录与挂载点。以下为本次使用的专用路径；新任务应换用独立名称。镜像采用稀疏分配，构建期间仍会占用实际宿主空间：
+准备前先检查 guest 根分区、HGFS 和 Windows 所在卷的余量，并核对任务目录与挂载点。先在客体环境中配置 `AIO_VM_BUILD_IMAGE`（新镜像绝对路径）和 `AIO_VM_BUILD_MOUNT`（专用空挂载点绝对路径），每个任务使用独立名称。镜像采用稀疏分配，构建期间仍会占用实际宿主空间：
 
 ```bash
 set -euo pipefail
-image=/mnt/hgfs/CodexShared/aio-hub-Ubuntu/.tmp/runtime-linux-20261112/build.ext4
-work=/mnt/aio-runtime-20261112
+image="${AIO_VM_BUILD_IMAGE:?设置新镜像绝对路径}"
+work="${AIO_VM_BUILD_MOUNT:?设置专用挂载点绝对路径}"
 mkdir -p "$(dirname "$image")"
 test ! -e "$image"
 test ! -L "$image"
@@ -74,29 +87,15 @@ bun --version
 
 ## VMware 启动与 CPU 亲和性
 
-本机出现过 `Module 'CPUID' initialization failed`：VMware 从父进程继承 `0x3FFFFF` 的 CPU 亲和性，只能使用前 22 个逻辑处理器。临时无磁盘虚拟机同样失败；将启动进程亲和性改为全部 24 个处理器后，临时虚拟机与原 Ubuntu 均启动成功。Hyper-V 和系统安全设置保持原状。
+出现 `Module 'CPUID' initialization failed` 时，检查 VMware 是否继承了受限的父进程 CPU 亲和性。已有实测通过恢复完整处理器亲和性解决；具体宿主诊断记录保存在本地环境文档。
 
-用独立子进程启动，并在启动后恢复当前 PowerShell 的亲和性：
+通过正式入口启动；该脚本以完整处理器亲和性创建独立子进程，并恢复调用进程的亲和性：
 
 ```powershell
-$vmrun = 'D:\Program Files\VMware\VMware Workstation\vmrun.exe'
-$vmx = 'D:\Virtual Machines\Ubuntu 64-bit\Ubuntu 64-bit.vmx'
-$count = [int](Get-CimInstance Win32_Processor |
-  Measure-Object NumberOfLogicalProcessors -Sum).Sum
-$self = Get-Process -Id $PID
-$saved = $self.ProcessorAffinity
-try {
-  $self.ProcessorAffinity = [IntPtr]((1L -shl $count) - 1)
-  $child = Start-Process -FilePath $vmrun -ArgumentList @(
-    '-T', 'ws', 'start', ('"' + $vmx + '"'), 'nogui'
-  ) -WindowStyle Hidden -PassThru
-  $child.WaitForExit()
-} finally {
-  $self.ProcessorAffinity = $saved
-}
+bun run dev:vm -- vm-start
 ```
 
-该掩码计算适用于这台单处理器组、24 逻辑处理器的宿主机。通过 VMware 界面启动时，也要确认界面进程的亲和性包含全部处理器。
+启动脚本支持单处理器组、1–63 个逻辑处理器。通过 VMware 界面启动时，也要核对界面进程的亲和性。
 
 ## 依赖与旧修改处理
 
@@ -137,7 +136,7 @@ try {
 
 ## 本轮运行与取证
 
-应用使用独立数据目录 `/home/mty/.cache/aio-compat/2026-10-29/app-data`。构建、启动和测试日志在同级目录。
+应用使用本轮专属的隔离数据目录，构建、启动和测试日志在同级目录。具体位置保存在本地环境文档。
 
 通过 Debug 构建已有的嵌入式 WebDriver 连接真实 WebKitGTK 窗口，端口为虚拟机回环地址 `127.0.0.1:4457`。截图采用 WebKitGTK 原生 snapshot。本轮控制脚本、截图和结构摘要保存在 Windows 工作区的 `.tmp/ubuntu-compat/`，供开发复查。
 
@@ -197,9 +196,10 @@ GNOME/Wayland 下，通过 SSH 调用当前用户的 Mutter RemoteDesktop 与 Sc
 向批次添加 `screenshot`，会在操作后通过 PipeWire/GStreamer 保存整个所选显示器的 PNG：
 
 ```powershell
-'{"actions":[],"screenshot":"/home/mty/aio-hub-Ubuntu/.tmp/ubuntu-crash/guest-desktop.png"}' |
+$guestScreenshot = "$($env:AIO_VM_REPO)/.tmp/guest-desktop.png"
+@{ actions = @(); screenshot = $guestScreenshot } | ConvertTo-Json -Compress |
   bun run dev:vm -- input --stdin
-scp ubuntu-vm:/home/mty/aio-hub-Ubuntu/.tmp/ubuntu-crash/guest-desktop.png .tmp/ubuntu-crash/guest-desktop.png
+scp "$($env:AIO_VM_SSH_HOST):$guestScreenshot" .tmp/guest-desktop.png
 ```
 
 目标为客体绝对路径，父目录需存在，每次使用新文件名。桌面截图包含所选显示器的其他窗口，保存在本机，使用测试桌面并检查内容后再对外分享。需要应用局部截图或脱敏时，沿用 Dev Control `observe/screenshot`。
@@ -233,7 +233,7 @@ env -u WEBKIT_DISABLE_DMABUF_RENDERER -u WEBKIT_DISABLE_COMPOSITING_MODE ./aiohu
 
 ## 2026-11-07 Bun 渠道后台验证
 
-本批使用 Ubuntu 24.04.4 LTS、内核 7.0.0-38-generic、Bun 1.4.4、Node 22.22.0 和 Cargo 1.99.1。为保留原检出分支，当前源码在独立原生 worktree `/home/mty/aiohub-runtime-20261107` 构建；运行验证使用独立数据根和本地 HTTP 样例服务。
+本批使用 Ubuntu 24.04.4 LTS、内核 7.0.0-38-generic、Bun 1.4.4、Node 22.22.0 和 Cargo 1.99.1。为保留原检出分支，当前源码在独立原生 worktree 中构建，具体路径见本地环境文档；运行验证使用独立数据根和本地 HTTP 样例服务。
 
 - Tauri 生产前端 Debug 与 Release Debian 解包运行均通过真实 Rust/Bun 请求链：物理/虚拟候选、SSE、Embedding、TypeSafe 决策、模型列表及脱敏诊断；刷新保持原后台与在途任务，取消及正常退出回收通过。Release 确认加载实际包内的 `usr/lib/AIO Hub/background-runtime/`，开发控制身份保持关闭。
 - 原生图片扩展 release、后台 27 项测试、前端类型检查、Vite、Electron 目录分发及 Debian 包构建通过。实际目录包和 Debian 解包资源中的 Bun/Worker、N-API 图片扩展及 gzip tokenizer 通过流式、取消、三种图片格式、精确分词和退出检查。

@@ -1,5 +1,7 @@
 # 桌面共享后台重构：范围清单与 UI 走查
 
+> 本轮机器路径与连接配置见已忽略的 `.agents/local/vm-development.md`，原始现场记录保存在同目录的 `vm-docs-archive/`。
+
 > 日期：2026-11-15
 > 状态：F1—F4 已修复并通过 Ubuntu 真实 Tauri 窗口复测；其余旅程沿后续清单推进。
 > 首轮代码基准：`65b3f7218`；覆盖近期桌面共享后台大重构，以及 11 月 14—15 日的配套修复。
@@ -197,12 +199,12 @@
 | 系统            | Ubuntu 24.04.4 LTS / GNOME Wayland；Linux 7.0.0-42-generic       |
 | 宿主            | Tauri 生产前端资源 Debug；WebKitGTK 2.52.6                       |
 | Runtime         | Bun 1.4.4；后台 0.29.0-bun-worker                                |
-| 检出            | `/mnt/aio-runtime-20261112/ui1115`，detached worktree            |
+| 检出            | 原生 ext4 detached worktree，路径见本地环境文档                 |
 | 隔离实例        | `vm-ui1115`；启动身份 `4ec0ffc5-12fd-46a1-9e2b-61e0f5025af5`     |
 | 构建            | 依赖安装、runtime 资源准备、Vite 构建、Tauri Debug 构建成功      |
 | 页面 / 原生操作 | 项目 Dev Control；GNOME Mutter 客体输入与截图                    |
 
-VM 根分区约余 700 MB，本轮复用已有 ext4 构建卷，依赖和产物留在卷内。原 `/home/mty/aio-hub-Ubuntu` 检出的分支、HEAD 与既有未跟踪文件保持原样。本轮显式将现有 Bun 1.4.4 加入客体 PATH，通过项目 CLI 完成操作。
+VM 根分区约余 700 MB，本轮复用已有 ext4 构建卷，依赖和产物留在卷内。原客体检出的分支、HEAD 与既有未跟踪文件保持原样。本轮显式将现有 Bun 1.4.4 加入客体 PATH，通过项目 CLI 完成操作。
 
 ### 9.2 既有问题对照
 
@@ -274,7 +276,7 @@ F1 / F2 / F4 可进入修复复测；F3 保留本轮已证实的恢复空白及�
 
 ### 10.2 虚拟机检查与回归测试
 
-复用第 9 节的原生 ext4 检出 `/mnt/aio-runtime-20261112/ui1115`，同步本次工作区改动。原 `/home/mty/aio-hub-Ubuntu` 检出的分支、HEAD 与已有未跟踪文件保持原样。
+复用第 9 节的原生 ext4 检出（路径见本地环境文档），同步本次工作区改动。原客体检出的分支、HEAD 与已有未跟踪文件保持原样。
 
 - Bun 1.4.4 / Ubuntu GNOME Wayland / WebKitGTK 2.52.6。
 - 虚拟机内 `bun run build:tsc`、`bun run build:vite` 和保留开发桥的 Tauri Debug 构建均通过。

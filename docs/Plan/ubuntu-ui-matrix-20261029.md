@@ -1,8 +1,10 @@
 # Ubuntu 复杂样本与主题矩阵走查（2026-10-29）
 
+> 本轮机器路径与连接配置见已忽略的 `.agents/local/vm-development.md`，原始现场记录保存在同目录的 `vm-docs-archive/`。
+
 ## 结论
 
-已从 Windows 主线目录 `E:/rc20/allinweb/aiohub-dev` 复制现有语料和测试定义，在 Ubuntu 的真实 Tauri / WebKitGTK 实例运行，并检查应用截图及 VMware 控制台。
+已从 Windows 主线检出 复制现有语料和测试定义，在 Ubuntu 的真实 Tauri / WebKitGTK 实例运行，并检查应用截图及 VMware 控制台。
 
 - 完整外观矩阵 38/38 生效；主页和设置页另采集 16 张截图，设置页下半部补充 8 张。
 - 8 类复杂会话分别在浅色/深色、关闭特效/壁纸透明模糊场景回放，共 32 例完成会话选择和程序滚动。
@@ -124,7 +126,7 @@
 临时运行器位于 `.tmp/ubuntu-matrix/`；素材、原始结果和 PNG 均保留在宿主工作区及 guest 原生检出中。
 
 ```bash
-cd /home/mty/aio-hub-Ubuntu
+cd "${AIO_VM_REPO:?设置客体原生检出路径}"
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
 bun .tmp/ubuntu-matrix/run.ts corpus
 bun .tmp/ubuntu-matrix/run.ts matrix

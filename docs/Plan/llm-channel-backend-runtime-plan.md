@@ -1,5 +1,7 @@
 # LLM 渠道后台运行时迁移待办
 
+> 本轮机器路径与连接配置见已忽略的 `.agents/local/vm-development.md`，原始现场记录保存在同目录的 `vm-docs-archive/`。
+
 > 状态：阶段 1.1—1.2 已完成，1.3 桌面渠道请求、回退、诊断及带鉴权真实外部上游验收已完成；阶段 2 Windows / Linux 双桌面共用 Bun 后台、网络与安装资源已完成验证，Linux Tauri 原应用身份的正式 Debian 安装、桌面入口和就地资源更新已验收；macOS 待设备；2026-11-13 更新
 > 目标运行时：Tauri 与 Electron 统一托管 Bun 独立后台；当前基线 Bun 1.4.4
 > 关联方案：[LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)
@@ -411,7 +413,7 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 2,359,296 字节文件引用上传与大原始输入分块上传均按对端接收的字节长度及摘要核对；multipart 保留文件与文本字段。gzip 解码、重定向终态、上游鉴权和控制头过滤通过；缺失本地文件返回脱敏错误。
 - 等待响应头与接收首段流字节后的取消均及时返回，对端确认连接已关闭。虚拟渠道按 primary 503 → backup 成功顺序完成 SSE，执行记录保留实际成员与两次尝试；独立 Embedding、模型列表和脱敏诊断通过。
 - 在渠道 SSE 运行期间真实刷新页面，核对页面 timeOrigin 已变化，Worker PID/启动时间和原在途任务均保留；随后取消、释放成功。调用应用正常退出入口后，应用与 Bun 进程均已回收。
-- 证据位于 VM `/home/mty/aiohub-merged-20261107/.tmp/channel-network-linux/`，页面驱动使用该实例的新数据根；原生检出与其他验证工作区的用户数据保持原样。构建后将本轮生成的两个增量缓存目录移至共享盘并保留原路径符号链接，以释放原生文件系统空间。
+- 证据位于 VM 验证检出的 `.tmp/channel-network-linux/`（检出路径见本地环境文档），页面驱动使用该实例的新数据根；原生检出与其他验证工作区的用户数据保持原样。构建后将本轮生成的两个增量缓存目录移至共享盘并保留原路径符号链接，以释放原生文件系统空间。
 
 - 修复后重复通过完整窗口网络、渠道回退、刷新和正常退出检查。相关 HTTP/TLS 两文件 14 项通过，前端及 Electron 类型检查、Vite 生产构建与 Linux Tauri 实际编译通过。改动文件的 Rust 格式检查通过；全桌面 Rust 格式检查仍报告既有文件的格式差异，本批保持原样。
 - Linux Electron 当前构建通过类型检查、原生扩展 release 编译及生产前端打包，默认 sandbox 预览因开发依赖内 `chrome-sandbox` 的属主/权限配置中止，尚未进入本批真实窗口网络验收。前批隔离 Debian 安装样例已卸载，沿用其历史记录；本批继续保留安装与运行权限边界。
@@ -451,7 +453,7 @@ Windows Bun 1.4.4 已通过真实子进程的 CJS bundle 验证：加载现有 N
 - 首次打包在 Debian 最后组装阶段失败，VM 原生磁盘空间接近耗尽。旧测试包与旧解包目录已归档到共享盘，解包目录归档前通过 `tar --compare` 核对；随后复用已生成的 `linux-unpacked`，将最终包输出到共享盘。
 - 经主人授权，使用 `uv cache prune` 清理约 1.6 GiB 失效缓存，并清理 10 月 29 日留下的旧依赖备份及两个 Node 下载归档。旧依赖备份含大量与保留缓存共用的硬链接，本批删除额外释放约 0.33 GiB；现有工作区依赖引用已核对。缓存清理记录为 Linux 检出的 `.tmp/channel-network-linux/cache-cleanup-receipt.json`。
 - 安装包检查发现暂存主程序继承了来源目录的 `0777` 权限，本批在临时打包目录中移除组及其他用户的写权限后重新封包。正常安装沿用 electron-builder 提供的 sandbox helper 权限选择与应用专属 AppArmor profile；系统 sandbox 策略保持原样。
-- 安装包及安装说明位于共享目录 `D:/CodexShared/aio-hub-Ubuntu/.tmp/channel-network-linux-20261107/electron-network-deb/`，VM 对应 `/mnt/hgfs/CodexShared/aio-hub-Ubuntu/.tmp/channel-network-linux-20261107/electron-network-deb/`。最终包为 `AIO-Hub-Electron-0.0.3-linux-amd64.deb`，大小 203,997,616 字节，打包退出 0。包内 Bun 1.4.4、Worker `0.29.0-bun-worker`、应用 ASAR 与原生模块布局已核对，关键文件与暂存内容一致；主程序、Bun 与 helper 为 `0755`，Worker 为 `0644`，应用文件均为 root 所有且无其他用户写权限。证据为共享目录中的 `package-inspection.json`；本批结束时 VM 原生盘可用约 3.4 GiB。
+- 安装包及安装说明位于共享检出下的 `.tmp/channel-network-linux-20261107/electron-network-deb/`，宿主与客体的共享根目录映射见本地环境文档。最终包为 `AIO-Hub-Electron-0.0.3-linux-amd64.deb`，大小 203,997,616 字节，打包退出 0。包内 Bun 1.4.4、Worker `0.29.0-bun-worker`、应用 ASAR 与原生模块布局已核对，关键文件与暂存内容一致；主程序、Bun 与 helper 为 `0755`，Worker 为 `0644`，应用文件均为 root 所有且无其他用户写权限。证据为共享目录中的 `package-inspection.json`；本批结束时 VM 原生盘可用约 3.4 GiB。
 - 后续已获得正常安装授权并完成 Linux Electron 新版网络的真实窗口复验，结果见下节。macOS 与带鉴权真实外部上游仍沿用原待办。
 
 ## 共享 Bun 网络的 Linux Electron 真实窗口复验（2026-11-07，Linux x64）

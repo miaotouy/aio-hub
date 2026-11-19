@@ -1,5 +1,7 @@
 # Ubuntu 历史消息滚动性能调查
 
+> 本轮机器路径与连接配置见已忽略的 `.agents/local/vm-development.md`，原始现场记录保存在同目录的 `vm-docs-archive/`。
+
 日期：2026-10-29
 
 ## 范围与基线
@@ -64,7 +66,7 @@
 产物位于 `.tmp/ubuntu-scroll/`，包括 `before-{1,2,3}-{branches,media}.json`、`after-*`、单元测试与构建日志。`paired.ts` 沿用上一轮探针，仅收窄会话范围并在每轮重载；性能插桩只存在于测试页面与临时脚本。
 
 ```bash
-cd /home/mty/aio-hub-Ubuntu
+cd "${AIO_VM_REPO:?设置客体原生检出路径}"
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
 bun .tmp/ubuntu-scroll/paired.ts branches repeat
 bun .tmp/ubuntu-scroll/paired.ts media repeat

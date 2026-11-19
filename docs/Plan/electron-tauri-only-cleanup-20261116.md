@@ -1,5 +1,7 @@
 # Electron 遗留 Tauri 限制清理清单
 
+> 本轮机器路径与连接配置见已忽略的 `.agents/local/vm-development.md`，原始现场记录保存在同目录的 `vm-docs-archive/`。
+
 日期：2026-11-16。依据：当前能力表、平台适配器与 Electron 命令路由；承接 [功能缺口清单](electron-feature-gap-execution.md)。
 
 ## 范围与处理方式
@@ -229,4 +231,4 @@
 - 补查结果（21:02，`.tmp/tauri-only-cleanup/batch9-winvm/finish-result.json`）为 `status: passed`：结合第二次生命周期记录，确认 `0.0.1 → 0.0.2` 下载、安装退出与升级重启；已安装主程序版本为 `0.0.2.0`，SHA-256 与预期构建一致，签名者证书指纹匹配。持久化设置中的 `theme` / `themeColor` / `sidebarCollapsed` 与升级前逐字段一致，数据文件标记保持；测试证书不再位于脚本检查的 LocalMachine Root 信任位置。
 - 页面存储证据边界：补查脚本在测试 profile 的 LevelDB `.log/.ldb` 中检出测试键和标记，记录 `pageStorageRecordPreserved: true`；未通过页面 API 读回当前键值，原始文件命中也不等同于确认当前有效记录。loopback CDP 不可达的限制仍保留。按持久化文件核验口径，本地签名升级验收已完成；升级后渲染器实时读回未完成，正式 Release 发布与渠道可达性另行验收。
 - 22:16 经 SSH 复查未发现名称匹配 AIO/Electron 的运行进程，测试安装、数据与 updater 目录仍保留；该观察不判定此前进程的退出原因。
-- 客体远程通道已接通：旧 OpenSSH 服务端与客户端版本混杂，补生成主机密钥后自检仍以 `0xC0000139` 退出；改用官方 Win32-OpenSSH `10.4.0.0p1-Preview` 部署至 `C:\Program Files\OpenSSH` 后服务启动并监听 22。宿主机 `ssh -o BatchMode=yes win10-vm` 已实测进入客体 PowerShell 5.1 并具备管理员权限。后续脚本和文件复核可直接远程执行；桌面 GUI 启动仍需单独验证，连接入口见 `.agents/skills/aio-hub-local-workflow/SKILL.md`。
+- 客体远程通道已接通：旧 OpenSSH 服务端与客户端版本混杂，补生成主机密钥后自检仍以 `0xC0000139` 退出；改用官方 Win32-OpenSSH `10.4.0.0p1-Preview` 部署至独立安装目录后，服务启动并监听 22。宿主机通过已配置的 SSH 别名及 `BatchMode=yes` 已实测进入客体 PowerShell 5.1 并具备管理员权限。后续脚本和文件复核可直接远程执行；桌面 GUI 启动仍需单独验证，安装路径与连接配置见已忽略的 `.agents/local/vm-development.md`。

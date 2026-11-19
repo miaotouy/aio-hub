@@ -4,10 +4,9 @@ import { fileURLToPath } from "node:url";
 import { ControlError, errorResult } from "./dev-control/errors";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const host = process.env.AIO_VM_SSH_HOST || "ubuntu-vm";
-const repo = process.env.AIO_VM_REPO || "/home/mty/aio-hub-Ubuntu";
-const shared =
-  process.env.AIO_VM_SHARED_REPO || "/mnt/hgfs/CodexShared/aio-hub-Ubuntu";
+const host = process.env.AIO_VM_SSH_HOST || "";
+const repo = process.env.AIO_VM_REPO || "";
+const shared = process.env.AIO_VM_SHARED_REPO || "";
 const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 async function run(args: string[], capture = true, input?: string) {
   const child = Bun.spawn(args, {
@@ -59,10 +58,6 @@ async function main() {
     return {
       help: "bun run dev:vm -- <doctor|sync|start|status|stop|control|input|vm-start> [...args]；start/status/stop 接受 --instance；control 接 Dev Control 操作。",
     };
-  if (!/^[a-zA-Z0-9_.-]+$/.test(host) || host.startsWith("-"))
-    throw new ControlError("INVALID_REQUEST", "SSH 别名无效。");
-  if (!path.posix.isAbsolute(repo) || !path.posix.isAbsolute(shared))
-    throw new ControlError("INVALID_REQUEST", "虚拟机目录需要绝对路径。");
   if (command === "vm-start") {
     if (args.length && (args.length !== 2 || args[0] !== "--vmx"))
       throw new ControlError("INVALID_REQUEST", "vm-start 使用 --vmx <路径>。");
@@ -80,6 +75,19 @@ async function main() {
       ])
     );
   }
+  if (!host || !repo || (command === "sync" && !shared))
+    throw new ControlError(
+      "INVALID_REQUEST",
+      "请配置虚拟机连接与检出目录。",
+      "设置 AIO_VM_SSH_HOST、AIO_VM_REPO；sync 另需 AIO_VM_SHARED_REPO。配置说明见 docs/guide/ubuntu-vm-compatibility.md。"
+    );
+  if (!/^[a-zA-Z0-9_.-]+$/.test(host) || host.startsWith("-"))
+    throw new ControlError("INVALID_REQUEST", "SSH 别名无效。");
+  if (
+    !path.posix.isAbsolute(repo) ||
+    (command === "sync" && !path.posix.isAbsolute(shared))
+  )
+    throw new ControlError("INVALID_REQUEST", "虚拟机目录需要绝对路径。");
   const prefix =
     'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"; cd ' +
     quote(repo) +

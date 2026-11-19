@@ -1,8 +1,10 @@
 # Ubuntu 上游同步与回归复测（2026-10-29）
 
+> 本轮机器路径与连接配置见已忽略的 `.agents/local/vm-development.md`，原始现场记录保存在同目录的 `vm-docs-archive/`。
+
 ## 结论
 
-已将 Windows 主线检出 `E:/rc20/allinweb/aiohub-dev` 的已提交变更同步到本工作区，并在 Ubuntu 真实 Tauri / WebKitGTK 窗口重新构建、回放和查看截图。
+已将 Windows 主线检出 的已提交变更同步到本工作区，并在 Ubuntu 真实 Tauri / WebKitGTK 窗口重新构建、回放和查看截图。
 
 - HTML 预览交互 8/8 通过，前轮失败的高度回缩和围栏收尾状态保留均已修复。
 - 复杂会话 32/32 回放完成，主题矩阵 38/38 生效；主页与设置页另检查 16 个页面状态。
@@ -132,7 +134,7 @@
 - `unit-tests.log`、`asset-path-before.log`、`asset-path-after.log`、`typecheck-final.log`、`vite-final.log`、`native-final.log`、`app-native.log`：检查与原生运行日志。
 
 ```bash
-cd /home/mty/aio-hub-Ubuntu
+cd "${AIO_VM_REPO:?设置客体原生检出路径}"
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
 bun run rich-text:embedded:tauri -- --instance ubuntu-matrix --out-dir .tmp/ubuntu-upstream/embedded-repeat
 bun run rich-text:performance:tauri -- --instance ubuntu-matrix --cycles 1 --sizes 10 --filter '^preset:complex-rendering-test$' --modes static,stream --out-dir .tmp/ubuntu-upstream/formal-repeat

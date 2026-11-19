@@ -1,7 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { textMessageParts } from "../../../../shared/chat/content";
+import {
+  getMessageText,
+  textMessageParts,
+} from "../../../../shared/chat/content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { reactive, watch } from "vue";
 const state = vi.hoisted(() => ({
   label: "main",
   client: {
@@ -320,6 +324,24 @@ describe("accepted tree projection adapter", () => {
       snapshot: next,
     };
   };
+  it("keeps the accepted tree readable by synchronous subscribers during undo", async () => {
+    const owner = await storage();
+    const current = reactive((await owner.loadSession("session"))!);
+    const observed: string[] = [];
+    const stop = watch(
+      () => getMessageText(current.detail.nodes.a),
+      (text) => observed.push(text),
+      { flush: "sync" }
+    );
+    state.client.mutateTree.mockResolvedValueOnce(accepted());
+    try {
+      await owner.mutateTree(current.index, current.detail, { kind: "undo" });
+      expect(observed).toEqual(["Accepted edit"]);
+      expect(current.detail.repositoryRevision).toBe(2);
+    } finally {
+      stop();
+    }
+  });
   it("publishes only after acceptance and retains a reading switch made while waiting", async () => {
     const owner = await storage(),
       current = (await owner.loadSession("session"))!;
@@ -496,6 +518,29 @@ describe("backend generation projections", () => {
     const projection = await import("./runtimeSessionView");
     return { owner, current, saved, projection };
   }
+  it("keeps message text and the session tree readable by synchronous subscribers while accepting a checkpoint", async () => {
+    const { owner, current: loaded, saved } = await live();
+    const current = reactive(loaded);
+    const observed: string[] = [];
+    const stop = watch(
+      () => getMessageText(current.detail.nodes.a),
+      (text) => observed.push(text),
+      { flush: "sync" }
+    );
+    const accepted = structuredClone(saved);
+    accepted.index.repositoryRevision = accepted.detail.repositoryRevision = 2;
+    accepted.detail.nodes.a.content = textMessageParts("Accepted reply");
+    accepted.detail.nodes.a.status = "complete";
+    try {
+      expect(
+        await owner.applyRuntimeSession(current.index, current.detail, accepted)
+      ).toBe(true);
+      expect(observed[observed.length - 1]).toBe("Accepted reply");
+      expect(current.detail.nodes.a.status).toBe("complete");
+    } finally {
+      stop();
+    }
+  });
   it("shows streaming text and reasoning without sending them back as editor changes, then adopts the accepted checkpoint in place", async () => {
     const { owner, current, saved, projection } = await live(),
       node = current.detail.nodes.a,

@@ -263,7 +263,8 @@ async function mutateTree(
           );
         }
         for (const field of Object.keys(detail))
-          delete (detail as unknown as Record<string, unknown>)[field];
+          if (!Object.prototype.hasOwnProperty.call(next.detail, field))
+            delete (detail as unknown as Record<string, unknown>)[field];
         Object.assign(detail, next.detail);
         Object.assign(index, next.index);
         sessionViews.remember(detail);

@@ -74,14 +74,17 @@ export function applyRuntimeDetail(
       continue;
     }
     const selected = previous.lastSelectedChildId;
+    // Sync subscribers can read required fields during each reactive assignment.
     for (const key of Object.keys(previous))
-      delete (previous as unknown as Record<string, unknown>)[key];
+      if (!Object.prototype.hasOwnProperty.call(next, key))
+        delete (previous as unknown as Record<string, unknown>)[key];
     Object.assign(previous, next);
     if (preserveReading && selected && previous.childrenIds.includes(selected))
       previous.lastSelectedChildId = selected;
   }
   for (const key of Object.keys(detail))
-    delete (detail as unknown as Record<string, unknown>)[key];
+    if (!Object.prototype.hasOwnProperty.call(incoming, key))
+      delete (detail as unknown as Record<string, unknown>)[key];
   Object.assign(detail, incoming, {
     nodes,
     activeLeafId: nodes[leaf] ? leaf : incoming.rootNodeId,

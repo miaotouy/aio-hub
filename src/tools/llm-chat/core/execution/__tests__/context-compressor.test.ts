@@ -9,6 +9,7 @@ const mocks = {
   calculateTokens: vi.fn(),
   getAgentById: vi.fn(),
   getNodePath: vi.fn(),
+  getContextStats: vi.fn(),
   persistSessions: vi.fn(),
   refreshContextStats: vi.fn(),
   sendRequest: vi.fn(),
@@ -29,7 +30,7 @@ function compressorFixture() {
     getAgentBinding: () => mocks.getAgentById(),
     getAgentCompressionConfig: () =>
       mocks.getAgentById()?.parameters?.contextCompression,
-    getContextStats: () => undefined,
+    getContextStats: mocks.getContextStats,
     calculateTokens: mocks.calculateTokens,
     runContextCompression: async (_, operation) =>
       operation(new AbortController().signal, () => {}),
@@ -42,6 +43,7 @@ function compressorFixture() {
 describe("shared context compressor", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.getContextStats.mockReturnValue(undefined);
     mocks.addNodeToSession.mockImplementation((session, summaryNode) => {
       session.nodes[summaryNode.id] = summaryNode;
       session.nodes[summaryNode.parentId].childrenIds.push(summaryNode.id);
@@ -364,6 +366,32 @@ describe("shared context compressor", () => {
 
       const { checkAndCompress } = compressorFixture();
       const result = await checkAndCompress({} as any, detail as any);
+      expect(result.success).toBe(expected);
+      expect(mocks.sendRequest).toHaveBeenCalledTimes(expected ? 1 : 0);
+    }
+  );
+
+  it.each([
+    { totalTokenCount: 4, savedTokenCount: 214, expected: true },
+    { totalTokenCount: 101, savedTokenCount: undefined, expected: true },
+    { totalTokenCount: 4, savedTokenCount: undefined, expected: false },
+  ])(
+    "checks automatic compression before token limiting: %j",
+    async ({ totalTokenCount, savedTokenCount, expected }) => {
+      const detail = prepareToolHistory();
+      mocks.getContextStats.mockReturnValue({
+        totalTokenCount,
+        savedTokenCount,
+      });
+      Object.assign(mocks.getAgentById().parameters.contextCompression, {
+        countUnit: "user-turn",
+        minHistoryCount: 1,
+        tokenThreshold: 100,
+      });
+      const result = await compressorFixture().checkAndCompress(
+        {} as any,
+        detail as any
+      );
       expect(result.success).toBe(expected);
       expect(mocks.sendRequest).toHaveBeenCalledTimes(expected ? 1 : 0);
     }

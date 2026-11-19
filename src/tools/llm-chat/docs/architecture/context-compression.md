@@ -33,6 +33,7 @@
 - `autoTrigger` 默认开启。后台生成链在发送准备和回复完成后的维护阶段检查自动压缩。
 - `triggerMode` 支持 `token`、`count` 和 `both`；`both` 使用 OR 关系。
 - Token 阈值 `tokenThreshold` 默认为 80000，数量阈值 `countThreshold` 默认为 50；所有自动模式先满足 `minHistoryCount`（默认 15）。
+- Token 阈值按截断前上下文判断，管线统计包含已节省的 Token；限制后的计数保持低位时仍可触发压缩。
 - 工具栏手动压缩跳过自动阈值，仍遵守启用状态与保护区。消息菜单“压缩到此处”以选中消息为显式边界。
 - 运行中的同会话压缩由后台协调，窗口重复点击合并等待。同一操作丢失受理响应时，窗口按操作身份查询回执。
 
@@ -75,9 +76,11 @@
 
 摘要沿用 `ChatMessageNode`，元数据包含 `isCompressionNode`、`compressedNodeIds`、`originalTokenCount` 和 `originalMessageCount`。
 
+摘要正文保持原样存储。会话加载器在 HTML 转换后添加 `[上下文摘要]` 标识和成对 Markdown 围栏，围栏长度超过正文中的最长连续反引号，保留摘要内代码块以及角色合并后的内容边界。
+
 - [`MessageList.vue`](../../components/message/MessageList.vue) 根据当前路径汇总被遮罩的节点，并提供“压缩到此处”。
 - [`ChatMessage.vue`](../../components/message/ChatMessage.vue) 通过 `isCompressed` 呈现历史遮罩。
-- [`CompressionMessage.vue`](../../components/message/CompressionMessage.vue) 展示摘要和统计，默认折叠，支持展开和编辑。
+- [`CompressionMessage.vue`](../../components/message/CompressionMessage.vue) 展示摘要和统计，默认折叠，支持展开和编辑。侧栏和标题控制展开，右侧电源按钮控制是否将摘要用于上下文；只读会话也可展开查看。
 - [`ContextCompressionTask.vue`](../../components/message/ContextCompressionTask.vue) 展示运行、取消或失败状态；运行时可显式取消，展开失败卡片可查看可行动的错误。
 
 施工记录见[整体重构计划](../../../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md#57-手动压缩窗口交接与统一任务观察2026-11-08)。

@@ -47,6 +47,7 @@ export function cleanMetadataForClone(
     "lastCalcHash",
     "translation",
     "isQueued",
+    "waitingPhase",
   ])
     delete clean[field];
   return clean;

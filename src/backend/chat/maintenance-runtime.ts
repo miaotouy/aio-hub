@@ -28,7 +28,8 @@ export interface ChatMaintenanceScopeOptions {
   pipeline: ChatPipelineScope;
   signal?: AbortSignal;
   onCompressionProgress?(messageCount: number): void;
-  getContextStats?(): { totalTokenCount?: number } | null | undefined;
+  getContextStats?():
+    { totalTokenCount?: number; savedTokenCount?: number } | null | undefined;
   /** The session actor persists the supplied draft before publishing it. */
   persistSession(
     index: ChatSessionIndex,
@@ -140,7 +141,10 @@ export class ChatMaintenanceRuntime {
             .filter((tag): tag is string => !!tag) ?? [];
         const { pipeline } = options;
         const owner = Symbol("maintenance-scope");
-        let invalidatedStats: { totalTokenCount?: number } | null | undefined;
+        let invalidatedStats:
+          | { totalTokenCount?: number; savedTokenCount?: number }
+          | null
+          | undefined;
         const pending = new Set<Promise<unknown>>();
         const track = <T>(operation: Promise<T>): Promise<T> => {
           pending.add(operation);

@@ -30,7 +30,8 @@ export interface ContextCompressionPorts {
     agentId?: string
   ): { profileId: string; modelId: string } | undefined;
   getAgentCompressionConfig(): ContextCompressionConfig | undefined;
-  getContextStats(): { totalTokenCount?: number } | null | undefined;
+  getContextStats():
+    { totalTokenCount?: number; savedTokenCount?: number } | null | undefined;
   calculateTokens(text: string, modelId: string): Promise<{ count: number }>;
   runContextCompression(
     sessionId: string,
@@ -158,7 +159,8 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
 
     if (contextStats && contextStats.totalTokenCount !== undefined) {
       // 使用管线的精确 Token 数
-      totalTokens = contextStats.totalTokenCount;
+      totalTokens =
+        contextStats.totalTokenCount + (contextStats.savedTokenCount ?? 0);
     } else {
       // 管线统计就绪前，使用节点缓存估算
       logger.debug("上下文管线统计未就绪，使用节点缓存估算");

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { getMessagePerformanceMetadata } from "@/shared/chat/message-performance";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 const props = defineProps<{
@@ -24,13 +25,13 @@ const performanceStats = computed(() => {
   )
     return [];
   const stats: { label: string; value: string }[] = [];
-  if (
-    metadata.tokensPerSecond !== undefined &&
-    Number.isFinite(metadata.tokensPerSecond)
-  ) {
+  const tokensPerSecond =
+    metadata.tokensPerSecond ??
+    getMessagePerformanceMetadata(metadata).tokensPerSecond;
+  if (tokensPerSecond !== undefined && Number.isFinite(tokensPerSecond)) {
     stats.push({
       label: "生成速度",
-      value: String(metadata.tokensPerSecond) + " t/s",
+      value: String(tokensPerSecond) + " t/s",
     });
   }
   if (

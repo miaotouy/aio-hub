@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { usePageOverlay } from "@/composables/usePageOverlay";
 import { ElMessageBox } from "element-plus";
 import type {
   RecipeInput,
@@ -41,6 +42,7 @@ const visible = computed({
   get: () => props.modelValue,
   set: (val) => emit("update:modelValue", val),
 });
+const { visible: pageVisible } = usePageOverlay(visible);
 
 // 身份卡片列表
 const {
@@ -187,7 +189,7 @@ const handleSaveAsNew = async () => {
 
 <template>
   <el-drawer
-    v-model="visible"
+    v-model="pageVisible"
     title="保存配方"
     size="400px"
     direction="rtl"

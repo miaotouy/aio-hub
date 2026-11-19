@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { MessagePart, MessagePartEvent } from "@aiohub/llm-core";
+import { getMessagePerformanceMetadata } from "../../../shared/chat/message-performance";
 import type { ChatGenerationPartUpdate } from "../../../shared/runtime/chat-generation";
 import {
   applyMessageTextEdits,
@@ -136,7 +137,7 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
 
     metadata.reasoningActive = false;
     metadata.reasoningActiveSince = undefined;
-    if (metadata.reasoningStartTime) {
+    if (wasActive && metadata.reasoningStartTime) {
       metadata.reasoningEndTime = timestamp;
     }
   };
@@ -484,13 +485,20 @@ export function createChatResponseHandler(ports: ChatResponsePorts) {
   ): void => {
     const node = session.nodes?.[nodeId];
     if (signal.aborted || !node) return;
-    updateReasoningActivity(node, false);
+    const requestEndTime = node.metadata?.requestEndTime ?? Date.now();
+    updateReasoningActivity(node, false, requestEndTime);
     const state = outputs.get(nodeId);
     if (state) finishOutput(session, node, state);
     if (!retainOutput) outputs.delete(nodeId);
     sessions.delete(nodeId);
     node.status = "complete";
-    (node.metadata ??= {}).requestEndTime ??= Date.now();
+    node.metadata = {
+      ...node.metadata,
+      requestEndTime,
+      ...(node.role === "assistant"
+        ? getMessagePerformanceMetadata({ ...node.metadata, requestEndTime })
+        : {}),
+    };
     ports.completeStream?.(nodeId);
   };
 

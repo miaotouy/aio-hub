@@ -178,22 +178,26 @@ const metadataError = ref("");
 const canvasLoadError = computed(
   () => fileStateError.value || metadataError.value
 );
+let contextLoadGeneration = 0;
 
 async function loadCanvasContext(id: string | null) {
+  const generation = ++contextLoadGeneration;
   if (!id) return;
   try {
     const [metadata, basePath] = await Promise.all([
       storage.readCanvasMetadata(id),
       storage.getCanvasBasePath(id),
     ]);
-    if (activeCanvasId.value !== id) return;
+    if (activeCanvasId.value !== id || generation !== contextLoadGeneration)
+      return;
     if (!metadata) throw new Error("画布信息不可用，请重试");
     activeCanvas.value = { metadata };
     canvasBasePath.value = basePath;
     metadataError.value = "";
     refreshPreview();
   } catch (error) {
-    if (activeCanvasId.value !== id) return;
+    if (activeCanvasId.value !== id || generation !== contextLoadGeneration)
+      return;
     metadataError.value =
       error instanceof Error ? error.message : "画布信息读取失败，请重试";
     logger.error("画布信息加载失败", error);

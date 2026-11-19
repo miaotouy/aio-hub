@@ -12,13 +12,12 @@
   - **消息列表容器 (`.message-list-wrapper`)**: `flex: 1 1 0%; height: 0; overflow: hidden`，关键是同时使用 `flex-basis: 0%` 和 `height: 0` 强制让浏览器把剩余空间分配给它，同时不会因内容增长撑大父容器（这是 Flex 滚动容器的标准做法）。内部根据 `viewMode` 渲染 `MessageList` 或 `FlowTreeGraph`。顶部还通过 `::before` 伪元素叠加一道 60px 高度的渐变遮罩（避免 mask 与 backdrop-filter 冲突，[`ChatArea.vue:656`](../../components/ChatArea.vue:656)）。
   - **工具调用确认栏 (`ToolCallingApprovalBar`)**: `flex-shrink: 0` 自然占位。
   - **输入框 (`.chat-message-input`)**: 显式 `flex-shrink: 0`（[`ChatArea.vue:676`](../../components/ChatArea.vue:676)），**关键防止被消息列表挤压消失**——这是处理"输入框区域不能被压缩"这一硬约束的核心方式。
-- **分离层 (Detached Layer)**: 通过 `.chat-area-container.detached-mode` class 注入（容器根元素的条件 class），样式调整集中在三处：
-  1. 容器本身（[`ChatArea.vue:597`](../../components/ChatArea.vue:597)）增加 `margin: 32px` / `height: calc(100% - 64px)` / `border-radius: 16px` / 双层 box-shadow / `--detached-base-bg` 背景；
-  2. 可选壁纸层 `.detached-wallpaper`（[`ChatArea.vue:609`](../../components/ChatArea.vue:609)），由 `settings.uiPreferences.showWallpaperInDetachedMode` 控制 v-if 显示，`position: absolute` 铺满容器，`z-index: 0` 垫在所有内容下面，背景图与透明度由 CSS 变量 `--wallpaper-url` / `--wallpaper-opacity` 驱动；
-  3. 头部 `chat-header` 整体启用 `-webkit-app-region: drag` 让用户可拖动 OS 窗口（[`ChatAreaHeader.vue:283`](../../components/ChatAreaHeader.vue:283)），头部内的可交互子元素（`.detachable-handle` / `.agent-model-info`）再用 `no-drag` 抠出可点击区。
-  4. 右下角浮动一个 `.window-resize-indicator` 调整窗口大小手柄，由 [`ChatAreaHeader.vue:258`](../../components/ChatAreaHeader.vue:258) 在 detached 模式下渲染。
+- **工作区外壳**：`ChatWorkspace` 在正文外承载多功能区，负责分离根元素、壁纸、圆角、阴影与右下角缩放手柄。标题手柄的几何配置向外传递，测量范围覆盖正文及功能区。`ChatArea` 内保留输入框分离判断与正文交互。
+  +- **多功能区**：`ChatSidePane` 提供唯一功能起始页和可关闭标签，参数页跟随当前 Agent，子会话以显式身份独立观察。标签切换保留已挂载内容，关闭时释放内容观察。小于 840px 的工作区自动收起，主动展开采用内部覆盖层，恢复宽度继续并排布局。
 
-### 1.1 聊天入口与首次发送
+*
+
++### 1.1 聊天入口与首次发送
 
 聊天页加载已有模型、智能体与会话后直接展示工作区。已有可用配置时恢复智能体，并按需进入新会话草稿。缺少模型时保留输入区；用户发送消息后，由 [useChatEntryPreparation](../../composables/ui/useChatEntryPreparation.ts) 请求选择模型，补齐智能体与会话后继续发送原消息。取消选择保留当前输入；有效的临时模型可直接用于本次发送。
 
@@ -28,13 +27,13 @@
 
 ### 2.1 `ComponentHeader` 在分离/内嵌模式的差异
 
-- **内嵌模式 (`!isDetached`)**: 仅在 `settings.uiPreferences.enableDetachableHandle === true` 时渲染（[`ChatAreaHeader.vue:131`](../../components/ChatAreaHeader.vue:131)）；传入 `drag-mode="detach"`，鼠标按下由 `ChatAreaHeader` emit `drag-start`，父级 `ChatArea.vue` 的 `handleDragStart` 调用 [`useDetachable.startDetaching(config)`](../../../../composables/useDetachable.ts) 启动"拖拽分离会话"，把 ChatArea 拖出成独立 Tauri 悬浮窗。`config` 中的窗口尺寸与手柄偏移会基于整个 `.chat-area-container` 而非 ComponentHeader 自身重新计算（[`ChatArea.vue:145`](../../components/ChatArea.vue:145)），以确保拖出窗口的初始位置与视觉一致。
-- **分离模式 (`isDetached`)**: 始终渲染；传入 `drag-mode="window"`，此时 ComponentHeader 自身不再处理分离逻辑，而是配合头部 `-webkit-app-region: drag` 让整个头部区域作为 OS 原生窗口拖动条；右上角"右键菜单 → 分离"功能通过 `@detach` 上抛给父级 `handleDetach`，再触发 [`begin_detach_session` + `finalize_detach_session`](../../components/ChatArea.vue:229) 走 Tauri 命令式分离。
+- **内嵌模式 (`!isDetached`)**: 仅在 `settings.uiPreferences.enableDetachableHandle === true` 时渲染（[`ChatAreaHeader.vue:131`](../../components/ChatAreaHeader.vue:131)）；传入 `drag-mode="detach"`，鼠标按下由 `ChatAreaHeader` emit `drag-start`，外壳 `ChatWorkspace.vue` 的 `handleDragStart` 调用 [`useDetachable.startDetaching(config)`](../../../../composables/useDetachable.ts) 启动"拖拽分离会话"，把 ChatArea 拖出成独立 Tauri 悬浮窗。`config` 中的窗口尺寸与手柄偏移会基于整个 `.chat-workspace` 而非 ComponentHeader 自身重新计算（[`ChatArea.vue:145`](../../components/ChatArea.vue:145)），以确保拖出窗口的初始位置与视觉一致。
+- **分离模式 (`isDetached`)**: 始终渲染；传入 `drag-mode="window"`，此时 ComponentHeader 自身不再处理分离逻辑，而是配合头部 `-webkit-app-region: drag` 让整个头部区域作为 OS 原生窗口拖动条；右上角"右键菜单 → 分离"功能通过 `@detach` 上抛给外壳 `ChatWorkspace.handleDetach`，再触发 [`begin_detach_session` + `finalize_detach_session`](../../components/ChatArea.vue:229) 走 Tauri 命令式分离。
 
 ### 2.2 左侧 `.agent-model-info`（智能体 + 模型）
 
 - **智能体点击 / 长按**: 点击触发 [`handleAgentInfoClick`](../../components/ChatAreaHeader.vue:87) → context 中的 `handleEditAgent(tab?, section?)` → 打开 [`EditAgentDialog`](../../../agent-manager/components/management/EditAgentDialog.vue)（[`ChatArea.vue:545`](../../components/ChatArea.vue:545)）；长按 500ms 触发 [`onLongPress`](../../components/ChatAreaHeader.vue:62) → 弹出 [`QuickAgentSwitch`](../../../agent-manager/components/selectors/QuickAgentSwitch.vue) 列出所有智能体快捷切换。两个手势用 `isLongPressConsumed` 标记互斥（长按后松手的 click 事件被 `e.preventDefault() + e.stopImmediatePropagation()` 拦截）。
-- **模型点击**: 触发 context 中的 [`handleSelectModel`](../../composables/useChatAreaContext.ts:121) → `useModelSelectDialog().open()` 弹出**全局模型选择器**（不是 EditAgentDialog 的"模型"标签页，是 `@/composables/useModelSelectDialog` 提供的独立 Dialog），选择后直接 `agentStore.updateAgent(agentId, { profileId, modelId })` 写回当前智能体；分离窗口下走 `bus.requestAction("llm-chat:update-agent")` 上行到主窗口执行。
+- **模型点击**: 触发 context 中的 [`handleSelectModel`](../../composables/useChatAreaContext.ts:121) → `useModelSelectDialog().open()` 弹出**全局模型选择器**（不是 EditAgentDialog 的"模型"标签页，是 `@/composables/useModelSelectDialog` 提供的独立 Dialog），选择后通过 `useChatParameterActions.updateAgent` 等待后台接受，并更新上游 Agent 投影；分离组件使用同一参数客户端代理。
 - **模型失效降级**: 当 `currentModel` 找不到时（profile 被删 / model id 改了），显示 `AlertCircle` 警告图标 + "未选择模型"占位文案 + 黄色虚线边框（`.model-info.model-invalid` 样式 [`ChatAreaHeader.vue:353`](../../components/ChatAreaHeader.vue:353)），点击同样进入模型选择器但提示"模型未选择或已失效，点击重新选择"。
 
 ### 2.3 右侧 `.header-actions`（用户档案 + 视图切换 + 搜索 + 设置）
@@ -150,6 +149,10 @@
 
 ## 6. 窗口分离与同步 (Detached Window & Sync)
 
+-
+
++`llm-chat:chat-area` 注册 `ChatWorkspace`。窗口根持有唯一 `useLlmChatSync`，发布按来源主会话分组的 `WORKSPACE_UI`，消费者保持 `autoPush: false`。`llm-chat:workspace-ui` 承接打开、关闭、激活、排序、起始页、展开、宽度和 PiP 移交动作；显式回收等待本窗口待受理动作及阅读定位。参数保存经 `llm-chat:parameters` 返回真实回执及已接受 Agent 投影，模型仅传目标、草稿和编辑基线。+
+
 `ChatArea` 支持被"拽出"成为独立的浮动窗口，以适应多任务场景。核心通信层为 [`useWindowSyncBus`](../../../../composables/useWindowSyncBus.ts)（全局单例），LLM Chat 业务侧的同步引擎为 [`useLlmChatSync`](../../composables/chat/useLlmChatSync.ts)。
 
 - **架构模式**: **主从架构 (Master-Slave)**。主窗口是状态的唯一真实来源，分离窗口只负责渲染与用户交互。
@@ -165,7 +168,7 @@
   - **业务层清理**: [`useLlmChatSync`](../../composables/chat/useLlmChatSync.ts) 通过 `onUnmounted` 钩子清理所有注册的同步引擎（`stateEngines.forEach(e => e.cleanup())`）；额外提供 `hasDownstreamWindows` computed，当下游窗口数量归零时自动调用 `cleanup()` 释放未使用的引擎，避免常驻无意义订阅。每轮初始化拥有独立 effect scope，发送状态及窗口数量监听随该轮一起停止；生成中打开分离窗口立即采用流式同步间隔。同步引擎清理会取消防抖任务并关闭后续推送。
   - **总线层清理**: `WindowSyncBus.cleanup()` 停止心跳定时器（`clearInterval(heartbeatInterval)`）、清空所有 `messageHandlers` / `actionHandlers` / `connectionHandlers` / `initialStateRequestHandlers`、调用 `eventUnlisteners.forEach(fn => fn())` 注销所有 Tauri 事件监听器；连接状态映射 `connectedWindows` 重置为空。
   - **会话状态回收**: 由于状态仅在主窗口持久化，分离窗口关闭不会丢失任何对话数据；分离窗口本地仅缓存广播来的 Store 快照，关闭即销毁。
-- **UI 适配**: 分离模式下，`ChatArea` 会自动调整样式（如圆角、阴影、壁纸背景），并显示窗口调整手柄（详见第 1 节分离层样式描述）。
+- **UI 适配**: 分离模式下，`ChatWorkspace` 调整整体外壳样式（如圆角、阴影、壁纸背景），并显示窗口调整手柄（详见第 1 节分离层样式描述）。
 
 ## 7. 核心交互 (Core Interactions)
 

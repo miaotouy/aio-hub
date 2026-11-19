@@ -14,9 +14,9 @@ flowchart TB
         direction TB
 
         subgraph LeftArea["📋 左侧区域"]
-            LeftSidebar["LeftSidebar"]
+            ChatNavigationSidebar["ChatNavigationSidebar"]
             AgentsSidebar["AgentsSidebar<br/>智能体列表"]
-            ParametersSidebar["ParametersSidebar<br/>参数配置"]
+            SessionsSidebar["SessionsSidebar<br/>会话列表"]
         end
 
         subgraph CenterArea["💬 中央对话区 ChatArea.vue"]
@@ -48,14 +48,16 @@ flowchart TB
 
             MessageNavigator["MessageNavigator<br/>消息导航"]
 
-            subgraph CompanionDock["伴生分栏槽位"]
-                CompanionDockSlot["ChatCompanionDock<br/>#chat-companion-dock-slot"]
-            end
         end
 
-        subgraph RightArea["📁 右侧区域"]
-            SessionsSidebar["SessionsSidebar<br/>会话列表"]
+        subgraph RightArea["右侧多功能区"]
+            ChatSidePane["ChatSidePane<br/>标签与布局"]
+            ChatSidePaneStartPage["功能起始页"]
+            ParametersSidebar["ParametersSidebar<br/>Agent 参数"]
+            CompanionSessionPanel["CompanionSessionPanel × N"]
         end
+        ChatWorkspace["ChatWorkspace<br/>完整分离外壳"]
+
     end
 
     subgraph Dialogs["🔲 对话框层"]
@@ -168,8 +170,8 @@ flowchart TB
     end
 
     %% 主要连接关系
-    LeftSidebar --> AgentsSidebar
-    LeftSidebar --> ParametersSidebar
+    ChatNavigationSidebar --> AgentsSidebar
+    ChatNavigationSidebar --> SessionsSidebar
 
     MessageList --> ChatMessage
     MessageList --> CompressionMessage
@@ -183,7 +185,11 @@ flowchart TB
     MessageInput --> MiniSessionList
     MessageInput --> SlashCommandPopover
 
-    ChatArea --> CompanionDockSlot
+    ChatWorkspace --> ChatArea
+    ChatWorkspace --> ChatSidePane
+    ChatSidePane --> ChatSidePaneStartPage
+    ChatSidePane --> ParametersSidebar
+    ChatSidePane --> CompanionSessionPanel
 
     FlowTreeGraph --> GraphNode
     GraphNode --> GraphNodeContent
@@ -290,25 +296,21 @@ flowchart LR
 ## 1. 整体布局结构
 
 ```mermaid
-flowchart TB
-    subgraph LlmChatVue["💬 LlmChat.vue (主入口)"]
-        direction TB
-
-        subgraph LeftSection["左侧区域"]
-            direction TB
-            LeftSidebar["📋 LeftSidebar<br/>左侧边栏"]
-            AgentsSidebar["AgentsSidebar<br/>智能体列表"]
-            ParametersSidebar["ParametersSidebar<br/>参数配置"]
-        end
-
-        ChatArea["💬 ChatArea.vue<br/>中央对话区"]
-        SessionsSidebar["📁 SessionsSidebar<br/>右侧会话列表"]
-        ContextAnalyzerDialog["🔍 ContextAnalyzerDialog<br/>上下文分析对话框"]
-
-        LeftSidebar --> AgentsSidebar
-        LeftSidebar --> ParametersSidebar
-    end
+flowchart LR
+    LlmChat --> ChatNavigationSidebar
+    ChatNavigationSidebar --> SessionsSidebar
+    ChatNavigationSidebar --> AgentsSidebar
+    LlmChat --> ChatWorkspace
+    ChatWorkspace --> ChatArea
+    ChatWorkspace --> ChatSidePane
+    ChatSidePane --> ChatSidePaneStartPage
+    ChatSidePane --> ParametersSidebar
+    ChatSidePane --> CompanionSessionPanel
 ```
+
+`ChatWorkspace` 为完整分离边界，左侧导航留在上游窗口。功能区宽度与展开意图随 `WORKSPACE_UI` 同步，各宿主按实际空间呈现并排或内部覆盖层。标签状态按来源主会话分组，在本次应用运行期间保留；Chat UI 配置 2.0 只持久化布局偏好。
+
+参数、标题编辑及嵌套表单通过 `useChatParameterActions` 保存，携带明确 Agent 或模型目标并等待后台回执。子会话使用 `useCompanionSessionContent` 按 ID 读取，显式 PiP 经每窗口 `CompanionSessionHost` 承载同一内容，任务继续由后台运行。
 
 ---
 
@@ -606,7 +608,9 @@ flowchart TB
 
 ```
 components/
-├── ChatArea.vue # 核心对话区域
+├── ChatArea.vue # 聊天正文
+├── ChatWorkspace.vue # 分栏、窗口分离与外框
+├── workspace/ # 标签、起始页与内容定义
 ├── AttachmentCard.vue # 附件卡片
 │
 ├── agent/ # 智能体管理
@@ -709,7 +713,7 @@ components/
 ├── sidebar/ # 侧边栏
 │ ├── AgentListItem.vue
 │ ├── AgentsSidebar.vue
-│ ├── LeftSidebar.vue
+│ ├── ChatNavigationSidebar.vue
 │ ├── ParametersSidebar.vue
 │ └── SessionsSidebar.vue
 │

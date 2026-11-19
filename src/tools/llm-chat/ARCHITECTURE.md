@@ -1,6 +1,6 @@
 # LLM Chat: 架构与开发者指南
 
-> 最后更新：2026-11-12
+> 最后更新：2026-11-19
 
 本文档是 `llm-chat` 工具的**架构概览**。每个章节只保留核心理念与定位，详细实现请参考 [`docs/architecture/`](./docs/architecture/) 下的专题文档。
 
@@ -493,9 +493,10 @@ Token 限制器位于注入组装器之后（priority 600）、消息格式化�
 - **面板尺寸调整**: 采用通用的 `useResizable` 组合函数，支持四个方向的尺寸调整，自动管理鼠标事件、光标样式与面板宽度配置的持久化，统一各工具面板的拖拽行为。
 - **富文本渲染**: 消息内容由 `src/tools/rich-text-renderer/` 负责，代码块展示固定使用 CodeMirror + `IntersectionObserver` 延迟初始化，旧的 Monaco/CodeMirror 双引擎代码块设置已移除。
 - **悬浮与外置操作栏**: 消息操作栏（`MessageMenubar`）采用外置独立渲染（外层通过 `display: flow-root` 触发独立 BFC），不再作为气泡内部 DOM 元素。彻底消除了气泡模式下的常驻空位占位，并杜绝了因圆角剪切（`overflow: hidden`）导致的操作菜单边框裁切问题。
-- **伴生分栏槽位 (Companion Dock Slot)**: 工作区原生集成平台级伴生挂载槽位（`.chat-companion-dock` 与 `#chat-companion-dock-slot`，通过 `useChatCompanionDock` 控制）。采用宿主受控外壳 + 定向 Teleport 模式，当后台子智能体透视（`sub-agent`）或辅助视窗激活时，触发 100% 结构性 Flex 让位与消息列表平滑收缩，支持 360px ~ 720px 手柄拖拽调宽，宿主无需反向引入具体业务组件。
-- **窗口分离**: 支持被拽出成为独立的 Tauri 浮动窗口，采用**主从架构**通过 `useWindowSyncBus` 进行跨窗口同步。
-- **气泡布局模式**: 支持在**卡片模式**和**气泡模式**之间无缝切换，通过 `BubbleLayoutConfig` 配置驱动。
+- **工作区与导航**：`LlmChat` 左侧为 `ChatNavigationSidebar`，承接会话列表与智能体管理；右侧 `ChatWorkspace` 包含聊天正文和 `ChatSidePane` 多功能标签区。标签区提供固定起始页、参数页与多个子会话实例，内容定义统一登记在 `components/workspace/panelDefinitions.ts`。
+  +- **布局与分离**：`ChatWorkspace` 使用实际可用宽度为聊天保留 480px、功能区保留至少 360px。窄窗主动展开时使用同一个内容宿主覆盖显示。`llm-chat:chat-area` 注册完整工作区，拖拽测量、外框、壁纸和缩放手柄都由外壳管理。输入框继续支持单独分离。
+  +- **工作区状态与参数保存**：窗口根 `SyncServiceProvider` 持有唯一 Chat 同步服务。上游持有 `WORKSPACE_UI`，分离组件经 `llm-chat:workspace-ui` 提交语义动作；标签按来源主会话分组，只保存布局偏好到 Chat UI 配置 2.0。参数及嵌套编辑器通过 `useChatParameterActions` 等待后台保存回执，单条预设保留修订合并语义，模型保存携带目标与渠道基线。子会话内容按显式子会话/任务身份读取，PiP 与标签间移交阅读位置。
+  +- **气泡布局模式**: 支持在**卡片模式**和**气泡模式**之间无缝切换，通过 `BubbleLayoutConfig` 配置驱动。
 
 详见 [`chat-area-ui.md`](./docs/architecture/chat-area-ui.md)。
 

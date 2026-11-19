@@ -1,6 +1,6 @@
 # Sub-Agent 与后台任务系统
 
-> 状态：后台调度、任务中心、Companion 投影、历史迁移、基线补全与备份恢复已接线，旧 Renderer 执行及持久化所有者已移除。最后更新：2026-11-08。
+> 状态：后台调度、任务中心、Companion 投影、历史迁移、基线补全与备份恢复已接线，旧 Renderer 执行及持久化所有者已移除。最后更新：2026-11-19。
 > 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/backend-sub-agents-client.ts`。
 > 总体施工：[聊天、Agent 与工具运行时重构](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 > 专项设计：[伴生分栏](./docs/Plan/chat-companion-dock-slot.md)、[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
@@ -25,13 +25,13 @@ Tauri、Electron 共用 Bun 中的 `SubAgentRuntime`。后台工具目录登记 
 
 ## 2. 数据与恢复
 
-| 标识 | 用途 |
-| --- | --- |
-| `taskId` | 一次派发任务的观察与控制身份 |
+| 标识             | 用途                                                |
+| ---------------- | --------------------------------------------------- |
+| `taskId`         | 一次派发任务的观察与控制身份                        |
 | `conversationId` | 可继续使用的子对话句柄，绑定目标 Agent 与标准子会话 |
-| `childSessionId` | 子会话消息树与生成队列所在会话 |
-| `generationId` | 实际执行该任务的后台聊天生成 |
-| `parentTaskId` | 多层派发关系，由父生成所属任务推导 |
+| `childSessionId` | 子会话消息树与生成队列所在会话                      |
+| `generationId`   | 实际执行该任务的后台聊天生成                        |
+| `parentTaskId`   | 多层派发关系，由父生成所属任务推导                  |
 
 任务及子对话分别保存在会话 SQLite 的 `sub_agent_tasks`、`sub_agent_conversations`。首次创建子会话与接受任务共用事务；生成使用确定的操作身份，回执丢失后可按操作关联找回。每次任务快照变化递增 `seq`。
 
@@ -114,14 +114,13 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 ## 6. 伴生视图的展示约束
 
-现有展示交互继续保留，各窗口直接观察共享后台：
-
-- `ChatArea.vue` 提供 `#chat-companion-dock-slot`，`CompanionSessionSheet.vue` 自行 Teleport。
-- 工作区至少 840px 时在 360px～720px 偏好范围内调宽，为主聊天列保留 480px；空间不足回退画中画，恢复后沿用保存偏好。
-- 消息列表与历史滚动容器在刷新详情时保持稳定。派发卡片的关系快照只用于降级展示，实时任务以后台快照为准。
-- 子会话浏览复用 `MessageList` 的只读属性、菜单约束和事件边界。保留工具参数及结果展开，树编辑与发送由显式操作入口处理。
-
-### 6.1 窗口投影与控制
+`CompanionSessionPanel` 接收明确的来源主会话、子会话与任务身份，多个实例分别保留阅读位置：+
++- `ChatSidePane` 在组件树内直接承载子会话标签；`CompanionSessionHost` 只按当前窗口目标显示显式 PiP。内容通过 `useCompanionSessionContent` 复用读取与订阅。
++- 功能区按实际工作区宽度调宽，为聊天列保留 480px；窄窗在工作区内覆盖显示。浮动显示与停靠操作移交同一描述及阅读位置，原内容实例随呈现位置释放。
++- `useChatPanelActions` 统一承接标题栏、派遣卡片和任务中心。标签按来源主会话分组，以子会话身份去重，任务 ID 作为独立定位保存；指定任务通过关联生成的 `nodeIds` 选择对应消息路径。
++- 消息继续复用 `MessageList` 的只读属性、菜单约束与工具结果展开。关闭内容释放该视图订阅，后台任务继续由共享运行时管理。
++- 工作区分离与回收通过上游 `WORKSPACE_UI` 状态保持标签集合与激活视图；PiP 目标窗口关闭后移回上游浮动宿主。+
++### 6.1 窗口投影与控制
 
 `SubAgentTaskProjection` 只缓存后台快照。订阅共享一个轮询，最后一个订阅释放时停止轮询；重新打开视图可从后台恢复。快照按 `seq` 合并，命令回执优先于迟到列表。连接失败保留最近内容，任务中心提供错误提示和重试。
 

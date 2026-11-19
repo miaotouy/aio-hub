@@ -438,6 +438,7 @@ interface Props {
   modelValue?: ChatMessageNode[];
   height?: string;
   compact?: boolean;
+  savePresetMessages?: (messages: ChatMessageNode[]) => Promise<void>;
   savePresetMessage?: (
     message: ChatMessageNode,
     previous: ChatMessageNode
@@ -454,6 +455,7 @@ interface Props {
 
 interface Emits {
   (e: "update:modelValue", value: ChatMessageNode[]): void;
+  (e: "editing", value: boolean): void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -520,6 +522,7 @@ const currentPageMessages = computed({
 
 // 编辑对话框
 const editDialogVisible = ref(false);
+watch(editDialogVisible, (value) => emit("editing", value), { flush: "sync" });
 const isEditMode = ref(false);
 const editingId = ref<string | null>(null);
 const editingPartId = ref<string>();
@@ -553,10 +556,12 @@ const pendingGroupJoinMsg = ref<ChatMessageNode | null>(null);
 
 const showBatchManager = ref(false);
 
-function syncToParent() {
+async function syncToParent() {
   cleanupPresetMessageGroupRefs(localMessages.value, presetGroups.value);
   reconcilePresetGroupSelection(localMessages.value, presetGroups.value);
-  emit("update:modelValue", toRaw(localMessages.value));
+  if (props.savePresetMessages)
+    await props.savePresetMessages(toRaw(localMessages.value));
+  else emit("update:modelValue", toRaw(localMessages.value));
 }
 
 function createPresetMessageId(): string {
@@ -604,9 +609,9 @@ async function saveCompositionMessage(
     presetGroups.value,
     next.id
   );
-  syncToParent();
+  await syncToParent();
 }
-function applyConversion(payload: {
+async function applyConversion(payload: {
   message: ChatMessageNode;
   memberIds: string[];
   groupId: string;
@@ -627,7 +632,7 @@ function applyConversion(payload: {
   presetGroups.value = presetGroups.value.filter(
     (group) => group.id !== payload.groupId
   );
-  syncToParent();
+  await syncToParent();
   conversionUndo.value = {
     ...before,
     after: JSON.stringify([
@@ -638,7 +643,7 @@ function applyConversion(payload: {
   conversionGroup.value = null;
   handleEditMessage(payload.message);
 }
-function undoConversion() {
+async function undoConversion() {
   const undo = conversionUndo.value;
   if (!undo) return;
   if (
@@ -653,7 +658,7 @@ function undoConversion() {
   localMessages.value = undo.messages;
   presetGroups.value = undo.groups;
   conversionUndo.value = undefined;
-  syncToParent();
+  await syncToParent();
 }
 
 // Token 计算
@@ -835,7 +840,7 @@ async function handleSaveMessage(form: typeof editForm.value) {
     );
     editingOriginal.value = JSON.parse(JSON.stringify(newMsg));
   }
-  syncToParent();
+  await syncToParent();
 }
 
 async function handleCopyMessage(message: ChatMessageNode) {
@@ -861,7 +866,7 @@ async function handleCopyMessage(message: ChatMessageNode) {
   }
 }
 
-function handleDuplicateMessage(message: ChatMessageNode) {
+async function handleDuplicateMessage(message: ChatMessageNode) {
   if (isAnchorType(message.type)) {
     customMessage.warning("锚点消息不可复制");
     return;
@@ -889,7 +894,7 @@ function handleDuplicateMessage(message: ChatMessageNode) {
       duplicate.presetComposition
     );
   localMessages.value.splice(index + 1, 0, duplicate);
-  syncToParent();
+  await syncToParent();
   customMessage.success("已复制到下方");
 }
 
@@ -930,13 +935,13 @@ async function handlePasteMessage(message: ChatMessageNode) {
       message.content = textMessageParts(convertMacros(data));
       customMessage.success("已粘贴文本内容");
     }
-    syncToParent();
+    await syncToParent();
   } catch {
     customMessage.error("粘贴失败");
   }
 }
 
-function handleDeleteMessage(message: ChatMessageNode) {
+async function handleDeleteMessage(message: ChatMessageNode) {
   if (isAnchorType(message.type)) {
     customMessage.warning("锚点消息不可删除");
     return;
@@ -944,13 +949,13 @@ function handleDeleteMessage(message: ChatMessageNode) {
   const index = localMessages.value.findIndex((m) => m.id === message.id);
   if (index !== -1) {
     localMessages.value.splice(index, 1);
-    syncToParent();
+    await syncToParent();
     customMessage.success("删除成功");
   }
 }
 
-function handleToggleEnabled() {
-  syncToParent();
+async function handleToggleEnabled() {
+  await syncToParent();
 }
 
 // === 预设组联动逻辑 ===
@@ -959,18 +964,18 @@ function getPresetGroupStats(groupId: string) {
   return getPresetGroupMessageStats(groupId, localMessages.value);
 }
 
-function handlePresetGroupToggle(group: PresetMessageGroup) {
+async function handlePresetGroupToggle(group: PresetMessageGroup) {
   applyPresetGroupEnabledState(group, localMessages.value);
-  syncToParent();
+  await syncToParent();
 }
 
-function handlePresetGroupsUpdate(groups: PresetMessageGroup[]) {
+async function handlePresetGroupsUpdate(groups: PresetMessageGroup[]) {
   presetGroups.value = groups;
   cleanupPresetMessageGroupRefs(localMessages.value, presetGroups.value);
-  syncToParent();
+  await syncToParent();
 }
 
-function handleRadioChange(targetMsg: ChatMessageNode) {
+async function handleRadioChange(targetMsg: ChatMessageNode) {
   const group = getMessageGroup(targetMsg.groupId);
   if (!group || group.selectionMode !== "radio") return;
   localMessages.value.forEach((msg) => {
@@ -979,21 +984,21 @@ function handleRadioChange(targetMsg: ChatMessageNode) {
       if (msg.metadata) delete msg.metadata.lastEnabledState;
     }
   });
-  syncToParent();
+  await syncToParent();
 }
 
-function handleGroupCommand(msg: ChatMessageNode, cmd: string) {
+async function handleGroupCommand(msg: ChatMessageNode, cmd: string) {
   if (cmd === "leave") {
     msg.groupId = undefined;
     if (msg.metadata) delete msg.metadata.lastEnabledState;
-    syncToParent();
+    await syncToParent();
   } else if (cmd.startsWith("move:")) {
     const targetGroupId = cmd.slice(5);
     const targetGroup = getMessageGroup(targetGroupId);
     if (!targetGroup) {
       msg.groupId = undefined;
       if (msg.metadata) delete msg.metadata.lastEnabledState;
-      syncToParent();
+      await syncToParent();
       return;
     }
 
@@ -1008,14 +1013,14 @@ function handleGroupCommand(msg: ChatMessageNode, cmd: string) {
       presetGroups.value,
       msg.id
     );
-    syncToParent();
+    await syncToParent();
   } else if (cmd === "new") {
     pendingGroupJoinMsg.value = msg;
     createGroupDialogVisible.value = true;
   }
 }
 
-function handleGroupDialogSave(
+async function handleGroupDialogSave(
   groupData: Omit<PresetMessageGroup, "id"> & { id?: string }
 ) {
   const newGroup: PresetMessageGroup = {
@@ -1027,7 +1032,7 @@ function handleGroupDialogSave(
     pendingGroupJoinMsg.value.groupId = newGroup.id;
     pendingGroupJoinMsg.value = null;
   }
-  syncToParent();
+  await syncToParent();
   customMessage.success(`已创建组"${newGroup.name}"`);
 }
 
@@ -1039,9 +1044,9 @@ function handleOpenBatchManager() {
   showBatchManager.value = true;
 }
 
-function handleBatchSave(newMessages: ChatMessageNode[]) {
+async function handleBatchSave(newMessages: ChatMessageNode[]) {
   localMessages.value = newMessages;
-  syncToParent();
+  await syncToParent();
   customMessage.success("批量修改已应用");
 }
 

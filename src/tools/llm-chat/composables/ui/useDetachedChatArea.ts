@@ -42,7 +42,16 @@ export function useDetachedChatArea() {
   logger.info("useDetachedChatArea 已初始化 (简化版)");
 
   // 1. 操作代理
-  const sendMessage = (content: string, attachments?: any[]) => {
+  const sendMessage = (payload: {
+    content: string;
+    attachments?: import("@/types/asset-management").Asset[];
+    virtualAttachments?: import("@/shared/chat/types/virtual-attachment").VirtualTextAttachment[];
+    temporaryModel?: import("@/shared/chat/llm").ModelIdentifier | null;
+    knowledgeReference?:
+      import("@/shared/knowledge/types").KnowledgeReference | null;
+    disableMacroParsing?: boolean;
+  }) => {
+    const { content, attachments, ...options } = payload;
     logger.info("代理发送消息操作", {
       content,
       attachmentCount: attachments?.length,
@@ -51,6 +60,7 @@ export function useDetachedChatArea() {
     return bus.requestAction("llm-chat:send-message", {
       content,
       options: {
+        ...options,
         attachments,
         sessionId: store.currentSessionId,
       },
@@ -182,6 +192,21 @@ export function useDetachedChatArea() {
 
     // 操作代理
     sendMessage,
+    completeInput: (
+      content: string,
+      options?: { modelId?: string; profileId?: string }
+    ) =>
+      bus.requestAction("llm-chat:complete-input", {
+        content,
+        options,
+        sessionId: store.currentSessionId,
+      }),
+    selectContinuationModel: () =>
+      bus.requestAction("llm-chat:select-continuation-model", {}),
+    clearContinuationModel: () =>
+      import("../input/useChatInputManager").then(({ useChatInputManager }) =>
+        useChatInputManager().clearContinuationModel()
+      ),
     abortSending,
     deleteMessage,
     regenerateLastMessage,

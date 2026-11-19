@@ -51,9 +51,9 @@ import { customMessage } from "@/utils/customMessage";
 import { formatRelativeTime } from "@/utils/time";
 import { createModuleLogger } from "@/utils/logger";
 import {
-  useCompanionSession,
-  type CompanionSessionMode,
-} from "../composables/useCompanionSession";
+  useChatPanelActions,
+  type ChatPanelMode,
+} from "../composables/useChatPanelActions";
 import {
   getActivityActorName,
   getOriginDisplayName,
@@ -71,7 +71,7 @@ const props = defineProps<{
 }>();
 const chatStore = useLlmChatStore();
 const { settings } = useChatSettings();
-const { isOpen, targetTaskId, mode, toggleCompanion } = useCompanionSession();
+const { toggleTaskPanel, isPanelActive } = useChatPanelActions();
 
 const useOutsideAvatar = computed(() => {
   const preferences = settings.value.uiPreferences;
@@ -92,6 +92,7 @@ const dispatchAvatarLayoutStyle = computed(() => ({
 
 /** 派遣卡片渲染项：优先来自 后台实时快照，缺失时回落工具节点内嵌快照。 */
 interface DispatchDisplayTask {
+  parentSessionId: string | null;
   taskId: string;
   childSessionId: string;
   state: BackgroundTaskState;
@@ -130,24 +131,21 @@ function isLinkSnapshot(
 /** 透视：同一任务、同一形态再次点击会收起，切换任务时保持当前形态。 */
 function handlePeek(
   task: DispatchDisplayTask,
-  requestedMode: CompanionSessionMode
+  requestedMode: ChatPanelMode
 ): void {
-  toggleCompanion({
+  toggleTaskPanel({
     taskId: task.taskId,
     childSessionId: task.childSessionId,
+    sourceSessionId: task.parentSessionId,
     mode: requestedMode,
   });
 }
 
 function isPeekActive(
   task: DispatchDisplayTask,
-  requestedMode: CompanionSessionMode
+  requestedMode: ChatPanelMode
 ): boolean {
-  return (
-    isOpen.value &&
-    targetTaskId.value === task.taskId &&
-    mode.value === requestedMode
-  );
+  return isPanelActive(task.taskId, requestedMode);
 }
 
 // 只接受工具执行器写入的结构化关系；消息正文中出现的 ID 不作为跳转依据。
@@ -183,6 +181,7 @@ function refresh(): void {
       next.push({
         taskId: live.taskId,
         childSessionId: live.childSessionId,
+        parentSessionId: live.parentSessionId,
         state: live.state,
         callerAgent: live.callerAgent,
         targetAgent: live.targetAgent,
@@ -199,6 +198,7 @@ function refresh(): void {
       next.push({
         taskId: link.snapshot.taskId,
         childSessionId: link.snapshot.childSessionId,
+        parentSessionId: link.snapshot.parentSessionId,
         state: link.snapshot.state,
         callerAgent: link.snapshot.callerAgent,
         targetAgent: link.snapshot.targetAgent,

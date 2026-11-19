@@ -21,6 +21,12 @@ import { ElSkeleton } from "element-plus";
 import { createModuleLogger } from "@/utils/logger";
 
 const logger = createModuleLogger("llm-chat/sidebar");
+const props = defineProps<{
+  sessions: import("@/shared/chat/session").ChatSessionIndex[];
+  currentSessionId: string | null;
+  isClearingEmptySessions?: boolean;
+  isRefreshingSessionIndex?: boolean;
+}>();
 const { leftSidebarActiveTab: activeTab } = useLlmChatUiState();
 
 // 简单的加载占位组件
@@ -45,42 +51,38 @@ const AgentsSidebar = defineAsyncComponent({
   delay: 0, // 立即显示 loading
 });
 
-const ParametersSidebar = defineAsyncComponent({
-  loader: () => {
-    logger.info("开始加载 ParametersSidebar", { tag: "agent" });
-    return import("./ParametersSidebar.vue").then((comp) => {
-      logger.info("ParametersSidebar 加载完成", { tag: "agent" });
-      return comp;
-    });
-  },
-  loadingComponent: SidebarLoading,
-  delay: 0,
-});
+const SessionsSidebar = defineAsyncComponent(
+  () => import("./SessionsSidebar.vue")
+);
+defineOptions({ inheritAttrs: false });
 </script>
 
 <template>
   <div class="right-sidebar">
-    <div class="sidebar-tabs">
+    <div class="sidebar-tabs" role="tablist" aria-label="聊天导航">
       <button
+        role="tab"
+        :aria-selected="activeTab === 'sessions'"
+        :class="['tab-btn', { active: activeTab === 'sessions' }]"
+        @click="activeTab = 'sessions'"
+      >
+        会话
+      </button>
+      <button
+        role="tab"
+        :aria-selected="activeTab === 'agents'"
         :class="['tab-btn', { active: activeTab === 'agents' }]"
         @click="activeTab = 'agents'"
       >
-        🔮 智能体
-      </button>
-      <button
-        :class="['tab-btn', { active: activeTab === 'parameters' }]"
-        @click="activeTab = 'parameters'"
-      >
-        ⚙️ 参数
+        智能体
       </button>
     </div>
-
     <div class="sidebar-content">
-      <KeepAlive>
-        <component
-          :is="activeTab === 'agents' ? AgentsSidebar : ParametersSidebar"
-        />
-      </KeepAlive>
+      <SessionsSidebar
+        v-show="activeTab === 'sessions'"
+        v-bind="{ ...props, ...$attrs }"
+      />
+      <AgentsSidebar v-show="activeTab === 'agents'" />
     </div>
   </div>
 </template>

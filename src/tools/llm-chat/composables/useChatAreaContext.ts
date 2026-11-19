@@ -27,6 +27,7 @@ import { useModelSelectDialog } from "@/composables/useModelSelectDialog";
 import { useResolvedAgentAvatar } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { useResolvedProfileAvatar } from "@/tools/user-profile-manager/utils/profileAssetUtils";
 import { useLlmChatUiState } from "./ui/useLlmChatUiState";
+import { useChatParameterActions } from "./ui/useChatParameterActions";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -73,6 +74,7 @@ export function provideChatAreaContext(options: {
   const { selectAgent } = useLlmChatUiState();
   const llmChatStore = useLlmChatStore();
   const bus = useWindowSyncBus();
+  const parameterActions = useChatParameterActions();
   const { getProfileById } = useLlmProfiles();
   const { getModelIcon } = useModelMetadata();
   const { open: openModelSelectDialog } = useModelSelectDialog();
@@ -166,17 +168,10 @@ export function provideChatAreaContext(options: {
         modelId: result.model.id,
       };
 
-      if (bus.windowType === "detached-component") {
-        try {
-          await bus.requestAction("llm-chat:update-agent", {
-            agentId: currentAgent.value.id,
-            updates,
-          });
-        } catch (error) {
-          errorHandler.error(error, "请求更新智能体失败");
-        }
-      } else {
-        agentStore.updateAgent(currentAgent.value.id, updates);
+      try {
+        await parameterActions.updateAgent(currentAgent.value.id, updates);
+      } catch (error) {
+        errorHandler.error(error, "更新智能体模型失败");
       }
     } else {
       logger.info("用户取消了模型选择");
@@ -195,7 +190,7 @@ export function provideChatAreaContext(options: {
         silent: options.silent,
       });
 
-      await agentStore.saveAgentFromEditor(data, targetId);
+      await parameterActions.saveAgent(targetId, data);
     }
   };
 

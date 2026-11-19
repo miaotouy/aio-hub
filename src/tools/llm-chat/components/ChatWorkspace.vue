@@ -1,0 +1,300 @@
+<!-- Copyright 2026 miaotouy(Github@miaotouy) -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<script setup lang="ts">
+import { ref, computed, provide, watch } from "vue";
+import { useElementSize } from "@vueuse/core";
+import { invoke } from "@/platform/native/core";
+import { useDetachable } from "@/composables/useDetachable";
+import { useChatSettings } from "../composables/settings/useChatSettings";
+import { useWindowResize } from "@/composables/useWindowResize";
+import { createModuleLogger } from "@/utils/logger";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { useChatWorkspace } from "../composables/ui/useChatWorkspace";
+import { CHAT_WORKSPACE_CONTEXT } from "../types/workspaceContext";
+import ChatArea from "./ChatArea.vue";
+import ChatSidePane from "./workspace/ChatSidePane.vue";
+defineOptions({ inheritAttrs: false });
+const props = withDefaults(defineProps<{ isDetached?: boolean }>(), {
+  isDetached: false,
+});
+const logger = createModuleLogger("ChatWorkspace");
+const errorHandler = createModuleErrorHandler("ChatWorkspace");
+const { settings } = useChatSettings();
+const workspace = useChatWorkspace();
+const containerRef = ref<HTMLElement>();
+const chatAreaRef = ref<InstanceType<typeof ChatArea>>();
+const { width } = useElementSize(containerRef);
+const canSplit = computed(() => width.value >= 840);
+const overlayOpen = ref(workspace.workspaceUi.value.revealRequest > 0);
+watch(canSplit, () => {
+  overlayOpen.value = false;
+});
+watch(
+  () => workspace.workspaceUi.value.revealRequest,
+  () => {
+    overlayOpen.value = true;
+  }
+);
+const paneVisible = computed(
+  () =>
+    workspace.workspaceUi.value.expanded &&
+    (canSplit.value || overlayOpen.value)
+);
+const paneWidth = computed(() =>
+  canSplit.value
+    ? Math.min(workspace.workspaceUi.value.preferredWidth, width.value - 480)
+    : Math.min(
+        workspace.workspaceUi.value.preferredWidth,
+        Math.max(0, width.value - 24)
+      )
+);
+function revealPane() {
+  overlayOpen.value = true;
+}
+provide(CHAT_WORKSPACE_CONTEXT, {
+  paneVisible,
+  revealPane,
+  beforeReattach: workspace.flush,
+});
+// ----- 拖拽与分离功能 -----
+const { startDetaching } = useDetachable();
+const { createResizeHandler } = useWindowResize();
+const handleResizeStart = createResizeHandler("SouthEast");
+
+const handleDragStart = (e: MouseEvent) => {
+  if (props.isDetached) return;
+
+  const headerRef = chatAreaRef.value?.headerRef?.headerRef;
+  if (headerRef) {
+    const config = headerRef.getDetachableConfig(e);
+    // 覆盖容器尺寸，因为 ComponentHeader 只知道自己的尺寸，不知道整体容器尺寸
+    const rect = containerRef.value?.getBoundingClientRect();
+    if (rect) {
+      config.width = rect.width;
+      config.height = rect.height;
+
+      // 重新计算手柄偏移量，使其相对于整体容器
+      const headerEl = headerRef.$el as HTMLElement;
+      const headerRect = headerEl.getBoundingClientRect();
+      config.handleOffsetX = headerRect.left - rect.left + headerRect.width / 2;
+      config.handleOffsetY = headerRect.top - rect.top + headerRect.height / 2;
+    }
+
+    // 应用开发者设置：强制允许原生缩放
+    if (settings.value.developer.forceNativeResize) {
+      config.disableNativeResize = false;
+    }
+
+    startDetaching(config);
+  }
+};
+
+// 处理从菜单打开悬浮窗
+const handleDetach = async () => {
+  const headerRef = chatAreaRef.value?.headerRef?.headerRef;
+  if (!headerRef) return;
+
+  const config = headerRef.getDetachableConfig();
+
+  // 应用开发者设置：强制允许原生缩放
+  if (settings.value.developer.forceNativeResize) {
+    config.disableNativeResize = false;
+  }
+
+  // 覆盖容器尺寸
+  const rect = containerRef.value?.getBoundingClientRect();
+  if (rect) {
+    config.width = rect.width;
+    config.height = rect.height;
+
+    // 重新计算手柄偏移量
+    const headerEl = headerRef.$el as HTMLElement;
+    const headerRect = headerEl.getBoundingClientRect();
+    config.handleOffsetX = headerRect.left - rect.left + headerRect.width / 2;
+    config.handleOffsetY = headerRect.top - rect.top + headerRect.height / 2;
+
+    // 更新坐标为中心点
+    config.mouseX = window.screenX + rect.left + rect.width / 2;
+    config.mouseY = window.screenY + rect.top + rect.height / 2;
+  }
+
+  logger.info("通过菜单请求分离窗口", { config });
+
+  try {
+    const sessionId = await invoke<string>("begin_detach_session", { config });
+    if (sessionId) {
+      await invoke("finalize_detach_session", {
+        sessionId,
+        shouldDetach: true,
+      });
+      logger.info("通过菜单分离窗口成功", { sessionId });
+    } else {
+      errorHandler.error(
+        new Error("Session ID is null"),
+        "开始分离会话失败，未返回会话 ID"
+      );
+    }
+  } catch (error) {
+    errorHandler.error(error, "通过菜单分离窗口失败");
+  }
+};
+</script>
+<template>
+  <div
+    ref="containerRef"
+    class="chat-workspace"
+    :class="{ 'detached-mode': isDetached }"
+  >
+    <div
+      v-if="isDetached && settings.uiPreferences.showWallpaperInDetachedMode"
+      class="detached-wallpaper"
+    />
+    <ChatArea
+      ref="chatAreaRef"
+      class="workspace-chat"
+      v-bind="$attrs"
+      :is-detached="isDetached"
+      @drag-start="handleDragStart"
+      @detach="handleDetach"
+    />
+    <div
+      v-if="paneVisible && !canSplit"
+      class="pane-scrim"
+      @click="workspace.setExpanded(false)"
+    />
+    <ChatSidePane
+      :visible="paneVisible"
+      :overlay="!canSplit"
+      :width="paneWidth"
+      :host-width="width"
+    />
+    <div
+      v-if="isDetached"
+      class="window-resize-indicator"
+      title="拖拽调整窗口大小"
+      @mousedown="handleResizeStart"
+    >
+      <div class="indicator-border" />
+      <div class="indicator-handle" />
+    </div>
+  </div>
+</template>
+<style scoped>
+.chat-workspace {
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--border-color);
+}
+.workspace-chat {
+  flex: 1;
+  min-width: 0;
+  z-index: 1;
+}
+.pane-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--overlay-bg, #0005);
+  z-index: 19;
+}
+/* 分离模式下添加更强的阴影和圆角 */
+.chat-workspace.detached-mode {
+  position: absolute;
+  inset: 32px;
+  height: auto;
+  border-radius: 16px;
+  box-shadow:
+    0 8px 16px rgba(0, 0, 0, 0.25),
+    0 4px 16px rgba(0, 0, 0, 0.15);
+  /* 分离模式下使用专用的底层背景，提供遮罩能力 */
+  background-color: var(--detached-base-bg, var(--container-bg));
+}
+
+/* 分离模式壁纸层 */
+.detached-wallpaper {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
+  background-image: var(--wallpaper-url);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: var(--wallpaper-opacity);
+  pointer-events: none;
+  border-radius: inherit; /* 继承容器圆角 */
+}
+
+/* 右下角调整大小手柄 - 仅在分离模式下显示 */
+.window-resize-indicator {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 100;
+}
+
+.indicator-border {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  bottom: 6px;
+  left: 6px;
+  border: 1px solid var(--primary-color);
+  border-radius: 10px;
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+
+.indicator-handle {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  width: 16px;
+  height: 16px;
+  pointer-events: auto;
+  cursor: se-resize;
+  border-radius: 0 0 10px 0;
+  overflow: hidden;
+}
+
+.indicator-handle::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 100%;
+  height: 100%;
+  border: 2px solid var(--primary-color);
+  border-radius: 0 0 10px 0;
+  border-top: none;
+  border-left: none;
+  opacity: 0.4;
+  transition: opacity 0.2s;
+}
+
+.indicator-handle:hover::before {
+  opacity: 0.8;
+  border-color: var(--primary-hover-color, var(--primary-color));
+}
+
+.indicator-handle:hover ~ .indicator-border {
+  opacity: 0.3;
+}
+
+.indicator-handle:active::before {
+  opacity: 1;
+}
+
+.indicator-handle:active ~ .indicator-border {
+  opacity: 0.5;
+}
+</style>

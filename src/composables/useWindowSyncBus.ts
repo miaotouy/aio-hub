@@ -698,7 +698,8 @@ class WindowSyncBus {
       const actualHandler = handler!;
       this.actionHandlers.set(namespace, actualHandler);
       return () => {
-        this.actionHandlers.delete(namespace);
+        if (this.actionHandlers.get(namespace) === actualHandler)
+          this.actionHandlers.delete(namespace);
       };
     } else {
       const actualHandler = namespaceOrHandler;

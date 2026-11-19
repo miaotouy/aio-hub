@@ -41,6 +41,7 @@ import type {
   ChatSessionDetail,
 } from "../../../../shared/chat/session";
 import { CHAT_STATE_KEYS, createChatSyncConfig } from "../../types/sync";
+import { useChatWorkspace } from "./useChatWorkspace";
 
 const logger = createModuleLogger("LlmChatStateConsumer");
 
@@ -62,6 +63,7 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
   const worldbookStore = useWorldbookStore();
   const bus = useWindowSyncBus();
   const uiState = useLlmChatUiState();
+  const workspace = useChatWorkspace();
   useChatSettings();
 
   logger.info("初始化 LLM Chat 状态消费者", { syncAllSessions });
@@ -79,6 +81,7 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
 
   // 2. 为每个状态实例化一个只接收的同步引擎
   const engines = [
+    { state: workspace.workspaceUi, key: CHAT_STATE_KEYS.WORKSPACE_UI },
     { state: syncedAgents, key: CHAT_STATE_KEYS.AGENTS },
     { state: syncedCurrentAgentId, key: CHAT_STATE_KEYS.CURRENT_AGENT_ID },
     // 无论是否同步所有会话，都必须订阅当前会话数据，否则分离窗口无法显示消息

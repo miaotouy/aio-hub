@@ -69,7 +69,7 @@ import LazyPanelHost from "@/components/common/LazyPanelHost.vue";
 import { useBackgroundTaskCenter } from "@/tools/sub-agent/composables/useBackgroundTaskCenter";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import BackgroundTaskAgentAvatar from "@/tools/sub-agent/components/BackgroundTaskAgentAvatar.vue";
-import { useCompanionSession } from "@/tools/sub-agent/composables/useCompanionSession";
+import { useChatPanelActions } from "@/tools/sub-agent/composables/useChatPanelActions";
 import { type BackgroundTaskSnapshot } from "@/services/background-tasks/types";
 import { formatRelativeTime } from "@/utils/time";
 import {
@@ -195,7 +195,7 @@ const logoSrc = computed(() => (isDark.value ? iconWhite : iconBlack));
 const { isTaskCenterOpen, focusTaskInCenter, openTaskCenter } =
   useBackgroundTaskCenter();
 const chatStore = useLlmChatStore();
-const { openCompanion } = useCompanionSession();
+const { openTaskPanel } = useChatPanelActions();
 
 /** 活动（非终态）任务快照；整体替换，避免深层响应式开销 */
 const activeTasks = shallowRef<BackgroundTaskSnapshot[]>([]);
@@ -262,9 +262,10 @@ const capsuleTaskItems = computed<CapsuleTaskItem[]>(() =>
 /** 点击胶囊列表项：优先以伴生视图透视子会话，无子会话时回落到任务中心。 */
 function handleCapsuleItemClick(item: CapsuleTaskItem): void {
   if (item.childSessionId) {
-    void openCompanion({
+    void openTaskPanel({
       taskId: item.taskId,
       childSessionId: item.childSessionId,
+      sourceSessionId: item.parentSessionId,
     });
     return;
   }

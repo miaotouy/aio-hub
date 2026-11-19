@@ -26,7 +26,10 @@ vi.mock("@/tools/st-worldbook-manager/stores/worldbookStore", () => ({
   useWorldbookStore: () => ({ initializeSync: () => {} }),
 }));
 vi.mock("@/composables/useDetachedManager", () => ({
-  useDetachedManager: () => ({ detachedComponents: ref([]) }),
+  useDetachedManager: () => ({
+    detachedComponents: ref([]),
+    detachedWindows: ref(new Map()),
+  }),
 }));
 vi.mock("@/tools/llm-chat/composables/ui/useLlmChatUiState", () => ({
   useLlmChatUiState: () => ({ currentAgentId: ref(null) }),

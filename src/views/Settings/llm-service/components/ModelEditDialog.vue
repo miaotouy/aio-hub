@@ -47,6 +47,7 @@ const props = defineProps<{
   model: LlmModelInfo | null;
   isEditing: boolean; // true 表示编辑现有模型，false 表示新增
   providerType?: string;
+  saveModel?: (model: LlmModelInfo) => Promise<void>;
 }>();
 
 const emit = defineEmits<{
@@ -188,7 +189,9 @@ watch(
 );
 
 // 保存模型
-const handleSave = () => {
+const isSaving = ref(false);
+const handleSave = async () => {
+  if (isSaving.value) return;
   if (!modelEditForm.value.id.trim()) {
     customMessage.error("请输入模型 ID");
     return;
@@ -234,8 +237,18 @@ const handleSave = () => {
     delete modelToSave.mediaGenParams;
   }
 
-  emit("save", modelToSave);
-  handleClose();
+  isSaving.value = true;
+  try {
+    if (props.saveModel) await props.saveModel(modelToSave);
+    else emit("save", modelToSave);
+    handleClose();
+  } catch (error) {
+    customMessage.error(
+      error instanceof Error ? error.message : "保存模型配置失败"
+    );
+  } finally {
+    isSaving.value = false;
+  }
 };
 
 // 关闭对话框
@@ -880,7 +893,9 @@ const customParametersJsonString = computed({
 
     <template #footer>
       <el-button @click="handleClose">取消</el-button>
-      <el-button type="primary" @click="handleSave">确定</el-button>
+      <el-button type="primary" :loading="isSaving" @click="handleSave"
+        >确定</el-button
+      >
     </template>
   </BaseDialog>
 </template>

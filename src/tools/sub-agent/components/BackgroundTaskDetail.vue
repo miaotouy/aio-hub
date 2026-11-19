@@ -46,9 +46,9 @@ import { formatDateTime, formatRelativeTime } from "@/utils/time";
 import { createModuleLogger } from "@/utils/logger";
 import { customMessage } from "@/utils/customMessage";
 import {
-  useCompanionSession,
-  type CompanionSessionMode,
-} from "../composables/useCompanionSession";
+  useChatPanelActions,
+  type ChatPanelMode,
+} from "../composables/useChatPanelActions";
 import {
   getActivityActorName,
   getOriginDisplayName,
@@ -71,27 +71,23 @@ const emit = defineEmits<{
 }>();
 
 const agentStore = useAgentStore();
-const { isOpen, targetTaskId, mode, toggleCompanion } = useCompanionSession();
+const { toggleTaskPanel, isPanelActive } = useChatPanelActions();
 
 /** 透视：同一任务、同一形态再次点击会收起。 */
-function handlePeek(requestedMode: CompanionSessionMode): void {
+function handlePeek(requestedMode: ChatPanelMode): void {
   const task = props.task;
   if (!task?.childSessionId) return;
-  toggleCompanion({
+  toggleTaskPanel({
     taskId: task.taskId,
     childSessionId: task.childSessionId,
+    sourceSessionId: task.parentSessionId,
     mode: requestedMode,
   });
 }
 
-function isPeekActive(requestedMode: CompanionSessionMode): boolean {
+function isPeekActive(requestedMode: ChatPanelMode): boolean {
   const task = props.task;
-  return (
-    !!task &&
-    isOpen.value &&
-    targetTaskId.value === task.taskId &&
-    mode.value === requestedMode
-  );
+  return !!task && isPanelActive(task.taskId, requestedMode);
 }
 
 const statePresentation = computed(() =>

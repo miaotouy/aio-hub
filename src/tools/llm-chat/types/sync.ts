@@ -32,6 +32,7 @@
  * - PARAMETERS: 同步运行时参数（如 isSending 状态）
  */
 export type LlmChatStateKey =
+  | "chat-workspace-ui"
   | "chat-agents" // 智能体列表（完整）
   | "chat-current-agent-id" // 当前选中的智能体ID（全局）
   | "chat-sessions" // 会话列表（完整，包含所有消息树）
@@ -52,6 +53,7 @@ export type LlmChatStateKey =
  * 提供类型安全的常量访问方式
  */
 export const CHAT_STATE_KEYS = {
+  WORKSPACE_UI: "chat-workspace-ui" as const,
   AGENTS: "chat-agents" as const,
   CURRENT_AGENT_ID: "chat-current-agent-id" as const,
   SESSIONS: "chat-sessions" as const,

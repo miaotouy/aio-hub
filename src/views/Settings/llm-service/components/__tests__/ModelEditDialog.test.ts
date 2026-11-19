@@ -1,4 +1,4 @@
-import { shallowMount } from "@vue/test-utils";
+import { flushPromises, shallowMount } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
@@ -68,6 +68,36 @@ function buttonWithText(wrapper: ReturnType<typeof mountDialog>, text: string) {
 }
 
 describe("ModelEditDialog icon presets", () => {
+  it("keeps the model draft open on a failed save and closes after durable acceptance", async () => {
+    const wrapper = mountDialog();
+    await wrapper
+      .get('input[placeholder="例如: GPT-4o"]')
+      .setValue("保留的模型草稿");
+    let accept!: () => void;
+    const saveModel = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("保存冲突"))
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            accept = resolve;
+          })
+      );
+    await wrapper.setProps({ saveModel });
+    await buttonWithText(wrapper, "确定").trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("update:visible")).toBeUndefined();
+    expect(
+      wrapper.get<HTMLInputElement>('input[placeholder="例如: GPT-4o"]').element
+        .value
+    ).toBe("保留的模型草稿");
+    await buttonWithText(wrapper, "确定").trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("update:visible")).toBeUndefined();
+    accept();
+    await flushPromises();
+    expect(wrapper.emitted("update:visible")).toEqual([[false]]);
+  });
   it("opens the picker and saves the chosen icon through the model form", async () => {
     const wrapper = mountDialog();
     await buttonWithText(wrapper, "选择预设").trigger("click");

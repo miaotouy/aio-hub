@@ -18,6 +18,8 @@
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 
 import { ref, computed } from "vue";
+import { useChatParameterActions } from "../../composables/ui/useChatParameterActions";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentModelContext } from "@/tools/agent-manager/composables/useAgentModelContext";
@@ -42,7 +44,32 @@ import { Edit, Setting, ChatLineRound, Refresh } from "@element-plus/icons-vue";
 const { currentAgentId } = useLlmChatUiState();
 const agentStore = useAgentStore();
 const chatStore = useLlmChatStore();
-const { getProfileById, saveProfile } = useLlmProfiles();
+const { revision } = useLlmProfiles();
+const actions = useChatParameterActions();
+const errors = createModuleErrorHandler("ChatParameters");
+const parameterDrafts = ref<Record<string, LlmParameters>>({});
+const modelBindingDrafts = ref<Record<string, string>>({});
+const presetDrafts = ref<Record<string, ChatMessageNode[]>>({});
+const presetPinnedAgentId = ref<string | null>(null);
+const presetAgentId = computed(
+  () => presetPinnedAgentId.value ?? currentAgentId.value
+);
+const presetAgent = computed(() =>
+  presetAgentId.value ? agentStore.getAgentById(presetAgentId.value) : null
+);
+async function updateAgent(
+  agentId: string,
+  updates: Parameters<typeof actions.updateAgent>[1],
+  message?: string
+) {
+  try {
+    await actions.updateAgent(agentId, updates);
+    if (message) customMessage.success(message);
+  } catch (error) {
+    errors.error(error, "保存智能体参数失败");
+    throw error;
+  }
+}
 
 // 获取当前智能体（从 store 读取）
 const currentAgent = computed(() => {
@@ -64,14 +91,22 @@ const selectedModelCombo = computed({
   get: () => {
     const agent = currentAgent.value;
     if (!agent) return "";
-    return `${agent.profileId}:${agent.modelId}`;
+    return (
+      modelBindingDrafts.value[agent.id] ??
+      `${agent.profileId}:${agent.modelId}`
+    );
   },
   set: (value: string) => {
     if (!value || !currentAgent.value || !currentAgentId.value) return;
     const [profileId, modelId] = parseModelCombo(value);
-    // 直接更新 Agent 的模型配置
-    agentStore.updateAgent(currentAgentId.value, { profileId, modelId });
-    customMessage.success("模型已更新");
+    const agentId = currentAgentId.value;
+    modelBindingDrafts.value[agentId] = value;
+    void updateAgent(agentId, { profileId, modelId }, "模型已更新")
+      .then(() => {
+        if (modelBindingDrafts.value[agentId] === value)
+          delete modelBindingDrafts.value[agentId];
+      })
+      .catch(() => {});
   },
 });
 
@@ -79,6 +114,9 @@ const selectedModelCombo = computed({
 const modelParameters = computed<LlmParameters>({
   get: () => {
     return (
+      (currentAgentId.value
+        ? parameterDrafts.value[currentAgentId.value]
+        : undefined) ??
       currentAgent.value?.parameters ?? {
         maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
       }
@@ -86,45 +124,63 @@ const modelParameters = computed<LlmParameters>({
   },
   set: (value: LlmParameters) => {
     if (!currentAgent.value || !currentAgentId.value) return;
-    agentStore.updateAgent(currentAgentId.value, {
-      parameters: value,
-    });
+    const agentId = currentAgentId.value;
+    parameterDrafts.value[agentId] = value;
+    const draft = parameterDrafts.value[agentId];
+    void updateAgent(agentId, { parameters: value })
+      .then(() => {
+        if (parameterDrafts.value[agentId] === draft)
+          delete parameterDrafts.value[agentId];
+      })
+      .catch(() => {});
   },
 });
 // 折叠状态管理 - 使用 useLlmChatUiState
 const { presetMessagesExpanded } = useLlmChatUiState();
 
-// 预设消息的双向绑定
-const presetMessages = computed<ChatMessageNode[]>({
-  get: () => {
-    return currentAgent.value?.presetMessages ?? [];
-  },
-  set: (value: ChatMessageNode[]) => {
-    if (!currentAgent.value || !currentAgentId.value) return;
-    agentStore.updateAgent(currentAgentId.value, {
-      presetMessages: value,
-    });
-    customMessage.success("预设消息已更新");
-  },
-});
-
+// The preset editor keeps its opened Agent while a message draft is visible.
+const presetMessages = computed(() =>
+  presetAgentId.value
+    ? (presetDrafts.value[presetAgentId.value] ??
+      presetAgent.value?.presetMessages ??
+      [])
+    : []
+);
+async function savePresetMessages(value: ChatMessageNode[]) {
+  const agentId = presetAgentId.value;
+  if (!agentId) throw new Error("请先选择智能体");
+  presetDrafts.value[agentId] = value;
+  await updateAgent(agentId, {
+    presetMessages: value,
+    presetGroups: presetAgent.value?.presetGroups,
+  });
+  delete presetDrafts.value[agentId];
+}
 async function savePresetMessage(
   next: ChatMessageNode,
   previous: ChatMessageNode
 ) {
-  if (!currentAgentId.value) throw new Error("请先选择智能体");
-  await agentStore.savePresetMessage(currentAgentId.value, next, previous);
+  if (!presetAgentId.value) throw new Error("请先选择智能体");
+  await actions.savePreset(presetAgentId.value, next, previous);
 }
 
 // 编辑智能体弹窗
 const showEditDialog = ref(false);
+const editingAgent = ref<typeof currentAgent.value>(null);
 const isRefreshingAgent = ref(false);
 
 // 模型编辑弹窗
 const showModelEditDialog = ref(false);
+const modelEditTarget = ref<{
+  profileId: string;
+  modelId: string;
+  revision: string | null;
+  model: LlmModelInfo;
+} | null>(null);
 
 // 打开编辑弹窗
 const openEditDialog = () => {
+  editingAgent.value = currentAgent.value;
   showEditDialog.value = true;
 };
 
@@ -136,7 +192,7 @@ const refreshCurrentAgentFromFile = async () => {
   isRefreshingAgent.value = true;
 
   try {
-    const result = await agentStore.refreshAgentFromFile(agent.id);
+    const result = await actions.refreshAgent(agent.id);
 
     if (result.agent) {
       customMessage.success(`智能体 "${name}" 已从配置文件刷新`);
@@ -159,10 +215,10 @@ const handleSaveEdit = async (
   data: AgentEditData,
   options: { silent?: boolean; agentId?: string } = {}
 ) => {
-  const targetId = options.agentId || currentAgentId.value;
+  const targetId = options.agentId || editingAgent.value?.id;
   if (!targetId) return;
 
-  await agentStore.saveAgentFromEditor(data, targetId);
+  await actions.saveAgent(targetId, data);
 
   if (!options.silent) {
     customMessage.success("智能体已更新");
@@ -175,43 +231,26 @@ const openModelEditDialog = () => {
     customMessage.warning("请先选择一个模型");
     return;
   }
+  modelEditTarget.value = {
+    profileId: currentProfile.value!.id,
+    modelId: currentModel.value.id,
+    revision: revision.value,
+    model: JSON.parse(JSON.stringify(currentModel.value)),
+  };
   showModelEditDialog.value = true;
 };
 
 // 保存模型编辑
 const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
-  if (!currentProfile.value || !currentAgent.value) return;
-
-  // 找到并更新 profile 中的模型
-  const profile = getProfileById(currentProfile.value.id);
-  if (!profile) {
-    customMessage.error("找不到对应的服务配置");
-    return;
-  }
-
-  // 更新模型列表中对应的模型
-  const modelIndex = profile.models.findIndex((m) => m.id === updatedModel.id);
-  if (modelIndex === -1) {
-    customMessage.error("找不到对应的模型");
-    return;
-  }
-
-  // 创建更新后的 profile
-  const updatedProfile = {
-    ...profile,
-    models: [
-      ...profile.models.slice(0, modelIndex),
-      updatedModel,
-      ...profile.models.slice(modelIndex + 1),
-    ],
-  };
-
-  try {
-    await saveProfile(updatedProfile);
-    customMessage.success("模型配置已更新");
-  } catch (error) {
-    customMessage.error("保存模型配置失败");
-  }
+  const target = modelEditTarget.value;
+  if (!target) throw new Error("请重新打开模型编辑器");
+  await actions.saveModel(
+    target.profileId,
+    target.modelId,
+    updatedModel,
+    target.revision
+  );
+  customMessage.success("模型配置已更新");
 };
 </script>
 
@@ -297,16 +336,22 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
 
         <!-- 预设消息分组 -->
         <ConfigSection
-          title="预设消息"
+          :title="
+            presetPinnedAgentId && presetPinnedAgentId !== currentAgentId
+              ? `预设消息 · ${presetAgent?.displayName || presetAgent?.name || '已打开的 Agent'}`
+              : '预设消息'
+          "
           :icon="ChatLineRound"
           v-model:expanded="presetMessagesExpanded"
         >
           <div class="preset-messages-compact">
             <AgentPresetEditor
-              v-model="presetMessages"
+              :model-value="presetMessages"
+              :save-preset-messages="savePresetMessages"
+              @editing="presetPinnedAgentId = $event ? currentAgentId : null"
               :compact="true"
               :save-preset-message="savePresetMessage"
-              :agent="currentAgent"
+              :agent="presetAgent"
               height="400px"
             />
           </div>
@@ -333,7 +378,7 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
     <EditAgentDialog
       v-model:visible="showEditDialog"
       mode="edit"
-      :agent="currentAgent"
+      :agent="editingAgent"
       sync-to-chat
       :save-agent="handleSaveEdit"
     />
@@ -342,9 +387,9 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
     <ModelEditDialog
       :visible="showModelEditDialog"
       @update:visible="showModelEditDialog = $event"
-      :model="currentModel"
+      :model="modelEditTarget?.model ?? null"
       :is-editing="true"
-      @save="handleSaveModelEdit"
+      :save-model="handleSaveModelEdit"
     />
   </div>
 </template>

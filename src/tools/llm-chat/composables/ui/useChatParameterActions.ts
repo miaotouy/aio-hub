@@ -1,0 +1,134 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
+import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import type { ChatAgent, AgentEditData } from "@/shared/agents/types";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { LlmModelInfo } from "@/types/llm-profiles";
+
+export type ChatParameterAction =
+  | { kind: "update-agent"; agentId: string; updates: Partial<ChatAgent> }
+  | { kind: "save-agent"; agentId: string; data: AgentEditData }
+  | {
+      kind: "preset";
+      agentId: string;
+      next: ChatMessageNode;
+      previous: ChatMessageNode;
+    }
+  | { kind: "refresh"; agentId: string }
+  | {
+      kind: "model";
+      profileId: string;
+      modelId: string;
+      model: LlmModelInfo;
+      expectedRevision: string | null;
+    };
+
+const agentWrites = new Map<string, Promise<unknown>>();
+/** Partial parameter edits merge against the latest accepted Agent, in UI action order. */
+export async function executeChatParameterAction(action: ChatParameterAction) {
+  const agents = useAgentStore();
+  if (action.kind === "model") {
+    const profiles = useLlmProfiles();
+    const profile = profiles.getProfileById(action.profileId);
+    if (!profile) throw new Error("找不到对应的服务配置，请重新选择模型");
+    const index = profile.models.findIndex(
+      (model) => model.id === action.modelId
+    );
+    if (index < 0) throw new Error("模型已删除，请保留草稿并重新加载");
+    const models = [...profile.models];
+    models[index] = action.model;
+    await profiles.saveProfile(
+      { ...profile, models },
+      { expectedRevision: action.expectedRevision }
+    );
+    return;
+  }
+  const previous = agentWrites.get(action.agentId) ?? Promise.resolve();
+  const operation = previous
+    .catch(() => {})
+    .then(async () => {
+      switch (action.kind) {
+        case "update-agent": {
+          const current = agents.getAgentById(action.agentId);
+          if (!current) throw new Error("智能体已删除，请保留草稿并重新加载");
+          await agents.saveAgentDraft(action.agentId, {
+            repositoryRevision: current.repositoryRevision,
+            ...action.updates,
+          });
+          return;
+        }
+        case "save-agent":
+          return agents.saveAgentFromEditor(action.data, action.agentId);
+        case "preset":
+          return agents.savePresetMessage(
+            action.agentId,
+            action.next,
+            action.previous
+          );
+        case "refresh":
+          return agents.refreshAgentFromFile(action.agentId);
+      }
+    });
+  agentWrites.set(action.agentId, operation);
+  try {
+    return await operation;
+  } finally {
+    if (agentWrites.get(action.agentId) === operation)
+      agentWrites.delete(action.agentId);
+  }
+}
+
+export function useChatParameterActions() {
+  const bus = useWindowSyncBus();
+  async function request<T = void>(action: ChatParameterAction): Promise<T> {
+    action = JSON.parse(JSON.stringify(action)) as ChatParameterAction;
+    if (bus.windowType !== "detached-component")
+      return (await executeChatParameterAction(action)) as T;
+    const receipt = await bus.requestAction<
+      ChatParameterAction,
+      { result: T; agent?: ChatAgent | null }
+    >("llm-chat:parameters", action);
+    if ("agentId" in action && receipt.agent !== undefined) {
+      const store = useAgentStore();
+      const index = store.agents.findIndex(
+        (agent) => agent.id === action.agentId
+      );
+      if (receipt.agent === null) {
+        if (index >= 0) store.agents.splice(index, 1);
+      } else if (index < 0) store.agents.push(receipt.agent);
+      else if (
+        (store.agents[index].repositoryRevision ?? 0) <=
+        (receipt.agent.repositoryRevision ?? 0)
+      )
+        store.agents.splice(index, 1, receipt.agent);
+    }
+    if (action.kind === "model") await useLlmProfiles().loadProfiles(true);
+    return receipt.result;
+  }
+  return {
+    updateAgent: (agentId: string, updates: Partial<ChatAgent>) =>
+      request({ kind: "update-agent", agentId, updates }),
+    saveAgent: (agentId: string, data: AgentEditData) =>
+      request({ kind: "save-agent", agentId, data }),
+    savePreset: (
+      agentId: string,
+      next: ChatMessageNode,
+      previous: ChatMessageNode
+    ) => request({ kind: "preset", agentId, next, previous }),
+    refreshAgent: (agentId: string) =>
+      request<
+        Awaited<
+          ReturnType<ReturnType<typeof useAgentStore>["refreshAgentFromFile"]>
+        >
+      >({ kind: "refresh", agentId }),
+    saveModel: (
+      profileId: string,
+      modelId: string,
+      model: LlmModelInfo,
+      expectedRevision: string | null
+    ) =>
+      request({ kind: "model", profileId, modelId, model, expectedRevision }),
+  };
+}

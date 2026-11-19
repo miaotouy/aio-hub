@@ -27,6 +27,9 @@ function useDetachedChatAreaAdapter(): {
     listeners: {
       send: chatArea.sendMessage,
       abort: chatArea.abortSending,
+      "complete-input": chatArea.completeInput,
+      "select-continuation-model": chatArea.selectContinuationModel,
+      "clear-continuation-model": chatArea.clearContinuationModel,
       "delete-message": chatArea.deleteMessage,
       regenerate: chatArea.regenerateLastMessage,
       "switch-sibling": chatArea.switchSibling,
@@ -56,7 +59,7 @@ export const detachableComponents: Record<
 > = {
   // LLM Chat: 对话区域
   "llm-chat:chat-area": {
-    component: () => import("./components/ChatArea.vue"),
+    component: () => import("./components/ChatWorkspace.vue"),
     logicHook: () => useDetachedChatAreaAdapter(),
     initializeEnvironment: () =>
       useLlmChatStateConsumer({ syncAllSessions: true }),

@@ -3,18 +3,24 @@ import { ref } from "vue";
 import { useLlmChatUiState } from "../useLlmChatUiState";
 
 // Mock 依赖
-const { mockLoad, mockSaveDebounced, mockSave } = vi.hoisted(() => ({
-  mockLoad: vi.fn(),
-  mockSaveDebounced: vi.fn(),
-  mockSave: vi.fn(),
-}));
+const { mockLoad, mockSaveDebounced, mockSave, configOptions } = vi.hoisted(
+  () => ({
+    mockLoad: vi.fn(),
+    mockSaveDebounced: vi.fn(),
+    mockSave: vi.fn(),
+    configOptions: { value: null as any },
+  })
+);
 
 vi.mock("@/utils/configManager", () => ({
-  createConfigManager: () => ({
-    load: mockLoad,
-    saveDebounced: mockSaveDebounced,
-    save: mockSave,
-  }),
+  createConfigManager: (options: unknown) => {
+    configOptions.value = options;
+    return {
+      load: mockLoad,
+      saveDebounced: mockSaveDebounced,
+      save: mockSave,
+    };
+  },
 }));
 
 vi.mock("@/utils/logger", () => ({
@@ -61,6 +67,34 @@ vi.mock("@/tools/llm-chat/stores/llmChatStore", () => ({
 }));
 
 describe("useLlmChatUiState", () => {
+  it("迁移原会话栏几何、参数选择与伴生宽度，同时保留 Agent 与折叠偏好", () => {
+    localStorage.setItem("llm-chat:companion-dock-width", "510");
+    const defaults = configOptions.value.createDefault();
+    const migrated = configOptions.value.mergeConfig(defaults, {
+      version: "1.0.0",
+      rightSidebarWidth: 350,
+      isRightSidebarCollapsed: true,
+      leftSidebarActiveTab: "parameters",
+      isLeftSidebarCollapsed: false,
+      currentAgentId: "agent-a",
+      advancedParamsExpanded: true,
+    });
+    expect(migrated).toMatchObject({
+      version: "2.0.0",
+      leftSidebarWidth: 350,
+      isLeftSidebarCollapsed: true,
+      leftSidebarActiveTab: "sessions",
+      sidePaneExpanded: true,
+      sidePaneWidth: 510,
+      openParametersOnLoad: true,
+      currentAgentId: "agent-a",
+      advancedParamsExpanded: true,
+    });
+    expect(configOptions.value.mergeConfig(defaults, migrated)).toEqual(
+      migrated
+    );
+    localStorage.removeItem("llm-chat:companion-dock-width");
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mockCurrentSessionId.value = null;

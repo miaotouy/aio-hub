@@ -23,18 +23,15 @@ import { useUserProfileStore } from "./stores/userProfileStore";
 import { useDetachedManager } from "@/composables/useDetachedManager";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useLlmChatUiState } from "./composables/ui/useLlmChatUiState";
-import { useLlmChatSync } from "./composables/chat/useLlmChatSync";
 import { useChatSettings } from "./composables/settings/useChatSettings";
 import { useStateSyncEngine } from "@/composables/useStateSyncEngine";
 import { CHAT_STATE_KEYS, createChatSyncConfig } from "./types/sync";
-import ChatArea from "./components/ChatArea.vue";
+import ChatWorkspace from "./components/ChatWorkspace.vue";
+import { useChatWorkspace } from "./composables/ui/useChatWorkspace";
 import SidebarToggleIcon from "@/components/icons/SidebarToggleIcon.vue";
 import LlmChatSkeleton from "./components/LlmChatSkeleton.vue";
-const LeftSidebar = defineAsyncComponent(
-  () => import("./components/sidebar/LeftSidebar.vue")
-);
-const SessionsSidebar = defineAsyncComponent(
-  () => import("./components/sidebar/SessionsSidebar.vue")
+const ChatNavigationSidebar = defineAsyncComponent(
+  () => import("./components/sidebar/ChatNavigationSidebar.vue")
 );
 const ContextAnalyzerDialog = defineAsyncComponent(
   () => import("./components/context-analyzer/ContextAnalyzerDialog.vue")
@@ -90,18 +87,14 @@ logger.info("LlmChat 窗口类型", {
   isInDetachedToolWindow,
 });
 
-// 初始化状态同步引擎（智能体、会话、设置等）
-// 该 Composable 现在会自动管理其生命周期，无需手动初始化
-useLlmChatSync();
+// Chat 状态源由窗口根的 SyncServiceProvider 持有，工作区分离期间持续存活。
 
 import { useResizable } from "@/composables/useResizable";
 
 // UI状态持久化
 const {
   isLeftSidebarCollapsed,
-  isRightSidebarCollapsed,
   leftSidebarWidth,
-  rightSidebarWidth,
   currentAgentId: uiCurrentAgentId,
   pendingChatAgentId,
   applyPendingChatAgent,
@@ -118,18 +111,11 @@ const { isResizing: isDraggingLeft, startResize: handleLeftDragStart } =
     direction: "left",
   });
 
-const { isResizing: isDraggingRight, startResize: handleRightDragStart } =
-  useResizable({
-    size: rightSidebarWidth,
-    minSize: 200,
-    maxSize: 600,
-    direction: "right",
-  });
-
 // 分离组件管理
 const { isDetached } = useDetachedManager();
 
 // 对话区域是否已分离的状态
+const workspace = useChatWorkspace();
 const isChatAreaDetached = computed(() => isDetached("llm-chat:chat-area"));
 // 组件挂载时的初始化逻辑
 onMounted(async () => {
@@ -143,6 +129,7 @@ onMounted(async () => {
 
   // 加载并启动UI状态的持久化
   await loadUiState();
+  workspace.restorePreferences();
   startWatching();
 
   // 根据窗口类型执行不同的初始化策略
@@ -179,6 +166,13 @@ onMounted(async () => {
 
       // 3. 处理初始会话与首次使用引导。
       await ensureChatEntryReady();
+      const preferences = useLlmChatUiState();
+      if (preferences.openParametersOnLoad.value) {
+        const expanded = preferences.sidePaneExpanded.value;
+        workspace.openPanel("parameters");
+        workspace.setExpanded(expanded);
+        preferences.openParametersOnLoad.value = false;
+      }
     } catch (error) {
       errorHandler.handle(error, {
         userMessage: "主窗口初始化LLM Chat模块失败",
@@ -475,9 +469,9 @@ useStateSyncEngine(parametersToSync, {
       <LlmChatSkeleton
         v-if="isLoading"
         :is-left-sidebar-collapsed="isLeftSidebarCollapsed"
-        :is-right-sidebar-collapsed="isRightSidebarCollapsed"
+        :is-right-sidebar-collapsed="true"
         :left-sidebar-width="leftSidebarWidth"
-        :right-sidebar-width="rightSidebarWidth"
+        :right-sidebar-width="0"
       />
 
       <!-- Actual Content -->
@@ -541,7 +535,18 @@ useStateSyncEngine(parametersToSync, {
           :style="{ width: `${leftSidebarWidth}px` }"
         >
           <div class="sidebar-content">
-            <LeftSidebar />
+            <ChatNavigationSidebar
+              :sessions="store.sessions"
+              :current-session-id="store.currentSessionId"
+              :is-clearing-empty-sessions="isClearingEmptySessions"
+              :is-refreshing-session-index="isRefreshingSessionIndex"
+              @switch="handleSwitchSession"
+              @delete="handleDeleteSession"
+              @clear-empty-sessions="handleClearEmptySessions"
+              @refresh-session-index="handleRefreshSessionIndex"
+              @new-session="handleNewSession"
+              @rename="handleRenameSession"
+            />
           </div>
 
           <!-- 拖拽分隔条 -->
@@ -598,7 +603,7 @@ useStateSyncEngine(parametersToSync, {
           </div>
 
           <!-- ChatArea 组件 - 仅在未分离时显示 -->
-          <ChatArea
+          <ChatWorkspace
             v-if="!isChatAreaDetached"
             :messages="store.currentActivePathWithPresets"
             :is-sending="store.isCurrentSessionGenerating"
@@ -637,81 +642,11 @@ useStateSyncEngine(parametersToSync, {
                 />
                 <path d="M9 3v18M3 9h18M3 15h6M15 15h6" stroke-width="2" />
               </svg>
-              <h3 class="placeholder-title">对话区域已分离</h3>
-              <p class="placeholder-description">对话区域已在悬浮窗中打开</p>
+              <h3 class="placeholder-title">聊天工作区已分离</h3>
+              <p class="placeholder-description">
+                聊天与功能区已在悬浮窗中打开
+              </p>
             </div>
-          </div>
-
-          <!-- 右侧边栏折叠时的展开按钮 -->
-          <div
-            v-if="isRightSidebarCollapsed"
-            class="expand-button right-expand"
-            @click="isRightSidebarCollapsed = false"
-          >
-            <SidebarToggleIcon class="expand-icon trapezoid" flip />
-            <svg
-              class="arrow-icon expanded"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-            >
-              <polyline
-                points="15 18 9 12 15 6"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        <!-- 右侧边栏 -->
-        <div
-          v-if="!isRightSidebarCollapsed"
-          class="sidebar right-sidebar"
-          :style="{ width: `${rightSidebarWidth}px` }"
-        >
-          <!-- 折叠按钮 -->
-          <div
-            class="collapse-button right-collapse"
-            @click="isRightSidebarCollapsed = true"
-          >
-            <SidebarToggleIcon class="collapse-icon trapezoid" flip />
-            <svg
-              class="arrow-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-            >
-              <polyline
-                points="9 18 15 12 9 6"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </div>
-
-          <!-- 拖拽分隔条 -->
-          <div
-            class="resize-handle left-handle"
-            @mousedown="handleRightDragStart"
-            :class="{ dragging: isDraggingRight }"
-          ></div>
-
-          <div class="sidebar-content">
-            <SessionsSidebar
-              :sessions="store.sessions"
-              :current-session-id="store.currentSessionId"
-              :is-clearing-empty-sessions="isClearingEmptySessions"
-              :is-refreshing-session-index="isRefreshingSessionIndex"
-              @switch="handleSwitchSession"
-              @delete="handleDeleteSession"
-              @clear-empty-sessions="handleClearEmptySessions"
-              @refresh-session-index="handleRefreshSessionIndex"
-              @new-session="handleNewSession"
-              @rename="handleRenameSession"
-            />
           </div>
         </div>
       </template>

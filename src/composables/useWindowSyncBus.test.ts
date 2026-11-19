@@ -77,6 +77,20 @@ async function windowBus(label: string) {
   return bus;
 }
 
+it("keeps the replacement action handler when the previous provider disposes", async () => {
+  const owner = await windowBus("main");
+  const stopPrevious = owner.onActionRequest(
+    "workspace",
+    async () => "previous"
+  );
+  owner.onActionRequest("workspace", async () => "current");
+  stopPrevious();
+  const child = await windowBus("detached-chat");
+  await expect(child.requestAction("workspace:open", {})).resolves.toBe(
+    "current"
+  );
+});
+
 it.each([false, true])(
   "routes a broadcast to its owner despite a third window without the action handler (owner fails: %s)",
   async (failure) => {

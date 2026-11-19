@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElTooltip, ElIcon } from "element-plus";
 import {
   Settings2,
@@ -23,6 +23,8 @@ import {
   AlertCircle,
   ChevronDown,
   Activity,
+  PanelRight,
+  SlidersHorizontal,
 } from "lucide-vue-next";
 import ComponentHeader from "@/components/ComponentHeader.vue";
 import Avatar from "@/components/common/Avatar.vue";
@@ -37,6 +39,20 @@ import { useChatSettings } from "../composables/settings/useChatSettings";
 import { useChatAreaContext } from "../composables/useChatAreaContext";
 import ViewModeSwitcher from "./message/ViewModeSwitcher.vue";
 import QuickAgentSwitch from "@/tools/agent-manager/components/selectors/QuickAgentSwitch.vue";
+import { useChatWorkspace } from "../composables/ui/useChatWorkspace";
+import { CHAT_WORKSPACE_CONTEXT } from "../types/workspaceContext";
+const workspace = useChatWorkspace();
+const workspaceContext = inject(CHAT_WORKSPACE_CONTEXT);
+const paneExpanded = computed(
+  () =>
+    workspaceContext?.paneVisible.value ?? workspace.workspaceUi.value.expanded
+);
+function togglePane() {
+  const visible =
+    workspaceContext?.paneVisible.value ?? workspace.workspaceUi.value.expanded;
+  if (!visible) workspaceContext?.revealPane();
+  workspace.setExpanded(!visible);
+}
 
 interface Props {
   containerWidth: number;
@@ -153,6 +169,7 @@ defineExpose({ headerRef });
       :drag-mode="props.isDetached ? 'window' : 'detach'"
       show-actions
       :collapsible="false"
+      :before-reattach="workspaceContext?.beforeReattach"
       class="detachable-handle"
       @mousedown="emit('drag-start', $event)"
       @detach="emit('detach')"
@@ -288,6 +305,28 @@ defineExpose({ headerRef });
             <Settings2 />
           </el-icon>
         </div>
+      </el-tooltip>
+      <el-tooltip content="Agent 参数" placement="bottom">
+        <button
+          type="button"
+          class="header-action-button"
+          aria-label="Agent 参数"
+          @click="workspace.openPanel('parameters')"
+        >
+          <SlidersHorizontal :size="18" />
+        </button>
+      </el-tooltip>
+      <el-tooltip content="功能区" placement="bottom">
+        <span
+          ><button
+            type="button"
+            class="header-action-button"
+            aria-label="功能区"
+            :aria-expanded="paneExpanded"
+            @click="togglePane"
+          >
+            <PanelRight :size="18" /></button
+        ></span>
       </el-tooltip>
     </div>
   </div>

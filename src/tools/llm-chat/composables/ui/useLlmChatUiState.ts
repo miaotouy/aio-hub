@@ -21,6 +21,7 @@ import { createConfigManager } from "@/utils/configManager";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { clampPaneWidth } from "../../types/workspace";
 
 const logger = createModuleLogger("LlmChatUiState");
 const errorHandler = createModuleErrorHandler("LlmChatUiState");
@@ -35,7 +36,10 @@ export interface LlmChatUiState {
   rightSidebarWidth: number;
 
   // 左侧边栏当前激活的标签页
-  leftSidebarActiveTab: "agents" | "parameters";
+  leftSidebarActiveTab: "sessions" | "agents";
+  sidePaneExpanded: boolean;
+  sidePaneWidth: number;
+  openParametersOnLoad: boolean;
 
   // 智能体列表排序方式
   agentSortBy: "lastUsed" | "name" | "createdAt";
@@ -67,9 +71,12 @@ export interface LlmChatUiState {
 const defaultUiState: LlmChatUiState = {
   isLeftSidebarCollapsed: false,
   isRightSidebarCollapsed: false,
-  leftSidebarWidth: 320,
+  leftSidebarWidth: 280,
   rightSidebarWidth: 280,
-  leftSidebarActiveTab: "agents",
+  leftSidebarActiveTab: "sessions",
+  sidePaneExpanded: false,
+  sidePaneWidth: 420,
+  openParametersOnLoad: false,
   agentSortBy: "lastUsed",
   currentAgentId: null,
   presetMessagesExpanded: true,
@@ -82,15 +89,38 @@ const defaultUiState: LlmChatUiState = {
   specialFeaturesExpanded: false,
   customParamsExpanded: false,
   viewMode: "linear",
-  version: "1.0.0",
+  version: "2.0.0",
 };
 
 // 创建配置管理器
 const uiStateManager = createConfigManager<LlmChatUiState>({
   moduleName: "llm-chat",
   fileName: "ui-state.json",
-  version: "1.0.0",
+  version: "2.0.0",
   createDefault: () => defaultUiState,
+  mergeConfig: (defaults, loaded) => {
+    if (loaded.version === "2.0.0") return { ...defaults, ...loaded };
+    let dockWidth = 420;
+    try {
+      dockWidth =
+        Number(localStorage.getItem("llm-chat:companion-dock-width")) || 420;
+    } catch {
+      /* optional legacy preference */
+    }
+    const legacyTab = loaded.leftSidebarActiveTab as string | undefined;
+    return {
+      ...defaults,
+      ...loaded,
+      version: "2.0.0",
+      leftSidebarWidth: loaded.rightSidebarWidth ?? defaults.leftSidebarWidth,
+      isLeftSidebarCollapsed: loaded.isRightSidebarCollapsed ?? false,
+      leftSidebarActiveTab: legacyTab === "agents" ? "agents" : "sessions",
+      sidePaneWidth: clampPaneWidth(dockWidth),
+      sidePaneExpanded:
+        legacyTab === "parameters" && !loaded.isLeftSidebarCollapsed,
+      openParametersOnLoad: legacyTab === "parameters",
+    };
+  },
   debounceDelay: 300,
 });
 

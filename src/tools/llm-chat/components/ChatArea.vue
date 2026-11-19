@@ -21,19 +21,15 @@ import {
   computed,
   toRef,
   onMounted,
-  onBeforeUnmount,
   watch,
   shallowRef,
   defineAsyncComponent,
 } from "vue";
 import { useElementSize } from "@vueuse/core";
-import { invoke } from "@/platform/native/core";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import type { Asset } from "@/types/asset-management";
 import type { KnowledgeReference } from "@/shared/knowledge/types";
-import { useDetachable } from "@/composables/useDetachable";
 import { useDetachedManager } from "@/composables/useDetachedManager";
-import { useWindowResize } from "@/composables/useWindowResize";
 import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import ChatAreaHeader from "./ChatAreaHeader.vue";
@@ -57,10 +53,6 @@ import { mergeStyleOptions } from "@/tools/rich-text-renderer/utils/styleUtils";
 import { isEqual } from "lodash-es";
 import { initAgentAssetCache } from "../utils/agentAssetUtils";
 import { provideChatAreaContext } from "../composables/useChatAreaContext";
-import {
-  useChatCompanionDock,
-  useChatCompanionDockResize,
-} from "../composables/ui/useChatCompanionDock";
 
 const QuickActionManagerDialog = defineAsyncComponent(
   () => import("./quick-action/QuickActionManagerDialog.vue")
@@ -91,6 +83,8 @@ interface Emits {
     }
   ): void;
   (e: "abort"): void;
+  (e: "drag-start", event: MouseEvent): void;
+  (e: "detach"): void;
   (
     e: "complete-input",
     content: string,
@@ -108,19 +102,10 @@ const props = withDefaults(defineProps<Props>(), {
 });
 const emit = defineEmits<Emits>();
 
-const containerRef = ref<HTMLDivElement>();
-const { width: containerWidth } = useElementSize(containerRef);
 const chatContentRef = ref<HTMLDivElement>();
 const { width: chatContentWidth } = useElementSize(chatContentRef);
 const chatAreaHeaderRef = ref<InstanceType<typeof ChatAreaHeader>>();
 const messageListRef = ref<InstanceType<typeof MessageList>>();
-const { isDockVisible, setHostWidth, dockWidth } = useChatCompanionDock();
-const { isResizing: isDockResizing, startResize: handleDockResizeStart } =
-  useChatCompanionDockResize();
-
-watch(containerWidth, setHostWidth, { immediate: true });
-onBeforeUnmount(() => setHostWidth(0));
-
 // 截图分享弹窗状态
 const screenshotDialogVisible = ref(false);
 const screenshotFocusMessageId = ref<string | undefined>(undefined);
@@ -193,40 +178,7 @@ const finalMessageStyleOptions = computed(() => {
   return mergeStyleOptions(globalStyle, agentStyle);
 });
 
-// ----- 拖拽与分离功能 -----
 const { detachedComponents } = useDetachedManager();
-const { startDetaching } = useDetachable();
-const { createResizeHandler } = useWindowResize();
-const handleResizeStart = createResizeHandler("SouthEast");
-
-const handleDragStart = (e: MouseEvent) => {
-  if (props.isDetached) return;
-
-  const headerRef = chatAreaHeaderRef.value?.headerRef;
-  if (headerRef) {
-    const config = headerRef.getDetachableConfig(e);
-    // 覆盖容器尺寸，因为 ComponentHeader 只知道自己的尺寸，不知道整体容器尺寸
-    const rect = containerRef.value?.getBoundingClientRect();
-    if (rect) {
-      config.width = rect.width;
-      config.height = rect.height;
-
-      // 重新计算手柄偏移量，使其相对于整体容器
-      const headerEl = headerRef.$el as HTMLElement;
-      const headerRect = headerEl.getBoundingClientRect();
-      config.handleOffsetX = headerRect.left - rect.left + headerRect.width / 2;
-      config.handleOffsetY = headerRect.top - rect.top + headerRect.height / 2;
-    }
-
-    // 应用开发者设置：强制允许原生缩放
-    if (settings.value.developer.forceNativeResize) {
-      config.disableNativeResize = false;
-    }
-
-    startDetaching(config);
-  }
-};
-
 const handleSearchSelect = (messageId: string) => {
   messageListRef.value?.scrollToMessageId(messageId);
 };
@@ -250,56 +202,6 @@ const isInputVisible = computed(() => {
   });
   return !isInputDetached;
 });
-
-// 处理从菜单打开悬浮窗
-const handleDetach = async () => {
-  const headerRef = chatAreaHeaderRef.value?.headerRef;
-  if (!headerRef) return;
-
-  const config = headerRef.getDetachableConfig();
-
-  // 应用开发者设置：强制允许原生缩放
-  if (settings.value.developer.forceNativeResize) {
-    config.disableNativeResize = false;
-  }
-
-  // 覆盖容器尺寸
-  const rect = containerRef.value?.getBoundingClientRect();
-  if (rect) {
-    config.width = rect.width;
-    config.height = rect.height;
-
-    // 重新计算手柄偏移量
-    const headerEl = headerRef.$el as HTMLElement;
-    const headerRect = headerEl.getBoundingClientRect();
-    config.handleOffsetX = headerRect.left - rect.left + headerRect.width / 2;
-    config.handleOffsetY = headerRect.top - rect.top + headerRect.height / 2;
-
-    // 更新坐标为中心点
-    config.mouseX = window.screenX + rect.left + rect.width / 2;
-    config.mouseY = window.screenY + rect.top + rect.height / 2;
-  }
-
-  logger.info("通过菜单请求分离窗口", { config });
-
-  try {
-    const sessionId = await invoke<string>("begin_detach_session", { config });
-    if (sessionId) {
-      await invoke("finalize_detach_session", {
-        sessionId,
-        shouldDetach: true,
-      });
-      logger.info("通过菜单分离窗口成功", { sessionId });
-    } else {
-      errorHandler.error(
-        new Error("Session ID is null"),
-        "开始分离会话失败，未返回会话 ID"
-      );
-    }
-  } catch (error) {
-    errorHandler.error(error, "通过菜单分离窗口失败");
-  }
-};
 
 // ----- 渲染配置引用稳定化 -----
 // 防止切换智能体/保存配置时，即使内容未变也因引用变化触发全量重渲染
@@ -513,23 +415,17 @@ onMounted(async () => {
     { immediate: true }
   );
 });
+defineExpose({ headerRef: chatAreaHeaderRef });
 </script>
 
 <template>
   <div
     v-if="isReady"
-    ref="containerRef"
-    :class="['chat-area-container', { 'detached-mode': isDetached }]"
+    class="chat-area-container"
     tabindex="0"
     @keydown="handleKeyDown"
     @scroll="handleContainerScroll"
   >
-    <!-- 分离模式下的壁纸层 -->
-    <div
-      v-if="isDetached && settings.uiPreferences.showWallpaperInDetachedMode"
-      class="detached-wallpaper"
-    ></div>
-
     <!-- 主内容区 -->
     <div class="main-content">
       <!-- 对话内容区 -->
@@ -538,8 +434,8 @@ onMounted(async () => {
           ref="chatAreaHeaderRef"
           :container-width="chatContentWidth"
           :is-detached="props.isDetached"
-          @drag-start="handleDragStart"
-          @detach="handleDetach"
+          @drag-start="emit('drag-start', $event)"
+          @detach="emit('detach')"
         />
 
         <!-- 消息列表容器 - 用于弹性布局 -->
@@ -610,25 +506,6 @@ onMounted(async () => {
           :style="contentWidthStyle"
         />
       </div>
-
-      <!-- 平台级伴生分栏：内容由消费方通过 Teleport 注入，不依赖具体功能模块。 -->
-      <aside
-        class="chat-companion-dock"
-        :class="{ 'is-open': isDockVisible, 'is-resizing': isDockResizing }"
-        :style="{ width: isDockVisible ? `${dockWidth}px` : '0px' }"
-        role="complementary"
-        aria-label="伴生辅助分栏"
-      >
-        <div
-          v-if="isDockVisible"
-          class="dock-resize-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="调整伴生分栏宽度"
-          @mousedown="handleDockResizeStart"
-        />
-        <div id="chat-companion-dock-slot" class="dock-viewport" />
-      </aside>
     </div>
 
     <!-- 编辑智能体对话框 -->
@@ -668,16 +545,6 @@ onMounted(async () => {
     <!-- 快捷操作管理弹窗 -->
     <QuickActionManagerDialog v-model:visible="showQuickActionManager" />
 
-    <!-- 右下角调整大小手柄，仅在分离模式下显示 -->
-    <div
-      v-if="props.isDetached"
-      class="window-resize-indicator"
-      title="拖拽调整窗口大小"
-      @mousedown="handleResizeStart"
-    >
-      <div class="indicator-border"></div>
-      <div class="indicator-handle"></div>
-    </div>
     <!-- 消息截图分享弹窗 -->
     <ShareScreenshotDialog
       v-model:visible="screenshotDialogVisible"
@@ -701,41 +568,10 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  border: var(--border-width) solid var(--border-color);
   overflow: hidden;
   /* 彻底阻断滚动链，并开启渲染隔离 */
   overscroll-behavior: none;
   contain: size layout style;
-}
-
-/* 分离模式下添加更强的阴影和圆角 */
-.chat-area-container.detached-mode {
-  position: absolute;
-  inset: 32px;
-  height: auto;
-  border-radius: 16px;
-  box-shadow:
-    0 8px 16px rgba(0, 0, 0, 0.25),
-    0 4px 16px rgba(0, 0, 0, 0.15);
-  /* 分离模式下使用专用的底层背景，提供遮罩能力 */
-  background-color: var(--detached-base-bg, var(--container-bg));
-}
-
-/* 分离模式壁纸层 */
-.detached-wallpaper {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 0;
-  background-image: var(--wallpaper-url);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  opacity: var(--wallpaper-opacity);
-  pointer-events: none;
-  border-radius: inherit; /* 继承容器圆角 */
 }
 
 /* flex 容器通用样式 */
@@ -756,57 +592,6 @@ onMounted(async () => {
 
 .main-content {
   overflow: hidden;
-}
-
-/* 平台级伴生分栏宿主：以结构性 Flex 收缩为主聊天区让位。 */
-.chat-companion-dock {
-  position: relative;
-  height: 100%;
-  flex-shrink: 0;
-  overflow: hidden;
-  box-sizing: border-box;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-  transition: width 0.24s cubic-bezier(0.4, 0, 0.2, 1);
-  contain: layout paint;
-}
-
-.chat-companion-dock.is-open {
-  border-left: var(--border-width) solid var(--border-color);
-}
-
-.dock-viewport {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.dock-resize-handle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -4px;
-  z-index: 2;
-  width: 8px;
-  cursor: col-resize;
-}
-
-.dock-resize-handle::after {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 3px;
-  width: 2px;
-  content: "";
-  background-color: transparent;
-  transition: background-color 0.18s;
-}
-
-.dock-resize-handle:hover::after,
-.chat-companion-dock.is-resizing .dock-resize-handle::after {
-  background-color: var(--primary-color);
 }
 
 /* 消息列表容器 - 弹性增长，占据所有剩余空间 */
@@ -860,73 +645,5 @@ onMounted(async () => {
 .force-graph-container {
   height: 100%;
   width: 100%;
-}
-
-/* 右下角调整大小手柄 - 仅在分离模式下显示 */
-.window-resize-indicator {
-  position: absolute;
-  bottom: 0;
-  right: 0;
-  top: 0;
-  left: 0;
-  pointer-events: none;
-  z-index: 100;
-}
-
-.indicator-border {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  bottom: 6px;
-  left: 6px;
-  border: 1px solid var(--primary-color);
-  border-radius: 10px;
-  opacity: 0;
-  transition: opacity 0.2s;
-  pointer-events: none;
-}
-
-.indicator-handle {
-  position: absolute;
-  bottom: 6px;
-  right: 6px;
-  width: 16px;
-  height: 16px;
-  pointer-events: auto;
-  cursor: se-resize;
-  border-radius: 0 0 10px 0;
-  overflow: hidden;
-}
-
-.indicator-handle::before {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  right: 0;
-  width: 100%;
-  height: 100%;
-  border: 2px solid var(--primary-color);
-  border-radius: 0 0 10px 0;
-  border-top: none;
-  border-left: none;
-  opacity: 0.4;
-  transition: opacity 0.2s;
-}
-
-.indicator-handle:hover::before {
-  opacity: 0.8;
-  border-color: var(--primary-hover-color, var(--primary-color));
-}
-
-.indicator-handle:hover ~ .indicator-border {
-  opacity: 0.3;
-}
-
-.indicator-handle:active::before {
-  opacity: 1;
-}
-
-.indicator-handle:active ~ .indicator-border {
-  opacity: 0.5;
 }
 </style>

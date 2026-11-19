@@ -14,9 +14,11 @@ vi.mock("@/services/backend-sub-agents-client", () => ({
     subscribe: mocks.subscribe.mockImplementation(() => mocks.offRegistry),
   },
 }));
-vi.mock("../CompanionSessionSheet.vue", () => ({
+vi.mock("../CompanionSessionPip.vue", () => ({
   default: defineComponent({
-    setup: () => () => h("article", { "data-companion": "" }),
+    props: ["panels"],
+    setup: (props) => () =>
+      props.panels.length ? h("article", { "data-companion": "" }) : null,
   }),
 }));
 vi.mock("@/components/common/BaseDialog.vue", () => ({
@@ -26,10 +28,25 @@ vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ handle: vi.fn() }),
 }));
 const open = ref(false);
-vi.mock("../../composables/useCompanionSession", () => ({
-  useCompanionSession: () => ({
-    isOpen: open,
-    closeCompanion: () => {
+vi.mock("@/composables/useWindowSyncBus", () => ({
+  useWindowSyncBus: () => ({ windowLabel: "main" }),
+}));
+vi.mock("@/tools/llm-chat/composables/ui/useChatWorkspace", () => ({
+  useChatWorkspace: () => ({
+    workspaceUi: {
+      value: {
+        get sessions() {
+          return {
+            parent: {
+              panels: open.value
+                ? [{ placement: "pip", windowLabel: "main" }]
+                : [],
+            },
+          };
+        },
+      },
+    },
+    closePanel: () => {
       open.value = false;
     },
   }),

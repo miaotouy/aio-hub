@@ -38,6 +38,8 @@ import { useToolCallingStore } from "../../stores/toolCallingStore";
 import { createModuleLogger } from "@/utils/logger";
 import type { LlmChatStateKey } from "../../types/sync";
 import { CHAT_STATE_KEYS, createChatSyncConfig } from "../../types/sync";
+import { useChatWorkspace } from "../ui/useChatWorkspace";
+import { executeChatParameterAction } from "../ui/useChatParameterActions";
 import type { ChatSessionIndex } from "../../../../shared/chat/session";
 
 const logger = createModuleLogger("LlmChatSync");
@@ -49,6 +51,7 @@ export function useLlmChatSync() {
   const { currentAgentId } = useLlmChatUiState();
   const toolCallingStore = useToolCallingStore();
   const bus = useWindowSyncBus();
+  const workspace = useChatWorkspace();
 
   // 状态同步引擎实例化（延迟初始化）
   let isInitialized = false;
@@ -59,6 +62,8 @@ export function useLlmChatSync() {
   // 核心引擎引用，用于在 Action 处理中手动触发同步
   let sessionDataEngine: ReturnType<typeof useStateSyncEngine> | null = null;
   let sessionIdEngine: ReturnType<typeof useStateSyncEngine> | null = null;
+  let workspaceEngine: ReturnType<typeof useStateSyncEngine> | null = null;
+  let agentsEngine: ReturnType<typeof useStateSyncEngine> | null = null;
 
   // 在组件卸载时手动清理所有异步创建的引擎
   // 必须在 setup 期间注册，而不是在 initialize (可能异步) 中注册
@@ -77,6 +82,8 @@ export function useLlmChatSync() {
     }
     sessionDataEngine = null;
     sessionIdEngine = null;
+    workspaceEngine = null;
+    agentsEngine = null;
     isInitialized = false;
   }
 
@@ -163,6 +170,9 @@ export function useLlmChatSync() {
       // 创建引擎并收集到数组中
       const engine = useStateSyncEngine(stateSource, {
         ...createChatSyncConfig(stateKey),
+        ...(stateKey === CHAT_STATE_KEYS.WORKSPACE_UI
+          ? { autoReceive: false }
+          : {}),
         ...(stateKey === CHAT_STATE_KEYS.CURRENT_SESSION_DATA
           ? { autoPushEnabled: () => !store.isSending }
           : {}),
@@ -172,7 +182,11 @@ export function useLlmChatSync() {
     };
 
     // 同步完整的智能体列表
-    createStateEngine(allAgents, CHAT_STATE_KEYS.AGENTS);
+    agentsEngine = createStateEngine(allAgents, CHAT_STATE_KEYS.AGENTS);
+    workspaceEngine = createStateEngine(
+      workspace.workspaceUi,
+      CHAT_STATE_KEYS.WORKSPACE_UI
+    );
     // 同步当前选中的智能体ID（全局）
     createStateEngine(currentAgentId, CHAT_STATE_KEYS.CURRENT_AGENT_ID);
     // 同步会话列表索引（不包含消息树）
@@ -278,6 +292,20 @@ export function useLlmChatSync() {
   const handleActionRequest = (action: string, params: any): Promise<any> => {
     logger.info("收到操作请求", { action, params });
     switch (action) {
+      case "parameters":
+        return executeChatParameterAction(params).then((result) => {
+          agentsEngine?.manualPush(true);
+          return {
+            result,
+            agent: params.agentId
+              ? (agentStore.getAgentById(params.agentId) ?? null)
+              : undefined,
+          };
+        });
+      case "workspace-ui":
+        return workspace.accept(params).then(() => {
+          workspaceEngine?.manualPush(true);
+        });
       case "send-message": {
         const options = params.options ?? {
           attachments: params.attachments,
@@ -340,8 +368,12 @@ export function useLlmChatSync() {
         store.abortNodeGeneration(params.nodeId);
         return Promise.resolve();
       case "update-agent":
-        agentStore.updateAgent(params.agentId, params.updates);
-        return Promise.resolve();
+        return executeChatParameterAction({
+          kind: "update-agent",
+          ...params,
+        }).then(() => {
+          agentsEngine?.manualPush(true);
+        });
       case "open-toolbar-customizer":
         return import("../../stores/messageInputStore").then(
           ({ useMessageInputStore }) => {
@@ -466,8 +498,37 @@ export function useLlmChatSync() {
   };
 
   if (bus.windowType === "main" || bus.windowType === "detached-tool") {
-    bus.onActionRequest("llm-chat", handleActionRequest);
+    const stopActions = bus.onActionRequest("llm-chat", handleActionRequest);
+    onUnmounted(() => stopActions?.());
     logger.info("已注册操作请求处理器", { windowType: bus.windowType });
+
+    const detachedManager = useDetachedManager();
+    watch(
+      () => [...detachedManager.detachedWindows.value.keys()],
+      (labels, previous) => {
+        const closed = previous.filter((label) => !labels.includes(label));
+        for (const session of Object.values(
+          workspace.workspaceUi.value.sessions
+        )) {
+          for (const panel of session.panels) {
+            if (
+              panel.placement === "pip" &&
+              panel.windowLabel &&
+              closed.includes(panel.windowLabel)
+            ) {
+              workspace.run({
+                kind: "place",
+                sessionId: panel.sourceSessionId,
+                panelId: panel.id,
+                placement: "pip",
+                windowLabel: bus.windowLabel,
+                scrollTop: panel.scrollTop,
+              });
+            }
+          }
+        }
+      }
+    );
 
     // 动态初始化和清理同步引擎
     watch(

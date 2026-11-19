@@ -42,6 +42,7 @@ interface Props {
   dragMode?: "window" | "detach";
   showActions?: boolean;
   metadata?: Record<string, any>;
+  beforeReattach?: () => Promise<void>;
 }
 
 interface Emits {
@@ -124,6 +125,7 @@ const toggleCollapse = () => {
 
 const handleReattach = async () => {
   try {
+    await props.beforeReattach?.();
     logger.info("请求重新附着到主窗口");
     const currentWindow = getCurrentWebviewWindow();
     // 使用统一的关闭命令，它会自动处理重新附着事件

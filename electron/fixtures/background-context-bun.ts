@@ -15,6 +15,7 @@ import {
 } from "../../src/shared/agents/types";
 import { BACKGROUND_RUNTIME_PROTOCOL_VERSION } from "../../src/background-runtime/protocol";
 import type { ContextPreviewData } from "../../src/shared/chat/context";
+import { textMessageParts } from "../../src/shared/chat/content";
 import { createPreviewBuilder } from "../../src/backend/chat/context-utils/preview-runtime";
 import { DEFAULT_SETTINGS } from "../../src/shared/chat/default-settings";
 import { CONTEXT_ANCHORS } from "../../src/shared/chat/anchors";
@@ -252,7 +253,7 @@ async function main() {
             parentId: null,
             childrenIds: [],
             role: "system",
-            content: "",
+            content: textMessageParts(""),
             type: "chat_history",
             status: "complete",
           },
@@ -280,7 +281,7 @@ async function main() {
             id: "root",
             parentId: null,
             childrenIds: ["user"],
-            content: "",
+            content: textMessageParts(""),
             role: "system",
             status: "complete",
           },
@@ -288,7 +289,7 @@ async function main() {
             id: "user",
             parentId: "root",
             childrenIds: [],
-            content: "Saved in Bun",
+            content: textMessageParts("Saved in Bun"),
             role: "user",
             status: "complete",
           },
@@ -413,7 +414,7 @@ async function main() {
             parentId: null,
             childrenIds: [],
             role: "system",
-            content: "{{recall_list}}\n{{recall}}",
+            content: textMessageParts("{{recall_list}}\n{{recall}}"),
             status: "complete",
           },
           ...(savedAgent.presetMessages ?? []),
@@ -456,7 +457,7 @@ async function main() {
             id: "directory",
             parentId: null,
             childrenIds: [],
-            content: "{{knowledge_list}}",
+            content: textMessageParts("{{knowledge_list}}"),
             role: "system",
             status: "complete",
           },
@@ -464,7 +465,7 @@ async function main() {
             id: "history",
             parentId: null,
             childrenIds: [],
-            content: "",
+            content: textMessageParts(""),
             role: "system",
             type: "chat_history",
             status: "complete",

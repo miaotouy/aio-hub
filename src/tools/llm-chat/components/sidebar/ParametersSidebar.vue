@@ -31,6 +31,7 @@ import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import AgentPresetEditor from "@/tools/agent-manager/components/assets/AgentPresetEditor.vue";
 import EditAgentDialog from "@/tools/agent-manager/components/management/EditAgentDialog.vue";
+import { parameterEdit } from "@/tools/agent-manager/utils/parameterEdits";
 import ModelParametersEditor from "@/tools/agent-manager/components/parameters/ModelParametersEditor.vue";
 import ModelEditDialog from "@/views/Settings/llm-service/components/ModelEditDialog.vue";
 import ConfigSection from "../common/ConfigSection.vue";
@@ -111,30 +112,27 @@ const selectedModelCombo = computed({
 });
 
 // 模型参数的双向绑定
-const modelParameters = computed<LlmParameters>({
-  get: () => {
-    return (
-      (currentAgentId.value
-        ? parameterDrafts.value[currentAgentId.value]
-        : undefined) ??
-      currentAgent.value?.parameters ?? {
-        maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
-      }
-    );
-  },
-  set: (value: LlmParameters) => {
-    if (!currentAgent.value || !currentAgentId.value) return;
-    const agentId = currentAgentId.value;
-    parameterDrafts.value[agentId] = value;
-    const draft = parameterDrafts.value[agentId];
-    void updateAgent(agentId, { parameters: value })
-      .then(() => {
-        if (parameterDrafts.value[agentId] === draft)
-          delete parameterDrafts.value[agentId];
-      })
-      .catch(() => {});
-  },
-});
+const modelParameters = computed<LlmParameters>(
+  () =>
+    (currentAgentId.value
+      ? parameterDrafts.value[currentAgentId.value]
+      : undefined) ??
+    currentAgent.value?.parameters ?? { maxTokens: DEFAULT_MAX_OUTPUT_TOKENS }
+);
+async function editParameters(value: LlmParameters, previous: LlmParameters) {
+  const agentId = currentAgentId.value;
+  if (!agentId) return;
+  parameterDrafts.value[agentId] = value;
+  const draft = parameterDrafts.value[agentId];
+  try {
+    await actions.editParameters(agentId, parameterEdit(previous, value));
+  } catch (error) {
+    errors.error(error, "保存智能体参数失败");
+  } finally {
+    if (parameterDrafts.value[agentId] === draft)
+      delete parameterDrafts.value[agentId];
+  }
+}
 // 折叠状态管理 - 使用 useLlmChatUiState
 const { presetMessagesExpanded } = useLlmChatUiState();
 
@@ -359,7 +357,8 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
 
         <!-- 模型参数 - 使用独立组件 -->
         <ModelParametersEditor
-          v-model="modelParameters"
+          :model-value="modelParameters"
+          @update:model-value="editParameters"
           :provider-type="currentProviderType"
           :model-id="currentAgent.modelId"
           :capabilities="currentModel?.capabilities"

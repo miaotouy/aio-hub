@@ -7,8 +7,15 @@ import type { ChatAgent, AgentEditData } from "@/shared/agents/types";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { LlmModelInfo } from "@/types/llm-profiles";
 
+import {
+  applyParameterEdit,
+  type ParameterEdit,
+} from "@/tools/agent-manager/utils/parameterEdits";
+import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
+type AgentUpdates = Partial<Omit<ChatAgent, "parameters">>;
 export type ChatParameterAction =
-  | { kind: "update-agent"; agentId: string; updates: Partial<ChatAgent> }
+  | { kind: "update-agent"; agentId: string; updates: AgentUpdates }
+  | { kind: "edit-parameters"; agentId: string; edit: ParameterEdit }
   | { kind: "save-agent"; agentId: string; data: AgentEditData }
   | {
       kind: "preset";
@@ -50,12 +57,22 @@ export async function executeChatParameterAction(action: ChatParameterAction) {
     .catch(() => {})
     .then(async () => {
       switch (action.kind) {
+        case "edit-parameters":
         case "update-agent": {
           const current = agents.getAgentById(action.agentId);
           if (!current) throw new Error("智能体已删除，请保留草稿并重新加载");
           await agents.saveAgentDraft(action.agentId, {
             repositoryRevision: current.repositoryRevision,
-            ...action.updates,
+            ...(action.kind === "edit-parameters"
+              ? {
+                  parameters: applyParameterEdit(
+                    current.parameters ?? {
+                      maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+                    },
+                    action.edit
+                  ),
+                }
+              : action.updates),
           });
           return;
         }
@@ -108,7 +125,9 @@ export function useChatParameterActions() {
     return receipt.result;
   }
   return {
-    updateAgent: (agentId: string, updates: Partial<ChatAgent>) =>
+    editParameters: (agentId: string, edit: ParameterEdit) =>
+      request({ kind: "edit-parameters", agentId, edit }),
+    updateAgent: (agentId: string, updates: AgentUpdates) =>
       request({ kind: "update-agent", agentId, updates }),
     saveAgent: (agentId: string, data: AgentEditData) =>
       request({ kind: "save-agent", agentId, data }),

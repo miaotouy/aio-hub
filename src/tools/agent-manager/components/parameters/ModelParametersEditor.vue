@@ -34,7 +34,7 @@ import {
   ParameterConfig,
   parameterConfigs,
 } from "@/shared/chat/parameter-config";
-import { DEFAULT_CONTEXT_COMPRESSION_CONFIG } from "@/shared/chat/llm";
+import { initLocalParams } from "../../utils/parameterEdits";
 
 import {
   getParameterSettingGroup,
@@ -91,7 +91,7 @@ const props = withDefaults(defineProps<Props>(), {
 });
 
 const emit = defineEmits<{
-  (e: "update:modelValue", value: LlmParameters): void;
+  (e: "update:modelValue", value: LlmParameters, previous: LlmParameters): void;
   (e: "retry-context-stats"): void;
 }>();
 
@@ -107,34 +107,6 @@ const supportedParameters = computed<LlmParameterSupport>(() => {
   }
   return getSupportedParameters(props.providerType);
 });
-
-// 初始化参数逻辑：如果 enabledParameters 不存在，根据值是否为 undefined 智能推断
-const initLocalParams = (params: LlmParameters): LlmParameters => {
-  const newParams: LlmParameters = JSON.parse(JSON.stringify(params));
-
-  // 确保 contextCompression 有默认结构并补全缺失字段
-  newParams.contextCompression = {
-    ...DEFAULT_CONTEXT_COMPRESSION_CONFIG,
-    ...(newParams.contextCompression || {}),
-  };
-
-  if (!newParams.enabledParameters) {
-    // 获取所有非 undefined 的参数键作为启用的参数
-    // 这样既兼容了旧数据（有值的参数保持启用），又满足了新需求（没值的高级参数默认关闭）
-    const enabledKeys = (
-      Object.keys(newParams) as Array<keyof LlmParameters>
-    ).filter((key) => {
-      if (key === "enabledParameters" || key === "custom") return false;
-      return newParams[key] !== undefined;
-    });
-
-    newParams.enabledParameters = enabledKeys as Array<
-      keyof Omit<LlmParameters, "custom">
-    >;
-  }
-
-  return newParams;
-};
 
 // 本地状态
 const localParams = ref<LlmParameters>(initLocalParams(props.modelValue));
@@ -180,9 +152,14 @@ const updateParameter = <K extends keyof LlmParameters>(
       nextParams.thinkingBudget = Math.max(1024, nextParams.maxTokens - 1024);
     }
   }
-  localParams.value = nextParams;
-  emit("update:modelValue", nextParams);
+  publish(nextParams);
 };
+
+function publish(next: LlmParameters) {
+  const previous = localParams.value;
+  localParams.value = next;
+  emit("update:modelValue", next, previous);
+}
 
 // 检查参数是否启用
 const isParameterEnabled = (key: keyof LlmParameters) => {
@@ -210,11 +187,7 @@ const toggleParameterEnabled = (key: keyof LlmParameters, enabled: boolean) => {
     >;
   }
 
-  localParams.value = {
-    ...localParams.value,
-    enabledParameters: newEnabled,
-  };
-  emit("update:modelValue", localParams.value);
+  publish({ ...localParams.value, enabledParameters: newEnabled });
 };
 
 // 设置页独立管理展开状态，侧边栏沿用持久化的折叠偏好。

@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, expect, it, vi } from "vitest";
+import {
+  parameterEdit,
+  initLocalParams,
+} from "@/tools/agent-manager/utils/parameterEdits";
 import { flushPromises } from "@vue/test-utils";
 const ctx = vi.hoisted(() => ({
   type: "main",
@@ -59,9 +63,10 @@ it("等待持久保存回执，并按接受顺序合并连续参数修改", asyn
     .then(() => {
       accepted = true;
     });
-  const second = actions.updateAgent("agent-a", {
-    parameters: { temperature: 0.2 },
-  });
+  const second = actions.editParameters(
+    "agent-a",
+    parameterEdit({}, { temperature: 0.2 })
+  );
   await flushPromises();
   expect(accepted).toBe(false);
   expect(ctx.saveAgentDraft).toHaveBeenCalledTimes(1);
@@ -69,7 +74,10 @@ it("等待持久保存回执，并按接受顺序合并连续参数修改", asyn
   await Promise.all([first, second]);
   expect(ctx.saveAgentDraft.mock.calls[1]).toEqual([
     "agent-a",
-    { repositoryRevision: 2, parameters: { temperature: 0.2 } },
+    {
+      repositoryRevision: 2,
+      parameters: expect.objectContaining({ temperature: 0.2 }),
+    },
   ]);
 });
 it("失败回执交给编辑器，后续保存仍可继续", async () => {
@@ -112,4 +120,40 @@ it("分离模型编辑只发送模型草稿与目标、基线，成功后刷新�
     { id: "profile", models: [{ id: "model", name: "Renamed" }] },
     { expectedRevision: "revision-1" }
   );
+});
+
+it("保留两个窗口分别启用的参数，同一参数值冲突时拒绝旧草稿", async () => {
+  const base = initLocalParams({
+    temperature: 0.5,
+    enabledParameters: ["temperature"],
+  });
+  ctx.agent.parameters = {
+    ...base,
+    temperature: 0.8,
+    frequencyPenalty: 1,
+    enabledParameters: ["temperature", "frequencyPenalty"],
+  };
+  const actions = useChatParameterActions();
+  ctx.saveAgentDraft.mockResolvedValueOnce(undefined);
+  await actions.editParameters(
+    "agent-a",
+    parameterEdit(base, {
+      ...base,
+      presencePenalty: 0,
+      enabledParameters: ["temperature", "presencePenalty"],
+    })
+  );
+  expect(ctx.saveAgentDraft.mock.calls[0][1].parameters).toMatchObject({
+    temperature: 0.8,
+    frequencyPenalty: 1,
+    presencePenalty: 0,
+    enabledParameters: ["temperature", "frequencyPenalty", "presencePenalty"],
+  });
+  await expect(
+    actions.editParameters(
+      "agent-a",
+      parameterEdit(base, { ...base, temperature: 0.7 })
+    )
+  ).rejects.toThrow("其他窗口");
+  expect(ctx.saveAgentDraft).toHaveBeenCalledTimes(1);
 });

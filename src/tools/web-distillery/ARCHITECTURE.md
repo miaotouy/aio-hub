@@ -6,16 +6,16 @@
 
 网页蒸馏室是一个多模式网页内容提取工具，设计目标是**高纯度地从任意网页中提炼出有价值的内容**。它同时服务于两个场景：
 
-- **Agent 自动化调用**：通过后台 `BackendToolRegistry` 保留 `quickFetch` / `smartExtract` / `jinaFetch`，并提供统一 `fetchPage` 与 `searchWeb` 入口供 LLM Agent 调用。
+- **Agent 自动化调用**：通过后台 `BackendToolRegistry` 提供 `fetchPage` 与 `searchWeb` 入口供 LLM Agent 调用。
 - **人工交互操作**：提供可视化的交互式配方编辑器，让用户通过点选元素来定制提取规则，并保存为站点配方复用。
 
 工具提供以下提取方式，按页面特点和服务偏好选择：
 
 | 模式          | 触发方式                            | 特点                                                             |
 | ------------- | ----------------------------------- | ---------------------------------------------------------------- |
-| `fast`        | `quickFetch()`                      | 优先 HTTP，动态页面可回退本地浏览器                              |
-| `smart`       | `smartExtract()`                    | 后台隔离页面渲染，支持 SPA                                       |
-| `jina`        | `jinaFetch()`                       | Jina Reader 云端提取引擎，免本地渲染高保真输出，支持全局偏好设置 |
+| `fast`        | `fetchPage({ engine: "fast" })`                      | 优先 HTTP，动态页面可回退本地浏览器                              |
+| `smart`       | `fetchPage({ engine: "smart" })`                    | 后台隔离页面渲染，支持 SPA                                       |
+| `jina`        | `fetchPage({ engine: "jina" })`                       | Jina Reader 云端提取引擎，免本地渲染高保真输出，支持全局偏好设置 |
 | `deepseek`    | `fetchPage({ engine: "deepseek" })` | DeepSeek 云端 Markdown 正文提取，复用 LLM 渠道                   |
 | `interactive` | 交互配方 Tab                        | 可视化浏览器视口，人工拾取规则                                   |
 
@@ -544,20 +544,17 @@ InteractiveWorkbench
 
 ## 12. Agent 集成
 
-`src/backend/web-distillery/tool.ts` 在 `BackendToolRegistry` 中暴露五个 `agentCallable: true` 的方法，窗口入口使用独立的展示注册：
+`src/backend/web-distillery/tool.ts` 在 `BackendToolRegistry` 中暴露两个 `agentCallable: true` 的方法，窗口入口使用独立的展示注册：
 
 | 方法           | 适用场景                                     | 关键参数                                                            |
 | -------------- | -------------------------------------------- | ------------------------------------------------------------------- |
-| `fetchPage`    | 统一选择本地或云端引擎                       | `url`, `engine`, `format`, `cleanMode`, `allowBrowserFallback`      |
+| `fetchPage`    | 统一选择本地或云端引擎                       | `url`, `engine`, `format`, `cleanMode`, `waitFor`, `allowBrowserFallback`      |
 | `searchWeb`    | 搜索网页与带来源摘要                         | `query`, `count`, `needContent`, `originalQuestion`, `localization` |
-| `quickFetch`   | 静态页、博客、API 文档                       | `url`, `format`, `cleanMode`                                        |
-| `smartExtract` | SPA、动态内容、登录后页面                    | `url`, `waitFor`, `cleanMode`                                       |
-| `jinaFetch`    | 公开文档、技术文章、学术资料（免浏览器开销） | `url`, `format`, `cleanMode`                                        |
 
 抓取方法将结果通过 `src/shared/web-distillery/formatters.ts` 的 `formatFetchResult()` 格式化为 Markdown 字符串返回给 Agent。
 
-`jinaFetch` 的请求通道：在 headers 中构建 Jina Reader 控制头（`X-Respond-With` / `X-Engine` / `X-Wait-For-Selector` 等，API Key 存在时附加 `Authorization: Bearer`），随后通过后台原生会话的原始 HTTP 叶子向 `https://r.jina.ai/{url}` 发起请求，避开前端 CORS 与 CSP 约束。未配置 Key 时走官方 20 RPM 免费限额。
+Jina 引擎的请求通道：在 headers 中构建 Jina Reader 控制头（`X-Respond-With` / `X-Engine` / `X-Wait-For-Selector` 等，API Key 存在时附加 `Authorization: Bearer`），随后通过后台原生会话的原始 HTTP 叶子向 `https://r.jina.ai/{url}` 发起请求，避开前端 CORS 与 CSP 约束。未配置 Key 时走官方 20 RPM 免费限额。
 
-Agent 布尔参数统一走共享归一化逻辑，`quickFetch` / `smartExtract` / `jinaFetch` 等入口不应各自实现字符串、数字和布尔值的分支解析。新增蒸馏模式或 recipe action 时，应补充参数归一化、拖拽交互和真实工具调用三类验证。
+默认引擎在模块设置中选择。仅授予旧快捷方法的智能体按原可用引擎范围迁移；混用的逐方法免审批保留为常规审批。显式请求超出授权的引擎会被拒绝。
 
 ---

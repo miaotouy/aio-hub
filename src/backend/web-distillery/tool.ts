@@ -1,5 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  getFetchEngine,
+  type FetchEngineId,
+} from "../../shared/web-distillery/catalog";
 import { BackendDistilleryExecution } from "./execution";
 import { distilleryToolMethods } from "../../shared/web-distillery/tool-methods";
 import {
@@ -61,6 +65,19 @@ function summary(args: ToolArguments): ToolArguments {
     )
   );
 }
+function allowedEngines(value: unknown): FetchEngineId[] | undefined {
+  if (value === undefined) return;
+  if (
+    !Array.isArray(value) ||
+    value.some((id) => typeof id !== "string" || !getFetchEngine(id))
+  )
+    throw new ToolRuntimeError(
+      "INVALID_AGENT_POLICY",
+      "请检查该智能体允许的网页提取引擎"
+    );
+  return value as FetchEngineId[];
+}
+
 /** Public Agent text methods and private workspace data methods share the same owned execution chain. */
 export function createDistilleryTool(
   execution: BackendDistilleryExecution
@@ -76,24 +93,17 @@ export function createDistilleryTool(
     summarizeRequest: summary,
     invoke: (args, ctx) =>
       mapped(ctx, async () => {
+        const request = { ...args };
+        delete request.allowedEngines;
         if (metadata.name === "searchWeb")
           return formatSearchResults(
-            (await execution.searchWeb(args, context(ctx))).results
+            (await execution.searchWeb(request, context(ctx))).results
           );
-        const engines: Record<string, "fast" | "smart" | "jina"> = {
-          quickFetch: "fast",
-          smartExtract: "smart",
-          jinaFetch: "jina",
-        };
         return formatFetchResult(
           await execution.fetchPage(
-            {
-              ...args,
-              ...(engines[metadata.name]
-                ? { engine: engines[metadata.name] }
-                : {}),
-            },
-            context(ctx)
+            request,
+            context(ctx),
+            ctx.agent ? allowedEngines(ctx.settings.allowedEngines) : undefined
           )
         );
       }),
@@ -116,7 +126,9 @@ export function createDistilleryTool(
     summarizeRequest: summary,
     invoke: (args, ctx) =>
       mapped(ctx, async () => {
-        const input = distilleryObject(args, [parameter]);
+        const request = { ...args };
+        delete request.allowedEngines;
+        const input = distilleryObject(request, [parameter]);
         return json(await invoke(input[parameter], ctx));
       }),
   });
@@ -124,6 +136,15 @@ export function createDistilleryTool(
     id: "web-distillery",
     name: "网页蒸馏室",
     description: "网页正文提取与来源搜索",
+    settingsFields: [
+      {
+        name: "allowedEngines",
+        label: "允许的提取引擎",
+        type: "array",
+        description:
+          "限制 Agent 的网页提取范围。fast：本地 HTTP，smart：本地浏览器，jina、deepseek：云端。留空继承全部；空数组停用提取。",
+      },
+    ],
     methods: [
       ...publicMethods,
       method("fetchPageData", "options", (v, ctx) =>

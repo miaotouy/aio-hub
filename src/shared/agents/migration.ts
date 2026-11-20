@@ -29,6 +29,7 @@ import {
   DEFAULT_TOOL_CALL_CONFIG,
 } from "./types";
 import type { ChatMessageNode } from "../chat/types/message";
+import { migrateDistilleryAgentConfig } from "../web-distillery/agent-migration";
 import { normalizeAgentKnowledgeAccess } from "./knowledge-access";
 
 export const USER_PROFILE_TEMPLATE = "### {{user}}的档案\n\n{{persona}}";
@@ -216,6 +217,8 @@ export function createAgentMigrator(
 
     // 8. 清理未发布的 Knowledge 阶段性字段，正式授权只使用 knowledgeAccess。
     if (migrateKnowledgeAccess(agent)) hasChanges = true;
+
+    if (migrateDistilleryAgentConfig(agent.toolCallConfig)) hasChanges = true;
 
     const canvas = agent.toolCallConfig?.toolSettings?.["web-canvas"];
     const legacyCanvas = canvas?.config;

@@ -14,6 +14,7 @@ import {
   writeAtomic,
 } from "../../background-runtime/host/application-files";
 import { normalizeMessageNodeContent } from "../../shared/chat/content";
+import { migrateDistilleryAgentConfig } from "../../shared/web-distillery/agent-migration";
 import { migrateAgent } from "../../shared/agents/migration";
 import {
   AgentCategory,
@@ -193,12 +194,10 @@ export class AgentRepository {
     }
   }
   private snapshot(record: RecordFile): ChatAgent | null {
-    return record.document
-      ? {
-          ...document(record.document, record.id),
-          repositoryRevision: record.revision,
-        }
-      : null;
+    if (!record.document) return null;
+    const agent = document(record.document, record.id);
+    migrateDistilleryAgentConfig(agent.toolCallConfig);
+    return { ...agent, repositoryRevision: record.revision };
   }
   private async backup(id: string, raw: string) {
     const target = this.safe(

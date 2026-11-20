@@ -15,7 +15,10 @@ import {
   distilleryText,
   type DistilleryFetchOptions,
 } from "../../shared/web-distillery/operation";
-import { getFetchEngine } from "../../shared/web-distillery/catalog";
+import {
+  getFetchEngine,
+  type FetchEngineId,
+} from "../../shared/web-distillery/catalog";
 import {
   createDeepSeekPage,
   cloudPageUrl,
@@ -70,12 +73,23 @@ export class BackendDistilleryExecution {
   constructor(private ports: DistilleryExecutionPorts) {}
   fetchPage(
     value: unknown,
-    context: DistilleryExecutionContext
+    context: DistilleryExecutionContext,
+    allowedEngines?: readonly FetchEngineId[]
   ): Promise<FetchResult> {
     const request = distilleryFetchOptions(value);
-    return this.run(context, (config, scope) =>
-      this.fetch(request, config, scope)
-    );
+    return this.run(context, (config, scope) => {
+      const engine =
+        request.engine ??
+        (allowedEngines && !allowedEngines.includes(config.defaultMode)
+          ? allowedEngines[0]
+          : config.defaultMode);
+      if (allowedEngines && (!engine || !allowedEngines.includes(engine)))
+        throw new DistilleryError(
+          "ENGINE_NOT_ALLOWED",
+          "该智能体未获准使用此网页提取引擎"
+        );
+      return this.fetch({ ...request, engine }, config, scope);
+    });
   }
   private async fetch(
     request: DistilleryFetchOptions,

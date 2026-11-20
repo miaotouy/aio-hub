@@ -1,6 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { expect, it, vi } from "vitest";
+import {
+  DEFAULT_TOOL_CALL_CONFIG,
+  type ChatAgent,
+} from "../../shared/agents/types";
+import { migrateDistilleryAgentConfig } from "../../shared/web-distillery/agent-migration";
 import { BackendDistilleryExecution } from "./execution";
 import { createDistilleryTool } from "./tool";
 import { createDefaultWebDistilleryConfig } from "../../shared/web-distillery/settings";
@@ -294,11 +299,15 @@ it("rejects invalid input before network activity and allows callers to forbid b
   expect(f.local.captureBrowser).not.toHaveBeenCalled();
   await f.execution.shutdown();
 });
-async function runtime(f: ReturnType<typeof fixture>) {
+async function runtime(f: ReturnType<typeof fixture>, agent?: ChatAgent) {
   const registry = new BackendToolRegistry(logger);
   await registry.register(createDistilleryTool(f.execution));
   const storage = new MemoryStorage(),
-    tools = new BackendToolRuntime(registry, storage);
+    tools = new BackendToolRuntime(
+      registry,
+      storage,
+      agent ? { get: async () => agent } : undefined
+    );
   await tools.initialize();
   const client = createBackendToolsClient({
     call: async (method, payload) => {
@@ -337,8 +346,8 @@ it("keeps accepted public tasks alive after observer detachment and replays the 
     const command = {
       operationId: crypto.randomUUID(),
       toolId: "web-distillery",
-      method: "quickFetch",
-      args: { url: result.url },
+      method: "fetchPage",
+      args: { url: result.url, engine: "fast" as const },
     };
     const receipt = await r.tools.submitUser(command);
     await entered.promise;
@@ -401,8 +410,8 @@ it("waits for physical browser cleanup when an accepted task is cancelled", asyn
     const receipt = await r.tools.submitUser({
       operationId: crypto.randomUUID(),
       toolId: "web-distillery",
-      method: "smartExtract",
-      args: { url: result.url },
+      method: "fetchPage",
+      args: { url: result.url, engine: "smart" },
     });
     await entered.promise;
     let returned = false;
@@ -458,4 +467,65 @@ it("retains restore exclusion after cancellation until the physical request and 
     ).rejects.toMatchObject({ code: "REPOSITORY_RESTORING" });
   });
   await f.execution.shutdown();
+});
+
+it("keeps migrated local-only agents local even when the module defaults to a cloud engine", async () => {
+  const f = fixture();
+  f.config.defaultMode = "jina";
+  const config = {
+    ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    enabled: true,
+    mode: "auto" as const,
+    toolToggles: { "web-distillery": true },
+    autoApproveTools: { "web-distillery": true },
+    methodToggles: {
+      "web-distillery_fetchPage": false,
+      "web-distillery_smartExtract": true,
+      "web-distillery_quickFetch": false,
+      "web-distillery_jinaFetch": false,
+    },
+  };
+  expect(migrateDistilleryAgentConfig(config)).toBe(true);
+  const agent: ChatAgent = {
+    id: "local-reader",
+    name: "Local reader",
+    createdAt: new Date().toISOString(),
+    profileId: "fixture",
+    modelId: "fixture",
+    repositoryRevision: 1,
+    toolCallConfig: config,
+  };
+  const r = await runtime(f, agent);
+  const submit = (
+    args: ToolRuntimeRpc["tools.submitAgent"]["params"]["args"]
+  ) =>
+    r.tools.submitAgent({
+      operationId: crypto.randomUUID(),
+      toolId: "web-distillery",
+      method: "fetchPage",
+      agent: { id: agent.id },
+      args,
+    });
+  try {
+    const local = await submit({ url: result.url, waitFor: "#article" });
+    expect(await r.client.waitForTask(local.id)).toMatchObject({
+      status: "completed",
+    });
+    expect(f.local.captureBrowser).toHaveBeenCalledWith(
+      expect.objectContaining({ waitFor: "#article" }),
+      expect.anything()
+    );
+    const cloud = await submit({
+      url: result.url,
+      engine: "jina",
+      allowedEngines: ["jina"],
+    });
+    expect(await r.client.waitForTask(cloud.id)).toMatchObject({
+      status: "failed",
+      error: { code: "ENGINE_NOT_ALLOWED" },
+    });
+    expect(f.cloud.fetchJina).not.toHaveBeenCalled();
+  } finally {
+    await r.close();
+  }
 });

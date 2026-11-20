@@ -91,7 +91,7 @@
 [Phase 2: Search] 调用 `web-search.search` 获得候选 URL 列表
          │
          ▼
-[Phase 3: Read & Distill] 调用 `web-distillery.quickFetch` 提取核心 Markdown
+[Phase 3: Read & Distill] 调用 `web-distillery.fetchPage`（`engine: "fast"`） 提取核心 Markdown
          │
          ▼
 [Phase 4: Synthesis & Gap Analysis]

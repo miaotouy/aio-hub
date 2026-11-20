@@ -18,7 +18,13 @@ export const distilleryToolMethods = [
       {
         name: "engine",
         type: "'fast' | 'smart' | 'jina' | 'deepseek'",
-        description: "提取引擎，默认使用偏好设置",
+        description: "从智能体授权的引擎中选择，默认使用偏好设置",
+        required: false,
+      },
+      {
+        name: "waitFor",
+        type: "string",
+        description: "浏览器引擎等待该 CSS 选择器出现后再提取",
         required: false,
       },
       {
@@ -77,93 +83,6 @@ export const distilleryToolMethods = [
         name: "localization",
         type: "string",
         description: "用于结果本地化的 IP 地址，可选",
-        required: false,
-      },
-    ],
-    returnType: "string",
-  },
-  {
-    name: "quickFetch",
-    displayName: "快速获取网页内容",
-    description:
-      "优先通过 HTTP 获取网页正文，适用于静态页面、博客和 API；动态页面可回退到本地浏览器。",
-    agentCallable: true,
-    parameters: [
-      {
-        name: "url",
-        type: "string",
-        description: "目标网页的完整 URL",
-        required: true,
-      },
-      {
-        name: "format",
-        type: "'markdown' | 'text' | 'html' | 'json'",
-        description: "输出格式，未提供时继承偏好设置",
-        required: false,
-      },
-      {
-        name: "cleanMode",
-        type: "boolean",
-        description:
-          "纯净模式：过滤掉所有链接，只保留纯文本内容。适用于链接过多影响阅读的场景",
-        required: false,
-      },
-    ],
-    returnType: "string",
-  },
-  {
-    name: "smartExtract",
-    displayName: "智能提取网页内容",
-    description:
-      "启动真实浏览器渲染页面。适用于 SPA、动态内容、需要登录的页面。支持等待特定元素加载。",
-    agentCallable: true,
-    parameters: [
-      {
-        name: "url",
-        type: "string",
-        description: "目标网页的完整 URL",
-        required: true,
-      },
-      {
-        name: "waitFor",
-        type: "string",
-        description: "等待该 CSS 选择器匹配的元素出现后再进行提取",
-        required: false,
-      },
-      {
-        name: "cleanMode",
-        type: "boolean",
-        description:
-          "纯净模式：过滤掉所有链接，只保留纯文本内容。适用于链接过多影响阅读的场景",
-        required: false,
-      },
-    ],
-    returnType: "string",
-  },
-  {
-    name: "jinaFetch",
-    displayName: "Jina 云端网页提炼",
-    description:
-      "使用 Jina Reader 云端高精度引擎将目标网页转换为极简干净的 Markdown。免浏览器开销，适合抓取公开文档、博客、技术文章与学术资料。",
-    agentCallable: true,
-    parameters: [
-      {
-        name: "url",
-        type: "string",
-        description: "目标网页的完整 URL",
-        required: true,
-      },
-      {
-        name: "format",
-        type: "'markdown' | 'text' | 'html' | 'json'",
-        description: "输出格式，未提供时继承偏好设置",
-        required: false,
-      },
-      {
-        name: "cleanMode",
-        type: "boolean",
-        description:
-          "纯净模式：过滤掉所有链接，只保留纯文本内容。适用于链接过多影响阅读的场景",
         required: false,
       },
     ],

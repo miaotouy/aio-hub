@@ -1,4 +1,7 @@
-import { getMessageText } from "../../../../shared/chat/content";
+import {
+  getMessageText,
+  textMessageParts,
+} from "../../../../shared/chat/content";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import {
   assembleHistoryInjections,
@@ -310,6 +313,37 @@ export function createInjectionAssembler({
         }
       }
 
+      const skillAccess = toolCallConfig?.skillAccess;
+      let autoSkillMessage: ChatMessageNode | undefined;
+      if (
+        toolCallConfig?.enabled &&
+        skillAccess?.autoInject !== false &&
+        Object.values(skillAccess?.bindings ?? {}).some(
+          (binding) => binding?.enabled === true
+        ) &&
+        !activePresetMessages.some((msg) =>
+          /\{\{\s*skill_list\s*\}\}/i.test(getMessageText(msg))
+        )
+      ) {
+        autoSkillMessage = {
+          id: "auto-skill-list",
+          parentId: null,
+          childrenIds: [],
+          status: "complete",
+          role: "system",
+          content: textMessageParts("{{skill_list}}"),
+          isEnabled: true,
+          injectionStrategy: {
+            type: "anchor",
+            anchorTarget: ANCHOR_IDS.CHAT_HISTORY,
+            anchorPosition: "before",
+            order: -99,
+          },
+        };
+        presetMessages.push(autoSkillMessage);
+        activePresetMessages.push(autoSkillMessage);
+      }
+
       if (activePresetMessages.length === 0) {
         ensureRuntimeInstructions(context);
         context.logs.push({
@@ -361,6 +395,15 @@ export function createInjectionAssembler({
           );
           processedContents.set(msg.id, processed);
         }
+      }
+
+      if (
+        autoSkillMessage &&
+        !processedContents.get(autoSkillMessage.id)?.trim()
+      ) {
+        // The entry was appended last to both projections; an empty catalog adds no message.
+        presetMessages.pop();
+        activePresetMessages.pop();
       }
 
       let runtimeToolMessage: ProcessableMessage | undefined;

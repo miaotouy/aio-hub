@@ -41,6 +41,7 @@ import {
 import CapabilitiesSection from "./sections/CapabilitiesSection.vue";
 import RecallSection from "./sections/RecallSection.vue";
 import KnowledgeLibrarySection from "./sections/KnowledgeLibrarySection.vue";
+import SkillSection from "./sections/SkillSection.vue";
 import ToolCallingSection from "./sections/ToolCallingSection.vue";
 import EnvironmentSection from "./sections/EnvironmentSection.vue";
 import OutputDisplaySection from "./sections/OutputDisplaySection.vue";
@@ -326,6 +327,7 @@ defineExpose({
           <SessionVariableSection v-show="activeTab === 'variables'" />
           <RecallSection v-if="activeTab === 'recall'" />
           <KnowledgeLibrarySection v-if="activeTab === 'knowledge'" />
+          <SkillSection v-if="activeTab === 'skills'" />
           <ToolCallingSection v-show="activeTab === 'tool-calling'" />
           <EnvironmentSection
             v-show="activeTab === 'environment-enhancement'"

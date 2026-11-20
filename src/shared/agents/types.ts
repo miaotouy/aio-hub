@@ -153,6 +153,7 @@ export interface AgentRecallSettings {
  */
 export interface ToolCallConfig {
   enabled: boolean;
+  skillAccess?: import("../skills/agent-access").AgentSkillAccess;
   /**
    * 执行模式
    * auto: 开启全局自动批准（具体工具是否自动取决于 autoApproveTools）
@@ -428,8 +429,7 @@ export interface AgentBaseConfig {
 
   /** 流式文字特效；省略或 inherit 时跟随聊天全局设置。 */
   streamEffect?:
-    | import("@/shared/rich-text/stream-effects").StreamEffect
-    | "inherit";
+    import("@/shared/rich-text/stream-effects").StreamEffect | "inherit";
 
   /**
    * 工具调用默认折叠

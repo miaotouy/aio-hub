@@ -5,6 +5,10 @@ import {
   SKILL_AGENT_TOOL_ID,
   SKILL_MANAGEMENT_TOOL_ID,
 } from "../../shared/runtime/skills";
+import {
+  isSkillBindingId,
+  skillBinding,
+} from "../../shared/skills/agent-access";
 import type { ToolMethodDescriptor } from "../../shared/runtime/tools";
 import { ToolRuntimeError } from "../tools/types";
 import type { ToolMethod, ToolService } from "../tools/types";
@@ -15,6 +19,15 @@ const parameter = (name: string, description: string, required = true) => ({
   type: "string",
 });
 const shared: ToolMethodDescriptor[] = [
+  {
+    name: "skill_get",
+    displayName: "读取技能说明",
+    description: "返回已绑定技能的完整指令和资源索引。",
+    parameters: [parameter("skill_id", "技能名称")],
+    agentCallable: true,
+    approval: "always",
+    returnType: "string",
+  },
   {
     name: "skill_read_file",
     displayName: "读取 Skill 文件",
@@ -51,61 +64,151 @@ const shared: ToolMethodDescriptor[] = [
     agentCallable: true,
     returnType: "string",
   },
+  {
+    name: "skill_create",
+    displayName: "创建技能",
+    description:
+      "创建共享用户技能。提供含同名 name 和 description 的完整 SKILL.md，创建后在智能体设置中选择绑定。",
+    parameters: [
+      parameter("skill_id", "新技能名称"),
+      parameter("content", "完整 SKILL.md"),
+    ],
+    approval: "always",
+    agentCallable: true,
+    returnType: "object",
+  },
+  {
+    name: "skill_update",
+    displayName: "修改技能",
+    description:
+      "修改已绑定的共享用户技能，支持 SKILL.md 和 references/ 下的 Markdown、文本文件。",
+    parameters: [
+      parameter("skill_id", "技能名称"),
+      parameter("path", "相对路径"),
+      parameter("content", "完整文本内容"),
+    ],
+    approval: "always",
+    agentCallable: true,
+    returnType: "object",
+  },
 ];
 /** Shares files, configuration and process ownership with the human workspace service. */
 export function createSkillAgentTool(owner: () => SkillManager): ToolService {
   return {
     id: SKILL_AGENT_TOOL_ID,
     name: "Skill 系统工具",
-    description: "激活已启用技能并按需读取资源、执行脚本",
+    description: "读取和使用已绑定技能",
     dependencies: [SKILL_MANAGEMENT_TOOL_ID],
     methods: [],
     async getMethods(signal) {
-      const { config, manifests } = await owner().agentCatalog(signal);
+      const { config } = await owner().settings.read(signal);
       if (!config.enabled) return [];
-      const methods: ToolMethodDescriptor[] = [
-        ...shared,
-        ...manifests.map((manifest) => ({
-          name: "activate_" + manifest.name,
-          displayName: "激活: " + manifest.name,
-          description: [
-            `激活技能 "${manifest.name}"。`,
-            manifest.description,
-            manifest.scripts.length
-              ? "可用脚本: " +
-                manifest.scripts
-                  .map((script) => script.relativePath.slice(8))
-                  .join(", ")
-              : "",
-            manifest.files.length
-              ? "可用文件: " + manifest.files.length + " 个"
-              : "",
-            "调用后返回完整指令和资源索引。",
-          ]
-            .filter(Boolean)
-            .join("\n"),
-          agentCallable: true,
-          parameters: [],
-          returnType: "string",
-        })),
-      ];
-      return methods.map(
+      return shared.map(
         (metadata) =>
           ({
             metadata,
             timeoutMs: metadata.name === "skill_run_script" ? 1800000 : 120000,
-            // Omit input summaries; task results retain the accepted disclosure or execution result.
+            completionBound: true,
             summarizeRequest: () => null,
-            invoke: (args, context) => {
-              if (context.agent && !metadata.name.startsWith("activate_")) {
-                if (!context.authorizeMethod)
+            async invoke(args, context) {
+              const agent = context.agent;
+              const method = metadata.name;
+              const id = args.skill_id;
+              if (!agent || !isSkillBindingId(id))
+                throw new ToolRuntimeError(
+                  "SKILL_ACCESS_DENIED",
+                  "请选择已保存智能体及有效的技能名称"
+                );
+              const access = agent.skills;
+              const binding = skillBinding(access, id);
+              if (
+                method === "skill_create"
+                  ? access?.allowCreate !== true
+                  : !binding
+              )
+                throw new ToolRuntimeError(
+                  "SKILL_ACCESS_DENIED",
+                  "请先在智能体的技能页授予此权限"
+                );
+              if (method === "skill_create" || method === "skill_update") {
+                if (method === "skill_update" && access?.allowUpdate !== true)
                   throw new ToolRuntimeError(
-                    "AGENT_POLICY_UNAVAILABLE",
-                    "技能权限尚未就绪，请重新发起调用"
+                    "SKILL_ACCESS_DENIED",
+                    "请先在智能体的技能页开启修改权限"
                   );
-                context.authorizeMethod("activate_" + String(args.skill_id));
+                const { manifests } = await owner().agentCatalog(
+                  context.signal
+                );
+                if (
+                  method === "skill_update" &&
+                  !manifests.some(
+                    (skill) => skill.name === id && skill.source === "user"
+                  )
+                )
+                  throw new ToolRuntimeError(
+                    "SKILL_WRITE_FORBIDDEN",
+                    "仅可修改已绑定且独立安装的用户技能"
+                  );
+                const file = method === "skill_create" ? "SKILL.md" : args.path;
+                const content = args.content;
+                if (
+                  typeof file !== "string" ||
+                  typeof content !== "string" ||
+                  Buffer.byteLength(content) > 1024 * 1024
+                )
+                  throw new ToolRuntimeError(
+                    "INVALID_ARGUMENTS",
+                    "请提供相对路径和不超过 1 MiB 的文本"
+                  );
+                await context.requestApproval(
+                  {
+                    kind: "permission",
+                    title:
+                      method === "skill_create"
+                        ? "创建共享技能"
+                        : "修改共享技能",
+                    details: {
+                      技能: id,
+                      文件: file,
+                      影响范围:
+                        "共享用户技能；已绑定此技能的智能体可以读取修改后的内容",
+                    },
+                  },
+                  context.signal,
+                  true
+                );
+                await owner().agentWrite(
+                  method,
+                  id,
+                  file,
+                  content,
+                  context.signal
+                );
+                return {
+                  skillId: id,
+                  source: "user",
+                  bound: method === "skill_update" || !!binding,
+                  message:
+                    method === "skill_create" && !binding
+                      ? "已创建共享用户技能。可在智能体的技能页绑定。"
+                      : "共享用户技能已保存。",
+                };
               }
-              return owner().agentInvoke(metadata.name, args, context.signal);
+              if (method === "skill_get") {
+                const autoApprove =
+                  agent.skillApprovalMode === "auto" &&
+                  (binding?.autoApprove ?? agent.autoApproveSkillGet);
+                if (!autoApprove)
+                  await context.requestApproval(
+                    {
+                      kind: "tool",
+                      title: "读取技能说明",
+                      details: { 技能: id },
+                    },
+                    context.signal
+                  );
+              }
+              return owner().agentInvoke(method, args, context.signal);
             },
           }) satisfies ToolMethod
       );

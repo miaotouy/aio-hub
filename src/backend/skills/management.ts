@@ -50,6 +50,14 @@ export function createSkillTools(
               "SKILL_UNAVAILABLE",
               "技能管理服务尚未启动，请重试"
             );
+          if (command === "get_skill_agent_catalog") {
+            const { manifests } = await manager.agentCatalog(context.signal);
+            return manifests.map(({ name, description, source }) => ({
+              name,
+              description,
+              source,
+            }));
+          }
           if (command === "get_skill_settings")
             return (await manager.settings.read(
               context.signal

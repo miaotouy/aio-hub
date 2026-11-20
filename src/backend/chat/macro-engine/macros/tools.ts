@@ -29,6 +29,7 @@ export interface ToolMacroPorts {
   generatePrompt(options: ToolMacroSelection): string | Promise<string>;
   getInstructions(protocol?: string): string | Promise<string>;
   getAgentContexts(options: ToolMacroSelection): Promise<string>;
+  getSkillList?(): string;
 }
 async function requiredContext(
   action: () => string | Promise<string>
@@ -51,6 +52,18 @@ export function registerToolMacros(
   toolDiscovery: ToolMacroPorts
 ): void {
   const toolMacros: MacroDefinition[] = [
+    {
+      name: "skill_list",
+      type: MacroType.VALUE,
+      phase: MacroPhase.SUBSTITUTE,
+      description: "列出当前智能体已绑定的技能及用途",
+      example: "{{skill_list}}",
+      acceptsArgs: false,
+      priority: 91,
+      supported: true,
+      contextFree: false,
+      execute: () => toolDiscovery.getSkillList?.() ?? "",
+    },
     {
       name: "tools",
       type: MacroType.VALUE,

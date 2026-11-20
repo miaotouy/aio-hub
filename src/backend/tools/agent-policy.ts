@@ -20,6 +20,11 @@ import {
   isProcessPermissions,
   type ProcessPermissions,
 } from "../../shared/runtime/process-permissions";
+import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
+import {
+  migrateSkillAgentConfig,
+  requiresExplicitSkillScript,
+} from "../../shared/skills/agent-access";
 import type { ToolCallContext } from "./types";
 import { ToolRuntimeError, assertArguments } from "./types";
 
@@ -111,7 +116,8 @@ export function admitAgentSnapshot(agent: ChatAgent): AgentToolAdmission {
   const saved = agent.toolCallConfig;
   assertArguments(saved);
   // Older Agents may predate individual fields; explicit values still pass policy validation.
-  const config = { ...structuredClone(DEFAULT_TOOL_CALL_CONFIG), ...saved };
+  const config = structuredClone({ ...DEFAULT_TOOL_CALL_CONFIG, ...saved });
+  migrateSkillAgentConfig(config);
   if (config.decisionArbitration !== undefined)
     assertArguments(config.decisionArbitration);
   const policy: ToolAgentPolicy = {
@@ -163,6 +169,17 @@ export function admitAgentSnapshot(agent: ChatAgent): AgentToolAdmission {
       id: agent.id,
       revision,
       knowledgeAccess: normalizeAgentKnowledgeAccess(agent.knowledgeAccess),
+      ...(config.skillAccess
+        ? {
+            skills: config.skillAccess,
+            skillApprovalMode: policy.mode,
+            autoApproveSkillGet: isRuleApproved(
+              policy,
+              SKILL_AGENT_TOOL_ID,
+              "skill_get"
+            ),
+          }
+        : {}),
     },
     policy,
   });
@@ -238,7 +255,8 @@ export function isAgentMethodEnabled(
 ) {
   return (
     policy.methodToggles?.[`${toolId}_${method}`] ??
-    !needsExplicitShellSessionBinding(toolId, method)
+    (!needsExplicitShellSessionBinding(toolId, method) &&
+      !requiresExplicitSkillScript(toolId, method))
   );
 }
 export function assertAgentBinding(

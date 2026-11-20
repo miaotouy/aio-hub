@@ -121,6 +121,7 @@ export function createBackendMacroScope(
     return { includeToolIds: input.includeToolIds };
   };
   registerToolMacros(registry, {
+    getSkillList: () => discovery?.getSkillList() ?? "",
     generatePrompt: (input) =>
       requireDiscovery().generatePrompt(selection(input)),
     getInstructions: () => {

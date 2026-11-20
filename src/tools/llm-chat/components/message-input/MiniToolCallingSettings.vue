@@ -33,6 +33,10 @@ import InputPanelLayout from "@/components/common/input-panel/InputPanelLayout.v
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
 import { useToolSearch } from "@/tools/tool-calling/composables/useToolSearch";
 import { useToolsStore } from "@/stores/tools";
+import {
+  requiresExplicitSkillScript,
+  usesSkillPageApproval,
+} from "@/shared/skills/agent-access";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import { useIsVcpChannel } from "../../composables/useIsVcpChannel";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
@@ -143,7 +147,10 @@ const toggleToolExpand = (toolId: string) => {
 
 const isMethodEnabled = (toolId: string, methodName: string) => {
   const key = `${toolId}_${methodName}`;
-  return config.value.methodToggles?.[key] !== false;
+  return (
+    config.value.methodToggles?.[key] ??
+    !requiresExplicitSkillScript(toolId, methodName)
+  );
 };
 
 const isMethodAutoApproveEnabled = (toolId: string, methodName: string) => {
@@ -368,6 +375,7 @@ const effectiveIsVcp = computed(() => {
                 }}</span>
                 <div class="method-switches" @click.stop>
                   <el-tooltip
+                    v-if="!usesSkillPageApproval(tool.toolId, method.name)"
                     :content="
                       isMethodAutoApproveEnabled(tool.toolId, method.name)
                         ? '已开启自动批准'

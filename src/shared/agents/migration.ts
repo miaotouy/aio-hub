@@ -29,6 +29,7 @@ import {
   DEFAULT_TOOL_CALL_CONFIG,
 } from "./types";
 import type { ChatMessageNode } from "../chat/types/message";
+import { migrateSkillAgentConfig } from "../skills/agent-access";
 import { migrateDistilleryAgentConfig } from "../web-distillery/agent-migration";
 import { normalizeAgentKnowledgeAccess } from "./knowledge-access";
 
@@ -219,6 +220,7 @@ export function createAgentMigrator(
     if (migrateKnowledgeAccess(agent)) hasChanges = true;
 
     if (migrateDistilleryAgentConfig(agent.toolCallConfig)) hasChanges = true;
+    if (migrateSkillAgentConfig(agent.toolCallConfig)) hasChanges = true;
 
     const canvas = agent.toolCallConfig?.toolSettings?.["web-canvas"];
     const legacyCanvas = canvas?.config;

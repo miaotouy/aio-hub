@@ -5,6 +5,7 @@ export const SKILL_QUERY_COMMANDS = [
   "get_skill_settings",
   "read_skill_environment",
   "get_all_skill_manifests",
+  "get_skill_agent_catalog",
   "get_well_known_skill_paths",
   "read_skill_resource",
   "list_skill_directory",
@@ -39,3 +40,10 @@ export type SkillCommand =
   (typeof SKILL_QUERY_COMMANDS)[number] | (typeof SKILL_TASK_COMMANDS)[number];
 export const SKILL_AGENT_TOOL_ID = "skill:system";
 export const SKILL_MANAGEMENT_TOOL_ID = "skill-manager";
+
+/** Safe directory display for the Agent editor and prompt assembly. */
+export interface SkillCatalogEntry {
+  name: string;
+  description: string;
+  source: string;
+}

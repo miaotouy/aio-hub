@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { unavailableTool } from "./unavailable";
+import { skillBinding } from "../../shared/skills/agent-access";
+import {
+  SKILL_AGENT_TOOL_ID,
+  SKILL_MANAGEMENT_TOOL_ID,
+  type SkillCatalogEntry,
+} from "../../shared/runtime/skills";
 import { isToolId } from "../../shared/runtime/tool-id";
 import type {
   ToolAgentReference,
@@ -68,9 +74,46 @@ export class BackendToolDiscovery {
     signal?.throwIfAborted();
     const agent = await resolveSavedAgent(this.agents, reference);
     signal?.throwIfAborted();
-    const { policy } = admitAgentSnapshot(agent);
+    const { policy, agent: admission } = admitAgentSnapshot(agent);
     const catalog = await this.registry.describe(undefined, signal);
     const protocol = agent.toolCallConfig!.protocol || "vcp";
+    const access = admission.skills;
+    const hasSkillTool =
+      policy.enabled &&
+      enabled(
+        policy.toolToggles,
+        SKILL_AGENT_TOOL_ID,
+        policy.defaultToolEnabled
+      ) &&
+      catalog.some(
+        (tool) =>
+          tool.id === SKILL_AGENT_TOOL_ID && tool.enabled && tool.methods.length
+      );
+    const bound =
+      hasSkillTool &&
+      Object.keys(access?.bindings ?? {}).some((id) =>
+        skillBinding(access, id)
+      );
+    const skills = bound
+      ? (
+          (await this.runtime.query(
+            SKILL_MANAGEMENT_TOOL_ID,
+            "get_skill_agent_catalog",
+            {}
+          )) as unknown as SkillCatalogEntry[]
+        ).filter((skill) => skillBinding(access, skill.name))
+      : [];
+    signal?.throwIfAborted();
+    function skillMethodAvailable(method: string): boolean {
+      if (!hasSkillTool) return false;
+      if (method === "skill_create") return access?.allowCreate === true;
+      if (method === "skill_update")
+        return (
+          access?.allowUpdate === true &&
+          skills.some((skill) => skill.source === "user")
+        );
+      return skills.length > 0;
+    }
     const assertRegisteredBindings = (includeExtensions: boolean) => {
       const bindings = [
         ...(policy.enabled ? Object.entries(policy.toolToggles) : []),
@@ -106,6 +149,22 @@ export class BackendToolDiscovery {
     };
     return {
       agent: structuredClone(agent),
+      getSkillList(): string {
+        signal?.throwIfAborted();
+        if (
+          !isAgentMethodEnabled(policy, SKILL_AGENT_TOOL_ID, "skill_get") ||
+          !skills.length
+        )
+          return "";
+        return [
+          "## 可用技能",
+          "需要完整说明时调用 skill_get。",
+          ...skills.map(
+            (skill) =>
+              `- ${skill.name}：${skill.description.trim().split(/\r?\n/)[0].slice(0, 300)}`
+          ),
+        ].join("\n");
+      },
       generatePrompt(options: Selection = {}): string {
         assertProtocol();
         const available = select(options);
@@ -134,6 +193,8 @@ export class BackendToolDiscovery {
                 .filter(
                   (method) =>
                     method.agentCallable === true &&
+                    (tool.id !== SKILL_AGENT_TOOL_ID ||
+                      skillMethodAvailable(method.name)) &&
                     isAgentMethodEnabled(policy, tool.id, method.name)
                 )
                 .map((method) => {

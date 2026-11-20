@@ -15,6 +15,10 @@
 -->
 
 <script setup lang="ts">
+import {
+  requiresExplicitSkillScript,
+  usesSkillPageApproval,
+} from "@/shared/skills/agent-access";
 import { needsExplicitShellSessionBinding } from "@/shared/runtime/process-settings";
 import ProcessPermissionsButton from "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue";
 import ProcessEnvironmentButton from "@/tools/tool-calling/components/process/ProcessEnvironmentButton.vue";
@@ -33,6 +37,7 @@ import { writeText, readText } from "@/platform/native/clipboard";
 const props = defineProps<{
   tool: any;
   expanded: boolean;
+  advanced: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -161,15 +166,16 @@ const toggleAutoApprove = () => {
 };
 
 // 方法开关逻辑
-const methodLabel = (method: string) =>
-  needsExplicitShellSessionBinding(props.tool.toolId, method)
+const methodLabel = (method: { name: string; displayName?: string }) =>
+  needsExplicitShellSessionBinding(props.tool.toolId, method.name)
     ? "会话 Shell"
-    : method;
+    : method.displayName || method.name;
 const isMethodEnabled = (methodName: string) => {
   const key = `${props.tool.toolId}_${methodName}`;
   return (
     editForm.toolCallConfig?.methodToggles?.[key] ??
-    !needsExplicitShellSessionBinding(props.tool.toolId, methodName)
+    (!needsExplicitShellSessionBinding(props.tool.toolId, methodName) &&
+      !requiresExplicitSkillScript(props.tool.toolId, methodName))
   );
 };
 const isMethodAutoApproveEnabled = (methodName: string) => {
@@ -303,7 +309,7 @@ const pasteToolSettings = async () => {
             <component :is="getToolIcon()" />
           </el-icon>
           <span class="tool-name">{{ tool.toolName }}</span>
-          <span class="tool-id">({{ tool.toolId }})</span>
+          <span v-if="advanced" class="tool-id">({{ tool.toolId }})</span>
           <el-tag
             v-if="editForm.toolCallConfig.showMethodsCount"
             size="small"
@@ -327,13 +333,16 @@ const pasteToolSettings = async () => {
             effect="plain"
             class="method-tag"
           >
-            {{ methodLabel(method.name) }}
+            {{ methodLabel(method) }}
           </el-tag>
         </div>
       </div>
       <div class="tool-action" @click.stop>
         <template
-          v-if="toolSettingsSchema.length > 0 || toolSettingsFields.length > 0"
+          v-if="
+            advanced &&
+            (toolSettingsSchema.length > 0 || toolSettingsFields.length > 0)
+          "
         >
           <el-tooltip content="复制配置" placement="top" :show-after="500">
             <el-button link :icon="CopyDocument" @click="copyToolSettings" />
@@ -344,6 +353,7 @@ const pasteToolSettings = async () => {
         </template>
 
         <el-tooltip
+          v-if="advanced"
           :content="
             getOverride(tool.toolId).enabled
               ? '编辑工具覆盖'
@@ -414,7 +424,7 @@ const pasteToolSettings = async () => {
         <!-- 工具级覆盖编辑表单 -->
         <el-collapse-transition>
           <div
-            v-if="editingOverrideId === tool.toolId"
+            v-if="advanced && editingOverrideId === tool.toolId"
             class="tool-override-form"
           >
             <div class="form-header">
@@ -470,7 +480,7 @@ const pasteToolSettings = async () => {
         </el-collapse-transition>
 
         <el-divider
-          v-if="editingOverrideId === tool.toolId"
+          v-if="advanced && editingOverrideId === tool.toolId"
           style="margin: 12px 0"
         />
 
@@ -491,11 +501,12 @@ const pasteToolSettings = async () => {
                         (getOverride(`${tool.toolId}:${method.name}`).enabled &&
                           getOverride(`${tool.toolId}:${method.name}`)
                             .displayName) ||
-                        methodLabel(method.name)
+                        methodLabel(method)
                       }}
                     </span>
                     <el-tag
                       v-if="
+                        advanced &&
                         getOverride(`${tool.toolId}:${method.name}`).enabled
                       "
                       size="small"
@@ -528,6 +539,7 @@ const pasteToolSettings = async () => {
                 </div>
                 <div class="method-actions" @click.stop>
                   <el-tooltip
+                    v-if="advanced"
                     :content="
                       getOverride(`${tool.toolId}:${method.name}`).enabled
                         ? '编辑覆盖内容'
@@ -556,7 +568,10 @@ const pasteToolSettings = async () => {
                     </div>
                   </el-tooltip>
                   <el-tooltip
-                    v-if="tool.toolId !== 'process'"
+                    v-if="
+                      tool.toolId !== 'process' &&
+                      !usesSkillPageApproval(tool.toolId, method.name)
+                    "
                     :content="
                       isMethodAutoApproveEnabled(method.name)
                         ? '已开启自动批准'
@@ -606,7 +621,10 @@ const pasteToolSettings = async () => {
               <!-- 方法级覆盖编辑表单 -->
               <el-collapse-transition>
                 <div
-                  v-if="editingOverrideId === `${tool.toolId}:${method.name}`"
+                  v-if="
+                    advanced &&
+                    editingOverrideId === `${tool.toolId}:${method.name}`
+                  "
                   class="method-override-form"
                 >
                   <div class="form-header">
@@ -659,8 +677,9 @@ const pasteToolSettings = async () => {
                     >
                     <el-button
                       v-if="
+                        advanced &&
                         getOverride(`${tool.toolId}:${method.name}`).enabled !==
-                        undefined
+                          undefined
                       "
                       type="danger"
                       plain

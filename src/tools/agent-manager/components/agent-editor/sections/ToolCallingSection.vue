@@ -133,6 +133,7 @@ const { filteredTools } = useToolSearch(discoveredTools, searchQuery);
 
 // 展开配置的工具ID
 const expandedToolId = ref<string | null>(null);
+const advancedTools = ref(false);
 const showHelpDialog = ref(false);
 const activeToolPage = ref<"tools" | "approval">("tools");
 
@@ -560,6 +561,13 @@ const pasteAllToolSettings = async () => {
                 clearable
                 :prefix-icon="Search"
               />
+              <el-button
+                size="small"
+                :aria-pressed="advancedTools"
+                @click="advancedTools = !advancedTools"
+              >
+                {{ advancedTools ? "收起高级选项" : "高级选项" }}
+              </el-button>
             </div>
 
             <div v-if="catalogError" class="catalog-notice" role="alert">
@@ -573,7 +581,7 @@ const pasteAllToolSettings = async () => {
             </div>
             <div
               v-else-if="unavailableBindings.length"
-              class="catalog-notice"
+              class="catalog-notice catalog-notice--bindings"
               role="status"
             >
               <div
@@ -605,6 +613,7 @@ const pasteAllToolSettings = async () => {
                 v-for="tool in filteredTools"
                 :key="tool.toolId"
                 :tool="tool"
+                :advanced="advancedTools"
                 :expanded="expandedToolId === tool.toolId"
                 @toggle-expand="toggleToolSettings(tool.toolId)"
               />
@@ -880,6 +889,9 @@ const pasteAllToolSettings = async () => {
 }
 
 .box-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 10px 12px;
   background: var(--el-fill-color-lighter);
   border-bottom: var(--border-width) solid var(--border-color);
@@ -922,6 +934,10 @@ const pasteAllToolSettings = async () => {
   background: var(--el-color-warning-light-9);
   border-bottom: var(--border-width) solid var(--border-color);
   font-size: 12px;
+}
+.catalog-notice--bindings {
+  display: grid;
+  gap: 6px;
 }
 .catalog-notice .alert-actions {
   flex-shrink: 0;

@@ -25,6 +25,9 @@ export interface ToolCallContext {
   readonly agent?: {
     readonly id: string;
     readonly revision: number;
+    readonly skills?: import("../../shared/skills/agent-access").AgentSkillAccess;
+    readonly autoApproveSkillGet?: boolean;
+    readonly skillApprovalMode?: "manual" | "auto";
     readonly knowledgeAccess: NonNullable<
       import("../../shared/agents/types").ChatAgent["knowledgeAccess"]
     >;
@@ -43,8 +46,6 @@ export interface ToolCallContext {
     signal: AbortSignal,
     manualOnly?: boolean
   ): Promise<void>;
-  /** Related capability checks use the accepted saved Agent policy. */
-  authorizeMethod?(method: string): void;
   reportProgress(message: string, value?: number, data?: JsonValue): void;
   /** A backend-created request; the invocation signal also covers service shutdown. */
   requestApproval(

@@ -63,6 +63,8 @@ const savedAgent = (
       enabled: true,
       toolToggles: { [id]: true },
       defaultAutoApprove: true,
+      methodToggles: { [id + "_skill_run_script"]: true },
+      skillAccess: { bindings: { demo: { enabled: true, autoApprove: true } } },
       timeout: 10000,
       ...extra,
     },
@@ -113,7 +115,7 @@ afterEach(async () => {
   if (relative && !relative.startsWith("..") && !path.isAbsolute(relative))
     await fs.rm(directory, { recursive: true, force: true });
 });
-it("discovers namespaced methods from saved skill, bundle and external policy while retaining one assembly snapshot", async () => {
+it("lists only bound, available skills while retaining one assembly snapshot", async () => {
   await skill(path.join(root, "skills/bundled"), "bundled");
   await fs.mkdir(path.join(root, "skills/_bundles"));
   await fs.writeFile(
@@ -130,10 +132,20 @@ it("discovers namespaced methods from saved skill, bundle and external policy wh
   await skill(path.join(external, "demo"), "demo");
   await skill(path.join(external, "bundled"), "bundled");
   await setup();
-  const agent = savedAgent();
+  const agent = savedAgent({
+    skillAccess: {
+      bindings: {
+        demo: { enabled: true },
+        bundled: { enabled: true },
+        ext: { enabled: true },
+      },
+    },
+  });
   const scope = await owner.discovery.createScope({ id: agent.id });
   const original = scope.generatePrompt();
-  expect(original).toContain("activate_demo");
+  expect(original).toContain("skill_get");
+  expect(scope.getSkillList()).toContain("demo：Brief demo");
+  expect(scope.getSkillList()).not.toContain("ext：Brief ext");
   expect(original).not.toContain("PRIVATE INSTRUCTION");
   expect(
     (
@@ -143,21 +155,22 @@ it("discovers namespaced methods from saved skill, bundle and external policy wh
         includeToolIds: [id],
       })
     ).text
-  ).toContain("activate_demo");
+  ).toContain("skill_get");
   await configure({
     disabledSkillIds: ["demo"],
     disabledBundleIds: ["pack"],
     externalScanEnabled: true,
     externalScanPaths: [{ id: "external", path: external, enabled: true }],
   });
-  expect(
-    (await methods()).filter((name) => name.startsWith("activate_"))
-  ).toEqual(["activate_ext"]);
+  const latest = () => owner.discovery.createScope({ id: agent.id });
+  const restricted = (await latest()).getSkillList();
+  expect(restricted).toContain("ext：Brief ext");
+  expect(restricted).not.toContain("demo：Brief demo");
+  expect(restricted).not.toContain("bundled：Brief bundled");
   expect(scope.generatePrompt()).toBe(original);
+  expect(scope.getSkillList()).toContain("demo：Brief demo");
   await configure({ disabledSkillIds: [], disabledBundleIds: [] });
-  expect(
-    (await methods()).filter((name) => name.startsWith("activate_")).sort()
-  ).toEqual(["activate_bundled", "activate_demo", "activate_ext"]);
+  expect((await latest()).getSkillList()).toContain("bundled：Brief bundled");
   await configure({
     disabledSkillIds: [],
     disabledBundleIds: [],
@@ -167,15 +180,17 @@ it("discovers namespaced methods from saved skill, bundle and external policy wh
     skillId: "demo",
     newName: "renamed",
   });
-  expect(await methods()).toContain("activate_renamed");
-  expect(await methods()).not.toContain("activate_demo");
+  expect((await latest()).getSkillList()).not.toContain("renamed");
+  expect((await latest()).getSkillList()).not.toContain("demo");
   await configure({ enabled: false });
   expect(await methods()).toEqual([]);
 });
-it("enforces saved Agent binding, method restrictions and activation authority on generic resource access", async () => {
+it("enforces the same skill bindings for instructions, files, and scripts", async () => {
   await setup();
   let agent = savedAgent({ toolToggles: {} });
-  await expect(execute(agent, "activate_demo")).rejects.toMatchObject({
+  await expect(
+    execute(agent, "skill_get", { skill_id: "demo" })
+  ).rejects.toMatchObject({
     code: "AGENT_TOOL_DISABLED",
   });
   agent = savedAgent({ methodToggles: { [id + "_skill_read_file"]: false } });
@@ -185,20 +200,36 @@ it("enforces saved Agent binding, method restrictions and activation authority o
       path: "references/guide.md",
     })
   ).rejects.toMatchObject({ code: "AGENT_METHOD_DISABLED" });
-  agent = savedAgent({ methodToggles: { [id + "_activate_demo"]: false } });
+  agent = savedAgent({ methodToggles: {} });
+  await expect(
+    execute(agent, "skill_run_script", {
+      skill_id: "demo",
+      script_name: "nested/run.js",
+    })
+  ).rejects.toMatchObject({ code: "AGENT_METHOD_DISABLED" });
+  const legacy = savedAgent();
+  const legacyConfig = {
+    ...legacy.toolCallConfig!,
+    methodToggles: { [id + "_activate_demo"]: false },
+  };
+  delete legacyConfig.skillAccess;
+  agent = owner.saveAgent({ toolCallConfig: legacyConfig });
   await expect(
     execute(agent, "skill_read_file", {
       skill_id: "demo",
       path: "references/guide.md",
     })
-  ).rejects.toMatchObject({ code: "AGENT_METHOD_DISABLED" });
+  ).rejects.toMatchObject({ code: "SKILL_ACCESS_DENIED" });
+  await expect(
+    execute(agent, "skill_get", { skill_id: "demo" })
+  ).rejects.toMatchObject({ code: "SKILL_ACCESS_DENIED" });
   const prompt = (
     await owner.client.describeAgent({
       agent: { id: agent.id },
       kind: "definitions",
     })
   ).text;
-  expect(prompt).toContain("skill_read_file");
+  expect(prompt).not.toContain("skill_read_file");
   expect(prompt).not.toContain("activate_demo");
   await expect(
     owner.client.submitAgent({
@@ -224,7 +255,7 @@ it("discloses indexed resources and saved runtime state, preserving empty text a
     },
   });
   const agent = savedAgent(),
-    instruction = await execute(agent, "activate_demo");
+    instruction = await execute(agent, "skill_get", { skill_id: "demo" });
   expect(instruction).toContain("PRIVATE INSTRUCTION demo");
   expect(instruction).toContain("nested/run.js");
   expect(instruction).not.toContain(root);
@@ -348,7 +379,9 @@ it("keeps discovery and task admission responsive during scripts and retains can
     );
   try {
     await entered.promise;
-    expect(await methods()).toContain("activate_demo");
+    expect(
+      (await owner.discovery.createScope({ id: agent.id })).getSkillList()
+    ).toContain("demo：Brief demo");
     const queued = await owner.client.submitAgent(
       command(agent, "skill_read_file", {
         skill_id: "demo",
@@ -416,4 +449,64 @@ it("replays accepted operations before rediscovery and preserves results after o
   } finally {
     release.resolve();
   }
+});
+
+it("requires separate approval for shared maintenance and leaves a new skill unbound", async () => {
+  await setup();
+  const agent = savedAgent({
+    skillAccess: { bindings: { demo: { enabled: true } }, allowCreate: true },
+  });
+  const file =
+    "---\nname: draft\ndescription: Maintained reference\n---\nText for new skill";
+  const created = await owner.client.submitAgent(
+    command(agent, "skill_create", { skill_id: "draft", content: file })
+  );
+  const approval = await waiting(created);
+  expect(approval.approval?.title).toBe("创建共享技能");
+  await expect(fs.stat(path.join(root, "skills/draft"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await owner.client.resolveApproval({
+    taskId: created.id,
+    approvalId: approval.approval!.id,
+    decision: "approve",
+  });
+  expect((await owner.client.waitForTask(created.id)).result).toMatchObject({
+    skillId: "draft",
+    source: "user",
+    bound: false,
+  });
+  await expect(
+    execute(agent, "skill_get", { skill_id: "draft" })
+  ).rejects.toMatchObject({ code: "SKILL_ACCESS_DENIED" });
+  await expect(
+    execute(agent, "skill_update", {
+      skill_id: "demo",
+      path: "references/guide.md",
+      content: "updated",
+    })
+  ).rejects.toMatchObject({ code: "SKILL_ACCESS_DENIED" });
+  const editor = savedAgent({
+    skillAccess: { bindings: { demo: { enabled: true } }, allowUpdate: true },
+  });
+  const updated = await owner.client.submitAgent(
+    command(editor, "skill_update", {
+      skill_id: "demo",
+      path: "references/guide.md",
+      content: "updated",
+    })
+  );
+  const updateApproval = await waiting(updated);
+  await owner.client.resolveApproval({
+    taskId: updated.id,
+    approvalId: updateApproval.approval!.id,
+    decision: "approve",
+  });
+  expect((await owner.client.waitForTask(updated.id)).status).toBe("completed");
+  expect(
+    await fs.readFile(
+      path.join(root, "skills/demo/references/guide.md"),
+      "utf8"
+    )
+  ).toBe("updated");
 });

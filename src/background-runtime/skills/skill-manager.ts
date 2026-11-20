@@ -28,6 +28,7 @@ import { absoluteFilePath as filePath } from "../host/application-files";
 import {
   component,
   copySkillTree,
+  frontmatter,
   listSkillRoots,
   parseSkill,
   readSkillText,
@@ -300,16 +301,14 @@ export class SkillManager {
   ): Promise<string> {
     return this.enqueue(async () => {
       const { manifests } = await this.agentCatalog(this.operationSignal);
-      const id = method.startsWith("activate_")
-        ? method.slice(9)
-        : skillName(args.skill_id);
+      const id = skillName(args.skill_id);
       const manifest = manifests.find((item) => item.name === id);
       if (!manifest)
         throw new ToolRuntimeError(
           "SKILL_DISABLED",
           "技能已停用或已移除，请刷新工具目录"
         );
-      if (method.startsWith("activate_"))
+      if (method === "skill_get")
         return skillInstruction(
           manifest,
           await this.processSettings(),
@@ -379,6 +378,84 @@ export class SkillManager {
         return result.stdout || "脚本执行完成（无输出）";
       }
       throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "技能方法未开放调用");
+    }, signal);
+  }
+  agentWrite(
+    method: "skill_create" | "skill_update",
+    id: string,
+    relative: string,
+    content: string,
+    signal?: AbortSignal
+  ) {
+    return this.enqueue(async () => {
+      const { config, manifests } = await this.agentCatalog(
+        this.operationSignal
+      );
+      if (!config.enabled)
+        throw new ToolRuntimeError("SKILL_DISABLED", "请先启用技能系统");
+      const name = skillName(id);
+      const file = relativeApplicationPath(relative);
+      if (
+        file !== "SKILL.md" &&
+        !/^references\/(?:[a-zA-Z0-9_ -]+\/)*[a-zA-Z0-9_. -]+\.(?:md|txt)$/i.test(
+          file
+        )
+      )
+        throw new ToolRuntimeError(
+          "SKILL_WRITE_FORBIDDEN",
+          "仅可写入 SKILL.md 或 references/ 下的 Markdown、文本文件"
+        );
+      if (file === "SKILL.md" && frontmatter(content).data.name !== name)
+        throw new ToolRuntimeError(
+          "SKILL_WRITE_FORBIDDEN",
+          "SKILL.md 的 name 必须与技能名称一致"
+        );
+      if (method === "skill_create") {
+        if (file !== "SKILL.md")
+          throw new ToolRuntimeError(
+            "SKILL_WRITE_FORBIDDEN",
+            "创建时请先提供 SKILL.md"
+          );
+        const known = await this.all(
+          config.externalScanEnabled ? config.externalScanPaths : []
+        );
+        if (
+          known.some(
+            (manifest) => manifest.name.toLowerCase() === name.toLowerCase()
+          )
+        )
+          throw new ToolRuntimeError(
+            "SKILL_EXISTS",
+            "已有同名技能，请更换名称"
+          );
+        const workspace = await this.target(
+          "work/skill-install/" + randomUUID()
+        );
+        await fs.mkdir(workspace, { recursive: true });
+        try {
+          await fs.writeFile(path.join(workspace, "SKILL.md"), content, {
+            encoding: "utf8",
+            flag: "wx",
+          });
+          this.operationSignal?.throwIfAborted();
+          await this.transaction([{ source: workspace, name }]);
+        } finally {
+          await fs
+            .rm(workspace, { recursive: true, force: true })
+            .catch((error) => logger.warn("技能临时目录清理失败", error));
+        }
+        return;
+      }
+      const manifest = manifests.find((item) => item.name === name);
+      if (!manifest || manifest.source !== "user")
+        throw new ToolRuntimeError(
+          "SKILL_WRITE_FORBIDDEN",
+          "仅可修改已绑定且独立安装的用户技能"
+        );
+      await this.resourceTransaction(manifest, file, content, (settings) => {
+        const record = settings.builtinInstallRecords[name];
+        if (record) record.userModified = true;
+      });
     }, signal);
   }
   private async own(value: unknown): Promise<SkillManifest> {

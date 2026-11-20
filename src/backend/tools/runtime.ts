@@ -922,8 +922,6 @@ export class BackendToolRuntime {
                       ),
                     }
                   : {}),
-                authorizeMethod: (method: string) =>
-                  assertAgentBinding(admission.policy, command.toolId, method),
               }
             : {}),
           settings,

@@ -22,6 +22,7 @@ import {
   Sparkles,
   SlidersHorizontal,
   FileStack,
+  BookOpen,
 } from "lucide-vue-next";
 import { KnowledgeBaseIcon, RecallIcon } from "@aiohub/tool-icons";
 import type { Component } from "vue";
@@ -168,6 +169,18 @@ export const agentEditTabs: AgentEditTab[] = [
         id: "knowledgeBase",
         label: "Knowledge 资料访问权限",
         keywords: "knowledge access 资料库 权限 搜索 阅读 研究",
+      },
+    ],
+  },
+  {
+    id: "skills",
+    label: "技能",
+    icon: BookOpen,
+    items: [
+      {
+        id: "skillAccess",
+        label: "技能绑定",
+        keywords: "skill 技能 绑定 脚本",
       },
     ],
   },

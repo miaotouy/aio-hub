@@ -132,7 +132,7 @@ graph TD
 
 自定义参数支持积木编辑：`customGlobalArgs`（`-i` 前、`-y` 前）、`customInputArgs`（`-i` 前）与 `customArgs`（`-i` 后、输出路径前）三作用域，由 `utils/paramBlocks.ts` 在文本与积木间无损转换，保留无值开关、重复参数与显式顺序，未识别 token 作为原始块保留。原始文本编辑入口始终可用。
 
-预览、复制、工作台执行与 Agent 调用统一使用 `utils/executionPlan.ts` 的 `buildExecutionPlan`：
+预览、复制与工作台执行统一使用 `utils/executionPlan.ts` 的 `buildExecutionPlan`：
 预览显示真实可执行文件和完整输入输出路径，复制按钮按 PowerShell 语义（`&` 调用运算符、单引号字面量）转义，并明确标注目标 Shell 为 PowerShell。
 
 质量参数按编码器选择：NVENC 使用 `-cq`，QSV 使用 `-global_quality`，VP9/软件编码使用 `-crf`；preset 在 NVENC 下映射为 `p1..p7`。目标体积模式在有源时长时换算 `-b:v`。

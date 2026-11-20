@@ -47,7 +47,7 @@
 - [ ] **D-P0-01 Knowledge 正式版前检查**：代码与阶段自动化已完成，剩余真实 Tauri 下的 Agent 主动查询、显式引用、文件/目录摄取、重建恢复、研究成功/取消回归（`P5-T06` / `P5-GATE`）不阻断 Alpha，作为 `0.7.0` 正式版前检查；若真实运行中出现数据损坏、权限越界、不可恢复重建或核心路径不可用，按最高优先级 bug 修复。详见 [Knowledge 施工清单](../../src/tools/knowledge-base/docs/Plan/knowledge-base-implementation-checklist.md)。
 - [ ] **D-P0-02 Recall 迁移正式版前检查**：施工与迁移本体（Phase 0–6、确认式旧目录迁移、版本化迁移基线 fixture）已完成并进入 `v0.7.0-alpha` 主开发线，不阻断 Alpha。剩余项均属正式版前检查：干净工作区全量工程检查、`recall-release-migration` 具名迁移 E2E、真实发布版本 appData 迁移与重启幂等、Recall/Agent/Knowledge 合并报告、发布二进制 smoke test。详见 [Recall 检索管线计划](../../src/tools/recall/docs/Plan/recall-retrieval-pipeline-modularization-plan.md)。
 - [ ] **D-P0-03 Agent / User Profile 迁移收口**：两项解耦已随 `v0.6.6-r.1` 发布；补 Agent 部分迁移恢复、递归校验、重复启动与真实升级证据，以及 User Profile 多档案迁移恢复、幂等和首载设置一致性测试。这些完整证据作为 `0.7.0` 正式版前检查，不阻断 Alpha；若出现破坏用户数据或阻断启动的回归，按最高优先级 bug 修复。详见 [LLM Chat 计划索引](../../src/tools/llm-chat/docs/Plan/README.md)。
-- [ ] **D-P0-04 Agent 目录搜索专项收口**：主仓资源预算、按请求取消、超时传播、总并发与 `searchId` 隔离已经实施，并已通过 LLM/VCP 普通搜索和 2 GiB 宽范围资源止损的真实 dev/Tauri 验收；并发 `busy`、服务端取消、节点断线 abort、CPU/线程/UI 响应完整基准及 VCPToolBox 上游集成作为正式版前检查，不阻断 Alpha；若出现资源失控或替换误写回归，按最高优先级 bug 修复。详见 [目录搜索资源占用调查与加固计划](../../src/tools/dir-search/docs/Plan/agent-search-resource-safety-investigation.md)。
+- [x] **D-P0-04 目录搜索专项**：工作台沿用扫描预算、请求隔离和取消机制。桌面 Agent 专用搜索与替换入口已[退役](./agent-tool-surface-cleanup.md)。
 - [ ] **D-P0-05 Guided Flow 正式版前检查**：补进程中断恢复、部分主数据失败重试、可溯源旧正式版本 fixture 和发布候选安装包 smoke test；均属正式版前检查，不阻断 Alpha。若出现造成数据破坏或升级阻断且不可恢复的路径，按最高优先级 bug 修复。
 - [ ] **D-P0-06 0.7 Alpha 1 分层发布收口**：冻结 Alpha 范围，登记并优先修复数据、安全、隐私、资源、安装启动升级和产物一致性风险；用发布候选主应用与插件完成 Sidecar API v3 最小兼容主路径，人工核对 Alpha 发布说明并登记可接受风险。系统性 UI 打磨、完整升级说明信息架构和长尾联合验收进入 `0.7.0` 正式版前检查。Sidecar API v3 稳定契约见 [插件开发指南](../guide/plugins/index.md)。
 - [ ] **D-P0-07 LLM Chat 会话持久化专项验收**：Phase 0 至 Phase 2 的单写者协调、Rust 原子替换、备份恢复、坏文件隔离和非阻塞重建已经实施；真实进程中止、Windows 文件占用和多 WebView 竞争的完整矩阵作为 `0.7.0` 正式版前检查，不阻断 Alpha；若出现会话损坏、丢失或启动阻断，按最高优先级 bug 修复。已落地能力与验收矩阵见 [LLM Chat 计划索引](../../src/tools/llm-chat/docs/Plan/README.md)。
@@ -101,7 +101,7 @@
 | [AI 小说专精模块调查](./ai-novel-studio-investigation.md)                          | 候选   | D-P2-06，Knowledge/Recall 主线稳定后做垂直切片验证                                                                                           |
 | [Web Canvas 演示稿生成与预览增强](./canvas-presentation-generation-plan.md)        | 候选   | 平替 Open Design：slide-deck 模板、元素/日志投喂 chat、F12 DevTools、平铺视图                                                                |
 | [LLM 虚拟渠道组合与统一模型回退](./llm-virtual-channel-investigation.md)           | 实施中 | D-P1-05，主备组合、对话入口和下游绑定迁移已落地；继续专用操作与组合探测                                                                      |
-| [Regex Applier Agent 接口](./regex-applier-agent-integration.md)                   | 待实施 | 完成 4 个 Agent 方法、元数据声明和定向验证，并同步关闭 AIO-I-005                                                                             |
+| [Regex Applier Agent 接口](./regex-applier-agent-integration.md) | 已撤回 | 保留正则工作台，历史接入方案仅供查阅 |
 | [决策模型与 Decisions API 覆盖](./decision-model-and-decisions-api-coverage.md)    | 候选   | Jev/System One 已接入；OpenAI Decisions API 渠道与开源决策模型 id 待确认后按需做                                                             |
 | [前端平台隔离层与 Electron 迁移准备](./frontend-platform-bridge-isolation-plan.md) | 活动   | 隔离层与 Electron 基础宿主已落地；继续迁移网络、流式通道与 Rust 专项能力                                                                     |
 | [Cordis 架构演化总纲](./cordis-modular-architecture-blueprint.md)                  | 待实施 | 战场一（插件系统 Cordis 化）与战场二（独立会话运行时从零生长）双轨并行，详见演进路线与[经验复盘](./cordis-runtime-postmortem-and-lessons.md) |

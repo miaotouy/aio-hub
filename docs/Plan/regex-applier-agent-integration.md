@@ -1,5 +1,7 @@
 # Regex Applier Agent 接口设计与受控执行方案
 
+> 已撤回：通用正则操作由已授权的进程工具或手动工作台处理。见[桌面 Agent 工具清理](./agent-tool-surface-cleanup.md)。以下为历史方案。
+
 > 状态：Proposal（已根据当前工具调用机制修订）
 >
 > 针对问题：AIO-I-005（regex-applier 的 Agent 接口尚未完成场景定义）
@@ -184,7 +186,7 @@ Agent 版本的 `validateRegex` 不直接复用当前 JavaScript `engine.validat
 
 ### 4.1. Agent 接口实现
 
-1. 在 [`src/tools/regex-applier/regex-applier.registry.ts`](../../src/tools/regex-applier/regex-applier.registry.ts) 中增加 Agent 参数对象适配方法。
+1. 在 旧 `regex-applier.registry.ts` 中增加 Agent 参数对象适配方法。
 2. 扩展文本和文件处理的规则输入，使其可以同时接受：
    - 已保存预设规则；
    - 不持久化的临时规则。

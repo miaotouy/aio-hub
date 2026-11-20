@@ -1,5 +1,7 @@
 # 目录搜索 Agent 宽范围扫描资源占用调查与加固计划
 
+> 历史记录：桌面 Agent 专用目录搜索和替换入口现已[退役](../../../../../docs/Plan/agent-tool-surface-cleanup.md)。工作台继续沿用宿主扫描预算和取消机制。
+
 > 状态：主体施工与自动化验证已完成；LLM/VCP 普通搜索、直接 Tool Calling 和 2 GiB 宽范围资源止损的真实 dev/Tauri 基础验收已完成；VCPToolBox 分布式取消 PR #423 已于 2026-08-01 合并上游，剩余取消/并发/断线/替换专项验收与资源基准待收口
 >
 > 调查日期：2026-07-25
@@ -147,7 +149,7 @@ Rust 端所有搜索共享一个 `DirSearchCancellation.cancelled: AtomicBool`�
 
 ### 3.8. Agent 方法描述容易诱发误用
 
-[`dir-search.registry.ts`](../../dir-search.registry.ts) 将方法描述为“搜索目录内容”，但没有强调：
+旧 `dir-search.registry.ts` 将方法描述为“搜索目录内容”，但没有强调：
 
 - 只搜索文件内容，不按文件名查找；
 - 应优先给出仓库或具体子目录，而不是工作盘/工作区上层目录；

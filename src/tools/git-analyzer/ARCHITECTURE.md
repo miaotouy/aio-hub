@@ -35,9 +35,6 @@ Git Analyzer 是一个高性能的 Git 仓库分析工具，其核心能力由 R
 │  GitAnalyzer.vue + 子组件 (ControlPanel, List, Charts,     │
 │  EngineeringMetrics, AiInsights, Export)                    │
 │ ├─────────────────────────────────────────────────────────┤
-│ │  Action 层 (Agent 接口)                                  │
-│ │  actions.ts (为 LLM 提供原子化查询能力)                   │
-│ ├─────────────────────────────────────────────────────────┤
 │ │  Logic / Composable 层 (业务逻辑)                         │
 │ │  ┌──────────────────┐  ┌──────────────────┐             │
 │ │  │ useGitAnalyzer   │  │ useGitAnalyzer   │             │
@@ -69,8 +66,7 @@ Git Analyzer 是一个高性能的 Git 仓库分析工具，其核心能力由 R
 
 | 模块                | 文件                      | 职责                                                                          |
 | ------------------- | ------------------------- | ----------------------------------------------------------------------------- |
-| **Actions**         | `actions.ts`              | **Agent 调用入口**，提供原子化的仓库分析、作者查询、详情获取等 API            |
-| **Formatters**      | `formatters.ts`           | **积木式格式化器**，统一 Agent 和手动导出的文本生成逻辑，包含统计计算         |
+| **Formatters**      | `formatters.ts`           | **积木式格式化器**，复用工作台的文本报告格式，包含统计计算         |
 | **State**           | `useGitAnalyzerState.ts`  | 单例状态管理，所有共享状态（commits、filters、progress 等）定义在模块级别     |
 | **Runner**          | `useGitAnalyzerRunner.ts` | 业务编排器，协调目录选择、分支加载、仓库加载（全量/增量）、筛选、文件信息获取 |
 | **Loader**          | `useGitLoader.ts`         | 数据获取层，封装 Tauri invoke 调用和 `git-progress` 事件监听                  |
@@ -190,7 +186,7 @@ Runner 在 `loadRepository()` 中自动判断是否可以增量加载：
 
 ### 4.5. 导出报告与格式化
 
-- **积木式格式化 (`formatters.ts`)**: 报告生成通过原子化的格式化函数（如 `commitItem`, `statistics`）拼装而成，不再是面条代码。这保证了 Agent 在对话中输出的内容与用户手动导出的报告在格式上高度一致。
+- **积木式格式化 (`formatters.ts`)**: 报告生成通过原子化的格式化函数（如 `commitItem`, `statistics`）拼装而成，不再是面条代码，便于工作台导出的报告保持相同格式。
 - **多格式支持**: `useReportGenerator` 协调 `formatters` 生成文本内容，或调用 `htmlGenerator` 生成带样式的 HTML 报告。支持 Markdown / JSON / CSV / HTML / Text。
 
 ## 5. 未来展望

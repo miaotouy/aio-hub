@@ -1,13 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { ToolRuntimeError } from "./types";
-const retired = new Map<string, string>([
-  ["json-formatter", "JSON 格式化"],
-  ["data-filter", "数据筛选"],
-  ["text-diff", "文本差异对比"],
-]);
+import { retiredAgentToolName } from "../../shared/runtime/retired-agent-tools";
 export function unavailableTool(id: string): ToolRuntimeError {
-  const name = retired.get(id);
+  const name = retiredAgentToolName(id);
   return new ToolRuntimeError(
     name ? "TOOL_RETIRED" : "TOOL_NOT_FOUND",
     name

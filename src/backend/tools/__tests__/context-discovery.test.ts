@@ -121,7 +121,7 @@ describe("accepted Agent context discovery", () => {
   });
   it("gives saved retired bindings an actionable error for context and execution", async () => {
     const owner = await setup(tool());
-    for (const id of ["json-formatter", "data-filter", "text-diff"]) {
+    for (const id of ["json-formatter", "dir-search", "directory-janitor"]) {
       const agent = owner.saveAgent({
         toolCallConfig: { ...config(), toolToggles: { [id]: true } },
       });

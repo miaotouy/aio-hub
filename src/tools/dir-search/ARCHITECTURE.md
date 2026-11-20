@@ -13,8 +13,6 @@ Dir Search 是一个轻量级的目录内容搜索与替换工具，定位为"�
 ```
 src/tools/dir-search/
 ├── DirSearch.vue                        # 主布局：顶部目录栏 + 左右分栏
-├── dir-search.registry.ts               # 工具注册（ToolConfig）
-├── actions.ts                           # Agent 调用的搜索/替换动作层（非 Vue 响应式）
 ├── types.ts                             # 前端类型定义
 ├── ARCHITECTURE.md                      # 本文档
 ├── components/
@@ -268,14 +266,6 @@ sequenceDiagram
 - **单项替换**：`replaceSingleMatch` 精确替换后自动调用 `refreshFileResults` 刷新该文件的匹配位置
 - **前端上限防护**：flush 时检查 `maxResults`，超过上限停止添加新结果
 
-### 6.1.1. Agent 动作层：`actions.ts`
-
-`actions.ts` 抽离了不依赖 Vue 响应式系统的搜索/替换逻辑，供 `DirSearchRegistry` 暴露给 Agent 调用：
-
-- **`searchDirectory()`**：监听 `dir-search-result-batch` 流式事件，同步收集结果；格式化 LLM 可读 Markdown 时将同一文件同一行的多个匹配合并为一条，避免重复行内容
-- **`replaceInDirectory()`**：先用 `dir_search` 获取完整影响范围，再调用 `dir_replace` 执行批量替换，最后格式化替换统计
-- **Glob 参数适配**：Agent 接口接收逗号分隔字符串，内部转换为 `SearchRequest` / `ReplaceRequest` 需要的数组
-- **进度回调**：通过 `ToolContext.reportStatus()` 向调用方汇报搜索、格式化、替换阶段进度
 
 ### 6.1.2. 搜索上下文注入：`useDirSearchContext()`
 
@@ -389,27 +379,25 @@ sequenceDiagram
 ## 9. 未来展望
 
 - **预设保存**：保存常用搜索配置
-- ~~**Agent 服务注册**~~：✅ 已实现（`DirSearchRegistry` 类，暴露 `searchDirectory` 和 `replaceInDirectory` 方法）
 
 ### 已评估并放弃的方案
 
 - **虚拟滚动**：经实测，2 万条结果在 Vue 中渲染简单 DOM 元素不会出现滚动卡顿，虚拟滚动的复杂度收益比不划算，不予引入。
 
-## 10. Agent 资源安全与取消生命周期
+## 10. 搜索资源与取消生命周期
 
-目录搜索的请求、事件和取消命令都使用同一个 `searchId`。Tauri 与 Electron 宿主统一按到达顺序排队，每次执行一个搜索；Agent、UI 与替换预搜索共享队列。排队和执行中的请求各自持有取消状态，排队取消立即结束该请求，活动槽位直到 walker 完成并 `join` 后才释放。Tauri 通过异步信号量等待，在 blocking worker 执行扫描；Electron 在宿主维护 FIFO 队列，窗口释放和应用退出同时清理所属排队请求。扫描时限从实际执行开始计算。
+目录搜索的请求、事件和取消命令都使用同一个 `searchId`。Tauri 与 Electron 宿主统一按到达顺序排队，每次执行一个搜索；工作台搜索与替换预搜索共享队列。排队和执行中的请求各自持有取消状态，排队取消立即结束该请求，活动槽位直到 walker 完成并 `join` 后才释放。Tauri 通过异步信号量等待，在 blocking worker 执行扫描；Electron 在宿主维护 FIFO 队列，窗口释放和应用退出同时清理所属排队请求。扫描时限从实际执行开始计算。
 
-后端固定使用 4 个 walker worker，并对每次搜索施加组合预算：默认最多扫描 50,000 个文件、读取 2 GiB、运行 30 秒；Agent 默认还使用 5 层深度、隐藏目录排除。文件数和读取字节数受后端硬上限约束，`maxResults` 只限制返回匹配数，不替代扫描预算。UI 可以显式保留无限深度和包含隐藏目录，但仍受后端 worker、活动搜索数、文件数、字节数和 deadline 保护。
+后端固定使用 4 个 walker worker，并对每次搜索施加组合预算：默认最多扫描 50,000 个文件、读取 2 GiB、运行 30 秒。文件数和读取字节数受后端硬上限约束，`maxResults` 只限制返回匹配数，不替代扫描预算。UI 可以显式保留无限深度和包含隐藏目录，但仍受后端 worker、活动搜索数、文件数、字节数和 deadline 保护。
 
-`SearchSummary` 会返回 `stopReason`（`completed`、`matchLimit`、`fileLimit`、`deadline`、`cancelled` 或 `busy`）、`truncated`、`filesScanned` 和 `bytesRead`。`busy` 仅兼容旧宿主，动作层将其作为执行失败返回。Agent 搜索会在文本结果中明确标记截断，提前结束且结果为空时仅说明尚未收集到匹配；批量替换的预搜索只要不是完整 `completed` 就拒绝写盘，避免对不完整影响范围执行部分替换。
+`SearchSummary` 会返回 `stopReason`（`completed`、`matchLimit`、`fileLimit`、`deadline`、`cancelled` 或 `busy`）、`truncated`、`filesScanned` 和 `bytesRead`。`busy` 仅兼容旧宿主。批量替换的预搜索只要不是完整 `completed` 就拒绝写盘，避免对不完整影响范围执行部分替换。
 
-Tool Calling 和 VCP 节点把 `AbortSignal` 放入 `ToolContext`。本地 Tool Calling 超时时先 abort，再返回 timeout；VCP 节点的 115 秒兜底和 WebSocket 断开也会 abort 所属在途调用。VCP `register_tools` 可声明 `capabilities.cancelTool`；服务端只在目标连接仍为 OPEN 且节点声明能力时 best-effort 发送 `cancel_tool`，旧节点仍由 AIO 本地 deadline 独立止损。
 
 ## 11. Electron 运行与收尾
 
 - 全应用同时持有一个活动搜索，后续请求按到达顺序排队，保留 4 个 walker worker、文件数/读取字节/时限预算。同一窗口的新 UI 搜索先取消并等待旧搜索结束；取消同时校验窗口归属和 `searchId`。
 - 每次搜索创建一次性 `DirSearchRuntime`，在 blocking worker 中执行共享引擎。原引擎的 500 项结果通道继续提供背压；N-API 到主进程另使用最多 8 条事件的有界队列，约每 25 ms 排空，正常结束保留全部尾批次。
-- Electron 的 invoke 回复与事件使用独立投递队列。目录搜索调用复用已有 Channel 结束标记，等待此前事件投递后才返回，前端和 Agent 动作层可安全收集末批结果并解绑监听。
+- Electron 的 invoke 回复与事件使用独立投递队列。目录搜索调用复用已有 Channel 结束标记，等待此前事件投递后才返回，工作台可安全收集末批结果并解绑监听。
 - 文档导航、刷新、渲染进程退出和关窗静默取消所属扫描；工具卸载也显式取消活动搜索。取消发生在监听初始化期间时，跳过后续原生启动。
 - 已接受的批量/单项替换与复制/移动进入宿主串行队列。窗口释放后继续完成这些写操作，应用退出等待队列；预览随窗口释放失效。
 - 替换和整理限定普通文件，检查路径祖先中的链接和 Windows 重解析点；单项替换按原始字节区间修改，保留 CRLF、LF 混合行尾，并拒绝逆序范围。原文件在读取后发生变化时返回错误。
@@ -418,4 +406,4 @@ Tool Calling 和 VCP 节点把 `AbortSignal` 放入 `ToolContext`。本地 Tool 
 
 验证进度和真实运行证据见[Electron 功能补齐待办](../../../docs/Plan/electron-feature-gap-execution.md)。
 
-前端匹配偏移沿用 Rust Unicode scalar 索引；结果行、上下文和 Agent 长行摘要按字符切片，Monaco 定位转换为 UTF-16 列。单项与批量替换成功后通知预览重新读取，保留未保存草稿并提示核对；异步读取用代计数器隔离，迟到的旧文件内容无法覆盖当前选择。
+前端匹配偏移沿用 Rust Unicode scalar 索引；结果行和上下文按字符切片，Monaco 定位转换为 UTF-16 列。单项与批量替换成功后通知预览重新读取，保留未保存草稿并提示核对；异步读取用代计数器隔离，迟到的旧文件内容无法覆盖当前选择。

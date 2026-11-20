@@ -37,7 +37,6 @@ Regex Applier 是一个批量正则表达式处理工具，其核心是 **双引
 - **View (`RegexApplier.vue`)**: 负责 UI 渲染与用户交互，并直接编排执行：维护输入/输出文本、执行日志、文件列表与运行配置（`AppConfig`，经 `appConfigManager` 持久化），监听输入变化（防抖 300ms）触发文本预览，并在点击"批量处理"时调用引擎处理文件。
 - **State (`usePresetStore`, `stores/store.ts`)**: 预设专用的 Pinia Store，只负责预设与规则的管理：预设/规则的增删改、排序、启用切换、导入导出与激活预设切换，并通过 `presetsConfigManager` 防抖持久化。不持有输入/输出文本或执行日志。
 - **Core Engine (`core/engine.ts`)**: 纯逻辑层，不依赖 UI 框架与 Pinia。提供 `applyRules()`（单文本应用规则链）、`processText()`（按预设顺序处理文本）、`processFiles()`（调用 Rust 后端处理文件）、`validateRegex()` 与 `parseRegexPattern()`。通过 `getPresetById` 回调函数解耦 Store，由调用方注入预设查询。
-- **Registry (`regex-applier.registry.ts`)**: 面向 Agent / 外部调用的门面，封装 `engine.processText()` / `processFiles()` / `validateRegex()` 并负责 Store 的懒初始化。
 - **Rust 后端**: `validate_regex_pattern` 命令（规则兼容性校验）与 `process_files_with_regex` 命令（高性能批量文件处理）。
 
 ## 3. 数据流

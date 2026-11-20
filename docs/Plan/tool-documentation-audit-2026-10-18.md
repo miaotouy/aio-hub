@@ -104,7 +104,7 @@
 
 ### 轻微漂移与建议补充
 
-- `directory-janitor`：[架构第 41、88 行](../../src/tools/directory-janitor/ARCHITECTURE.md:41) 的 `DirectoryJanitorService` 应对应当前 [DirectoryJanitorRegistry](../../src/tools/directory-janitor/directory-janitor.registry.ts:74)。Runner 主线仍适用。
+- `directory-janitor`：[架构第 41、88 行](../../src/tools/directory-janitor/ARCHITECTURE.md:41) 的 `DirectoryJanitorService` 应对应当前 当时的 `DirectoryJanitorRegistry`（现已退役）。Runner 主线仍适用。
 - `json-formatter`：[架构第 30 行](../../src/tools/json-formatter/ARCHITECTURE.md:30) 的 `jsonFormatter.registry.ts` 应为 `json-formatter.registry.ts`。逻辑文件仍保留 camelCase 命名，修改时按实际路径区分。
 - `component-tester`：[架构第 23 行](../../src/tools/component-tester/ARCHITECTURE.md:23) 的 `ThemePalette.vue` 应为 `ThemeColorPalette.vue`；最近 GPU 探针能力已有文档同步。
 - `text-diff`：[架构分层](../../src/tools/text-diff/ARCHITECTURE.md:38) 可补入共享 `engine.ts` 与 Registry 调用，以及 [generatePatch()](../../src/tools/text-diff/engine.ts:130) 对空内容、相同内容、忽略空白后无差异的返回约定。`d23f6ede4`、`3c8f369e7`（2026-06-28）涉及相关行为与参数解析。

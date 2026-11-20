@@ -36,6 +36,7 @@ import ApprovalModelSettings from "@/tools/tool-calling/components/ApprovalModel
 import { customMessage } from "@/utils/customMessage";
 import { writeText, readText } from "@/platform/native/clipboard";
 import ToolCallingItem from "./ToolCallingItem.vue";
+import { retiredAgentToolName } from "@/shared/runtime/retired-agent-tools";
 import { toolCatalog } from "@/services/tool-catalog";
 import { toolPresentationRegistry } from "@/presentation/tools";
 
@@ -70,13 +71,33 @@ const catalogError = toolCatalog.error;
 const refreshingCatalog = ref(false);
 const unavailableBindings = computed(() => {
   if (catalogError.value || !toolCatalog.isReady()) return [];
-  const available = new Set(discoveredTools.value.map((tool) => tool.toolId));
-  return Object.entries(editForm?.toolCallConfig?.toolToggles ?? {})
-    .filter(([id, enabled]) => enabled === true && !available.has(id))
-    .map(([id]) => ({
-      id,
-      name: toolPresentationRegistry.get(id)?.toolConfig?.name ?? id,
-    }));
+  const config = editForm?.toolCallConfig;
+  return Object.entries(config?.toolToggles ?? {}).flatMap(([id, enabled]) => {
+    const descriptor = toolCatalog.get(id);
+    if (
+      descriptor?.enabled &&
+      descriptor.methods.some((method) => method.agentCallable)
+    )
+      return [];
+    const retired = descriptor ? undefined : retiredAgentToolName(id);
+    if (!retired && enabled !== true) return [];
+    return [
+      {
+        id,
+        name:
+          retired ??
+          descriptor?.name ??
+          toolPresentationRegistry.get(id)?.toolConfig?.name ??
+          id,
+        status: retired
+          ? "已退役"
+          : descriptor
+            ? "当前不可用"
+            : "待接入或未加载",
+        retired: Boolean(retired),
+      },
+    ];
+  });
 });
 async function refreshCatalog() {
   refreshingCatalog.value = true;
@@ -88,10 +109,22 @@ async function refreshCatalog() {
     refreshingCatalog.value = false;
   }
 }
-function disableUnavailableBindings() {
+function removeUnavailableBinding(id: string, retired: boolean) {
   ensureConfig();
-  for (const { id } of unavailableBindings.value)
-    editForm.toolCallConfig.toolToggles[id] = false;
+  const config = editForm.toolCallConfig;
+  if (!retired) {
+    config.toolToggles[id] = false;
+    return;
+  }
+  delete config.toolToggles[id];
+  delete config.autoApproveTools[id];
+  delete config.toolSettings[id];
+  for (const flags of [config.methodToggles, config.autoApproveMethods]) {
+    for (const key of Object.keys(flags))
+      if (key.startsWith(`${id}_`)) delete flags[key];
+  }
+  for (const key of Object.keys(config.overrides))
+    if (key === id || key.startsWith(`${id}:`)) delete config.overrides[key];
 }
 onMounted(refreshCatalog);
 
@@ -543,21 +576,18 @@ const pasteAllToolSettings = async () => {
               class="catalog-notice"
               role="status"
             >
-              <span
-                >以下已绑定工具当前不可用：{{
-                  unavailableBindings.map((tool) => tool.name).join("、")
-                }}。可稍后重试或停用这些绑定。</span
+              <div
+                v-for="tool in unavailableBindings"
+                :key="tool.id"
+                class="alert-actions"
               >
-              <div class="alert-actions">
+                <span>{{ tool.name }} · {{ tool.status }}</span>
                 <el-button
                   size="small"
-                  :loading="refreshingCatalog"
-                  @click="refreshCatalog"
-                  >刷新</el-button
+                  @click="removeUnavailableBinding(tool.id, tool.retired)"
                 >
-                <el-button size="small" @click="disableUnavailableBindings"
-                  >停用这些绑定</el-button
-                >
+                  {{ tool.retired ? "移除绑定" : "停用绑定" }}
+                </el-button>
               </div>
             </div>
 

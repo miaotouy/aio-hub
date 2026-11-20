@@ -211,7 +211,7 @@ src/tools/content-deduplicator/
 ├── stores/
 │   └── store.ts                     # Pinia Store — 配置、结果、选中状态、筛选排序逻辑
 ├── types.ts                         # 与 Rust 结构一一对应的 TS 类型
-├── content-deduplicator.registry.ts  # 工具注册 + Agent 可调用接口
+├── content-deduplicator.presentation.ts  # 工作台展示注册
 ├── ContentDeduplicator.vue          # 工具主入口组件
 └── ARCHITECTURE.md                  # 本文件
 

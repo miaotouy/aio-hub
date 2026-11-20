@@ -14,7 +14,6 @@
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { invoke } from "@/platform/native/core";
-import DirectoryTreeRegistry from "../directory-tree.registry";
 import {
   buildMetadataHeader,
   calculateMaxDepth,
@@ -284,7 +283,7 @@ describe("directory-tree actions", () => {
     });
   });
 
-  describe("generateTree / registry", () => {
+  describe("generateTree", () => {
     it("generateTree 应把过滤规则传给 Rust command 并补生成时间", async () => {
       mockInvoke.mockResolvedValue({
         structure: tree,
@@ -335,51 +334,6 @@ describe("directory-tree actions", () => {
         })
       ).rejects.toThrow("backend failed");
       expect(mockHandleError).toHaveBeenCalledWith(error, expect.any(Object));
-    });
-
-    it("registry 应适配扁平化 Agent 参数并渲染结果", async () => {
-      mockInvoke.mockResolvedValue({
-        structure: tree,
-        stats: {
-          total_dirs: 3,
-          total_files: 4,
-          show_files: true,
-          show_hidden: true,
-          max_depth: "2",
-          filter_count: 1,
-          generated_at: "",
-        },
-      });
-
-      const registry = new DirectoryTreeRegistry();
-      const metadata = registry.getMetadata();
-      const result = await registry.generateTree({
-        path: "C:/repo",
-        showFiles: "false",
-        showHidden: "true",
-        showSize: "true",
-        showDirSize: "true",
-        maxDepth: "2",
-        filterMode: "custom",
-        customPattern: "*.log",
-        includeMetadata: "true",
-      });
-
-      expect(metadata.methods[0].name).toBe("generateTree");
-      expect(metadata.methods[0].agentCallable).toBe(true);
-      expect(mockInvoke).toHaveBeenCalledWith(
-        "generate_directory_tree",
-        expect.objectContaining({
-          showFiles: false,
-          showHidden: true,
-          maxDepth: 2,
-          ignorePatterns: ["*.log"],
-        })
-      );
-      expect(result).toContain("# 目录树生成信息");
-      expect(result).toContain("repo (4.00 KB)");
-      expect(result).toContain("src/ (2.00 KB)");
-      expect(result).not.toContain("main.ts");
     });
   });
 });

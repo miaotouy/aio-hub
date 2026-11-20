@@ -20,6 +20,10 @@ import { getBrowserClipboard } from "@/platform/browser";
 import { ref, shallowRef, watch, computed, onMounted } from "vue";
 import { convertFileSrc } from "@/platform/native/core";
 import { open } from "@/platform/native/dialog";
+import {
+  transcriptionSettings,
+  transcriptionSettingsEditable,
+} from "../settings-state";
 import { useTranscriptionStore } from "../stores/transcriptionStore";
 import { useTranscriptionManager } from "../composables/useTranscriptionManager";
 import { useFileInteraction } from "@/composables/useFileInteraction";
@@ -60,6 +64,16 @@ const dropAreaRef = ref<HTMLElement | undefined>();
 
 // 状态
 const store = useTranscriptionStore();
+const canToggleAutoStart = computed(
+  () =>
+    transcriptionSettingsEditable.value && !transcriptionSettings.error.value
+);
+const autoStartOnImport = computed({
+  get: () => store.config.autoStartOnImport,
+  set: (enabled: boolean) => {
+    if (canToggleAutoStart.value) store.config.autoStartOnImport = enabled;
+  },
+});
 const manager = useTranscriptionManager();
 const { sendToChat } = useSendToChat();
 const { show: showImage } = useImageViewer();
@@ -703,7 +717,13 @@ const toggleQuickConfig = () => {
       <div class="toolbar-center">
         <div class="auto-start-control">
           <span class="control-label">自动转写</span>
-          <el-switch v-model="store.config.autoStartOnImport" />
+          <el-switch
+            v-model="autoStartOnImport"
+            :disabled="!canToggleAutoStart"
+          />
+          <span v-if="transcriptionSettings.error.value" role="alert"
+            >{{ transcriptionSettings.error.value }}，请到服务配置处理。</span
+          >
         </div>
 
         <el-divider direction="vertical" />

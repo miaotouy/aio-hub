@@ -186,20 +186,20 @@ export class TranscriptionRuntime {
       )
         invalid();
       await this.owner.ready();
-      const jobs = (await this.owner.journal.list())
-        .filter((job) => !job.hiddenAt)
-        .reverse();
-      const version = createHash("sha256")
-        .update(
-          this.generation +
-            JSON.stringify(jobs.map((job) => [job.id, job.revision]))
-        )
-        .digest("hex");
+      const versionOf = (entries: unknown[][]) =>
+        createHash("sha256")
+          .update(this.generation + JSON.stringify(entries))
+          .digest("hex");
+      if (
+        payload.version !== undefined &&
+        versionOf(await this.owner.journal.visibleVersions()) ===
+          payload.version
+      )
+        return { version: payload.version };
+      const jobs = (await this.owner.journal.list()).reverse();
       return {
-        version,
-        ...(version === payload.version
-          ? {}
-          : { tasks: await Promise.all(jobs.map((job) => this.view(job))) }),
+        version: versionOf(jobs.map((job) => [job.id, job.revision])),
+        tasks: await Promise.all(jobs.map((job) => this.view(job))),
       };
     }
     if (method === "transcription.hide") {

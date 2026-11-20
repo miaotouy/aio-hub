@@ -19,6 +19,7 @@ import { computed, ref } from "vue";
 import type { TranscriptionConfig } from "../../../shared/transcription/types";
 import {
   transcriptionSettings as settings,
+  transcriptionSettingsEditable as editable,
   reloadTranscriptionConfig,
   resetTranscriptionConfig,
 } from "../settings-state";
@@ -33,9 +34,6 @@ import { customMessage } from "@/utils/customMessage";
 
 const store = useTranscriptionStore();
 const errors = createModuleErrorHandler("transcription/settings-view");
-const editable = computed(
-  () => settings.ready.value && !settings.loading.value
-);
 const resetDisabled = computed(
   () =>
     !editable.value || settings.saving.value || settings.hasPendingSave.value

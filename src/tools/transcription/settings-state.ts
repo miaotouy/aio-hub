@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { computed } from "vue";
 import { listen } from "@/platform/native/events";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createVersionedSettingsState } from "@/services/versioned-settings-state";
@@ -15,6 +16,10 @@ export const transcriptionSettings = createVersionedSettingsState(
   "转写设置"
 );
 export const transcriptionConfig = transcriptionSettings.config;
+export const transcriptionSettingsEditable = computed(
+  () =>
+    transcriptionSettings.ready.value && !transcriptionSettings.loading.value
+);
 let initialization: Promise<TranscriptionConfig> | undefined;
 let listening: Promise<unknown> | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;

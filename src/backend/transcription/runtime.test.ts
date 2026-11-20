@@ -88,11 +88,15 @@ it("replays accepted public commands across settings changes, hidden history and
   expect(receipt).not.toHaveProperty("fingerprint");
   const first = await api.call("transcription.list", {});
   expect(first.tasks).toHaveLength(1);
+  const fullReads = vi.spyOn(owner.journal, "list");
   expect(
     await api.call("transcription.list", { version: first.version })
   ).toEqual({ version: first.version });
+  expect(fullReads).not.toHaveBeenCalled();
   await api.call("transcription.hide", { ids: [receipt.id] });
-  expect((await api.call("transcription.list", {})).tasks).toEqual([]);
+  expect(
+    (await api.call("transcription.list", { version: first.version })).tasks
+  ).toEqual([]);
   await settings({ customPrompt: "second" });
   await owner.shutdown();
   owner = new ChatTranscriptionTasks(root, { execute }, host);

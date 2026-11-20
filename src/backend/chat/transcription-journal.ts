@@ -69,6 +69,9 @@ export class TranscriptionJournal {
       this.db.exec(
         "CREATE INDEX IF NOT EXISTS transcription_visible_tasks ON transcription_tasks(asset_id) WHERE json_extract(body_json,'$.hiddenAt') IS NULL"
       );
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS transcription_visible_versions ON transcription_tasks(id, json_extract(body_json,'$.revision')) WHERE json_extract(body_json,'$.hiddenAt') IS NULL"
+      );
       if (
         !this.db
           .prepare(
@@ -141,6 +144,16 @@ export class TranscriptionJournal {
           )
           .get(assetId)
       )
+    );
+  }
+  visibleVersions() {
+    return this.run((db) =>
+      db
+        .prepare(
+          "SELECT id, json_extract(body_json,'$.revision') AS revision FROM transcription_tasks INDEXED BY transcription_visible_versions WHERE json_extract(body_json,'$.hiddenAt') IS NULL ORDER BY rowid DESC"
+        )
+        .all()
+        .map((row) => [row.id, row.revision])
     );
   }
   list() {

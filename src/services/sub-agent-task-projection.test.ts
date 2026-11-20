@@ -138,10 +138,19 @@ it("pages cold history once, keeps older selections across polling and refreshes
     seq: 8,
     lastOperationSummary: "restored",
   }));
+  const stop = view.subscribe(
+    () => {},
+    () => ["old"]
+  );
   await view.refresh();
-  expect(view.getSnapshot("older")?.seq).toBe(8);
+  expect(client.get.mock.calls.flat()).not.toContain("older");
+  expect(view.getSnapshot("older")?.seq).toBe(2);
   expect(view.getSnapshot("old")?.lastOperationSummary).toBe("restored");
   expect(view.listTasks()).toHaveLength(3);
+  stop();
+  client.get.mockClear();
+  await view.refresh();
+  expect(client.get).not.toHaveBeenCalled();
 });
 it("recovers a cold dispatch card by identity and retries a failed page without advancing its cursor", async () => {
   const { client, view } = fixture();
@@ -205,7 +214,12 @@ it("retries a cold card after reconnecting while an unavailable historical ident
     return { ...snapshot(3, "completed"), taskId: id };
   });
   await expect(view.ensure("missing")).rejects.toThrow("不存在");
+  const stop = view.subscribe(
+    () => {},
+    () => ["cold", "missing"]
+  );
   await view.refresh();
+  stop();
   expect(view.getSnapshot("cold")?.state).toBe("completed");
   expect(view.getSnapshot("child")?.state).toBe("running");
   expect(view.error).toBeNull();

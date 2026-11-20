@@ -215,7 +215,7 @@ let unsubscribe: (() => void) | undefined;
 let mounted = false;
 function subscribeIfLinked(): void {
   if (!mounted || links.value.size === 0 || unsubscribe) return;
-  unsubscribe = subAgentTasks.subscribe(refresh);
+  unsubscribe = subAgentTasks.subscribe(refresh, () => links.value.keys());
   void subAgentTasks.refresh().catch(() => {});
   for (const link of links.value.values())
     void subAgentTasks.ensure(link.taskId).catch(() => {});

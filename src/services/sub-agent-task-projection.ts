@@ -21,14 +21,17 @@ interface Client {
 /** Window-local read cache. The shared backend owns execution, persistence and recovery. */
 export class SubAgentTaskProjection {
   private tasks = new Map<string, SubAgentTaskSnapshot>();
-  private listeners = new Set<() => void>();
+  private listeners = new Map<
+    () => void,
+    (() => Iterable<string>) | undefined
+  >();
   private mutations = new Map<string, number>();
   private stamp = 0;
   private guidance = new Map<
     string,
     { message: string; operationId: string }
   >();
-  private retained = new Set<string>();
+  private historyIds = new Set<string>();
   private historyStarted = false;
   private historyExpanded = false;
   private historyNext?: SubAgentHistoryQuery["before"];
@@ -74,10 +77,10 @@ export class SubAgentTaskProjection {
       this.tasks.set(task.taskId, structuredClone(task));
   }
   private notify() {
-    for (const listener of this.listeners) listener();
+    for (const listener of this.listeners.keys()) listener();
   }
-  subscribe(listener: () => void) {
-    this.listeners.add(listener);
+  subscribe(listener: () => void, observedIds?: () => Iterable<string>) {
+    this.listeners.set(listener, observedIds);
     if (this.listeners.size === 1) this.poll();
     return () => {
       this.listeners.delete(listener);
@@ -111,8 +114,12 @@ export class SubAgentTaskProjection {
         const fresh = new Set(
           [...tasks, ...page.tasks].map((task) => task.taskId)
         );
+        const observed = new Set<string>();
+        for (const ids of this.listeners.values()) {
+          if (ids) for (const id of ids()) observed.add(id);
+        }
         const reads = await Promise.allSettled(
-          [...this.retained]
+          [...observed]
             .filter((id) => !fresh.has(id))
             .map((id) => this.client.get(id))
         );
@@ -129,7 +136,8 @@ export class SubAgentTaskProjection {
         for (const id of this.tasks.keys())
           if (
             !ids.has(id) &&
-            !this.retained.has(id) &&
+            !this.historyIds.has(id) &&
+            !observed.has(id) &&
             (this.mutations.get(id) ?? 0) <= started
           ) {
             this.tasks.delete(id);
@@ -148,9 +156,8 @@ export class SubAgentTaskProjection {
         this.pending = undefined;
       }));
   }
-  /** History pages and explicit card reads stay observable after leaving the active set. */
+  /** Read a snapshot immediately; only mounted consumers request recurring detail reads. */
   async ensure(taskId: string) {
-    this.retained.add(taskId);
     let task: SubAgentTaskSnapshot;
     try {
       task = await this.client.get(taskId);
@@ -176,7 +183,7 @@ export class SubAgentTaskProjection {
       })
       .then((page) => {
         for (const task of page.tasks) {
-          this.retained.add(task.taskId);
+          this.historyIds.add(task.taskId);
           this.merge(task);
         }
         this.historyStarted = true;
@@ -200,7 +207,6 @@ export class SubAgentTaskProjection {
   }
   async clearResult(taskId: string) {
     const task = await this.client.clearResult(taskId);
-    this.retained.add(taskId);
     this.mutations.set(taskId, ++this.stamp);
     this.merge(task);
     this.notify();

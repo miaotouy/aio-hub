@@ -80,15 +80,21 @@ export function useCompanionSessionContent(
       if (!disposed && ticket === version) isLoading.value = false;
     }
   }
-  const unsubscribe = subAgentTasks.subscribe(() => {
-    const taskId = toValue(context).taskId;
-    const snapshot = taskId ? subAgentTasks.getSnapshot(taskId) : null;
-    if (snapshot?.seq === taskSnapshot.value?.seq || refreshTimer) return;
-    refreshTimer = setTimeout(() => {
-      refreshTimer = undefined;
-      void refresh();
-    }, 350);
-  });
+  const unsubscribe = subAgentTasks.subscribe(
+    () => {
+      const taskId = toValue(context).taskId;
+      const snapshot = taskId ? subAgentTasks.getSnapshot(taskId) : null;
+      if (snapshot?.seq === taskSnapshot.value?.seq || refreshTimer) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined;
+        void refresh();
+      }, 350);
+    },
+    () => {
+      const id = toValue(context).taskId;
+      return id ? [id] : [];
+    }
+  );
   watch(
     () => [childSessionId.value, toValue(context).taskId],
     () => {

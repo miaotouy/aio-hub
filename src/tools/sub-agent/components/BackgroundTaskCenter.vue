@@ -138,7 +138,9 @@ let unsubscribe: (() => void) | undefined;
 
 onMounted(() => {
   refreshTasks();
-  unsubscribe = subAgentTasks.subscribe(() => refreshTasks());
+  unsubscribe = subAgentTasks.subscribe(refreshTasks, () =>
+    props.modelValue && selectedTaskId.value ? [selectedTaskId.value] : []
+  );
   if (props.modelValue && focusedTaskId.value)
     void focusHistory(focusedTaskId.value);
   logger.debug("后台任务中心已订阅任务变更");

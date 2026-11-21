@@ -1,18 +1,32 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
+import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
+import type {
+  ToolAgentReference,
+  ToolTaskOwner,
+} from "../../shared/runtime/tools";
 import { assertArguments, ToolRuntimeError } from "../tools/types";
 import type { BackendToolRuntime } from "../tools/runtime";
 import type { VcpToolCommand } from "../../shared/vcp/tools";
 import { readVcpDistributedConfig } from "./config";
 import { transferSourceLabel } from "../../shared/file-operator/transfers";
+export interface VcpCallbackCaller {
+  agent: Required<ToolAgentReference>;
+  owner: ToolTaskOwner;
+  recentUserMessage?: string;
+}
+export interface VerifiedVcpCallback extends VcpCallbackCaller {
+  signal: AbortSignal;
+  assertActive(): void;
+}
 export class BackendVcpTools {
   constructor(
     private root: string,
     private tools: BackendToolRuntime,
     private lifetimeMs = 115000
   ) {}
-  async submit(value: unknown) {
+  async submit(value: unknown, callback?: VerifiedVcpCallback) {
     assertArguments(value);
     const input = value as unknown as VcpToolCommand;
     if (
@@ -57,8 +71,16 @@ export class BackendVcpTools {
         "METHOD_NOT_ALLOWED",
         "工具方法未开放分布式调用"
       );
+    const requiresAgent = tool.id === SKILL_AGENT_TOOL_ID;
+    const agent = requiresAgent ? callback?.agent : undefined;
+    if (requiresAgent && !agent)
+      throw new ToolRuntimeError(
+        "VCP_AGENT_CONTEXT_REQUIRED",
+        "技能调用需要 AIO 会话授权，请从已绑定技能的角色发起，并确认 VCP 服务端支持回调授权"
+      );
     const authorize = async () => {
       const config = await readVcpDistributedConfig(this.root);
+      if (requiresAgent) callback!.assertActive();
       const fullId = `${tool.id}:${method.name}`;
       const current = this.tools.registry.list().find((x) => x.id === tool.id);
       if (!current?.enabled)
@@ -100,7 +122,23 @@ export class BackendVcpTools {
         args: command.args,
       },
       {
-        identity: { ...command.source },
+        identity: {
+          ...command.source,
+          ...(agent
+            ? {
+                agent: agent.id,
+                revision: agent.expectedRevision,
+                generation: callback!.owner.generationId,
+              }
+            : {}),
+        },
+        ...(agent
+          ? {
+              agent,
+              owner: callback!.owner,
+              recentUserMessage: callback!.recentUserMessage,
+            }
+          : {}),
         source: {
           kind: "vcp",
           server: transferSourceLabel(command.source.serverId),

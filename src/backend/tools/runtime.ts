@@ -29,6 +29,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type {
   JsonValue,
   ToolArguments,
+  ToolAgentReference,
   ToolAgentTaskCommand,
   ToolApprovalPrompt,
   ToolApprovalDecision,
@@ -86,6 +87,10 @@ const initial = (): ToolRuntimeState => ({
   tasks: [],
 });
 export interface DistributedTaskBoundary {
+  /** Set only by a verified backend conversation callback. */
+  agent?: ToolAgentReference;
+  owner?: ToolTaskOwner;
+  recentUserMessage?: string;
   identity: JsonValue;
   source: NonNullable<ToolTaskSnapshot["source"]>;
   timeoutMs: number;
@@ -543,7 +548,14 @@ export class BackendToolRuntime {
     command: ToolTaskCommand,
     boundary: DistributedTaskBoundary
   ) {
-    return this.submitTask(command, "vcp", undefined, undefined, boundary);
+    if (boundary.owner) this.validateOwner(boundary.owner);
+    return this.submitTask(
+      command,
+      "vcp",
+      boundary.owner,
+      boundary.recentUserMessage?.slice(0, 8192),
+      boundary
+    );
   }
   /** Trusted domain requests may target private approval methods while retaining external provenance. */
   submitExternalRequest(
@@ -672,11 +684,12 @@ export class BackendToolRuntime {
       await boundary?.authorize();
       // Check durable receipts before reading mutable Agent state. Retrying an
       // accepted operation keeps its original policy, even after edits/deletion.
-      if (caller === "agent")
-        admission = await admitSavedAgent(
-          this.agents,
-          (input as ToolAgentTaskCommand).agent
-        );
+      const agentReference =
+        caller === "agent"
+          ? (input as ToolAgentTaskCommand).agent
+          : boundary?.agent;
+      if (agentReference)
+        admission = await admitSavedAgent(this.agents, agentReference);
       if (admission && input.toolId === "process" && !boundary) {
         const permissions = this.savedProcessPermissions(admission.agent.id);
         if (permissions)

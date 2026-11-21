@@ -7,6 +7,9 @@ import { VcpNodeProtocol } from "../../shared/vcp/node-protocol";
 import { VCP_MESSAGE_TYPES, type VcpMessage } from "../../shared/vcp/messages";
 import type { VcpConfig } from "../../shared/vcp/settings";
 import type { VcpEndpoint, VcpRuntimeSnapshot } from "../../shared/vcp/runtime";
+import type { VcpToolCommand } from "../../shared/vcp/tools";
+import type { VcpCallbackCaller, VerifiedVcpCallback } from "./tools";
+import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
 import type { VcpToolApprovalRequest } from "../../shared/vcp/distributed";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import { createVcpToolClient } from "../../shared/vcp/tool-client";
@@ -30,6 +33,8 @@ type Socket = WebSocket & { terminate?(): void };
 interface Slot {
   socket: Socket;
   epoch: number;
+  callbackBase: string;
+  callbackNodeId?: string;
   live: boolean;
   protocol: VcpNodeProtocol;
   closed: Promise<void>;
@@ -42,6 +47,10 @@ export interface VcpRuntimePorts {
   registry: BackendToolRegistry;
   tools: BackendToolRuntime;
   call(method: string, payload: unknown): Promise<any>;
+  submitCallback?(
+    command: VcpToolCommand,
+    callback: VerifiedVcpCallback
+  ): ReturnType<BackendToolRuntime["submitDistributed"]>;
   changed?(): void;
   socket?(url: string): WebSocket;
   retryMs?: number;
@@ -104,6 +113,10 @@ export class VcpRuntime {
   readonly history: VcpHistory;
   readonly bridge: VcpBridge;
   private sockets = new Map<VcpEndpoint, Slot>();
+  private agentCallbacks = new Map<
+    string,
+    { slot: Slot; caller: VcpCallbackCaller; signal: AbortSignal }
+  >();
   private retired = new Set<Slot>();
   private retries = new Map<VcpEndpoint, ReturnType<typeof setTimeout>>();
   private attempts = new Map<VcpEndpoint, number>();
@@ -198,6 +211,61 @@ export class VcpRuntime {
       },
     ],
   };
+  /** A credential exists only for an in-flight chat request to this connected VCP peer. */
+  bindAgentCallback(
+    url: string,
+    caller: VcpCallbackCaller,
+    signal: AbortSignal
+  ) {
+    const slot = this.sockets.get("distributed"),
+      node = slot?.callbackNodeId;
+    if (
+      signal.aborted ||
+      !slot?.live ||
+      slot.socket.readyState !== 1 ||
+      !node ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(node)
+    )
+      return;
+    const request = new URL(url);
+    const endpoint = request.origin + request.pathname;
+    if (
+      endpoint !== `${slot.callbackBase}/v1/chat/completions` &&
+      endpoint !== `${slot.callbackBase}/v1/chatvcp/completions`
+    )
+      return;
+    const token = randomUUID();
+    this.agentCallbacks.set(token, {
+      slot,
+      caller: structuredClone(caller),
+      signal,
+    });
+    const dispose = () => {
+      signal.removeEventListener("abort", dispose);
+      this.agentCallbacks.delete(token);
+    };
+    signal.addEventListener("abort", dispose, { once: true });
+    return { header: `${node}.${token}`, dispose };
+  }
+  private resolveAgentCallback(token: string, slot: Slot): VerifiedVcpCallback {
+    const lease = this.agentCallbacks.get(token);
+    const assertActive = () => {
+      if (
+        !lease ||
+        lease.slot !== slot ||
+        this.agentCallbacks.get(token) !== lease ||
+        this.sockets.get("distributed") !== slot ||
+        !slot.live ||
+        lease.signal.aborted
+      )
+        throw new ToolRuntimeError(
+          "VCP_AGENT_CONTEXT_EXPIRED",
+          "AIO 会话回调授权已失效，请从当前会话重新发起调用"
+        );
+    };
+    assertActive();
+    return { ...lease!.caller, signal: lease!.signal, assertActive };
+  }
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     try {
       this.archive.assertAvailable();
@@ -472,10 +540,16 @@ export class VcpRuntime {
         "VCP 连接创建失败，请检查地址、密钥和网络后重试"
       );
     }
+    const peer = new URL(url);
+    const sourcePath = peer.pathname.split("/VCP_Key=")[0];
+    peer.protocol = peer.protocol === "wss:" ? "https:" : "http:";
+    const callbackBase =
+      peer.origin + sourcePath.replace(/\/vcp-distributed-server$/, "");
     let closed!: () => void;
     const slot: Slot = {
       socket,
       epoch: ++this.epoch,
+      callbackBase,
       live: true,
       hasClosed: false,
       closed: new Promise((resolve) => {
@@ -485,8 +559,7 @@ export class VcpRuntime {
     };
     const current = () =>
       !this.closing && this.sockets.get(endpoint) === slot && slot.live;
-    const serverId =
-      transferSourceLabel(url) + new URL(url).pathname.split("/VCP_Key=")[0];
+    const serverId = transferSourceLabel(url) + sourcePath;
     const tools = createBackendToolsClient({
       call: (method, payload) => this.ports.call(method, payload),
     });
@@ -505,7 +578,24 @@ export class VcpRuntime {
       serverId,
       {
         logger,
-        execute: (command, observer) => execute.execute(command, observer),
+        execute: (command, { signal, callbackToken }) => {
+          if (
+            command.toolId !== SKILL_AGENT_TOOL_ID ||
+            !callbackToken ||
+            !this.ports.submitCallback
+          )
+            return execute.execute(command, { signal });
+          const verified = this.resolveAgentCallback(callbackToken, slot);
+          return createVcpToolClient(
+            {
+              call: (_method, payload) =>
+                this.ports.submitCallback!(payload, verified),
+            },
+            tools
+          ).execute(command, {
+            signal: AbortSignal.any([signal, verified.signal]),
+          });
+        },
         readFile: (command, observer) => files.read(command, observer),
         approve: (data, signal) =>
           this.approve(serverId, data, signal, current),
@@ -642,6 +732,12 @@ export class VcpRuntime {
         data.id;
       if (typeof id === "string")
         this.state.distributed.nodeId = id.slice(0, 4096);
+      if (
+        value.type === "connection_ack" &&
+        data.capabilities?.aioAgentCallback === true &&
+        typeof data.serverId === "string"
+      )
+        slot.callbackNodeId = data.serverId;
       if (value.type === "register_tools_ack") this.confirmTools();
       this.changed();
     } else if (value.type === "execute_tool") {

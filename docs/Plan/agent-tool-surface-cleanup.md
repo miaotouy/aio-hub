@@ -31,12 +31,22 @@
 - [ ] 只发布 `generate_image`、`generate_video`、`generate_speech`、`generate_music`。参数按绑定模型自身能力生成，媒体类型由方法确定。复用现有快慢任务行为和结果格式，移除 `generate_<模型>` 生成器及相应设置。
 - [ ] 迁移旧模型可见性、渠道优先级、快慢设置以及 Agent 的逐方法权限。能唯一确定目标且原权限一致时迁入；多模型有歧义或不同 Agent 曾被授予不同模型时，保留待选提示，让用户确认后启用。
 
+- [ ] 用 AIO 已向角色披露、且已向 VCP 节点开放的 `generate_image` 验证慢任务回传。当前[入站任务](../../src/backend/vcp/tools.ts)限时 115 秒，[调用方](../../src/shared/vcp/tool-client.ts)等待终态。明确超过该时限时如何取得结果；若先返回任务 ID，确认原会话能凭回执取得最终图片。
+
 ### Skill：每个 Agent 有技能绑定，工具只提供通用操作
 
 - [x] 在 Agent 编辑器新增「技能」页，选择这个角色能使用的已启用技能。安装、扫描、脚本环境继续在 Skill 管理器维护。提供 `{{skill_list}}` 展开绑定技能的名称和一句用途；默认自动添加；在预设中手动放置时，停止自动添加。
 - [x] 改造[现有后台 Agent 服务](../../src/backend/skills/agent-tool.ts)：用 `skill_get(skill_id)` 取代逐项 `activate_<name>`，返回指令与资源索引。保留按需读文件、列目录和独立的脚本执行权限。目录生成、取正文、读资源、跑脚本均使用同一份有效绑定。
 - [x] 提供独立的 `skill_create`、`skill_update`，首版写入说明和参考文档。维护权限单独开启；修改前能看出目标是否为共享技能。创建后明确技能归属及当前 Agent 的绑定关系；脚本、引擎和环境设置继续走专门入口。
 - [x] 迁移旧激活方法中记录的逐技能授权、禁用与读取说明审批。默认开放且未记录具体技能的配置无法区分原有技能和新装技能，先收窄为显式绑定，并在「技能」页提示复核。工具页保留通用动作，脚本执行仍独立授权。
+
+#### 日用会话复核：VCP 回调与脚本执行
+
+- [x] **优先：接通 VCP 回调的角色授权。** 隔离复现时关闭自动注册，只向节点开放 `skill_get`：已绑定角色的 AIO 提示词含该方法，本地能读到技能正文，同样的参数从[分布式入口](../../src/backend/vcp/tools.ts)进入却得到 `SKILL_ACCESS_DENIED`。在回调时从可信调用上下文确认发起角色，沿用其技能绑定和审批；模型填写的 `maid` 仅作显示。保留两处独立配置：AIO 控制给角色看的工具说明，节点配置控制允许回调的方法。用同一技能对照已绑定和未绑定角色的读取结果。
+- [x] **保留脚本 JSON 参数。** 用 `skill_run_script` 调用内置 `everything-search/search.ts`，传入 `{"query":"咕咕 ext:png","maxResults":60}`。当前[参数拆分器](../../src/background-runtime/skills/skill-runtime.ts)会剥掉 JSON 引号，导致查询在连接 Everything 前失败。让模型按技能说明传入的 JSON 能原样到达脚本，同时保留现有命令行参数用法。
+- [x] **让脚本失败进入工具回执。** [Everything 脚本](../../public/skills/everything-search/scripts/search.ts)遇到参数错误时输出 `success:false` 却以 0 退出；[Skill 执行层](../../src/background-runtime/skills/skill-manager.ts)又会将非零退出转成普通返回文本。修正两处，让无效参数在聊天和 VCP 回执中显示失败并保留脚本诊断；合法查询没有匹配项时仍返回成功和空结果。
+
+实现与隔离验证已完成：AIO 按本次会话签发短时凭据，VCPToolBox 在 HTTP 请求域中转发给本次连接。双端都需更新，旧 VCP 服务端会拒绝 Skill 回调；日用服务尚未部署。已用本机 Everything HTTP 验证中文查询、空结果和无效参数。已安装旧版内置技能可通过技能管理器更新。
 
 ## 3. 收敛已在后台的重复入口
 

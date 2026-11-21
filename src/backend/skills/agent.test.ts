@@ -510,3 +510,43 @@ it("requires separate approval for shared maintenance and leaves a new skill unb
     )
   ).toBe("updated");
 });
+
+it("passes a JSON document intact to the script and records its nonzero exit as a failed tool task", async () => {
+  const run = vi.fn(async () => ({
+    stdout: '{"success":false,"error":"query is required"}',
+    stderr: "",
+    exitCode: 1,
+  }));
+  await setup({ run });
+  await configure({
+    runtimeSettings: {
+      javascript: { command: process.execPath },
+      python: { command: "" },
+      shell: { command: "" },
+      powershell: { command: "" },
+    },
+  });
+  const agent = savedAgent();
+  const args = '{"query":"咕咕 ext:png","maxResults":60}';
+  const receipt = await owner.client.submitAgent(
+    command(agent, "skill_run_script", {
+      skill_id: "demo",
+      script_name: "nested/run.js",
+      args,
+    })
+  );
+  const task = await owner.client.waitForTask(receipt.id);
+  expect(run).toHaveBeenCalledWith(
+    expect.any(String),
+    [expect.stringContaining("run.js"), args],
+    expect.any(Object)
+  );
+  expect(task).toMatchObject({
+    status: "failed",
+    error: {
+      code: "SKILL_SCRIPT_FAILED",
+      message: expect.stringContaining("query is required"),
+    },
+    result: { exitCode: 1 },
+  });
+});

@@ -26,6 +26,7 @@ import type { LlmRequestOptions, MediaGenerationOptions } from "../types";
 import type { LlmProfile } from "../../types/llm-profiles";
 import type { EmbeddingRequestOptions } from "../embedding-types";
 
+import { VCP_AGENT_CALLBACK_HEADER } from "../../shared/vcp/tools";
 import { waitForOwnerOperation } from "../../utils/waitForOwnerOperation";
 import type { ModelPreferences } from "./modelPreferences";
 import type { LlmProfilesSnapshot } from "../configuration/profiles";
@@ -37,6 +38,11 @@ export type ModelScopeOptions = {
   headers: HeaderTemplateContext;
   proxy?: LlmProxySettings;
   vcpWsUrl?: string;
+  /** Backend chat only. Never accepted through channel task RPCs. */
+  bindVcpCallback?(
+    url: string,
+    signal: AbortSignal
+  ): { header: string; dispose(): void } | undefined;
 };
 type Diagnostics = Pick<ModelRequestPorts, "logger" | "errors">;
 /** Task-scoped channel/header/network snapshots over the shared production model middleware. */
@@ -163,8 +169,59 @@ export class ChannelModelServices {
             })
           ),
         });
+        const modelTransport: LlmTransport = input.bindVcpCallback
+          ? {
+              async send(request, options) {
+                const requestSignal = options.signal
+                  ? AbortSignal.any([options.signal, signal])
+                  : signal;
+                const binding =
+                  request.method === "POST"
+                    ? input.bindVcpCallback!(request.url, requestSignal)
+                    : undefined;
+                if (!binding) return native.send(request, options);
+                try {
+                  const response = await native.send(
+                    {
+                      ...request,
+                      headers: {
+                        ...Object.fromEntries(
+                          Object.entries(request.headers).filter(
+                            ([key]) =>
+                              key.toLowerCase() !== VCP_AGENT_CALLBACK_HEADER
+                          )
+                        ),
+                        [VCP_AGENT_CALLBACK_HEADER]: binding.header,
+                      },
+                    },
+                    {
+                      ...options,
+                      observer: options.observer && {
+                        ...options.observer,
+                        onRequest: (event) =>
+                          options.observer?.onRequest?.({ ...event, request }),
+                      },
+                    }
+                  );
+                  return {
+                    ...response,
+                    body: (async function* () {
+                      try {
+                        yield* response.body;
+                      } finally {
+                        binding.dispose();
+                      }
+                    })(),
+                  };
+                } catch (error) {
+                  binding.dispose();
+                  throw error;
+                }
+              },
+            }
+          : native;
         const adapterPorts = {
-          transport: native,
+          transport: modelTransport,
           resolveCustomHeaders: (headers: LlmProfile["customHeaders"]) =>
             resolveHeaderTemplates(headers, input.headers),
         };

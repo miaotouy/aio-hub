@@ -422,6 +422,44 @@ it("executes the production saved pipeline and model stream, persisting offsets 
     "fixture-secret-never-return"
   );
 });
+it("limits the saved Agent callback grant to the active chat transport", async () => {
+  const dispose = vi.fn();
+  const bind = vi
+    .spyOn(runtime.backend!.vcpRuntime, "bindAgentCallback")
+    .mockReturnValue({ header: "short-lived-fixture", dispose });
+  try {
+    frames = async function* () {
+      expect(requests[0].headers["x-aio-vcp-callback"]).toBe(
+        "short-lived-fixture"
+      );
+      expect(dispose).not.toHaveBeenCalled();
+      yield frame("chatcmpl-answer", { content: "answer" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const { owner, executor, execute } = await scope();
+    await execute();
+    await executor.drainMaintenance();
+    await owner.finish("completed");
+    expect(bind).toHaveBeenCalledWith(
+      "https://fixture.invalid/v1/chat/completions",
+      expect.objectContaining({
+        agent: { id: "agent", expectedRevision: 1 },
+        owner: {
+          kind: "chatGeneration",
+          sessionId: "session",
+          generationId: owner.receipt.id,
+        },
+      }),
+      expect.any(AbortSignal)
+    );
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(
+      JSON.stringify(await runtime.backend!.sessions.readSnapshots("session"))
+    ).not.toContain("short-lived-fixture");
+  } finally {
+    bind.mockRestore();
+  }
+});
 it.each([
   { enabled: false, saveTextPreview: false },
   { enabled: true, saveTextPreview: true },

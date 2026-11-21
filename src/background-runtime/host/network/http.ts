@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { VCP_AGENT_CALLBACK_HEADER } from "../../../shared/vcp/tools";
 import { verifyResponseIntegrity } from "./integrity";
 import type {
   HttpRequestOptions,
@@ -132,6 +133,7 @@ export class HttpRequests {
           if (redirects >= limit)
             throw new TypeError("请求超过允许的重定向次数");
           const next = httpUrl(new URL(location, url).href);
+          headers.delete(VCP_AGENT_CALLBACK_HEADER);
           if (url.origin !== next.origin) {
             for (const header of [
               "authorization",

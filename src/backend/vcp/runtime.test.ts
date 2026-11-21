@@ -4,6 +4,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import {
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  DEFAULT_TOOL_CALL_CONFIG,
+} from "../../shared/agents/types";
+import { createSkillTools } from "../skills/management";
 import { BackendServices } from "../services";
 import { until } from "../tools/__tests__/fixture";
 import { vcpEndpointUrl } from "./runtime";
@@ -752,4 +757,161 @@ it("imports repeated parameter descriptions and dispatches distinct methods shar
       .find((tool) => tool.id === "vcp:Search")
       ?.methods.map((method) => method.name)
   ).toEqual(["Unique"]);
+});
+
+it("authorizes callbacks against the originating Agent and the saved node exposure", async () => {
+  const dir = path.join(root, "skills", "demo");
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "SKILL.md"),
+    "---\nname: demo\ndescription: Demo instructions\n---\nBound skill body"
+  );
+  await services.registry.register(
+    ...createSkillTools(root, { builtinRoot: path.join(root, "builtin") })
+  );
+  await saved("distributed", {
+    autoRegisterTools: false,
+    exposedToolIds: ["skill:system:skill_get"],
+  });
+  async function makeAgent(id: string, bound: boolean) {
+    const receipt = await services.agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: null,
+      agent: {
+        id,
+        name: id,
+        profileId: "profile",
+        modelId: "model",
+        createdAt: "2026-11-21",
+        parameters: {},
+        presetMessages: [],
+        greetings: [],
+        extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+        toolCallConfig: {
+          ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+          enabled: true,
+          toolToggles: { "skill:system": true },
+          skillAccess: {
+            bindings: bound
+              ? { demo: { enabled: true, autoApprove: false } }
+              : {},
+          },
+        },
+      },
+    });
+    return { id, expectedRevision: receipt.revision };
+  }
+  const reader = await makeAgent("reader", true),
+    other = await makeAgent("other", false);
+  const macros = await services.createAgentMacroScope(reader);
+  expect(await macros.processText("{{tools}}")).toContain("skill_get");
+  await macros.dispose();
+  await connect();
+  socket().receive({
+    type: "connection_ack",
+    data: { serverId: "dist-demo", capabilities: { aioAgentCallback: true } },
+  });
+  await until(state, (s) => s.distributed.nodeId === "dist-demo");
+  const url = "http://fixture.invalid/base/v1/chat/completions";
+  const lifetime = new AbortController();
+  const caller = (agent: typeof reader) => ({
+    agent,
+    owner: {
+      kind: "chatGeneration" as const,
+      sessionId: "fixture-session",
+      generationId: `generation-${agent.id}`,
+    },
+  });
+  const allowed = services.vcpRuntime.bindAgentCallback(
+    url,
+    caller(reader),
+    lifetime.signal
+  )!;
+  const denied = services.vcpRuntime.bindAgentCallback(
+    url,
+    caller(other),
+    lifetime.signal
+  )!;
+  const token = allowed.header.split(".")[1];
+  const send = (requestId: string, callbackToken?: string) =>
+    socket().receive({
+      type: "execute_tool",
+      data: {
+        requestId,
+        toolName: "skill:system",
+        toolArgs: {
+          command: "skill_get",
+          skill_id: "demo",
+          maid: "reader",
+          aioCallbackToken: token,
+        },
+        ...(callbackToken ? { aioCallbackToken: callbackToken } : {}),
+      },
+    });
+  const response = (requestId: string) =>
+    until<any>(
+      () =>
+        socket().frames.find(
+          (f) => f.type === "tool_result" && f.data.requestId === requestId
+        ),
+      Boolean
+    );
+  try {
+    send("bound", token);
+    const pending = await until(
+      async () =>
+        (await tasks()).find(
+          (t) =>
+            t.source?.requestId === "bound" && t.status === "waitingApproval"
+        ),
+      Boolean
+    );
+    expect(pending).toMatchObject({
+      agent: { id: "reader" },
+      owner: caller(reader).owner,
+      approval: { policyOwner: "backend", details: { 技能: "demo" } },
+    });
+    await services.tools.resolveApproval({
+      taskId: pending!.id,
+      approvalId: pending!.approval!.id,
+      decision: "approve",
+    });
+    expect((await response("bound")).data).toMatchObject({
+      status: "success",
+      result: {
+        content: [
+          expect.objectContaining({
+            text: expect.stringContaining("Bound skill body"),
+          }),
+        ],
+      },
+    });
+    send("unbound", denied.header.split(".")[1]);
+    expect((await response("unbound")).data).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("技能页"),
+    });
+    send("model-supplied");
+    expect((await response("model-supplied")).data).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("需要 AIO 会话授权"),
+    });
+    await saved("distributed", {
+      autoRegisterTools: false,
+      exposedToolIds: [],
+    });
+    send("closed", token);
+    expect((await response("closed")).data).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("尚未暴露"),
+    });
+    allowed.dispose();
+    send("expired", token);
+    expect((await response("expired")).data).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("授权已失效"),
+    });
+  } finally {
+    lifetime.abort();
+  }
 });

@@ -27,11 +27,20 @@ import type {
 
 /** Argument tokenization only; shell operators remain literal arguments. */
 export function splitSkillArguments(value: string): string[] {
+  if (value.includes("\0")) throw new Error("脚本参数包含无效字符");
+  // A JSON document is a single literal argv value. Other input keeps the CLI splitting rules.
+  if (/^\s*(?:\{|\[)/.test(value)) {
+    try {
+      JSON.parse(value);
+      return [value];
+    } catch {
+      // Braces and brackets can also be ordinary CLI arguments.
+    }
+  }
   const result: string[] = [];
   let current = "",
     quote = "",
     started = false;
-  if (value.includes("\0")) throw new Error("脚本参数包含无效字符");
   for (let index = 0; index < value.length; index++) {
     const c = value[index];
     if (c === "\\" && value[index + 1] === '"' && quote !== "'") {

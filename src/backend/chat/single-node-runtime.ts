@@ -153,6 +153,29 @@ export class ChatSingleNodeRuntime {
         modelScope = models.createScope({
           signal,
           vcpWsUrl: pipeline.vcpWsUrl,
+          bindVcpCallback: (url, requestSignal) =>
+            this.backend.vcpRuntime.bindAgentCallback(
+              url,
+              {
+                agent: {
+                  id: binding.agentId,
+                  expectedRevision: binding.agentRevision,
+                },
+                owner: {
+                  kind: "chatGeneration",
+                  sessionId: owner.receipt.sessionId,
+                  generationId: owner.receipt.id,
+                },
+                recentUserMessage:
+                  getMessageText(
+                    executionNodes
+                      .getNodePath(owner.session, owner.receipt.assistantNodeId)
+                      .reverse()
+                      .find((node) => node.role === "user") ?? { content: [] }
+                  ).slice(0, 8192) || undefined,
+              },
+              requestSignal
+            ),
           headers: {
             appName: "AIO Hub",
             appVersion: version,

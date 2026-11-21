@@ -2,7 +2,7 @@
 name: everything-search
 description: "基于 Everything 的极速文件名搜索。利用 NTFS 索引实现毫秒级文件定位，支持正则、路径限制、大小/日期过滤和排序。适用于快速定位文件、查找特定类型文件、搜索项目结构等场景。"
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   author: AIO Hub
   platform: windows
   requires: "Everything (voidtools.com) + es.exe CLI"
@@ -59,7 +59,9 @@ metadata:
 npx everything-search search.ts <JSON参数>
 ```
 
-### 参数格式（JSON 字符串）
+### 参数格式（JSON 对象文本）
+
+将完整 JSON 对象填入 `skill_run_script` 的 `args`，例如 `{"query":"咕咕 ext:png","maxResults":60}`。无需在 JSON 外再加引号。
 
 ```json
 {

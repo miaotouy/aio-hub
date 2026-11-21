@@ -108,11 +108,11 @@ async function main(): Promise<void> {
   try {
     params = JSON.parse(rawArgs);
   } catch {
-    outputError(`参数解析失败，请确保传入有效的 JSON 字符串。收到: ${rawArgs}`);
+    outputError("参数解析失败，请传入有效的 JSON 对象。");
     return;
   }
 
-  if (!params.query || params.query.trim().length === 0) {
+  if (!params || typeof params.query !== "string" || !params.query.trim()) {
     outputError('缺少必填参数 "query"');
     return;
   }
@@ -416,6 +416,7 @@ function buildArgs(params: SearchParams): string[] {
  * 输出错误结果（JSON 格式）
  */
 function outputError(message: string): void {
+  process.exitCode = 1;
   const result: SearchResult = {
     success: false,
     error: message,

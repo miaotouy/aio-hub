@@ -497,6 +497,8 @@ export class BackendServices {
       registry,
       tools,
       call: (method, payload) => this.call(method, payload),
+      submitCallback: (command, callback) =>
+        this.vcpTools.submit(command, callback),
       changed: publishVcpRuntimeChanged,
       autoConnect: () => this.startup.isEnabled("vcp-connector"),
     }));

@@ -96,6 +96,7 @@ beforeAll(async () => {
         bytes: Array.from(Buffer.concat(chunks)),
         authorization: req.headers.authorization ?? null,
         cookie: req.headers.cookie ?? null,
+        callback: req.headers["x-aio-vcp-callback"] ?? null,
         contentType: req.headers["content-type"] ?? null,
       })
     );
@@ -205,6 +206,7 @@ describe("Electron native HTTP transport", () => {
       headers: [
         ["authorization", "Bearer demo"],
         ["cookie", "demo=1"],
+        ["x-aio-vcp-callback", "callback-fixture"],
         ["content-type", "text/plain"],
       ] as [string, string][],
     };
@@ -215,6 +217,7 @@ describe("Electron native HTTP transport", () => {
       method: "GET",
       bytes: [],
       authorization: "Bearer demo",
+      callback: null,
       contentType: null,
     });
     await service.start(1, "foreign", defaults("/foreign", opts));
@@ -223,6 +226,7 @@ describe("Electron native HTTP transport", () => {
       bytes: [1, 2],
       authorization: null,
       cookie: null,
+      callback: null,
     });
     expect(
       await service.start(

@@ -59,7 +59,11 @@ const shared: ToolMethodDescriptor[] = [
     parameters: [
       parameter("skill_id", "技能名称"),
       parameter("script_name", "scripts/ 下的脚本相对路径"),
-      parameter("args", "按字面值拆分的命令行参数", false),
+      parameter(
+        "args",
+        "命令行参数；完整 JSON 对象或数组按一个参数传递",
+        false
+      ),
     ],
     agentCallable: true,
     returnType: "string",

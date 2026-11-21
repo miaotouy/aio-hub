@@ -368,13 +368,20 @@ export class SkillManager {
           scriptName,
           args: args.args ?? "",
         });
-        if (!result.success)
-          return (
-            "脚本执行失败（exit code: " +
-            result.exitCode +
-            "）\nstderr: " +
-            result.stderr
+        if (!result.success) {
+          const diagnostic = (
+            result.stderr.trim() || result.stdout.trim()
+          ).slice(0, 4000);
+          throw new ToolRuntimeError(
+            "SKILL_SCRIPT_FAILED",
+            `脚本执行失败（退出码 ${result.exitCode}）${diagnostic ? "\n" + diagnostic : ""}`,
+            {
+              exitCode: result.exitCode,
+              stderr: result.stderr,
+              stdout: result.stdout,
+            }
           );
+        }
         return result.stdout || "脚本执行完成（无输出）";
       }
       throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "技能方法未开放调用");

@@ -40,7 +40,7 @@ export interface VcpNodePorts {
   logger: ToolLogger;
   execute(
     command: VcpToolCommand,
-    observer: { signal: AbortSignal }
+    observer: { signal: AbortSignal; callbackToken?: string }
   ): Promise<unknown>;
   readFile(
     command: FileTransferCommand,
@@ -61,6 +61,7 @@ interface NormalizedExecuteToolRequest {
   requestId: string;
   toolName: string;
   toolArgs: Record<string, any>;
+  callbackToken?: string;
 }
 
 function pickString(source: Record<string, any>, keys: string[]): string {
@@ -112,6 +113,10 @@ function normalizeExecuteToolRequest(
     requestId: pickString(data, ["requestId", "request_id", "id"]),
     toolName: pickString(data, ["toolName", "tool_name", "name"]),
     toolArgs,
+    callbackToken:
+      typeof data.aioCallbackToken === "string"
+        ? data.aioCallbackToken
+        : undefined,
   };
 }
 
@@ -125,6 +130,7 @@ function stripTransportFields(
     toolName: _toolName,
     tool_name: _tool_name,
     name: _name,
+    aioCallbackToken: _aioCallbackToken,
     ...args
   } = source;
   return args;
@@ -274,6 +280,7 @@ export class VcpNodeProtocol {
         tools,
         capabilities: {
           cancelTool: true,
+          aioAgentCallback: true,
         },
       },
     });
@@ -383,7 +390,8 @@ export class VcpNodeProtocol {
     toolArgs: Record<string, any>,
     requestId: string,
     signal: AbortSignal,
-    onTimeout: () => void
+    onTimeout: () => void,
+    callbackToken?: string
   ): Promise<any> {
     const rawMethodName = resolveCommandName(toolArgs);
     if (!rawToolId || !rawMethodName) {
@@ -402,7 +410,7 @@ export class VcpNodeProtocol {
             args: stripProtocolArgs(toolArgs),
             source: { serverId: this.serverId, requestId },
           },
-          { signal }
+          { signal, callbackToken }
         );
         return this.prepareDistributedToolResult(value, requestId, signal);
       })(),
@@ -479,7 +487,7 @@ export class VcpNodeProtocol {
    * VCP -> AIO: 执行请求 (execute_tool)
    */
   public async handleExecuteTool(request: ExecuteToolRequest | any) {
-    const { requestId, toolName, toolArgs } =
+    const { requestId, toolName, toolArgs, callbackToken } =
       normalizeExecuteToolRequest(request);
     this.ports.logger.info(`Executing tool: ${toolName}`, { requestId });
 
@@ -496,7 +504,7 @@ export class VcpNodeProtocol {
       });
       return;
     }
-    const fingerprint = JSON.stringify([toolName, toolArgs]);
+    const fingerprint = JSON.stringify([toolName, toolArgs, callbackToken]);
     if (this.inFlightControllers.has(requestId)) {
       if (this.fingerprints.get(requestId) !== fingerprint)
         this.sendToolResult({
@@ -546,7 +554,8 @@ export class VcpNodeProtocol {
             callArgs,
             calls.length > 1 ? `${requestId}_${index + 1}` : requestId,
             abortController.signal,
-            () => abortController.abort()
+            () => abortController.abort(),
+            callbackToken
           )
         );
       }

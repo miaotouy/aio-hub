@@ -32,7 +32,7 @@ export function skillInstruction(
   if (manifest.scripts.length) {
     parts.push(
       "\n### 可用脚本",
-      `> 执行脚本请调用 \`skill:system.skill_run_script\`（skill_id="${manifest.name}"，script_name="scripts/ 下的相对路径"，args="命令行参数"）`
+      `> 执行脚本请调用 \`skill:system.skill_run_script\`（skill_id="${manifest.name}"，script_name="scripts/ 下的相对路径"，args="命令行参数或完整 JSON"）`
     );
     for (const script of manifest.scripts)
       parts.push(

@@ -1,6 +1,6 @@
 # 前端平台隔离层与 Electron 迁移准备
 
-> 状态：桌面宿主调用已集中到 `src/platform/`；Electron 适配待实施。
+> 状态：桌面调用隔离及 Electron 基础宿主已完成。现行平台能力见[架构](../architecture/platform-bridge-architecture.md)，剩余事项见[Electron 功能缺口](./electron-feature-gap-execution.md)。
 >
 > 更新日期：2026-11-03
 >

@@ -36,7 +36,7 @@ Chat「请求设置 → 发送长图时自动切分」由 `requestSettings.longI
 
 切点算法与 Smart OCR 共享，配置独立于图片转写。Token 预算和完整预览按每张切片缩放后的尺寸累计；被动统计优先复用缓存，未准备的长图显示估算。切图可能增加图片数量和 Token 用量。
 
-实现入口：[`image-slicing.ts`](../../core/context-utils/image-slicing.ts)。设计及实施记录见[长图附件切分方案](../Plan/long-image-attachment-slicing-research.md)。
+实现入口：[`image-slicing.ts`](../../core/context-utils/image-slicing.ts)。
 
 ## 3. 各字段真实行为 (Field Semantics)
 

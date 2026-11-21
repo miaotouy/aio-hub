@@ -84,7 +84,7 @@
   - **覆盖已有同名文件时不继承旧文件的 ACL、备用数据流与扩展属性**：导出物是应用生成的新产物，按目标目录的默认权限落盘。
   - 临时文件使用可辨识的应用前缀命名，任何失败路径在 `finally` 中删除；进程崩溃可能在用户目录残留一个临时文件，不为此维护持久日志。
   - `FileReplacementJournals` 继续服务文件工具的复制、移动和全量恢复；普通单文件编辑按主方案 §205 收缩为相邻暂存及直接原子替换，必要元数据继续保留。
-- **移除窗口端旧导出损坏残留链**：彻底删除 `src/tools/llm-chat/composables/features/useExportManager.ts` 及其在 `useSessionManager.ts`、`sessionLifecycleManager.ts`、`llmChatStore.ts` 中的失配包装与暴露；原旧导出测试中仍有价值的排版、来源名称、附件替换与角色筛选断言归并至共享排版或后台导出测试。同步清理死引用：`useSessionManager.test.ts` 中的 mock，以及 `src/tools/llm-chat/ARCHITECTURE.md`、`docs/architecture/composables-reference.md`、`docs/Plan/virtual-text-attachments.md` 中的相关描述。
+- **移除窗口端旧导出损坏残留链**：彻底删除 `src/tools/llm-chat/composables/features/useExportManager.ts` 及其在 `useSessionManager.ts`、`sessionLifecycleManager.ts`、`llmChatStore.ts` 中的失配包装与暴露；原旧导出测试中仍有价值的排版、来源名称、附件替换与角色筛选断言归并至共享排版或后台导出测试。同步清理死引用：`useSessionManager.test.ts` 中的 mock，以及 `src/tools/llm-chat/ARCHITECTURE.md`、`docs/architecture/composables-reference.md` 中的相关描述。
 
 ### 2.3 同机私有资产交付直通
 

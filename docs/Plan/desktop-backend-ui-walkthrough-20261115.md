@@ -185,7 +185,6 @@
 - [主重构方案](./chat-agent-tool-runtime-backend-rebuild.md)（以 §3/§4 当前范围为准）
 - [渠道后台专项](./llm-channel-backend-runtime-plan.md)
 - [拆迁目标书](./chat-agent-tool-runtime-backend-rebuild-demolition-spec.md)
-- [设置状态管理修复](./settings-state-management-review-20261114.md)
 
 ## 9. Ubuntu 虚拟机复测（2026-11-15）
 

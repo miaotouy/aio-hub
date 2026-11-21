@@ -4,7 +4,7 @@
 > 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/backend-sub-agents-client.ts`。
 > 总体施工：[聊天、Agent 与工具运行时重构](../../../docs/Plan/chat-agent-tool-runtime-backend-rebuild.md)。
 > 专项设计：[伴生分栏](./docs/Plan/chat-companion-dock-slot.md)、[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
-> 后续体验方案：[子会话交互改进](./docs/Plan/subagent-interaction-redesign-2026-11-19.md)（设计草案，排在 [Chat 工作区框架重构](../llm-chat/docs/Plan/chat-workspace-layout-refactor-2026-11-19.md) 完成后实施；当前展示架构仍以正文为准）。
+> 后续体验方案：[子会话交互改进](./docs/Plan/subagent-interaction-redesign-2026-11-19.md)（设计草案，承接已交付的 [Chat 工作区结构](../../../docs/architecture/llm-chat-ui-structure.md)；当前展示架构仍以正文为准）。
 
 ## 1. 所有权与装配
 
@@ -118,7 +118,7 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 +- `ChatSidePane` 在组件树内直接承载子会话标签；`CompanionSessionHost` 只按当前窗口目标显示显式 PiP。内容通过 `useCompanionSessionContent` 复用读取与订阅。
 +- 功能区按实际工作区宽度调宽，为聊天列保留 480px；窄窗在工作区内覆盖显示。浮动显示与停靠操作移交同一描述及阅读位置，原内容实例随呈现位置释放。
 +- `useChatPanelActions` 统一承接标题栏、派遣卡片和任务中心。标签按来源主会话分组，以子会话身份去重，任务 ID 作为独立定位保存；指定任务通过关联生成的 `nodeIds` 选择对应消息路径。
-+- 消息继续复用 `MessageList` 的只读属性、菜单约束与工具结果展开。关闭内容释放该视图订阅，后台任务继续由共享运行时管理。
+- 消息继续复用 `MessageList` 的只读属性、菜单约束与工具结果展开。关闭内容释放该视图订阅，后台任务继续由共享运行时管理。
 +- 工作区分离与回收通过上游 `WORKSPACE_UI` 状态保持标签集合与激活视图；PiP 目标窗口关闭后移回上游浮动宿主。+
 +### 6.1 窗口投影与控制
 

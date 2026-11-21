@@ -288,8 +288,6 @@ graph TD
 - 自定义工具栏分为左侧操作、右侧状态和快捷操作。右侧支持续写模型、临时模型、画布状态、上下文 Token 和输入 Token 的独立显隐与排序；状态内容按运行条件出现，窄窗口中已开启的 Token 统计移入更多菜单。发送与停止固定在最右端。显示 Token 和快捷按钮分组从输入设置迁入布局编辑器，旧 `chat-input-settings` 偏好仅在新字段缺失时用于迁移。
 - 编辑器挂载在 `LlmChat.vue`。分离输入窗通过 `open-toolbar-customizer` 动作在主窗口打开；布局通过 `saveInputToolbarLayout` 先持久化再发布，状态沿既有 ChatSettings 通道以完整快照同步，保证分离窗口初始同步后的数组显隐与排序更新一致。
 
-详见 [输入工具栏自定义收纳](./docs/Plan/input-toolbar-customization-research.md)。
-
 #### 输入区上方面板插槽
 
 - `MessageInput.vue` 在编辑器上方通过 `src/components/common/input-panel/InputPanelHost.vue` 承载当前功能面板。容器统一提供标题、可选摘要、标题操作插槽和折叠/关闭控件。公共 `InputPanelLayout.vue` 提供顶部常驻 `controls`、默认滚动内容与底部常驻 `footer` 插槽；Host 与动态业务组件复用该布局，折叠隐藏整块内容并保留状态。

@@ -585,7 +585,7 @@ sub-agent.ask(mode: foreground / background)
 1. **任务与执行上下文关联**：发送链透传任务 ID、lane 与本地后台来源；沿用 `request.requestId` 作为工具请求和审计主键。人工队列的 `pending.id` 是另一标识，批准 / 拒绝操作需解析到对应队列项，并校验任务仍活动及 lane 归属。
 2. **状态与可操作入口**：仲裁阶段展示等待 AI 审核；升级人工后更新任务 `awaiting_approval`、当前操作、attention 与活动记录。任务中心提供逐项批准 / 拒绝，父会话展示待处理提醒；一批存在多个审批时，待处理集合清空后再恢复执行态。
 3. **审计与可靠提醒**：保存任务所需的精简仲裁摘要，复用可靠通知队列。取消、超时与终态返回统一收敛状态，迟到裁决保持终态保护。
-4. **独立 runner / 跨窗口承接**：与 [`background-agent-observability-and-intervention.md`](../../src/tools/sub-agent/docs/Plan/background-agent-observability-and-intervention.md) 的 Phase 4 runner 抽取协同，另行明确外部来源授权归属与“单项拒绝是否停整个任务”的策略。
+4. **独立 runner / 跨窗口承接**：与 [`background-agent-observability-and-intervention.md`](../../src/tools/sub-agent/docs/Plan/background-agent-observability-and-intervention.md) 现行后台任务边界对齐，另行明确外部来源授权归属与“单项拒绝是否停整个任务”的策略。
 
 **现有验证边界**：`sub-agent.registry.test.ts` mock 了 `llmChatService.sendMessage`，覆盖会话句柄、lane 串行、排队任务取消与追加消息契约；store 仲裁测试覆盖收口行为，两者尚未贯通真实子会话审批链。本次仅调查与回写文档，未执行代码测试或真机验证。后续优先覆盖后台请求的子 Agent 配置归属、人工等待可见与可处理、取消审批后迟到结果无法重新执行这三类行为。
 

@@ -190,11 +190,7 @@ graph TB
 **目标**：在真正的主进程环境中释放 Agent 与 Cordis 的全部威力。
 
 1. **常驻 Agent 会话运行时**：
-   - 2026-11-05 已接入应用级 Node utility process 基础：启动/心跳、失联回收、代次、页面请求隔离与退出回收。当前公开方法为运行时诊断；真实 Agent 生成链与下列事件持久化继续实施。详见[执行记录](electron-feature-gap-execution.md#6-后台与正式分发)。
-   - 同日已将现有多轮 Agent 编排与单节点请求提取为 Node 可运行的共享核心，并通过 Renderer 适配器接回真实聊天；上下文组装、VCP 分段、续写/快照和可取消重试沿用生产逻辑。模型请求与虚拟渠道中间件也已由 Renderer/Node 共用，OpenAI 兼容协议经真实 Node HTTP/SSE 和文件展开链验证。全部 11 个上下文处理器与三阶段宏内核已共享，`createContextProcessors` 按同一注册清单装配；Renderer 保留原日志、响应式宏注册表和宿主服务。Node 已用显式夹具服务验证完整管道到真实 HTTP 请求，Electron 渠道结构与凭据事务已由主进程 `LlmConfiguration` 接管，沿用原文件格式、revision 快照链及共享规范化；密钥轮询/熔断内核由 Renderer 与 Node 共用，Electron 的 Key 状态、轮询位置和持久化也已由主进程统一持有，窗口通过增量操作和单向状态投影同步。Node 文本分词及图片/音视频计费服务已复用生产引擎，按上下文固定注册表与模型快照；图片解码/缩放/编码及长图原生像素分析已接入任务级服务，切片计划与预算共用，真实 gzip/图片资产和完整管道到 HTTP 已验证。Worker 到 Main 的内部服务通道已接通，渠道加载与执行期 Key 操作复用窗口侧同一所有者，生产 Worker 就绪前完成轻量初始化；已接收事务跨进程退出排空。配置/Key 往返由独立真实 utility process 验证。正式 Worker 现已持有附件/图片/Token 上下文资源池，通过 Main 获取当前持久文件策略和现有资产根，正常退出先释放 scope 与原生队列；资源实例保持按需加载。真实 utility fixture 已验证跨进程策略变更、缓存读取撤销、资产根切换及精确图片预算到 HTTP。生产 Worker 继续仅公开诊断方法。PDF/Office、转写、检索与任务生产服务继续接线。其他协议、审批授权、其余上下文/响应/存储及真实会话/工具所有权继续接入 Worker。
-   - 会话状态机由 Node.js 主进程/独立 Worker 持有，采用仅追加事件日志（`SessionEvent`）。
-   - 窗口关闭、刷新、切换路由，长程 Agent 任务在后台照常执行。
-   - 窗口重连后，一键重放最近事件增量，实现无缝断线重连。
+   - Tauri 与 Electron 已共用 Bun 后台，生产聊天、任务审批和取消由后台持有，窗口按游标观察及重连。剩余平台生命周期和正式包验证见[功能缺口清单](electron-feature-gap-execution.md#后台与正式分发)。
 2. **Cordis 插件底座回归**：
    - 引入标准 Cordis 上游包，通过 Node.js 原生生命周期安全管理 Scope、卸载 Listener 和销毁 Timer。
 3. **一键联动优化**：
@@ -209,7 +205,7 @@ graph TB
 **目标**：产品化、CI/CD 自动化与体积控制。
 
 1. **打包器配置**：
-   - 已接入 `electron-builder`、根目录双击脚本和独立分发目录。Windows 提供 NSIS、Portable 与带运行时目录；macOS (DMG)、Linux (AppImage/deb) 配置已加入，待对应系统验证。签名、自动更新与 CI 发布继续接续。
+   - 已接入 `electron-builder`、根目录双击脚本和独立分发目录。Windows 提供 NSIS、Portable 与带运行时目录；macOS (DMG)、Linux (AppImage/deb) 配置已加入，待对应系统验证。Windows 本地签名与应用内更新已验收；正式签名发布、更新渠道和跨平台安装继续按[发行待办](electron-feature-gap-execution.md#后台与正式分发)推进。
 2. **体积与性能调优**：
    - 移除原 Tauri 中臃肿的 `git2-rs vendored`（节省 ~30MB）。
    - 启用 V8 内存限制与 Chromium 启动优化参数（锁定老生代堆内存，定期 GC 整理）。

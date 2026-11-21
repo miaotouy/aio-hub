@@ -12,7 +12,7 @@
 - 草稿、消息和复制出来的分支持有独立快照。跨窗口草稿编辑由主窗口检查原版本后保存；发送完成仅清理已提交且未继续改动的草稿。
 - 迁移时先读取旧 localStorage 草稿，写入聊天草稿文件成功后清理旧数据。单份材料上限为 16 MiB（UTF-8），超过 1 MiB 提示确认。
 
-类型见 `types/virtual-attachment.ts`，卡片与编辑器见 `components/VirtualTextAttachments.vue`，实施设计见 [长文本粘贴与虚拟文本附件](../Plan/virtual-text-attachments.md)。
+类型见 `types/virtual-attachment.ts`，卡片与编辑器见 `components/VirtualTextAttachments.vue`。
 
 ## 1. 智能文件类型检测
 

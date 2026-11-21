@@ -1,5 +1,7 @@
 # Electron 版功能缺口调查（2026-11-04）
 
+> 历史快照：以下记录保留初期盘点口径。现行能力与剩余事项见[功能缺口与验收](../Plan/electron-feature-gap-execution.md)。
+
 > 范围：当前工作区的 Windows Electron 宿主、共享前端与工具后端调用。  
 > 方法：源码调用盘点 + 真实 Electron Dev Control 抽查。  
 > 运行环境：AIO Hub 0.7.1-alpha.2 / Electron 45.2.1 / Chromium 156.0.8078.75。  
@@ -153,7 +155,7 @@ Electron 已具备基础桌面工作区：窗口、多窗口、托盘操作、�
 
 2026-11-05 已将 [BackgroundJsRuntimeBridge](../../src/services/background-js-runtime-bridge.ts) 接入应用级 [Node utility process](../../electron/background-runtime.ts)，提供版本校验、启动等待、心跳失联回收、代次和结构化 RPC 错误。页面离开只释放归属请求；应用退出统一回收后台进程。启动入口按宿主能力连接，Tauri 保留现有路径。当前方法覆盖运行时诊断。
 
-现有多轮编排与单节点请求已提取为 Node 可运行的共享核心，生产聊天通过 Renderer 适配器复用它们；上下文组装、续写/快照、VCP 分段与可取消重试保持同一路径。模型请求/渠道中间件已共享，OpenAI 兼容协议已验证 Node HTTP/SSE、主备和本地文件展开。全部 11 个上下文处理器与三阶段宏内核已共享，`createContextProcessors` 按同一注册清单装配；Renderer 保留原日志、响应式宏注册表和宿主服务。Node 已用显式夹具服务验证完整管道到真实 HTTP 请求，Electron 渠道结构与凭据事务已由主进程 `LlmConfiguration` 接管，沿用原文件格式、revision 快照链及共享规范化；密钥轮询/熔断内核由 Renderer 与 Node 共用，Electron 的 Key 状态、轮询位置和持久化也已由主进程统一持有，窗口通过增量操作和单向状态投影同步。Node 文本分词及图片/音视频计费服务已复用生产引擎，按上下文固定注册表与模型快照；图片解码/缩放/编码及长图原生像素分析已接入任务级服务，切片计划与预算共用，真实 gzip/图片资产和完整管道到 HTTP 已验证。Worker 到 Main 的内部服务通道已接通，渠道加载与执行期 Key 操作复用窗口侧同一所有者，生产 Worker 就绪前完成轻量初始化；已接收事务跨进程退出排空。配置/Key 往返由独立真实 utility process 验证。正式 Worker 现已持有附件/图片/Token 上下文资源池，通过 Main 获取当前持久文件策略和现有资产根，正常退出先释放 scope 与原生队列；资源实例保持按需加载。真实 utility fixture 已验证跨进程策略变更、缓存读取撤销、资产根切换及精确图片预算到 HTTP。生产 Worker 继续仅公开诊断方法。PDF/Office、转写、检索与任务生产服务继续接线。其他协议、审批授权、其余上下文/响应/存储，以及会话状态和工具调用的宿主所有权仍需接入 Worker。持久 `SessionEvent`、订阅游标补发、窗口全部销毁后的真实 Agent 任务延续、审批重连和任务完成通知继续按迁移总纲阶段四推进。Windows 生产资源的运行时生命周期证据见[执行记录](../Plan/electron-feature-gap-execution.md#6-后台与正式分发)。
+现有多轮编排与单节点请求已提取为 Node 可运行的共享核心，生产聊天通过 Renderer 适配器复用它们；上下文组装、续写/快照、VCP 分段与可取消重试保持同一路径。模型请求/渠道中间件已共享，OpenAI 兼容协议已验证 Node HTTP/SSE、主备和本地文件展开。全部 11 个上下文处理器与三阶段宏内核已共享，`createContextProcessors` 按同一注册清单装配；Renderer 保留原日志、响应式宏注册表和宿主服务。Node 已用显式夹具服务验证完整管道到真实 HTTP 请求，Electron 渠道结构与凭据事务已由主进程 `LlmConfiguration` 接管，沿用原文件格式、revision 快照链及共享规范化；密钥轮询/熔断内核由 Renderer 与 Node 共用，Electron 的 Key 状态、轮询位置和持久化也已由主进程统一持有，窗口通过增量操作和单向状态投影同步。Node 文本分词及图片/音视频计费服务已复用生产引擎，按上下文固定注册表与模型快照；图片解码/缩放/编码及长图原生像素分析已接入任务级服务，切片计划与预算共用，真实 gzip/图片资产和完整管道到 HTTP 已验证。Worker 到 Main 的内部服务通道已接通，渠道加载与执行期 Key 操作复用窗口侧同一所有者，生产 Worker 就绪前完成轻量初始化；已接收事务跨进程退出排空。配置/Key 往返由独立真实 utility process 验证。正式 Worker 现已持有附件/图片/Token 上下文资源池，通过 Main 获取当前持久文件策略和现有资产根，正常退出先释放 scope 与原生队列；资源实例保持按需加载。真实 utility fixture 已验证跨进程策略变更、缓存读取撤销、资产根切换及精确图片预算到 HTTP。生产 Worker 继续仅公开诊断方法。PDF/Office、转写、检索与任务生产服务继续接线。其他协议、审批授权、其余上下文/响应/存储，以及会话状态和工具调用的宿主所有权仍需接入 Worker。持久 `SessionEvent`、订阅游标补发、窗口全部销毁后的真实 Agent 任务延续、审批重连和任务完成通知继续按迁移总纲阶段四推进。现行生命周期与验证边界见[后台与正式分发](../Plan/electron-feature-gap-execution.md#后台与正式分发)。
 
 ### P2-A：窗口与托盘有局部接口缺口
 

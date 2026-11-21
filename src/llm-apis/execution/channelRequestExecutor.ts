@@ -25,6 +25,13 @@ export function getRequestOperation(
   if (options.transcriptionInput !== undefined) return "transcription";
   if (options.embeddingInput !== undefined) return "embedding";
   if (options.rerankQuery !== undefined) return "rerank";
+  const media = (options as MediaGenerationOptions).mediaOperation;
+  if (media)
+    return media === "image" &&
+      profile?.type !== "virtual" &&
+      model?.capabilities?.preferChat
+      ? "chat"
+      : media;
   if (profile?.type === "virtual" && model?.virtualBindings?.chat)
     return "chat";
   if (

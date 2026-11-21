@@ -1,7 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { LEGACY_MEDIA_AGENT_TOOL_ID } from "./media-generation";
+
 const retired = new Map<string, string>([
+  [LEGACY_MEDIA_AGENT_TOOL_ID, "媒体生成（旧模型方法）"],
   ["directory-tree", "目录树"],
   ["dir-search", "目录搜索"],
   ["git-analyzer", "Git 分析"],

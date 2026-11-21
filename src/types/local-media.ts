@@ -19,6 +19,8 @@ export interface LocalMediaReference {
   name: string;
   /** 经安全解析的本地绝对路径。 */
   path: string;
+  /** Relative catalog path for a generated asset; the chat pipeline reads it as a library attachment. */
+  assetPath?: string;
   mimeType: string;
   size: number;
   /** 原始工具调用已对该文件完成审批。 */

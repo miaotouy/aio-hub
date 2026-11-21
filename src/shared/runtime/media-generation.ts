@@ -2,9 +2,29 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Asset } from "../../types/asset-management";
 
+export const MEDIA_AGENT_TOOL_ID = "media-generator:agent";
+export const LEGACY_MEDIA_AGENT_TOOL_ID = "media-generator";
+export const MEDIA_AGENT_KINDS = ["image", "video", "speech", "music"] as const;
+export type MediaAgentKind = (typeof MEDIA_AGENT_KINDS)[number];
+export const MEDIA_AGENT_MODELS = {
+  image: { label: "图片", capability: "imageGeneration", operation: "image" },
+  video: { label: "视频", capability: "videoGeneration", operation: "video" },
+  speech: { label: "语音", capability: "audioGeneration", operation: "audio" },
+  music: { label: "音乐", capability: "musicGeneration", operation: "music" },
+} as const;
+export type MediaOperation =
+  (typeof MEDIA_AGENT_MODELS)[MediaAgentKind]["operation"];
+
+export function requiresExplicitMediaMethod(toolId: string, method: string) {
+  return (
+    toolId === MEDIA_AGENT_TOOL_ID &&
+    MEDIA_AGENT_KINDS.some((kind) => method === `generate_${kind}`)
+  );
+}
+
 export interface MediaAssetOutput {
   taskId: string;
-  type: "image" | "video" | "speech" | "music";
+  type: MediaAgentKind;
   downloadTimeout?: number;
   tags?: {
     author?: string;

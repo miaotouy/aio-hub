@@ -614,6 +614,26 @@ export function createModelRequestExecutor(ports: ModelRequestPorts) {
           filteredOptions as MediaGenerationOptions
         );
       } else if (
+        (options as MediaGenerationOptions).mediaOperation &&
+        operation !== "chat"
+      ) {
+        const handler =
+          operation === "video"
+            ? adapter.video
+            : operation === "image"
+              ? adapter.image
+              : adapter.audio;
+        if (
+          !handler ||
+          !listAdaptersForOperation(operation).includes(execution.adapterId)
+        )
+          throw new Error("所选渠道无法按指定类型生成媒体，请检查模型路由");
+        markDispatched(effectiveProfile, filteredOptions);
+        response = await handler(
+          effectiveProfile,
+          filteredOptions as MediaGenerationOptions
+        );
+      } else if (
         !forceChatMode &&
         model.capabilities?.videoGeneration &&
         adapter.video

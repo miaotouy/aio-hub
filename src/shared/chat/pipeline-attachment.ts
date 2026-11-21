@@ -95,10 +95,12 @@ export function fromLocalMedia(media: LocalMediaReference): PipelineAttachment {
     name: media.name,
     mimeType: media.mimeType,
     size: media.size,
-    source: {
-      kind: "local-file",
-      path: media.path,
-      ...(media.approvalGranted ? { approvalGranted: true } : {}),
-    },
+    source: media.assetPath
+      ? { kind: "asset-library", path: media.assetPath }
+      : {
+          kind: "local-file",
+          path: media.path,
+          ...(media.approvalGranted ? { approvalGranted: true } : {}),
+        },
   };
 }

@@ -466,6 +466,8 @@ export interface MediaGenerationOptions extends Omit<
   LlmRequestOptions,
   "responseFormat"
 > {
+  /** Explicit media intent, independent of the order of a model's capabilities. */
+  mediaOperation?: import("../shared/runtime/media-generation").MediaOperation;
   /** 单次生成的提示词，若提供则自动包装为 user 消息 */
   prompt?: string;
   /** 负面提示词 (Negative Prompt) */

@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
+import { MEDIA_AGENT_TOOL_ID } from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
 import type {
   ToolAgentReference,
@@ -20,6 +21,8 @@ export interface VerifiedVcpCallback extends VcpCallbackCaller {
   signal: AbortSignal;
   assertActive(): void;
 }
+export const requiresVcpAgentContext = (toolId: string) =>
+  toolId === SKILL_AGENT_TOOL_ID || toolId === MEDIA_AGENT_TOOL_ID;
 export class BackendVcpTools {
   constructor(
     private root: string,
@@ -71,12 +74,12 @@ export class BackendVcpTools {
         "METHOD_NOT_ALLOWED",
         "工具方法未开放分布式调用"
       );
-    const requiresAgent = tool.id === SKILL_AGENT_TOOL_ID;
+    const requiresAgent = requiresVcpAgentContext(tool.id);
     const agent = requiresAgent ? callback?.agent : undefined;
     if (requiresAgent && !agent)
       throw new ToolRuntimeError(
         "VCP_AGENT_CONTEXT_REQUIRED",
-        "技能调用需要 AIO 会话授权，请从已绑定技能的角色发起，并确认 VCP 服务端支持回调授权"
+        `${tool.name}调用需要 AIO 会话授权，请从已授权的角色发起，并确认 VCP 服务端支持回调授权`
       );
     const authorize = async () => {
       const config = await readVcpDistributedConfig(this.root);

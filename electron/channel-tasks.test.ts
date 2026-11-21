@@ -233,6 +233,33 @@ it("cancels running work and distinguishes a deadline while retaining sanitized 
   });
 });
 
+it("cancels the channel run owned by a synchronous media tool", async () => {
+  const f = fixture();
+  const importGeneratedMedia = vi.fn();
+  const runtime = new ChannelTaskRuntime({
+    createScope: f.createScope,
+    importGeneratedMedia,
+  });
+  runtimes.push(runtime);
+  const caller = new AbortController();
+  const run = runtime.runMedia(
+    { profileId: "p", modelId: "m", prompt: "draw", mediaOperation: "image" },
+    { taskId: "tool-image", type: "image" },
+    f.input().scope,
+    caller.signal,
+    () => {}
+  );
+  await vi.waitFor(() => expect(f.sendRequest).toHaveBeenCalledOnce());
+  caller.abort(new DOMException("Tool stopped", "AbortError"));
+  await expect(run).rejects.toMatchObject({
+    name: "AbortError",
+    message: "Tool stopped",
+  });
+  expect(f.options().signal?.aborted).toBe(true);
+  expect(f.scope.dispose).toHaveBeenCalledOnce();
+  expect(importGeneratedMedia).not.toHaveBeenCalled();
+});
+
 // Protects cancellation in the configuration wait and prevents orphaned late-created scopes.
 it("cancels a preparing task and disposes a scope delivered after cancellation", async () => {
   const f = fixture(),

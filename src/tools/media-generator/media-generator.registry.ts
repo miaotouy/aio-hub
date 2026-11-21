@@ -1,18 +1,10 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ServiceMetadata, ToolRegistry } from "@/services/types";
+import type { ToolRegistry } from "@/services/types";
 import type { Asset } from "@/types/asset-management";
-import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import { createModuleLogger } from "@/utils/logger";
 import { useMediaGenInputManager } from "./composables/useMediaGenInputManager";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { useMediaGenStore } from "./stores/mediaGenStore";
-import { useLlmProfiles } from "@/composables/useLlmProfiles";
-import {
-  buildAgentMethods,
-  type VisibleAgentModel,
-} from "./services/buildAgentMethods";
-import type { MediaTaskType } from "./types";
 
 const logger = createModuleLogger("media-generator/registry");
 
@@ -25,7 +17,6 @@ export default class MediaGeneratorRegistry implements ToolRegistry {
 
   private _inputManager: ReturnType<typeof useMediaGenInputManager> | null =
     null;
-  private dynamicMethodNames = new Set<string>();
 
   /**
    * 获取输入管理器实例（惰性初始化）
@@ -35,110 +26,6 @@ export default class MediaGeneratorRegistry implements ToolRegistry {
       this._inputManager = useMediaGenInputManager();
     }
     return this._inputManager;
-  }
-
-  dispose() {
-    this.clearDynamicHandlers();
-  }
-
-  private clearDynamicHandlers() {
-    for (const methodName of this.dynamicMethodNames) {
-      delete (this as any)[methodName];
-    }
-    this.dynamicMethodNames.clear();
-  }
-
-  private bindDynamicHandlers(
-    handlers: Record<string, (args: any, context?: any) => Promise<string>>
-  ) {
-    this.clearDynamicHandlers();
-    Object.entries(handlers).forEach(([methodName, handler]) => {
-      (this as any)[methodName] = handler.bind(this);
-      this.dynamicMethodNames.add(methodName);
-    });
-  }
-
-  private getSupportedMediaTypes(model: LlmModelInfo): MediaTaskType[] {
-    const types: MediaTaskType[] = [];
-    if (model.capabilities?.imageGeneration) types.push("image");
-    if (model.capabilities?.videoGeneration) types.push("video");
-    if (model.capabilities?.audioGeneration) types.push("speech");
-    if (model.capabilities?.musicGeneration) types.push("music");
-    return types;
-  }
-
-  private collectVisibleModels(): VisibleAgentModel[] {
-    const store = useMediaGenStore();
-    const { enabledProfiles } = useLlmProfiles();
-    const agentConfig = store.settings.agentConfig;
-    const visibleByModelId = new Map<string, VisibleAgentModel[]>();
-
-    const isModelVisible = (modelId: string) => {
-      if (agentConfig.visibilityMode === "whitelist") {
-        return agentConfig.whitelistModelIds.includes(modelId);
-      }
-      return !agentConfig.blacklistModelIds.includes(modelId);
-    };
-
-    for (const profile of enabledProfiles.value) {
-      for (const model of profile.models) {
-        const supportedMediaTypes = this.getSupportedMediaTypes(model);
-        if (supportedMediaTypes.length === 0 || !isModelVisible(model.id)) {
-          continue;
-        }
-
-        const candidate: VisibleAgentModel = {
-          profile,
-          model,
-          supportedMediaTypes,
-          isFast: agentConfig.fastModelIds.includes(model.id),
-          paramNotes: agentConfig.modelParamNotes[model.id],
-        };
-
-        const existing = visibleByModelId.get(model.id) || [];
-        existing.push(candidate);
-        visibleByModelId.set(model.id, existing);
-      }
-    }
-
-    return Array.from(visibleByModelId.values()).map((candidates) =>
-      this.resolveProfileRoute(candidates, agentConfig.profilePriority)
-    );
-  }
-
-  private resolveProfileRoute(
-    candidates: VisibleAgentModel[],
-    profilePriority: string[]
-  ): VisibleAgentModel {
-    const { enabledProfiles } = useLlmProfiles();
-    const profileOrder = new Map(
-      enabledProfiles.value.map((profile: LlmProfile, index: number) => [
-        profile.id,
-        index,
-      ])
-    );
-    const priorityOrder = new Map(
-      profilePriority.map((profileId, index) => [profileId, index])
-    );
-
-    return [...candidates].sort((a, b) => {
-      const ap = priorityOrder.get(a.profile.id);
-      const bp = priorityOrder.get(b.profile.id);
-      const ar = ap === undefined ? Number.MAX_SAFE_INTEGER : ap;
-      const br = bp === undefined ? Number.MAX_SAFE_INTEGER : bp;
-      if (ar !== br) return ar - br;
-      return (
-        (profileOrder.get(a.profile.id) ?? Number.MAX_SAFE_INTEGER) -
-        (profileOrder.get(b.profile.id) ?? Number.MAX_SAFE_INTEGER)
-      );
-    })[0];
-  }
-
-  getMetadata(): ServiceMetadata {
-    const visibleModels = this.collectVisibleModels();
-    const { methods, handlers } = buildAgentMethods(visibleModels);
-    this.bindDynamicHandlers(handlers);
-    return { methods };
   }
 
   // ==================== 核心业务方法 ====================

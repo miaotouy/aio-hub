@@ -16,6 +16,10 @@
 
 <script setup lang="ts">
 import {
+  MEDIA_AGENT_TOOL_ID,
+  requiresExplicitMediaMethod,
+} from "@/shared/runtime/media-generation";
+import {
   requiresExplicitSkillScript,
   usesSkillPageApproval,
 } from "@/shared/skills/agent-access";
@@ -143,7 +147,8 @@ const isAutoApproveEnabled = computed(() => {
   if (!editForm.toolCallConfig) return false;
   return (
     editForm.toolCallConfig.autoApproveTools?.[props.tool.toolId] ??
-    editForm.toolCallConfig.defaultAutoApprove
+    (props.tool.toolId !== MEDIA_AGENT_TOOL_ID &&
+      editForm.toolCallConfig.defaultAutoApprove)
   );
 });
 
@@ -175,7 +180,8 @@ const isMethodEnabled = (methodName: string) => {
   return (
     editForm.toolCallConfig?.methodToggles?.[key] ??
     (!needsExplicitShellSessionBinding(props.tool.toolId, methodName) &&
-      !requiresExplicitSkillScript(props.tool.toolId, methodName))
+      !requiresExplicitSkillScript(props.tool.toolId, methodName) &&
+      !requiresExplicitMediaMethod(props.tool.toolId, methodName))
   );
 };
 const isMethodAutoApproveEnabled = (methodName: string) => {

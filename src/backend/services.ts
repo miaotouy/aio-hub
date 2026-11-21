@@ -151,6 +151,11 @@ import { summarizeFileRequest } from "./file-operator/audit";
 import { ProcessExecutionService } from "../background-runtime/host/process-execution";
 import { migrateScriptEngines } from "../shared/runtime/process-settings";
 import { SkillSettingsRepository } from "./skills/settings";
+import {
+  createMediaAgentTool,
+  type MediaAgentPorts,
+} from "./media-generation/tool";
+import { MEDIA_AGENT_TOOL_ID } from "../shared/runtime/media-generation";
 import { createProcessTool } from "./tools/process";
 import { assertArguments, ToolRuntimeError } from "./tools/types";
 /** One backend business owner per Bun process, assembled without a renderer. */
@@ -167,6 +172,7 @@ export interface BackendServicesOptions {
   defaultFileDirectories?: () => Promise<string[]>;
   skills?: SkillManagementPorts;
   assets?: AssetManagementPort;
+  mediaAgent?: Omit<MediaAgentPorts, "settings">;
   publishVcpSettingsChanged?: () => void;
   publishVcpRuntimeChanged?: () => void;
   publishVcpEmoticonsChanged?: () => void;
@@ -269,6 +275,7 @@ export class BackendServices {
       defaultFileDirectories,
       skills,
       assets,
+      mediaAgent,
       publishVcpSettingsChanged,
       publishVcpRuntimeChanged,
       publishVcpEmoticonsChanged,
@@ -792,6 +799,15 @@ export class BackendServices {
             })
           : []),
         ...(assets ? [createAssetManagementTool(assets)] : []),
+        ...(mediaAgent
+          ? [
+              createMediaAgentTool({
+                ...mediaAgent,
+                settings: async () =>
+                  (await tools.getToolSettings(MEDIA_AGENT_TOOL_ID)).settings,
+              }),
+            ]
+          : []),
         fileTool,
         createCanvasFileTool(canvasFiles, canvasProjects, canvasRuntime),
         vcpRuntime.approvalTool,

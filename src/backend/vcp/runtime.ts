@@ -9,7 +9,7 @@ import type { VcpConfig } from "../../shared/vcp/settings";
 import type { VcpEndpoint, VcpRuntimeSnapshot } from "../../shared/vcp/runtime";
 import type { VcpToolCommand } from "../../shared/vcp/tools";
 import type { VcpCallbackCaller, VerifiedVcpCallback } from "./tools";
-import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
+import { requiresVcpAgentContext } from "./tools";
 import type { VcpToolApprovalRequest } from "../../shared/vcp/distributed";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import { createVcpToolClient } from "../../shared/vcp/tool-client";
@@ -580,7 +580,7 @@ export class VcpRuntime {
         logger,
         execute: (command, { signal, callbackToken }) => {
           if (
-            command.toolId !== SKILL_AGENT_TOOL_ID ||
+            !requiresVcpAgentContext(command.toolId) ||
             !callbackToken ||
             !this.ports.submitCallback
           )

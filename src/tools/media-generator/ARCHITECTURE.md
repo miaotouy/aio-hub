@@ -428,17 +428,9 @@ graph TD
 
 ### 3.3. Agent 集成
 
-`media-generator.registry.ts` 通过 `ToolRegistry` 接口向 AI Agent 暴露能力。
+后台 `media-generator:agent` 按「Agent 调用」设置发布 `generate_image`、`generate_video`、`generate_speech`、`generate_music`。每类单独绑定渠道和模型；留空或绑定失效时隐藏该方法。参数取自绑定模型和渠道，运行请求由渠道层处理。角色需显式开启对应方法，旧方法开关和全局免审批默认值不会授权新方法。
 
-**已实现的方法：**
-
-| 方法名              | 功能                   | 参数                  |
-| ------------------- | ---------------------- | --------------------- |
-| `addContentToInput` | 向输入框添加内容       | `content`, `options?` |
-| `setInputContent`   | 设置输入框内容（覆盖） | `content`             |
-| `addAssets`         | 批量添加附件           | `assets`              |
-
-**注意**: `generateMedia(prompt, type)` 方法在 `getMetadata()` 中有声明但**尚未实现**——它是前一个服务系统（已废弃）留下的占位。在迁移到新的 Agent 工具系统之前，Agent 无法通过此方法直接触发生成，需通过 Store 暴露的其他入口间接完成。
+工作台和 Agent 都提交到同一后台渠道任务服务。Agent 等入库后收到 `assets`、`assetIds`；聊天通过 `localMedia` 将媒体作为资产库附件读入上下文。VCP 回调仍需可信会话、节点暴露和媒体外传检查，单次调用期限沿用现有设置。工作台会话树、参考资产准备和工作台并发槽仍在展示层。
 
 此外，通过 `getAssetSidecarActions` 在资产管理器中注册了"查看生成参数"的右键操作：
 
@@ -750,7 +742,7 @@ sequenceDiagram
 本地 audio.cpp (`audiocpp`) 渠道的 `/v1/audio/speech` 与 OpenAI 默认行为有两处差异，媒体工作台做了渠道感知适配：
 
 - **输出格式**：audio.cpp 只输出 WAV（除 `json`/`b64_json` 外忽略 `response_format` 值）。wire 层默认按渠道取 `wav`（`packages/llm-core/src/providers/sync-media.ts` 的 `openAiAudioAdapter`），且响应解析以实际 `content-type` 推断真实格式（`metadata.format`），确保资产按 `.wav` 落盘而不是把 WAV 字节存成 `.mp3`。
-- **音色**：audio.cpp 的 voice 语义是服务端预设 / `voice_dir` 音色名 / 模型 cached voice id，与 OpenAI 的 `alloy` 等音色不同。`audiocpp` 渠道下不注入默认 voice（留给服务端 `default_voice_preset`），UI 的 voice 下拉提供"默认（服务端预设）"空选项并允许自由输入（`useMediaGenParameterState` / `ModelParameterFields.vue`），Agent 方法参数默认值同样按渠道调整（`buildAgentMethods.ts`）。
+- **音色**：audio.cpp 的 voice 语义是服务端预设 / `voice_dir` 音色名 / 模型 cached voice id，与 OpenAI 的 `alloy` 等音色不同。`audiocpp` 渠道下不注入默认 voice（留给服务端 `default_voice_preset`），UI 的 voice 下拉提供"默认（服务端预设）"空选项并允许自由输入（`useMediaGenParameterState` / `ModelParameterFields.vue`），Agent 方法参数默认值同样按渠道调整（后台媒体工具）。
 
 ## 10. 数据持久化 (Data Persistence)
 

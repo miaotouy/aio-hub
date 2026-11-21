@@ -26,15 +26,17 @@
 
 这里的“同步”指 Agent 在本次工具调用中拿到最终结果。后台仍可排队、轮询供应商、报告进度和响应取消。比如视频供应商先返回作业 ID，渠道层可以继续轮询；Agent 等到视频入库后收到结果，调用方无需处理供应商的 ID。
 
-**现状依据。** [旧模型方法](../../src/tools/media-generator/services/buildAgentMethods.ts)按 `fastModelIds` 标记同步或异步；慢模型额外要求异步上下文，两条路径最终都等待同一个 `executeGeneration` 完成，再返回 `assets`、`assetIds`。现行[聊天工具执行器](../../src/backend/tool-calling/request-executor.ts)也先提交后台任务，再按回执等待终态；[工具发现](../../src/backend/tools/discovery.ts)用 `executionMode: "async"` 标注长任务。仅改这一项，聊天仍会等待。渠道层已负责[上游媒体请求和视频轮询](../../src/tools/media-generator/ARCHITECTURE.md)。
+**现状依据。** 旧模型方法按 `fastModelIds` 标记同步或异步；慢模型额外要求异步上下文，两条路径最终都等待同一个 `executeGeneration` 完成，再返回 `assets`、`assetIds`。现行[聊天工具执行器](../../src/backend/tool-calling/request-executor.ts)也先提交后台任务，再按回执等待终态；[工具发现](../../src/backend/tools/discovery.ts)用 `executionMode: "async"` 标注长任务。仅改这一项，聊天仍会等待。渠道层已负责[上游媒体请求和视频轮询](../../src/tools/media-generator/ARCHITECTURE.md)。
 
 **第一批：后台执行与同步返回。**
 
-- [x] 桌面工作台的[结果入库](../../src/background-runtime/media-generation.ts)已迁到后台渠道任务：先下载、写生成元数据并入库，再把 `assets`、`assetIds` 交给工作台。已在独立 Worker 中使用本地模拟生图服务验证远程图片下载与资产目录读取。下一步接通 Agent 和共用队列；参考资产准备、工作台队列以及会话树目前仍由工作台维护。
+- [x] 桌面工作台的[结果入库](../../src/background-runtime/media-generation.ts)已迁到后台渠道任务：先下载、写生成元数据并入库，再把 `assets`、`assetIds` 交给工作台。已在独立 Worker 中使用本地模拟生图服务验证远程图片下载与资产目录读取。工作台参考资产准备、并发槽及会话树目前仍由工作台维护。
 - [ ] 从[工作台生成链](../../src/tools/media-generator/composables/useMediaGenerationManager.ts)抽出后台生成服务，手动工作台与 Agent 共用队列、取消和入库逻辑。会话树、草稿与选中项继续由工作台维护。关闭工作台后，聊天发起的生成仍可完成，重新打开后能找到同一份产物。
-- [ ] 在「Agent 调用」设置中分别绑定图片、视频、语音、音乐的默认渠道和模型；留空则隐藏该类。发布 `generate_image`、`generate_video`、`generate_speech`、`generate_music`，每个方法按绑定模型自身能力生成参数。手动工作台保留独立选择，路由与回退沿用渠道管理。
-- [ ] 四个方法都支持同步返回：等资产入库后返回结构化 `assets`、`assetIds`；需把媒体随工具消息交给模型时，使用现有 `localMedia` 引用。生成失败或取消时返回相应终态。先用一次聊天生图验证：本轮取得图片，工作台能打开同一资产。
-- [ ] 替换旧 `generate_<模型>` 方法时，按旧可见性、渠道优先级与逐 Agent 权限迁移；绑定唯一且权限一致时才自动启用，其余留待确认。旧快慢设置保留为迁移线索，同步调用对所有媒体类型可用。
+- [x] 在「Agent 调用」设置中分别绑定图片、视频、语音、音乐的默认渠道和模型；留空则隐藏该类。发布 `generate_image`、`generate_video`、`generate_speech`、`generate_music`，每个方法按绑定模型自身能力生成参数。手动工作台保留独立选择，路由与回退沿用渠道管理。
+- [x] 四个方法都支持同步返回：等资产入库后返回结构化 `assets`、`assetIds`；需把媒体随工具消息交给模型时，使用现有 `localMedia` 引用。生成失败或取消时返回相应终态。先用一次聊天生图验证：本轮取得图片，工作台能打开同一资产。
+- [ ] 原 `generate_<模型>` 入口已移除。自定义过旧设置时，按旧可见性和渠道优先级给出唯一模型建议，由用户确认。旧方法权限与免审批保留作复核线索；新方法需在角色中显式开启。自动迁移旧授权留待核对保存态后再做。
+
+已用后台保存会话验证聊天生图：无需打开工作台，审批后同轮取得图片，工具回执和聊天附件可定位统一资产库中的同一 ID。Agent 与工作台共用渠道任务、取消信号和结果入库；工作台的 `maxConcurrentTasks` 暂仍在窗口侧执行。
 
 **第二批（独立待办）：先回执，稍后取结果。** 适用于希望聊天先继续，或生成时间超过单次调用期限的场景。等有明确调用方再做，沿用上述生成服务和四个方法。
 

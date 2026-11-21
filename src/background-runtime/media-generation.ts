@@ -24,6 +24,18 @@ export function createMediaAssetImporter(
     response: LlmResponse,
     signal: AbortSignal
   ) => {
+    if (options.mediaOperation) {
+      // Explicit generation methods return the requested media type only.
+      response = {
+        ...response,
+        images: output.type === "image" ? response.images : undefined,
+        videos: output.type === "video" ? response.videos : undefined,
+        audios:
+          output.type === "speech" || output.type === "music"
+            ? response.audios
+            : undefined,
+      };
+    }
     const params = generationParameters({ ...options, ...options.params });
     return storeGeneratedMedia(
       {

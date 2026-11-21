@@ -50,10 +50,15 @@ import type {
   KnowledgeChunk,
   KnowledgeResult,
 } from "../../shared/knowledge/types";
+import {
+  MEDIA_AGENT_TOOL_ID,
+  LEGACY_MEDIA_AGENT_TOOL_ID,
+} from "../../shared/runtime/media-generation";
 let knowledgeInvoke: ContextKnowledgePort;
 let frames: (options: TransportOptions) => AsyncIterable<string>;
 let requests: WireRequest[];
 let nonStreamReply: string;
+let imageReply: (() => Promise<string>) | undefined;
 let maintenanceReply: (() => Promise<string>) | undefined;
 let asrReply: (() => Promise<string>) | undefined;
 const frame = (
@@ -78,6 +83,10 @@ const send: LlmTransport["send"] = async (request, options) => {
   const payload = streaming
     ? frames(options)
     : (async function* () {
+        if (request.url.includes("/images/generations") && imageReply) {
+          yield await imageReply();
+          return;
+        }
         if (request.url.includes("/audio/transcriptions") && asrReply) {
           yield JSON.stringify({ text: await asrReply() });
           return;
@@ -175,11 +184,18 @@ beforeAll(async () => {
   await installBundledTokenizerFixture(
     path.join(runtimeRoot, "renderer/tokenizers")
   );
+  // The shared fixture owns the loaded native library; removing this link stays safe on Windows.
+  await fs.symlink(
+    path.join(process.env.AIO_FILE_METADATA_RUNTIME_ROOT!, "native-runtime"),
+    path.join(runtimeRoot, "native-runtime"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
 }, 30000);
 afterAll(() => cleanup(runtimeRoot));
 beforeEach(async () => {
   requests = [];
   nonStreamReply = "Maintenance response";
+  imageReply = undefined;
   maintenanceReply = undefined;
   frames = async function* () {
     yield frame("chatcmpl-answer", { content: "answer" });
@@ -294,13 +310,22 @@ afterEach(async () => {
   await cleanup(root);
 });
 
-function createRuntime() {
+function createRuntime(ownedAssets = false) {
   return new BackgroundRuntimeServices(
     root,
     undefined,
     { createTransport: () => ({ send, dispose() {} }) },
     {
       runtimeRoot,
+      ...(ownedAssets
+        ? {
+            ownedAssets: {
+              inspectMedia: async () => ({ metadata: { width: 1, height: 1 } }),
+              trashItem: async () => {},
+              emit: () => {},
+            },
+          }
+        : {}),
       listKnowledgeLibraries: () => listLibraries(),
       knowledge: (request, signal) => knowledgeInvoke(request, signal),
       recall: (command, args, signal) => recall(command, args, signal),
@@ -750,6 +775,125 @@ it("runs the complete production model/tool/model loop with durable task ownersh
     (await backend.sessions.readSnapshots("session"))?.attempts
   ).toHaveLength(2);
 });
+it("generates an image in the saved chat tool loop and returns the asset from the shared library", async () => {
+  await runtime.shutdown();
+  runtime = createRuntime(true);
+  const backend = runtime.backend!;
+  const agent = (await backend.agents.get("agent"))!;
+  const methodKey = `${MEDIA_AGENT_TOOL_ID}_generate_image`;
+  agent.toolCallConfig = {
+    ...agent.toolCallConfig!,
+    enabled: true,
+    defaultToolEnabled: true,
+    defaultAutoApprove: true,
+    toolToggles: { [LEGACY_MEDIA_AGENT_TOOL_ID]: true },
+    autoApproveTools: { [LEGACY_MEDIA_AGENT_TOOL_ID]: true },
+  };
+  const saveAgent = () =>
+    backend.agents.save({
+      agent,
+      expectedRevision: agent.repositoryRevision!,
+      operationId: crypto.randomUUID(),
+    });
+  const saved = await saveAgent();
+  agent.repositoryRevision = saved.revision;
+  const settings = await backend.tools.getToolSettings(MEDIA_AGENT_TOOL_ID);
+  await backend.tools.saveToolSettings({
+    toolId: settings.toolId,
+    expectedRevision: settings.revision,
+    schemaRevision: settings.schemaRevision,
+    settings: { image: "profile:picture" },
+  });
+  const configuration = await runtime.configuration!.load();
+  const profile = configuration.profiles[0];
+  profile.models[0].capabilities = { vision: true };
+  profile.models.push({
+    id: "picture",
+    name: "Fixture image",
+    capabilities: { imageGeneration: true, videoGeneration: true },
+    mediaGenParams: { batchSize: { supported: true, max: 2 } },
+  });
+  await runtime.configuration!.save(
+    configuration.profiles,
+    configuration.revision
+  );
+  const hidden = await backend.createAgentMacroScope({ id: agent.id });
+  expect(await hidden.processText("{{tools}}")).not.toContain("generate_image");
+  await hidden.dispose();
+  agent.toolCallConfig.methodToggles = { [methodKey]: true };
+  await saveAgent();
+  const visible = await backend.createAgentMacroScope({ id: agent.id });
+  const definitions = await visible.processText("{{tools}}");
+  expect(definitions).toContain("generate_image");
+  expect(definitions).not.toContain("generate_video");
+  await visible.dispose();
+
+  const png = Buffer.from(
+    pngFixture(1, 1, () => [0, 0, 0, 255]).buffer
+  ).toString("base64");
+  imageReply = async () => JSON.stringify({ data: [{ b64_json: png }] });
+  let round = 0;
+  frames = async function* () {
+    const content =
+      ++round === 1
+        ? `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」generate_image「末」,\nprompt:「始」Draw a pixel「末」,\nn:「始」1「末」\n<<<[END_TOOL_REQUEST]>>>`
+        : "Image is ready";
+    yield frame(`chatcmpl-media-${round}`, { content }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  const { owner, executor, pipeline } = await scope();
+  let approved = 0;
+  const result = await executor.orchestrate(
+    {
+      session: owner.session,
+      assistantNode: owner.session.nodes.answer,
+      pathToUserNode: [owner.session.nodes.user],
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: pipeline.agent,
+      effectiveUserProfile: null,
+      abortControllers: new Map(),
+      generatingNodes: new Set(),
+      consumeTextCallsLocally: true,
+    },
+    async () => {
+      approved++;
+      return "approved";
+    }
+  );
+  expect(approved).toBe(1);
+  expect(result).toMatchObject({ status: "complete", iterations: 2 });
+  const imageRequest = requests.find((request) =>
+    request.url.includes("/images/generations")
+  );
+  expect(imageRequest?.body).toMatchObject({
+    kind: "json",
+    value: { model: "picture", prompt: "Draw a pixel", n: 1 },
+  });
+  const [task] = await backend.tools.list();
+  expect(task).toMatchObject({
+    status: "completed",
+    owner: { sessionId: "session", generationId: owner.receipt.id },
+  });
+  const output = task.result as { assetIds: string[] };
+  const [assetId] = output.assetIds;
+  const asset = (await runtime.assets!.run("get_asset_by_id", {
+    assetId,
+  })) as Asset;
+  expect(asset).toMatchObject({
+    type: "image",
+    mimeType: "image/png",
+    sourceModule: "media-generator",
+  });
+  const session = (await backend.sessions.get("session"))!;
+  expect(
+    Object.values(session.detail.nodes).flatMap((node) => node.localMedia ?? [])
+  ).toContainEqual(expect.objectContaining({ id: assetId, type: "image" }));
+  const nextModelRequest = JSON.stringify(requests[requests.length - 1]?.body);
+  expect(nextModelRequest).toContain(assetId);
+  expect(nextModelRequest).toContain("data:image/png;base64,");
+  expect(nextModelRequest).not.toContain("assetPath");
+});
+
 it("waits for asset-owned production STT and refreshes cached metadata and transcript bytes before sending", async () => {
   const saved = await runtime.configuration!.load();
   const profiles = saved.profiles;
@@ -1254,12 +1398,6 @@ it("sends an image-only message with enabled tools from a legacy Agent missing d
     vision: true,
   };
   await runtime.configuration!.save(config.profiles, config.revision);
-  // The shared fixture owns the loaded native library; removing this link stays safe on Windows.
-  await fs.symlink(
-    path.join(process.env.AIO_FILE_METADATA_RUNTIME_ROOT!, "native-runtime"),
-    path.join(runtimeRoot, "native-runtime"),
-    process.platform === "win32" ? "junction" : "dir"
-  );
   const bytes = Buffer.from(pngFixture(1, 1, () => [0, 0, 0, 255]).buffer);
   await fs.mkdir(path.join(root, "assets/images"), { recursive: true });
   await fs.writeFile(path.join(root, "assets/images/test.png"), bytes);

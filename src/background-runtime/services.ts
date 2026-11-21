@@ -1,5 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import os from "node:os";
+import { version } from "../../package.json";
+import { assetPath } from "./host/asset-path";
 import { JsonDocumentError } from "../backend/storage/json-document";
 import { TranscriptionRuntime } from "../backend/transcription/runtime";
 import {
@@ -252,6 +255,54 @@ export class BackgroundRuntimeServices {
             }
           : undefined,
         assets: context?.manageAssets,
+        mediaAgent:
+          network && this.assets
+            ? {
+                profiles: async (signal) => {
+                  signal.throwIfAborted();
+                  return (await this.configuration!.load()).profiles;
+                },
+                generate: async (options, type, task) => {
+                  task.reportProgress("正在准备生成", 0);
+                  try {
+                    return await this.tasks!.runMedia(
+                      options,
+                      { taskId: task.taskId, type },
+                      {
+                        headers: {
+                          appName: "AIO Hub",
+                          appVersion: version,
+                          userAgent: `AIOHub/${version}`,
+                          secChUa: '"AIO Hub"',
+                          secChUaPlatform: os.platform(),
+                          acceptLanguage:
+                            Intl.DateTimeFormat().resolvedOptions().locale,
+                        },
+                      },
+                      task.signal,
+                      (progress) =>
+                        task.reportProgress(
+                          progress.statusText || "正在生成媒体",
+                          progress.progress === undefined
+                            ? undefined
+                            : Math.min(1, Math.max(0, progress.progress / 100))
+                        )
+                    );
+                  } catch (error) {
+                    if (error instanceof ChannelTaskError)
+                      throw new ToolRuntimeError(error.code, error.message);
+                    throw error;
+                  }
+                },
+                resolveAssetPath: async (relative, signal) => {
+                  signal.throwIfAborted();
+                  return assetPath(
+                    await context!.getAssetRoot(signal),
+                    relative
+                  );
+                },
+              }
+            : undefined,
         publishVcpSettingsChanged,
         publishVcpRuntimeChanged,
         publishVcpEmoticonsChanged,

@@ -23,7 +23,7 @@ import {
 } from "../config";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import AgentIntegrationSettings from "./AgentIntegrationSettings.vue";
-import type { AgentIntegrationConfig, MediaGeneratorSettings } from "../types";
+import type { MediaGeneratorSettings } from "../types";
 import type { SettingItem } from "@/types/settings-renderer";
 import { Bot, RotateCcw, Search } from "lucide-vue-next";
 import { ElMessageBox } from "element-plus";
@@ -40,7 +40,7 @@ const highlightedItemId = ref("");
 const activeGroupCollapses = ref<string[]>([]);
 const activeCollapse = ref([
   ...mediaGeneratorSettingsConfig.map((s) => s.title),
-  "Agent 集成",
+  "Agent 调用",
 ]);
 
 const normalizeText = (text?: string) => (text || "").toLowerCase().trim();
@@ -72,8 +72,7 @@ const itemMatchesSearch = (
 
 const normalizedSearchQuery = computed(() => normalizeText(searchQuery.value));
 
-const agentSearchText =
-  "agent 集成 integration 模型 model 黑名单 blacklist 白名单 whitelist 快速 fast profile 优先级";
+const agentSearchText = "agent 调用 模型 model 渠道 图片 视频 语音 音乐";
 
 const displayedNavigationSections = computed(() => [
   ...mediaGeneratorSettingsConfig.map((section) => ({
@@ -81,7 +80,7 @@ const displayedNavigationSections = computed(() => [
     icon: section.icon,
   })),
   {
-    title: "Agent 集成",
+    title: "Agent 调用",
     icon: Bot,
   },
 ]);
@@ -120,9 +119,9 @@ const searchResults = computed<SearchResultItem[]>(() => {
   if (agentSearchText.toLowerCase().includes(query)) {
     settingsResults.push({
       id: "__agentIntegration",
-      label: "Agent 集成",
-      sectionTitle: "Agent 集成",
-      hint: "配置媒体生成工具对 Agent 的可见模型、优先级和参数说明",
+      label: "Agent 调用",
+      sectionTitle: "Agent 调用",
+      hint: "绑定 Agent 生成图片、视频、语音和音乐的默认模型",
       isSectionOnly: true,
     });
   }
@@ -236,13 +235,6 @@ const updateActiveSectionFromScroll = () => {
 
 const handleUpdate = (newSettings: any) => {
   store.settings = newSettings;
-};
-
-const handleAgentConfigUpdate = (agentConfig: AgentIntegrationConfig) => {
-  store.settings = {
-    ...store.settings,
-    agentConfig,
-  };
 };
 
 const handleReset = async () => {
@@ -400,20 +392,19 @@ watch(
           </el-collapse-item>
 
           <el-collapse-item
-            name="Agent 集成"
+            name="Agent 调用"
             class="settings-section"
-            data-settings-section-title="Agent 集成"
+            data-settings-section-title="Agent 调用"
           >
             <template #title>
               <div class="collapse-title">
                 <el-icon><Bot /></el-icon>
-                <span>Agent 集成</span>
+                <span>Agent 调用</span>
               </div>
             </template>
             <div class="section-content">
               <AgentIntegrationSettings
-                :config="store.settings.agentConfig"
-                @update="handleAgentConfigUpdate"
+                :legacy-config="store.settings.agentConfig"
               />
             </div>
           </el-collapse-item>

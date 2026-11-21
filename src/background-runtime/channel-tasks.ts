@@ -25,6 +25,7 @@ import type {
 import { isAbortError, isTimeoutError } from "../llm-apis/errors";
 import { waitForOwnerOperation } from "../utils/waitForOwnerOperation";
 import type {
+  ChannelTaskChatOptions,
   ChannelTaskEvent,
   ChannelTaskEventPayload,
   ChannelTaskFailure,
@@ -341,6 +342,9 @@ type Task = {
   expiresAt?: number;
   done?: Promise<void>;
   admitted?: Promise<void>;
+  onMediaProgress?: (
+    progress: import("../llm-apis/types").MediaProgressUpdate
+  ) => void;
   recordWarning?: ChannelTaskRead["recordWarning"];
 };
 
@@ -432,6 +436,50 @@ export class ChannelTaskRuntime {
     await this.tasks.get(metadata.requestId)?.admitted;
     return metadata;
   }
+  /** Agent-owned invocation, using the same task, channel routing and importer as the workbench. */
+  async runMedia(
+    options: ChannelTaskChatOptions,
+    output: NonNullable<ChannelTaskSubmit["mediaOutput"]>,
+    scope: ChannelTaskSubmit["scope"],
+    signal: AbortSignal,
+    onMediaProgress: NonNullable<Task["onMediaProgress"]>
+  ) {
+    await this.ready();
+    signal.throwIfAborted();
+    const ref = this.submit(
+      {
+        ownerId: this.ownerId,
+        requestId: `${this.now()}:${randomUUID()}`,
+        request: { kind: "chat", options },
+        mediaOutput: output,
+        scope,
+      },
+      onMediaProgress
+    );
+    const task = this.tasks.get(ref.requestId)!;
+    const abort = () => task.abort.abort(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    try {
+      await task.done;
+      signal.throwIfAborted();
+      if (
+        task.metadata.status === "succeeded" &&
+        task.result &&
+        "content" in task.result &&
+        task.result.generatedAssets
+      )
+        return task.result.generatedAssets;
+      throw new ChannelTaskError(
+        task.error?.code ?? "MEDIA_GENERATION_FAILED",
+        task.error?.message ?? "媒体生成未完成"
+      );
+    } finally {
+      signal.removeEventListener("abort", abort);
+      // The parent tool owns the durable result; keep the channel journal only if release fails.
+      await this.releasePersisted(ref).catch(() => {});
+    }
+  }
   private archived(value: unknown) {
     const ref = identity(value);
     this.prune();
@@ -491,7 +539,10 @@ export class ChannelTaskRuntime {
       throw new ChannelTaskError("TASK_NOT_FOUND", "请求记录已过期或不存在");
     return task;
   }
-  submit(value: unknown): ChannelTaskMetadata {
+  submit(
+    value: unknown,
+    onMediaProgress?: Task["onMediaProgress"]
+  ): ChannelTaskMetadata {
     this.archive.assertAvailable();
     if (this.closing)
       throw new ChannelTaskError(
@@ -573,6 +624,7 @@ export class ChannelTaskRuntime {
     const task: Task = {
       metadata,
       fingerprint,
+      onMediaProgress,
       abort: new AbortController(),
       sequence: 0,
       resetBefore: 0,
@@ -638,6 +690,11 @@ export class ChannelTaskRuntime {
       snapshot.partialImage = structuredClone(payload.value);
     }
     if (payload.type === "media-progress") {
+      try {
+        task.onMediaProgress?.(payload.value);
+      } catch {
+        /* progress is observational */
+      }
       snapshotBytes +=
         bytes(payload.value) - bytes(snapshot.mediaProgress ?? null);
       snapshot.mediaProgress = structuredClone(payload.value);
@@ -1257,6 +1314,7 @@ export class ChannelTaskRuntime {
     task.eventBytes = 0;
     task.snapshot = { content: "", reasoningContent: "" };
     task.snapshotBytes = 0;
+    delete task.onMediaProgress;
     delete task.diagnostics;
     delete task.execution;
     delete task.result;

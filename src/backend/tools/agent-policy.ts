@@ -20,6 +20,10 @@ import {
   isProcessPermissions,
   type ProcessPermissions,
 } from "../../shared/runtime/process-permissions";
+import {
+  LEGACY_MEDIA_AGENT_TOOL_ID,
+  requiresExplicitMediaMethod,
+} from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
 import {
   migrateSkillAgentConfig,
@@ -118,6 +122,8 @@ export function admitAgentSnapshot(agent: ChatAgent): AgentToolAdmission {
   // Older Agents may predate individual fields; explicit values still pass policy validation.
   const config = structuredClone({ ...DEFAULT_TOOL_CALL_CONFIG, ...saved });
   migrateSkillAgentConfig(config);
+  // Keep the saved legacy binding visible for review without blocking other discovered tools.
+  delete config.toolToggles?.[LEGACY_MEDIA_AGENT_TOOL_ID];
   if (config.decisionArbitration !== undefined)
     assertArguments(config.decisionArbitration);
   const policy: ToolAgentPolicy = {
@@ -256,7 +262,8 @@ export function isAgentMethodEnabled(
   return (
     policy.methodToggles?.[`${toolId}_${method}`] ??
     (!needsExplicitShellSessionBinding(toolId, method) &&
-      !requiresExplicitSkillScript(toolId, method))
+      !requiresExplicitSkillScript(toolId, method) &&
+      !requiresExplicitMediaMethod(toolId, method))
   );
 }
 export function assertAgentBinding(
@@ -286,6 +293,8 @@ export function isRuleApproved(
   return (
     policy.mode === "auto" &&
     ((policy.autoApproveMethods?.[`${toolId}_${method}`] ?? false) ||
-      (policy.autoApproveTools[toolId] ?? policy.defaultAutoApprove))
+      (policy.autoApproveTools[toolId] ??
+        (!requiresExplicitMediaMethod(toolId, method) &&
+          policy.defaultAutoApprove)))
   );
 }

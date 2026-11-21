@@ -207,9 +207,20 @@ export function validateMediaTaskInput(options: Record<string, unknown>) {
       options as unknown as Pick<MediaGenerationOptions, "params">
     );
   }
-  const media = ["prompt", "inputAttachments", "mask", "musicAction"].some(
-    (key) => options[key] !== undefined
-  );
+  if (
+    options.mediaOperation !== undefined &&
+    !["image", "video", "audio", "music"].includes(
+      String(options.mediaOperation)
+    )
+  )
+    throw new TypeError("媒体请求用途无效");
+  const media = [
+    "prompt",
+    "inputAttachments",
+    "mask",
+    "musicAction",
+    "mediaOperation",
+  ].some((key) => options[key] !== undefined);
   if (!media) return;
   if (
     [

@@ -216,6 +216,97 @@ afterEach(async () => {
   if (path.dirname(root) === os.tmpdir())
     await fs.rm(root, { recursive: true, force: true });
 });
+async function createParentSession() {
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    session: {
+      id: "parent-session",
+      name: "Parent",
+      createdAt: "2026-11-08",
+      updatedAt: "2026-11-08",
+      messageCount: 0,
+      rootNodeId: "root",
+      activeLeafId: "root",
+      nodes: {
+        root: {
+          id: "root",
+          parentId: null,
+          childrenIds: [],
+          role: "system",
+          content: [],
+          status: "complete",
+        },
+      },
+      history: [],
+      historyIndex: -1,
+    },
+  });
+  return (await runtime.backend!.sessions.get("parent-session"))!;
+}
+it("persists the dispatch on the parent tool message while the foreground child is still running", async () => {
+  const saved = await createParentSession();
+  const release = deferred();
+  let turns = 0;
+  frames = async function* () {
+    const turn = ++turns;
+    if (turn === 2 || turn === 3) await release.promise;
+    yield frame(
+      turn === 1
+        ? ["background", "foreground"]
+            .map(
+              (mode) =>
+                `<<<[TOOL_REQUEST]>>>\ntool_name:「始」sub-agent「末」,\ncommand:「始」ask「末」,\nrequest_id:「始」same「末」,\nagentId:「始」child「末」,\nmessage:「始」investigate「末」,\nmode:「始」${mode}「末」\n<<<[END_TOOL_REQUEST]>>>`
+            )
+            .join("\n")
+        : "done"
+    );
+    yield "data: [DONE]\n\n";
+  };
+  const receipt = await runtime.chatGenerations!.submit({
+    operationId: crypto.randomUUID(),
+    sessionId: saved.detail.id,
+    expectedSessionRevision: saved.detail.repositoryRevision!,
+    targetNodeId: "root",
+    mode: "send",
+    input: { text: "delegate" },
+    agent: { id: "parent" },
+  });
+  const readCall = async () =>
+    Object.values(
+      (await runtime.backend!.sessions.get(saved.detail.id))!.detail.nodes
+    ).find((node) => node.role === "tool")?.metadata?.toolCalls?.[1];
+  try {
+    const active = await until(
+      readCall,
+      (call) =>
+        !!call?.resultMetadata?.backgroundTask && call.status === "executing"
+    );
+    const link = active!.resultMetadata!.backgroundTask as {
+      taskId: string;
+      childSessionId: string;
+    };
+    expect(await snapshot(link.taskId)).toMatchObject({
+      childSessionId: link.childSessionId,
+      parentSessionId: saved.detail.id,
+    });
+    release.resolve();
+    await until(
+      () => runtime.backend!.sessions.generations.get(receipt.id),
+      (run) => run.status === "completed"
+    );
+    expect((await readCall())?.resultMetadata?.backgroundTask).toMatchObject(
+      link
+    );
+    const calls = Object.values(
+      (await runtime.backend!.sessions.get(saved.detail.id))!.detail.nodes
+    ).find((node) => node.role === "tool")!.metadata!.toolCalls!;
+    expect(calls.map((c) => c.requestId)).toEqual(["same", "same"]);
+    expect(calls[0].resultMetadata?.backgroundTask).not.toMatchObject(link);
+  } finally {
+    release.resolve();
+  }
+});
 it("runs a foreground subtask through the production generation owner and returns a durable link", async () => {
   const handle = result(await ask({ agentId: "child", message: "work" }));
   expect(handle.response).toBe("child reply");
@@ -422,32 +513,7 @@ it("materializes the bundled baseline and preserves edits and disabled state", a
 });
 it("recovers a completed generation whose subtask settlement was interrupted and delivers only once", async () => {
   // Attach trusted backend provenance without asking the transport to fabricate a second execution engine.
-  await runtime.backend!.sessions.save({
-    operationId: crypto.randomUUID(),
-    expectedRevision: null,
-    session: {
-      id: "parent-session",
-      name: "Parent",
-      createdAt: "2026-11-08",
-      updatedAt: "2026-11-08",
-      messageCount: 0,
-      rootNodeId: "root",
-      activeLeafId: "root",
-      nodes: {
-        root: {
-          id: "root",
-          parentId: null,
-          childrenIds: [],
-          role: "system",
-          content: [],
-          status: "complete",
-        },
-      },
-      history: [],
-      historyIndex: -1,
-    },
-  });
-  const saved = (await runtime.backend!.sessions.get("parent-session"))!;
+  const saved = await createParentSession();
   const config = await runtime.configuration!.load();
   config.profiles[0].models.push({
     id: "temporary",

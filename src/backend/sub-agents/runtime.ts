@@ -410,6 +410,11 @@ export class SubAgentRuntime {
       .catch(() => {});
     let record = await admission;
     if (mode === "foreground") {
+      if (!subAgentTerminal(record.snapshot.state))
+        context.reportProgress("子任务已受理", undefined, {
+          taskId: record.snapshot.taskId,
+          childSessionId: record.snapshot.childSessionId,
+        });
       const cancel = () => {
         void this.cancel(record.snapshot.taskId).catch(() => {});
       };

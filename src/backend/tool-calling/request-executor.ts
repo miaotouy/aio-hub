@@ -17,7 +17,7 @@ import type {
   ToolExecutionResult,
   ToolApprovalResult,
   ToolApprovalSecurityContext,
-  ToolCallStatus,
+  ToolStatusObserver,
 } from "../../shared/tool-calling/types";
 import type { ToolCallConfig } from "../../shared/agents/types";
 import { stringifyToolResult } from "../../utils/toolResult";
@@ -35,7 +35,7 @@ export interface ExecutorOptions {
     request: ParsedToolRequest,
     security?: ToolApprovalSecurityContext
   ) => Promise<ToolApprovalResult | boolean>;
-  onStatusChange?: (requestId: string, status: ToolCallStatus) => void;
+  onStatusChange?: ToolStatusObserver;
 }
 function failure(
   request: ParsedToolRequest,
@@ -164,6 +164,17 @@ async function executeSingle(
     const task = await client.waitForTask(receipt.id, {
       signal: options.signal,
       onProgress: (current) => {
+        const data = current.progress?.data;
+        const dispatch =
+          current.toolId === "sub-agent" &&
+          current.method === "ask" &&
+          data &&
+          typeof data === "object" &&
+          !Array.isArray(data) &&
+          typeof data.taskId === "string" &&
+          typeof data.childSessionId === "string"
+            ? { taskId: data.taskId, childSessionId: data.childSessionId }
+            : undefined;
         if (
           !["completed", "failed", "cancelled", "interrupted"].includes(
             current.status
@@ -173,7 +184,8 @@ async function executeSingle(
             request.requestId,
             current.status === "waitingApproval"
               ? "awaiting_approval"
-              : "executing"
+              : "executing",
+            dispatch
           );
       },
       ...(options.onBeforeExecute
@@ -239,13 +251,22 @@ export function createToolRequestExecutor(client: ToolRequestClient) {
     requests: ParsedToolRequest[],
     options: ExecutorOptions
   ): Promise<ToolExecutionResult[]> {
-    if (options.config.parallelExecution)
-      return Promise.all(
-        requests.map((request) => executeSingle(request, options, client))
+    // An explicit protocol request ID may be reused in the same message.
+    const execute = (request: ParsedToolRequest, index: number) =>
+      executeSingle(
+        request,
+        {
+          ...options,
+          onStatusChange: (id, status, dispatch) =>
+            options.onStatusChange?.(id, status, dispatch, index),
+        },
+        client
       );
+    if (options.config.parallelExecution)
+      return Promise.all(requests.map(execute));
     const results: ToolExecutionResult[] = [];
-    for (const request of requests)
-      results.push(await executeSingle(request, options, client));
+    for (const [index, request] of requests.entries())
+      results.push(await execute(request, index));
     return results;
   };
 }

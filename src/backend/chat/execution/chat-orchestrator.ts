@@ -22,7 +22,7 @@ import type {
   ParsedToolRequest,
   ToolApprovalResult,
   ToolApprovalSecurityContext,
-  ToolCallStatus,
+  ToolStatusObserver,
   ToolCallCycleResult,
 } from "../../../shared/tool-calling/types";
 import type { ToolContext } from "@/services/types";
@@ -52,7 +52,7 @@ export interface ChatOrchestrationPorts {
           security?: ToolApprovalSecurityContext
         ) => Promise<ToolApprovalResult | boolean>)
       | undefined,
-    status: (requestId: string, status: ToolCallStatus) => void,
+    status: ToolStatusObserver,
     agent: ToolContext["agent"],
     delegationDepth: number | undefined,
     modelBinding: ToolContext["modelBinding"],
@@ -358,16 +358,24 @@ export async function runChatOrchestration(
                 });
               }
             : undefined,
-          (requestId, status) => {
+          (requestId, status, dispatch, callIndex) => {
             // 简化回调：仅更新已有节点的元数据状态
             if (toolNode && session.nodes?.[toolNode.id]) {
               const node = session.nodes[toolNode.id];
               if (node.metadata?.toolCalls) {
-                const tc = node.metadata.toolCalls.find(
-                  (t) => t.requestId === requestId
-                );
+                const index =
+                  callIndex ??
+                  node.metadata.toolCalls.findIndex(
+                    (t) => t.requestId === requestId
+                  );
+                const tc = node.metadata.toolCalls[index];
                 if (tc) {
                   tc.status = status;
+                  if (dispatch)
+                    tc.resultMetadata = {
+                      ...tc.resultMetadata,
+                      backgroundTask: dispatch,
+                    };
 
                   // 工具节点在审批期间展示等待，审批通过进入执行态。
                   const hasPendingApproval = node.metadata.toolCalls.some(
@@ -381,9 +389,7 @@ export async function runChatOrchestration(
 
                   // 同步更新助手节点的请求状态
                   const req =
-                    currentAssistantNode.metadata?.toolCallsRequested?.find(
-                      (r) => r.requestId === requestId
-                    );
+                    currentAssistantNode.metadata?.toolCallsRequested?.[index];
                   if (req) req.status = status;
 
                   // 持久化以触发 UI 更新
@@ -442,7 +448,10 @@ export async function runChatOrchestration(
                   status: res.status,
                   durationMs: res.durationMs,
                   rawArgs: cycleResult.parsedRequests[idx]?.args,
-                  resultMetadata: res.metadata,
+                  resultMetadata: {
+                    ...node.metadata?.toolCalls?.[idx]?.resultMetadata,
+                    ...res.metadata,
+                  },
                 })),
               },
             };

@@ -20,7 +20,7 @@ import type {
   ToolExecutionResult,
   ToolApprovalResult,
   ToolApprovalSecurityContext,
-  ToolCallStatus,
+  ToolStatusObserver,
 } from "../../shared/tool-calling/types";
 import type { ToolContext } from "@/services/types";
 
@@ -36,7 +36,7 @@ export interface ToolCallEngineOptions {
     request: ParsedToolRequest,
     security?: ToolApprovalSecurityContext
   ) => Promise<ToolApprovalResult | boolean>;
-  onStatusChange?: (requestId: string, status: ToolCallStatus) => void;
+  onStatusChange?: ToolStatusObserver;
 }
 
 /**

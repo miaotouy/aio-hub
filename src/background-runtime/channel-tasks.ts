@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { RepositoryOwnerScope } from "../shared/runtime/repository-owner";
+import type { createMediaAssetImporter } from "./media-generation";
 import type { ChannelTaskRecords } from "./channel-task-records";
 import { ChannelPreviewAssets } from "./channel-preview-assets";
 import { ChannelInputAssets } from "./channel-input-assets";
@@ -38,6 +39,7 @@ import type {
 type Scope = Awaited<ReturnType<ChannelModelServices["createScope"]>>;
 type Ports = Pick<ChannelModelServices, "createScope"> & {
   records?: ChannelTaskRecords;
+  importGeneratedMedia?: ReturnType<typeof createMediaAssetImporter>;
   createProbeScope?(
     id: string,
     options: Parameters<ChannelModelServices["createScope"]>[0]
@@ -185,6 +187,29 @@ function submitInput(
     Object.keys(options).some((key) => !["requestId", "timeout"].includes(key))
   )
     throw invalid();
+  if (input.mediaOutput !== undefined) {
+    const media = record(input.mediaOutput);
+    if (
+      request.kind !== "chat" ||
+      input.probeId ||
+      typeof media.taskId !== "string" ||
+      !/^[a-zA-Z0-9_-]{1,80}$/.test(media.taskId) ||
+      !["image", "video", "speech", "music"].includes(String(media.type)) ||
+      (media.downloadTimeout !== undefined &&
+        typeof media.downloadTimeout !== "number")
+    )
+      throw invalid();
+    if (media.tags !== undefined) {
+      const tags = record(media.tags);
+      if (
+        typeof tags.includePromptComment !== "boolean" ||
+        typeof tags.includeModelInfo !== "boolean" ||
+        (tags.author !== undefined &&
+          (typeof tags.author !== "string" || tags.author.length > 512))
+      )
+        throw invalid();
+    }
+  }
   const profileId =
     request.kind === "chat" ? options.profileId : request.profileId;
   if ((profileId as string).length > 256) throw invalid();
@@ -475,6 +500,11 @@ export class ChannelTaskRuntime {
       );
     const { input, fingerprint } = submitInput(value, this.limits.requestBytes);
     this.assertOwner(input);
+    if (input.mediaOutput && !this.ports.importGeneratedMedia)
+      throw new ChannelTaskError(
+        "MEDIA_LIBRARY_UNAVAILABLE",
+        "后台资产库不可用，请重启应用后重试"
+      );
     this.prune();
     const known = this.tasks.get(input.requestId);
     if (known) {
@@ -785,10 +815,46 @@ export class ChannelTaskRuntime {
       void operation.catch((error) => {
         executionError = error;
       });
-      const result = await waitForOwnerOperation<
+      let result = await waitForOwnerOperation<
         NonNullable<ChannelTaskRead["result"]>
       >(() => operation!, signal);
       signal.throwIfAborted();
+      if (
+        input.mediaOutput &&
+        input.request.kind === "chat" &&
+        "content" in result
+      ) {
+        // A provider timeout does not consume the separate download/import budget.
+        clearTimeout(timer);
+        this.event(task, {
+          type: "media-progress",
+          value: {
+            status: "generating",
+            progress: 90,
+            statusText: "正在入库资产…",
+          },
+        });
+        try {
+          const generatedAssets = await this.ports.importGeneratedMedia!(
+            input.mediaOutput,
+            input.request.options,
+            result,
+            signal
+          );
+          signal.throwIfAborted();
+          result = {
+            content: result.content,
+            channelExecution: result.channelExecution,
+            generatedAssets,
+          };
+        } catch (error) {
+          signal.throwIfAborted();
+          throw new ChannelTaskError(
+            "MEDIA_IMPORT_FAILED",
+            error instanceof Error ? error.message : "生成资产入库失败"
+          );
+        }
+      }
       const projected = this.outputs.project(task.metadata.requestId, result);
       const execution = projected.channelExecution ?? task.execution;
       if (execution) {

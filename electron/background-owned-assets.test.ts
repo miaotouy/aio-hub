@@ -3,6 +3,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createServer } from "node:http";
+import { createBackgroundChannelClient } from "../src/services/background-channel-client";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -132,6 +134,104 @@ const importText = (value: string) =>
     originalName: "fixture.txt",
     options: {},
   }) as Promise<Asset>;
+it("returns the stored image from the Worker after downloading provider output", async () => {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64"
+  );
+  let origin: string;
+  const server = createServer((req, res) => {
+    req.resume();
+    if (req.url === "/v1/images/generations")
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ data: [{ url: origin + "/download" }] }));
+    else if (req.url === "/download")
+      res.writeHead(302, { location: "/pixel.png" }).end();
+    else if (req.url === "/pixel.png")
+      res.writeHead(200, { "content-type": "image/png" }).end(png);
+    else res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  origin = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
+  try {
+    const call = <T>(method: string, payload: unknown) =>
+      runtime.call(1, method, payload) as Promise<T>;
+    const initial = await call<{ revision: string }>(
+      "configuration.load",
+      null
+    );
+    await call("configuration.save", {
+      expectedRevision: initial.revision,
+      profiles: [
+        {
+          id: "local-image",
+          name: "Fixture image",
+          type: "openai",
+          enabled: true,
+          baseUrl: origin + "/v1",
+          apiKeys: ["fixture-key"],
+          models: [
+            {
+              id: "image",
+              name: "Image",
+              capabilities: { imageGeneration: true },
+            },
+          ],
+        },
+      ],
+    });
+    const channels = createBackgroundChannelClient({
+      call,
+      getScope: () => ({
+        headers: {
+          appName: "Test",
+          appVersion: "1",
+          userAgent: "Test",
+          secChUa: "",
+          secChUaPlatform: "",
+          acceptLanguage: "zh-CN",
+        },
+      }),
+    });
+    const result = await channels.sendRequest(
+      {
+        profileId: "local-image",
+        modelId: "image",
+        prompt: "test pixel",
+      },
+      { taskId: "fixture-image", type: "image" }
+    );
+    const stored = result.generatedAssets!;
+    expect(stored.assetIds).toEqual([stored.assets[0].id]);
+    expect(result.images).toBeUndefined();
+    const asset = (await client.run("get_asset_by_id", {
+      assetId: stored.assetIds[0],
+    })) as Asset;
+    expect(asset).toMatchObject({
+      name: "generated-fixture-image-0.png",
+      type: "image",
+      mimeType: "image/png",
+      metadata: { derived: { generation: { provider: "media-generator" } } },
+    });
+    const metadata = (await client.run("read_text_file", {
+      relativePath: asset.metadata.derived!.generation.path,
+    })) as string;
+    expect(JSON.parse(metadata)).toMatchObject({
+      prompt: "test pixel",
+      modelId: "image",
+    });
+    const encoded = (await client.run("get_asset_base64", {
+      relativePath: asset.path,
+    })) as string;
+    const storedBytes = Buffer.from(encoded, "base64");
+    expect(storedBytes.subarray(0, 33)).toEqual(png.subarray(0, 33));
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 15000);
+
 it("shares native content and backend catalog reads through Worker restarts", async () => {
   await expect(
     runtime.call(1, "assets.hostRun", { command: "list_all_assets", args: {} })

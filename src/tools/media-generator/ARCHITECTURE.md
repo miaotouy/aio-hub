@@ -127,8 +127,8 @@ sequenceDiagram
     participant Store as mediaGenStore
     participant Manager as useMediaGenerationManager
     participant Rules as useMediaGenParamRules
-    participant LLM as useLlmRequest
-    participant Asset as useAssetManager
+    participant LLM as 后台渠道任务
+    participant Asset as 后台资产目录
 
     Store ->> Manager: executeGeneration(task, contextMessages, config)
     Manager ->> Manager: 放入全局并发队列
@@ -138,13 +138,12 @@ sequenceDiagram
     Rules -->> Manager: 清洁后的参数
     Manager ->> Manager: applyContextRules(contextMessages, task)
     Manager ->> Manager: 构造请求参数
-    Manager ->> LLM: sendRequest(options)
-    LLM -->> Manager: LlmResponse { images, videos, audios }
-    Manager ->> Manager: handleResponseAssets(taskId, response, type)
-    Manager ->> Asset: importAssetFromBytes(data, filename, origin)
-    Asset -->> Manager: Asset 对象
-    Manager ->> Manager: embedMetadata(bytes, mimeType, genData)
-    Manager ->> Manager: persistDerivedData(asset, metadata)
+    Manager ->> LLM: sendRequest(options, mediaOutput)
+    LLM ->> LLM: 生成并等待上游结果
+    LLM ->> LLM: 下载或解码媒体，写入文件元数据
+    LLM ->> Asset: 导入文件并关联生成参数
+    Asset -->> LLM: Asset 对象
+    LLM -->> Manager: generatedAssets { assets, assetIds }
     Manager ->> Store: updateTaskStatus(taskId, "completed", { resultAssets })
 ```
 
@@ -172,19 +171,16 @@ sequenceDiagram
 
 #### 2.2.4. 资产处理 (Asset Handling)
 
-`handleResponseAssets` 处理 LLM 返回的媒体数据：
+桌面工作台通过 `mediaOutput` 指定入库目标。后台渠道任务收到 `images`、`videos` 或 `audios` 后，由 [资产入库适配](../../background-runtime/media-generation.ts)调用 `storeGeneratedMedia`：
 
-1. 提取 `response.images` / `response.videos` / `response.audios`
-2. 对每个项目：
-   - 解码 `b64_json` 或通过 `url` 获取二进制数据
-   - 使用 `embedMetadata` 将生成参数内嵌到文件元数据中
-   - 调用 `importAssetFromBytes` 导入资产管理系统
-   - 持久化衍生数据到 `derived/media-generator/{date}/{assetId}.json`
-3. 更新任务状态，关联结果资产
+1. 解码内嵌媒体，或下载上游的 HTTP(S) 结果。上游请求和下载入库各有超时预算，取消信号贯穿两段。
+2. 在文件中嵌入生成参数；按配置写入 MP3/WAV 标准音频标签。
+3. 导入统一资产目录，将生成参数写入 `derived/media-generator/{date}/{assetId}.json` 并关联资产。
+4. 渠道任务终态返回资产对象和 ID，工作台直接更新任务卡。没有后台运行时时，工作台沿用同一套入库算法及前端资产适配。
 
 ### 2.3. 结果展示
 
-视频任务支持预览海报与悬停播放，完成任务卡可直接打开文件位置；音频任务的波形加载与持久化纳入任务卡展示。结果展示与衍生数据在 `handleResponseAssets` 中统一处理，不分散在各组件中。
+视频任务支持预览海报与悬停播放，完成任务卡可直接打开文件位置；音频任务的波形加载与持久化纳入任务卡展示。任务卡凭资产引用展示产物，生成参数由入库阶段统一写入。
 
 ### 2.4. 重试/分支流
 
@@ -356,7 +352,7 @@ graph TD
   - `executeGeneration(task, contextMessages?, config?)`: 进入全局并发队列并执行生成（核心方法）
   - `startGenerationWithTask(task)`: 直接从现有 Task 启动（用于重试）
   - `abortTask(taskId)` / `abortAll()`: 取消排队任务或中止运行中任务
-  - `handleResponseAssets(taskId, response, type)`: 处理响应资产
+  - 以后台返回的资产引用更新任务结果
 
 生成队列由模块级状态维护，所有媒体工作区实例共享 `maxConcurrentTasks` 上限。设置变化会动态唤醒队列；`autoCleanCompleted` 开启时，已完成任务在 5 分钟后从全局任务池移除，但会话树中的结果节点保留。应用启动时，持久化的 `pending` / `processing` 任务会恢复为 `error`，因为远程媒体请求不支持跨进程续接。
 
@@ -652,7 +648,7 @@ sequenceDiagram
     participant Store as mediaGenStore
     participant Manager as useMediaGenerationManager
     participant Rules as useMediaGenParamRules
-    participant LLM as useLlmRequest
+    participant LLM as 后台渠道任务
     participant AssetMgr as 资产管理器
     participant TaskMgr as useMediaTaskManager
 
@@ -668,19 +664,14 @@ sequenceDiagram
     Note over Manager: 构建多轮会话上下文
     Manager ->> Manager: applyContextRules(contextMessages, task)
 
-    Manager ->> LLM: sendRequest(options)
-    Note over LLM: 流式预览图回调 (openai-responses)
-    LLM -->> Manager: LlmResponse { images, videos, audios, revisedPrompt, seed }
-
-    Manager ->> Manager: handleResponseAssets(taskId, response, type)
-
+    Manager ->> LLM: sendRequest(options, mediaOutput)
+    Note over LLM: 返回预览图与上游轮询进度
     loop 每个响应媒体项
-        Manager ->> Manager: decodeBase64 / fetch URL
-        Manager ->> Manager: embedMetadata(bytes, mimeType, genData)
-        Manager ->> AssetMgr: importAssetFromBytes(bytes, filename)
-        AssetMgr -->> Manager: Asset
-        Manager ->> Manager: persistDerivedData(asset, metadata)
+        LLM ->> LLM: 下载或解码媒体，写入生成参数
+        LLM ->> AssetMgr: 导入文件并关联衍生数据
+        AssetMgr -->> LLM: Asset
     end
+    LLM -->> Manager: generatedAssets { assets, assetIds }
 
     Manager ->> TaskMgr: updateTaskStatus(taskId, "completed", { resultAssets, resultAssetIds })
 ```

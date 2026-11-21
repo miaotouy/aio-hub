@@ -39,6 +39,8 @@ import type {
 import type { LlmProfile } from "../types/llm-profiles";
 import { hashApiKey } from "../utils/llm-secret/apiKeyHash";
 import { createChannelDiagnosticReceiver } from "./channel-diagnostic-receiver";
+import type { MediaAssetOutput } from "../shared/runtime/media-generation";
+
 export interface BackgroundChannelClientPorts {
   call<T>(method: string, payload: unknown): Promise<T>;
   getScope(): ChannelTaskSubmit["scope"] | Promise<ChannelTaskSubmit["scope"]>;
@@ -77,7 +79,8 @@ export function createBackgroundChannelClient(
       options: LlmRequestOptions | MediaGenerationOptions,
       embedding?: EmbeddingRequestOptions,
       probeId?: string,
-      modelList = false
+      modelList = false,
+      mediaOutput?: MediaAssetOutput
     ): Promise<LlmResponse | EmbeddingResponse> {
       options.signal?.throwIfAborted();
       const [info, scope] = await Promise.all([
@@ -112,6 +115,9 @@ export function createBackgroundChannelClient(
         scope: JSON.parse(JSON.stringify(scope)),
         keyId: apiKey ? hashApiKey(apiKey) : undefined,
         ...(probeId ? { probeId } : {}),
+        ...(mediaOutput
+          ? { mediaOutput: JSON.parse(JSON.stringify(mediaOutput)) }
+          : {}),
         captureDiagnostics: !!(
           transportObserver ||
           requestCapture ||
@@ -508,8 +514,17 @@ export function createBackgroundChannelClient(
             id
           ) as Promise<EmbeddingResponse>
       ),
-    sendRequest: (options: LlmRequestOptions | MediaGenerationOptions) =>
-      tasks.execute(options) as Promise<LlmResponse>,
+    sendRequest: (
+      options: LlmRequestOptions | MediaGenerationOptions,
+      mediaOutput?: MediaAssetOutput
+    ) =>
+      tasks.execute(
+        options,
+        undefined,
+        undefined,
+        false,
+        mediaOutput
+      ) as Promise<LlmResponse>,
     sendEmbedding: (profileId: string, options: EmbeddingRequestOptions) =>
       tasks.execute(
         {

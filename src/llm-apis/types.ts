@@ -570,6 +570,8 @@ export type Annotation = UrlCitation | FileCitation;
  * LLM 响应结果
  */
 export interface LlmResponse {
+  /** Present only for desktop workbench media tasks; raw output remains in the Worker. */
+  generatedAssets?: import("../shared/runtime/media-generation").MediaAssetResult;
   musicCoverPreprocess?: import("./adapters/minimax-music/types").CoverPreprocessResponse;
   /** Provider discovery response owned by a channel task. */
   modelList?: import("@aiohub/llm-core").ModelListResponse;

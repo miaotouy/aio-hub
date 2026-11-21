@@ -21,6 +21,11 @@ import {
   Tags,
 } from "lucide-vue-next";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
+import {
+  DEFAULT_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
+  MIN_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
+  MAX_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
+} from "../../shared/runtime/media-generation";
 import type { SettingsSection } from "@/types/settings-renderer";
 import type {
   MediaGeneratorSettings,
@@ -106,23 +111,12 @@ const DEFAULT_TARGET_LANG_LIST = MEDIA_GENERATOR_TARGET_LANG_OPTIONS.map(
   (option) => option.value
 );
 
-export const DEFAULT_MEDIA_ASSET_DOWNLOAD_TIMEOUT = 120_000;
-export const MIN_MEDIA_ASSET_DOWNLOAD_TIMEOUT = 10_000;
-export const MAX_MEDIA_ASSET_DOWNLOAD_TIMEOUT = 1_200_000;
-
-export function normalizeMediaAssetDownloadTimeout(value: unknown): number {
-  const numericValue = Number(value);
-  if (!Number.isFinite(numericValue)) {
-    return DEFAULT_MEDIA_ASSET_DOWNLOAD_TIMEOUT;
-  }
-  return Math.min(
-    MAX_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
-    Math.max(
-      MIN_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
-      Math.round(numericValue / 1000) * 1000
-    )
-  );
-}
+export {
+  DEFAULT_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
+  MIN_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
+  MAX_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
+  normalizeMediaAssetDownloadTimeout,
+} from "../../shared/runtime/media-generation";
 
 function createDefaultPromptOptimization(): PromptOptimizationConfig {
   return {

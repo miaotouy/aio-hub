@@ -185,6 +185,26 @@ describe("media generation queue", () => {
     expect(sendRequest).toHaveBeenCalledTimes(1);
   });
 
+  it("uses the asset returned by the desktop task without importing it again", async () => {
+    const task = makeTask("desktop-result");
+    const taskManager = useMediaTaskManager();
+    taskManager.addTask(task);
+    const asset = { id: "stored-image", type: "image", mimeType: "image/png" };
+    importAssetFromBytes.mockClear();
+    sendRequest.mockReset();
+    sendRequest.mockResolvedValue({
+      content: "",
+      generatedAssets: { assets: [asset], assetIds: [asset.id] },
+    });
+    await useMediaGenerationManager().executeGeneration(task);
+    expect(taskManager.getTask(task.id)).toMatchObject({
+      status: "completed",
+      resultAssetIds: [asset.id],
+      resultAsset: asset,
+    });
+    expect(importAssetFromBytes).not.toHaveBeenCalled();
+  });
+
   it("imports encoded image results with their returned MIME-derived extension", async () => {
     const task = makeTask("webp-result");
     const taskManager = useMediaTaskManager();

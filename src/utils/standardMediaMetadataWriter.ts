@@ -12,10 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { createModuleLogger } from "@/utils/logger";
-
-const logger = createModuleLogger("utils/standardMediaMetadataWriter");
-
 export interface StandardMediaMetadata {
   title?: string;
   artist?: string;
@@ -55,9 +51,6 @@ export async function writeStandardMediaMetadata(
     return writeWavInfoMetadata(buffer, normalizedMetadata);
   }
 
-  logger.debug("standard metadata write skipped for unsupported audio format", {
-    mimeType,
-  });
   return buffer;
 }
 
@@ -106,9 +99,6 @@ function writeId3v23Metadata(
   result.set(frameBytes, header.length);
   result.set(original, header.length + frameBytes.length);
 
-  logger.info("wrote MP3 ID3 standard metadata", {
-    frameCount: frames.length,
-  });
   return result.buffer;
 }
 
@@ -170,7 +160,6 @@ function writeWavInfoMetadata(
     textDecoder.decode(original.subarray(0, 4)) !== "RIFF" ||
     textDecoder.decode(original.subarray(8, 12)) !== "WAVE"
   ) {
-    logger.debug("WAV INFO write skipped because file is not RIFF/WAVE");
     return buffer;
   }
 
@@ -197,9 +186,6 @@ function writeWavInfoMetadata(
   result.set(listChunk, original.length);
   writeUint32LE(result, 4, result.length - 8);
 
-  logger.info("wrote WAV INFO standard metadata", {
-    chunkCount: infoChunks.length,
-  });
   return result.buffer;
 }
 

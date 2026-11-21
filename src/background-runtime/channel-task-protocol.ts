@@ -12,6 +12,7 @@ import type {
 } from "../llm-apis/embedding-types";
 import type { ModelScopeOptions } from "../llm-apis/execution/modelServices";
 import type { BackgroundJsRuntimeError } from "./protocol";
+import type { MediaAssetOutput } from "../shared/runtime/media-generation";
 
 /** Local desktop channel tasks. Credentials and diagnostic callbacks use separate capabilities. */
 export type ChannelTaskChatOptions = Omit<
@@ -39,6 +40,8 @@ export type ChannelTaskSubmit = {
   /** Single-use sensitive draft reference obtained through configuration.prepareProbe. */
   probeId?: string;
   captureDiagnostics?: boolean;
+  /** Workbench generation completes after media has been stored in the asset library. */
+  mediaOutput?: MediaAssetOutput;
   /** Single-use, task-bound reference for a large normalized request body. */
   inputId?: string;
   /** Client presentation identity only; network and VCP preferences are Worker-owned. */

@@ -33,8 +33,6 @@ import { getImageDimensions, resizeImage } from "@/utils/imageProcessor";
 import { DEFAULT_MEDIA_TIMEOUT, fetchWithTimeout } from "@/llm-apis/common";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { embedMetadata } from "@/utils/mediaMetadataManager";
-import { writeStandardMediaMetadata } from "@/utils/standardMediaMetadataWriter";
 import { useUserProfileStore } from "@/tools/llm-chat/stores/userProfileStore";
 import {
   DEFAULT_MEDIA_ASSET_DOWNLOAD_TIMEOUT,
@@ -55,21 +53,14 @@ import type {
   MediaProgressUpdate,
   LlmMessage,
   LlmMessageContent,
-  LlmResponse,
 } from "@/llm-apis/common";
 import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import type { Asset } from "@/types/asset-management";
+import { storeGeneratedMedia } from "../services/storeGeneratedMedia";
+import type { MediaAssetOutput } from "../../../shared/runtime/media-generation";
 
 const logger = createModuleLogger("media-generator/manager");
 const errorHandler = createModuleErrorHandler("media-generator/manager");
-
-/**
- * 入库阶段（IPC 导入 + 缩略图生成 + 衍生数据写入）的整体兜底预算。
- * 远程下载按资产数单独计价，这里只覆盖下载之外最慢的导入链路；
- * 若某个资产入库的 IPC promise 永不 settle（如大 payload 序列化卡死），
- * watchdog 会强制把任务落为 error，而不是永远停在「正在入库资产」。
- */
-const ASSET_IMPORT_STAGE_EXTRA_BUDGET_MS = 120_000;
 
 type MediaGenerationConfig = {
   timeout?: number;
@@ -145,12 +136,8 @@ export function useMediaGenerationManager() {
   const taskManager = useMediaTaskManager();
   const userProfileStore = useUserProfileStore();
   const { sendRequest } = useLlmRequest();
-  const {
-    importAssetFromBytes,
-    importAssetFromPath,
-    getAssetBasePath,
-    getAssetBinary,
-  } = useAssetManager();
+  const { importAssetFromBytes, getAssetBasePath, getAssetBinary } =
+    useAssetManager();
   const { profiles: allProfiles } = useLlmProfiles();
   const {
     getModelParamRules,
@@ -700,46 +687,68 @@ export function useMediaGenerationManager() {
         progress: 30,
       });
 
-      const response = await sendRequest({
-        ...finalOptions,
-        inspectorContext: {
-          toolName: "media-generator",
-          sessionId: taskId,
-          purpose: "media-gen",
+      const downloadTimeout = normalizeMediaAssetDownloadTimeout(
+        config?.assetDownloadTimeout
+      );
+      const profile = userProfileStore.globalProfile;
+      const writeTags = config?.metadataWrite;
+      const output: MediaAssetOutput = {
+        taskId,
+        type,
+        downloadTimeout,
+        ...(writeTags?.enabled
+          ? {
+              tags: {
+                author: writeTags.includeUserAsAuthor
+                  ? profile?.displayName?.trim() || profile?.name?.trim()
+                  : undefined,
+                includePromptComment: writeTags.includePromptComment,
+                includeModelInfo: writeTags.includeModelInfo,
+              },
+            }
+          : {}),
+      };
+      const response = await sendRequest(
+        {
+          ...finalOptions,
+          inspectorContext: {
+            toolName: "media-generator",
+            sessionId: taskId,
+            purpose: "media-gen",
+          },
+          signal: controller.signal,
         },
-        signal: controller.signal,
-      });
-
-      taskManager.updateTaskStatus(taskId, "processing", {
-        statusText: "生成成功，正在入库资产...",
-        progress: 90,
-      });
-
-      // 入库链路（下载 + IPC 导入 + 缩略图 + 衍生数据）整体套一层 watchdog：
-      // 任一环节的 IPC promise 永不 settle 时强制报错，避免任务永远卡在「正在入库资产」。
-      const assetStageBudgetMs =
-        normalizeMediaAssetDownloadTimeout(config?.assetDownloadTimeout) *
-          responseItemsCount(response) +
-        ASSET_IMPORT_STAGE_EXTRA_BUDGET_MS;
-      await raceWithTimeout(
-        handleResponseAssets(
-          taskId,
-          response,
-          type,
-          config?.metadataWrite,
-          controller.signal,
-          normalizeMediaAssetDownloadTimeout(config?.assetDownloadTimeout)
-        ),
-        assetStageBudgetMs,
-        () =>
-          new Error(
-            `资产入库超时（${Math.round(assetStageBudgetMs / 1000)} 秒未完成），已终止任务`
-          )
+        output
       );
 
+      if (!response.generatedAssets) {
+        taskManager.updateTaskStatus(taskId, "processing", {
+          statusText: "正在入库资产...",
+          progress: 90,
+        });
+      }
+      const result =
+        response.generatedAssets ??
+        (await storeGeneratedMedia(
+          { ...task.input, output },
+          response,
+          {
+            download: (url, signal) =>
+              fetchAsArrayBuffer(url, signal, downloadTimeout),
+            importBytes: importAssetFromBytes,
+            writeDerived: persistDerivedData,
+            logger,
+          },
+          controller.signal
+        ));
+      controller.signal.throwIfAborted();
       taskManager.updateTaskStatus(taskId, "completed", {
         statusText: "生成完成",
         progress: 100,
+        resultAssetIds: result.assetIds,
+        resultAssets: result.assets,
+        resultAssetId: result.assetIds[0],
+        resultAsset: result.assets[0],
       });
     } catch (error: any) {
       if (error.name === "AbortError") {
@@ -865,264 +874,10 @@ export function useMediaGenerationManager() {
   /**
    * 处理响应中的资产并导入系统
    */
-  const handleResponseAssets = async (
-    taskId: string,
-    response: LlmResponse,
-    type: MediaTaskType,
-    metadataWrite?: MediaMetadataWriteSettings,
-    signal?: AbortSignal,
-    assetDownloadTimeout = DEFAULT_MEDIA_ASSET_DOWNLOAD_TIMEOUT
-  ) => {
-    const task = taskManager.getTask(taskId);
-    if (!task) return;
-
-    // 1. 提取所有资产数据
-    const resultAssets: any[] = [];
-    type ResponseAssetType = "image" | "video" | "audio";
-    const responseItems: Array<{ item: any; type: ResponseAssetType }> = [
-      ...(response.images || []).map((item) => ({
-        item,
-        type: "image" as const,
-      })),
-      ...(response.videos || []).map((item) => ({
-        item,
-        type: "video" as const,
-      })),
-      ...(response.audios || []).map((item) => ({
-        item,
-        type: "audio" as const,
-      })),
-    ];
-
-    if (responseItems.length === 0) {
-      logger.warn("响应中没有媒体资产", {
-        taskId,
-        contentPreview: response.content?.slice(0, 300),
-        hasImages: !!response.images?.length,
-        hasVideos: !!response.videos?.length,
-        hasAudios: !!response.audios?.length,
-      });
-      throw new Error(
-        response.content
-          ? `响应中没有媒体资产：${response.content.slice(0, 120)}`
-          : "响应中没有媒体资产"
-      );
-    }
-
-    // 确定元数据
-    const baseMetadata = {
-      prompt: task.input.prompt,
-      negativePrompt: task.input.negativePrompt,
-      modelId: task.input.modelId,
-      params: task.input.params,
-      revisedPrompt: response.revisedPrompt,
-      seed: response.seed,
-      genType: type,
-      version: "1.0.0",
-    };
-
-    for (let i = 0; i < responseItems.length; i++) {
-      const { item, type: itemType } = responseItems[i];
-      let bytes: ArrayBuffer | null = null;
-      let mimeType = "image/png";
-      let extension = "png";
-
-      try {
-        const mediaItem = item as any;
-        if (signal?.aborted) {
-          throw signal.reason || new DOMException("Aborted", "AbortError");
-        }
-        logger.debug("开始处理返回媒体资产", {
-          taskId,
-          index: i,
-          type: itemType,
-          source: mediaItem.b64_json
-            ? "base64"
-            : mediaItem.url
-              ? summarizeUrlForLog(mediaItem.url)
-              : "unknown",
-        });
-        if (itemType === "image") {
-          mimeType = mediaItem.mimeType || "image/png";
-          extension = mimeTypeToExtension(mimeType, "png");
-          if (mediaItem.b64_json) {
-            bytes = decodeBase64ToArrayBuffer(mediaItem.b64_json);
-          } else if (mediaItem.url) {
-            // 某些代理商会在 url 字段里返回内嵌的 data:image/... Base64 数据
-            const dataUrlMatch = parseDataUrl(mediaItem.url);
-            if (dataUrlMatch) {
-              // 从 Data URL 中提取 MIME 和 Base64，直接解码，不走 fetch
-              if (dataUrlMatch.mimeType) mimeType = dataUrlMatch.mimeType;
-              extension = mimeTypeToExtension(mimeType, "png");
-              bytes = decodeBase64ToArrayBuffer(dataUrlMatch.base64);
-            } else {
-              bytes = await fetchAsArrayBuffer(
-                mediaItem.url,
-                signal,
-                assetDownloadTimeout
-              );
-            }
-          }
-        } else if (itemType === "video") {
-          mimeType = "video/mp4";
-          extension = "mp4";
-          if (mediaItem.b64_json) {
-            bytes = decodeBase64ToArrayBuffer(mediaItem.b64_json);
-          } else if (mediaItem.url) {
-            const dataUrlMatch = parseDataUrl(mediaItem.url);
-            if (dataUrlMatch) {
-              if (dataUrlMatch.mimeType) mimeType = dataUrlMatch.mimeType;
-              extension = mimeTypeToExtension(mimeType, "mp4");
-              bytes = decodeBase64ToArrayBuffer(dataUrlMatch.base64);
-            } else {
-              bytes = await fetchAsArrayBuffer(
-                mediaItem.url,
-                signal,
-                assetDownloadTimeout
-              );
-            }
-          }
-        } else if (itemType === "audio") {
-          const audioFormat = String(mediaItem.format || "mp3").toLowerCase();
-          mimeType = audioFormatToMimeType(audioFormat);
-          extension = mimeTypeToExtension(mimeType, audioFormat || "mp3");
-          if (mediaItem.b64_json) {
-            bytes = decodeBase64ToArrayBuffer(mediaItem.b64_json);
-          } else if (mediaItem.url) {
-            const dataUrlMatch = parseDataUrl(mediaItem.url);
-            if (dataUrlMatch) {
-              if (dataUrlMatch.mimeType) mimeType = dataUrlMatch.mimeType;
-              extension = mimeTypeToExtension(mimeType, extension);
-              bytes = decodeBase64ToArrayBuffer(dataUrlMatch.base64);
-            } else {
-              bytes = await fetchAsArrayBuffer(
-                mediaItem.url,
-                signal,
-                assetDownloadTimeout
-              );
-            }
-          }
-        }
-
-        let asset;
-        if (bytes) {
-          logger.debug("媒体资产数据获取完成，开始入库", {
-            taskId,
-            index: i,
-            type: itemType,
-            bytes: bytes.byteLength,
-          });
-          if (itemType === "audio" && metadataWrite?.enabled) {
-            try {
-              bytes = await writeStandardMediaMetadata(
-                bytes,
-                mimeType,
-                buildStandardAudioMetadata({
-                  task,
-                  response,
-                  itemIndex: i,
-                  settings: metadataWrite,
-                })
-              );
-            } catch (e) {
-              logger.warn("写入标准音频元数据失败，已继续入库", e);
-            }
-          }
-
-          // 嵌入 AIO 生成参数元数据
-          try {
-            bytes = await embedMetadata(bytes, mimeType, {
-              ...baseMetadata,
-              itemIndex: i,
-            });
-          } catch (e) {
-            logger.warn("嵌入元数据失败", e);
-          }
-
-          asset = await importAssetFromBytes(
-            bytes,
-            `generated-${taskId}-${i}.${extension}`,
-            {
-              sourceModule: "media-generator",
-              origin: {
-                type: "generated",
-                source: response.revisedPrompt || taskId,
-                sourceModule: "media-generator",
-              },
-            }
-          );
-        } else if (
-          item.url &&
-          (item.url.startsWith("file://") ||
-            item.url.startsWith("/") ||
-            item.url.startsWith("appdata://"))
-        ) {
-          // 如果是本地路径且无法获取 bytes，尝试直接导入
-          asset = await importAssetFromPath(item.url, {
-            sourceModule: "media-generator",
-            origin: {
-              type: "generated",
-              source: response.revisedPrompt || taskId,
-              sourceModule: "media-generator",
-            },
-          });
-        }
-
-        if (asset) {
-          logger.info("媒体资产入库成功", {
-            taskId,
-            index: i,
-            assetId: asset.id,
-            size: asset.size,
-          });
-          resultAssets.push(asset);
-          // 持久化衍生数据
-          await persistDerivedData(asset, { ...baseMetadata, itemIndex: i });
-        }
-      } catch (error) {
-        if (signal?.aborted) {
-          throw signal.reason || new DOMException("Aborted", "AbortError");
-        }
-        logger.error(`处理第 ${i} 个资产失败`, error);
-      }
-    }
-
-    if (resultAssets.length > 0) {
-      // watchdog 超时后任务可能已被置为 error/cancelled，而本函数仍可能在后台继续跑完；
-      // 此时不能再回写 processing 状态，避免终态被残留的入库流程覆盖。
-      const currentTask = taskManager.getTask(taskId);
-      if (
-        !currentTask ||
-        currentTask.status === "error" ||
-        currentTask.status === "cancelled"
-      ) {
-        logger.warn("任务已进入终态，跳过资产关联回写", {
-          taskId,
-          status: currentTask?.status,
-          count: resultAssets.length,
-        });
-        return;
-      }
-      taskManager.updateTaskStatus(taskId, "processing", {
-        resultAssetIds: resultAssets.map((a) => a.id),
-        resultAssets: resultAssets,
-        // 为了兼容旧代码渲染，暂时保留单数引用，但标记为迁移中
-        resultAssetId: resultAssets[0].id,
-        resultAsset: resultAssets[0],
-      });
-      logger.info("所有资产已关联到任务", {
-        taskId,
-        count: resultAssets.length,
-      });
-    } else {
-      throw new Error("生成已返回媒体结果，但所有媒体文件入库失败");
-    }
-  };
-
   /**
    * 持久化资产衍生数据
    */
-  async function persistDerivedData(asset: any, metadata: any) {
+  async function persistDerivedData(asset: Asset, metadata: object) {
     try {
       const basePath = await getAssetBasePath();
       const dateStr = new Date().toISOString().split("T")[0];
@@ -1148,71 +903,6 @@ export function useMediaGenerationManager() {
     }
   }
 
-  /**
-   * 将 Base64 字符串（纯 Base64 或 ArrayBuffer）解码为 ArrayBuffer
-   */
-  function decodeBase64ToArrayBuffer(input: string | ArrayBuffer): ArrayBuffer {
-    if (typeof input !== "string") return input;
-    const dataUrlResult = parseDataUrl(input);
-    const base64 = dataUrlResult ? dataUrlResult.base64 : input;
-    const binaryString = atob(base64);
-    const uint8Array = new Uint8Array(binaryString.length);
-    for (let i = 0; i < binaryString.length; i++) {
-      uint8Array[i] = binaryString.charCodeAt(i);
-    }
-    return uint8Array.buffer;
-  }
-
-  /**
-   * 解析 Data URL，提取 MIME 类型和 Base64 数据
-   * @returns 解析结果，非 Data URL 返回 null
-   */
-  function parseDataUrl(
-    url: string
-  ): { mimeType: string; base64: string } | null {
-    const match = url.match(/^data:([^;]+);base64,(.+)$/s);
-    if (!match) return null;
-    return { mimeType: match[1], base64: match[2] };
-  }
-
-  /**
-   * 根据 MIME 类型推导文件扩展名
-   */
-  function mimeTypeToExtension(mime: string, fallback: string): string {
-    const map: Record<string, string> = {
-      "image/png": "png",
-      "image/jpeg": "jpg",
-      "image/webp": "webp",
-      "image/gif": "gif",
-      "image/svg+xml": "svg",
-      "video/mp4": "mp4",
-      "video/mpeg": "mpeg",
-      "video/quicktime": "mov",
-      "video/webm": "webm",
-      "video/x-msvideo": "avi",
-      "audio/mpeg": "mp3",
-      "audio/mp3": "mp3",
-      "audio/wav": "wav",
-      "audio/x-wav": "wav",
-      "audio/opus": "opus",
-      "audio/aac": "aac",
-    };
-    return map[mime] || fallback;
-  }
-
-  function audioFormatToMimeType(format: string): string {
-    const map: Record<string, string> = {
-      mp3: "audio/mpeg",
-      mpeg: "audio/mpeg",
-      wav: "audio/wav",
-      opus: "audio/opus",
-      aac: "audio/aac",
-      pcm16: "audio/wav",
-      pcm: "audio/pcm",
-    };
-    return map[format] || "audio/mpeg";
-  }
-
   function finalMusicMode(params: Record<string, any>): string {
     const modelId = String(params.modelId || "");
     if (modelId.startsWith("music-cover")) return "cover";
@@ -1220,61 +910,6 @@ export function useMediaGenerationManager() {
     if (params.minimax_music_mode === "song") return "song";
     if (params.is_instrumental) return "instrumental";
     return "song";
-  }
-
-  function buildStandardAudioMetadata(options: {
-    task: MediaTask;
-    response: LlmResponse;
-    itemIndex: number;
-    settings: MediaMetadataWriteSettings;
-  }) {
-    const { task, response, itemIndex, settings } = options;
-    const userProfile = userProfileStore.globalProfile;
-    const authorName =
-      settings.includeUserAsAuthor === true
-        ? userProfile?.displayName?.trim() || userProfile?.name?.trim()
-        : undefined;
-    const title =
-      String(task.input.params.title || "").trim() ||
-      createPromptTitle(task.input.prompt) ||
-      `AIO Hub 生成音频 ${itemIndex + 1}`;
-    const commentParts: string[] = [];
-
-    if (settings.includePromptComment && task.input.prompt.trim()) {
-      commentParts.push(`Prompt: ${truncateText(task.input.prompt, 800)}`);
-    }
-    if (settings.includeModelInfo) {
-      commentParts.push(`Model: ${task.input.modelId}`);
-      commentParts.push(`Profile: ${task.input.profileId}`);
-      commentParts.push(`Task: ${task.id}`);
-      if (response.seed !== undefined) {
-        commentParts.push(`Seed: ${String(response.seed)}`);
-      }
-      if (response.revisedPrompt) {
-        commentParts.push(
-          `Revised prompt: ${truncateText(response.revisedPrompt, 500)}`
-        );
-      }
-    }
-
-    return {
-      title,
-      artist: authorName,
-      album: "AIO Hub Media Generator",
-      genre: task.type === "music" ? "AI Music" : "AI Speech",
-      comment: commentParts.join("\n"),
-      software: "AIO Hub",
-      date: new Date().toISOString().slice(0, 10),
-    };
-  }
-
-  function createPromptTitle(prompt: string): string {
-    return truncateText(prompt.replace(/\s+/g, " ").trim(), 80);
-  }
-
-  function truncateText(text: string, maxLength: number): string {
-    if (text.length <= maxLength) return text;
-    return `${text.slice(0, maxLength - 3)}...`;
   }
 
   function extractMinimaxCoverAudioBase64(
@@ -1340,11 +975,6 @@ export function useMediaGenerationManager() {
     downloadTimeout = DEFAULT_MEDIA_ASSET_DOWNLOAD_TIMEOUT
   ): Promise<ArrayBuffer> {
     // 处理内嵌的 Data URL（兜底，避免 CSP 拦截）
-    const dataUrlResult = parseDataUrl(url);
-    if (dataUrlResult) {
-      return decodeBase64ToArrayBuffer(dataUrlResult.base64);
-    }
-
     // 处理 tauri 协议或本地路径
     if (
       url.startsWith("appdata://") ||
@@ -1468,17 +1098,8 @@ function createMediaDownloadTimeoutError(
   return error;
 }
 
-function responseItemsCount(response: LlmResponse): number {
-  return (
-    (response.images?.length ?? 0) +
-    (response.videos?.length ?? 0) +
-    (response.audios?.length ?? 0)
-  );
-}
-
 /**
  * 通用 watchdog：为可能永不 settle 的 promise 强制附加超时 reject。
- * 与 readBodyWithWatchdog 的差异是不绑定 body 读取场景，供入库链路整体兜底。
  */
 async function raceWithTimeout<T>(
   promise: Promise<T>,

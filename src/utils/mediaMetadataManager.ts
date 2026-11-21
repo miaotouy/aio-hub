@@ -13,51 +13,10 @@
 // limitations under the License.
 
 import { createModuleLogger } from "@/utils/logger";
-import { embedDataIntoPng } from "./pngMetadataWriter";
+import { MAGIC_WORD } from "./generatedMediaMetadataWriter";
 import { extractPngTextChunks } from "./pngMetadataReader";
 
 const logger = createModuleLogger("utils/mediaMetadataManager");
-
-const MAGIC_WORD = "AIOP"; // AI OPeration parameters
-const MAGIC_WORD_BYTES = new TextEncoder().encode(MAGIC_WORD);
-
-/**
- * 将数据嵌入到媒体文件中 (PNG 使用 chunk，其他使用文件尾部追加)
- */
-export async function embedMetadata(
-  buffer: ArrayBuffer,
-  mimeType: string,
-  data: any
-): Promise<ArrayBuffer> {
-  const jsonString = JSON.stringify(data);
-
-  if (mimeType === "image/png") {
-    try {
-      return await embedDataIntoPng(buffer, "aiop", jsonString);
-    } catch (e) {
-      logger.warn("PNG 嵌入失败，退回到通用嵌入模式", e);
-    }
-  }
-
-  // 通用模式：文件尾部追加
-  // 结构: [ORIGINAL_DATA] + [JSON_DATA] + [4_BYTE_LEN] + [4_BYTE_MAGIC]
-  const jsonBytes = new TextEncoder().encode(jsonString);
-  const lenBytes = new Uint8Array(4);
-  new DataView(lenBytes.buffer).setUint32(0, jsonBytes.length, false);
-
-  const originalUint8 = new Uint8Array(buffer);
-  const newBuffer = new Uint8Array(
-    originalUint8.length + jsonBytes.length + 4 + 4
-  );
-
-  newBuffer.set(originalUint8, 0);
-  newBuffer.set(jsonBytes, originalUint8.length);
-  newBuffer.set(lenBytes, originalUint8.length + jsonBytes.length);
-  newBuffer.set(MAGIC_WORD_BYTES, originalUint8.length + jsonBytes.length + 4);
-
-  logger.info("已使用通用模式在文件末尾嵌入元数据", { size: jsonBytes.length });
-  return newBuffer.buffer;
-}
 
 /**
  * 从媒体文件中提取数据

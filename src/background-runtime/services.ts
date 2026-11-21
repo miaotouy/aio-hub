@@ -24,6 +24,7 @@ import {
   ASSET_HOST_METHODS,
   type AssetHostMethod,
 } from "./assets/private-protocol";
+import { createMediaAssetImporter } from "./media-generation";
 import { llmHttpFetch } from "./host/network/node-fetch";
 import { ChatPipelineSettingsRepository } from "../backend/chat/pipeline-settings";
 import { ChatSettingsRepository } from "../backend/chat/settings-repository";
@@ -446,6 +447,12 @@ export class BackgroundRuntimeServices {
           this.models
         );
         this.tasks = new ChannelTaskRuntime({
+          importGeneratedMedia: this.assets
+            ? createMediaAssetImporter(
+                this.assets.manager,
+                network.resolveProxy ?? (async () => "")
+              )
+            : undefined,
           records: new ChannelTaskRecords(new NodeTaskRecordStorage(root)),
           createScope: (options) => this.models!.createScope(options),
           createProbeScope: (id, options) =>
